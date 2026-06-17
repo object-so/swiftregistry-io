@@ -1,0 +1,82 @@
+# ───────────────────────── Secrets / env ─────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pkcs8.der
+.swiftregistry/
+
+# ───────────────────────── direnv ─────────────────────────
+.direnv/
+
+# ───────────────────────── macOS ─────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+
+# ───────────────────────── Swift / SwiftPM ─────────────────────────
+.build/
+.swiftpm/xcode/
+.swiftpm/configuration/registries.json
+.swiftpm/configuration/mirrors.json
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+# 참고: Package.resolved 는 커밋한다. server/ 는 애플리케이션(레지스트리 API/CLI) 패키지이므로
+# 재현 가능한 빌드를 위해 lockfile을 고정해야 하고, Dependabot이 SwiftPM을 관리하지 않으므로 더욱 중요하다.
+
+# ───────────────────────── Node / Next.js / TypeScript ─────────────────────────
+node_modules/
+.next/
+out/
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+.pnpm-store/
+.npm/
+
+# ───────────────────────── Python ─────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# ───────────────────────── Terraform ─────────────────────────
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# ───────────────────────── Docker / local infra volumes ─────────────────────────
+.data/
+volumes/
+*.local.yml
+
+# ───────────────────────── Logs / tmp ─────────────────────────
+*.log
+logs/
+tmp/
+.cache/
+
+# ───────────────────────── Local tooling (knowledge graph / design handoff) ─────────────────────────
+.codegraph/
+graphify-out/
+.design-reference/
+
+# ───────────────────────── IDE ─────────────────────────
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.shared.json

@@ -1,0 +1,83 @@
+name: Release
+
+# v1.2.3 형태의 SemVer 태그 push, 또는 (해당 태그를 대상으로 한) 수동 실행에서 동작한다.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+# Release 생성을 위해 contents 쓰기 권한이 필요하다.
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # tag ref 에서만 실행한다(브랜치에서의 수동 실행 차단). 엄격 SemVer 및 main 포함 검증은 아래 스텝에서 강제한다.
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 태그 커밋이 main에 포함됐는지 확인하려면 전체 히스토리가 필요하다.
+
+      - name: Validate SemVer tag and detect prerelease
+        id: tag
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          # 공식 SemVer를 ERE로 옮긴 정규식. 각 prerelease/build 식별자를 개별 검증한다
+          # (leading-zero 숫자 식별자·빈 식별자 거부). 느슨한 push glob과 수동 실행 임의 태그를 여기서 차단한다.
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
+          if [[ ! "$tag" =~ $semver ]]; then
+            echo "::error::'$tag' 는 릴리스용 SemVer 태그(vMAJOR.MINOR.PATCH...)가 아닙니다. 릴리스를 중단합니다."
+            exit 1
+          fi
+          # BASH_REMATCH[4] = prerelease 세그먼트(선두 '-' 포함). build 메타데이터('+...')는 포함하지 않으므로
+          # v1.2.3+linux-x86 같은 안정 릴리스를 prerelease로 오판하지 않는다.
+          pre="${BASH_REMATCH[4]}"
+          if [ -n "$pre" ] || [[ "$tag" == v0.* ]]; then pre_flag=true; else pre_flag=false; fi
+          echo "prerelease=$pre_flag" >> "$GITHUB_OUTPUT"
+          echo "유효한 SemVer 태그: $tag (prerelease=$pre_flag)"
+
+      - name: Verify tag commit is on main
+        run: |
+          # 릴리스 플로우는 main을 대상으로 한다(runbook). 태그 커밋이 origin/main에 포함되는지 확인한다.
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::태그 커밋 $GITHUB_SHA 가 origin/main에 포함되어 있지 않습니다(미머지/낡은 커밋). 릴리스를 중단합니다."
+            exit 1
+          fi
+          echo "태그 커밋이 origin/main에 포함됨."
+
+      - name: Extract changelog section
+        id: changelog
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          notes_file="release-notes.md"
+          # CHANGELOG.md 에서 '## [version]' 또는 '## version' 헤더와 '정확히' 일치하는 섹션만 추출한다.
+          # 헤더의 첫 토큰을 ver 와 정확 비교 → substring 오매칭(예: 1.2.3 가 1.2.30) 방지.
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="$version" '
+              /^## / {
+                if (collecting) exit
+                h=$0; sub(/^## /,"",h); gsub(/[][]/,"",h); split(h,a,/[ \t]/); tok=a[1]
+                if (tok==ver) { collecting=1; next }
+              }
+              collecting { print }
+            ' CHANGELOG.md > "$notes_file"
+          fi
+          if [ ! -s "$notes_file" ]; then
+            echo "CHANGELOG.md 에서 $version 섹션을 찾지 못했습니다. 기본 노트를 사용합니다."
+            echo "Release $tag" > "$notes_file"
+          fi
+          echo "notes_file=$notes_file" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: ${{ steps.changelog.outputs.notes_file }}
+          prerelease: ${{ steps.tag.outputs.prerelease == 'true' }}
+          draft: false

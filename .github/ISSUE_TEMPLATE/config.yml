@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 보안 취약점 신고
+    url: https://github.com/jaemyeong/swiftregistry-io/security/policy
+    about: 보안 취약점은 공개 이슈가 아니라 SECURITY 정책의 비공개 절차로 신고해 주세요.
+  - name: 문서 및 사용 문의
+    url: https://swiftregistry.io/docs
+    about: 사용 방법, 설정, 통합 관련 문의는 먼저 문서를 확인해 주세요.
