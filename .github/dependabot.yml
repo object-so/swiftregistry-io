@@ -24,9 +24,11 @@ updates:
     commit-message:
       prefix: "chore(deps)"
 
-  # infra — Terraform
+  # infra — Terraform (중첩 루트: cheap-seoul / growth / enterprise-cloud).
+  # directory(단수)는 한 디렉터리만 보므로, glob를 지원하는 directories(복수)로 하위 루트를 모두 추적한다.
   - package-ecosystem: "terraform"
-    directory: "/infra/aws/terraform"
+    directories:
+      - "/infra/aws/terraform/*"
     schedule:
       interval: "weekly"
     commit-message:
