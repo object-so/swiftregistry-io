@@ -1,0 +1,95 @@
+# Swift Registry — 로컬 개발 인프라 스택.
+#   make dev / docker compose up -d 로 기동.
+# 이 파일은 인프라 서비스(PostgreSQL/Redis/MinIO/Mailpit)와 MinIO 버킷 초기화만 담는다.
+# 애플리케이션 컨테이너(api/worker/web)는 Phase 0 후속 PR(#10)에서 배선한다.
+# 포트/자격증명 기본값은 .env.example 과 일치하며 .env 로 override 할 수 있다.
+
+name: swiftregistry
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-swiftregistry}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-swiftregistry}
+      POSTGRES_DB: ${POSTGRES_DB:-swiftregistry}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-swiftregistry} -d ${POSTGRES_DB:-swiftregistry}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"          # S3 API
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"  # 웹 콘솔
+    volumes:
+      - miniodata:/data
+    restart: unless-stopped
+    # 참고: minio 서버 이미지에는 curl/mc 가 없어 in-container 헬스체크가 까다롭다.
+    # 준비(readiness) 판정은 아래 minio-init 가 재시도 루프로 담당하며, 앱 컨테이너(#10)는
+    # 'minio-init: service_completed_successfully' 를 게이트로 사용한다.
+
+  # MinIO 가 응답할 때까지 기다린 뒤 아티팩트/정적 버킷을 멱등적으로 생성하고 종료된다.
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_started
+    environment:
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
+      S3_BUCKET_STATIC: ${S3_BUCKET_STATIC:-swiftregistry-web}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        i=0
+        until mc alias set local http://minio:9000 "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" >/dev/null 2>&1; do
+          i=$$((i+1)); [ $$i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
+          echo "minio 준비 대기 중... ($$i)"; sleep 2
+        done
+        mc mb --ignore-existing "local/$$S3_BUCKET_ARTIFACTS"
+        mc mb --ignore-existing "local/$$S3_BUCKET_STATIC"
+        echo "MinIO buckets ready: $$S3_BUCKET_ARTIFACTS, $$S3_BUCKET_STATIC"
+    restart: "no"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "${SMTP_PORT:-1025}:1025"        # SMTP
+      - "${MAILPIT_UI_PORT:-8025}:8025"  # 웹 UI
+    environment:
+      MP_MAX_MESSAGES: "500"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
