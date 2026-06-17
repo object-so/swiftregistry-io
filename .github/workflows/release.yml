@@ -13,9 +13,9 @@ permissions:
 
 jobs:
   release:
-    # 수동 실행(workflow_dispatch)이 브랜치에서 트리거되어도 잘못된 릴리스를 만들지 않도록
-    # tag ref 에서만 실행한다(태그 push, 또는 특정 태그를 대상으로 한 수동 실행).
-    if: github.ref_type == 'tag'
+    # 수동 실행(workflow_dispatch)이 브랜치/비-semver 태그에서 트리거되어도 잘못된 릴리스를 만들지 않도록,
+    # 'v' 접두 release 태그 ref 에서만 실행한다(태그 push 또는 v* 태그 대상 수동 실행).
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -104,6 +104,10 @@ flowchart TB
 
 ## Quickstart (local)
 
+> **⚠️ Phase 0 진행 중:** 아직 `docker-compose.yml`과 `scripts/seed.sh`가 없어, 현재 `make dev`·`make seed`는
+> 실제 스택을 띄우지 않고 안내 메시지만 출력합니다(Makefile의 self-guard). 아래 흐름과 서비스 URL은
+> Phase 0의 Compose/seed 자산이 머지되면 동작합니다. 진행 상황은 마일스톤 *Phase 0* 와 epic #3 참고.
+
 ```bash
 cp .env.example .env       # fill values
 direnv allow               # loads env via .envrc

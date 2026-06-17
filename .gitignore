@@ -25,7 +25,8 @@ Icon?
 DerivedData/
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
-Package.resolved
+# 참고: Package.resolved 는 커밋한다. server/ 는 애플리케이션(레지스트리 API/CLI) 패키지이므로
+# 재현 가능한 빌드를 위해 lockfile을 고정해야 하고, Dependabot이 SwiftPM을 관리하지 않으므로 더욱 중요하다.
 
 # ───────────────────────── Node / Next.js / TypeScript ─────────────────────────
 node_modules/

@@ -52,19 +52,19 @@ build-mcp: ## mcp build (if mcp/package.json exists)
 .PHONY: test
 test: ## Run all test suites that exist
 	@if [ -f server/Package.swift ]; then cd server && swift test; else echo "→ skip server tests."; fi
-	@if [ -f web/package.json ]; then cd web && pnpm test --if-present; else echo "→ skip web tests."; fi
-	@if [ -f mcp/package.json ]; then cd mcp && pnpm test --if-present; else echo "→ skip mcp tests."; fi
+	@if [ -f web/package.json ]; then cd web && pnpm run --if-present test; else echo "→ skip web tests."; fi
+	@if [ -f mcp/package.json ]; then cd mcp && pnpm run --if-present test; else echo "→ skip mcp tests."; fi
 
 .PHONY: lint
 lint: ## Lint/format-check across packages
-	@if [ -f web/package.json ]; then cd web && pnpm lint --if-present; fi
-	@if [ -f mcp/package.json ]; then cd mcp && pnpm lint --if-present; fi
+	@if [ -f web/package.json ]; then cd web && pnpm run --if-present lint; fi
+	@if [ -f mcp/package.json ]; then cd mcp && pnpm run --if-present lint; fi
 	@command -v swiftformat >/dev/null 2>&1 && [ -d server ] && swiftformat --lint server || true
 
 .PHONY: fmt
 fmt: ## Auto-format code
 	@command -v swiftformat >/dev/null 2>&1 && [ -d server ] && swiftformat server || true
-	@if [ -f web/package.json ]; then cd web && pnpm format --if-present; fi
+	@if [ -f web/package.json ]; then cd web && pnpm run --if-present format; fi
 
 ##@ Contracts & ops
 .PHONY: openapi
