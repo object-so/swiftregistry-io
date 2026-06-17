@@ -13,25 +13,41 @@ permissions:
 
 jobs:
   release:
-    # tag ref 에서만 실행한다(브랜치에서의 수동 실행 차단). 엄격한 SemVer 검증은 아래 스텝에서 강제한다.
+    # tag ref 에서만 실행한다(브랜치에서의 수동 실행 차단). 엄격 SemVer 및 main 포함 검증은 아래 스텝에서 강제한다.
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 태그 커밋이 main에 포함됐는지 확인하려면 전체 히스토리가 필요하다.
 
-      - name: Validate SemVer tag
+      - name: Validate SemVer tag and detect prerelease
+        id: tag
         run: |
           tag="${GITHUB_REF_NAME}"
-          # 엄격한 SemVer( 'v' 접두 + MAJOR.MINOR.PATCH[-prerelease][+build] )만 허용한다.
-          # push 트리거 glob('v*.*.*')는 느슨하고 수동 실행은 임의 태그가 들어올 수 있으므로 여기서 강제한다.
-          # 공식 SemVer 정규식을 ERE로 옮긴 것(각 prerelease/build 식별자를 개별 검증).
-          # leading-zero 숫자 식별자(v1.2.3-01)나 빈 식별자(alpha..1, +meta..data)를 거부한다.
+          # 공식 SemVer를 ERE로 옮긴 정규식. 각 prerelease/build 식별자를 개별 검증한다
+          # (leading-zero 숫자 식별자·빈 식별자 거부). 느슨한 push glob과 수동 실행 임의 태그를 여기서 차단한다.
           semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
           if [[ ! "$tag" =~ $semver ]]; then
             echo "::error::'$tag' 는 릴리스용 SemVer 태그(vMAJOR.MINOR.PATCH...)가 아닙니다. 릴리스를 중단합니다."
             exit 1
           fi
-          echo "유효한 SemVer 태그: $tag"
+          # BASH_REMATCH[4] = prerelease 세그먼트(선두 '-' 포함). build 메타데이터('+...')는 포함하지 않으므로
+          # v1.2.3+linux-x86 같은 안정 릴리스를 prerelease로 오판하지 않는다.
+          pre="${BASH_REMATCH[4]}"
+          if [ -n "$pre" ] || [[ "$tag" == v0.* ]]; then pre_flag=true; else pre_flag=false; fi
+          echo "prerelease=$pre_flag" >> "$GITHUB_OUTPUT"
+          echo "유효한 SemVer 태그: $tag (prerelease=$pre_flag)"
+
+      - name: Verify tag commit is on main
+        run: |
+          # 릴리스 플로우는 main을 대상으로 한다(runbook). 태그 커밋이 origin/main에 포함되는지 확인한다.
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::태그 커밋 $GITHUB_SHA 가 origin/main에 포함되어 있지 않습니다(미머지/낡은 커밋). 릴리스를 중단합니다."
+            exit 1
+          fi
+          echo "태그 커밋이 origin/main에 포함됨."
 
       - name: Extract changelog section
         id: changelog
@@ -63,6 +79,5 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           body_path: ${{ steps.changelog.outputs.notes_file }}
-          # 프리-1.0 정책(v0.*)이거나 prerelease 세그먼트('-' 포함, 예: v1.0.0-rc.1)이면 prerelease 로 표시한다.
-          prerelease: ${{ startsWith(github.ref_name, 'v0.') || contains(github.ref_name, '-') }}
+          prerelease: ${{ steps.tag.outputs.prerelease == 'true' }}
           draft: false

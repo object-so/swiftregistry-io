@@ -37,7 +37,8 @@ jobs:
             # .git, 그리고 Helm 템플릿({{ }} 제어블록이라 raw YAML이 아님)은 검증에서 제외한다.
             case "$f" in .git/*|infra/helm/*/templates/*) continue ;; esac
             echo "checking $f"
-            python -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" "$f" || rc=1
+            # safe_load_all: '---'로 구분된 multi-document YAML(예: k8s 매니페스트)도 허용한다.
+            python -c "import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))" "$f" || rc=1
           done
           exit $rc
       - name: Check markdown presence
@@ -99,8 +100,9 @@ jobs:
         run: |
           pnpm --dir web install --frozen-lockfile
           # pnpm은 --if-present 등 run 옵션이 스크립트명 '앞'에 와야 한다(뒤에 두면 스크립트 인자로 처리됨).
+          # build는 필수다(컴파일 실패가 ci-success를 통과하지 못하도록); lint/test는 선택(--if-present).
           pnpm --dir web run --if-present lint
-          pnpm --dir web run --if-present build
+          pnpm --dir web run build
           pnpm --dir web run --if-present test
 
   # mcp(TS MCP 서버) 빌드/린트/테스트. mcp/package.json 이 없으면 단계들을 skip.
@@ -133,9 +135,9 @@ jobs:
         if: steps.detect.outputs.exists == 'true'
         run: |
           pnpm --dir mcp install --frozen-lockfile
-          # pnpm은 --if-present 등 run 옵션이 스크립트명 '앞'에 와야 한다.
+          # build는 필수, lint/test는 선택(--if-present).
           pnpm --dir mcp run --if-present lint
-          pnpm --dir mcp run --if-present build
+          pnpm --dir mcp run build
           pnpm --dir mcp run --if-present test
 
   # branch protection의 유일한 필수 체크.
