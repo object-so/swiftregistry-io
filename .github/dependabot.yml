@@ -1,0 +1,37 @@
+version: 2
+updates:
+  # GitHub Actions 워크플로 (Dependabot은 .github/workflows 를 스캔하므로 directory 는 "/").
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+
+  # web — Next.js (npm)
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+
+  # mcp — TypeScript MCP 서버 (npm)
+  - package-ecosystem: "npm"
+    directory: "/mcp"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+
+  # infra — Terraform
+  - package-ecosystem: "terraform"
+    directory: "/infra/aws/terraform"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+
+# 참고: server/ 의 Swift Package Manager 의존성은 Dependabot이 아직 지원하지 않는
+# 생태계(package-ecosystem "swift" 없음)이므로 여기에 포함하지 않는다. SwiftPM 의존성
+# 업데이트는 CI와 수동 리뷰로 관리하며, 향후 Dependabot이 SwiftPM을 지원하면 추가한다.

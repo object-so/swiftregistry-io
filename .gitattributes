@@ -1,0 +1,36 @@
+# Normalize line endings to LF on checkin
+* text=auto eol=lf
+
+# Explicit text types
+*.swift   text
+*.ts      text
+*.tsx     text
+*.js      text
+*.json    text
+*.md      text
+*.yml     text
+*.yaml    text
+*.css     text
+*.html    text
+*.sh      text eol=lf
+
+# Binary assets (never normalize / diff)
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.webp    binary
+*.gif     binary
+*.ico     binary
+*.otf     binary
+*.ttf     binary
+*.woff    binary
+*.woff2   binary
+*.zip     binary
+*.der     binary
+*.p12     binary
+
+# Generated files — collapse in diffs / mark as generated on GitHub
+contracts/openapi/openapi.yaml linguist-generated=true
+**/Package.resolved           linguist-generated=true
+pnpm-lock.yaml                 linguist-generated=true
+package-lock.json              linguist-generated=true

@@ -1,0 +1,20 @@
+# CODEOWNERS — 경로별 기본 리뷰어를 지정합니다.
+# 자세한 문법: https://docs.github.com/articles/about-code-owners
+
+# 저장소 전체 기본 소유자
+*               @jaemyeong
+
+# 백엔드 Swift 패키지 (RegistryCore / RegistryAPI / RegistryWorker / RegistryCLI)
+/server/        @jaemyeong
+
+# 프런트엔드 (Next.js App Router, UI 전용)
+/web/           @jaemyeong
+
+# MCP 서버 (에이전트 도구)
+/mcp/           @jaemyeong
+
+# 인프라 (terraform / helm / enterprise)
+/infra/         @jaemyeong
+
+# 에이전트 스킬팩
+/agent-skills/  @jaemyeong

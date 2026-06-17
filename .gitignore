@@ -1,0 +1,81 @@
+# ───────────────────────── Secrets / env ─────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pkcs8.der
+.swiftregistry/
+
+# ───────────────────────── direnv ─────────────────────────
+.direnv/
+
+# ───────────────────────── macOS ─────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+
+# ───────────────────────── Swift / SwiftPM ─────────────────────────
+.build/
+.swiftpm/xcode/
+.swiftpm/configuration/registries.json
+.swiftpm/configuration/mirrors.json
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+Package.resolved
+
+# ───────────────────────── Node / Next.js / TypeScript ─────────────────────────
+node_modules/
+.next/
+out/
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+.pnpm-store/
+.npm/
+
+# ───────────────────────── Python ─────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# ───────────────────────── Terraform ─────────────────────────
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# ───────────────────────── Docker / local infra volumes ─────────────────────────
+.data/
+volumes/
+*.local.yml
+
+# ───────────────────────── Logs / tmp ─────────────────────────
+*.log
+logs/
+tmp/
+.cache/
+
+# ───────────────────────── Local tooling (knowledge graph / design handoff) ─────────────────────────
+.codegraph/
+graphify-out/
+.design-reference/
+
+# ───────────────────────── IDE ─────────────────────────
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.shared.json

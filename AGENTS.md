@@ -1,0 +1,248 @@
+# AGENTS.md — Swift Registry 자율 개발 런북
+
+> **새 세션인가요? 가장 먼저 이 문서를 처음부터 끝까지 정독한 뒤, 고정된 트래킹 이슈
+> (`type:epic`, 제목 "Roadmap & Tracking")와 현재 페이즈에 해당하는 마일스톤을 여세요.**
+> 이 파일은 우리가 *어떻게* 일하는지에 대한 단일 정본(source of truth)입니다. 제품 명세는
+> 트래킹 이슈와 페이즈별 epic에 있고, 시각 디자인은 디자인 번들에 있습니다
+> (자세한 내용은 [Design](#design) 참고).
+
+이 저장소는 여러 세션에 걸쳐 **자율적으로, 사람의 개입을 최소화하며** 동작하는 AI 에이전트가
+만들어 갑니다. 가장 중요한 단 하나의 규칙은 **새 세션이 이어서 작업할 수 있게 해 주는 모든
+지속 상태(durable state)는 GitHub에 둔다**는 것입니다(Issues, Milestones, PRs, Releases) —
+절대로 채팅에만 남기지 마세요. 무언가를 발견했거나, 결정했거나, 막혔다면 해당 이슈에 기록하세요.
+
+---
+
+## Product
+
+**Swift Registry** — SwiftPM 호환 패키지 레지스트리이자 엔터프라이즈 Swift 패키지
+공급망(supply-chain) 플랫폼입니다. Apple 플랫폼 팀이 로컬 또는 CI 빌드에서 GitHub에 직접
+접근하지 않고도 SwiftPM 의존성을 resolve, publish, sign, mirror, approve, audit 할 수 있게
+합니다. 약속: *"Build Swift packages without slow Git clones or direct GitHub access."*
+
+### Hostnames
+
+| Host | Purpose |
+|---|---|
+| `swiftregistry.io` | **Canonical**(정본) 공개 마케팅/문서/상태 웹사이트 |
+| `app.swiftregistry.io` | 인증된 SaaS 대시보드 |
+| `registry.swiftregistry.io` | SwiftPM 레지스트리 호환 API (대시보드 라우트는 두지 않음) |
+| `www.swiftregistry.io`, `swiftregistry.net`, `www.swiftregistry.net` | **301-redirect → `swiftregistry.io`** |
+
+`swiftregistry.io`와 `swiftregistry.net` 호스팅 영역은 모두 **Route 53**
+(리전 `ap-northeast-2`)에 존재합니다. redirect와 canonical-host 처리는 CloudFront/Route 53
+계층(infra)이 담당하며 웹 앱이 이를 보강합니다. 레지스트리 호스트는 대시보드 라우트로
+**오염시키지 않습니다**. 대시보드/관리 화면은 `app.swiftregistry.io` 또는 `/api` 아래에 둡니다.
+
+### Deployment models
+
+1. **Cloud** (우리가 호스팅하는 멀티테넌트 SaaS) · 2. **Enterprise Cloud** (전용 테넌트,
+프라이빗 엔드포인트, SSO/SCIM, SLA) · 3. **Enterprise Server** (고객 관리형, Docker
+Compose → Helm/Terraform, 에어갭 지원, JFrog/GHES 연동).
+
+---
+
+## Monorepo layout
+
+```
+web/        Next.js (App Router) + TS + Tailwind — public site & dashboard
+server/     Swift 6 package: RegistryCore, RegistryAPI (Vapor), RegistryWorker, RegistryCLI (`swiftregistry`)
+mcp/        TypeScript MCP server (agent-facing tools)
+agent-skills/   Markdown agent skill packs (6)
+infra/      aws/terraform/{cheap-seoul,growth,enterprise-cloud}, helm/, enterprise/
+contracts/  openapi/, mcp/, registry-spec-notes/
+docs/       product & developer docs (if not in web)
+scripts/    dev-up, dev-down, seed, backup/restore, generate-openapi, release
+```
+
+패키지 경계는 엄격합니다. `RegistryCore` = 도메인 모델/검증/semver/URL 정규화/설정 생성/아카이브
+검사, `RegistryAPI` = HTTP, `RegistryWorker` = 비동기 작업, `RegistryCLI` = CLI, `web` = UI만
+담당(API 호출), `mcp` = 에이전트 도구(API 호출 또는 CLI 로직 공유). 대시보드 라우트를 레지스트리
+프로토콜에 섞지 마세요.
+
+---
+
+## Toolchain (installed & authenticated locally)
+
+`swift` 6.x · `node`/`npm`/`pnpm` · `python3` · `docker` + `docker compose` · `aws` (로그인됨,
+`ap-northeast-2`) · `gh` (로그인됨, `repo`, `workflow` 포함 스코프) · `direnv` · `swiftly`.
+
+- **direnv**: `cp .env.example .env` → 값 채우기 → `direnv allow`. `.envrc`가 이를 로드합니다.
+- **Serena** (`.serena/project.yml`): languages = `swift`, `typescript`. 코드가 생긴 뒤에는
+  무작정 grep 하지 말고 Serena의 심볼 도구(`find_symbol`, `find_referencing_symbols`, …)로
+  코드를 탐색/편집하세요.
+- **CodeGraph** (`.codegraph/`): Swift/TS 소스가 생기면 `codegraph init -i`를 한 번 실행하고,
+  "무엇이 무엇을 호출하는가 / 무엇이 깨지는가" 같은 구조적 질의에 우선 사용하세요.
+- **Graphify** (`graphify-out/`): 저장소 전체에 대한 지식 그래프. `/graphify query "..."`.
+
+`.codegraph/`, `graphify-out/`, `.design-reference/`는 gitignore된 로컬 도구/핸드오프
+자료입니다 — 커밋하지 마세요.
+
+---
+
+## The autonomous workflow (GitHub Flow)
+
+우리는 **GitHub Flow**를 사용합니다. `main`은 항상 릴리스 가능한 상태이며, 모든 작업은 PR로
+병합되는 짧은 수명의 브랜치에서 이루어집니다. 사용자가 부여한 권한은 **완전 자율(full
+autonomy)** 입니다. PR이 그린(green)이고 Codex 리뷰가 반영되면, 에이전트는 수동 승인을 기다리지
+않고 직접 병합하며 (페이즈/버전 경계에서) 릴리스를 만듭니다.
+
+### 자율 PR 워크플로우 (한눈에 보기)
+
+```mermaid
+flowchart TD
+    A[새 세션 시작] --> B[트래킹 이슈 + 현재 마일스톤 읽기]
+    B --> C[막히지 않은 다음 task 이슈 선택<br/>코멘트로 in-progress 표시]
+    C --> D["main에서 브랜치 생성<br/>&lt;type&gt;/p&lt;N&gt;-&lt;slug&gt;"]
+    D --> E[test-first로 구현<br/>Conventional Commits로 작게 커밋]
+    E --> F[push 후 main 대상 PR 생성<br/>PR 제목 = Conventional Commit]
+    F --> G[Codex 적대적 리뷰 폴링<br/>GitHub 앱, 자동]
+    G --> H{actionable 코멘트<br/>남았는가?}
+    H -- 예 --> I[fix 커밋 push<br/>스레드 답변/resolve]
+    I --> G
+    H -- 아니오 --> J{CI ci-success<br/>그린인가?}
+    J -- 아니오 --> K[실패 수정 후 push]
+    K --> G
+    J -- 예 --> L["머지 커밋으로 병합<br/>gh pr merge --merge --delete-branch"]
+    L --> M[연결된 이슈 종료<br/>페이즈 epic 체크리스트 갱신]
+    M --> N{페이즈 수용 기준<br/>전부 충족?}
+    N -- 아니오 --> C
+    N -- 예 --> O[epic에 증거 코멘트<br/>마일스톤 종료 + GitHub Release 태깅]
+    O --> C
+```
+
+### 1. Pick up work
+- 고정된 **트래킹 이슈**와 **현재 마일스톤**(번호가 가장 낮은 열린 `phase:*`)을 읽습니다. 막히지
+  않은 다음 task 이슈를 고릅니다. 코멘트를 달아 자신에게 할당하거나 in-progress 로 표시합니다.
+  `blocked-by` 링크를 존중하세요.
+
+### 2. Branch
+- 최신 `main`에서 브랜치를 만듭니다. 이름: `<type>/p<N>-<short-slug>` (`<type>` ∈
+  `feat|fix|chore|docs|refactor|test|ci|build|perf`). 예: `feat/p2-registry-read-api`.
+  ```bash
+  git switch main && git pull --ff-only
+  git switch -c feat/p2-registry-read-api
+  ```
+
+### 3. Build, test-first
+- 이슈에 적힌 페이즈 수용 기준(acceptance criteria)을 따릅니다. 모든 계층에 테스트를 작성하세요
+  (명세의 테스트 요구사항 참고). 시크릿을 코드와 로그에서 배제하세요.
+- **Conventional Commits**(`type(scope): subject`)로, 작고 논리적인 단위로 커밋합니다:
+  ```
+  feat(registry): add GET /{scope}/{name} release listing
+  test(core): cover scope/package id canonicalization
+  ```
+  커밋 푸터는 설정된 대로 `Co-Authored-By: …`로 끝맺습니다. 이슈를 참조하세요
+  (`Refs #12`, `Closes #12`).
+
+### 4. Open the PR
+- push 후 PR 템플릿을 채워 `main` 대상 PR을 엽니다(what/why, 연결된 이슈, 수용 기준 체크리스트,
+  테스트 증거).
+  ```bash
+  git push -u origin HEAD
+  gh pr create --fill --base main
+  ```
+- PR **제목**은 Conventional Commit 형식이어야 합니다(릴리스 노트의 입력이 됩니다).
+
+### 5. Wait for review — **Codex adversarial review (GitHub app, automatic)**
+- 이 저장소에는 **Codex 코드리뷰 GitHub 앱**이 연결되어 있어 각 PR에 적대적 리뷰를
+  **자동으로** 답니다. **이를 폴링하고 actionable 코멘트를 모두 반영한 뒤** 병합하세요:
+  ```bash
+  gh pr view <n> --json reviews,comments,statusCheckRollup
+  gh api repos/{owner}/{repo}/pulls/<n>/comments
+  ```
+  리뷰에 대응하는 fix 커밋을 push하고, 스레드에 답하거나 resolve 하세요. Codex가 최신 커밋을
+  리뷰하고 더 이상 actionable 항목이 없을 때까지 다시 폴링합니다. 리뷰 피드백은 판단을 가지고
+  적용하세요(따르기 전에 검증하고, 제안이 틀렸다면 스레드에서 반론하세요).
+- **CodeRabbit은 의도적으로 무시합니다**(사용량 한도). 여기서 블로킹되지 마세요.
+
+### 6. Merge (merge commit) once green
+- 필수: CI(`ci-success`) 통과 **및** Codex 리뷰 반영.
+  ```bash
+  gh pr merge <n> --merge --delete-branch
+  ```
+- **항상 머지 커밋**(squash/rebase 금지) — 저장소 설정이 이를 강제합니다.
+
+### 7. Track & release
+- PR을 닫으면 (`Closes #` 를 통해) 그 이슈도 닫힙니다. 페이즈 epic 체크리스트를 갱신하세요.
+  페이즈의 수용 기준이 모두 충족되면 페이즈 epic에 증거를 코멘트하고, 마일스톤을 닫고,
+  **GitHub Release**를 만듭니다([Releases](#releases) 참고).
+
+### If interrupted — 중단 시 재개
+
+새 세션이 깔끔하게 이어서 작업할 수 있는 이유는 다음과 같습니다. **트래킹 이슈**가 로드맵과
+현재 상태를 담고, 각 **페이즈 epic**이 살아 있는 체크리스트 + "Resume notes"를 담으며, 열린
+**PR**이 진행 중인 작업을, **CHANGELOG.md** + Releases가 출시된 내용을 담습니다. 상태가 자명하지
+않다면 세션을 끝내기 전에 관련 이슈에 코멘트를 남기세요.
+
+재개 절차(순서대로):
+
+1. **읽기**: 이 `AGENTS.md` → 고정된 트래킹 이슈 → 현재(번호가 가장 낮은 열린 `phase:*`)
+   마일스톤 → 해당 페이즈 epic의 체크리스트와 "Resume notes".
+2. **열린 PR 확인**: `gh pr list --state open`. 진행 중인 PR이 있으면 그것부터 이어서 처리합니다
+   (Codex 리뷰 폴링/반영 → `ci-success` → 머지). 새 작업을 시작하기 전에 in-flight 작업을
+   먼저 끝내세요.
+   ```bash
+   gh pr list --state open
+   gh pr view <n> --json reviews,comments,statusCheckRollup
+   ```
+3. **로컬 상태 정리**: `git status`로 미커밋 변경을 확인하고, `main`을 최신으로 동기화합니다.
+   ```bash
+   git switch main && git pull --ff-only
+   ```
+4. **다음 작업 선택**: 열린 PR이 없으면 [1. Pick up work](#1-pick-up-work)로 돌아가 막히지 않은
+   다음 task 이슈를 고릅니다.
+5. **세션 종료 시**: 상태가 자명하지 않으면 관련 이슈/epic의 "Resume notes"에 다음 단계를
+   남기고 끝냅니다.
+
+---
+
+## CI (GitHub Actions)
+
+`.github/workflows/ci.yml`은 모든 PR과 `main`에서 실행됩니다. 잡(`lint`, `server`, `web`,
+`mcp`)은 항상 실행되며 대상이 아직 없으면 **스스로 스킵(self-skip)** 합니다(그래서 CI는 첫 PR부터
+그린이고 필수 체크가 교착되지 않습니다). 집계 잡 **`ci-success`** 가 브랜치 보호의 단일 **필수
+상태 체크**입니다. 각 패키지에 코드가 생길 때마다 해당 잡 안에 실제 build/test 단계를 추가하세요 —
+`ci-success`를 비활성화하지 마세요.
+
+`main` 브랜치 보호: `ci-success` 요구, PR 필수, 필수 승인 수 = 0(완전 자율 하에 에이전트가
+self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
+
+---
+
+## Releases
+
+Semantic Versioning. 페이즈 빌드 동안에는 1.0 이전(`0.x`)입니다. 의미 있는 경계(대략 페이즈
+종료 또는 출시 가능한 증분)에서 태깅합니다:
+```bash
+# update CHANGELOG.md (Keep a Changelog), commit on a branch, PR, merge, then:
+gh release create v0.X.0 --target main --title "v0.X.0 — <phase>" --notes-file <notes>
+```
+`CHANGELOG.md`(Unreleased → versioned)를 정본으로 유지하세요. 릴리스 노트는 여기와 병합된 PR
+제목에서 파생됩니다.
+
+---
+
+## Design
+
+시각 디자인 = Claude Design 핸드오프 번들(Object Design System). 로컬에서는
+`.design-reference/`(gitignore됨)에 있으며, 트래킹 이슈에 기록된 공유 URL에서 다시 가져올 수
+있습니다. 핵심 사실:
+- **Pretendard Std** 서체(9웨이트). 토큰은 Object DS의 `tokens/*.css`에 있습니다.
+- Swift Registry 앱 테마: **다크 기본 + 라이트 토글**, accent **`#F05138`**(Swift
+  오렌지) / `#FF6A4D`, status 컬러 blue/green/yellow/red, 1px 보더 카드, 약 8–14px 라운드.
+- **i18n: `ko`, `en`, `ja`**(한국어 주도). 테마 + 언어 토글은 공통 크롬(chrome)입니다.
+- 디자인을 Next.js/Tailwind로 충실히 재현하되, 프로토타입의 DSL을 그대로 복사하지 마세요.
+
+---
+
+## Conventions quick reference
+
+- **Commits/PR titles**: Conventional Commits. 스코프: `registry, core, api, worker, cli,
+  web, mcp, skills, infra, ci, docs, deps, release`.
+- **Branches**: `<type>/p<N>-<slug>`.
+- **Issues**: 모든 작업 단위는 이슈이고, 페이즈는 마일스톤이며, 고정된 `type:epic` 트래킹 이슈가
+  하나 있습니다. 라벨: `phase:0`…`phase:15`, `area:*`, `type:*`, `blocked`, `good-first-step`.
+- **Never commit**: 시크릿, `.env`, 인증서/키, 로컬 도구 디렉터리, 디자인 번들.
+- **Security product mindset**: 로그에 시크릿 금지, 저장 시 토큰 해시, 불변(immutable)
+  아티팩트, Zip Slip / zip-bomb / SSRF / path-traversal 방어 — SECURITY.md와 명세를 참고하세요.

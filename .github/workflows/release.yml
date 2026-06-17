@@ -1,0 +1,61 @@
+name: Release
+
+# v1.2.3 형태의 태그 푸시 또는 수동 실행에서 동작한다.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+# Release 생성을 위해 contents 쓰기 권한이 필요하다.
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version and changelog section
+        id: changelog
+        run: |
+          # 태그(v1.2.3)에서 'v'를 제거해 버전(1.2.3)을 얻는다.
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          # CHANGELOG.md 에서 해당 버전 섹션만 추출해 릴리스 노트 파일로 저장한다.
+          # 형식 가정: '## [1.2.3]' 또는 '## 1.2.3' 헤더로 시작하고 다음 '## ' 헤더 전까지가 한 섹션.
+          # TODO: CHANGELOG 형식이 확정되면 추출 규칙을 정교화한다.
+          notes_file="release-notes.md"
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="$version" '
+              # 버전 헤더(## ... ver ...)를 만나면 수집 시작
+              /^## / {
+                if (collecting) { exit }
+                if (index($0, ver) > 0) { collecting = 1; next }
+              }
+              collecting { print }
+            ' CHANGELOG.md > "$notes_file"
+            if [ ! -s "$notes_file" ]; then
+              echo "CHANGELOG.md 에서 $version 섹션을 찾지 못했습니다. 기본 노트를 사용합니다."
+              echo "Release $tag" > "$notes_file"
+            fi
+          else
+            echo "CHANGELOG.md 가 없습니다. 기본 노트를 사용합니다."
+            echo "Release $tag" > "$notes_file"
+          fi
+          echo "notes_file=$notes_file" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.changelog.outputs.tag }}
+          name: ${{ steps.changelog.outputs.tag }}
+          body_path: ${{ steps.changelog.outputs.notes_file }}
+          # 프리 1.0(0.x)은 prerelease로 표시하는 정책을 추후 도입할 수 있다.
+          # TODO: 0.x 버전 자동 prerelease 플래그 처리.
+          draft: false
+          prerelease: false
