@@ -34,7 +34,8 @@ jobs:
           fi
           rc=0
           for f in "${files[@]}"; do
-            case "$f" in .git/*) continue ;; esac
+            # .git, 그리고 Helm 템플릿({{ }} 제어블록이라 raw YAML이 아님)은 검증에서 제외한다.
+            case "$f" in .git/*|infra/helm/*/templates/*) continue ;; esac
             echo "checking $f"
             python -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" "$f" || rc=1
           done

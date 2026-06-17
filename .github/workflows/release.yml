@@ -24,7 +24,9 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           # 엄격한 SemVer( 'v' 접두 + MAJOR.MINOR.PATCH[-prerelease][+build] )만 허용한다.
           # push 트리거 glob('v*.*.*')는 느슨하고 수동 실행은 임의 태그가 들어올 수 있으므로 여기서 강제한다.
-          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+          # 공식 SemVer 정규식을 ERE로 옮긴 것(각 prerelease/build 식별자를 개별 검증).
+          # leading-zero 숫자 식별자(v1.2.3-01)나 빈 식별자(alpha..1, +meta..data)를 거부한다.
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
           if [[ ! "$tag" =~ $semver ]]; then
             echo "::error::'$tag' 는 릴리스용 SemVer 태그(vMAJOR.MINOR.PATCH...)가 아닙니다. 릴리스를 중단합니다."
             exit 1
@@ -61,6 +63,6 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           body_path: ${{ steps.changelog.outputs.notes_file }}
-          # 프리-1.0 정책: v0.* 태그는 prerelease 로 표시한다.
-          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+          # 프리-1.0 정책(v0.*)이거나 prerelease 세그먼트('-' 포함, 예: v1.0.0-rc.1)이면 prerelease 로 표시한다.
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') || contains(github.ref_name, '-') }}
           draft: false
