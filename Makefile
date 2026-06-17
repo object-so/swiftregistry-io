@@ -59,12 +59,17 @@ test: ## Run all test suites that exist
 lint: ## Lint/format-check across packages
 	@if [ -f web/package.json ]; then cd web && pnpm run --if-present lint; fi
 	@if [ -f mcp/package.json ]; then cd mcp && pnpm run --if-present lint; fi
-	@command -v swiftformat >/dev/null 2>&1 && [ -d server ] && swiftformat --lint server || true
+	@if command -v swiftformat >/dev/null 2>&1; then \
+		if [ -d server ]; then swiftformat --lint server; fi; \
+	else echo "→ swiftformat 미설치 — skip"; fi
 
 .PHONY: fmt
 fmt: ## Auto-format code
-	@command -v swiftformat >/dev/null 2>&1 && [ -d server ] && swiftformat server || true
+	@if command -v swiftformat >/dev/null 2>&1; then \
+		if [ -d server ]; then swiftformat server; fi; \
+	else echo "→ swiftformat 미설치 — skip"; fi
 	@if [ -f web/package.json ]; then cd web && pnpm run --if-present format; fi
+	@if [ -f mcp/package.json ]; then cd mcp && pnpm run --if-present format; fi
 
 ##@ Contracts & ops
 .PHONY: openapi
