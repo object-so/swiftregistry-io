@@ -13,7 +13,8 @@ public final class Release: Model, @unchecked Sendable {
     @Parent(key: "package_id")
     public var package: Package
 
-    /// SemVer 정규형 문자열(예: `1.2.3`, `1.2.3-rc.1`).
+    /// SemVer **precedence 정규형** 문자열(build 메타데이터 제외, 예: `1.2.3`, `1.2.3-rc.1`).
+    /// build만 다른 버전은 동일 릴리스이므로 유니크 키가 이를 하나로 본다.
     @Field(key: "version")
     public var version: String
 
@@ -30,7 +31,7 @@ public final class Release: Model, @unchecked Sendable {
     public init(id: UUID? = nil, packageID: Package.IDValue, version: SemanticVersion, isYanked: Bool = false) {
         self.id = id
         self.$package.id = packageID
-        self.version = version.description
+        self.version = version.precedenceDescription
         self.isYanked = isYanked
     }
 }

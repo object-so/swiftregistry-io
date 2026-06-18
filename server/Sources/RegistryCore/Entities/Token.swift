@@ -38,6 +38,9 @@ public final class Token: Model, @unchecked Sendable {
 
     public init() {}
 
+    /// 토큰을 생성한다. **조직 또는 사용자 중 최소 하나의 소유자**가 있어야 한다(테넌트/주체 경계 없는
+    /// 토큰을 막는다).
+    /// - Throws: 소유자가 없으면 ``TokenError/ownerRequired``.
     public init(
         id: UUID? = nil,
         organizationID: Organization.IDValue? = nil,
@@ -46,7 +49,10 @@ public final class Token: Model, @unchecked Sendable {
         tokenHash: String,
         scopes: [TokenScope],
         expiresAt: Date? = nil
-    ) {
+    ) throws {
+        guard organizationID != nil || userID != nil else {
+            throw TokenError.ownerRequired
+        }
         self.id = id
         self.$organization.id = organizationID
         self.$user.id = userID
@@ -64,6 +70,19 @@ public final class Token: Model, @unchecked Sendable {
 
     private static func encode(_ scopes: [TokenScope]) -> String {
         scopes.map(\.rawValue).joined(separator: ",")
+    }
+}
+
+/// ``Token`` 구성 실패 사유.
+public enum TokenError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// 조직·사용자 소유자가 모두 없음(테넌트/주체 경계 없는 토큰 금지).
+    case ownerRequired
+
+    public var description: String {
+        switch self {
+        case .ownerRequired:
+            return "토큰에는 조직 또는 사용자 소유자가 최소 하나 필요합니다."
+        }
     }
 }
 

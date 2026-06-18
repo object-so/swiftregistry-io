@@ -31,18 +31,42 @@ public final class MirrorProfile: Model, @unchecked Sendable {
 
     public init() {}
 
+    /// 미러 프로필을 생성한다. upstream URL에 **자격증명(userinfo)** 이 있으면 거부한다 — 토큰/비밀번호가
+    /// 1차 DB·백업·덤프에 평문으로 새지 않게 한다(자격증명은 별도 시크릿 저장소에 둔다).
+    /// - Throws: 자격증명이 포함되면 ``MirrorProfileError/credentialsNotAllowed``.
     public init(
         id: UUID? = nil,
         organizationID: Organization.IDValue,
         name: String,
         kind: MirrorKind,
         upstreamURL: String
-    ) {
+    ) throws {
+        guard !Self.containsCredentials(upstreamURL) else {
+            throw MirrorProfileError.credentialsNotAllowed
+        }
         self.id = id
         self.$organization.id = organizationID
         self.name = name
         self.kind = kind
         self.upstreamURL = upstreamURL
+    }
+
+    /// upstream URL이 자격증명(userinfo)을 담고 있는가. password는 모든 스킴에서, http/https userinfo는
+    /// 토큰일 수 있어 거부 대상으로 본다(ssh의 `git@`처럼 user만 있는 건 허용).
+    static func containsCredentials(_ urlString: String) -> Bool {
+        if let components = URLComponents(string: urlString) {
+            if components.password != nil { return true }
+            if let scheme = components.scheme?.lowercased(),
+               scheme == "http" || scheme == "https", components.user != nil {
+                return true
+            }
+            return false
+        }
+        // 파싱 불가(scp 유사 `[user[:pass]@]host:path`): authority의 `user:pass@` 패턴만 자격증명으로 본다.
+        guard let at = urlString.firstIndex(of: "@") else { return false }
+        let authority = urlString[..<at]
+        let afterScheme = authority.range(of: "://").map { authority[$0.upperBound...] } ?? authority[...]
+        return afterScheme.contains(":")
     }
 }
 
@@ -65,5 +89,18 @@ public struct CreateMirrorProfile: AsyncMigration {
 
     public func revert(on database: any Database) async throws {
         try await database.schema(MirrorProfile.schema).delete()
+    }
+}
+
+/// ``MirrorProfile`` 구성 실패 사유.
+public enum MirrorProfileError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// upstream URL에 자격증명(userinfo)이 포함됨.
+    case credentialsNotAllowed
+
+    public var description: String {
+        switch self {
+        case .credentialsNotAllowed:
+            return "미러 upstream URL에 자격증명(userinfo)을 포함할 수 없습니다. 시크릿은 별도로 저장하세요."
+        }
     }
 }

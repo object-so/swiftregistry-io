@@ -27,14 +27,50 @@ struct EntityTests {
         #expect(mapping.canonicalURL == "https://github.com/apple/swift-nio")
     }
 
-    @Test("토큰 scope는 raw 문자열로 인코딩·디코딩 라운드트립한다")
-    func tokenScopesRoundTrip() {
-        let token = Token(name: "ci", tokenHash: "deadbeef", scopes: [.read, .write])
+    @Test("릴리스는 build 메타데이터를 제외한 precedence 정규형을 저장한다")
+    func releaseStoresPrecedenceVersion() throws {
+        let packageID = UUID()
+        let ios = Release(packageID: packageID, version: try SemanticVersion("1.0.0+ios"))
+        let linux = Release(packageID: packageID, version: try SemanticVersion("1.0.0+linux"))
+        // build만 다른 버전은 같은 정규형 → 유니크 키가 동일 릴리스로 본다.
+        #expect(ios.version == "1.0.0")
+        #expect(linux.version == "1.0.0")
+        #expect(try Release(packageID: packageID, version: try SemanticVersion("1.2.3-rc.1+abc")).version == "1.2.3-rc.1")
+    }
+
+    @Test("토큰 scope 라운드트립 + 소유자(조직/사용자) 필수")
+    func tokenScopesAndOwner() throws {
+        let token = try Token(userID: UUID(), name: "ci", tokenHash: "deadbeef", scopes: [.read, .write])
         #expect(token.scopesRaw == "read,write")
         #expect(token.scopes == [.read, .write])
         token.scopes = [.admin]
         #expect(token.scopesRaw == "admin")
-        #expect(token.scopes == [.admin])
+        // 소유자 없는 토큰은 거부.
+        #expect(throws: TokenError.self) {
+            _ = try Token(name: "orphan", tokenHash: "x", scopes: [.admin])
+        }
+    }
+
+    @Test("미러 upstream URL의 자격증명을 거부한다")
+    func mirrorRejectsCredentials() throws {
+        let orgID = UUID()
+        let ok = try MirrorProfile(organizationID: orgID, name: "jfrog", kind: .registry,
+                                   upstreamURL: "https://artifacts.example.com/repo")
+        #expect(ok.upstreamURL == "https://artifacts.example.com/repo")
+        // git@ (user만, ssh) 은 허용.
+        #expect(throws: Never.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "git", kind: .git,
+                                  upstreamURL: "git@github.com:apple/swift-nio.git")
+        }
+        // 토큰/비밀번호는 거부.
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "tok", kind: .registry,
+                                  upstreamURL: "https://token@artifacts.example.com/repo")
+        }
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "pw", kind: .git,
+                                  upstreamURL: "ssh://user:secret@host/org/repo")
+        }
     }
 
     @Test("스키마 이름이 안정적이다")
