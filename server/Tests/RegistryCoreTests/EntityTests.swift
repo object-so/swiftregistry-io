@@ -86,10 +86,24 @@ struct EntityTests {
         #expect(throws: AuditEventError.self) {
             _ = try AuditEvent(actorID: UUID(), action: "x", subject: "y")
         }
+        // 빈/공백 라벨도 거부(귀속 보존 불가).
+        #expect(throws: AuditEventError.self) {
+            _ = try AuditEvent(organizationID: UUID(), organizationLabel: "   ", action: "x", subject: "y")
+        }
         // ID 없이 라벨만(또는 둘 다 없음)은 허용.
         #expect(throws: Never.self) {
             _ = try AuditEvent(action: "system.boot", subject: "-")
         }
+    }
+
+    @Test("조직 slug는 검증되고 소문자 정규형으로 저장된다")
+    func organizationSlug() throws {
+        let org = try Organization(name: "Acme Inc", slug: "Acme")
+        #expect(org.slug == "acme")
+        #expect(org.name == "Acme Inc")
+        #expect(throws: OrganizationError.self) { _ = try Organization(name: "x", slug: "-bad") }
+        #expect(throws: OrganizationError.self) { _ = try Organization(name: "x", slug: "has space") }
+        #expect(throws: OrganizationError.self) { _ = try Organization(name: "x", slug: "") }
     }
 
     @Test("미러 upstream URL의 자격증명을 거부한다")

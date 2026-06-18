@@ -53,10 +53,13 @@ public final class AuditEvent: Model, @unchecked Sendable {
         subject: String,
         detail: String? = nil
     ) throws {
-        if organizationID != nil && organizationLabel == nil {
+        func isBlank(_ value: String?) -> Bool {
+            (value?.trimmingCharacters(in: .whitespacesAndNewlines)).map(\.isEmpty) ?? true
+        }
+        if organizationID != nil && isBlank(organizationLabel) {
             throw AuditEventError.missingOrganizationLabel
         }
-        if actorID != nil && actorLabel == nil {
+        if actorID != nil && isBlank(actorLabel) {
             throw AuditEventError.missingActorLabel
         }
         self.id = id
@@ -110,8 +113,8 @@ public struct CreateAuditEvent: AsyncMigration {
                 ALTER TABLE audit_events
                 ADD CONSTRAINT audit_label_with_fk
                 CHECK (
-                    (organization_id IS NULL OR organization_label IS NOT NULL)
-                    AND (actor_user_id IS NULL OR actor_label IS NOT NULL)
+                    (organization_id IS NULL OR (organization_label IS NOT NULL AND length(btrim(organization_label)) > 0))
+                    AND (actor_user_id IS NULL OR (actor_label IS NOT NULL AND length(btrim(actor_label)) > 0))
                 )
                 """).run()
         }

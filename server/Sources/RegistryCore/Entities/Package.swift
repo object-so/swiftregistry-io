@@ -47,12 +47,13 @@ public struct CreatePackage: AsyncMigration {
             .unique(on: "scope_id", "name")
             .create()
 
-        // 정규화(소문자) 강제: unique(scope,name)과 결합해 스코프 내 대소문자 무시 유일성 보장.
+        // SE-0292 패키지 이름 문법을 DB가 강제한다(소문자 alnum 시작, 하이픈·언더스코어 선두·말미·연속
+        // 금지, 1–100자). 소문자만 허용하므로 unique(scope,name)과 결합해 대소문자 무시 유일성도 보장.
         if let sql = database as? any SQLDatabase {
             try await sql.raw("""
                 ALTER TABLE packages
-                ADD CONSTRAINT package_name_lowercased
-                CHECK (name = lower(name))
+                ADD CONSTRAINT package_name_grammar
+                CHECK (name ~ '^[a-z0-9]([-_]?[a-z0-9])*$' AND length(name) <= 100)
                 """).run()
         }
     }

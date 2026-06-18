@@ -59,6 +59,9 @@ public struct CreateRepositoryMapping: AsyncMigration {
                     AND canonical_url = lower(canonical_url)
                     AND canonical_url NOT LIKE '%.git'
                     AND canonical_url NOT LIKE '%@%'
+                    AND canonical_url NOT LIKE '%/'
+                    AND canonical_url NOT LIKE '%?%'
+                    AND canonical_url NOT LIKE '%#%'
                 )
                 """).run()
         }

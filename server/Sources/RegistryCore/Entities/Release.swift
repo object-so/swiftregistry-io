@@ -51,18 +51,47 @@ public struct CreateRelease: AsyncMigration {
             .unique(on: "package_id", "version")
             .create()
 
-        // 저장 버전은 precedence 정규형이어야 한다(build 메타데이터 금지). raw SQL/빈 init이
-        // 1.0.0+ios·1.0.0+linux를 별개 행으로 넣어 유니크 제약을 우회하는 것을 막는다.
+        // 저장 버전은 **SemVer precedence 정규형**이어야 한다(선행 0 없는 major.minor.patch, 선택
+        // prerelease, build 메타데이터 금지). raw SQL/빈 init이 `01.0.0`·`1.0`·`1.0.0+ios` 등
+        // 비정규형을 넣어 유니크 제약/해석을 우회하는 것을 막는다.
         if let sql = database as? any SQLDatabase {
             try await sql.raw("""
                 ALTER TABLE releases
-                ADD CONSTRAINT release_version_no_build
-                CHECK (version NOT LIKE '%+%')
+                ADD CONSTRAINT release_version_precedence
+                CHECK (version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$')
                 """).run()
         }
     }
 
     public func revert(on database: any Database) async throws {
         try await database.schema(Release.schema).delete()
+    }
+}
+
+/// 발행된 릴리스의 정체성(version·package)을 불변으로 강제하는 미들웨어. yanking 등 다른 필드
+/// 업데이트는 허용하되, 기존 릴리스의 version/package_id 변경(재키잉)은 거부한다.
+public struct ReleaseMiddleware: AsyncModelMiddleware {
+    public init() {}
+
+    public func update(model: Release, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        if let id = model.id, let existing = try await Release.find(id, on: db) {
+            guard existing.version == model.version, existing.$package.id == model.$package.id else {
+                throw ReleaseError.identityImmutable
+            }
+        }
+        try await next.update(model, on: db)
+    }
+}
+
+/// ``Release`` 불변식 위반 사유.
+public enum ReleaseError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// 발행된 릴리스의 version/package는 변경할 수 없다.
+    case identityImmutable
+
+    public var description: String {
+        switch self {
+        case .identityImmutable:
+            return "발행된 릴리스의 version·package는 변경할 수 없습니다(불변)."
+        }
     }
 }

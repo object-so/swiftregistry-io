@@ -127,6 +127,13 @@ public struct CreateToken: AsyncMigration {
                 ADD CONSTRAINT token_hash_sha256
                 CHECK (token_hash ~ '^[0-9a-f]{64}$')
                 """).run()
+            // scope는 알려진 값(read/write/admin)의 콤마 목록이어야 한다(빈 목록 허용). 알 수 없는
+            // scope가 저장돼 getter가 조용히 권한을 바꾸는 것을 막는다.
+            try await sql.raw("""
+                ALTER TABLE tokens
+                ADD CONSTRAINT token_scopes_known
+                CHECK (scopes ~ '^(|(read|write|admin)(,(read|write|admin))*)$')
+                """).run()
         }
     }
 

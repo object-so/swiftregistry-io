@@ -109,6 +109,7 @@ public struct CreateMirrorProfile: AsyncMigration {
                     AND upstream_url NOT LIKE '%#%'
                     AND upstream_url !~ '://[^/@]*:[^/@]*@'
                     AND upstream_url !~ '^[^/@]*:[^/@]*@'
+                    AND upstream_url !~* '^https?://[^/@]+@'
                 )
                 """).run()
         }

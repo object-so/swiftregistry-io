@@ -41,6 +41,7 @@ public func configure(_ app: Application) async throws {
     // - 감사 이벤트 append-only(수정/삭제 금지), 아티팩트 불변(수정 금지)
     app.databases.middleware.use(MirrorProfileMiddleware(), on: .psql)
     app.databases.middleware.use(RepositoryMappingMiddleware(), on: .psql)
+    app.databases.middleware.use(ReleaseMiddleware(), on: .psql)
     app.databases.middleware.use(ImmutableModelMiddleware<AuditEvent>(allowDelete: false), on: .psql)
     app.databases.middleware.use(ImmutableModelMiddleware<Artifact>(allowDelete: true), on: .psql)
 

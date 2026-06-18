@@ -47,12 +47,13 @@ public struct CreatePackageScope: AsyncMigration {
             .unique(on: "name")
             .create()
 
-        // 정규화(소문자) 강제: unique(name)과 결합해 대소문자 무시 유일성을 보장한다(Mona/mona 공존 방지).
+        // SE-0292 스코프 문법을 DB가 강제한다(소문자 alnum 시작, 하이픈 선두·말미·연속 금지, 1–39자).
+        // 소문자만 허용하므로 unique(name)과 결합해 대소문자 무시 유일성도 보장(Mona/mona 공존 방지).
         if let sql = database as? any SQLDatabase {
             try await sql.raw("""
                 ALTER TABLE scopes
-                ADD CONSTRAINT scope_name_lowercased
-                CHECK (name = lower(name))
+                ADD CONSTRAINT scope_name_grammar
+                CHECK (name ~ '^[a-z0-9](-?[a-z0-9])*$' AND length(name) <= 39)
                 """).run()
         }
     }
