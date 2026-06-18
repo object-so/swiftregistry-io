@@ -80,11 +80,21 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
 
         // 경로는 **unreserved** 퍼센트 이스케이프만 디코드한다. 완전 디코드(`components.path`)는
         // reserved(`%3F`→`?` 등)를 풀어 정규형이 입력과 다른 경로를 가리키게 만든다.
-        var path = decodeUnreservedPercentEscapes(components.percentEncodedPath).lowercased()
-        path = stripTrailingSlashes(path)
-        if path.hasSuffix(".git") { path.removeLast(4) }
+        // 인코딩된 경로 구분자(%2F/%5C)는 거부한다. clone 클라이언트가 이를 슬래시로 디코드하면
+        // 정규형이 검증한 경로와 다른 저장소로 순회될 수 있다(.. 검사도 우회).
+        let encodedPath = components.percentEncodedPath.lowercased()
+        guard !encodedPath.contains("%2f"), !encodedPath.contains("%5c") else {
+            throw RepositoryURLError.missingPath(safe)
+        }
+        let decodedPath = decodeUnreservedPercentEscapes(components.percentEncodedPath).lowercased()
+        var segments = decodedPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        // `.git`은 **마지막 세그먼트의 이름 일부일 때만** 제거한다('repo.git'→'repo'). 단독 `/.git`
+        // 세그먼트는 self-hosted Git에서 다른 clone 엔드포인트일 수 있어 거부한다.
+        if let last = segments.last {
+            if last == ".git" { throw RepositoryURLError.missingPath(safe) }
+            if last.hasSuffix(".git") { segments[segments.count - 1] = String(last.dropLast(4)) }
+        }
         // owner/repo 형태(2개 이상 비어 있지 않은 세그먼트)를 요구한다.
-        let segments = path.split(separator: "/", omittingEmptySubsequences: true)
         guard segments.count >= 2 else {
             throw RepositoryURLError.missingPath(safe)
         }
@@ -226,9 +236,13 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
             return !inner.isEmpty && inner.allSatisfy { $0.isHexDigit || $0 == ":" || $0 == "." }
         }
         guard !host.isEmpty else { return false }
-        return host.allSatisfy {
+        let charsetOK = host.allSatisfy {
             ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" || $0 == "."
         }
+        guard charsetOK else { return false }
+        // DNS 라벨 검증: 빈 라벨(`.`·`github..com`·선두/말미 점) 금지, 라벨 선두·말미 하이픈 금지.
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        return labels.allSatisfy { !$0.isEmpty && $0.first != "-" && $0.last != "-" }
     }
 
     private static func isUnreserved(_ character: Character) -> Bool {
@@ -256,12 +270,6 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         let authority = slash.map { withoutQuery[..<$0] } ?? withoutQuery
         let rest = slash.map { withoutQuery[$0...] } ?? ""
         return "\(stripAuthority(authority))\(rest)"
-    }
-
-    private static func stripTrailingSlashes(_ value: String) -> String {
-        var result = value
-        while result.hasSuffix("/") { result.removeLast() }
-        return result
     }
 
     public init(from decoder: any Decoder) throws {

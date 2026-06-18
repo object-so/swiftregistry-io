@@ -173,6 +173,35 @@ struct RepositoryURLTests {
         #expect(throws: (any Error).self) { _ = try RepositoryURL("https://github.com%2fevil/org/repo") }
     }
 
+    @Test("유효하지 않은 DNS 라벨 host를 거부한다",
+          arguments: [
+            "https://./org/repo",
+            "https://github..com/org/repo",
+            "https://-github.com/org/repo",
+            "https://github-.com/org/repo",
+          ])
+    func rejectsInvalidDNSLabels(_ raw: String) {
+        #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("repo.git은 정규화하되 단독 /.git 세그먼트는 거부한다")
+    func handlesGitSuffix() throws {
+        #expect(try RepositoryURL("https://github.com/org/repo.git").canonical
+                == "https://github.com/org/repo")
+        #expect(throws: RepositoryURLError.self) {
+            _ = try RepositoryURL("https://git.example.com/org/repo/.git")
+        }
+    }
+
+    @Test("인코딩된 경로 구분자(%2F/%5C)는 거부한다",
+          arguments: [
+            "https://git.example.com/allowed/repo%2F..%2Fevil.git",
+            "https://github.com/org%5Crepo.git",
+          ])
+    func rejectsEncodedPathSeparators(_ raw: String) {
+        #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
+    }
+
     @Test("host·path가 없거나 빈 입력은 거부한다",
           arguments: ["", "   ", "https://github.com", "https://github.com/", "not a url"])
     func rejectsInvalid(_ raw: String) {

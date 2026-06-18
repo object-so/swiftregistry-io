@@ -118,7 +118,22 @@ public struct SemanticVersion: Hashable, Sendable, Codable, Comparable, CustomSt
         if lhs.major != rhs.major { return lhs.major < rhs.major }
         if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
         if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
-        return comparePrerelease(lhs.prerelease, rhs.prerelease) == .orderedAscending
+        let prereleaseOrder = comparePrerelease(lhs.prerelease, rhs.prerelease)
+        if prereleaseOrder != .orderedSame { return prereleaseOrder == .orderedAscending }
+        // 같은 SemVer 우선순위에서 build 메타데이터로 **결정적 타이브레이커**를 둔다. `==`가 build를
+        // 포함하므로(식별자 동등성), `<`에도 build 순서를 두어 Comparable 전순서 계약을 유지한다
+        // (그렇지 않으면 `1.0.0+ios`·`1.0.0+linux`가 `!=`이면서 어느 쪽도 `<`가 아니게 됨).
+        // 순수 SemVer 우선순위 동치는 ``hasSamePrecedence(as:)``로 제공한다.
+        return compareBuildMetadata(lhs.buildMetadata, rhs.buildMetadata) == .orderedAscending
+    }
+
+    /// build 메타데이터 식별자 목록의 결정적(전순서) 비교: 좌→우 사전식, 그다음 개수.
+    private static func compareBuildMetadata(_ lhs: [String], _ rhs: [String]) -> ComparisonResult {
+        for (left, right) in zip(lhs, rhs) where left != right {
+            return left < right ? .orderedAscending : .orderedDescending
+        }
+        if lhs.count == rhs.count { return .orderedSame }
+        return lhs.count < rhs.count ? .orderedAscending : .orderedDescending
     }
 
     /// build 메타데이터를 무시한 SemVer 우선순위 동치 여부.

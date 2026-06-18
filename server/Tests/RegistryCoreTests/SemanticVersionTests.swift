@@ -95,16 +95,18 @@ struct SemanticVersionTests {
         #expect(sorted.map(\.description) == ["0.9.9", "1.0.0-alpha", "1.0.0-beta", "1.0.0", "2.0.0"])
     }
 
-    @Test("build 메타데이터는 우선순위에선 무시하되 식별자(동등성)에는 포함한다")
+    @Test("build 메타데이터는 우선순위에선 무시하되 식별자(동등성·정렬)에는 포함한다")
     func buildMetadataInIdentityNotPrecedence() throws {
         let a = try SemanticVersion("1.0.0+ios")
         let b = try SemanticVersion("1.0.0+linux")
-        // 우선순위는 동일(빌드 무시).
-        #expect(!(a < b) && !(b < a))
+        // 순수 SemVer 우선순위는 동일(빌드 무시).
         #expect(a.hasSamePrecedence(as: b))
         // 그러나 서로 다른 릴리스 식별자 → Set/유니크 검사에서 분리.
         #expect(a != b)
         #expect(Set([a, b]).count == 2)
+        // Comparable 전순서 유지: 정확히 한 방향만 성립("ios" < "linux").
+        #expect((a < b) != (b < a))
+        #expect(a < b)
     }
 
     @Test("문자열로 Codable 라운드트립한다")
