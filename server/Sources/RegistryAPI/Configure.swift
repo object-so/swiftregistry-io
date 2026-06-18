@@ -35,6 +35,9 @@ public func configure(_ app: Application) async throws {
         app.redis.configuration = try RedisConfiguration(url: redisURL)
     }
 
+    // 모델 미들웨어: 모든 Fluent 저장 경로에서 미러 upstream URL 정책(자격증명/query 금지)을 강제한다.
+    app.databases.middleware.use(MirrorProfileMiddleware(), on: .psql)
+
     // 마이그레이션 등록(실행은 `swiftregistry migrate`). 부트스트랩 다음에 Phase 1 도메인 스키마를
     // 의존(FK) 순서대로 등록한다. 스키마/마이그레이션 정의는 RegistryCore가 소유한다.
     app.migrations.add(CreateBootstrap())

@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// 등록된 패키지 스코프(예: `mona`). 조직이 소유하며 레지스트리 전역에서 유일하다.
 /// 스코프 문자열은 ``Scope`` 값 타입으로 검증한 정규형(소문자)을 저장한다.
@@ -45,6 +46,15 @@ public struct CreatePackageScope: AsyncMigration {
             .field("updated_at", .datetime)
             .unique(on: "name")
             .create()
+
+        // 정규화(소문자) 강제: unique(name)과 결합해 대소문자 무시 유일성을 보장한다(Mona/mona 공존 방지).
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE scopes
+                ADD CONSTRAINT scope_name_lowercased
+                CHECK (name = lower(name))
+                """).run()
+        }
     }
 
     public func revert(on database: any Database) async throws {

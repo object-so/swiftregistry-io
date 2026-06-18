@@ -39,6 +39,9 @@ public final class AuditEvent: Model, @unchecked Sendable {
 
     public init() {}
 
+    /// 감사 이벤트를 생성한다. FK ID를 주면 **대응하는 비정규화 라벨도 함께** 주어야 한다 — 부모가
+    /// 삭제(setNull)된 뒤에도 귀속(누가/어느 테넌트)을 보존하기 위함.
+    /// - Throws: ID가 있는데 라벨이 없으면 ``AuditEventError``.
     public init(
         id: UUID? = nil,
         organizationID: Organization.IDValue? = nil,
@@ -48,7 +51,13 @@ public final class AuditEvent: Model, @unchecked Sendable {
         action: String,
         subject: String,
         detail: String? = nil
-    ) {
+    ) throws {
+        if organizationID != nil && organizationLabel == nil {
+            throw AuditEventError.missingOrganizationLabel
+        }
+        if actorID != nil && actorLabel == nil {
+            throw AuditEventError.missingActorLabel
+        }
         self.id = id
         self.$organization.id = organizationID
         self.organizationLabel = organizationLabel
@@ -57,6 +66,23 @@ public final class AuditEvent: Model, @unchecked Sendable {
         self.action = action
         self.subject = subject
         self.detail = detail
+    }
+}
+
+/// ``AuditEvent`` 구성 실패 사유.
+public enum AuditEventError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// organizationID가 있는데 organizationLabel이 없음(setNull 후 귀속 소실 방지).
+    case missingOrganizationLabel
+    /// actorID가 있는데 actorLabel이 없음.
+    case missingActorLabel
+
+    public var description: String {
+        switch self {
+        case .missingOrganizationLabel:
+            return "organizationID를 지정하면 organizationLabel(비정규화 귀속)도 함께 지정해야 합니다."
+        case .missingActorLabel:
+            return "actorID를 지정하면 actorLabel(비정규화 귀속)도 함께 지정해야 합니다."
+        }
     }
 }
 

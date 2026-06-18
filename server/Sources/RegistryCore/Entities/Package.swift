@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// 패키지. 스코프에 속하며 `(scope, name)` 으로 유일하다(= ``PackageIdentifier``).
 /// 이름은 ``PackageName`` 값 타입으로 검증한 정규형(소문자)을 저장한다.
@@ -45,6 +46,15 @@ public struct CreatePackage: AsyncMigration {
             .field("updated_at", .datetime)
             .unique(on: "scope_id", "name")
             .create()
+
+        // 정규화(소문자) 강제: unique(scope,name)과 결합해 스코프 내 대소문자 무시 유일성 보장.
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE packages
+                ADD CONSTRAINT package_name_lowercased
+                CHECK (name = lower(name))
+                """).run()
+        }
     }
 
     public func revert(on database: any Database) async throws {

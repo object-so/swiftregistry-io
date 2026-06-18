@@ -72,13 +72,24 @@ struct EntityTests {
         }
     }
 
-    @Test("감사 이벤트는 비정규화 라벨로 귀속을 보존한다")
-    func auditDenormalizedLabels() {
-        let event = AuditEvent(organizationLabel: "acme", actorLabel: "mona@example.com",
-                               action: "package.publish", subject: "acme.linkedlist")
+    @Test("감사 이벤트는 비정규화 라벨로 귀속을 보존하고, ID에는 라벨을 요구한다")
+    func auditDenormalizedLabels() throws {
+        let event = try AuditEvent(organizationID: UUID(), organizationLabel: "acme",
+                                   actorID: UUID(), actorLabel: "mona@example.com",
+                                   action: "package.publish", subject: "acme.linkedlist")
         #expect(event.organizationLabel == "acme")
         #expect(event.actorLabel == "mona@example.com")
-        #expect(event.action == "package.publish")
+        // ID를 주면 라벨도 필수(setNull 후 귀속 보존).
+        #expect(throws: AuditEventError.self) {
+            _ = try AuditEvent(organizationID: UUID(), action: "x", subject: "y")
+        }
+        #expect(throws: AuditEventError.self) {
+            _ = try AuditEvent(actorID: UUID(), action: "x", subject: "y")
+        }
+        // ID 없이 라벨만(또는 둘 다 없음)은 허용.
+        #expect(throws: Never.self) {
+            _ = try AuditEvent(action: "system.boot", subject: "-")
+        }
     }
 
     @Test("미러 upstream URL의 자격증명을 거부한다")
@@ -105,6 +116,11 @@ struct EntityTests {
         #expect(throws: MirrorProfileError.self) {
             _ = try MirrorProfile(organizationID: orgID, name: "q", kind: .registry,
                                   upstreamURL: "https://artifacts.example.com/repo?access_token=secret")
+        }
+        // 선행 공백으로 스킴 검사를 우회하려는 토큰 URL도 트림 후 거부.
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "ws", kind: .registry,
+                                  upstreamURL: " https://token@artifacts.example.com/repo")
         }
     }
 

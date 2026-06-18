@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// 조직의 업스트림 미러 설정(Git 또는 레지스트리 미러). `(organization, name)` 으로 유일.
 public final class MirrorProfile: Model, @unchecked Sendable {
@@ -41,18 +42,20 @@ public final class MirrorProfile: Model, @unchecked Sendable {
         kind: MirrorKind,
         upstreamURL: String
     ) throws {
-        guard !Self.containsCredentials(upstreamURL) else {
-            throw MirrorProfileError.credentialsNotAllowed
-        }
-        // query/fragment는 토큰을 실어 나를 수 있어 거부한다(`?access_token=...`).
-        guard !upstreamURL.contains("?"), !upstreamURL.contains("#") else {
-            throw MirrorProfileError.unexpectedComponent
-        }
+        // 선행/후행 공백을 먼저 제거한다(" https://..." 가 스킴 검사를 우회하는 것 방지).
+        let trimmed = upstreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        try Self.validateUpstreamURL(trimmed)
         self.id = id
         self.$organization.id = organizationID
         self.name = name
         self.kind = kind
-        self.upstreamURL = upstreamURL
+        self.upstreamURL = trimmed
+    }
+
+    /// upstream URL 정책 검증(자격증명·query/fragment 금지). 모든 저장 경로에서 공유한다(init + 미들웨어).
+    static func validateUpstreamURL(_ url: String) throws {
+        guard !containsCredentials(url) else { throw MirrorProfileError.credentialsNotAllowed }
+        guard !url.contains("?"), !url.contains("#") else { throw MirrorProfileError.unexpectedComponent }
     }
 
     /// upstream URL이 자격증명(userinfo)을 담고 있는가. **password(userinfo의 콜론)는 스킴·형식과
@@ -92,10 +95,40 @@ public struct CreateMirrorProfile: AsyncMigration {
             .field("updated_at", .datetime)
             .unique(on: "organization_id", "name")
             .create()
+
+        // raw SQL 경로 백스톱: query/fragment와 user:password@ 자격증명을 DB가 거부한다
+        // (http/https의 token-as-user는 init/미들웨어가 처리).
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE mirror_profiles
+                ADD CONSTRAINT mirror_upstream_no_secrets
+                CHECK (
+                    upstream_url NOT LIKE '%?%'
+                    AND upstream_url NOT LIKE '%#%'
+                    AND upstream_url !~ '://[^/@]*:[^/@]*@'
+                )
+                """).run()
+        }
     }
 
     public func revert(on database: any Database) async throws {
         try await database.schema(MirrorProfile.schema).delete()
+    }
+}
+
+/// 모든 Fluent 저장 경로(빈 init + `.save()`, seed/import 포함)에서 upstream URL 정책을 강제하는
+/// 미들웨어. throwing 편의 init을 우회하더라도 자격증명/query가 저장되지 않게 한다.
+public struct MirrorProfileMiddleware: AsyncModelMiddleware {
+    public init() {}
+
+    public func create(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        try MirrorProfile.validateUpstreamURL(model.upstreamURL)
+        try await next.create(model, on: db)
+    }
+
+    public func update(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        try MirrorProfile.validateUpstreamURL(model.upstreamURL)
+        try await next.update(model, on: db)
     }
 }
 
