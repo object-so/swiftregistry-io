@@ -91,6 +91,46 @@ struct RepositoryURLTests {
         #expect(encoded.conflicts(with: try RepositoryURL("https://github.com/apple/swift-nio")))
     }
 
+    @Test("scp 경로의 숫자 owner는 포트로 오인하지 않는다")
+    func preservesNumericScpOwner() throws {
+        let scp = try RepositoryURL("git@github.com:123/repo.git")
+        #expect(scp.canonical == "https://github.com/123/repo")
+        #expect(scp.conflicts(with: try RepositoryURL("ssh://git@github.com/123/repo.git")))
+    }
+
+    @Test("http/https URL의 비숫자 포트는 경로로 재작성하지 않고 거부한다")
+    func rejectsNonNumericPortOnHTTP() {
+        #expect(throws: (any Error).self) { _ = try RepositoryURL("https://github.com:bad/org/repo") }
+    }
+
+    @Test("경로의 reserved 퍼센트 이스케이프는 디코드하지 않고 보존한다")
+    func keepsReservedPercentEscapes() throws {
+        let url = try RepositoryURL("https://github.com/org/repo%3Ftoken.git")
+        #expect(!url.canonical.contains("?"))
+        #expect(url.canonical == "https://github.com/org/repo%3ftoken")
+    }
+
+    @Test("범위를 벗어난 포트는 거부한다")
+    func rejectsOutOfRangePort() {
+        #expect(throws: RepositoryURLError.self) {
+            _ = try RepositoryURL("https://git.example.com:999999999999/org/repo")
+        }
+    }
+
+    @Test("IPv6 host는 대괄호로 보존한다")
+    func preservesIPv6Host() throws {
+        #expect(try RepositoryURL("https://[2001:db8::1]/org/repo").canonical
+                == "https://[2001:db8::1]/org/repo")
+        #expect(try RepositoryURL("https://[2001:db8::1]:8443/org/repo").canonical
+                == "https://[2001:db8::1]:8443/org/repo")
+    }
+
+    @Test("owner/repo 2세그먼트 미만 경로는 거부한다",
+          arguments: ["https://github.com/org", "https://github.com/org/.git", "git@github.com:repo"])
+    func rejectsIncompletePath(_ raw: String) {
+        #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
+    }
+
     @Test("host·path가 없거나 빈 입력은 거부한다",
           arguments: ["", "   ", "https://github.com", "https://github.com/", "not a url"])
     func rejectsInvalid(_ raw: String) {

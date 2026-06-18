@@ -5,20 +5,21 @@ import Foundation
 /// 정규화 규칙(정본 — Phase 1 epic):
 /// - 지원 스킴: `https`·`http`·`ssh`·`git` 및 scp 유사 ssh(`git@host:owner/repo`). 그 외 스킴은 거부.
 /// - scp 유사/`ssh://`/`git://`/`http`를 모두 `https` 정규형으로 수렴.
-/// - `.git` 접미사 제거, userinfo(자격증명) 제거, 경로 퍼센트 이스케이프 디코드, host·path 소문자화,
-///   말미 슬래시 제거. **비표준 포트는 보존**(기본 포트만 생략).
+/// - `.git` 접미사 제거, 경로 unreserved 퍼센트 이스케이프 디코드(reserved는 유지), host·path 소문자화.
+/// - 경로는 **owner/repo** 2개 이상 세그먼트를 요구. **비표준 포트는 보존**(기본 포트만 생략).
+/// - IPv6 host는 대괄호로 유지.
 ///
 /// **보안:** 정규형은 userinfo를 제거하므로 토큰이 섞인 입력(`https://token@host/...`)도 토큰이
-/// 새지 않는다. password를 가진 URL은 거부한다. 원본 입력 문자열은 보관하지 않는다(누출 표면 제거).
+/// 새지 않으며, 에러 메시지의 입력 문자열도 userinfo를 제거(redact)한다. password를 가진 URL은 거부한다.
 ///
 /// 같은 정규형(`canonical`)을 가지면 **충돌**로 본다(서로 다른 표기를 한 저장소로 수렴, 유니크
 /// 제약으로 중복 등록 거부).
 public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertible {
-    /// 충돌 판정·유니크 제약에 쓰는 정규형 `https://host[:port]/path`.
+    /// 충돌 판정·유니크 제약에 쓰는 정규형 `https://host[:port]/owner/repo[/...]`.
     public let canonical: String
 
     /// 임의 저장소 URL 표기를 검증·정규화한다.
-    /// - Throws: 빈 문자열·파싱 불가·미지원 스킴·자격증명 포함·host/path 누락 시 ``RepositoryURLError``.
+    /// - Throws: 빈 문자열·파싱 불가·미지원 스킴·자격증명·포트 오류·host/경로 누락 시 ``RepositoryURLError``.
     public init(_ raw: String) throws {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw RepositoryURLError.empty }
@@ -44,96 +45,185 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
 
     // MARK: 정규화
 
-    /// 스킴별 기본 포트(정규형에서 생략).
     private static let defaultPorts: [String: Int] = ["https": 443, "http": 80, "ssh": 22, "git": 9418]
     private static let supportedSchemes: Set<String> = ["https", "http", "ssh", "git"]
 
     static func canonicalize(_ input: String) throws -> String {
+        // 에러 메시지에는 userinfo를 제거한 형태만 노출한다(토큰 누출 방지).
+        let safe = redactUserInfo(input)
         let prepared = rewriteScpLike(input)
 
         guard let components = URLComponents(string: prepared),
               let scheme = components.scheme?.lowercased() else {
-            throw RepositoryURLError.unparsable(input)
+            throw RepositoryURLError.unparsable(safe)
         }
         guard Self.supportedSchemes.contains(scheme) else {
-            throw RepositoryURLError.unsupportedScheme(input)
+            throw RepositoryURLError.unsupportedScheme(safe)
         }
         // password를 가진 URL은 자격증명 누출 위험이 있어 거부한다(ssh의 `git@`처럼 user만 있는 건 허용).
         guard components.password == nil else {
             throw RepositoryURLError.credentialsNotAllowed
         }
-        guard let host = components.host?.lowercased(), !host.isEmpty else {
-            throw RepositoryURLError.missingHost(input)
+        guard let rawHost = components.host, !rawHost.isEmpty else {
+            throw RepositoryURLError.missingHost(safe)
         }
+        let host = rawHost.lowercased()
 
-        // 경로는 **디코드된** 형태(`components.path`)를 쓴다. percentEncodedPath는 unreserved
-        // 이스케이프(`%2D`→`-`)를 남겨 동등한 URL이 다른 정규형을 갖게 한다.
-        var path = components.path.lowercased()
+        // 포트는 authority에서 직접 추출·검증한다(범위 초과/비숫자 포트는 거부).
+        let port = try resolvePort(prepared: prepared, safe: safe)
+
+        // 경로는 **unreserved** 퍼센트 이스케이프만 디코드한다. 완전 디코드(`components.path`)는
+        // reserved(`%3F`→`?` 등)를 풀어 정규형이 입력과 다른 경로를 가리키게 만든다.
+        var path = decodeUnreservedPercentEscapes(components.percentEncodedPath).lowercased()
         path = stripTrailingSlashes(path)
         if path.hasSuffix(".git") { path.removeLast(4) }
-        path = stripTrailingSlashes(path)
-        guard path.count > 1, path.hasPrefix("/") else {
-            throw RepositoryURLError.missingPath(input)
+        // owner/repo 형태(2개 이상 비어 있지 않은 세그먼트)를 요구한다.
+        let segments = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard segments.count >= 2 else {
+            throw RepositoryURLError.missingPath(safe)
         }
 
-        // 비표준 포트는 보존(엔터프라이즈 Git 서버 구분). 기본 포트만 생략.
-        var authority = host
-        if let port = components.port, port != Self.defaultPorts[scheme] {
+        // IPv6 리터럴 host는 대괄호로 감싼다(콜론이 포트와 혼동되지 않게). URLComponents.host는
+        // IPv6를 이미 대괄호로 반환하므로, 대괄호가 없을 때만 감싼다(이중 래핑 방지).
+        let hostAuthority = host.hasPrefix("[") ? host : (host.contains(":") ? "[\(host)]" : host)
+        var authority = hostAuthority
+        if let port, port != Self.defaultPorts[scheme] {
             authority += ":\(port)"
         }
 
-        return "https://\(authority)\(path)"
+        return "https://\(authority)/\(segments.joined(separator: "/"))"
     }
 
-    /// scp 유사 콜론(`[user@]host:owner/repo`)을 슬래시 경로로 바꿔 `URLComponents`가 파싱 가능하게 한다.
-    /// `scheme://[user@]host:owner/repo`(예: `ssh://git@github.com:mona/LinkedList.git`)도 처리한다.
-    /// 콜론 뒤가 숫자로만 이뤄지면 실제 포트로 보고 건드리지 않는다.
+    /// scp 유사 콜론(`[user@]host:owner/repo`)을 슬래시 경로로 바꿔 `URLComponents`가 파싱하게 한다.
+    /// **scp 재작성은 스킴 없는 입력과 `ssh://`에만 적용**한다. http/https/git URL의 콜론은 포트이므로
+    /// 건드리지 않는다(비숫자 포트는 후속 파싱에서 거부되게 둔다).
     private static func rewriteScpLike(_ raw: String) -> String {
         if let schemeRange = raw.range(of: "://") {
-            let scheme = raw[..<schemeRange.lowerBound]
+            let scheme = raw[..<schemeRange.lowerBound].lowercased()
             let afterScheme = String(raw[schemeRange.upperBound...])
-            if let rewritten = rewriteAuthorityColon(afterScheme) {
-                return "\(scheme)://\(rewritten)"
+            // ssh://는 scp 스타일 콜론 경로를 허용하되, 숫자 콜론은 실제 포트로 본다.
+            if scheme == "ssh", let rewritten = rewriteAuthorityColon(afterScheme, treatNumericAsPort: true) {
+                return "ssh://\(rewritten)"
             }
             return raw
         }
-        if let rewritten = rewriteAuthorityColon(raw) {
+        // 스킴 없음: scp 유사. scp 콜론은 항상 경로 구분자다(숫자 owner도 포트가 아님).
+        if let rewritten = rewriteAuthorityColon(raw, treatNumericAsPort: false) {
             return "ssh://\(rewritten)"
         }
         return "https://\(raw)"
     }
 
-    /// authority의 scp 콜론(`host:path`)을 `host/path`로 바꾼다. 콜론이 없거나 콜론 뒤가
-    /// 숫자(포트)면 `nil`(변경 없음)을 반환한다.
-    private static func rewriteAuthorityColon(_ value: String) -> String? {
+    /// authority의 scp 콜론(`host:path`)을 `host/path`로 바꾼다. 변경하지 않을 경우 `nil`.
+    /// - `treatNumericAsPort`: true면 콜론 뒤 전부 숫자일 때 실제 포트로 보고 재작성하지 않는다(ssh).
+    private static func rewriteAuthorityColon(_ value: String, treatNumericAsPort: Bool) -> String? {
         let slashIndex = value.firstIndex(of: "/")
         let authority = slashIndex.map { String(value[..<$0]) } ?? value
         let rest = slashIndex.map { String(value[$0...]) } ?? ""
 
-        // userinfo와 host를 분리한다. scp 콜론(`host:path`)은 host 부분에만 있으므로,
-        // userinfo의 `user:password` 콜론을 scp 콜론으로 오인하지 않게 마지막 `@` 뒤에서만 찾는다.
+        // userinfo와 host 분리. scp 콜론은 host에만 있으므로 user:password 콜론과 혼동하지 않게
+        // 마지막 `@` 뒤에서만 콜론을 찾는다.
         let userinfo: Substring
         let hostPart: Substring
         if let atIndex = authority.lastIndex(of: "@") {
-            userinfo = authority[...atIndex]  // 끝의 `@` 포함
+            userinfo = authority[...atIndex]
             hostPart = authority[authority.index(after: atIndex)...]
         } else {
             userinfo = ""
             hostPart = Substring(authority)
         }
+        // IPv6 대괄호 host는 콜론이 주소의 일부 → 재작성하지 않는다.
+        if hostPart.hasPrefix("[") { return nil }
 
         guard let colonIndex = hostPart.firstIndex(of: ":") else { return nil }
         let hostBeforeColon = hostPart[..<colonIndex]
         let afterColon = hostPart[hostPart.index(after: colonIndex)...]
-        // 콜론 뒤가 (비어 있지 않고) 전부 숫자면 실제 포트 → scp 아님.
-        if !afterColon.isEmpty && afterColon.allSatisfy({ $0.isASCII && $0.isNumber }) {
+        if treatNumericAsPort, !afterColon.isEmpty, afterColon.allSatisfy({ $0.isASCII && $0.isNumber }) {
             return nil
         }
-        // scp로 볼 근거가 있어야 한다(없으면 `scheme:opaque`로 보고 건드리지 않아 후속 파싱에서
-        // 거부되게 한다): userinfo 존재 · host에 점(도메인) · 경로 슬래시 존재.
+        // scp로 볼 근거: userinfo 존재 · host에 점(도메인) · 경로 슬래시.
         let looksLikeScp = !userinfo.isEmpty || hostBeforeColon.contains(".") || rest.hasPrefix("/")
         guard looksLikeScp else { return nil }
         return "\(userinfo)\(hostBeforeColon)/\(afterColon)\(rest)"
+    }
+
+    /// `prepared`의 authority에서 포트를 추출·검증한다. 포트가 없으면 `nil`,
+    /// 비숫자/범위 초과(1–65535)면 ``RepositoryURLError/invalidPort(_:)``.
+    private static func resolvePort(prepared: String, safe: String) throws -> Int? {
+        guard let schemeRange = prepared.range(of: "://") else { return nil }
+        let after = prepared[schemeRange.upperBound...]
+        let authority = after.prefix { $0 != "/" }
+        let hostPort: Substring = authority.lastIndex(of: "@").map {
+            authority[authority.index(after: $0)...]
+        } ?? authority
+
+        let portString: Substring?
+        if hostPort.hasPrefix("[") {
+            guard let close = hostPort.firstIndex(of: "]") else { throw RepositoryURLError.unparsable(safe) }
+            let afterClose = hostPort[hostPort.index(after: close)...]
+            portString = afterClose.hasPrefix(":") ? afterClose.dropFirst() : nil
+        } else if let colon = hostPort.firstIndex(of: ":") {
+            portString = hostPort[hostPort.index(after: colon)...]
+        } else {
+            portString = nil
+        }
+
+        guard let portString, !portString.isEmpty else { return nil }
+        guard let port = Int(portString), (1...65535).contains(port) else {
+            throw RepositoryURLError.invalidPort(safe)
+        }
+        return port
+    }
+
+    /// 경로의 **unreserved**(RFC 3986: ALPHA·DIGIT·`-`·`.`·`_`·`~`) 퍼센트 이스케이프만 디코드한다.
+    /// reserved 이스케이프는 대문자 16진수로 정규화해 그대로 둔다(정규형이 입력 경로 정체성을 유지).
+    private static func decodeUnreservedPercentEscapes(_ value: String) -> String {
+        let chars = Array(value)
+        var result = ""
+        var index = 0
+        while index < chars.count {
+            if chars[index] == "%", index + 2 < chars.count,
+               let high = chars[index + 1].hexDigitValue, let low = chars[index + 2].hexDigitValue {
+                let byte = high * 16 + low
+                let character = Character(UnicodeScalar(UInt8(byte)))
+                if isUnreserved(character) {
+                    result.append(character)
+                } else {
+                    result.append("%")
+                    result.append(String(format: "%02X", byte))
+                }
+                index += 3
+            } else {
+                result.append(chars[index])
+                index += 1
+            }
+        }
+        return result
+    }
+
+    private static func isUnreserved(_ character: Character) -> Bool {
+        guard character.isASCII else { return false }
+        return character.isLetter || character.isNumber
+            || character == "-" || character == "." || character == "_" || character == "~"
+    }
+
+    /// authority의 userinfo(`...@`)를 제거한 표시용 문자열(에러 메시지에서 자격증명 누출 방지).
+    private static func redactUserInfo(_ input: String) -> String {
+        func stripAuthority(_ authority: Substring) -> Substring {
+            authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
+        }
+        if let range = input.range(of: "://") {
+            let scheme = input[..<range.lowerBound]
+            let after = input[range.upperBound...]
+            let slash = after.firstIndex(of: "/")
+            let authority = slash.map { after[..<$0] } ?? after
+            let rest = slash.map { after[$0...] } ?? ""
+            return "\(scheme)://\(stripAuthority(authority))\(rest)"
+        }
+        let slash = input.firstIndex(of: "/")
+        let authority = slash.map { input[..<$0] } ?? input[...]
+        let rest = slash.map { input[$0...] } ?? ""
+        return "\(stripAuthority(authority))\(rest)"
     }
 
     private static func stripTrailingSlashes(_ value: String) -> String {
@@ -152,7 +242,7 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
     }
 }
 
-/// ``RepositoryURL`` 검증 실패 사유. 입력을 메시지에 포함하되 자격증명은 담지 않는다.
+/// ``RepositoryURL`` 검증 실패 사유. 입력을 메시지에 포함하되 자격증명(userinfo)은 제거한다.
 public enum RepositoryURLError: Error, Equatable, Sendable, CustomStringConvertible {
     case empty
     case unparsable(String)
@@ -160,7 +250,10 @@ public enum RepositoryURLError: Error, Equatable, Sendable, CustomStringConverti
     /// password를 가진 URL(자격증명 누출 위험).
     case credentialsNotAllowed
     case missingHost(String)
+    /// `owner/repo` 형태(2개 이상 세그먼트)가 아니다.
     case missingPath(String)
+    /// 포트가 숫자가 아니거나 1–65535 범위를 벗어났다.
+    case invalidPort(String)
 
     public var description: String {
         switch self {
@@ -175,7 +268,9 @@ public enum RepositoryURLError: Error, Equatable, Sendable, CustomStringConverti
         case .missingHost(let raw):
             return "저장소 URL에 host가 없습니다: '\(raw)'."
         case .missingPath(let raw):
-            return "저장소 URL에 경로(owner/repo)가 없습니다: '\(raw)'."
+            return "저장소 URL 경로가 owner/repo 형태가 아닙니다: '\(raw)'."
+        case .invalidPort(let raw):
+            return "저장소 URL 포트가 유효하지 않습니다(1–65535): '\(raw)'."
         }
     }
 }
