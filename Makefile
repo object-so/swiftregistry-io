@@ -17,14 +17,11 @@ help: ## Show this help
 ##@ Local development
 .PHONY: dev
 dev: ## Start the full local stack (postgres, redis, minio, mailpit, api, worker, web)
-	# --wait: 서비스 healthy + minio-init(버킷 생성) 완료까지 블록. 후속 seed/api가 버킷 누락에 부딪히지 않도록.
-	@if [ -f "$(COMPOSE_FILE)" ]; then $(COMPOSE) -f $(COMPOSE_FILE) up -d --build --wait --wait-timeout 180; \
-	else echo "→ $(COMPOSE_FILE) not present yet (Phase 0). See the Roadmap tracking issue."; fi
+	@scripts/dev-up.sh
 
 .PHONY: dev-down
-dev-down: ## Stop the local stack
-	@if [ -f "$(COMPOSE_FILE)" ]; then $(COMPOSE) -f $(COMPOSE_FILE) down; \
-	else echo "→ nothing to stop ($(COMPOSE_FILE) not present yet)."; fi
+dev-down: ## Stop the local stack (ARGS=-v 로 볼륨까지 삭제)
+	@scripts/dev-down.sh $(ARGS)
 
 .PHONY: logs
 logs: ## Tail local stack logs
