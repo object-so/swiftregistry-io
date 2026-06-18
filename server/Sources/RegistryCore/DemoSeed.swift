@@ -6,9 +6,6 @@ import FluentKit
 /// 아티팩트 콘텐츠의 객체 스토리지(S3/MinIO) 업로드는 Phase 1 범위 밖이다 — 여기서는 무결성
 /// 메타데이터(체크섬·크기·스토리지 키)만 채운다.
 public enum DemoSeed {
-    /// 빈 콘텐츠의 SHA-256(데모 아티팩트 placeholder — 실제 업로드 없음).
-    static let placeholderChecksum = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-
     public static func run(on database: any Database) async throws {
         try await database.transaction { db in
             let organization = try await findOrCreateOrganization(slug: "demo", name: "Demo Organization", on: db)
@@ -21,10 +18,11 @@ public enum DemoSeed {
             let package = try await findOrCreatePackage(try PackageName("example"), scopeID: try scope.requireID(), on: db)
             let packageID = try package.requireID()
 
-            let release = try await findOrCreateRelease(try SemanticVersion("1.0.0"), packageID: packageID, on: db)
-            try await ensureArtifact(releaseID: try release.requireID(), on: db)
+            _ = try await findOrCreateRelease(try SemanticVersion("1.0.0"), packageID: packageID, on: db)
             try await ensureRepositoryMapping(packageID: packageID,
                                               url: try RepositoryURL("https://github.com/demo/example"), on: db)
+            // 아티팩트는 시드하지 않는다: 실제 S3/MinIO 업로드가 없는 placeholder는 (release,kind) 유니크 +
+            // 불변 미들웨어 때문에 이후 실제 아카이브로 교체할 수 없어 데모 publish 실험을 막는다.
         }
     }
 
@@ -50,16 +48,22 @@ public enum DemoSeed {
     private static func ensureMembership(
         userID: User.IDValue, organizationID: Organization.IDValue, role: MembershipRole, on db: any Database
     ) async throws {
-        let existing = try await Membership.query(on: db)
+        if let existing = try await Membership.query(on: db)
             .filter(\.$user.$id == userID)
             .filter(\.$organization.$id == organizationID)
-            .first()
-        if existing != nil { return }
+            .first() {
+            guard existing.role == role else { throw DemoSeedError.membershipRoleConflict(existing.role) }
+            return
+        }
         try await Membership(userID: userID, organizationID: organizationID, role: role).create(on: db)
     }
 
     private static func findOrCreateScope(_ scope: Scope, organizationID: Organization.IDValue, on db: any Database) async throws -> PackageScope {
         if let existing = try await PackageScope.query(on: db).filter(\.$name == scope.value).first() {
+            // scope 이름은 전역 유일하므로, 다른 org가 이미 소유 중이면 교차 테넌트 시드를 막기 위해 실패한다.
+            guard existing.$organization.id == organizationID else {
+                throw DemoSeedError.scopeOwnedByAnotherOrganization(scope.value)
+            }
             return existing
         }
         let model = PackageScope(organizationID: organizationID, scope: scope)
@@ -91,25 +95,32 @@ public enum DemoSeed {
         return model
     }
 
-    private static func ensureArtifact(releaseID: Release.IDValue, on db: any Database) async throws {
-        let existing = try await Artifact.query(on: db)
-            .filter(\.$release.$id == releaseID)
-            .filter(\.$kind == ArtifactKind.sourceArchive)
-            .first()
-        if existing != nil { return }
-        let artifact = try Artifact(
-            releaseID: releaseID,
-            kind: .sourceArchive,
-            checksum: placeholderChecksum,
-            byteSize: 0,
-            storageKey: "demo/demo.example/1.0.0/source-archive.zip"
-        )
-        try await artifact.create(on: db)
-    }
-
     private static func ensureRepositoryMapping(packageID: Package.IDValue, url: RepositoryURL, on db: any Database) async throws {
-        let existing = try await RepositoryMapping.query(on: db).filter(\.$package.$id == packageID).first()
-        if existing != nil { return }
+        if let existing = try await RepositoryMapping.query(on: db).filter(\.$package.$id == packageID).first() {
+            // package당 매핑은 1개. 다른 정규형이 이미 있으면 약속된 URL을 못 만들므로 실패한다.
+            guard existing.canonicalURL == url.canonical else {
+                throw DemoSeedError.repositoryMappingConflict(existing: existing.canonicalURL, expected: url.canonical)
+            }
+            return
+        }
         try await RepositoryMapping(packageID: packageID, repositoryURL: url).create(on: db)
+    }
+}
+
+/// 데모 시드 충돌 사유(기존 데이터가 시드 가정과 어긋남 — 조용한 교차 테넌트 변경 대신 실패).
+public enum DemoSeedError: Error, Equatable, Sendable, CustomStringConvertible {
+    case scopeOwnedByAnotherOrganization(String)
+    case membershipRoleConflict(MembershipRole)
+    case repositoryMappingConflict(existing: String, expected: String)
+
+    public var description: String {
+        switch self {
+        case .scopeOwnedByAnotherOrganization(let name):
+            return "스코프 '\(name)'가 이미 다른 조직 소유입니다 — 데모 시드를 적용할 수 없습니다."
+        case .membershipRoleConflict(let role):
+            return "데모 사용자의 기존 멤버십 역할이 '\(role.rawValue)'라 owner 시드와 충돌합니다."
+        case .repositoryMappingConflict(let existing, let expected):
+            return "데모 패키지에 이미 다른 저장소 매핑('\(existing)')이 있어 '\(expected)' 시드와 충돌합니다."
+        }
     }
 }

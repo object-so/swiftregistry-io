@@ -86,6 +86,10 @@ struct Seed: AsyncParsableCommand {
 
     func run() async throws {
         try await withApplication(environment: env.environment) { app in
+            // 데모 데이터는 운영 DB를 오염시키므로 production에서는 거부한다(dev/test 전용).
+            guard app.environment != .production else {
+                throw ValidationError("seed는 production 환경에서 실행할 수 없습니다(데모 데이터 — dev/test 전용).")
+            }
             try await configure(app)
             try await app.autoMigrate()
             try await DemoSeed.run(on: app.db)

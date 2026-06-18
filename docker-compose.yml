@@ -109,9 +109,12 @@ services:
         condition: service_healthy
     restart: "no"
 
-  # 데모 데이터 시드(swiftregistry seed). 마이그레이션 적용 + 멱등 시드. `make seed`가 호출한다.
+  # 데모 데이터 시드(swiftregistry seed). 마이그레이션 적용 + 멱등 시드.
+  # `profiles`로 opt-in: 기본 `docker compose up`(make dev)에는 포함되지 않고, `make seed`가
+  # `docker compose run --rm seed`로만 기동한다(run은 대상 서비스의 profile을 자동 활성화).
   seed:
     image: swiftregistry-server:local
+    profiles: ["seed"]
     build:
       context: .
       dockerfile: infra/docker/server.Dockerfile
