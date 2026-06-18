@@ -114,10 +114,13 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         // IPv6를 이미 대괄호로 반환하므로, 대괄호가 없을 때만 감싼다(이중 래핑 방지).
         let hostAuthority = host.hasPrefix("[") ? host : (host.contains(":") ? "[\(host)]" : host)
         var authority = hostAuthority
-        // 정규형 스킴이 항상 https이므로, 원본 스킴의 기본 포트뿐 아니라 **https 기본 포트(443)** 도
-        // 생략한다(예: http://host:443 → https://host, https://host 와 충돌하게).
-        if let port, port != Self.defaultPorts[scheme], port != 443 {
-            authority += ":\(port)"
+        if let port {
+            // 포트 생략 조건: (1) 원본 스킴의 기본 포트, 또는 (2) http/https 입력의 443
+            //  — 이 경우만 https 정규화 후 443이 중복이다. ssh/git의 443(SSH-over-443 등)은
+            //  비표준 포트이므로 **보존**해 별개 엔드포인트가 충돌하지 않게 한다.
+            let redundant = port == Self.defaultPorts[scheme]
+                || (port == 443 && (scheme == "http" || scheme == "https"))
+            if !redundant { authority += ":\(port)" }
         }
 
         return "https://\(authority)/\(segments.joined(separator: "/"))"

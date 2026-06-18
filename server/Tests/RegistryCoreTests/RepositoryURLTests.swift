@@ -236,11 +236,16 @@ struct RepositoryURLTests {
         }
     }
 
-    @Test("https 변환 후 443 포트를 생략해 등가 URL이 충돌하게 한다")
-    func dropsRedundant443() throws {
+    @Test("http/https의 443은 생략하되 ssh/git의 443은 보존한다")
+    func handles443PerScheme() throws {
+        // http/https → 443은 중복 → 생략(등가 URL 충돌).
         let viaHTTP443 = try RepositoryURL("http://github.com:443/org/repo")
         #expect(viaHTTP443.canonical == "https://github.com/org/repo")
         #expect(viaHTTP443.conflicts(with: try RepositoryURL("https://github.com/org/repo")))
+        // ssh의 443(SSH-over-443)은 비표준 포트 → 보존, https 기본과 충돌하지 않음.
+        let sshOver443 = try RepositoryURL("ssh://git@example.com:443/org/repo")
+        #expect(sshOver443.canonical == "https://example.com:443/org/repo")
+        #expect(!sshOver443.conflicts(with: try RepositoryURL("https://example.com/org/repo")))
     }
 
     @Test("host·path가 없거나 빈 입력은 거부한다",
