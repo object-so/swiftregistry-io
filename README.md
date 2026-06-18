@@ -104,20 +104,19 @@ flowchart TB
 
 ## Quickstart (local)
 
-> **⚠️ Phase 0 진행 중:** 아직 `docker-compose.yml`과 `scripts/seed.sh`가 없어, 현재 `make dev`·`make seed`는
-> 실제 스택을 띄우지 않고 안내 메시지만 출력합니다(Makefile의 self-guard). 아래 흐름과 서비스 URL은
-> Phase 0의 Compose/seed 자산이 머지되면 동작합니다. 진행 상황은 마일스톤 *Phase 0* 와 epic #3 참고.
+> Docker가 실행 중이어야 합니다. `make dev`가 전체 스택을 빌드·기동하고 준비될 때까지 기다립니다
+> (첫 실행은 Swift 이미지 빌드로 수 분 소요). 포트가 다른 로컬 스택과 충돌하면 `.env`의 `*_PORT`로 회피하세요.
 
 ```bash
-cp .env.example .env       # fill values
-direnv allow               # loads env via .envrc
-make dev                   # postgres + redis + minio + mailpit + api + worker + web
-make seed                  # demo org, scopes, packages, releases
+cp .env.example .env       # 값 채우기
+direnv allow               # .envrc로 env 로드
+make dev                   # postgres + redis + minio + mailpit + api + worker + web (준비될 때까지 대기)
+make seed                  # DB 마이그레이션 적용 (데모 org/scope/package 시드는 Phase 1)
 ```
 
-이후 접속 주소: web은 `http://localhost:3000`, registry API는 `http://localhost:8080`,
-MinIO 콘솔은 `http://localhost:9001`, Mailpit은 `http://localhost:8025`. 전체 작업 목록은
-`make help`에서 확인할 수 있습니다.
+이후 접속 주소: web은 `http://localhost:3000`, registry API는 `http://localhost:8080`(`/healthz`·`/readyz`),
+MinIO 콘솔은 `http://localhost:9001`, Mailpit은 `http://localhost:8025`. 정리는 `make dev-down`(볼륨까지
+지우려면 `make dev-down ARGS=-v`). 전체 작업 목록은 `make help`에서 확인할 수 있습니다.
 
 ## CLI (preview)
 
