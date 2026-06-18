@@ -16,10 +16,22 @@ struct SwiftRegistryCLI: AsyncParsableCommand {
     )
 }
 
+/// serve/migrate 공통 옵션. `--env`/`--environment`는 SWIFTREGISTRY_ENV보다 우선한다.
+struct EnvironmentOptions: ParsableArguments {
+    // ArgumentParser.Option 으로 한정한다(Vapor/ConsoleKit에도 Option 타입이 있어 모호해지므로).
+    @ArgumentParser.Option(
+        name: [.customLong("environment"), .customLong("env"), .customShort("e")],
+        help: "실행 환경: development | production | testing. SWIFTREGISTRY_ENV보다 우선합니다."
+    )
+    var environment: String?
+}
+
 /// Vapor Application 을 구성해 실행/종료까지 안전하게 처리한다.
-/// arguments 를 고정해 Vapor 가 ArgumentParser 의 하위 명령 인자를 잘못 해석하지 않게 한다.
-private func withApplication(_ body: (Application) async throws -> Void) async throws {
-    let env = try makeEnvironment(commandName: "swiftregistry")
+private func withApplication(
+    environment explicit: String?,
+    _ body: (Application) async throws -> Void
+) async throws {
+    let env = try makeEnvironment(commandName: "swiftregistry", explicit: explicit)
     let app = try await Application.make(env)
     do {
         try await body(app)
@@ -36,8 +48,10 @@ struct Serve: AsyncParsableCommand {
         abstract: "Registry API 서버를 실행한다."
     )
 
+    @OptionGroup var env: EnvironmentOptions
+
     func run() async throws {
-        try await withApplication { app in
+        try await withApplication(environment: env.environment) { app in
             try await configure(app)
             try await app.execute()
         }
@@ -50,8 +64,10 @@ struct Migrate: AsyncParsableCommand {
         abstract: "데이터베이스 마이그레이션을 실행한다."
     )
 
+    @OptionGroup var env: EnvironmentOptions
+
     func run() async throws {
-        try await withApplication { app in
+        try await withApplication(environment: env.environment) { app in
             try await configure(app)
             try await app.autoMigrate()
             app.logger.notice("migrations applied")
