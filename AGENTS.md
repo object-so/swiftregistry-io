@@ -178,8 +178,9 @@ flowchart TD
 
   # (2) Codex가 '현재 head'를 리뷰했는지 — 리뷰 commit_id를 head SHA와 대조(--paginate로 전체 페이지).
   HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
-  gh api --paginate repos/{owner}/{repo}/pulls/<n>/reviews \
-    --jq "[.[]|select(.user.login==\"chatgpt-codex-connector[bot]\" and .commit_id==\"$HEAD\")]|length"  # >0 이면 리뷰됨
+  # --paginate는 페이지별로 출력하므로 --slurp로 전 페이지를 한 배열로 묶은 뒤 평탄화(.[][])해 카운트한다.
+  gh api --paginate --slurp repos/{owner}/{repo}/pulls/<n>/reviews \
+    --jq "[.[][]|select(.user.login==\"chatgpt-codex-connector[bot]\" and .commit_id==\"$HEAD\")]|length"  # >0 이면 리뷰됨
   # 또는 '이슈 없음' 신호: 현재 head에 대해 마지막으로 단 트리거 코멘트(id=$CID)에 Codex의 👍가 있는지.
   # 반응 작성자까지 chatgpt-codex-connector[bot] 로 확인한다(아무나 단 👍로 통과되지 않도록).
   gh api repos/{owner}/{repo}/issues/comments/$CID/reactions \
