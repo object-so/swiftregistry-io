@@ -17,7 +17,8 @@ help: ## Show this help
 ##@ Local development
 .PHONY: dev
 dev: ## Start the full local stack (postgres, redis, minio, mailpit, api, worker, web)
-	@if [ -f "$(COMPOSE_FILE)" ]; then $(COMPOSE) -f $(COMPOSE_FILE) up -d --build; \
+	# --wait: 서비스 healthy + minio-init(버킷 생성) 완료까지 블록. 후속 seed/api가 버킷 누락에 부딪히지 않도록.
+	@if [ -f "$(COMPOSE_FILE)" ]; then $(COMPOSE) -f $(COMPOSE_FILE) up -d --build --wait --wait-timeout 180; \
 	else echo "→ $(COMPOSE_FILE) not present yet (Phase 0). See the Roadmap tracking issue."; fi
 
 .PHONY: dev-down
