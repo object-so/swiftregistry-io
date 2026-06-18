@@ -70,6 +70,9 @@ struct EntityTests {
         #expect(throws: ArtifactError.self) {
             _ = try Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: checksum, byteSize: -1, storageKey: "k")
         }
+        #expect(throws: ArtifactError.self) {
+            _ = try Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: checksum, byteSize: 1, storageKey: "  ")
+        }
     }
 
     @Test("감사 이벤트는 비정규화 라벨로 귀속을 보존하고, ID에는 라벨을 요구한다")
@@ -139,6 +142,17 @@ struct EntityTests {
         // 빈/공백 upstream URL 거부.
         #expect(throws: MirrorProfileError.self) {
             _ = try MirrorProfile(organizationID: orgID, name: "empty", kind: .git, upstreamURL: "   ")
+        }
+        // 사용 불가 형식(not-a-url, file://) 거부.
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "bad", kind: .registry, upstreamURL: "not-a-url")
+        }
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "file", kind: .git, upstreamURL: "file:///tmp/repo")
+        }
+        // git:// token-only도 거부(ssh git@만 허용).
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "gittok", kind: .git, upstreamURL: "git://token@mirror.example.com/org/repo")
         }
     }
 

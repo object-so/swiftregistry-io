@@ -47,6 +47,9 @@ public final class Artifact: Model, @unchecked Sendable {
     ) throws {
         guard Integrity.isSHA256Hex(checksum) else { throw ArtifactError.invalidChecksum }
         guard byteSize >= 0 else { throw ArtifactError.negativeByteSize }
+        guard !storageKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ArtifactError.emptyStorageKey
+        }
         self.id = id
         self.$release.id = releaseID
         self.kind = kind
@@ -90,6 +93,12 @@ public struct CreateArtifact: AsyncMigration {
                 ADD CONSTRAINT artifact_kind_known
                 CHECK (kind IN ('source_archive', 'manifest', 'metadata'))
                 """).run()
+            // storage_key는 객체 스토리지 위치이므로 비어 있을 수 없다.
+            try await sql.raw("""
+                ALTER TABLE artifacts
+                ADD CONSTRAINT artifact_storage_key_present
+                CHECK (length(btrim(storage_key, E' \\t\\n\\r\\f\\v')) > 0)
+                """).run()
         }
     }
 
@@ -104,6 +113,8 @@ public enum ArtifactError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidChecksum
     /// byteSize가 음수.
     case negativeByteSize
+    /// storageKey가 비어 있음(객체 스토리지 위치 없음).
+    case emptyStorageKey
 
     public var description: String {
         switch self {
@@ -111,6 +122,8 @@ public enum ArtifactError: Error, Equatable, Sendable, CustomStringConvertible {
             return "아티팩트 checksum은 소문자 SHA-256 hex(64자)여야 합니다."
         case .negativeByteSize:
             return "아티팩트 byteSize는 음수일 수 없습니다."
+        case .emptyStorageKey:
+            return "아티팩트 storageKey는 비어 있을 수 없습니다."
         }
     }
 }

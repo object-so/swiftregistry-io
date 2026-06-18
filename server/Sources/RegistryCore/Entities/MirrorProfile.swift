@@ -57,8 +57,20 @@ public final class MirrorProfile: Model, @unchecked Sendable {
     static func validateUpstreamURL(_ url: String) throws {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MirrorProfileError.emptyUpstreamURL }
+        guard hasUsableForm(trimmed) else { throw MirrorProfileError.invalidUpstreamForm }
         guard !containsCredentials(trimmed) else { throw MirrorProfileError.credentialsNotAllowed }
         guard !trimmed.contains("?"), !trimmed.contains("#") else { throw MirrorProfileError.unexpectedComponent }
+    }
+
+    /// 사용 가능한 미러 upstream 형식인가: 허용 스킴(https/http/ssh/git)의 URL 또는 scp 형식
+    /// (`user@host:path`). `not-a-url`·`file://...` 등 미러 워커가 가져올 수 없는 값을 거부한다.
+    static func hasUsableForm(_ url: String) -> Bool {
+        if let range = url.range(of: "://") {
+            let scheme = url[..<range.lowerBound].lowercased()
+            return ["https", "http", "ssh", "git"].contains(scheme)
+        }
+        // 스킴 없음: scp 형식 `user@host:path`.
+        return url.range(of: #"^[^/@:]+@[^/@:]+:"#, options: .regularExpression) != nil
     }
 
     /// upstream URL이 자격증명(userinfo)을 담고 있는가. **password(userinfo의 콜론)는 스킴·형식과
@@ -74,12 +86,12 @@ public final class MirrorProfile: Model, @unchecked Sendable {
         let userinfo = authority[..<at]
         // password(콜론)는 어떤 스킴이든 거부.
         if userinfo.contains(":") { return true }
-        // http/https의 user-only(토큰 가능)도 거부.
+        // user-only userinfo: ssh(또는 스킴 없는 scp `git@host:path`)만 허용하고, 그 외 스킴
+        // (http/https/git 등)은 토큰일 수 있어 거부한다.
         if let schemeRange {
-            let scheme = urlString[..<schemeRange.lowerBound].lowercased()
-            if scheme == "http" || scheme == "https" { return true }
+            return urlString[..<schemeRange.lowerBound].lowercased() != "ssh"
         }
-        return false
+        return false  // 스킴 없음 = scp git@host:path → 허용
     }
 }
 
@@ -107,12 +119,13 @@ public struct CreateMirrorProfile: AsyncMigration {
                 ADD CONSTRAINT mirror_upstream_no_secrets
                 CHECK (
                     length(upstream_url) > 0
-                    AND upstream_url = btrim(upstream_url)
+                    AND upstream_url = btrim(upstream_url, E' \\t\\n\\r\\f\\v')
                     AND upstream_url NOT LIKE '%?%'
                     AND upstream_url NOT LIKE '%#%'
+                    AND (upstream_url ~* '^(https?|ssh|git)://' OR upstream_url ~ '^[^/@:]+@[^/@:]+:')
                     AND upstream_url !~ '://[^/@]*:[^/@]*@'
                     AND upstream_url !~ '^[^/@]*:[^/@]*@'
-                    AND upstream_url !~* '^https?://[^/@]+@'
+                    AND upstream_url !~* '^(https?|git)://[^/@]+@'
                 )
                 """).run()
             // kind는 String 컬럼이므로 알려진 값만 허용한다.
@@ -155,6 +168,8 @@ public enum MirrorProfileError: Error, Equatable, Sendable, CustomStringConverti
     case unexpectedComponent
     /// upstream URL이 비어 있음(엔드포인트 없음).
     case emptyUpstreamURL
+    /// 사용 가능한 형식이 아님(허용 스킴 https/http/ssh/git 또는 scp `user@host:path`가 아님).
+    case invalidUpstreamForm
 
     public var description: String {
         switch self {
@@ -164,6 +179,8 @@ public enum MirrorProfileError: Error, Equatable, Sendable, CustomStringConverti
             return "미러 upstream URL에 query/fragment를 포함할 수 없습니다(토큰 누출 방지)."
         case .emptyUpstreamURL:
             return "미러 upstream URL이 비어 있습니다."
+        case .invalidUpstreamForm:
+            return "미러 upstream URL 형식이 유효하지 않습니다(https/http/ssh/git 또는 scp git@host:path)."
         }
     }
 }
