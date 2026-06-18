@@ -1,5 +1,6 @@
 import ArgumentParser
 import Vapor
+import Fluent
 import RegistryAPI
 import RegistryCore
 
@@ -11,7 +12,7 @@ struct SwiftRegistryCLI: AsyncParsableCommand {
         commandName: "swiftregistry",
         abstract: "Swift Registry server CLI",
         version: SwiftRegistry.version,
-        subcommands: [Serve.self, Migrate.self],
+        subcommands: [Serve.self, Migrate.self, Seed.self],
         defaultSubcommand: Serve.self
     )
 }
@@ -71,6 +72,24 @@ struct Migrate: AsyncParsableCommand {
             try await configure(app)
             try await app.autoMigrate()
             app.logger.notice("migrations applied")
+        }
+    }
+}
+
+struct Seed: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "seed",
+        abstract: "마이그레이션을 적용하고 데모 데이터(org/scope/package/release)를 멱등 생성한다."
+    )
+
+    @OptionGroup var env: EnvironmentOptions
+
+    func run() async throws {
+        try await withApplication(environment: env.environment) { app in
+            try await configure(app)
+            try await app.autoMigrate()
+            try await DemoSeed.run(on: app.db)
+            app.logger.notice("demo data seeded")
         }
     }
 }

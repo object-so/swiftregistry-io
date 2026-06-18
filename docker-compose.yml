@@ -109,6 +109,21 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # 데모 데이터 시드(swiftregistry seed). 마이그레이션 적용 + 멱등 시드. `make seed`가 호출한다.
+  seed:
+    image: swiftregistry-server:local
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    command: ["seed"]
+    environment:
+      SWIFTREGISTRY_ENV: development
+      DATABASE_URL: postgres://${POSTGRES_USER:-swiftregistry}:${POSTGRES_PASSWORD:-swiftregistry}@postgres:5432/${POSTGRES_DB:-swiftregistry}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   # RegistryAPI(swiftregistry serve). 컨테이너 간에는 내부 서비스명/내부 포트로 통신한다.
   api:
     image: swiftregistry-server:local

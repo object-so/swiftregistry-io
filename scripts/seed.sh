@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 데모 데이터 시드. `make seed` 가 호출하며 COMPOSE/COMPOSE_FILE 를 전달한다.
 #
-# Phase 0: 데이터베이스 마이그레이션을 멱등적으로 적용하는 것까지 보장한다.
-# 데모 org/scope/package/release 시드는 도메인 모델이 생기는 Phase 1에서 이 스크립트에 추가한다.
+# `swiftregistry seed`(seed 서비스)가 마이그레이션을 적용하고 데모 org/scope/package/
+# release(+artifact/repositoryMapping)를 **멱등**하게 생성한다(반복 실행해도 안전).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,11 +14,10 @@ if [ "$COMPOSE" = "docker compose" ] && ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "→ PostgreSQL 준비를 기다리고 마이그레이션을 적용합니다 (멱등)…"
+echo "→ PostgreSQL 준비를 기다리고 마이그레이션 적용 + 데모 데이터를 시드합니다 (멱등)…"
 $COMPOSE -f "$COMPOSE_FILE" up -d --wait --wait-timeout 180 postgres
-# --build: 마이그레이션을 추가/변경한 뒤 stale 이미지로 거짓 성공하지 않도록 실행 전에 재빌드한다.
-$COMPOSE -f "$COMPOSE_FILE" run --rm --build migrate
+# --build: 마이그레이션/시드를 변경한 뒤 stale 이미지로 거짓 성공하지 않도록 실행 전에 재빌드한다.
+$COMPOSE -f "$COMPOSE_FILE" run --rm --build seed
 
 echo ""
-echo "✓ 마이그레이션 적용 완료."
-echo "  데모 데이터(org/scope/package/release) 시드는 Phase 1(도메인 모델)에서 추가됩니다."
+echo "✓ 마이그레이션 적용 + 데모 데이터 시드 완료(org=demo, scope=demo, package=demo.example, release=1.0.0)."

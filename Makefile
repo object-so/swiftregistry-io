@@ -28,7 +28,7 @@ logs: ## Tail local stack logs
 	@if [ -f "$(COMPOSE_FILE)" ]; then $(COMPOSE) -f $(COMPOSE_FILE) logs -f --tail=100; fi
 
 .PHONY: seed
-seed: ## Seed demo data (Phase 0: 마이그레이션 적용; 데모 데이터는 Phase 1)
+seed: ## Seed demo data (마이그레이션 적용 + 데모 org/scope/package/release 멱등 생성)
 	@COMPOSE='$(COMPOSE)' COMPOSE_FILE='$(COMPOSE_FILE)' scripts/seed.sh
 
 ##@ Build & test
