@@ -9,6 +9,9 @@ WORKDIR /app
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
+# NEXT_PUBLIC_* 는 빌드 시점에 클라이언트 번들로 인라인된다 → build arg로 받아 빌드에 반영.
+ARG NEXT_PUBLIC_DEFAULT_LOCALE=ko
+ENV NEXT_PUBLIC_DEFAULT_LOCALE=$NEXT_PUBLIC_DEFAULT_LOCALE
 RUN pnpm run build
 
 FROM node:20-slim AS runtime

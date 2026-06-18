@@ -22,6 +22,9 @@ RUN swift build -c release --product swiftregistry \
  && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/
 
 FROM swift:6.1 AS runtime
+# curl: 컨테이너 healthcheck(/readyz)용. (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=build /staging/ /app/

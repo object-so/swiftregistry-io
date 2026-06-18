@@ -10,5 +10,6 @@ graphify-out
 .codegraph
 .design-reference
 **/.env
-.env
+**/.env.*
+!**/.env.example
 .direnv
