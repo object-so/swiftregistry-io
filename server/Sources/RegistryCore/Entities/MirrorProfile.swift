@@ -80,13 +80,32 @@ public final class MirrorProfile: Model, @unchecked Sendable {
         return url.range(of: #"^[^/@:]+@[^/@:]+:.+"#, options: .regularExpression) != nil
     }
 
-    /// authority(`[user@]host[:port]`)가 유효한가: 공백 없음 + 비어 있지 않은 host
-    /// (`https://:443/...` 처럼 host 없는 값 거부).
+    /// authority(`[user@]host[:port]`)가 유효한가: 공백 없음 + 비어 있지 않은 host + (포트가 있으면)
+    /// 1–65535 범위의 숫자(`https://:443`·`host:abc`·`host:99999` 거부).
     static func isValidAuthority(_ authority: Substring) -> Bool {
         guard !authority.isEmpty, !authority.contains(where: \.isWhitespace) else { return false }
         let hostPort = authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
-        if hostPort.hasPrefix("[") { return hostPort.contains("]") }  // IPv6 리터럴
-        return !hostPort.prefix { $0 != ":" }.isEmpty
+
+        let portString: Substring?
+        if hostPort.hasPrefix("[") {
+            guard let close = hostPort.firstIndex(of: "]"), close != hostPort.index(after: hostPort.startIndex) else {
+                return false  // 빈 IPv6 또는 닫는 ] 없음
+            }
+            let afterBracket = hostPort[hostPort.index(after: close)...]
+            if afterBracket.isEmpty { portString = nil }
+            else if afterBracket.hasPrefix(":") { portString = afterBracket.dropFirst() }
+            else { return false }
+        } else if let colon = hostPort.firstIndex(of: ":") {
+            guard colon != hostPort.startIndex else { return false }  // host 비어 있음
+            portString = hostPort[hostPort.index(after: colon)...]
+        } else {
+            portString = nil
+        }
+
+        if let portString {
+            guard let port = Int(portString), (1...65535).contains(port) else { return false }
+        }
+        return true
     }
 
     /// upstream URL이 자격증명(userinfo)을 담고 있는가. **password(userinfo의 콜론)는 스킴·형식과
@@ -143,8 +162,11 @@ public struct CreateMirrorProfile: AsyncMigration {
                     AND upstream_url !~ '^[^/@]*:[^/@]*@'
                     AND upstream_url !~* '^(https?|git)://[^/@]+@'
                     AND (
-                        (kind = 'registry' AND upstream_url ~* '^https?://[^/:@]')
-                        OR (kind = 'git' AND (upstream_url ~* '^(https?|ssh|git)://[^/:@]' OR upstream_url ~ '^[^/@:]+@[^/@:]+:.+'))
+                        (kind = 'registry' AND upstream_url ~* '^https?://([^/@]*@)?(\\[[^/]+\\]|[^/@:]+)(:[0-9]+)?(/.*)?$')
+                        OR (kind = 'git' AND (
+                            upstream_url ~* '^(https?|ssh|git)://([^/@]*@)?(\\[[^/]+\\]|[^/@:]+)(:[0-9]+)?(/.*)?$'
+                            OR upstream_url ~ '^[^/@:]+@[^/@:]+:.+'
+                        ))
                     )
                 )
                 """).run()
