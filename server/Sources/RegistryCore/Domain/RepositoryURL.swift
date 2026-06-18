@@ -64,10 +64,16 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         guard components.password == nil else {
             throw RepositoryURLError.credentialsNotAllowed
         }
-        guard let rawHost = components.host, !rawHost.isEmpty else {
-            throw RepositoryURLError.missingHost(safe)
+        // host는 percentEncodedHost로 받는다. URLComponents.host는 이미 디코드되어, `%2F` 같은
+        // 인코딩된 구분자가 host에 섞이면 정규형에서 경로로 새어들어 다른 저장소를 가리킬 수 있다.
+        guard let encodedHost = components.percentEncodedHost, !encodedHost.isEmpty,
+              !encodedHost.contains("%") else {
+            throw RepositoryURLError.invalidHost(safe)
         }
-        let host = rawHost.lowercased()
+        let host = encodedHost.lowercased()
+        guard Self.isValidHost(host) else {
+            throw RepositoryURLError.invalidHost(safe)
+        }
 
         // 포트는 authority에서 직접 추출·검증한다(범위 초과/비숫자 포트는 거부).
         let port = try resolvePort(prepared: prepared, safe: safe)
@@ -80,6 +86,11 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         // owner/repo 형태(2개 이상 비어 있지 않은 세그먼트)를 요구한다.
         let segments = path.split(separator: "/", omittingEmptySubsequences: true)
         guard segments.count >= 2 else {
+            throw RepositoryURLError.missingPath(safe)
+        }
+        // `.`/`..`(경로 순회) 세그먼트는 거부한다. 클라이언트가 `..`를 역참조하면 유니크/승인 검사가
+        // 보는 정규형과 실제 clone 대상이 달라져, 다른 저장소를 가리킬 수 있다.
+        guard !segments.contains(where: { $0 == "." || $0 == ".." }) else {
             throw RepositoryURLError.missingPath(safe)
         }
 
@@ -138,7 +149,9 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         guard let colonIndex = hostPart.firstIndex(of: ":") else { return nil }
         let hostBeforeColon = hostPart[..<colonIndex]
         let afterColon = hostPart[hostPart.index(after: colonIndex)...]
-        if treatNumericAsPort, !afterColon.isEmpty, afterColon.allSatisfy({ $0.isASCII && $0.isNumber }) {
+        // ssh:// 등 포트 허용 맥락: 콜론 뒤가 비었거나(빈 포트) 전부 숫자(실제 포트)면 scp로
+        // 재작성하지 않는다(빈 포트는 후속 파싱에서 거부, 숫자는 포트로 처리).
+        if treatNumericAsPort, afterColon.isEmpty || afterColon.allSatisfy({ $0.isASCII && $0.isNumber }) {
             return nil
         }
         // scp로 볼 근거: userinfo(`@`) 존재 또는 host에 점(도메인). 경로 슬래시만으로는 부족한데,
@@ -204,6 +217,20 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         return result
     }
 
+    /// host가 유효한 형태인지(디코드된 구분자/제어문자 배제). IPv6는 대괄호 안에 hex·`:`·`.`만,
+    /// 그 외에는 ASCII 알파뉴메릭·`-`·`.`만 허용한다.
+    private static func isValidHost(_ host: String) -> Bool {
+        if host.hasPrefix("[") {
+            guard host.hasSuffix("]") else { return false }
+            let inner = host.dropFirst().dropLast()
+            return !inner.isEmpty && inner.allSatisfy { $0.isHexDigit || $0 == ":" || $0 == "." }
+        }
+        guard !host.isEmpty else { return false }
+        return host.allSatisfy {
+            ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" || $0 == "."
+        }
+    }
+
     private static func isUnreserved(_ character: Character) -> Bool {
         guard character.isASCII else { return false }
         return character.isLetter || character.isNumber
@@ -255,7 +282,9 @@ public enum RepositoryURLError: Error, Equatable, Sendable, CustomStringConverti
     /// password를 가진 URL(자격증명 누출 위험).
     case credentialsNotAllowed
     case missingHost(String)
-    /// `owner/repo` 형태(2개 이상 세그먼트)가 아니다.
+    /// host에 인코딩된 구분자·허용 외 문자가 있다(정규형 경로로 새어드는 것을 차단).
+    case invalidHost(String)
+    /// `owner/repo` 형태(2개 이상 세그먼트)가 아니거나 `.`/`..` 순회 세그먼트를 포함한다.
     case missingPath(String)
     /// 포트가 숫자가 아니거나 1–65535 범위를 벗어났다.
     case invalidPort(String)
@@ -272,6 +301,8 @@ public enum RepositoryURLError: Error, Equatable, Sendable, CustomStringConverti
             return "저장소 URL에 자격증명(비밀번호)을 포함할 수 없습니다."
         case .missingHost(let raw):
             return "저장소 URL에 host가 없습니다: '\(raw)'."
+        case .invalidHost(let raw):
+            return "저장소 URL host가 유효하지 않습니다(인코딩된 구분자·허용 외 문자): '\(raw)'."
         case .missingPath(let raw):
             return "저장소 URL 경로가 owner/repo 형태가 아닙니다: '\(raw)'."
         case .invalidPort(let raw):
