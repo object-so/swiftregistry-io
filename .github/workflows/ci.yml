@@ -12,7 +12,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 마크다운/YAML 가벼운 검증. 실패하지 않는 안전한 검사만 수행한다.
+  # 변경 영역 감지. server/web/mcp 잡은 해당 영역이 바뀐 PR에서만 실행해 불필요한 풀빌드를 피한다.
+  # (안 바뀐 잡은 skip 되고, 아래 ci-success가 skip을 통과로 집계하므로 required check는 항상 만족된다.)
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.filter.outputs.server }}
+      web: ${{ steps.filter.outputs.web }}
+      mcp: ${{ steps.filter.outputs.mcp }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            server:
+              - 'server/**'
+            web:
+              - 'web/**'
+            mcp:
+              - 'mcp/**'
+
+  # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -24,20 +45,14 @@ jobs:
         run: python -m pip install --quiet pyyaml
       - name: Validate YAML files
         run: |
-          # 저장소 내 모든 .yml/.yaml 파일을 python으로 파싱한다.
-          # dotglob: .github/ · .serena/ 같은 dot-디렉터리 내부 YAML도 포함한다(.git/ 만 제외).
+          # dotglob: .github/ · .serena/ 등 dot-디렉터리 내부 YAML도 포함(.git/ 와 Helm 템플릿 제외).
           shopt -s globstar nullglob dotglob
           files=( **/*.yml **/*.yaml )
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "검증할 YAML 파일이 없습니다. skip."
-            exit 0
-          fi
+          if [ ${#files[@]} -eq 0 ]; then echo "검증할 YAML 없음. skip."; exit 0; fi
           rc=0
           for f in "${files[@]}"; do
-            # .git, 그리고 Helm 템플릿({{ }} 제어블록이라 raw YAML이 아님)은 검증에서 제외한다.
             case "$f" in .git/*|infra/helm/*/templates/*) continue ;; esac
             echo "checking $f"
-            # safe_load_all: '---'로 구분된 multi-document YAML(예: k8s 매니페스트)도 허용한다.
             python -c "import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))" "$f" || rc=1
           done
           exit $rc
@@ -45,111 +60,84 @@ jobs:
         run: |
           shopt -s globstar nullglob
           files=( **/*.md )
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "마크다운 파일이 없습니다. skip."
-          else
-            echo "마크다운 파일 ${#files[@]}개 발견."
-          fi
+          echo "마크다운 파일 ${#files[@]}개."
 
-  # Swift 서버 패키지 빌드/테스트. server/Package.swift 가 없으면 skip.
+  # Swift 서버 패키지. server/ 가 바뀐 경우에만 실행하며 .build 를 캐시해 증분 빌드한다.
   server:
+    needs: changes
+    if: ${{ needs.changes.outputs.server == 'true' }}
     runs-on: ubuntu-latest
+    container: swift:6.1
     steps:
       - uses: actions/checkout@v6
-      - name: Build and test Swift package
+      - name: Cache Swift .build
+        uses: actions/cache@v4
+        with:
+          path: server/.build
+          # Package.resolved + 소스 해시로 키. 소스만 바뀌면 restore-keys로 의존성 컴파일 결과를 복원해 증분 빌드.
+          key: swift6-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-${{ hashFiles('server/Sources/**', 'server/Tests/**') }}
+          restore-keys: |
+            swift6-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-
+            swift6-${{ runner.os }}-
+      - name: Build and test
         run: |
-          # server/Package.swift 가 있으면 공식 Swift 컨테이너에서 실제로 build & test 한다.
-          # (없으면 컨테이너를 끌어오지 않고 skip → 비-server PR 비용 0. ci-success가 거짓 green이 되지 않도록
-          #  존재할 때는 반드시 실제 빌드/테스트를 수행한다.)
-          if [ -f server/Package.swift ]; then
-            echo "server/Package.swift 발견 → swift:6.1 컨테이너에서 build & test."
-            docker run --rm -v "$PWD:/workspace" -w /workspace swift:6.1 \
-              bash -lc "swift build --package-path server && swift test --package-path server"
-          else
-            echo "server/Package.swift 가 없습니다. skip."
-          fi
+          swift build --package-path server
+          swift test --package-path server
 
-  # web(Next.js) 빌드/린트/테스트. web/package.json 이 없으면 단계들을 skip.
+  # web(Next.js). web/ 가 바뀐 경우에만 실행.
   web:
+    needs: changes
+    if: ${{ needs.changes.outputs.web == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Detect web package
-        id: detect
-        run: |
-          if [ -f web/package.json ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "web/package.json 이 없습니다. skip."
-          fi
-      - name: Setup pnpm
-        if: steps.detect.outputs.exists == 'true'
-        uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6
         with:
           version: 9
-      - name: Setup Node
-        if: steps.detect.outputs.exists == 'true'
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 20
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install, lint, build, test
-        if: steps.detect.outputs.exists == 'true'
         run: |
           pnpm --dir web install --frozen-lockfile
-          # pnpm은 --if-present 등 run 옵션이 스크립트명 '앞'에 와야 한다(뒤에 두면 스크립트 인자로 처리됨).
-          # build는 필수다(컴파일 실패가 ci-success를 통과하지 못하도록); lint/test는 선택(--if-present).
           pnpm --dir web run --if-present lint
           pnpm --dir web run build
           pnpm --dir web run --if-present test
 
-  # mcp(TS MCP 서버) 빌드/린트/테스트. mcp/package.json 이 없으면 단계들을 skip.
+  # mcp(TS MCP 서버). mcp/ 가 바뀐 경우에만 실행.
   mcp:
+    needs: changes
+    if: ${{ needs.changes.outputs.mcp == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Detect mcp package
-        id: detect
-        run: |
-          if [ -f mcp/package.json ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "mcp/package.json 이 없습니다. skip."
-          fi
-      - name: Setup pnpm
-        if: steps.detect.outputs.exists == 'true'
-        uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6
         with:
           version: 9
-      - name: Setup Node
-        if: steps.detect.outputs.exists == 'true'
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 20
           cache: pnpm
           cache-dependency-path: mcp/pnpm-lock.yaml
       - name: Install, lint, build, test
-        if: steps.detect.outputs.exists == 'true'
         run: |
           pnpm --dir mcp install --frozen-lockfile
-          # build는 필수, lint/test는 선택(--if-present).
           pnpm --dir mcp run --if-present lint
           pnpm --dir mcp run build
           pnpm --dir mcp run --if-present test
 
   # branch protection의 유일한 필수 체크.
-  # 모든 needs가 success 또는 skipped일 때만 통과하고, 하나라도 failure/cancelled면 실패한다.
+  # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
     runs-on: ubuntu-latest
-    needs: [lint, server, web, mcp]
+    needs: [changes, lint, server, web, mcp]
     if: always()
     steps:
       - name: Aggregate job results
         run: |
-          results="${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }}"
+          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }}"
           echo "results: $results"
           for r in $results; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
