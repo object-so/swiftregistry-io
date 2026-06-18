@@ -248,6 +248,29 @@ struct RepositoryURLTests {
         #expect(!sshOver443.conflicts(with: try RepositoryURL("https://example.com/org/repo")))
     }
 
+    @Test("IPv6 host의 scp형 콜론 경로도 수렴시킨다")
+    func handlesIPv6ScpColon() throws {
+        let scp = try RepositoryURL("git@[2001:db8::1]:org/repo.git")
+        #expect(scp.canonical == "https://[2001:db8::1]/org/repo")
+        #expect(scp.conflicts(with: try RepositoryURL("ssh://git@[2001:db8::1]:org/repo")))
+    }
+
+    @Test("query/fragment를 가진 URL은 거부한다",
+          arguments: [
+            "https://git.example.com/org/repo?access_token=secret",
+            "https://github.com/org/repo#frag",
+          ])
+    func rejectsQueryOrFragment(_ raw: String) {
+        #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("ssh:// 단일 라벨 host의 user 없는 scp도 수렴시킨다")
+    func handlesSSHSingleLabelScp() throws {
+        #expect(try RepositoryURL("ssh://gitlab:org/repo").canonical == "https://gitlab/org/repo")
+        #expect(try RepositoryURL("ssh://gitlab:org/repo")
+                .conflicts(with: try RepositoryURL("git@gitlab:org/repo")))
+    }
+
     @Test("host·path가 없거나 빈 입력은 거부한다",
           arguments: ["", "   ", "https://github.com", "https://github.com/", "not a url"])
     func rejectsInvalid(_ raw: String) {

@@ -8,12 +8,13 @@ import Foundation
 /// 2. prerelease가 있는 버전은 같은 코어의 정식 릴리스보다 **낮다**(`1.0.0-rc < 1.0.0`).
 /// 3. prerelease 식별자는 좌→우로 비교한다: 수치끼리는 수치 비교, 그 외에는 ASCII 사전식,
 ///    수치 식별자는 비수치 식별자보다 항상 낮다. 모두 같으면 식별자 개수가 많은 쪽이 높다.
-/// 4. **build 메타데이터는 우선순위(`<`)에 영향을 주지 않는다.**
+/// 4. **build 메타데이터는 우선순위에 영향을 주지 않는다.**
 ///
-/// 동등성/해시(`==`/`hash`)는 **build 메타데이터를 포함한 전체 식별자**를 기준으로 한다.
-/// 따라서 `1.0.0+ios`와 `1.0.0+linux`는 우선순위는 같지만(`!(a<b) && !(b<a)`) 서로 다른
-/// 릴리스로 취급된다(Set/딕셔너리/릴리스 유니크 검사에서 분리). 순수 우선순위 동치가 필요하면
-/// `hasSamePrecedence(as:)`를 사용한다.
+/// `==`·`<`·`hash`는 **모두 SemVer 우선순위 기준**이며 build 메타데이터를 무시한다(명세 §10–11).
+/// 따라서 `1.0.0+ios == 1.0.0+linux`이고 Comparable 전순서가 일관된다. build 메타데이터는
+/// `description`(전체 문자열)에 **보존**되므로, build 변형을 구분해 저장·유니크해야 하면 정규형
+/// 문자열(`description`)을 사용한다. SwiftPM도 build만 다른 버전을 동일 버전으로 취급하므로
+/// 레지스트리 의미론과도 정합한다.
 public struct SemanticVersion: Hashable, Sendable, Codable, Comparable, CustomStringConvertible {
     public let major: Int
     public let minor: Int
@@ -97,11 +98,11 @@ public struct SemanticVersion: Hashable, Sendable, Codable, Comparable, CustomSt
         return result
     }
 
-    // MARK: Equatable / Hashable (전체 식별자 — build 포함)
+    // MARK: Equatable / Hashable / Comparable (모두 SemVer precedence — build 무시)
 
     public static func == (lhs: SemanticVersion, rhs: SemanticVersion) -> Bool {
         lhs.major == rhs.major && lhs.minor == rhs.minor && lhs.patch == rhs.patch
-            && lhs.prerelease == rhs.prerelease && lhs.buildMetadata == rhs.buildMetadata
+            && lhs.prerelease == rhs.prerelease
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -109,37 +110,13 @@ public struct SemanticVersion: Hashable, Sendable, Codable, Comparable, CustomSt
         hasher.combine(minor)
         hasher.combine(patch)
         hasher.combine(prerelease)
-        hasher.combine(buildMetadata)
     }
-
-    // MARK: Comparable (SemVer precedence — build 무시)
 
     public static func < (lhs: SemanticVersion, rhs: SemanticVersion) -> Bool {
         if lhs.major != rhs.major { return lhs.major < rhs.major }
         if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
         if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
-        let prereleaseOrder = comparePrerelease(lhs.prerelease, rhs.prerelease)
-        if prereleaseOrder != .orderedSame { return prereleaseOrder == .orderedAscending }
-        // 같은 SemVer 우선순위에서 build 메타데이터로 **결정적 타이브레이커**를 둔다. `==`가 build를
-        // 포함하므로(식별자 동등성), `<`에도 build 순서를 두어 Comparable 전순서 계약을 유지한다
-        // (그렇지 않으면 `1.0.0+ios`·`1.0.0+linux`가 `!=`이면서 어느 쪽도 `<`가 아니게 됨).
-        // 순수 SemVer 우선순위 동치는 ``hasSamePrecedence(as:)``로 제공한다.
-        return compareBuildMetadata(lhs.buildMetadata, rhs.buildMetadata) == .orderedAscending
-    }
-
-    /// build 메타데이터 식별자 목록의 결정적(전순서) 비교: 좌→우 사전식, 그다음 개수.
-    private static func compareBuildMetadata(_ lhs: [String], _ rhs: [String]) -> ComparisonResult {
-        for (left, right) in zip(lhs, rhs) where left != right {
-            return left < right ? .orderedAscending : .orderedDescending
-        }
-        if lhs.count == rhs.count { return .orderedSame }
-        return lhs.count < rhs.count ? .orderedAscending : .orderedDescending
-    }
-
-    /// build 메타데이터를 무시한 SemVer 우선순위 동치 여부.
-    public func hasSamePrecedence(as other: SemanticVersion) -> Bool {
-        major == other.major && minor == other.minor && patch == other.patch
-            && Self.comparePrerelease(prerelease, other.prerelease) == .orderedSame
+        return comparePrerelease(lhs.prerelease, rhs.prerelease) == .orderedAscending
     }
 
     /// prerelease 목록 우선순위 비교. 빈 목록(정식 릴리스)은 비어 있지 않은 쪽보다 높다.

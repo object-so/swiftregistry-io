@@ -69,6 +69,11 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         guard components.password == nil else {
             throw RepositoryURLError.credentialsNotAllowed
         }
+        // query/fragment는 저장소 URL에 의미가 없다. 조용히 버려 정규형이 충돌하게 두지 않고 거부한다
+        // (예: `.../repo?access_token=...`이 `.../repo`와 같은 정규형이 되는 것 방지).
+        guard components.query == nil, components.fragment == nil else {
+            throw RepositoryURLError.unexpectedComponent(safe)
+        }
         // host는 percentEncodedHost로 받는다. URLComponents.host는 이미 디코드되어, `%2F` 같은
         // 인코딩된 구분자가 host에 섞이면 정규형에서 경로로 새어들어 다른 저장소를 가리킬 수 있다.
         guard let encodedHost = components.percentEncodedHost, !encodedHost.isEmpty,
@@ -164,22 +169,32 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
             userinfo = ""
             hostPart = Substring(authority)
         }
-        // IPv6 대괄호 host는 콜론이 주소의 일부 → 재작성하지 않는다.
-        if hostPart.hasPrefix("[") { return nil }
-
-        guard let colonIndex = hostPart.firstIndex(of: ":") else { return nil }
-        let hostBeforeColon = hostPart[..<colonIndex]
-        let afterColon = hostPart[hostPart.index(after: colonIndex)...]
-        // ssh:// 등 포트 허용 맥락: 콜론 뒤가 비었거나(빈 포트) 전부 숫자(실제 포트)면 scp로
-        // 재작성하지 않는다(빈 포트는 후속 파싱에서 거부, 숫자는 포트로 처리).
-        if treatNumericAsPort, afterColon.isEmpty || afterColon.allSatisfy({ $0.isASCII && $0.isNumber }) {
-            return nil
+        // IPv6 대괄호 host: 대괄호 **안** 콜론은 주소의 일부이므로 무시하고, 닫는 `]` **뒤**의 콜론만
+        // scp 경로 콜론으로 처리한다(`git@[2001:db8::1]:org/repo`).
+        let hostBeforeColon: Substring
+        let afterColon: Substring
+        if hostPart.hasPrefix("[") {
+            guard let close = hostPart.firstIndex(of: "]") else { return nil }
+            let afterBracket = hostPart[hostPart.index(after: close)...]
+            guard afterBracket.hasPrefix(":") else { return nil }  // 포트(:num)나 콜론 없음은 그대로 둔다
+            hostBeforeColon = hostPart[...close]                   // "[...]" 포함
+            afterColon = afterBracket.dropFirst()
+        } else {
+            guard let colonIndex = hostPart.firstIndex(of: ":") else { return nil }
+            hostBeforeColon = hostPart[..<colonIndex]
+            afterColon = hostPart[hostPart.index(after: colonIndex)...]
         }
-        // scp로 볼 근거: userinfo(`@`) 존재 또는 host에 점(도메인). 경로 슬래시만으로는 부족한데,
-        // `file:/path`·`ftp:host/...` 같은 scheme:path 형태가 scp로 오인되어 미지원 스킴 거부를
-        //우회하기 때문이다(콜론 앞이 스킴 이름일 뿐 host가 아님).
-        let looksLikeScp = !userinfo.isEmpty || hostBeforeColon.contains(".")
-        guard looksLikeScp else { return nil }
+
+        if treatNumericAsPort {
+            // ssh://: 콜론 뒤가 비었거나(빈 포트) 전부 숫자(실제 포트)면 재작성하지 않는다(후속 파싱에
+            // 위임). 비숫자면 ssh 포트일 수 없으므로 scp 경로 콜론이 확실해, host 점/userinfo 없이도
+            // 재작성한다(`ssh://gitlab:org/repo`).
+            if afterColon.isEmpty || afterColon.allSatisfy({ $0.isASCII && $0.isNumber }) { return nil }
+        } else {
+            // 스킴 없는 입력: `file:/path`·`ftp:host/...` 같은 scheme:path 형태가 scp로 오인되지 않게
+            // scp 근거(userinfo 또는 host의 점)를 요구한다.
+            guard !userinfo.isEmpty || hostBeforeColon.contains(".") else { return nil }
+        }
         return "\(userinfo)\(hostBeforeColon)/\(afterColon)\(rest)"
     }
 
@@ -308,6 +323,8 @@ public enum RepositoryURLError: Error, Equatable, Sendable, CustomStringConverti
     case unsupportedScheme(String)
     /// password를 가진 URL(자격증명 누출 위험).
     case credentialsNotAllowed
+    /// query/fragment 등 저장소 URL에 부적절한 구성요소를 포함한다.
+    case unexpectedComponent(String)
     case missingHost(String)
     /// host에 인코딩된 구분자·허용 외 문자가 있다(정규형 경로로 새어드는 것을 차단).
     case invalidHost(String)
@@ -326,6 +343,8 @@ public enum RepositoryURLError: Error, Equatable, Sendable, CustomStringConverti
             return "지원하지 않는 저장소 URL 스킴입니다(https·http·ssh·git만 허용): '\(raw)'."
         case .credentialsNotAllowed:
             return "저장소 URL에 자격증명(비밀번호)을 포함할 수 없습니다."
+        case .unexpectedComponent(let raw):
+            return "저장소 URL에 query/fragment를 포함할 수 없습니다: '\(raw)'."
         case .missingHost(let raw):
             return "저장소 URL에 host가 없습니다: '\(raw)'."
         case .invalidHost(let raw):
