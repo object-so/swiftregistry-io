@@ -131,6 +131,28 @@ struct RepositoryURLTests {
         #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
     }
 
+    @Test("명시적 빈 포트(host:/)는 거부한다",
+          arguments: ["https://github.com:/org/repo", "https://[2001:db8::1]:/org/repo"])
+    func rejectsEmptyPort(_ raw: String) {
+        #expect(throws: (any Error).self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("scheme:path 형태(scp 아님)는 scp로 둔갑시키지 않고 거부한다",
+          arguments: ["file:/Users/me/repo", "ftp:github.com/org/repo"])
+    func rejectsSchemeOpaqueForms(_ raw: String) {
+        #expect(throws: (any Error).self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("에러 메시지에 쿼리스트링 토큰을 노출하지 않는다")
+    func redactsQueryStringInErrors() {
+        do {
+            _ = try RepositoryURL("https://github.com/org?access_token=supersecret")
+            Issue.record("에러가 발생해야 합니다")
+        } catch {
+            #expect(!"\(error)".contains("supersecret"))
+        }
+    }
+
     @Test("host·path가 없거나 빈 입력은 거부한다",
           arguments: ["", "   ", "https://github.com", "https://github.com/", "not a url"])
     func rejectsInvalid(_ raw: String) {

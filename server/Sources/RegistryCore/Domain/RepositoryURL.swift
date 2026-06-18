@@ -141,8 +141,10 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         if treatNumericAsPort, !afterColon.isEmpty, afterColon.allSatisfy({ $0.isASCII && $0.isNumber }) {
             return nil
         }
-        // scp로 볼 근거: userinfo 존재 · host에 점(도메인) · 경로 슬래시.
-        let looksLikeScp = !userinfo.isEmpty || hostBeforeColon.contains(".") || rest.hasPrefix("/")
+        // scp로 볼 근거: userinfo(`@`) 존재 또는 host에 점(도메인). 경로 슬래시만으로는 부족한데,
+        // `file:/path`·`ftp:host/...` 같은 scheme:path 형태가 scp로 오인되어 미지원 스킴 거부를
+        //우회하기 때문이다(콜론 앞이 스킴 이름일 뿐 host가 아님).
+        let looksLikeScp = !userinfo.isEmpty || hostBeforeColon.contains(".")
         guard looksLikeScp else { return nil }
         return "\(userinfo)\(hostBeforeColon)/\(afterColon)\(rest)"
     }
@@ -168,8 +170,9 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
             portString = nil
         }
 
-        guard let portString, !portString.isEmpty else { return nil }
-        guard let port = Int(portString), (1...65535).contains(port) else {
+        // 콜론(포트 구분자)이 없으면 포트 없음. 콜론이 있는데 비어 있으면(`host:/...`) 거부한다.
+        guard let portString else { return nil }
+        guard !portString.isEmpty, let port = Int(portString), (1...65535).contains(port) else {
             throw RepositoryURLError.invalidPort(safe)
         }
         return port
@@ -207,22 +210,24 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
             || character == "-" || character == "." || character == "_" || character == "~"
     }
 
-    /// authority의 userinfo(`...@`)를 제거한 표시용 문자열(에러 메시지에서 자격증명 누출 방지).
+    /// authority의 userinfo(`...@`)와 쿼리/프래그먼트를 제거한 표시용 문자열
+    /// (에러 메시지에서 자격증명·토큰 누출 방지 — userinfo뿐 아니라 `?access_token=...`도 제거).
     private static func redactUserInfo(_ input: String) -> String {
+        let withoutQuery = input.prefix { $0 != "?" && $0 != "#" }
         func stripAuthority(_ authority: Substring) -> Substring {
             authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
         }
-        if let range = input.range(of: "://") {
-            let scheme = input[..<range.lowerBound]
-            let after = input[range.upperBound...]
+        if let range = withoutQuery.range(of: "://") {
+            let scheme = withoutQuery[..<range.lowerBound]
+            let after = withoutQuery[range.upperBound...]
             let slash = after.firstIndex(of: "/")
             let authority = slash.map { after[..<$0] } ?? after
             let rest = slash.map { after[$0...] } ?? ""
             return "\(scheme)://\(stripAuthority(authority))\(rest)"
         }
-        let slash = input.firstIndex(of: "/")
-        let authority = slash.map { input[..<$0] } ?? input[...]
-        let rest = slash.map { input[$0...] } ?? ""
+        let slash = withoutQuery.firstIndex(of: "/")
+        let authority = slash.map { withoutQuery[..<$0] } ?? withoutQuery
+        let rest = slash.map { withoutQuery[$0...] } ?? ""
         return "\(stripAuthority(authority))\(rest)"
     }
 
