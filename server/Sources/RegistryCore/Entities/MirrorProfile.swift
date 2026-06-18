@@ -56,6 +56,7 @@ public final class MirrorProfile: Model, @unchecked Sendable {
     /// 선행/후행 공백이 스킴 검사를 우회하지 못하도록 **내부에서 trim** 후 검사한다.
     static func validateUpstreamURL(_ url: String) throws {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw MirrorProfileError.emptyUpstreamURL }
         guard !containsCredentials(trimmed) else { throw MirrorProfileError.credentialsNotAllowed }
         guard !trimmed.contains("?"), !trimmed.contains("#") else { throw MirrorProfileError.unexpectedComponent }
     }
@@ -105,12 +106,20 @@ public struct CreateMirrorProfile: AsyncMigration {
                 ALTER TABLE mirror_profiles
                 ADD CONSTRAINT mirror_upstream_no_secrets
                 CHECK (
-                    upstream_url NOT LIKE '%?%'
+                    length(upstream_url) > 0
+                    AND upstream_url = btrim(upstream_url)
+                    AND upstream_url NOT LIKE '%?%'
                     AND upstream_url NOT LIKE '%#%'
                     AND upstream_url !~ '://[^/@]*:[^/@]*@'
                     AND upstream_url !~ '^[^/@]*:[^/@]*@'
                     AND upstream_url !~* '^https?://[^/@]+@'
                 )
+                """).run()
+            // kind는 String 컬럼이므로 알려진 값만 허용한다.
+            try await sql.raw("""
+                ALTER TABLE mirror_profiles
+                ADD CONSTRAINT mirror_kind_known
+                CHECK (kind IN ('git', 'registry'))
                 """).run()
         }
     }
@@ -144,6 +153,8 @@ public enum MirrorProfileError: Error, Equatable, Sendable, CustomStringConverti
     case credentialsNotAllowed
     /// upstream URL에 query/fragment 등 부적절한 구성요소가 포함됨(토큰 벡터).
     case unexpectedComponent
+    /// upstream URL이 비어 있음(엔드포인트 없음).
+    case emptyUpstreamURL
 
     public var description: String {
         switch self {
@@ -151,6 +162,8 @@ public enum MirrorProfileError: Error, Equatable, Sendable, CustomStringConverti
             return "미러 upstream URL에 자격증명(userinfo)을 포함할 수 없습니다. 시크릿은 별도로 저장하세요."
         case .unexpectedComponent:
             return "미러 upstream URL에 query/fragment를 포함할 수 없습니다(토큰 누출 방지)."
+        case .emptyUpstreamURL:
+            return "미러 upstream URL이 비어 있습니다."
         }
     }
 }

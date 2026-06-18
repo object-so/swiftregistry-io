@@ -84,6 +84,12 @@ public struct CreateArtifact: AsyncMigration {
                 ADD CONSTRAINT artifact_byte_size_nonneg
                 CHECK (byte_size >= 0)
                 """).run()
+            // kind는 String 컬럼이므로 알려진 값만 허용한다.
+            try await sql.raw("""
+                ALTER TABLE artifacts
+                ADD CONSTRAINT artifact_kind_known
+                CHECK (kind IN ('source_archive', 'manifest', 'metadata'))
+                """).run()
         }
     }
 

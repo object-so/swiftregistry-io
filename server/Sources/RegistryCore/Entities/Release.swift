@@ -55,10 +55,12 @@ public struct CreateRelease: AsyncMigration {
         // prerelease, build 메타데이터 금지). raw SQL/빈 init이 `01.0.0`·`1.0`·`1.0.0+ios` 등
         // 비정규형을 넣어 유니크 제약/해석을 우회하는 것을 막는다.
         if let sql = database as? any SQLDatabase {
+            // SemVer prerelease 식별자 규칙까지 반영: 수치 식별자는 선행 0 금지, 빈 식별자 금지,
+            // 알파뉴메릭은 letter/hyphen 포함. build 메타데이터(+)는 불허(precedence 정규형).
             try await sql.raw("""
                 ALTER TABLE releases
                 ADD CONSTRAINT release_version_precedence
-                CHECK (version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$')
+                CHECK (version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?$')
                 """).run()
         }
     }

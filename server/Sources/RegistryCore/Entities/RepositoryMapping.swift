@@ -55,13 +55,13 @@ public struct CreateRepositoryMapping: AsyncMigration {
                 ALTER TABLE repository_mappings
                 ADD CONSTRAINT repo_mapping_canonical_shape
                 CHECK (
-                    canonical_url LIKE 'https://%'
-                    AND canonical_url = lower(canonical_url)
+                    canonical_url = lower(canonical_url)
                     AND canonical_url NOT LIKE '%.git'
                     AND canonical_url NOT LIKE '%@%'
                     AND canonical_url NOT LIKE '%/'
                     AND canonical_url NOT LIKE '%?%'
                     AND canonical_url NOT LIKE '%#%'
+                    AND canonical_url ~ '^https://[^/]+/[^/]+/[^/]+'
                 )
                 """).run()
         }

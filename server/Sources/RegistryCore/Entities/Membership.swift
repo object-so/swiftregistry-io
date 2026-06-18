@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// 사용자↔조직 멤버십과 역할.
 public final class Membership: Model, @unchecked Sendable {
@@ -44,6 +45,15 @@ public struct CreateMembership: AsyncMigration {
             .field("created_at", .datetime)
             .unique(on: "user_id", "organization_id")
             .create()
+
+        // role은 String 컬럼이므로 알려진 값만 허용한다(raw SQL/import row가 Fluent 디코드 시 실패하지 않게).
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE memberships
+                ADD CONSTRAINT membership_role_known
+                CHECK (role IN ('owner', 'admin', 'member'))
+                """).run()
+        }
     }
 
     public func revert(on database: any Database) async throws {

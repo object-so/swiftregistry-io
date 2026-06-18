@@ -136,6 +136,10 @@ struct EntityTests {
             _ = try MirrorProfile(organizationID: orgID, name: "ws", kind: .registry,
                                   upstreamURL: " https://token@artifacts.example.com/repo")
         }
+        // 빈/공백 upstream URL 거부.
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "empty", kind: .git, upstreamURL: "   ")
+        }
     }
 
     @Test("스키마 이름이 안정적이다")
