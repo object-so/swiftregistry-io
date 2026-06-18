@@ -144,21 +144,52 @@ flowchart TD
   ```
 - PR **제목**은 Conventional Commit 형식이어야 합니다(릴리스 노트의 입력이 됩니다).
 
-### 5. Wait for review — **Codex adversarial review (GitHub app, automatic)**
-- 이 저장소에는 **Codex 코드리뷰 GitHub 앱**이 연결되어 있어 각 PR에 적대적 리뷰를
-  **자동으로** 답니다. **이를 폴링하고 actionable 코멘트를 모두 반영한 뒤** 병합하세요:
+### 5. 리뷰 — Codex 적대적 리뷰 (GitHub 앱)
+- **PR 생성 직후 `@codex review` 코멘트로 리뷰를 명시 트리거합니다.** PR open 시 자동 리뷰는
+  지연·누락이 잦으므로 자동 발동을 기다리지 않습니다.
   ```bash
-  gh pr view <n> --json reviews,comments,statusCheckRollup
-  gh api repos/{owner}/{repo}/pulls/<n>/comments
+  gh api repos/{owner}/{repo}/issues/<n>/comments -f body="@codex review"
   ```
-  리뷰에 대응하는 fix 커밋을 push하고, 스레드에 답하거나 resolve 하세요. Codex가 최신 커밋을
-  리뷰하고 더 이상 actionable 항목이 없을 때까지 다시 폴링합니다. 리뷰 피드백은 판단을 가지고
-  적용하세요(따르기 전에 검증하고, 제안이 틀렸다면 스레드에서 반론하세요).
+- **유한한 grace window(예: 최대 ~8분)만** Codex 리뷰를 기다립니다. 그 안에 actionable 코멘트가 오면
+  fix 커밋을 push하고 스레드에 답/`resolve` 한 뒤 `@codex review`로 재트리거합니다(역시 유한 대기).
+  피드백은 판단을 가지고 적용합니다(따르기 전에 검증, 틀린 제안은 스레드에서 반론).
+  ```bash
+  gh pr view <n> --json reviews,statusCheckRollup
+  gh api repos/{owner}/{repo}/pulls/<n>/comments        # 인라인 코멘트
+  ```
+- Codex는 resolve된 스레드를 새 커밋에 **재앵커링**하므로, 진짜 신규 지적은 **새 코멘트 id**로 판별합니다.
 - **CodeRabbit은 의도적으로 무시합니다**(사용량 한도). 여기서 블로킹되지 마세요.
 
-### 6. Merge (merge commit) once green
-- 필수: CI(`ci-success`) 통과 **및** Codex 리뷰 반영.
+### 6. 머지 (merge commit) — 게이트 충족 시
+- **머지 게이트 = 세 조건 모두 충족**:
+  1. `ci-success` 가 green,
+  2. **Codex가 이 PR을 실제로 리뷰했고, 최신 변경에 대해 기회를 가짐** — Codex 리뷰 객체가 PR에 1개
+     이상 존재하고(리뷰가 실제로 발생), 마지막 push/`@codex review` 이후 **settle window(~6–8분)** 동안
+     새 actionable 코멘트가 오지 않음. (Codex의 재리뷰 신호 — 최신 head 리뷰 객체 / 👍 / 재앵커링 — 는
+     불안정하므로 "정확히 최신 head SHA의 리뷰 객체"를 요구하지 않는다. 그 요구는 무한 대기를 유발한다.
+     대신 "리뷰가 발생했다 + settle window 동안 무지적"으로 판정하고, head 리뷰/👍가 잡히면 더 빨리 통과한다.)
+  3. 미해결(actionable) Codex 스레드가 0(settle window 동안 새로 오면 반영하고 window를 리셋).
+- 핵심: **"미해결 0"이 단지 Codex가 아직 안 본 것이어서는 안 됩니다** — 조건 (2)가 이를 보장하여 리뷰를
+  건너뛰지 않게 합니다. **"무한 대기 금지"는 (2)+(3)이 충족된 뒤에도 별도의 👍/재리뷰를 기다리는 경우에만**
+  적용합니다(이미 리뷰됐고 actionable 0이면 즉시 머지, 추가 👍를 무한정 기다리지 않음).
+- Codex가 안전한 cap(~20분) 내에 리뷰하지 않으면(앱 지연/장애 의심) **무리뷰 머지 대신 보고하거나 로컬
+  codex로 교차 리뷰**합니다 — 품질 게이트를 침묵으로 건너뛰지 않습니다.
   ```bash
+  # (1) ci-success가 'pass'인지 — 이름 존재가 아니라 상태(bucket)를 확인한다.
+  gh pr checks <n> --json name,bucket --jq '.[]|select(.name=="ci-success")|.bucket'   # → "pass" 여야 함
+
+  # (2) Codex가 이 PR을 리뷰했는지 — 리뷰 객체가 1개 이상이면 리뷰가 발생한 것이다(--paginate는 --slurp로 합침).
+  gh api --paginate --slurp repos/{owner}/{repo}/pulls/<n>/reviews \
+    --jq '[.[][]|select(.user.login=="chatgpt-codex-connector[bot]")]|length'   # >=1 이면 리뷰됨
+  # 더 강한(즉시 통과) 신호 — 있으면 settle 안 기다리고 통과: head 리뷰 객체(commit_id==HEAD) 또는
+  # 최신 트리거(id=$CID)에 Codex 👍(작성자 chatgpt-codex-connector[bot] 확인).
+  #   HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
+  #   gh api --paginate --slurp .../pulls/<n>/reviews --jq "[.[][]|select(.commit_id==\"$HEAD\" and (.user.login|test(\"codex\";\"i\")))]|length"
+  #   gh api .../issues/comments/$CID/reactions --jq '[.[]|select(.content=="+1" and (.user.login|test("codex";"i")))]|length'
+  # settle window: 위 즉시신호가 없으면, 마지막 push/@codex review 이후 ~6–8분 동안 새 actionable 코멘트가
+  # 없을 때 (2) 충족으로 본다. window 동안 actionable이 오면 (3)에서 반영하고 window를 리셋한다.
+
+  # (3) reviewThreads GraphQL로 미해결(actionable) Codex 스레드 == 0 확인 후:
   gh pr merge <n> --merge --delete-branch
   ```
 - **항상 머지 커밋**(squash/rebase 금지) — 저장소 설정이 이를 강제합니다.
@@ -199,11 +230,12 @@ flowchart TD
 
 ## CI (GitHub Actions)
 
-`.github/workflows/ci.yml`은 모든 PR과 `main`에서 실행됩니다. 잡(`lint`, `server`, `web`,
-`mcp`)은 항상 실행되며 대상이 아직 없으면 **스스로 스킵(self-skip)** 합니다(그래서 CI는 첫 PR부터
-그린이고 필수 체크가 교착되지 않습니다). 집계 잡 **`ci-success`** 가 브랜치 보호의 단일 **필수
-상태 체크**입니다. 각 패키지에 코드가 생길 때마다 해당 잡 안에 실제 build/test 단계를 추가하세요 —
-`ci-success`를 비활성화하지 마세요.
+`.github/workflows/ci.yml`은 모든 PR과 `main`에서 실행됩니다. `changes` 잡(`dorny/paths-filter`)이
+변경 영역을 감지해 **`server`/`web`/`mcp` 잡은 해당 영역이 바뀐 PR에서만 실행**합니다(안 바뀐 잡은
+skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift:6.1` 컨테이너에서 실행하며
+`actions/cache`로 `server/.build`를 캐시해 **증분 빌드**합니다. 집계 잡 **`ci-success`** 는 모든 needs가
+`success` 또는 `skipped`일 때 통과하며, 브랜치 보호의 단일 **필수 상태 체크**입니다. skip을 통과로
+집계하므로 잡을 스킵해도 필수 체크가 교착되지 않습니다 — `ci-success`를 비활성화하지 마세요.
 
 `main` 브랜치 보호: `ci-success` 요구, PR 필수, 필수 승인 수 = 0(완전 자율 하에 에이전트가
 self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
