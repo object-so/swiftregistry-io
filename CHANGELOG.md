@@ -7,12 +7,26 @@
 
 ## [Unreleased]
 
-### Added
-- 저장소 부트스트랩 및 자율 개발 워크플로우: 모노레포 스켈레톤(`web`,
-  `server`, `mcp`, `agent-skills`, `infra`, `contracts`, `docs`, `scripts`), GitHub
-  거버넌스 문서(README, LICENSE, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, AGENTS),
-  GitHub Flow + Conventional Commits 컨벤션, 자체 스킵 잡을 갖춘 CI(`ci-success` 게이트),
-  PR/issue 템플릿, CODEOWNERS, Dependabot, direnv(`.envrc` / `.env.example`), 그리고
-  Serena 언어 설정(`swift`, `typescript`)을 추가했습니다.
+## [0.1.0] - 2026-06-18
 
-[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/commits/main
+**Phase 0 — 저장소·개발 환경 토대.** `make dev` 한 명령으로 전체 로컬 스택(인프라 + api + worker + web)이
+기동되고, 다음 페이즈(Core 도메인·DB)를 바로 시작할 수 있습니다.
+
+### Added
+- **저장소/워크플로우**: 모노레포 스켈레톤, GitHub 거버넌스 문서(README/LICENSE/CONTRIBUTING/
+  SECURITY/CODE_OF_CONDUCT/AGENTS, 한국어 + Mermaid), GitHub Flow + Conventional Commits,
+  CI(`ci-success` 게이트, swift:6.1 / Next.js 빌드·테스트), PR/issue 템플릿, CODEOWNERS,
+  Dependabot, direnv, Serena 언어 설정(`swift`, `typescript`).
+- **로컬 인프라**: `docker-compose.yml`(PostgreSQL/Redis/MinIO/Mailpit) + MinIO 버킷 자동 초기화,
+  127.0.0.1 루프백 바인딩, `*_PORT` override, 체크아웃별 프로젝트 격리.
+- **서버 (Swift 6)**: `RegistryCore` · `RegistryAPI`(Vapor) · `RegistryWorker` · `swiftregistry` CLI 패키지.
+  `/healthz`(liveness) · `/readyz`(DB·Redis·S3 점검), Fluent/PostgreSQL 마이그레이션 +
+  `swiftregistry migrate`, `serve`/`migrate`/`--env`.
+- **웹 (Next.js)**: App Router + TypeScript + Tailwind v4, i18n ko/en/ja(미들웨어 redirect·무효 locale 404),
+  로드 가능한 랜딩 페이지, `/api/healthz`.
+- **컨테이너 배선**: api/worker/web Dockerfile + docker-compose 앱 서비스(migrate 게이팅, `/readyz`
+  헬스체크). `make dev`로 전체 스택 기동.
+- **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
+
+[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jaemyeong/swiftregistry-io/releases/tag/v0.1.0
