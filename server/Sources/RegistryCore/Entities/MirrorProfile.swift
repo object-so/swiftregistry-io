@@ -44,7 +44,7 @@ public final class MirrorProfile: Model, @unchecked Sendable {
     ) throws {
         // 선행/후행 공백을 먼저 제거한다(" https://..." 가 스킴 검사를 우회하는 것 방지).
         let trimmed = upstreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        try Self.validateUpstreamURL(trimmed)
+        try Self.validateUpstreamURL(trimmed, kind: kind)
         self.id = id
         self.$organization.id = organizationID
         self.name = name
@@ -54,23 +54,30 @@ public final class MirrorProfile: Model, @unchecked Sendable {
 
     /// upstream URL 정책 검증(자격증명·query/fragment 금지). 모든 저장 경로에서 공유한다(init + 미들웨어).
     /// 선행/후행 공백이 스킴 검사를 우회하지 못하도록 **내부에서 trim** 후 검사한다.
-    static func validateUpstreamURL(_ url: String) throws {
+    static func validateUpstreamURL(_ url: String, kind: MirrorKind) throws {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MirrorProfileError.emptyUpstreamURL }
-        guard hasUsableForm(trimmed) else { throw MirrorProfileError.invalidUpstreamForm }
+        guard hasUsableForm(trimmed, kind: kind) else { throw MirrorProfileError.invalidUpstreamForm }
         guard !containsCredentials(trimmed) else { throw MirrorProfileError.credentialsNotAllowed }
         guard !trimmed.contains("?"), !trimmed.contains("#") else { throw MirrorProfileError.unexpectedComponent }
     }
 
-    /// 사용 가능한 미러 upstream 형식인가: 허용 스킴(https/http/ssh/git)의 URL 또는 scp 형식
-    /// (`user@host:path`). `not-a-url`·`file://...` 등 미러 워커가 가져올 수 없는 값을 거부한다.
-    static func hasUsableForm(_ url: String) -> Bool {
+    /// kind에 맞는 사용 가능한 미러 upstream 형식인가. registry는 http(s)만(레지스트리 클라이언트는
+    /// HTTP 전송), git은 http(s)/ssh/git URL 또는 scp `user@host:path`(경로 필수)를 허용한다.
+    /// 스킴 URL은 **비어 있지 않은 authority**를, scp는 **비어 있지 않은 경로**를 요구한다.
+    static func hasUsableForm(_ url: String, kind: MirrorKind) -> Bool {
         if let range = url.range(of: "://") {
             let scheme = url[..<range.lowerBound].lowercased()
-            return ["https", "http", "ssh", "git"].contains(scheme)
+            let authority = url[range.upperBound...].prefix { $0 != "/" }
+            guard !authority.isEmpty else { return false }
+            switch kind {
+            case .registry: return scheme == "https" || scheme == "http"
+            case .git: return ["https", "http", "ssh", "git"].contains(scheme)
+            }
         }
-        // 스킴 없음: scp 형식 `user@host:path`.
-        return url.range(of: #"^[^/@:]+@[^/@:]+:"#, options: .regularExpression) != nil
+        // 스킴 없음: scp 형식은 git 미러만, 콜론 뒤 경로가 비어 있지 않아야 한다.
+        guard kind == .git else { return false }
+        return url.range(of: #"^[^/@:]+@[^/@:]+:.+"#, options: .regularExpression) != nil
     }
 
     /// upstream URL이 자격증명(userinfo)을 담고 있는가. **password(userinfo의 콜론)는 스킴·형식과
@@ -119,13 +126,16 @@ public struct CreateMirrorProfile: AsyncMigration {
                 ADD CONSTRAINT mirror_upstream_no_secrets
                 CHECK (
                     length(upstream_url) > 0
-                    AND upstream_url = btrim(upstream_url, E' \\t\\n\\r\\f\\v')
+                    AND upstream_url = btrim(upstream_url, E' \\t\\n\\r\\f\\x0B')
                     AND upstream_url NOT LIKE '%?%'
                     AND upstream_url NOT LIKE '%#%'
-                    AND (upstream_url ~* '^(https?|ssh|git)://' OR upstream_url ~ '^[^/@:]+@[^/@:]+:')
                     AND upstream_url !~ '://[^/@]*:[^/@]*@'
                     AND upstream_url !~ '^[^/@]*:[^/@]*@'
                     AND upstream_url !~* '^(https?|git)://[^/@]+@'
+                    AND (
+                        (kind = 'registry' AND upstream_url ~* '^https?://[^/]')
+                        OR (kind = 'git' AND (upstream_url ~* '^(https?|ssh|git)://[^/]' OR upstream_url ~ '^[^/@:]+@[^/@:]+:.+'))
+                    )
                 )
                 """).run()
             // kind는 String 컬럼이므로 알려진 값만 허용한다.
@@ -149,13 +159,13 @@ public struct MirrorProfileMiddleware: AsyncModelMiddleware {
 
     public func create(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
         model.upstreamURL = model.upstreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        try MirrorProfile.validateUpstreamURL(model.upstreamURL)
+        try MirrorProfile.validateUpstreamURL(model.upstreamURL, kind: model.kind)
         try await next.create(model, on: db)
     }
 
     public func update(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
         model.upstreamURL = model.upstreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        try MirrorProfile.validateUpstreamURL(model.upstreamURL)
+        try MirrorProfile.validateUpstreamURL(model.upstreamURL, kind: model.kind)
         try await next.update(model, on: db)
     }
 }

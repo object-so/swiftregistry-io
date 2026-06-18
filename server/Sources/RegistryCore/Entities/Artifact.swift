@@ -97,7 +97,7 @@ public struct CreateArtifact: AsyncMigration {
             try await sql.raw("""
                 ALTER TABLE artifacts
                 ADD CONSTRAINT artifact_storage_key_present
-                CHECK (length(btrim(storage_key, E' \\t\\n\\r\\f\\v')) > 0)
+                CHECK (length(btrim(storage_key, E' \\t\\n\\r\\f\\x0B')) > 0)
                 """).run()
         }
     }

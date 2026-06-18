@@ -113,8 +113,8 @@ public struct CreateAuditEvent: AsyncMigration {
                 ALTER TABLE audit_events
                 ADD CONSTRAINT audit_label_with_fk
                 CHECK (
-                    (organization_id IS NULL OR (organization_label IS NOT NULL AND length(btrim(organization_label, E' \\t\\n\\r\\f\\v')) > 0))
-                    AND (actor_user_id IS NULL OR (actor_label IS NOT NULL AND length(btrim(actor_label, E' \\t\\n\\r\\f\\v')) > 0))
+                    (organization_id IS NULL OR (organization_label IS NOT NULL AND length(btrim(organization_label, E' \\t\\n\\r\\f\\x0B')) > 0))
+                    AND (actor_user_id IS NULL OR (actor_label IS NOT NULL AND length(btrim(actor_label, E' \\t\\n\\r\\f\\x0B')) > 0))
                 )
                 """).run()
             // append-only 감사 행은 사후 보정 경로가 없으므로 시각을 필수화한다(raw import 시 기본값 보장).

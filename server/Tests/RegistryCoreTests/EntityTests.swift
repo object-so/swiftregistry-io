@@ -154,6 +154,23 @@ struct EntityTests {
         #expect(throws: MirrorProfileError.self) {
             _ = try MirrorProfile(organizationID: orgID, name: "gittok", kind: .git, upstreamURL: "git://token@mirror.example.com/org/repo")
         }
+        // kind별 검증: registry는 http(s)만, git은 ssh/scp 허용.
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "regssh", kind: .registry, upstreamURL: "ssh://git@h.com/o/r")
+        }
+        #expect(throws: Never.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "gitssh", kind: .git, upstreamURL: "ssh://git@h.com/o/r")
+        }
+        // 빈 authority·scp 경로 없음 거부, .dev로 끝나는 정상 URL은 허용(회귀 방지).
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "noauth", kind: .registry, upstreamURL: "https://")
+        }
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "nopath", kind: .git, upstreamURL: "git@github.com:")
+        }
+        #expect(throws: Never.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "dev", kind: .registry, upstreamURL: "https://example.dev/o/r")
+        }
     }
 
     @Test("스키마 이름이 안정적이다")

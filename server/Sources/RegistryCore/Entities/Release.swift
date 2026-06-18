@@ -83,17 +83,27 @@ public struct ReleaseMiddleware: AsyncModelMiddleware {
         }
         try await next.update(model, on: db)
     }
+
+    public func delete(model: Release, force: Bool, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        // 발행된 릴리스는 직접 삭제할 수 없다 — 해석에서 제외하려면 yanking(is_yanked) 사용.
+        // package/scope/org 삭제 시 DB FK cascade로만 정리된다(미들웨어를 거치지 않음).
+        throw ReleaseError.deleteNotAllowed
+    }
 }
 
 /// ``Release`` 불변식 위반 사유.
 public enum ReleaseError: Error, Equatable, Sendable, CustomStringConvertible {
     /// 발행된 릴리스의 version/package는 변경할 수 없다.
     case identityImmutable
+    /// 발행된 릴리스는 직접 삭제할 수 없다(yanking 사용).
+    case deleteNotAllowed
 
     public var description: String {
         switch self {
         case .identityImmutable:
             return "발행된 릴리스의 version·package는 변경할 수 없습니다(불변)."
+        case .deleteNotAllowed:
+            return "발행된 릴리스는 삭제할 수 없습니다 — 해석 제외는 yanking(is_yanked)을 사용하세요."
         }
     }
 }
