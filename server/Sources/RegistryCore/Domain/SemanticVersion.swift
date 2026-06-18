@@ -88,12 +88,20 @@ public struct SemanticVersion: Hashable, Sendable, Codable, Comparable, CustomSt
     }
 
     public var description: String {
+        var result = precedenceDescription
+        if !buildMetadata.isEmpty {
+            result += "+" + buildMetadata.joined(separator: ".")
+        }
+        return result
+    }
+
+    /// build 메타데이터를 **제외한** 우선순위(precedence) 정규형 문자열(`major.minor.patch[-prerelease]`).
+    /// 레지스트리는 build만 다른 버전을 동일 릴리스로 취급하므로(==·< 와 일치), 릴리스 저장·유니크
+    /// 키에는 `description`(build 포함)이 아니라 이 형태를 써야 한다.
+    public var precedenceDescription: String {
         var result = "\(major).\(minor).\(patch)"
         if !prerelease.isEmpty {
             result += "-" + prerelease.map(\.stringValue).joined(separator: ".")
-        }
-        if !buildMetadata.isEmpty {
-            result += "+" + buildMetadata.joined(separator: ".")
         }
         return result
     }

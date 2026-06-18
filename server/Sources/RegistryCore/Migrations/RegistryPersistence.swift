@@ -1,0 +1,22 @@
+import FluentKit
+
+/// Phase 1 영속 계층의 마이그레이션 레지스트리.
+public enum RegistryPersistence {
+    /// 도메인 스키마 마이그레이션을 **의존(FK) 순서**대로 반환한다.
+    /// Fluent는 등록 순서대로 적용하고 역순으로 revert하므로, 부모 테이블이 먼저 온다.
+    public static func migrations() -> [any AsyncMigration] {
+        [
+            CreateOrganization(),
+            CreateUser(),
+            CreateMembership(),
+            CreatePackageScope(),
+            CreatePackage(),
+            CreateRelease(),
+            CreateArtifact(),
+            CreateRepositoryMapping(),
+            CreateMirrorProfile(),
+            CreateToken(),
+            CreateAuditEvent(),
+        ]
+    }
+}
