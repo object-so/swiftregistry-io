@@ -9,11 +9,12 @@ public struct PackageName: Hashable, Sendable, Codable, Comparable, CustomString
     /// 임의 표기를 검증·정규화해 패키지 이름을 만든다.
     /// - Throws: 규칙 위반 시 ``PackageNameError/invalid(_:)``.
     public init(_ raw: String) throws {
-        let normalized = raw.lowercased()
-        guard IdentifierRules.isValid(normalized, separators: ["-", "_"], maxLength: 100) else {
+        // ASCII 검증을 **소문자화 이전**에 수행한다(비-ASCII가 ASCII로 케이스 매핑되어
+        // 정규형이 충돌하는 것을 막는다 — 자세한 근거는 ``Scope``).
+        guard IdentifierRules.isValid(raw, separators: ["-", "_"], maxLength: 100) else {
             throw PackageNameError.invalid(raw)
         }
-        self.value = normalized
+        self.value = raw.lowercased()
     }
 
     public var description: String { value }

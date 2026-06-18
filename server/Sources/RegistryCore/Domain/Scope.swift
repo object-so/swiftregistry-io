@@ -10,11 +10,13 @@ public struct Scope: Hashable, Sendable, Codable, Comparable, CustomStringConver
     /// 임의 표기를 검증·정규화해 스코프를 만든다.
     /// - Throws: 규칙 위반 시 ``ScopeError/invalid(_:)``.
     public init(_ raw: String) throws {
-        let normalized = raw.lowercased()
-        guard IdentifierRules.isValid(normalized, separators: ["-"], maxLength: 39) else {
+        // ASCII 검증을 **소문자화 이전**에 수행한다. 유니코드 케이스 폴딩은 비-ASCII 문자를
+        // ASCII로 매핑할 수 있어(예: Kelvin 기호 `K`(U+212A) → `k`), 소문자화 후 검증하면
+        // 비-ASCII 입력이 통과해 정규형이 충돌할 수 있다.
+        guard IdentifierRules.isValid(raw, separators: ["-"], maxLength: 39) else {
             throw ScopeError.invalid(raw)
         }
-        self.value = normalized
+        self.value = raw.lowercased()
     }
 
     public var description: String { value }

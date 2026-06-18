@@ -10,7 +10,7 @@ struct SemanticVersionTests {
         #expect(version.major == 1)
         #expect(version.minor == 2)
         #expect(version.patch == 3)
-        #expect(version.prerelease == [.alphanumeric("alpha"), .numeric(1)])
+        #expect(version.prerelease == [.alphanumeric("alpha"), .numeric("1")])
         #expect(version.buildMetadata == ["build", "7"])
         #expect(version.description == "1.2.3-alpha.1+build.7")
     }
@@ -33,7 +33,26 @@ struct SemanticVersionTests {
     @Test("선행 0 없는 수치 prerelease는 허용한다")
     func allowsZeroNumericIdentifier() throws {
         let version = try SemanticVersion("1.0.0-0")
-        #expect(version.prerelease == [.numeric(0)])
+        #expect(version.prerelease == [.numeric("0")])
+    }
+
+    @Test("Int.max를 넘는 수치 식별자도 임의정밀도로 파싱·비교한다")
+    func handlesOversizedNumericIdentifiers() throws {
+        let big = try SemanticVersion("1.0.0-99999999999999999999")
+        #expect(big.prerelease == [.numeric("99999999999999999999")])
+        // 수치 비교는 사전식이 아니라 크기 순(2 < 10).
+        #expect(try SemanticVersion("1.0.0-2") < (try SemanticVersion("1.0.0-10")))
+        #expect(try SemanticVersion("1.0.0-9") < (try SemanticVersion("1.0.0-99999999999999999999")))
+    }
+
+    @Test("멤버 초기화는 SemVer 불변식을 강제한다")
+    func memberwiseInitValidates() throws {
+        let version = try SemanticVersion(major: 1, minor: 2, patch: 3, prerelease: [.alphanumeric("rc"), .numeric("1")])
+        #expect(version.description == "1.2.3-rc.1")
+        #expect(throws: SemanticVersionError.self) { _ = try SemanticVersion(major: -1, minor: 0, patch: 0) }
+        #expect(throws: SemanticVersionError.self) { _ = try SemanticVersion(major: 1, minor: 0, patch: 0, prerelease: [.alphanumeric("bad+id")]) }
+        #expect(throws: SemanticVersionError.self) { _ = try SemanticVersion(major: 1, minor: 0, patch: 0, prerelease: [.numeric("01")]) }
+        #expect(throws: SemanticVersionError.self) { _ = try SemanticVersion(major: 1, minor: 0, patch: 0, buildMetadata: ["bad+id"]) }
     }
 
     @Test("코어 우선순위로 비교한다")
@@ -76,13 +95,16 @@ struct SemanticVersionTests {
         #expect(sorted.map(\.description) == ["0.9.9", "1.0.0-alpha", "1.0.0-beta", "1.0.0", "2.0.0"])
     }
 
-    @Test("build 메타데이터는 우선순위·동등성에 영향을 주지 않는다")
-    func buildMetadataIgnoredInPrecedence() throws {
-        let a = try SemanticVersion("1.0.0+build.1")
-        let b = try SemanticVersion("1.0.0+build.2")
-        #expect(a == b)
+    @Test("build 메타데이터는 우선순위에선 무시하되 식별자(동등성)에는 포함한다")
+    func buildMetadataInIdentityNotPrecedence() throws {
+        let a = try SemanticVersion("1.0.0+ios")
+        let b = try SemanticVersion("1.0.0+linux")
+        // 우선순위는 동일(빌드 무시).
         #expect(!(a < b) && !(b < a))
-        #expect(a.hashValue == b.hashValue)
+        #expect(a.hasSamePrecedence(as: b))
+        // 그러나 서로 다른 릴리스 식별자 → Set/유니크 검사에서 분리.
+        #expect(a != b)
+        #expect(Set([a, b]).count == 2)
     }
 
     @Test("문자열로 Codable 라운드트립한다")

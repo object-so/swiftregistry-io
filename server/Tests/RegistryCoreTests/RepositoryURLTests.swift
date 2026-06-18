@@ -42,11 +42,53 @@ struct RepositoryURLTests {
         #expect(!a.conflicts(with: c))
     }
 
-    @Test("원본 표기는 보존하되 정규형으로 동등성을 판정한다")
-    func preservesOriginal() throws {
-        let url = try RepositoryURL("https://github.com/Apple/swift-NIO.git")
-        #expect(url.original == "https://github.com/Apple/swift-NIO.git")
+    @Test("자격증명이 섞인 입력도 정규형엔 토큰이 남지 않는다")
+    func doesNotLeakUserInfo() throws {
+        let url = try RepositoryURL("https://ghp_secrettoken@github.com/apple/swift-nio.git")
         #expect(url.canonical == "https://github.com/apple/swift-nio")
+        #expect(!url.canonical.contains("ghp_secrettoken"))
+    }
+
+    @Test("password를 가진 URL은 거부한다")
+    func rejectsPasswordCredentials() {
+        #expect(throws: RepositoryURLError.self) {
+            _ = try RepositoryURL("https://user:p4ssw0rd@github.com/apple/swift-nio.git")
+        }
+    }
+
+    @Test("지원하지 않는 스킴은 거부한다", arguments: [
+        "ftp://github.com/apple/swift-nio",
+        "file:///Users/me/repo",
+        "javascript:alert(1)",
+    ])
+    func rejectsUnsupportedSchemes(_ raw: String) {
+        #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("비표준 포트는 보존하고 기본 포트는 생략한다")
+    func handlesPorts() throws {
+        #expect(try RepositoryURL("https://git.example.com:8443/org/repo.git").canonical
+                == "https://git.example.com:8443/org/repo")
+        #expect(try RepositoryURL("https://github.com:443/apple/swift-nio").canonical
+                == "https://github.com/apple/swift-nio")
+        // 비표준 포트는 충돌하지 않는다.
+        let custom = try RepositoryURL("https://git.example.com:8443/org/repo")
+        let standard = try RepositoryURL("https://git.example.com/org/repo")
+        #expect(!custom.conflicts(with: standard))
+    }
+
+    @Test("ssh:// scp형 콜론 경로(ssh://git@host:owner/repo)도 수렴시킨다")
+    func handlesSSHColonPath() throws {
+        let sshColon = try RepositoryURL("ssh://git@github.com:mona/LinkedList.git")
+        #expect(sshColon.canonical == "https://github.com/mona/linkedlist")
+        #expect(sshColon.conflicts(with: try RepositoryURL("git@github.com:mona/LinkedList.git")))
+    }
+
+    @Test("경로의 unreserved 퍼센트 이스케이프를 디코드해 등가 URL이 충돌하게 한다")
+    func normalizesPercentEscapes() throws {
+        let encoded = try RepositoryURL("https://github.com/apple/swift%2Dnio.git")
+        #expect(encoded.canonical == "https://github.com/apple/swift-nio")
+        #expect(encoded.conflicts(with: try RepositoryURL("https://github.com/apple/swift-nio")))
     }
 
     @Test("host·path가 없거나 빈 입력은 거부한다",
