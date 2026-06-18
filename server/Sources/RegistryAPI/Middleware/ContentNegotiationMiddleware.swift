@@ -14,10 +14,20 @@ struct ContentNegotiationMiddleware: AsyncMiddleware {
                 detail: "지원하지 않는 레지스트리 API 버전 v\(version)입니다(지원: v\(RegistryMediaType.supportedVersion)).",
                 instance: request.url.path
             ))
+        case .malformed:
+            throw RegistryAbort(.badRequest(
+                detail: "Accept 헤더의 레지스트리 API 버전 형식이 잘못되었습니다.",
+                instance: request.url.path
+            ))
+        case .notAcceptable:
+            throw RegistryAbort(.notAcceptable(
+                detail: "요청한 레지스트리 표현을 제공할 수 없습니다(q=0).",
+                instance: request.url.path
+            ))
         case .acceptable(let mediaType):
             request.storage[RegistryMediaTypeKey.self] = mediaType
         case .absent:
-            request.storage[RegistryMediaTypeKey.self] = RegistryMediaType(apiVersion: 1, suffix: nil)
+            request.storage[RegistryMediaTypeKey.self] = RegistryMediaType(apiVersion: 1, suffix: .unspecified)
         }
 
         let response = try await next.respond(to: request)

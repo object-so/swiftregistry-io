@@ -1,66 +1,116 @@
 import Foundation
 import Vapor
 
-/// SE-0292 레지스트리 미디어 타입 `application/vnd.swift.registry.v{N}+{suffix}`.
-/// 협상은 **API 버전**을 중심으로 한다(미지원 버전 → 415). suffix(+json/+swift/+zip)는 엔드포인트가
-/// 각자 강제하므로 여기서는 파싱만 한다.
+/// SE-0292 레지스트리 미디어 타입 `application/vnd.swift.registry[.v{N}][+{suffix}]`.
+/// 협상은 **API 버전**을 강제하고(미지원→415, 형식오류→400), suffix(+json/+swift/+zip)는
+/// 보존만 한다(엔드포인트가 `accepts(_:)`로 강제). `q=0`은 해당 표현 비수용으로 처리한다.
 struct RegistryMediaType: Equatable, Sendable {
     var apiVersion: Int
-    /// 인식된 표현 suffix. bare(`...registry`)거나 인식 불가 suffix면 nil.
-    var suffix: Suffix?
+    var suffix: SuffixRequest
 
+    /// 정의된 표현 suffix(SE-0292 그래머).
     enum Suffix: String, Sendable, Equatable {
         case json
         case swift
         case zip
     }
 
+    /// 요청이 명시한 suffix. bare(`+` 없음)·정의된 suffix·정의되지 않은 suffix(예: xml)를 구분한다.
+    enum SuffixRequest: Equatable, Sendable {
+        case unspecified
+        case known(Suffix)
+        case unknown(String)
+    }
+
     static let supportedVersion = 1
     private static let prefix = "application/vnd.swift.registry"
 
-    /// Accept 헤더 협상 결과.
     enum Negotiation: Equatable {
         /// 레지스트리 vnd 타입이 없음(또는 `*/*`) → 기본 v1로 서빙.
         case absent
         /// v1 레지스트리 타입 수용.
         case acceptable(RegistryMediaType)
-        /// 레지스트리 타입이지만 미지원 API 버전.
+        /// 레지스트리 타입이지만 미지원 API 버전(415).
         case unsupportedVersion(Int)
+        /// 레지스트리 타입이지만 버전 형식이 잘못됨(예: `vx`) → 400.
+        case malformed
+        /// 레지스트리 타입을 모두 `q=0`으로 배제 → 406.
+        case notAcceptable
     }
 
-    /// Accept 헤더 값들(`req.headers[.accept]`)을 협상한다. 수용 가능한 v1이 있으면 그것을, 없고
-    /// 미지원 버전만 있으면 그 버전을, 둘 다 없으면 `.absent`를 반환한다.
-    static func negotiate(accept values: [String]) -> Negotiation {
-        var firstUnsupported: Int?
-        for raw in values {
-            for part in raw.split(separator: ",") {
-                var token = part.trimmingCharacters(in: .whitespaces).lowercased()
-                if let semicolon = token.firstIndex(of: ";") {
-                    token = String(token[..<semicolon]).trimmingCharacters(in: .whitespaces)
-                }
-                guard token == prefix || token.hasPrefix(prefix + ".v") else { continue }
+    /// 핸들러용: 이 요청이 해당 표현을 받아들이는가(미지정이면 허용).
+    func accepts(_ expected: Suffix) -> Bool {
+        switch suffix {
+        case .unspecified: return true
+        case .known(let value): return value == expected
+        case .unknown: return false
+        }
+    }
 
-                if token == prefix {
-                    return .acceptable(.init(apiVersion: supportedVersion, suffix: nil))
-                }
-                let rest = token.dropFirst(prefix.count + 2)  // ".v" 제거
-                let versionPart: Substring
-                var suffix: Suffix?
-                if let plus = rest.firstIndex(of: "+") {
-                    versionPart = rest[..<plus]
-                    suffix = Suffix(rawValue: String(rest[rest.index(after: plus)...]))
+    /// Accept 헤더 값들(`req.headers[.accept]`)을 협상한다.
+    static func negotiate(accept values: [String]) -> Negotiation {
+        var firstProblem: Negotiation?
+        var sawExcluded = false
+
+        for raw in values {
+            for piece in raw.split(separator: ",") {
+                let trimmed = piece.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty else { continue }
+                let segments = trimmed.split(separator: ";", omittingEmptySubsequences: false)
+                let mediaType = segments[0].trimmingCharacters(in: .whitespaces).lowercased()
+                guard mediaType == prefix || mediaType.hasPrefix(prefix) else { continue }
+
+                let afterPrefix = mediaType.dropFirst(prefix.count)
+                var version: Int?
+                var versionMalformed = false
+                var suffixString: String?
+
+                if afterPrefix.isEmpty {
+                    version = supportedVersion                    // bare → v1 암묵
+                } else if afterPrefix.hasPrefix("+") {
+                    version = supportedVersion                    // 버전 없는 suffix → v1 암묵
+                    suffixString = String(afterPrefix.dropFirst())
+                } else if afterPrefix.hasPrefix(".v") {
+                    let rest = afterPrefix.dropFirst(2)
+                    let versionPart: Substring
+                    if let plus = rest.firstIndex(of: "+") {
+                        versionPart = rest[..<plus]
+                        suffixString = String(rest[rest.index(after: plus)...])
+                    } else {
+                        versionPart = rest
+                    }
+                    if let parsed = Int(versionPart) { version = parsed } else { versionMalformed = true }
                 } else {
-                    versionPart = rest
+                    continue                                      // 예: ...registryfoo — 우리 타입 아님
                 }
-                guard let version = Int(versionPart) else { continue }  // 형식 오류 토큰은 무시
-                if version == supportedVersion {
-                    return .acceptable(.init(apiVersion: version, suffix: suffix))
+
+                if quality(of: segments.dropFirst()) <= 0 { sawExcluded = true; continue }
+                if versionMalformed { firstProblem = firstProblem ?? .malformed; continue }
+                guard let resolved = version else { continue }
+                if resolved != supportedVersion {
+                    firstProblem = firstProblem ?? .unsupportedVersion(resolved)
+                    continue
                 }
-                if firstUnsupported == nil { firstUnsupported = version }
+                let suffix: SuffixRequest = suffixString.map { string in
+                    Suffix(rawValue: string).map(SuffixRequest.known) ?? .unknown(string)
+                } ?? .unspecified
+                return .acceptable(.init(apiVersion: resolved, suffix: suffix))
             }
         }
-        if let version = firstUnsupported { return .unsupportedVersion(version) }
+
+        if let problem = firstProblem { return problem }
+        if sawExcluded { return .notAcceptable }
         return .absent
+    }
+
+    /// 미디어 타입 파라미터에서 `q` 값을 읽는다(없으면 1.0).
+    private static func quality(of params: ArraySlice<Substring>) -> Double {
+        for param in params {
+            let kv = param.split(separator: "=", maxSplits: 1)
+            guard kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).lowercased() == "q" else { continue }
+            return Double(kv[1].trimmingCharacters(in: .whitespaces)) ?? 1.0
+        }
+        return 1.0
     }
 }
 
@@ -70,8 +120,8 @@ struct RegistryMediaTypeKey: StorageKey {
 }
 
 extension Request {
-    /// 협상된 레지스트리 미디어 타입(미들웨어가 설정). 없으면 기본 v1.
+    /// 협상된 레지스트리 미디어 타입(미들웨어가 설정). 없으면 기본 v1/미지정.
     var registryMediaType: RegistryMediaType {
-        storage[RegistryMediaTypeKey.self] ?? RegistryMediaType(apiVersion: 1, suffix: nil)
+        storage[RegistryMediaTypeKey.self] ?? RegistryMediaType(apiVersion: 1, suffix: .unspecified)
     }
 }

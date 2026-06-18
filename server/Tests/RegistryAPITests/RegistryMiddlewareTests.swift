@@ -7,6 +7,8 @@ final class RegistryMiddlewareTests: XCTestCase {
     private func withRegistryApp(_ body: (Application, any RoutesBuilder) async throws -> Void) async throws {
         let app = try await Application.make(.testing)
         do {
+            // 운영과 동일: problem 렌더러는 앱 전역, 협상은 레지스트리 그룹.
+            RegistryRouting.installProblemRenderer(app)
             let registry = RegistryRouting.group(app)
             try await body(app, registry)
         } catch {
@@ -56,6 +58,40 @@ final class RegistryMiddlewareTests: XCTestCase {
                 XCTAssertContains(body, "\"status\":404")
                 XCTAssertContains(body, "\"title\":\"Not Found\"")
                 XCTAssertContains(body, "\"instance\":\"/missing\"")
+            }
+        }
+    }
+
+    func testMalformedVersionReturns400() async throws {
+        try await withRegistryApp { app, registry in
+            registry.get("ping") { _ in "pong" }
+            try await app.test(.GET, "ping", headers: ["Accept": "application/vnd.swift.registry.vx+json"]) { res async in
+                XCTAssertEqual(res.status, .badRequest)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+            }
+        }
+    }
+
+    func testQualityZeroReturns406() async throws {
+        try await withRegistryApp { app, registry in
+            registry.get("ping") { _ in "pong" }
+            try await app.test(.GET, "ping", headers: ["Accept": "application/vnd.swift.registry.v1+json;q=0"]) { res async in
+                XCTAssertEqual(res.status, .notAcceptable)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+            }
+        }
+    }
+
+    func testRouterMissRendersProblemJSON() async throws {
+        // 매칭되지 않는 경로(라우터 미스)도 전역 problem 렌더러로 problem+json + Content-Version.
+        try await withRegistryApp { app, registry in
+            registry.get("ping") { _ in "pong" }
+            try await app.test(.GET, "no-such-route") { res async in
+                XCTAssertEqual(res.status, .notFound)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+                XCTAssertContains(res.body.string, "\"status\":404")
             }
         }
     }
