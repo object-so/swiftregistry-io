@@ -1,0 +1,9 @@
+{
+  "wordmark": "Swift Registry",
+  "tagline": "遅い Git クローンや GitHub への直接アクセスなしで Swift パッケージをビルド。",
+  "description": "SwiftPM 互換のパッケージレジストリであり、エンタープライズ向け Swift パッケージサプライチェーンプラットフォーム。",
+  "ctaPrimary": "はじめる",
+  "ctaSecondary": "ドキュメント",
+  "status": "Phase 0 — 開発中",
+  "nav": { "product": "製品", "enterprise": "エンタープライズ", "docs": "ドキュメント", "pricing": "料金" }
+}

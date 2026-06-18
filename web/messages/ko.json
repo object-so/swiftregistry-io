@@ -1,0 +1,9 @@
+{
+  "wordmark": "Swift Registry",
+  "tagline": "느린 Git 클론이나 GitHub 직접 접근 없이 Swift 패키지를 빌드하세요.",
+  "description": "SwiftPM 호환 패키지 레지스트리이자 엔터프라이즈 Swift 패키지 공급망 플랫폼.",
+  "ctaPrimary": "시작하기",
+  "ctaSecondary": "문서 보기",
+  "status": "Phase 0 — 개발 중",
+  "nav": { "product": "제품", "enterprise": "엔터프라이즈", "docs": "문서", "pricing": "요금제" }
+}
