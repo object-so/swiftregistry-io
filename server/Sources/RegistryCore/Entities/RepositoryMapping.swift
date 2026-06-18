@@ -62,6 +62,10 @@ public struct CreateRepositoryMapping: AsyncMigration {
                     AND canonical_url NOT LIKE '%?%'
                     AND canonical_url NOT LIKE '%#%'
                     AND canonical_url ~ '^https://[^/]+/[^/]+/[^/]+'
+                    AND canonical_url NOT LIKE '%/../%'
+                    AND canonical_url NOT LIKE '%/..'
+                    AND canonical_url NOT LIKE '%/./%'
+                    AND canonical_url NOT LIKE '%/.'
                 )
                 """).run()
         }

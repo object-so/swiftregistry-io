@@ -85,6 +85,7 @@ public final class MirrorProfile: Model, @unchecked Sendable {
     static func isValidAuthority(_ authority: Substring) -> Bool {
         guard !authority.isEmpty, !authority.contains(where: \.isWhitespace) else { return false }
         let hostPort = authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
+        guard !hostPort.isEmpty else { return false }  // userinfo만 있고 host가 빈 경우(ssh://git@/...) 거부
 
         let portString: Substring?
         if hostPort.hasPrefix("[") {
@@ -162,9 +163,9 @@ public struct CreateMirrorProfile: AsyncMigration {
                     AND upstream_url !~ '^[^/@]*:[^/@]*@'
                     AND upstream_url !~* '^(https?|git)://[^/@]+@'
                     AND (
-                        (kind = 'registry' AND upstream_url ~* '^https?://([^/@]*@)?(\\[[^/]+\\]|[^/@:]+)(:[0-9]+)?(/.*)?$')
+                        (kind = 'registry' AND upstream_url ~* '^https?://([^/@]*@)?(\\[[^/]+\\]|[^/@:]+)(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?(/.*)?$')
                         OR (kind = 'git' AND (
-                            upstream_url ~* '^(https?|ssh|git)://([^/@]*@)?(\\[[^/]+\\]|[^/@:]+)(:[0-9]+)?(/.*)?$'
+                            upstream_url ~* '^(https?|ssh|git)://([^/@]*@)?(\\[[^/]+\\]|[^/@:]+)(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?(/.*)?$'
                             OR upstream_url ~ '^[^/@:]+@[^/@:]+:.+'
                         ))
                     )
