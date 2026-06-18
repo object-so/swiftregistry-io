@@ -163,8 +163,9 @@ flowchart TD
 ### 6. 머지 (merge commit) — 게이트 충족 시
 - **머지 게이트 = 세 조건 모두 충족**:
   1. `ci-success` 가 green,
-  2. **Codex가 최신 head 커밋을 실제로 리뷰함** — head 커밋에 대한 Codex 리뷰 객체가 있거나, 트리거
-     코멘트에 👍 반응(이슈 없음 신호)이 있음,
+  2. **Codex가 최신 head 커밋을 실제로 리뷰함** — head 커밋(commit_id == head SHA)에 대한 Codex 리뷰
+     객체가 있거나, **현재 head에 대해 마지막으로 단 `@codex review` 트리거 코멘트에
+     `chatgpt-codex-connector[bot]`의 👍**(이슈 없음 신호)가 있음(반응 작성자까지 확인),
   3. 미해결(actionable) Codex 스레드가 0.
 - 핵심: **"미해결 0"이 단지 Codex가 아직 안 본 것이어서는 안 됩니다** — 조건 (2)가 이를 보장하여 리뷰를
   건너뛰지 않게 합니다. **"무한 대기 금지"는 (2)+(3)이 충족된 뒤에도 별도의 👍/재리뷰를 기다리는 경우에만**
@@ -175,10 +176,14 @@ flowchart TD
   # (1) ci-success가 'pass'인지 — 이름 존재가 아니라 상태(bucket)를 확인한다.
   gh pr checks <n> --json name,bucket --jq '.[]|select(.name=="ci-success")|.bucket'   # → "pass" 여야 함
 
-  # (2) Codex가 '현재 head'를 리뷰했는지 — 리뷰 commit_id를 head SHA와 대조한다(과거 커밋 리뷰로 통과 방지).
+  # (2) Codex가 '현재 head'를 리뷰했는지 — 리뷰 commit_id를 head SHA와 대조(--paginate로 전체 페이지).
   HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
-  gh api repos/{owner}/{repo}/pulls/<n>/reviews \
-    --jq "[.[]|select(.user.login==\"chatgpt-codex-connector[bot]\" and .commit_id==\"$HEAD\")]|length"  # >0, 또는 트리거 코멘트의 👍
+  gh api --paginate repos/{owner}/{repo}/pulls/<n>/reviews \
+    --jq "[.[]|select(.user.login==\"chatgpt-codex-connector[bot]\" and .commit_id==\"$HEAD\")]|length"  # >0 이면 리뷰됨
+  # 또는 '이슈 없음' 신호: 현재 head에 대해 마지막으로 단 트리거 코멘트(id=$CID)에 Codex의 👍가 있는지.
+  # 반응 작성자까지 chatgpt-codex-connector[bot] 로 확인한다(아무나 단 👍로 통과되지 않도록).
+  gh api repos/{owner}/{repo}/issues/comments/$CID/reactions \
+    --jq '[.[]|select(.content=="+1" and .user.login=="chatgpt-codex-connector[bot]")]|length'   # >0 이면 클린
 
   # (3) reviewThreads GraphQL로 미해결(actionable) Codex 스레드 == 0 확인 후:
   gh pr merge <n> --merge --delete-branch
