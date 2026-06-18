@@ -1,0 +1,71 @@
+import Vapor
+import Fluent
+import SQLKit
+import Redis
+import RegistryCore
+
+extension HealthResponse: Content {}
+extension ReadyResponse: Content {}
+
+func routes(_ app: Application) throws {
+    // Liveness: 프로세스가 살아 있는지. 의존성 점검 없이 항상 200.
+    app.get("healthz") { _ async -> HealthResponse in
+        HealthResponse()
+    }
+
+    // Readiness: 의존성(DB·Redis·S3) 점검. 모두 정상이면 200, 하나라도 실패면 503.
+    app.get("readyz") { req async throws -> Response in
+        var checks: [String: String] = [:]
+        var ready = true
+
+        // PostgreSQL: SELECT 1.
+        do {
+            if let sql = req.db as? any SQLDatabase {
+                try await sql.raw("SELECT 1").run()
+                checks["database"] = "ok"
+            } else {
+                checks["database"] = "unavailable"
+                ready = false
+            }
+        } catch {
+            checks["database"] = "down"
+            ready = false
+        }
+
+        // Redis: PING(설정된 경우만).
+        if req.application.redis.configuration != nil {
+            do {
+                _ = try await req.redis.ping().get()
+                checks["redis"] = "ok"
+            } catch {
+                checks["redis"] = "down"
+                ready = false
+            }
+        } else {
+            checks["redis"] = "skipped"
+        }
+
+        // S3: 엔드포인트 도달성만 가볍게 확인(인증/버킷 점검은 후속 페이즈의 storage 추상화에서).
+        if let s3 = Environment.get("S3_ENDPOINT"), !s3.isEmpty {
+            do {
+                let res = try await req.client.get(URI(string: s3))
+                if res.status.code < 500 {
+                    checks["s3"] = "ok"
+                } else {
+                    checks["s3"] = "down"
+                    ready = false
+                }
+            } catch {
+                checks["s3"] = "down"
+                ready = false
+            }
+        } else {
+            checks["s3"] = "skipped"
+        }
+
+        let report = ReadyResponse(status: ready ? "ready" : "not_ready", checks: checks)
+        let response = Response(status: ready ? .ok : .serviceUnavailable)
+        try response.content.encode(report)
+        return response
+    }
+}

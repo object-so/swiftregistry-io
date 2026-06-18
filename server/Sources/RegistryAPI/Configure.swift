@@ -1,0 +1,43 @@
+import Vapor
+import Fluent
+import FluentPostgresDriver
+import Redis
+import RegistryCore
+
+/// Vapor 애플리케이션을 구성한다: HTTP 바인딩, PostgreSQL/Redis 등록, 마이그레이션 등록, 라우트 등록.
+/// 데이터베이스 연결은 지연된다(마이그레이션 실행 또는 첫 쿼리 시점). 따라서 configure 자체는
+/// 인프라가 떠 있지 않아도 성공하며, /healthz 같은 무의존 라우트는 DB 없이도 동작한다.
+public func configure(_ app: Application) async throws {
+    // HTTP 서버 바인딩(컨테이너에서 0.0.0.0 노출 가능). 기본 127.0.0.1:8080.
+    app.http.server.configuration.hostname = Environment.get("HTTP_HOST") ?? "127.0.0.1"
+    if let port = Environment.get("HTTP_PORT").flatMap(Int.init) {
+        app.http.server.configuration.port = port
+    }
+
+    // PostgreSQL (Fluent).
+    if let dbURL = Environment.get("DATABASE_URL"), !dbURL.isEmpty {
+        let sqlConfig = try SQLPostgresConfiguration(url: dbURL)
+        app.databases.use(.postgres(configuration: sqlConfig), as: .psql)
+    } else {
+        let sqlConfig = SQLPostgresConfiguration(
+            hostname: "127.0.0.1",
+            port: SQLPostgresConfiguration.ianaPortNumber,
+            username: "swiftregistry",
+            password: "swiftregistry",
+            database: "swiftregistry",
+            tls: .disable
+        )
+        app.databases.use(.postgres(configuration: sqlConfig), as: .psql)
+    }
+
+    // Redis(설정된 경우).
+    if let redisURL = Environment.get("REDIS_URL"), !redisURL.isEmpty {
+        app.redis.configuration = try RedisConfiguration(url: redisURL)
+    }
+
+    // 마이그레이션 등록(실행은 `swiftregistry migrate`).
+    app.migrations.add(CreateBootstrap())
+
+    // 라우트.
+    try routes(app)
+}
