@@ -11,6 +11,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# 최소 권한. paths-filter가 PR의 변경 파일 목록을 GitHub API로 읽으려면 pull-requests: read 가 필요하다.
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   # 변경 영역 감지. server/web/mcp 잡은 해당 영역이 바뀐 PR에서만 실행해 불필요한 풀빌드를 피한다.
   # (안 바뀐 잡은 skip 되고, 아래 ci-success가 skip을 통과로 집계하므로 required check는 항상 만족된다.)

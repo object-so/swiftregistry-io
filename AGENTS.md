@@ -160,13 +160,22 @@ flowchart TD
 - Codex는 resolve된 스레드를 새 커밋에 **재앵커링**하므로, 진짜 신규 지적은 **새 코멘트 id**로 판별합니다.
 - **CodeRabbit은 의도적으로 무시합니다**(사용량 한도). 여기서 블로킹되지 마세요.
 
-### 6. 머지 (merge commit) — 게이트 충족 즉시
-- **머지 게이트 = `ci-success` green AND 미해결 Codex 스레드 0.** 두 조건이 충족되면 **즉시 머지합니다.**
-  Codex의 👍 반응이나 추가 리뷰를 **무한정 기다리지 않습니다** — 앞 단계의 grace window가 지났고
-  미해결 스레드가 0이면 Codex는 충분히 기회를 얻은 것입니다. (이것이 "무한 대기"를 막는 핵심 규칙입니다.)
+### 6. 머지 (merge commit) — 게이트 충족 시
+- **머지 게이트 = 세 조건 모두 충족**:
+  1. `ci-success` 가 green,
+  2. **Codex가 최신 head 커밋을 실제로 리뷰함** — head 커밋에 대한 Codex 리뷰 객체가 있거나, 트리거
+     코멘트에 👍 반응(이슈 없음 신호)이 있음,
+  3. 미해결(actionable) Codex 스레드가 0.
+- 핵심: **"미해결 0"이 단지 Codex가 아직 안 본 것이어서는 안 됩니다** — 조건 (2)가 이를 보장하여 리뷰를
+  건너뛰지 않게 합니다. **"무한 대기 금지"는 (2)+(3)이 충족된 뒤에도 별도의 👍/재리뷰를 기다리는 경우에만**
+  적용합니다(이미 리뷰됐고 actionable 0이면 즉시 머지, 추가 👍를 무한정 기다리지 않음).
+- Codex가 안전한 cap(~20분) 내에 리뷰하지 않으면(앱 지연/장애 의심) **무리뷰 머지 대신 보고하거나 로컬
+  codex로 교차 리뷰**합니다 — 품질 게이트를 침묵으로 건너뛰지 않습니다.
   ```bash
-  gh pr checks <n> | grep ci-success            # green 확인
-  # 미해결 Codex 스레드 수 == 0 확인(reviewThreads GraphQL) 후:
+  gh pr checks <n> | grep ci-success    # (1)
+  gh api repos/{owner}/{repo}/pulls/<n>/reviews \
+    --jq '[.[]|select(.user.login=="chatgpt-codex-connector[bot]")]|length'   # (2) >0, 또는 트리거 코멘트 👍
+  # (3) reviewThreads GraphQL로 미해결 Codex 스레드 == 0 확인 후:
   gh pr merge <n> --merge --delete-branch
   ```
 - **항상 머지 커밋**(squash/rebase 금지) — 저장소 설정이 이를 강제합니다.
