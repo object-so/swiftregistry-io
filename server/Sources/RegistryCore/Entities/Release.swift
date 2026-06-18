@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// 패키지의 릴리스(버전). `(package, version)` 으로 유일하다.
 /// 버전은 ``SemanticVersion`` 값 타입으로 검증한 정규형 문자열을 저장한다(SemVer precedence 동치는
@@ -49,6 +50,16 @@ public struct CreateRelease: AsyncMigration {
             .field("created_at", .datetime)
             .unique(on: "package_id", "version")
             .create()
+
+        // 저장 버전은 precedence 정규형이어야 한다(build 메타데이터 금지). raw SQL/빈 init이
+        // 1.0.0+ios·1.0.0+linux를 별개 행으로 넣어 유니크 제약을 우회하는 것을 막는다.
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE releases
+                ADD CONSTRAINT release_version_no_build
+                CHECK (version NOT LIKE '%+%')
+                """).run()
+        }
     }
 
     public func revert(on database: any Database) async throws {

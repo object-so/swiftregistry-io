@@ -53,9 +53,11 @@ public final class MirrorProfile: Model, @unchecked Sendable {
     }
 
     /// upstream URL 정책 검증(자격증명·query/fragment 금지). 모든 저장 경로에서 공유한다(init + 미들웨어).
+    /// 선행/후행 공백이 스킴 검사를 우회하지 못하도록 **내부에서 trim** 후 검사한다.
     static func validateUpstreamURL(_ url: String) throws {
-        guard !containsCredentials(url) else { throw MirrorProfileError.credentialsNotAllowed }
-        guard !url.contains("?"), !url.contains("#") else { throw MirrorProfileError.unexpectedComponent }
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !containsCredentials(trimmed) else { throw MirrorProfileError.credentialsNotAllowed }
+        guard !trimmed.contains("?"), !trimmed.contains("#") else { throw MirrorProfileError.unexpectedComponent }
     }
 
     /// upstream URL이 자격증명(userinfo)을 담고 있는가. **password(userinfo의 콜론)는 스킴·형식과
@@ -106,6 +108,7 @@ public struct CreateMirrorProfile: AsyncMigration {
                     upstream_url NOT LIKE '%?%'
                     AND upstream_url NOT LIKE '%#%'
                     AND upstream_url !~ '://[^/@]*:[^/@]*@'
+                    AND upstream_url !~ '^[^/@]*:[^/@]*@'
                 )
                 """).run()
         }
@@ -122,11 +125,13 @@ public struct MirrorProfileMiddleware: AsyncModelMiddleware {
     public init() {}
 
     public func create(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        model.upstreamURL = model.upstreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
         try MirrorProfile.validateUpstreamURL(model.upstreamURL)
         try await next.create(model, on: db)
     }
 
     public func update(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        model.upstreamURL = model.upstreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
         try MirrorProfile.validateUpstreamURL(model.upstreamURL)
         try await next.update(model, on: db)
     }

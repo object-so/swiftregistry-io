@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// 감사 이벤트(append-only). 조직/주체가 삭제돼도 기록은 보존하므로 FK는 선택이며 `setNull`로 끊는다.
 public final class AuditEvent: Model, @unchecked Sendable {
@@ -102,6 +103,18 @@ public struct CreateAuditEvent: AsyncMigration {
             .field("detail", .string)
             .field("created_at", .datetime)
             .create()
+
+        // FK가 있으면 대응 비정규화 라벨도 있어야 한다(setNull 후에도 귀속 보존). raw SQL/빈 init 우회 방지.
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE audit_events
+                ADD CONSTRAINT audit_label_with_fk
+                CHECK (
+                    (organization_id IS NULL OR organization_label IS NOT NULL)
+                    AND (actor_user_id IS NULL OR actor_label IS NOT NULL)
+                )
+                """).run()
+        }
     }
 
     public func revert(on database: any Database) async throws {
