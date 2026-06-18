@@ -50,6 +50,7 @@ let package = Package(
             name: "RegistryWorker",
             dependencies: [
                 "RegistryCore",
+                "RegistryAPI",
                 .product(name: "Vapor", package: "vapor"),
             ]
         ),

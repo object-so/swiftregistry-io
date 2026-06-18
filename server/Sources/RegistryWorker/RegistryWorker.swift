@@ -1,4 +1,5 @@
 import Vapor
+import RegistryAPI
 import RegistryCore
 
 /// 비동기 작업 워커. Phase 0은 부팅·로그·정상 종료만 하는 스텁이다.
@@ -6,7 +7,7 @@ import RegistryCore
 @main
 struct RegistryWorkerMain {
     static func main() async throws {
-        let env = try Environment.detect(arguments: ["registry-worker"])
+        let env = try makeEnvironment(commandName: "registry-worker")
         let app = try await Application.make(env)
         app.logger.notice("RegistryWorker started (stub) — version \(SwiftRegistry.version)")
         // TODO(Phase 3): 큐(Redis/DB) 구독 및 작업 루프.

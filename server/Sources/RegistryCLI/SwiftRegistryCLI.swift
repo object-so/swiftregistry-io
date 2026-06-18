@@ -19,7 +19,7 @@ struct SwiftRegistryCLI: AsyncParsableCommand {
 /// Vapor Application 을 구성해 실행/종료까지 안전하게 처리한다.
 /// arguments 를 고정해 Vapor 가 ArgumentParser 의 하위 명령 인자를 잘못 해석하지 않게 한다.
 private func withApplication(_ body: (Application) async throws -> Void) async throws {
-    let env = try Environment.detect(arguments: ["swiftregistry"])
+    let env = try makeEnvironment(commandName: "swiftregistry")
     let app = try await Application.make(env)
     do {
         try await body(app)
