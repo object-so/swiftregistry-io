@@ -202,6 +202,47 @@ struct RepositoryURLTests {
         #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
     }
 
+    @Test("어느 위치의 단독 .git 세그먼트도 거부한다",
+          arguments: [
+            "https://git.example.com/org/repo/.git",
+            "https://git.example.com/org/repo/.git/evil",
+            "https://git.example.com/org/.git.git",
+          ])
+    func rejectsStandaloneGitSegmentAnywhere(_ raw: String) {
+        #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("유효하지 않은 IPv6 리터럴을 거부한다",
+          arguments: ["https://[::::]/org/repo", "https://[1.2.3]/org/repo", "https://[gggg::1]/org/repo"])
+    func rejectsInvalidIPv6(_ raw: String) {
+        #expect(throws: RepositoryURLError.self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("빈 경로 세그먼트(연속 슬래시·절대 scp 경로)는 거부한다",
+          arguments: [
+            "https://github.com/org//repo",
+            "https://github.com//org/repo",
+            "ssh://git@github.com:/org/repo",
+          ])
+    func rejectsEmptyPathSegments(_ raw: String) {
+        #expect(throws: (any Error).self) { _ = try RepositoryURL(raw) }
+    }
+
+    @Test("63옥텟을 넘는 DNS 라벨 host를 거부한다")
+    func rejectsOversizedDNSLabel() {
+        let label = String(repeating: "a", count: 64)
+        #expect(throws: RepositoryURLError.self) {
+            _ = try RepositoryURL("https://\(label).example.com/org/repo")
+        }
+    }
+
+    @Test("https 변환 후 443 포트를 생략해 등가 URL이 충돌하게 한다")
+    func dropsRedundant443() throws {
+        let viaHTTP443 = try RepositoryURL("http://github.com:443/org/repo")
+        #expect(viaHTTP443.canonical == "https://github.com/org/repo")
+        #expect(viaHTTP443.conflicts(with: try RepositoryURL("https://github.com/org/repo")))
+    }
+
     @Test("host·path가 없거나 빈 입력은 거부한다",
           arguments: ["", "   ", "https://github.com", "https://github.com/", "not a url"])
     func rejectsInvalid(_ raw: String) {

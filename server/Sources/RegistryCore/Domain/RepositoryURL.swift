@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 
 /// 소스 저장소 URL의 **정규형(canonical)**.
 ///
@@ -87,20 +92,21 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
             throw RepositoryURLError.missingPath(safe)
         }
         let decodedPath = decodeUnreservedPercentEscapes(components.percentEncodedPath).lowercased()
-        var segments = decodedPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        // `.git`은 **마지막 세그먼트의 이름 일부일 때만** 제거한다('repo.git'→'repo'). 단독 `/.git`
-        // 세그먼트는 self-hosted Git에서 다른 clone 엔드포인트일 수 있어 거부한다.
-        if let last = segments.last {
-            if last == ".git" { throw RepositoryURLError.missingPath(safe) }
-            if last.hasSuffix(".git") { segments[segments.count - 1] = String(last.dropLast(4)) }
-        }
-        // owner/repo 형태(2개 이상 비어 있지 않은 세그먼트)를 요구한다.
-        guard segments.count >= 2 else {
+        // 빈 세그먼트(연속 슬래시·절대 scp 경로 `host:/...`)는 거부한다. 선두 "/"와 단일 말미 "/"만 정리.
+        var segments = decodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if segments.first == "" { segments.removeFirst() }
+        if segments.last == "" { segments.removeLast() }
+        guard !segments.isEmpty, !segments.contains("") else {
             throw RepositoryURLError.missingPath(safe)
         }
-        // `.`/`..`(경로 순회) 세그먼트는 거부한다. 클라이언트가 `..`를 역참조하면 유니크/승인 검사가
-        // 보는 정규형과 실제 clone 대상이 달라져, 다른 저장소를 가리킬 수 있다.
-        guard !segments.contains(where: { $0 == "." || $0 == ".." }) else {
+        // `.git`은 **마지막 세그먼트의 이름 일부일 때만** 제거한다('repo.git'→'repo').
+        if let last = segments.last, last != ".git", last.hasSuffix(".git") {
+            segments[segments.count - 1] = String(last.dropLast(4))
+        }
+        // owner/repo(2세그먼트 이상) + 예약/순회 세그먼트 거부: `.`/`..`(경로 순회) 및 **어느 위치든**
+        // 단독 `.git`(self-hosted Git에서 다른 clone 엔드포인트일 수 있는 예약 세그먼트).
+        guard segments.count >= 2,
+              !segments.contains(where: { $0 == "." || $0 == ".." || $0 == ".git" }) else {
             throw RepositoryURLError.missingPath(safe)
         }
 
@@ -108,7 +114,9 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
         // IPv6를 이미 대괄호로 반환하므로, 대괄호가 없을 때만 감싼다(이중 래핑 방지).
         let hostAuthority = host.hasPrefix("[") ? host : (host.contains(":") ? "[\(host)]" : host)
         var authority = hostAuthority
-        if let port, port != Self.defaultPorts[scheme] {
+        // 정규형 스킴이 항상 https이므로, 원본 스킴의 기본 포트뿐 아니라 **https 기본 포트(443)** 도
+        // 생략한다(예: http://host:443 → https://host, https://host 와 충돌하게).
+        if let port, port != Self.defaultPorts[scheme], port != 443 {
             authority += ":\(port)"
         }
 
@@ -232,17 +240,25 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
     private static func isValidHost(_ host: String) -> Bool {
         if host.hasPrefix("[") {
             guard host.hasSuffix("]") else { return false }
-            let inner = host.dropFirst().dropLast()
-            return !inner.isEmpty && inner.allSatisfy { $0.isHexDigit || $0 == ":" || $0 == "." }
+            return isValidIPv6(host.dropFirst().dropLast())
         }
-        guard !host.isEmpty else { return false }
+        guard !host.isEmpty, host.count <= 253 else { return false }
         let charsetOK = host.allSatisfy {
             ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" || $0 == "."
         }
         guard charsetOK else { return false }
-        // DNS 라벨 검증: 빈 라벨(`.`·`github..com`·선두/말미 점) 금지, 라벨 선두·말미 하이픈 금지.
+        // DNS 라벨 검증: 빈 라벨(`.`·`a..b`·선두/말미 점) 금지, 선두·말미 하이픈 금지, 라벨 ≤63옥텟.
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        return labels.allSatisfy { !$0.isEmpty && $0.first != "-" && $0.last != "-" }
+        return labels.allSatisfy {
+            !$0.isEmpty && $0.count <= 63 && $0.first != "-" && $0.last != "-"
+        }
+    }
+
+    /// 대괄호 안 문자열이 유효한 IPv6 리터럴인지 `inet_pton`으로 검증한다(`[::::]`·`[1.2.3]` 거부).
+    private static func isValidIPv6(_ inner: Substring) -> Bool {
+        guard !inner.isEmpty else { return false }
+        var address = in6_addr()
+        return inet_pton(AF_INET6, String(inner), &address) == 1
     }
 
     private static func isUnreserved(_ character: Character) -> Bool {
