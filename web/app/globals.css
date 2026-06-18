@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+/* Swift Registry 테마 토큰(Object Design System 기반, 다크 기본 + Swift 오렌지 accent).
+   전체 디자인 토큰/Pretendard 폰트 포팅은 Phase 6에서 진행한다. */
+:root {
+  --accent: #f05138;
+  --accent-2: #ff6a4d;
+  --bg: #090b10;
+  --surface: #10141c;
+  --text: #eaedf3;
+  --text-2: #a4adbc;
+  --border: #222936;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
