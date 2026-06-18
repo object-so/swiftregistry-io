@@ -18,6 +18,8 @@ let package = Package(
         // FluentKit(ORM)을 RegistryCore에 직접 의존시킨다 — 엔티티/마이그레이션 정의에 필요하되
         // Vapor(웹 프레임워크)에는 의존하지 않기 위함. fluent를 통해 이미 의존 그래프에 있다.
         .package(url: "https://github.com/vapor/fluent-kit.git", from: "1.56.0"),
+        // SQLKit: 마이그레이션에서 FluentKit 스키마 빌더가 표현하지 못하는 CHECK 제약 등 raw SQL용.
+        .package(url: "https://github.com/vapor/sql-kit.git", from: "3.36.0"),
         .package(url: "https://github.com/vapor/fluent-postgres-driver.git", from: "2.8.0"),
         .package(url: "https://github.com/vapor/redis.git", from: "4.10.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
@@ -29,6 +31,7 @@ let package = Package(
             name: "RegistryCore",
             dependencies: [
                 .product(name: "FluentKit", package: "fluent-kit"),
+                .product(name: "SQLKit", package: "sql-kit"),
             ]
         ),
         // Vapor API 모듈: configure / routes / migrations.

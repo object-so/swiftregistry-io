@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// API 토큰. **평문 토큰은 절대 저장하지 않고** SHA-256 해시만 보관한다(유일).
 /// 조직 토큰(user 없음) 또는 사용자 토큰(organization 선택) 형태를 모두 지원한다.
@@ -103,9 +104,20 @@ public struct CreateToken: AsyncMigration {
             .field("created_at", .datetime)
             .unique(on: "token_hash")
             .create()
+
+        // DB 레벨에서 소유자 경계를 강제한다(throwing init을 우회하는 빈 init/seed/raw SQL 대비).
+        // FluentKit 스키마 빌더에 CHECK API가 없어 SQLKit raw SQL을 쓴다(Postgres 등 SQL DB).
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE tokens
+                ADD CONSTRAINT token_owner_required
+                CHECK (organization_id IS NOT NULL OR user_id IS NOT NULL)
+                """).run()
+        }
     }
 
     public func revert(on database: any Database) async throws {
+        // 테이블 삭제 시 CHECK 제약도 함께 제거된다.
         try await database.schema(Token.schema).delete()
     }
 }

@@ -51,22 +51,25 @@ public final class MirrorProfile: Model, @unchecked Sendable {
         self.upstreamURL = upstreamURL
     }
 
-    /// upstream URL이 자격증명(userinfo)을 담고 있는가. password는 모든 스킴에서, http/https userinfo는
-    /// 토큰일 수 있어 거부 대상으로 본다(ssh의 `git@`처럼 user만 있는 건 허용).
+    /// upstream URL이 자격증명(userinfo)을 담고 있는가. **password(userinfo의 콜론)는 스킴·형식과
+    /// 무관하게 거부**하고, http/https는 user만 있어도(토큰 가능) 거부한다. ssh/scp의 `git@`(user만)은
+    /// 허용한다. URLComponents에 의존하지 않고 authority를 직접 파싱한다(scp `user:pass@host:path`를
+    /// URLComponents가 scheme로 오인해 놓치는 문제 회피).
     static func containsCredentials(_ urlString: String) -> Bool {
-        if let components = URLComponents(string: urlString) {
-            if components.password != nil { return true }
-            if let scheme = components.scheme?.lowercased(),
-               scheme == "http" || scheme == "https", components.user != nil {
-                return true
-            }
-            return false
+        let schemeRange = urlString.range(of: "://")
+        let afterScheme = schemeRange.map { urlString[$0.upperBound...] } ?? urlString[...]
+        // authority = 첫 '/' 이전. path 안의 '@'는 무시한다.
+        let authority = afterScheme.prefix { $0 != "/" }
+        guard let at = authority.lastIndex(of: "@") else { return false }
+        let userinfo = authority[..<at]
+        // password(콜론)는 어떤 스킴이든 거부.
+        if userinfo.contains(":") { return true }
+        // http/https의 user-only(토큰 가능)도 거부.
+        if let schemeRange {
+            let scheme = urlString[..<schemeRange.lowerBound].lowercased()
+            if scheme == "http" || scheme == "https" { return true }
         }
-        // 파싱 불가(scp 유사 `[user[:pass]@]host:path`): authority의 `user:pass@` 패턴만 자격증명으로 본다.
-        guard let at = urlString.firstIndex(of: "@") else { return false }
-        let authority = urlString[..<at]
-        let afterScheme = authority.range(of: "://").map { authority[$0.upperBound...] } ?? authority[...]
-        return afterScheme.contains(":")
+        return false
     }
 }
 
