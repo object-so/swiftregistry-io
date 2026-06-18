@@ -54,6 +54,10 @@ public final class Token: Model, @unchecked Sendable {
         guard organizationID != nil || userID != nil else {
             throw TokenError.ownerRequired
         }
+        // 평문 토큰을 실수로 저장하지 않도록 SHA-256 hex 형식을 강제한다.
+        guard Integrity.isSHA256Hex(tokenHash) else {
+            throw TokenError.invalidHash
+        }
         self.id = id
         self.$organization.id = organizationID
         self.$user.id = userID
@@ -78,11 +82,15 @@ public final class Token: Model, @unchecked Sendable {
 public enum TokenError: Error, Equatable, Sendable, CustomStringConvertible {
     /// 조직·사용자 소유자가 모두 없음(테넌트/주체 경계 없는 토큰 금지).
     case ownerRequired
+    /// token_hash가 소문자 SHA-256 hex(64자) 형식이 아님(평문 저장 방지).
+    case invalidHash
 
     public var description: String {
         switch self {
         case .ownerRequired:
             return "토큰에는 조직 또는 사용자 소유자가 최소 하나 필요합니다."
+        case .invalidHash:
+            return "token_hash는 소문자 SHA-256 hex(64자)여야 합니다(평문 토큰 저장 금지)."
         }
     }
 }
@@ -112,6 +120,12 @@ public struct CreateToken: AsyncMigration {
                 ALTER TABLE tokens
                 ADD CONSTRAINT token_owner_required
                 CHECK (organization_id IS NOT NULL OR user_id IS NOT NULL)
+                """).run()
+            // 평문 토큰 저장 방지: token_hash는 소문자 SHA-256 hex여야 한다.
+            try await sql.raw("""
+                ALTER TABLE tokens
+                ADD CONSTRAINT token_hash_sha256
+                CHECK (token_hash ~ '^[0-9a-f]{64}$')
                 """).run()
         }
     }

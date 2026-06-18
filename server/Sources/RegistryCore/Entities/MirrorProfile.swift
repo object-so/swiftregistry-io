@@ -44,6 +44,10 @@ public final class MirrorProfile: Model, @unchecked Sendable {
         guard !Self.containsCredentials(upstreamURL) else {
             throw MirrorProfileError.credentialsNotAllowed
         }
+        // query/fragment는 토큰을 실어 나를 수 있어 거부한다(`?access_token=...`).
+        guard !upstreamURL.contains("?"), !upstreamURL.contains("#") else {
+            throw MirrorProfileError.unexpectedComponent
+        }
         self.id = id
         self.$organization.id = organizationID
         self.name = name
@@ -99,11 +103,15 @@ public struct CreateMirrorProfile: AsyncMigration {
 public enum MirrorProfileError: Error, Equatable, Sendable, CustomStringConvertible {
     /// upstream URL에 자격증명(userinfo)이 포함됨.
     case credentialsNotAllowed
+    /// upstream URL에 query/fragment 등 부적절한 구성요소가 포함됨(토큰 벡터).
+    case unexpectedComponent
 
     public var description: String {
         switch self {
         case .credentialsNotAllowed:
             return "미러 upstream URL에 자격증명(userinfo)을 포함할 수 없습니다. 시크릿은 별도로 저장하세요."
+        case .unexpectedComponent:
+            return "미러 upstream URL에 query/fragment를 포함할 수 없습니다(토큰 누출 방지)."
         }
     }
 }

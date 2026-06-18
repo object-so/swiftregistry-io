@@ -38,17 +38,47 @@ struct EntityTests {
         #expect(try Release(packageID: packageID, version: try SemanticVersion("1.2.3-rc.1+abc")).version == "1.2.3-rc.1")
     }
 
-    @Test("토큰 scope 라운드트립 + 소유자(조직/사용자) 필수")
-    func tokenScopesAndOwner() throws {
-        let token = try Token(userID: UUID(), name: "ci", tokenHash: "deadbeef", scopes: [.read, .write])
+    @Test("토큰: scope 라운드트립 + 소유자 필수 + SHA-256 해시 검증")
+    func tokenValidation() throws {
+        let validHash = String(repeating: "a", count: 64)
+        let token = try Token(userID: UUID(), name: "ci", tokenHash: validHash, scopes: [.read, .write])
         #expect(token.scopesRaw == "read,write")
         #expect(token.scopes == [.read, .write])
         token.scopes = [.admin]
         #expect(token.scopesRaw == "admin")
         // 소유자 없는 토큰은 거부.
         #expect(throws: TokenError.self) {
-            _ = try Token(name: "orphan", tokenHash: "x", scopes: [.admin])
+            _ = try Token(name: "orphan", tokenHash: validHash, scopes: [.admin])
         }
+        // 평문 토큰(비-SHA256)은 거부.
+        #expect(throws: TokenError.self) {
+            _ = try Token(userID: UUID(), name: "bad", tokenHash: "deadbeef", scopes: [.read])
+        }
+    }
+
+    @Test("아티팩트: SHA-256 checksum과 비음수 byteSize를 강제한다")
+    func artifactIntegrity() throws {
+        let releaseID = UUID()
+        let checksum = String(repeating: "0", count: 64)
+        let artifact = try Artifact(releaseID: releaseID, kind: .sourceArchive,
+                                    checksum: checksum, byteSize: 1024, storageKey: "k/1.zip")
+        #expect(artifact.checksum == checksum)
+        #expect(artifact.byteSize == 1024)
+        #expect(throws: ArtifactError.self) {
+            _ = try Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: "abc", byteSize: 1, storageKey: "k")
+        }
+        #expect(throws: ArtifactError.self) {
+            _ = try Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: checksum, byteSize: -1, storageKey: "k")
+        }
+    }
+
+    @Test("감사 이벤트는 비정규화 라벨로 귀속을 보존한다")
+    func auditDenormalizedLabels() {
+        let event = AuditEvent(organizationLabel: "acme", actorLabel: "mona@example.com",
+                               action: "package.publish", subject: "acme.linkedlist")
+        #expect(event.organizationLabel == "acme")
+        #expect(event.actorLabel == "mona@example.com")
+        #expect(event.action == "package.publish")
     }
 
     @Test("미러 upstream URL의 자격증명을 거부한다")
@@ -70,6 +100,11 @@ struct EntityTests {
         #expect(throws: MirrorProfileError.self) {
             _ = try MirrorProfile(organizationID: orgID, name: "pw", kind: .git,
                                   upstreamURL: "ssh://user:secret@host/org/repo")
+        }
+        // query/fragment(토큰 벡터)도 거부.
+        #expect(throws: MirrorProfileError.self) {
+            _ = try MirrorProfile(organizationID: orgID, name: "q", kind: .registry,
+                                  upstreamURL: "https://artifacts.example.com/repo?access_token=secret")
         }
     }
 

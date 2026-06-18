@@ -14,6 +14,14 @@ public final class AuditEvent: Model, @unchecked Sendable {
     @OptionalParent(key: "actor_user_id")
     public var actor: User?
 
+    /// 행위자 식별 라벨(예: 이메일·user id). FK가 setNull돼도 귀속을 보존하는 **비정규화 불변 값**.
+    @OptionalField(key: "actor_label")
+    public var actorLabel: String?
+
+    /// 조직 식별 라벨(예: slug). FK가 setNull돼도 테넌트 귀속을 보존하는 **비정규화 불변 값**.
+    @OptionalField(key: "organization_label")
+    public var organizationLabel: String?
+
     /// 동작(예: `package.publish`, `token.create`).
     @Field(key: "action")
     public var action: String
@@ -34,14 +42,18 @@ public final class AuditEvent: Model, @unchecked Sendable {
     public init(
         id: UUID? = nil,
         organizationID: Organization.IDValue? = nil,
+        organizationLabel: String? = nil,
         actorID: User.IDValue? = nil,
+        actorLabel: String? = nil,
         action: String,
         subject: String,
         detail: String? = nil
     ) {
         self.id = id
         self.$organization.id = organizationID
+        self.organizationLabel = organizationLabel
         self.$actor.id = actorID
+        self.actorLabel = actorLabel
         self.action = action
         self.subject = subject
         self.detail = detail
@@ -56,7 +68,9 @@ public struct CreateAuditEvent: AsyncMigration {
         try await database.schema(AuditEvent.schema)
             .id()
             .field("organization_id", .uuid, .references(Organization.schema, "id", onDelete: .setNull))
+            .field("organization_label", .string)
             .field("actor_user_id", .uuid, .references(User.schema, "id", onDelete: .setNull))
+            .field("actor_label", .string)
             .field("action", .string, .required)
             .field("subject", .string, .required)
             .field("detail", .string)
