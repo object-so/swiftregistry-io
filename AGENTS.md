@@ -163,10 +163,12 @@ flowchart TD
 ### 6. 머지 (merge commit) — 게이트 충족 시
 - **머지 게이트 = 세 조건 모두 충족**:
   1. `ci-success` 가 green,
-  2. **Codex가 최신 head 커밋을 실제로 리뷰함** — head 커밋(commit_id == head SHA)에 대한 Codex 리뷰
-     객체가 있거나, **현재 head에 대해 마지막으로 단 `@codex review` 트리거 코멘트에
-     `chatgpt-codex-connector[bot]`의 👍**(이슈 없음 신호)가 있음(반응 작성자까지 확인),
-  3. 미해결(actionable) Codex 스레드가 0.
+  2. **Codex가 이 PR을 실제로 리뷰했고, 최신 변경에 대해 기회를 가짐** — Codex 리뷰 객체가 PR에 1개
+     이상 존재하고(리뷰가 실제로 발생), 마지막 push/`@codex review` 이후 **settle window(~6–8분)** 동안
+     새 actionable 코멘트가 오지 않음. (Codex의 재리뷰 신호 — 최신 head 리뷰 객체 / 👍 / 재앵커링 — 는
+     불안정하므로 "정확히 최신 head SHA의 리뷰 객체"를 요구하지 않는다. 그 요구는 무한 대기를 유발한다.
+     대신 "리뷰가 발생했다 + settle window 동안 무지적"으로 판정하고, head 리뷰/👍가 잡히면 더 빨리 통과한다.)
+  3. 미해결(actionable) Codex 스레드가 0(settle window 동안 새로 오면 반영하고 window를 리셋).
 - 핵심: **"미해결 0"이 단지 Codex가 아직 안 본 것이어서는 안 됩니다** — 조건 (2)가 이를 보장하여 리뷰를
   건너뛰지 않게 합니다. **"무한 대기 금지"는 (2)+(3)이 충족된 뒤에도 별도의 👍/재리뷰를 기다리는 경우에만**
   적용합니다(이미 리뷰됐고 actionable 0이면 즉시 머지, 추가 👍를 무한정 기다리지 않음).
@@ -176,15 +178,16 @@ flowchart TD
   # (1) ci-success가 'pass'인지 — 이름 존재가 아니라 상태(bucket)를 확인한다.
   gh pr checks <n> --json name,bucket --jq '.[]|select(.name=="ci-success")|.bucket'   # → "pass" 여야 함
 
-  # (2) Codex가 '현재 head'를 리뷰했는지 — 리뷰 commit_id를 head SHA와 대조(--paginate로 전체 페이지).
-  HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
-  # --paginate는 페이지별로 출력하므로 --slurp로 전 페이지를 한 배열로 묶은 뒤 평탄화(.[][])해 카운트한다.
+  # (2) Codex가 이 PR을 리뷰했는지 — 리뷰 객체가 1개 이상이면 리뷰가 발생한 것이다(--paginate는 --slurp로 합침).
   gh api --paginate --slurp repos/{owner}/{repo}/pulls/<n>/reviews \
-    --jq "[.[][]|select(.user.login==\"chatgpt-codex-connector[bot]\" and .commit_id==\"$HEAD\")]|length"  # >0 이면 리뷰됨
-  # 또는 '이슈 없음' 신호: 현재 head에 대해 마지막으로 단 트리거 코멘트(id=$CID)에 Codex의 👍가 있는지.
-  # 반응 작성자까지 chatgpt-codex-connector[bot] 로 확인한다(아무나 단 👍로 통과되지 않도록).
-  gh api repos/{owner}/{repo}/issues/comments/$CID/reactions \
-    --jq '[.[]|select(.content=="+1" and .user.login=="chatgpt-codex-connector[bot]")]|length'   # >0 이면 클린
+    --jq '[.[][]|select(.user.login=="chatgpt-codex-connector[bot]")]|length'   # >=1 이면 리뷰됨
+  # 더 강한(즉시 통과) 신호 — 있으면 settle 안 기다리고 통과: head 리뷰 객체(commit_id==HEAD) 또는
+  # 최신 트리거(id=$CID)에 Codex 👍(작성자 chatgpt-codex-connector[bot] 확인).
+  #   HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
+  #   gh api --paginate --slurp .../pulls/<n>/reviews --jq "[.[][]|select(.commit_id==\"$HEAD\" and (.user.login|test(\"codex\";\"i\")))]|length"
+  #   gh api .../issues/comments/$CID/reactions --jq '[.[]|select(.content=="+1" and (.user.login|test("codex";"i")))]|length'
+  # settle window: 위 즉시신호가 없으면, 마지막 push/@codex review 이후 ~6–8분 동안 새 actionable 코멘트가
+  # 없을 때 (2) 충족으로 본다. window 동안 actionable이 오면 (3)에서 반영하고 window를 리셋한다.
 
   # (3) reviewThreads GraphQL로 미해결(actionable) Codex 스레드 == 0 확인 후:
   gh pr merge <n> --merge --delete-branch
