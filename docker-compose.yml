@@ -94,6 +94,91 @@ services:
       MP_MAX_MESSAGES: "500"
     restart: unless-stopped
 
+  # DB 마이그레이션(one-shot). api/worker 기동 전에 스키마를 적용하고 종료한다.
+  migrate:
+    image: swiftregistry-server:local
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    command: ["migrate"]
+    environment:
+      SWIFTREGISTRY_ENV: development
+      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # RegistryAPI(swiftregistry serve). 컨테이너 간에는 내부 서비스명/내부 포트로 통신한다.
+  api:
+    image: swiftregistry-server:local
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    command: ["serve"]
+    environment:
+      SWIFTREGISTRY_ENV: development
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "8080"
+      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # RegistryWorker(비동기 작업). Phase 0은 부팅·로그·종료 스텁이라 restart: no.
+  worker:
+    image: swiftregistry-server:local
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    entrypoint: ["/app/RegistryWorker"]
+    environment:
+      SWIFTREGISTRY_ENV: development
+      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # web(Next.js).
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/api/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
 volumes:
   pgdata:
   redisdata:
