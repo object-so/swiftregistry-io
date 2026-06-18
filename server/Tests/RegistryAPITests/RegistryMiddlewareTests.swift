@@ -1,0 +1,77 @@
+import XCTVapor
+@testable import RegistryAPI
+import RegistryCore
+
+/// 협상 + problem+json 미들웨어를 DB 없이 검증한다(테스트용 라우트를 레지스트리 그룹에 마운트).
+final class RegistryMiddlewareTests: XCTestCase {
+    private func withRegistryApp(_ body: (Application, any RoutesBuilder) async throws -> Void) async throws {
+        let app = try await Application.make(.testing)
+        do {
+            let registry = RegistryRouting.group(app)
+            try await body(app, registry)
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
+    }
+
+    func testContentVersionStampedOnSuccess() async throws {
+        try await withRegistryApp { app, registry in
+            registry.get("ping") { _ in "pong" }
+            try await app.test(.GET, "ping", headers: ["Accept": "application/vnd.swift.registry.v1+json"]) { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+            }
+            // Accept 부재 → 기본 v1로 서빙.
+            try await app.test(.GET, "ping") { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+            }
+        }
+    }
+
+    func testUnsupportedVersionReturns415ProblemJSON() async throws {
+        try await withRegistryApp { app, registry in
+            registry.get("ping") { _ in "pong" }
+            try await app.test(.GET, "ping", headers: ["Accept": "application/vnd.swift.registry.v2+json"]) { res async in
+                XCTAssertEqual(res.status, .unsupportedMediaType)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+                XCTAssertContains(res.body.string, "\"status\":415")
+            }
+        }
+    }
+
+    func testThrownReadErrorRendersProblemJSON() async throws {
+        try await withRegistryApp { app, registry in
+            registry.get("missing") { req -> String in
+                throw RegistryAbort(RegistryReadError.packageNotFound, instance: req.url.path)
+            }
+            try await app.test(.GET, "missing") { res async in
+                XCTAssertEqual(res.status, .notFound)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+                let body = res.body.string
+                XCTAssertContains(body, "\"status\":404")
+                XCTAssertContains(body, "\"title\":\"Not Found\"")
+                XCTAssertContains(body, "\"instance\":\"/missing\"")
+            }
+        }
+    }
+
+    func testUnknownErrorMapsTo500WithoutLeak() async throws {
+        struct SecretError: Error { let secret = "do-not-leak" }
+        try await withRegistryApp { app, registry in
+            registry.get("boom") { _ -> String in throw SecretError() }
+            try await app.test(.GET, "boom") { res async in
+                XCTAssertEqual(res.status, .internalServerError)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+                let body = res.body.string
+                XCTAssertContains(body, "\"status\":500")
+                XCTAssertFalse(body.contains("do-not-leak"), "내부 오류 상세가 노출되면 안 됩니다")
+            }
+        }
+    }
+}

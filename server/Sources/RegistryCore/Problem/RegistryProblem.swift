@@ -1,0 +1,58 @@
+/// RFC 9457 `application/problem+json` 오류 본문. 모든 레지스트리 오류 응답의 정본 표현이다.
+/// RegistryCore에 두어(Vapor 비의존) 도메인 오류(``RegistryReadError``)와 API 양쪽이 구성할 수 있다.
+/// nil 멤버(`detail`/`instance`)는 인코딩에서 생략된다(합성 Encoder의 `encodeIfPresent`).
+public struct RegistryProblem: Codable, Sendable, Equatable {
+    /// 문제 유형 URI. 특정 유형이 없으면 `about:blank`(상태 코드가 의미를 결정).
+    public var type: String
+    /// 사람이 읽는 짧은 요약(상태 코드의 표준 사유구).
+    public var title: String
+    /// HTTP 상태 코드.
+    public var status: Int
+    /// 이 발생에 대한 사람이 읽는 설명(선택). **시크릿/내부 정보를 담지 않는다.**
+    public var detail: String?
+    /// 이 발생을 식별하는 URI(선택, 보통 요청 경로).
+    public var instance: String?
+
+    public init(
+        type: String = "about:blank",
+        title: String,
+        status: Int,
+        detail: String? = nil,
+        instance: String? = nil
+    ) {
+        self.type = type
+        self.title = title
+        self.status = status
+        self.detail = detail
+        self.instance = instance
+    }
+
+    public static func badRequest(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Bad Request", status: 400, detail: detail, instance: instance)
+    }
+
+    public static func notFound(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Not Found", status: 404, detail: detail, instance: instance)
+    }
+
+    public static func notAcceptable(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Not Acceptable", status: 406, detail: detail, instance: instance)
+    }
+
+    public static func gone(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Gone", status: 410, detail: detail, instance: instance)
+    }
+
+    public static func unsupportedMediaType(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Unsupported Media Type", status: 415, detail: detail, instance: instance)
+    }
+
+    public static func rangeNotSatisfiable(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Range Not Satisfiable", status: 416, detail: detail, instance: instance)
+    }
+
+    /// 내부 정보를 노출하지 않는 일반 500.
+    public static func internalServerError(instance: String? = nil) -> RegistryProblem {
+        .init(title: "Internal Server Error", status: 500, detail: nil, instance: instance)
+    }
+}
