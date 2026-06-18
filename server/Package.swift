@@ -15,14 +15,21 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/vapor/vapor.git", from: "4.99.0"),
         .package(url: "https://github.com/vapor/fluent.git", from: "4.9.0"),
+        // FluentKit(ORM)을 RegistryCore에 직접 의존시킨다 — 엔티티/마이그레이션 정의에 필요하되
+        // Vapor(웹 프레임워크)에는 의존하지 않기 위함. fluent를 통해 이미 의존 그래프에 있다.
+        .package(url: "https://github.com/vapor/fluent-kit.git", from: "1.56.0"),
         .package(url: "https://github.com/vapor/fluent-postgres-driver.git", from: "2.8.0"),
         .package(url: "https://github.com/vapor/redis.git", from: "4.10.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
     ],
     targets: [
-        // 순수 도메인. 프레임워크(Vapor) 비의존.
+        // 도메인 + 영속 계층. Vapor(웹 프레임워크) 비의존이되, 엔티티/마이그레이션 정의를 위해
+        // FluentKit(ORM)에는 의존한다.
         .target(
-            name: "RegistryCore"
+            name: "RegistryCore",
+            dependencies: [
+                .product(name: "FluentKit", package: "fluent-kit"),
+            ]
         ),
         // Vapor API 모듈: configure / routes / migrations.
         .target(
@@ -56,7 +63,10 @@ let package = Package(
         ),
         .testTarget(
             name: "RegistryCoreTests",
-            dependencies: ["RegistryCore"]
+            dependencies: [
+                "RegistryCore",
+                .product(name: "FluentKit", package: "fluent-kit"),
+            ]
         ),
         .testTarget(
             name: "RegistryAPITests",

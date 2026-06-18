@@ -1,0 +1,92 @@
+import FluentKit
+import Foundation
+
+/// API 토큰. **평문 토큰은 절대 저장하지 않고** SHA-256 해시만 보관한다(유일).
+/// 조직 토큰(user 없음) 또는 사용자 토큰(organization 선택) 형태를 모두 지원한다.
+public final class Token: Model, @unchecked Sendable {
+    public static let schema = "tokens"
+
+    @ID(key: .id)
+    public var id: UUID?
+
+    @OptionalParent(key: "organization_id")
+    public var organization: Organization?
+
+    @OptionalParent(key: "user_id")
+    public var user: User?
+
+    /// 표시 이름(예: "ci-deploy").
+    @Field(key: "name")
+    public var name: String
+
+    /// 토큰의 SHA-256 해시(소문자 hex, 유일). 평문은 발급 시 1회만 노출한다.
+    @Field(key: "token_hash")
+    public var tokenHash: String
+
+    /// 권한 범위. 콤마로 구분한 raw value 문자열로 저장한다.
+    @Field(key: "scopes")
+    public var scopesRaw: String
+
+    @OptionalField(key: "last_used_at")
+    public var lastUsedAt: Date?
+
+    @OptionalField(key: "expires_at")
+    public var expiresAt: Date?
+
+    @Timestamp(key: "created_at", on: .create)
+    public var createdAt: Date?
+
+    public init() {}
+
+    public init(
+        id: UUID? = nil,
+        organizationID: Organization.IDValue? = nil,
+        userID: User.IDValue? = nil,
+        name: String,
+        tokenHash: String,
+        scopes: [TokenScope],
+        expiresAt: Date? = nil
+    ) {
+        self.id = id
+        self.$organization.id = organizationID
+        self.$user.id = userID
+        self.name = name
+        self.tokenHash = tokenHash
+        self.scopesRaw = Self.encode(scopes)
+        self.expiresAt = expiresAt
+    }
+
+    /// 저장된 raw 문자열에서 디코드한 권한 범위.
+    public var scopes: [TokenScope] {
+        get { scopesRaw.split(separator: ",").compactMap { TokenScope(rawValue: String($0)) } }
+        set { scopesRaw = Self.encode(newValue) }
+    }
+
+    private static func encode(_ scopes: [TokenScope]) -> String {
+        scopes.map(\.rawValue).joined(separator: ",")
+    }
+}
+
+/// `tokens` 테이블 생성. token_hash 유일 + organization/user FK(선택).
+public struct CreateToken: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        try await database.schema(Token.schema)
+            .id()
+            .field("organization_id", .uuid, .references(Organization.schema, "id", onDelete: .cascade))
+            .field("user_id", .uuid, .references(User.schema, "id", onDelete: .cascade))
+            .field("name", .string, .required)
+            .field("token_hash", .string, .required)
+            .field("scopes", .string, .required)
+            .field("last_used_at", .datetime)
+            .field("expires_at", .datetime)
+            .field("created_at", .datetime)
+            .unique(on: "token_hash")
+            .create()
+    }
+
+    public func revert(on database: any Database) async throws {
+        try await database.schema(Token.schema).delete()
+    }
+}

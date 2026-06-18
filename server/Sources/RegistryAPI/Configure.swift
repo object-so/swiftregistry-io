@@ -35,8 +35,10 @@ public func configure(_ app: Application) async throws {
         app.redis.configuration = try RedisConfiguration(url: redisURL)
     }
 
-    // 마이그레이션 등록(실행은 `swiftregistry migrate`).
+    // 마이그레이션 등록(실행은 `swiftregistry migrate`). 부트스트랩 다음에 Phase 1 도메인 스키마를
+    // 의존(FK) 순서대로 등록한다. 스키마/마이그레이션 정의는 RegistryCore가 소유한다.
     app.migrations.add(CreateBootstrap())
+    app.migrations.add(RegistryPersistence.migrations())
 
     // 라우트.
     try routes(app)

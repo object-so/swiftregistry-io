@@ -1,0 +1,56 @@
+import FluentKit
+import Foundation
+
+/// 패키지의 릴리스(버전). `(package, version)` 으로 유일하다.
+/// 버전은 ``SemanticVersion`` 값 타입으로 검증한 정규형 문자열을 저장한다(SemVer precedence 동치는
+/// 같은 버전으로 본다 — build 메타데이터만 다른 릴리스는 동일 버전).
+public final class Release: Model, @unchecked Sendable {
+    public static let schema = "releases"
+
+    @ID(key: .id)
+    public var id: UUID?
+
+    @Parent(key: "package_id")
+    public var package: Package
+
+    /// SemVer 정규형 문자열(예: `1.2.3`, `1.2.3-rc.1`).
+    @Field(key: "version")
+    public var version: String
+
+    /// 양도(yanked) 여부 — 해석에서 제외되지만 기존 의존성은 유지.
+    @Field(key: "is_yanked")
+    public var isYanked: Bool
+
+    @Timestamp(key: "created_at", on: .create)
+    public var createdAt: Date?
+
+    public init() {}
+
+    /// 검증된 ``SemanticVersion`` 으로 생성한다(정규형 문자열을 저장).
+    public init(id: UUID? = nil, packageID: Package.IDValue, version: SemanticVersion, isYanked: Bool = false) {
+        self.id = id
+        self.$package.id = packageID
+        self.version = version.description
+        self.isYanked = isYanked
+    }
+}
+
+/// `releases` 테이블 생성. (package, version) 복합 유일.
+public struct CreateRelease: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        try await database.schema(Release.schema)
+            .id()
+            .field("package_id", .uuid, .required, .references(Package.schema, "id", onDelete: .cascade))
+            .field("version", .string, .required)
+            .field("is_yanked", .bool, .required)
+            .field("created_at", .datetime)
+            .unique(on: "package_id", "version")
+            .create()
+    }
+
+    public func revert(on database: any Database) async throws {
+        try await database.schema(Release.schema).delete()
+    }
+}
