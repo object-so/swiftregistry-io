@@ -172,10 +172,15 @@ flowchart TD
 - Codex가 안전한 cap(~20분) 내에 리뷰하지 않으면(앱 지연/장애 의심) **무리뷰 머지 대신 보고하거나 로컬
   codex로 교차 리뷰**합니다 — 품질 게이트를 침묵으로 건너뛰지 않습니다.
   ```bash
-  gh pr checks <n> | grep ci-success    # (1)
+  # (1) ci-success가 'pass'인지 — 이름 존재가 아니라 상태(bucket)를 확인한다.
+  gh pr checks <n> --json name,bucket --jq '.[]|select(.name=="ci-success")|.bucket'   # → "pass" 여야 함
+
+  # (2) Codex가 '현재 head'를 리뷰했는지 — 리뷰 commit_id를 head SHA와 대조한다(과거 커밋 리뷰로 통과 방지).
+  HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
   gh api repos/{owner}/{repo}/pulls/<n>/reviews \
-    --jq '[.[]|select(.user.login=="chatgpt-codex-connector[bot]")]|length'   # (2) >0, 또는 트리거 코멘트 👍
-  # (3) reviewThreads GraphQL로 미해결 Codex 스레드 == 0 확인 후:
+    --jq "[.[]|select(.user.login==\"chatgpt-codex-connector[bot]\" and .commit_id==\"$HEAD\")]|length"  # >0, 또는 트리거 코멘트의 👍
+
+  # (3) reviewThreads GraphQL로 미해결(actionable) Codex 스레드 == 0 확인 후:
   gh pr merge <n> --merge --delete-branch
   ```
 - **항상 머지 커밋**(squash/rebase 금지) — 저장소 설정이 이를 강제합니다.
