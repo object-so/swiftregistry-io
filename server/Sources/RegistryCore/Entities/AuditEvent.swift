@@ -62,6 +62,8 @@ public final class AuditEvent: Model, @unchecked Sendable {
         if actorID != nil && isBlank(actorLabel) {
             throw AuditEventError.missingActorLabel
         }
+        guard !isBlank(action) else { throw AuditEventError.blankAction }
+        guard !isBlank(subject) else { throw AuditEventError.blankSubject }
         self.id = id
         self.$organization.id = organizationID
         self.organizationLabel = organizationLabel
@@ -79,6 +81,10 @@ public enum AuditEventError: Error, Equatable, Sendable, CustomStringConvertible
     case missingOrganizationLabel
     /// actorID가 있는데 actorLabel이 없음.
     case missingActorLabel
+    /// action이 비어 있음.
+    case blankAction
+    /// subject가 비어 있음.
+    case blankSubject
 
     public var description: String {
         switch self {
@@ -86,6 +92,10 @@ public enum AuditEventError: Error, Equatable, Sendable, CustomStringConvertible
             return "organizationID를 지정하면 organizationLabel(비정규화 귀속)도 함께 지정해야 합니다."
         case .missingActorLabel:
             return "actorID를 지정하면 actorLabel(비정규화 귀속)도 함께 지정해야 합니다."
+        case .blankAction:
+            return "감사 이벤트 action은 비어 있을 수 없습니다."
+        case .blankSubject:
+            return "감사 이벤트 subject는 비어 있을 수 없습니다."
         }
     }
 }
@@ -115,6 +125,15 @@ public struct CreateAuditEvent: AsyncMigration {
                 CHECK (
                     (organization_id IS NULL OR (organization_label IS NOT NULL AND length(btrim(organization_label, E' \\t\\n\\r\\f\\x0B')) > 0))
                     AND (actor_user_id IS NULL OR (actor_label IS NOT NULL AND length(btrim(actor_label, E' \\t\\n\\r\\f\\x0B')) > 0))
+                )
+                """).run()
+            // action/subject는 의미 있는(비어 있지 않은) 값이어야 한다(append-only라 사후 보정 불가).
+            try await sql.raw("""
+                ALTER TABLE audit_events
+                ADD CONSTRAINT audit_action_subject_present
+                CHECK (
+                    length(btrim(action, E' \\t\\n\\r\\f\\x0B')) > 0
+                    AND length(btrim(subject, E' \\t\\n\\r\\f\\x0B')) > 0
                 )
                 """).run()
             // append-only 감사 행은 사후 보정 경로가 없으므로 시각을 필수화한다(raw import 시 기본값 보장).

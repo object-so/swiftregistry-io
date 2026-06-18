@@ -69,7 +69,7 @@ public final class MirrorProfile: Model, @unchecked Sendable {
         if let range = url.range(of: "://") {
             let scheme = url[..<range.lowerBound].lowercased()
             let authority = url[range.upperBound...].prefix { $0 != "/" }
-            guard !authority.isEmpty else { return false }
+            guard isValidAuthority(authority) else { return false }
             switch kind {
             case .registry: return scheme == "https" || scheme == "http"
             case .git: return ["https", "http", "ssh", "git"].contains(scheme)
@@ -78,6 +78,15 @@ public final class MirrorProfile: Model, @unchecked Sendable {
         // 스킴 없음: scp 형식은 git 미러만, 콜론 뒤 경로가 비어 있지 않아야 한다.
         guard kind == .git else { return false }
         return url.range(of: #"^[^/@:]+@[^/@:]+:.+"#, options: .regularExpression) != nil
+    }
+
+    /// authority(`[user@]host[:port]`)가 유효한가: 공백 없음 + 비어 있지 않은 host
+    /// (`https://:443/...` 처럼 host 없는 값 거부).
+    static func isValidAuthority(_ authority: Substring) -> Bool {
+        guard !authority.isEmpty, !authority.contains(where: \.isWhitespace) else { return false }
+        let hostPort = authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
+        if hostPort.hasPrefix("[") { return hostPort.contains("]") }  // IPv6 리터럴
+        return !hostPort.prefix { $0 != ":" }.isEmpty
     }
 
     /// upstream URL이 자격증명(userinfo)을 담고 있는가. **password(userinfo의 콜론)는 스킴·형식과
@@ -127,14 +136,15 @@ public struct CreateMirrorProfile: AsyncMigration {
                 CHECK (
                     length(upstream_url) > 0
                     AND upstream_url = btrim(upstream_url, E' \\t\\n\\r\\f\\x0B')
+                    AND upstream_url !~ '[[:space:]]'
                     AND upstream_url NOT LIKE '%?%'
                     AND upstream_url NOT LIKE '%#%'
                     AND upstream_url !~ '://[^/@]*:[^/@]*@'
                     AND upstream_url !~ '^[^/@]*:[^/@]*@'
                     AND upstream_url !~* '^(https?|git)://[^/@]+@'
                     AND (
-                        (kind = 'registry' AND upstream_url ~* '^https?://[^/]')
-                        OR (kind = 'git' AND (upstream_url ~* '^(https?|ssh|git)://[^/]' OR upstream_url ~ '^[^/@:]+@[^/@:]+:.+'))
+                        (kind = 'registry' AND upstream_url ~* '^https?://[^/:@]')
+                        OR (kind = 'git' AND (upstream_url ~* '^(https?|ssh|git)://[^/:@]' OR upstream_url ~ '^[^/@:]+@[^/@:]+:.+'))
                     )
                 )
                 """).run()

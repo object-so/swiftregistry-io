@@ -69,7 +69,7 @@ public struct CreateArtifact: AsyncMigration {
             .field("release_id", .uuid, .required, .references(Release.schema, "id", onDelete: .cascade))
             .field("kind", .string, .required)
             .field("checksum", .string, .required)
-            .field("byte_size", .int, .required)
+            .field("byte_size", .int64, .required)
             .field("storage_key", .string, .required)
             .field("created_at", .datetime)
             .unique(on: "release_id", "kind")
