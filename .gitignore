@@ -75,6 +75,12 @@ tmp/
 .codegraph/
 graphify-out/
 .design-reference/
+# Per-developer AI assistant configs (machine-specific; e.g. hardcoded tool paths) — never commit.
+.codex/
+.claude/
+.cursor/
+.agents/
+.github/copilot-instructions.md
 
 # ───────────────────────── IDE ─────────────────────────
 .idea/

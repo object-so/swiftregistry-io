@@ -25,6 +25,8 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
         // Soto S3: S3/MinIO 객체 스토리지(소스 아카이브 스트리밍/업로드). RegistryAPI에만 의존.
         .package(url: "https://github.com/soto-project/soto.git", from: "7.0.0"),
+        // swift-crypto: 소스 아카이브 SHA-256 체크섬(RegistryCore, 순수). Vapor 경유로 이미 그래프에 있다.
+        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
     ],
     targets: [
         // 도메인 + 영속 계층. Vapor(웹 프레임워크) 비의존이되, 엔티티/마이그레이션 정의를 위해
@@ -34,6 +36,7 @@ let package = Package(
             dependencies: [
                 .product(name: "FluentKit", package: "fluent-kit"),
                 .product(name: "SQLKit", package: "sql-kit"),
+                .product(name: "Crypto", package: "swift-crypto"),
             ]
         ),
         // Vapor API 모듈: configure / routes / migrations.
