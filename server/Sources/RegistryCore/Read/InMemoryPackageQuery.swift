@@ -1,0 +1,140 @@
+import Foundation
+
+/// 메모리 고정 데이터로 ``PackageQuery``를 구현하는 **순수**(Foundation-only) 스텁. DB/Vapor 없는
+/// 라우트 테스트(CI에 Postgres/MinIO 없음)가 주입한다. ``FluentPackageQuery``와 동일한
+/// ``ReleaseOrdering`` 로직을 공유해 두 구현의 동작 동치를 보장한다.
+///
+/// 픽스처의 버전 문자열은 조회 시 `SemanticVersion`으로 파싱하며(실패는 throw — `try!` 없음),
+/// 픽스처는 precedence가 겹치지 않는 서로 다른 버전을 담아야 한다(정렬 결정성 전제).
+public struct InMemoryPackageQuery: PackageQuery {
+    /// 한 패키지 픽스처.
+    public struct PackageFixture: Sendable {
+        public let scope: String
+        public let name: String
+        /// ``RepositoryURL/canonical`` 정규형(역방향 조회 키).
+        public let canonicalURL: String
+        public let releases: [ReleaseFixture]
+
+        public init(scope: String, name: String, canonicalURL: String, releases: [ReleaseFixture]) {
+            self.scope = scope
+            self.name = name
+            self.canonicalURL = canonicalURL
+            self.releases = releases
+        }
+    }
+
+    /// 한 릴리스 픽스처.
+    public struct ReleaseFixture: Sendable {
+        /// precedence 정규형 버전 문자열.
+        public let version: String
+        public let isYanked: Bool
+        public let createdAt: Date
+        public let sourceArchive: ArtifactDigest?
+        public let manifests: [ManifestDocFixture]
+
+        public init(version: String, isYanked: Bool, createdAt: Date, sourceArchive: ArtifactDigest?, manifests: [ManifestDocFixture]) {
+            self.version = version
+            self.isYanked = isYanked
+            self.createdAt = createdAt
+            self.sourceArchive = sourceArchive
+            self.manifests = manifests
+        }
+    }
+
+    /// 한 매니페스트 문서 픽스처(`swiftToolsVersion == nil`이면 기본 Package.swift).
+    public struct ManifestDocFixture: Sendable {
+        public let swiftToolsVersion: String?
+        public let content: String
+
+        public init(swiftToolsVersion: String?, content: String) {
+            self.swiftToolsVersion = swiftToolsVersion
+            self.content = content
+        }
+    }
+
+    private let packages: [PackageFixture]
+    public init(packages: [PackageFixture]) { self.packages = packages }
+
+    public func listReleases(scope: String, name: String) async throws -> ReleaseListResult {
+        let scope = try ReadParse.scope(scope)
+        let name = try ReadParse.name(name)
+        let package = try locate(scope, name)
+        let items = try sortedItems(package)
+        return ReleaseListResult(scope: scope.value, name: name.value, releases: items, latestVersion: ReleaseOrdering.selectLatest(items))
+    }
+
+    public func release(scope: String, name: String, version: String) async throws -> ReleaseDetail {
+        let scope = try ReadParse.scope(scope)
+        let name = try ReadParse.name(name)
+        let version = try ReadParse.version(version)
+        let package = try locate(scope, name)
+        let items = try sortedItems(package)
+        guard let match = items.first(where: { $0.version == version }) else { throw RegistryReadError.versionNotFound }
+
+        let fixture = try release(in: package, version: version)
+        var resources: [ReleaseResource] = []
+        if let digest = fixture.sourceArchive {
+            resources.append(ReleaseResource(name: "source-archive", type: "application/zip", checksum: digest.sha256Hex, byteSize: digest.byteSize))
+        }
+        return ReleaseDetail(
+            id: PackageIdentifier(scope: scope, name: name),
+            version: match.version, isYanked: match.isYanked, publishedAt: match.createdAt,
+            resources: resources, metadata: .empty, sourceArchiveDigest: fixture.sourceArchive,
+            siblingVersions: items.map(\.version), latestVersion: ReleaseOrdering.selectLatest(items)
+        )
+    }
+
+    public func manifests(scope: String, name: String, version: String) async throws -> ManifestSet {
+        let scope = try ReadParse.scope(scope)
+        let name = try ReadParse.name(name)
+        let version = try ReadParse.version(version)
+        let package = try locate(scope, name)
+        let fixture = try release(in: package, version: version)
+        guard let defaultDoc = fixture.manifests.first(where: { $0.swiftToolsVersion == nil }) else {
+            throw RegistryReadError.manifestNotFound
+        }
+        let alternates = fixture.manifests
+            .compactMap { doc -> ManifestAlternate? in
+                guard let tools = doc.swiftToolsVersion else { return nil }
+                return ManifestAlternate(swiftToolsVersion: tools, content: ManifestContent(text: doc.content, filename: "Package@swift-\(tools).swift"))
+            }
+            .sorted { ReleaseOrdering.toolsVersionAscending($0.swiftToolsVersion, $1.swiftToolsVersion) }
+        return ManifestSet(
+            scope: scope.value, name: name.value, version: version,
+            defaultManifest: ManifestContent(text: defaultDoc.content, filename: "Package.swift"),
+            alternates: alternates
+        )
+    }
+
+    public func findIdentifiers(url: String) async throws -> IdentifiersResult {
+        let canonical: String
+        do { canonical = try RepositoryURL(url).canonical } catch { throw RegistryReadError.invalidURL }
+        guard let package = packages.first(where: { $0.canonicalURL == canonical }) else {
+            throw RegistryReadError.identifierNotFound
+        }
+        return IdentifiersResult(identifiers: [PackageIdentifier(scope: try Scope(package.scope), name: try PackageName(package.name))])
+    }
+
+    // MARK: - helpers
+
+    private func locate(_ scope: Scope, _ name: PackageName) throws -> PackageFixture {
+        guard let package = packages.first(where: { $0.scope == scope.value && $0.name == name.value }) else {
+            throw RegistryReadError.packageNotFound
+        }
+        return package
+    }
+
+    /// 픽스처 릴리스를 precedence 내림차순 `ReleaseListItem`으로 변환·정렬한다(버전 파싱 throw 가능).
+    private func sortedItems(_ package: PackageFixture) throws -> [ReleaseListItem] {
+        try package.releases
+            .map { ReleaseListItem(version: try SemanticVersion($0.version), isYanked: $0.isYanked, createdAt: $0.createdAt) }
+            .sorted { ReleaseOrdering.precedenceDescending($0.version, $1.version, $0.createdAt, $1.createdAt) }
+    }
+
+    private func release(in package: PackageFixture, version: SemanticVersion) throws -> ReleaseFixture {
+        guard let fixture = try package.releases.first(where: { try SemanticVersion($0.version) == version }) else {
+            throw RegistryReadError.versionNotFound
+        }
+        return fixture
+    }
+}
