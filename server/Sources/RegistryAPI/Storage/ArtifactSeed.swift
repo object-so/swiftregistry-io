@@ -21,12 +21,6 @@ public enum ArtifactSeed {
             app.logger.notice("ArtifactSeed 건너뜀(SEED_ARTIFACTS != 1).")
             return
         }
-        guard let accessKey = Environment.get("S3_ACCESS_KEY_ID"), !accessKey.isEmpty,
-              let secretKey = Environment.get("S3_SECRET_ACCESS_KEY"), !secretKey.isEmpty,
-              let bucket = Environment.get("S3_BUCKET_ARTIFACTS"), !bucket.isEmpty else {
-            app.logger.warning("ArtifactSeed 건너뜀(S3_* env 부재).")
-            return
-        }
 
         // 데모 릴리스(demo/example/1.0.0) 조회 — DemoSeed가 먼저 생성한다.
         let db = app.db
@@ -44,15 +38,17 @@ public enum ArtifactSeed {
             return
         }
 
+        // S3 미구성이면 skip(클라이언트는 업로드 직전에만 만들어 early-return 누수를 피한다).
+        guard let (client, s3, bucket) = S3Settings.build() else {
+            app.logger.warning("ArtifactSeed 건너뜀(S3_BUCKET_ARTIFACTS 부재).")
+            return
+        }
+
         let storageKey = "demo/example/1.0.0/source-archive.zip"
         let checksum = SHA256.hash(data: Data(emptyZip)).map { String(format: "%02x", $0) }.joined()
 
-        // 객체 업로드(자체 AWSClient — deinit 전 shutdown).
-        let endpoint = Environment.get("S3_ENDPOINT").flatMap { $0.isEmpty ? nil : $0 }
-        let region = Region(rawValue: Environment.get("S3_REGION") ?? "us-east-1")
-        let client = AWSClient(credentialProvider: .static(accessKeyId: accessKey, secretAccessKey: secretKey))
+        // 객체 업로드(공유 빌더의 AWSClient — deinit 전 shutdown 책임은 호출자).
         do {
-            let s3 = S3(client: client, region: region, endpoint: endpoint)
             var buffer = ByteBuffer(); buffer.writeBytes(emptyZip)
             _ = try await s3.putObject(.init(body: .init(buffer: buffer), bucket: bucket, key: storageKey))
         } catch {

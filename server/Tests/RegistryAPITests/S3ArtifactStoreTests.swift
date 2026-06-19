@@ -13,6 +13,11 @@ final class S3ArtifactStoreTests: XCTestCase {
     }
 
     private func loadConfig() throws -> Config {
+        // **명시 opt-in** — `.env.example`이 S3_*를 정의하므로 direnv만 로드하고 MinIO 미기동 시 네트워크
+        // 실패가 나지 않도록, 별도 플래그가 있을 때만 통합 테스트를 실행한다(평소 server 테스트는 skip).
+        guard ProcessInfo.processInfo.environment["RUN_S3_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("RUN_S3_INTEGRATION_TESTS != 1 — MinIO 통합 테스트 건너뜀.")
+        }
         guard let endpoint = ProcessInfo.processInfo.environment["S3_ENDPOINT"], !endpoint.isEmpty,
               let accessKey = ProcessInfo.processInfo.environment["S3_ACCESS_KEY_ID"], !accessKey.isEmpty,
               let secretKey = ProcessInfo.processInfo.environment["S3_SECRET_ACCESS_KEY"], !secretKey.isEmpty,

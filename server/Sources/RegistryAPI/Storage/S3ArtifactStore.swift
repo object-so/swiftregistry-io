@@ -13,10 +13,11 @@ struct S3ArtifactStore: ArtifactStore {
         let output: S3.GetObjectOutput
         do {
             output = try await s3.getObject(request)
-        } catch let error as S3ErrorType where error == .noSuchKey || error == .noSuchBucket {
+        } catch let error as S3ErrorType where error == .noSuchKey {
+            // **키 부재만** 404(artifactNotFound). NoSuchBucket·접근 거부 등은 설정/스토리지 장애이므로
+            // storageUnavailable → 500(아티팩트 부재로 위장하지 않아 운영자가 배포 문제를 감지).
             throw ArtifactStoreError.objectNotFound
         } catch {
-            // 스토리지 내부 오류는 클라이언트에 노출하지 않는다(라우트가 500으로 매핑).
             throw ArtifactStoreError.storageUnavailable
         }
 
