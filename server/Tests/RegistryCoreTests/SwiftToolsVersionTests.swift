@@ -24,10 +24,22 @@ import Testing
         }
     }
 
-    @Test func extractsDeclaredTokenFromManifestFirstLine() {
+    @Test func extractsDeclaredTokenAnchoredToLeadingDirective() {
         #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "// swift-tools-version:5.9\nimport X\n") == "5.9")
         #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "//swift-tools-version: 4.0\n") == "4.0")
         #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "// SWIFT-TOOLS-VERSION:5.10.1\n") == "5.10.1")
+        #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "  \t// swift-tools-version:6.0\n") == "6.0")  // 선두 공백 허용
         #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "import PackageDescription\n") == nil)
+        // 줄 중간 등장은 디렉티브가 아니다(앵커링).
+        #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "import X // swift-tools-version:5.9\n") == nil)
+    }
+
+    @Test func parsesFilenameTokenAllowingBareMajor() {
+        #expect(SwiftToolsVersion.fromFilenameToken("4") == (try? SwiftToolsVersion("4.0")))   // bare major = X.0
+        #expect(SwiftToolsVersion.fromFilenameToken("5.9") == (try? SwiftToolsVersion("5.9")))
+        #expect(SwiftToolsVersion.fromFilenameToken("5.9.1") == (try? SwiftToolsVersion("5.9.1")))
+        #expect(SwiftToolsVersion.fromFilenameToken("5.9.0.1") == nil)
+        #expect(SwiftToolsVersion.fromFilenameToken("x") == nil)
+        #expect(SwiftToolsVersion.fromFilenameToken("") == nil)
     }
 }

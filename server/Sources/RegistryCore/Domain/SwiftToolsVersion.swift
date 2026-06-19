@@ -45,19 +45,40 @@ public struct SwiftToolsVersion: Hashable, Sendable, Comparable, CustomStringCon
         )
     }
 
-    /// 매니페스트 본문 첫 줄의 `// swift-tools-version:<X>` 선언에서 버전 토큰을 추출한다(대소문자·공백
-    /// 관대). 추출 실패 시 nil. 발행 시 선언값과 본문 일치 검증에 쓴다.
+    /// 매니페스트 본문 **첫 줄의 선두** `// swift-tools-version:<X>` 디렉티브에서 버전 토큰을 추출한다
+    /// (선두 공백만 허용; 대소문자·콜론 주변 공백 관대). SwiftPM은 이 디렉티브가 첫 줄 선두 주석일 것을
+    /// 요구하므로, 줄 중간에 등장하는 텍스트(`import X // swift-tools-version:5.9`)는 매칭하지 않는다.
+    /// 추출 실패 시 nil.
     public static func declaredToken(inFirstLineOf content: String) -> String? {
         let firstLine = content.prefix { $0 != "\n" && $0 != "\r" }
-        let lowered = firstLine.lowercased()
-        guard let marker = lowered.range(of: "swift-tools-version") else { return nil }
-        let offset = lowered.distance(from: lowered.startIndex, to: marker.upperBound)
-        var rest = Substring(firstLine).dropFirst(offset)
-        rest = rest.drop { $0 == " " || $0 == "\t" }
+        var rest = Substring(firstLine).drop { $0 == " " || $0 == "\t" }   // 선두 공백
+        guard rest.hasPrefix("//") else { return nil }                      // 선두 주석에 앵커
+        rest = rest.dropFirst(2).drop { $0 == " " || $0 == "\t" }
+        let marker = "swift-tools-version"
+        guard rest.lowercased().hasPrefix(marker) else { return nil }
+        rest = rest.dropFirst(marker.count).drop { $0 == " " || $0 == "\t" }
         guard rest.first == ":" else { return nil }
         rest = rest.dropFirst().drop { $0 == " " || $0 == "\t" }
         let token = rest.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
         return token.isEmpty ? nil : String(token)
+    }
+
+    /// 파일명 토큰(`Package@swift-<token>.swift`의 `<token>`)을 비교용 버전으로 파싱한다. 파일명에서는
+    /// **bare major**가 허용되므로(예: `Package@swift-4.swift`의 "4" = 4.0) 1~3 컴포넌트를 받아
+    /// 누락 컴포넌트를 0으로 채운다. 선언 tools-version(2~3 컴포넌트)과 의미 비교에 쓴다.
+    public static func fromFilenameToken(_ raw: String) -> SwiftToolsVersion? {
+        let parts = raw.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count) else { return nil }
+        func number(_ s: Substring) -> Int? {
+            guard !s.isEmpty, s.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            if s.count > 1, s.first == "0" { return nil }
+            return Int(s)
+        }
+        guard let major = number(parts[0]) else { return nil }
+        let minor = parts.count >= 2 ? number(parts[1]) : 0
+        let patch = parts.count == 3 ? number(parts[2]) : 0
+        guard let minor, let patch else { return nil }
+        return try? SwiftToolsVersion(major: major, minor: minor, patch: patch)
     }
 
     /// `major.minor.patch` 전체 형태(디버깅·정렬 보조용 — 저장/표시에는 verbatim 선언값을 쓴다).

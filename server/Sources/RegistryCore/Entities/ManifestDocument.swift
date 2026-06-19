@@ -82,6 +82,12 @@ public final class ManifestDocument: Model, @unchecked Sendable {
             if inContent != declaredVersion {
                 throw ManifestDocumentError.toolsVersionMismatch(declared: declared, inContent: token)
             }
+            // 파일명 토큰(Package@swift-<token>.swift, bare major 허용 "4"="4.0")도 선언 버전과 의미상
+            // 일치해야 한다 — 정확 filename 매칭(?swift-version=X)이 엉뚱한 매니페스트를 서빙하는 것을 방지.
+            let fileToken = String(filename.dropFirst("Package@swift-".count).dropLast(".swift".count))
+            guard let inFilename = SwiftToolsVersion.fromFilenameToken(fileToken), inFilename == declaredVersion else {
+                throw ManifestDocumentError.filenameVersionMismatch(filename: filename, declared: declared)
+            }
         }
         self.id = id
         self.$release.id = releaseID
@@ -121,6 +127,8 @@ public struct CreateManifestDocument: AsyncMigration {
             .field("is_default", .bool, .required)
             .field("created_at", .datetime)
             .unique(on: "release_id", "swift_tools_version")
+            // 정확 filename 매칭(?swift-version=X)이 모호하지 않도록 릴리스당 파일명도 유일.
+            .unique(on: "release_id", "filename")
             .create()
 
         if let sql = database as? any SQLDatabase {
@@ -187,6 +195,8 @@ public enum ManifestDocumentError: Error, Equatable, Sendable, CustomStringConve
     case missingToolsDirective
     /// 선언된 swift_tools_version이 매니페스트 본문 첫 줄의 선언과 불일치.
     case toolsVersionMismatch(declared: String, inContent: String)
+    /// 파일명 토큰(Package@swift-X.swift)이 선언 swift_tools_version과 불일치.
+    case filenameVersionMismatch(filename: String, declared: String)
 
     public var description: String {
         switch self {
@@ -202,6 +212,8 @@ public enum ManifestDocumentError: Error, Equatable, Sendable, CustomStringConve
             return "버전별 매니페스트 본문 첫 줄에 파싱 가능한 '// swift-tools-version:' 선언이 있어야 합니다."
         case .toolsVersionMismatch(let declared, let inContent):
             return "swift-tools-version 불일치: 선언값 '\(declared)'이 매니페스트 본문의 '\(inContent)'과 다릅니다."
+        case .filenameVersionMismatch(let filename, let declared):
+            return "파일명 '\(filename)'의 버전 토큰이 선언 swift-tools-version '\(declared)'과 다릅니다."
         }
     }
 }

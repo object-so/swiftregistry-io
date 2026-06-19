@@ -6,8 +6,9 @@ import Foundation
 ///
 /// 모든 메서드는 도메인 의미만 반환·throw 한다(``RegistryReadError``). 결과 DTO는 **Vapor-free /
 /// Fluent-free / Sendable** 이며, 상태 코드·헤더·media type·**절대 URL 구성**(base URL 주입)은
-/// RegistryAPI 라우트 계층의 책임이다. DTO는 `scope`/`name`/`version`을 carry하므로 라우트가
-/// 설정된 base와 결합해 `releases[<absolute-url>]` 키를 결정적으로 구성한다(DAL은 base를 모른다).
+/// RegistryAPI 라우트 계층의 책임이다. SE-0292 §4.1의 `releases`는 **버전 문자열을 키**로 하고 각 값에
+/// 절대 `url`(옵션)·`problem`(옵션)을 두므로, 라우트가 `version`을 키로, 설정된 base + `scope`/`name`/
+/// `version`으로 값의 `url`을 구성한다(DAL은 base를 모른다).
 ///
 /// 결정성: 목록/형제 버전은 SemVer **precedence 내림차순**(newest-first)으로 정렬되어 반환되어
 /// 라우트가 재정렬 없이 latest/successor/predecessor를 도출한다. yanked는 목록에는 포함하되

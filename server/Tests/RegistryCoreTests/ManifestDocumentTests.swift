@@ -72,6 +72,17 @@ import Testing
         }
     }
 
+    @Test func rejectsFilenameVersionMismatch() {
+        // 파일명 토큰 "6"이 선언 "5.9"와 불일치 → 거부(?swift-version=6이 5.9 매니페스트를 받는 것 방지).
+        #expect(throws: ManifestDocumentError.filenameVersionMismatch(filename: "Package@swift-6.swift", declared: "5.9")) {
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package@swift-6.swift", content: "// swift-tools-version:5.9\n", isDefault: false)
+        }
+        // 파일명 토큰 "4"는 선언 "4.0"과 의미상 일치 → 허용(bare major = X.0).
+        #expect(throws: Never.self) {
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "4.0", filename: "Package@swift-4.swift", content: "// swift-tools-version:4.0\n", isDefault: false)
+        }
+    }
+
     @Test func rejectsMissingOrUnparseableToolsDirective() {
         // 버전별인데 본문 첫 줄에 디렉티브 없음 → 거부.
         #expect(throws: ManifestDocumentError.missingToolsDirective) {
