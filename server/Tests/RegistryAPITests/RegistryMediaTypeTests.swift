@@ -78,10 +78,30 @@ final class RegistryMediaTypeTests: XCTestCase {
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/*;q=0"]), .notAcceptable)
     }
 
-    func testAbsentForNonRegistryAccept() {
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/html"]), .absent)
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registryfoo"]), .absent)
+    func testTrulyAbsentAcceptDefaults() {
+        // Accept 헤더 부재(토큰 없음)만 기본 v1으로 서빙한다.
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: []), .absent)
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: [""]), .absent)
+    }
+
+    func testIncompatibleExplicitAcceptNotAcceptable() {
+        // 명시적이지만 호환 표현이 없는 Accept → 406(기본 서빙 아님).
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/html"]), .notAcceptable)
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/zip"]), .notAcceptable)
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registryfoo"]), .notAcceptable)
+    }
+
+    func testExplicitExclusionBeatsWildcard() {
+        // `application/json;q=0, */*`: 구체적 q=0 배제가 와일드카드보다 우선(RFC 7231 §5.3.2).
+        let viaJSON = RegistryNegotiation.negotiate(accept: ["application/json;q=0, */*"])
+        XCTAssertEqual(viaJSON, .acceptable(RegistryAccept(acceptsAnySuffix: true, suffixes: [], excluded: [.json])))
+        if case .acceptable(let a) = viaJSON {
+            XCTAssertFalse(a.accepts(.json))     // 명시 배제
+            XCTAssertTrue(a.accepts(.swift))     // 와일드카드로 여전히 허용
+        }
+        // 레지스트리 vnd 타입의 q=0 배제도 동일.
+        let viaRegistry = RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+json;q=0, */*"])
+        XCTAssertEqual(viaRegistry, .acceptable(RegistryAccept(acceptsAnySuffix: true, suffixes: [], excluded: [.json])))
     }
 
     func testCaseInsensitive() {

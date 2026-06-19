@@ -50,6 +50,8 @@ struct ProblemErrorMiddleware: AsyncMiddleware {
         }
         response.headers.replaceOrAdd(name: .contentType, value: "application/problem+json")
         response.headers.replaceOrAdd(name: "Content-Version", value: "\(RegistryAPIVersion.supported)")
+        // 협상 오류(406/415 등)도 Accept에 종속 → 공유 캐시 오염 방지.
+        RegistryHeaders.ensureVaryAccept(&response.headers)
         let encoder = JSONEncoder()
         // type/instance는 URI라 슬래시를 이스케이프하지 않는다(깔끔한 `about:blank`·`/scope/name`).
         encoder.outputFormatting = .withoutEscapingSlashes

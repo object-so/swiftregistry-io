@@ -15,13 +15,16 @@ enum RegistrySuffix: String, Sendable, Equatable {
 /// 협상 결과: 클라이언트가 v1에서 **수용 가능한 표현 집합**. 엔드포인트별 핸들러가 자신의 표현을
 /// `accepts(_:)`로 확인한다(여러 suffix를 제시한 클라이언트도 올바르게 처리).
 struct RegistryAccept: Equatable, Sendable {
-    /// bare(`...registry`)·미지정·Accept 부재 → 모든 표현 허용.
+    /// 와일드카드(`*/*`·`application/*`, q>0)·Accept 부재 → 모든 표현 허용.
     var acceptsAnySuffix: Bool
     /// 명시적으로 제시한 정의된 suffix들.
     var suffixes: Set<RegistrySuffix>
+    /// 명시적으로 `q=0`으로 배제된 suffix들. 더 일반적인 와일드카드보다 우선한다(RFC 7231 §5.3.2).
+    var excluded: Set<RegistrySuffix> = []
 
     func accepts(_ suffix: RegistrySuffix) -> Bool {
-        acceptsAnySuffix || suffixes.contains(suffix)
+        guard !excluded.contains(suffix) else { return false }
+        return acceptsAnySuffix || suffixes.contains(suffix)
     }
 
     static let any = RegistryAccept(acceptsAnySuffix: true, suffixes: [])
@@ -45,26 +48,28 @@ enum RegistryNegotiation: Equatable {
     static func negotiate(accept values: [String]) -> RegistryNegotiation {
         var acceptsAny = false
         var suffixes = Set<RegistrySuffix>()
+        var excluded = Set<RegistrySuffix>()
         var hasAcceptable = false
         var firstProblem: RegistryNegotiation?
-        var sawExcluded = false
+        var sawAnyToken = false
 
         for raw in values {
             for piece in raw.split(separator: ",") {
                 let trimmed = piece.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.isEmpty else { continue }
+                sawAnyToken = true
                 let segments = trimmed.split(separator: ";", omittingEmptySubsequences: false)
                 let mediaType = segments[0].trimmingCharacters(in: .whitespaces).lowercased()
                 let q = quality(of: segments.dropFirst())
 
-                // 와일드카드: q>0 → 모든 표현 허용, q=0 → 우리 표현 배제.
+                // 와일드카드: q>0 → 모든 표현 허용, q=0 → 우리 표현 배제(아래 sawAnyToken→406).
                 if mediaType == "*/*" || mediaType == "application/*" {
-                    if q <= 0 { sawExcluded = true } else { acceptsAny = true; hasAcceptable = true }
+                    if q > 0 { acceptsAny = true; hasAcceptable = true }
                     continue
                 }
                 // 실제 JSON 응답 타입을 직접 수용/배제하는 경우.
                 if mediaType == "application/json" {
-                    if q <= 0 { sawExcluded = true } else { suffixes.insert(.json); hasAcceptable = true }
+                    if q > 0 { suffixes.insert(.json); hasAcceptable = true } else { excluded.insert(.json) }
                     continue
                 }
                 guard mediaType == prefix || mediaType.hasPrefix(prefix) else { continue }
@@ -92,7 +97,17 @@ enum RegistryNegotiation: Equatable {
                     continue
                 }
 
-                if q <= 0 { sawExcluded = true; continue }
+                // 우리 지원 버전의 특정 표현을 q=0으로 배제하면 후보에서 제거(와일드카드보다 우선).
+                if q <= 0 {
+                    if version == RegistryAPIVersion.supported {
+                        if let string = suffixString {
+                            if let known = RegistrySuffix(rawValue: string) { excluded.insert(known) }
+                        } else {
+                            excluded.insert(.json)           // bare/버전만 → JSON 기본 배제
+                        }
+                    }
+                    continue
+                }
                 if versionMalformed { firstProblem = firstProblem ?? .malformed; continue }
                 guard let resolved = version else { continue }
                 if resolved != RegistryAPIVersion.supported {
@@ -110,10 +125,12 @@ enum RegistryNegotiation: Equatable {
         }
 
         if hasAcceptable {
-            return .acceptable(RegistryAccept(acceptsAnySuffix: acceptsAny, suffixes: suffixes))
+            return .acceptable(RegistryAccept(acceptsAnySuffix: acceptsAny, suffixes: suffixes, excluded: excluded))
         }
         if let problem = firstProblem { return problem }
-        if sawExcluded { return .notAcceptable }
+        // 명시적 Accept가 있으나 호환 표현이 전혀 없음(q=0 배제·`text/html` 등) → 406.
+        // Accept 부재(토큰 없음)만 기본 v1으로 서빙한다.
+        if sawAnyToken { return .notAcceptable }
         return .absent
     }
 

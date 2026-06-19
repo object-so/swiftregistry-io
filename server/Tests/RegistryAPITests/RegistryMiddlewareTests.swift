@@ -33,6 +33,32 @@ final class RegistryMiddlewareTests: XCTestCase {
         }
     }
 
+    func testVaryAcceptStampedOnSuccessAndError() async throws {
+        // 협상 응답은 Accept에 종속 → 공유 캐시 오염 방지용 Vary: Accept 보장(성공·오류 모두).
+        try await withRegistryApp { app, registry in
+            registry.get("ping") { _ in "pong" }
+            try await app.test(.GET, "ping") { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.headers[.vary].contains { $0.range(of: "Accept", options: .caseInsensitive) != nil })
+            }
+            try await app.test(.GET, "ping", headers: ["Accept": "application/vnd.swift.registry.v2+json"]) { res async in
+                XCTAssertEqual(res.status, .unsupportedMediaType)
+                XCTAssertTrue(res.headers[.vary].contains { $0.range(of: "Accept", options: .caseInsensitive) != nil })
+            }
+        }
+    }
+
+    func testIncompatibleAcceptReturns406() async throws {
+        // 명시적이지만 호환 불가한 Accept(text/html)는 기본 서빙이 아니라 406.
+        try await withRegistryApp { app, registry in
+            registry.get("ping") { _ in "pong" }
+            try await app.test(.GET, "ping", headers: ["Accept": "text/html"]) { res async in
+                XCTAssertEqual(res.status, .notAcceptable)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+            }
+        }
+    }
+
     func testUnsupportedVersionReturns415ProblemJSON() async throws {
         try await withRegistryApp { app, registry in
             registry.get("ping") { _ in "pong" }

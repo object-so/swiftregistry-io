@@ -32,6 +32,20 @@ struct ContentNegotiationMiddleware: AsyncMiddleware {
 
         let response = try await next.respond(to: request)
         response.headers.replaceOrAdd(name: "Content-Version", value: "\(RegistryAPIVersion.supported)")
+        // 응답은 Accept(표현·API 버전)에 따라 달라지므로 공유 캐시가 오염되지 않도록 Vary를 보장한다.
+        RegistryHeaders.ensureVaryAccept(&response.headers)
         return response
+    }
+}
+
+/// 레지스트리 응답 헤더 보조 유틸.
+enum RegistryHeaders {
+    /// `Vary`에 `Accept`가 없으면 추가한다(기존 Vary 토큰은 보존).
+    static func ensureVaryAccept(_ headers: inout HTTPHeaders) {
+        let existing = headers[.vary]
+        let alreadyVaries = existing.contains { value in
+            value.split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Accept") == .orderedSame }
+        }
+        if !alreadyVaries { headers.add(name: .vary, value: "Accept") }
     }
 }
