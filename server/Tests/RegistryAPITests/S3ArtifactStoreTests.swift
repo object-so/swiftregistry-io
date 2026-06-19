@@ -1,4 +1,5 @@
 import XCTest
+import Logging
 import NIOCore
 import SotoCore
 import SotoS3
@@ -57,7 +58,7 @@ final class S3ArtifactStoreTests: XCTestCase {
         var buffer = ByteBuffer(); buffer.writeBytes(payload)
         _ = try await s3.putObject(.init(body: .init(buffer: buffer), bucket: config.bucket, key: key))
 
-        let store = S3ArtifactStore(s3: s3, bucket: config.bucket)
+        let store = S3ArtifactStore(s3: s3, bucket: config.bucket, logger: Logger(label: "test.s3"))
 
         // 전체 다운로드.
         let full = try await store.open(storageKey: key, range: nil)

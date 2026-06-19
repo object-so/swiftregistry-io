@@ -45,16 +45,12 @@ func routes(_ app: Application) throws {
             checks["redis"] = "skipped"
         }
 
-        // S3: 엔드포인트 도달성만 가볍게 확인(인증/버킷 점검은 후속 페이즈의 storage 추상화에서).
-        if let s3 = Environment.get("S3_ENDPOINT"), !s3.isEmpty {
+        // S3: **구성된 아티팩트 스토어**가 있으면 실제 준비 점검(headBucket — 버킷/자격증명/리전 검증).
+        // S3_ENDPOINT 유무가 아니라 스토어 구성 여부로 게이트한다(네이티브 AWS는 endpoint가 비어 있음).
+        if let store = req.artifactStore {
             do {
-                let res = try await req.client.get(URI(string: s3))
-                if res.status.code < 500 {
-                    checks["s3"] = "ok"
-                } else {
-                    checks["s3"] = "down"
-                    ready = false
-                }
+                try await store.checkReady()
+                checks["s3"] = "ok"
             } catch {
                 checks["s3"] = "down"
                 ready = false
