@@ -75,4 +75,5 @@ func routes(_ app: Application) throws {
     let registry = RegistryRouting.group(app)
     try registry.register(collection: PackageController())
     try registry.register(collection: ManifestController())
+    try registry.register(collection: IdentifiersController())
 }
