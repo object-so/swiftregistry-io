@@ -57,8 +57,16 @@ enum RegistryNegotiation: Equatable {
                 let mediaType = segments[0].trimmingCharacters(in: .whitespaces).lowercased()
                 let q = quality(of: segments.dropFirst())
 
-                // 와일드카드 q=0(모든/모든-application 배제)은 우리 표현도 배제한다.
-                if q <= 0, mediaType == "*/*" || mediaType == "application/*" { sawExcluded = true; continue }
+                // 와일드카드: q>0 → 모든 표현 허용, q=0 → 우리 표현 배제.
+                if mediaType == "*/*" || mediaType == "application/*" {
+                    if q <= 0 { sawExcluded = true } else { acceptsAny = true; hasAcceptable = true }
+                    continue
+                }
+                // 실제 JSON 응답 타입을 직접 수용/배제하는 경우.
+                if mediaType == "application/json" {
+                    if q <= 0 { sawExcluded = true } else { suffixes.insert(.json); hasAcceptable = true }
+                    continue
+                }
                 guard mediaType == prefix || mediaType.hasPrefix(prefix) else { continue }
 
                 let afterPrefix = mediaType.dropFirst(prefix.count)
@@ -79,7 +87,7 @@ enum RegistryNegotiation: Equatable {
                     } else {
                         versionPart = rest
                     }
-                    if let parsed = Int(versionPart) { version = parsed } else { versionMalformed = true }
+                    if let parsed = parseVersion(versionPart) { version = parsed } else { versionMalformed = true }
                 } else {
                     continue
                 }
@@ -96,7 +104,7 @@ enum RegistryNegotiation: Equatable {
                     if let known = RegistrySuffix(rawValue: string) { suffixes.insert(known) }
                     // 알 수 없는 suffix는 어떤 표현도 허용하지 않는다(핸들러가 415).
                 } else {
-                    acceptsAny = true                        // bare/버전만 → 모든 표현 허용
+                    suffixes.insert(.json)                   // bare/버전만 → JSON 기본(SE-0292 ABNF)
                 }
             }
         }
@@ -107,6 +115,14 @@ enum RegistryNegotiation: Equatable {
         if let problem = firstProblem { return problem }
         if sawExcluded { return .notAcceptable }
         return .absent
+    }
+
+    /// 레지스트리 API 버전 토큰을 엄격히 파싱한다(ASCII 숫자만, 선행 0 금지).
+    /// `v01`·`v-1`·`vx` 등은 nil → 호출부가 `.malformed`로 처리한다.
+    private static func parseVersion(_ part: Substring) -> Int? {
+        guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        if part.count > 1, part.first == "0" { return nil }   // 선행 0(`v01`) 불허
+        return Int(part)
     }
 
     /// 미디어 타입 파라미터에서 `q` 값을 읽는다(없으면 1.0).
