@@ -15,17 +15,10 @@ struct PackageController: RouteCollection {
     }
 
     /// 마지막 경로 세그먼트의 선택적 `.json` 표현 확장자를 제거한다(SE-0292 §3.5). scope/name 문법에
-    /// `.`이 없으므로 `.json`은 명확히 확장자다(name·scope 세그먼트용).
+    /// `.`이 없으므로 `.json`은 명확히 확장자다(name·scope 세그먼트용). version 세그먼트는 모호할 수
+    /// 있어(예: `1.0.0-alpha.json`) 핸들러가 try-raw-then-fallback으로 처리한다.
     static func strippingJSONExtension(_ segment: String) -> String {
         segment.hasSuffix(".json") ? String(segment.dropLast(".json".count)) : segment
-    }
-
-    /// version 세그먼트용 `.json` strip. `.json`으로 끝나는 세그먼트가 **유효 SemVer**면(예:
-    /// `1.0.0-alpha.json` — prerelease 식별자가 json) 실제 버전이므로 보존하고, 유효하지 않을 때만
-    /// (`1.0.0.json`은 4-part 코어라 무효) 표현 확장자로 해석해 제거한다(모호할 땐 버전 해석 우선).
-    static func strippingJSONExtensionFromVersion(_ segment: String) -> String {
-        if (try? SemanticVersion(segment)) != nil { return segment }
-        return strippingJSONExtension(segment)
     }
 
     // MARK: - §4.1 GET /{scope}/{name}
@@ -83,18 +76,32 @@ struct PackageController: RouteCollection {
     /// 한 릴리스의 메타데이터를 렌더한다. yanked면 410 Gone(본문 없음). 비-yanked면 immutable 캐시,
     /// 소스 아카이브 digest가 있으면 `Digest: sha-256=<base64>`, 그리고 latest/successor/predecessor Link.
     func releaseMetadata(_ req: Request) async throws -> Response {
-        try req.requireRegistryRepresentation(.json)
         let scope = try req.parameters.require("scope")
         let name = try req.parameters.require("name")
-        // `.json` 표현 확장자 제거(version 세그먼트). 단 `1.0.0-alpha.json`처럼 `.json`으로 끝나는
-        // **유효 SemVer**(prerelease 식별자 json)는 보존하고, 무효일 때만 확장자로 해석해 strip한다.
-        let version = Self.strippingJSONExtensionFromVersion(try req.parameters.require("version"))
+        let rawVersion = try req.parameters.require("version")
 
+        // `.zip` 표현은 소스 아카이브 다운로드 엔드포인트(§4.4)의 것 — 이 메타데이터 라우트가 소유하지
+        // 않는다. Accept와 무관하게 처리하며, 아직 미구현(PR5)이므로 404(잘못된 415 회피).
+        guard !rawVersion.hasSuffix(".zip") else {
+            throw RegistryAbort(.notFound(detail: "소스 아카이브 다운로드는 아직 제공되지 않습니다.", instance: req.url.path))
+        }
+        try req.requireRegistryRepresentation(.json)
+
+        // 버전 해석: 원본 그대로 우선 조회하고(실제 버전이 `.json`으로 끝나는 1.0.0-alpha.json 보존),
+        // invalid/notFound이고 `.json`으로 끝나면 표현 확장자로 보고 떼어 재시도한다
+        // (2.0.0-rc.1.json → 2.0.0-rc.1, 1.0.0.json → 1.0.0).
         let detail: ReleaseDetail
         do {
-            detail = try await req.packageQuery.release(scope: scope, name: name, version: version)
+            detail = try await req.packageQuery.release(scope: scope, name: name, version: rawVersion)
         } catch let error as RegistryReadError {
-            throw RegistryAbort(error, instance: req.url.path)
+            guard rawVersion.hasSuffix(".json"), error == .invalidVersion || error == .versionNotFound else {
+                throw RegistryAbort(error, instance: req.url.path)
+            }
+            do {
+                detail = try await req.packageQuery.release(scope: scope, name: name, version: String(rawVersion.dropLast(".json".count)))
+            } catch let retryError as RegistryReadError {
+                throw RegistryAbort(retryError, instance: req.url.path)
+            }
         }
 
         // yanked 릴리스는 본문을 반환하지 않는다 → 410(DAL은 isYanked만 전달, 매핑은 라우트).

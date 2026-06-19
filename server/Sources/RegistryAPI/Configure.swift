@@ -39,7 +39,7 @@ public func configure(_ app: Application) async throws {
     // 캐시 오염/Host 스푸핑 방지를 위해 운영에서는 REGISTRY_BASE_URL을 명시한다. 설정 시 절대 http(s)
     // origin인지 startup에 검증한다(잘못된 값은 부팅 실패 — 요청 시점 노출 방지).
     if let rawBaseURL = Environment.get("REGISTRY_BASE_URL"), !rawBaseURL.isEmpty {
-        app.registryBaseURL = try RegistryBaseURL.validated(rawBaseURL)
+        app.registryBaseURL = try RegistryBaseURL.validated(rawBaseURL, requireHTTPS: app.environment == .production)
     }
 
     // 모델 미들웨어(모든 Fluent 저장 경로에서 불변식 강제):

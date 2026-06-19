@@ -176,14 +176,32 @@ final class RegistryAPITests: XCTestCase {
         ] {
             XCTAssertThrowsError(try RegistryBaseURL.validated(bad), "should reject '\(bad)'")
         }
+        // 운영(requireHTTPS)에서는 평문 http origin을 거부, 개발에서는 허용.
+        XCTAssertThrowsError(try RegistryBaseURL.validated("http://registry.test", requireHTTPS: true))
+        XCTAssertEqual(try RegistryBaseURL.validated("https://registry.test", requireHTTPS: true), "https://registry.test")
+        XCTAssertEqual(try RegistryBaseURL.validated("http://localhost:8080", requireHTTPS: false), "http://localhost:8080")
     }
 
-    func testVersionJSONExtensionDisambiguation() {
-        // `1.0.0.json`은 무효 SemVer(4-part 코어) → 확장자로 strip. `1.0.0-alpha.json`은 유효
-        // prerelease → 보존. 평범한 버전은 그대로.
-        XCTAssertEqual(PackageController.strippingJSONExtensionFromVersion("1.0.0.json"), "1.0.0")
-        XCTAssertEqual(PackageController.strippingJSONExtensionFromVersion("1.0.0-alpha.json"), "1.0.0-alpha.json")
-        XCTAssertEqual(PackageController.strippingJSONExtensionFromVersion("2.0.0-rc.1"), "2.0.0-rc.1")
+    func testMetadataJSONExtensionForPrerelease() async throws {
+        // `2.0.0-rc.1.json`은 그 자체로 유효 SemVer지만 그런 릴리스는 없음 → strip 후 2.0.0-rc.1로 조회.
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example/2.0.0-rc.1.json", headers: ["Accept": Self.registryAccept]) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let json = try self.decodeJSON(res.body)
+                XCTAssertEqual(json["version"] as? String, "2.0.0-rc.1")
+            }
+        }
+    }
+
+    func testZipPathNotOwnedByMetadataRoute() async throws {
+        // `/{...}/{version}.zip`은 아카이브 엔드포인트(§4.4) — 메타데이터 라우트가 415로 가로채지 않고
+        // (현재 미구현) 404로 응답한다(Accept가 +zip이어도).
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example/1.0.0.zip", headers: ["Accept": "application/vnd.swift.registry.v1+zip"]) { res async in
+                XCTAssertEqual(res.status, .notFound)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+            }
+        }
     }
 
     func testReleaseMetadataYankedReturns410() async throws {

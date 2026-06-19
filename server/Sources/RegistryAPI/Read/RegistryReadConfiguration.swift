@@ -50,7 +50,8 @@ extension Application {
 /// 값(스킴 누락 `registry.example.com`, 비http)은 **startup**에 거부한다(요청 시점에 잘못된 절대 URL을
 /// 본문/Link에 내보내는 것을 방지). 끝 슬래시는 정규화한다.
 enum RegistryBaseURL {
-    static func validated(_ raw: String) throws -> String {
+    /// - Parameter requireHTTPS: 운영 등에서 `https`만 허용(평문 origin 거부). 개발/테스트는 false.
+    static func validated(_ raw: String, requireHTTPS: Bool = false) throws -> String {
         guard let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               // host는 Foundation이 percent-decode하므로(예: `%0d%0a` → CRLF) reg-name 안전성을 강제한다.
@@ -64,6 +65,10 @@ enum RegistryBaseURL {
         if let port = url.port, !(1...65535).contains(port) {
             throw RegistryBaseURLError.invalid
         }
+        // 운영은 TLS 필수(SE-0292) — 평문 http origin은 fail-closed.
+        if requireHTTPS, scheme != "https" {
+            throw RegistryBaseURLError.insecureInProduction
+        }
         // 검증된 컴포넌트로 origin을 재구성한다(끝 슬래시/경로 제거).
         var origin = "\(scheme)://\(host)"
         if let port = url.port { origin += ":\(port)" }
@@ -75,8 +80,14 @@ enum RegistryBaseURL {
 /// 들어 있을 수 있고 startup 실패는 프로세스/CI 로그에 남으므로 자격증명 누출을 막는다.
 enum RegistryBaseURLError: Error, CustomStringConvertible {
     case invalid
+    case insecureInProduction
     var description: String {
-        "REGISTRY_BASE_URL은 절대 http(s) origin(예: https://registry.example.com — userinfo·경로·query·fragment 불가, 유효 포트)이어야 합니다."
+        switch self {
+        case .invalid:
+            return "REGISTRY_BASE_URL은 절대 http(s) origin(예: https://registry.example.com — userinfo·경로·query·fragment 불가, 유효 포트)이어야 합니다."
+        case .insecureInProduction:
+            return "운영에서 REGISTRY_BASE_URL은 https origin이어야 합니다(평문 http 불가)."
+        }
     }
 }
 
