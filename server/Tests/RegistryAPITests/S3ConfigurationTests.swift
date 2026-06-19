@@ -30,27 +30,27 @@ final class S3ConfigurationTests: XCTestCase {
         }
     }
 
-    // MARK: - readyz 도달성 분류(403/404 → ready, 그 외 → down)
+    // MARK: - readyz 객체-부재 분류(404 → ready, 403·기타 → down)
 
-    func testReachableOnObjectAbsent() {
-        // 부재 객체 HEAD: MinIO/full-access는 404(NotFound), GET 경로는 NoSuchKey — 둘 다 도달 가능 → ready.
-        XCTAssertTrue(S3ArtifactStore.isReachableResponse(S3ErrorType.notFound))
-        XCTAssertTrue(S3ArtifactStore.isReachableResponse(S3ErrorType.noSuchKey))
+    func testObjectAbsentOn404() {
+        // ListBucket 보유 시 부재 키는 404(NotFound), GET 경로는 NoSuchKey — 객체 부재 → ready.
+        XCTAssertTrue(S3ArtifactStore.isObjectAbsent(S3ErrorType.notFound))
+        XCTAssertTrue(S3ArtifactStore.isObjectAbsent(S3ErrorType.noSuchKey))
     }
 
-    func testReachableOnAccessDenied() {
-        // 최소권한 역할(probe key에 권한 없음)은 403 — S3가 응답했으므로 스토리지는 도달 가능 → ready.
-        XCTAssertTrue(S3ArtifactStore.isReachableResponse(S3ErrorType.accessDenied))
+    func testAccessDeniedIsNotAbsent() {
+        // 403(자격증명/정책 오류)은 객체 부재가 아님 → readyz down(설정 오류를 잡아야 함).
+        XCTAssertFalse(S3ArtifactStore.isObjectAbsent(S3ErrorType.accessDenied))
     }
 
-    func testNotReachableOnMissingBucket() {
-        // 버킷 자체 부재(구성 오류)는 도달성 신호가 아님 → down.
-        XCTAssertFalse(S3ArtifactStore.isReachableResponse(S3ErrorType.noSuchBucket))
+    func testMissingBucketIsNotAbsent() {
+        // 버킷 자체 부재(구성 오류)는 객체 부재 신호로 보지 않음 → down.
+        XCTAssertFalse(S3ArtifactStore.isObjectAbsent(S3ErrorType.noSuchBucket))
     }
 
-    func testNotReachableOnTransportError() {
+    func testTransportErrorIsNotAbsent() {
         // 연결/DNS/TLS 등 응답 없는 장애 → down.
         struct TransportError: Error {}
-        XCTAssertFalse(S3ArtifactStore.isReachableResponse(TransportError()))
+        XCTAssertFalse(S3ArtifactStore.isObjectAbsent(TransportError()))
     }
 }

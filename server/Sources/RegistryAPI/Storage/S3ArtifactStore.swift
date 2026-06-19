@@ -7,6 +7,11 @@ import SotoS3
 /// `ArtifactStore`의 운영 구현(S3/MinIO). Soto `getObject`를 **스트리밍**으로 열어 버퍼링 없이 흘려보낸다
 /// (Range는 스토리지에 그대로 위임). MinIO는 커스텀 endpoint면 path-style이 자동(s3ForceVirtualHost
 /// 미설정)이므로 별도 옵션이 필요 없다. `AWSClient` 수명은 ``Application``이 소유·shutdown한다.
+///
+/// **IAM 요구사항**: 런타임 역할은 아티팩트 버킷에 `s3:GetObject`(read) **와 `s3:ListBucket`** 이 필요하다.
+/// ListBucket이 있어야 **부재 객체가 403이 아니라 404(NoSuchKey)** 로 와서 "객체 부재(404)"와 "자격증명/
+/// 정책 오류(403)"를 구분할 수 있다(ListBucket 없으면 S3는 부재 키에도 존재은닉용 403을 반환). 이 구분은
+/// `open`(404→artifactNotFound, 그 외→500)과 `checkReady`(404→ready, 403→down) 모두의 정확성에 필요하다.
 struct S3ArtifactStore: ArtifactStore {
     let s3: S3
     let bucket: String
@@ -18,8 +23,9 @@ struct S3ArtifactStore: ArtifactStore {
         do {
             output = try await s3.getObject(request)
         } catch let error as S3ErrorType where error == .noSuchKey {
-            // **키 부재만** 404(artifactNotFound). NoSuchBucket·접근 거부 등은 설정/스토리지 장애이므로
-            // storageUnavailable → 500(아티팩트 부재로 위장하지 않아 운영자가 배포 문제를 감지).
+            // **키 부재만** 404(artifactNotFound). 역할에 `s3:ListBucket`이 있어야 부재 객체가 403이 아니라
+            // NoSuchKey(404)로 와서 여기에 잡힌다(타입 doc의 IAM 요구사항 참고). NoSuchBucket·접근 거부(403)
+            // 등은 설정/스토리지 장애이므로 storageUnavailable → 500(아티팩트 부재로 위장하지 않아 감지 가능).
             throw ArtifactStoreError.objectNotFound
         } catch {
             // 원 Soto 오류(AWS 코드·요청 컨텍스트)를 로깅해 운영자가 배포 문제를 진단할 수 있게 하고,
@@ -36,35 +42,33 @@ struct S3ArtifactStore: ArtifactStore {
         return ArtifactObject(stream: ArtifactByteStream(output.body), byteCount: byteCount)
     }
 
-    /// readyz 준비 점검용 probe key(항상 부재 기대). object-level HEAD라 `s3:ListBucket` 불요.
+    /// readyz 준비 점검용 probe key(항상 부재 기대). object-level HEAD라 bucket-level `headBucket`보다 적은
+    /// 권한으로 충분하다(GetObject+ListBucket이면 부재 키가 404로 와서 도달성·자격증명을 검증).
     static let readinessProbeKey = ".readyz-probe"
 
-    /// `/readyz`용 준비 점검 — **object-level** `headObject`(probe key)로 스토리지 **도달성**을 확인한다
-    /// (headBucket은 bucket-level `s3:ListBucket`을 요구해 최소권한 IAM에서 403). 자격증명/엔드포인트/리전
-    /// 해석이 끝나고 S3가 HTTP로 응답하면(404 객체 부재 **또는 403 권한 거부**) ready로 본다 — 403을 ready로
-    /// 처리하는 이유: 최소권한 정책(예: 특정 prefix에만 `s3:GetObject`, `s3:ListBucket` 없음)에서 부재 probe
-    /// key HEAD는 404가 아니라 403을 반환하는데, 이는 스토리지 health가 아니라 **객체 권한 범위**의 문제이며
-    /// 실제 read 실패는 다운로드 시점에 표면화된다. 연결/DNS/TLS/5xx/NoSuchBucket 등 **응답 없음·서버 장애**만
-    /// throw → readyz down.
+    /// `/readyz`용 준비 점검 — **object-level** `headObject`(부재 probe key)로 S3 자격증명/엔드포인트/리전/
+    /// 권한을 검증한다(`headBucket`을 피해 bucket-level만 요구하지 않음). 역할에 `s3:GetObject`+`s3:ListBucket`이
+    /// 있으면 부재 키는 **404**(NoSuchKey/NotFound) → **ready**. 그 외는 모두 **down**으로 전파한다 — 특히
+    /// **403(자격증명/정책 오류)**: 잘못된 키/시크릿이나 아티팩트 접근 불가 역할은 403을 반환하는데, 이를
+    /// ready로 처리하면 readyz가 통과하고도 모든 다운로드가 storageUnavailable로 실패하므로 down이어야 한다
+    /// (헬스 점검의 목적이 바로 이 설정 오류를 잡는 것). 연결/DNS/TLS/5xx/NoSuchBucket도 down.
     func checkReady() async throws {
         do {
             _ = try await s3.headObject(.init(bucket: bucket, key: Self.readinessProbeKey))
         } catch {
-            // S3가 HTTP로 응답한 도달성 신호(403/404)면 ready, 그 외(진짜 장애)는 그대로 전파 → down.
-            guard Self.isReachableResponse(error) else { throw error }
+            // 부재 객체(404)만 ready. 403·기타는 실제 설정/스토리지 문제 → 전파 → down.
+            guard Self.isObjectAbsent(error) else { throw error }
         }
     }
 
-    /// readyz에서 잡은 오류가 "스토리지 도달 가능"(S3가 HTTP로 응답)을 의미하는지 판정한다. 404(객체 부재)·
-    /// 403(권한 범위 밖)은 도달 가능 → ready. bodyless HEAD 응답은 SotoS3가 코드를 합성하지 못해 404만
-    /// `S3ErrorType.notFound`로 올라오고 403은 `AWSRawError`로 오므로 **두 타입 모두** 처리한다.
-    static func isReachableResponse(_ error: Error) -> Bool {
-        // 타입화된 S3 오류: 객체 부재(404)·권한 거부(403)는 S3가 응답한 것.
-        if let s3 = error as? S3ErrorType, s3 == .notFound || s3 == .noSuchKey || s3 == .accessDenied {
+    /// 오류가 **객체 부재(404)** 응답인지 판정한다(ListBucket 보유 시 부재 키는 404). 자격증명/정책 오류(403)와
+    /// 명확히 구분된다. bodyless HEAD는 SotoS3가 코드를 합성하지 못해 404가 `AWSRawError`로 올 수 있으므로
+    /// 타입화된 `S3ErrorType`(notFound/noSuchKey)과 `AWSRawError`(responseCode 404) **양쪽**을 본다.
+    static func isObjectAbsent(_ error: Error) -> Bool {
+        if let s3 = error as? S3ErrorType, s3 == .notFound || s3 == .noSuchKey {
             return true
         }
-        // bodyless HEAD는 code 합성이 안 돼 AWSRawError로 옴 — HTTP 상태로 판정(403/404 → 도달 가능).
-        if let raw = error as? AWSRawError, raw.context.responseCode == .notFound || raw.context.responseCode == .forbidden {
+        if let raw = error as? AWSRawError, raw.context.responseCode == .notFound {
             return true
         }
         return false

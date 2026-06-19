@@ -37,15 +37,19 @@ enum S3Settings {
         }
     }
 
+    /// env 값을 읽되 **빈 문자열은 미설정(nil)** 으로 본다(빈 override가 fallback을 가로채지 않도록).
+    static func nonEmptyEnv(_ key: String) -> String? {
+        Environment.get(key).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     static func build() throws -> (client: AWSClient, s3: S3, bucket: String)? {
-        guard let bucket = Environment.get("S3_BUCKET_ARTIFACTS"), !bucket.isEmpty else { return nil }
-        let endpoint = Environment.get("S3_ENDPOINT").flatMap { $0.isEmpty ? nil : $0 }
-        let regionName = Environment.get("S3_REGION") ?? Environment.get("AWS_REGION") ?? Environment.get("AWS_DEFAULT_REGION") ?? "us-east-1"
+        guard let bucket = nonEmptyEnv("S3_BUCKET_ARTIFACTS") else { return nil }
+        let endpoint = nonEmptyEnv("S3_ENDPOINT")
+        // 빈 S3_REGION이 표준 AWS 변수 fallback을 가로채지 않도록 각 단계도 빈 문자열을 건너뛴다.
+        let regionName = nonEmptyEnv("S3_REGION") ?? nonEmptyEnv("AWS_REGION") ?? nonEmptyEnv("AWS_DEFAULT_REGION") ?? "us-east-1"
         let region = Region(rawValue: regionName)
 
-        let accessKey = Environment.get("S3_ACCESS_KEY_ID").flatMap { $0.isEmpty ? nil : $0 }
-        let secretKey = Environment.get("S3_SECRET_ACCESS_KEY").flatMap { $0.isEmpty ? nil : $0 }
-        let credentialProvider = try resolveCredentialProvider(accessKey: accessKey, secretKey: secretKey)
+        let credentialProvider = try resolveCredentialProvider(accessKey: nonEmptyEnv("S3_ACCESS_KEY_ID"), secretKey: nonEmptyEnv("S3_SECRET_ACCESS_KEY"))
         var options: AWSServiceConfig.Options = []
         if Environment.get("S3_FORCE_PATH_STYLE") == "false" { options.insert(.s3ForceVirtualHost) }
 
