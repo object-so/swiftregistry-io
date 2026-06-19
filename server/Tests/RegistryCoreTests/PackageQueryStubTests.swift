@@ -94,7 +94,14 @@ import RegistryTestSupport
     @Test func manifestsWithoutAlternatesHasEmptyList() async throws {
         let set = try await query.manifests(scope: "demo", name: "example", version: "1.1.0")
         #expect(set.alternates.isEmpty)
+        #expect(set.isYanked == false)
         #expect(set.defaultManifest.byteCount == set.defaultManifest.text.utf8.count)
+    }
+
+    @Test func manifestsCarryYankedFlag() async throws {
+        // yanked 릴리스의 매니페스트는 isYanked=true로 전달(라우트가 410 매핑).
+        let set = try await query.manifests(scope: "demo", name: "example", version: "1.0.1")
+        #expect(set.isYanked == true)
     }
 
     // MARK: findIdentifiers (reverse lookup)

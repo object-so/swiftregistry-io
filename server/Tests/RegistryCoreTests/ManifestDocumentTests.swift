@@ -39,7 +39,10 @@ import Testing
         }
         #expect(ManifestDocument.isRecognizedFilename("Package@swift-5.9.swift", isDefault: false))
         #expect(ManifestDocument.isRecognizedFilename("Package@swift-4.swift", isDefault: false))
+        #expect(ManifestDocument.isRecognizedFilename("Package@swift-5.9.1.swift", isDefault: false))
         #expect(!ManifestDocument.isRecognizedFilename("Package@swift-.swift", isDefault: false))
+        // 1~3 컴포넌트만 인식(SwiftPM 규칙) — 4 컴포넌트는 거부.
+        #expect(!ManifestDocument.isRecognizedFilename("Package@swift-5.9.1.2.swift", isDefault: false))
     }
 
     @Test func rejectsInconsistentDefaultShape() {
@@ -66,6 +69,17 @@ import Testing
         // 의미상 동치("5.9" vs 본문 "5.9.0")는 허용.
         #expect(throws: Never.self) {
             try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package@swift-5.9.swift", content: "// swift-tools-version:5.9.0\n", isDefault: false)
+        }
+    }
+
+    @Test func rejectsMissingOrUnparseableToolsDirective() {
+        // 버전별인데 본문 첫 줄에 디렉티브 없음 → 거부.
+        #expect(throws: ManifestDocumentError.missingToolsDirective) {
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package@swift-5.9.swift", content: "import PackageDescription\n", isDefault: false)
+        }
+        // 본문 디렉티브가 파싱 불가(bare major "5") → 거부.
+        #expect(throws: ManifestDocumentError.missingToolsDirective) {
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package@swift-5.9.swift", content: "// swift-tools-version:5\n", isDefault: false)
         }
     }
 }

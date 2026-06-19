@@ -2,9 +2,10 @@ import Foundation
 
 // MARK: - 목록(listReleases)
 
-/// `GET /{scope}/{name}` 결과. SE-0292의 `releases`는 **URL-키 OBJECT**이므로, 라우트가 base URL과
-/// `scope`/`name`/`item.version`을 결합해 절대 URL을 키로, `ReleaseListItem`을 값으로 직렬화한다
-/// (base는 DAL이 아니라 라우트가 소유한다). `releases`는 latest/successor/predecessor 도출의 진실원.
+/// `GET /{scope}/{name}` 결과. SE-0292의 `releases`는 **버전 문자열을 키**로 하는 OBJECT이며, 각 값은
+/// 절대 `url`(옵션)과 `problem`(옵션)을 갖는다. 라우트는 `item.version.precedenceDescription`을 키로,
+/// 값의 `url`을 base URL + `scope`/`name`/`version`으로 구성하고(base는 라우트가 소유), yanked면 값에
+/// `problem`(410)을 단다. `releases`는 latest/successor/predecessor 도출의 진실원이다.
 public struct ReleaseListResult: Sendable, Equatable {
     public let scope: String
     public let name: String
@@ -153,21 +154,26 @@ public struct ArtifactDigest: Sendable, Equatable {
 // MARK: - 매니페스트(manifests)
 
 /// `GET .../Package.swift` 결과 집합. 기본(default) 매니페스트 + 버전별 alternates를 carry한다.
-/// 라우트가 swift-version 정확 매칭/303 fallback/alternate Link를 구성한다.
+/// SE-0292 §4.3: `?swift-version=X` 요청은 **정확히** `Package@swift-X.swift` 파일명과 일치하는
+/// alternate가 있으면 그 본문(200), 없으면 무버전 `Package.swift`로 **303** 리다이렉트한다(best-match
+/// 아님). 라우트가 이 정확 매칭/303/alternate Link emit을 수행한다.
 public struct ManifestSet: Sendable, Equatable {
     public let scope: String
     public let name: String
     public let version: SemanticVersion
+    /// yanked 여부 → 라우트가 410 Gone으로 매핑할 수 있게 전달(DAL은 throw 하지 않는다).
+    public let isYanked: Bool
     /// 무버전 기본 Package.swift(항상 1개).
     public let defaultManifest: ManifestContent
     /// 버전별 매니페스트(Package@swift-X.swift). swift-tools-version **오름차순**으로 정렬되어
-    /// 라우트의 best-match(요청 이하 최고)와 alternate Link emit이 결정적이다.
+    /// alternate Link emit 순서가 결정적이다(정확 매칭은 filename 기준, 정렬은 표시 순서일 뿐).
     public let alternates: [ManifestAlternate]
 
-    public init(scope: String, name: String, version: SemanticVersion, defaultManifest: ManifestContent, alternates: [ManifestAlternate]) {
+    public init(scope: String, name: String, version: SemanticVersion, isYanked: Bool, defaultManifest: ManifestContent, alternates: [ManifestAlternate]) {
         self.scope = scope
         self.name = name
         self.version = version
+        self.isYanked = isYanked
         self.defaultManifest = defaultManifest
         self.alternates = alternates
     }

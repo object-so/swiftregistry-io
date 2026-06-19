@@ -104,7 +104,7 @@ public struct InMemoryPackageQuery: PackageQuery {
             }
             .sorted { ReleaseOrdering.toolsVersionAscending($0.swiftToolsVersion, $1.swiftToolsVersion) }
         return ManifestSet(
-            scope: scope.value, name: name.value, version: version,
+            scope: scope.value, name: name.value, version: version, isYanked: fixture.isYanked,
             defaultManifest: ManifestContent(text: defaultDoc.content, filename: defaultDoc.filename),
             alternates: alternates
         )
