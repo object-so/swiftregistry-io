@@ -69,9 +69,10 @@ func routes(_ app: Application) throws {
         return response
     }
 
-    // SE-0292 읽기 라우트(§4.1 목록 / §4.2 메타데이터)는 협상 그룹에 등록한다 — 그래야
-    // ContentNegotiationMiddleware가 API 버전을 검증하고 성공에 Content-Version을 스탬프한다.
+    // SE-0292 읽기 라우트(§4.1 목록 / §4.2 메타데이터 / §4.3 매니페스트)는 협상 그룹에 등록한다 —
+    // 그래야 ContentNegotiationMiddleware가 API 버전을 검증하고 성공에 Content-Version을 스탬프한다.
     // healthz/readyz는 협상 밖(무의존) 라우트로 남긴다.
     let registry = RegistryRouting.group(app)
     try registry.register(collection: PackageController())
+    try registry.register(collection: ManifestController())
 }

@@ -15,6 +15,18 @@ enum RegistryURLBuilder {
         "\(trimmingTrailingSlash(base))/\(scope)/\(name)/\(version)"
     }
 
+    /// 무버전 기본 매니페스트(`.../{version}/Package.swift`) 절대 URL.
+    static func manifestURL(base: String, scope: String, name: String, version: String) -> String {
+        "\(releaseURL(base: base, scope: scope, name: name, version: version))/Package.swift"
+    }
+
+    /// 특정 swift-version 매니페스트(`.../Package.swift?swift-version=<token>`) 절대 URL.
+    /// `token`은 파일명 토큰(`Package@swift-<token>.swift`의 `<token>`)이며 SemVer 정규형 문자
+    /// (`[0-9.]`)뿐이라 query 인코딩이 불필요하다.
+    static func manifestURL(base: String, scope: String, name: String, version: String, swiftVersion token: String) -> String {
+        "\(manifestURL(base: base, scope: scope, name: name, version: version))?swift-version=\(token)"
+    }
+
     /// 요청 파생 base에 쓰는 Host가 안전한지(RFC 3986 reg-name + 선택 `:port`). 따옴표·꺾쇠·CR/LF·공백
     /// 등이 Link 헤더 프레이밍이나 JSON URL에 주입되는 것을 막는다. 비어 있지 않은 `host[:digits]`만 허용.
     static func isSafeHost(_ host: String) -> Bool {

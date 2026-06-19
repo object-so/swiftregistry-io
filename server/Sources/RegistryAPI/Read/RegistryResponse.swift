@@ -64,6 +64,18 @@ enum RegistryResponseFactory {
         response.body = .init(data: body)
         return response
     }
+
+    /// 매니페스트 본문을 `text/x-swift`로 직렬화한 응답(SE-0292 §4.3). `Content-Disposition: attachment;
+    /// filename="..."`로 실제 파일명을 노출하고, Content-Length는 프레임워크가 버퍼 본문에서 채운다.
+    /// `filename`은 SwiftPM 인식 형식(`Package.swift`/`Package@swift-X.swift`)으로 ASCII뿐이라 인용부호
+    /// 인젝션이 없다(저장 시 CHECK로 보장).
+    static func manifest(text: String, filename: String) -> Response {
+        let response = Response(status: .ok)
+        response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.swift.responseMediaType)
+        response.headers.replaceOrAdd(name: .contentDisposition, value: "attachment; filename=\"\(filename)\"")
+        response.body = .init(string: text)
+        return response
+    }
 }
 
 // MARK: - SE-0292 wire DTO(라우트 소유)
