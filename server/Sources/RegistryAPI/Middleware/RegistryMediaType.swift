@@ -32,21 +32,15 @@ enum RegistrySuffix: String, Sendable, Equatable, CaseIterable {
 }
 
 /// 협상 결과: 클라이언트가 v1에서 **수용 가능한 표현 집합**. 엔드포인트별 핸들러가 자신의 표현을
-/// `accepts(_:)`로 확인한다(여러 suffix를 제시한 클라이언트도 올바르게 처리).
+/// `accepts(_:)`로 확인한다. RFC 7231 §5.3.2 구체성 우선순위가 협상 시 이미 해소되어 있다.
 struct RegistryAccept: Equatable, Sendable {
-    /// 전체 와일드카드(`*/*`, q>0)·Accept 부재 → 모든 표현 허용.
-    var acceptsAnySuffix: Bool
-    /// 명시적으로 제시한 정의된 suffix들.
+    /// 수용 가능한 표현 집합(각 표현은 가장 구체적인 매칭 미디어 레인지의 q>0으로 확정).
     var suffixes: Set<RegistrySuffix>
-    /// 명시적으로 `q=0`으로 배제된 suffix들. 더 일반적인 와일드카드보다 우선한다(RFC 7231 §5.3.2).
-    var excluded: Set<RegistrySuffix> = []
 
-    func accepts(_ suffix: RegistrySuffix) -> Bool {
-        guard !excluded.contains(suffix) else { return false }
-        return acceptsAnySuffix || suffixes.contains(suffix)
-    }
+    func accepts(_ suffix: RegistrySuffix) -> Bool { suffixes.contains(suffix) }
 
-    static let any = RegistryAccept(acceptsAnySuffix: true, suffixes: [])
+    /// Accept 부재 → 모든 표현 허용(기본 v1).
+    static let any = RegistryAccept(suffixes: Set(RegistrySuffix.allCases))
 }
 
 /// `application/vnd.swift.registry[.v{N}][+{suffix}]` Accept 협상.
@@ -64,13 +58,21 @@ enum RegistryNegotiation: Equatable {
 
     private static let prefix = "application/vnd.swift.registry"
 
+    // 미디어 레인지 구체성(RFC 7231 §5.3.2): 구체 타입/vnd > 타입 와일드카드 > 전체 와일드카드.
+    private static let levelExact = 3
+    private static let levelTypeWildcard = 2
+    private static let levelFullWildcard = 1
+
     static func negotiate(accept values: [String]) -> RegistryNegotiation {
-        var acceptsAny = false
-        var suffixes = Set<RegistrySuffix>()
-        var excluded = Set<RegistrySuffix>()
-        var hasAcceptable = false
+        // 각 표현(suffix)별 가장 구체적인 매칭 토큰의 (구체성 레벨, q)을 추적한다.
+        var best: [RegistrySuffix: (level: Int, q: Double)] = [:]
         var firstProblem: RegistryNegotiation?
         var sawAnyToken = false
+
+        func consider(_ suffix: RegistrySuffix, level: Int, q: Double) {
+            if let cur = best[suffix], !(level > cur.level || (level == cur.level && q > cur.q)) { return }
+            best[suffix] = (level, q)
+        }
 
         for raw in values {
             for piece in raw.split(separator: ",") {
@@ -81,21 +83,23 @@ enum RegistryNegotiation: Equatable {
                 let mediaType = segments[0].trimmingCharacters(in: .whitespaces).lowercased()
                 let q = quality(of: segments.dropFirst())
 
-                // 타입 와일드카드: `*/*` → 모든 표현, `application/*`/`text/*` → 해당 최상위 타입의
-                // 응답을 갖는 표현만 커버(예: `application/*` = JSON·ZIP, swift 매니페스트는 text라 제외).
+                // 타입 와일드카드: `*/*` → 모든 표현(레벨1), `application/*`/`text/*` → 해당 최상위
+                // 타입의 응답을 갖는 표현만(레벨2; 예: `application/*` = JSON·ZIP, swift는 text라 제외).
+                // q=0이라도 구체성 우선순위에 반영해야 와일드카드 배제가 올바르게 동작한다.
                 if mediaType.hasSuffix("/*") {
                     let topType = mediaType.dropLast(2)
                     if topType == "*" {
-                        if q > 0 { acceptsAny = true; hasAcceptable = true }
-                    } else if q > 0 {
-                        let covered = RegistrySuffix.allCases.filter { $0.responseTopLevelType == topType }
-                        if !covered.isEmpty { suffixes.formUnion(covered); hasAcceptable = true }
+                        for suffix in RegistrySuffix.allCases { consider(suffix, level: levelFullWildcard, q: q) }
+                    } else {
+                        for suffix in RegistrySuffix.allCases where suffix.responseTopLevelType == topType {
+                            consider(suffix, level: levelTypeWildcard, q: q)
+                        }
                     }
-                    continue                                  // q=0은 sawAnyToken만(→ 호환 없으면 406)
+                    continue
                 }
-                // 구체적 응답 타입(`application/json`·`application/zip`·`text/x-swift`) 직접 수용/배제.
+                // 구체적 응답 타입(`application/json`·`application/zip`·`text/x-swift`) — 구체성 최상위.
                 if let concrete = RegistrySuffix.matching(responseMediaType: mediaType) {
-                    if q > 0 { suffixes.insert(concrete); hasAcceptable = true } else { excluded.insert(concrete) }
+                    consider(concrete, level: levelExact, q: q)
                     continue
                 }
                 guard mediaType == prefix || mediaType.hasPrefix(prefix) else { continue }
@@ -123,36 +127,27 @@ enum RegistryNegotiation: Equatable {
                     continue
                 }
 
-                // 우리 지원 버전의 특정 표현을 q=0으로 배제하면 후보에서 제거(와일드카드보다 우선).
-                if q <= 0 {
-                    if version == RegistryAPIVersion.supported {
-                        if let string = suffixString {
-                            if let known = RegistrySuffix(rawValue: string) { excluded.insert(known) }
-                        } else {
-                            excluded.insert(.json)           // bare/버전만 → JSON 기본 배제
-                        }
-                    }
+                if versionMalformed {
+                    if q > 0 { firstProblem = firstProblem ?? .malformed }
                     continue
                 }
-                if versionMalformed { firstProblem = firstProblem ?? .malformed; continue }
                 guard let resolved = version else { continue }
                 if resolved != RegistryAPIVersion.supported {
-                    firstProblem = firstProblem ?? .unsupportedVersion(resolved)
+                    if q > 0 { firstProblem = firstProblem ?? .unsupportedVersion(resolved) }
                     continue
                 }
-                hasAcceptable = true
+                // v1 레지스트리 vnd 타입 — 구체 표현으로 취급(q=0이면 해당 표현 배제로 반영).
                 if let string = suffixString {
-                    if let known = RegistrySuffix(rawValue: string) { suffixes.insert(known) }
-                    // 알 수 없는 suffix는 어떤 표현도 허용하지 않는다(핸들러가 415).
+                    if let known = RegistrySuffix(rawValue: string) { consider(known, level: levelExact, q: q) }
+                    // 알 수 없는 suffix(`+xml` 등)는 어떤 표현도 아님 → 무시(전부 비호환이면 406).
                 } else {
-                    suffixes.insert(.json)                   // bare/버전만 → JSON 기본(SE-0292 ABNF)
+                    consider(.json, level: levelExact, q: q)   // bare/버전만 → JSON 기본(SE-0292 ABNF)
                 }
             }
         }
 
-        if hasAcceptable {
-            return .acceptable(RegistryAccept(acceptsAnySuffix: acceptsAny, suffixes: suffixes, excluded: excluded))
-        }
+        let acceptable = Set(best.filter { $0.value.q > 0 }.map(\.key))
+        if !acceptable.isEmpty { return .acceptable(RegistryAccept(suffixes: acceptable)) }
         if let problem = firstProblem { return problem }
         // 명시적 Accept가 있으나 호환 표현이 전혀 없음(q=0 배제·`text/html` 등) → 406.
         // Accept 부재(토큰 없음)만 기본 v1으로 서빙한다.

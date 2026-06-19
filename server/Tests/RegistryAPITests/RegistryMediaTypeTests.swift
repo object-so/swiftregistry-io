@@ -2,58 +2,53 @@ import XCTest
 @testable import RegistryAPI
 
 final class RegistryMediaTypeTests: XCTestCase {
-    private func accept(_ any: Bool, _ suffixes: Set<RegistrySuffix>) -> RegistryNegotiation {
-        .acceptable(RegistryAccept(acceptsAnySuffix: any, suffixes: suffixes))
+    private func accept(_ suffixes: Set<RegistrySuffix>) -> RegistryNegotiation {
+        .acceptable(RegistryAccept(suffixes: suffixes))
     }
+    private let all = Set(RegistrySuffix.allCases)
 
     func testNegotiatesV1Suffixes() {
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+json"]), accept(false, [.json]))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+swift"]), accept(false, [.swift]))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+zip"]), accept(false, [.zip]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+json"]), accept([.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+swift"]), accept([.swift]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+zip"]), accept([.zip]))
     }
 
     func testKeepsAllOfferedSuffixesAsCandidates() {
         // 여러 suffix 제시 → 후보로 모두 보존(엔드포인트가 자신의 표현 선택).
         XCTAssertEqual(
             RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+json, application/vnd.swift.registry.v1+swift"]),
-            accept(false, [.json, .swift]))
+            accept([.json, .swift]))
     }
 
     func testBareRegistryDefaultsToJSON() {
         // SE-0292 ABNF: suffix 생략 → JSON 기본(모든 표현 허용 아님). manifest(+swift) 엔드포인트는 415.
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry"]), accept(false, [.json]))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1"]), accept(false, [.json]))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry+swift"]), accept(false, [.swift]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry"]), accept([.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1"]), accept([.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry+swift"]), accept([.swift]))
     }
 
     func testConcreteResponseMediaTypes() {
         // 각 표현의 실제 응답 Content-Type으로도 협상 가능(archive·manifest 라우트가 406이 아니어야).
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/json"]), accept(false, [.json]))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/zip"]), accept(false, [.zip]))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/x-swift"]), accept(false, [.swift]))
-        // 명시 수용은 하위 우선순위 와일드카드 배제(*/*;q=0)를 이긴다(406 아님).
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/json, */*;q=0"]), accept(false, [.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/json"]), accept([.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/zip"]), accept([.zip]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/x-swift"]), accept([.swift]))
     }
 
     func testTypeWildcardsCoverMatchingResponseTypes() {
         // `*/*` → 전체. `application/*` → JSON·ZIP(application 응답)만, swift(text/x-swift)는 제외.
         // `text/*` → swift만.
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["*/*"]), accept(true, []))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/*"]), accept(false, [.json, .zip]))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/*"]), accept(false, [.swift]))
-        if case .acceptable(let a) = RegistryNegotiation.negotiate(accept: ["application/*"]) {
-            XCTAssertTrue(a.accepts(.json)); XCTAssertTrue(a.accepts(.zip)); XCTAssertFalse(a.accepts(.swift))
-        }
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["*/*"]), accept(all))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/*"]), accept([.json, .zip]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/*"]), accept([.swift]))
     }
 
-    func testUnknownSuffixAcceptsNothing() {
-        // v1+xml: 버전은 OK지만 정의된 표현이 아님 → 어떤 suffix도 허용하지 않음(핸들러 415).
-        let result = RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+xml"])
-        XCTAssertEqual(result, accept(false, []))
-        if case .acceptable(let a) = result {
-            XCTAssertFalse(a.accepts(.json))
-            XCTAssertFalse(a.accepts(.swift))
-        }
+    func testUnknownSuffixNotAcceptable() {
+        // v1+xml: 버전은 OK지만 정의된 표현이 아님 → 406(어떤 표현과도 호환 안 됨).
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+xml"]), .notAcceptable)
+        // 단, 호환 표현이 함께 제시되면 그 표현으로 협상.
+        XCTAssertEqual(
+            RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+xml, application/vnd.swift.registry.v1+json"]),
+            accept([.json]))
     }
 
     func testUnsupportedVersion() {
@@ -72,7 +67,7 @@ final class RegistryMediaTypeTests: XCTestCase {
     func testPrefersAcceptableOverProblem() {
         XCTAssertEqual(
             RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v2+json, application/vnd.swift.registry.v1+json"]),
-            accept(false, [.json]))
+            accept([.json]))
     }
 
     func testQualityZeroNotAcceptable() {
@@ -83,6 +78,26 @@ final class RegistryMediaTypeTests: XCTestCase {
     func testWildcardQualityZeroNotAcceptable() {
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["*/*;q=0"]), .notAcceptable)
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/*;q=0"]), .notAcceptable)
+    }
+
+    func testSpecificExclusionBeatsWildcard() {
+        // `application/json;q=0, */*`: 구체적 q=0 배제가 전체 와일드카드보다 우선(RFC 7231 §5.3.2).
+        // JSON만 빠지고 나머지(swift·zip)는 `*/*`로 허용.
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/json, */*;q=0"]), accept([.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/json;q=0, */*"]), accept([.swift, .zip]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+json;q=0, */*"]), accept([.swift, .zip]))
+    }
+
+    func testTypeWildcardExclusionBeatsFullWildcard() {
+        // `*/*, application/*;q=0`: 더 구체적인 타입 와일드카드 q=0이 application 응답(JSON·ZIP)을
+        // 배제하고, swift(text/x-swift)는 `*/*`로 여전히 허용.
+        let result = RegistryNegotiation.negotiate(accept: ["*/*, application/*;q=0"])
+        XCTAssertEqual(result, accept([.swift]))
+        if case .acceptable(let a) = result {
+            XCTAssertFalse(a.accepts(.json)); XCTAssertFalse(a.accepts(.zip)); XCTAssertTrue(a.accepts(.swift))
+        }
+        // 전체 와일드카드 q=0은 구체적 positive에 밀린다.
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["*/*;q=0, application/vnd.swift.registry.v1+json"]), accept([.json]))
     }
 
     func testTrulyAbsentAcceptDefaults() {
@@ -98,26 +113,14 @@ final class RegistryMediaTypeTests: XCTestCase {
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registryfoo"]), .notAcceptable)
     }
 
-    func testExplicitExclusionBeatsWildcard() {
-        // `application/json;q=0, */*`: 구체적 q=0 배제가 와일드카드보다 우선(RFC 7231 §5.3.2).
-        let viaJSON = RegistryNegotiation.negotiate(accept: ["application/json;q=0, */*"])
-        XCTAssertEqual(viaJSON, .acceptable(RegistryAccept(acceptsAnySuffix: true, suffixes: [], excluded: [.json])))
-        if case .acceptable(let a) = viaJSON {
-            XCTAssertFalse(a.accepts(.json))     // 명시 배제
-            XCTAssertTrue(a.accepts(.swift))     // 와일드카드로 여전히 허용
-        }
-        // 레지스트리 vnd 타입의 q=0 배제도 동일.
-        let viaRegistry = RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry.v1+json;q=0, */*"])
-        XCTAssertEqual(viaRegistry, .acceptable(RegistryAccept(acceptsAnySuffix: true, suffixes: [], excluded: [.json])))
-    }
-
     func testCaseInsensitive() {
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["APPLICATION/VND.SWIFT.REGISTRY.V1+JSON"]), accept(false, [.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["APPLICATION/VND.SWIFT.REGISTRY.V1+JSON"]), accept([.json]))
     }
 
     func testRegistryAcceptHelper() {
         XCTAssertTrue(RegistryAccept.any.accepts(.json))
-        XCTAssertTrue(RegistryAccept(acceptsAnySuffix: false, suffixes: [.json, .swift]).accepts(.swift))
-        XCTAssertFalse(RegistryAccept(acceptsAnySuffix: false, suffixes: [.json]).accepts(.zip))
+        XCTAssertTrue(RegistryAccept.any.accepts(.swift))
+        XCTAssertTrue(RegistryAccept(suffixes: [.json, .swift]).accepts(.swift))
+        XCTAssertFalse(RegistryAccept(suffixes: [.json]).accepts(.zip))
     }
 }
