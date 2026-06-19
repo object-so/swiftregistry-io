@@ -1,0 +1,238 @@
+import XCTVapor
+@testable import RegistryAPI
+import RegistryCore
+import RegistryTestSupport
+
+/// SE-0292 §4.1/§4.2 읽기 라우트를 DB 없이 검증한다(InMemoryPackageQuery + ReadFixtures + 고정 base URL).
+/// 운영과 동일하게 problem 렌더러는 앱 전역, 협상은 레지스트리 그룹에 둔 뒤 PackageController를 마운트한다.
+final class RegistryAPITests: XCTestCase {
+    private static let baseURL = "https://registry.test"
+    private static let registryAccept = "application/vnd.swift.registry.v1+json"
+
+    private func withPackageController(
+        query: any PackageQuery = ReadFixtures.query,
+        baseURL: String? = RegistryAPITests.baseURL,
+        _ body: (Application) async throws -> Void
+    ) async throws {
+        let app = try await Application.make(.testing)
+        do {
+            RegistryRouting.installProblemRenderer(app)
+            app.packageQueryFactory = { _ in query }   // DI 주입 — DB 없음.
+            if let baseURL { app.registryBaseURL = baseURL }  // nil이면 요청 파생(테스트 env).
+            let registry = RegistryRouting.group(app)
+            try registry.register(collection: PackageController())
+            try await body(app)
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
+    }
+
+    private func decodeJSON(_ body: ByteBuffer) throws -> [String: Any] {
+        let data = Data(buffer: body)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    // MARK: - §4.1 목록
+
+    func testListReleasesBodyShape() async throws {
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example", headers: ["Accept": Self.registryAccept]) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+
+                let json = try self.decodeJSON(res.body)
+                XCTAssertEqual(Set(json.keys), ["releases", "metadata"])
+                let releases = try XCTUnwrap(json["releases"] as? [String: Any])
+                // 픽스처 4개 릴리스 모두(yanked 포함) 버전 키로 존재.
+                XCTAssertEqual(Set(releases.keys), ["1.0.0", "1.0.1", "1.1.0", "2.0.0-rc.1"])
+
+                // 비-yanked: url만, problem 키 없음.
+                let live = try XCTUnwrap(releases["1.0.0"] as? [String: Any])
+                XCTAssertEqual(live["url"] as? String, "https://registry.test/demo/example/1.0.0")
+                XCTAssertNil(live["problem"])
+
+                // yanked(1.0.1): inline problem 410.
+                let yanked = try XCTUnwrap(releases["1.0.1"] as? [String: Any])
+                XCTAssertEqual(yanked["url"] as? String, "https://registry.test/demo/example/1.0.1")
+                let problem = try XCTUnwrap(yanked["problem"] as? [String: Any])
+                XCTAssertEqual(problem["status"] as? Int, 410)
+                XCTAssertEqual(problem["title"] as? String, "Gone")
+                // 인라인 problem은 슬림 형태 {status,title,detail}만 — 전역 problem+json의 type/instance 제외.
+                XCTAssertEqual(Set(problem.keys), ["status", "title", "detail"])
+            }
+        }
+    }
+
+    func testListReleasesLatestVersionLink() async throws {
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example", headers: ["Accept": Self.registryAccept]) { res async in
+                // latest = non-yanked 최고 precedence(prerelease 포함) = 2.0.0-rc.1.
+                let link = res.headers.first(name: .link)
+                XCTAssertEqual(link, "<https://registry.test/demo/example/2.0.0-rc.1>; rel=\"latest-version\"")
+                // 목록은 MUTABLE — immutable 금지.
+                let cacheControl = res.headers.first(name: .cacheControl) ?? ""
+                XCTAssertFalse(cacheControl.contains("immutable"))
+                XCTAssertTrue(cacheControl.contains("max-age=60"))
+            }
+        }
+    }
+
+    func testListReleasesPackageNotFound() async throws {
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/missing", headers: ["Accept": Self.registryAccept]) { res async in
+                XCTAssertEqual(res.status, .notFound)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+            }
+        }
+    }
+
+    // MARK: - §4.2 메타데이터
+
+    func testReleaseMetadataBodyAndDigest() async throws {
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example/1.0.0", headers: ["Accept": Self.registryAccept]) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/json")
+
+                let json = try self.decodeJSON(res.body)
+                XCTAssertEqual(Set(json.keys), ["id", "version", "resources", "metadata"])
+                XCTAssertEqual(json["id"] as? String, "demo.example")
+                XCTAssertEqual(json["version"] as? String, "1.0.0")
+                XCTAssertNotNil(json["metadata"] as? [String: Any])  // {} 빈 객체.
+
+                let resources = try XCTUnwrap(json["resources"] as? [[String: Any]])
+                let resource = try XCTUnwrap(resources.first)
+                XCTAssertEqual(resource["name"] as? String, "source-archive")
+                XCTAssertEqual(resource["type"] as? String, "application/zip")
+                XCTAssertEqual(resource["checksum"] as? String, String(repeating: "a", count: 64))
+                XCTAssertNil(resource["byteSize"])  // §4.2 본문 필드 아님.
+
+                // Digest: sha-256=<base64>(저장 hex에서 변환, 재해시 없음).
+                let expectedBase64 = try XCTUnwrap(Checksum.sha256HexToBase64(String(repeating: "a", count: 64)))
+                XCTAssertEqual(res.headers.first(name: "Digest"), "sha-256=\(expectedBase64)")
+
+                // 본문은 immutable이나 이웃 Link는 변하므로 immutable 금지, 적당한 max-age로 재검증 허용.
+                let cacheControl = res.headers.first(name: .cacheControl) ?? ""
+                XCTAssertFalse(cacheControl.contains("immutable"))
+                XCTAssertTrue(cacheControl.contains("max-age=3600"))
+            }
+        }
+    }
+
+    func testReleaseMetadataNeighborLinks() async throws {
+        try await withPackageController { app in
+            // 1.1.0: successor = 2.0.0-rc.1, predecessor = 1.0.0(1.0.1은 yanked라 제외), latest = 2.0.0-rc.1.
+            try await app.test(.GET, "demo/example/1.1.0", headers: ["Accept": Self.registryAccept]) { res async in
+                let link = res.headers.first(name: .link) ?? ""
+                XCTAssertTrue(link.contains("<https://registry.test/demo/example/2.0.0-rc.1>; rel=\"latest-version\""))
+                XCTAssertTrue(link.contains("<https://registry.test/demo/example/2.0.0-rc.1>; rel=\"successor-version\""))
+                XCTAssertTrue(link.contains("<https://registry.test/demo/example/1.0.0>; rel=\"predecessor-version\""))
+                // yanked 형제(1.0.1)로는 절대 유도하지 않는다.
+                XCTAssertFalse(link.contains("/demo/example/1.0.1"))
+            }
+        }
+    }
+
+    func testReleaseMetadataDigestOmittedWhenNil() async throws {
+        try await withPackageController { app in
+            // 1.1.0은 sourceArchive가 있지만 b로 채움 → Digest 존재. 2.0.0-rc.1은 sourceArchive=nil → Digest 생략.
+            try await app.test(.GET, "demo/example/2.0.0-rc.1", headers: ["Accept": Self.registryAccept]) { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertNil(res.headers.first(name: "Digest"))
+            }
+        }
+    }
+
+    func testReleaseMetadataYankedReturns410() async throws {
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example/1.0.1", headers: ["Accept": Self.registryAccept]) { res async throws in
+                XCTAssertEqual(res.status, .gone)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                let json = try self.decodeJSON(res.body)
+                XCTAssertEqual(json["status"] as? Int, 410)
+                XCTAssertEqual(json["title"] as? String, "Gone")
+                // 410에는 immutable 캐시를 달지 않는다.
+                XCTAssertNil(res.headers.first(name: .cacheControl))
+            }
+        }
+    }
+
+    func testReleaseMetadataVersionNotFound() async throws {
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example/9.9.9", headers: ["Accept": Self.registryAccept]) { res async in
+                XCTAssertEqual(res.status, .notFound)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+            }
+        }
+    }
+
+    func testReleaseMetadataInvalidVersionReturns400() async throws {
+        try await withPackageController { app in
+            try await app.test(.GET, "demo/example/not-a-version", headers: ["Accept": Self.registryAccept]) { res async in
+                XCTAssertEqual(res.status, .badRequest)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+            }
+        }
+    }
+
+    // MARK: - 표현(suffix) 강제
+
+    func testNonJSONRepresentationRejected() async throws {
+        try await withPackageController { app in
+            // zip만 수용 → JSON 엔드포인트는 415(협상 자체는 v1 통과).
+            try await app.test(.GET, "demo/example", headers: ["Accept": "application/vnd.swift.registry.v1+zip"]) { res async in
+                XCTAssertEqual(res.status, .unsupportedMediaType)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+            }
+        }
+    }
+
+    // MARK: - base URL 파생(REGISTRY_BASE_URL 미설정)
+
+    func testRequestDerivedBaseURLFromHost() async throws {
+        // 미설정 + 테스트 env → 요청 Host로 파생(검증된 reg-name). 운영은 fail-closed(별도 경로).
+        try await withPackageController(baseURL: nil) { app in
+            try await app.test(.GET, "demo/example/1.0.0", headers: ["Accept": Self.registryAccept, "Host": "registry.derived"]) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let json = try self.decodeJSON(res.body)
+                // Link의 절대 URL이 파생 Host를 쓴다.
+                let link = res.headers.first(name: .link) ?? ""
+                XCTAssertTrue(link.contains("https://registry.derived/demo/example/"), "link=\(link)")
+                XCTAssertEqual(json["id"] as? String, "demo.example")
+            }
+        }
+    }
+
+    func testUnsafeHostRejected() async throws {
+        // 미설정 파생 경로에서 reg-name 위반 Host(언더스코어)는 거부(헤더 인젝션/캐시 오염 방지).
+        try await withPackageController(baseURL: nil) { app in
+            try await app.test(.GET, "demo/example", headers: ["Accept": Self.registryAccept, "Host": "bad_host"]) { res async in
+                XCTAssertEqual(res.status, .badRequest)
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+            }
+        }
+    }
+
+    // MARK: - 전부 yanked → latest Link 생략
+
+    func testAllYankedOmitsLatestLink() async throws {
+        let allYanked = InMemoryPackageQuery(packages: [
+            InMemoryPackageQuery.PackageFixture(
+                scope: "demo", name: "gone", canonicalURL: "https://github.com/demo/gone",
+                releases: [
+                    .init(version: "1.0.0", isYanked: true, createdAt: ReadFixtures.timestamp(0), sourceArchive: nil,
+                          manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9\n")])
+                ])
+        ])
+        try await withPackageController(query: allYanked) { app in
+            try await app.test(.GET, "demo/gone", headers: ["Accept": Self.registryAccept]) { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertNil(res.headers.first(name: .link))  // latestVersion == nil → Link 생략.
+            }
+        }
+    }
+}

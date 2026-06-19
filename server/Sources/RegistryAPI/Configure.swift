@@ -35,6 +35,10 @@ public func configure(_ app: Application) async throws {
         app.redis.configuration = try RedisConfiguration(url: redisURL)
     }
 
+    // 레지스트리 base URL(절대 URL 소유는 라우트). 미설정이면 요청 scheme+Host로 파생하나,
+    // 캐시 오염/Host 스푸핑 방지를 위해 운영에서는 REGISTRY_BASE_URL을 명시하는 것을 권장한다.
+    app.registryBaseURL = Environment.get("REGISTRY_BASE_URL")
+
     // 모델 미들웨어(모든 Fluent 저장 경로에서 불변식 강제):
     // - 미러 upstream URL 정책(자격증명/query 금지)
     // - 저장소 매핑 canonical_url 정규화(충돌 감지 보장)

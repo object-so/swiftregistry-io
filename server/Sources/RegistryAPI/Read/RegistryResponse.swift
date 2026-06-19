@@ -1,0 +1,124 @@
+import Vapor
+import RegistryCore
+
+// MARK: - 표현(suffix) 강제
+
+extension Request {
+    /// 이 엔드포인트가 제공하는 표현(suffix)을 클라이언트가 수용하는지 강제한다. 협상 미들웨어는
+    /// API **버전**만 검증하므로(표현은 핸들러 책임), 미수용 시 415로 던진다(SE-0292 §3.5의
+    /// unsupported-media-type 의미). `ProblemErrorMiddleware`가 problem+json으로 렌더한다.
+    func requireRegistryRepresentation(_ suffix: RegistrySuffix) throws {
+        guard registryAccept.accepts(suffix) else {
+            throw RegistryAbort(.unsupportedMediaType(
+                detail: "이 엔드포인트는 \(suffix.responseMediaType) 표현만 제공합니다.",
+                instance: url.path
+            ))
+        }
+    }
+}
+
+// MARK: - JSON 응답 빌더
+
+enum RegistryResponseFactory {
+    /// 절대 URL의 슬래시가 이스케이프되지 않도록(`https://…`·`/scope/name` 보존) 구성한 인코더.
+    /// `ProblemErrorMiddleware`와 동일 정책.
+    static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return encoder
+    }
+
+    /// `Encodable` 값을 구체 `application/json` 본문으로 직렬화한 응답. `Content-Version`/`Vary`는
+    /// 협상 미들웨어가 응답 경로에서 스탬프하므로 여기서 설정하지 않는다(Content-Length는 프레임워크가
+    /// 버퍼 본문에서 채운다).
+    static func json<T: Encodable>(_ value: T, status: HTTPResponseStatus = .ok) throws -> Response {
+        let data = try encoder().encode(value)
+        let response = Response(status: status)
+        response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.json.responseMediaType)
+        response.body = .init(data: data)
+        return response
+    }
+}
+
+// MARK: - SE-0292 wire DTO(라우트 소유)
+
+/// `GET /{scope}/{name}` 최상위 본문. `releases`는 **버전 문자열 키** OBJECT, `metadata`는 자유형
+/// (Phase 2: 빈 `{}`). `CodingKeys`로 키 순서를 고정한다(releases → metadata).
+struct ReleaseListBody: Encodable {
+    let releases: [String: ReleaseListEntry]
+    let metadata: EmptyObject
+
+    enum CodingKeys: String, CodingKey {
+        case releases
+        case metadata
+    }
+}
+
+/// `releases[version]` 값. `url`은 항상 emit, `problem`은 yanked일 때만(nil은 키 누락으로 직렬화).
+struct ReleaseListEntry: Encodable {
+    let url: String
+    let problem: InlineProblem?
+}
+
+/// `releases[version].problem` 인라인 표현. SE-0292 §4.1 예시의 정확한 키 집합 `{status, title, detail?}`만
+/// 직렬화한다(전역 problem+json의 `type`/`instance`는 제외 — 인라인 문제는 슬림 형태). 키 순서 고정.
+struct InlineProblem: Encodable {
+    let status: Int
+    let title: String
+    let detail: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case title
+        case detail
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(status, forKey: .status)
+        try container.encode(title, forKey: .title)
+        try container.encodeIfPresent(detail, forKey: .detail)   // detail nil이면 키 생략
+    }
+
+    /// yanked 릴리스의 410 Gone 인라인 문제.
+    static func gone(detail: String) -> InlineProblem {
+        InlineProblem(status: 410, title: "Gone", detail: detail)
+    }
+}
+
+/// 항상 `{}`로 직렬화되는 빈 객체(키는 유지, null 금지).
+struct EmptyObject: Encodable {
+    func encode(to encoder: Encoder) throws {
+        _ = encoder.container(keyedBy: EmptyCodingKey.self)
+    }
+    private enum EmptyCodingKey: CodingKey {}
+}
+
+/// `GET /{scope}/{name}/{version}` 최상위 본문. 키 순서 id → version → resources → metadata.
+struct ReleaseMetadataBody: Encodable {
+    let id: String
+    let version: String
+    let resources: [ReleaseResourceBody]
+    let metadata: EmptyObject
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case version
+        case resources
+        case metadata
+    }
+}
+
+/// `resources[]` 항목(SE-0292: name/type/checksum). `byteSize`는 §4.2 본문 필드가 아니므로 제외하고,
+/// 서명(`signing`)은 Phase 2에 생략한다.
+struct ReleaseResourceBody: Encodable {
+    let name: String
+    let type: String
+    let checksum: String
+
+    init(_ resource: ReleaseResource) {
+        self.name = resource.name
+        self.type = resource.type
+        self.checksum = resource.checksum
+    }
+}
