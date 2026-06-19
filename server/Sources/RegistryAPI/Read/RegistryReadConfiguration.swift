@@ -46,6 +46,31 @@ extension Application {
     }
 }
 
+/// 설정된 레지스트리 base URL 검증. 절대 `http`/`https` origin이어야 하며(스킴+호스트 필수), 잘못된
+/// 값(스킴 누락 `registry.example.com`, 비http)은 **startup**에 거부한다(요청 시점에 잘못된 절대 URL을
+/// 본문/Link에 내보내는 것을 방지). 끝 슬래시는 정규화한다.
+enum RegistryBaseURL {
+    static func validated(_ raw: String) throws -> String {
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            throw RegistryBaseURLError.invalid(raw)
+        }
+        return RegistryURLBuilder.trimmingTrailingSlash(raw)
+    }
+}
+
+/// ``RegistryBaseURL`` 검증 실패 사유.
+enum RegistryBaseURLError: Error, CustomStringConvertible {
+    case invalid(String)
+    var description: String {
+        switch self {
+        case .invalid(let raw):
+            return "REGISTRY_BASE_URL '\(raw)'은 절대 http(s) origin(예: https://registry.example.com)이어야 합니다."
+        }
+    }
+}
+
 extension Request {
     /// 절대 URL 구성의 기준(trailing slash 없는 origin). 설정된 `REGISTRY_BASE_URL`을 **우선**한다.
     ///

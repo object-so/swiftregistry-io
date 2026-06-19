@@ -92,7 +92,7 @@ final class RegistryAPITests: XCTestCase {
 
     // MARK: - §4.2 메타데이터
 
-    func testReleaseMetadataBodyAndDigest() async throws {
+    func testReleaseMetadataBody() async throws {
         try await withPackageController { app in
             try await app.test(.GET, "demo/example/1.0.0", headers: ["Accept": Self.registryAccept]) { res async throws in
                 XCTAssertEqual(res.status, .ok)
@@ -108,17 +108,17 @@ final class RegistryAPITests: XCTestCase {
                 let resource = try XCTUnwrap(resources.first)
                 XCTAssertEqual(resource["name"] as? String, "source-archive")
                 XCTAssertEqual(resource["type"] as? String, "application/zip")
+                // 아카이브 체크섬은 본문 resources[].checksum으로 전달(Digest 헤더 아님).
                 XCTAssertEqual(resource["checksum"] as? String, String(repeating: "a", count: 64))
                 XCTAssertNil(resource["byteSize"])  // §4.2 본문 필드 아님.
 
-                // Digest: sha-256=<base64>(저장 hex에서 변환, 재해시 없음).
-                let expectedBase64 = try XCTUnwrap(Checksum.sha256HexToBase64(String(repeating: "a", count: 64)))
-                XCTAssertEqual(res.headers.first(name: "Digest"), "sha-256=\(expectedBase64)")
+                // 메타데이터 응답에는 표현 다이제스트가 아닌 archive Digest를 달지 않는다(§4.4 zip 응답에).
+                XCTAssertNil(res.headers.first(name: "Digest"))
 
-                // 본문은 immutable이나 이웃 Link는 변하므로 immutable 금지, 적당한 max-age로 재검증 허용.
+                // 릴리스는 yank 가능 → 짧은 TTL(immutable 금지).
                 let cacheControl = res.headers.first(name: .cacheControl) ?? ""
                 XCTAssertFalse(cacheControl.contains("immutable"))
-                XCTAssertTrue(cacheControl.contains("max-age=3600"))
+                XCTAssertTrue(cacheControl.contains("max-age=60"))
             }
         }
     }
@@ -137,13 +137,28 @@ final class RegistryAPITests: XCTestCase {
         }
     }
 
-    func testReleaseMetadataDigestOmittedWhenNil() async throws {
+    func testReadRoutesAcceptJSONExtension() async throws {
+        // SE-0292: JSON 엔드포인트는 경로에 `.json` 표현 확장자를 허용한다.
         try await withPackageController { app in
-            // 1.1.0은 sourceArchive가 있지만 b로 채움 → Digest 존재. 2.0.0-rc.1은 sourceArchive=nil → Digest 생략.
-            try await app.test(.GET, "demo/example/2.0.0-rc.1", headers: ["Accept": Self.registryAccept]) { res async in
+            try await app.test(.GET, "demo/example.json", headers: ["Accept": Self.registryAccept]) { res async throws in
                 XCTAssertEqual(res.status, .ok)
-                XCTAssertNil(res.headers.first(name: "Digest"))
+                let json = try self.decodeJSON(res.body)
+                XCTAssertEqual(Set((json["releases"] as? [String: Any] ?? [:]).keys), ["1.0.0", "1.0.1", "1.1.0", "2.0.0-rc.1"])
             }
+            try await app.test(.GET, "demo/example/1.0.0.json", headers: ["Accept": Self.registryAccept]) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let json = try self.decodeJSON(res.body)
+                XCTAssertEqual(json["version"] as? String, "1.0.0")
+            }
+        }
+    }
+
+    func testConfiguredBaseURLValidation() throws {
+        // 절대 http(s) origin은 통과(끝 슬래시 정규화), 스킴 누락·비http는 거부.
+        XCTAssertEqual(try RegistryBaseURL.validated("https://registry.test/"), "https://registry.test")
+        XCTAssertEqual(try RegistryBaseURL.validated("http://localhost:8080"), "http://localhost:8080")
+        for bad in ["registry.swiftregistry.io", "ftp://registry.test", "", "/relative/path"] {
+            XCTAssertThrowsError(try RegistryBaseURL.validated(bad), "should reject '\(bad)'")
         }
     }
 

@@ -14,6 +14,12 @@ struct PackageController: RouteCollection {
         routes.get(":scope", ":name", ":version", use: releaseMetadata)
     }
 
+    /// 마지막 경로 세그먼트의 선택적 `.json` 표현 확장자를 제거한다(SE-0292 §3.5). scope/name/version
+    /// 문법에 `.json`이 포함될 수 없으므로 명확히 확장자다.
+    static func strippingJSONExtension(_ segment: String) -> String {
+        segment.hasSuffix(".json") ? String(segment.dropLast(".json".count)) : segment
+    }
+
     // MARK: - §4.1 GET /{scope}/{name}
 
     /// 한 패키지의 모든 릴리스를 버전 키 OBJECT로 렌더한다. yanked 행도 유지하되 inline `problem`(410)을
@@ -21,7 +27,9 @@ struct PackageController: RouteCollection {
     func listReleases(_ req: Request) async throws -> Response {
         try req.requireRegistryRepresentation(.json)
         let scope = try req.parameters.require("scope")
-        let name = try req.parameters.require("name")
+        // SE-0292: 클라이언트는 JSON 엔드포인트 경로에 `.json` 표현 확장자를 붙일 수 있다(name에 `.`은
+        // 문법상 없으므로 명확히 확장자다). 검증 전에 제거.
+        let name = Self.strippingJSONExtension(try req.parameters.require("name"))
 
         let result: ReleaseListResult
         do {
@@ -72,7 +80,8 @@ struct PackageController: RouteCollection {
         try req.requireRegistryRepresentation(.json)
         let scope = try req.parameters.require("scope")
         let name = try req.parameters.require("name")
-        let version = try req.parameters.require("version")
+        // `.json` 표현 확장자 제거(version 세그먼트 끝). SemVer엔 `.json`이 없으므로 명확히 확장자다.
+        let version = Self.strippingJSONExtension(try req.parameters.require("version"))
 
         let detail: ReleaseDetail
         do {
@@ -99,12 +108,9 @@ struct PackageController: RouteCollection {
         )
         let response = try RegistryResponseFactory.json(body)
 
-        // Digest: sha-256=<base64> — 저장 hex에서 base64 변환(재해시 없음). 없으면 생략.
-        // 의도적으로 legacy RFC 3230 `Digest` 헤더 형식을 쓴다(SwiftPM 레지스트리 클라이언트/SE-0292
-        // 레퍼런스 서버가 읽는 형식). RFC 9530 Repr-Digest(sf-binary `:base64:`)로 전환하지 않는다.
-        if let base64 = detail.sourceArchiveDigest?.sha256Base64 {
-            response.headers.replaceOrAdd(name: "Digest", value: "sha-256=\(base64)")
-        }
+        // 주의: `Digest` 헤더는 표현(이 응답 본문)의 다이제스트이므로 소스 아카이브 체크섬을 여기 달지
+        // 않는다(범용 검증기가 JSON 본문과 대조해 실패). 아카이브 Digest는 §4.4 zip 다운로드 응답에
+        // 달리며(PR5), 아카이브 체크섬은 본문 `resources[].checksum`으로 전달된다.
 
         // Link: latest-version + (있으면) successor/predecessor. 모두 절대 URL.
         var links = LinkHeaderBuilder()
@@ -131,10 +137,9 @@ struct PackageController: RouteCollection {
             response.headers.replaceOrAdd(name: .link, value: value)
         }
 
-        // 본문(id/version/resources/checksum)은 immutable이지만 latest/successor/predecessor Link는
-        // 새 릴리스 발행·이웃 yank로 바뀐다 → `immutable` 대신 적당한 max-age로 재검증을 허용한다
-        // (immutable이 전체 응답 불변을 약속해 오래된 이웃 Link가 서빙되는 것을 방지, RFC 8246).
-        response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=3600")
+        // 릴리스는 언제든 yank되어 410이 될 수 있고(이웃 Link도 변함), 본문 immutable과 무관하게
+        // 응답 전체는 mutable이다 → 짧은 TTL로 stale 200/checksum이 yank를 우회하는 창을 제한한다.
+        response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=60")
         return response
     }
 }
