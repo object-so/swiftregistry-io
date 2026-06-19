@@ -9,6 +9,14 @@ public protocol ArtifactStore: Sendable {
     /// 부분만 스트리밍). 반환 스트림은 청크 단위로 즉시 흘려보낼 수 있어 상수 메모리.
     /// - Throws: 객체 부재/접근 실패 시 ``ArtifactStoreError``.
     func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject
+
+    /// 스토리지 준비 상태 점검(`/readyz`). 자격증명·엔드포인트·리전이 잘못됐으면 throw 한다. 기본 구현은
+    /// no-op(인메모리 스텁); 운영 S3 구현이 object-level 점검(headObject)을 한다.
+    func checkReady() async throws
+}
+
+public extension ArtifactStore {
+    func checkReady() async throws {}
 }
 
 /// 닫힌 바이트 구간(inclusive). HTTP `Range: bytes=start-end`와 1:1 — S3 `Range: bytes=start-end`로 전달.
@@ -41,28 +49,38 @@ public struct ArtifactObject: Sendable {
     }
 }
 
-/// `AsyncThrowingStream<ByteBuffer, Error>`를 감싼 타입 소거 바이트 스트림.
-/// (Soto의 구체 body 타입을 라우트/스텁에서 숨기고, 스텁이 손쉽게 구성하도록.)
+/// 임의의 `AsyncSequence<ByteBuffer>`를 감싼 타입 소거 바이트 스트림. 소비자(Vapor writer)가 한
+/// 청크씩 **직접** 끌어오므로(중간 무한 버퍼 없음) 느린 클라이언트에도 상수 메모리/자연 백프레셔가
+/// 유지된다. 소비 task 취소가 base 반복으로 전파되어 업스트림(Soto getObject)도 멈춘다.
 public struct ArtifactByteStream: AsyncSequence, Sendable {
     public typealias Element = ByteBuffer
-    private let makeBase: @Sendable () -> AsyncThrowingStream<ByteBuffer, any Error>
+    private let makeIterator: @Sendable () -> AsyncIterator
 
-    public init(_ makeBase: @escaping @Sendable () -> AsyncThrowingStream<ByteBuffer, any Error>) {
-        self.makeBase = makeBase
+    /// base 시퀀스(예: Soto `AWSHTTPBody`)를 그대로 감싼다 — 버퍼링/펌프 Task 없이 직접 순회.
+    public init<Base: AsyncSequence & Sendable>(_ base: Base) where Base.Element == ByteBuffer {
+        self.makeIterator = { AsyncIterator(base.makeAsyncIterator()) }
     }
 
     /// 고정 버퍼들로부터(스텁/시드용) 구성한다.
     public init(buffers: [ByteBuffer]) {
-        self.makeBase = {
-            AsyncThrowingStream { continuation in
-                for buffer in buffers { continuation.yield(buffer) }
-                continuation.finish()
-            }
-        }
+        self.init(AsyncStream<ByteBuffer> { continuation in
+            for buffer in buffers { continuation.yield(buffer) }
+            continuation.finish()
+        })
     }
 
-    public func makeAsyncIterator() -> AsyncThrowingStream<ByteBuffer, any Error>.AsyncIterator {
-        makeBase().makeAsyncIterator()
+    public func makeAsyncIterator() -> AsyncIterator { makeIterator() }
+
+    /// base 이터레이터를 타입 소거한 이터레이터(closure로 `next`를 boxing). 단일 task 내에서만 순회한다.
+    public struct AsyncIterator: AsyncIteratorProtocol {
+        private let _next: () async throws -> ByteBuffer?
+
+        init<Base: AsyncIteratorProtocol>(_ base: Base) where Base.Element == ByteBuffer {
+            var iterator = base
+            self._next = { try await iterator.next() }
+        }
+
+        public mutating func next() async throws -> ByteBuffer? { try await _next() }
     }
 }
 

@@ -93,6 +93,8 @@ struct Seed: AsyncParsableCommand {
             try await configure(app)
             try await app.autoMigrate()
             try await DemoSeed.run(on: app.db)
+            // #26: SEED_ARTIFACTS=1 + S3 구성 시 데모 소스 아카이브를 MinIO에 업로드 + Artifact 시드(멱등).
+            try await ArtifactSeed.runIfEnabled(on: app)
             app.logger.notice("demo data seeded")
         }
     }
