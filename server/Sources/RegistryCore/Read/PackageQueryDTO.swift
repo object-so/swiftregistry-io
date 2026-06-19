@@ -188,12 +188,12 @@ public struct ManifestContent: Sendable, Equatable {
     public var byteCount: Int { text.utf8.count }
 }
 
-/// 버전별 alternate 매니페스트. swift-tools-version **정규형** 키 + 본문(파일명 포함).
-/// 파일명은 `content.filename`이 단일 소스다(`Package@swift-\(swiftToolsVersion).swift`) — Link
-/// rel="alternate"의 filename 속성과 Content-Disposition이 항상 동일 토큰을 쓰도록 보장한다.
-/// `swiftToolsVersion`은 Link의 `swift-version` 속성과 303 best-match 키로 쓰인다.
+/// 버전별 alternate 매니페스트(SE-0292 §4.3 Link rel="alternate").
+/// `swiftToolsVersion`은 매니페스트가 **선언한** tools 버전(verbatim, 예: "4.0")으로 Link의
+/// `swift-tools-version` 속성과 303 best-match 키로 쓰인다. `filename`(=`content.filename`)은 아카이브
+/// 내 **실제 파일명**(예: "Package@swift-4.swift")으로, 선언 버전과 다를 수 있어 합성하지 않고 보존한다.
 public struct ManifestAlternate: Sendable, Equatable {
-    /// 예: "5.9"(``SwiftToolsVersion`` 정규형).
+    /// 선언된 swift-tools-version verbatim(예: "4.0").
     public let swiftToolsVersion: String
     public let content: ManifestContent
 
@@ -202,7 +202,7 @@ public struct ManifestAlternate: Sendable, Equatable {
         self.content = content
     }
 
-    /// `content.filename`을 그대로 노출(단일 소스). 표준 토큰은 `Package@swift-\(swiftToolsVersion).swift`.
+    /// 실제 매니페스트 파일명(`content.filename` 단일 소스 — Link filename 속성·Content-Disposition 공용).
     public var filename: String { content.filename }
 }
 

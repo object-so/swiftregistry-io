@@ -42,12 +42,16 @@ public struct InMemoryPackageQuery: PackageQuery {
     }
 
     /// 한 매니페스트 문서 픽스처(`swiftToolsVersion == nil`이면 기본 Package.swift).
+    /// `swiftToolsVersion`은 선언값 verbatim(예: "4.0"), `filename`은 실제 파일명 verbatim
+    /// (예: "Package@swift-4.swift") — 둘은 다를 수 있다(SE-0292 §4.3).
     public struct ManifestDocFixture: Sendable {
         public let swiftToolsVersion: String?
+        public let filename: String
         public let content: String
 
-        public init(swiftToolsVersion: String?, content: String) {
+        public init(swiftToolsVersion: String?, filename: String, content: String) {
             self.swiftToolsVersion = swiftToolsVersion
+            self.filename = filename
             self.content = content
         }
     }
@@ -96,12 +100,12 @@ public struct InMemoryPackageQuery: PackageQuery {
         let alternates = fixture.manifests
             .compactMap { doc -> ManifestAlternate? in
                 guard let tools = doc.swiftToolsVersion else { return nil }
-                return ManifestAlternate(swiftToolsVersion: tools, content: ManifestContent(text: doc.content, filename: "Package@swift-\(tools).swift"))
+                return ManifestAlternate(swiftToolsVersion: tools, content: ManifestContent(text: doc.content, filename: doc.filename))
             }
             .sorted { ReleaseOrdering.toolsVersionAscending($0.swiftToolsVersion, $1.swiftToolsVersion) }
         return ManifestSet(
             scope: scope.value, name: name.value, version: version,
-            defaultManifest: ManifestContent(text: defaultDoc.content, filename: "Package.swift"),
+            defaultManifest: ManifestContent(text: defaultDoc.content, filename: defaultDoc.filename),
             alternates: alternates
         )
     }

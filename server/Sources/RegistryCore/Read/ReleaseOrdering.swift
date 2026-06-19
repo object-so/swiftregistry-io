@@ -17,14 +17,11 @@ public enum ReleaseOrdering {
         return a.precedenceDescription < b.precedenceDescription
     }
 
-    /// `Link rel="latest-version"` 대상. non-yanked 중 최고 precedence이되, stable이 하나라도 있으면
-    /// prerelease는 제외하고 stable 최고를, 전부 prerelease면 prerelease 최고를 고른다(SE-0292 규칙).
+    /// `Link rel="latest-version"` 대상. SE-0292 §4.1: **non-yanked 중 최고 precedence published
+    /// release**다(prerelease도 동등하게 `max()`에 참여 — 더 높은 prerelease가 더 낮은 stable을 이긴다).
     /// 전부 yanked면 nil(라우트는 latest Link 생략).
     public static func selectLatest(_ items: [ReleaseListItem]) -> SemanticVersion? {
-        let candidates = items.filter { !$0.isYanked }.map(\.version)
-        guard !candidates.isEmpty else { return nil }
-        let stable = candidates.filter { $0.prerelease.isEmpty }
-        return (stable.isEmpty ? candidates : stable).max()
+        items.filter { !$0.isYanked }.map(\.version).max()
     }
 
     /// swift-tools-version **오름차순** 비교 술어. 정규형 문자열을 ``SwiftToolsVersion``으로 파싱해

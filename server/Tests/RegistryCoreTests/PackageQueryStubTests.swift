@@ -19,12 +19,13 @@ import RegistryTestSupport
         #expect(result.releases.filter(\.isYanked).count == 1)
     }
 
-    @Test func latestExcludesYankedAndPrerelease() async throws {
+    @Test func latestIsHighestPrecedenceNonYanked() async throws {
+        // SE-0292 §4.1: latest = non-yanked 중 최고 precedence(더 높은 prerelease가 더 낮은 stable을 이긴다).
         let result = try await query.listReleases(scope: "demo", name: "example")
-        #expect(result.latestVersion?.precedenceDescription == "1.1.0")
+        #expect(result.latestVersion?.precedenceDescription == "2.0.0-rc.1")
     }
 
-    @Test func latestFallsBackToPrereleaseWhenAllPrerelease() async throws {
+    @Test func latestIsHighestPrereleaseWhenAllPrerelease() async throws {
         let result = try await query.listReleases(scope: "demo", name: "preview")
         #expect(result.latestVersion?.precedenceDescription == "0.1.0-beta.2")
     }
@@ -51,7 +52,7 @@ import RegistryTestSupport
         // Digest base64는 저장 hex에서 변환(재해시 없음).
         #expect(detail.sourceArchiveDigest?.sha256Base64 == Checksum.sha256HexToBase64(String(repeating: "a", count: 64)))
         #expect(detail.siblingVersions.map(\.precedenceDescription) == ["2.0.0-rc.1", "1.1.0", "1.0.1", "1.0.0"])
-        #expect(detail.latestVersion?.precedenceDescription == "1.1.0")
+        #expect(detail.latestVersion?.precedenceDescription == "2.0.0-rc.1")
         #expect(detail.metadata == .empty)
     }
 
@@ -78,13 +79,14 @@ import RegistryTestSupport
         let set = try await query.manifests(scope: "demo", name: "example", version: "1.0.0")
         #expect(set.defaultManifest.filename == "Package.swift")
         #expect(set.defaultManifest.text.contains("swift-tools-version:5.7"))
-        // alternates는 swift-tools-version 오름차순(5.9 < 5.10, 사전식 아님).
-        #expect(set.alternates.map(\.swiftToolsVersion) == ["5.9", "5.10"])
-        // 파일명 단일 소스: alternate.filename == content.filename == Package@swift-<v>.swift.
-        for alt in set.alternates {
-            #expect(alt.filename == alt.content.filename)
-            #expect(alt.content.filename == "Package@swift-\(alt.swiftToolsVersion).swift")
-        }
+        // alternates는 swift-tools-version 오름차순(4.0 < 5.9 < 5.10, 사전식 아님).
+        #expect(set.alternates.map(\.swiftToolsVersion) == ["4.0", "5.9", "5.10"])
+        // 파일명은 저장된 실제 파일명을 보존한다(합성 금지). 4.0은 토큰 "4"라 선언 버전과 다르다(§4.3).
+        let byTools = Dictionary(uniqueKeysWithValues: set.alternates.map { ($0.swiftToolsVersion, $0) })
+        #expect(byTools["4.0"]?.filename == "Package@swift-4.swift")
+        #expect(byTools["5.9"]?.filename == "Package@swift-5.9.swift")
+        // 단일 소스: alternate.filename == content.filename.
+        for alt in set.alternates { #expect(alt.filename == alt.content.filename) }
     }
 
     @Test func manifestsWithoutAlternatesHasEmptyList() async throws {

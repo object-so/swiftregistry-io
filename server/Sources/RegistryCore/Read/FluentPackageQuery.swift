@@ -92,13 +92,14 @@ public struct FluentPackageQuery: PackageQuery {
         let alternates = docs
             .compactMap { doc -> ManifestAlternate? in
                 guard !doc.isDefault, let tools = doc.swiftToolsVersion else { return nil }
-                return ManifestAlternate(swiftToolsVersion: tools, content: ManifestContent(text: doc.content, filename: "Package@swift-\(tools).swift"))
+                // filename·swiftToolsVersion 모두 저장된 verbatim 값을 보존(합성 금지, SE-0292 §4.3).
+                return ManifestAlternate(swiftToolsVersion: tools, content: ManifestContent(text: doc.content, filename: doc.filename))
             }
             .sorted { ReleaseOrdering.toolsVersionAscending($0.swiftToolsVersion, $1.swiftToolsVersion) }
 
         return ManifestSet(
             scope: scope.value, name: name.value, version: version,
-            defaultManifest: ManifestContent(text: defaultDoc.content, filename: "Package.swift"),
+            defaultManifest: ManifestContent(text: defaultDoc.content, filename: defaultDoc.filename),
             alternates: alternates
         )
     }

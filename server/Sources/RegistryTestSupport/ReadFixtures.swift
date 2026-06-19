@@ -10,8 +10,9 @@ public enum ReadFixtures {
 
     /// scope=demo / name=example. 릴리스: 1.0.0, 1.0.1(yanked), 1.1.0, 2.0.0-rc.1(prerelease).
     /// 기대 정렬(내림차순): [2.0.0-rc.1, 1.1.0, 1.0.1(yanked), 1.0.0].
-    /// 기대 latest: 1.1.0(stable 최고 — yanked·prerelease 제외; 2.0.0-rc.1은 stable 존재로 제외).
-    /// 1.0.0에는 alternates(5.9, 5.10)가 있어 303 fallback/alternate Link 경로를 검증한다.
+    /// 기대 latest: **2.0.0-rc.1**(SE-0292 §4.1 — non-yanked 중 최고 precedence; 더 높은 prerelease가
+    /// 더 낮은 stable을 이긴다). 1.0.0에는 alternates(4.0·5.9·5.10)가 있어 303 fallback/alternate Link를
+    /// 검증한다. 4.0 alternate는 파일명 토큰("4")과 선언 버전("4.0")이 달라(§4.3) 파일명 보존을 검증한다.
     public static let demoExample = InMemoryPackageQuery.PackageFixture(
         scope: "demo", name: "example",
         canonicalURL: "https://github.com/demo/example",
@@ -19,19 +20,20 @@ public enum ReadFixtures {
             .init(version: "1.0.0", isYanked: false, createdAt: timestamp(0),
                   sourceArchive: ArtifactDigest(sha256Hex: String(repeating: "a", count: 64), byteSize: 2048),
                   manifests: [
-                    .init(swiftToolsVersion: nil, content: "// swift-tools-version:5.7\nimport PackageDescription\n"),
-                    .init(swiftToolsVersion: "5.9", content: "// swift-tools-version:5.9\nimport PackageDescription\n"),
-                    .init(swiftToolsVersion: "5.10", content: "// swift-tools-version:5.10\nimport PackageDescription\n"),
+                    .init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.7\nimport PackageDescription\n"),
+                    .init(swiftToolsVersion: "4.0", filename: "Package@swift-4.swift", content: "// swift-tools-version:4.0\nimport PackageDescription\n"),
+                    .init(swiftToolsVersion: "5.9", filename: "Package@swift-5.9.swift", content: "// swift-tools-version:5.9\nimport PackageDescription\n"),
+                    .init(swiftToolsVersion: "5.10", filename: "Package@swift-5.10.swift", content: "// swift-tools-version:5.10\nimport PackageDescription\n"),
                   ]),
             .init(version: "1.0.1", isYanked: true, createdAt: timestamp(100),
                   sourceArchive: nil,
-                  manifests: [.init(swiftToolsVersion: nil, content: "// swift-tools-version:5.7\n")]),
+                  manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.7\n")]),
             .init(version: "1.1.0", isYanked: false, createdAt: timestamp(200),
                   sourceArchive: ArtifactDigest(sha256Hex: String(repeating: "b", count: 64), byteSize: 4096),
-                  manifests: [.init(swiftToolsVersion: nil, content: "// swift-tools-version:5.9\n")]),
+                  manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9\n")]),
             .init(version: "2.0.0-rc.1", isYanked: false, createdAt: timestamp(300),
                   sourceArchive: nil,
-                  manifests: [.init(swiftToolsVersion: nil, content: "// swift-tools-version:6.0\n")]),
+                  manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:6.0\n")]),
         ])
 
     /// scope=demo / name=preview. 전부 prerelease → latest는 prerelease 최고(0.1.0-beta.2).
@@ -40,9 +42,9 @@ public enum ReadFixtures {
         canonicalURL: "https://github.com/demo/preview",
         releases: [
             .init(version: "0.1.0-beta.1", isYanked: false, createdAt: timestamp(0), sourceArchive: nil,
-                  manifests: [.init(swiftToolsVersion: nil, content: "// swift-tools-version:5.9\n")]),
+                  manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9\n")]),
             .init(version: "0.1.0-beta.2", isYanked: false, createdAt: timestamp(10), sourceArchive: nil,
-                  manifests: [.init(swiftToolsVersion: nil, content: "// swift-tools-version:5.9\n")]),
+                  manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9\n")]),
         ])
 
     /// 모든 픽스처를 담은 조회기.

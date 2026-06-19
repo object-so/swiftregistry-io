@@ -9,10 +9,11 @@ final class PackageQueryReuseTests: XCTestCase {
     func testInMemoryQueryReusableFromAPITestTarget() async throws {
         let query: any PackageQuery = ReadFixtures.query
         let result = try await query.listReleases(scope: "demo", name: "example")
-        XCTAssertEqual(result.latestVersion?.precedenceDescription, "1.1.0")
+        XCTAssertEqual(result.latestVersion?.precedenceDescription, "2.0.0-rc.1")
         XCTAssertEqual(result.releases.count, 4)
 
         let manifests = try await query.manifests(scope: "demo", name: "example", version: "1.0.0")
-        XCTAssertEqual(manifests.alternates.map(\.swiftToolsVersion), ["5.9", "5.10"])
+        XCTAssertEqual(manifests.alternates.map(\.swiftToolsVersion), ["4.0", "5.9", "5.10"])
+        XCTAssertEqual(manifests.alternates.first?.filename, "Package@swift-4.swift")
     }
 }
