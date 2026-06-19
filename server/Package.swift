@@ -23,6 +23,8 @@ let package = Package(
         .package(url: "https://github.com/vapor/fluent-postgres-driver.git", from: "2.8.0"),
         .package(url: "https://github.com/vapor/redis.git", from: "4.10.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
+        // Soto S3: S3/MinIO 객체 스토리지(소스 아카이브 스트리밍/업로드). RegistryAPI에만 의존.
+        .package(url: "https://github.com/soto-project/soto.git", from: "7.0.0"),
     ],
     targets: [
         // 도메인 + 영속 계층. Vapor(웹 프레임워크) 비의존이되, 엔티티/마이그레이션 정의를 위해
@@ -43,6 +45,7 @@ let package = Package(
                 .product(name: "Fluent", package: "fluent"),
                 .product(name: "FluentPostgresDriver", package: "fluent-postgres-driver"),
                 .product(name: "Redis", package: "redis"),
+                .product(name: "SotoS3", package: "soto"),
             ]
         ),
         // swiftregistry CLI 실행 바이너리: serve / migrate / version.
@@ -85,6 +88,7 @@ let package = Package(
                 "RegistryCore",
                 "RegistryTestSupport",
                 .product(name: "XCTVapor", package: "vapor"),
+                .product(name: "SotoS3", package: "soto"),
             ]
         ),
         .testTarget(

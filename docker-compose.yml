@@ -122,9 +122,18 @@ services:
     environment:
       SWIFTREGISTRY_ENV: development
       DATABASE_URL: postgres://${POSTGRES_USER:-swiftregistry}:${POSTGRES_PASSWORD:-swiftregistry}@postgres:5432/${POSTGRES_DB:-swiftregistry}
+      # #26: 데모 소스 아카이브를 MinIO에 업로드 + Artifact 시드(멱등). S3 미구성이면 ArtifactSeed는 skip.
+      SEED_ARTIFACTS: "1"
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-ap-northeast-2}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
     depends_on:
       postgres:
         condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     restart: "no"
 
   # RegistryAPI(swiftregistry serve). 컨테이너 간에는 내부 서비스명/내부 포트로 통신한다.
@@ -141,8 +150,11 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-swiftregistry}:${POSTGRES_PASSWORD:-swiftregistry}@postgres:5432/${POSTGRES_DB:-swiftregistry}
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-ap-northeast-2}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      # S3_BUCKET_ARTIFACTS가 있어야 소스 아카이브 다운로드(§4.4) 스토리지가 구성된다.
+      S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:
