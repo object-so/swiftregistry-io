@@ -7,6 +7,38 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-06-19
+
+**Phase 2 — SwiftPM registry read API.** SE-0292 읽기 엔드포인트 전체(§4.1~§4.5)를 `RegistryAPI`(Vapor)에
+구현했습니다. SwiftPM이 레지스트리에서 패키지를 resolve·다운로드하는 데 필요한 목록·메타데이터·매니페스트·
+소스 아카이브·식별자 역조회를 제공하며, 콘텐츠 협상·문제(problem+json) 모델·객체 스토리지(S3/MinIO)를
+포함합니다. 모든 라우트는 `RegistryCore`(Phase 1)의 도메인 검증·정규화 위에 쌓입니다.
+
+### Added
+- **콘텐츠 협상 + 오류 모델**: `Accept` 미디어레인지 specificity 해석(RFC 7231 §5.3.2, `q=0` 제외·
+  `Vary: Accept`), 성공 응답 `Content-Version: 1` 스탬프, 미지원 API 버전 `415`·비호환 `406`, 라우터
+  미스(404/405) 포함 모든 오류를 `application/problem+json`(RFC 9457)으로 렌더.
+- **§4.1 릴리스 목록** `GET /{scope}/{name}`: version-keyed releases 객체(동적 키 순서 보존), `latest`
+  우선순위(prerelease 포함 최고 precedence), `Link` 페이지네이션, yanked 게이팅.
+- **§4.2 릴리스 메타데이터** `GET /{scope}/{name}/{version}`: `resources[]`(checksum/id), `metadata`,
+  top-level `publishedAt`, alternate 표현 `Link`.
+- **§4.3 매니페스트 서빙** `GET /{scope}/{name}/{version}/Package.swift`: `text/x-swift`, `swift-version`
+  쿼리의 정확 파일명 매칭, 미존재 시 `303 See Other` → `Package.swift` 폴백. 저장 경계에서 매니페스트
+  불변식(tools-version↔파일명↔본문 일치) 강제.
+- **§4.4 소스 아카이브 다운로드** `GET /{scope}/{name}/{version}.zip`: `application/zip`,
+  `Digest: sha-256=<base64>`(200에만), `ETag`, `Accept-Ranges: bytes`, `Range`→`206`/`416`. 스토리지를
+  구조적 async 스트리밍으로 프록시(버퍼링 없는 자연 백프레셔, 취소 전파), descriptor 기대치와 본문 길이
+  불일치 시 단락(500).
+- **§4.5 식별자 역조회** `GET /identifiers?url=`: repo URL → 패키지 식별자(대소문자 무시 정규화).
+- **객체 스토리지(S3/MinIO, Soto)**: `ArtifactStore` 추상화 + `S3ArtifactStore`. env 구성(엔드포인트·
+  리전 폴백 `S3_REGION`→`AWS_REGION`→`AWS_DEFAULT_REGION`, path-style, 부분 정적 자격증명 startup 거부).
+  `/readyz`는 object-level `headObject` 준비 점검(404=ready, 403/장애=down). 런타임 역할은
+  `s3:GetObject`+`s3:ListBucket` 필요(부재 객체를 404로 식별).
+- **읽기 경로 시드**: `SEED_ARTIFACTS=1` 시 데모 릴리스에 **결정론적·빌드 가능한** 소스 아카이브를
+  content-addressed 키로 업로드(자기복구·멱등, 실제 publish 비파괴). `ArtifactStoreFactory` DI seam으로
+  테스트는 DB·S3 없이 스텁 검증.
+- **계약 문서**: `contracts/openapi/registry-read-v1.yaml` + spec-notes, `scripts/generate-openapi.sh`.
+
 ## [0.2.0] - 2026-06-19
 
 **Phase 1 — Core 도메인 & 데이터베이스.** `RegistryCore`에 SwiftPM 레지스트리 규약과 정합하는 도메인
