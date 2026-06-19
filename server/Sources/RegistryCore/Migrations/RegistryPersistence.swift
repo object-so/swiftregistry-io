@@ -12,6 +12,7 @@ public enum RegistryPersistence {
             CreatePackageScope(),
             CreatePackage(),
             CreateRelease(),
+            CreateManifestDocument(),
             CreateArtifact(),
             CreateRepositoryMapping(),
             CreateMirrorProfile(),

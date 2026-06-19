@@ -64,10 +64,17 @@ let package = Package(
                 .product(name: "Vapor", package: "vapor"),
             ]
         ),
+        // 테스트 전용 공유 지원(결정적 read 픽스처 등). RegistryCore에만 의존(Vapor/Fluent product
+        // 비의존)하여 RegistryCoreTests와 RegistryAPITests가 동일 픽스처/스텁을 재사용한다.
+        .target(
+            name: "RegistryTestSupport",
+            dependencies: ["RegistryCore"]
+        ),
         .testTarget(
             name: "RegistryCoreTests",
             dependencies: [
                 "RegistryCore",
+                "RegistryTestSupport",
                 .product(name: "FluentKit", package: "fluent-kit"),
             ]
         ),
@@ -75,6 +82,8 @@ let package = Package(
             name: "RegistryAPITests",
             dependencies: [
                 "RegistryAPI",
+                "RegistryCore",
+                "RegistryTestSupport",
                 .product(name: "XCTVapor", package: "vapor"),
             ]
         ),

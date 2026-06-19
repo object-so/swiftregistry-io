@@ -188,10 +188,10 @@ struct EntityTests {
         #expect(AuditEvent.schema == "audit_events")
     }
 
-    @Test("마이그레이션 레지스트리는 11개를 FK 의존 순서로 제공한다")
+    @Test("마이그레이션 레지스트리는 12개를 FK 의존 순서로 제공한다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 11)
+        #expect(names.count == 12)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
         #expect(index("CreateOrganization") < index("CreateMembership"))
@@ -200,6 +200,8 @@ struct EntityTests {
         #expect(index("CreatePackageScope") < index("CreatePackage"))
         #expect(index("CreatePackage") < index("CreateRelease"))
         #expect(index("CreateRelease") < index("CreateArtifact"))
+        // ManifestDocument는 Release를 FK 참조하므로 CreateRelease 다음에 온다.
+        #expect(index("CreateRelease") < index("CreateManifestDocument"))
         #expect(index("CreatePackage") < index("CreateRepositoryMapping"))
     }
 
