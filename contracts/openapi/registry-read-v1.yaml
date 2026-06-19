@@ -107,6 +107,7 @@ paths:
           description: 요청 swift-version 매니페스트 부재 → 무버전 Package.swift로 리다이렉트.
           headers:
             Location: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "410":
           description: yanked 릴리스 (Gone).
@@ -155,6 +156,7 @@ paths:
           headers:
             Content-Range: { schema: { type: string, example: "bytes */2048" } }
             Accept-Ranges: { schema: { type: string, example: "bytes" } }
+        "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "410":
           description: yanked 릴리스 (Gone).
@@ -197,12 +199,14 @@ components:
       name: scope
       in: path
       required: true
-      schema: { type: string, pattern: '^[a-z0-9](-?[a-z0-9])*$', maxLength: 39 }
+      description: 대소문자 무시 — 서버가 소문자로 정규화한다.
+      schema: { type: string, pattern: '^[A-Za-z0-9](-?[A-Za-z0-9])*$', maxLength: 39 }
     Name:
       name: name
       in: path
       required: true
-      schema: { type: string, pattern: '^[a-z0-9]([-_]?[a-z0-9])*$', maxLength: 100 }
+      description: 대소문자 무시 — 서버가 소문자로 정규화한다.
+      schema: { type: string, pattern: '^[A-Za-z0-9]([-_]?[A-Za-z0-9])*$', maxLength: 100 }
     Version:
       name: version
       in: path
