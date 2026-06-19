@@ -53,10 +53,16 @@ enum RegistryBaseURL {
     static func validated(_ raw: String) throws -> String {
         guard let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty else {
+              let host = url.host, !host.isEmpty,
+              // origin만 허용: userinfo(자격증명 누출)·query·fragment·경로 금지.
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.path.isEmpty || url.path == "/" else {
             throw RegistryBaseURLError.invalid(raw)
         }
-        return RegistryURLBuilder.trimmingTrailingSlash(raw)
+        // 검증된 컴포넌트로 origin을 재구성한다(끝 슬래시/경로 제거).
+        var origin = "\(scheme)://\(host)"
+        if let port = url.port { origin += ":\(port)" }
+        return origin
     }
 }
 

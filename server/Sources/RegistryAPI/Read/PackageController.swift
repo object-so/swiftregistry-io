@@ -14,10 +14,18 @@ struct PackageController: RouteCollection {
         routes.get(":scope", ":name", ":version", use: releaseMetadata)
     }
 
-    /// 마지막 경로 세그먼트의 선택적 `.json` 표현 확장자를 제거한다(SE-0292 §3.5). scope/name/version
-    /// 문법에 `.json`이 포함될 수 없으므로 명확히 확장자다.
+    /// 마지막 경로 세그먼트의 선택적 `.json` 표현 확장자를 제거한다(SE-0292 §3.5). scope/name 문법에
+    /// `.`이 없으므로 `.json`은 명확히 확장자다(name·scope 세그먼트용).
     static func strippingJSONExtension(_ segment: String) -> String {
         segment.hasSuffix(".json") ? String(segment.dropLast(".json".count)) : segment
+    }
+
+    /// version 세그먼트용 `.json` strip. `.json`으로 끝나는 세그먼트가 **유효 SemVer**면(예:
+    /// `1.0.0-alpha.json` — prerelease 식별자가 json) 실제 버전이므로 보존하고, 유효하지 않을 때만
+    /// (`1.0.0.json`은 4-part 코어라 무효) 표현 확장자로 해석해 제거한다(모호할 땐 버전 해석 우선).
+    static func strippingJSONExtensionFromVersion(_ segment: String) -> String {
+        if (try? SemanticVersion(segment)) != nil { return segment }
+        return strippingJSONExtension(segment)
     }
 
     // MARK: - §4.1 GET /{scope}/{name}
@@ -39,21 +47,19 @@ struct PackageController: RouteCollection {
         }
 
         let base = try req.registryBaseURL()
-        var entries: [String: ReleaseListEntry] = [:]
-        // 데이터 계층이 newest-first(precedence 내림차순)로 반환하므로 그대로 순회한다.
-        for item in result.releases {
+        // 데이터 계층이 준 newest-first(precedence 내림차순) 순서를 보존한다(정렬 배열 → 동적 키 인코딩).
+        let entries: [(version: String, entry: ReleaseListEntry)] = result.releases.map { item in
             let version = item.version.precedenceDescription
             let url = RegistryURLBuilder.releaseURL(base: base, scope: result.scope, name: result.name, version: version)
-            entries[version] = ReleaseListEntry(
+            return (version, ReleaseListEntry(
                 url: url,
                 problem: item.isYanked
                     ? InlineProblem.gone(detail: "this release was removed from the registry")
                     : nil
-            )
+            ))
         }
 
-        let body = ReleaseListBody(releases: entries, metadata: EmptyObject())
-        let response = try RegistryResponseFactory.json(body)
+        let response = try RegistryResponseFactory.releaseList(entries)
 
         // Link: latest-version만(§4.1). 전부 yanked면 latestVersion == nil → Link 생략.
         var links = LinkHeaderBuilder()
@@ -80,8 +86,9 @@ struct PackageController: RouteCollection {
         try req.requireRegistryRepresentation(.json)
         let scope = try req.parameters.require("scope")
         let name = try req.parameters.require("name")
-        // `.json` 표현 확장자 제거(version 세그먼트 끝). SemVer엔 `.json`이 없으므로 명확히 확장자다.
-        let version = Self.strippingJSONExtension(try req.parameters.require("version"))
+        // `.json` 표현 확장자 제거(version 세그먼트). 단 `1.0.0-alpha.json`처럼 `.json`으로 끝나는
+        // **유효 SemVer**(prerelease 식별자 json)는 보존하고, 무효일 때만 확장자로 해석해 strip한다.
+        let version = Self.strippingJSONExtensionFromVersion(try req.parameters.require("version"))
 
         let detail: ReleaseDetail
         do {

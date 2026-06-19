@@ -62,6 +62,11 @@ final class RegistryAPITests: XCTestCase {
                 XCTAssertEqual(problem["title"] as? String, "Gone")
                 // 인라인 problem은 슬림 형태 {status,title,detail}만 — 전역 problem+json의 type/instance 제외.
                 XCTAssertEqual(Set(problem.keys), ["status", "title", "detail"])
+
+                // 와이어 순서는 precedence 내림차순을 보존한다(원시 바이트의 키 위치로 확인).
+                let raw = res.body.string
+                func pos(_ v: String) -> Int { raw.range(of: "\"\(v)\"")?.lowerBound.utf16Offset(in: raw) ?? -1 }
+                XCTAssertTrue(pos("2.0.0-rc.1") < pos("1.1.0") && pos("1.1.0") < pos("1.0.1") && pos("1.0.1") < pos("1.0.0"), "releases not in descending order: \(raw)")
             }
         }
     }
@@ -154,12 +159,25 @@ final class RegistryAPITests: XCTestCase {
     }
 
     func testConfiguredBaseURLValidation() throws {
-        // 절대 http(s) origin은 통과(끝 슬래시 정규화), 스킴 누락·비http는 거부.
+        // 절대 http(s) origin은 통과(끝 슬래시/경로 제거, port 보존), 스킴 누락·비http·userinfo·경로·
+        // query·fragment는 거부.
         XCTAssertEqual(try RegistryBaseURL.validated("https://registry.test/"), "https://registry.test")
         XCTAssertEqual(try RegistryBaseURL.validated("http://localhost:8080"), "http://localhost:8080")
-        for bad in ["registry.swiftregistry.io", "ftp://registry.test", "", "/relative/path"] {
+        for bad in [
+            "registry.swiftregistry.io", "ftp://registry.test", "", "/relative/path",
+            "https://token@registry.test", "https://registry.test/base", "https://registry.test?x=1",
+            "https://registry.test#frag",
+        ] {
             XCTAssertThrowsError(try RegistryBaseURL.validated(bad), "should reject '\(bad)'")
         }
+    }
+
+    func testVersionJSONExtensionDisambiguation() {
+        // `1.0.0.json`은 무효 SemVer(4-part 코어) → 확장자로 strip. `1.0.0-alpha.json`은 유효
+        // prerelease → 보존. 평범한 버전은 그대로.
+        XCTAssertEqual(PackageController.strippingJSONExtensionFromVersion("1.0.0.json"), "1.0.0")
+        XCTAssertEqual(PackageController.strippingJSONExtensionFromVersion("1.0.0-alpha.json"), "1.0.0-alpha.json")
+        XCTAssertEqual(PackageController.strippingJSONExtensionFromVersion("2.0.0-rc.1"), "2.0.0-rc.1")
     }
 
     func testReleaseMetadataYankedReturns410() async throws {

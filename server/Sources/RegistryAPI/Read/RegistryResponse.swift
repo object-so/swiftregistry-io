@@ -32,27 +32,34 @@ enum RegistryResponseFactory {
     /// 협상 미들웨어가 응답 경로에서 스탬프하므로 여기서 설정하지 않는다(Content-Length는 프레임워크가
     /// 버퍼 본문에서 채운다).
     static func json<T: Encodable>(_ value: T, status: HTTPResponseStatus = .ok) throws -> Response {
-        let data = try encoder().encode(value)
+        try response(body: encoder().encode(value), status: status)
+    }
+
+    /// `GET /{scope}/{name}` 목록 본문을 **버전 키 순서를 보존**하며 직렬화한다. Foundation JSONEncoder의
+    /// keyed container는 동적 키 순서를 보존하지 않으므로, 정렬된 (version, entry)에서 version 키 레벨을
+    /// 수동 조립한다(각 entry는 JSONEncoder로 인코딩). version 키는 SemVer precedence 정규형이라
+    /// `[0-9A-Za-z.-]`뿐이어서 JSON 이스케이프가 불필요하다.
+    static func releaseList(_ releases: [(version: String, entry: ReleaseListEntry)], status: HTTPResponseStatus = .ok) throws -> Response {
+        let enc = encoder()
+        var json = Data(#"{"releases":{"#.utf8)
+        for (index, pair) in releases.enumerated() {
+            if index > 0 { json.append(0x2C) }                 // ,
+            json.append(Data("\"\(pair.version)\":".utf8))     // "1.0.0":
+            json.append(try enc.encode(pair.entry))
+        }
+        json.append(Data(#"},"metadata":{}}"#.utf8))
+        return try response(body: json, status: status)
+    }
+
+    private static func response(body: Data, status: HTTPResponseStatus) throws -> Response {
         let response = Response(status: status)
         response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.json.responseMediaType)
-        response.body = .init(data: data)
+        response.body = .init(data: body)
         return response
     }
 }
 
 // MARK: - SE-0292 wire DTO(라우트 소유)
-
-/// `GET /{scope}/{name}` 최상위 본문. `releases`는 **버전 문자열 키** OBJECT, `metadata`는 자유형
-/// (Phase 2: 빈 `{}`). `CodingKeys`로 키 순서를 고정한다(releases → metadata).
-struct ReleaseListBody: Encodable {
-    let releases: [String: ReleaseListEntry]
-    let metadata: EmptyObject
-
-    enum CodingKeys: String, CodingKey {
-        case releases
-        case metadata
-    }
-}
 
 /// `releases[version]` 값. `url`은 항상 emit, `problem`은 yanked일 때만(nil은 키 누락으로 직렬화).
 struct ReleaseListEntry: Encodable {
