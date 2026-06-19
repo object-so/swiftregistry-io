@@ -34,6 +34,13 @@ public protocol PackageQuery: Sendable {
     ///   `.packageNotFound`, `.versionNotFound`, `.manifestNotFound`(기본 매니페스트 부재).
     func manifests(scope: String, name: String, version: String) async throws -> ManifestSet
 
+    /// 한 릴리스의 소스 아카이브 다운로드 디스크립터(storageKey/checksum/byteSize)를 반환한다.
+    /// `GET /{scope}/{name}/{version}.zip`(§4.4)의 데이터 소스. yanked 여부는 라우트가 별도로
+    /// `release(...)`로 확인하므로 여기서는 다루지 않고, 아카이브 행 자체의 존재만 책임진다.
+    /// - Throws: `.invalidScope`/`.invalidName`/`.invalidVersion`(구문), `.packageNotFound`,
+    ///   `.versionNotFound`, `.artifactNotFound`(source_archive Artifact 부재).
+    func sourceArchive(scope: String, name: String, version: String) async throws -> SourceArchiveDescriptor
+
     /// 저장소 URL → 패키지 식별자 역방향 조회. 입력은 ``RepositoryURL``로 정규화 후 canonical 동치
     /// 비교한다(2차 정규화기 금지). 결과는 0개 또는 1개이며(전역 유니크) `identifiers` 배열로 감싼다.
     /// `GET /identifiers?url=...` 의 데이터 소스.

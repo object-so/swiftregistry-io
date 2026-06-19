@@ -20,10 +20,17 @@ struct ContentNegotiationMiddleware: AsyncMiddleware {
                 instance: request.url.path
             ))
         case .notAcceptable:
-            throw RegistryAbort(.notAcceptable(
-                detail: "요청한 레지스트리 표현을 제공할 수 없습니다(q=0).",
-                instance: request.url.path
-            ))
+            // 경로 확장자(.json/.swift/.zip)가 표현을 선택했으면 Accept 기반 406으로 막지 않는다 — SE-0292는
+            // 경로 확장자를 표현 선택자로 쓰므로 경로가 Accept를 이긴다(미버전 검증은 위에서 이미 적용됨).
+            // 확장자가 없는 경로(예: 메타데이터)만 q=0/비호환 Accept로 406.
+            if Self.pathSelectsRepresentation(request) {
+                request.storage[RegistryAcceptKey.self] = .any
+            } else {
+                throw RegistryAbort(.notAcceptable(
+                    detail: "요청한 레지스트리 표현을 제공할 수 없습니다(q=0).",
+                    instance: request.url.path
+                ))
+            }
         case .acceptable(let accept):
             request.storage[RegistryAcceptKey.self] = accept
         case .absent:
@@ -35,6 +42,13 @@ struct ContentNegotiationMiddleware: AsyncMiddleware {
         // 응답은 Accept(표현·API 버전)에 따라 달라지므로 공유 캐시가 오염되지 않도록 Vary를 보장한다.
         RegistryHeaders.ensureVaryAccept(&response.headers)
         return response
+    }
+
+    /// 요청 경로의 마지막 세그먼트가 표현 확장자(.json/.swift/.zip)로 끝나는지 — 그렇다면 표현이 경로로
+    /// 이미 선택된 것이라 Accept 기반 406을 적용하지 않는다.
+    private static func pathSelectsRepresentation(_ request: Request) -> Bool {
+        guard let last = request.url.path.split(separator: "/").last else { return false }
+        return last.hasSuffix(".json") || last.hasSuffix(".swift") || last.hasSuffix(".zip")
     }
 }
 

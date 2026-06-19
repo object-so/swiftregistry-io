@@ -213,6 +213,30 @@ public struct ManifestAlternate: Sendable, Equatable {
     public var filename: String { content.filename }
 }
 
+// MARK: - 소스 아카이브(sourceArchive)
+
+/// 소스 아카이브 다운로드(§4.4)를 구동하는 **서버 전용** 디스크립터. `storageKey`는 객체 스토리지
+/// 내부 값이라 클라이언트 와이어 DTO(ReleaseDetail/ReleaseResource)에 절대 넣지 않으며, 이 타입은
+/// **Encodable이 아니다**(직렬화 안 됨) — 라우트가 ArtifactStore fetch + Digest/Content-Length 헤더
+/// 구성에만 소비한다. checksum은 소문자 SHA-256 hex(저장값 그대로), byteSize는 int64 이식형.
+public struct SourceArchiveDescriptor: Sendable, Equatable {
+    /// 객체 스토리지 버킷 키(S3 getObject 키). **클라이언트 비노출.**
+    public let storageKey: String
+    /// 소문자 SHA-256 hex(64자). `Digest: sha-256=<base64>` 도출원이며 resources[].checksum과 동일 바이트.
+    public let checksum: String
+    /// 아카이브 전체 바이트 수(Content-Length on 200).
+    public let byteSize: Int64
+
+    public init(storageKey: String, checksum: String, byteSize: Int64) {
+        self.storageKey = storageKey
+        self.checksum = checksum
+        self.byteSize = byteSize
+    }
+
+    /// `Digest: sha-256=<base64>`의 base64 부분(저장 hex 디코드, 재해시 없음). nil이면 라우트가 Digest 생략.
+    public var sha256Base64: String? { Checksum.sha256HexToBase64(checksum) }
+}
+
 // MARK: - 식별자(findIdentifiers)
 
 /// `GET /identifiers?url=...` 결과. `identifiers`는 JSON ARRAY(이름 그대로). Phase 2는 0/1개.

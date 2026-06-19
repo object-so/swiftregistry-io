@@ -193,18 +193,7 @@ final class RegistryAPITests: XCTestCase {
         }
     }
 
-    func testZipPathNotOwnedByMetadataRoute() async throws {
-        // `/{...}/{version}.zip`은 아카이브 엔드포인트(§4.4) — 메타데이터 라우트가 415로 가로채지 않고
-        // (현재 미구현) 404로 응답한다(Accept가 +zip이어도).
-        try await withPackageController { app in
-            try await app.test(.GET, "demo/example/1.0.0.zip", headers: ["Accept": "application/vnd.swift.registry.v1+zip"]) { res async in
-                XCTAssertEqual(res.status, .notFound)
-                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
-            }
-        }
-    }
-
-    func testReleaseMetadataYankedReturns410() async throws {
+func testReleaseMetadataYankedReturns410() async throws {
         try await withPackageController { app in
             try await app.test(.GET, "demo/example/1.0.1", headers: ["Accept": Self.registryAccept]) { res async throws in
                 XCTAssertEqual(res.status, .gone)
