@@ -8,10 +8,10 @@ import RegistryCore
 /// 성공 응답에 `Content-Version: 1`을 스탬프한다(오류 경로는 ProblemErrorMiddleware가 별도로 보장).
 struct ContentNegotiationMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
-        switch RegistryMediaType.negotiate(accept: request.headers[.accept]) {
+        switch RegistryNegotiation.negotiate(accept: request.headers[.accept]) {
         case .unsupportedVersion(let version):
             throw RegistryAbort(.unsupportedMediaType(
-                detail: "지원하지 않는 레지스트리 API 버전 v\(version)입니다(지원: v\(RegistryMediaType.supportedVersion)).",
+                detail: "지원하지 않는 레지스트리 API 버전 v\(version)입니다(지원: v\(RegistryAPIVersion.supported)).",
                 instance: request.url.path
             ))
         case .malformed:
@@ -24,14 +24,14 @@ struct ContentNegotiationMiddleware: AsyncMiddleware {
                 detail: "요청한 레지스트리 표현을 제공할 수 없습니다(q=0).",
                 instance: request.url.path
             ))
-        case .acceptable(let mediaType):
-            request.storage[RegistryMediaTypeKey.self] = mediaType
+        case .acceptable(let accept):
+            request.storage[RegistryAcceptKey.self] = accept
         case .absent:
-            request.storage[RegistryMediaTypeKey.self] = RegistryMediaType(apiVersion: 1, suffix: .unspecified)
+            request.storage[RegistryAcceptKey.self] = .any
         }
 
         let response = try await next.respond(to: request)
-        response.headers.replaceOrAdd(name: "Content-Version", value: "\(RegistryMediaType.supportedVersion)")
+        response.headers.replaceOrAdd(name: "Content-Version", value: "\(RegistryAPIVersion.supported)")
         return response
     }
 }

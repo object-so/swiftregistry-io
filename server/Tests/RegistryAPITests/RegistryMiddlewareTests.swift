@@ -83,6 +83,21 @@ final class RegistryMiddlewareTests: XCTestCase {
         }
     }
 
+    func testPreservesAbortHeaders() async throws {
+        // AbortError가 운반한 헤더(예: 405의 Allow)는 problem 응답에서도 보존된다.
+        try await withRegistryApp { app, registry in
+            registry.get("guarded") { _ -> String in
+                throw Abort(.methodNotAllowed, headers: ["Allow": "GET, HEAD"])
+            }
+            try await app.test(.GET, "guarded") { res async in
+                XCTAssertEqual(res.status, .methodNotAllowed)
+                XCTAssertEqual(res.headers.first(name: "Allow"), "GET, HEAD")
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+            }
+        }
+    }
+
     func testRouterMissRendersProblemJSON() async throws {
         // 매칭되지 않는 경로(라우터 미스)도 전역 problem 렌더러로 problem+json + Content-Version.
         try await withRegistryApp { app, registry in

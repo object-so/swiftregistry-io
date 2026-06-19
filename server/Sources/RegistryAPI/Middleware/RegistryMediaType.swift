@@ -1,55 +1,52 @@
 import Foundation
 import Vapor
 
-/// SE-0292 레지스트리 미디어 타입 `application/vnd.swift.registry[.v{N}][+{suffix}]`.
-/// 협상은 **API 버전**을 강제하고(미지원→415, 형식오류→400), suffix(+json/+swift/+zip)는
-/// 보존만 한다(엔드포인트가 `accepts(_:)`로 강제). `q=0`은 해당 표현 비수용으로 처리한다.
-struct RegistryMediaType: Equatable, Sendable {
-    var apiVersion: Int
-    var suffix: SuffixRequest
+enum RegistryAPIVersion {
+    static let supported = 1
+}
 
-    /// 정의된 표현 suffix(SE-0292 그래머).
-    enum Suffix: String, Sendable, Equatable {
-        case json
-        case swift
-        case zip
+/// SE-0292 레지스트리 표현 suffix.
+enum RegistrySuffix: String, Sendable, Equatable {
+    case json
+    case swift
+    case zip
+}
+
+/// 협상 결과: 클라이언트가 v1에서 **수용 가능한 표현 집합**. 엔드포인트별 핸들러가 자신의 표현을
+/// `accepts(_:)`로 확인한다(여러 suffix를 제시한 클라이언트도 올바르게 처리).
+struct RegistryAccept: Equatable, Sendable {
+    /// bare(`...registry`)·미지정·Accept 부재 → 모든 표현 허용.
+    var acceptsAnySuffix: Bool
+    /// 명시적으로 제시한 정의된 suffix들.
+    var suffixes: Set<RegistrySuffix>
+
+    func accepts(_ suffix: RegistrySuffix) -> Bool {
+        acceptsAnySuffix || suffixes.contains(suffix)
     }
 
-    /// 요청이 명시한 suffix. bare(`+` 없음)·정의된 suffix·정의되지 않은 suffix(예: xml)를 구분한다.
-    enum SuffixRequest: Equatable, Sendable {
-        case unspecified
-        case known(Suffix)
-        case unknown(String)
-    }
+    static let any = RegistryAccept(acceptsAnySuffix: true, suffixes: [])
+}
 
-    static let supportedVersion = 1
+/// `application/vnd.swift.registry[.v{N}][+{suffix}]` Accept 협상.
+enum RegistryNegotiation: Equatable {
+    /// 레지스트리 vnd 타입 없음(또는 일반 `*/*`) → 기본 v1, 모든 표현 허용.
+    case absent
+    /// v1 수용(제시한 표현 후보 집합).
+    case acceptable(RegistryAccept)
+    /// 미지원 API 버전 → 415.
+    case unsupportedVersion(Int)
+    /// 버전 형식 오류(예: `vx`) → 400.
+    case malformed
+    /// 호환 표현을 모두 `q=0`으로 배제 → 406.
+    case notAcceptable
+
     private static let prefix = "application/vnd.swift.registry"
 
-    enum Negotiation: Equatable {
-        /// 레지스트리 vnd 타입이 없음(또는 `*/*`) → 기본 v1로 서빙.
-        case absent
-        /// v1 레지스트리 타입 수용.
-        case acceptable(RegistryMediaType)
-        /// 레지스트리 타입이지만 미지원 API 버전(415).
-        case unsupportedVersion(Int)
-        /// 레지스트리 타입이지만 버전 형식이 잘못됨(예: `vx`) → 400.
-        case malformed
-        /// 레지스트리 타입을 모두 `q=0`으로 배제 → 406.
-        case notAcceptable
-    }
-
-    /// 핸들러용: 이 요청이 해당 표현을 받아들이는가(미지정이면 허용).
-    func accepts(_ expected: Suffix) -> Bool {
-        switch suffix {
-        case .unspecified: return true
-        case .known(let value): return value == expected
-        case .unknown: return false
-        }
-    }
-
-    /// Accept 헤더 값들(`req.headers[.accept]`)을 협상한다.
-    static func negotiate(accept values: [String]) -> Negotiation {
-        var firstProblem: Negotiation?
+    static func negotiate(accept values: [String]) -> RegistryNegotiation {
+        var acceptsAny = false
+        var suffixes = Set<RegistrySuffix>()
+        var hasAcceptable = false
+        var firstProblem: RegistryNegotiation?
         var sawExcluded = false
 
         for raw in values {
@@ -58,17 +55,20 @@ struct RegistryMediaType: Equatable, Sendable {
                 guard !trimmed.isEmpty else { continue }
                 let segments = trimmed.split(separator: ";", omittingEmptySubsequences: false)
                 let mediaType = segments[0].trimmingCharacters(in: .whitespaces).lowercased()
+                let q = quality(of: segments.dropFirst())
+
+                // 와일드카드 q=0(모든/모든-application 배제)은 우리 표현도 배제한다.
+                if q <= 0, mediaType == "*/*" || mediaType == "application/*" { sawExcluded = true; continue }
                 guard mediaType == prefix || mediaType.hasPrefix(prefix) else { continue }
 
                 let afterPrefix = mediaType.dropFirst(prefix.count)
                 var version: Int?
                 var versionMalformed = false
                 var suffixString: String?
-
                 if afterPrefix.isEmpty {
-                    version = supportedVersion                    // bare → v1 암묵
+                    version = RegistryAPIVersion.supported
                 } else if afterPrefix.hasPrefix("+") {
-                    version = supportedVersion                    // 버전 없는 suffix → v1 암묵
+                    version = RegistryAPIVersion.supported
                     suffixString = String(afterPrefix.dropFirst())
                 } else if afterPrefix.hasPrefix(".v") {
                     let rest = afterPrefix.dropFirst(2)
@@ -81,23 +81,29 @@ struct RegistryMediaType: Equatable, Sendable {
                     }
                     if let parsed = Int(versionPart) { version = parsed } else { versionMalformed = true }
                 } else {
-                    continue                                      // 예: ...registryfoo — 우리 타입 아님
+                    continue
                 }
 
-                if quality(of: segments.dropFirst()) <= 0 { sawExcluded = true; continue }
+                if q <= 0 { sawExcluded = true; continue }
                 if versionMalformed { firstProblem = firstProblem ?? .malformed; continue }
                 guard let resolved = version else { continue }
-                if resolved != supportedVersion {
+                if resolved != RegistryAPIVersion.supported {
                     firstProblem = firstProblem ?? .unsupportedVersion(resolved)
                     continue
                 }
-                let suffix: SuffixRequest = suffixString.map { string in
-                    Suffix(rawValue: string).map(SuffixRequest.known) ?? .unknown(string)
-                } ?? .unspecified
-                return .acceptable(.init(apiVersion: resolved, suffix: suffix))
+                hasAcceptable = true
+                if let string = suffixString {
+                    if let known = RegistrySuffix(rawValue: string) { suffixes.insert(known) }
+                    // 알 수 없는 suffix는 어떤 표현도 허용하지 않는다(핸들러가 415).
+                } else {
+                    acceptsAny = true                        // bare/버전만 → 모든 표현 허용
+                }
             }
         }
 
+        if hasAcceptable {
+            return .acceptable(RegistryAccept(acceptsAnySuffix: acceptsAny, suffixes: suffixes))
+        }
         if let problem = firstProblem { return problem }
         if sawExcluded { return .notAcceptable }
         return .absent
@@ -114,14 +120,14 @@ struct RegistryMediaType: Equatable, Sendable {
     }
 }
 
-/// 협상된 미디어 타입을 다운스트림 핸들러에 전달하는 storage 키.
-struct RegistryMediaTypeKey: StorageKey {
-    typealias Value = RegistryMediaType
+/// 협상된 수용 표현을 다운스트림 핸들러에 전달하는 storage 키.
+struct RegistryAcceptKey: StorageKey {
+    typealias Value = RegistryAccept
 }
 
 extension Request {
-    /// 협상된 레지스트리 미디어 타입(미들웨어가 설정). 없으면 기본 v1/미지정.
-    var registryMediaType: RegistryMediaType {
-        storage[RegistryMediaTypeKey.self] ?? RegistryMediaType(apiVersion: 1, suffix: .unspecified)
+    /// 협상된 레지스트리 수용 표현(미들웨어가 설정). 없으면 모든 표현 허용(기본 v1).
+    var registryAccept: RegistryAccept {
+        storage[RegistryAcceptKey.self] ?? .any
     }
 }

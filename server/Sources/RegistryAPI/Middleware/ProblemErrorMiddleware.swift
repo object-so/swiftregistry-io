@@ -11,7 +11,15 @@ struct ProblemErrorMiddleware: AsyncMiddleware {
             return try await next.respond(to: request)
         } catch {
             let problem = Self.problem(for: error, path: request.url.path)
-            return Self.makeResponse(problem)
+            // 오류를 삼키므로 서버 로깅은 직접 수행한다(예상치 못한 5xx는 진단을 위해 report).
+            if problem.status >= 500 {
+                request.logger.report(error: error)
+            } else {
+                request.logger.debug("registry request failed: \(problem.status) \(request.url.path)")
+            }
+            // AbortError가 운반하는 헤더(예: 405의 Allow, WWW-Authenticate, Retry-After)는 보존한다.
+            let abortHeaders = (error as? any AbortError)?.headers
+            return Self.makeResponse(problem, preserving: abortHeaders)
         }
     }
 
@@ -31,10 +39,17 @@ struct ProblemErrorMiddleware: AsyncMiddleware {
         }
     }
 
-    static func makeResponse(_ problem: RegistryProblem) -> Response {
+    static func makeResponse(_ problem: RegistryProblem, preserving abortHeaders: HTTPHeaders? = nil) -> Response {
         let response = Response(status: HTTPResponseStatus(statusCode: problem.status))
+        // abort 헤더(Allow·WWW-Authenticate·Retry-After 등)를 보존하되, 표현 헤더는 우리가 통제한다.
+        if let abortHeaders {
+            let controlled: Set<String> = ["content-type", "content-length", "content-version"]
+            for header in abortHeaders where !controlled.contains(header.name.lowercased()) {
+                response.headers.add(name: header.name, value: header.value)
+            }
+        }
         response.headers.replaceOrAdd(name: .contentType, value: "application/problem+json")
-        response.headers.replaceOrAdd(name: "Content-Version", value: "\(RegistryMediaType.supportedVersion)")
+        response.headers.replaceOrAdd(name: "Content-Version", value: "\(RegistryAPIVersion.supported)")
         let encoder = JSONEncoder()
         // type/instance는 URI라 슬래시를 이스케이프하지 않는다(깔끔한 `about:blank`·`/scope/name`).
         encoder.outputFormatting = .withoutEscapingSlashes
