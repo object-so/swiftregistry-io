@@ -26,17 +26,24 @@ final class RegistryMediaTypeTests: XCTestCase {
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registry+swift"]), accept(false, [.swift]))
     }
 
-    func testApplicationJSONAcceptsJSONRepresentation() {
-        // 실제 JSON 응답 타입을 명시 수용 → JSON 표현 후보.
+    func testConcreteResponseMediaTypes() {
+        // 각 표현의 실제 응답 Content-Type으로도 협상 가능(archive·manifest 라우트가 406이 아니어야).
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/json"]), accept(false, [.json]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/zip"]), accept(false, [.zip]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/x-swift"]), accept(false, [.swift]))
         // 명시 수용은 하위 우선순위 와일드카드 배제(*/*;q=0)를 이긴다(406 아님).
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/json, */*;q=0"]), accept(false, [.json]))
     }
 
-    func testWildcardAcceptsAnySuffix() {
-        // q>0 와일드카드 → 모든 표현 허용(어떤 엔드포인트든 자신의 표현 서빙 가능).
+    func testTypeWildcardsCoverMatchingResponseTypes() {
+        // `*/*` → 전체. `application/*` → JSON·ZIP(application 응답)만, swift(text/x-swift)는 제외.
+        // `text/*` → swift만.
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["*/*"]), accept(true, []))
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/*"]), accept(true, []))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/*"]), accept(false, [.json, .zip]))
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/*"]), accept(false, [.swift]))
+        if case .acceptable(let a) = RegistryNegotiation.negotiate(accept: ["application/*"]) {
+            XCTAssertTrue(a.accepts(.json)); XCTAssertTrue(a.accepts(.zip)); XCTAssertFalse(a.accepts(.swift))
+        }
     }
 
     func testUnknownSuffixAcceptsNothing() {
@@ -85,9 +92,9 @@ final class RegistryMediaTypeTests: XCTestCase {
     }
 
     func testIncompatibleExplicitAcceptNotAcceptable() {
-        // 명시적이지만 호환 표현이 없는 Accept → 406(기본 서빙 아님).
+        // 명시적이지만 어떤 표현과도 호환되지 않는 Accept → 406(기본 서빙 아님).
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["text/html"]), .notAcceptable)
-        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/zip"]), .notAcceptable)
+        XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["image/png"]), .notAcceptable)
         XCTAssertEqual(RegistryNegotiation.negotiate(accept: ["application/vnd.swift.registryfoo"]), .notAcceptable)
     }
 

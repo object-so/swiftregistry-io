@@ -6,16 +6,35 @@ enum RegistryAPIVersion {
 }
 
 /// SE-0292 레지스트리 표현 suffix.
-enum RegistrySuffix: String, Sendable, Equatable {
+enum RegistrySuffix: String, Sendable, Equatable, CaseIterable {
     case json
     case swift
     case zip
+
+    /// 이 표현의 실제 응답 Content-Type(클라이언트가 구체 타입으로도 협상할 수 있다).
+    var responseMediaType: String {
+        switch self {
+        case .json: return "application/json"
+        case .swift: return "text/x-swift"
+        case .zip: return "application/zip"
+        }
+    }
+
+    /// 응답 Content-Type의 최상위 타입(`application`·`text`) — 타입 와일드카드 매칭용.
+    var responseTopLevelType: Substring {
+        responseMediaType.prefix { $0 != "/" }
+    }
+
+    /// 구체적 응답 미디어 타입으로 suffix를 찾는다(`application/zip` → `.zip`).
+    static func matching(responseMediaType: String) -> RegistrySuffix? {
+        allCases.first { $0.responseMediaType == responseMediaType }
+    }
 }
 
 /// 협상 결과: 클라이언트가 v1에서 **수용 가능한 표현 집합**. 엔드포인트별 핸들러가 자신의 표현을
 /// `accepts(_:)`로 확인한다(여러 suffix를 제시한 클라이언트도 올바르게 처리).
 struct RegistryAccept: Equatable, Sendable {
-    /// 와일드카드(`*/*`·`application/*`, q>0)·Accept 부재 → 모든 표현 허용.
+    /// 전체 와일드카드(`*/*`, q>0)·Accept 부재 → 모든 표현 허용.
     var acceptsAnySuffix: Bool
     /// 명시적으로 제시한 정의된 suffix들.
     var suffixes: Set<RegistrySuffix>
@@ -62,14 +81,21 @@ enum RegistryNegotiation: Equatable {
                 let mediaType = segments[0].trimmingCharacters(in: .whitespaces).lowercased()
                 let q = quality(of: segments.dropFirst())
 
-                // 와일드카드: q>0 → 모든 표현 허용, q=0 → 우리 표현 배제(아래 sawAnyToken→406).
-                if mediaType == "*/*" || mediaType == "application/*" {
-                    if q > 0 { acceptsAny = true; hasAcceptable = true }
-                    continue
+                // 타입 와일드카드: `*/*` → 모든 표현, `application/*`/`text/*` → 해당 최상위 타입의
+                // 응답을 갖는 표현만 커버(예: `application/*` = JSON·ZIP, swift 매니페스트는 text라 제외).
+                if mediaType.hasSuffix("/*") {
+                    let topType = mediaType.dropLast(2)
+                    if topType == "*" {
+                        if q > 0 { acceptsAny = true; hasAcceptable = true }
+                    } else if q > 0 {
+                        let covered = RegistrySuffix.allCases.filter { $0.responseTopLevelType == topType }
+                        if !covered.isEmpty { suffixes.formUnion(covered); hasAcceptable = true }
+                    }
+                    continue                                  // q=0은 sawAnyToken만(→ 호환 없으면 406)
                 }
-                // 실제 JSON 응답 타입을 직접 수용/배제하는 경우.
-                if mediaType == "application/json" {
-                    if q > 0 { suffixes.insert(.json); hasAcceptable = true } else { excluded.insert(.json) }
+                // 구체적 응답 타입(`application/json`·`application/zip`·`text/x-swift`) 직접 수용/배제.
+                if let concrete = RegistrySuffix.matching(responseMediaType: mediaType) {
+                    if q > 0 { suffixes.insert(concrete); hasAcceptable = true } else { excluded.insert(concrete) }
                     continue
                 }
                 guard mediaType == prefix || mediaType.hasPrefix(prefix) else { continue }
