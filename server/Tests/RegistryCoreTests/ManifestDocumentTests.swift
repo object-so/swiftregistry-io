@@ -22,29 +22,50 @@ import Testing
         #expect(doc.isDefault == false)
     }
 
-    @Test func rejectsEmptyContentAndFilename() {
+    @Test func rejectsEmptyContent() {
         #expect(throws: ManifestDocumentError.emptyContent) {
             try ManifestDocument(releaseID: releaseID, filename: "Package.swift", content: "  \n\t ", isDefault: true)
         }
-        #expect(throws: ManifestDocumentError.emptyFilename) {
-            try ManifestDocument(releaseID: releaseID, filename: "   ", content: "// x\n", isDefault: true)
+    }
+
+    @Test func rejectsUnrecognizedFilename() {
+        // 기본은 정확히 "Package.swift"여야 한다.
+        #expect(throws: ManifestDocumentError.invalidFilename("Manifest.swift")) {
+            try ManifestDocument(releaseID: releaseID, filename: "Manifest.swift", content: "// x\n", isDefault: true)
         }
+        // 버전별은 "Package@swift-<digits>.swift" 형식이어야 한다.
+        #expect(throws: ManifestDocumentError.invalidFilename("Package@swift-5.backup")) {
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package@swift-5.backup", content: "// swift-tools-version:5.9\n", isDefault: false)
+        }
+        #expect(ManifestDocument.isRecognizedFilename("Package@swift-5.9.swift", isDefault: false))
+        #expect(ManifestDocument.isRecognizedFilename("Package@swift-4.swift", isDefault: false))
+        #expect(!ManifestDocument.isRecognizedFilename("Package@swift-.swift", isDefault: false))
     }
 
     @Test func rejectsInconsistentDefaultShape() {
-        // 기본인데 tools 존재.
         #expect(throws: ManifestDocumentError.inconsistentDefault) {
             try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package.swift", content: "// x\n", isDefault: true)
         }
-        // 버전별인데 tools nil.
         #expect(throws: ManifestDocumentError.inconsistentDefault) {
             try ManifestDocument(releaseID: releaseID, swiftToolsVersion: nil, filename: "Package@swift-5.9.swift", content: "// x\n", isDefault: false)
         }
     }
 
     @Test func rejectsInvalidToolsVersion() {
-        #expect(throws: ManifestDocumentError.invalidToolsVersion("5.9.0.1")) {
-            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9.0.1", filename: "Package@swift-5.9.swift", content: "// x\n", isDefault: false)
+        #expect(throws: ManifestDocumentError.invalidToolsVersion("5")) {
+            // bare major는 선언값으로 무효.
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5", filename: "Package@swift-5.swift", content: "// swift-tools-version:5\n", isDefault: false)
+        }
+    }
+
+    @Test func rejectsToolsVersionMismatchWithContent() {
+        // 선언값 "5.9"인데 본문은 "// swift-tools-version:4.0" → 불일치 거부.
+        #expect(throws: ManifestDocumentError.toolsVersionMismatch(declared: "5.9", inContent: "4.0")) {
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package@swift-5.9.swift", content: "// swift-tools-version:4.0\nimport X\n", isDefault: false)
+        }
+        // 의미상 동치("5.9" vs 본문 "5.9.0")는 허용.
+        #expect(throws: Never.self) {
+            try ManifestDocument(releaseID: releaseID, swiftToolsVersion: "5.9", filename: "Package@swift-5.9.swift", content: "// swift-tools-version:5.9.0\n", isDefault: false)
         }
     }
 }

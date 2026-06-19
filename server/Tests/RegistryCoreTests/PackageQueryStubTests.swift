@@ -51,7 +51,9 @@ import RegistryTestSupport
         #expect(detail.sourceArchiveDigest?.byteSize == 2048)
         // Digest base64는 저장 hex에서 변환(재해시 없음).
         #expect(detail.sourceArchiveDigest?.sha256Base64 == Checksum.sha256HexToBase64(String(repeating: "a", count: 64)))
-        #expect(detail.siblingVersions.map(\.precedenceDescription) == ["2.0.0-rc.1", "1.1.0", "1.0.1", "1.0.0"])
+        #expect(detail.siblings.map(\.version.precedenceDescription) == ["2.0.0-rc.1", "1.1.0", "1.0.1", "1.0.0"])
+        // yanked 형제(1.0.1)는 플래그를 보존해 라우트가 successor/predecessor에서 제외할 수 있어야 한다.
+        #expect(detail.siblings.first { $0.version.precedenceDescription == "1.0.1" }?.isYanked == true)
         #expect(detail.latestVersion?.precedenceDescription == "2.0.0-rc.1")
         #expect(detail.metadata == .empty)
     }

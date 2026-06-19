@@ -49,7 +49,6 @@ public struct FluentPackageQuery: PackageQuery {
         guard let match = items.first(where: { $0.version == version }) else {
             throw RegistryReadError.versionNotFound
         }
-        let siblings = items.map(\.version)
         let latest = ReleaseOrdering.selectLatest(items)
 
         // source_archive Artifact → resources[] + Digest. Phase 2: 없을 수 있음(빈 배열, nil digest).
@@ -72,7 +71,7 @@ public struct FluentPackageQuery: PackageQuery {
             id: PackageIdentifier(scope: scope, name: name),
             version: match.version, isYanked: match.isYanked, publishedAt: match.createdAt,
             resources: resources, metadata: .empty, sourceArchiveDigest: digest,
-            siblingVersions: siblings, latestVersion: latest
+            siblings: items, latestVersion: latest
         )
     }
 

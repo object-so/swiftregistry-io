@@ -46,9 +46,9 @@ public struct ReleaseListItem: Sendable, Equatable {
 /// 라우트는 키를 반드시 emit한다(빈 배열 `[]`/빈 객체 `{}`, 키 생략 금지). 형제 정렬 버전을 carry해
 /// 라우트가 latest/successor/predecessor Link와 410 매핑(`isYanked`)을 도출한다.
 ///
-/// 이웃 도출 규약: `siblingVersions`는 precedence 내림차순 **전체**(yanked 포함)다. 라우트는 그
-/// 안에서 `version`을 찾아 successor(직상위)·predecessor(직하위)를 정한다. `latestVersion`은 yanked·
-/// prerelease를 제외한 최고 버전이다(전부 yanked면 nil → latest Link 생략).
+/// 이웃 도출 규약: `siblings`는 precedence 내림차순 **전체**(yanked 포함, 플래그됨)다. 라우트는 그
+/// 안에서 `version`을 찾고, successor(직상위)·predecessor(직하위) Link는 **non-yanked** 형제로만
+/// 고른다(yanked로 유도 금지). `latestVersion`은 non-yanked 최고 precedence다(전부 yanked면 nil).
 public struct ReleaseDetail: Sendable, Equatable {
     /// 패키지 식별자(`scope.name`).
     public let id: PackageIdentifier
@@ -64,9 +64,10 @@ public struct ReleaseDetail: Sendable, Equatable {
     public let metadata: ReleaseMetadata
     /// `Digest: sha-256=<base64>` 도출용 소스 아카이브 무결성(없으면 nil → 라우트는 Digest 헤더 생략).
     public let sourceArchiveDigest: ArtifactDigest?
-    /// 형제 버전 전체(precedence 내림차순, yanked 포함). latest/successor/predecessor Link 도출용.
-    public let siblingVersions: [SemanticVersion]
-    /// non-yanked·non-prerelease 최고 precedence(latest-version Link). 전부 yanked면 nil.
+    /// 형제 릴리스 전체(precedence 내림차순, yanked 포함·플래그됨). successor/predecessor Link는
+    /// 라우트가 non-yanked 형제로만 고른다(yanked로 유도하지 않도록 isYanked를 보존).
+    public let siblings: [ReleaseListItem]
+    /// non-yanked 최고 precedence(latest-version Link). 전부 yanked면 nil.
     public let latestVersion: SemanticVersion?
 
     public init(
@@ -77,7 +78,7 @@ public struct ReleaseDetail: Sendable, Equatable {
         resources: [ReleaseResource],
         metadata: ReleaseMetadata,
         sourceArchiveDigest: ArtifactDigest?,
-        siblingVersions: [SemanticVersion],
+        siblings: [ReleaseListItem],
         latestVersion: SemanticVersion?
     ) {
         self.id = id
@@ -87,7 +88,7 @@ public struct ReleaseDetail: Sendable, Equatable {
         self.resources = resources
         self.metadata = metadata
         self.sourceArchiveDigest = sourceArchiveDigest
-        self.siblingVersions = siblingVersions
+        self.siblings = siblings
         self.latestVersion = latestVersion
     }
 }

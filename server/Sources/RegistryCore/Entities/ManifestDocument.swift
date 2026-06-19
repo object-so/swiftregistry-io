@@ -59,15 +59,24 @@ public final class ManifestDocument: Model, @unchecked Sendable {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ManifestDocumentError.emptyContent
         }
-        guard !filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ManifestDocumentError.emptyFilename
-        }
         guard isDefault == (swiftToolsVersion == nil) else {
             throw ManifestDocumentError.inconsistentDefault
         }
+        // 파일명은 SwiftPM이 인식하는 형식만 허용한다(SE-0292 §4.3): 기본은 정확히 "Package.swift",
+        // 버전별은 "Package@swift-<digits[.digits...]>.swift".
+        guard Self.isRecognizedFilename(filename, isDefault: isDefault) else {
+            throw ManifestDocumentError.invalidFilename(filename)
+        }
         if let declared = swiftToolsVersion {
-            guard (try? SwiftToolsVersion(declared)) != nil else {
+            // 선언값은 major.minor[.patch] 형식이어야 한다.
+            guard let declaredVersion = try? SwiftToolsVersion(declared) else {
                 throw ManifestDocumentError.invalidToolsVersion(declared)
+            }
+            // 선언값이 매니페스트 본문 첫 줄의 `// swift-tools-version:` 선언과 일치해야 한다(불일치 거부).
+            if let token = SwiftToolsVersion.declaredToken(inFirstLineOf: content),
+               let inContent = try? SwiftToolsVersion(token),
+               inContent != declaredVersion {
+                throw ManifestDocumentError.toolsVersionMismatch(declared: declared, inContent: token)
             }
         }
         self.id = id
@@ -76,6 +85,20 @@ public final class ManifestDocument: Model, @unchecked Sendable {
         self.filename = filename
         self.content = content
         self.isDefault = isDefault
+    }
+
+    /// SwiftPM이 인식하는 매니페스트 파일명인지: 기본은 "Package.swift", 버전별은
+    /// "Package@swift-<digits>(.<digits>)*.swift".
+    static func isRecognizedFilename(_ filename: String, isDefault: Bool) -> Bool {
+        if isDefault { return filename == "Package.swift" }
+        guard filename.hasPrefix("Package@swift-"), filename.hasSuffix(".swift") else { return false }
+        let token = filename.dropFirst("Package@swift-".count).dropLast(".swift".count)
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard !parts.isEmpty else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber }
+                && !(part.count > 1 && part.first == "0")   // 선행 0 금지
+        }
     }
 }
 
@@ -96,16 +119,21 @@ public struct CreateManifestDocument: AsyncMigration {
             .create()
 
         if let sql = database as? any SQLDatabase {
-            // content·filename은 비어 있을 수 없다.
+            // content는 비어 있을 수 없다.
             try await sql.raw("""
                 ALTER TABLE manifest_documents
                 ADD CONSTRAINT manifest_content_present
                 CHECK (length(btrim(content, E' \\t\\n\\r\\f\\x0B')) > 0)
                 """).run()
+            // filename은 SwiftPM이 인식하는 형식만(기본 'Package.swift', 버전별
+            // 'Package@swift-<digits[.digits...]>.swift'). is_default와 정합.
             try await sql.raw("""
                 ALTER TABLE manifest_documents
-                ADD CONSTRAINT manifest_filename_present
-                CHECK (length(btrim(filename, E' \\t\\n\\r\\f\\x0B')) > 0)
+                ADD CONSTRAINT manifest_filename_recognized
+                CHECK (
+                    (is_default = true AND filename = 'Package.swift')
+                    OR (is_default = false AND filename ~ '^Package@swift-(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))*\\.swift$')
+                )
                 """).run()
             // 기본/버전별 정합성: is_default면 swift_tools_version IS NULL, 아니면 NOT NULL.
             try await sql.raw("""
@@ -116,14 +144,14 @@ public struct CreateManifestDocument: AsyncMigration {
                     OR (is_default = false AND swift_tools_version IS NOT NULL)
                 )
                 """).run()
-            // swift-tools-version 형식(존재 시): major[.minor[.patch]] 1~3 컴포넌트, 선행 0 금지
-            // (선언값 verbatim — '4.0' 등 zero-patch도 보존; SwiftToolsVersion 파서와 일치).
+            // swift-tools-version 형식(존재 시): major.minor[.patch] 2~3 컴포넌트, 선행 0 금지
+            // (선언값 verbatim — '4.0' 등 zero-patch 보존; bare major는 무효; SwiftToolsVersion 파서와 일치).
             try await sql.raw("""
                 ALTER TABLE manifest_documents
                 ADD CONSTRAINT manifest_tools_version_shape
                 CHECK (
                     swift_tools_version IS NULL
-                    OR swift_tools_version ~ '^(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)){0,2}$'
+                    OR swift_tools_version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))?$'
                 )
                 """).run()
             // 릴리스당 기본 매니페스트는 정확히 1개(부분 유니크 인덱스).
@@ -144,23 +172,27 @@ public struct CreateManifestDocument: AsyncMigration {
 public enum ManifestDocumentError: Error, Equatable, Sendable, CustomStringConvertible {
     /// 매니페스트 content가 비어 있음.
     case emptyContent
-    /// 매니페스트 filename이 비어 있음.
-    case emptyFilename
+    /// 파일명이 인식되는 매니페스트 형식이 아님(기본 'Package.swift', 버전별 'Package@swift-X.swift').
+    case invalidFilename(String)
     /// is_default와 swift_tools_version 유무가 불일치(기본↔NULL 정합성 위반).
     case inconsistentDefault
-    /// swift_tools_version이 major[.minor[.patch]] 형식이 아님.
+    /// swift_tools_version이 major.minor[.patch] 형식이 아님.
     case invalidToolsVersion(String)
+    /// 선언된 swift_tools_version이 매니페스트 본문 첫 줄의 선언과 불일치.
+    case toolsVersionMismatch(declared: String, inContent: String)
 
     public var description: String {
         switch self {
         case .emptyContent:
             return "매니페스트 content는 비어 있을 수 없습니다."
-        case .emptyFilename:
-            return "매니페스트 filename은 비어 있을 수 없습니다."
+        case .invalidFilename(let name):
+            return "인식되지 않는 매니페스트 파일명 '\(name)': 기본은 'Package.swift', 버전별은 'Package@swift-<버전>.swift'여야 합니다."
         case .inconsistentDefault:
             return "기본 매니페스트는 swift_tools_version이 nil이고, 버전별 매니페스트는 nil이 아니어야 합니다."
         case .invalidToolsVersion(let raw):
-            return "유효하지 않은 swift-tools-version '\(raw)': major[.minor[.patch]] 정수(선행 0 금지)여야 합니다."
+            return "유효하지 않은 swift-tools-version '\(raw)': major.minor[.patch] 정수(선행 0 금지)여야 합니다."
+        case .toolsVersionMismatch(let declared, let inContent):
+            return "swift-tools-version 불일치: 선언값 '\(declared)'이 매니페스트 본문의 '\(inContent)'과 다릅니다."
         }
     }
 }

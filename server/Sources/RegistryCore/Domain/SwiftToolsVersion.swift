@@ -5,8 +5,10 @@ import Foundation
 /// 아카이브 내 실제 파일명과, `swift-tools-version` 속성이 선언값과 일치하도록 요구하므로 정규형 합성은
 /// 정보를 손실한다).
 ///
-/// `major[.minor[.patch]]`(1~3 컴포넌트, 선행 0 금지)를 파싱한다(`"5"` → 5.0.0, `"4.0"` → 4.0.0,
-/// `"5.9.1"` → 5.9.1). 비교는 `(major, minor, patch)` 수치 전순서다(사전식 `"5.10" < "5.9"` 오류 회피).
+/// 선언 형식은 `major.minor[.patch]`(2~3 컴포넌트, 선행 0 금지)다 — SwiftPM `// swift-tools-version:`
+/// 선언값은 최소 major.minor를 요구한다(bare major "5"는 파일명 토큰 `Package@swift-5.swift`에서만
+/// 유효하며 선언값으로는 무효). `"4.0"` → 4.0.0, `"5.9.1"` → 5.9.1. 비교는 `(major, minor, patch)`
+/// 수치 전순서다(사전식 `"5.10" < "5.9"` 오류 회피).
 public struct SwiftToolsVersion: Hashable, Sendable, Comparable, CustomStringConvertible {
     public let major: Int
     public let minor: Int
@@ -14,7 +16,7 @@ public struct SwiftToolsVersion: Hashable, Sendable, Comparable, CustomStringCon
 
     /// 컴포넌트로 직접 구성한다(비음수).
     /// - Throws: 음수 컴포넌트 시 ``SwiftToolsVersionError``.
-    public init(major: Int, minor: Int = 0, patch: Int = 0) throws {
+    public init(major: Int, minor: Int, patch: Int = 0) throws {
         guard major >= 0, minor >= 0, patch >= 0 else {
             throw SwiftToolsVersionError.invalid("\(major).\(minor).\(patch)")
         }
@@ -23,11 +25,11 @@ public struct SwiftToolsVersion: Hashable, Sendable, Comparable, CustomStringCon
         self.patch = patch
     }
 
-    /// `major[.minor[.patch]]` 문자열을 파싱한다(1~3 컴포넌트, 선행 0 금지, 정수 컴포넌트만).
+    /// `major.minor[.patch]` 문자열을 파싱한다(2~3 컴포넌트, 선행 0 금지, 정수 컴포넌트만).
     /// - Throws: 형식 위반 시 ``SwiftToolsVersionError``.
     public init(_ raw: String) throws {
         let parts = raw.split(separator: ".", omittingEmptySubsequences: false)
-        guard (1...3).contains(parts.count) else { throw SwiftToolsVersionError.invalid(raw) }
+        guard (2...3).contains(parts.count) else { throw SwiftToolsVersionError.invalid(raw) }
         func number(_ s: Substring) throws -> Int {
             guard !s.isEmpty, s.allSatisfy({ $0.isASCII && $0.isNumber }) else {
                 throw SwiftToolsVersionError.invalid(raw)
@@ -38,9 +40,24 @@ public struct SwiftToolsVersion: Hashable, Sendable, Comparable, CustomStringCon
         }
         try self.init(
             major: try number(parts[0]),
-            minor: parts.count >= 2 ? try number(parts[1]) : 0,
+            minor: try number(parts[1]),
             patch: parts.count == 3 ? try number(parts[2]) : 0
         )
+    }
+
+    /// 매니페스트 본문 첫 줄의 `// swift-tools-version:<X>` 선언에서 버전 토큰을 추출한다(대소문자·공백
+    /// 관대). 추출 실패 시 nil. 발행 시 선언값과 본문 일치 검증에 쓴다.
+    public static func declaredToken(inFirstLineOf content: String) -> String? {
+        let firstLine = content.prefix { $0 != "\n" && $0 != "\r" }
+        let lowered = firstLine.lowercased()
+        guard let marker = lowered.range(of: "swift-tools-version") else { return nil }
+        let offset = lowered.distance(from: lowered.startIndex, to: marker.upperBound)
+        var rest = Substring(firstLine).dropFirst(offset)
+        rest = rest.drop { $0 == " " || $0 == "\t" }
+        guard rest.first == ":" else { return nil }
+        rest = rest.dropFirst().drop { $0 == " " || $0 == "\t" }
+        let token = rest.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
+        return token.isEmpty ? nil : String(token)
     }
 
     /// `major.minor.patch` 전체 형태(디버깅·정렬 보조용 — 저장/표시에는 verbatim 선언값을 쓴다).
@@ -53,13 +70,13 @@ public struct SwiftToolsVersion: Hashable, Sendable, Comparable, CustomStringCon
 
 /// ``SwiftToolsVersion`` 파싱 실패 사유.
 public enum SwiftToolsVersionError: Error, Equatable, Sendable, CustomStringConvertible {
-    /// `major[.minor[.patch]]` 정수 형식(1~3 컴포넌트, 선행 0 금지)이 아니다.
+    /// `major.minor[.patch]` 정수 형식(2~3 컴포넌트, 선행 0 금지)이 아니다.
     case invalid(String)
 
     public var description: String {
         switch self {
         case .invalid(let raw):
-            return "유효하지 않은 swift-tools-version '\(raw)': major[.minor[.patch]] 정수(선행 0 금지)여야 합니다."
+            return "유효하지 않은 swift-tools-version '\(raw)': major.minor[.patch] 정수(선행 0 금지)여야 합니다."
         }
     }
 }

@@ -84,7 +84,7 @@ public struct InMemoryPackageQuery: PackageQuery {
             id: PackageIdentifier(scope: scope, name: name),
             version: match.version, isYanked: match.isYanked, publishedAt: match.createdAt,
             resources: resources, metadata: .empty, sourceArchiveDigest: fixture.sourceArchive,
-            siblingVersions: items.map(\.version), latestVersion: ReleaseOrdering.selectLatest(items)
+            siblings: items, latestVersion: ReleaseOrdering.selectLatest(items)
         )
     }
 
