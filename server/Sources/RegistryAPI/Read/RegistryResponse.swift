@@ -138,6 +138,11 @@ struct ReleaseMetadataBody: Encodable {
     }
 }
 
+/// `GET /identifiers?url=...` 최상위 본문(SE-0292 §4.5). `identifiers`는 `scope.name` 문자열 ARRAY.
+struct IdentifiersBody: Encodable {
+    let identifiers: [String]
+}
+
 /// `resources[]` 항목(SE-0292: name/type/checksum). `byteSize`는 §4.2 본문 필드가 아니므로 제외하고,
 /// 서명(`signing`)은 Phase 2에 생략한다.
 struct ReleaseResourceBody: Encodable {

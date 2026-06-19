@@ -1,0 +1,81 @@
+# Read API 구현 노트 (SE-0292 대비)
+
+Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식별자)에서 SE-0292 SwiftPM Package Registry
+명세 대비 **우리 구현의 결정과 차이**를 기록한다. 정본 와이어 스펙은
+[`contracts/openapi/registry-read-v1.yaml`](../openapi/registry-read-v1.yaml), 구현은
+`server/Sources/RegistryAPI/Read/`.
+
+## 표현 협상 (Accept / 경로 확장자)
+
+- 그룹 미들웨어(`ContentNegotiationMiddleware`)는 **API 버전만** 검증한다: 미지원 버전(예: v2) → **415**,
+  형식 오류(예: `vx`) → **400**. Accept 부재/`*/*` → 기본 v1.
+- Accept 해석은 **RFC 7231 §5.3.2 미디어 레인지 구체성 우선순위**로 표현별 수용을 확정한다
+  (구체 타입/vnd = 3 > 타입 와일드카드 = 2 > `*/*` = 1). `application/vnd.swift.registry.v1` 같은 bare
+  타입은 **JSON 기본**(모든 표현 허용이 아님).
+- **경로 확장자(`.json`/`.swift`/`.zip`)가 표현을 선택**하면 Accept 기반 406을 적용하지 않는다(경로가
+  Accept를 이긴다). 확장자가 없는 경로(메타데이터 등)만 비호환/q=0 Accept로 406.
+- 각 핸들러는 자신의 표현을 `req.registryAccept.accepts(_)`로 확인하며 미수용 시 **415**(SE-0292 §3.5).
+- 모든 레지스트리 응답에 `Content-Version: 1`(성공·오류)과 `Vary: Accept`(공유 캐시 오염 방지)를 단다.
+
+## 오류 모델
+
+- 모든 오류는 RFC 9457 `application/problem+json`(`ProblemErrorMiddleware`)으로 렌더하고
+  `Content-Version`/`Vary`/`Allow` 등 abort 헤더를 보존한다. 내부 오류는 정보 누출 없는 일반 500.
+- 매핑: 잘못된 scope/name/version → **400**, 패키지/버전/아티팩트 부재 → **404**, yanked → **410**,
+  미지원 API 버전 → 415, q=0/비호환 표현 → 406, url 누락 → 400.
+
+## §4.1 목록
+
+- `releases`는 **버전 문자열을 키**로 하는 객체이며 값은 `{url, problem?}`. **yanked 릴리스도 목록에
+  유지**하되 슬림 inline `problem`(`{status:410, title:"Gone", detail}` — 전역 problem의 `type`/`instance`
+  제외)을 단다.
+- 와이어 순서는 **precedence 내림차순**을 보존한다(Foundation JSONEncoder가 동적 키 순서를 보존하지
+  않으므로 버전 키 레벨을 수동 직렬화).
+- `Link: rel="latest-version"`은 **non-yanked 최고 precedence**(prerelease 포함, §4.1). 전부 yanked면 생략.
+- `Cache-Control: public, max-age=60`(목록은 publish/yank로 변함 — immutable 금지).
+
+## §4.2 메타데이터
+
+- 본문 `{id, version, resources, metadata, publishedAt?}`. Phase 2는 `resources`/`metadata`가 비어도 키를
+  유지(`[]`·`{}`). `publishedAt`은 ISO 8601(있을 때).
+- **Digest 헤더는 메타데이터 응답에 달지 않는다** — Digest는 표현(본문) 다이제스트라 JSON 본문과
+  대조돼 실패한다. 아카이브 체크섬은 본문 `resources[].checksum`(hex)으로 전달하고, 아카이브 Digest
+  헤더는 §4.4 다운로드 응답에 단다.
+- `Link`: latest/successor/predecessor(**non-yanked 형제**로만 — yanked로 유도 금지).
+- yanked → **410**. `.json` 확장자는 try-raw-then-fallback으로 해석(`1.0.0-alpha.json` 같은 실제 버전 보존).
+- `Cache-Control: public, max-age=60`(yank로 410이 될 수 있어 immutable 금지).
+
+## §4.3 매니페스트
+
+- `?swift-version=X` → **정확히** `Package@swift-X.swift` 파일명 매칭 시 200(text/x-swift), 없으면 무버전
+  `Package.swift`로 **303**(best-match 아님). 파일명 토큰("4")과 선언 tools-version("4.0")은 다를 수
+  있으며 매칭은 **파일명** 기준.
+- 매니페스트는 PR2의 `ManifestDocument` **인라인 TEXT**라 객체 스토리지 없이 서빙한다. 발행 시
+  파일명 형식·tools-version↔파일명↔본문 일치를 강제(throwing init + ModelMiddleware + DB CHECK).
+- `Link rel="alternate"`(filename·swift-tools-version 속성). yanked → 410. `Cache-Control: max-age=60`.
+
+## §4.4 소스 아카이브
+
+- **프록시 스트리밍**(presigned-303 아님 — 무결성/yank/감사 seam을 레지스트리가 통제). Vapor
+  `managedAsyncStream`으로 버퍼링 없이 흘려보내며 클라이언트 중단이 업스트림으로 전파된다.
+- `.zip` 경로 suffix 자체가 표현 선택자라 **Accept 게이트(415) 없음**. `Digest: sha-256=<base64>`(저장
+  hex 변환, `resources[].checksum`과 동일 바이트, 200만), `Accept-Ranges: bytes`, `ETag`(checksum),
+  `Content-Disposition`.
+- **Range**(RFC 7233 단일 구간): closed/open-ended/suffix → 206 + `Content-Range`, 다중·malformed → 200
+  무시, 불만족 → **416**(+`Content-Range: bytes */{total}`, 본문 없음, problem+json 아님). overflow 안전.
+- yanked → 410. 스토어 길이와 기대치 불일치 시 under-run 대신 500. `Cache-Control: max-age=60`.
+- **스토리지 키는 클라이언트에 노출하지 않는다**(`SourceArchiveDescriptor`는 Encodable 아님).
+- ⚠️ 실제 S3/MinIO 스토리지 구현(`S3ArtifactStore`, Soto)·시드는 후속 PR에서 env-guard로 추가
+  (CI는 S3 없음 — 라우트는 주입형 `ArtifactStore` 스텁으로 검증).
+
+## §4.5 식별자
+
+- `GET /identifiers?url=<repo>` → `{identifiers: ["scope.name", ...]}`. `RepositoryURL` canonical로 정규화해
+  exact 매칭(2차 정규화기 없음 — `https://github.com/x/y`와 `…/y.git`·대문자 호스트 동일 매칭).
+- `url` 누락/빈 값 → **400**, 파싱 불가 → 400, 매칭 없음 → **404**. `Cache-Control: max-age=60`.
+
+## base URL / 보안
+
+- 절대 URL(`releases[v].url`, Link)은 라우트가 소유하는 base에서 구성한다. `REGISTRY_BASE_URL`은 startup에
+  **절대 http(s) origin**으로 검증(userinfo/경로/query/fragment 거부, 포트 범위, 운영은 https 강제).
+  미설정 시 운영은 **fail-closed**(스푸핑 가능한 Host로 절대 URL 미구성), 개발/테스트는 검증된 Host로 파생.
