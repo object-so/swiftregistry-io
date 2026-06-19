@@ -103,6 +103,23 @@ public struct FluentPackageQuery: PackageQuery {
         )
     }
 
+    // MARK: sourceArchive (§4.4 다운로드 디스크립터 — storageKey 포함, 와이어 비노출)
+
+    public func sourceArchive(scope rawScope: String, name rawName: String, version rawVersion: String) async throws -> SourceArchiveDescriptor {
+        let scope = try ReadParse.scope(rawScope)
+        let name = try ReadParse.name(rawName)
+        let version = try ReadParse.version(rawVersion)
+        let package = try await findPackage(scope: scope, name: name)
+        let release = try await findRelease(packageID: try package.requireID(), version: version)
+        guard let archive = try await Artifact.query(on: database)
+            .filter(\.$release.$id == release.requireID())
+            .filter(\.$kind == .sourceArchive)
+            .first() else {
+            throw RegistryReadError.artifactNotFound
+        }
+        return SourceArchiveDescriptor(storageKey: archive.storageKey, checksum: archive.checksum, byteSize: Int64(archive.byteSize))
+    }
+
     // MARK: findIdentifiers (reverse lookup)
 
     public func findIdentifiers(url raw: String) async throws -> IdentifiersResult {

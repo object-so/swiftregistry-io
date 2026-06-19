@@ -104,6 +104,26 @@ import RegistryTestSupport
         #expect(set.isYanked == true)
     }
 
+    // MARK: sourceArchive (§4.4 디스크립터)
+
+    @Test func sourceArchiveReturnsDescriptorWhenStorageKeyPresent() async throws {
+        let descriptor = try await query.sourceArchive(scope: "demo", name: "example", version: "1.0.0")
+        #expect(descriptor.storageKey == "demo/example/1.0.0/source-archive.zip")
+        #expect(descriptor.checksum == String(repeating: "a", count: 64))
+        #expect(descriptor.byteSize == 2048)
+        #expect(descriptor.sha256Base64 == Checksum.sha256HexToBase64(String(repeating: "a", count: 64)))
+    }
+
+    @Test func sourceArchiveThrowsWhenNoArtifact() async throws {
+        // 1.1.0은 sourceArchiveStorageKey 미설정 → artifactNotFound. 미존재 버전은 versionNotFound.
+        await #expect(throws: RegistryReadError.artifactNotFound) {
+            try await query.sourceArchive(scope: "demo", name: "example", version: "1.1.0")
+        }
+        await #expect(throws: RegistryReadError.versionNotFound) {
+            try await query.sourceArchive(scope: "demo", name: "example", version: "9.9.9")
+        }
+    }
+
     // MARK: findIdentifiers (reverse lookup)
 
     @Test func findIdentifiersMatchesCanonicalURL() async throws {

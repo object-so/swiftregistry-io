@@ -19,6 +19,7 @@ public enum ReadFixtures {
         releases: [
             .init(version: "1.0.0", isYanked: false, createdAt: timestamp(0),
                   sourceArchive: ArtifactDigest(sha256Hex: String(repeating: "a", count: 64), byteSize: 2048),
+                  sourceArchiveStorageKey: "demo/example/1.0.0/source-archive.zip",
                   manifests: [
                     .init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.7\nimport PackageDescription\n"),
                     .init(swiftToolsVersion: "4.0", filename: "Package@swift-4.swift", content: "// swift-tools-version:4.0\nimport PackageDescription\n"),

@@ -30,13 +30,17 @@ public struct InMemoryPackageQuery: PackageQuery {
         public let isYanked: Bool
         public let createdAt: Date
         public let sourceArchive: ArtifactDigest?
+        /// source_archive 객체 스토리지 키(있으면 §4.4 다운로드 가능; 없으면 `.artifactNotFound`).
+        public let sourceArchiveStorageKey: String?
         public let manifests: [ManifestDocFixture]
 
-        public init(version: String, isYanked: Bool, createdAt: Date, sourceArchive: ArtifactDigest?, manifests: [ManifestDocFixture]) {
+        public init(version: String, isYanked: Bool, createdAt: Date, sourceArchive: ArtifactDigest?,
+                    sourceArchiveStorageKey: String? = nil, manifests: [ManifestDocFixture]) {
             self.version = version
             self.isYanked = isYanked
             self.createdAt = createdAt
             self.sourceArchive = sourceArchive
+            self.sourceArchiveStorageKey = sourceArchiveStorageKey
             self.manifests = manifests
         }
     }
@@ -108,6 +112,18 @@ public struct InMemoryPackageQuery: PackageQuery {
             defaultManifest: ManifestContent(text: defaultDoc.content, filename: defaultDoc.filename),
             alternates: alternates
         )
+    }
+
+    public func sourceArchive(scope: String, name: String, version: String) async throws -> SourceArchiveDescriptor {
+        let scope = try ReadParse.scope(scope)
+        let name = try ReadParse.name(name)
+        let version = try ReadParse.version(version)
+        let package = try locate(scope, name)
+        let fixture = try release(in: package, version: version)   // throws .versionNotFound
+        guard let digest = fixture.sourceArchive, let storageKey = fixture.sourceArchiveStorageKey else {
+            throw RegistryReadError.artifactNotFound
+        }
+        return SourceArchiveDescriptor(storageKey: storageKey, checksum: digest.sha256Hex, byteSize: digest.byteSize)
     }
 
     public func findIdentifiers(url: String) async throws -> IdentifiersResult {
