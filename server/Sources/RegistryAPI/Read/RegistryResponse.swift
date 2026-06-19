@@ -28,6 +28,13 @@ enum RegistryResponseFactory {
         return encoder
     }
 
+    /// SE-0292 §4.2 `publishedAt` 직렬화용 ISO 8601 datetime(소수 초 포함, 예: `2023-02-16T04:00:00.000Z`).
+    static func iso8601String(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
     /// `Encodable` 값을 구체 `application/json` 본문으로 직렬화한 응답. `Content-Version`/`Vary`는
     /// 협상 미들웨어가 응답 경로에서 스탬프하므로 여기서 설정하지 않는다(Content-Length는 프레임워크가
     /// 버퍼 본문에서 채운다).
@@ -101,18 +108,21 @@ struct EmptyObject: Encodable {
     private enum EmptyCodingKey: CodingKey {}
 }
 
-/// `GET /{scope}/{name}/{version}` 최상위 본문. 키 순서 id → version → resources → metadata.
+/// `GET /{scope}/{name}/{version}` 최상위 본문(SE-0292 §4.2). `publishedAt`은 옵션(ISO 8601, nil이면
+/// 키 생략 — 합성 Encodable이 Optional을 encodeIfPresent로 직렬화).
 struct ReleaseMetadataBody: Encodable {
     let id: String
     let version: String
     let resources: [ReleaseResourceBody]
     let metadata: EmptyObject
+    let publishedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id
         case version
         case resources
         case metadata
+        case publishedAt
     }
 }
 

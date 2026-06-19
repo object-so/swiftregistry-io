@@ -104,10 +104,12 @@ final class RegistryAPITests: XCTestCase {
                 XCTAssertEqual(res.headers.first(name: .contentType), "application/json")
 
                 let json = try self.decodeJSON(res.body)
-                XCTAssertEqual(Set(json.keys), ["id", "version", "resources", "metadata"])
+                XCTAssertEqual(Set(json.keys), ["id", "version", "resources", "metadata", "publishedAt"])
                 XCTAssertEqual(json["id"] as? String, "demo.example")
                 XCTAssertEqual(json["version"] as? String, "1.0.0")
                 XCTAssertNotNil(json["metadata"] as? [String: Any])  // {} 빈 객체.
+                // publishedAt = 픽스처 created_at(ISO 8601).
+                XCTAssertEqual(json["publishedAt"] as? String, RegistryResponseFactory.iso8601String(ReadFixtures.timestamp(0)))
 
                 let resources = try XCTUnwrap(json["resources"] as? [[String: Any]])
                 let resource = try XCTUnwrap(resources.first)
@@ -167,6 +169,10 @@ final class RegistryAPITests: XCTestCase {
             "registry.swiftregistry.io", "ftp://registry.test", "", "/relative/path",
             "https://token@registry.test", "https://registry.test/base", "https://registry.test?x=1",
             "https://registry.test#frag",
+            // percent-decode 후 host에 CRLF가 들어가는 값(헤더 인젝션) 거부.
+            "https://registry.test%0d%0a.evil",
+            // 범위 밖 포트 거부.
+            "https://registry.test:99999", "https://registry.test:0",
         ] {
             XCTAssertThrowsError(try RegistryBaseURL.validated(bad), "should reject '\(bad)'")
         }

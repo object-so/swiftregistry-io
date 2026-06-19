@@ -53,11 +53,16 @@ enum RegistryBaseURL {
     static func validated(_ raw: String) throws -> String {
         guard let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty,
+              // host는 Foundation이 percent-decode하므로(예: `%0d%0a` → CRLF) reg-name 안전성을 강제한다.
+              let host = url.host, RegistryURLBuilder.isSafeHost(host),
               // origin만 허용: userinfo(자격증명 누출)·query·fragment·경로 금지.
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.path.isEmpty || url.path == "/" else {
-            throw RegistryBaseURLError.invalid(raw)
+            throw RegistryBaseURLError.invalid
+        }
+        // 포트가 있으면 유효 TCP 범위여야 한다(예: `:99999`가 URL/Link에 그대로 붙는 것 방지).
+        if let port = url.port, !(1...65535).contains(port) {
+            throw RegistryBaseURLError.invalid
         }
         // 검증된 컴포넌트로 origin을 재구성한다(끝 슬래시/경로 제거).
         var origin = "\(scheme)://\(host)"
@@ -66,14 +71,12 @@ enum RegistryBaseURL {
     }
 }
 
-/// ``RegistryBaseURL`` 검증 실패 사유.
+/// ``RegistryBaseURL`` 검증 실패 사유. **원시 값을 메시지에 담지 않는다** — 거부 사유에 userinfo/토큰이
+/// 들어 있을 수 있고 startup 실패는 프로세스/CI 로그에 남으므로 자격증명 누출을 막는다.
 enum RegistryBaseURLError: Error, CustomStringConvertible {
-    case invalid(String)
+    case invalid
     var description: String {
-        switch self {
-        case .invalid(let raw):
-            return "REGISTRY_BASE_URL '\(raw)'은 절대 http(s) origin(예: https://registry.example.com)이어야 합니다."
-        }
+        "REGISTRY_BASE_URL은 절대 http(s) origin(예: https://registry.example.com — userinfo·경로·query·fragment 불가, 유효 포트)이어야 합니다."
     }
 }
 

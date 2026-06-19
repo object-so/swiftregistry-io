@@ -111,7 +111,9 @@ struct PackageController: RouteCollection {
             id: detail.id.value,
             version: versionString,
             resources: detail.resources.map(ReleaseResourceBody.init),
-            metadata: EmptyObject()
+            metadata: EmptyObject(),
+            // SE-0292 §4.2 publishedAt(ISO 8601). 레지스트리가 기록한 발행 시각(Release.created_at). 없으면 생략.
+            publishedAt: detail.publishedAt.map(RegistryResponseFactory.iso8601String)
         )
         let response = try RegistryResponseFactory.json(body)
 
