@@ -45,8 +45,9 @@ func routes(_ app: Application) throws {
             checks["redis"] = "skipped"
         }
 
-        // S3: **구성된 아티팩트 스토어**가 있으면 실제 준비 점검(headBucket — 버킷/자격증명/리전 검증).
-        // S3_ENDPOINT 유무가 아니라 스토어 구성 여부로 게이트한다(네이티브 AWS는 endpoint가 비어 있음).
+        // S3: **구성된 아티팩트 스토어**가 있으면 실제 준비 점검(object-level headObject — 자격증명/엔드포인트/
+        // 리전 검증, 최소권한 IAM 호환). S3_ENDPOINT 유무가 아니라 스토어 구성 여부로 게이트한다(네이티브 AWS는
+        // endpoint가 비어 있음).
         if let store = req.artifactStore {
             do {
                 try await store.checkReady()

@@ -10,8 +10,8 @@ public protocol ArtifactStore: Sendable {
     /// - Throws: 객체 부재/접근 실패 시 ``ArtifactStoreError``.
     func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject
 
-    /// 스토리지 준비 상태 점검(`/readyz`). 버킷·자격증명·리전이 잘못됐으면 throw 한다. 기본 구현은
-    /// no-op(인메모리 스텁); 운영 S3 구현이 실제 점검(headBucket)을 한다.
+    /// 스토리지 준비 상태 점검(`/readyz`). 자격증명·엔드포인트·리전이 잘못됐으면 throw 한다. 기본 구현은
+    /// no-op(인메모리 스텁); 운영 S3 구현이 object-level 점검(headObject)을 한다.
     func checkReady() async throws
 }
 
