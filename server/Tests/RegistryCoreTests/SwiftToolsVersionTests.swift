@@ -32,6 +32,10 @@ import Testing
         #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "import PackageDescription\n") == nil)
         // 줄 중간 등장은 디렉티브가 아니다(앵커링).
         #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "import X // swift-tools-version:5.9\n") == nil)
+        // 토큰 뒤 잘못된 접미사는 거부(구분자 EOL·공백·`;`만 허용).
+        #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "// swift-tools-version:5.9abc\n") == nil)
+        #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "// swift-tools-version:5.9;\n") == "5.9")
+        #expect(SwiftToolsVersion.declaredToken(inFirstLineOf: "// swift-tools-version:5.9 \n") == "5.9")
     }
 
     @Test func parsesFilenameTokenAllowingBareMajor() {

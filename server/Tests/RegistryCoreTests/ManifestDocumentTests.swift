@@ -83,6 +83,18 @@ import Testing
         }
     }
 
+    @Test func validateInvariantsEnforcesBoundaryForBypassPaths() {
+        // 빈 init() + 필드 대입/bulk import 우회 시에도 저장 경계(ManifestDocumentMiddleware)가 호출하는
+        // 동일 검증: 선언 "5.9"인데 파일명 토큰 "6"이면 거부(미들웨어가 이 검증을 수행).
+        #expect(throws: ManifestDocumentError.filenameVersionMismatch(filename: "Package@swift-6.swift", declared: "5.9")) {
+            try ManifestDocument.validateInvariants(swiftToolsVersion: "5.9", filename: "Package@swift-6.swift", content: "// swift-tools-version:5.9\n", isDefault: false)
+        }
+        // 정합 케이스는 통과.
+        #expect(throws: Never.self) {
+            try ManifestDocument.validateInvariants(swiftToolsVersion: "5.9", filename: "Package@swift-5.9.swift", content: "// swift-tools-version:5.9\n", isDefault: false)
+        }
+    }
+
     @Test func rejectsMissingOrUnparseableToolsDirective() {
         // 버전별인데 본문 첫 줄에 디렉티브 없음 → 거부.
         #expect(throws: ManifestDocumentError.missingToolsDirective) {

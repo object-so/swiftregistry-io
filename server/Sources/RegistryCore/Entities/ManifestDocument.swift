@@ -56,6 +56,18 @@ public final class ManifestDocument: Model, @unchecked Sendable {
         content: String,
         isDefault: Bool
     ) throws {
+        try Self.validateInvariants(swiftToolsVersion: swiftToolsVersion, filename: filename, content: content, isDefault: isDefault)
+        self.id = id
+        self.$release.id = releaseID
+        self.swiftToolsVersion = swiftToolsVersion
+        self.filename = filename
+        self.content = content
+        self.isDefault = isDefault
+    }
+
+    /// 매니페스트 문서 불변식을 검증한다(throwing init과 ``ManifestDocumentMiddleware``가 공유 — 빈
+    /// `init()` + 필드 대입/bulk import 경로에서도 영속 경계에서 동일 불변식이 강제된다). 순수 검증.
+    static func validateInvariants(swiftToolsVersion: String?, filename: String, content: String, isDefault: Bool) throws {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ManifestDocumentError.emptyContent
         }
@@ -64,7 +76,7 @@ public final class ManifestDocument: Model, @unchecked Sendable {
         }
         // 파일명은 SwiftPM이 인식하는 형식만 허용한다(SE-0292 §4.3): 기본은 정확히 "Package.swift",
         // 버전별은 "Package@swift-<digits[.digits...]>.swift".
-        guard Self.isRecognizedFilename(filename, isDefault: isDefault) else {
+        guard isRecognizedFilename(filename, isDefault: isDefault) else {
             throw ManifestDocumentError.invalidFilename(filename)
         }
         if let declared = swiftToolsVersion {
@@ -89,12 +101,6 @@ public final class ManifestDocument: Model, @unchecked Sendable {
                 throw ManifestDocumentError.filenameVersionMismatch(filename: filename, declared: declared)
             }
         }
-        self.id = id
-        self.$release.id = releaseID
-        self.swiftToolsVersion = swiftToolsVersion
-        self.filename = filename
-        self.content = content
-        self.isDefault = isDefault
     }
 
     /// SwiftPM이 인식하는 매니페스트 파일명인지: 기본은 "Package.swift", 버전별은
@@ -178,6 +184,23 @@ public struct CreateManifestDocument: AsyncMigration {
 
     public func revert(on database: any Database) async throws {
         try await database.schema(ManifestDocument.schema).delete()
+    }
+}
+
+/// 모든 Fluent 저장 경로에서 매니페스트 불변식(파일명 형식·tools-version↔파일명↔본문 일치)을
+/// 강제하는 미들웨어. 빈 `init()` + 필드 대입/bulk import로 비정합 매니페스트가 저장돼 잘못된 호환성을
+/// 광고하는 것을 막는다(SQL 직접 삽입은 우회 — 다른 미들웨어 불변식과 동일한 경계).
+public struct ManifestDocumentMiddleware: AsyncModelMiddleware {
+    public init() {}
+
+    public func create(model: ManifestDocument, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        try ManifestDocument.validateInvariants(swiftToolsVersion: model.swiftToolsVersion, filename: model.filename, content: model.content, isDefault: model.isDefault)
+        try await next.create(model, on: db)
+    }
+
+    public func update(model: ManifestDocument, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        try ManifestDocument.validateInvariants(swiftToolsVersion: model.swiftToolsVersion, filename: model.filename, content: model.content, isDefault: model.isDefault)
+        try await next.update(model, on: db)
     }
 }
 

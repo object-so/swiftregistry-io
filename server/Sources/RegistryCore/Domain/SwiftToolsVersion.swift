@@ -60,7 +60,11 @@ public struct SwiftToolsVersion: Hashable, Sendable, Comparable, CustomStringCon
         guard rest.first == ":" else { return nil }
         rest = rest.dropFirst().drop { $0 == " " || $0 == "\t" }
         let token = rest.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
-        return token.isEmpty ? nil : String(token)
+        guard !token.isEmpty else { return nil }
+        // 토큰 뒤에는 유효 구분자만 와야 한다(EOL·공백·`;`). `5.9abc` 같은 오타는 거부.
+        let after = rest.dropFirst(token.count)
+        guard after.isEmpty || after.first == " " || after.first == "\t" || after.first == ";" else { return nil }
+        return String(token)
     }
 
     /// 파일명 토큰(`Package@swift-<token>.swift`의 `<token>`)을 비교용 버전으로 파싱한다. 파일명에서는
