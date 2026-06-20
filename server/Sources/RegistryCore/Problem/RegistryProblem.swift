@@ -31,6 +31,14 @@ public struct RegistryProblem: Codable, Sendable, Equatable {
         .init(title: "Bad Request", status: 400, detail: detail, instance: instance)
     }
 
+    public static func unauthorized(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Unauthorized", status: 401, detail: detail, instance: instance)
+    }
+
+    public static func forbidden(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Forbidden", status: 403, detail: detail, instance: instance)
+    }
+
     public static func notFound(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
         .init(title: "Not Found", status: 404, detail: detail, instance: instance)
     }
