@@ -42,6 +42,23 @@ struct S3ArtifactStore: ArtifactStore {
         return ArtifactObject(stream: ArtifactByteStream(output.body), byteCount: byteCount)
     }
 
+    /// 아티팩트 바이트를 저장한다. 콘텐츠 주소 키라 같은 키는 같은 바이트 → 멱등·불변(타입 doc 참고).
+    /// Soto 오류는 로깅하고 클라이언트에는 일반 storageUnavailable(500)만 노출한다(원 오류·요청 컨텍스트 비노출).
+    func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {
+        let request = S3.PutObjectRequest(
+            body: .init(buffer: ByteBuffer(bytes: bytes)),
+            bucket: bucket,
+            contentType: contentType,
+            key: storageKey
+        )
+        do {
+            _ = try await s3.putObject(request)
+        } catch {
+            logger.error("S3 putObject 실패 (bucket=\(bucket) key=\(storageKey)): \(String(reflecting: error))")
+            throw ArtifactStoreError.storageUnavailable
+        }
+    }
+
     /// readyz 준비 점검용 probe key(항상 부재 기대). object-level HEAD라 bucket-level `headBucket`보다 적은
     /// 권한으로 충분하다(GetObject+ListBucket이면 부재 키가 404로 와서 도달성·자격증명을 검증).
     static let readinessProbeKey = ".readyz-probe"

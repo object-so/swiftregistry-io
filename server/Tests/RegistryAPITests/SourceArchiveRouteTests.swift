@@ -29,6 +29,9 @@ final class SourceArchiveRouteTests: XCTestCase {
             buffer.writeBytes(slice)
             return ArtifactObject(stream: ArtifactByteStream(buffers: [buffer]), byteCount: Int64(slice.count))
         }
+
+        // 읽기 라우트 픽스처라 쓰기는 사용하지 않는다(발행 경로 테스트는 InMemoryArtifactStore를 쓴다).
+        func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {}
     }
 
     private func withArchive(
@@ -97,6 +100,7 @@ final class SourceArchiveRouteTests: XCTestCase {
                 buffer.writeBytes([UInt8](repeating: 0, count: 10))
                 return ArtifactObject(stream: ArtifactByteStream(buffers: [buffer]), byteCount: 10)   // descriptor는 2048
             }
+            func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {}
         }
         try await withArchive(store: WrongCountStore()) { app in
             try await app.test(.GET, "demo/example/1.0.0.zip") { res async in

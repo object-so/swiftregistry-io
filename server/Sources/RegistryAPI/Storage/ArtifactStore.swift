@@ -10,6 +10,14 @@ public protocol ArtifactStore: Sendable {
     /// - Throws: 객체 부재/접근 실패 시 ``ArtifactStoreError``.
     func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject
 
+    /// 아티팩트 바이트를 객체 스토리지에 저장한다(발행 경로). 레지스트리는 **콘텐츠 주소** storageKey(키에
+    /// SHA-256을 포함)를 쓰므로 같은 키는 항상 같은 바이트를 담아 put이 **멱등·불변**이다(다른 콘텐츠 = 다른
+    /// 키). 버전 단위 유일성(409)은 DB unique 제약이 강제하며, 객체 스토리지 수준 write-once(If-None-Match)는
+    /// 콘텐츠 주소 키의 멱등 재시도(at-least-once 전달)를 거부하므로 쓰지 않는다. 발행 경로는 **검증을 통과한**
+    /// 바이트만 넘긴다.
+    /// - Throws: 스토리지 실패 시 ``ArtifactStoreError/storageUnavailable``(원 오류는 로깅, 클라이언트 비노출).
+    func put(storageKey: String, bytes: [UInt8], contentType: String) async throws
+
     /// 스토리지 준비 상태 점검(`/readyz`). 자격증명·엔드포인트·리전이 잘못됐으면 throw 한다. 기본 구현은
     /// no-op(인메모리 스텁); 운영 S3 구현이 object-level 점검(headObject)을 한다.
     func checkReady() async throws

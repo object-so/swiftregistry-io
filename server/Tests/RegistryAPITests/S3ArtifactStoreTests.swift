@@ -55,10 +55,10 @@ final class S3ArtifactStoreTests: XCTestCase {
 
         let key = "test/s3-artifact-store-roundtrip.bin"
         let payload = (0..<200).flatMap { _ in [UInt8](repeating: UInt8(ascii: "Z"), count: 16) }   // 3200 bytes
-        var buffer = ByteBuffer(); buffer.writeBytes(payload)
-        _ = try await s3.putObject(.init(body: .init(buffer: buffer), bucket: config.bucket, key: key))
 
         let store = S3ArtifactStore(s3: s3, bucket: config.bucket, logger: Logger(label: "test.s3"))
+        // 실 S3 put 경로(발행 저장)를 행사한다 — 이후 open으로 되읽어 라운드트립을 검증한다.
+        try await store.put(storageKey: key, bytes: payload, contentType: "application/zip")
 
         // 전체 다운로드.
         let full = try await store.open(storageKey: key, range: nil)
