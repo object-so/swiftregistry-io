@@ -29,6 +29,12 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
     ],
     targets: [
+        // 시스템 zlib(<zlib.h>)을 Swift로 노출하는 얇은 C 셈. ZIP deflate(method 8) 엔트리의 raw-inflate에
+        // 쓴다(매크로 inflateInit2를 함수로 감쌈). 런타임 라이브러리(-lz)에 링크. RegistryAPI만 의존.
+        .target(
+            name: "CZlib",
+            linkerSettings: [.linkedLibrary("z")]
+        ),
         // 도메인 + 영속 계층. Vapor(웹 프레임워크) 비의존이되, 엔티티/마이그레이션 정의를 위해
         // FluentKit(ORM)에는 의존한다.
         .target(
@@ -44,6 +50,7 @@ let package = Package(
             name: "RegistryAPI",
             dependencies: [
                 "RegistryCore",
+                "CZlib",
                 .product(name: "Vapor", package: "vapor"),
                 .product(name: "Fluent", package: "fluent"),
                 .product(name: "FluentPostgresDriver", package: "fluent-postgres-driver"),
