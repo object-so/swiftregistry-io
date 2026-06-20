@@ -67,7 +67,7 @@ public struct ZipDirectory: Sendable {
 /// deflate 스트림을 푸는 클로저. **계약**: 누적 출력이 `maxOutputBytes`를 초과하는 순간 즉시 중단·throw 한다
 /// (전부 푼 뒤 반환 금지 — streaming hard cap). RegistryCore는 압축 해제 구현을 두지 않으므로(zlib는
 /// RegistryAPI), 검증기·추출기가 이 클로저를 주입받아 deflate 엔트리를 풀어 size/CRC를 검증한다.
-public typealias ZipInflate = (_ deflated: ArraySlice<UInt8>, _ maxOutputBytes: Int) throws -> [UInt8]
+public typealias ZipInflate = @Sendable (_ deflated: ArraySlice<UInt8>, _ maxOutputBytes: Int) throws -> [UInt8]
 
 /// 신뢰할 수 없는 zip 바이트에서 중앙 디렉터리 엔트리를 읽는다(무압축해제, 전수 bounds-check).
 public enum ZipReader {
