@@ -8,10 +8,14 @@ import SotoS3
 /// (Range는 스토리지에 그대로 위임). MinIO는 커스텀 endpoint면 path-style이 자동(s3ForceVirtualHost
 /// 미설정)이므로 별도 옵션이 필요 없다. `AWSClient` 수명은 ``Application``이 소유·shutdown한다.
 ///
-/// **IAM 요구사항**: 런타임 역할은 아티팩트 버킷에 `s3:GetObject`(read) **와 `s3:ListBucket`** 이 필요하다.
-/// ListBucket이 있어야 **부재 객체가 403이 아니라 404(NoSuchKey)** 로 와서 "객체 부재(404)"와 "자격증명/
-/// 정책 오류(403)"를 구분할 수 있다(ListBucket 없으면 S3는 부재 키에도 존재은닉용 403을 반환). 이 구분은
-/// `open`(404→artifactNotFound, 그 외→500)과 `checkReady`(404→ready, 403→down) 모두의 정확성에 필요하다.
+/// **IAM 요구사항**: 런타임 역할은 아티팩트 버킷에 `s3:GetObject`(read), `s3:PutObject`(발행 write), **그리고
+/// `s3:ListBucket`** 이 필요하다. ListBucket이 있어야 **부재 객체가 403이 아니라 404(NoSuchKey)** 로 와서
+/// "객체 부재(404)"와 "자격증명/정책 오류(403)"를 구분할 수 있다(ListBucket 없으면 S3는 부재 키에도
+/// 존재은닉용 403을 반환). 이 구분은 `open`(404→artifactNotFound, 그 외→500)과 `checkReady`(404→ready,
+/// 403→down) 모두의 정확성에 필요하다. **PutObject가 누락되면** `put`(발행)이 AccessDenied →
+/// storageUnavailable(500)로 실패하지만, `/readyz`는 GetObject만 검증하므로 green으로 남는다 — S3는
+/// 비파괴적 PutObject 권한 점검을 제공하지 않아(probe 객체를 실제로 써야 함) readyz가 write 권한을 확인할
+/// 수 없으므로, 프로비저닝에서 PutObject를 반드시 부여해야 한다.
 struct S3ArtifactStore: ArtifactStore {
     let s3: S3
     let bucket: String
@@ -40,6 +44,23 @@ struct S3ArtifactStore: ArtifactStore {
         // Soto의 `AWSHTTPBody`(AsyncSequence<ByteBuffer>)를 **직접** 감싼다(펌프 Task/무한 버퍼 없음) —
         // 소비자가 한 청크씩 끌어와 자연 백프레셔를 유지하고, 소비 task 취소가 getObject로 전파된다.
         return ArtifactObject(stream: ArtifactByteStream(output.body), byteCount: byteCount)
+    }
+
+    /// 아티팩트 바이트를 저장한다. 콘텐츠 주소 키라 같은 키는 같은 바이트 → 멱등·불변(타입 doc 참고).
+    /// Soto 오류는 로깅하고 클라이언트에는 일반 storageUnavailable(500)만 노출한다(원 오류·요청 컨텍스트 비노출).
+    func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {
+        let request = S3.PutObjectRequest(
+            body: .init(buffer: ByteBuffer(bytes: bytes)),
+            bucket: bucket,
+            contentType: contentType,
+            key: storageKey
+        )
+        do {
+            _ = try await s3.putObject(request)
+        } catch {
+            logger.error("S3 putObject 실패 (bucket=\(bucket) key=\(storageKey)): \(String(reflecting: error))")
+            throw ArtifactStoreError.storageUnavailable
+        }
     }
 
     /// readyz 준비 점검용 probe key(항상 부재 기대). object-level HEAD라 bucket-level `headBucket`보다 적은
