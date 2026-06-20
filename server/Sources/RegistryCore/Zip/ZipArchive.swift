@@ -1,10 +1,11 @@
 import Foundation
 
 /// 압축 없는(stored) 최소 ZIP 아카이브를 **결정론적**으로 생성한다(고정 콘텐츠 → 동일 바이트·동일
-/// 체크섬). 타임스탬프는 0으로 고정한다. 데모 소스 아카이브 시드용(외부 의존성 없음).
-enum ZipArchive {
+/// 체크섬). 타임스탬프는 0으로 고정한다. 데모 소스 아카이브 시드 + publish 검증/추출 테스트 픽스처용
+/// (외부 의존성 없음). ``ZipReader``가 같은 포맷을 역으로 읽어 round-trip 테스트가 가능하다.
+public enum ZipArchive {
     /// `files`(경로, 내용)를 담은 zip 바이트를 만든다. 모두 store(method 0), 시간/날짜 0.
-    static func make(files: [(name: String, content: [UInt8])]) -> [UInt8] {
+    public static func make(files: [(name: String, content: [UInt8])]) -> [UInt8] {
         var output: [UInt8] = []
         var central: [UInt8] = []
 
@@ -52,7 +53,7 @@ enum ZipArchive {
     }
 }
 
-/// CRC-32(IEEE, 다항식 0xEDB88320) — zip 엔트리 체크섬용.
+/// CRC-32(IEEE, 다항식 0xEDB88320) — zip 엔트리 체크섬용. 검증기가 stored 엔트리 무결성을 확인한다.
 enum CRC32 {
     private static let table: [UInt32] = (0..<256).map { index in
         var c = UInt32(index)
@@ -60,7 +61,8 @@ enum CRC32 {
         return c
     }
 
-    static func checksum(_ bytes: [UInt8]) -> UInt32 {
+    /// 임의의 `UInt8` 시퀀스(배열/ArraySlice 등)의 CRC-32. 슬라이스 복사 없이 계산한다.
+    static func checksum<S: Sequence>(_ bytes: S) -> UInt32 where S.Element == UInt8 {
         var crc: UInt32 = 0xFFFF_FFFF
         for byte in bytes { crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8) }
         return crc ^ 0xFFFF_FFFF
