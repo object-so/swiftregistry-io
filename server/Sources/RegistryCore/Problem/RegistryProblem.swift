@@ -47,8 +47,18 @@ public struct RegistryProblem: Codable, Sendable, Equatable {
         .init(title: "Not Acceptable", status: 406, detail: detail, instance: instance)
     }
 
+    /// 발행 충돌 — 같은 (scope, name, version)이 이미 존재(불변 아티팩트 재발행 금지).
+    public static func conflict(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Conflict", status: 409, detail: detail, instance: instance)
+    }
+
     public static func gone(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
         .init(title: "Gone", status: 410, detail: detail, instance: instance)
+    }
+
+    /// 업로드가 한도를 초과(아카이브/비압축 총량/파일 수/압축비 — zip-bomb·과대 업로드 차단).
+    public static func payloadTooLarge(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Payload Too Large", status: 413, detail: detail, instance: instance)
     }
 
     public static func unsupportedMediaType(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
@@ -57,6 +67,11 @@ public struct RegistryProblem: Codable, Sendable, Equatable {
 
     public static func rangeNotSatisfiable(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
         .init(title: "Range Not Satisfiable", status: 416, detail: detail, instance: instance)
+    }
+
+    /// 입력이 구조적으로 유효하지 않음(손상 ZIP·Zip Slip·심볼릭 링크·암호화·Package.swift 누락/형식오류 등).
+    public static func unprocessableEntity(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Unprocessable Entity", status: 422, detail: detail, instance: instance)
     }
 
     /// 내부 정보를 노출하지 않는 일반 500.
