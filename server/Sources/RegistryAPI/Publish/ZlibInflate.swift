@@ -11,6 +11,7 @@ enum ZlibInflate {
         case initFailed(Int32)
         case corrupt(Int32)      // Z_DATA_ERROR/Z_NEED_DICT/Z_MEM_ERROR/Z_STREAM_ERROR
         case truncated           // 입력이 소진됐는데 스트림 끝(Z_STREAM_END)에 도달하지 못함
+        case trailingBytes       // 스트림 끝 이후에도 입력이 남음(선언 compressedSize 안의 잉여/위변조 바이트)
         case outputCapExceeded   // 누적 출력이 maxOutputBytes 초과(zip-bomb 차단)
     }
 
@@ -59,7 +60,13 @@ enum ZlibInflate {
                     }
                     output.append(contentsOf: chunk[0..<produced])
                 }
-                if status == Z_STREAM_END { return output }
+                if status == Z_STREAM_END {
+                    // 선언된 compressedSize 전체가 소비돼야 한다. 스트림 종료 후 입력이 남았다면 — 선언 길이
+                    // 안에 숨겨진 trailing 바이트 — 모호·위변조로 간주해 거부한다(엄격 파싱; 호출자는 size/CRC만
+                    // 검증하므로 이 잉여 바이트가 그냥 저장·서빙되는 것을 막는다).
+                    guard stream.avail_in == 0 else { throw InflateError.trailingBytes }
+                    return output
+                }
                 // 산출이 없고(진전 없음) 입력이 소진됐거나 버퍼 한계에 막힘 → 잘린 스트림.
                 if produced == 0 && (stream.avail_in == 0 || status == Z_BUF_ERROR) {
                     throw InflateError.truncated

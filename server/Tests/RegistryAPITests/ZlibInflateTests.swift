@@ -69,6 +69,15 @@ final class ZlibInflateTests: XCTestCase {
         XCTAssertEqual(try ZlibInflate.inflateRaw([][...], maxOutputBytes: 100), [])
     }
 
+    func testTrailingBytesAfterStreamRejected() {
+        // 유효한 raw-deflate 뒤에 잉여 바이트가 붙으면(선언 compressedSize 안에 숨김) 거부해야 한다
+        // (Z_STREAM_END인데 avail_in>0 — 위변조/모호 아카이브 차단).
+        let withTrailer = bytes(fix1Deflate) + [0x00, 0x42, 0xFF]
+        XCTAssertThrowsError(try ZlibInflate.inflateRaw(withTrailer[...], maxOutputBytes: 4096)) { error in
+            XCTAssertEqual(error as? ZlibInflate.InflateError, .trailingBytes)
+        }
+    }
+
     // 통합: 실제 DEFLATED ZIP을 검증기 + 추출기에 ZlibInflate를 주입해 매니페스트를 복원한다(end-to-end 시임).
     private let fix3Zip = "UEsDBBQAAAAIAAAAIQAGl3B/UAAAAFoAAAATAAAATXlQa2cvUGFja2FnZS5zd2lmdNPXVyguz0wr0S3Jz88p1i1LLSrOzM+zMtWz5MrMLcgvKlEISEzOTkxPdUktTi7KLCgBynLlpJYoFECEFWxhCjTyEnNTrRSUfCsDstOVNLkAUEsDBBQAAAAIAAAAIQCLBqwwUQAAAFsAAAAeAAAATXlQa2cvUGFja2FnZUBzd2lmdC01LjEwLnN3aWZ009dXKC7PTCvRLcnPzynWLUstKs7Mz7My1TM04MrMLcgvKlEISEzOTkxPdUktTi7KLCgBSnPlpJYoFECEFWxhCjTyEnNTrRSUfCsDstOVNLkAUEsDBBQAAAAIAAAAIQA9qTadGQAAABcAAAAfAAAATXlQa2cvU291cmNlcy9NeVBrZy9NeVBrZy5zd2lmdCsoTcrJTFbISS1RSMwrLk8tUrBVMDHiAgBQSwECFAMUAAAACAAAACEABpdwf1AAAABaAAAAEwAAAAAAAAAAAAAApIEAAAAATXlQa2cvUGFja2FnZS5zd2lmdFBLAQIUAxQAAAAIAAAAIQCLBqwwUQAAAFsAAAAeAAAAAAAAAAAAAACkgYEAAABNeVBrZy9QYWNrYWdlQHN3aWZ0LTUuMTAuc3dpZnRQSwECFAMUAAAACAAAACEAPak2nRkAAAAXAAAAHwAAAAAAAAAAAAAApIEOAQAATXlQa2cvU291cmNlcy9NeVBrZy9NeVBrZy5zd2lmdFBLBQYAAAAAAwADANoAAABkAQAAAAA="
 
