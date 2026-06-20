@@ -8,10 +8,14 @@ import SotoS3
 /// (Range는 스토리지에 그대로 위임). MinIO는 커스텀 endpoint면 path-style이 자동(s3ForceVirtualHost
 /// 미설정)이므로 별도 옵션이 필요 없다. `AWSClient` 수명은 ``Application``이 소유·shutdown한다.
 ///
-/// **IAM 요구사항**: 런타임 역할은 아티팩트 버킷에 `s3:GetObject`(read) **와 `s3:ListBucket`** 이 필요하다.
-/// ListBucket이 있어야 **부재 객체가 403이 아니라 404(NoSuchKey)** 로 와서 "객체 부재(404)"와 "자격증명/
-/// 정책 오류(403)"를 구분할 수 있다(ListBucket 없으면 S3는 부재 키에도 존재은닉용 403을 반환). 이 구분은
-/// `open`(404→artifactNotFound, 그 외→500)과 `checkReady`(404→ready, 403→down) 모두의 정확성에 필요하다.
+/// **IAM 요구사항**: 런타임 역할은 아티팩트 버킷에 `s3:GetObject`(read), `s3:PutObject`(발행 write), **그리고
+/// `s3:ListBucket`** 이 필요하다. ListBucket이 있어야 **부재 객체가 403이 아니라 404(NoSuchKey)** 로 와서
+/// "객체 부재(404)"와 "자격증명/정책 오류(403)"를 구분할 수 있다(ListBucket 없으면 S3는 부재 키에도
+/// 존재은닉용 403을 반환). 이 구분은 `open`(404→artifactNotFound, 그 외→500)과 `checkReady`(404→ready,
+/// 403→down) 모두의 정확성에 필요하다. **PutObject가 누락되면** `put`(발행)이 AccessDenied →
+/// storageUnavailable(500)로 실패하지만, `/readyz`는 GetObject만 검증하므로 green으로 남는다 — S3는
+/// 비파괴적 PutObject 권한 점검을 제공하지 않아(probe 객체를 실제로 써야 함) readyz가 write 권한을 확인할
+/// 수 없으므로, 프로비저닝에서 PutObject를 반드시 부여해야 한다.
 struct S3ArtifactStore: ArtifactStore {
     let s3: S3
     let bucket: String
