@@ -24,8 +24,10 @@ enum ZlibInflate {
     /// ``InflateError/outputCapExceeded``를 던진다(전부 푼 뒤 비교하지 않는다 — OOM 방지).
     static func inflateRaw(_ deflated: ArraySlice<UInt8>, maxOutputBytes: Int) throws -> [UInt8] {
         guard maxOutputBytes >= 0 else { throw InflateError.outputCapExceeded }
-        // 빈 입력 = 빈 산출(빈 파일). zlib에 빈 입력을 흘리면 Z_BUF_ERROR가 나므로 단락한다.
-        if deflated.isEmpty { return [] }
+        // 빈 입력 = deflate 엔트리에 압축 페이로드가 없음. 유효한 raw-deflate는 최소한 종료 블록 마커를
+        // 가지므로(빈 콘텐츠도 비-0 스트림) 빈 페이로드는 잘린/손상으로 거부한다 — 빈 파일은 stored(method 0)
+        // 로 저장되며 이 inflate 경로로 오지 않는다(일부 ZIP 추출기가 거부하는 아카이브의 저장·서빙 방지).
+        guard !deflated.isEmpty else { throw InflateError.truncated }
 
         var stream = z_stream()
         let initStatus = czlib_inflateInit_raw(&stream)

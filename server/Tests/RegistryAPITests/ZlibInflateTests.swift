@@ -65,8 +65,12 @@ final class ZlibInflateTests: XCTestCase {
         XCTAssertThrowsError(try ZlibInflate.inflateRaw(truncated[...], maxOutputBytes: 4096))
     }
 
-    func testEmptyInputYieldsEmpty() throws {
-        XCTAssertEqual(try ZlibInflate.inflateRaw([][...], maxOutputBytes: 100), [])
+    func testEmptyDeflatePayloadRejected() {
+        // 빈 raw-deflate 페이로드는 종료 블록 마커가 없어 유효하지 않다 → 거부(빈 파일은 stored로 저장되며
+        // 이 경로로 오지 않는다). 일부 ZIP 추출기가 거부하는 아카이브를 저장·서빙하지 않도록.
+        XCTAssertThrowsError(try ZlibInflate.inflateRaw([][...], maxOutputBytes: 100)) { error in
+            XCTAssertEqual(error as? ZlibInflate.InflateError, .truncated)
+        }
     }
 
     func testTrailingBytesAfterStreamRejected() {
