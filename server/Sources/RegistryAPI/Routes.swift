@@ -73,4 +73,7 @@ func routes(_ app: Application) throws {
     try registry.register(collection: PackageController())
     try registry.register(collection: ManifestController())
     try registry.register(collection: IdentifiersController())
+    // SE-0391 발행: PUT /{scope}/{name}/{version}. GET(메타데이터)과 같은 경로지만 메서드로 구분된다.
+    // AuthGuard(write)는 컬렉션 boot 안에서 라우트별로 적용한다.
+    try registry.register(collection: PublishController())
 }

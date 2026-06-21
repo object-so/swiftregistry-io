@@ -1,0 +1,57 @@
+import RegistryCore
+
+/// 발행 좌표 — 라우트 경로 `{scope}/{name}/{version}`를 검증한 값 타입(정규형).
+public struct PublishCoordinates: Sendable, Equatable {
+    public let scope: Scope
+    public let name: PackageName
+    public let version: SemanticVersion
+
+    public init(scope: Scope, name: PackageName, version: SemanticVersion) {
+        self.scope = scope
+        self.name = name
+        self.version = version
+    }
+}
+
+/// 검증·스토리지 저장을 마친 발행을 영속 계층에 넘기는 입력. 아카이브 바이트는 이미 객체 스토리지에
+/// (콘텐츠 주소 키로) put된 상태이며, 여기에는 무결성 메타데이터와 추출된 매니페스트만 담는다.
+public struct PublishInput: Sendable {
+    public let coordinates: PublishCoordinates
+    /// 발행 주체(감사 actor·조직 소유 판정용). 시크릿/평문 토큰을 담지 않는다.
+    public let identity: PublishIdentity
+    /// 소스 아카이브 SHA-256(소문자 hex).
+    public let checksum: String
+    public let byteSize: Int
+    /// 객체 스토리지 키(이미 put 완료).
+    public let storageKey: String
+    /// 추출된 패키지 매니페스트(기본 Package.swift + 버전별).
+    public let manifests: ExtractedPackage
+
+    public init(coordinates: PublishCoordinates, identity: PublishIdentity, checksum: String,
+                byteSize: Int, storageKey: String, manifests: ExtractedPackage) {
+        self.coordinates = coordinates
+        self.identity = identity
+        self.checksum = checksum
+        self.byteSize = byteSize
+        self.storageKey = storageKey
+        self.manifests = manifests
+    }
+}
+
+/// 발행 영속 실패 사유(API 엣지가 problem+json으로 매핑한다).
+public enum PublishStoreError: Error, Sendable, Equatable {
+    /// 같은 (scope, name, version)이 이미 존재한다(불변 — 재발행 금지) → 409.
+    case duplicateVersion
+    /// 토큰이 조직에 속하지 않아 새 scope/package를 만들 수 없다 → 403.
+    case organizationRequired
+    /// 이 스코프에 발행할 권한이 없다(다른 조직 소유) → 403.
+    case scopeForbidden
+}
+
+/// 검증·저장을 마친 발행을 **한 트랜잭션**으로 영속하는 추상화(find-or-create scope→package→release→
+/// artifact+manifests + 감사). 운영 구현은 `FluentPublishStore`(PR4d), 라우트 테스트는 스텁을 주입한다
+/// (CI에 DB 없음 — `app.publishStoreFactory`로 주입, `artifactStoreFactory`와 동형). 중복 버전은
+/// ``PublishStoreError/duplicateVersion``으로 던진다.
+public protocol PublishStore: Sendable {
+    func publish(_ input: PublishInput) async throws
+}
