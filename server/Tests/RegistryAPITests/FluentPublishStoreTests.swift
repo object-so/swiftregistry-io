@@ -1,0 +1,132 @@
+import XCTVapor
+import Fluent
+import FluentPostgresDriver
+@testable import RegistryAPI
+@testable import RegistryCore
+
+/// ``FluentPublishStore``의 **Postgres 통합** 테스트. CI엔 DB가 없으므로 `RUN_DB_INTEGRATION_TESTS=1` +
+/// `DATABASE_URL`이 없으면 `XCTSkip`한다(S3ArtifactStoreTests와 동일 게이트). 로컬에서
+/// `docker compose up -d postgres` 후 `RUN_DB_INTEGRATION_TESTS=1 DATABASE_URL=postgres://… swift test`로 실행한다.
+final class FluentPublishStoreTests: XCTestCase {
+    private func withDB(_ body: (Application, FluentPublishStore) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("RUN_DB_INTEGRATION_TESTS != 1 — Postgres 통합 테스트 건너뜀.")
+        }
+        guard let dbURL = ProcessInfo.processInfo.environment["DATABASE_URL"], !dbURL.isEmpty else {
+            throw XCTSkip("DATABASE_URL 미설정 — Postgres 통합 테스트 건너뜀(CI엔 DB 없음).")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
+            // 불변식 미들웨어(Configure와 동일) — 통합 경계에서 동일하게 강제.
+            app.databases.middleware.use(ReleaseMiddleware(), on: .psql)
+            app.databases.middleware.use(ImmutableModelMiddleware<Artifact>(allowDelete: false), on: .psql)
+            app.databases.middleware.use(ManifestDocumentMiddleware(), on: .psql)
+            app.databases.middleware.use(ImmutableModelMiddleware<ManifestDocument>(allowDelete: false), on: .psql)
+            app.databases.middleware.use(ImmutableModelMiddleware<AuditEvent>(allowDelete: false), on: .psql)
+            app.migrations.add(CreateBootstrap())
+            app.migrations.add(RegistryPersistence.migrations())
+            try? await app.autoRevert()   // 깨끗한 스키마에서 시작.
+            try await app.autoMigrate()
+            try await body(app, FluentPublishStore(database: app.db))
+        } catch {
+            try? await app.autoRevert()
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try? await app.autoRevert()
+        try await app.asyncShutdown()
+    }
+
+    private func seedOrganization(_ app: Application, slug: String = "acme-org") async throws -> UUID {
+        let organization = try Organization(name: "Acme", slug: slug)
+        try await organization.create(on: app.db)
+        return try organization.requireID()
+    }
+
+    private func makeInput(organizationID: UUID?, organizationLabel: String?, version: String = "1.0.0",
+                           scope: String = "acme", name: String = "tool") throws -> PublishInput {
+        let coordinates = PublishCoordinates(scope: try Scope(scope), name: try PackageName(name),
+                                             version: try SemanticVersion(version))
+        let identity = PublishIdentity(organizationID: organizationID, actorLabel: "ci",
+                                       organizationLabel: organizationLabel, scopes: [.write])
+        let manifests = ExtractedPackage(
+            defaultManifest: ExtractedManifest(filename: "Package.swift",
+                                               content: "// swift-tools-version:5.9\nlet x = 1\n",
+                                               swiftToolsVersion: nil, isDefault: true),
+            versionedManifests: [])
+        let checksum = String(repeating: "a", count: 64)
+        return PublishInput(coordinates: coordinates, identity: identity, checksum: checksum,
+                            byteSize: 100, storageKey: "acme/tool/1.0.0/source-archive-\(checksum).zip",
+                            manifests: manifests)
+    }
+
+    func testPublishPersistsFullGraph() async throws {
+        try await withDB { app, store in
+            let orgID = try await self.seedOrganization(app)
+            try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))
+
+            let scope = try await PackageScope.query(on: app.db).filter(\.$name == "acme").first()
+            XCTAssertNotNil(scope)
+            let package = try await Package.query(on: app.db).filter(\.$name == "tool").first()
+            XCTAssertNotNil(package)
+            let release = try await Release.query(on: app.db).filter(\.$version == "1.0.0").first()
+            XCTAssertNotNil(release)
+            let artifact = try await Artifact.query(on: app.db).all()
+            XCTAssertEqual(artifact.count, 1)
+            XCTAssertEqual(artifact.first?.kind, .sourceArchive)
+            let manifests = try await ManifestDocument.query(on: app.db).all()
+            XCTAssertEqual(manifests.count, 1)
+            XCTAssertEqual(manifests.first?.isDefault, true)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish").all()
+            XCTAssertEqual(audits.count, 1)
+            XCTAssertEqual(audits.first?.subject, "acme/tool@1.0.0")
+        }
+    }
+
+    func testDuplicateVersionThrows() async throws {
+        try await withDB { app, store in
+            let orgID = try await self.seedOrganization(app)
+            try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))
+            // reserve가 기존 버전을 감지한다.
+            await XCTAssertThrowsErrorAsync(try await store.reserve(
+                PublishCoordinates(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0")))) { error in
+                XCTAssertEqual(error as? PublishStoreError, .duplicateVersion)
+            }
+            // 같은 버전 재발행 → duplicateVersion(23505 게이트).
+            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))) { error in
+                XCTAssertEqual(error as? PublishStoreError, .duplicateVersion)
+            }
+        }
+    }
+
+    func testOrganizationRequiredForNewScope() async throws {
+        try await withDB { app, store in
+            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: nil, organizationLabel: nil))) { error in
+                XCTAssertEqual(error as? PublishStoreError, .organizationRequired)
+            }
+            let scope = try await PackageScope.query(on: app.db).filter(\.$name == "acme").first()
+            XCTAssertNil(scope)   // 롤백 — 아무것도 영속되지 않음.
+        }
+    }
+
+    func testScopeForbiddenForWrongOrg() async throws {
+        try await withDB { app, store in
+            let orgA = try await self.seedOrganization(app, slug: "org-a")
+            try await store.publish(try self.makeInput(organizationID: orgA, organizationLabel: "org-a"))
+            // 다른 조직(B)이 같은 scope에 발행 시도 → scopeForbidden.
+            let orgB = try await self.seedOrganization(app, slug: "org-b")
+            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: orgB, organizationLabel: "org-b", version: "2.0.0"))) { error in
+                XCTAssertEqual(error as? PublishStoreError, .scopeForbidden)
+            }
+        }
+    }
+
+    func testReserveIsSideEffectFree() async throws {
+        try await withDB { app, store in
+            try await store.reserve(PublishCoordinates(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0")))
+            let scope = try await PackageScope.query(on: app.db).filter(\.$name == "acme").first()
+            XCTAssertNil(scope)   // 부수효과 없음.
+        }
+    }
+}

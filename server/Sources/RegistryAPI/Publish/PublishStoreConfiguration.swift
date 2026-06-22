@@ -22,3 +22,12 @@ extension Request {
         application.publishStoreFactory?(self)
     }
 }
+
+/// 발행 영속 스토어를 구성한다(`req.publishStore` 팩토리 등록) — 운영은 요청 DB에 바인딩된
+/// ``FluentPublishStore``. `artifactStoreFactory`/`packageQueryFactory`와 동형(요청 스코프). DB 연결은
+/// 지연되므로 configure 시점에 연결이 필요하지 않다.
+func configurePublishStore(_ app: Application) {
+    app.publishStoreFactory = { request in
+        FluentPublishStore(database: request.db)
+    }
+}
