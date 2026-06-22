@@ -1,3 +1,4 @@
+import Foundation
 import Vapor
 import RegistryCore
 
@@ -9,13 +10,6 @@ import RegistryCore
 /// ``ProblemErrorMiddleware``가 problem+json으로 렌더한다(413/422/409/401/403). 스토어 미구성은 fail-closed
 /// 500(아티팩트를 put하기 전에 검사해 고아 객체를 만들지 않는다).
 struct PublishController: RouteCollection {
-    /// SE-0391 multipart 필드(`source-archive`는 필수, 나머지는 Phase 3에서 선택·미사용). 필드명은 대소문자
-    /// 구분이며 하이픈을 포함하므로 CodingKeys로 매핑한다.
-    struct PublishForm: Content {
-        var sourceArchive: File
-        enum CodingKeys: String, CodingKey { case sourceArchive = "source-archive" }
-    }
-
     func boot(routes: any RoutesBuilder) throws {
         // body 수집 상한은 ArchiveLimits.default.maxArchiveBytes(200 MiB)와 정렬한다(Vapor ByteCount "mb"=1024²).
         // 초과 업로드는 핸들러 진입 전에 413으로 끊긴다(스트리밍 조기 차단). 세밀한 구조 한도(파일 수·압축비
@@ -27,6 +21,11 @@ struct PublishController: RouteCollection {
     func publish(_ req: Request) async throws -> Response {
         let path = req.url.path
         let coordinates = try Self.coordinates(req)
+
+        // 응답 Location의 base URL을 **부수효과(put/영속) 이전에** 해소한다 — 운영에서 REGISTRY_BASE_URL이
+        // 미설정이면 `registryBaseURL()`이 fail-closed로 throw한다. 이를 put·영속 뒤에 두면, 발행은 완료됐는데
+        // 500을 돌려 재시도가 409(이미 발행됨)를 보는 모순이 생긴다. 먼저 해소해 그 전에 실패시킨다.
+        let base = try req.registryBaseURL()
 
         // AuthGuard 통과 후에만 도달 — 신원은 보장된다(없으면 구성 오류 → fail-closed 500).
         guard let identity = req.publishIdentity else {
@@ -62,6 +61,16 @@ struct PublishController: RouteCollection {
         let checksum = SourceArchiveChecksum.sha256Hex(archiveBytes)
         let storageKey = Self.storageKey(coordinates, checksum: checksum)
 
+        // **put 이전** 중복 사전 점검(부수효과 없음) — 이미 존재하는 버전이면 아티팩트를 쓰지 않고 즉시 409.
+        // 인증된 writer가 기존 버전에 서로 다른 아카이브(다른 체크섬=다른 키)를 반복 업로드해 미참조 객체를
+        // 쌓는 스토리지 남용을 차단한다. (사전 점검 통과 후 publish 경쟁 조건의 잔여 고아는 콘텐츠 주소라
+        // GC 가능 — 추적 이슈로 분리.)
+        do {
+            try await publishStore.reserve(coordinates)
+        } catch let error as PublishStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+
         // 콘텐츠 주소 키로 immutable put(같은 키 = 같은 바이트 → 멱등). 스토리지 오류는 일반 500.
         do {
             try await artifactStore.put(storageKey: storageKey, bytes: archiveBytes, contentType: "application/zip")
@@ -89,8 +98,7 @@ struct PublishController: RouteCollection {
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
-        // 201 Created + Location(절대 릴리스 URL). base URL은 라우트가 소유한다.
-        let base = try req.registryBaseURL()
+        // 201 Created + Location(절대 릴리스 URL — base는 위에서 부수효과 전에 미리 해소).
         let location = RegistryURLBuilder.releaseURL(
             base: base,
             scope: coordinates.scope.value,
@@ -133,23 +141,72 @@ struct PublishController: RouteCollection {
         return PublishCoordinates(scope: scope, name: name, version: version)
     }
 
-    /// multipart 본문에서 `source-archive` 파일 바이트를 꺼낸다(부재/형식오류 → 422).
+    /// multipart/form-data 본문에서 `source-archive` 파트의 **원시 아카이브 바이트**를 추출한다. Vapor `File`
+    /// 디코딩과 달리 **filename 메타데이터를 요구하지 않으며**(SE-0391 예시는 filename을 생략한다),
+    /// `Content-Transfer-Encoding: base64`(SE-0391 예시가 사용)면 디코드한다. 비-multipart → 415,
+    /// `source-archive` 파트 부재 → 422, 지원하지 않는 CTE → 422.
     static func sourceArchiveBytes(_ req: Request) throws -> [UInt8] {
-        let form: PublishForm
-        do {
-            form = try req.content.decode(PublishForm.self)
-        } catch let abort as any AbortError {
-            // 잘못된 Content-Type(예: multipart/form-data 아님 → 415)은 상태를 **보존**해 전파한다 —
-            // 모든 디코드 실패를 422로 뭉개면 415가 잘못된 422로 둔갑한다.
-            throw abort
-        } catch {
-            // multipart이되 source-archive 필드 부재/형식오류(DecodingError 등) → 422.
-            throw RegistryAbort(.unprocessableEntity(
-                detail: "multipart/form-data 본문에 'source-archive' 파일 필드가 필요합니다.",
-                instance: req.url.path
-            ))
+        let path = req.url.path
+        guard let contentType = req.headers.contentType,
+              contentType.type == "multipart", contentType.subType == "form-data",
+              let boundary = contentType.parameters["boundary"], !boundary.isEmpty else {
+            throw RegistryAbort(.unsupportedMediaType(
+                detail: "Content-Type은 'multipart/form-data; boundary=...'여야 합니다.", instance: path))
         }
-        return Array(form.sourceArchive.data.readableBytesView)
+        guard let body = req.body.data else {
+            throw RegistryAbort(.unprocessableEntity(detail: "요청 본문이 비어 있습니다.", instance: path))
+        }
+
+        // multipart-kit 스트리밍 파서로 파트(헤더+본문)를 수집한다(동기). Vapor가 MultipartKit를 재노출한다.
+        let accumulator = MultipartAccumulator()
+        let parser = MultipartParser(boundary: boundary)
+        parser.onHeader = { name, value in accumulator.headers.append((name, value)) }
+        parser.onBody = { buffer in accumulator.body.writeBuffer(&buffer) }
+        parser.onPartComplete = { accumulator.completePart() }
+        do {
+            try parser.execute(body)
+        } catch {
+            throw RegistryAbort(.unprocessableEntity(detail: "multipart 본문을 파싱할 수 없습니다.", instance: path))
+        }
+
+        guard let part = accumulator.parts.first(where: { Self.partName($0.headers) == "source-archive" }) else {
+            throw RegistryAbort(.unprocessableEntity(
+                detail: "multipart/form-data 본문에 'source-archive' 파트가 필요합니다.", instance: path))
+        }
+        let raw = Array(part.body.readableBytesView)
+
+        // Content-Transfer-Encoding 처리(SE-0391 예시는 base64). 미지정/binary/7bit/8bit는 원시, base64는 디코드,
+        // 그 외(quoted-printable 등)는 명시적으로 거부한다(잘못 해석한 바이트를 저장·서빙하지 않도록).
+        switch Self.headerValue(part.headers, "content-transfer-encoding")?.lowercased() {
+        case nil, "", "binary", "7bit", "8bit":
+            return raw
+        case "base64":
+            guard let ascii = String(bytes: raw, encoding: .ascii),
+                  let decoded = Data(base64Encoded: ascii, options: .ignoreUnknownCharacters) else {
+                throw RegistryAbort(.unprocessableEntity(
+                    detail: "source-archive의 base64 인코딩이 유효하지 않습니다.", instance: path))
+            }
+            return Array(decoded)
+        case .some(let encoding):
+            throw RegistryAbort(.unprocessableEntity(
+                detail: "지원하지 않는 Content-Transfer-Encoding: '\(encoding)'.", instance: path))
+        }
+    }
+
+    /// Content-Disposition의 `name` 파라미터(따옴표 제거). 파일명(name이 아님)은 무시한다.
+    static func partName(_ headers: [(String, String)]) -> String? {
+        guard let disposition = headerValue(headers, "content-disposition") else { return nil }
+        for piece in disposition.split(separator: ";") {
+            let kv = piece.split(separator: "=", maxSplits: 1)
+            guard kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).lowercased() == "name" else { continue }
+            return kv[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        }
+        return nil
+    }
+
+    /// 헤더 목록에서 이름(대소문자 무시)으로 값을 찾는다.
+    static func headerValue(_ headers: [(String, String)], _ name: String) -> String? {
+        headers.first { $0.0.lowercased() == name }?.1
     }
 
     /// 콘텐츠 주소 스토리지 키(키에 SHA-256을 포함 → 같은 키는 항상 같은 바이트, 불변·멱등).
@@ -167,5 +224,19 @@ struct PublishController: RouteCollection {
         case .scopeForbidden:
             return .forbidden(detail: "이 스코프에 발행할 권한이 없습니다.", instance: instance)
         }
+    }
+}
+
+/// `MultipartParser` 콜백이 채우는 가변 누적기. 파서 콜백은 `@Sendable`가 아니고 `execute`가 **동기적으로**
+/// 호출하므로(동시 실행 없음) 참조 타입에 모아도 안전하다.
+private final class MultipartAccumulator {
+    var parts: [(headers: [(String, String)], body: ByteBuffer)] = []
+    var headers: [(String, String)] = []
+    var body = ByteBuffer()
+
+    func completePart() {
+        parts.append((headers, body))
+        headers = []
+        body = ByteBuffer()
     }
 }

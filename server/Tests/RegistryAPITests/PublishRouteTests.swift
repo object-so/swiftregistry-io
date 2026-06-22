@@ -19,8 +19,15 @@ final class PublishRouteTests: XCTestCase {
 
     actor StubPublishStore: PublishStore {
         private(set) var inputs: [PublishInput] = []
+        let reserveError: PublishStoreError?
         let error: PublishStoreError?
-        init(error: PublishStoreError? = nil) { self.error = error }
+        init(reserveError: PublishStoreError? = nil, error: PublishStoreError? = nil) {
+            self.reserveError = reserveError
+            self.error = error
+        }
+        func reserve(_ coordinates: PublishCoordinates) async throws {
+            if let reserveError { throw reserveError }
+        }
         func publish(_ input: PublishInput) async throws {
             if let error { throw error }
             inputs.append(input)
@@ -54,10 +61,30 @@ final class PublishRouteTests: XCTestCase {
         try await app.asyncShutdown()
     }
 
-    private func encodeArchive(_ req: inout XCTHTTPRequest, bytes: [UInt8] = PublishRouteTests.archiveBytes, bearer: String? = "tok") throws {
+    private static let boundary = "swiftregistrytestboundary"
+
+    /// 수동 multipart/form-data 본문을 만든다 — filename·Content-Transfer-Encoding·필드명을 명시 제어해
+    /// SE-0391 변형(filename 생략, base64 CTE)을 테스트할 수 있다(Vapor File 인코더는 항상 filename·binary).
+    private func encodeArchive(
+        _ req: inout XCTHTTPRequest,
+        bytes: [UInt8] = PublishRouteTests.archiveBytes,
+        bearer: String? = "tok",
+        fieldName: String = "source-archive",
+        filename: String? = "archive.zip",
+        contentTransferEncoding: String? = nil
+    ) {
         if let bearer { req.headers.bearerAuthorization = .init(token: bearer) }
-        let file = File(data: ByteBuffer(bytes: bytes), filename: "archive.zip")
-        try req.content.encode(PublishController.PublishForm(sourceArchive: file), as: .formData)
+        req.headers.contentType = HTTPMediaType(type: "multipart", subType: "form-data", parameters: ["boundary": Self.boundary])
+        var header = "--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"\(fieldName)\""
+        if let filename { header += "; filename=\"\(filename)\"" }
+        header += "\r\nContent-Type: application/zip\r\n"
+        if let contentTransferEncoding { header += "Content-Transfer-Encoding: \(contentTransferEncoding)\r\n" }
+        header += "\r\n"
+        var buffer = ByteBuffer()
+        buffer.writeString(header)
+        buffer.writeBytes(bytes)
+        buffer.writeString("\r\n--\(Self.boundary)--\r\n")
+        req.body = buffer
     }
 
     // MARK: - Tests
@@ -67,7 +94,7 @@ final class PublishRouteTests: XCTestCase {
         let publishStore = StubPublishStore()
         try await withPublishApp(artifactStore: artifactStore, publishStore: publishStore) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                try self.encodeArchive(&req)
+                self.encodeArchive(&req)
             }) { res async in
                 XCTAssertEqual(res.status, .created)
                 XCTAssertEqual(res.headers.first(name: .location), "https://registry.test/acme/tool/1.0.0")
@@ -90,12 +117,10 @@ final class PublishRouteTests: XCTestCase {
     }
 
     func testMissingSourceArchiveFieldReturns422() async throws {
-        struct EmptyForm: Content {}
         let artifactStore = InMemoryArtifactStore()
         try await withPublishApp(artifactStore: artifactStore, publishStore: StubPublishStore()) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                req.headers.bearerAuthorization = .init(token: "tok")
-                try req.content.encode(EmptyForm(), as: .formData)
+                self.encodeArchive(&req, fieldName: "metadata")   // source-archive 파트 부재
             }) { res async in
                 XCTAssertEqual(res.status, .unprocessableEntity)
                 XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
@@ -109,7 +134,7 @@ final class PublishRouteTests: XCTestCase {
         let artifactStore = InMemoryArtifactStore()
         try await withPublishApp(artifactStore: artifactStore, publishStore: StubPublishStore()) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                try self.encodeArchive(&req, bytes: [0x00, 0x01, 0x02, 0x03])
+                self.encodeArchive(&req, bytes: [0x00, 0x01, 0x02, 0x03])
             }) { res async in
                 XCTAssertEqual(res.status, .unprocessableEntity)
             }
@@ -123,7 +148,7 @@ final class PublishRouteTests: XCTestCase {
         let publishStore = StubPublishStore(error: .duplicateVersion)
         try await withPublishApp(artifactStore: artifactStore, publishStore: publishStore) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                try self.encodeArchive(&req)
+                self.encodeArchive(&req)
             }) { res async in
                 XCTAssertEqual(res.status, .conflict)
                 XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
@@ -135,7 +160,7 @@ final class PublishRouteTests: XCTestCase {
         let readOnly = PublishIdentity(actorLabel: "ro", scopes: [.read])
         try await withPublishApp(identity: readOnly, artifactStore: InMemoryArtifactStore(), publishStore: StubPublishStore()) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                try self.encodeArchive(&req)
+                self.encodeArchive(&req)
             }) { res async in
                 XCTAssertEqual(res.status, .forbidden)
             }
@@ -145,7 +170,7 @@ final class PublishRouteTests: XCTestCase {
     func testMissingCredentialsReturns401() async throws {
         try await withPublishApp(artifactStore: InMemoryArtifactStore(), publishStore: StubPublishStore()) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                try self.encodeArchive(&req, bearer: nil)   // Authorization 없음
+                self.encodeArchive(&req, bearer: nil)   // Authorization 없음
             }) { res async in
                 XCTAssertEqual(res.status, .unauthorized)
                 XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer")
@@ -156,7 +181,7 @@ final class PublishRouteTests: XCTestCase {
     func testInvalidVersionReturns400() async throws {
         try await withPublishApp(artifactStore: InMemoryArtifactStore(), publishStore: StubPublishStore()) { app in
             try await app.test(.PUT, "acme/tool/not-a-version", beforeRequest: { req in
-                try self.encodeArchive(&req)
+                self.encodeArchive(&req)
             }) { res async in
                 XCTAssertEqual(res.status, .badRequest)
             }
@@ -169,7 +194,7 @@ final class PublishRouteTests: XCTestCase {
         let publishStore = StubPublishStore()
         try await withPublishApp(artifactStore: artifactStore, publishStore: publishStore) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                try self.encodeArchive(&req)
+                self.encodeArchive(&req)
             }) { res async in
                 XCTAssertEqual(res.status, .internalServerError)
             }
@@ -178,12 +203,75 @@ final class PublishRouteTests: XCTestCase {
         XCTAssertEqual(calls, 0)   // put 실패 후 영속 단락.
     }
 
+    func testSourceArchiveWithoutFilenameSucceeds() async throws {
+        // SE-0391은 source-archive 파트에 filename을 요구하지 않는다 — filename 없이도 수용해야 한다
+        // (Vapor File 디코딩은 filename이 없으면 거부했다).
+        let artifactStore = InMemoryArtifactStore()
+        try await withPublishApp(artifactStore: artifactStore, publishStore: StubPublishStore()) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encodeArchive(&req, filename: nil)
+            }) { res async in
+                XCTAssertEqual(res.status, .created)
+            }
+        }
+        let putCount = await artifactStore.putCount
+        XCTAssertEqual(putCount, 1)
+    }
+
+    func testBase64TransferEncodingIsDecoded() async throws {
+        // Content-Transfer-Encoding: base64(SE-0391 예시)면 디코드해 ZIP으로 검증·저장해야 한다.
+        let artifactStore = InMemoryArtifactStore()
+        let publishStore = StubPublishStore()
+        let base64Bytes = Array(Data(Self.archiveBytes).base64EncodedString().utf8)
+        try await withPublishApp(artifactStore: artifactStore, publishStore: publishStore) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encodeArchive(&req, bytes: base64Bytes, contentTransferEncoding: "base64")
+            }) { res async in
+                XCTAssertEqual(res.status, .created)
+            }
+        }
+        // 저장된 바이트는 **디코드된** 원본 아카이브여야 한다(base64 ASCII가 아님).
+        let input = await publishStore.last
+        let stored = await artifactStore.stored(input!.storageKey)
+        XCTAssertEqual(stored, Self.archiveBytes)
+    }
+
+    func testReserveDuplicateReturns409BeforePut() async throws {
+        // 사전 점검(reserve)에서 중복이면 put·영속 이전에 409 — 기존 버전 스팸으로 미참조 객체가 쌓이지 않는다.
+        let artifactStore = InMemoryArtifactStore()
+        let publishStore = StubPublishStore(reserveError: .duplicateVersion)
+        try await withPublishApp(artifactStore: artifactStore, publishStore: publishStore) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encodeArchive(&req)
+            }) { res async in
+                XCTAssertEqual(res.status, .conflict)
+            }
+        }
+        let putCount = await artifactStore.putCount
+        let calls = await publishStore.callCount
+        XCTAssertEqual(putCount, 0)   // put하지 않음
+        XCTAssertEqual(calls, 0)      // publish 도달 안 함
+    }
+
+    func testWrongContentTypeReturns415() async throws {
+        // multipart/form-data가 아닌 Content-Type → 415(모든 디코드 실패를 422로 뭉개지 않는다).
+        try await withPublishApp(artifactStore: InMemoryArtifactStore(), publishStore: StubPublishStore()) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                req.headers.bearerAuthorization = .init(token: "tok")
+                req.headers.contentType = .json
+                req.body = ByteBuffer(bytes: Self.archiveBytes)
+            }) { res async in
+                XCTAssertEqual(res.status, .unsupportedMediaType)
+            }
+        }
+    }
+
     func testPublishStoreNotConfiguredFailsClosed() async throws {
         // 발행 스토어 미구성 → fail-closed 500, 그리고 put은 그 전에 차단되어 고아 객체가 생기지 않는다.
         let artifactStore = InMemoryArtifactStore()
         try await withPublishApp(artifactStore: artifactStore, publishStore: nil) { app in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                try self.encodeArchive(&req)
+                self.encodeArchive(&req)
             }) { res async in
                 XCTAssertEqual(res.status, .internalServerError)
             }
