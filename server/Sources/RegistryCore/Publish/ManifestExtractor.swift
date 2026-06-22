@@ -27,6 +27,7 @@ public enum ManifestExtractionError: Error, Equatable, Sendable, CustomStringCon
     case manifestsTooLarge(Int)          // 매니페스트 총 선언 크기 초과
     case duplicateManifestVersion(String) // 같은 tools-version으로 해석되는 버전별 매니페스트 중복
     case deflateNotSupported(String)     // deflate 엔트리인데 inflate 클로저 미제공
+    case manifestInvariant(String)       // 영속 불변식 위반(파일명↔tools-version↔본문 불일치 등) — 저장 전 거부
 
     public var description: String {
         switch self {
@@ -40,6 +41,7 @@ public enum ManifestExtractionError: Error, Equatable, Sendable, CustomStringCon
         case .manifestsTooLarge(let n): return "매니페스트 총 크기 한도 초과(\(n) bytes)."
         case .duplicateManifestVersion(let v): return "같은 tools-version으로 해석되는 버전별 매니페스트가 중복됩니다: '\(v)'"
         case .deflateNotSupported(let f): return "deflate 매니페스트를 해제할 inflate가 제공되지 않았습니다: '\(f)'"
+        case .manifestInvariant(let reason): return "매니페스트가 영속 불변식을 위반합니다: \(reason)"
         }
     }
 }
@@ -101,6 +103,18 @@ public enum ManifestExtractor {
             guard let token = manifest.swiftToolsVersion, let version = try? SwiftToolsVersion(token) else { continue }
             guard seenVersions.insert(version).inserted else {
                 throw ManifestExtractionError.duplicateManifestVersion(token)
+            }
+        }
+        // 영속 불변식(파일명↔tools-version↔본문 일치 등)을 **저장 전에** 검증한다 — 추출기는 후보를 기록하지만
+        // ManifestDocument의 throwing-init이 권위 있는 불변식을 강제하므로, 그것을 발행 경로의 put 이후가 아니라
+        // 여기서 미리 적용해 위반을 500이 아닌 422로(아카이브 저장 전에) 거른다.
+        for manifest in [defaultManifest] + versioned {
+            do {
+                try ManifestDocument.validateInvariants(
+                    swiftToolsVersion: manifest.swiftToolsVersion, filename: manifest.filename,
+                    content: manifest.content, isDefault: manifest.isDefault)
+            } catch let error as ManifestDocumentError {
+                throw ManifestExtractionError.manifestInvariant(error.description)
             }
         }
         return ExtractedPackage(defaultManifest: defaultManifest, versionedManifests: versioned)

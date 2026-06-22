@@ -61,12 +61,11 @@ struct PublishController: RouteCollection {
         let checksum = SourceArchiveChecksum.sha256Hex(archiveBytes)
         let storageKey = Self.storageKey(coordinates, checksum: checksum)
 
-        // **put 이전** 중복 사전 점검(부수효과 없음) — 이미 존재하는 버전이면 아티팩트를 쓰지 않고 즉시 409.
-        // 인증된 writer가 기존 버전에 서로 다른 아카이브(다른 체크섬=다른 키)를 반복 업로드해 미참조 객체를
-        // 쌓는 스토리지 남용을 차단한다. (사전 점검 통과 후 publish 경쟁 조건의 잔여 고아는 콘텐츠 주소라
-        // GC 가능 — 추적 이슈로 분리.)
+        // **put 이전** 인가·중복 사전 점검(부수효과 없음) — 미인가(403)/중복(409)이면 아티팩트를 쓰지 않고
+        // 즉시 거부한다. 미인가/중복 발행이 서로 다른 아카이브를 반복 업로드해 미참조 객체를 쌓는 스토리지
+        // 남용을 차단한다. (사전 점검 통과 후 publish 경쟁 조건의 잔여 고아는 콘텐츠 주소라 GC 가능 — #163.)
         do {
-            try await publishStore.reserve(coordinates)
+            try await publishStore.reserve(coordinates, identity: identity)
         } catch let error as PublishStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
         }

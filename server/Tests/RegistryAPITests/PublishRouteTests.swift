@@ -25,7 +25,7 @@ final class PublishRouteTests: XCTestCase {
             self.reserveError = reserveError
             self.error = error
         }
-        func reserve(_ coordinates: PublishCoordinates) async throws {
+        func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
             if let reserveError { throw reserveError }
         }
         func publish(_ input: PublishInput) async throws {
@@ -245,6 +245,23 @@ final class PublishRouteTests: XCTestCase {
                 self.encodeArchive(&req)
             }) { res async in
                 XCTAssertEqual(res.status, .conflict)
+            }
+        }
+        let putCount = await artifactStore.putCount
+        let calls = await publishStore.callCount
+        XCTAssertEqual(putCount, 0)   // put하지 않음
+        XCTAssertEqual(calls, 0)      // publish 도달 안 함
+    }
+
+    func testReserveScopeForbiddenReturns403BeforePut() async throws {
+        // 인가는 put 이전(reserve)에 평가된다 — 미소유 scope면 아티팩트를 쓰지 않고 403.
+        let artifactStore = InMemoryArtifactStore()
+        let publishStore = StubPublishStore(reserveError: .scopeForbidden)
+        try await withPublishApp(artifactStore: artifactStore, publishStore: publishStore) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encodeArchive(&req)
+            }) { res async in
+                XCTAssertEqual(res.status, .forbidden)
             }
         }
         let putCount = await artifactStore.putCount

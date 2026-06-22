@@ -44,6 +44,15 @@ final class FluentPublishStoreTests: XCTestCase {
         return try organization.requireID()
     }
 
+    private func identity(organizationID: UUID?, organizationLabel: String? = nil) -> PublishIdentity {
+        PublishIdentity(organizationID: organizationID, actorLabel: "ci",
+                        organizationLabel: organizationLabel, scopes: [.write])
+    }
+
+    private func coordinates(scope: String = "acme", name: String = "tool", version: String = "1.0.0") throws -> PublishCoordinates {
+        PublishCoordinates(scope: try Scope(scope), name: try PackageName(name), version: try SemanticVersion(version))
+    }
+
     private func makeInput(organizationID: UUID?, organizationLabel: String?, version: String = "1.0.0",
                            scope: String = "acme", name: String = "tool") throws -> PublishInput {
         let coordinates = PublishCoordinates(scope: try Scope(scope), name: try PackageName(name),
@@ -81,6 +90,9 @@ final class FluentPublishStoreTests: XCTestCase {
             let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish").all()
             XCTAssertEqual(audits.count, 1)
             XCTAssertEqual(audits.first?.subject, "acme/tool@1.0.0")
+            // 감사 이벤트는 테넌트로 귀속 가능해야 한다 — org FK + label이 보존된다(토큰 라벨 부재와 무관).
+            XCTAssertEqual(audits.first?.$organization.id, orgID)
+            XCTAssertEqual(audits.first?.organizationLabel, "acme-org")
         }
     }
 
@@ -88,9 +100,8 @@ final class FluentPublishStoreTests: XCTestCase {
         try await withDB { app, store in
             let orgID = try await self.seedOrganization(app)
             try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))
-            // reserve가 기존 버전을 감지한다.
-            await XCTAssertThrowsErrorAsync(try await store.reserve(
-                PublishCoordinates(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0")))) { error in
+            // reserve가 기존 버전을 감지한다(소유 조직으로 인가 통과 후 중복 감지).
+            await XCTAssertThrowsErrorAsync(try await store.reserve(self.coordinates(), identity: self.identity(organizationID: orgID))) { error in
                 XCTAssertEqual(error as? PublishStoreError, .duplicateVersion)
             }
             // 같은 버전 재발행 → duplicateVersion(23505 게이트).
@@ -124,9 +135,23 @@ final class FluentPublishStoreTests: XCTestCase {
 
     func testReserveIsSideEffectFree() async throws {
         try await withDB { app, store in
-            try await store.reserve(PublishCoordinates(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0")))
+            let orgID = try await self.seedOrganization(app)
+            // scope가 아직 없고 생성 가능(조직 보유) → reserve는 통과하되 아무것도 만들지 않는다.
+            try await store.reserve(self.coordinates(), identity: self.identity(organizationID: orgID))
             let scope = try await PackageScope.query(on: app.db).filter(\.$name == "acme").first()
             XCTAssertNil(scope)   // 부수효과 없음.
+        }
+    }
+
+    func testReserveScopeForbiddenForWrongOrg() async throws {
+        try await withDB { app, store in
+            let orgA = try await self.seedOrganization(app, slug: "org-a")
+            try await store.publish(try self.makeInput(organizationID: orgA, organizationLabel: "org-a"))
+            // 다른 조직(B)으로 reserve → 인가 단계에서 scopeForbidden(put 이전).
+            let orgB = try await self.seedOrganization(app, slug: "org-b")
+            await XCTAssertThrowsErrorAsync(try await store.reserve(self.coordinates(version: "2.0.0"), identity: self.identity(organizationID: orgB))) { error in
+                XCTAssertEqual(error as? PublishStoreError, .scopeForbidden)
+            }
         }
     }
 }

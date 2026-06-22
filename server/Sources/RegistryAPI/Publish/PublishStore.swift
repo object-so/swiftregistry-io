@@ -53,11 +53,13 @@ public enum PublishStoreError: Error, Sendable, Equatable {
 /// (CI에 DB 없음 — `app.publishStoreFactory`로 주입, `artifactStoreFactory`와 동형). 중복 버전은
 /// ``PublishStoreError/duplicateVersion``으로 던진다.
 public protocol PublishStore: Sendable {
-    /// 발행 가능 여부를 **부수효과 없이** 사전 점검한다. 이미 존재하는 (scope, name, version)이면
-    /// ``PublishStoreError/duplicateVersion``을 던져, 컨트롤러가 **아티팩트를 쓰기 전에** 409로 거부하게 한다
-    /// (스토리지 남용 방지: 인증된 writer가 기존 버전에 서로 다른 아카이브를 반복 업로드해 미참조 객체를 쌓는
-    /// 것을 차단). 통과해도 최종 ``publish(_:)``에서 경쟁 조건으로 중복이 날 수 있다(그땐 publish가 409).
-    func reserve(_ coordinates: PublishCoordinates) async throws
+    /// 발행 가능 여부를 **부수효과 없이** 사전 점검한다(컨트롤러가 아티팩트 put **이전에** 호출). 두 가지를
+    /// 본다: (1) **인가** — `identity`가 대상 scope에 발행할 권한이 있는가(미소유 scope/조직 부재면
+    /// ``PublishStoreError/scopeForbidden``/``organizationRequired``); (2) **중복** — 이미 존재하는
+    /// (scope, name, version)이면 ``PublishStoreError/duplicateVersion``. put 이전에 인가·중복을 거르면
+    /// 미인가/중복 발행이 미참조 객체를 남기지 않는다. 통과해도 ``publish(_:)``가 트랜잭션에서 권위 있게
+    /// 재검사한다(경쟁 조건 대비).
+    func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws
 
     func publish(_ input: PublishInput) async throws
 }

@@ -22,7 +22,7 @@ public enum PublishErrorMapper {
         case .manifestTooLarge, .tooManyManifests, .manifestsTooLarge:
             return .payloadTooLarge(detail: error.description, instance: instance)
         case .missingManifest, .missingToolsDirective, .manifestNotUTF8, .emptyManifest, .manifestMetadataMismatch,
-             .duplicateManifestVersion, .deflateNotSupported:
+             .duplicateManifestVersion, .deflateNotSupported, .manifestInvariant:
             return .unprocessableEntity(detail: error.description, instance: instance)
         }
     }
