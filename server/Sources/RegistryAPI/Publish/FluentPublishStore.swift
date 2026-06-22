@@ -34,16 +34,21 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
     }
 
     func publish(_ input: PublishInput) async throws {
-        do {
-            try await persist(input)
-        } catch let error as PublishStoreError {
-            throw error   // 의도된 거부(중복/권한)는 재시도하지 않는다.
-        } catch {
-            // 새 scope/package를 동시에 만든 경쟁이면 패자의 트랜잭션이 UNIQUE 위반으로 poisoned되어 rollback된다.
-            // 한 번만 재시도한다 — 재시도 시 scope/package가 이미 존재해 find-or-create가 찾아 진행한다. release
-            // 중복은 persist 내부에서 이미 duplicateVersion(위 catch)으로 매핑되므로 여기 도달하지 않는다.
-            guard Self.isUniqueViolation(error) else { throw error }
-            try await persist(input)
+        // 새 scope/package를 동시에 만든 경쟁은 패자의 트랜잭션을 UNIQUE 위반으로 poisoned시킨다(Postgres가
+        // 강제 rollback). 전체 트랜잭션을 **유한 횟수** 재시도한다 — 재시도 시 경쟁 row가 이미 존재해
+        // find-or-create가 진행하고, 다른 조직이 scope를 선점했다면 authorize가 scopeForbidden을 던진다.
+        // scope→package로 이어지는 **체인 경쟁**도 몇 번의 재시도로 수렴한다. 의도된 거부(PublishStoreError:
+        // 중복/권한)는 재시도하지 않고 즉시 전파한다. release/artifact 중복은 persist가 duplicateVersion으로 매핑.
+        let maxAttempts = 3
+        for attempt in 1...maxAttempts {
+            do {
+                try await persist(input)
+                return
+            } catch let error as PublishStoreError {
+                throw error
+            } catch {
+                guard Self.isUniqueViolation(error), attempt < maxAttempts else { throw error }
+            }
         }
     }
 
