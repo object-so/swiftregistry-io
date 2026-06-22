@@ -10,12 +10,20 @@ import RegistryCore
 /// ``ProblemErrorMiddleware``가 problem+json으로 렌더한다(413/422/409/401/403). 스토어 미구성은 fail-closed
 /// 500(아티팩트를 put하기 전에 검사해 고아 객체를 만들지 않는다).
 struct PublishController: RouteCollection {
+    /// 아카이브 검증 한도(`PUBLISH_MAX_*` 환경변수로 구성, 미설정 시 기본값). HTTP 본문 수집 상한과 구조
+    /// 검증(파일 수·비압축 크기·압축비)에 함께 쓰인다.
+    let limits: ArchiveLimits
+
+    init(limits: ArchiveLimits = .resolved { Environment.get($0) }) {
+        self.limits = limits
+    }
+
     func boot(routes: any RoutesBuilder) throws {
-        // body 수집 상한은 ArchiveLimits.default.maxArchiveBytes(200 MiB)와 정렬한다(Vapor ByteCount "mb"=1024²).
-        // 초과 업로드는 핸들러 진입 전에 413으로 끊긴다(스트리밍 조기 차단). 세밀한 구조 한도(파일 수·압축비
-        // 등)는 ArchiveValidator가 추가로 강제한다.
+        // body 수집 상한을 limits.maxArchiveBytes(기본 200 MiB)와 정렬한다 — 초과 업로드는 핸들러 진입 전에
+        // 413으로 끊긴다(스트리밍 조기 차단). 세밀한 구조 한도(파일 수·압축비 등)는 ArchiveValidator가 강제.
         routes.grouped(AuthGuard(require: .write))
-            .on(.PUT, ":scope", ":name", ":version", body: .collect(maxSize: "200mb"), use: publish)
+            .on(.PUT, ":scope", ":name", ":version",
+                body: .collect(maxSize: ByteCount(integerLiteral: limits.maxArchiveBytes)), use: publish)
     }
 
     func publish(_ req: Request) async throws -> Response {
@@ -47,7 +55,7 @@ struct PublishController: RouteCollection {
         // 구조 검증(무압축해제) + 매니페스트 추출 — deflate는 실 zlib으로 inflate-verify한다.
         let validated: ValidatedArchive
         do {
-            validated = try ArchiveValidator.validate(archiveBytes, inflate: ZlibInflate.zipInflate)
+            validated = try ArchiveValidator.validate(archiveBytes, limits: limits, inflate: ZlibInflate.zipInflate)
         } catch let error as ArchiveValidationError {
             throw RegistryAbort(PublishErrorMapper.problem(for: error, instance: path))
         }
