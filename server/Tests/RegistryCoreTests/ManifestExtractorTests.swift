@@ -37,6 +37,18 @@ import Testing
         #expect(versioned.swiftToolsVersion == "5.7")   // 본문 첫 줄 선언 토큰(verbatim)
     }
 
+    @Test func mismatchedVersionedManifestRejectedBeforePersist() throws {
+        // 파일명 토큰(5)과 본문 선언(6.0)이 불일치하는 버전별 매니페스트는 ManifestDocument 영속 불변식을
+        // 위반한다 — 추출 단계(저장 전)에서 manifestInvariant로 거부해 put 후 500이 아니라 422가 되게 한다.
+        let (archive, bytes) = try validated([
+            ("Package.swift", Array(defaultManifest.utf8)),
+            ("Package@swift-5.swift", Array("// swift-tools-version:6.0\nimport PackageDescription\n".utf8)),
+        ])
+        #expect(throws: ManifestExtractionError.self) {
+            _ = try ManifestExtractor.extract(from: archive, bytes: bytes)
+        }
+    }
+
     @Test func missingPackageSwiftThrows() throws {
         let (archive, bytes) = try validated([("Sources/example/Example.swift", Array("x\n".utf8))])
         #expect(throws: ManifestExtractionError.missingManifest) {

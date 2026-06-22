@@ -1,0 +1,184 @@
+import Fluent
+import Foundation
+import RegistryCore
+
+/// ``PublishStore``의 운영 구현(Fluent/Postgres). ``reserve(_:identity:)``는 부수효과 없는 **인가 + 중복**
+/// 사전 점검(put 이전), ``publish(_:)``는 **한 트랜잭션**으로 scope→package→release→artifact+manifests+audit를
+/// 원자적으로 영속한다. org-for-scope 정책(새 scope는 토큰의 조직 필요, 기존 scope는 소유 조직 일치 필요)을
+/// 강제하고, (package, version) UNIQUE 위반(23505)을 ``PublishStoreError/duplicateVersion``으로 매핑한다.
+///
+/// `any Database`는 요청 스코프로 비-Sendable일 수 있으나 이 스토어는 불변 구조체이고 DB 접근은 async 호출로만
+/// 일어나므로 `@unchecked Sendable`로 단언한다(`FluentPackageQuery`와 동일 사용 패턴).
+struct FluentPublishStore: PublishStore, @unchecked Sendable {
+    let database: any Database
+
+    init(database: any Database) {
+        self.database = database
+    }
+
+    func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
+        // 1. 인가(읽기 전용) — 미소유 scope/조직 부재면 여기서 403(put 이전). publish가 트랜잭션에서 재검사.
+        let scope = try await Self.authorize(coordinates, identity: identity, on: database)
+        // 2. 중복(읽기 전용) — scope가 이미 있을 때만 package→release 체인을 확인.
+        guard let scope, let scopeID = try? scope.requireID(),
+              let package = try await Package.query(on: database)
+                .filter(\.$scope.$id == scopeID)
+                .filter(\.$name == coordinates.name.value).first(),
+              let packageID = try? package.requireID()
+        else { return }
+        let existing = try await Release.query(on: database)
+            .filter(\.$package.$id == packageID)
+            .filter(\.$version == coordinates.version.precedenceDescription)
+            .first()
+        if existing != nil { throw PublishStoreError.duplicateVersion }
+    }
+
+    func publish(_ input: PublishInput) async throws {
+        // 새 scope/package를 동시에 만든 경쟁은 패자의 트랜잭션을 UNIQUE 위반으로 poisoned시킨다(Postgres가
+        // 강제 rollback). 전체 트랜잭션을 **유한 횟수** 재시도한다 — 재시도 시 경쟁 row가 이미 존재해
+        // find-or-create가 진행하고, 다른 조직이 scope를 선점했다면 authorize가 scopeForbidden을 던진다.
+        // scope→package로 이어지는 **체인 경쟁**도 몇 번의 재시도로 수렴한다. 의도된 거부(PublishStoreError:
+        // 중복/권한)는 재시도하지 않고 즉시 전파한다. release/artifact 중복은 persist가 duplicateVersion으로 매핑.
+        let maxAttempts = 3
+        for attempt in 1...maxAttempts {
+            do {
+                try await persist(input)
+                return
+            } catch let error as PublishStoreError {
+                throw error
+            } catch {
+                guard Self.isUniqueViolation(error), attempt < maxAttempts else { throw error }
+            }
+        }
+    }
+
+    private func persist(_ input: PublishInput) async throws {
+        // @Sendable 트랜잭션 클로저가 캡처할 불변 값(모두 Sendable).
+        let coordinates = input.coordinates
+        let identity = input.identity
+        let checksum = input.checksum
+        let byteSize = input.byteSize
+        let storageKey = input.storageKey
+        let manifests = input.manifests
+
+        try await database.transaction { tx in
+            // 1. scope: 인가 후 기존 사용 또는 생성.
+            let scope: PackageScope
+            if let existing = try await Self.authorize(coordinates, identity: identity, on: tx) {
+                scope = existing
+            } else {
+                guard let organizationID = identity.organizationID else {
+                    throw PublishStoreError.organizationRequired   // authorize가 보장하지만 force-unwrap 회피.
+                }
+                let created = PackageScope(organizationID: organizationID, scope: coordinates.scope)
+                try await created.create(on: tx)
+                scope = created
+            }
+            let scopeID = try scope.requireID()
+
+            // 2. find-or-create Package.
+            let package: Package
+            if let existing = try await Package.query(on: tx)
+                .filter(\.$scope.$id == scopeID)
+                .filter(\.$name == coordinates.name.value).first() {
+                package = existing
+            } else {
+                let created = Package(scopeID: scopeID, name: coordinates.name)
+                try await created.create(on: tx)
+                package = created
+            }
+            let packageID = try package.requireID()
+
+            // 3. Release — 중복 게이트(in-tx 사전 점검 + 23505 백스톱).
+            if try await Release.query(on: tx)
+                .filter(\.$package.$id == packageID)
+                .filter(\.$version == coordinates.version.precedenceDescription).first() != nil {
+                throw PublishStoreError.duplicateVersion
+            }
+            let release = Release(packageID: packageID, version: coordinates.version)
+            do {
+                try await release.create(on: tx)
+            } catch {
+                if Self.isUniqueViolation(error) { throw PublishStoreError.duplicateVersion }
+                throw error
+            }
+            let releaseID = try release.requireID()
+
+            // 4. Artifact(불변, throwing init이 SHA-256/크기/키 재검증).
+            let artifact = try Artifact(releaseID: releaseID, kind: .sourceArchive,
+                                        checksum: checksum, byteSize: byteSize, storageKey: storageKey)
+            do {
+                try await artifact.create(on: tx)
+            } catch {
+                if Self.isUniqueViolation(error) { throw PublishStoreError.duplicateVersion }
+                throw error
+            }
+
+            // 5. ManifestDocuments(기본 1개 + 버전별). 미들웨어가 create마다 불변식 재검증(추출기가 이미 검증).
+            let defaultDoc = try ManifestDocument(
+                releaseID: releaseID, swiftToolsVersion: nil,
+                filename: manifests.defaultManifest.filename, content: manifests.defaultManifest.content,
+                isDefault: true)
+            try await defaultDoc.create(on: tx)
+            for manifest in manifests.versionedManifests {
+                let doc = try ManifestDocument(
+                    releaseID: releaseID, swiftToolsVersion: manifest.swiftToolsVersion,
+                    filename: manifest.filename, content: manifest.content, isDefault: false)
+                try await doc.create(on: tx)
+            }
+
+            // 6. AuditEvent(append-only). 조직 FK는 **해석된 Organization의 slug**(항상 non-blank)를 라벨로
+            //    함께 단다 — 토큰의 organizationLabel은 비어 있을 수 있어 그것만 믿으면 테넌트 귀속이 끊긴다.
+            //    actor는 identity의 (userID, actorLabel)을 라벨이 있을 때만 함께 단다(label-with-FK 불변식).
+            //    시크릿/평문 토큰은 담지 않는다.
+            let organizationID = scope.$organization.id
+            let organizationLabel = try await Organization.find(organizationID, on: tx)?.slug
+            let actorLabel = Self.nonBlank(identity.actorLabel)
+            let audit = try AuditEvent(
+                organizationID: organizationLabel == nil ? nil : organizationID,
+                organizationLabel: organizationLabel,
+                actorID: actorLabel == nil ? nil : identity.userID,
+                actorLabel: actorLabel,
+                action: "package.publish",
+                subject: "\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)"
+            )
+            try await audit.create(on: tx)
+        }
+    }
+
+    /// org-for-scope 정책을 **읽기 전용**으로 평가한다(reserve의 사전 인가 + publish 트랜잭션 양쪽에서 공유).
+    /// 기존 scope면 소유권 검증(토큰 조직 == scope 소유 조직, 불일치/조직부재 → ``scopeForbidden``) 후 반환,
+    /// 없으면 생성 가능성 검증(토큰 조직 필요 + 그 Organization 실재 → 아니면 ``organizationRequired``) 후 nil.
+    static func authorize(_ coordinates: PublishCoordinates, identity: PublishIdentity,
+                          on db: any Database) async throws -> PackageScope? {
+        if let existing = try await PackageScope.query(on: db)
+            .filter(\.$name == coordinates.scope.value).first() {
+            guard let organizationID = identity.organizationID,
+                  existing.$organization.id == organizationID else {
+                throw PublishStoreError.scopeForbidden
+            }
+            return existing
+        }
+        guard let organizationID = identity.organizationID else {
+            throw PublishStoreError.organizationRequired
+        }
+        // 방어: 조직 row 실재 확인(위조/오래된 id는 fail-closed — 댕글링 FK 방지).
+        guard try await Organization.find(organizationID, on: db) != nil else {
+            throw PublishStoreError.organizationRequired
+        }
+        return nil
+    }
+
+    /// Postgres UNIQUE 위반(SQLSTATE 23505)을 **드라이버 버전에 무관하게** 문자열로 감지한다(fail-closed
+    /// 백스톱 — 1차 게이트는 in-transaction 사전 점검). PSQLError 내부 타입에 의존하지 않는다.
+    static func isUniqueViolation(_ error: any Error) -> Bool {
+        let text = String(reflecting: error).lowercased()
+        return text.contains("23505") || text.contains("duplicate key") || text.contains("unique constraint")
+    }
+
+    /// 공백만 있거나 nil이면 nil(감사 label-with-FK 판정용).
+    static func nonBlank(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+}

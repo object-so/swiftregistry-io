@@ -65,8 +65,12 @@ public func configure(_ app: Application) async throws {
     // 소스 아카이브 스토리지(S3/MinIO) — env가 있으면 S3ArtifactStore 주입 + AWSClient lifecycle 등록.
     try configureArtifactStorage(app)
 
-    // publish 인증기(Bearer 토큰 → 신원) 팩토리 등록. PUT 발행 라우트(Phase 3 PR3)가 AuthGuard로 사용.
+    // publish 인증기(Bearer 토큰 → 신원) 팩토리 등록. PUT 발행 라우트가 AuthGuard로 사용.
     configurePublishAuth(app)
+
+    // publish 영속 스토어(요청 DB 바인딩 FluentPublishStore) 팩토리 등록 — 라우트 등록 전에 설치해
+    // PublishController가 fail-closed 500이 아니라 실제 스토어로 동작하게 한다.
+    configurePublishStore(app)
 
     // 오류 렌더러(최외곽): 라우터 미스(404/405)를 포함한 모든 오류를 application/problem+json으로.
     RegistryRouting.installProblemRenderer(app)
