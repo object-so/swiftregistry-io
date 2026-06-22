@@ -38,4 +38,30 @@ public struct ArchiveLimits: Sendable, Equatable {
         maxCompressionRatio: 100.0,
         minRatioCheckCompressedBytes: 1024
     )
+
+    /// 환경변수 lookup으로 한도를 구성한다. 각 `PUBLISH_*` 값이 **양수로 파싱되면** 그 값을, 아니면(미설정·
+    /// 빈값·무효·비양수) 기본값을 유지한다(잘못된 설정이 한도를 약화시키지 않도록 fail-safe). env 접근을
+    /// 클로저로 주입받아 **순수**하게 유지하므로(Vapor 비의존) 단위 테스트 가능하다. RegistryAPI가
+    /// `Environment.get`을 넘겨 호출한다.
+    public static func resolved(_ lookup: (String) -> String?) -> ArchiveLimits {
+        func positiveInt(_ key: String, _ fallback: Int) -> Int {
+            guard let raw = lookup(key), let value = Int(raw), value > 0 else { return fallback }
+            return value
+        }
+        func positiveDouble(_ key: String, _ fallback: Double) -> Double {
+            // `inf`/`infinity`는 Double로 파싱되고 > 0이지만 비율 상한을 무력화(zip-bomb 방어 약화)하므로
+            // **유한**값만 허용한다(nan은 > 0에서 이미 탈락).
+            guard let raw = lookup(key), let value = Double(raw), value > 0, value.isFinite else { return fallback }
+            return value
+        }
+        let base = ArchiveLimits.default
+        return ArchiveLimits(
+            maxArchiveBytes: positiveInt("PUBLISH_MAX_ARCHIVE_BYTES", base.maxArchiveBytes),
+            maxFileCount: positiveInt("PUBLISH_MAX_FILE_COUNT", base.maxFileCount),
+            maxFileUncompressedBytes: positiveInt("PUBLISH_MAX_FILE_UNCOMPRESSED_BYTES", base.maxFileUncompressedBytes),
+            maxUncompressedTotalBytes: positiveInt("PUBLISH_MAX_UNCOMPRESSED_BYTES", base.maxUncompressedTotalBytes),
+            maxCompressionRatio: positiveDouble("PUBLISH_MAX_COMPRESSION_RATIO", base.maxCompressionRatio),
+            minRatioCheckCompressedBytes: positiveInt("PUBLISH_MIN_RATIO_CHECK_COMPRESSED_BYTES", base.minRatioCheckCompressedBytes)
+        )
+    }
 }
