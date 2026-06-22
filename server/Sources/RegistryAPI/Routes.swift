@@ -73,4 +73,6 @@ func routes(_ app: Application) throws {
     try registry.register(collection: PackageController())
     try registry.register(collection: ManifestController())
     try registry.register(collection: IdentifiersController())
+    // SE-0391 발행 라우트(PublishController)는 **발행 스토어가 구성된 뒤** PR4d에서 등록한다 —
+    // 스토어 미구성 상태로 노출하면 모든 발행이 fail-closed 500을 받기 때문이다(404/405가 더 정직).
 }
