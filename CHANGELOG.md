@@ -7,6 +7,42 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-06-22
+
+**Phase 3 — Publish pipeline MVP.** SE-0391 `PUT /{scope}/{name}/{version}` 발행 엔드포인트 전체를
+구현했습니다. 인증된 클라이언트가 소스 아카이브를 업로드하면, 신뢰할 수 없는 ZIP을 **압축 해제 없이**
+구조 검증하고, 매니페스트를 추출하며, SHA-256으로 무결성을 계산하고, 불변 콘텐츠 주소 스토리지에 저장한
+뒤, scope→package→release→artifact+manifests를 **한 트랜잭션**으로 영속하고 감사 이벤트를 남깁니다. 모든
+실패는 RFC 9457 `problem+json`으로 응답합니다. 발행된 아티팩트는 Phase 2 읽기 API로 즉시 조회됩니다.
+
+### Added
+- **발행 엔드포인트** `PUT /{scope}/{name}/{version}` (`multipart/form-data`): `source-archive` 파트
+  수신(filename 선택, `Content-Transfer-Encoding: base64` 디코드), 인증·검증·추출·체크섬·저장·영속을 거쳐
+  **201 Created + Location**. 본문 수집 상한 초과는 **413**.
+- **소스 아카이브 검증기**(`ArchiveValidator`): EOCD/중앙 디렉터리만 읽는 무압축해제 파싱(zip64/multi-disk
+  fail-closed, 전수 bounds-check), Zip Slip·심볼릭 링크/특수 파일·암호화·data-descriptor·중복/대소문자·경로
+  충돌·LFH↔CD 정합·stored CRC·per-entry/aggregate 압축비·엔트리 범위 타일링을 강제. 한도 초과 **413**,
+  구조 무효 **422**.
+- **실 zlib raw-inflate 시임**(`CZlib` + `ZlibInflate`): deflate 엔트리를 스트리밍 상한(zip-bomb hard cap)으로
+  풀어 선언 크기/CRC와 대조. trailing 바이트·빈 페이로드·미지원 CTE는 거부.
+- **매니페스트 추출 + SHA-256**(`ManifestExtractor`, `SourceArchiveChecksum`): 패키지 루트의 `Package.swift`와
+  버전별 `Package@swift-N.swift`를 추출하고 영속 불변식(파일명↔tools-version↔본문)을 **저장 전** 검증.
+- **불변 아티팩트 저장 + 영속**(`ArtifactStore.put`/S3, `FluentPublishStore`): 콘텐츠 주소 키로 멱등·불변
+  저장. find-or-create scope/package + release(중복 **409**) + artifact + manifests를 한 트랜잭션으로,
+  생성 경쟁은 유한 재시도로 수렴. put 이전 `reserve`로 인가·중복을 선검사(미참조 객체 방지).
+- **발행 인증 가드**(`AuthGuard`, `PublishAuthenticator`): `Authorization: Bearer` → 신원, write scope 강제,
+  미인증 **401**(`WWW-Authenticate: Bearer`)·권한 없음 **403**. 평문 토큰은 로그/저장 안 함.
+- **org-for-scope 정책**: 새 scope는 토큰의 조직 필요(없으면 403), 기존 scope는 소유 조직 일치 필요(403).
+- **감사 이벤트**: 성공 발행을 `package.publish`로 append-only 기록(테넌트 org FK+label, actor, subject).
+- **problem+json 오류 매핑**(`PublishErrorMapper`): 401/403/409/413/422.
+- **환경변수 한도**: `PUBLISH_MAX_*`로 아카이브 한도 구성(무효/비유한 값은 기본값 유지 — fail-safe),
+  `.env.example`/compose 배선.
+- **E2E**: 발행→메타데이터/다운로드/매니페스트 라운드트립 통합 테스트(실 Postgres 게이트).
+
+### Notes
+- 발행 인증은 최소 가드(Bearer + write scope)이며, 본격 토큰/권한/멤버십 모델은 Phase 4가 교체합니다.
+  시도/실패 감사 이벤트, 미참조 아티팩트 GC도 Phase 4/하드닝으로 이연합니다.
+
 ## [0.3.0] - 2026-06-19
 
 **Phase 2 — SwiftPM registry read API.** SE-0292 읽기 엔드포인트 전체(§4.1~§4.5)를 `RegistryAPI`(Vapor)에
@@ -80,6 +116,8 @@
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jaemyeong/swiftregistry-io/releases/tag/v0.1.0
