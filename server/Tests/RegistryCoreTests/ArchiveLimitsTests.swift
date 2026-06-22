@@ -33,6 +33,14 @@ import Testing
         #expect(limits.maxCompressionRatio == ArchiveLimits.default.maxCompressionRatio)
     }
 
+    @Test func nonFiniteRatioRejected() {
+        // inf/infinity/overflow는 Double로 파싱되고 > 0이지만 압축비 상한을 무력화하므로 거부 → 기본 유지.
+        for raw in ["inf", "infinity", "Inf", "1e400", "nan"] {
+            let limits = ArchiveLimits.resolved { $0 == "PUBLISH_MAX_COMPRESSION_RATIO" ? raw : nil }
+            #expect(limits.maxCompressionRatio == ArchiveLimits.default.maxCompressionRatio)
+        }
+    }
+
     @Test func invalidOrNonPositiveValuesFallBackToDefault() {
         // 0/음수/비숫자/빈값은 모두 무시하고 기본값 유지(잘못된 설정이 zip-bomb 방어를 약화시키지 못하게).
         let env = [

@@ -49,7 +49,9 @@ public struct ArchiveLimits: Sendable, Equatable {
             return value
         }
         func positiveDouble(_ key: String, _ fallback: Double) -> Double {
-            guard let raw = lookup(key), let value = Double(raw), value > 0 else { return fallback }
+            // `inf`/`infinity`는 Double로 파싱되고 > 0이지만 비율 상한을 무력화(zip-bomb 방어 약화)하므로
+            // **유한**값만 허용한다(nan은 > 0에서 이미 탈락).
+            guard let raw = lookup(key), let value = Double(raw), value > 0, value.isFinite else { return fallback }
             return value
         }
         let base = ArchiveLimits.default
