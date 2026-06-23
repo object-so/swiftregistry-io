@@ -76,6 +76,12 @@ public func configure(_ app: Application) async throws {
     // 토큰 관리 스토어(요청 DB 바인딩 FluentTokenStore) 팩토리 등록 — TokenController용.
     configureTokenStore(app)
 
+    // 인증(가입/로그인/세션) 의존성 등록 — AuthController/SessionGuard용. 비밀번호 해셔(bcrypt),
+    // 세션 스토어(FluentSessionStore), 사용자 디렉터리(FluentUserDirectory).
+    configurePasswordHasher(app)
+    configureSessionStore(app)
+    configureUserDirectory(app)
+
     // 오류 렌더러(최외곽): 라우터 미스(404/405)를 포함한 모든 오류를 application/problem+json으로.
     RegistryRouting.installProblemRenderer(app)
 

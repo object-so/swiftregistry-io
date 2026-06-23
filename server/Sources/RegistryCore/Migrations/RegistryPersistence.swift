@@ -24,6 +24,8 @@ public enum RegistryPersistence {
             AddAuditEventIP(),
             // tokens.scopes CHECK를 Phase 4 세분 스코프(package:*/org:*)까지 허용하도록 확장(CreateToken 뒤).
             WidenTokenScopeCheck(),
+            // 대시보드 로그인 세션(users를 FK 참조하므로 CreateUser 뒤).
+            CreateSession(),
         ]
     }
 }

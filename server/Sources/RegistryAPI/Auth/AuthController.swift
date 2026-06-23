@@ -1,0 +1,213 @@
+import Foundation
+import Vapor
+import RegistryCore
+
+/// 계정 가입/로그인/로그아웃과 대시보드 세션(`/api/auth/*`). SwiftPM 레지스트리(SE-0292)가 아닌 관리 API이므로
+/// 앱 루트에 등록한다. 세션은 ``Session`` 모델(해시 저장) + HttpOnly 쿠키로, 로그인만 세션을 발급한다.
+///
+/// 보안 불변식: **계정 열거 불가** — 로그인은 사용자 부재/오류/NULL 해시를 동일 401(+타이밍)으로, signup은 신규/
+/// 중복을 동일 202(쿠키·데이터 없음)로 응답한다. CSRF는 SameSite=Lax + 상태변경 라우트의 ``requireJSON``(415)로
+/// 완화한다(JSON만 허용 → 단순 form 기반 CSRF 차단). 비밀번호·평문 토큰·해시는 절대 로그에 남기지 않는다.
+struct AuthController: RouteCollection {
+    /// 사용자 부재/NULL 해시일 때도 항상 1회 bcrypt verify를 돌려 타이밍을 균질화하기 위한 더미 해시(운영 cost로 선계산).
+    private static let dummyHash: String = (try? Bcrypt.hash("swiftregistry-login-timing-equalizer-v1", cost: 12)) ?? ""
+
+    func boot(routes: any RoutesBuilder) throws {
+        let auth = routes.grouped("api", "auth")
+        auth.post("signup", use: signup)
+        auth.post("login", use: login)
+        auth.post("logout", use: logout)
+        // /me만 세션 인증을 요구한다(signup/login/logout은 세션을 만들거나 지운다).
+        auth.grouped(SessionGuard()).get("me", use: me)
+    }
+
+    // MARK: - POST /api/auth/signup — 항상 202(계정 존재 oracle 없음)
+
+    func signup(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        try Self.requireJSON(req)
+        let body: SignupRequest
+        do { body = try req.content.decode(SignupRequest.self) }
+        catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
+
+        guard let directory = req.userDirectory else {
+            req.logger.error("사용자 디렉터리가 구성되지 않았습니다.")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+        guard let pwHasher = req.passwordHasher else {
+            req.logger.error("비밀번호 해셔가 구성되지 않았습니다.")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+
+        let email = EmailNormalization.normalize(body.email)
+        guard EmailNormalization.isValid(email) else {
+            throw RegistryAbort(.unprocessableEntity(detail: "이메일 형식이 올바르지 않습니다.", instance: path))
+        }
+        guard PasswordPolicy.isAcceptable(body.password) else {
+            throw RegistryAbort(.unprocessableEntity(
+                detail: "비밀번호는 최소 12자이며 너무 흔한 값은 사용할 수 없습니다.", instance: path))
+        }
+        let name = Self.resolveName(body.name, email: email)
+
+        let hash = try await pwHasher.hash(body.password)
+        do {
+            // 중복 이메일은 directory가 false로 흡수(열거 방지). 다른 오류만 500.
+            _ = try await directory.create(email: email, name: name, passwordHash: hash)
+        } catch {
+            req.logger.error("signup 영속 실패: \(String(reflecting: error))")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+
+        // 신규/중복 무관 **동일한 202**(쿠키·사용자 데이터 없음) — 로그인이 유일한 세션 발급 경로.
+        let response = Response(status: .accepted)
+        try response.content.encode(AuthMessageResponse(message: "가입 요청이 접수되었습니다."))
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        return response
+    }
+
+    // MARK: - POST /api/auth/login — 세션 발급(열거 방지)
+
+    func login(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        try Self.requireJSON(req)
+        let body: LoginRequest
+        do { body = try req.content.decode(LoginRequest.self) }
+        catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
+
+        guard let hasher = req.application.tokenHasher else {
+            throw RegistryAbort(.serviceUnavailable(
+                detail: "세션 발급이 구성되지 않았습니다(TOKEN_HASH_PEPPER 미설정).", instance: path))
+        }
+        guard let directory = req.userDirectory, let store = req.sessionStore, let pwHasher = req.passwordHasher else {
+            req.logger.error("auth 구성이 누락되었습니다.")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+
+        let email = EmailNormalization.normalize(body.email)
+        let user = try await directory.findByEmail(email)
+        // 사용자 부재/NULL 해시여도 **항상** verify를 돌려 타이밍을 균질화한다(계정 열거 방지).
+        let storedHash = user?.passwordHash ?? Self.dummyHash
+        let ok = (try? await pwHasher.verify(body.password, against: storedHash)) ?? false
+        guard let user, user.passwordHash != nil, ok else {
+            // 미존재/오류/NULL을 구분하지 않는 동일 401.
+            throw RegistryAbort(.unauthorized(detail: "이메일 또는 비밀번호가 올바르지 않습니다.", instance: path))
+        }
+
+        // 세션 발급(평문은 쿠키에만, 저장은 해시만). 로그인마다 새 CSPRNG 토큰 → 세션 고정 공격 불가.
+        let generated = hasher.generate()
+        let expires = Date().addingTimeInterval(SessionCookie.ttl)
+        do {
+            _ = try await store.create(NewSessionRecord(userID: user.id, tokenHash: generated.hash, expiresAt: expires))
+        } catch {
+            req.logger.error("세션 생성 실패: \(String(reflecting: error))")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+        guard let actor = try await store.resolveActor(tokenHash: generated.hash, now: Date()) else {
+            req.logger.error("세션 생성 직후 해석에 실패했습니다.")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+
+        let response = Response(status: .ok)
+        try response.content.encode(Self.meResponse(actor))
+        response.cookies[SessionCookie.name] = SessionCookie.make(
+            token: generated.plaintext, expires: expires,
+            secure: req.application.environment == .production)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        return response
+    }
+
+    // MARK: - POST /api/auth/logout — 세션 폐기 + 쿠키 제거(멱등)
+
+    /// signup/login과 달리 ``requireJSON``을 강제하지 않는다: 로그아웃은 본문이 없고 **세션 폐기만** 하는 멱등
+    /// 동작이라 강제 로그아웃 CSRF의 영향이 미미하며, 그마저 SameSite=Lax 쿠키가 교차 사이트 POST에 쿠키를
+    /// 싣지 않아 차단한다. 클라이언트(대시보드)가 Content-Type 없이도 로그아웃할 수 있게 단순화한다.
+    func logout(_ req: Request) async throws -> Response {
+        // best-effort 폐기(쿠키·해셔·스토어가 있을 때). 어느 경우든 쿠키를 지우고 204.
+        if let token = req.cookies[SessionCookie.name]?.string, !token.isEmpty,
+           let hasher = req.application.tokenHasher, let store = req.sessionStore {
+            try? await store.revoke(tokenHash: hasher.hash(token))
+        }
+        let response = Response(status: .noContent)
+        response.cookies[SessionCookie.name] = SessionCookie.cleared(secure: req.application.environment == .production)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        return response
+    }
+
+    // MARK: - GET /api/auth/me — 현재 사용자 + 멤버십(SessionGuard 통과 후)
+
+    func me(_ req: Request) async throws -> Response {
+        guard let actor = req.authenticatedActor else {
+            throw RegistryAbort(.unauthorized(detail: "로그인이 필요합니다.", instance: req.url.path))
+        }
+        let response = Response(status: .ok)
+        try response.content.encode(Self.meResponse(actor))
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        return response
+    }
+
+    // MARK: - Helpers
+
+    /// 상태변경 라우트는 `application/json`만 받는다(415 — `req.content.decode` 이전). SameSite=Lax와 함께 단순
+    /// form 기반 CSRF를 차단하는 **명시적·테스트되는** 가드다.
+    static func requireJSON(_ req: Request) throws {
+        guard let contentType = req.headers.contentType,
+              contentType.type == "application", contentType.subType == "json" else {
+            throw RegistryAbort(.unsupportedMediaType(
+                detail: "Content-Type은 application/json이어야 합니다.", instance: req.url.path))
+        }
+    }
+
+    /// 표시 이름 결정: 제공값을 trim·정제(제어문자/개행 포함 시 폐기)하고 1~100자면 사용, 아니면 이메일 local part.
+    static func resolveName(_ provided: String?, email: String) -> String {
+        let candidate = (provided ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let forbidden = CharacterSet.controlCharacters.union(.newlines)
+        let hasForbidden = candidate.unicodeScalars.contains { forbidden.contains($0) }
+        if !candidate.isEmpty, !hasForbidden { return String(candidate.prefix(100)) }
+        return String(email.split(separator: "@").first ?? Substring(email))
+    }
+
+    static func meResponse(_ actor: AuthenticatedActor) -> MeResponse {
+        MeResponse(
+            user: MeUser(id: actor.userID, email: actor.email, name: actor.name),
+            memberships: actor.memberships.map {
+                MeMembership(organizationID: $0.organizationID, slug: $0.slug, name: $0.name, role: $0.role.rawValue)
+            }
+        )
+    }
+}
+
+// MARK: - DTOs
+
+struct SignupRequest: Content {
+    let email: String
+    let password: String
+    let name: String?
+}
+
+struct LoginRequest: Content {
+    let email: String
+    let password: String
+}
+
+/// signup의 일반 응답(계정 데이터·쿠키 없음 — 열거 방지).
+struct AuthMessageResponse: Content {
+    let message: String
+}
+
+struct MeResponse: Content {
+    let user: MeUser
+    let memberships: [MeMembership]
+}
+
+struct MeUser: Content {
+    let id: UUID
+    let email: String
+    let name: String
+}
+
+struct MeMembership: Content {
+    let organizationID: UUID
+    let slug: String
+    let name: String
+    let role: String
+}

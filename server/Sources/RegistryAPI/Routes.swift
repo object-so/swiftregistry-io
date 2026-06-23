@@ -81,4 +81,7 @@ func routes(_ app: Application) throws {
     // 토큰 관리 API(`/api/tokens`)는 SwiftPM 레지스트리(SE-0292) 엔드포인트가 아니라 관리 API이므로 협상 그룹
     // 밖(앱 루트)에 등록한다(healthz/readyz와 동일). 인증·scope는 컬렉션 boot의 AuthGuard(org:admin)가 적용.
     try app.register(collection: TokenController())
+
+    // 인증 API(`/api/auth/*`: signup/login/logout/me)도 관리 API이므로 앱 루트에 등록한다(협상 그룹 밖).
+    try app.register(collection: AuthController())
 }
