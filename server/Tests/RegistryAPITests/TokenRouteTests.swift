@@ -157,6 +157,25 @@ final class TokenRouteTests: XCTestCase {
         }
     }
 
+    func testIssueResponseIsNoStore() async throws {
+        // 평문을 담은 발급 응답은 Cache-Control: no-store여야 한다(시크릿 캐시 방지).
+        try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher()) { app, _ in
+            try await self.post(app, scopes: ["org:admin"]) { res async in
+                XCTAssertEqual(res.status, .created)
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+            }
+        }
+    }
+
+    func testIssueWhitespaceOnlyNameReturns422() async throws {
+        // 공백만으로 된 이름은 거부(actorLabel이 audit에서 드롭되어 발행 actor 귀속을 잃음).
+        try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher()) { app, _ in
+            try await self.post(app, scopes: ["org:admin"], name: "   ") { res async in
+                XCTAssertEqual(res.status, .unprocessableEntity)
+            }
+        }
+    }
+
     func testIssueNameWithUnicodeLineSeparatorsReturns422() async throws {
         // U+2028/U+2029는 controlCharacters가 아니라 newlines다 — audit actorLabel 줄 주입 방지를 위해 거부해야 한다(#158).
         try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher()) { app, _ in

@@ -93,6 +93,8 @@ struct TokenController: RouteCollection {
             expiresAt: Self.iso8601(summary.expiresAt), createdAt: Self.iso8601(summary.createdAt))
         let response = Response(status: .created)
         try response.content.encode(dto)
+        // 평문 토큰을 담은 응답은 절대 캐시하지 않는다(브라우저·중간 캐시에 시크릿 잔존 방지).
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         return response
     }
 
@@ -151,6 +153,8 @@ struct TokenController: RouteCollection {
     /// 감사 라벨에 줄을 주입하는 것을 막는다(이들은 `controlCharacters`에 포함되지 않는다).
     static func isValidName(_ name: String) -> Bool {
         guard (1...100).contains(name.count) else { return false }
+        // 공백만으로 된 이름 금지 — actorLabel은 audit에서 nonBlank로 드롭되어 발행 actor 귀속을 잃는다.
+        guard name.contains(where: { !$0.isWhitespace }) else { return false }
         let forbidden = CharacterSet.controlCharacters.union(.newlines)
         return !name.unicodeScalars.contains { forbidden.contains($0) }
     }

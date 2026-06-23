@@ -1,7 +1,6 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
-import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -30,10 +29,9 @@ final class FluentTokenStoreTests: XCTestCase {
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
-            // 하드 리셋: 직전 run이 narrowing-revert 실패로 스키마를 남겼을 수 있어 재실행 멱등성을 보장한다.
-            let sql = app.db as! any SQLDatabase
-            try await sql.raw("DROP SCHEMA public CASCADE").run()
-            try await sql.raw("CREATE SCHEMA public").run()
+            // 비파괴적 정리: 다른 표준 하니스와 동일하게 시작 시 revert(토큰 먼저 비워 narrowing-revert 실패 회피).
+            // `DROP SCHEMA`는 DATABASE_URL이 공유/개발 DB를 가리키면 전체 스키마를 날릴 수 있어 쓰지 않는다.
+            await cleanRevert()
             try await app.autoMigrate()
             try await body(app)
         } catch {
