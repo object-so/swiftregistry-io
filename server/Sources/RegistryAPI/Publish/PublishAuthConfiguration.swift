@@ -1,4 +1,3 @@
-import Crypto
 import Fluent
 import Foundation
 import RegistryCore
@@ -27,20 +26,32 @@ extension Request {
     }
 }
 
-// MARK: - 운영(임시) 구현 — Phase 4가 교체
+// MARK: - 운영 구현
 
-/// Phase 3 임시 인증기. 제시된 Bearer 평문을 **SHA-256으로 해시**해 `Token.tokenHash`(유일)와 대조하고
-/// 만료를 확인한다(평문은 절대 로그/저장하지 않음). 로컬 개발 편의로 `PUBLISH_TOKEN` 환경변수가 설정돼
+/// 운영 토큰 인증기. 제시된 Bearer 평문을 **peppered SHA-256**(``TokenHasher``)으로 해시해 `Token.tokenHash`
+/// (유일)와 대조하고 만료·폐기를 확인한다(평문은 절대 로그/저장하지 않음). 인증 성공 시 `last_used_at`/
+/// `last_used_ip`를 **throttle**(기본 60초)하여 갱신한다. 로컬 개발 편의로 `PUBLISH_TOKEN` 환경변수가 설정돼
 /// 있으면 그 값과 상수시간 비교로 일치 시 write 신원을 부여한다(운영에선 설정하지 않음).
+///
+/// `hasher`가 nil이면(dev/test에서 `TOKEN_HASH_PEPPER` 미설정) DB 토큰 경로는 **fail-closed**로 비활성된다
+/// (env 토큰만 동작). 운영에서는 부팅 시 pepper를 강제하므로 nil이 될 수 없다(``configurePublishAuth``).
 struct PublishTokenAuthenticator: PublishAuthenticator {
     let db: any Database
+    let hasher: TokenHasher?
     let envToken: String?
 
-    func authenticate(bearer: String) async throws -> PublishIdentity {
+    /// last-used 갱신 throttle 창. 인증마다 row를 쓰지 않도록 직전 기록이 이 창 이내면 건너뛴다(쓰기 증폭 완화).
+    static let usageThrottle: TimeInterval = 60
+
+    func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
         if let identity = Self.envIdentity(bearer: bearer, envToken: envToken) {
             return identity
         }
-        let hash = Self.sha256Hex(bearer)
+        // pepper 미설정 → DB 토큰 인증 비활성(fail-closed). enumeration 방지 위해 일반 invalidToken.
+        guard let hasher else {
+            throw AuthError.invalidToken
+        }
+        let hash = hasher.hash(bearer)
         guard let token = try await Token.query(on: db).filter(\.$tokenHash == hash).first() else {
             throw AuthError.invalidToken
         }
@@ -52,7 +63,7 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
         if token.revokedAt != nil {
             throw AuthError.invalidToken
         }
-        return PublishIdentity(
+        let identity = PublishIdentity(
             tokenID: try? token.requireID(),
             userID: token.$user.id,
             organizationID: token.$organization.id,
@@ -61,6 +72,32 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
             actorLabel: token.name,
             scopes: token.scopes
         )
+        // last-used 기록은 **best-effort 텔레메트리** — 실패해도 인증을 깨지 않는다(이미 검증 완료).
+        await recordUsage(token, clientIP: clientIP, now: Date())
+        return identity
+    }
+
+    /// `last_used_at`/`last_used_ip`를 throttle하여 갱신한다. 직전 기록이 ``usageThrottle`` 이내면 in-memory에서
+    /// 즉시 건너뛴다(DB 왕복 자체를 피함). 갱신 실패는 삼킨다(텔레메트리이지 인증 경로가 아니다).
+    func recordUsage(_ token: Token, clientIP: String?, now: Date) async {
+        if let last = token.lastUsedAt, now.timeIntervalSince(last) < Self.usageThrottle {
+            return
+        }
+        token.lastUsedAt = now
+        if let clientIP { token.lastUsedIP = clientIP }
+        do {
+            try await token.update(on: db)
+        } catch {
+            // 로깅 시에도 토큰/시크릿은 남기지 않는다 — 갱신 실패 사실만 디버그로.
+            db.logger.debug("토큰 last-used 갱신 실패(무시): \(String(reflecting: error))")
+        }
+    }
+
+    /// `PUBLISH_TOKEN`(dev 정적 백도어)을 이 환경에서 허용할지 결정한다 — **운영에서는 항상 무력화**(nil)한다
+    /// (fail-closed: read+write를 부여하는 정적 공유 자격증명이 운영 인증 경로에 유입되는 것을 차단). dev/test에선
+    /// 설정값을 그대로 통과시킨다. 순수 함수라 DB·Request 없이 단위 테스트할 수 있다.
+    static func devEnvToken(_ envToken: String?, environment: Environment) -> String? {
+        environment == .production ? nil : envToken
     }
 
     /// 개발용 `PUBLISH_TOKEN` 정적 경로. 제시 토큰이 env 값과 **상수시간** 일치하면 write 신원을, 아니면
@@ -68,35 +105,62 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
     static func envIdentity(bearer: String, envToken: String?) -> PublishIdentity? {
         // 빈 envToken은 비활성으로 간주한다(빈 Bearer가 우연히 일치해 write로 인증되는 것을 차단 —
         // configurePublishAuth도 빈 값을 nil로 매핑하지만, 이 정적 경로 자체도 self-safe해야 한다).
-        guard let envToken, !envToken.isEmpty, constantTimeEquals(bearer, envToken) else { return nil }
+        // 상수시간 비교는 ``TokenHasher``의 공용 구현을 재사용한다(중복 제거).
+        guard let envToken, !envToken.isEmpty, TokenHasher.constantTimeEquals(bearer, envToken) else { return nil }
         return PublishIdentity(actorLabel: "env:PUBLISH_TOKEN", scopes: [.read, .write])
-    }
-
-    static func sha256Hex(_ plaintext: String) -> String {
-        SHA256.hash(data: Data(plaintext.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// 타이밍 공격을 막는 상수시간 바이트 비교. 내용은 노출하지 않으며 **길이만** 노출한다(의도적 — 표준
-    /// crypto 라이브러리도 동일하며, Bearer 토큰 패딩은 비표준이라 길이 누출은 허용 가능).
-    static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
-        let lhs = Array(a.utf8), rhs = Array(b.utf8)
-        guard lhs.count == rhs.count else { return false }
-        var diff: UInt8 = 0
-        for index in lhs.indices { diff |= lhs[index] ^ rhs[index] }
-        return diff == 0
     }
 }
 
-/// publish 인증을 구성한다(`req.publishAuthenticator` 팩토리 등록). `PUBLISH_TOKEN`(dev)이 있으면 함께
-/// 활성화한다. 운영은 DB 토큰만 사용한다.
-func configurePublishAuth(_ app: Application) {
-    let envToken = Environment.get("PUBLISH_TOKEN").flatMap { $0.isEmpty ? nil : $0 }
-    app.publishAuthenticatorFactory = { request in
-        PublishTokenAuthenticator(db: request.db, envToken: envToken)
+/// ``configurePublishAuth`` 구성 실패 사유.
+enum PublishAuthConfigurationError: Error, CustomStringConvertible {
+    /// 운영에서 `TOKEN_HASH_PEPPER`가 설정되지 않음 — pepper 없는 토큰 해시는 금지(fail-closed, 부팅 중단).
+    case missingPepper
+
+    var description: String {
+        "TOKEN_HASH_PEPPER가 설정되지 않았습니다 — 운영에서 DB 토큰 인증에는 pepper가 필수입니다(fail-closed)."
     }
-    if envToken != nil {
-        app.logger.notice("publish 인증 구성: DB 토큰 + PUBLISH_TOKEN(dev) 활성.")
+}
+
+/// publish 인증을 구성한다(`req.publishAuthenticator` 팩토리 등록). `TOKEN_HASH_PEPPER`로 ``TokenHasher``를
+/// 만들어 주입한다. 운영에서 pepper가 없으면 **부팅을 중단**한다(fail-closed). dev/test에서 pepper가 없으면
+/// 경고 후 DB 토큰 경로를 비활성한다(env 토큰만 동작). `PUBLISH_TOKEN`(dev)이 있으면 함께 활성화한다.
+/// - Throws: 운영인데 pepper가 없으면 ``PublishAuthConfigurationError/missingPepper``.
+func configurePublishAuth(_ app: Application) throws {
+    try configurePublishAuth(
+        app,
+        pepper: Environment.get("TOKEN_HASH_PEPPER").flatMap { $0.isEmpty ? nil : $0 },
+        envToken: Environment.get("PUBLISH_TOKEN").flatMap { $0.isEmpty ? nil : $0 }
+    )
+}
+
+/// 위 함수의 **테스트 가능한 코어** — 환경변수 대신 `pepper`/`envToken`을 명시적으로 받는다(전역 env 변이 없이
+/// fail-closed 분기를 결정적으로 검증). 운영 부팅 경로는 위 래퍼가 env에서 값을 읽어 이 함수를 호출한다.
+func configurePublishAuth(_ app: Application, pepper: String?, envToken: String?) throws {
+    let hasher: TokenHasher?
+    if let pepper {
+        hasher = try TokenHasher(pepper: pepper)
+    } else if app.environment == .production {
+        throw PublishAuthConfigurationError.missingPepper
     } else {
-        app.logger.notice("publish 인증 구성: DB 토큰.")
+        hasher = nil
+        app.logger.warning("TOKEN_HASH_PEPPER 미설정 — DB 토큰 인증 비활성(dev/test 전용). 운영 부팅은 실패합니다.")
+    }
+
+    // PUBLISH_TOKEN은 **dev 전용** 정적 백도어(read+write 신원). 운영에 실수로 설정되더라도 활성화되지 않도록
+    // 무력화한다(fail-closed — 정적 공유 자격증명이 운영 인증 경로에 유입되는 것을 구조적으로 차단).
+    let effectiveEnvToken = PublishTokenAuthenticator.devEnvToken(envToken, environment: app.environment)
+    if envToken != nil, effectiveEnvToken == nil {
+        app.logger.error("PUBLISH_TOKEN이 운영 환경에 설정되어 무시합니다(dev 전용 정적 토큰 — 운영에서 비활성).")
+    }
+
+    app.publishAuthenticatorFactory = { request in
+        PublishTokenAuthenticator(db: request.db, hasher: hasher, envToken: effectiveEnvToken)
+    }
+
+    let dbPath = hasher == nil ? "DB 토큰 비활성(pepper 없음)" : "DB 토큰(peppered)"
+    if effectiveEnvToken != nil {
+        app.logger.notice("publish 인증 구성: \(dbPath) + PUBLISH_TOKEN(dev) 활성.")
+    } else {
+        app.logger.notice("publish 인증 구성: \(dbPath).")
     }
 }

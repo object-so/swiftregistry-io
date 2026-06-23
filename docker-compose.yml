@@ -155,6 +155,9 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
       # S3_BUCKET_ARTIFACTS가 있어야 소스 아카이브 다운로드(§4.4) 스토리지가 구성된다.
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
+      # 토큰 해시 pepper(peppered SHA-256). 컨테이너에 전달하지 않으면 DB 토큰 인증이 비활성돼 org-bound
+      # 토큰이 401이 된다. dev 기본값은 .env.example과 동일하며, .env로 덮어쓸 수 있다(운영은 반드시 교체).
+      TOKEN_HASH_PEPPER: ${TOKEN_HASH_PEPPER:-change-me-dev-only}
       # 발행(SE-0391 PUT) 설정. 미설정(빈값)이면 앱 기본값을 쓴다. PUBLISH_TOKEN은 dev 전용(운영 비설정).
       PUBLISH_TOKEN: ${PUBLISH_TOKEN:-}
       PUBLISH_MAX_ARCHIVE_BYTES: ${PUBLISH_MAX_ARCHIVE_BYTES:-}

@@ -66,7 +66,8 @@ public func configure(_ app: Application) async throws {
     try configureArtifactStorage(app)
 
     // publish 인증기(Bearer 토큰 → 신원) 팩토리 등록. PUT 발행 라우트가 AuthGuard로 사용.
-    configurePublishAuth(app)
+    // 운영에서 TOKEN_HASH_PEPPER가 없으면 여기서 fail-closed로 부팅이 중단된다(peppered 토큰 해시 강제).
+    try configurePublishAuth(app)
 
     // publish 영속 스토어(요청 DB 바인딩 FluentPublishStore) 팩토리 등록 — 라우트 등록 전에 설치해
     // PublishController가 fail-closed 500이 아니라 실제 스토어로 동작하게 한다.
