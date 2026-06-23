@@ -191,7 +191,7 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 15)
+        #expect(names.count == 16)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
         #expect(index("CreateOrganization") < index("CreateMembership"))
@@ -207,6 +207,8 @@ struct EntityTests {
         #expect(index("CreateUser") < index("AddPasswordHashToUser"))
         #expect(index("CreateToken") < index("AddTokenUsageColumns"))
         #expect(index("CreateAuditEvent") < index("AddAuditEventIP"))
+        // tokens.scopes CHECK 확장은 CreateToken이 만든 제약을 drop+재정의하므로 그 뒤에 와야 한다.
+        #expect(index("CreateToken") < index("WidenTokenScopeCheck"))
     }
 
     @Test("Phase 4 추가 인증 필드(password_hash·last_used_ip·revoked_at·ip)가 모델에 존재한다")
@@ -236,6 +238,13 @@ struct EntityTests {
         #expect(MembershipRole.allCases.count == 3)
         #expect(ArtifactKind.sourceArchive.rawValue == "source_archive")
         #expect(TokenScope.write.rawValue == "write")
+        // Phase 4 세분 스코프 raw value는 DB CHECK 정규식·저장 문자열과 정확히 일치해야 한다.
+        #expect(TokenScope.packageRead.rawValue == "package:read")
+        #expect(TokenScope.packagePublish.rawValue == "package:publish")
+        #expect(TokenScope.packageAdmin.rawValue == "package:admin")
+        #expect(TokenScope.orgRead.rawValue == "org:read")
+        #expect(TokenScope.orgAdmin.rawValue == "org:admin")
+        #expect(TokenScope.allCases.count == 8)
         #expect(MirrorKind.git.rawValue == "git")
     }
 }
