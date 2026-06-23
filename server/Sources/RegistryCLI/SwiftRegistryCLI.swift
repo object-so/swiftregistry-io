@@ -12,7 +12,7 @@ struct SwiftRegistryCLI: AsyncParsableCommand {
         commandName: "swiftregistry",
         abstract: "Swift Registry server CLI",
         version: SwiftRegistry.version,
-        subcommands: [Serve.self, Migrate.self, Seed.self],
+        subcommands: [Serve.self, Migrate.self, Seed.self, Login.self, Logout.self],
         defaultSubcommand: Serve.self
     )
 }
