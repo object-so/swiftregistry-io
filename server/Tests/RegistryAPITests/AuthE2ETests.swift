@@ -1,0 +1,119 @@
+import XCTVapor
+import Fluent
+import FluentPostgresDriver
+@testable import RegistryAPI
+@testable import RegistryCore
+
+/// `/api/auth/*`의 **Postgres 통합** E2E. 실제 DB로 가입→로그인→/me→로그아웃→(stale)401 수용 흐름과 평문
+/// 미저장을 검증한다. CI엔 DB가 없으므로 `RUN_DB_INTEGRATION_TESTS=1` + `DATABASE_URL`이 없으면 XCTSkip.
+final class AuthE2ETests: XCTestCase {
+    private func withApp(_ body: (Application) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("RUN_DB_INTEGRATION_TESTS != 1 — Postgres 통합 테스트 건너뜀.")
+        }
+        guard let dbURL = ProcessInfo.processInfo.environment["DATABASE_URL"], !dbURL.isEmpty else {
+            throw XCTSkip("DATABASE_URL 미설정 — Postgres 통합 테스트 건너뜀.")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
+            app.migrations.add(CreateBootstrap())
+            app.migrations.add(RegistryPersistence.migrations())
+            try? await app.autoRevert()
+            try await app.autoMigrate()
+            // 실제 와이어링(테스트 pepper + 빠른 bcrypt).
+            RegistryRouting.installProblemRenderer(app)
+            app.tokenHasher = try TokenHasher(pepper: "test-pepper")
+            app.passwordHasher = BcryptPasswordHasher(cost: 4)
+            configureSessionStore(app)
+            configureUserDirectory(app)
+            try app.register(collection: AuthController())
+            try await body(app)
+        } catch {
+            try? await app.autoRevert(); try? await app.asyncShutdown(); throw error
+        }
+        try? await app.autoRevert()
+        try await app.asyncShutdown()
+    }
+
+    func testSignupLoginMeLogoutFlow() async throws {
+        try await withApp { app in
+            let email = "alice@example.com"
+            let password = "correct horse battery staple"
+
+            // 1) 가입 → 202(쿠키 없음).
+            try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                try req.content.encode(SignupRequest(email: email, password: password, name: "Alice"))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .accepted)
+                XCTAssertNil(res.headers.setCookie?[SessionCookie.name])
+            })
+
+            // 2) 로그인 → 200 + 세션 쿠키.
+            var sessionToken: String?
+            try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                try req.content.encode(LoginRequest(email: email, password: password))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                sessionToken = res.headers.setCookie?[SessionCookie.name]?.string
+                XCTAssertNotNil(sessionToken)
+            })
+            let token = try XCTUnwrap(sessionToken)
+            XCTAssertTrue(token.hasPrefix("swr_"))
+
+            // DB엔 평문이 아니라 해시만 저장된다.
+            let row = try await Session.query(on: app.db).first()
+            XCTAssertNotNil(row)
+            XCTAssertEqual(row?.tokenHash, try TokenHasher(pepper: "test-pepper").hash(token))
+            XCTAssertNotEqual(row?.tokenHash, token)
+
+            // 3) /me(쿠키) → 200, 이메일 일치.
+            try await app.test(.GET, "api/auth/me", beforeRequest: { req in
+                req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: token)))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains(email))
+            })
+
+            // 4) 로그아웃(쿠키) → 204.
+            try await app.test(.POST, "api/auth/logout", beforeRequest: { req in
+                req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: token)))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .noContent)
+            })
+
+            // 5) 같은 쿠키로 /me → 401(세션 폐기됨).
+            try await app.test(.GET, "api/auth/me", beforeRequest: { req in
+                req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: token)))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+            })
+        }
+    }
+
+    func testLoginWrongPasswordReturns401AgainstPersistedUser() async throws {
+        try await withApp { app in
+            let email = "bob@example.com"
+            try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                try req.content.encode(SignupRequest(email: email, password: "the right password 12", name: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .accepted) })
+
+            try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                try req.content.encode(LoginRequest(email: email, password: "the wrong password 12"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
+        }
+    }
+
+    func testDuplicateSignupKeepsSingleRow() async throws {
+        try await withApp { app in
+            let email = "dup@example.com"
+            for _ in 0..<2 {
+                try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                    try req.content.encode(SignupRequest(email: email, password: "correct horse battery staple", name: nil))
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .accepted) })
+            }
+            let count = try await User.query(on: app.db).filter(\.$email == email).count()
+            XCTAssertEqual(count, 1, "중복 가입이 행을 늘리지 않는다")
+        }
+    }
+}
