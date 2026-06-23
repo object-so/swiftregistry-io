@@ -1,0 +1,65 @@
+import Crypto
+import Foundation
+
+/// API 토큰의 **생성·해시**(평문은 절대 저장하지 않는다). 토큰 해시는 `SHA-256(plaintext + pepper)`의 소문자
+/// hex로, pepper(`TOKEN_HASH_PEPPER`)는 **주입**받는다 — DB가 유출돼도 pepper 없이는 해시를 사전계산할 수 없다.
+/// 빈 pepper는 거부한다(fail-closed). RegistryCore에 두어(Vapor 비의존, swift-crypto만 사용) API·CLI가 공유한다.
+///
+/// **계약**: ``generate()``가 반환하는 평문은 호출부가 **발급 응답에 1회만** 노출하고 어디에도 저장하지 않는다.
+/// 저장은 해시(`token_hash`)만 한다. 검증은 제시된 평문을 ``hash(_:)``해 저장 해시와 ``constantTimeEquals(_:_:)``로
+/// 비교한다(타이밍 누출 방지).
+public struct TokenHasher: Sendable {
+    /// 토큰 평문 접두사(식별·실수 노출 시 스캐너가 잡기 쉽도록). 예: `swr_AbC...`.
+    public static let plaintextPrefix = "swr_"
+
+    private let pepper: String
+
+    /// - Throws: pepper가 비어 있으면 ``TokenHasherError/missingPepper``(fail-closed — pepper 없는 해시 금지).
+    public init(pepper: String) throws {
+        guard !pepper.isEmpty else { throw TokenHasherError.missingPepper }
+        self.pepper = pepper
+    }
+
+    /// 암호학적으로 안전한 새 토큰을 만든다. 반환 `plaintext`는 1회만 노출하고 저장하지 않는다; `hash`만 저장한다.
+    public func generate() -> (plaintext: String, hash: String) {
+        // swift-crypto의 SymmetricKey는 시스템 CSPRNG로 256비트(32바이트) 무작위를 만든다.
+        let randomBytes = SymmetricKey(size: .bits256).withUnsafeBytes { Array($0) }
+        let plaintext = Self.plaintextPrefix + Self.base64URL(randomBytes)
+        return (plaintext, hash(plaintext))
+    }
+
+    /// `SHA-256(plaintext + pepper)`의 소문자 hex(64자). `Token.tokenHash` CHECK 정규식 `^[0-9a-f]{64}$`와 호환.
+    public func hash(_ plaintext: String) -> String {
+        SHA256.hash(data: Data((plaintext + pepper).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 상수시간 바이트 비교(내용 비노출, **길이만** 노출 — 표준 crypto 라이브러리와 동일, hex 길이는 항상 64).
+    public static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
+        let lhs = Array(a.utf8), rhs = Array(b.utf8)
+        guard lhs.count == rhs.count else { return false }
+        var diff: UInt8 = 0
+        for index in lhs.indices { diff |= lhs[index] ^ rhs[index] }
+        return diff == 0
+    }
+
+    /// URL-safe base64(패딩 제거). 토큰 평문에 `+`/`/`/`=`가 없도록 한다(netrc/헤더 안전).
+    static func base64URL(_ bytes: [UInt8]) -> String {
+        Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+/// ``TokenHasher`` 구성 실패 사유.
+public enum TokenHasherError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// pepper(`TOKEN_HASH_PEPPER`)가 비어 있음 — pepper 없는 토큰 해시는 금지(fail-closed).
+    case missingPepper
+
+    public var description: String {
+        switch self {
+        case .missingPepper:
+            return "TOKEN_HASH_PEPPER가 설정되지 않았습니다 — 토큰 해시에는 pepper가 필요합니다."
+        }
+    }
+}
