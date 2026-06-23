@@ -78,4 +78,10 @@ public struct RegistryProblem: Codable, Sendable, Equatable {
     public static func internalServerError(instance: String? = nil) -> RegistryProblem {
         .init(title: "Internal Server Error", status: 500, detail: nil, instance: instance)
     }
+
+    /// 서비스 일시 비활성(예: 토큰 발급에 필요한 pepper 미구성) — 구성 미비를 알리는 일반 503.
+    /// detail은 운영 misconfig를 함의하지 않게 한다(운영은 pepper 없으면 부팅이 중단되므로 dev/test 상태).
+    public static func serviceUnavailable(detail: String? = nil, instance: String? = nil) -> RegistryProblem {
+        .init(title: "Service Unavailable", status: 503, detail: detail, instance: instance)
+    }
 }

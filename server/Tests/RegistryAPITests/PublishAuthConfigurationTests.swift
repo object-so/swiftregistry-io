@@ -40,6 +40,22 @@ final class PublishAuthConfigurationTests: XCTestCase {
         }
     }
 
+    func testTokenHasherIsExposedWhenPepperSet() async throws {
+        // pepper가 있으면 발급용 app.tokenHasher가 노출된다(발급 토큰 해시 == 인증 해시).
+        try await withApp(.testing) { app in
+            XCTAssertNoThrow(try configurePublishAuth(app, pepper: "x", envToken: nil))
+            XCTAssertNotNil(app.tokenHasher)
+        }
+    }
+
+    func testTokenHasherIsNilWithoutPepper() async throws {
+        // dev/test에서 pepper가 없으면 app.tokenHasher는 nil → 토큰 발급 비활성(503).
+        try await withApp(.testing) { app in
+            XCTAssertNoThrow(try configurePublishAuth(app, pepper: nil, envToken: nil))
+            XCTAssertNil(app.tokenHasher)
+        }
+    }
+
     func testProductionDisablesPublishTokenBackdoor() {
         // PUBLISH_TOKEN(dev 정적 백도어)은 운영에서 무력화되고 dev/test에선 그대로 통과한다(fail-closed).
         XCTAssertNil(PublishTokenAuthenticator.devEnvToken("dev-secret", environment: .production))
