@@ -93,6 +93,18 @@ final class AuthGuardTests: XCTestCase {
         }
     }
 
+    func testClientIPTrustsForwardedOnlyWhenOptedIn() {
+        // 기본(불신): XFF는 무시하고 peer 주소를 쓴다 — 위조 IP가 last_used_ip에 저장되지 않게.
+        XCTAssertEqual(AuthGuard.clientIP(forwardedFor: "1.2.3.4", peer: "10.0.0.1", trustForwarded: false), "10.0.0.1")
+        // opt-in(신뢰): XFF 첫 홉을 trim해서 쓴다.
+        XCTAssertEqual(AuthGuard.clientIP(forwardedFor: "1.2.3.4, 5.6.7.8", peer: "10.0.0.1", trustForwarded: true), "1.2.3.4")
+        // 신뢰해도 과길이(>45)는 무시하고 peer로 폴백한다(공격자 문자열 저장 방지).
+        let huge = String(repeating: "9", count: 100)
+        XCTAssertEqual(AuthGuard.clientIP(forwardedFor: huge, peer: "10.0.0.1", trustForwarded: true), "10.0.0.1")
+        // XFF 부재 → peer.
+        XCTAssertEqual(AuthGuard.clientIP(forwardedFor: nil, peer: "10.0.0.1", trustForwarded: true), "10.0.0.1")
+    }
+
     func testPackageReadOnlyScopeReturns403() async throws {
         // package:read만 가진 토큰은 publish를 할 수 없다(read-only는 publish 거부 — 핵심 규칙).
         let readOnly = StubPublishAuthenticator(identity: PublishIdentity(actorLabel: "ro", scopes: [.packageRead]))

@@ -43,17 +43,33 @@ struct AuthGuard: AsyncMiddleware {
         return try await next.respond(to: request)
     }
 
-    /// 클라이언트 IP(감사·last-used용). 프록시 뒤를 고려해 `X-Forwarded-For`의 첫 홉을 우선하고, 없으면
-    /// 소켓 peer 주소를 쓴다. `X-Forwarded-For`는 **클라이언트가 위조 가능**하므로(신뢰 프록시 계층 없이)
-    /// 인가에는 절대 쓰지 않고 best-effort 텔레메트리로만 쓴다. 첫 홉은 IPv6 최대 표기(스코프 포함)를 넘는
-    /// 길이(45자)면 무시한다 — 임의 길이의 공격자 문자열이 `last_used_ip`(텍스트 컬럼)에 저장되는 것을 막는다.
+    /// `X-Forwarded-For`를 신뢰할지 여부. **클라이언트가 위조 가능**하므로 기본은 **불신**(secure-by-default)이며,
+    /// 신뢰 프록시(edge) 뒤에 배포한 운영자가 `TRUST_X_FORWARDED_FOR`로 명시 opt-in할 때만 신뢰한다.
+    static var trustForwardedFor: Bool {
+        switch Environment.get("TRUST_X_FORWARDED_FOR")?.lowercased() {
+        case "1", "true", "yes": return true
+        default: return false
+        }
+    }
+
+    /// 클라이언트 IP(감사·last-used용). XFF는 위조 가능해 기본은 **소켓 peer 주소**만 쓰고, `TRUST_X_FORWARDED_FOR`
+    /// opt-in 시에만 첫 홉을 신뢰한다. 어느 경우에도 **인가에는 쓰지 않는** best-effort 텔레메트리다. 첫 홉이 IPv6
+    /// 최대 표기(스코프 포함, 45자)를 넘으면 무시한다 — 임의 길이 공격자 문자열이 `last_used_ip`에 저장되는 것 방지.
     static func clientIP(_ request: Request) -> String? {
-        if let forwarded = request.headers.first(name: "X-Forwarded-For")?
-            .split(separator: ",").first?.trimmingCharacters(in: .whitespaces),
+        clientIP(forwardedFor: request.headers.first(name: "X-Forwarded-For"),
+                 peer: request.peerAddress?.ipAddress,
+                 trustForwarded: trustForwardedFor)
+    }
+
+    /// ``clientIP(_:)``의 **순수** 코어(DB·Request 없이 단위 테스트 가능). 신뢰 시 XFF 첫 홉(45자 이내)을, 아니면
+    /// peer 주소를 반환한다.
+    static func clientIP(forwardedFor: String?, peer: String?, trustForwarded: Bool) -> String? {
+        if trustForwarded,
+           let forwarded = forwardedFor?.split(separator: ",").first?.trimmingCharacters(in: .whitespaces),
            !forwarded.isEmpty, forwarded.count <= 45 {
             return forwarded
         }
-        return request.peerAddress?.ipAddress
+        return peer
     }
 
     private static func unauthorized(_ path: String) -> RegistryAbort {
