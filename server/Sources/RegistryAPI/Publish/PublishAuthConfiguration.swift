@@ -146,6 +146,9 @@ func configurePublishAuth(_ app: Application, pepper: String?, envToken: String?
         app.logger.warning("TOKEN_HASH_PEPPER 미설정 — DB 토큰 인증 비활성(dev/test 전용). 운영 부팅은 실패합니다.")
     }
 
+    // 발급용 해셔를 같은 인스턴스로 노출한다(발급 토큰 해시 == 인증 시점 해시). nil이면 토큰 발급도 비활성(503).
+    app.tokenHasher = hasher
+
     // PUBLISH_TOKEN은 **dev 전용** 정적 백도어(read+write 신원). 운영에 실수로 설정되더라도 활성화되지 않도록
     // 무력화한다(fail-closed — 정적 공유 자격증명이 운영 인증 경로에 유입되는 것을 구조적으로 차단).
     let effectiveEnvToken = PublishTokenAuthenticator.devEnvToken(envToken, environment: app.environment)

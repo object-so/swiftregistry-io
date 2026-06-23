@@ -73,6 +73,9 @@ public func configure(_ app: Application) async throws {
     // PublishController가 fail-closed 500이 아니라 실제 스토어로 동작하게 한다.
     configurePublishStore(app)
 
+    // 토큰 관리 스토어(요청 DB 바인딩 FluentTokenStore) 팩토리 등록 — TokenController용.
+    configureTokenStore(app)
+
     // 오류 렌더러(최외곽): 라우터 미스(404/405)를 포함한 모든 오류를 application/problem+json으로.
     RegistryRouting.installProblemRenderer(app)
 
