@@ -188,10 +188,10 @@ struct EntityTests {
         #expect(AuditEvent.schema == "audit_events")
     }
 
-    @Test("마이그레이션 레지스트리는 12개를 FK 의존 순서로 제공한다")
+    @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 12)
+        #expect(names.count == 15)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
         #expect(index("CreateOrganization") < index("CreateMembership"))
@@ -203,6 +203,31 @@ struct EntityTests {
         // ManifestDocument는 Release를 FK 참조하므로 CreateRelease 다음에 온다.
         #expect(index("CreateRelease") < index("CreateManifestDocument"))
         #expect(index("CreatePackage") < index("CreateRepositoryMapping"))
+        // Phase 4 추가 컬럼 마이그레이션은 각자 대상 테이블의 Create 뒤에 와야 한다.
+        #expect(index("CreateUser") < index("AddPasswordHashToUser"))
+        #expect(index("CreateToken") < index("AddTokenUsageColumns"))
+        #expect(index("CreateAuditEvent") < index("AddAuditEventIP"))
+    }
+
+    @Test("Phase 4 추가 인증 필드(password_hash·last_used_ip·revoked_at·ip)가 모델에 존재한다")
+    func phase4AuthFieldsPresent() throws {
+        let user = User(email: "a@b.com", name: "A", passwordHash: "argon2-hash")
+        #expect(user.passwordHash == "argon2-hash")
+        #expect(User(email: "c@d.com", name: "C").passwordHash == nil)   // 기본 NULL(점진적 signup)
+
+        let token = try Token(userID: UUID(), name: "t",
+                              tokenHash: String(repeating: "a", count: 64), scopes: [.read])
+        #expect(token.lastUsedIP == nil)
+        #expect(token.revokedAt == nil)
+        token.lastUsedIP = "127.0.0.1"
+        token.revokedAt = Date()
+        #expect(token.lastUsedIP == "127.0.0.1")
+        #expect(token.revokedAt != nil)
+
+        let audit = try AuditEvent(action: "auth.login", subject: "user@example.com")
+        #expect(audit.ip == nil)
+        audit.ip = "10.0.0.1"
+        #expect(audit.ip == "10.0.0.1")
     }
 
     @Test("enum raw value가 안정적이다(DB·로그 호환)")
