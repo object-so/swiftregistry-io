@@ -1,0 +1,82 @@
+import XCTVapor
+import Fluent
+import FluentPostgresDriver
+@testable import RegistryAPI
+@testable import RegistryCore
+
+/// ``FluentAuditLog``의 **Postgres 통합** 테스트. 실 audit_events row 생성·FK↔라벨 불변식 처리·best-effort(잘못된
+/// 입력은 삼킴)를 검증한다. CI엔 DB가 없으므로 게이트 미충족 시 XCTSkip.
+final class FluentAuditLogTests: XCTestCase {
+    private func withDB(_ body: (Application) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("RUN_DB_INTEGRATION_TESTS != 1 — Postgres 통합 테스트 건너뜀.")
+        }
+        guard let dbURL = ProcessInfo.processInfo.environment["DATABASE_URL"], !dbURL.isEmpty else {
+            throw XCTSkip("DATABASE_URL 미설정 — Postgres 통합 테스트 건너뜀.")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
+            // audit_events 불변(append-only) 미들웨어(Configure와 동일) — 통합 경계에서 동일 강제.
+            app.databases.middleware.use(ImmutableModelMiddleware<AuditEvent>(allowDelete: false), on: .psql)
+            app.migrations.add(CreateBootstrap())
+            app.migrations.add(RegistryPersistence.migrations())
+            try? await app.autoRevert()
+            try await app.autoMigrate()
+            try await body(app)
+        } catch {
+            try? await app.autoRevert(); try? await app.asyncShutdown(); throw error
+        }
+        try? await app.autoRevert()
+        try await app.asyncShutdown()
+    }
+
+    func testRecordPersistsAuditEventWithFKAndIP() async throws {
+        try await withDB { app in
+            let user = User(email: "ci@example.com", name: "CI")
+            try await user.create(on: app.db)
+            let org = try Organization(name: "Acme", slug: "acme")
+            try await org.create(on: app.db)
+            let log = FluentAuditLog(database: app.db)
+
+            await log.record(AuditRecord(
+                action: "package.publish.denied", subject: "acme/tool@1.0.0", detail: "http=403",
+                organizationID: try org.requireID(), organizationLabel: "acme",
+                actorUserID: try user.requireID(), actorLabel: "ci-token", ip: "203.0.113.9"))
+
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 1)
+            let event = try XCTUnwrap(events.first)
+            XCTAssertEqual(event.action, "package.publish.denied")
+            XCTAssertEqual(event.subject, "acme/tool@1.0.0")
+            XCTAssertEqual(event.ip, "203.0.113.9")
+            XCTAssertEqual(event.$actor.id, try user.requireID())
+            XCTAssertEqual(event.$organization.id, try org.requireID())
+        }
+    }
+
+    func testRecordWithoutLabelsDropsFKButPersists() async throws {
+        try await withDB { app in
+            let log = FluentAuditLog(database: app.db)
+            // actorUserID는 주지만 라벨이 비어 있으면(익명/미인증) FK를 떨구고 라벨 없이 기록한다(불변식 위반 회피).
+            await log.record(AuditRecord(
+                action: "package.publish.denied", subject: "acme/tool@1.0.0",
+                actorUserID: UUID(), actorLabel: nil, ip: "203.0.113.1"))
+
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 1, "라벨 없는 FK는 떨구되 감사 row는 남는다")
+            XCTAssertNil(events.first?.$actor.id, "라벨 없으면 actor FK 미설정")
+            XCTAssertEqual(events.first?.action, "package.publish.denied")
+        }
+    }
+
+    func testRecordIsBestEffortOnInvalidInput() async throws {
+        try await withDB { app in
+            let log = FluentAuditLog(database: app.db)
+            // 빈 action은 AuditEvent.init이 거부 → record는 삼키고(비throwing) row를 만들지 않는다.
+            await log.record(AuditRecord(action: "", subject: "acme/tool@1.0.0"))
+            let count = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(count, 0, "잘못된 입력은 best-effort로 무시(예외 없음)")
+        }
+    }
+}
