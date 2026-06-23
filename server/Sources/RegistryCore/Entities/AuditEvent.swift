@@ -35,6 +35,10 @@ public final class AuditEvent: Model, @unchecked Sendable {
     @OptionalField(key: "detail")
     public var detail: String?
 
+    /// 작업을 일으킨 요청의 클라이언트 IP(감사). 내부/시드 작업은 NULL. 시크릿을 담지 않는다.
+    @OptionalField(key: "ip")
+    public var ip: String?
+
     @Timestamp(key: "created_at", on: .create)
     public var createdAt: Date?
 
@@ -97,6 +101,20 @@ public enum AuditEventError: Error, Equatable, Sendable, CustomStringConvertible
         case .blankSubject:
             return "감사 이벤트 subject는 비어 있을 수 없습니다."
         }
+    }
+}
+
+/// `audit_events.ip`(nullable) 추가. 기존 `CreateAuditEvent`를 변경하지 않고 별도 마이그레이션으로 더해
+/// fresh-install 멱등성을 보존한다(컬럼 추가만).
+public struct AddAuditEventIP: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        try await database.schema(AuditEvent.schema).field("ip", .string).update()
+    }
+
+    public func revert(on database: any Database) async throws {
+        try await database.schema(AuditEvent.schema).deleteField("ip").update()
     }
 }
 

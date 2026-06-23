@@ -18,6 +18,10 @@ public enum RegistryPersistence {
             CreateMirrorProfile(),
             CreateToken(),
             CreateAuditEvent(),
+            // Phase 4 인증 계층용 추가 컬럼(기존 테이블 생성 후 적용 — 컬럼 추가만이라 FK 순서 무관).
+            AddPasswordHashToUser(),
+            AddTokenUsageColumns(),
+            AddAuditEventIP(),
         ]
     }
 }

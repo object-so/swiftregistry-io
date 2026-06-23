@@ -31,8 +31,16 @@ public final class Token: Model, @unchecked Sendable {
     @OptionalField(key: "last_used_at")
     public var lastUsedAt: Date?
 
+    /// 마지막 사용 시점의 클라이언트 IP(감사·남용 탐지). 미사용 토큰은 NULL.
+    @OptionalField(key: "last_used_ip")
+    public var lastUsedIP: String?
+
     @OptionalField(key: "expires_at")
     public var expiresAt: Date?
+
+    /// 폐기(revoke) 시각. NULL이면 유효(만료는 별도 `expires_at`). 폐기된 토큰은 인증 시 거부한다.
+    @OptionalField(key: "revoked_at")
+    public var revokedAt: Date?
 
     @Timestamp(key: "created_at", on: .create)
     public var createdAt: Date?
@@ -92,6 +100,26 @@ public enum TokenError: Error, Equatable, Sendable, CustomStringConvertible {
         case .invalidHash:
             return "token_hash는 소문자 SHA-256 hex(64자)여야 합니다(평문 토큰 저장 금지)."
         }
+    }
+}
+
+/// `tokens.last_used_ip`(nullable)·`revoked_at`(nullable) 추가. 기존 `CreateToken`을 변경하지 않고 별도
+/// 마이그레이션으로 더해 fresh-install 멱등성을 보존한다(컬럼 추가만 — FK 순서 무관).
+public struct AddTokenUsageColumns: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        try await database.schema(Token.schema)
+            .field("last_used_ip", .string)
+            .field("revoked_at", .datetime)
+            .update()
+    }
+
+    public func revert(on database: any Database) async throws {
+        try await database.schema(Token.schema)
+            .deleteField("last_used_ip")
+            .deleteField("revoked_at")
+            .update()
     }
 }
 
