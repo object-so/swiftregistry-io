@@ -127,6 +127,33 @@ swiftregistry analyze --path MyApp.xcworkspace        # registry/Git conflict re
 swiftregistry doctor --deny-public-host github.com --fail-on-registry-miss   # no-GitHub validation
 ```
 
+## Authentication
+
+두 가지 인증 방식이 있습니다(OpenAPI: [`contracts/openapi/management-v1.yaml`](./contracts/openapi/management-v1.yaml)).
+
+- **세션 쿠키 (대시보드)** — `POST /api/auth/signup`(이메일·비밀번호; 신규/중복 무관 동일 202) →
+  `POST /api/auth/login`(성공 시 `swr_session` 쿠키: `HttpOnly; SameSite=Lax`, 운영은 `Secure`) →
+  `GET /api/auth/me`(현재 사용자·멤버십) → `POST /api/auth/logout`. 로그인 실패는 계정 열거 방지를 위해
+  미존재/오류 모두 동일 401. 조직·멤버십(`/api/orgs/*`)은 세션으로 인증하며 멤버 변경은 **owner 전용**입니다.
+- **API 토큰 (Bearer)** — `POST /api/tokens`로 발급하면 **평문 토큰(`swr_…`)이 응답에 1회만** 노출됩니다
+  (저장은 해시만 — 분실 시 재발급). 이후 `Authorization: Bearer swr_…`로 발행(PUT publish, `package:publish`
+  스코프)·토큰 관리에 사용합니다. 발급 가능한 스코프는 발급자 권한 이내로 제한됩니다.
+
+```bash
+# 가입 → 로그인(쿠키 저장) → 현재 사용자
+curl -sX POST localhost:8080/api/auth/signup -H 'content-type: application/json' \
+  -d '{"email":"me@example.com","password":"a-strong-password-123"}'
+curl -sX POST localhost:8080/api/auth/login -c jar.txt -H 'content-type: application/json' \
+  -d '{"email":"me@example.com","password":"a-strong-password-123"}'
+curl -s localhost:8080/api/auth/me -b jar.txt
+
+# API 토큰 발급(평문은 1회만) → 발행에 사용
+curl -sX POST localhost:8080/api/tokens -H "authorization: Bearer $SWR_ADMIN_TOKEN" \
+  -H 'content-type: application/json' -d '{"name":"ci","scopes":["package:publish"]}'
+```
+
+> 운영에서는 `TOKEN_HASH_PEPPER`를 반드시 설정해야 합니다(토큰·세션 해시 pepper — 없으면 부팅이 fail-closed).
+
 ## Development workflow
 
 GitHub Flow · Conventional Commits · 머지 커밋 방식 PR · 자동 **Codex** 적대적 PR
