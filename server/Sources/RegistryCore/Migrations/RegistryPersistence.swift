@@ -22,6 +22,8 @@ public enum RegistryPersistence {
             AddPasswordHashToUser(),
             AddTokenUsageColumns(),
             AddAuditEventIP(),
+            // tokens.scopes CHECK를 Phase 4 세분 스코프(package:*/org:*)까지 허용하도록 확장(CreateToken 뒤).
+            WidenTokenScopeCheck(),
         ]
     }
 }

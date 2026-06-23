@@ -17,11 +17,18 @@ public enum ArtifactKind: String, Codable, Sendable, CaseIterable {
     case metadata
 }
 
-/// API 토큰 권한 범위.
+/// API 토큰 권한 범위. 레거시 `read|write|admin`은 호환을 위해 유지하고(기존 토큰·`AuthGuard(.write)`),
+/// Phase 4의 세분화된 `package:*`/`org:*` 스코프를 **추가**한다(flag-day 회피). 인가 판정·레거시 매핑은
+/// ``Permission``이 담당한다.
 public enum TokenScope: String, Codable, Sendable, CaseIterable {
     case read
     case write
     case admin
+    case packageRead = "package:read"
+    case packagePublish = "package:publish"
+    case packageAdmin = "package:admin"
+    case orgRead = "org:read"
+    case orgAdmin = "org:admin"
 }
 
 /// 미러 업스트림 종류.
