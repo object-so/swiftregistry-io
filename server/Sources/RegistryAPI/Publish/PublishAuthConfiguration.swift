@@ -47,6 +47,11 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
         if let expiresAt = token.expiresAt, expiresAt <= Date() {
             throw AuthError.expired
         }
+        // 폐기된 토큰(revoked_at 설정)은 만료와 별개로 즉시 거부한다 — revoked_at 컬럼을 두고도 인증
+        // 경로가 무시하면 폐기가 무력화된다(자격증명 enumeration 방지 위해 일반 invalidToken으로 매핑).
+        if token.revokedAt != nil {
+            throw AuthError.invalidToken
+        }
         return PublishIdentity(
             tokenID: try? token.requireID(),
             userID: token.$user.id,
