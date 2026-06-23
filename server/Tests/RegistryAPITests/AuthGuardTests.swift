@@ -8,7 +8,7 @@ final class AuthGuardTests: XCTestCase {
     struct StubPublishAuthenticator: PublishAuthenticator {
         var identity: PublishIdentity?
         var error: AuthError?
-        func authenticate(bearer: String) async throws -> PublishIdentity {
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
             if let error { throw error }
             return identity ?? PublishIdentity(scopes: [.write])
         }
@@ -82,13 +82,25 @@ final class AuthGuardTests: XCTestCase {
         }
     }
 
-    func testTokenHashAndConstantTimeCompare() {
-        // SHA-256 hex가 Token.tokenHash 형식(소문자 64자)과 일치.
-        XCTAssertEqual(PublishTokenAuthenticator.sha256Hex("hello"),
-                       "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
-        XCTAssertTrue(PublishTokenAuthenticator.constantTimeEquals("secret", "secret"))
-        XCTAssertFalse(PublishTokenAuthenticator.constantTimeEquals("secret", "secreT"))
-        XCTAssertFalse(PublishTokenAuthenticator.constantTimeEquals("secret", "secre"))
+    func testPackagePublishScopeTokenPasses() async throws {
+        // Phase 4 세분 스코프: package:publish 토큰은 publish 가드(기본 require)를 통과한다.
+        let publisher = StubPublishAuthenticator(identity: PublishIdentity(actorLabel: "pub", scopes: [.packagePublish]))
+        try await withGuardedApp(authenticator: publisher) { app in
+            try await app.test(.GET, "guarded", headers: ["Authorization": "Bearer good"]) { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers.first(name: "X-Actor"), "pub")
+            }
+        }
+    }
+
+    func testPackageReadOnlyScopeReturns403() async throws {
+        // package:read만 가진 토큰은 publish를 할 수 없다(read-only는 publish 거부 — 핵심 규칙).
+        let readOnly = StubPublishAuthenticator(identity: PublishIdentity(actorLabel: "ro", scopes: [.packageRead]))
+        try await withGuardedApp(authenticator: readOnly) { app in
+            try await app.test(.GET, "guarded", headers: ["Authorization": "Bearer ro"]) { res async in
+                XCTAssertEqual(res.status, .forbidden)
+            }
+        }
     }
 
     func testEnvIdentityMatchesGrantsWriteScope() {

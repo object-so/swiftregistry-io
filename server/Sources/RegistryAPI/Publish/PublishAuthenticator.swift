@@ -23,7 +23,10 @@ public struct PublishIdentity: Sendable, Equatable {
         self.scopes = scopes
     }
 
-    /// 주어진 scope를 보유하는가.
+    /// 주어진 scope를 **그대로** 보유하는가(평면 멤버십 — 계층·레거시 매핑 없음).
+    /// - Warning: **인가 판정에 쓰지 마라.** 인가는 스코프 계층·레거시 브리지를 거치는 ``Permission/tokenGrants(_:_:)``
+    ///   를 써야 한다. 이 메서드로 `package:publish`를 검사하면 레거시 `write` 토큰을 놓치고(과소 부여),
+    ///   레거시 값을 검사하면 dead-deny가 된다. 편의·테스트용 접근자일 뿐이다.
     public func hasScope(_ scope: TokenScope) -> Bool { scopes.contains(scope) }
 }
 
@@ -34,10 +37,10 @@ public enum AuthError: Error, Sendable, Equatable {
     case expired              // expiresAt 경과 -> 401
 }
 
-/// 제시된 Bearer 토큰을 ``PublishIdentity``로 해석하는 추상화. 운영 구현은 토큰 평문을 SHA-256으로
-/// 해시해 `Token.tokenHash`와 대조하며(평문은 절대 로그/저장하지 않음), 테스트는 스텁을 주입한다.
-/// Phase 4가 이 인터페이스를 그대로 교체(사용자/조직/권한 모델)할 수 있다.
+/// 제시된 Bearer 토큰을 ``PublishIdentity``로 해석하는 추상화. 운영 구현은 토큰 평문을 **peppered SHA-256**
+/// (``TokenHasher``)으로 해시해 `Token.tokenHash`와 대조하며(평문은 절대 로그/저장하지 않음), 테스트는 스텁을
+/// 주입한다. `clientIP`는 인증 성공 시 `last_used_ip` 기록에 쓰인다(감사·남용 탐지).
 public protocol PublishAuthenticator: Sendable {
-    /// Bearer 토큰 평문을 신원으로 해석한다. 실패 시 ``AuthError``.
-    func authenticate(bearer: String) async throws -> PublishIdentity
+    /// Bearer 토큰 평문을 신원으로 해석한다. 실패 시 ``AuthError``. `clientIP`는 last-used 기록용(없으면 미기록).
+    func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity
 }

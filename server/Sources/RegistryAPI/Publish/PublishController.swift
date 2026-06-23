@@ -21,7 +21,7 @@ struct PublishController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
         // body 수집 상한을 limits.maxArchiveBytes(기본 200 MiB)와 정렬한다 — 초과 업로드는 핸들러 진입 전에
         // 413으로 끊긴다(스트리밍 조기 차단). 세밀한 구조 한도(파일 수·압축비 등)는 ArchiveValidator가 강제.
-        routes.grouped(AuthGuard(require: .write))
+        routes.grouped(AuthGuard(require: .packagePublish))
             .on(.PUT, ":scope", ":name", ":version",
                 body: .collect(maxSize: ByteCount(integerLiteral: limits.maxArchiveBytes)), use: publish)
     }

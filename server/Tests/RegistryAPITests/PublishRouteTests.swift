@@ -14,7 +14,7 @@ final class PublishRouteTests: XCTestCase {
 
     struct StubAuthenticator: PublishAuthenticator {
         var identity: PublishIdentity
-        func authenticate(bearer: String) async throws -> PublishIdentity { identity }
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity { identity }
     }
 
     actor StubPublishStore: PublishStore {

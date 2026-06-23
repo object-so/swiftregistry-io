@@ -16,7 +16,7 @@ final class PublishE2ETests: XCTestCase {
 
     private struct StubAuth: PublishAuthenticator {
         let identity: PublishIdentity
-        func authenticate(bearer: String) async throws -> PublishIdentity { identity }
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity { identity }
     }
 
     func testPublishThenRetrieveRoundTrip() async throws {
