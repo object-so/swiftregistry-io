@@ -1,0 +1,279 @@
+import XCTVapor
+import Fluent
+import FluentPostgresDriver
+@testable import RegistryAPI
+@testable import RegistryCore
+
+/// ``FluentOrgStore``의 **Postgres 통합** 테스트. 트랜잭션 원자성·owner 인가(권위적 DB 읽기)·마지막 owner 보호·
+/// cross-tenant 격리, 그리고 **동시 강등 경합**(FOR UPDATE 직렬화)을 실 DB로 검증한다. CI엔 DB가 없으므로 게이트
+/// 미충족 시 XCTSkip.
+final class FluentOrgStoreTests: XCTestCase {
+    private func withDB(_ body: (Application) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("RUN_DB_INTEGRATION_TESTS != 1 — Postgres 통합 테스트 건너뜀.")
+        }
+        guard let dbURL = ProcessInfo.processInfo.environment["DATABASE_URL"], !dbURL.isEmpty else {
+            throw XCTSkip("DATABASE_URL 미설정 — Postgres 통합 테스트 건너뜀.")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
+            app.migrations.add(CreateBootstrap())
+            app.migrations.add(RegistryPersistence.migrations())
+            try? await app.autoRevert()
+            try await app.autoMigrate()
+            try await body(app)
+        } catch {
+            try? await app.autoRevert(); try? await app.asyncShutdown(); throw error
+        }
+        try? await app.autoRevert()
+        try await app.asyncShutdown()
+    }
+
+    @discardableResult
+    private func seedUser(_ app: Application, _ email: String) async throws -> UUID {
+        let user = User(email: email, name: email)
+        try await user.create(on: app.db)
+        return try user.requireID()
+    }
+
+    /// org + 주어진 owner 멤버십들을 직접 만든다(스토어 우회 — 시나리오 셋업용).
+    private func seedOrg(_ app: Application, slug: String, owners: [UUID], members: [UUID] = []) async throws -> UUID {
+        let org = try Organization(name: slug, slug: slug)
+        try await org.create(on: app.db)
+        let orgID = try org.requireID()
+        for owner in owners { try await Membership(userID: owner, organizationID: orgID, role: .owner).create(on: app.db) }
+        for member in members { try await Membership(userID: member, organizationID: orgID, role: .member).create(on: app.db) }
+        return orgID
+    }
+
+    private func ownerCount(_ app: Application, _ org: UUID) async throws -> Int {
+        try await Membership.query(on: app.db).filter(\.$organization.$id == org).filter(\.$role == .owner).count()
+    }
+
+    // MARK: - createOrg
+
+    func testCreateOrgAtomicallyMakesOrgAndOwnerMembership() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUser(app, "owner@example.com")
+            let store = FluentOrgStore(database: app.db)
+            let summary = try await store.createOrg(name: "Acme", slug: "acme", ownerUserID: userID, claimScope: false)
+            XCTAssertEqual(summary.role, .owner)
+            let memberships = try await Membership.query(on: app.db).filter(\.$organization.$id == summary.id).all()
+            XCTAssertEqual(memberships.count, 1)
+            XCTAssertEqual(memberships.first?.role, .owner)
+            XCTAssertEqual(memberships.first?.$user.id, userID)
+        }
+    }
+
+    func testCreateOrgDuplicateSlugReturnsSlugTaken() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUser(app, "u@example.com")
+            let store = FluentOrgStore(database: app.db)
+            _ = try await store.createOrg(name: "Acme", slug: "acme", ownerUserID: userID, claimScope: false)
+            await XCTAssertThrowsErrorAsync(try await store.createOrg(name: "Acme2", slug: "acme", ownerUserID: userID, claimScope: false)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .slugTaken)
+            }
+        }
+    }
+
+    func testCreateOrgClaimScopeConflictRollsBack() async throws {
+        try await withDB { app in
+            let u1 = try await self.seedUser(app, "u1@example.com")
+            let store = FluentOrgStore(database: app.db)
+
+            // 다른 org가 이미 scope "taken"을 소유(예: Phase 3 publish가 만든, org slug와 무관한 scope).
+            let other = try await self.seedOrg(app, slug: "other", owners: [u1])
+            try await PackageScope(organizationID: other, scope: try Scope("taken")).create(on: app.db)
+
+            // slug "taken"은 아직 org가 없어 비어 있으므로 org 생성은 통과하나, claimScope가 이미 점유된 scope
+            // "taken"에서 막혀 **scopeTaken** + 전체 롤백된다(org/owner 멤버십 행이 남지 않아야 함).
+            await XCTAssertThrowsErrorAsync(try await store.createOrg(name: "Taken", slug: "taken", ownerUserID: u1, claimScope: true)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .scopeTaken)
+            }
+            let orgCount = try await Organization.query(on: app.db).filter(\.$slug == "taken").count()
+            XCTAssertEqual(orgCount, 0, "scope 충돌 시 org 행이 롤백된다(고아 없음)")
+            let scopeCount = try await PackageScope.query(on: app.db).filter(\.$name == "taken").count()
+            XCTAssertEqual(scopeCount, 1, "scope는 원 소유 org만")
+        }
+    }
+
+    // MARK: - addMember
+
+    func testAddMemberUnknownUserReturnsMemberNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.addMember(org: org, caller: owner, targetUserID: UUID(), role: .member)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .memberNotFound)
+            }
+        }
+    }
+
+    func testAddMemberDuplicateReturnsAlreadyMember() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let target = try await self.seedUser(app, "t@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [target])
+            let store = FluentOrgStore(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.addMember(org: org, caller: owner, targetUserID: target, role: .member)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .alreadyMember)
+            }
+        }
+    }
+
+    func testAddMemberByNonOwnerReturnsNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let member = try await self.seedUser(app, "m@example.com")
+            let target = try await self.seedUser(app, "t@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [member])
+            let store = FluentOrgStore(database: app.db)
+            // member가 멤버를 추가하려 하면 owner 집합에 없으므로 notFound.
+            await XCTAssertThrowsErrorAsync(try await store.addMember(org: org, caller: member, targetUserID: target, role: .member)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    // MARK: - last-owner 보호
+
+    func testRemoveLastOwnerIsRejectedAndRowRemains() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.removeMember(org: org, caller: owner, targetUserID: owner)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .lastOwner)
+            }
+            let remaining = try await self.ownerCount(app, org)
+            XCTAssertEqual(remaining, 1, "마지막 owner 행은 남는다")
+        }
+    }
+
+    func testDemoteLastOwnerRejectedButTwoOwnersAllowsDemote() async throws {
+        try await withDB { app in
+            let a = try await self.seedUser(app, "a@example.com")
+            let b = try await self.seedUser(app, "b@example.com")
+            let store = FluentOrgStore(database: app.db)
+
+            // 단독 owner 강등 → lastOwner.
+            let solo = try await self.seedOrg(app, slug: "solo", owners: [a])
+            await XCTAssertThrowsErrorAsync(try await store.changeRole(org: solo, caller: a, targetUserID: a, newRole: .member)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .lastOwner)
+            }
+
+            // owner 2명이면 한 명 강등 성공.
+            let duo = try await self.seedOrg(app, slug: "duo", owners: [a, b])
+            _ = try await store.changeRole(org: duo, caller: a, targetUserID: b, newRole: .member)
+            let duoOwners = try await self.ownerCount(app, duo)
+            XCTAssertEqual(duoOwners, 1)
+        }
+    }
+
+    func testAddMemberByOwnerSucceedsAndPromotionToOwnerWorks() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let newcomer = try await self.seedUser(app, "n@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+
+            // owner가 member로 추가.
+            let added = try await store.addMember(org: org, caller: owner, targetUserID: newcomer, role: .member)
+            XCTAssertEqual(added.role, .member)
+            // member → owner 승격(owner 2명 됨).
+            let promoted = try await store.changeRole(org: org, caller: owner, targetUserID: newcomer, newRole: .owner)
+            XCTAssertEqual(promoted.role, .owner)
+            let owners = try await self.ownerCount(app, org)
+            XCTAssertEqual(owners, 2)
+        }
+    }
+
+    func testAdminCallerCannotManageMembers() async throws {
+        // admin은 멤버 관리 권한이 없다(owner 전용) — owner 집합에 없어 notFound.
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let adminUser = try await self.seedUser(app, "admin@example.com")
+            let target = try await self.seedUser(app, "t@example.com")
+            let org = try Organization(name: "acme", slug: "acme")
+            try await org.create(on: app.db)
+            let orgID = try org.requireID()
+            try await Membership(userID: owner, organizationID: orgID, role: .owner).create(on: app.db)
+            try await Membership(userID: adminUser, organizationID: orgID, role: .admin).create(on: app.db)
+            try await Membership(userID: target, organizationID: orgID, role: .member).create(on: app.db)
+            let store = FluentOrgStore(database: app.db)
+
+            await XCTAssertThrowsErrorAsync(try await store.removeMember(org: orgID, caller: adminUser, targetUserID: target)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound, "admin은 owner가 아니므로 멤버 관리 불가")
+            }
+            // 대상 행은 그대로.
+            let stillMember = try await Membership.query(on: app.db).filter(\.$organization.$id == orgID).filter(\.$user.$id == target).first()
+            XCTAssertNotNil(stillMember)
+        }
+    }
+
+    // MARK: - 권위적 authz / cross-tenant
+
+    func testStaleOwnerCannotMutateAfterDemotion() async throws {
+        try await withDB { app in
+            let a = try await self.seedUser(app, "a@example.com")
+            let b = try await self.seedUser(app, "b@example.com")
+            let target = try await self.seedUser(app, "t@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [a, b], members: [target])
+            let store = FluentOrgStore(database: app.db)
+
+            // a를 DB에서 직접 member로 강등(세션 스냅샷은 여전히 owner라고 믿을 수 있음).
+            let aMembership = try await Membership.query(on: app.db).filter(\.$organization.$id == org).filter(\.$user.$id == a).first()
+            aMembership?.role = .member
+            try await aMembership?.update(on: app.db)
+
+            // 이제 a가 멤버를 제거하려 하면 권위적 DB 읽기로 owner 집합에 없어 notFound(stale-session 차단).
+            await XCTAssertThrowsErrorAsync(try await store.removeMember(org: org, caller: a, targetUserID: target)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    func testCrossTenantRemoveReturnsNotFound() async throws {
+        try await withDB { app in
+            let ownerA = try await self.seedUser(app, "a@example.com")
+            let ownerB = try await self.seedUser(app, "b@example.com")
+            let memberB = try await self.seedUser(app, "mb@example.com")
+            _ = try await self.seedOrg(app, slug: "orga", owners: [ownerA])
+            let orgB = try await self.seedOrg(app, slug: "orgb", owners: [ownerB], members: [memberB])
+            let store = FluentOrgStore(database: app.db)
+            // ownerA가 orgB의 멤버를 제거하려 하면 orgB owner 집합에 없어 notFound(403 아님).
+            await XCTAssertThrowsErrorAsync(try await store.removeMember(org: orgB, caller: ownerA, targetUserID: memberB)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    // MARK: - 동시 강등 경합(keystone)
+
+    func testConcurrentDemotionsSerializeAndKeepOneOwner() async throws {
+        try await withDB { app in
+            let a = try await self.seedUser(app, "a@example.com")
+            let b = try await self.seedUser(app, "b@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [a, b])
+            let store = FluentOrgStore(database: app.db)
+
+            // a·b가 **동시에 자기 자신을 강등** 시도. FOR UPDATE(정렬 잠금)로 직렬화 → 먼저 성공한 쪽이 2→1로
+            // 강등하면, 진 쪽은 자신이 마지막 owner가 되어 lastOwner로 거부된다(0 owner 방지).
+            // 결과를 문자열로 분류해 **예기치 못한 DB 오류(deadlock 40P01/serialization 40001)를 성공으로 삼키지 않게** 한다.
+            func selfDemote(_ who: UUID) async -> String {
+                do { _ = try await store.changeRole(org: org, caller: who, targetUserID: who, newRole: .member); return "ok" }
+                catch let e as OrgStoreError { return e == .lastOwner ? "lastOwner" : "orgError:\(e)" }
+                catch { return "unexpected:\(String(reflecting: error))" }
+            }
+            async let r1 = selfDemote(a)
+            async let r2 = selfDemote(b)
+            let results = await [r1, r2].sorted()
+            // 정확히 하나는 성공("ok"), 다른 하나는 lastOwner — deadlock/예외가 성공으로 둔갑하면 실패한다.
+            XCTAssertEqual(results, ["lastOwner", "ok"], "정확히 하나 성공 + 하나 lastOwner(직렬화 증거, 예외 없음)")
+            let finalOwners = try await self.ownerCount(app, org)
+            XCTAssertEqual(finalOwners, 1, "최종 owner 1명 유지(0명 방지)")
+        }
+    }
+}
