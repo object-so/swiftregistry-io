@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Cache Swift .build
         if: ${{ hashFiles('server/Package.swift') != '' }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: server/.build
           # Package.resolved + 소스 해시로 키. 소스만 바뀌면 restore-keys로 의존성 컴파일 결과를 복원해 증분 빌드.
