@@ -1,0 +1,305 @@
+import XCTVapor
+@testable import RegistryAPI
+import RegistryCore
+
+/// `/api/orgs/*`(조직·멤버십 관리)를 **DB 없이** 검증한다(스텁 OrgManaging + 스텁 세션). owner-only 인가·마지막
+/// owner 보호·cross-tenant 격리(404)·입력 검증·fail-closed를 컨트롤러 수준에서 확인한다. 실제 트랜잭션 잠금·경합은
+/// FluentOrgStoreTests(DB-게이트)가 검증한다.
+final class OrgRouteTests: XCTestCase {
+    static func testHasher() -> TokenHasher { try! TokenHasher(pepper: "test-pepper") }
+    static let actorUserID = UUID()
+
+    static func actor() -> AuthenticatedActor {
+        AuthenticatedActor(userID: actorUserID, email: "me@example.com", name: "Me", memberships: [])
+    }
+
+    struct StubAuth: PublishAuthenticator {
+        var identity: PublishIdentity
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity { identity }
+    }
+    actor StubSession: SessionManaging {
+        let actor: AuthenticatedActor?
+        init(actor: AuthenticatedActor?) { self.actor = actor }
+        func create(_ record: NewSessionRecord) async throws -> StoredSession {
+            StoredSession(id: UUID(), userID: record.userID, expiresAt: record.expiresAt)
+        }
+        func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor? { actor }
+        func revoke(tokenHash: String) async throws {}
+    }
+
+    actor StubOrgStore: OrgManaging {
+        var createError: OrgStoreError?
+        var addError: OrgStoreError?
+        var removeError: OrgStoreError?
+        var changeError: OrgStoreError?
+        var scopesError: OrgStoreError?
+        private(set) var lastCreateOwner: UUID?
+        private(set) var lastListUser: UUID?
+        private(set) var lastAdd: (org: UUID, caller: UUID, target: UUID, role: MembershipRole)?
+        private(set) var lastRemove: (org: UUID, caller: UUID, target: UUID)?
+
+        init(createError: OrgStoreError? = nil, addError: OrgStoreError? = nil, removeError: OrgStoreError? = nil,
+             changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil) {
+            self.createError = createError; self.addError = addError; self.removeError = removeError
+            self.changeError = changeError; self.scopesError = scopesError
+        }
+        func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary {
+            lastCreateOwner = ownerUserID
+            if let createError { throw createError }
+            return OrgSummary(id: UUID(), name: name, slug: slug, role: .owner, claimedScope: claimScope ? slug : nil, createdAt: Date())
+        }
+        func listOrgsForUser(_ userID: UUID) async throws -> [OrgMembershipSummary] {
+            lastListUser = userID
+            return [OrgMembershipSummary(id: UUID(), name: "Acme", slug: "acme", role: .owner)]
+        }
+        func addMember(org: UUID, caller: UUID, targetUserID: UUID, role: MembershipRole) async throws -> MemberSummary {
+            lastAdd = (org, caller, targetUserID, role)
+            if let addError { throw addError }
+            return MemberSummary(userID: targetUserID, organizationID: org, role: role, createdAt: Date())
+        }
+        func removeMember(org: UUID, caller: UUID, targetUserID: UUID) async throws {
+            lastRemove = (org, caller, targetUserID)
+            if let removeError { throw removeError }
+        }
+        func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> MemberSummary {
+            if let changeError { throw changeError }
+            return MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: Date())
+        }
+        func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary] {
+            if let scopesError { throw scopesError }
+            return [ScopeSummary(name: "acme", createdAt: Date())]
+        }
+        var createOwner: UUID? { lastCreateOwner }
+        var listUser: UUID? { lastListUser }
+        var addArgs: (org: UUID, caller: UUID, target: UUID, role: MembershipRole)? { lastAdd }
+        var removeArgs: (org: UUID, caller: UUID, target: UUID)? { lastRemove }
+    }
+
+    private func withOrgApp(
+        actor: AuthenticatedActor? = OrgRouteTests.actor(),
+        store: (any OrgManaging)? = StubOrgStore(),
+        _ body: (Application) async throws -> Void
+    ) async throws {
+        let app = try await Application.make(.testing)
+        do {
+            RegistryRouting.installProblemRenderer(app)
+            app.tokenHasher = Self.testHasher()
+            app.sessionStoreFactory = { _ in StubSession(actor: actor) }
+            if let store { app.orgStoreFactory = { _ in store } }
+            try app.register(collection: OrgController())
+            try await body(app)
+        } catch {
+            try? await app.asyncShutdown(); throw error
+        }
+        try await app.asyncShutdown()
+    }
+
+    private static func withSession(_ req: inout XCTHTTPRequest) {
+        req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+    }
+
+    // MARK: - create / list
+
+    func testCreateOrgReturns201AndPassesOwnerUserID() async throws {
+        let store = StubOrgStore()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.POST, "api/orgs", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgRequest(name: "Acme", slug: "acme", claimScope: nil))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .created)
+                XCTAssertTrue(res.body.string.contains("\"role\":\"owner\""))
+            })
+            let owner = await store.createOwner
+            XCTAssertEqual(owner, Self.actorUserID, "생성자가 owner로 전달")
+        }
+    }
+
+    func testCreateOrgNoSessionReturns401() async throws {
+        try await withOrgApp(actor: nil) { app in
+            try await app.test(.POST, "api/orgs", beforeRequest: { req in
+                try req.content.encode(CreateOrgRequest(name: "Acme", slug: "acme", claimScope: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
+        }
+    }
+
+    func testCreateOrgInvalidSlugReturns422() async throws {
+        try await withOrgApp(store: StubOrgStore(createError: .invalidSlug)) { app in
+            try await app.test(.POST, "api/orgs", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgRequest(name: "Acme", slug: "Bad Slug!", claimScope: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+        }
+    }
+
+    func testCreateOrgSlugTakenReturns409() async throws {
+        try await withOrgApp(store: StubOrgStore(createError: .slugTaken)) { app in
+            try await app.test(.POST, "api/orgs", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgRequest(name: "Acme", slug: "acme", claimScope: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .conflict) })
+        }
+    }
+
+    func testCreateOrgNonJSONReturns415() async throws {
+        try await withOrgApp { app in
+            try await app.test(.POST, "api/orgs", beforeRequest: { req in
+                Self.withSession(&req)
+                req.headers.contentType = .plainText
+                req.body = ByteBuffer(string: "x")
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unsupportedMediaType) })
+        }
+    }
+
+    func testListMineUsesActorUserID() async throws {
+        let store = StubOrgStore()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.GET, "api/orgs", beforeRequest: { req in Self.withSession(&req) },
+                               afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("acme"))
+            })
+            let user = await store.listUser
+            XCTAssertEqual(user, Self.actorUserID)
+        }
+    }
+
+    // MARK: - members (owner-only / last-owner / cross-tenant)
+
+    func testAddMemberAsOwnerReturns201WithCorrectArgs() async throws {
+        let store = StubOrgStore()
+        let org = UUID(); let target = UUID()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.POST, "api/orgs/\(org)/members", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(AddMemberRequest(userID: target, role: "member"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+            let args = await store.addArgs
+            XCTAssertEqual(args?.org, org)
+            XCTAssertEqual(args?.caller, Self.actorUserID)
+            XCTAssertEqual(args?.target, target)
+            XCTAssertEqual(args?.role, .member)
+        }
+    }
+
+    func testAddMemberNonOwnerReturns404() async throws {
+        // 비-owner는 스토어가 notFound를 던지고 컨트롤러가 404로 매핑(역할 oracle 없음).
+        try await withOrgApp(store: StubOrgStore(addError: .notFound)) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/members", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(AddMemberRequest(userID: UUID(), role: "member"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testAddMemberWithOwnerRoleReturns422() async throws {
+        try await withOrgApp { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/members", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(AddMemberRequest(userID: UUID(), role: "owner"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+        }
+    }
+
+    func testAddMemberUnknownRoleReturns422() async throws {
+        try await withOrgApp { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/members", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(AddMemberRequest(userID: UUID(), role: "superadmin"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+        }
+    }
+
+    func testAddMemberAlreadyMemberReturns409() async throws {
+        try await withOrgApp(store: StubOrgStore(addError: .alreadyMember)) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/members", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(AddMemberRequest(userID: UUID(), role: "member"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .conflict) })
+        }
+    }
+
+    func testAddMemberUnknownUserReturns404() async throws {
+        try await withOrgApp(store: StubOrgStore(addError: .memberNotFound)) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/members", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(AddMemberRequest(userID: UUID(), role: "member"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testRemoveMemberNonUUIDReturns400() async throws {
+        try await withOrgApp { app in
+            try await app.test(.DELETE, "api/orgs/\(UUID())/members/not-a-uuid", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .badRequest) })
+        }
+    }
+
+    func testRemoveLastOwnerReturns409() async throws {
+        try await withOrgApp(store: StubOrgStore(removeError: .lastOwner)) { app in
+            try await app.test(.DELETE, "api/orgs/\(UUID())/members/\(UUID())", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .conflict) })
+        }
+    }
+
+    func testRemoveMemberSucceedsReturns204() async throws {
+        let store = StubOrgStore()
+        let org = UUID(); let target = UUID()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.DELETE, "api/orgs/\(org)/members/\(target)", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
+            let args = await store.removeArgs
+            XCTAssertEqual(args?.caller, Self.actorUserID)
+            XCTAssertEqual(args?.target, target)
+        }
+    }
+
+    func testChangeRoleDemoteLastOwnerReturns409() async throws {
+        try await withOrgApp(store: StubOrgStore(changeError: .lastOwner)) { app in
+            try await app.test(.PATCH, "api/orgs/\(UUID())/members/\(UUID())", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(ChangeRoleRequest(role: "member"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .conflict) })
+        }
+    }
+
+    func testChangeRoleAsMemberReturns404() async throws {
+        // 비-owner의 역할 변경 시도 → 스토어 notFound → 404(권한 상승 차단, oracle 없음).
+        try await withOrgApp(store: StubOrgStore(changeError: .notFound)) { app in
+            try await app.test(.PATCH, "api/orgs/\(UUID())/members/\(UUID())", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(ChangeRoleRequest(role: "owner"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testForeignOrgReturns404Not403() async throws {
+        // cross-tenant: 스토어가 notFound → 404(403 아님 — 존재/역할 oracle 방지).
+        try await withOrgApp(store: StubOrgStore(scopesError: .notFound)) { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/scopes", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testListScopesReturns200() async throws {
+        try await withOrgApp { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/scopes", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("acme"))
+            })
+        }
+    }
+
+    func testUnconfiguredStoreReturns500() async throws {
+        try await withOrgApp(store: nil) { app in
+            try await app.test(.GET, "api/orgs", beforeRequest: { req in Self.withSession(&req) },
+                               afterResponse: { res async in XCTAssertEqual(res.status, .internalServerError) })
+        }
+    }
+}

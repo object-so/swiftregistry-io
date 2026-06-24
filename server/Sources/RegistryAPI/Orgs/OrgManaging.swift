@@ -1,0 +1,80 @@
+import Foundation
+import RegistryCore
+
+/// 조직·멤버십 관리 영속 계층의 추상화. 운영은 요청 DB에 바인딩된 ``FluentOrgStore``(트랜잭션), 테스트는 스텁을
+/// 주입한다(CI엔 DB 없음). **인가는 이 스토어가 트랜잭션 내 권위적 DB 읽기로 강제**한다 — 세션 스냅샷의 역할은
+/// 표시용일 뿐, 멤버 변경 권한은 항상 caller의 멤버십 행을 `FOR UPDATE`로 다시 읽어 판정한다(stale-session 차단).
+public protocol OrgManaging: Sendable {
+    /// 조직 + 생성자의 owner 멤버십을 **원자적으로** 만든다. `claimScope`면 slug와 같은 이름의 PackageScope도 점유.
+    func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary
+    /// 사용자가 속한 조직 목록(호출자의 역할 포함). 권위적 읽기.
+    func listOrgsForUser(_ userID: UUID) async throws -> [OrgMembershipSummary]
+    /// **owner 전용**(트랜잭션 내 재확인). 기존 사용자를 추가한다. 미존재→memberNotFound, 중복→alreadyMember.
+    func addMember(org: UUID, caller: UUID, targetUserID: UUID, role: MembershipRole) async throws -> MemberSummary
+    /// **owner 전용**. 마지막 owner 보호. notFound/memberNotFound/lastOwner.
+    func removeMember(org: UUID, caller: UUID, targetUserID: UUID) async throws
+    /// **owner 전용**. 마지막 owner 보호. 같은 역할이면 멱등(쓰기 없음).
+    func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> MemberSummary
+    /// 조직이 소유한 scope 목록 — caller가 **멤버일 때만**(아니면 notFound). `GET …/scopes` 백엔드.
+    func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary]
+}
+
+/// 조직 요약(생성 응답 + 목록). `role`은 호출자 기준(생성 시 owner).
+public struct OrgSummary: Sendable, Equatable {
+    public let id: UUID
+    public let name: String
+    public let slug: String
+    public let role: MembershipRole?
+    public let claimedScope: String?
+    public let createdAt: Date?
+
+    public init(id: UUID, name: String, slug: String, role: MembershipRole?, claimedScope: String?, createdAt: Date?) {
+        self.id = id; self.name = name; self.slug = slug
+        self.role = role; self.claimedScope = claimedScope; self.createdAt = createdAt
+    }
+}
+
+/// 내 소속 조직(역할 포함).
+public struct OrgMembershipSummary: Sendable, Equatable {
+    public let id: UUID
+    public let name: String
+    public let slug: String
+    public let role: MembershipRole
+
+    public init(id: UUID, name: String, slug: String, role: MembershipRole) {
+        self.id = id; self.name = name; self.slug = slug; self.role = role
+    }
+}
+
+/// 멤버 요약(추가/역할변경 응답).
+public struct MemberSummary: Sendable, Equatable {
+    public let userID: UUID
+    public let organizationID: UUID
+    public let role: MembershipRole
+    public let createdAt: Date?
+
+    public init(userID: UUID, organizationID: UUID, role: MembershipRole, createdAt: Date?) {
+        self.userID = userID; self.organizationID = organizationID; self.role = role; self.createdAt = createdAt
+    }
+}
+
+/// 조직이 소유한 scope.
+public struct ScopeSummary: Sendable, Equatable {
+    public let name: String
+    public let createdAt: Date?
+
+    public init(name: String, createdAt: Date?) {
+        self.name = name; self.createdAt = createdAt
+    }
+}
+
+/// 조직 스토어 실패 사유. 컨트롤러가 problem+json으로 매핑한다(403은 쓰지 않고 404로 흡수 — 존재/역할 oracle 방지).
+public enum OrgStoreError: Error, Sendable, Equatable {
+    case invalidSlug        // 422  Organization.init
+    case slugTaken          // 409  organizations.slug UNIQUE
+    case scopeTaken         // 409  scopes.name UNIQUE(claim)
+    case notFound           // 404  caller가 멤버 아님/owner 아님/미지 org(oracle 없음)
+    case memberNotFound     // 404  대상 사용자가 멤버 아님/미지 사용자
+    case alreadyMember      // 409  이미 멤버 추가
+    case lastOwner          // 409  마지막 owner 제거/강등
+}
