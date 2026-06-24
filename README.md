@@ -136,8 +136,10 @@ swiftregistry doctor --deny-public-host github.com --fail-on-registry-miss   # n
   `GET /api/auth/me`(현재 사용자·멤버십) → `POST /api/auth/logout`. 로그인 실패는 계정 열거 방지를 위해
   미존재/오류 모두 동일 401. 조직·멤버십(`/api/orgs/*`)은 세션으로 인증하며 멤버 변경은 **owner 전용**입니다.
 - **API 토큰 (Bearer)** — `POST /api/tokens`로 발급하면 **평문 토큰(`swr_…`)이 응답에 1회만** 노출됩니다
-  (저장은 해시만 — 분실 시 재발급). 이후 `Authorization: Bearer swr_…`로 발행(PUT publish, `package:publish`
-  스코프)·토큰 관리에 사용합니다. 발급 가능한 스코프는 발급자 권한 이내로 제한됩니다.
+  (저장은 해시만 — 분실 시 재발급). 이후 `Authorization: Bearer swr_…`로 사용하며, **동작별로 요구 스코프가
+  다릅니다**: 발행(PUT publish)은 `package:publish`, 토큰 관리(`/api/tokens` 발급·조회·폐기)는 `org:admin`.
+  따라서 CI용 `package:publish` 토큰으로는 토큰을 관리할 수 없습니다(403) — 토큰 관리에는 별도의 `org:admin`
+  토큰이 필요합니다. 발급 가능한 스코프는 발급자 권한 이내로 제한됩니다.
 
 ```bash
 # 가입 → 로그인(쿠키 저장) → 현재 사용자
@@ -147,7 +149,7 @@ curl -sX POST localhost:8080/api/auth/login -c jar.txt -H 'content-type: applica
   -d '{"email":"me@example.com","password":"a-strong-password-123"}'
 curl -s localhost:8080/api/auth/me -b jar.txt
 
-# API 토큰 발급(평문은 1회만) → 발행에 사용
+# API 토큰 발급(발급 토큰은 org:admin 권한 필요) — 평문은 1회만 → 발행에 사용
 curl -sX POST localhost:8080/api/tokens -H "authorization: Bearer $SWR_ADMIN_TOKEN" \
   -H 'content-type: application/json' -d '{"name":"ci","scopes":["package:publish"]}'
 ```
