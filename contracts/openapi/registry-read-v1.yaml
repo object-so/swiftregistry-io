@@ -7,11 +7,18 @@ info:
     RFC 9457 `application/problem+json`으로 렌더된다. 표현은 `Accept`(레지스트리 미디어 타입) 또는
     경로 확장자(`.json`/`.swift`/`.zip`)로 선택한다. 본 스펙은 손으로 유지하며 구현(RegistryAPI/Read)과
     일치시킨다. 구현 결정·차이는 contracts/registry-spec-notes/read-api.md 참조.
+
+    인증: 현재 read 경로는 공개(public)다. **발행(PUT publish)은 `Authorization: Bearer swr_…` 토큰**을 요구한다
+    (`package:publish` 스코프). private 패키지의 read 인증 강제는 후속(#50)이며, 관리 API(계정·조직·토큰)와 보안
+    스킴 정의는 contracts/openapi/management-v1.yaml를 참조한다.
 servers:
   - url: https://registry.swiftregistry.io
     description: 운영(registry API)
   - url: http://127.0.0.1:8080
     description: 로컬 개발
+
+# read 경로는 공개(무인증)다. 빈 배열로 "보안 요구 없음"을 명시한다(private read 강제는 후속 #50).
+security: []
 
 tags:
   - name: releases
