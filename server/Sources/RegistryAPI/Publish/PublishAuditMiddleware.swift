@@ -6,6 +6,11 @@ import RegistryCore
 /// 관찰한다. 성공(2xx)은 ``FluentPublishStore``가 발행 트랜잭션에서 원자적으로 감사하므로 여기선 기록하지 않는다.
 /// 4xx(401/403/409/검증 4xx)만 감사한다 — 5xx 내부 오류는 보안 이벤트가 아니라 별도 로깅 대상이다.
 /// 감사는 best-effort(``AuditLogging/record(_:)``는 비throwing)이며, 토큰/시크릿은 절대 기록하지 않는다.
+///
+/// 범위 주: 본 미들웨어는 라우트 그룹의 ``ContentNegotiationMiddleware`` **안쪽**에 위치하므로 Accept 협상 실패
+/// (400/406/415)는 감사하지 않는다 — 이는 **인증 도달 이전의 프로토콜 오류**라 토큰 검사 자체가 일어나지 않으며,
+/// 5xx를 제외하는 것과 같은 이유로 보안 이벤트가 아니다(익명 프로브가 감사를 오염시키는 것도 방지). 보안 관련
+/// 실패(401 인증·403 scope·409 중복·검증 4xx)는 모두 협상 이후 단계라 빠짐없이 감사된다.
 struct PublishAuditMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         do {

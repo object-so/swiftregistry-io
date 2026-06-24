@@ -33,13 +33,16 @@ struct AuthGuard: AsyncMiddleware {
             // 토큰 부재/무효/만료를 구분하지 않고 일반 401(자격증명 enumeration 방지).
             throw Self.unauthorized(request.url.path)
         }
+        // 신원은 **인증 성공 즉시**(scope 검사 전) 저장한다 — scope 부족 403도 실패 감사가 actor/org에 귀속할 수
+        // 있도록(미저장 시 PublishAuditMiddleware가 anonymous로 기록). 핸들러는 가드 통과(아래 return) 후에만
+        // 실행되므로, 403 경로에서 신원을 저장해도 인가 우회는 발생하지 않는다.
+        request.storage[PublishIdentityKey.self] = identity
         guard Permission.tokenGrants(identity.scopes, requiredScope) else {
             throw RegistryAbort(.forbidden(
                 detail: "이 작업에는 '\(requiredScope.rawValue)' 권한이 필요합니다.",
                 instance: request.url.path
             ))
         }
-        request.storage[PublishIdentityKey.self] = identity
         return try await next.respond(to: request)
     }
 

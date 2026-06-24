@@ -49,6 +49,8 @@ final class PublishTokenAuthenticatorTests: XCTestCase {
             // 활성 토큰 → 인증 성공(조직 귀속).
             let identity = try await authenticator.authenticate(bearer: plaintext, clientIP: nil)
             XCTAssertEqual(identity.organizationID, orgID)
+            // 감사 테넌트 귀속용 org slug가 신원에 적재된다(누락 시 실패 감사가 org FK를 떨군다 — #39 Codex).
+            XCTAssertEqual(identity.organizationLabel, "acme")
             XCTAssertTrue(identity.hasScope(.write))
 
             // 폐기(revoked_at 설정) → 인증 거부.

@@ -99,6 +99,23 @@ final class PublishAuditTests: XCTestCase {
         }
     }
 
+    func testScopeDeniedRecordsActorNotAnonymous() async throws {
+        // read-only 토큰(package:read)은 package:publish 권한이 없어 **AuthGuard 자체가** 403을 던진다.
+        // 신원은 인증됐고 scope만 부족하므로, 실패 감사는 anonymous가 아니라 실제 actor/org에 귀속해야 한다
+        // (AuthGuard가 scope 검사 전에 publishIdentity를 저장 — 미저장 시 anonymous로 기록되는 회귀 방지).
+        let readOnly = PublishIdentity(tokenID: UUID(), userID: UUID(), organizationID: UUID(),
+                                       actorLabel: "ci-readonly", organizationLabel: "acme", scopes: [.packageRead])
+        try await withAuditApp(identity: readOnly) { app, auditLog in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in self.putArchive(&req) },
+                               afterResponse: { res async in XCTAssertEqual(res.status, .forbidden) })
+            let records = await auditLog.all
+            XCTAssertEqual(records.count, 1)
+            XCTAssertEqual(records.first?.action, "package.publish.denied")
+            XCTAssertEqual(records.first?.actorLabel, "ci-readonly", "scope 거부도 실제 actor에 귀속(anonymous 아님)")
+            XCTAssertEqual(records.first?.organizationLabel, "acme")
+        }
+    }
+
     func testDuplicateRecordsRejectedAudit() async throws {
         try await withAuditApp(publishStore: StubPublishStore(error: .duplicateVersion)) { app, auditLog in
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in self.putArchive(&req) },
