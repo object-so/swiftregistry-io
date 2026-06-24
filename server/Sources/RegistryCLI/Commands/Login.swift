@@ -67,7 +67,8 @@ struct Login: ParsableCommand {
     /// 대화형 비밀 입력: stdin이 TTY면 **터미널 에코를 끄고** 한 줄을 읽어 토큰이 화면/스크롤백에 남지 않게 한다.
     /// TTY가 아니거나(파이프) termios 제어가 실패하면 평범한 `readLine()`으로 폴백한다(이미 비대화형이라 에코 위험 낮음).
     static func readSecretNoEcho() -> String? {
-        let fd = fileno(stdin)
+        // 전역 가변 `stdin`(FILE*) 참조는 Swift 6 strict concurrency에서 거부되므로 상수 fd 0(STDIN_FILENO)을 쓴다.
+        let fd = STDIN_FILENO
         guard isatty(fd) == 1 else { return readLine() }
         var original = termios()
         guard tcgetattr(fd, &original) == 0 else { return readLine() }
