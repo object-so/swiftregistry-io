@@ -8,9 +8,9 @@ info:
   description: >
     레지스트리 **관리 API**(SwiftPM SE-0292 read/publish 계약과 별개). 대시보드 세션(쿠키)과 API 토큰(Bearer)으로
     인증하며, 계정/세션·조직·멤버십·API 토큰을 관리한다. 모든 오류는 RFC 9457 `application/problem+json`으로 렌더된다.
-    계정·조직 상태변경 엔드포인트는 `Content-Type: application/json`을 요구한다(CSRF 완화 — 비-JSON은 415). 토큰
-    발급은 본문을 JSON으로 디코드하며 잘못된/비-JSON 본문은 400이다. 본 스펙은 손으로 유지하며 구현(RegistryAPI:
-    Auth/Tokens/Orgs)과 일치시킨다.
+    가입·로그인과 조직 상태변경 엔드포인트는 `Content-Type: application/json`을 요구한다(CSRF 완화 — 비-JSON은 415).
+    **로그아웃은 본문 없는 멱등 동작이라 이 규칙에서 제외**되며(Content-Type 없이 204), 토큰 발급은 본문을 JSON으로
+    디코드하되 잘못된/비-JSON 본문은 400이다. 본 스펙은 손으로 유지하며 구현(RegistryAPI: Auth/Tokens/Orgs)과 일치시킨다.
 
     인증 모델 — 자세한 사용법은 README.md / docs 인증 섹션 참조:
     - **세션(cookieAuth)**: 로그인 시 `swr_session` 쿠키(HttpOnly; Secure(운영); SameSite=Lax) 발급. 대시보드 동작
@@ -147,6 +147,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Org" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409":
           description: slug 또는 claim 대상 scope가 이미 점유됨.
@@ -187,6 +188,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Scope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
@@ -213,6 +215,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Member" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
