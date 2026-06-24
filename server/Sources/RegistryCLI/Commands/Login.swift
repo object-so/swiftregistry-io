@@ -1,6 +1,23 @@
 import ArgumentParser
 import Foundation
 import RegistryCore
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+
+/// macOS에서 SwiftPM은 레지스트리 인증에 netrc보다 Keychain을 우선할 수 있다(사용자가 netrc를 강제하지 않으면).
+/// 이 명령은 netrc만 변경하므로, 같은 호스트의 오래된 Keychain 항목이 있으면 그 값이 계속 쓰일 수 있음을 stderr로
+/// 경고한다(다른 플랫폼에서는 아무것도 하지 않는다).
+func warnMacOSKeychain(host: String, action: String) {
+    #if os(macOS)
+    let note = "참고(macOS): SwiftPM은 레지스트리 인증에 netrc보다 Keychain을 우선할 수 있습니다. 이 명령은 netrc만 " +
+        "\(action)하므로 '\(host)'의 기존 Keychain 항목이 있으면 SwiftPM이 그 값을 계속 쓸 수 있습니다 — 필요하면 " +
+        "Keychain 항목을 직접 갱신/제거하거나 SwiftPM이 netrc를 쓰도록 구성하세요.\n"
+    FileHandle.standardError.write(Data(note.utf8))
+    #endif
+}
 
 /// `swiftregistry login` — 레지스트리 API 토큰을 netrc(0600)에 저장해 SwiftPM/CLI가 인증 요청을 보내게 한다.
 /// 토큰은 **절대 stdout/로그에 출력하지 않는다**(파일에만 0600으로). SwiftPM 레지스트리 netrc 규약과 호환된다.
@@ -30,10 +47,11 @@ struct Login: ParsableCommand {
         // netrc login은 `token`(SwiftPM 레지스트리 Bearer 토큰 관례), password에 토큰 평문.
         try file.save(machine: host, login: "token", password: token)
         print("'\(host)' 토큰을 저장했습니다(\(file.path), 0600). 토큰은 출력하지 않습니다.")
+        warnMacOSKeychain(host: host, action: "갱신")
     }
 
     /// 토큰 입력 소스: `SWIFTREGISTRY_TOKEN` → (`--token-stdin`) stdin 전체 → 대화형 프롬프트. env/stdin은 에코되지
-    /// 않으므로 비대화형/CI에 안전하다(대화형은 에코될 수 있으니 비밀 입력엔 env/stdin 권장).
+    /// 않으므로 비대화형/CI에 안전하고, 대화형 프롬프트는 **터미널 에코를 꺼서** 토큰이 화면에 남지 않게 한다.
     static func readToken(stdin: Bool) throws -> String {
         if let env = ProcessInfo.processInfo.environment["SWIFTREGISTRY_TOKEN"], !env.isEmpty {
             return env.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,7 +61,27 @@ struct Login: ParsableCommand {
             return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         FileHandle.standardError.write(Data("레지스트리 API 토큰 입력(CI/비대화형은 --token-stdin/SWIFTREGISTRY_TOKEN 권장): ".utf8))
-        return (readLine() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (Self.readSecretNoEcho() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 대화형 비밀 입력: stdin이 TTY면 **터미널 에코를 끄고** 한 줄을 읽어 토큰이 화면/스크롤백에 남지 않게 한다.
+    /// TTY가 아니거나(파이프) termios 제어가 실패하면 평범한 `readLine()`으로 폴백한다(이미 비대화형이라 에코 위험 낮음).
+    static func readSecretNoEcho() -> String? {
+        let fd = fileno(stdin)
+        guard isatty(fd) == 1 else { return readLine() }
+        var original = termios()
+        guard tcgetattr(fd, &original) == 0 else { return readLine() }
+        var noEcho = original
+        noEcho.c_lflag &= ~tcflag_t(ECHO)
+        guard tcsetattr(fd, TCSAFLUSH, &noEcho) == 0 else { return readLine() }
+        defer {
+            var restore = original
+            _ = tcsetattr(fd, TCSAFLUSH, &restore)
+        }
+        let line = readLine()
+        // 에코가 꺼져 사용자의 Enter 줄바꿈이 화면에 안 보이므로 개행을 보정한다.
+        FileHandle.standardError.write(Data("\n".utf8))
+        return line
     }
 }
 
@@ -65,5 +103,6 @@ struct Logout: ParsableCommand {
         let file = NetrcFile(path: netrc ?? NetrcFile.defaultPath)
         try file.remove(machine: host)
         print("'\(host)' 자격증명을 제거했습니다(\(file.path)).")
+        warnMacOSKeychain(host: host, action: "제거")
     }
 }

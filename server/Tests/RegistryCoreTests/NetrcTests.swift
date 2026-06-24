@@ -79,11 +79,75 @@ struct NetrcTests {
         #expect(file.password(forMachine: "github.com") == "ghp_keep", "로그아웃이 다른 자격증명을 지우지 않는다")
     }
 
-    @Test("host 추출: 호스트/URL/경로")
+    @Test("host 추출: 호스트/URL/경로/포트")
     func hostExtraction() {
         #expect(RegistryCredentials.host(from: "registry.swiftregistry.io") == "registry.swiftregistry.io")
         #expect(RegistryCredentials.host(from: "https://registry.swiftregistry.io/v1") == "registry.swiftregistry.io")
         #expect(RegistryCredentials.host(from: "http://localhost:8080") == "localhost")
         #expect(RegistryCredentials.host(from: "  registry.x.io  ") == "registry.x.io")
+        // scheme 없는 host:port — netrc는 hostname으로 매칭하므로 포트를 떼어낸다(#52 Codex).
+        #expect(RegistryCredentials.host(from: "localhost:8080") == "localhost")
+        #expect(RegistryCredentials.host(from: "registry.x.io:8443/v1") == "registry.x.io")
+        // IPv6 대괄호 표기.
+        #expect(RegistryCredentials.host(from: "[::1]:8080") == "::1")
+    }
+
+    @Test("parse는 default 블록을 보존하고 serialize는 마지막에 둔다")
+    func defaultRoundTrip() {
+        let text = """
+        default
+            login anon
+            password fallback
+        machine registry.x.io
+            login token
+            password swr_1
+        """
+        let machines = Netrc.parse(text)
+        #expect(machines.contains(where: { $0.isDefault && $0.password == "fallback" }))
+        #expect(machines.contains(where: { $0.machine == "registry.x.io" }))
+        // serialize는 default(어떤 host에도 매칭되는 fallback)를 마지막에 둔다.
+        let serialized = Netrc.serialize(machines)
+        #expect(serialized.range(of: "machine registry.x.io")!.lowerBound < serialized.range(of: "default")!.lowerBound)
+        // 라운드트립 동치.
+        #expect(Netrc.parse(serialized).contains(where: { $0.isDefault && $0.password == "fallback" }))
+    }
+
+    @Test("login/logout은 기존 default fallback 자격증명을 보존한다")
+    func preservesDefaultEntry() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // 사용자의 기존 default(fallback) + github 자격증명을 시드.
+        try """
+        machine github.com
+            login mona
+            password ghp_keep
+        default
+            login anonymous
+            password fallback_pw
+        """.write(toFile: path, atomically: true, encoding: .utf8)
+
+        let file = NetrcFile(path: path)
+        try file.save(machine: "registry.x.io", login: "token", password: "swr_1")
+        #expect(file.machines().first(where: { $0.isDefault })?.password == "fallback_pw", "login이 default fallback 보존")
+        #expect(file.password(forMachine: "github.com") == "ghp_keep")
+        #expect(file.password(forMachine: "registry.x.io") == "swr_1")
+
+        try file.remove(machine: "registry.x.io")
+        #expect(file.machines().first(where: { $0.isDefault })?.login == "anonymous", "logout이 default를 보존")
+        #expect(file.password(forMachine: "github.com") == "ghp_keep")
+    }
+
+    @Test("느슨한 권한(0644) 파일을 덮어써도 0600이 된다")
+    func overwriteTightensPermissions() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // 0644(group/world 읽기 가능)로 미리 만든 파일을 시드.
+        try "machine github.com\n    login mona\n    password ghp\n".write(toFile: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+
+        let file = NetrcFile(path: path)
+        try file.save(machine: "registry.x.io", login: "token", password: "swr_secret")
+        let perms = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber
+        #expect(perms?.int16Value == 0o600, "덮어쓰기 후에도 0600(0600 임시 파일을 rename으로 교체)")
     }
 }
