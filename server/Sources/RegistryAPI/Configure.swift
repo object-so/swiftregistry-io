@@ -73,6 +73,9 @@ public func configure(_ app: Application) async throws {
     // PublishController가 fail-closed 500이 아니라 실제 스토어로 동작하게 한다.
     configurePublishStore(app)
 
+    // 감사 기록기(요청 DB 바인딩 FluentAuditLog) 팩토리 등록 — 발행 실패(401/403/409/4xx) 감사용.
+    configureAuditLog(app)
+
     // 토큰 관리 스토어(요청 DB 바인딩 FluentTokenStore) 팩토리 등록 — TokenController용.
     configureTokenStore(app)
 

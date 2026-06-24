@@ -52,7 +52,11 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
             throw AuthError.invalidToken
         }
         let hash = hasher.hash(bearer)
-        guard let token = try await Token.query(on: db).filter(\.$tokenHash == hash).first() else {
+        // 조직(slug)을 함께 적재한다 — 실패 감사의 테넌트 귀속에 organizationLabel이 필요하며, 누락 시
+        // ``FluentAuditLog``가 "FK↔라벨" 불변식 때문에 org FK를 떨궈 거부/검증 실패가 테넌트 미귀속으로 남는다.
+        guard let token = try await Token.query(on: db).filter(\.$tokenHash == hash)
+            .with(\.$organization)
+            .first() else {
             throw AuthError.invalidToken
         }
         if let expiresAt = token.expiresAt, expiresAt <= Date() {
@@ -70,6 +74,8 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
             // actorLabel은 감사용 라벨이며 시크릿을 담아선 안 된다. token.name에 시크릿이 유입되지 않도록
             // 발급 시점에 형식을 검증해야 한다(토큰 발급 엔드포인트 책임 — 추적 이슈로 분리).
             actorLabel: token.name,
+            // organizationLabel은 감사 테넌트 귀속용 denormalized slug — 누락 시 실패 감사가 org FK를 잃는다.
+            organizationLabel: token.organization?.slug,
             scopes: token.scopes
         )
         // last-used 기록은 **best-effort 텔레메트리** — 실패해도 인증을 깨지 않는다(이미 검증 완료).
