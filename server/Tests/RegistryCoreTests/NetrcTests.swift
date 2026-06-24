@@ -90,6 +90,47 @@ struct NetrcTests {
         #expect(RegistryCredentials.host(from: "registry.x.io:8443/v1") == "registry.x.io")
         // IPv6 대괄호 표기.
         #expect(RegistryCredentials.host(from: "[::1]:8080") == "::1")
+        // 대괄호 없는 raw IPv6 리터럴은 포트로 오인하지 않고 그대로 둔다(#52 Codex).
+        #expect(RegistryCredentials.host(from: "::1") == "::1")
+        #expect(RegistryCredentials.host(from: "2001:db8::1") == "2001:db8::1")
+    }
+
+    @Test("macdef 등 보존 불가 구성이 있으면 수정을 거부한다(do-no-harm)")
+    func refusesUnsupportedNetrc() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // macdef 매크로를 포함한 netrc — 우리 파서가 보존하지 못하므로 수정 거부.
+        try """
+        machine github.com
+            login mona
+            password ghp
+        macdef init
+            cd /tmp
+
+        """.write(toFile: path, atomically: true, encoding: .utf8)
+
+        let file = NetrcFile(path: path)
+        #expect(throws: NetrcError.self) {
+            try file.save(machine: "registry.x.io", login: "token", password: "swr")
+        }
+        #expect(throws: NetrcError.self) {
+            try file.remove(machine: "github.com")
+        }
+        // 거부 시 파일은 손대지 않아 원본 macdef/자격증명이 그대로 남는다.
+        let raw = try String(contentsOfFile: path, encoding: .utf8)
+        #expect(raw.contains("macdef init"))
+        #expect(raw.contains("ghp"))
+    }
+
+    @Test("표준 machine 항목만 있으면 거부하지 않고 정상 수정된다")
+    func allowsStandardNetrc() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        try "machine github.com\n    login mona\n    password ghp\n".write(toFile: path, atomically: true, encoding: .utf8)
+        let file = NetrcFile(path: path)
+        try file.save(machine: "registry.x.io", login: "token", password: "swr")
+        #expect(file.password(forMachine: "registry.x.io") == "swr")
+        #expect(file.password(forMachine: "github.com") == "ghp")
     }
 
     @Test("parse는 default 블록을 보존하고 serialize는 마지막에 둔다")

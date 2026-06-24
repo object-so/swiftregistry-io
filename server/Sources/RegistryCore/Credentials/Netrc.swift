@@ -24,8 +24,8 @@ public struct NetrcMachine: Equatable, Sendable {
 
 /// 최소 netrc 파서/시리얼라이저(machine/login/password + `default` fallback). 다른 `machine` 항목과 `default`
 /// 블록은 **보존**하고 대상만 갱신/제거한다. 표준 netrc 값에는 공백이 없으므로 토큰을 공백으로 분리해 처리한다.
-/// `macdef`/주석 등 비표준 블록은 보존하지 않으므로(도구 관리형 netrc 가정), 매크로를 쓰는 파일에는 `--netrc`로
-/// 전용 경로를 지정하길 권장한다.
+/// `macdef`/`account`/주석/따옴표 값 등은 충실히 round-trip하지 못하므로, 그런 구성이 있는 파일은 ``NetrcFile``이
+/// 수정을 **거부**한다(do-no-harm — ``Netrc/hasUnsupportedConstructs(_:)``). 그런 환경에선 `--netrc`로 전용 파일을 쓴다.
 public enum Netrc {
     public static func parse(_ text: String) -> [NetrcMachine] {
         let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
@@ -92,6 +92,18 @@ public enum Netrc {
     public static func remove(_ machines: [NetrcMachine], machine: String) -> [NetrcMachine] {
         machines.filter { $0.machine != machine }
     }
+
+    /// 이 파서가 충실히 round-trip하지 못하는 비표준 구성(`macdef` 매크로·`account` 필드·`#` 주석·따옴표 값)을
+    /// 포함하는지. 포함 시 ``NetrcFile``은 수정을 **거부**해 다른 도구의 자격증명을 조용히 손상시키지 않는다.
+    public static func hasUnsupportedConstructs(_ text: String) -> Bool {
+        let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if tokens.contains("macdef") || tokens.contains("account") { return true }
+        if text.contains("\"") { return true }   // 따옴표 값은 공백 분리 파서가 보존하지 못한다.
+        for line in text.split(whereSeparator: \.isNewline) where line.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
+            return true   // netrc 표준엔 주석이 없지만 일부 도구가 `#` 줄을 둔다 — 보존 못 하므로 거부.
+        }
+        return false
+    }
 }
 
 /// 레지스트리 자격증명 보조.
@@ -107,18 +119,22 @@ public enum RegistryCredentials {
         return stripPort(firstSegment)
     }
 
-    /// `host:port`에서 후행 숫자 포트를 제거한다(IPv6 `[..]:port` 대괄호 표기 포함). 포트가 아니면 원형 유지.
+    /// `host:port`에서 후행 숫자 포트를 제거한다(IPv6 `[..]:port` 대괄호 표기 포함). 대괄호 없는 raw IPv6
+    /// 리터럴(콜론 2개 이상)은 포트가 아니므로 그대로 둔다. 그 외 포트가 아니면 원형 유지.
     static func stripPort(_ hostPort: String) -> String {
         // IPv6 대괄호 표기: `[::1]:8080` 또는 `[::1]` → `::1`.
         if hostPort.hasPrefix("["), let close = hostPort.firstIndex(of: "]") {
             return String(hostPort[hostPort.index(after: hostPort.startIndex)..<close])
         }
-        // `host:port` — 마지막 ':' 뒤가 비어 있지 않고 전부 숫자면 포트로 보고 제거(hostname엔 ':'가 없다).
-        if let colon = hostPort.lastIndex(of: ":") {
-            let portPart = hostPort[hostPort.index(after: colon)...]
-            if !portPart.isEmpty, portPart.allSatisfy(\.isNumber) {
-                return String(hostPort[..<colon])
-            }
+        // 대괄호 없는 raw IPv6 리터럴(`::1`, `2001:db8::1`)은 콜론이 2개 이상 — 포트로 오인하지 않고 그대로 둔다
+        // (IPv6에 포트를 붙이려면 반드시 대괄호가 필요하므로 단일 콜론만 host:port로 처리한다).
+        guard hostPort.filter({ $0 == ":" }).count == 1, let colon = hostPort.lastIndex(of: ":") else {
+            return hostPort
+        }
+        // 단일 콜론 뒤가 비어 있지 않고 전부 숫자면 포트로 보고 제거(hostname엔 ':'가 없다).
+        let portPart = hostPort[hostPort.index(after: colon)...]
+        if !portPart.isEmpty, portPart.allSatisfy(\.isNumber) {
+            return String(hostPort[..<colon])
         }
         return hostPort
     }
@@ -128,8 +144,16 @@ public enum RegistryCredentials {
 public enum NetrcError: Error, CustomStringConvertible {
     /// 자격증명 파일 쓰기(0600 임시 파일 생성 또는 원자적 교체) 실패.
     case writeFailed(String)
+    /// 자동 수정으로 보존할 수 없는 비표준 구성(macdef/account/주석/따옴표)을 포함해 수정을 거부함.
+    case unsupportedFormat(String)
     public var description: String {
-        switch self { case .writeFailed(let path): return "netrc 파일을 쓸 수 없습니다: \(path)" }
+        switch self {
+        case .writeFailed(let path):
+            return "netrc 파일을 쓸 수 없습니다: \(path)"
+        case .unsupportedFormat(let path):
+            return "netrc 파일에 자동 수정으로 보존할 수 없는 구성(macdef/account/주석/따옴표)이 있어 수정을 거부합니다: " +
+                "\(path). --netrc로 전용 파일을 지정하거나 파일을 직접 편집하세요."
+        }
     }
 }
 
@@ -154,15 +178,24 @@ public struct NetrcFile: Sendable {
         machines().first(where: { $0.machine == machine })?.password
     }
 
-    /// 대상 machine 자격증명을 저장한다(다른 항목 보존, 파일 0600).
+    /// 대상 machine 자격증명을 저장한다(다른 항목 보존, 파일 0600). 파서가 보존 못 하는 구성이 있으면 거부한다.
     public func save(machine: String, login: String, password: String) throws {
+        try ensureRoundTrippable()
         let updated = Netrc.upsert(machines(), machine: machine, login: login, password: password)
         try write(updated)
     }
 
-    /// 대상 machine 자격증명을 제거한다. 없으면 무변경.
+    /// 대상 machine 자격증명을 제거한다. 없으면 무변경. 파서가 보존 못 하는 구성이 있으면 거부한다.
     public func remove(machine: String) throws {
+        try ensureRoundTrippable()
         try write(Netrc.remove(machines(), machine: machine))
+    }
+
+    /// 기존 파일이 ``Netrc/hasUnsupportedConstructs(_:)``에 해당하면 수정을 거부한다(do-no-harm). 파일이 없거나
+    /// 읽을 수 없으면 새로 쓰는 경우이므로 통과한다.
+    private func ensureRoundTrippable() throws {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        if Netrc.hasUnsupportedConstructs(text) { throw NetrcError.unsupportedFormat(path) }
     }
 
     private func write(_ machines: [NetrcMachine]) throws {
