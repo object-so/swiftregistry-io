@@ -80,14 +80,13 @@ public enum Netrc {
         return ordered.map(block).joined(separator: "\n")
     }
 
-    /// 대상 machine을 추가/갱신한다(기존 동일 machine은 교체, 순서·다른 항목 보존). host는 대소문자 무시 비교.
+    /// 대상 machine을 추가/갱신한다. host는 대소문자 무시 비교하며, 같은 host의 **모든** 기존 항목을 제거하고
+    /// 새 항목을 더한다(중복이 여럿이어도 전부 교체 — 토큰 로테이션 완전성). `default`·다른 host 항목은 보존한다.
     public static func upsert(_ machines: [NetrcMachine], machine: String, login: String, password: String) -> [NetrcMachine] {
         let entry = NetrcMachine(machine: machine, login: login, password: password)
-        // SwiftPM/curl은 netrc host를 case-insensitive로 조회하므로 대소문자만 다른 기존 항목을 교체한다(중복 방지).
-        if let i = machines.firstIndex(where: { sameHost($0.machine, machine) }) {
-            var copy = machines; copy[i] = entry; return copy
-        }
-        return machines + [entry]
+        // firstIndex로 첫 항목만 바꾸면 중복 항목에 옛 토큰이 남아 로테이션이 불완전해지고, 다른 netrc 파서가
+        // stale 중복을 집을 수 있다 → 같은 host(대소문자 무시) 항목을 전부 제거한 뒤 새 항목을 추가한다.
+        return machines.filter { !sameHost($0.machine, machine) } + [entry]
     }
 
     public static func remove(_ machines: [NetrcMachine], machine: String) -> [NetrcMachine] {
@@ -155,6 +154,8 @@ public enum NetrcError: Error, CustomStringConvertible {
     case unsupportedFormat(String)
     /// 기존 파일이 존재하나 읽을 수 없어(권한/소유권/깨진 바이트) 덮어쓰기를 거부함(기존 자격증명 손실 방지).
     case unreadable(String)
+    /// 빈/공백 host로 save/remove를 시도함 — 빈 `machine` 항목 작성과 `remove("")`의 `default` 블록 오삭제를 방지.
+    case blankHost
     public var description: String {
         switch self {
         case .writeFailed(let path):
@@ -165,6 +166,8 @@ public enum NetrcError: Error, CustomStringConvertible {
         case .unreadable(let path):
             return "기존 netrc 파일을 읽을 수 없어(권한/손상 가능) 덮어쓰기를 거부합니다: \(path). " +
                 "권한을 확인하거나 --netrc로 다른 경로를 지정하세요."
+        case .blankHost:
+            return "레지스트리 호스트가 비어 있습니다. --registry로 유효한 호스트(또는 URL)를 지정하세요."
         }
     }
 }
@@ -190,15 +193,25 @@ public struct NetrcFile: Sendable {
         machines().first(where: { $0.machine == machine })?.password
     }
 
-    /// 대상 machine 자격증명을 저장한다(다른 항목 보존, 파일 0600). 파서가 보존 못 하는 구성이 있으면 거부한다.
+    /// 대상 machine 자격증명을 저장한다(다른 항목 보존, 파일 0600). 빈 host·보존 불가 구성이면 거부한다.
     public func save(machine: String, login: String, password: String) throws {
+        try Self.requireNonBlankHost(machine)
         try ensureRoundTrippable()
         let updated = Netrc.upsert(machines(), machine: machine, login: login, password: password)
         try write(updated)
     }
 
-    /// 대상 machine 자격증명을 제거한다. 없으면 무변경. 파서가 보존 못 하는 구성이 있으면 거부한다.
+    /// 빈/공백 host를 거부한다 — `save`는 빈 `machine` 항목을, `remove("")`는 `default`(machine=="") 블록을 잘못
+    /// 지운다(do-no-harm). 정상 host는 ``RegistryCredentials/host(from:)``가 비어 있지 않게 준다.
+    private static func requireNonBlankHost(_ machine: String) throws {
+        guard !machine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw NetrcError.blankHost
+        }
+    }
+
+    /// 대상 machine 자격증명을 제거한다. 없으면 무변경. 빈 host·보존 불가 구성이면 거부한다.
     public func remove(machine: String) throws {
+        try Self.requireNonBlankHost(machine)
         try ensureRoundTrippable()
         try write(Netrc.remove(machines(), machine: machine))
     }

@@ -241,4 +241,34 @@ struct NetrcTests {
         // 거부 시 원본 바이트가 그대로 — 덮어쓰지 않는다(자격증명 손실 방지).
         #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == invalid, "읽기 실패 시 파일을 건드리지 않는다")
     }
+
+    @Test("upsert는 같은 host의 모든 중복 항목을 교체한다")
+    func upsertReplacesAllDuplicates() {
+        // 같은 host(대소문자 차이 포함) 중복이 둘 — login은 전부 교체해야 한다(로테이션 완전성).
+        let base = [
+            NetrcMachine(machine: "registry.x.io", login: "token", password: "old1"),
+            NetrcMachine(machine: "github.com", login: "mona", password: "ghp"),
+            NetrcMachine(machine: "Registry.X.IO", login: "token", password: "old2"),
+        ]
+        let after = Netrc.upsert(base, machine: "registry.x.io", login: "token", password: "new")
+        let matches = after.filter { Netrc.sameHost($0.machine, "registry.x.io") }
+        #expect(matches.count == 1, "중복을 전부 제거하고 새 항목 하나만 남긴다")
+        #expect(matches.first?.password == "new")
+        #expect(after.first(where: { $0.machine == "github.com" })?.password == "ghp", "다른 host 보존")
+    }
+
+    @Test("빈/공백 host는 save·remove를 거부하고 default를 지키지 않는다")
+    func rejectsBlankHost() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // default fallback이 있는 netrc — remove("")가 default(machine=="")를 잘못 지우면 안 된다.
+        try "machine github.com\n    login mona\n    password ghp\ndefault\n    login anon\n    password fb\n".write(toFile: path, atomically: true, encoding: .utf8)
+        let file = NetrcFile(path: path)
+        #expect(throws: NetrcError.self) { try file.save(machine: "", login: "token", password: "swr") }
+        #expect(throws: NetrcError.self) { try file.save(machine: "   ", login: "token", password: "swr") }
+        #expect(throws: NetrcError.self) { try file.remove(machine: "") }
+        // 거부됐으므로 default fallback + github 자격증명이 그대로 남는다.
+        #expect(file.machines().first(where: { $0.isDefault })?.password == "fb", "remove(\"\")가 default를 지우지 않는다")
+        #expect(file.password(forMachine: "github.com") == "ghp")
+    }
 }
