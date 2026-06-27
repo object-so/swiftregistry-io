@@ -80,17 +80,24 @@ public enum Netrc {
         return ordered.map(block).joined(separator: "\n")
     }
 
-    /// 대상 machine을 추가/갱신한다(기존 동일 machine은 교체, 순서·다른 항목 보존).
+    /// 대상 machine을 추가/갱신한다(기존 동일 machine은 교체, 순서·다른 항목 보존). host는 대소문자 무시 비교.
     public static func upsert(_ machines: [NetrcMachine], machine: String, login: String, password: String) -> [NetrcMachine] {
         let entry = NetrcMachine(machine: machine, login: login, password: password)
-        if let i = machines.firstIndex(where: { $0.machine == machine }) {
+        // SwiftPM/curl은 netrc host를 case-insensitive로 조회하므로 대소문자만 다른 기존 항목을 교체한다(중복 방지).
+        if let i = machines.firstIndex(where: { sameHost($0.machine, machine) }) {
             var copy = machines; copy[i] = entry; return copy
         }
         return machines + [entry]
     }
 
     public static func remove(_ machines: [NetrcMachine], machine: String) -> [NetrcMachine] {
-        machines.filter { $0.machine != machine }
+        // 대소문자 무시 제거 — 혼합 대소문자(예: `Registry.X`)로 저장된 자격증명도 logout이 확실히 지운다.
+        machines.filter { !sameHost($0.machine, machine) }
+    }
+
+    /// 두 netrc machine(호스트) 이름이 같은지 — host는 **대소문자 무시**로 비교한다(`default`의 빈 이름은 서로만 일치).
+    static func sameHost(_ a: String, _ b: String) -> Bool {
+        a.caseInsensitiveCompare(b) == .orderedSame
     }
 
     /// 이 파서가 충실히 round-trip하지 못하는 비표준 구성(`macdef` 매크로·`account` 필드·`#` 주석·따옴표 값)을
@@ -99,9 +106,9 @@ public enum Netrc {
         let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         if tokens.contains("macdef") || tokens.contains("account") { return true }
         if text.contains("\"") { return true }   // 따옴표 값은 공백 분리 파서가 보존하지 못한다.
-        for line in text.split(whereSeparator: \.isNewline) where line.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
-            return true   // netrc 표준엔 주석이 없지만 일부 도구가 `#` 줄을 둔다 — 보존 못 하므로 거부.
-        }
+        // `#` 주석은 줄머리(`#...`)뿐 아니라 inline(`machine x  # note`)으로도 등장 — 토큰 머리가 '#'면 거부한다
+        // (파서가 주석 토큰을 무시·소실시키므로 do-no-harm). netrc 표준엔 주석이 없지만 일부 도구가 둔다.
+        if tokens.contains(where: { $0.hasPrefix("#") }) { return true }
         return false
     }
 }
@@ -146,6 +153,8 @@ public enum NetrcError: Error, CustomStringConvertible {
     case writeFailed(String)
     /// 자동 수정으로 보존할 수 없는 비표준 구성(macdef/account/주석/따옴표)을 포함해 수정을 거부함.
     case unsupportedFormat(String)
+    /// 기존 파일이 존재하나 읽을 수 없어(권한/소유권/깨진 바이트) 덮어쓰기를 거부함(기존 자격증명 손실 방지).
+    case unreadable(String)
     public var description: String {
         switch self {
         case .writeFailed(let path):
@@ -153,6 +162,9 @@ public enum NetrcError: Error, CustomStringConvertible {
         case .unsupportedFormat(let path):
             return "netrc 파일에 자동 수정으로 보존할 수 없는 구성(macdef/account/주석/따옴표)이 있어 수정을 거부합니다: " +
                 "\(path). --netrc로 전용 파일을 지정하거나 파일을 직접 편집하세요."
+        case .unreadable(let path):
+            return "기존 netrc 파일을 읽을 수 없어(권한/손상 가능) 덮어쓰기를 거부합니다: \(path). " +
+                "권한을 확인하거나 --netrc로 다른 경로를 지정하세요."
         }
     }
 }
@@ -191,10 +203,14 @@ public struct NetrcFile: Sendable {
         try write(Netrc.remove(machines(), machine: machine))
     }
 
-    /// 기존 파일이 ``Netrc/hasUnsupportedConstructs(_:)``에 해당하면 수정을 거부한다(do-no-harm). 파일이 없거나
-    /// 읽을 수 없으면 새로 쓰는 경우이므로 통과한다.
+    /// 수정 전 안전 점검(do-no-harm). 파일이 없으면 새로 쓰는 경우이므로 통과한다. **존재하지만 읽지 못하면**
+    /// (권한/소유권/깨진 바이트) `unreadable`로 거부한다 — `try?`로 []를 반환하면 save/remove가 빈 파일을 rename해
+    /// 기존 자격증명을 전부 잃는다. 읽히되 보존 불가 구성(``Netrc/hasUnsupportedConstructs(_:)``)이면 거부한다.
     private func ensureRoundTrippable() throws {
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+            throw NetrcError.unreadable(path)
+        }
         if Netrc.hasUnsupportedConstructs(text) { throw NetrcError.unsupportedFormat(path) }
     }
 

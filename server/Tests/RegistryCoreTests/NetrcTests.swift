@@ -191,4 +191,54 @@ struct NetrcTests {
         let perms = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber
         #expect(perms?.int16Value == 0o600, "덮어쓰기 후에도 0600(0600 임시 파일을 rename으로 교체)")
     }
+
+    @Test("host는 대소문자 무시로 교체·제거된다")
+    func caseInsensitiveHost() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // 혼합 대소문자로 저장된 자격증명(예: 사용자가 수동 편집했거나 --registry에 대문자 호스트).
+        try "machine Registry.SwiftRegistry.IO\n    login token\n    password swr_old\n".write(toFile: path, atomically: true, encoding: .utf8)
+        let file = NetrcFile(path: path)
+
+        // upsert: 대소문자만 다른 host로 저장하면 중복을 만들지 않고 기존 항목을 교체한다.
+        try file.save(machine: "registry.swiftregistry.io", login: "token", password: "swr_new")
+        #expect(file.machines().filter { Netrc.sameHost($0.machine, "registry.swiftregistry.io") }.count == 1, "대소문자 차이로 중복 생성 안 함")
+        #expect(file.password(forMachine: "registry.swiftregistry.io") == "swr_new")
+
+        // remove: 소문자 logout이 혼합 대소문자 자격증명을 확실히 지운다.
+        try file.remove(machine: "registry.swiftregistry.io")
+        #expect(file.machines().contains(where: { Netrc.sameHost($0.machine, "registry.swiftregistry.io") }) == false, "logout이 대소문자 무관하게 제거")
+    }
+
+    @Test("inline 주석이 있는 netrc는 수정을 거부한다")
+    func refusesInlineComment() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // 줄 끝 inline 주석 — 파서가 보존하지 못하므로 거부해야 한다(이전엔 줄머리 주석만 거부했다).
+        try "machine github.com\n    login mona\n    password ghp  # personal token\n".write(toFile: path, atomically: true, encoding: .utf8)
+        let file = NetrcFile(path: path)
+        #expect(throws: NetrcError.self) {
+            try file.save(machine: "registry.x.io", login: "token", password: "swr")
+        }
+        #expect(try String(contentsOfFile: path, encoding: .utf8).contains("# personal token"), "거부 시 원본(주석 포함) 보존")
+    }
+
+    @Test("읽을 수 없는 기존 netrc는 덮어쓰지 않고 거부한다")
+    func refusesUnreadableNetrc() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // 유효 UTF-8이 아닌 바이트 → String(contentsOfFile:encoding:.utf8) 실패 = '읽기 불가'. (권한 기반은 root에서
+        // 우회되므로 사용자 무관하게 결정적인 invalid-UTF-8로 검증.) try?로 []를 반환하면 기존 자격증명을 전부 잃는다.
+        let invalid = Data([0xC0, 0xC1, 0xFE, 0xFF])
+        try invalid.write(to: URL(fileURLWithPath: path))
+        let file = NetrcFile(path: path)
+        #expect(throws: NetrcError.self) {
+            try file.save(machine: "registry.x.io", login: "token", password: "swr")
+        }
+        #expect(throws: NetrcError.self) {
+            try file.remove(machine: "github.com")
+        }
+        // 거부 시 원본 바이트가 그대로 — 덮어쓰지 않는다(자격증명 손실 방지).
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == invalid, "읽기 실패 시 파일을 건드리지 않는다")
+    }
 }

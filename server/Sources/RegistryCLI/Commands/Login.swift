@@ -50,15 +50,17 @@ struct Login: ParsableCommand {
         warnMacOSKeychain(host: host, action: "갱신")
     }
 
-    /// 토큰 입력 소스: `SWIFTREGISTRY_TOKEN` → (`--token-stdin`) stdin 전체 → 대화형 프롬프트. env/stdin은 에코되지
-    /// 않으므로 비대화형/CI에 안전하고, 대화형 프롬프트는 **터미널 에코를 꺼서** 토큰이 화면에 남지 않게 한다.
+    /// 토큰 입력 소스(우선순위): **`--token-stdin` 명시 시 stdin 우선** → 그 외엔 `SWIFTREGISTRY_TOKEN` → 대화형
+    /// 프롬프트. `--token-stdin`을 env보다 우선하는 이유: 플래그가 명시되면 사용자는 stdin을 의도한 것이며, env에
+    /// 남은 오래된 토큰이 로테이션/스크립트 로그인에서 조용히 저장되는 것을 막아야 한다(help 문구와도 일치).
+    /// env/stdin은 에코되지 않아 비대화형/CI에 안전하고, 대화형 프롬프트는 **터미널 에코를 꺼서** 토큰을 가린다.
     static func readToken(stdin: Bool) throws -> String {
-        if let env = ProcessInfo.processInfo.environment["SWIFTREGISTRY_TOKEN"], !env.isEmpty {
-            return env.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
         if stdin {
             let data = FileHandle.standardInput.readDataToEndOfFile()
             return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let env = ProcessInfo.processInfo.environment["SWIFTREGISTRY_TOKEN"], !env.isEmpty {
+            return env.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         FileHandle.standardError.write(Data("레지스트리 API 토큰 입력(CI/비대화형은 --token-stdin/SWIFTREGISTRY_TOKEN 권장): ".utf8))
         return (Self.readSecretNoEcho() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
