@@ -54,6 +54,7 @@ final class TokenRouteTests: XCTestCase {
         identity: PublishIdentity,
         store: any TokenManaging = StubTokenStore(),
         hasher: TokenHasher?,
+        auditLog: (any AuditLogging)? = nil,
         _ body: (Application, any TokenManaging) async throws -> Void
     ) async throws {
         let app = try await Application.make(.testing)
@@ -62,6 +63,7 @@ final class TokenRouteTests: XCTestCase {
             app.publishAuthenticatorFactory = { _ in StubAuth(identity: identity) }
             app.tokenStoreFactory = { _ in store }
             app.tokenHasher = hasher
+            if let auditLog { app.auditLogFactory = { _ in auditLog } }
             try app.register(collection: TokenController())
             try await body(app, store)
         } catch {
@@ -105,6 +107,36 @@ final class TokenRouteTests: XCTestCase {
                 XCTAssertEqual(records.first?.scopes, [.orgAdmin])
                 XCTAssertEqual(records.first?.tokenHash, hasher.hash(dto.token))
             })
+        }
+    }
+
+    func testIssueAndRevokeAreAudited() async throws {
+        let audit = CapturingAuditLog()
+        try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher(), auditLog: audit) { app, _ in
+            var tokenID: UUID?
+            try await app.test(.POST, "api/tokens", beforeRequest: { req in
+                req.headers.bearerAuthorization = .init(token: "tok")
+                try req.content.encode(CreateTokenRequest(name: "ci-deploy", scopes: ["org:admin"], expiresAt: nil))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .created)
+                tokenID = (try? res.content.decode(CreatedTokenResponse.self))?.id
+            })
+            let id = try XCTUnwrap(tokenID)
+            try await app.test(.DELETE, "api/tokens/\(id.uuidString)", beforeRequest: { req in
+                req.headers.bearerAuthorization = .init(token: "tok")
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .noContent)
+            })
+            // 발급/폐기 모두 org FK·actor와 함께 감사되고, 평문 토큰(swr_…)은 어떤 필드에도 없다.
+            let issued = await audit.first(action: "token.issued")
+            XCTAssertEqual(issued?.organizationID, Self.orgID)
+            XCTAssertEqual(issued?.subject, id.uuidString)
+            XCTAssertEqual(issued?.detail, "scopes=org:admin")
+            let revoked = await audit.first(action: "token.revoked")
+            XCTAssertEqual(revoked?.organizationID, Self.orgID)
+            XCTAssertEqual(revoked?.subject, id.uuidString)
+            let leaked = await audit.leaks("swr_")
+            XCTAssertFalse(leaked, "감사 로그에 평문 토큰 미포함")
         }
     }
 

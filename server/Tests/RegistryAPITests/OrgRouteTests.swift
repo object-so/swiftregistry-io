@@ -78,6 +78,7 @@ final class OrgRouteTests: XCTestCase {
     private func withOrgApp(
         actor: AuthenticatedActor? = OrgRouteTests.actor(),
         store: (any OrgManaging)? = StubOrgStore(),
+        auditLog: (any AuditLogging)? = nil,
         _ body: (Application) async throws -> Void
     ) async throws {
         let app = try await Application.make(.testing)
@@ -86,6 +87,7 @@ final class OrgRouteTests: XCTestCase {
             app.tokenHasher = Self.testHasher()
             app.sessionStoreFactory = { _ in StubSession(actor: actor) }
             if let store { app.orgStoreFactory = { _ in store } }
+            if let auditLog { app.auditLogFactory = { _ in auditLog } }
             try app.register(collection: OrgController())
             try await body(app)
         } catch {
@@ -180,6 +182,34 @@ final class OrgRouteTests: XCTestCase {
             XCTAssertEqual(args?.target, target)
             XCTAssertEqual(args?.role, .member)
         }
+    }
+
+    func testOrgCreateAndMemberChangesAreAudited() async throws {
+        // org.created — actor가 행위자로 기록된다.
+        let auditCreate = CapturingAuditLog()
+        try await withOrgApp(store: StubOrgStore(), auditLog: auditCreate) { app in
+            try await app.test(.POST, "api/orgs", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgRequest(name: "Acme", slug: "acme", claimScope: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+        }
+        let created = await auditCreate.first(action: "org.created")
+        XCTAssertNotNil(created)
+        XCTAssertEqual(created?.actorUserID, Self.actorUserID)
+
+        // org.member.added — 대상 userID가 subject, 역할이 detail.
+        let auditAdd = CapturingAuditLog()
+        let org = UUID(); let target = UUID()
+        try await withOrgApp(store: StubOrgStore(), auditLog: auditAdd) { app in
+            try await app.test(.POST, "api/orgs/\(org)/members", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(AddMemberRequest(userID: target, role: "member"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+        }
+        let added = await auditAdd.first(action: "org.member.added")
+        XCTAssertEqual(added?.subject, target.uuidString)
+        XCTAssertEqual(added?.detail, "role=member")
+        XCTAssertEqual(added?.actorUserID, Self.actorUserID)
     }
 
     func testAddMemberNonOwnerReturns404() async throws {

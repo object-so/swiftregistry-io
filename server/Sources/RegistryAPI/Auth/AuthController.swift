@@ -89,7 +89,9 @@ struct AuthController: RouteCollection {
         let storedHash = user?.passwordHash ?? Self.dummyHash
         let ok = (try? await pwHasher.verify(body.password, against: storedHash)) ?? false
         guard let user, user.passwordHash != nil, ok else {
-            // 미존재/오류/NULL을 구분하지 않는 동일 401.
+            // 미존재/오류/NULL을 구분하지 않는 동일 401. 실패 로그인은 시도 email을 라벨로 감사한다(brute-force
+            // 탐지용 — 감사 로그는 운영자 전용이라 열거 oracle이 아니다). 비밀번호는 절대 기록하지 않는다.
+            await req.audit(action: "auth.login.failed", subject: email, detail: "invalid credentials", actorLabel: email)
             throw RegistryAbort(.unauthorized(detail: "이메일 또는 비밀번호가 올바르지 않습니다.", instance: path))
         }
 
@@ -113,6 +115,7 @@ struct AuthController: RouteCollection {
             token: generated.plaintext, expires: expires,
             secure: req.application.environment == .production)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        await req.audit(action: "auth.login.succeeded", subject: email, actorUserID: user.id, actorLabel: email)
         return response
     }
 
