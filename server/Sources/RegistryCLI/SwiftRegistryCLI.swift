@@ -4,15 +4,19 @@ import Fluent
 import RegistryAPI
 import RegistryCore
 
-/// `swiftregistry` — Swift Registry 서버 CLI.
-/// Phase 0: serve / migrate / version. (setup·doctor·analyze 등 개발자 CLI는 Phase 5.)
+/// `swiftregistry` — Swift Registry 서버 + 개발자 CLI.
+/// 서버: serve / migrate / seed. 자격증명: login / logout. **개발자(Phase 5 CLI MVP)**: setup / doctor /
+/// analyze / resolve-test(현재 골격 — 실제 동작은 후속 이슈 #59~#63에서 구현).
 @main
 struct SwiftRegistryCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "swiftregistry",
         abstract: "Swift Registry server CLI",
         version: SwiftRegistry.version,
-        subcommands: [Serve.self, Migrate.self, Seed.self, Login.self, Logout.self],
+        subcommands: [
+            Serve.self, Migrate.self, Seed.self, Login.self, Logout.self,
+            Setup.self, Doctor.self, Analyze.self, ResolveTest.self,
+        ],
         defaultSubcommand: Serve.self
     )
 }
