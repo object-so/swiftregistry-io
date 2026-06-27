@@ -80,10 +80,21 @@ public struct MirrorsConfiguration: Equatable, Sendable {
             throw ConfigurationError.invalidMirror(raw)   // 공백·query·fragment(토큰 벡터) 거부
         }
         if trimmed.contains("://") {
-            // URL 형식: host 필수, userinfo(자격증명) 금지.
-            guard let url = URL(string: trimmed), let host = url.host, !host.isEmpty,
-                  url.user == nil, url.password == nil else {
+            guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else {
                 throw ConfigurationError.invalidMirror(raw)
+            }
+            // **비밀번호(userinfo password)는 어떤 scheme에서도 금지**(자격증명 누출). 그 외는 scheme별로 분기:
+            guard url.password == nil else { throw ConfigurationError.invalidMirror(raw) }
+            switch scheme {
+            case "file":
+                // 로컬 체크아웃 미러: host 없음 허용, userinfo는 없어야 한다.
+                guard url.user == nil else { throw ConfigurationError.invalidMirror(raw) }
+            case "ssh", "git":
+                // `git@host`의 사용자명은 SSH 관례(비밀 아님) — 허용. host 필수.
+                guard let host = url.host, !host.isEmpty else { throw ConfigurationError.invalidMirror(raw) }
+            default:
+                // http(s) 등: userinfo는 대개 토큰 → 금지. host 필수.
+                guard url.user == nil, let host = url.host, !host.isEmpty else { throw ConfigurationError.invalidMirror(raw) }
             }
             return trimmed
         }

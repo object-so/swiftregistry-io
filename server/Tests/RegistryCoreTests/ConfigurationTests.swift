@@ -121,6 +121,42 @@ struct ConfigurationTests {
         #expect(config.registryURL(scope: "Acme") == "https://new.example.com")
     }
 
+    @Test("안전한 mirror URL 형식(ssh git@, file://)은 허용하고 비밀번호·http 토큰 userinfo는 거부한다")
+    func mirrorAllowsSafeURLFormsRejectsSecrets() throws {
+        var config = MirrorsConfiguration()
+        try config.setMirror(original: "ssh://git@github.com/apple/swift-nio.git", mirror: "https://mirror/nio.git")
+        try config.setMirror(original: "https://github.com/apple/swift-log.git", mirror: "file:///Users/me/mirrors/log")
+        #expect(config.mappings.count == 2)
+        // 비밀번호 userinfo(어떤 scheme도) + http(s) 토큰 userinfo 거부.
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "ssh://git:secret@host/r", mirror: "https://x") }
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "https://ghp_token@host/r", mirror: "https://x") }
+    }
+
+    @Test("케이스 변형 scope 중복(Acme+acme)을 upsert가 하나로 collapse한다")
+    func collapsesCaseVariantScopeDuplicates() throws {
+        var config = try RegistriesConfiguration.parse(Data("""
+        {"registries":{"Acme":{"url":"https://a"},"acme":{"url":"https://b"}},"version":1}
+        """.utf8))
+        try config.setRegistry(scope: "ACME", url: "https://new.example.com")
+        let keys = config.root["registries"]?.objectValue?.keys.sorted() ?? []
+        #expect(keys == ["Acme"], "케이스 중복이 하나로 collapse되어야 한다: \(keys)")
+        #expect(config.registryURL(scope: "acme") == "https://new.example.com")
+    }
+
+    @Test("큰 정수·소수 미지 필드의 round-trip이 손실 없이 보존된다")
+    func largeNumbersRoundTripWithoutLoss() throws {
+        // 9223372036854775808 = Int64.max+1 (Int 범위 초과) — Double로 디코딩하면 9.2e+18로 손상된다.
+        let json = Data("""
+        {"version":1,"big":9223372036854775808,"frac":1.5,"neg":-42}
+        """.utf8)
+        let config = try RegistriesConfiguration.parse(json)
+        let out = String(decoding: try config.serialized(), as: UTF8.self)
+        #expect(out.contains("9223372036854775808"), "큰 정수가 지수/반올림으로 손상되지 않아야 한다. out=\(out)")
+        #expect(!out.lowercased().contains("e+"), "지수 표기 금지. out=\(out)")
+        let reparsed = try RegistriesConfiguration.parse(config.serialized())
+        #expect(reparsed == config, "큰 수 포함 round-trip 동치")
+    }
+
     @Test("최상위가 객체가 아니면 파싱을 거부한다")
     func rejectsNonObjectRoot() {
         #expect(throws: ConfigurationError.self) { _ = try RegistriesConfiguration.parse(Data("[1,2,3]".utf8)) }

@@ -8,7 +8,9 @@ public enum JSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
     case int(Int)
-    case double(Double)
+    /// `Int` 범위를 벗어나거나 소수부가 있는 수치. **임의 정밀도 `Decimal`** 로 보관해 큰 정수가
+    /// Double 반올림/지수 표기(`9.2e+18`)로 손상되지 않게 한다(비파괴 보존 — #56 Codex R2).
+    case number(Decimal)
     case string(String)
     case array([JSONValue])
     case object([String: JSONValue])
@@ -16,10 +18,11 @@ public enum JSONValue: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() { self = .null; return }
-        // Bool을 Int/Double보다 먼저 시도한다 — JSON `true`/`false`가 수치로 잘못 해석되지 않도록(역도 마찬가지).
+        // Bool을 수치보다 먼저 시도한다 — JSON `true`/`false`가 수치로 잘못 해석되지 않도록(역도 마찬가지).
         if let bool = try? container.decode(Bool.self) { self = .bool(bool); return }
+        // Int에 들어맞으면 Int로(version 등 흔한 작은 정수), 아니면 Decimal로 보관(큰 정수·소수 손실 없이).
         if let int = try? container.decode(Int.self) { self = .int(int); return }
-        if let double = try? container.decode(Double.self) { self = .double(double); return }
+        if let decimal = try? container.decode(Decimal.self) { self = .number(decimal); return }
         if let string = try? container.decode(String.self) { self = .string(string); return }
         if let array = try? container.decode([JSONValue].self) { self = .array(array); return }
         if let object = try? container.decode([String: JSONValue].self) { self = .object(object); return }
@@ -32,7 +35,7 @@ public enum JSONValue: Codable, Equatable, Sendable {
         case .null: try container.encodeNil()
         case .bool(let value): try container.encode(value)
         case .int(let value): try container.encode(value)
-        case .double(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
         case .string(let value): try container.encode(value)
         case .array(let value): try container.encode(value)
         case .object(let value): try container.encode(value)

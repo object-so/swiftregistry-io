@@ -54,12 +54,14 @@ public struct RegistriesConfiguration: Equatable, Sendable {
         let validatedURL = try Self.validateRegistryURL(url)
         let requestedKey = try Self.scopeKey(scope)
         var registries = root["registries"]?.objectValue ?? [:]
-        // 기존(대소문자 무시) 키가 있으면 그 표기를 보존해 갱신한다 — SwiftPM이 쓴 `"Acme"` 옆에 `"acme"`가
-        // 중복 생기지 않도록(비파괴). 없으면 요청 표기 그대로 추가.
-        let key = Self.existingScopeKey(requestedKey, in: registries) ?? requestedKey
-        var entry = registries[key]?.objectValue ?? [:]
+        // 기존(대소문자 무시) 매치를 **모두** 찾는다 — `"Acme"`/`"acme"` 같은 케이스 중복(이전 도구·수동 편집)을
+        // 하나로 collapse한다(비파괴 의도와 충돌하던 stale 중복 제거 — #56 Codex R2). 첫 매치의 표기·미지 키를 보존.
+        let matches = Self.scopeKeys(matching: requestedKey, in: registries)
+        let canonicalKey = matches.first ?? requestedKey
+        var entry = matches.first.flatMap { registries[$0]?.objectValue } ?? [:]
         entry["url"] = .string(validatedURL)
-        registries[key] = .object(entry)
+        for match in matches { registries[match] = nil }
+        registries[canonicalKey] = .object(entry)
         root["registries"] = .object(registries)
         if root["version"] == nil { root["version"] = .int(Self.currentVersion) }
     }
@@ -67,8 +69,7 @@ public struct RegistriesConfiguration: Equatable, Sendable {
     /// scope(`nil`=기본)의 레지스트리 항목을 제거한다(다른 scope·미지 키 보존). 기존 키는 대소문자 무시로 찾는다. 없으면 no-op.
     public mutating func removeRegistry(scope: String?) {
         guard let key = try? Self.scopeKey(scope), var registries = root["registries"]?.objectValue else { return }
-        let resolved = Self.existingScopeKey(key, in: registries) ?? key
-        registries[resolved] = nil
+        for match in Self.scopeKeys(matching: key, in: registries) { registries[match] = nil }   // 케이스 중복 모두 제거
         root["registries"] = .object(registries)
     }
 
@@ -82,10 +83,15 @@ public struct RegistriesConfiguration: Equatable, Sendable {
         return trimmed
     }
 
-    /// `registries` 객체에서 주어진 scope 키와 **대소문자 무시**로 일치하는 기존 키를 찾는다(있으면 그 키의 원래
-    /// 표기를 보존해 갱신·중복 방지). SE-0292 scope는 대소문자 무관하므로 안전하다.
+    /// `registries`에서 주어진 scope 키와 **대소문자 무시**로 일치하는 **모든** 키(정렬, 결정적). SE-0292 scope는
+    /// 대소문자 무관하므로, 케이스 변형(`Acme`/`acme`)을 한꺼번에 collapse하는 데 쓴다.
+    static func scopeKeys(matching key: String, in registries: [String: JSONValue]) -> [String] {
+        registries.keys.filter { $0.caseInsensitiveCompare(key) == .orderedSame }.sorted()
+    }
+
+    /// 첫(정렬상) 대소문자 무시 일치 키(조회용).
     static func existingScopeKey(_ key: String, in registries: [String: JSONValue]) -> String? {
-        registries.keys.first { $0.caseInsensitiveCompare(key) == .orderedSame }
+        scopeKeys(matching: key, in: registries).first
     }
 
     /// 레지스트리 base URL 검증: 절대 **https** + host 필수. **자격증명·모호성 벡터 차단**(#56 P2): userinfo
