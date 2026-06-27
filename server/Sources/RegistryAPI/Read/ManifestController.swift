@@ -23,7 +23,7 @@ struct ManifestController: RouteCollection {
 
         let set: ManifestSet
         do {
-            set = try await req.packageQuery.manifests(scope: scope, name: name, version: version)
+            set = try await req.packageQuery.manifests(scope: scope, name: name, version: version, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
             throw RegistryAbort(error, instance: req.url.path)
         }

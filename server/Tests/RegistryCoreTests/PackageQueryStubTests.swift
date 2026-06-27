@@ -11,7 +11,7 @@ import RegistryTestSupport
     // MARK: listReleases
 
     @Test func listsReleasesInPrecedenceDescendingOrder() async throws {
-        let result = try await query.listReleases(scope: "demo", name: "example")
+        let result = try await query.listReleases(scope: "demo", name: "example", authorization: .unrestricted)
         #expect(result.releases.map(\.version.precedenceDescription) == ["2.0.0-rc.1", "1.1.0", "1.0.1", "1.0.0"])
         // yanked 행은 목록에 포함되되 플래그된다.
         let yanked = result.releases.first { $0.version.precedenceDescription == "1.0.1" }
@@ -21,28 +21,28 @@ import RegistryTestSupport
 
     @Test func latestIsHighestPrecedenceNonYanked() async throws {
         // SE-0292 §4.1: latest = non-yanked 중 최고 precedence(더 높은 prerelease가 더 낮은 stable을 이긴다).
-        let result = try await query.listReleases(scope: "demo", name: "example")
+        let result = try await query.listReleases(scope: "demo", name: "example", authorization: .unrestricted)
         #expect(result.latestVersion?.precedenceDescription == "2.0.0-rc.1")
     }
 
     @Test func latestIsHighestPrereleaseWhenAllPrerelease() async throws {
-        let result = try await query.listReleases(scope: "demo", name: "preview")
+        let result = try await query.listReleases(scope: "demo", name: "preview", authorization: .unrestricted)
         #expect(result.latestVersion?.precedenceDescription == "0.1.0-beta.2")
     }
 
     @Test func listReleasesUnknownPackageThrows() async throws {
         await #expect(throws: RegistryReadError.packageNotFound) {
-            try await query.listReleases(scope: "demo", name: "missing")
+            try await query.listReleases(scope: "demo", name: "missing", authorization: .unrestricted)
         }
         await #expect(throws: RegistryReadError.invalidScope) {
-            try await query.listReleases(scope: "Invalid_Scope!", name: "example")
+            try await query.listReleases(scope: "Invalid_Scope!", name: "example", authorization: .unrestricted)
         }
     }
 
     // MARK: release
 
     @Test func releaseCarriesResourcesAndSiblings() async throws {
-        let detail = try await query.release(scope: "demo", name: "example", version: "1.0.0")
+        let detail = try await query.release(scope: "demo", name: "example", version: "1.0.0", authorization: .unrestricted)
         #expect(detail.version.precedenceDescription == "1.0.0")
         #expect(detail.isYanked == false)
         #expect(detail.resources.count == 1)
@@ -60,7 +60,7 @@ import RegistryTestSupport
 
     @Test func releaseReturnsYankedWithoutThrowing() async throws {
         // DAL은 yanked를 isYanked=true로 반환하고 410 매핑은 라우트가 한다(DAL은 throw 안 함).
-        let detail = try await query.release(scope: "demo", name: "example", version: "1.0.1")
+        let detail = try await query.release(scope: "demo", name: "example", version: "1.0.1", authorization: .unrestricted)
         #expect(detail.isYanked == true)
         #expect(detail.resources.isEmpty)
         #expect(detail.sourceArchiveDigest == nil)
@@ -68,17 +68,17 @@ import RegistryTestSupport
 
     @Test func releaseUnknownVersionThrows() async throws {
         await #expect(throws: RegistryReadError.versionNotFound) {
-            try await query.release(scope: "demo", name: "example", version: "9.9.9")
+            try await query.release(scope: "demo", name: "example", version: "9.9.9", authorization: .unrestricted)
         }
         await #expect(throws: RegistryReadError.invalidVersion) {
-            try await query.release(scope: "demo", name: "example", version: "not-a-version")
+            try await query.release(scope: "demo", name: "example", version: "not-a-version", authorization: .unrestricted)
         }
     }
 
     // MARK: manifests
 
     @Test func manifestsReturnsDefaultAndSortedAlternates() async throws {
-        let set = try await query.manifests(scope: "demo", name: "example", version: "1.0.0")
+        let set = try await query.manifests(scope: "demo", name: "example", version: "1.0.0", authorization: .unrestricted)
         #expect(set.defaultManifest.filename == "Package.swift")
         #expect(set.defaultManifest.text.contains("swift-tools-version:5.7"))
         // alternates는 swift-tools-version 오름차순(4.0 < 5.9 < 5.10, 사전식 아님).
@@ -92,7 +92,7 @@ import RegistryTestSupport
     }
 
     @Test func manifestsWithoutAlternatesHasEmptyList() async throws {
-        let set = try await query.manifests(scope: "demo", name: "example", version: "1.1.0")
+        let set = try await query.manifests(scope: "demo", name: "example", version: "1.1.0", authorization: .unrestricted)
         #expect(set.alternates.isEmpty)
         #expect(set.isYanked == false)
         #expect(set.defaultManifest.byteCount == set.defaultManifest.text.utf8.count)
@@ -100,14 +100,14 @@ import RegistryTestSupport
 
     @Test func manifestsCarryYankedFlag() async throws {
         // yanked 릴리스의 매니페스트는 isYanked=true로 전달(라우트가 410 매핑).
-        let set = try await query.manifests(scope: "demo", name: "example", version: "1.0.1")
+        let set = try await query.manifests(scope: "demo", name: "example", version: "1.0.1", authorization: .unrestricted)
         #expect(set.isYanked == true)
     }
 
     // MARK: sourceArchive (§4.4 디스크립터)
 
     @Test func sourceArchiveReturnsDescriptorWhenStorageKeyPresent() async throws {
-        let descriptor = try await query.sourceArchive(scope: "demo", name: "example", version: "1.0.0")
+        let descriptor = try await query.sourceArchive(scope: "demo", name: "example", version: "1.0.0", authorization: .unrestricted)
         #expect(descriptor.storageKey == "demo/example/1.0.0/source-archive.zip")
         #expect(descriptor.checksum == String(repeating: "a", count: 64))
         #expect(descriptor.byteSize == 2048)
@@ -117,32 +117,32 @@ import RegistryTestSupport
     @Test func sourceArchiveThrowsWhenNoArtifact() async throws {
         // 1.1.0은 sourceArchiveStorageKey 미설정 → artifactNotFound. 미존재 버전은 versionNotFound.
         await #expect(throws: RegistryReadError.artifactNotFound) {
-            try await query.sourceArchive(scope: "demo", name: "example", version: "1.1.0")
+            try await query.sourceArchive(scope: "demo", name: "example", version: "1.1.0", authorization: .unrestricted)
         }
         await #expect(throws: RegistryReadError.versionNotFound) {
-            try await query.sourceArchive(scope: "demo", name: "example", version: "9.9.9")
+            try await query.sourceArchive(scope: "demo", name: "example", version: "9.9.9", authorization: .unrestricted)
         }
     }
 
     // MARK: findIdentifiers (reverse lookup)
 
     @Test func findIdentifiersMatchesCanonicalURL() async throws {
-        let result = try await query.findIdentifiers(url: "https://github.com/demo/example")
+        let result = try await query.findIdentifiers(url: "https://github.com/demo/example", authorization: .unrestricted)
         #expect(result.identifiers.count == 1)
         #expect(result.identifiers.first?.description == "demo.example")
     }
 
     @Test func findIdentifiersCanonicalizesEquivalentInput() async throws {
         // .git 접미사·대문자 호스트 등 비정규 입력도 동일 canonical로 수렴(2차 정규화기 없음).
-        let viaGit = try await query.findIdentifiers(url: "https://github.com/demo/example.git")
-        let viaUpper = try await query.findIdentifiers(url: "HTTPS://GitHub.com/demo/example")
+        let viaGit = try await query.findIdentifiers(url: "https://github.com/demo/example.git", authorization: .unrestricted)
+        let viaUpper = try await query.findIdentifiers(url: "HTTPS://GitHub.com/demo/example", authorization: .unrestricted)
         #expect(viaGit.identifiers.first?.description == "demo.example")
         #expect(viaUpper.identifiers.first?.description == "demo.example")
     }
 
     @Test func findIdentifiersMissThrows() async throws {
         await #expect(throws: RegistryReadError.identifierNotFound) {
-            try await query.findIdentifiers(url: "https://github.com/demo/unmapped")
+            try await query.findIdentifiers(url: "https://github.com/demo/unmapped", authorization: .unrestricted)
         }
     }
 }
