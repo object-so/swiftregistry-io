@@ -208,6 +208,7 @@ final class AuthRouteTests: XCTestCase {
         let rec = await audit.first(action: "auth.login.failed")
         XCTAssertEqual(rec?.subject, "ghost@example.com")
         XCTAssertNil(rec?.actorUserID, "실패 로그인은 사용자 FK 없음(미존재 가능)")
+        XCTAssertNil(rec?.actorLabel, "실패 로그인은 actor에 귀속하지 않는다(임의 email로 피해자 계정 감사 위조 방지)")
         let leaked = await audit.leaks("an attempted password")
         XCTAssertFalse(leaked, "실패 감사에 시도 비밀번호 미포함")
     }

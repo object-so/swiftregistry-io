@@ -33,15 +33,16 @@ final class OrgRouteTests: XCTestCase {
         var removeError: OrgStoreError?
         var changeError: OrgStoreError?
         var scopesError: OrgStoreError?
+        var changeIsNoOp = false
         private(set) var lastCreateOwner: UUID?
         private(set) var lastListUser: UUID?
         private(set) var lastAdd: (org: UUID, caller: UUID, target: UUID, role: MembershipRole)?
         private(set) var lastRemove: (org: UUID, caller: UUID, target: UUID)?
 
         init(createError: OrgStoreError? = nil, addError: OrgStoreError? = nil, removeError: OrgStoreError? = nil,
-             changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil) {
+             changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, changeIsNoOp: Bool = false) {
             self.createError = createError; self.addError = addError; self.removeError = removeError
-            self.changeError = changeError; self.scopesError = scopesError
+            self.changeError = changeError; self.scopesError = scopesError; self.changeIsNoOp = changeIsNoOp
         }
         func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary {
             lastCreateOwner = ownerUserID
@@ -61,9 +62,9 @@ final class OrgRouteTests: XCTestCase {
             lastRemove = (org, caller, targetUserID)
             if let removeError { throw removeError }
         }
-        func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> MemberSummary {
+        func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool) {
             if let changeError { throw changeError }
-            return MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: Date())
+            return (MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: Date()), !changeIsNoOp)
         }
         func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary] {
             if let scopesError { throw scopesError }
@@ -210,6 +211,34 @@ final class OrgRouteTests: XCTestCase {
         XCTAssertEqual(added?.subject, target.uuidString)
         XCTAssertEqual(added?.detail, "role=member")
         XCTAssertEqual(added?.actorUserID, Self.actorUserID)
+    }
+
+    func testRealRoleChangeIsAudited() async throws {
+        let audit = CapturingAuditLog()
+        let org = UUID(); let target = UUID()
+        try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
+            try await app.test(.PATCH, "api/orgs/\(org)/members/\(target)", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(ChangeRoleRequest(role: "admin"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+        }
+        let rec = await audit.first(action: "org.member.role_changed")
+        XCTAssertEqual(rec?.subject, target.uuidString)
+        XCTAssertEqual(rec?.detail, "role=admin")
+    }
+
+    func testNoOpRoleChangeIsNotAudited() async throws {
+        // 같은 역할로 PATCH(no-op, 쓰기 없음) → changed=false → 감사 미기록(가짜 변경 이력 방지, Codex 라운드1 #2).
+        let audit = CapturingAuditLog()
+        let org = UUID(); let target = UUID()
+        try await withOrgApp(store: StubOrgStore(changeIsNoOp: true), auditLog: audit) { app in
+            try await app.test(.PATCH, "api/orgs/\(org)/members/\(target)", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(ChangeRoleRequest(role: "admin"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+        }
+        let rec = await audit.first(action: "org.member.role_changed")
+        XCTAssertNil(rec, "no-op 역할 변경은 감사하지 않는다")
     }
 
     func testAddMemberNonOwnerReturns404() async throws {
