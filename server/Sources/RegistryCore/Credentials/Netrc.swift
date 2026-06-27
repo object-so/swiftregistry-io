@@ -99,8 +99,11 @@ public enum Netrc {
         a.caseInsensitiveCompare(b) == .orderedSame
     }
 
-    /// 이 파서가 충실히 round-trip하지 못하는 비표준 구성(`macdef` 매크로·`account` 필드·`#` 주석·따옴표 값)을
-    /// 포함하는지. 포함 시 ``NetrcFile``은 수정을 **거부**해 다른 도구의 자격증명을 조용히 손상시키지 않는다.
+    /// 이 파서가 충실히 round-trip하지 못하는 비표준 구성(`macdef` 매크로·`account` 필드·`#` 주석·따옴표 값·
+    /// 대문자 키워드)을 포함하는지. 포함 시 ``NetrcFile``은 수정을 **거부**해 다른 도구의 자격증명을 조용히 손상시키지
+    /// 않는다. curl는 키워드를 대소문자 무시로 인식하므로(`MACHINE`/`LOGIN`…), 소문자만 아는 이 파서가 그런 파일을
+    /// 빈 목록으로 파싱해 기존 자격증명을 통째로 덮어쓰지 않도록 대문자/혼합 키워드도 거부 대상에 포함한다.
+    static let keywords: Set<String> = ["machine", "default", "login", "password", "account", "macdef"]
     public static func hasUnsupportedConstructs(_ text: String) -> Bool {
         let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         if tokens.contains("macdef") || tokens.contains("account") { return true }
@@ -108,6 +111,8 @@ public enum Netrc {
         // `#` 주석은 줄머리(`#...`)뿐 아니라 inline(`machine x  # note`)으로도 등장 — 토큰 머리가 '#'면 거부한다
         // (파서가 주석 토큰을 무시·소실시키므로 do-no-harm). netrc 표준엔 주석이 없지만 일부 도구가 둔다.
         if tokens.contains(where: { $0.hasPrefix("#") }) { return true }
+        // 대문자/혼합 키워드(`MACHINE`/`Login`…): curl는 유효로 보지만 이 파서는 못 읽어 자격증명을 잃을 수 있다.
+        if tokens.contains(where: { $0 != $0.lowercased() && keywords.contains($0.lowercased()) }) { return true }
         return false
     }
 }
@@ -186,10 +191,20 @@ public struct NetrcFile: Sendable {
 
     public init(path: String) { self.path = path }
 
-    /// 기본 경로 `~/.netrc`.
+    /// 기본 경로 `~/.netrc`. **HOME 환경변수를 우선**한다(아래 코어 참고).
     public static var defaultPath: String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return home + "/.netrc"
+        defaultPath(home: ProcessInfo.processInfo.environment["HOME"])
+    }
+
+    /// `defaultPath`의 테스트 가능한 코어. curl `--netrc` 규약과 일치하도록 `HOME`이 설정돼 있으면 그것을 쓴다 —
+    /// CI/컨테이너에서 HOME 재정의가 흔하고, Linux의 passwd 기반 `homeDirectoryForCurrentUser`는 HOME과 무관하게
+    /// `/root` 등을 반환해 다운스트림 netrc 소비자(SwiftPM/curl)가 읽는 파일과 어긋나거나 격리 실행에서 실제 계정
+    /// 홈에 토큰을 쓸 수 있다. `HOME`이 비었을 때만 Foundation 홈으로 폴백한다.
+    static func defaultPath(home: String?) -> String {
+        if let home, !home.isEmpty {
+            return home + "/.netrc"
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.path + "/.netrc"
     }
 
     public func machines() -> [NetrcMachine] {
@@ -218,15 +233,18 @@ public struct NetrcFile: Sendable {
         }
     }
 
-    /// 대상 machine 자격증명을 제거한다. 빈 host·읽기 실패면 거부하고, 매칭 항목이 없으면 **파일을 건드리지
-    /// 않는다**(no-op logout이 빈 netrc를 만들거나 무관 파일을 재작성하지 않도록). 보존 불가 구성은 실제 변경 시에만 거부.
+    /// 대상 machine 자격증명을 제거한다. 빈 host·읽기 실패·보존 불가 구성이면 거부하고, 매칭 항목이 없으면 **파일을
+    /// 건드리지 않는다**(no-op logout이 빈 netrc를 만들거나 무관 파일을 재작성하지 않도록).
     public func remove(machine: String) throws {
         try Self.requireNonBlankHost(machine)
         let text = try readExistingOrNil()
+        // 보존 불가 구성(macdef/account/주석/따옴표/대문자 키워드) 검사를 **no-op 판정보다 먼저** 한다 — 그러지
+        // 않으면 따옴표/대문자로 머신 이름이 우리 파서와 어긋나 매칭 0건이 되고, 자격증명이 남았는데도 no-op으로
+        // 빠져나가 logout이 성공으로 잘못 보고된다(do-no-harm). save는 이미 쓰기 전에 같은 검사를 한다.
+        if let text, Netrc.hasUnsupportedConstructs(text) { throw NetrcError.unsupportedFormat(path) }
         let current = text.map(Netrc.parse) ?? []
         let updated = Netrc.remove(current, machine: machine)
         guard updated.count != current.count else { return }   // no-op: 매칭 항목 없음 → 파일 미생성/미변경
-        if let text, Netrc.hasUnsupportedConstructs(text) { throw NetrcError.unsupportedFormat(path) }
         try write(updated)
     }
 

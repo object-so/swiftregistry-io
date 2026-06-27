@@ -297,4 +297,46 @@ struct NetrcTests {
         try NetrcFile(path: path).remove(machine: "registry.x.io")
         #expect(try String(contentsOfFile: path, encoding: .utf8) == original, "매칭 없는 logout은 재작성하지 않고 원본을 보존")
     }
+
+    @Test("defaultPath는 HOME 환경변수를 우선하고, 비었으면 폴백한다")
+    func defaultPathHonorsHome() {
+        // curl --netrc 규약: HOME이 설정돼 있으면 그 아래 .netrc(CI/컨테이너의 HOME 재정의 존중).
+        #expect(NetrcFile.defaultPath(home: "/custom/home") == "/custom/home/.netrc")
+        // HOME이 nil/빈 문자열이면 Foundation 홈으로 폴백(경로는 환경의존이라 접미사만 확인).
+        #expect(NetrcFile.defaultPath(home: nil).hasSuffix("/.netrc"))
+        #expect(NetrcFile.defaultPath(home: "").hasSuffix("/.netrc"))
+    }
+
+    @Test("대문자/혼합 키워드 netrc는 수정을 거부한다(curl는 대소문자 무시 인식)")
+    func refusesUppercaseKeywords() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // curl는 유효로 보지만 우리 파서는 소문자만 안다 — save가 빈 목록으로 파싱해 이 자격증명을 통째로 덮어쓰면
+        // 안 된다(do-no-harm). MACHINE/LOGIN/PASSWORD 대문자 키워드 → 거부.
+        try "MACHINE github.com\n    LOGIN mona\n    PASSWORD ghp_keep\n".write(toFile: path, atomically: true, encoding: .utf8)
+        let file = NetrcFile(path: path)
+        #expect(throws: NetrcError.self) {
+            try file.save(machine: "registry.x.io", login: "token", password: "swr")
+        }
+        #expect(throws: NetrcError.self) {
+            try file.remove(machine: "github.com")
+        }
+        // 거부 시 원본(대문자 키워드 자격증명)이 그대로 보존된다.
+        #expect(try String(contentsOfFile: path, encoding: .utf8).contains("ghp_keep"))
+    }
+
+    @Test("따옴표 머신 이름 netrc는 logout(no-op)으로 새지 않고 거부된다")
+    func refusesQuotedMachineBeforeNoOp() throws {
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // curl가 받아들이는 따옴표 머신 이름 — 우리 파서는 따옴표를 이름 일부로 봐서 매칭 0건이 된다. 이때
+        // unsupported 검사가 no-op 판정보다 먼저 와야 logout이 성공으로 잘못 보고되지 않는다(자격증명 잔존 방지).
+        try "machine \"registry.swiftregistry.io\"\n    login token\n    password swr_keep\n".write(toFile: path, atomically: true, encoding: .utf8)
+        let file = NetrcFile(path: path)
+        #expect(throws: NetrcError.self) {
+            try file.remove(machine: "registry.swiftregistry.io")
+        }
+        // 거부됐으므로 따옴표 자격증명이 파일에 그대로 남는다(no-op로 빠져나가 성공 보고하지 않는다).
+        #expect(try String(contentsOfFile: path, encoding: .utf8).contains("swr_keep"))
+    }
 }
