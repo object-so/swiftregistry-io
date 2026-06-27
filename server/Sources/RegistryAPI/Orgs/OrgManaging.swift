@@ -13,8 +13,9 @@ public protocol OrgManaging: Sendable {
     func addMember(org: UUID, caller: UUID, targetUserID: UUID, role: MembershipRole) async throws -> MemberSummary
     /// **owner 전용**. 마지막 owner 보호. notFound/memberNotFound/lastOwner.
     func removeMember(org: UUID, caller: UUID, targetUserID: UUID) async throws
-    /// **owner 전용**. 마지막 owner 보호. 같은 역할이면 멱등(쓰기 없음).
-    func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> MemberSummary
+    /// **owner 전용**. 마지막 owner 보호. 같은 역할이면 멱등(쓰기 없음). `changed`는 실제 역할 전이가 일어났는지
+    /// (no-op이면 false) — 호출부가 멱등 재시도/중복 제출을 감사에서 제외해 가짜 변경 이력을 남기지 않게 한다.
+    func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool)
     /// 조직이 소유한 scope 목록 — caller가 **멤버일 때만**(아니면 notFound). `GET …/scopes` 백엔드.
     func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary]
 }

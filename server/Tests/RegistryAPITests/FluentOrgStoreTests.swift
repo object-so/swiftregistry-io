@@ -184,7 +184,8 @@ final class FluentOrgStoreTests: XCTestCase {
             XCTAssertEqual(added.role, .member)
             // member → owner 승격(owner 2명 됨).
             let promoted = try await store.changeRole(org: org, caller: owner, targetUserID: newcomer, newRole: .owner)
-            XCTAssertEqual(promoted.role, .owner)
+            XCTAssertEqual(promoted.member.role, .owner)
+            XCTAssertTrue(promoted.changed, "역할 전이는 changed=true")
             let owners = try await self.ownerCount(app, org)
             XCTAssertEqual(owners, 2)
         }

@@ -61,6 +61,7 @@ final class AuthRouteTests: XCTestCase {
         sessionStore: any SessionManaging = StubSessionStore(),
         hasher: TokenHasher? = AuthRouteTests.testHasher(),
         passwordHasher: any PasswordHashing = AuthRouteTests.pwHasher,
+        auditLog: (any AuditLogging)? = nil,
         _ body: (Application) async throws -> Void
     ) async throws {
         let app = try await Application.make(.testing)
@@ -70,6 +71,7 @@ final class AuthRouteTests: XCTestCase {
             app.sessionStoreFactory = { _ in sessionStore }
             app.tokenHasher = hasher
             app.passwordHasher = passwordHasher
+            if let auditLog { app.auditLogFactory = { _ in auditLog } }
             try app.register(collection: AuthController())
             try await body(app)
         } catch {
@@ -172,6 +174,58 @@ final class AuthRouteTests: XCTestCase {
             XCTAssertNotEqual(created.first?.tokenHash, token)
             XCTAssertEqual(created.first?.tokenHash.count, 64)
         }
+    }
+
+    func testLoginSuccessIsAudited() async throws {
+        let password = "correct horse battery staple"
+        let user = try await Self.makeUser(email: "a@b.com", password: password, name: "Alice")
+        let actor = AuthenticatedActor(userID: user.id, email: user.email, name: user.name, memberships: [])
+        let audit = CapturingAuditLog()
+        try await withAuthApp(directory: StubUserDirectory(users: [user]), sessionStore: StubSessionStore(actor: actor), auditLog: audit) { app in
+            try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                try req.content.encode(LoginRequest(email: "a@b.com", password: password))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+            })
+        }
+        let rec = await audit.first(action: "auth.login.succeeded")
+        XCTAssertEqual(rec?.subject, "a@b.com")
+        XCTAssertEqual(rec?.actorUserID, user.id)
+        XCTAssertEqual(rec?.actorLabel, "a@b.com")
+        let leaked = await audit.leaks(password)
+        XCTAssertFalse(leaked, "감사 로그에 비밀번호 미포함")
+    }
+
+    func testLoginFailureIsAudited() async throws {
+        let audit = CapturingAuditLog()
+        try await withAuthApp(directory: StubUserDirectory(), auditLog: audit) { app in
+            try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                try req.content.encode(LoginRequest(email: "ghost@example.com", password: "an attempted password"))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status.code, 401)
+            })
+        }
+        let rec = await audit.first(action: "auth.login.failed")
+        XCTAssertEqual(rec?.subject, "ghost@example.com")
+        XCTAssertNil(rec?.actorUserID, "실패 로그인은 사용자 FK 없음(미존재 가능)")
+        XCTAssertNil(rec?.actorLabel, "실패 로그인은 actor에 귀속하지 않는다(임의 email로 피해자 계정 감사 위조 방지)")
+        let leaked = await audit.leaks("an attempted password")
+        XCTAssertFalse(leaked, "실패 감사에 시도 비밀번호 미포함")
+    }
+
+    func testBlankEmailLoginFailureIsStillAudited() async throws {
+        // 공백뿐인 email → 정규화 시 빈 문자열 → placeholder subject로 **반드시 기록**된다(blank subject는
+        // AuditEvent가 거부 → best-effort라 조용히 누락되어 brute-force 탐지에 공백이 생긴다).
+        let audit = CapturingAuditLog()
+        try await withAuthApp(directory: StubUserDirectory(), auditLog: audit) { app in
+            try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                try req.content.encode(LoginRequest(email: "   ", password: "an attempted password"))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status.code, 401)
+            })
+        }
+        let rec = await audit.first(action: "auth.login.failed")
+        XCTAssertEqual(rec?.subject, "(blank)", "빈 식별자도 placeholder로 기록(누락 방지)")
     }
 
     func testLoginFailureBranchesAreIndistinguishable() async throws {

@@ -87,7 +87,7 @@ struct FluentOrgStore: OrgManaging {
         }
     }
 
-    func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> MemberSummary {
+    func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool) {
         try await database.transaction { tx in
             let ownerCount = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
             guard let target = try await Self.targetMembership(tx, org: org, userID: targetUserID) else {
@@ -96,11 +96,12 @@ struct FluentOrgStore: OrgManaging {
             // 마지막 owner를 owner가 아닌 역할로 강등하면 거부.
             if target.role == .owner && newRole != .owner && ownerCount <= 1 { throw OrgStoreError.lastOwner }
             if target.role == newRole {
-                return MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt)
+                // 같은 역할 — 멱등 no-op(쓰기 없음). changed=false로 호출부가 감사를 건너뛰게 한다.
+                return (MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt), false)
             }
             target.role = newRole
             try await target.update(on: tx)
-            return MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt)
+            return (MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt), true)
         }
     }
 

@@ -37,6 +37,9 @@ struct OrgController: RouteCollection {
         }
         let response = Response(status: .created)
         try response.content.encode(OrgResponse(summary))
+        await req.audit(action: "org.created", subject: summary.slug,
+                        organizationID: summary.id, organizationLabel: summary.slug,
+                        actorUserID: actor.userID, actorLabel: actor.email)
         return response
     }
 
@@ -85,6 +88,9 @@ struct OrgController: RouteCollection {
             let member = try await store.addMember(org: orgID, caller: actor.userID, targetUserID: body.userID, role: role)
             let response = Response(status: .created)
             try response.content.encode(MemberResponse(member))
+            await req.audit(action: "org.member.added", subject: body.userID.uuidString, detail: "role=\(role.rawValue)",
+                            organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
+                            actorUserID: actor.userID, actorLabel: actor.email)
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -101,6 +107,9 @@ struct OrgController: RouteCollection {
         let userID = try Self.uuidParam(req, "userId")
         do {
             try await store.removeMember(org: orgID, caller: actor.userID, targetUserID: userID)
+            await req.audit(action: "org.member.removed", subject: userID.uuidString,
+                            organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
+                            actorUserID: actor.userID, actorLabel: actor.email)
             return Response(status: .noContent)
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -122,9 +131,15 @@ struct OrgController: RouteCollection {
         let role = try Self.parseRole(body.role, allowOwner: true, path: path)
 
         do {
-            let member = try await store.changeRole(org: orgID, caller: actor.userID, targetUserID: userID, newRole: role)
+            let (member, changed) = try await store.changeRole(org: orgID, caller: actor.userID, targetUserID: userID, newRole: role)
             let response = Response(status: .ok)
             try response.content.encode(MemberResponse(member))
+            // 실제 역할 전이가 있을 때만 감사한다 — 멱등 재시도/중복 제출(같은 역할 PATCH)이 가짜 변경 이력을 남기지 않도록.
+            if changed {
+                await req.audit(action: "org.member.role_changed", subject: userID.uuidString, detail: "role=\(role.rawValue)",
+                                organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
+                                actorUserID: actor.userID, actorLabel: actor.email)
+            }
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -138,6 +153,12 @@ struct OrgController: RouteCollection {
             throw RegistryAbort(.unauthorized(detail: "로그인이 필요합니다.", instance: req.url.path))
         }
         return actor
+    }
+
+    /// 감사 org FK에 붙일 slug 라벨 — caller(멤버)의 멤버십에서 해석한다(추가 쿼리 없이; label-with-FK 불변식).
+    /// 없으면 nil → ``FluentAuditLog``가 org FK를 떨군다(라벨로 귀속 보존).
+    static func orgLabel(_ actor: AuthenticatedActor, _ orgID: UUID) -> String? {
+        actor.memberships.first { $0.organizationID == orgID }?.slug
     }
 
     static func store(_ req: Request) throws -> any OrgManaging {
