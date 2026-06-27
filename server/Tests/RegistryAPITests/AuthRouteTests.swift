@@ -213,6 +213,21 @@ final class AuthRouteTests: XCTestCase {
         XCTAssertFalse(leaked, "실패 감사에 시도 비밀번호 미포함")
     }
 
+    func testBlankEmailLoginFailureIsStillAudited() async throws {
+        // 공백뿐인 email → 정규화 시 빈 문자열 → placeholder subject로 **반드시 기록**된다(blank subject는
+        // AuditEvent가 거부 → best-effort라 조용히 누락되어 brute-force 탐지에 공백이 생긴다).
+        let audit = CapturingAuditLog()
+        try await withAuthApp(directory: StubUserDirectory(), auditLog: audit) { app in
+            try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                try req.content.encode(LoginRequest(email: "   ", password: "an attempted password"))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status.code, 401)
+            })
+        }
+        let rec = await audit.first(action: "auth.login.failed")
+        XCTAssertEqual(rec?.subject, "(blank)", "빈 식별자도 placeholder로 기록(누락 방지)")
+    }
+
     func testLoginFailureBranchesAreIndistinguishable() async throws {
         // 열거 방지 핵심: 미존재 이메일 / 틀린 비밀번호 / NULL 해시 세 경로가 **바이트 동일**(본문·헤더·쿠키)해야 한다.
         let wrongPwUser = try await Self.makeUser(email: "real@example.com", password: "the right password 12")
