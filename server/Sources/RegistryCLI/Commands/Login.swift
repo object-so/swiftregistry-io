@@ -19,6 +19,17 @@ func warnMacOSKeychain(host: String, action: String) {
     #endif
 }
 
+/// `swift package-registry set`으로만 구성한 레지스트리는 netrc만으로 Bearer 인증이 모호할 수 있다 — SE-0378의
+/// login 흐름은 `~/.swiftpm/configuration/registries.json`의 `authentication.<host>.type`도 갱신한다. 이 명령은
+/// netrc만 쓰므로 그런 구성에선 SwiftPM이 토큰을 안 보내 resolution이 401일 수 있음을 stderr로 안내한다
+/// (registries.json 직접 갱신은 후속 이슈 #181로 분리). 모든 플랫폼.
+func warnSwiftPMRegistryConfig(host: String) {
+    let note = "참고: `swift package-registry set`으로 추가한 레지스트리는 SwiftPM이 Bearer 토큰을 보내려면 " +
+        "~/.swiftpm/configuration/registries.json의 authentication.\(host).type = \"token\" 설정이 추가로 필요할 수 " +
+        "있습니다(없으면 resolution이 401). `swift package-registry login`을 쓰거나 그 설정을 확인하세요.\n"
+    FileHandle.standardError.write(Data(note.utf8))
+}
+
 /// `swiftregistry login` — 레지스트리 API 토큰을 netrc(0600)에 저장해 SwiftPM/CLI가 인증 요청을 보내게 한다.
 /// 토큰은 **절대 stdout/로그에 출력하지 않는다**(파일에만 0600으로). SwiftPM 레지스트리 netrc 규약과 호환된다.
 struct Login: ParsableCommand {

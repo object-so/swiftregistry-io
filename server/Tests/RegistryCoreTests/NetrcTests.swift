@@ -271,4 +271,30 @@ struct NetrcTests {
         #expect(file.machines().first(where: { $0.isDefault })?.password == "fb", "remove(\"\")가 default를 지우지 않는다")
         #expect(file.password(forMachine: "github.com") == "ghp")
     }
+
+    @Test("scheme만 있고 host가 없는 malformed URL은 빈 host를 반환해 거부를 유도한다")
+    func malformedSchemeURLYieldsBlankHost() {
+        // `https://`·`https:///v1`은 authority 의도(`://`)가 있으나 host가 없다 → "" 반환. blank-host 가드가
+        // 거부해 `machine https:` 같은 무효 netrc 항목을 만들지 않는다(#52 Codex R5).
+        #expect(RegistryCredentials.host(from: "https://") == "")
+        #expect(RegistryCredentials.host(from: "https:///v1") == "")
+    }
+
+    @Test("매칭 항목이 없는 logout은 파일을 생성/재작성하지 않는다(no-op)")
+    func logoutNoOpDoesNotWriteFile() throws {
+        // (a) 파일이 아예 없을 때 logout → 빈 netrc를 새로 만들지 않는다.
+        let missing = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: missing) }
+        try NetrcFile(path: missing).remove(machine: "registry.x.io")
+        #expect(FileManager.default.fileExists(atPath: missing) == false, "없는 파일에 logout해도 파일을 만들지 않는다")
+
+        // (b) 다른 host만 있는 파일에 logout → 재작성하지 않으므로 비정규화 원본(단일 라인) 바이트가 그대로 남는다
+        //     (no-op이 아니라 재작성했다면 serialize가 멀티라인으로 정규화해 바이트가 달라진다).
+        let path = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let original = "machine github.com login mona password ghp\n"
+        try original.write(toFile: path, atomically: true, encoding: .utf8)
+        try NetrcFile(path: path).remove(machine: "registry.x.io")
+        #expect(try String(contentsOfFile: path, encoding: .utf8) == original, "매칭 없는 logout은 재작성하지 않고 원본을 보존")
+    }
 }

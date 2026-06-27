@@ -118,11 +118,19 @@ public enum RegistryCredentials {
     /// `host[:port]/path`면 첫 세그먼트의 host를 본다. netrc는 hostname으로만 매칭하므로 **포트·경로는 버린다**.
     public static func host(from registry: String) -> String {
         let trimmed = registry.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: trimmed), let host = url.host, !host.isEmpty { return host }
+        if let url = URL(string: trimmed) {
+            if let host = url.host, !host.isEmpty { return host }
+            // `://`(authority 의도)가 있는데 host가 비면 malformed URL(`https://`, `https:///v1`) → 빈 문자열을
+            // 반환해 save/remove의 blank-host 가드가 거부하게 한다(`machine https:` 같은 무효 항목 작성 방지).
+            // (`localhost:8080`처럼 `://` 없는 host:port는 아래 schemeless 경로로 처리 — URL이 scheme로 오인해도.)
+            if trimmed.contains("://") { return "" }
+        }
         // scheme 없는 입력(예: `localhost:8080`, `host/path`): 첫 경로 세그먼트의 host에서 포트를 제거한다 —
         // 포트를 남기면 netrc machine 키가 `localhost:8080`이 되어 SwiftPM/curl(hostname `localhost`)이 못 찾는다.
         let firstSegment = trimmed.split(separator: "/").first.map(String.init) ?? trimmed
-        return stripPort(firstSegment)
+        let host = stripPort(firstSegment)
+        // 공백을 포함한 host는 무효(netrc machine 키에 공백 불가) → 빈 문자열로 거부 유도.
+        return host.contains(where: { $0.isWhitespace }) ? "" : host
     }
 
     /// `host:port`에서 후행 숫자 포트를 제거한다(IPv6 `[..]:port` 대괄호 표기 포함). 대괄호 없는 raw IPv6
@@ -193,11 +201,12 @@ public struct NetrcFile: Sendable {
         machines().first(where: { $0.machine == machine })?.password
     }
 
-    /// 대상 machine 자격증명을 저장한다(다른 항목 보존, 파일 0600). 빈 host·보존 불가 구성이면 거부한다.
+    /// 대상 machine 자격증명을 저장한다(다른 항목 보존, 파일 0600). 빈 host·읽기 실패·보존 불가 구성이면 거부한다.
     public func save(machine: String, login: String, password: String) throws {
         try Self.requireNonBlankHost(machine)
-        try ensureRoundTrippable()
-        let updated = Netrc.upsert(machines(), machine: machine, login: login, password: password)
+        let text = try readExistingOrNil()
+        if let text, Netrc.hasUnsupportedConstructs(text) { throw NetrcError.unsupportedFormat(path) }
+        let updated = Netrc.upsert(text.map(Netrc.parse) ?? [], machine: machine, login: login, password: password)
         try write(updated)
     }
 
@@ -209,22 +218,27 @@ public struct NetrcFile: Sendable {
         }
     }
 
-    /// 대상 machine 자격증명을 제거한다. 없으면 무변경. 빈 host·보존 불가 구성이면 거부한다.
+    /// 대상 machine 자격증명을 제거한다. 빈 host·읽기 실패면 거부하고, 매칭 항목이 없으면 **파일을 건드리지
+    /// 않는다**(no-op logout이 빈 netrc를 만들거나 무관 파일을 재작성하지 않도록). 보존 불가 구성은 실제 변경 시에만 거부.
     public func remove(machine: String) throws {
         try Self.requireNonBlankHost(machine)
-        try ensureRoundTrippable()
-        try write(Netrc.remove(machines(), machine: machine))
+        let text = try readExistingOrNil()
+        let current = text.map(Netrc.parse) ?? []
+        let updated = Netrc.remove(current, machine: machine)
+        guard updated.count != current.count else { return }   // no-op: 매칭 항목 없음 → 파일 미생성/미변경
+        if let text, Netrc.hasUnsupportedConstructs(text) { throw NetrcError.unsupportedFormat(path) }
+        try write(updated)
     }
 
-    /// 수정 전 안전 점검(do-no-harm). 파일이 없으면 새로 쓰는 경우이므로 통과한다. **존재하지만 읽지 못하면**
-    /// (권한/소유권/깨진 바이트) `unreadable`로 거부한다 — `try?`로 []를 반환하면 save/remove가 빈 파일을 rename해
-    /// 기존 자격증명을 전부 잃는다. 읽히되 보존 불가 구성(``Netrc/hasUnsupportedConstructs(_:)``)이면 거부한다.
-    private func ensureRoundTrippable() throws {
-        guard FileManager.default.fileExists(atPath: path) else { return }
+    /// 기존 파일 내용을 읽어 반환한다. 파일이 없으면 nil(새로 쓰기 OK). **존재하지만 읽지 못하면**(권한/소유권/
+    /// 깨진 바이트) `unreadable`로 거부한다 — `try?`로 []를 반환하면 save/remove가 빈 파일을 rename해 기존
+    /// 자격증명을 전부 잃는다(do-no-harm). 보존 불가 구성(macdef 등) 검사는 호출부가 **실제 쓰기 직전**에 한다.
+    private func readExistingOrNil() throws -> String? {
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
             throw NetrcError.unreadable(path)
         }
-        if Netrc.hasUnsupportedConstructs(text) { throw NetrcError.unsupportedFormat(path) }
+        return text
     }
 
     private func write(_ machines: [NetrcMachine]) throws {
