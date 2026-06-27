@@ -59,6 +59,7 @@ struct Login: ParsableCommand {
         try file.save(machine: host, login: "token", password: token)
         print("'\(host)' 토큰을 저장했습니다(\(file.path), 0600). 토큰은 출력하지 않습니다.")
         warnMacOSKeychain(host: host, action: "갱신")
+        warnSwiftPMRegistryConfig(host: host)
     }
 
     /// 토큰 입력 소스(우선순위): **`--token-stdin` 명시 시 stdin 우선** → 그 외엔 `SWIFTREGISTRY_TOKEN` → 대화형
