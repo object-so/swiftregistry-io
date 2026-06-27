@@ -1,16 +1,45 @@
+import Foundation
 import Vapor
 import RegistryCore
 
-/// (#50) 패키지 read 인가를 요청에서 해석한다. **현 단계는 익명(public-only)** — 세션 쿠키/Bearer 토큰 기반
-/// 멤버십 해석은 후속 `ReadIdentityMiddleware`가 `req.readIdentity`를 채워 멤버에게 private read를 연다.
-///
-/// 불변식(fail-safe): 신원이 없거나 미해석이면 항상 ``ReadAuthorization/anonymous``(public만)로 좁혀진다 —
-/// 인증 경로가 비어도 private이 노출되지 않는다.
+/// (#50) 한 read 요청의 인가 신원 — **private read가 허용되는 소유 organization id 집합**. ``ReadIdentityMiddleware``가
+/// 세션 쿠키(`swr_session`)/Bearer 토큰을 **비-거부**로 해석해 채운다(자격증명이 없거나 무효면 빈 집합 = 익명).
+/// 라우트는 이 값에서 ``ReadAuthorization`` predicate를 만들어 ``PackageQuery``의 단일 chokepoint에 주입한다.
+public struct ReadIdentity: Sendable {
+    /// 이 요청자가 private 패키지를 읽을 수 있는 소유 org id 집합. 비면 익명(public-only).
+    public let authorizedOrgIDs: Set<UUID>
+
+    public init(authorizedOrgIDs: Set<UUID>) {
+        self.authorizedOrgIDs = authorizedOrgIDs
+    }
+
+    /// 자격증명 없음/무효 — public만.
+    public static let anonymous = ReadIdentity(authorizedOrgIDs: [])
+}
+
+struct ReadIdentityKey: StorageKey {
+    typealias Value = ReadIdentity
+}
+
 extension Request {
+    /// ``ReadIdentityMiddleware``가 해석한 read 신원. 미들웨어가 설치되지 않았거나 미해석이면 nil이며,
+    /// ``readAuthorization``이 그 경우 익명(public-only)으로 fail-safe하게 좁힌다.
+    var readIdentity: ReadIdentity? {
+        get { storage[ReadIdentityKey.self] }
+        set { storage[ReadIdentityKey.self] = newValue }
+    }
+
     /// 이 요청의 패키지 read 인가 predicate. 읽기 라우트가 ``PackageQuery``에 주입한다.
+    ///
+    /// 불변식(fail-safe): ``readIdentity``가 없거나(미들웨어 미설치) 권한 org가 비면 ``ReadAuthorization/anonymous``
+    /// (public만). 멤버/토큰이 보유한 org의 private는 그 org id가 ``ReadIdentity/authorizedOrgIDs``에 있을 때만 허용.
     var readAuthorization: ReadAuthorization {
-        // TODO(#50): ReadIdentityMiddleware 도입 시 req.readIdentity(세션/Bearer)에서 멤버십·scope를 해석해
-        // private read를 멤버에게 허용. 그 전까지는 보수적으로 익명(public-only).
-        .anonymous
+        guard let identity = readIdentity, !identity.authorizedOrgIDs.isEmpty else {
+            return .anonymous
+        }
+        let orgs = identity.authorizedOrgIDs
+        return ReadAuthorization { visibility, ownerOrgID in
+            visibility == .public || orgs.contains(ownerOrgID)
+        }
     }
 }

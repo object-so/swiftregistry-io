@@ -116,6 +116,46 @@ final class PublishRouteTests: XCTestCase {
         XCTAssertEqual(stored, Self.archiveBytes)
     }
 
+    func testVisibilityHeaderThreadsToPublishInput() async throws {
+        // 명시 public 헤더 → input.visibility == .public.
+        let publicStore = StubPublishStore()
+        try await withPublishApp(artifactStore: InMemoryArtifactStore(), publishStore: publicStore) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encodeArchive(&req)
+                req.headers.replaceOrAdd(name: "X-Swift-Registry-Visibility", value: "public")
+            }) { res async in
+                XCTAssertEqual(res.status, .created)
+            }
+        }
+        let publicVis = await publicStore.last?.visibility
+        XCTAssertEqual(publicVis, .public)
+
+        // 헤더 부재 → 기본 private(fail-safe).
+        let defaultStore = StubPublishStore()
+        try await withPublishApp(artifactStore: InMemoryArtifactStore(), publishStore: defaultStore) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encodeArchive(&req)
+            }) { res async in
+                XCTAssertEqual(res.status, .created)
+            }
+        }
+        let defaultVis = await defaultStore.last?.visibility
+        XCTAssertEqual(defaultVis, .private)
+
+        // 미지의 값 → private(fail-safe).
+        let bogusStore = StubPublishStore()
+        try await withPublishApp(artifactStore: InMemoryArtifactStore(), publishStore: bogusStore) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encodeArchive(&req)
+                req.headers.replaceOrAdd(name: "X-Swift-Registry-Visibility", value: "bogus")
+            }) { res async in
+                XCTAssertEqual(res.status, .created)
+            }
+        }
+        let bogusVis = await bogusStore.last?.visibility
+        XCTAssertEqual(bogusVis, .private)
+    }
+
     func testMissingSourceArchiveFieldReturns422() async throws {
         let artifactStore = InMemoryArtifactStore()
         try await withPublishApp(artifactStore: artifactStore, publishStore: StubPublishStore()) { app in
