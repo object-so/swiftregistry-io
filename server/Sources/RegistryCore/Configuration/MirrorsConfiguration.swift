@@ -16,15 +16,14 @@ public struct MirrorsConfiguration: Equatable, Sendable {
     public init(root: [String: JSONValue]) { self.root = root }
 
     public static func parse(_ data: Data) throws -> MirrorsConfiguration {
-        let value = try JSONDecoder().decode(JSONValue.self, from: data)
+        let value = try JSONValue.parse(data)
         guard let object = value.objectValue else { throw ConfigurationError.notAnObject }
         return MirrorsConfiguration(root: object)
     }
 
+    /// 결정적(정렬 키·2-스페이스) 직렬화. 수치는 원시 lexeme verbatim 보존(임의 정밀도 손실 없음).
     public func serialized() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(JSONValue.object(root))
+        JSONValue.object(root).serialized()
     }
 
     public var version: Int { root["version"]?.intValue ?? Self.currentVersion }
@@ -50,10 +49,14 @@ public struct MirrorsConfiguration: Equatable, Sendable {
         let validatedOriginal = try Self.validateEndpoint(original)
         let validatedMirror = try Self.validateEndpoint(mirror)
         var list = root["object"]?.arrayValue ?? []
-        if let index = list.firstIndex(where: { $0["original"]?.stringValue == validatedOriginal }) {
-            var entry = list[index].objectValue ?? [:]
+        // 같은 `original`의 **모든** 항목을 찾는다 — 이전 도구·수동 편집이 남긴 중복을 하나로 collapse한다
+        // (비파괴 의도와 충돌하던 stale 중복 제거 — #56 Codex R3). 첫 매치의 미지 키는 보존하고 `mirror`만 갱신.
+        let matches = list.indices.filter { list[$0]["original"]?.stringValue == validatedOriginal }
+        if let first = matches.first {
+            var entry = list[first].objectValue ?? [:]
             entry["mirror"] = .string(validatedMirror)
-            list[index] = .object(entry)
+            list[first] = .object(entry)
+            for index in matches.dropFirst().reversed() { list.remove(at: index) }   // 뒤에서부터 지워 인덱스 안정
         } else {
             list.append(.object(["original": .string(validatedOriginal), "mirror": .string(validatedMirror)]))
         }
@@ -89,9 +92,19 @@ public struct MirrorsConfiguration: Equatable, Sendable {
             case "file":
                 // 로컬 체크아웃 미러: host 없음 허용, userinfo는 없어야 한다.
                 guard url.user == nil else { throw ConfigurationError.invalidMirror(raw) }
-            case "ssh", "git":
-                // `git@host`의 사용자명은 SSH 관례(비밀 아님) — 허용. host 필수.
+            case "ssh":
+                // `git@host`의 사용자명은 SSH 관례(비밀 아님) — 허용하되 **평문 사용자명만**. `url.password`는 위에서
+                // 막지만 `ssh://git%3Asecret@host`처럼 percent-encoding으로 `:`(비밀번호)·기타 문자를 밀반입할 수
+                // 있으므로, **인코딩 전 원시 userinfo**(`percentEncodedUser`)가 평문 SSH 사용자명 문자집합인지 검사한다.
                 guard let host = url.host, !host.isEmpty else { throw ConfigurationError.invalidMirror(raw) }
+                if let rawUser = URLComponents(string: trimmed)?.percentEncodedUser {
+                    guard rawUser.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" }) else {
+                        throw ConfigurationError.invalidMirror(raw)   // `%`·`:` 등 인코딩 밀반입 차단
+                    }
+                }
+            case "git":
+                // git:// 은 **익명 프로토콜**(인증 없음) — userinfo 자체를 금지(자격증명을 담을 자리가 없어야 한다). host 필수.
+                guard url.user == nil, let host = url.host, !host.isEmpty else { throw ConfigurationError.invalidMirror(raw) }
             default:
                 // http(s) 등: userinfo는 대개 토큰 → 금지. host 필수.
                 guard url.user == nil, let host = url.host, !host.isEmpty else { throw ConfigurationError.invalidMirror(raw) }

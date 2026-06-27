@@ -162,4 +162,70 @@ struct ConfigurationTests {
         #expect(throws: ConfigurationError.self) { _ = try RegistriesConfiguration.parse(Data("[1,2,3]".utf8)) }
         #expect(throws: ConfigurationError.self) { _ = try MirrorsConfiguration.parse(Data("\"x\"".utf8)) }
     }
+
+    @Test("50자리 정수가 손실 없이 보존된다(Foundation Decimal 38자리 반올림을 우회)")
+    func fiftyDigitIntegerRoundTrip() throws {
+        let big = String(repeating: "1234567890", count: 5)   // 50자리 — Decimal은 38 유효자리에서 조용히 반올림한다.
+        let json = Data("{\"version\":1,\"big\":\(big)}".utf8)
+        let config = try RegistriesConfiguration.parse(json)
+        let out = String(decoding: try config.serialized(), as: UTF8.self)
+        #expect(out.contains(big), "50자리 정수가 verbatim 보존되어야 한다. out=\(out)")
+        #expect(try RegistriesConfiguration.parse(config.serialized()) == config, "50자리 수 포함 round-trip 동치")
+    }
+
+    @Test("문자열 이스케이프·유니코드·서러게이트 페어 round-trip")
+    func stringEscapesAndUnicodeRoundTrip() throws {
+        // 따옴표·백슬래시·제어문자(\n \t)·BMP 문자(é)·BMP 외 서러게이트 페어(🚀 = 🚀)·슬래시.
+        let json = Data(#"{"version":1,"s":"a\"b\\c\n\té🚀/x"}"#.utf8)
+        let config = try RegistriesConfiguration.parse(json)
+        #expect(config.root["s"]?.stringValue == "a\"b\\c\n\té🚀/x", "이스케이프·서러게이트 디코딩")
+        let reparsed = try RegistriesConfiguration.parse(config.serialized())
+        #expect(reparsed == config, "이스케이프 포함 round-trip 동치")
+        let out = String(decoding: try config.serialized(), as: UTF8.self)
+        #expect(!out.contains("\\/"), "슬래시는 이스케이프하지 않아야 한다(.withoutEscapingSlashes 동작 유지). out=\(out)")
+    }
+
+    @Test("malformed JSON을 거부한다(선행 0·미종결 문자열·미이스케이프 제어문자·후행 데이터·불완전 소수)")
+    func rejectsMalformedJSON() {
+        #expect(throws: (any Error).self) { _ = try JSONValue.parse(Data("{\"v\":01}".utf8)) }    // 선행 0
+        #expect(throws: (any Error).self) { _ = try JSONValue.parse(Data("{\"v\":\"x".utf8)) }     // 미종결 문자열
+        #expect(throws: (any Error).self) { _ = try JSONValue.parse(Data("{}trailing".utf8)) }     // 후행 데이터
+        #expect(throws: (any Error).self) { _ = try JSONValue.parse(Data("{\"v\":1.}".utf8)) }      // 소수점 뒤 자릿수 없음
+        // 미이스케이프 제어문자(리터럴 탭 0x09)를 문자열 안에서 거부: {"v":"<tab>"}
+        #expect(throws: (any Error).self) { _ = try JSONValue.parse(Data([0x7B, 0x22, 0x76, 0x22, 0x3A, 0x22, 0x09, 0x22, 0x7D])) }
+        // 무효 UTF-8 바이트(외톨이 0xFF)를 문자열 안에서 거부(FFFD 무성 치환·비파괴 위반 금지): {"v":"<0xFF>"}
+        #expect(throws: (any Error).self) { _ = try JSONValue.parse(Data([0x7B, 0x22, 0x76, 0x22, 0x3A, 0x22, 0xFF, 0x22, 0x7D])) }
+    }
+
+    @Test("비결합 서러게이트는 단위별 1:1 U+FFFD로 보존하고 뒤따르는 이스케이프를 삼키지 않는다")
+    func unpairedSurrogatesPreserveEachUnit() throws {
+        // 상위 서러게이트 2개 연속(둘째가 하위 서러게이트가 아님) → FFFD 2개여야 한다(둘째 \uXXXX의 유효 문자 손실 금지).
+        let config = try RegistriesConfiguration.parse(Data(#"{"version":1,"s":"\uD83D\uD83D"}"#.utf8))
+        #expect(config.root["s"]?.stringValue == "\u{FFFD}\u{FFFD}", "비결합 상위 서러게이트 2개 → FFFD 2개")
+        // round-trip 안정(FFFD의 UTF-8 바이트는 유효).
+        #expect(try RegistriesConfiguration.parse(config.serialized()) == config, "FFFD 포함 round-trip 동치")
+    }
+
+    @Test("ssh percent-encoded 비밀번호 밀반입과 git:// userinfo를 거부한다")
+    func mirrorRejectsEncodedCredentialSmuggling() throws {
+        var config = MirrorsConfiguration()
+        // ssh://git%3Asecret@host — url.password는 nil이지만 percentEncodedUser에 `%`(인코딩된 `:`)가 있어 거부.
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "ssh://git%3Asecret@github.com/r.git", mirror: "https://x") }
+        // git:// 은 익명 프로토콜 — userinfo 자체를 금지.
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "git://ghp_token@github.com/r.git", mirror: "https://x") }
+        // 평문 ssh 사용자명(git@)은 여전히 허용.
+        #expect(throws: Never.self) { try config.setMirror(original: "ssh://git@github.com/apple/swift-nio.git", mirror: "https://mirror/nio.git") }
+    }
+
+    @Test("기존 중복 original 항목을 upsert가 하나로 collapse한다")
+    func mirrorCollapsesDuplicateOriginals() throws {
+        // 이전 도구·수동 편집이 같은 original을 두 번 남긴 mirrors.json.
+        var config = try MirrorsConfiguration.parse(Data("""
+        {"object":[{"original":"https://github.com/apple/swift-nio.git","mirror":"https://m1/nio"},{"original":"https://github.com/apple/swift-nio.git","mirror":"https://m2/nio"}],"version":1}
+        """.utf8))
+        #expect(config.mappings.count == 2, "초기엔 중복 2건")
+        try config.setMirror(original: "https://github.com/apple/swift-nio.git", mirror: "https://m3/nio")
+        #expect(config.mappings.count == 1, "중복이 하나로 collapse되어야 한다")
+        #expect(config.mappings.first?.mirror == "https://m3/nio")
+    }
 }

@@ -27,16 +27,15 @@ public struct RegistriesConfiguration: Equatable, Sendable {
 
     /// JSON 데이터를 파싱한다(최상위가 객체가 아니면 거부). 미지 키는 보존된다.
     public static func parse(_ data: Data) throws -> RegistriesConfiguration {
-        let value = try JSONDecoder().decode(JSONValue.self, from: data)
+        let value = try JSONValue.parse(data)
         guard let object = value.objectValue else { throw ConfigurationError.notAnObject }
         return RegistriesConfiguration(root: object)
     }
 
-    /// 결정적(정렬 키) 직렬화 — diff/비파괴 머지 친화. 토큰 등 자격증명은 모델에 없으므로 출력에 포함되지 않는다.
+    /// 결정적(정렬 키·2-스페이스) 직렬화 — diff/비파괴 머지 친화. 수치는 원시 lexeme을 verbatim으로 보존한다
+    /// (임의 정밀도 손실 없음). 토큰 등 자격증명은 모델에 없으므로 출력에 포함되지 않는다.
     public func serialized() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(JSONValue.object(root))
+        JSONValue.object(root).serialized()
     }
 
     public var version: Int { root["version"]?.intValue ?? Self.currentVersion }
