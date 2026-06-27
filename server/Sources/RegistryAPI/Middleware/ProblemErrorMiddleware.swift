@@ -19,7 +19,11 @@ struct ProblemErrorMiddleware: AsyncMiddleware {
             }
             // AbortError가 운반하는 헤더(예: 405의 Allow, WWW-Authenticate, Retry-After)는 보존한다.
             let abortHeaders = (error as? any AbortError)?.headers
-            return Self.makeResponse(problem, preserving: abortHeaders)
+            let response = Self.makeResponse(problem, preserving: abortHeaders)
+            // (#50) read 캐시 정책을 **에러 응답에도** 적용한다 — 자격증명 응답의 no-store와 모든 read 응답의
+            // Vary: Authorization이 404/410 등 throw 경로에서 우회되지 않도록(성공 경로는 ReadCachePolicyMiddleware).
+            request.readCachePolicy?.apply(to: &response.headers)
+            return response
         }
     }
 

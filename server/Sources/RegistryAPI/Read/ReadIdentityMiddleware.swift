@@ -2,50 +2,36 @@ import Foundation
 import Vapor
 import RegistryCore
 
-/// (#50) read 요청의 인가 신원을 **비-거부**로 해석해 ``Request/readIdentity``를 채운다. 두 경로를 본다:
-/// (1) `swr_session` 쿠키(웹 UI) → ``SessionManaging/resolveActor``로 actor를 얻어 `package:read`를 부여하는
-///     역할(owner/admin/member 전부)의 멤버십 org를, (2) `Authorization: Bearer`(SwiftPM/CLI가 netrc로 보냄)
-///     → ``PublishAuthenticator``로 토큰을 해석해 `package:read` scope를 부여하면 그 토큰의 org를 권한 집합에 넣는다.
+/// (#50) read 요청의 인가 신원을 **비-거부**로 해석해 ``Request/readIdentity``를 채운다. `Authorization` 헤더의
+/// 토큰을 ``PublishAuthenticator``로 해석해 `package:read` scope를 부여하면 그 토큰의 org를 권한 집합에 넣는다.
+/// SE-0378이 정의한 두 방식을 모두 받는다:
+/// - **Bearer**(`Authorization: Bearer <token>`) — `swift package-registry login --token`의 기본 흐름.
+/// - **Basic**(`Authorization: Basic base64(user:pass)`) — `--username/--password` 흐름. 우리 레지스트리는
+///   토큰 기반이라 **password를 토큰으로** 해석한다(#52 netrc의 `password <token>` 관례와 일치).
+///
+/// 세션 쿠키 경로는 두지 않는다 — 문서화된 배포 분리(`app.swiftregistry.io` 대시보드 / `registry.swiftregistry.io`
+/// SwiftPM API)에서 host-only `swr_session` 쿠키는 레지스트리 호스트로 전송되지 않아 무력하기 때문이다(웹 대시보드의
+/// private read는 별도 교차-호스트 메커니즘으로 후속 처리). SwiftPM 클라이언트는 어차피 `Authorization` 토큰을 쓴다.
 ///
 /// **절대 거부하지 않는다**(read 라우트는 public-by-default). 자격증명 부재/무효/구성 누락/스토어 오류는 모두
 /// 삼켜 빈 권한 집합(익명 = public-only)으로 남긴다 — 인증 경로가 비어도 private이 노출되지 않는 fail-safe이며,
 /// 무효 토큰을 들고 와도 public 패키지는 정상 200을 받는다(인증 실패를 401로 바꾸지 않는다).
 struct ReadIdentityMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
-        var authorized: Set<UUID> = []
-        authorized.formUnion(await sessionOrgs(request))
-        authorized.formUnion(await bearerOrgs(request))
+        let authorized = await tokenOrgs(request)
         request.readIdentity = ReadIdentity(authorizedOrgIDs: authorized)
         return try await next.respond(to: request)
     }
 
-    /// 세션 쿠키 → actor → `package:read`를 부여하는 역할의 멤버십 org id 집합. 미구성/무효/오류는 빈 집합.
-    private func sessionOrgs(_ request: Request) async -> Set<UUID> {
-        guard let token = request.cookies[SessionCookie.name]?.string, !token.isEmpty,
-              let store = request.sessionStore, let hasher = request.application.tokenHasher else {
-            return []
-        }
-        do {
-            guard let actor = try await store.resolveActor(tokenHash: hasher.hash(token), now: Date()) else {
-                return []
-            }
-            return Set(actor.memberships
-                .filter { Permission.roleGrants($0.role, .packageRead) }
-                .map(\.organizationID))
-        } catch {
-            return []   // 비-거부: 세션 해석 실패는 익명으로.
-        }
-    }
-
-    /// Bearer 토큰 → `package:read` scope를 부여하면 그 토큰의 org id. 미구성/무효(AuthError)/오류는 빈 집합.
-    /// last-used 텔레메트리는 ``PublishTokenAuthenticator``가 기록한다(read 인증도 사용 기록 대상).
-    private func bearerOrgs(_ request: Request) async -> Set<UUID> {
-        guard let bearer = request.headers.bearerAuthorization?.token, !bearer.isEmpty,
+    /// `Authorization`(Bearer 또는 Basic-password) 토큰 → `package:read`를 부여하면 그 토큰의 org id 집합.
+    /// 미구성/무효(AuthError)/오류는 빈 집합(비-거부). last-used 텔레메트리는 ``PublishTokenAuthenticator``가 기록한다.
+    private func tokenOrgs(_ request: Request) async -> Set<UUID> {
+        guard let token = Self.bearerToken(request.headers), !token.isEmpty,
               let authenticator = request.publishAuthenticator else {
             return []
         }
         do {
-            let identity = try await authenticator.authenticate(bearer: bearer, clientIP: AuthGuard.clientIP(request))
+            let identity = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(request))
             guard let orgID = identity.organizationID,
                   Permission.tokenGrants(identity.scopes, .packageRead) else {
                 return []
@@ -54,5 +40,13 @@ struct ReadIdentityMiddleware: AsyncMiddleware {
         } catch {
             return []   // 비-거부: 무효/만료/폐기 토큰은 익명으로(public만).
         }
+    }
+
+    /// `Authorization` 헤더에서 레지스트리 토큰을 추출한다. Bearer는 토큰 그대로, Basic은 **password**를 토큰으로
+    /// 본다(토큰 기반 레지스트리에서 SE-0378 Basic 모드 호환). 둘 다 없으면 nil(익명).
+    static func bearerToken(_ headers: HTTPHeaders) -> String? {
+        if let bearer = headers.bearerAuthorization?.token, !bearer.isEmpty { return bearer }
+        if let basic = headers.basicAuthorization, !basic.password.isEmpty { return basic.password }
+        return nil
     }
 }

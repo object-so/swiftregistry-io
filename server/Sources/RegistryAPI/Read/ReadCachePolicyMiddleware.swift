@@ -1,28 +1,53 @@
 import Foundation
 import Vapor
 
-/// (#50) read 응답의 캐시 정책을 **자격증명 제시 여부**로 강제한다. `Authorization` 헤더 또는 `swr_session` 쿠키를
-/// 제시한 요청의 응답은 private 패키지를 담을 수 있으므로 **공유 캐시 금지**(`Cache-Control: private, no-store`
-/// + `Vary: Authorization`)로 덮어쓴다 — 컨트롤러가 단 `public, max-age=60`이 공유/CDN 캐시에 private 응답을
-/// 남겨 다른 사용자에게 재생되는 누출을 막는다. 익명 요청(자격증명 없음)은 enforcement상 public 패키지만 받으므로
-/// 컨트롤러의 `public` 캐시 헤더를 그대로 둔다.
+/// (#50) read 응답의 캐시 정책. read 인가는 `Authorization` 헤더에 종속되므로 **모든 read 응답**(성공/에러,
+/// 익명/인증 무관)에 `Vary: Authorization`을 달아 공유/CDN 캐시가 자격증명별로 키링하게 한다 — 익명에게 숨긴
+/// private 404가 캐시돼 유효 토큰 요청에 재생되는 cross-identity 누출을 막는다. 추가로 **자격증명을 제시한**
+/// 응답은 private 패키지를 담을 수 있어 `Cache-Control: private, no-store`로 덮어써 공유 캐시에 남지 않게 한다.
 ///
-/// 정확히 visibility별로 가르려면 DTO에 visibility를 실어야 하지만, "자격증명 제시 → no-store"는 그보다 단순하고
-/// **보수적으로 안전**하다(인증된 public read의 캐시 가능성을 약간 희생할 뿐, private 누출은 구조적으로 차단).
+/// 정책을 ``Request/readCachePolicy``에 적재해 **성공 경로**(이 미들웨어)와 **에러 경로**
+/// (``ProblemErrorMiddleware``가 던져진 오류를 렌더할 때)에서 같은 정책을 적용한다 — 에러 응답(404/410 등)이
+/// 정책을 우회하지 않도록.
+struct ReadCachePolicy: Sendable {
+    /// 요청이 read 자격증명(`Authorization`)을 제시했는가. true면 응답을 공유 캐시 금지로 만든다.
+    let credentialed: Bool
+
+    /// 응답 헤더에 정책을 적용한다(성공/에러 공통). Vary는 항상, no-store는 자격증명 제시 시.
+    func apply(to headers: inout HTTPHeaders) {
+        headers.add(name: .vary, value: "Authorization")
+        if credentialed {
+            headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+        }
+    }
+}
+
+struct ReadCachePolicyKey: StorageKey {
+    typealias Value = ReadCachePolicy
+}
+
+extension Request {
+    /// ``ReadCachePolicyMiddleware``가 적재한 read 캐시 정책(에러 렌더러가 읽어 적용; 미설정이면 nil).
+    var readCachePolicy: ReadCachePolicy? {
+        get { storage[ReadCachePolicyKey.self] }
+        set { storage[ReadCachePolicyKey.self] = newValue }
+    }
+}
+
 struct ReadCachePolicyMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
+        // 정책을 **next 호출 전에** 적재한다 — 핸들러가 throw하면 응답을 못 받지만, 바깥의 ProblemErrorMiddleware가
+        // 이 정책을 읽어 에러 응답에 적용한다(에러 경로 우회 방지).
+        let policy = ReadCachePolicy(credentialed: Self.presentedCredentials(request))
+        request.readCachePolicy = policy
         let response = try await next.respond(to: request)
-        if Self.presentedCredentials(request) {
-            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
-            response.headers.add(name: .vary, value: "Authorization")
-        }
+        policy.apply(to: &response.headers)
         return response
     }
 
-    /// 요청이 read 자격증명(Bearer 토큰 또는 `swr_session` 세션 쿠키)을 제시했는가.
+    /// 요청이 read 자격증명(`Authorization`: Bearer 또는 Basic)을 제시했는가. 세션 쿠키는 보지 않는다
+    /// (배포 분리에서 레지스트리 호스트에 도달하지 않음 — ``ReadIdentityMiddleware`` 참고).
     static func presentedCredentials(_ request: Request) -> Bool {
-        if let bearer = request.headers.bearerAuthorization?.token, !bearer.isEmpty { return true }
-        if let cookie = request.cookies[SessionCookie.name]?.string, !cookie.isEmpty { return true }
-        return false
+        ReadIdentityMiddleware.bearerToken(request.headers) != nil
     }
 }

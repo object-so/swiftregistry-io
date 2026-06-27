@@ -153,4 +153,43 @@ final class ReadAuthorizationRouteTests: XCTestCase {
             }
         }
     }
+
+    func testCredentialedErrorResponseIsNotSharedCacheable() async throws {
+        // 자격증명을 제시한 **에러 응답**(타 org 토큰 → private 404)도 no-store여야 한다(ProblemErrorMiddleware
+        // 경로). 그러지 않으면 인증된 404/410이 공유 캐시에 남는다(Codex 라운드1 #1).
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app in
+            try await app.test(.GET, "acme/secret", headers: bearerHeaders("other-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            }
+        }
+    }
+
+    func testAllReadResponsesVaryOnAuthorization() async throws {
+        // 익명 응답(성공/에러)도 Vary: Authorization을 가져야 공유 캐시가 자격증명별로 키링한다 — 익명 private 404가
+        // 캐시돼 유효 토큰 요청에 재생되는 cross-identity 누출 방지(Codex 라운드1 #2).
+        try await withReadApp(tokenToOrg: ["member-tok": Self.ownerOrg]) { app in
+            try await app.test(.GET, "demo/public-pkg", headers: acceptHeaders) { res async in
+                XCTAssertTrue(res.headers[.vary].contains(where: { $0.contains("Authorization") }), "익명 200도 Vary: Authorization")
+            }
+            try await app.test(.GET, "acme/secret", headers: acceptHeaders) { res async in
+                XCTAssertEqual(res.status, .notFound)
+                XCTAssertTrue(res.headers[.vary].contains(where: { $0.contains("Authorization") }), "익명 private 404도 Vary: Authorization")
+            }
+        }
+    }
+
+    // MARK: - Basic 인증(SE-0378, password=token)
+
+    func testBasicAuthPasswordAsTokenAuthorizesPrivate() async throws {
+        // SwiftPM Basic 모드(`--username/--password`)는 토큰 기반 레지스트리에서 password를 토큰으로 본다.
+        var h: HTTPHeaders = ["Accept": Self.registryAccept]
+        h.basicAuthorization = .init(username: "token", password: "member-tok")
+        try await withReadApp(tokenToOrg: ["member-tok": Self.ownerOrg]) { app in
+            try await app.test(.GET, "acme/secret", headers: h) { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            }
+        }
+    }
 }
