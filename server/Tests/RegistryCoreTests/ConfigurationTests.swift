@@ -32,7 +32,8 @@ struct ConfigurationTests {
         try config.setRegistry(scope: nil, url: "https://reg.example.com")
         try config.setRegistry(scope: "Acme", url: "https://acme.example.com/swift")
         #expect(config.registryURL(scope: nil) == "https://reg.example.com")
-        #expect(config.registryURL(scope: "acme") == "https://acme.example.com/swift", "scope는 소문자 정규화")
+        #expect(config.registryURL(scope: "acme") == "https://acme.example.com/swift", "scope 조회는 대소문자 무시")
+        #expect(config.root["registries"]?.objectValue?.keys.contains("Acme") == true, "scope 키는 원래 표기 보존")
 
         // 기존 항목의 미지 키(supportsAvailability)를 보존하며 url만 갱신.
         var seeded = try RegistriesConfiguration.parse(Data("""
@@ -51,6 +52,11 @@ struct ConfigurationTests {
         #expect(throws: ConfigurationError.self) { try config.setRegistry(scope: nil, url: "not a url") }
         #expect(throws: ConfigurationError.self) { try config.setRegistry(scope: nil, url: "") }
         #expect(throws: ConfigurationError.self) { try config.setRegistry(scope: "Bad Scope!", url: "https://ok.example.com") }
+        // query/fragment(토큰 벡터) 거부.
+        #expect(throws: ConfigurationError.self) { try config.setRegistry(scope: nil, url: "https://reg.example.com/swift?token=x") }
+        #expect(throws: ConfigurationError.self) { try config.setRegistry(scope: nil, url: "https://reg.example.com/p#frag") }
+        // path가 있는 base URL은 허용(Artifactory 등 실제 레지스트리는 경로 포함).
+        #expect(throws: Never.self) { try config.setRegistry(scope: nil, url: "https://reg.example.com/artifactory/api/swift/") }
     }
 
     @Test("setRegistry는 자격증명 키를 만들지 않는다(url만)")
@@ -84,16 +90,35 @@ struct ConfigurationTests {
         // scp 형태 original도 허용.
         try config.setMirror(original: "git@github.com:apple/swift-log.git", mirror: "https://mirror.internal/log.git")
         #expect(config.mappings.count == 2)
+        // 식별자(identity) 매핑도 허용(SwiftPM set-mirror는 url 또는 identity).
+        try config.setMirror(original: "apple.swift-metrics", mirror: "internal.swift-metrics")
+        #expect(config.mappings.count == 3)
 
         let reparsed = try MirrorsConfiguration.parse(config.serialized())
         #expect(reparsed == config, "mirrors round-trip 동치")
 
-        // 빈/형식 위반 엔드포인트 거부.
+        // 빈/공백·자격증명(userinfo)·query/fragment 엔드포인트 거부(커밋 파일로 토큰 유입 방지).
         #expect(throws: ConfigurationError.self) { try config.setMirror(original: "", mirror: "https://x") }
-        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "plainstring", mirror: "https://x") }
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "has space", mirror: "https://x") }
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "https://token@mirror.example/r.git", mirror: "https://x") }
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "https://mirror.example/r.git?access_token=t", mirror: "https://x") }
 
         config.removeMirror(original: "https://github.com/apple/swift-nio.git")
-        #expect(config.mappings.count == 1)
+        #expect(config.mappings.count == 2)
+    }
+
+    @Test("기존 mixed-case scope 키를 보존하며 갱신한다(중복 키 없음)")
+    func preservesMixedCaseScopeKey() throws {
+        // SwiftPM이 `--scope Acme`로 쓴 mixed-case 키.
+        var config = try RegistriesConfiguration.parse(Data("""
+        {"registries":{"Acme":{"url":"https://old.example.com"}},"version":1}
+        """.utf8))
+        #expect(config.registryURL(scope: "Acme") == "https://old.example.com")
+        #expect(config.registryURL(scope: "acme") == "https://old.example.com", "대소문자 무시 조회")
+        // 소문자로 갱신해도 기존 'Acme' 키를 갱신(중복 'acme' 생성 안 함).
+        try config.setRegistry(scope: "acme", url: "https://new.example.com")
+        #expect(config.root["registries"]?.objectValue?.keys.sorted() == ["Acme"], "원래 키만 — 중복 없음")
+        #expect(config.registryURL(scope: "Acme") == "https://new.example.com")
     }
 
     @Test("최상위가 객체가 아니면 파싱을 거부한다")

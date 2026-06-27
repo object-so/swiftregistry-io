@@ -41,18 +41,22 @@ public struct RegistriesConfiguration: Equatable, Sendable {
 
     public var version: Int { root["version"]?.intValue ?? Self.currentVersion }
 
-    /// scope(`nil`=기본)의 레지스트리 base URL. 없으면(또는 scope 문법 오류) nil.
+    /// scope(`nil`=기본)의 레지스트리 base URL. 없으면(또는 scope 문법 오류) nil. 기존 키는 **대소문자 무시**로 찾는다.
     public func registryURL(scope: String?) -> String? {
-        guard let key = try? Self.scopeKey(scope) else { return nil }
-        return root["registries"]?[key]?["url"]?.stringValue
+        guard let key = try? Self.scopeKey(scope), let registries = root["registries"]?.objectValue else { return nil }
+        let resolved = Self.existingScopeKey(key, in: registries) ?? key
+        return registries[resolved]?["url"]?.stringValue
     }
 
     /// scope(`nil`=기본)에 레지스트리를 설정한다 — 다른 scope·미지 키(`supportsAvailability` 등)를 보존하고
     /// `url`만 갱신한다. URL은 절대 https origin, scope는 SE-0292 문법으로 검증한다(위반 시 throw).
     public mutating func setRegistry(scope: String?, url: String) throws {
         let validatedURL = try Self.validateRegistryURL(url)
-        let key = try Self.scopeKey(scope)
+        let requestedKey = try Self.scopeKey(scope)
         var registries = root["registries"]?.objectValue ?? [:]
+        // 기존(대소문자 무시) 키가 있으면 그 표기를 보존해 갱신한다 — SwiftPM이 쓴 `"Acme"` 옆에 `"acme"`가
+        // 중복 생기지 않도록(비파괴). 없으면 요청 표기 그대로 추가.
+        let key = Self.existingScopeKey(requestedKey, in: registries) ?? requestedKey
         var entry = registries[key]?.objectValue ?? [:]
         entry["url"] = .string(validatedURL)
         registries[key] = .object(entry)
@@ -60,26 +64,41 @@ public struct RegistriesConfiguration: Equatable, Sendable {
         if root["version"] == nil { root["version"] = .int(Self.currentVersion) }
     }
 
-    /// scope(`nil`=기본)의 레지스트리 항목을 제거한다(다른 scope·미지 키 보존). 없으면 no-op.
+    /// scope(`nil`=기본)의 레지스트리 항목을 제거한다(다른 scope·미지 키 보존). 기존 키는 대소문자 무시로 찾는다. 없으면 no-op.
     public mutating func removeRegistry(scope: String?) {
         guard let key = try? Self.scopeKey(scope), var registries = root["registries"]?.objectValue else { return }
-        registries[key] = nil
+        let resolved = Self.existingScopeKey(key, in: registries) ?? key
+        registries[resolved] = nil
         root["registries"] = .object(registries)
     }
 
-    /// scope(`nil`=기본) → registries 객체 키. 기본은 `[default]`, 그 외는 SE-0292 ``Scope`` 정규형(소문자).
+    /// scope(`nil`=기본) → registries 객체 키. 기본은 `[default]`. 그 외는 **원래 대소문자를 보존**한다 —
+    /// SwiftPM이 `swift package-registry set --scope Acme`로 키를 `"Acme"` 그대로 쓰므로, 소문자 정규화하면 기존
+    /// 키를 못 찾아 중복 키가 생긴다(비파괴 위반). 문법만 SE-0292 ``Scope``로 검증하고 raw(trim)를 키로 쓴다.
     static func scopeKey(_ scope: String?) throws -> String {
         guard let scope else { return defaultScopeKey }
-        do { return try Scope(scope).value } catch { throw ConfigurationError.invalidScope(scope) }
+        let trimmed = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        do { _ = try Scope(trimmed) } catch { throw ConfigurationError.invalidScope(scope) }
+        return trimmed
     }
 
-    /// 레지스트리 base URL 검증: 절대 **https origin**(scheme+host)만 허용. http·상대·userinfo 포함·malformed는 거부.
+    /// `registries` 객체에서 주어진 scope 키와 **대소문자 무시**로 일치하는 기존 키를 찾는다(있으면 그 키의 원래
+    /// 표기를 보존해 갱신·중복 방지). SE-0292 scope는 대소문자 무관하므로 안전하다.
+    static func existingScopeKey(_ key: String, in registries: [String: JSONValue]) -> String? {
+        registries.keys.first { $0.caseInsensitiveCompare(key) == .orderedSame }
+    }
+
+    /// 레지스트리 base URL 검증: 절대 **https** + host 필수. **자격증명·모호성 벡터 차단**(#56 P2): userinfo
+    /// (`user[:pass]@`)·**query**(`?token=…`)·**fragment**(`#…`)를 가지면 거부한다(커밋 대상 파일로 토큰이
+    /// 새지 않도록). **path는 허용**한다 — 실제 레지스트리 base URL은 경로를 포함한다(예: Artifactory
+    /// `https://host/artifactory/api/swift/`). http·상대·malformed도 거부.
     static func validateRegistryURL(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(), scheme == "https",
               let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil else {
+              url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else {
             throw ConfigurationError.invalidRegistryURL(raw)
         }
         return trimmed

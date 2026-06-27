@@ -69,14 +69,36 @@ public struct MirrorsConfiguration: Equatable, Sendable {
         root["object"] = .array(list)
     }
 
-    /// mirror 엔드포인트 검증: 비어 있지 않고 URL(scheme 포함) 또는 scp 형태(`user@host:path`)여야 한다.
-    /// (정밀 정규화는 setup 명령(#59/#60)의 책임 — 여기선 모델 단계의 최소 형식 검증만.)
+    /// mirror 엔드포인트 검증. SwiftPM `set-mirror`는 **URL 또는 식별자(identity)** 를 모두 받으므로 셋 다 허용한다:
+    /// (1) URL(`scheme://…`), (2) scp 형태(`user@host:path`), (3) 패키지 식별자(`swift-log`·`apple.swift-nio`).
+    /// **자격증명 누출 차단**(#56 P1): 토큰이 커밋 대상 파일로 새지 않도록 **userinfo**(`user[:pass]@`)·**query**(`?…`)·
+    /// **fragment**(`#…`)·공백을 가진 엔드포인트는 거부한다(정밀 정규화는 setup 명령(#59/#60)의 책임).
     static func validateEndpoint(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw ConfigurationError.invalidMirror(raw) }
-        let looksLikeURL = trimmed.contains("://")
-        let looksLikeSCP = trimmed.contains("@") && trimmed.contains(":")
-        guard looksLikeURL || looksLikeSCP else { throw ConfigurationError.invalidMirror(raw) }
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace),
+              !trimmed.contains("?"), !trimmed.contains("#") else {
+            throw ConfigurationError.invalidMirror(raw)   // 공백·query·fragment(토큰 벡터) 거부
+        }
+        if trimmed.contains("://") {
+            // URL 형식: host 필수, userinfo(자격증명) 금지.
+            guard let url = URL(string: trimmed), let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil else {
+                throw ConfigurationError.invalidMirror(raw)
+            }
+            return trimmed
+        }
+        if let at = trimmed.firstIndex(of: "@") {
+            // scp 형식 `user@host:path`: `@` 앞(user)에 `:`가 있으면 `user:pass@`(비밀번호)로 보고 거부, `:`(host:path) 필요.
+            guard !trimmed[trimmed.startIndex..<at].contains(":"),
+                  trimmed[trimmed.index(after: at)...].contains(":") else {
+                throw ConfigurationError.invalidMirror(raw)
+            }
+            return trimmed
+        }
+        // 패키지 식별자(scheme·`@` 없음): scope.name 류의 식별자 문자만 허용(`/` 등 경로 문자 불가 → URL 오인 방지).
+        guard trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" }) else {
+            throw ConfigurationError.invalidMirror(raw)
+        }
         return trimmed
     }
 }
