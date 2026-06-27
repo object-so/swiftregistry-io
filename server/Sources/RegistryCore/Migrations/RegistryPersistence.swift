@@ -22,6 +22,8 @@ public enum RegistryPersistence {
             AddPasswordHashToUser(),
             AddTokenUsageColumns(),
             AddAuditEventIP(),
+            // #50: packages.visibility 컬럼(기존 행 public 백필 → 신규 private 기본; 컬럼 추가만이라 FK 순서 무관).
+            AddPackageVisibility(),
             // tokens.scopes CHECK를 Phase 4 세분 스코프(package:*/org:*)까지 허용하도록 확장(CreateToken 뒤).
             WidenTokenScopeCheck(),
             // 대시보드 로그인 세션(users를 FK 참조하므로 CreateUser 뒤).

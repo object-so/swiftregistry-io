@@ -78,7 +78,9 @@ public enum DemoSeed {
             .first() {
             return existing
         }
-        let model = Package(scopeID: scopeID, name: name)
+        // 데모 패키지는 명시적으로 **public** — 신규 Package 기본은 private(fail-safe)이므로, 지정하지 않으면
+        // 데모가 익명 read에서 404가 된다(#50 read 인증 강제 도입).
+        let model = Package(scopeID: scopeID, name: name, visibility: .public)
         try await model.create(on: db)
         return model
     }

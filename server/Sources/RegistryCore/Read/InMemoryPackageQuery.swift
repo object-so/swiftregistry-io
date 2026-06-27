@@ -14,12 +14,19 @@ public struct InMemoryPackageQuery: PackageQuery {
         /// ``RepositoryURL/canonical`` 정규형(역방향 조회 키).
         public let canonicalURL: String
         public let releases: [ReleaseFixture]
+        /// 공개 범위. 기본 **public** — 기존 픽스처가 익명 read 가능하도록(테스트 회귀 방지).
+        public let visibility: PackageVisibility
+        /// 소유 조직 id(read 인가 predicate에 넘겨 private 멤버십 판정에 쓴다). public 픽스처엔 무의미(기본 임의값).
+        public let ownerOrganizationID: UUID
 
-        public init(scope: String, name: String, canonicalURL: String, releases: [ReleaseFixture]) {
+        public init(scope: String, name: String, canonicalURL: String, releases: [ReleaseFixture],
+                    visibility: PackageVisibility = .public, ownerOrganizationID: UUID = UUID()) {
             self.scope = scope
             self.name = name
             self.canonicalURL = canonicalURL
             self.releases = releases
+            self.visibility = visibility
+            self.ownerOrganizationID = ownerOrganizationID
         }
     }
 
