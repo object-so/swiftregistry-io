@@ -96,7 +96,9 @@ struct PublishController: RouteCollection {
                 checksum: checksum,
                 byteSize: archiveBytes.count,
                 storageKey: storageKey,
-                manifests: manifests
+                manifests: manifests,
+                // 신규 패키지의 공개 범위(기존 패키지 재발행 시 영속 계층이 무시). 미지정/미지의 값 → private(fail-safe).
+                visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility"))
             ))
         } catch let error as PublishStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -120,6 +122,15 @@ struct PublishController: RouteCollection {
     }
 
     // MARK: - Helpers
+
+    /// `X-Swift-Registry-Visibility` 헤더 → ``PackageVisibility``. 미지정/공백/미지의 값은 **`.private`**(fail-safe)로
+    /// 매핑한다 — 신규 패키지는 보수적으로 비공개로 만들고, 공개는 발행자가 `public`을 명시할 때만 한다.
+    static func visibility(_ raw: String?) -> PackageVisibility {
+        guard let value = raw?.trimmingCharacters(in: .whitespaces).lowercased(), !value.isEmpty else {
+            return .private
+        }
+        return PackageVisibility(rawValue: value) ?? .private
+    }
 
     /// 경로 `{scope}/{name}/{version}`를 검증된 값 타입으로 파싱한다(형식 위반 → 400).
     static func coordinates(_ req: Request) throws -> PublishCoordinates {

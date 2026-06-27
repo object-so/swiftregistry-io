@@ -60,6 +60,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let byteSize = input.byteSize
         let storageKey = input.storageKey
         let manifests = input.manifests
+        let visibility = input.visibility
 
         try await database.transaction { tx in
             // 1. scope: 인가 후 기존 사용 또는 생성.
@@ -83,7 +84,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 .filter(\.$name == coordinates.name.value).first() {
                 package = existing
             } else {
-                let created = Package(scopeID: scopeID, name: coordinates.name)
+                // 신규 패키지만 발행 요청의 visibility로 만든다(기존 패키지는 위 분기에서 그대로 보존).
+                let created = Package(scopeID: scopeID, name: coordinates.name, visibility: visibility)
                 try await created.create(on: tx)
                 package = created
             }

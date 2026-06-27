@@ -70,9 +70,13 @@ func routes(_ app: Application) throws {
     // 그래야 ContentNegotiationMiddleware가 API 버전을 검증하고 성공에 Content-Version을 스탬프한다.
     // healthz/readyz는 협상 밖(무의존) 라우트로 남긴다.
     let registry = RegistryRouting.group(app)
-    try registry.register(collection: PackageController())
-    try registry.register(collection: ManifestController())
-    try registry.register(collection: IdentifiersController())
+    // (#50) 읽기 라우트는 ReadIdentityMiddleware(요청 신원→private read 인가)와 ReadCachePolicyMiddleware
+    // (자격증명 제시 시 no-store)로 감싼다. 둘 다 **비-거부**라 public read는 그대로 익명 200을 받는다.
+    // 발행 라우트는 자체 AuthGuard(write)를 가지며 read 신원이 무관하므로 이 그룹 밖에 둔다.
+    let readRoutes = registry.grouped(ReadCachePolicyMiddleware(), ReadIdentityMiddleware())
+    try readRoutes.register(collection: PackageController())
+    try readRoutes.register(collection: ManifestController())
+    try readRoutes.register(collection: IdentifiersController())
     // SE-0391 발행: PUT /{scope}/{name}/{version}. 협상 그룹에 등록해 성공에 Content-Version을 스탬프하고,
     // GET(메타데이터)과 같은 경로지만 메서드로 구분된다. AuthGuard(write)는 컬렉션 boot에서 라우트별 적용.
     // 발행 스토어는 configurePublishStore(app)가 이미 설치했다(FluentPublishStore).

@@ -34,7 +34,7 @@ struct PackageController: RouteCollection {
 
         let result: ReleaseListResult
         do {
-            result = try await req.packageQuery.listReleases(scope: scope, name: name)
+            result = try await req.packageQuery.listReleases(scope: scope, name: name, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
             throw RegistryAbort(error, instance: req.url.path)
         }
@@ -92,13 +92,13 @@ struct PackageController: RouteCollection {
         // (2.0.0-rc.1.json → 2.0.0-rc.1, 1.0.0.json → 1.0.0).
         let detail: ReleaseDetail
         do {
-            detail = try await req.packageQuery.release(scope: scope, name: name, version: rawVersion)
+            detail = try await req.packageQuery.release(scope: scope, name: name, version: rawVersion, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
             guard rawVersion.hasSuffix(".json"), error == .invalidVersion || error == .versionNotFound else {
                 throw RegistryAbort(error, instance: req.url.path)
             }
             do {
-                detail = try await req.packageQuery.release(scope: scope, name: name, version: String(rawVersion.dropLast(".json".count)))
+                detail = try await req.packageQuery.release(scope: scope, name: name, version: String(rawVersion.dropLast(".json".count)), authorization: req.readAuthorization)
             } catch let retryError as RegistryReadError {
                 throw RegistryAbort(retryError, instance: req.url.path)
             }
@@ -169,7 +169,7 @@ struct PackageController: RouteCollection {
         // 1) yank 단락: 스트리밍 전에 410(메타데이터/매니페스트와 동일 규약, release()의 isYanked).
         let detail: ReleaseDetail
         do {
-            detail = try await req.packageQuery.release(scope: scope, name: name, version: version)
+            detail = try await req.packageQuery.release(scope: scope, name: name, version: version, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
             throw RegistryAbort(error, instance: req.url.path)       // .packageNotFound/.versionNotFound → 404
         }
@@ -180,7 +180,7 @@ struct PackageController: RouteCollection {
         // 2) 다운로드 디스크립터(storageKey/checksum/byteSize) — 와이어 비노출. 아티팩트 행 부재 → 404.
         let descriptor: SourceArchiveDescriptor
         do {
-            descriptor = try await req.packageQuery.sourceArchive(scope: scope, name: name, version: version)
+            descriptor = try await req.packageQuery.sourceArchive(scope: scope, name: name, version: version, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
             throw RegistryAbort(error, instance: req.url.path)       // .artifactNotFound → 404
         }

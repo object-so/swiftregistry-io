@@ -20,7 +20,7 @@ struct IdentifiersController: RouteCollection {
 
         let result: IdentifiersResult
         do {
-            result = try await req.packageQuery.findIdentifiers(url: url)
+            result = try await req.packageQuery.findIdentifiers(url: url, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
             throw RegistryAbort(error, instance: req.url.path)   // .invalidURL → 400, .identifierNotFound → 404
         }

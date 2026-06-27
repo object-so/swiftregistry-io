@@ -14,10 +14,10 @@ public struct FluentPackageQuery: PackageQuery {
 
     // MARK: listReleases
 
-    public func listReleases(scope rawScope: String, name rawName: String) async throws -> ReleaseListResult {
+    public func listReleases(scope rawScope: String, name rawName: String, authorization: ReadAuthorization) async throws -> ReleaseListResult {
         let scope = try ReadParse.scope(rawScope)
         let name = try ReadParse.name(rawName)
-        let package = try await findPackage(scope: scope, name: name)
+        let package = try await findPackage(scope: scope, name: name, authorization: authorization)
 
         // version은 문자열 저장이라 DB ORDER BY는 lexical(precedence와 불일치) — SemanticVersion으로 정렬.
         let rows = try await Release.query(on: database)
@@ -33,11 +33,11 @@ public struct FluentPackageQuery: PackageQuery {
 
     // MARK: release
 
-    public func release(scope rawScope: String, name rawName: String, version rawVersion: String) async throws -> ReleaseDetail {
+    public func release(scope rawScope: String, name rawName: String, version rawVersion: String, authorization: ReadAuthorization) async throws -> ReleaseDetail {
         let scope = try ReadParse.scope(rawScope)
         let name = try ReadParse.name(rawName)
         let version = try ReadParse.version(rawVersion)
-        let package = try await findPackage(scope: scope, name: name)
+        let package = try await findPackage(scope: scope, name: name, authorization: authorization)
         let packageID = try package.requireID()
 
         // 전체 릴리스를 한 번에 가져와 형제 정렬·latest를 도출하고, 요청 버전을 그 안에서 찾는다.
@@ -77,11 +77,11 @@ public struct FluentPackageQuery: PackageQuery {
 
     // MARK: manifests
 
-    public func manifests(scope rawScope: String, name rawName: String, version rawVersion: String) async throws -> ManifestSet {
+    public func manifests(scope rawScope: String, name rawName: String, version rawVersion: String, authorization: ReadAuthorization) async throws -> ManifestSet {
         let scope = try ReadParse.scope(rawScope)
         let name = try ReadParse.name(rawName)
         let version = try ReadParse.version(rawVersion)
-        let package = try await findPackage(scope: scope, name: name)
+        let package = try await findPackage(scope: scope, name: name, authorization: authorization)
         let release = try await findRelease(packageID: try package.requireID(), version: version)
 
         let docs = try await ManifestDocument.query(on: database).filter(\.$release.$id == release.requireID()).all()
@@ -105,11 +105,11 @@ public struct FluentPackageQuery: PackageQuery {
 
     // MARK: sourceArchive (§4.4 다운로드 디스크립터 — storageKey 포함, 와이어 비노출)
 
-    public func sourceArchive(scope rawScope: String, name rawName: String, version rawVersion: String) async throws -> SourceArchiveDescriptor {
+    public func sourceArchive(scope rawScope: String, name rawName: String, version rawVersion: String, authorization: ReadAuthorization) async throws -> SourceArchiveDescriptor {
         let scope = try ReadParse.scope(rawScope)
         let name = try ReadParse.name(rawName)
         let version = try ReadParse.version(rawVersion)
-        let package = try await findPackage(scope: scope, name: name)
+        let package = try await findPackage(scope: scope, name: name, authorization: authorization)
         let release = try await findRelease(packageID: try package.requireID(), version: version)
         guard let archive = try await Artifact.query(on: database)
             .filter(\.$release.$id == release.requireID())
@@ -122,7 +122,7 @@ public struct FluentPackageQuery: PackageQuery {
 
     // MARK: findIdentifiers (reverse lookup)
 
-    public func findIdentifiers(url raw: String) async throws -> IdentifiersResult {
+    public func findIdentifiers(url raw: String, authorization: ReadAuthorization) async throws -> IdentifiersResult {
         // 2차 정규화기 도입 금지: RepositoryURL(raw).canonical로 exact match. 파싱 실패 → invalidURL.
         let canonical: String
         do {
@@ -138,7 +138,9 @@ public struct FluentPackageQuery: PackageQuery {
         guard let package = try await Package.query(on: database)
             .filter(\.$id == mapping.$package.id)
             .with(\.$scope)
-            .first() else {
+            .first(),
+              authorization.isAllowed(package.visibility, package.scope.$organization.id) else {
+            // 미인가 private은 매핑 부재와 동일한 404(.identifierNotFound) — 존재/소유 노출 방지.
             throw RegistryReadError.identifierNotFound
         }
         let id = PackageIdentifier(scope: try Scope(package.scope.name), name: try PackageName(package.name))
@@ -147,14 +149,16 @@ public struct FluentPackageQuery: PackageQuery {
 
     // MARK: - helpers (parse 매핑은 ``ReadParse`` 공유)
 
-    private func findPackage(scope: Scope, name: PackageName) async throws -> Package {
+    private func findPackage(scope: Scope, name: PackageName, authorization: ReadAuthorization) async throws -> Package {
         guard let scopeRow = try await PackageScope.query(on: database).filter(\.$name == scope.value).first() else {
             throw RegistryReadError.packageNotFound
         }
         guard let package = try await Package.query(on: database)
             .filter(\.$scope.$id == scopeRow.requireID())
             .filter(\.$name == name.value)
-            .first() else {
+            .first(),
+              authorization.isAllowed(package.visibility, scopeRow.$organization.id) else {
+            // 미인가 private은 부재와 동일한 404(.packageNotFound) — 존재 노출 방지(anti-enumeration).
             throw RegistryReadError.packageNotFound
         }
         return package

@@ -14,12 +14,19 @@ public struct InMemoryPackageQuery: PackageQuery {
         /// ``RepositoryURL/canonical`` 정규형(역방향 조회 키).
         public let canonicalURL: String
         public let releases: [ReleaseFixture]
+        /// 공개 범위. 기본 **public** — 기존 픽스처가 익명 read 가능하도록(테스트 회귀 방지).
+        public let visibility: PackageVisibility
+        /// 소유 조직 id(read 인가 predicate에 넘겨 private 멤버십 판정에 쓴다). public 픽스처엔 무의미(기본 임의값).
+        public let ownerOrganizationID: UUID
 
-        public init(scope: String, name: String, canonicalURL: String, releases: [ReleaseFixture]) {
+        public init(scope: String, name: String, canonicalURL: String, releases: [ReleaseFixture],
+                    visibility: PackageVisibility = .public, ownerOrganizationID: UUID = UUID()) {
             self.scope = scope
             self.name = name
             self.canonicalURL = canonicalURL
             self.releases = releases
+            self.visibility = visibility
+            self.ownerOrganizationID = ownerOrganizationID
         }
     }
 
@@ -63,19 +70,19 @@ public struct InMemoryPackageQuery: PackageQuery {
     private let packages: [PackageFixture]
     public init(packages: [PackageFixture]) { self.packages = packages }
 
-    public func listReleases(scope: String, name: String) async throws -> ReleaseListResult {
+    public func listReleases(scope: String, name: String, authorization: ReadAuthorization) async throws -> ReleaseListResult {
         let scope = try ReadParse.scope(scope)
         let name = try ReadParse.name(name)
-        let package = try locate(scope, name)
+        let package = try locate(scope, name, authorization)
         let items = try sortedItems(package)
         return ReleaseListResult(scope: scope.value, name: name.value, releases: items, latestVersion: ReleaseOrdering.selectLatest(items))
     }
 
-    public func release(scope: String, name: String, version: String) async throws -> ReleaseDetail {
+    public func release(scope: String, name: String, version: String, authorization: ReadAuthorization) async throws -> ReleaseDetail {
         let scope = try ReadParse.scope(scope)
         let name = try ReadParse.name(name)
         let version = try ReadParse.version(version)
-        let package = try locate(scope, name)
+        let package = try locate(scope, name, authorization)
         let items = try sortedItems(package)
         guard let match = items.first(where: { $0.version == version }) else { throw RegistryReadError.versionNotFound }
 
@@ -92,11 +99,11 @@ public struct InMemoryPackageQuery: PackageQuery {
         )
     }
 
-    public func manifests(scope: String, name: String, version: String) async throws -> ManifestSet {
+    public func manifests(scope: String, name: String, version: String, authorization: ReadAuthorization) async throws -> ManifestSet {
         let scope = try ReadParse.scope(scope)
         let name = try ReadParse.name(name)
         let version = try ReadParse.version(version)
-        let package = try locate(scope, name)
+        let package = try locate(scope, name, authorization)
         let fixture = try release(in: package, version: version)
         guard let defaultDoc = fixture.manifests.first(where: { $0.swiftToolsVersion == nil }) else {
             throw RegistryReadError.manifestNotFound
@@ -114,11 +121,11 @@ public struct InMemoryPackageQuery: PackageQuery {
         )
     }
 
-    public func sourceArchive(scope: String, name: String, version: String) async throws -> SourceArchiveDescriptor {
+    public func sourceArchive(scope: String, name: String, version: String, authorization: ReadAuthorization) async throws -> SourceArchiveDescriptor {
         let scope = try ReadParse.scope(scope)
         let name = try ReadParse.name(name)
         let version = try ReadParse.version(version)
-        let package = try locate(scope, name)
+        let package = try locate(scope, name, authorization)
         let fixture = try release(in: package, version: version)   // throws .versionNotFound
         guard let digest = fixture.sourceArchive, let storageKey = fixture.sourceArchiveStorageKey else {
             throw RegistryReadError.artifactNotFound
@@ -126,10 +133,12 @@ public struct InMemoryPackageQuery: PackageQuery {
         return SourceArchiveDescriptor(storageKey: storageKey, checksum: digest.sha256Hex, byteSize: digest.byteSize)
     }
 
-    public func findIdentifiers(url: String) async throws -> IdentifiersResult {
+    public func findIdentifiers(url: String, authorization: ReadAuthorization) async throws -> IdentifiersResult {
         let canonical: String
         do { canonical = try RepositoryURL(url).canonical } catch { throw RegistryReadError.invalidURL }
-        guard let package = packages.first(where: { $0.canonicalURL == canonical }) else {
+        guard let package = packages.first(where: { $0.canonicalURL == canonical }),
+              authorization.isAllowed(package.visibility, package.ownerOrganizationID) else {
+            // 미인가 private은 매핑 부재와 동일한 404(.identifierNotFound) — 존재/소유 노출 방지.
             throw RegistryReadError.identifierNotFound
         }
         return IdentifiersResult(identifiers: [PackageIdentifier(scope: try Scope(package.scope), name: try PackageName(package.name))])
@@ -137,8 +146,10 @@ public struct InMemoryPackageQuery: PackageQuery {
 
     // MARK: - helpers
 
-    private func locate(_ scope: Scope, _ name: PackageName) throws -> PackageFixture {
-        guard let package = packages.first(where: { $0.scope == scope.value && $0.name == name.value }) else {
+    private func locate(_ scope: Scope, _ name: PackageName, _ authorization: ReadAuthorization) throws -> PackageFixture {
+        guard let package = packages.first(where: { $0.scope == scope.value && $0.name == name.value }),
+              authorization.isAllowed(package.visibility, package.ownerOrganizationID) else {
+            // 미인가 private은 부재와 동일한 404(.packageNotFound) — 존재 노출 방지(anti-enumeration).
             throw RegistryReadError.packageNotFound
         }
         return package
