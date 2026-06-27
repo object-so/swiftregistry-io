@@ -24,6 +24,22 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
 - 매핑: 잘못된 scope/name/version → **400**, 패키지/버전/아티팩트 부재 → **404**, yanked → **410**,
   미지원 API 버전 → 415, q=0/비호환 표현 → 406, url 누락 → 400.
 
+## 인증 / private read (#50)
+
+- read 경로는 **기본 공개·인증 선택**이다. `ReadIdentityMiddleware`(비-거부)가 `Authorization`을 해석한다 —
+  SE-0378의 **Bearer**(`Bearer <token>`)와 **Basic**(토큰 기반이라 password를 토큰으로, username 무시)을 모두
+  받는다. 토큰이 소유 org의 `package:read`를 부여하면 그 org의 private를 읽을 수 있다.
+- **비-거부**: 토큰 부재/무효/만료/폐기는 401이 아니라 익명으로 강등한다(public은 정상 200). private 패키지는
+  미인가 시 **부재와 동일한 404**(anti-enumeration) — `findPackage`/`findIdentifiers` chokepoint에서
+  `ReadAuthorization` predicate로 가린다.
+- 세션 쿠키 경로는 두지 않는다 — 배포 분리(`app.`/`registry.` 호스트)에서 host-only `swr_session`은 레지스트리
+  호스트로 전송되지 않아 무력하다. SwiftPM 클라이언트는 `Authorization` 토큰을 쓴다(웹 대시보드 private read는 후속).
+- **캐시(`ReadCachePolicyMiddleware` + `ProblemErrorMiddleware`)**: read 인가는 `Authorization`에 종속되므로
+  **모든** read 응답(성공/에러)에 `Vary: Authorization`을 단다(자격증명별 캐시 키링 — 익명 private 404가 토큰
+  요청에 재생되는 누출 방지). 자격증명을 제시한 응답은 `Cache-Control: private, no-store`로 덮어쓴다. 정책은
+  `req.readCachePolicy`로 적재해 에러 경로(throw → 전역 problem 렌더)에서도 동일 적용한다.
+- 아래 §들의 `Cache-Control: public, max-age=60`은 **익명** 응답 기준이다(자격증명 제시 시 위 규칙으로 no-store).
+
 ## §4.1 목록
 
 - `releases`는 **버전 문자열을 키**로 하는 객체이며 값은 `{url, problem?}`. **yanked 릴리스도 목록에
