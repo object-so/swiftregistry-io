@@ -146,14 +146,36 @@ public enum RegistryDoctor {
                                             detail: "type은 \"token\" 또는 \"basic\"이어야 합니다 — 누락·기타 값이면 SwiftPM 로드 실패(토큰 값은 netrc/keychain)."))
                 return
             }
+            // loginAPIPath(선택)는 문자열이어야 — 숫자/배열 등이면 SwiftPM이 String으로 decode하다 실패한다.
+            if let loginPath = entry["loginAPIPath"], loginPath != .null, loginPath.stringValue == nil {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)authentication '\(host)'의 loginAPIPath가 문자열이 아닙니다",
+                                            detail: "loginAPIPath는 문자열이어야 합니다 — 다른 타입이면 SwiftPM 파일 로드 실패."))
+                return
+            }
         }
         // ③b 선택 상위 필드 타입: `security`는 객체(struct), `replaceScmWithRegistry`는 불리언이어야 한다 — 타입이
         //    틀리면(`security: []`·`replaceScmWithRegistry: "yes"`) SwiftPM decode 실패. 존재할 때만 타입을 본다.
-        //    (security 내부 서명 설정의 깊은 검증은 doctor 범위 밖 — ponytail: 상위 타입만, 내부는 SwiftPM/setup 소관.)
-        if let security = configuration.root["security"], security != .null, security.objectValue == nil {
-            items.append(DiagnosticItem(severity: .error, title: "\(prefix)security 필드가 객체가 아닙니다",
-                                        detail: "\(configurationPath): `security`는 JSON 객체여야 합니다 — 다른 타입이면 SwiftPM 로드 실패."))
-            return
+        if let security = configuration.root["security"], security != .null {
+            guard let securityObject = security.objectValue else {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)security 필드가 객체가 아닙니다",
+                                            detail: "\(configurationPath): `security`는 JSON 객체여야 합니다 — 다른 타입이면 SwiftPM 로드 실패."))
+                return
+            }
+            // security의 알려진 직접 하위(default·registryOverrides·scopeOverrides·packageOverrides)는 **모두 객체**다(소스 확인).
+            // 하나라도 비-객체면(예: `security.default: []`) SwiftPM decode 실패 → 오류.
+            for subKey in securityObject.keys.sorted()
+            where securityObject[subKey] != .null && securityObject[subKey]?.objectValue == nil {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)security.\(subKey)가 객체가 아닙니다",
+                                            detail: "SwiftPM은 security의 \(subKey)를 객체로 decode합니다 — 다른 타입이면 파일 로드 실패."))
+                return
+            }
+            // 구조(1단계 타입)는 검증했으나, 서명 정책의 깊은 의미(onUnsigned 등 enum 값·scopeOverrides 키)는 doctor가
+            // 검증하지 않는다 — SwiftPM 버전별 서명 스키마를 재구현하는 건 doctor 범위 밖(ponytail: 구조만, 의미는 SwiftPM).
+            // 따라서 비어있지 않은 security는 'OK'로 단정하지 않고 **미검증**을 경고로 알린다(거짓 clean 방지).
+            if !securityObject.isEmpty {
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)security 서명 정책은 doctor가 완전히 검증하지 않습니다",
+                                            detail: "구조(타입)는 확인했으나 서명 정책의 세부(onUnsigned 등)는 미검증입니다 — `swift package` 명령으로 확인하세요."))
+            }
         }
         if let replace = configuration.root["replaceScmWithRegistry"], replace != .null, !isBool(replace) {
             items.append(DiagnosticItem(severity: .error, title: "\(prefix)replaceScmWithRegistry가 불리언이 아닙니다",
@@ -169,6 +191,13 @@ public enum RegistryDoctor {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)레지스트리가 설정되지 않았습니다",
                                         detail: "기본·scope 레지스트리가 없어 SwiftPM이 소스 컨트롤(GitHub 등)로 fallback합니다 — `swiftregistry setup`."))
         } else {
+            // case-insensitive 중복 비-기본 scope 키(예: `Acme`/`acme`)는 SE-0292 scope가 대소문자 무관이라 SwiftPM이
+            // 하나만 적용한다 → 모호. 둘 다 OK로 보고하지 않고 경고로 surface한다(출력과 실제 적용이 달라질 수 있으므로).
+            let nonDefaultKeys = registries.keys.filter { $0 != RegistriesConfiguration.defaultScopeKey }
+            for (_, group) in Dictionary(grouping: nonDefaultKeys, by: { $0.lowercased() }).sorted(by: { $0.key < $1.key }) where group.count > 1 {
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)대소문자만 다른 중복 scope 키가 있습니다",
+                                            detail: "\(group.sorted().joined(separator: ", ")) — SE-0292 scope는 대소문자 무관이라 SwiftPM이 하나만 적용합니다(모호). 하나로 합치세요."))
+            }
             for key in registries.keys.sorted() {
                 let isDefault = key == RegistriesConfiguration.defaultScopeKey
                 let label = isDefault ? "기본 레지스트리" : "scope '\(key)' 레지스트리"
@@ -187,6 +216,12 @@ public enum RegistryDoctor {
                 guard let rawURL = entry["url"]?.stringValue, !rawURL.isEmpty else {
                     items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label)에 url이 없습니다",
                                                 detail: "SwiftPM은 각 레지스트리 항목에 url을 요구합니다 — 누락이면 파일 로드 실패."))
+                    continue
+                }
+                // supportsAvailability(선택)는 불리언이어야 — 문자열 등이면 SwiftPM이 Bool로 decode하다 실패한다.
+                if let availability = entry["supportsAvailability"], availability != .null, !isBool(availability) {
+                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label)의 supportsAvailability가 불리언이 아닙니다",
+                                                detail: "SwiftPM은 supportsAvailability를 true/false로 읽습니다 — 다른 타입이면 파일 로드 실패."))
                     continue
                 }
                 if let validated = try? RegistriesConfiguration.validateRegistryURL(rawURL) {

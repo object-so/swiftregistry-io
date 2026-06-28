@@ -214,6 +214,49 @@ struct RegistryDoctorTests {
         #expect(!report.items.contains { $0.severity == .warning && $0.title.contains("인증") }, "정규화로 인증 매칭 → 거짓 경고 금지")
     }
 
+    @Test("loginAPIPath가 문자열이 아니면 오류로 진단한다(R5-1)")
+    func diagnosesMalformedLoginAPIPath() {
+        // type은 valid지만 loginAPIPath가 숫자 → SwiftPM은 String으로 decode하다 실패.
+        let config = "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{\"reg.example.com\":{\"type\":\"token\",\"loginAPIPath\":123}},\"version\":1}"
+        let stub = packageStub(config: config)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("loginAPIPath가 문자열이 아닙니다") })
+    }
+
+    @Test("supportsAvailability가 불리언이 아니면 오류로 진단한다(R5-2)")
+    func diagnosesMalformedSupportsAvailability() {
+        // url은 valid지만 supportsAvailability가 문자열 → SwiftPM은 Bool로 decode하다 실패.
+        let config = "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\",\"supportsAvailability\":\"false\"}},\"authentication\":{},\"version\":1}"
+        let stub = packageStub(config: config)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("supportsAvailability가 불리언이 아닙니다") })
+    }
+
+    @Test("security 직접 하위가 객체가 아니면 오류, 유효 security는 미검증 경고(R5-3)")
+    func diagnosesSecuritySubkeys() {
+        // security.default가 배열 → SwiftPM decode 실패 → 오류.
+        let bad = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"default\":[]},\"version\":1}")
+        let badReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: bad, io: bad)
+        #expect(badReport.hasError)
+        #expect(badReport.items.contains { $0.severity == .error && $0.title.contains("security.default가 객체가 아닙니다") })
+        // 구조가 유효한 security는 오류 없이, 깊은 서명 정책 미검증을 경고로 알린다(거짓 clean 금지).
+        let ok = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"default\":{}},\"version\":1}")
+        let okReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: ok, io: ok)
+        #expect(!okReport.hasError)
+        #expect(okReport.items.contains { $0.severity == .warning && $0.title.contains("security 서명 정책은 doctor가 완전히 검증하지 않습니다") })
+    }
+
+    @Test("대소문자만 다른 중복 scope 키는 모호로 경고한다(R5-4)")
+    func diagnosesCaseInsensitiveDuplicateScopes() {
+        // Acme/acme가 서로 다른 URL → SwiftPM은 하나만 적용(모호) → 경고.
+        let config = "{\"registries\":{\"Acme\":{\"url\":\"https://a.example.com\"},\"acme\":{\"url\":\"https://b.example.com\"}},\"authentication\":{},\"version\":1}"
+        let stub = packageStub(config: config)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("대소문자만 다른 중복 scope 키") && ($0.detail ?? "").contains("Acme") && ($0.detail ?? "").contains("acme") })
+    }
+
     @Test("mixed root에서 Package.swift 파일을 직접 지정해도 Xcode 위치를 진단한다(R4-3)")
     func diagnosesMixedRootViaPackageSwiftFilePath() {
         // `doctor --path /mix/Package.swift` — 파일 직접 지정. detection.root(/mix)로 sibling workspace를 찾아야 한다.
