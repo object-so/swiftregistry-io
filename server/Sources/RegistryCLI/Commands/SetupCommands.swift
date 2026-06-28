@@ -1,0 +1,92 @@
+import ArgumentParser
+import Foundation
+import RegistryCore
+
+/// `setup`·`setup package`가 공유하는 옵션(#59). base URL은 필수, scope는 반복 가능, `--dry-run`은 미적용 미리보기.
+struct SetupOptions: ParsableArguments {
+    @ArgumentParser.Option(name: [.customLong("path")], help: "대상 프로젝트 경로(기본: 현재 디렉터리).")
+    var path: String = FileManager.default.currentDirectoryPath
+
+    @ArgumentParser.Option(name: [.customLong("url"), .customShort("u")], help: "레지스트리 base URL(절대 https).")
+    var url: String
+
+    @ArgumentParser.Option(name: [.customLong("scope")],
+                           help: "이 scope를 레지스트리에 매핑한다(반복 가능). 생략하면 기본 레지스트리로 설정.")
+    var scopes: [String] = []
+
+    @ArgumentParser.Flag(name: [.customLong("dry-run")], help: "변경을 적용하지 않고 계획만 출력한다.")
+    var dryRun: Bool = false
+}
+
+/// `swiftregistry setup` — 프로젝트 종류를 탐지해 적절히 분기한다(SwiftPM은 즉시 구성, Xcode는 `setup xcode`로 안내).
+/// `swiftregistry setup package`(하위 명령)는 SwiftPM 패키지를 명시적으로 구성한다.
+struct Setup: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "setup",
+        abstract: "프로젝트 종류를 탐지해 레지스트리를 구성한다(SwiftPM 즉시 / Xcode는 setup xcode).",
+        subcommands: [SetupPackage.self]
+    )
+
+    @OptionGroup var options: SetupOptions
+
+    func run() throws {
+        let detection = try ProjectDetector.detect(at: options.path, fileSystem: FileManagerProjectFileSystem())
+        switch detection.kind {
+        case .swiftPackage:
+            try SetupRunner.runPackage(root: detection.root, options: options)
+        case .xcodeWorkspace, .xcodeProjectOnly:
+            FileHandle.standardError.write(Data(
+                "Xcode 프로젝트가 감지되었습니다 — 'swiftregistry setup xcode'로 구성하세요(#60).\n".utf8))
+            throw ExitCode.failure
+        case .unknown:
+            FileHandle.standardError.write(Data(
+                "SwiftPM(Package.swift)·Xcode 프로젝트를 찾지 못했습니다: '\(options.path)'.\n".utf8))
+            throw ExitCode.failure
+        }
+    }
+}
+
+/// `swiftregistry setup package` — SwiftPM 패키지(Package.swift)에 레지스트리를 구성한다.
+struct SetupPackage: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "package",
+        abstract: "SwiftPM 패키지(Package.swift)에 레지스트리를 구성한다(registries.json)."
+    )
+
+    @OptionGroup var options: SetupOptions
+
+    func run() throws {
+        let detection = try ProjectDetector.detect(at: options.path, fileSystem: FileManagerProjectFileSystem())
+        guard detection.kind == .swiftPackage else {
+            FileHandle.standardError.write(Data(
+                "SwiftPM 패키지가 아닙니다(Package.swift 없음): '\(options.path)'.\n".utf8))
+            throw ExitCode.failure
+        }
+        try SetupRunner.runPackage(root: detection.root, options: options)
+    }
+}
+
+/// setup 계열의 공통 실행: 계획 산출 → dry-run이면 요약·diff 출력만, 아니면 안전장치 경유 적용.
+enum SetupRunner {
+    static func runPackage(root: String, options: SetupOptions) throws {
+        let io = FileManagerFileSafetyIO()
+        let plan = try RegistrySetup.planPackage(
+            root: root, registryURL: options.url, scopes: options.scopes, now: Date(), io: io)
+
+        print(options.dryRun ? "[dry-run] 적용하지 않고 계획만 출력합니다." : "SwiftPM 패키지에 레지스트리를 구성합니다.")
+        for line in plan.summary { print("  - \(line)") }
+        if !plan.registries.diff.isEmpty {
+            print("  변경 미리보기(registries.json):")
+            for diffLine in plan.registries.diff.split(separator: "\n", omittingEmptySubsequences: false) {
+                print("    \(diffLine)")
+            }
+        }
+
+        if options.dryRun {
+            print("[dry-run] 디스크를 변경하지 않았습니다.")
+            return
+        }
+        try FileSafety.apply(plan.registries, io: io)
+        print("완료: \(plan.registries.path)")
+    }
+}

@@ -31,6 +31,52 @@ final class RegistryCLITests: XCTestCase {
         XCTAssertTrue(output.contains("login"))
     }
 
+    /// `setup package`가 SwiftPM 패키지에 registries.json을 안전하게 생성하고, `--dry-run`은 디스크를 바꾸지 않으며,
+    /// `setup`이 SwiftPM을 자동 탐지해 package로 분기함을 빌드된 바이너리 서브프로세스로 검증한다(#59 통합 테스트).
+    func testSetupPackageCreatesRegistriesConfig() throws {
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory.appendingPathComponent("sr-setup-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        // SwiftPM 패키지 픽스처.
+        fileManager.createFile(atPath: directory.appendingPathComponent("Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\n".utf8))
+        let configPath = directory.appendingPathComponent(".swiftpm/configuration/registries.json").path
+
+        // dry-run: 계획만 출력하고 파일을 만들지 않는다.
+        let dryRun = try runCLI(["setup", "package", "--path", directory.path, "--url", "https://reg.example.com", "--dry-run"])
+        XCTAssertEqual(dryRun.code, 0, dryRun.output)
+        XCTAssertTrue(dryRun.output.contains("dry-run"), dryRun.output)
+        XCTAssertFalse(fileManager.fileExists(atPath: configPath), "dry-run은 registries.json을 만들지 않아야 한다")
+
+        // 실제 적용: registries.json 생성 + base URL 포함 + 토큰 미기록.
+        let apply = try runCLI(["setup", "package", "--path", directory.path, "--url", "https://reg.example.com"])
+        XCTAssertEqual(apply.code, 0, apply.output)
+        XCTAssertTrue(fileManager.fileExists(atPath: configPath), "registries.json이 생성되어야 한다")
+        let contents = String(decoding: try Data(contentsOf: URL(fileURLWithPath: configPath)), as: UTF8.self)
+        XCTAssertTrue(contents.contains("https://reg.example.com"), contents)
+        XCTAssertFalse(contents.lowercased().contains("token"), "토큰은 파일에 기록되지 않아야 한다")
+
+        // setup 자동 탐지: SwiftPM → package 분기(이미 설정됐으므로 unchanged).
+        let auto = try runCLI(["setup", "--path", directory.path, "--url", "https://reg.example.com"])
+        XCTAssertEqual(auto.code, 0, auto.output)
+        XCTAssertTrue(auto.output.contains("완료") || auto.output.contains("변경 없음"), auto.output)
+    }
+
+    /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
+    private func runCLI(_ arguments: [String]) throws -> (output: String, code: Int32) {
+        let process = Process()
+        process.executableURL = Self.productsDirectory.appendingPathComponent("swiftregistry")
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (String(decoding: data, as: UTF8.self), process.terminationStatus)
+    }
+
     /// 빌드 산출물 디렉터리(`swiftregistry` 바이너리가 있는 곳). XCTest 표준 패턴.
     private static var productsDirectory: URL {
         #if os(macOS)

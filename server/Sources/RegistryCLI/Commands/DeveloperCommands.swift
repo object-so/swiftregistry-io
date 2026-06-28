@@ -9,15 +9,6 @@ private func stubNotImplemented(_ command: String, issue: String) throws -> Neve
     throw ExitCode.failure
 }
 
-/// `swiftregistry setup` — 프로젝트(SwiftPM/Xcode)가 레지스트리를 사용하도록 구성한다. 실제 구현은 #59/#60.
-struct Setup: ParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "setup",
-        abstract: "프로젝트(SwiftPM/Xcode)가 레지스트리를 사용하도록 구성한다(구현 예정)."
-    )
-    func run() throws { try stubNotImplemented("setup", issue: "#59/#60") }
-}
-
 /// `swiftregistry doctor` — 레지스트리 구성·경로를 진단한다. 실제 구현은 #61.
 struct Doctor: ParsableCommand {
     static let configuration = CommandConfiguration(
