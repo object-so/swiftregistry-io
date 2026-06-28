@@ -211,6 +211,11 @@ public enum FileSafety {
             // 배타 락으로 CAS+백업+쓰기를 직렬화해 동시 라이터 race를 닫는다. 락 안에서 CAS: plan 이후 다른 라이터가
             // 파일을 바꿨으면(현재 != plan이 본 내용) 덮어쓰지 않고 중단한다(그 변경을 백업·디스크 어디에도 없이 잃지 않게).
             try io.withExclusiveLock(plan.path) {
+                // 심볼릭 링크 재확인: plan 이후 대상이 (같은 내용의) 심볼릭 링크로 바뀌면 내용-CAS는 통과하지만 쓰기가
+                // 링크를 일반 파일로 대체해 dotfile 구성을 깬다 — 락 안에서 다시 검사해 그 경우도 거부한다.
+                guard !io.isSymlink(plan.path) else {
+                    throw FileSafetyError.symlinkNotSupported(plan.path)
+                }
                 guard io.readIfExists(plan.path) == plan.expectedExisting else {
                     throw FileSafetyError.concurrentModification(plan.path)
                 }

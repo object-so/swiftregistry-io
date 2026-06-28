@@ -202,6 +202,19 @@ struct FileSafetyTests {
         }
     }
 
+    @Test("심볼릭 링크 재확인: plan 이후 대상이 심볼릭 링크로 바뀌면 update를 거부한다(R6 TOCTOU)")
+    func updateRechecksSymlinkUnderLock() throws {
+        let io = StubIO(["/x/r.json": "A"])
+        let plan = try FileSafety.plan(path: "/x/r.json", newContents: "B", now: epoch, io: io)
+        #expect(plan.action == .update)
+        // plan 이후 대상이 (같은 내용의) 심볼릭 링크로 교체된 상황 — 내용-CAS는 통과하지만 거부되어야 한다.
+        io.symlinks.insert("/x/r.json")
+        #expect(throws: FileSafetyError.symlinkNotSupported("/x/r.json")) {
+            try FileSafety.apply(plan, io: io)
+        }
+        #expect(io.copies.isEmpty, "거부됐으므로 백업도 만들지 않음")
+    }
+
     @Test("실제 FileManager: 백업 보존 + 원자적 덮어쓰기")
     func integratesWithRealFileManager() throws {
         let fm = FileManager.default
