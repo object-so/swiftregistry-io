@@ -78,7 +78,19 @@ public struct MirrorsConfiguration: Equatable, Sendable {
     /// **fragment**(`#…`)·공백을 가진 엔드포인트는 거부한다(정밀 정규화는 setup 명령(#59/#60)의 책임).
     static func validateEndpoint(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace),
+        guard !trimmed.isEmpty else { throw ConfigurationError.invalidMirror(raw) }
+        // 로컬 파일시스템 경로 미러(SwiftPM `set-mirror --mirror /tmp/mirror`는 bare 경로를 그대로 mirrors.json에
+        // 쓴다): 절대/상대/홈 경로를 허용한다. 경로엔 자격증명 벡터(userinfo)가 없으므로 **공백 포함 경로도 허용**하되,
+        // 제어문자(C0 <0x20·DEL 0x7F·유니코드 줄바꿈 NEL/LS/PS)는 거부한다(파일명 부적합·로그 injection 안전).
+        // query/fragment는 경로 문자로서 허용. 공백은 허용(파일명에 합법).
+        if Self.isLocalPath(trimmed) {
+            guard !trimmed.contains(where: { $0.isNewline }),
+                  !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+                throw ConfigurationError.invalidMirror(raw)
+            }
+            return trimmed
+        }
+        guard !trimmed.contains(where: \.isWhitespace),
               !trimmed.contains("?"), !trimmed.contains("#") else {
             throw ConfigurationError.invalidMirror(raw)   // 공백·query·fragment(토큰 벡터) 거부
         }
@@ -124,5 +136,14 @@ public struct MirrorsConfiguration: Equatable, Sendable {
             throw ConfigurationError.invalidMirror(raw)
         }
         return trimmed
+    }
+
+    /// SwiftPM가 mirrors.json에 그대로 쓰는 **로컬 파일시스템 경로** 미러인지 판별(절대 `/`·상대 `./`·`../`·홈 `~/`,
+    /// 또는 `.`/`..`). scheme URL·scp형·식별자와 구분해 bare 경로를 허용하기 위함.
+    /// **`//`(scheme-relative/네트워크 경로)는 제외** — `//user:pw@host`가 로컬 경로로 오인돼 userinfo 가드를
+    /// 우회하면 자격증명이 커밋 대상 파일에 평문 저장된다. `//`는 URL/scp 분기로 내려보내 거부되게 한다.
+    private static func isLocalPath(_ s: String) -> Bool {
+        guard !s.hasPrefix("//") else { return false }
+        return s.hasPrefix("/") || s.hasPrefix("./") || s.hasPrefix("../") || s.hasPrefix("~/") || s == "." || s == ".."
     }
 }

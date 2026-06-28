@@ -126,11 +126,28 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
         case .notAnObject:
             return "구성 파일의 최상위가 JSON 객체가 아닙니다."
         case .invalidRegistryURL(let raw):
-            return "레지스트리 URL은 절대 https origin이어야 합니다(자격증명·경로 없는 scheme+host): '\(raw)'."
+            return "레지스트리 URL은 절대 https origin이어야 합니다(자격증명·경로 없는 scheme+host): '\(Self.redact(raw))'."
         case .invalidScope(let raw):
-            return "유효하지 않은 scope입니다(SE-0292 문법): '\(raw)'."
+            return "유효하지 않은 scope입니다(SE-0292 문법): '\(Self.redact(raw))'."
         case .invalidMirror(let raw):
-            return "유효하지 않은 mirror 엔드포인트입니다(비어 있거나 URL 형식 아님): '\(raw)'."
+            return "유효하지 않은 mirror 엔드포인트입니다(비어 있거나 URL 형식 아님): '\(Self.redact(raw))'."
         }
+    }
+
+    /// 거부된 값을 에러 메시지에 넣기 전 **비밀이 될 수 없는 부분(scheme·host)만** 남기고 나머지를 모두 버린다
+    /// (보안 제품 — userinfo·password·query·fragment·path는 전부 토큰/비밀 벡터이므로 일절 echo하지 않는다).
+    /// 부분 마스킹(문자열 휴리스틱)은 `@`·`?`·`#`의 임의 배치에서 비밀을 흘리는 엣지케이스가 끊이지 않아(순서를
+    /// 바꿔도 다른 패턴이 뚫린다), 구조를 신뢰 가능하게 파싱(`URLComponents`)해 **host만** 추출하는 방식으로
+    /// 일괄 차단한다. 깔끔히 파싱되지 않으면 값을 통째로 가린다. `description`이 곧 로그에 찍히는 문자열이므로
+    /// 여기서 차단해야 한다(`raw` associated value 자체는 프로그램적 접근을 위해 보존).
+    static func redact(_ raw: String) -> String {
+        if let components = URLComponents(string: raw), let host = components.host {
+            // host는 퍼센트 디코딩될 수 있어 제어문자(CRLF 등)가 섞이면 로그 인젝션 벡터가 되므로 제거한다(로그 위생).
+            let safe = String(String.UnicodeScalarView(host.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }))
+            if !safe.isEmpty {
+                return components.scheme.map { "\($0)://\(safe)" } ?? safe   // 예: https://host (자격증명·경로·쿼리 제거)
+            }
+        }
+        return "(자격증명 보호를 위해 가려짐)"
     }
 }

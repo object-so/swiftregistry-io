@@ -228,4 +228,66 @@ struct ConfigurationTests {
         #expect(config.mappings.count == 1, "중복이 하나로 collapse되어야 한다")
         #expect(config.mappings.first?.mirror == "https://m3/nio")
     }
+
+    @Test("에러 메시지가 거부된 값의 자격증명(userinfo·query 토큰)을 노출하지 않고 host만 남긴다")
+    func errorDescriptionRedactsCredentials() {
+        // userinfo password가 description(로그에 찍히는 문자열)에 새지 않고, host만 진단용으로 남아야 한다.
+        let urlErr = ConfigurationError.invalidRegistryURL("https://user:s3cr3t@host/path")
+        #expect(!urlErr.description.contains("s3cr3t"), "비밀번호 노출 금지: \(urlErr.description)")
+        #expect(urlErr.description.contains("host"), "host는 진단용으로 남는다: \(urlErr.description)")
+        #expect(!urlErr.description.contains("/path"), "path는 노출하지 않는다: \(urlErr.description)")
+        // query 토큰이 새지 않고 host는 남아야 한다.
+        let qErr = ConfigurationError.invalidMirror("https://reg.example/swift?token=abc123")
+        #expect(!qErr.description.contains("abc123"), "토큰 노출 금지: \(qErr.description)")
+        #expect(!qErr.description.contains("token="), "query 제거: \(qErr.description)")
+        #expect(qErr.description.contains("reg.example"), "host는 진단용으로 남는다: \(qErr.description)")
+        // 자격증명 없는 평문 host는 진단성 유지.
+        #expect(ConfigurationError.invalidRegistryURL("http://insecure.example.com").description.contains("insecure.example.com"))
+        // 적대적 엣지케이스(휴리스틱 누출 P0들): 비밀번호 속 `@`, `://`없는 단일슬래시, `?`/`#`가 `@` 앞, **query 속 `@`**.
+        let leaky = [
+            "https://admin:p@sSw0rd@registry.example.com/",   // 비밀번호 속 '@'
+            "https:/admin:t0pS3cret@host",                    // '://' 없는 malformed
+            "https://user:p0undTok#x@host",                   // '#'가 '@' 앞
+            "https://h?access=Qwerty123@cdn",                 // query 토큰 + '@'
+            "https://h/p?email=a@b.com&token=ghpLEAK",         // query 속 '@'(마지막 '@'가 '?' 뒤) — 회의론자 Repro A
+            "https://h?password=p@sSecret",                   // query 속 '@' — 회의론자 Repro C
+        ]
+        for input in leaky {
+            let d = ConfigurationError.invalidRegistryURL(input).description
+            for secret in ["sSw0rd", "t0pS3cret", "p0undTok", "Qwerty123", "ghpLEAK", "sSecret"] {
+                #expect(!d.contains(secret), "비밀 '\(secret)' 누출됨(입력 \(input)): \(d)")
+            }
+        }
+        // host의 퍼센트 디코딩이 CRLF 로그 인젝션이 되지 않도록 제어문자를 제거한다(로그 위생).
+        let injected = ConfigurationError.invalidRegistryURL("https://h%0d%0aINJECTED-LOG-LINE").description
+        #expect(!injected.contains("\r") && !injected.contains("\n"), "host 제어문자(CRLF) 제거: \(injected)")
+    }
+
+    @Test("로컬 파일시스템 경로 미러(절대·상대·홈·공백)를 허용하고 제어문자는 거부한다")
+    func mirrorAllowsLocalPaths() throws {
+        var config = MirrorsConfiguration()
+        try config.setMirror(original: "https://github.com/apple/swift-nio.git", mirror: "/tmp/mirror")
+        try config.setMirror(original: "https://github.com/apple/swift-log.git", mirror: "../mirrors/log")
+        try config.setMirror(original: "https://github.com/apple/swift-metrics.git", mirror: "~/mirrors/metrics")
+        try config.setMirror(original: "https://github.com/apple/swift-syntax.git", mirror: "/Volumes/My Mirror/swift-syntax")
+        #expect(config.mappings.count == 4)
+        #expect(config.mappings.contains { $0.mirror == "/Volumes/My Mirror/swift-syntax" }, "공백 포함 경로 보존")
+        // 제어문자(C0 줄바꿈·유니코드 줄바꿈 U+2028·DEL)가 든 경로는 거부.
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "/tmp/x", mirror: "/tmp/\u{0A}evil") }
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "/tmp/x", mirror: "/tmp/\u{2028}evil") }
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "/tmp/x", mirror: "/tmp/\u{7F}evil") }
+        // **scheme-relative `//user:pw@host`는 로컬 경로가 아니다** — 로컬 분기로 자격증명 가드를 우회하면 안 된다(P0).
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "/tmp/x", mirror: "//ghp_token:x@evil.com/r.git") }
+        #expect(throws: ConfigurationError.self) { try config.setMirror(original: "/tmp/x", mirror: "//user:pass@evil.com/r?token=x") }
+    }
+
+    @Test("선행 UTF-8 BOM이 있어도 파싱한다(BOM 유무 결과 동일)")
+    func parsesWithUTF8BOM() throws {
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let body = Data(#"{"version":1,"registries":{}}"#.utf8)
+        let config = try RegistriesConfiguration.parse(bom + body)
+        #expect(config.version == 1)
+        #expect(config == (try RegistriesConfiguration.parse(body)), "BOM 유무가 파싱 결과에 영향 없어야")
+        #expect(try JSONValue.parse(bom + body) == (try JSONValue.parse(body)), "JSONValue 레벨 동치")
+    }
 }

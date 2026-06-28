@@ -35,7 +35,11 @@ public extension JSONValue {
 
     /// UTF-8 JSON 바이트를 파싱한다(최상위 값 1개 + 후행 공백만 허용). 임의 정밀도 수치를 lexeme으로 보존한다.
     static func parse(_ data: Data) throws -> JSONValue {
-        var scanner = JSONScanner(Array(data))
+        var bytes = Array(data)
+        // 선행 UTF-8 BOM(EF BB BF)을 1회 스킵 — 기존 config가 BOM으로 시작해도 파싱·비파괴 머지가 가능하게
+        // (RFC 8259는 BOM을 금지하나 관용적으로 무시; SwiftPM 자체 config 명령도 BOM 파일을 읽는다).
+        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes.removeFirst(3) }
+        var scanner = JSONScanner(bytes)
         let value = try scanner.parseValue(depth: 0)
         scanner.skipWhitespace()
         guard scanner.isAtEnd else { throw JSONParseError.trailingData(offset: scanner.offset) }
