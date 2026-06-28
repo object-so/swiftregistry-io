@@ -64,8 +64,10 @@ public enum RegistryDoctor {
         // 2) 진단할 registries.json 위치(들). mixed root(`Package.swift`+Xcode 산출물 공존)는 detect가 SwiftPM을
         //    우선하지만 `setup xcode`는 Xcode 위치에 쓰므로(#60), 두 위치를 **모두** 진단해 깨진 Xcode 설정을 놓치지
         //    않는다(여러 위치면 [SwiftPM]/[Xcode] 접두로 구분). 위치별로 존재·파싱·스키마·URL·인증을 검사한다.
+        // mixed root 탐색은 입력 `path`가 아니라 탐지된 `root`로 한다 — `--path Package.swift`(파일 직접 지정)처럼
+        // path가 산출물 파일이면 findXcodeArtifact가 sibling workspace를 못 찾기 때문(root는 항상 디렉터리).
         var locations: [(label: String, path: String)] = [("SwiftPM", configurationPath(for: detection))]
-        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: path, fileSystem: fileSystem) {
+        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
             locations.append(("Xcode", configurationPath(for: xcode)))
         } else if detection.kind != .swiftPackage {
             locations = [("Xcode", configurationPath(for: detection))]
@@ -102,10 +104,13 @@ public enum RegistryDoctor {
         }
         items.append(DiagnosticItem(severity: .ok, title: "\(prefix)registries.json 발견", detail: configurationPath))
 
-        // 스키마 검증 = **SwiftPM 로드 가능성**. SwiftPM `RegistryConfiguration` 디코딩 규칙을 그대로 따른다(검증: upstream
-        // RegistryConfiguration.swift 소스). 위반은 파일이 통째로 로드 불가이므로 경고가 아니라 **오류**(CI 게이트 통과 금지).
-        // ① version: 필수·정수·== currentVersion(1)만 SwiftPM이 읽는다(누락/2/비정수 → keyNotFound·"invalid version"·typeMismatch).
-        guard configuration.root["version"]?.intValue == RegistriesConfiguration.currentVersion else {
+        // 스키마 검증 = **SwiftPM 로드 가능성**. SwiftPM `RegistryConfiguration` 디코딩 규칙(상위 키 5개가 전부:
+        // version·registries·authentication·security·replaceScmWithRegistry; 미지 키는 Codable이 무시)을 그대로 따른다
+        // (검증: upstream RegistryConfiguration.swift 소스). 위반은 파일이 통째로 로드 불가이므로 경고가 아니라 **오류**.
+        // ① version: 필수. SwiftPM은 JSON 수치를 Int로 decode하므로 `1`·`1.0`·`1e0`을 모두 1로 받는다 — lexeme 철자가
+        //    아니라 **수치값**으로 비교(`1.0`을 거짓 오류로 막지 않도록). 누락/2/비정수면 로드 실패.
+        guard let versionNumber = configuration.root["version"]?.doubleValue,
+              versionNumber == Double(RegistriesConfiguration.currentVersion) else {
             items.append(DiagnosticItem(severity: .error, title: "\(prefix)version 필드가 유효하지 않습니다",
                                         detail: "SwiftPM은 version=\(RegistriesConfiguration.currentVersion)인 registries.json만 읽습니다 — 누락·다른 값·비정수면 로드에 실패합니다."))
             return
@@ -142,10 +147,24 @@ public enum RegistryDoctor {
                 return
             }
         }
+        // ③b 선택 상위 필드 타입: `security`는 객체(struct), `replaceScmWithRegistry`는 불리언이어야 한다 — 타입이
+        //    틀리면(`security: []`·`replaceScmWithRegistry: "yes"`) SwiftPM decode 실패. 존재할 때만 타입을 본다.
+        //    (security 내부 서명 설정의 깊은 검증은 doctor 범위 밖 — ponytail: 상위 타입만, 내부는 SwiftPM/setup 소관.)
+        if let security = configuration.root["security"], security != .null, security.objectValue == nil {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)security 필드가 객체가 아닙니다",
+                                        detail: "\(configurationPath): `security`는 JSON 객체여야 합니다 — 다른 타입이면 SwiftPM 로드 실패."))
+            return
+        }
+        if let replace = configuration.root["replaceScmWithRegistry"], replace != .null, !isBool(replace) {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)replaceScmWithRegistry가 불리언이 아닙니다",
+                                        detail: "\(configurationPath): `replaceScmWithRegistry`는 true/false여야 합니다 — 다른 타입이면 SwiftPM 로드 실패."))
+            return
+        }
 
         // ④ 레지스트리/scope 매핑. 각 비-기본 키는 **raw**(트리밍 없이) SE-0292 scope여야 하고, 각 값은 `url`을 가진
         //    객체여야 하며(누락·비객체 → 로드 실패), url은 절대 https origin이어야 한다(setup 규칙). 표시 URL은 가린다.
-        var validHosts: [String] = []
+        //    유효 항목은 SwiftPM과 동일한 **인증 키**(소문자 host[:port])로 모아 인증 점검에 쓴다.
+        var validAuthKeys: [String] = []
         if registries.isEmpty {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)레지스트리가 설정되지 않았습니다",
                                         detail: "기본·scope 레지스트리가 없어 SwiftPM이 소스 컨트롤(GitHub 등)로 fallback합니다 — `swiftregistry setup`."))
@@ -172,7 +191,7 @@ public enum RegistryDoctor {
                 }
                 if let validated = try? RegistriesConfiguration.validateRegistryURL(rawURL) {
                     items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label)", detail: ConfigurationError.redact(validated)))
-                    if let host = URL(string: validated)?.host { validHosts.append(host) }
+                    if let key = authenticationKey(for: validated) { validAuthKeys.append(key) }
                 } else {
                     items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label) URL이 유효하지 않습니다",
                                                 detail: "\(ConfigurationError.redact(rawURL)) — 절대 https origin이어야 합니다(setup이 거부하는 값입니다)."))
@@ -180,10 +199,10 @@ public enum RegistryDoctor {
             }
         }
 
-        // ⑤ 인증 선언 advisory(soft). 위에서 모든 auth 항목의 형식은 검증됐다(로드 가능). 유효 host 중 authentication에
-        //    키가 없는 것은 비공개 레지스트리에서 401이 날 수 있어 경고한다(파일은 로드되므로 오류는 아님). 값은 미노출.
-        let unauthenticated = Set(validHosts.filter { authentication[$0] == nil }).sorted()
-        if validHosts.isEmpty {
+        // ⑤ 인증 선언 advisory(soft). 위에서 모든 auth 항목의 형식은 검증됐다(로드 가능). 유효 레지스트리의 인증 키
+        //    (SwiftPM과 동일 정규화)가 authentication에 없으면 비공개 레지스트리에서 401이 날 수 있어 경고한다(오류 아님). 값 미노출.
+        let unauthenticated = Set(validAuthKeys.filter { authentication[$0] == nil }).sorted()
+        if validAuthKeys.isEmpty {
             // 유효한 레지스트리 없음 — 위에서 이미 경고함.
         } else if unauthenticated.isEmpty {
             items.append(DiagnosticItem(severity: .ok, title: "\(prefix)레지스트리 인증 선언됨",
@@ -192,6 +211,20 @@ public enum RegistryDoctor {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)일부 레지스트리에 인증이 선언되지 않았습니다",
                                         detail: "\(unauthenticated.joined(separator: ", ")) — 비공개 레지스트리면 `swiftregistry login`(authentication.<host>.type=\"token\" 필요; 토큰은 netrc/keychain에 저장, 이 파일엔 미기록)."))
         }
+    }
+
+    /// SwiftPM `authenticationStorageKey(for:)`와 동일하게 레지스트리 URL → authentication 사전 키로 정규화한다:
+    /// **소문자 host** + (URL에 포트가 있으면) `:포트`. 손편집된 config(`https://LOCALHOST:8443`)의 인증 매칭을
+    /// SwiftPM과 일치시켜, 케이스·포트 차이로 인한 거짓 "인증 없음" 경고를 막는다.
+    private static func authenticationKey(for url: String) -> String? {
+        guard let parsed = URL(string: url), let host = parsed.host?.lowercased() else { return nil }
+        return [host, parsed.port.map(String.init)].compactMap { $0 }.joined(separator: ":")
+    }
+
+    /// JSON 값이 불리언인지(타입 검증용).
+    private static func isBool(_ value: JSONValue) -> Bool {
+        if case .bool = value { return true }
+        return false
     }
 
     /// 프로젝트 종류에 맞는 registries.json 경로(#60 헬퍼 재사용).

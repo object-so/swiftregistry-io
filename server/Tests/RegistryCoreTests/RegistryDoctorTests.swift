@@ -178,6 +178,58 @@ struct RegistryDoctorTests {
         #expect(missingReport.hasError)
     }
 
+    @Test("정수값 JSON version(1.0·1e0)은 수용한다(거짓 오류 금지)(R4-4)")
+    func diagnosesIntegralVersionAccepted() {
+        // SwiftPM은 1.0/1e0을 Int 1로 decode하므로 doctor도 거짓 오류로 막지 않는다.
+        for lexeme in ["1.0", "1e0"] {
+            let stub = packageStub(config: "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{},\"version\":\(lexeme)}")
+            let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+            #expect(!report.items.contains { $0.title.contains("version 필드가 유효하지 않습니다") }, "version=\(lexeme) 수용해야 함")
+            #expect(report.items.contains { $0.severity == .ok && $0.title.contains("기본 레지스트리") })
+        }
+    }
+
+    @Test("security/replaceScmWithRegistry 타입이 틀리면 오류로 진단한다(R4-1)")
+    func diagnosesMalformedOptionalTopLevelFields() {
+        // security가 배열 → SwiftPM decode 실패.
+        let badSecurity = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":[],\"version\":1}")
+        let securityReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: badSecurity, io: badSecurity)
+        #expect(securityReport.hasError)
+        #expect(securityReport.items.contains { $0.severity == .error && $0.title.contains("security 필드가 객체가 아닙니다") })
+        // replaceScmWithRegistry가 문자열 → SwiftPM type mismatch.
+        let badReplace = packageStub(config: "{\"registries\":{},\"authentication\":{},\"replaceScmWithRegistry\":\"yes\",\"version\":1}")
+        let replaceReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: badReplace, io: badReplace)
+        #expect(replaceReport.hasError)
+        #expect(replaceReport.items.contains { $0.severity == .error && $0.title.contains("replaceScmWithRegistry가 불리언이 아닙니다") })
+    }
+
+    @Test("인증 키를 SwiftPM처럼 소문자 host:port로 정규화해 매칭한다(R4-2)")
+    func diagnosesAuthKeyHostPortNormalization() {
+        // 레지스트리는 대문자 host+포트, authentication은 소문자 host:port — SwiftPM은 매칭하므로 doctor도 OK여야 한다.
+        let config = "{\"registries\":{\"[default]\":{\"url\":\"https://LOCALHOST:8443\"}},\"authentication\":{\"localhost:8443\":{\"type\":\"token\"}},\"version\":1}"
+        let stub = packageStub(config: config)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!report.hasError)
+        #expect(report.items.contains { $0.severity == .ok && $0.title.contains("레지스트리 인증 선언됨") })
+        #expect(!report.items.contains { $0.severity == .warning && $0.title.contains("인증") }, "정규화로 인증 매칭 → 거짓 경고 금지")
+    }
+
+    @Test("mixed root에서 Package.swift 파일을 직접 지정해도 Xcode 위치를 진단한다(R4-3)")
+    func diagnosesMixedRootViaPackageSwiftFilePath() {
+        // `doctor --path /mix/Package.swift` — 파일 직접 지정. detection.root(/mix)로 sibling workspace를 찾아야 한다.
+        let stub = StubFS(dirs: ["/mix", "/mix/App.xcworkspace"],
+                          files: ["/mix/Package.swift"],
+                          listing: ["/mix": ["App.xcworkspace", "Package.swift"]])
+        stub.store["/mix/.swiftpm/configuration/registries.json"] =
+            "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{},\"version\":1}"
+        let report = RegistryDoctor.diagnose(path: "/mix/Package.swift", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.severity == .ok && $0.title.contains("[SwiftPM] registries.json 발견") })
+        #expect(report.items.contains {
+            $0.severity == .warning && $0.title.contains("[Xcode]")
+                && ($0.detail ?? "").contains("App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json")
+        })
+    }
+
     @Test("registries 섹션이 객체가 아니면(스키마 오류) 오류로 진단한다(R2-2)")
     func diagnosesMalformedRegistriesSection() {
         // 유효 JSON이지만 registries가 배열 → 도구가 쓸 수 없는 구조적 손상 → 오류(exit 1).
