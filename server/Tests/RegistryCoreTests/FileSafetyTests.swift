@@ -19,7 +19,10 @@ struct FileSafetyTests {
         func readIfExists(_ path: String) -> String? { store[path] }
         func exists(_ path: String) -> Bool { store[path] != nil || unreadablePaths.contains(path) }
         func isSymlink(_ path: String) -> Bool { symlinks.contains(path) }
-        func writeAtomically(_ contents: String, to path: String) throws { writes.append((path, contents)); store[path] = contents }
+        func writeAtomically(_ contents: String, to path: String, exclusive: Bool) throws {
+            if exclusive, store[path] != nil { throw FileSafetyError.writeFailed(path) }   // 배타적 생성: 이미 있으면 실패
+            writes.append((path, contents)); store[path] = contents
+        }
         func copy(from source: String, to destination: String) throws {
             guard store[destination] == nil else { throw FileSafetyError.backupWouldOverwrite(destination) }
             copies.append((source, destination)); store[destination] = store[source]
@@ -134,6 +137,29 @@ struct FileSafetyTests {
         #expect(throws: FileSafetyError.unreadable("/x/registries.json")) {
             try FileSafety.plan(path: "/x/registries.json", newContents: "NEW", now: epoch, io: io)
         }
+    }
+
+    @Test("배타적 생성: plan(.create) 이후 파일이 생기면 백업 없이 덮어쓰지 않고 실패한다(R3 데이터보존)")
+    func createDoesNotOverwriteLateCreatedFile() throws {
+        let io = StubIO()
+        let plan = try FileSafety.plan(path: "/x/r.json", newContents: "MINE", now: epoch, io: io)
+        #expect(plan.action == .create)
+        // plan 이후 다른 프로세스가 같은 경로를 만든 상황을 시뮬레이션.
+        io.store["/x/r.json"] = "THEIRS"
+        #expect(throws: FileSafetyError.writeFailed("/x/r.json")) {
+            try FileSafety.apply(plan, io: io)
+        }
+        #expect(io.store["/x/r.json"] == "THEIRS", "남이 만든 파일을 덮어쓰지 않고 보존")
+    }
+
+    @Test("scp형 자격증명(user:secret@host:path)도 diff에서 가린다(R3)")
+    func diffRedactsScpStyleCredentials() {
+        // 토큰 문자열 자체엔 민감 키워드가 없어 userinfo 마스킹 경로를 검증한다(키워드가 있으면 키-기반 마스킹이 잡는다).
+        let masked = FileSafety.redactDiffLine("  \"mirror\": \"user:swr_Xy9Qm@host:path\"")
+        #expect(!masked.contains("swr_Xy9Qm"), "scp 토큰 노출 금지: \(masked)")
+        #expect(masked.contains("***@"), "userinfo 마스킹: \(masked)")
+        // bare 사용자명(git@host)은 비밀이 아니므로 유지.
+        #expect(FileSafety.redactDiffLine("  \"mirror\": \"git@github.com:org/repo\"").contains("git@github.com"))
     }
 
     @Test("심볼릭 링크는 거부한다(원자적 쓰기가 링크를 일반 파일로 대체해 dotfile 구성 파괴 방지)")

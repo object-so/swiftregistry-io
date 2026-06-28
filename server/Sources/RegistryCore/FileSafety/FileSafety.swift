@@ -82,8 +82,9 @@ public protocol FileSafetyIO: Sendable {
     func exists(_ path: String) -> Bool
     /// 경로 자체가 심볼릭 링크인가(링크를 따라가지 않고 판별).
     func isSymlink(_ path: String) -> Bool
-    /// **원자적 쓰기**(임시 파일 → rename): 부분 기록 방지. 부모 디렉터리를 생성하고 기존 파일 권한을 보존한다.
-    func writeAtomically(_ contents: String, to path: String) throws
+    /// **원자적 쓰기**(유니크 임시 파일 → rename/link): 부분 기록 방지. 부모 디렉터리 생성·기존 파일 권한 보존·신규는
+    /// 비공개 0600. `exclusive`(create용)면 대상이 이미 있을 때 **덮어쓰지 않고 실패**한다(늦게 생긴 파일 손실 방지).
+    func writeAtomically(_ contents: String, to path: String, exclusive: Bool) throws
     /// 기존 파일을 백업 경로로 복사한다(원본 보존). **목적지가 이미 있으면 덮어쓰지 않고 throw**(데이터 보호).
     func copy(from source: String, to destination: String) throws
 }
@@ -102,7 +103,7 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
     public func isSymlink(_ path: String) -> Bool {
         (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
     }
-    public func writeAtomically(_ contents: String, to path: String) throws {
+    public func writeAtomically(_ contents: String, to path: String, exclusive: Bool) throws {
         let fileManager = FileManager.default
         let url = URL(fileURLWithPath: path)
         let directory = url.deletingLastPathComponent()
@@ -111,15 +112,21 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
         // 목표 권한: 기존 파일이 있으면 그 권한을 보존하고, 없으면 **비공개 기본(0600)** — 설정에 인증 토큰이 보존될 수
         // 있으므로(API가 dry-run diff에서 그런 라인을 가린다) 공유 머신의 다른 사용자가 읽지 못하게 한다.
         let mode = ((try? fileManager.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber) ?? NSNumber(value: 0o600)
-        // 같은 디렉터리에 **처음부터 목표 권한으로** 임시 파일을 만든 뒤 POSIX `rename`으로 원자적 교체한다 — `.atomic`+
-        // 사후 chmod의 "권한이 느슨한 창(window)"이 없다(rename은 임시 파일의 권한을 그대로 가져온다).
-        let tempPath = directory.appendingPathComponent(".\(url.lastPathComponent).\(ProcessInfo.processInfo.processIdentifier).tmp").path
+        // 같은 디렉터리에 **처음부터 목표 권한으로** **유니크**(pid+UUID) 임시 파일을 만든다 — 동시/stale 임시 파일 충돌
+        // 방지. 임시 파일이 이미 목표 권한이라 rename/link 후 "권한이 느슨한 창(window)"이 없다.
+        let tempPath = directory.appendingPathComponent(
+            ".\(url.lastPathComponent).\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString).tmp").path
         guard fileManager.createFile(atPath: tempPath, contents: Data(contents.utf8), attributes: [.posixPermissions: mode]) else {
             throw FileSafetyError.writeFailed(path)
         }
-        guard rename(tempPath, path) == 0 else {
-            try? fileManager.removeItem(atPath: tempPath)
-            throw FileSafetyError.writeFailed(path)
+        defer { try? fileManager.removeItem(atPath: tempPath) }   // link 성공/실패 모두 임시 파일 정리
+        if exclusive {
+            // create: POSIX `link`는 대상이 이미 있으면 **atomically 실패**(EEXIST)한다 — plan(.create) 이후 다른
+            // 프로세스가 파일을 만들었어도 백업 없이 덮어쓰지 않고 거부해 사용자 config를 보존한다.
+            guard link(tempPath, path) == 0 else { throw FileSafetyError.writeFailed(path) }
+        } else {
+            // update: 백업이 선행됐으므로 `rename`으로 원자적 교체(대상 덮어쓰기 의도).
+            guard rename(tempPath, path) == 0 else { throw FileSafetyError.writeFailed(path) }
         }
     }
     public func copy(from source: String, to destination: String) throws {
@@ -169,15 +176,14 @@ public enum FileSafety {
         case .unchanged:
             return
         case .create:
-            // ponytail: plan(readIfExists nil)과 apply 사이에 외부가 같은 경로를 만들면 백업 없이 덮어쓴다(plan/apply
-            // 분리에 내재한 TOCTOU). setup은 단일 라이터라 현실 위험 낮음. 동시 라이터를 허용하려면 배타적 생성(O_EXCL)로 격상.
-            try io.writeAtomically(plan.newContents, to: plan.path)
+            // 배타적 생성: plan(.create) 이후 다른 프로세스가 파일을 만들었으면 백업 없이 덮어쓰지 않고 실패한다(데이터 보존).
+            try io.writeAtomically(plan.newContents, to: plan.path, exclusive: true)
         case .update:
             guard let backup = plan.backupPath else {
                 throw FileSafetyError.missingBackupForUpdate(plan.path)
             }
             try io.copy(from: plan.path, to: backup)   // 원본을 (충돌하지 않는) 백업으로 보존
-            try io.writeAtomically(plan.newContents, to: plan.path)
+            try io.writeAtomically(plan.newContents, to: plan.path, exclusive: false)
         }
     }
 
@@ -230,11 +236,28 @@ public enum FileSafety {
         if sensitiveKeys.contains(where: lowercased.contains) {
             return "<민감 설정값 가려짐>"
         }
-        // `scheme://userinfo@host`의 userinfo 마스킹(자격증명 노출 차단). authority(첫 `/`·`"`·공백 이전)의 `@`만.
-        guard let schemeRange = line.range(of: "://") else { return line }
-        let authorityStart = schemeRange.upperBound
-        let authorityEnd = line[authorityStart...].firstIndex(where: { $0 == "/" || $0 == "\"" || $0 == " " }) ?? line.endIndex
-        guard let at = line[authorityStart..<authorityEnd].firstIndex(of: "@") else { return line }
-        return String(line[..<authorityStart]) + "***@" + String(line[line.index(after: at)...])
+        // userinfo 자격증명(`user:secret@`) 마스킹 — URL(`scheme://user:pw@host`)과 scp형(`user:pw@host:path`) 모두.
+        // 각 `@`마다 직전 구분자(`"`·공백·`/`·줄 시작)부터 `@`까지를 userinfo로 보고, 그 안에 `:`가 있으면(비밀번호/토큰)
+        // `***`로 가린다. `git@host`처럼 `:` 없는 사용자명은 비밀이 아니므로 유지한다.
+        var result = ""
+        var cursor = line.startIndex
+        while let at = line[cursor...].firstIndex(of: "@") {
+            let segment = line[cursor..<at]
+            var userinfoStart = segment.startIndex
+            for delimiter in ["\"", " ", "/"] {
+                if let range = segment.range(of: delimiter, options: .backwards) {
+                    userinfoStart = Swift.max(userinfoStart, range.upperBound)
+                }
+            }
+            if line[userinfoStart..<at].contains(":") {
+                result += line[cursor..<userinfoStart] + "***"   // user:secret → ***
+            } else {
+                result += line[cursor..<at]                       // 사용자명만(비밀 아님) → 유지
+            }
+            result += "@"
+            cursor = line.index(after: at)
+        }
+        result += line[cursor...]
+        return result
     }
 }
