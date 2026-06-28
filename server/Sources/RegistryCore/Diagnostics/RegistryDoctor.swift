@@ -213,6 +213,13 @@ public enum RegistryDoctor {
                                                 detail: "SwiftPM은 각 레지스트리 항목에 url을 요구합니다 — 누락이면 파일 로드 실패."))
                     continue
                 }
+                // url에 앞뒤 공백이 있으면 SwiftPM의 `URL(string:)` decode가 실패한다(공백은 유효한 URL 문자가 아님) →
+                // validateRegistryURL이 trim하기 **전에** raw로 검사해 오류로 잡는다(R8-2).
+                if rawURL != rawURL.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label) URL에 앞뒤 공백이 있습니다",
+                                                detail: "\(ConfigurationError.redact(rawURL.trimmingCharacters(in: .whitespacesAndNewlines))) — SwiftPM은 공백이 포함된 URL을 로드하지 못합니다(공백 제거)."))
+                    continue
+                }
                 // supportsAvailability(선택)는 불리언이어야 — 문자열 등이면 SwiftPM이 Bool로 decode하다 실패한다.
                 if let availability = entry["supportsAvailability"], availability != .null, !isBool(availability) {
                     items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label)의 supportsAvailability가 불리언이 아닙니다",
@@ -233,7 +240,12 @@ public enum RegistryDoctor {
         //    (SwiftPM과 동일 정규화)가 authentication에 없으면 비공개 레지스트리에서 401이 날 수 있어 경고한다(오류 아님). 값 미노출.
         let unauthenticated = Set(validAuthKeys.filter { authentication[$0] == nil }).sorted()
         if validAuthKeys.isEmpty {
-            // 유효한 레지스트리 없음 — 위에서 이미 경고함.
+            // 유효 레지스트리가 0이면 경고한다. registries가 빈 객체면 위에서 이미 경고했고, `{"[default]":null}`처럼
+            // 키는 있으나 모두 부재/무효(오류 없음)인 경우는 여기서 빈 registries와 동일하게 fallback 경고를 낸다(R8-1).
+            if !registries.isEmpty, !items.contains(where: { $0.severity == .error }) {
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)레지스트리가 설정되지 않았습니다",
+                                            detail: "기본·scope 레지스트리가 없어(또는 명시적으로 비워져) SwiftPM이 소스 컨트롤(GitHub 등)로 fallback합니다 — `swiftregistry setup`."))
+            }
         } else if unauthenticated.isEmpty {
             items.append(DiagnosticItem(severity: .ok, title: "\(prefix)레지스트리 인증 선언됨",
                                         detail: "모든 레지스트리 host에 인증(type 포함)이 선언됨 — 토큰 값은 netrc/keychain에서 관리하며 doctor는 값을 확인하지 않습니다."))
@@ -293,8 +305,10 @@ public enum RegistryDoctor {
                 if overrideKey == "scopeOverrides", (try? Scope(entryKey)) == nil {
                     return err("security.scopeOverrides 키 '\(entryKey)'가 유효한 scope가 아닙니다")
                 }
-                if let value = overrides[entryKey], value != .null, value.objectValue == nil {
-                    return err("security.\(overrideKey) '\(entryKey)' 항목이 객체가 아닙니다")
+                // SwiftPM은 override 값을 **필수** policy 객체로 decode하므로 null·비-객체는 로드 실패 → 오류(R8-3).
+                // (단 객체 내부 signing 정책의 깊은 검증은 doctor 범위 밖 — enum 값·식별자 문법은 SwiftPM 위임.)
+                if overrides[entryKey]?.objectValue == nil {
+                    return err("security.\(overrideKey) '\(entryKey)' 항목이 객체가 아닙니다(null 포함)")
                 }
             }
         }

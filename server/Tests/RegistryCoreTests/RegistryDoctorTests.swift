@@ -302,6 +302,33 @@ struct RegistryDoctorTests {
         #expect(!report.items.contains { $0.severity == .error && $0.title.contains("항목이 객체가 아닙니다") })
     }
 
+    @Test("[default]만 null이면(유효 레지스트리 0) fallback 경고를 낸다(R8-1)")
+    func diagnosesClearedDefaultRegistryWarns() {
+        // {"[default]":null}은 유효하나 사용 가능한 레지스트리가 없음 → 빈 registries와 동일하게 경고(오류 아님).
+        let stub = packageStub(config: "{\"registries\":{\"[default]\":null},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!report.hasError)
+        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("레지스트리가 설정되지 않았습니다") })
+    }
+
+    @Test("앞뒤 공백이 있는 레지스트리 URL은 오류로 진단한다(R8-2)")
+    func diagnosesWhitespacePaddedURL() {
+        // " https://reg.example.com " — SwiftPM의 URL decode는 공백을 거부 → trim 전 raw로 잡아 오류.
+        let stub = packageStub(config: "{\"registries\":{\"[default]\":{\"url\":\" https://reg.example.com \"}},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("앞뒤 공백이 있습니다") })
+    }
+
+    @Test("security override 항목이 null이면 오류로 진단한다(R8-3)")
+    func diagnosesNullSecurityOverrideEntry() {
+        // SwiftPM은 override 값을 필수 policy 객체로 decode → null은 로드 실패 → 오류.
+        let stub = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"registryOverrides\":{\"reg.example.com\":null}},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("registryOverrides") && $0.title.contains("객체가 아닙니다") })
+    }
+
     @Test("대소문자만 다른 중복 scope 키는 모호로 경고한다(R5-4)")
     func diagnosesCaseInsensitiveDuplicateScopes() {
         // Acme/acme가 서로 다른 URL → SwiftPM은 하나만 적용(모호) → 경고.
