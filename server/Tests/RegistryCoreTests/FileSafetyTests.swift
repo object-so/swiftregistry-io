@@ -27,6 +27,7 @@ struct FileSafetyTests {
             guard store[destination] == nil else { throw FileSafetyError.backupWouldOverwrite(destination) }
             copies.append((source, destination)); store[destination] = store[source]
         }
+        func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T { try body() }   // 단일 스레드 테스트: 직접 실행
     }
 
     private let epoch = Date(timeIntervalSince1970: 0)   // 1970-01-01T00:00:00Z → 결정적 백업 경로
@@ -160,6 +161,14 @@ struct FileSafetyTests {
         #expect(masked.contains("***@"), "userinfo 마스킹: \(masked)")
         // bare 사용자명(git@host)은 비밀이 아니므로 유지.
         #expect(FileSafety.redactDiffLine("  \"mirror\": \"git@github.com:org/repo\"").contains("git@github.com"))
+    }
+
+    @Test("하이픈/언더스코어 변형 민감 키(api-key·access_key·private-key)도 가린다(R5)")
+    func diffRedactsHyphenatedSecretKeys() {
+        for line in ["  \"api-key\": \"AkV1\"", "  \"access_key\": \"AkV2\"", "  \"private-key\": \"AkV3\""] {
+            let masked = FileSafety.redactDiffLine(line)
+            #expect(masked == "<민감 설정값 가려짐>", "민감 키 마스킹: \(masked)")
+        }
     }
 
     @Test("토큰만 든 URL userinfo(콜론 없음)도 마스킹한다(R4)")

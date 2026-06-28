@@ -96,6 +96,9 @@ public protocol FileSafetyIO: Sendable {
     func writeAtomically(_ contents: String, to path: String, exclusive: Bool) throws
     /// 기존 파일을 백업 경로로 복사한다(원본 보존). **목적지가 이미 있으면 덮어쓰지 않고 throw**(데이터 보호).
     func copy(from source: String, to destination: String) throws
+    /// `path`에 대한 **배타 락**을 잡고 `body`를 실행한다(update의 CAS+백업+쓰기를 직렬화 — 두 setup 라이터가
+    /// CAS 통과 후 서로의 변경을 덮어쓰는 race 차단). 락은 `body` 동안만 유지된다.
+    func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T
 }
 
 /// `FileManager` 기반 실제 파일 I/O.
@@ -145,6 +148,19 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
         }
         try FileManager.default.copyItem(atPath: source, toPath: destination)
     }
+    public func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T {
+        // 별도 잠금 파일(`<path>.lock`)에 advisory `flock(LOCK_EX)`을 걸어 다른 FileSafety 라이터를 직렬화한다 —
+        // CAS 통과 후 backup/rename 사이에 끼어드는 동시 라이터 race를 차단한다. 잠금 파일은 0바이트로 남겨둔다
+        // (보유 중 unlink는 또 다른 race를 만들기 때문). 부모 디렉터리는 writeAtomically가 보장하지 못할 수 있어 먼저 생성.
+        let lockPath = path + ".lock"
+        try? FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: lockPath).deletingLastPathComponent(), withIntermediateDirectories: true)
+        let descriptor = open(lockPath, O_CREAT | O_RDWR, 0o600)
+        guard descriptor >= 0 else { throw FileSafetyError.writeFailed(lockPath) }
+        defer { flock(descriptor, LOCK_UN); close(descriptor) }
+        guard flock(descriptor, LOCK_EX) == 0 else { throw FileSafetyError.writeFailed(lockPath) }
+        return try body()
+    }
 }
 
 /// 설정 파일 변경의 계획·적용을 담당하는 순수 로직(#58).
@@ -192,14 +208,15 @@ public enum FileSafety {
             guard let backup = plan.backupPath else {
                 throw FileSafetyError.missingBackupForUpdate(plan.path)
             }
-            // CAS: plan 이후 다른 라이터가 파일을 바꿨으면(현재 내용 != plan이 본 내용) 덮어쓰지 않고 중단한다 — 그 변경을
-            // 백업·디스크 어디에도 없이 잃지 않도록(fail-safe). ponytail: 재읽기~rename 사이 미세 윈도우는 남는다(완전
-            // 차단은 flock 필요). plan~apply의 긴 윈도우(특히 dry-run 후 적용)를 닫는 것이 핵심.
-            guard io.readIfExists(plan.path) == plan.expectedExisting else {
-                throw FileSafetyError.concurrentModification(plan.path)
+            // 배타 락으로 CAS+백업+쓰기를 직렬화해 동시 라이터 race를 닫는다. 락 안에서 CAS: plan 이후 다른 라이터가
+            // 파일을 바꿨으면(현재 != plan이 본 내용) 덮어쓰지 않고 중단한다(그 변경을 백업·디스크 어디에도 없이 잃지 않게).
+            try io.withExclusiveLock(plan.path) {
+                guard io.readIfExists(plan.path) == plan.expectedExisting else {
+                    throw FileSafetyError.concurrentModification(plan.path)
+                }
+                try io.copy(from: plan.path, to: backup)   // 원본을 (충돌하지 않는) 백업으로 보존
+                try io.writeAtomically(plan.newContents, to: plan.path, exclusive: false)
             }
-            try io.copy(from: plan.path, to: backup)   // 원본을 (충돌하지 않는) 백업으로 보존
-            try io.writeAtomically(plan.newContents, to: plan.path, exclusive: false)
         }
     }
 
@@ -247,9 +264,11 @@ public enum FileSafety {
     /// 호출자(setup 명령)는 더 정밀한 의미 기반 redactor를 주입할 수 있다.
     public static func redactDiffLine(_ line: String) -> String {
         let lowercased = line.lowercased()
+        // 키 매칭 전 구분자(`-`/`_`)를 제거해 `api-key`·`api_key`·`apikey`를 동일하게 잡는다(하이픈/언더스코어 변형).
+        let normalized = lowercased.replacingOccurrences(of: "-", with: "").replacingOccurrences(of: "_", with: "")
         let sensitiveKeys = ["token", "password", "secret", "credential", "authorization",
-                             "apikey", "api_key", "accesskey", "access_key", "privatekey", "private_key"]
-        if sensitiveKeys.contains(where: lowercased.contains) {
+                             "apikey", "accesskey", "privatekey", "clientsecret", "accesstoken"]
+        if sensitiveKeys.contains(where: normalized.contains) {
             return "<민감 설정값 가려짐>"
         }
         // userinfo 자격증명(`user:secret@`) 마스킹 — URL(`scheme://user:pw@host`)과 scp형(`user:pw@host:path`) 모두.
