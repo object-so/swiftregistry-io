@@ -101,22 +101,27 @@ public enum ProjectDetector {
             throw fileSystem.isFile(path) ? ProjectDetectionError.notAProject(path)
                                           : ProjectDetectionError.pathNotFound(path)
         }
-        // 결정적 선택: 같은 종류가 여럿이면 정렬상 첫 번째를 주요 경로로 삼는다.
+        // 결정적 선택: 같은 종류가 여럿이면 정렬상 첫 번째를 주요 경로로 삼는다. 산출물은 **실제 타입**까지
+        // 확인한다 — `Package.swift`는 일반 파일이어야 하고(디렉터리/깨진 이름 방지), `.xcworkspace`/`.xcodeproj`는
+        // 디렉터리 번들이어야 한다(같은 이름의 stale 일반 파일을 프로젝트로 오인하지 않도록).
         let entries = fileSystem.entries(of: path).sorted()
-        if entries.contains("Package.swift") {
+        if fileSystem.isFile(Self.join(path, "Package.swift")) {
             return ProjectDetection(kind: .swiftPackage, primaryPath: Self.join(path, "Package.swift"), root: path)
         }
-        if let workspace = entries.first(where: { $0.hasSuffix(".xcworkspace") }) {
+        if let workspace = entries.first(where: { $0.hasSuffix(".xcworkspace") && fileSystem.isDirectory(Self.join(path, $0)) }) {
             return ProjectDetection(kind: .xcodeWorkspace, primaryPath: Self.join(path, workspace), root: path)
         }
-        if let project = entries.first(where: { $0.hasSuffix(".xcodeproj") }) {
+        if let project = entries.first(where: { $0.hasSuffix(".xcodeproj") && fileSystem.isDirectory(Self.join(path, $0)) }) {
             return ProjectDetection(kind: .xcodeProjectOnly, primaryPath: Self.join(path, project), root: path)
         }
         return ProjectDetection(kind: .unknown, primaryPath: nil, root: path)
     }
 
     private static func parent(of path: String) -> String {
-        (path as NSString).deletingLastPathComponent
+        // bare 산출물(`Package.swift`·`App.xcworkspace`처럼 cwd의 이름만)의 부모는 빈 문자열이 된다 — root는
+        // setup/doctor가 쓰는 디렉터리이므로 빈 값 대신 현재 디렉터리(`.`)로 정규화한다.
+        let parent = (path as NSString).deletingLastPathComponent
+        return parent.isEmpty ? "." : parent
     }
     private static func join(_ directory: String, _ component: String) -> String {
         (directory as NSString).appendingPathComponent(component)

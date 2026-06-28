@@ -88,6 +88,32 @@ struct ProjectDetectionTests {
         }
     }
 
+    @Test("산출물의 실제 타입을 확인한다 — 이름만 맞는 디렉터리/일반 파일은 오인하지 않는다")
+    func requiresCorrectArtifactType() throws {
+        // `Package.swift`가 (잘못된 repo의) 디렉터리면 SwiftPM이 아니라, 실제 디렉터리 번들인 workspace를 고른다.
+        let pkgIsDir = StubFileSystem(
+            dirs: ["/p", "/p/Package.swift", "/p/App.xcworkspace"],
+            listing: ["/p": ["Package.swift", "App.xcworkspace"]])
+        #expect(try ProjectDetector.detect(at: "/p", fileSystem: pkgIsDir).kind == .xcodeWorkspace)
+
+        // 이름만 `.xcworkspace`인 stale 일반 파일은 무시하고, 실제 디렉터리 번들인 .xcodeproj를 고른다.
+        let staleWorkspace = StubFileSystem(
+            dirs: ["/p", "/p/App.xcodeproj"],
+            files: ["/p/Stale.xcworkspace"],
+            listing: ["/p": ["Stale.xcworkspace", "App.xcodeproj"]])
+        #expect(try ProjectDetector.detect(at: "/p", fileSystem: staleWorkspace).kind == .xcodeProjectOnly)
+    }
+
+    @Test("cwd의 bare 산출물 경로는 root를 빈 문자열이 아니라 현재 디렉터리(.)로 정규화한다")
+    func normalizesBareArtifactRootToCurrentDirectory() throws {
+        let pkg = StubFileSystem(files: ["Package.swift"])
+        let pkgResult = try ProjectDetector.detect(at: "Package.swift", fileSystem: pkg)
+        #expect(pkgResult == ProjectDetection(kind: .swiftPackage, primaryPath: "Package.swift", root: "."))
+
+        let ws = StubFileSystem(dirs: ["App.xcworkspace"])
+        #expect(try ProjectDetector.detect(at: "App.xcworkspace", fileSystem: ws).root == ".")
+    }
+
     @Test("실제 FileManager로 임시 픽스처에서 종류를 탐지한다(.xcworkspace/.xcodeproj는 디렉터리 번들)")
     func detectsWithRealFileManager() throws {
         let fm = FileManager.default
