@@ -35,13 +35,18 @@ public struct FileWritePlan: Equatable, Sendable {
     public let diff: String
     /// 적용 시 기록할 신규 내용(plan/apply 발산 방지를 위해 plan에 바인딩).
     public let newContents: String
+    /// plan 시점에 읽은 기존 내용(update의 CAS용; create면 nil). apply가 직전에 재읽기해 이 값과 다르면 동시 수정으로
+    /// 보고 중단한다(다른 라이터의 변경을 백업·디스크 어디에도 없이 잃지 않도록).
+    public let expectedExisting: String?
 
-    public init(path: String, action: FileChangeAction, backupPath: String?, diff: String, newContents: String) {
+    public init(path: String, action: FileChangeAction, backupPath: String?, diff: String,
+                newContents: String, expectedExisting: String? = nil) {
         self.path = path
         self.action = action
         self.backupPath = backupPath
         self.diff = diff
         self.newContents = newContents
+        self.expectedExisting = expectedExisting
     }
 }
 
@@ -57,6 +62,8 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
     case symlinkNotSupported(String)
     /// 원자적 쓰기(임시 파일 생성 또는 rename)에 실패했다.
     case writeFailed(String)
+    /// plan 이후 다른 라이터가 파일을 바꿨다(CAS 불일치) — 그 변경을 잃지 않도록 덮어쓰지 않고 중단.
+    case concurrentModification(String)
 
     public var description: String {
         switch self {
@@ -70,6 +77,8 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
             return "심볼릭 링크는 지원하지 않습니다(링크 대상을 직접 지정하세요): '\(path)'."
         case .writeFailed(let path):
             return "파일을 원자적으로 쓰지 못했습니다: '\(path)'."
+        case .concurrentModification(let path):
+            return "다른 프로세스가 파일을 변경했습니다(동시 수정 — 다시 시도하세요): '\(path)'."
         }
     }
 }
@@ -166,7 +175,8 @@ public enum FileSafety {
         }
         return FileWritePlan(path: path, action: .update,
                              backupPath: backupPath(for: path, now: now, io: io),
-                             diff: lineDiff(old: existing, new: newContents, redact: redact), newContents: newContents)
+                             diff: lineDiff(old: existing, new: newContents, redact: redact),
+                             newContents: newContents, expectedExisting: existing)
     }
 
     /// 계획을 적용한다(백업 + 원자적 쓰기). `unchanged`면 no-op. dry-run에서는 호출하지 않는다.
@@ -181,6 +191,12 @@ public enum FileSafety {
         case .update:
             guard let backup = plan.backupPath else {
                 throw FileSafetyError.missingBackupForUpdate(plan.path)
+            }
+            // CAS: plan 이후 다른 라이터가 파일을 바꿨으면(현재 내용 != plan이 본 내용) 덮어쓰지 않고 중단한다 — 그 변경을
+            // 백업·디스크 어디에도 없이 잃지 않도록(fail-safe). ponytail: 재읽기~rename 사이 미세 윈도우는 남는다(완전
+            // 차단은 flock 필요). plan~apply의 긴 윈도우(특히 dry-run 후 적용)를 닫는 것이 핵심.
+            guard io.readIfExists(plan.path) == plan.expectedExisting else {
+                throw FileSafetyError.concurrentModification(plan.path)
             }
             try io.copy(from: plan.path, to: backup)   // 원본을 (충돌하지 않는) 백업으로 보존
             try io.writeAtomically(plan.newContents, to: plan.path, exclusive: false)
@@ -242,17 +258,24 @@ public enum FileSafety {
         var result = ""
         var cursor = line.startIndex
         while let at = line[cursor...].firstIndex(of: "@") {
-            let segment = line[cursor..<at]
-            var userinfoStart = segment.startIndex
-            for delimiter in ["\"", " ", "/"] {
-                if let range = segment.range(of: delimiter, options: .backwards) {
-                    userinfoStart = Swift.max(userinfoStart, range.upperBound)
+            // 값(value) 시작: 직전 `"` 또는 공백 다음(없으면 cursor). scheme의 `/`는 경계로 쓰지 않는다(URL 판별을 위해).
+            let before = line[cursor..<at]
+            var valueStart = before.startIndex
+            for delimiter in ["\"", " "] {
+                if let range = before.range(of: delimiter, options: .backwards) {
+                    valueStart = Swift.max(valueStart, range.upperBound)
                 }
             }
-            if line[userinfoStart..<at].contains(":") {
-                result += line[cursor..<userinfoStart] + "***"   // user:secret → ***
+            let value = line[valueStart..<at]
+            // URL(`scheme://...@`)이면 userinfo는 `://` 다음 — **콜론 유무와 무관하게 전부 마스킹**(URL userinfo는 모두
+            // 자격증명 벡터; 토큰만 든 `https://ghp_x@host`도 가린다). scp형(scheme 없음)은 `user:pw@`처럼 `:`가 있을 때만
+            // 마스킹하고 bare 사용자명(`git@host`)은 유지한다.
+            let isURL = value.contains("://")
+            let userinfoStart = (isURL ? value.range(of: "://", options: .backwards)?.upperBound : nil) ?? valueStart
+            if isURL || line[userinfoStart..<at].contains(":") {
+                result += line[cursor..<userinfoStart] + "***"
             } else {
-                result += line[cursor..<at]                       // 사용자명만(비밀 아님) → 유지
+                result += line[cursor..<at]                       // scp bare 사용자명(비밀 아님) → 유지
             }
             result += "@"
             cursor = line.index(after: at)

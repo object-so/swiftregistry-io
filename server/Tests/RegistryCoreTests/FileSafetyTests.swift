@@ -162,6 +162,29 @@ struct FileSafetyTests {
         #expect(FileSafety.redactDiffLine("  \"mirror\": \"git@github.com:org/repo\"").contains("git@github.com"))
     }
 
+    @Test("토큰만 든 URL userinfo(콜론 없음)도 마스킹한다(R4)")
+    func diffRedactsTokenOnlyURLUserinfo() {
+        let masked = FileSafety.redactDiffLine("  \"url\": \"https://ghp_Tok9z@github.com/org/repo\"")
+        #expect(!masked.contains("ghp_Tok9z"), "URL 토큰 노출 금지: \(masked)")
+        #expect(masked.contains("***@"), "URL userinfo 마스킹: \(masked)")
+        // scp bare 사용자명은 여전히 유지(비밀 아님).
+        #expect(FileSafety.redactDiffLine("  \"mirror\": \"git@github.com:org/repo\"").contains("git@github.com"))
+    }
+
+    @Test("CAS: plan 이후 파일이 바뀌면 update는 덮어쓰지 않고 중단한다(R4 동시 라이터)")
+    func updateAbortsOnConcurrentModification() throws {
+        let io = StubIO(["/x/r.json": "A"])
+        let plan = try FileSafety.plan(path: "/x/r.json", newContents: "MINE", now: epoch, io: io)
+        #expect(plan.action == .update)
+        // plan 이후 다른 라이터가 파일을 B로 바꾼 상황을 시뮬레이션.
+        io.store["/x/r.json"] = "B"
+        #expect(throws: FileSafetyError.concurrentModification("/x/r.json")) {
+            try FileSafety.apply(plan, io: io)
+        }
+        #expect(io.store["/x/r.json"] == "B", "다른 라이터의 변경을 덮어쓰지 않음(보존)")
+        #expect(io.copies.isEmpty, "중단됐으므로 백업도 만들지 않음")
+    }
+
     @Test("심볼릭 링크는 거부한다(원자적 쓰기가 링크를 일반 파일로 대체해 dotfile 구성 파괴 방지)")
     func symlinkIsRejected() {
         let io = StubIO(["/x/registries.json": "OLD"], symlinks: ["/x/registries.json"])
