@@ -75,4 +75,31 @@ struct RegistrySetupTests {
             _ = try RegistrySetup.planPackage(root: "/pkg", registryURL: "http://insecure", now: epoch, io: StubIO())
         }
     }
+
+    @Test("Xcode 설정은 Xcode가 읽는 위치에 쓴다(workspace는 xcshareddata, xcodeproj는 project.xcworkspace 안)")
+    func planXcodeTargetsXcodeConfigDirectory() throws {
+        let workspace = try RegistrySetup.planXcode(artifactPath: "/repo/App.xcworkspace", kind: .xcodeWorkspace,
+                                                    registryURL: "https://reg.example.com", now: epoch, io: StubIO())
+        #expect(workspace.registries.path == "/repo/App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json")
+        #expect(try RegistriesConfiguration.parse(Data(workspace.registries.newContents.utf8)).registryURL(scope: nil) == "https://reg.example.com")
+
+        let project = try RegistrySetup.planXcode(artifactPath: "/repo/App.xcodeproj", kind: .xcodeProjectOnly,
+                                                  registryURL: "https://reg.example.com", now: epoch, io: StubIO())
+        #expect(project.registries.path == "/repo/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration/registries.json")
+    }
+
+    @Test("Xcode 안내는 캐시된 Package.resolved 경고와 종류별 안내를 포함한다")
+    func xcodeNotesIncludeResolvedWarning() {
+        let workspace = RegistrySetup.xcodeNotes(kind: .xcodeWorkspace)
+        #expect(workspace.contains { $0.contains("Package.resolved") })
+        #expect(workspace.contains { $0.contains("resolve-test") })
+        #expect(workspace.contains { $0.contains("workspace") })
+
+        let project = RegistrySetup.xcodeNotes(kind: .xcodeProjectOnly)
+        #expect(project.contains { $0.contains("Package.resolved") })
+        #expect(project.contains { $0.contains(".xcodeproj") })
+
+        // 비-Xcode 종류엔 종류별 추가 안내가 없다(캐시 경고만).
+        #expect(RegistrySetup.xcodeNotes(kind: .swiftPackage).count == 1)
+    }
 }

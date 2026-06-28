@@ -114,6 +114,29 @@ struct ProjectDetectionTests {
         #expect(try ProjectDetector.detect(at: "App.xcworkspace", fileSystem: ws).root == ".")
     }
 
+    @Test("findXcodeArtifact: Package.swift 우선순위를 무시하고 mixed root에서도 Xcode 산출물을 찾는다(#60)")
+    func findsXcodeArtifactIgnoringPackagePrecedence() {
+        // Package.swift가 있어 detect는 swiftPackage지만, findXcodeArtifact는 workspace를 찾는다(우선순위 무시).
+        let mixed = StubFileSystem(dirs: ["/r", "/r/App.xcworkspace"], files: ["/r/Package.swift"],
+                                   listing: ["/r": ["Package.swift", "App.xcworkspace"]])
+        #expect((try? ProjectDetector.detect(at: "/r", fileSystem: mixed))?.kind == .swiftPackage)
+        let found = ProjectDetector.findXcodeArtifact(at: "/r", fileSystem: mixed)
+        #expect(found?.kind == .xcodeWorkspace)
+        #expect(found?.primaryPath == "/r/App.xcworkspace")
+
+        // xcodeproj-only.
+        let projectFS = StubFileSystem(dirs: ["/p", "/p/App.xcodeproj"], listing: ["/p": ["App.xcodeproj"]])
+        #expect(ProjectDetector.findXcodeArtifact(at: "/p", fileSystem: projectFS)?.primaryPath == "/p/App.xcodeproj")
+
+        // 번들 경로 직접 지정.
+        let bundleFS = StubFileSystem(dirs: ["/x/App.xcworkspace"])
+        #expect(ProjectDetector.findXcodeArtifact(at: "/x/App.xcworkspace", fileSystem: bundleFS)?.kind == .xcodeWorkspace)
+
+        // Xcode 산출물이 없으면 nil.
+        let noneFS = StubFileSystem(dirs: ["/n"], files: ["/n/Package.swift"], listing: ["/n": ["Package.swift"]])
+        #expect(ProjectDetector.findXcodeArtifact(at: "/n", fileSystem: noneFS) == nil)
+    }
+
     @Test("실제 FileManager로 임시 픽스처에서 종류를 탐지한다(.xcworkspace/.xcodeproj는 디렉터리 번들)")
     func detectsWithRealFileManager() throws {
         let fm = FileManager.default

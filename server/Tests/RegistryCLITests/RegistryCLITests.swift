@@ -63,6 +63,46 @@ final class RegistryCLITests: XCTestCase {
         XCTAssertTrue(auto.output.contains("완료") || auto.output.contains("변경 없음"), auto.output)
     }
 
+    /// `setup xcode`가 workspace·xcodeproj-only에 registries.json을 생성하고 캐시 경고를 안내하며, `setup`이 Xcode
+    /// 프로젝트를 자동 탐지해 xcode로 분기함을 빌드된 바이너리 서브프로세스로 검증한다(#60 통합 테스트).
+    func testSetupXcodeCreatesRegistriesConfig() throws {
+        let fileManager = FileManager.default
+
+        // workspace 픽스처(.xcworkspace 디렉터리 번들). 설정은 **Xcode가 읽는 위치**에 써야 한다.
+        let workspaceDir = fileManager.temporaryDirectory.appendingPathComponent("sr-xcws-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: workspaceDir.appendingPathComponent("App.xcworkspace"), withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: workspaceDir) }
+        let workspaceConfig = workspaceDir.appendingPathComponent("App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json").path
+
+        let workspace = try runCLI(["setup", "xcode", "--path", workspaceDir.path, "--url", "https://reg.example.com"])
+        XCTAssertEqual(workspace.code, 0, workspace.output)
+        XCTAssertTrue(fileManager.fileExists(atPath: workspaceConfig), "workspace의 xcshareddata에 registries.json 생성\n\(workspace.output)")
+        XCTAssertTrue(workspace.output.contains("Package.resolved"), "Xcode 캐시 경고 안내\n\(workspace.output)")
+        let workspaceContents = String(decoding: try Data(contentsOf: URL(fileURLWithPath: workspaceConfig)), as: UTF8.self)
+        XCTAssertTrue(workspaceContents.contains("https://reg.example.com"), workspaceContents)
+
+        // xcodeproj-only 픽스처 + `setup` 자동 탐지 → xcode 분기. 설정은 project.xcworkspace 안에 써야 한다.
+        let projectDir = fileManager.temporaryDirectory.appendingPathComponent("sr-xcproj-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: projectDir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: projectDir) }
+        let projectConfig = projectDir.appendingPathComponent("App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration/registries.json").path
+
+        let auto = try runCLI(["setup", "--path", projectDir.path, "--url", "https://reg.example.com"])
+        XCTAssertEqual(auto.code, 0, auto.output)
+        XCTAssertTrue(fileManager.fileExists(atPath: projectConfig), "xcodeproj의 project.xcworkspace에 registries.json 생성\n\(auto.output)")
+        XCTAssertTrue(auto.output.contains("Package.resolved"), "자동 탐지가 xcode로 분기해 캐시 경고 출력\n\(auto.output)")
+
+        // mixed root(Package.swift + App.xcworkspace 공존)에서도 `setup xcode`는 workspace를 찾아 구성한다(#60 P2).
+        let mixedDir = fileManager.temporaryDirectory.appendingPathComponent("sr-xcmix-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: mixedDir.appendingPathComponent("App.xcworkspace"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: mixedDir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
+        defer { try? fileManager.removeItem(at: mixedDir) }
+        let mixedConfig = mixedDir.appendingPathComponent("App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json").path
+        let mixed = try runCLI(["setup", "xcode", "--path", mixedDir.path, "--url", "https://reg.example.com"])
+        XCTAssertEqual(mixed.code, 0, mixed.output)
+        XCTAssertTrue(fileManager.fileExists(atPath: mixedConfig), "mixed root에서도 workspace에 구성\n\(mixed.output)")
+    }
+
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
     private func runCLI(_ arguments: [String]) throws -> (output: String, code: Int32) {
         let process = Process()
