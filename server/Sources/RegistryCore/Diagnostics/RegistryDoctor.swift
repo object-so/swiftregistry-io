@@ -169,12 +169,28 @@ public enum RegistryDoctor {
                                             detail: "SwiftPM은 security의 \(subKey)를 객체로 decode합니다 — 다른 타입이면 파일 로드 실패."))
                 return
             }
-            // 구조(1단계 타입)는 검증했으나, 서명 정책의 깊은 의미(onUnsigned 등 enum 값·scopeOverrides 키)는 doctor가
-            // 검증하지 않는다 — SwiftPM 버전별 서명 스키마를 재구현하는 건 doctor 범위 밖(ponytail: 구조만, 의미는 SwiftPM).
-            // 따라서 비어있지 않은 security는 'OK'로 단정하지 않고 **미검증**을 경고로 알린다(거짓 clean 방지).
+            // 알려진 nested policy 객체도 **구조(객체)**를 검증한다(R6 — Codex 예: `default.signing`이 문자열,
+            // `registryOverrides` 항목이 문자열). default.signing과 각 override 항목 값이 비-객체면 SwiftPM decode 실패 → 오류.
+            if let signing = securityObject["default"]?.objectValue?["signing"], signing != .null, signing.objectValue == nil {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)security.default.signing이 객체가 아닙니다",
+                                            detail: "SwiftPM은 signing을 객체로 decode합니다 — 다른 타입이면 파일 로드 실패."))
+                return
+            }
+            for overrideKey in ["registryOverrides", "scopeOverrides", "packageOverrides"] {
+                guard let overrides = securityObject[overrideKey]?.objectValue else { continue }
+                for entryKey in overrides.keys.sorted()
+                where overrides[entryKey] != .null && overrides[entryKey]?.objectValue == nil {
+                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)security.\(overrideKey) '\(entryKey)' 항목이 객체가 아닙니다",
+                                                detail: "SwiftPM은 \(overrideKey) 항목을 객체로 decode합니다 — 다른 타입이면 파일 로드 실패."))
+                    return
+                }
+            }
+            // 구조(객체 타입)는 nested까지 검증했으나, 서명 정책의 **enum 값**(onUnsigned 등)·override 키 포맷은 SwiftPM
+            // 버전별 스키마라 doctor가 재구현하지 않는다(ponytail: 구조는 검증, enum 의미는 SwiftPM 소관). 비어있지 않은
+            // security는 OK로 단정하지 않고 enum 값 미검증을 경고로 알린다(거짓 clean 방지).
             if !securityObject.isEmpty {
-                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)security 서명 정책은 doctor가 완전히 검증하지 않습니다",
-                                            detail: "구조(타입)는 확인했으나 서명 정책의 세부(onUnsigned 등)는 미검증입니다 — `swift package` 명령으로 확인하세요."))
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)security 서명 정책의 enum 값은 doctor가 검증하지 않습니다",
+                                            detail: "구조(객체 타입)는 확인했으나 onUnsigned 등 enum 값은 미검증입니다 — `swift package` 명령으로 확인하세요."))
             }
         }
         if let replace = configuration.root["replaceScmWithRegistry"], replace != .null, !isBool(replace) {

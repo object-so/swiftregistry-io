@@ -245,7 +245,21 @@ struct RegistryDoctorTests {
         let ok = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"default\":{}},\"version\":1}")
         let okReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: ok, io: ok)
         #expect(!okReport.hasError)
-        #expect(okReport.items.contains { $0.severity == .warning && $0.title.contains("security 서명 정책은 doctor가 완전히 검증하지 않습니다") })
+        #expect(okReport.items.contains { $0.severity == .warning && $0.title.contains("security 서명 정책의 enum 값은 doctor가 검증하지 않습니다") })
+    }
+
+    @Test("security의 nested policy 객체(default.signing·override 항목)가 비-객체면 오류로 진단한다(R6-1)")
+    func diagnosesNestedSecurityMalformed() {
+        // default.signing이 문자열 → SwiftPM decode 실패.
+        let badSigning = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"default\":{\"signing\":\"x\"}},\"version\":1}")
+        let signingReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: badSigning, io: badSigning)
+        #expect(signingReport.hasError)
+        #expect(signingReport.items.contains { $0.severity == .error && $0.title.contains("security.default.signing이 객체가 아닙니다") })
+        // registryOverrides 항목이 문자열 → SwiftPM decode 실패.
+        let badOverride = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"registryOverrides\":{\"reg.example.com\":\"x\"}},\"version\":1}")
+        let overrideReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: badOverride, io: badOverride)
+        #expect(overrideReport.hasError)
+        #expect(overrideReport.items.contains { $0.severity == .error && $0.title.contains("registryOverrides") && $0.title.contains("객체가 아닙니다") })
     }
 
     @Test("대소문자만 다른 중복 scope 키는 모호로 경고한다(R5-4)")
