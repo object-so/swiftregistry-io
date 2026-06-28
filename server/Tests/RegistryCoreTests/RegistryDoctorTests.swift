@@ -102,4 +102,39 @@ struct RegistryDoctorTests {
         // 설정 파일이 없으므로 경고가 나야 하고, 그 경로는 Xcode 위치여야 한다.
         #expect(report.items.contains { ($0.detail ?? "").contains("App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json") })
     }
+
+    @Test("무효한/자격증명 포함 레지스트리 URL은 경고하고 값을 가린다(R1·R5)")
+    func diagnosesInvalidOrCredentialURL() {
+        // http(무효) + userinfo 포함(무효) — 둘 다 경고, 출력에 비밀 미노출.
+        let stub = packageStub(config: "{\"registries\":{\"[default]\":{\"url\":\"http://insecure.example.com\"},\"Acme\":{\"url\":\"https://user:s3cr3t@reg.example.com\"}},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("유효하지 않습니다") })
+        for item in report.items { #expect(!(item.detail ?? "").contains("s3cr3t"), "userinfo 노출 금지: \(item.detail ?? "")") }
+    }
+
+    @Test("url이 없는 scope 항목은 비어 있음으로 경고한다(R3)")
+    func diagnosesScopeWithoutURL() {
+        let stub = packageStub(config: "{\"registries\":{\"Acme\":{\"supportsAvailability\":true}},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("비어 있습니다") })
+    }
+
+    @Test("여러 host 중 일부만 인증되면 인증 없는 host를 경고한다(R2)")
+    func diagnosesPerHostAuthentication() {
+        let config = "{\"registries\":{\"[default]\":{\"url\":\"https://a.example.com\"},\"Acme\":{\"url\":\"https://b.example.com\"}},\"authentication\":{\"a.example.com\":{\"type\":\"token\"}},\"version\":1}"
+        let stub = packageStub(config: config)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        // b.example.com은 인증 미선언 → 경고에 포함.
+        #expect(report.items.contains { $0.severity == .warning && ($0.detail ?? "").contains("b.example.com") })
+    }
+
+    @Test("config가 존재하지만 읽을 수 없으면 '없음'이 아니라 오류로 진단한다(R4)")
+    func diagnosesUnreadableConfigAsError() {
+        // registries.json 경로가 디렉터리로 존재(읽기 불가) — readIfExists nil이지만 exists는 true.
+        let stub = packageStub()
+        stub.dirs.insert(packageConfig)   // 경로가 존재하지만 store엔 없음 → 읽기 불가
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("읽을 수 없습니다") })
+    }
 }
