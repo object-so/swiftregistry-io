@@ -2,17 +2,23 @@ import Foundation
 import Testing
 @testable import RegistryCore
 
-/// 파일 안전 쓰기 primitives(#58) — stub IO로 plan/apply/dry-run/diff/데이터보존을 결정적 검증 + 실제 FileManager 통합.
+/// 파일 안전 쓰기 primitives(#58) — stub IO로 plan/apply/dry-run/diff/데이터보존·견고성을 결정적 검증 + 실제 FileManager 통합.
 @Suite("파일 안전 쓰기")
 struct FileSafetyTests {
-    /// 테스트용 인메모리 IO. 실제 IO처럼 **백업은 기존 파일을 덮어쓰지 않는다**(copy가 충돌 시 throw). 단일 스레드 전용.
+    /// 테스트용 인메모리 IO. `store`=읽을 수 있는 파일, `unreadablePaths`=존재하나 못 읽음, `symlinks`=심볼릭 링크.
+    /// 백업은 기존 파일을 덮어쓰지 않는다(copy가 충돌 시 throw). 단일 스레드 전용.
     private final class StubIO: FileSafetyIO, @unchecked Sendable {
         var store: [String: String]
+        var unreadablePaths: Set<String>
+        var symlinks: Set<String>
         var writes: [(path: String, contents: String)] = []
         var copies: [(from: String, to: String)] = []
-        init(_ store: [String: String] = [:]) { self.store = store }
+        init(_ store: [String: String] = [:], unreadable: Set<String> = [], symlinks: Set<String> = []) {
+            self.store = store; self.unreadablePaths = unreadable; self.symlinks = symlinks
+        }
         func readIfExists(_ path: String) -> String? { store[path] }
-        func exists(_ path: String) -> Bool { store[path] != nil }
+        func exists(_ path: String) -> Bool { store[path] != nil || unreadablePaths.contains(path) }
+        func isSymlink(_ path: String) -> Bool { symlinks.contains(path) }
         func writeAtomically(_ contents: String, to path: String) throws { writes.append((path, contents)); store[path] = contents }
         func copy(from source: String, to destination: String) throws {
             guard store[destination] == nil else { throw FileSafetyError.backupWouldOverwrite(destination) }
@@ -23,35 +29,55 @@ struct FileSafetyTests {
     private let epoch = Date(timeIntervalSince1970: 0)   // 1970-01-01T00:00:00Z → 결정적 백업 경로
 
     @Test("대상이 없으면 create(백업 없음), 동일하면 unchanged, 다르면 update(타임스탬프 백업)")
-    func planClassifiesActions() {
-        let create = FileSafety.plan(path: "/c/registries.json", newContents: "{\"v\":1}", now: epoch, io: StubIO())
+    func planClassifiesActions() throws {
+        let create = try FileSafety.plan(path: "/c/registries.json", newContents: "{\"v\":1}", now: epoch, io: StubIO())
         #expect(create.action == .create)
         #expect(create.backupPath == nil)
 
         let same = "{\"version\":1}"
-        let unchanged = FileSafety.plan(path: "/u/registries.json", newContents: same, now: epoch, io: StubIO(["/u/registries.json": same]))
+        let unchanged = try FileSafety.plan(path: "/u/registries.json", newContents: same, now: epoch, io: StubIO(["/u/registries.json": same]))
         #expect(unchanged.action == .unchanged)
         #expect(unchanged.backupPath == nil)
         #expect(unchanged.diff.isEmpty)
 
-        let update = FileSafety.plan(path: "/x/registries.json", newContents: "{\"version\":2}", now: epoch, io: StubIO(["/x/registries.json": "{\"version\":1}"]))
+        let update = try FileSafety.plan(path: "/x/registries.json", newContents: "{\"version\":2}", now: epoch, io: StubIO(["/x/registries.json": "{\"version\":1}"]))
         #expect(update.action == .update)
         #expect(update.backupPath == "/x/registries.json.19700101T000000Z.bak", "결정적 타임스탬프 백업 경로: \(update.backupPath ?? "nil")")
     }
 
-    @Test("diff가 추가/제거 라인을 정확히 표시한다")
-    func diffShowsAddedAndRemovedLines() {
-        let plan = FileSafety.plan(path: "/x", newContents: "a\nB\nc\nd", now: epoch, io: StubIO(["/x": "a\nb\nc"]))
+    @Test("diff가 추가/제거 라인을 정확히, 파일 순서로 표시한다")
+    func diffShowsAddedAndRemovedLinesInOrder() throws {
+        let plan = try FileSafety.plan(path: "/x", newContents: "a\nB\nc\nd", now: epoch, io: StubIO(["/x": "a\nb\nc"]))
         #expect(plan.diff.contains("- b"), "제거 라인: \(plan.diff)")
         #expect(plan.diff.contains("+ B"), "추가 라인: \(plan.diff)")
         #expect(plan.diff.contains("+ d"), "추가 라인: \(plan.diff)")
         #expect(!plan.diff.contains("a"), "변경 없는 라인은 diff에 없어야: \(plan.diff)")
+
+        // 여러 제거 라인은 파일 순서(위→아래)로 출력한다(removals를 역순 출력하지 않음 — P3).
+        let multi = try FileSafety.plan(path: "/m", newContents: "a\nd", now: epoch, io: StubIO(["/m": "a\nb\nc\nd"]))
+        let removeB = multi.diff.range(of: "- b")
+        let removeC = multi.diff.range(of: "- c")
+        #expect(removeB != nil && removeC != nil)
+        #expect(removeB!.lowerBound < removeC!.lowerBound, "제거 라인은 파일 순서여야: \(multi.diff)")
+    }
+
+    @Test("dry-run diff는 기존 config의 민감 값(토큰·userinfo)을 가린다(P2)")
+    func diffRedactsSensitiveValues() throws {
+        // 기존 config의 토큰이 바뀌면 diff에 평문 토큰이 노출되면 안 된다.
+        let io = StubIO(["/x/registries.json": "{\n  \"token\": \"ghp_SECRET\"\n}"])
+        let plan = try FileSafety.plan(path: "/x/registries.json", newContents: "{\n  \"token\": \"ghp_NEW\"\n}", now: epoch, io: io)
+        #expect(!plan.diff.contains("ghp_SECRET"), "기존 토큰 노출 금지: \(plan.diff)")
+        #expect(!plan.diff.contains("ghp_NEW"), "신규 토큰도 가려야: \(plan.diff)")
+        #expect(plan.diff.contains("가려짐"), "민감 라인은 마스킹: \(plan.diff)")
+        // userinfo URL의 자격증명도 마스킹.
+        let masked = FileSafety.redactDiffLine("  \"url\": \"https://user:pw@host\"")
+        #expect(masked.contains("***@") && !masked.contains("user:pw"), "userinfo 마스킹: \(masked)")
     }
 
     @Test("dry-run: plan만 계산하면 디스크(IO)가 전혀 변경되지 않는다")
-    func dryRunDoesNotTouchDisk() {
+    func dryRunDoesNotTouchDisk() throws {
         let io = StubIO(["/x/registries.json": "{\"version\":1}"])
-        _ = FileSafety.plan(path: "/x/registries.json", newContents: "{\"version\":2}", now: epoch, io: io)
+        _ = try FileSafety.plan(path: "/x/registries.json", newContents: "{\"version\":2}", now: epoch, io: io)
         #expect(io.writes.isEmpty, "dry-run은 쓰지 않아야")
         #expect(io.copies.isEmpty, "dry-run은 백업도 만들지 않아야")
         #expect(io.store["/x/registries.json"] == "{\"version\":1}", "원본 보존")
@@ -60,20 +86,20 @@ struct FileSafetyTests {
     @Test("apply: create는 백업 없이 쓰고, update는 백업 복사 후 쓰고, unchanged는 no-op")
     func applyPerformsBackupAndAtomicWrite() throws {
         let createIO = StubIO()
-        let createPlan = FileSafety.plan(path: "/c/r.json", newContents: "NEW", now: epoch, io: createIO)
+        let createPlan = try FileSafety.plan(path: "/c/r.json", newContents: "NEW", now: epoch, io: createIO)
         try FileSafety.apply(createPlan, io: createIO)
         #expect(createIO.copies.isEmpty)
         #expect(createIO.store["/c/r.json"] == "NEW")
 
         let updateIO = StubIO(["/x/r.json": "OLD"])
-        let updatePlan = FileSafety.plan(path: "/x/r.json", newContents: "NEW", now: epoch, io: updateIO)
+        let updatePlan = try FileSafety.plan(path: "/x/r.json", newContents: "NEW", now: epoch, io: updateIO)
         try FileSafety.apply(updatePlan, io: updateIO)
         #expect(updateIO.copies.first?.to == updatePlan.backupPath)
         #expect(updateIO.store[updatePlan.backupPath!] == "OLD", "백업은 원본 내용 보존")
         #expect(updateIO.store["/x/r.json"] == "NEW", "원본 경로는 신규 내용")
 
         let sameIO = StubIO(["/u/r.json": "SAME"])
-        let samePlan = FileSafety.plan(path: "/u/r.json", newContents: "SAME", now: epoch, io: sameIO)
+        let samePlan = try FileSafety.plan(path: "/u/r.json", newContents: "SAME", now: epoch, io: sameIO)
         try FileSafety.apply(samePlan, io: sameIO)
         #expect(sameIO.writes.isEmpty && sameIO.copies.isEmpty)
     }
@@ -81,11 +107,9 @@ struct FileSafetyTests {
     @Test("데이터 보존: 같은 초에 두 번 update해도 원본 백업을 덮어쓰지 않는다(P0 회귀)")
     func sameSecondUpdatesNeverDestroyOriginalBackup() throws {
         let io = StubIO(["/x/r.json": "ORIGINAL"])
-        // 1차 갱신(now=epoch) — 원본을 <ts>.bak로 보존.
-        let p1 = FileSafety.plan(path: "/x/r.json", newContents: "EDIT1", now: epoch, io: io)
+        let p1 = try FileSafety.plan(path: "/x/r.json", newContents: "EDIT1", now: epoch, io: io)
         try FileSafety.apply(p1, io: io)
-        // 2차 갱신(같은 epoch 초) — 백업 경로 충돌 시 유니크 슬롯(-1)을 잡아야 원본 백업이 보존된다.
-        let p2 = FileSafety.plan(path: "/x/r.json", newContents: "EDIT2", now: epoch, io: io)
+        let p2 = try FileSafety.plan(path: "/x/r.json", newContents: "EDIT2", now: epoch, io: io)
         try FileSafety.apply(p2, io: io)
 
         #expect(p2.backupPath == "/x/r.json.19700101T000000Z.bak-1", "같은 초 충돌 시 유니크 슬롯: \(p2.backupPath ?? "nil")")
@@ -104,7 +128,23 @@ struct FileSafetyTests {
         #expect(io.store["/x/r.json"] == "ORIGINAL", "거부되었으므로 원본 보존")
     }
 
-    @Test("실제 FileManager로 백업 보존 + 원자적 덮어쓰기를 검증한다")
+    @Test("존재하지만 못 읽는 파일은 create로 오분류하지 않고 거부한다(P1)")
+    func unreadableFileIsRejected() {
+        let io = StubIO([:], unreadable: ["/x/registries.json"])
+        #expect(throws: FileSafetyError.unreadable("/x/registries.json")) {
+            try FileSafety.plan(path: "/x/registries.json", newContents: "NEW", now: epoch, io: io)
+        }
+    }
+
+    @Test("심볼릭 링크는 거부한다(원자적 쓰기가 링크를 일반 파일로 대체해 dotfile 구성 파괴 방지)")
+    func symlinkIsRejected() {
+        let io = StubIO(["/x/registries.json": "OLD"], symlinks: ["/x/registries.json"])
+        #expect(throws: FileSafetyError.symlinkNotSupported("/x/registries.json")) {
+            try FileSafety.plan(path: "/x/registries.json", newContents: "NEW", now: epoch, io: io)
+        }
+    }
+
+    @Test("실제 FileManager: 백업 보존 + 원자적 덮어쓰기")
     func integratesWithRealFileManager() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("sr-fs-\(UUID().uuidString)")
@@ -113,15 +153,42 @@ struct FileSafetyTests {
         let io = FileManagerFileSafetyIO()
         let path = dir.appendingPathComponent("registries.json").path
 
-        let createPlan = FileSafety.plan(path: path, newContents: "{\"version\":1}", now: epoch, io: io)
+        let createPlan = try FileSafety.plan(path: path, newContents: "{\"version\":1}", now: epoch, io: io)
         #expect(createPlan.action == .create)
         try FileSafety.apply(createPlan, io: io)
         #expect(io.readIfExists(path) == "{\"version\":1}")
 
-        let updatePlan = FileSafety.plan(path: path, newContents: "{\"version\":2}", now: epoch, io: io)
+        let updatePlan = try FileSafety.plan(path: path, newContents: "{\"version\":2}", now: epoch, io: io)
         #expect(updatePlan.action == .update)
         try FileSafety.apply(updatePlan, io: io)
         #expect(io.readIfExists(path) == "{\"version\":2}", "원본은 신규 내용")
         #expect(io.readIfExists(updatePlan.backupPath!) == "{\"version\":1}", "백업은 옛 내용 보존")
+    }
+
+    @Test("실제 FileManager: 부모 디렉터리 생성 + 권한 보존 + 심볼릭 링크 거부")
+    func realFileManagerHardening() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sr-fs-hard-\(UUID().uuidString)")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let io = FileManagerFileSafetyIO()
+
+        // 부모 디렉터리(nested/config)가 없어도 create가 성공한다(fresh 머신 bootstrap).
+        let nested = root.appendingPathComponent("nested/config/registries.json").path
+        try FileSafety.apply(try FileSafety.plan(path: nested, newContents: "{\"version\":1}", now: epoch, io: io), io: io)
+        #expect(io.readIfExists(nested) == "{\"version\":1}")
+
+        // 0600 권한이 update 후에도 보존된다(.atomic 새 inode가 0644로 느슨해지지 않음).
+        try fm.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: nested)
+        try FileSafety.apply(try FileSafety.plan(path: nested, newContents: "{\"version\":2}", now: epoch, io: io), io: io)
+        let mode = (try fm.attributesOfItem(atPath: nested)[.posixPermissions] as? NSNumber)?.uint16Value
+        #expect(mode == 0o600, "권한 보존: \(mode.map { String($0, radix: 8) } ?? "nil")")
+
+        // 심볼릭 링크는 거부된다.
+        let linkPath = root.appendingPathComponent("link.json").path
+        try fm.createSymbolicLink(atPath: linkPath, withDestinationPath: nested)
+        #expect(throws: FileSafetyError.self) {
+            _ = try FileSafety.plan(path: linkPath, newContents: "X", now: epoch, io: io)
+        }
     }
 }

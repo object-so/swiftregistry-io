@@ -7,7 +7,7 @@ import Foundation
 /// 동일 패턴). `--dry-run` ArgumentParser 옵션·명령 출력 배선은 이 primitives를 쓰는 setup 명령(#59/#60)에서 추가한다.
 ///
 /// **데이터 보존 불변식**: 기존 사용자 설정은 절대 잃지 않는다 — `update`는 항상 **기존 파일을 덮어쓰지 않는 새 백업**으로
-/// 보존한 뒤에야 원본을 원자적으로 갱신한다. 백업 경로가 이미 있으면(같은 초 재적용 등) 덮어쓰지 않고 유니크 슬롯을 쓴다.
+/// 보존한 뒤에야 원본을 원자적으로 갱신한다. 못 읽는 파일·심볼릭 링크는 오분류/silent 파괴를 막기 위해 거부한다.
 
 /// 대상 파일에 일어날 변경의 종류.
 public enum FileChangeAction: Equatable, Sendable {
@@ -26,7 +26,7 @@ public struct FileWritePlan: Equatable, Sendable {
     public let action: FileChangeAction
     /// `update`일 때 기존 파일을 보존하는 (기존 백업과 충돌하지 않는) 타임스탬프 백업 경로(그 외 nil).
     public let backupPath: String?
-    /// 기존→신규 라인 단위 diff(`- ` 제거/`+ ` 추가; `unchanged`면 빈 문자열).
+    /// 기존→신규 라인 단위 diff(`- ` 제거/`+ ` 추가; `unchanged`면 빈 문자열). 민감 값은 redactor로 가려진다.
     public let diff: String
     /// 적용 시 기록할 신규 내용(plan/apply 발산 방지를 위해 plan에 바인딩).
     public let newContents: String
@@ -46,6 +46,10 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
     case backupWouldOverwrite(String)
     /// `update` 계획인데 백업 경로가 없다(백업 없는 덮어쓰기 거부).
     case missingBackupForUpdate(String)
+    /// 파일이 존재하지만 읽을 수 없다(권한/ACL) — create로 오분류해 백업 없이 덮어쓰는 것을 거부.
+    case unreadable(String)
+    /// 대상이 심볼릭 링크다 — 원자적 쓰기가 링크를 일반 파일로 대체해 사용자 dotfile 구성을 망가뜨리므로 거부.
+    case symlinkNotSupported(String)
 
     public var description: String {
         switch self {
@@ -53,17 +57,23 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
             return "백업 경로가 이미 존재해 덮어쓸 수 없습니다(데이터 보호): '\(path)'."
         case .missingBackupForUpdate(let path):
             return "기존 파일을 갱신하려면 백업이 필요합니다(백업 없는 덮어쓰기 거부): '\(path)'."
+        case .unreadable(let path):
+            return "파일이 존재하지만 읽을 수 없습니다(권한 확인 필요): '\(path)'."
+        case .symlinkNotSupported(let path):
+            return "심볼릭 링크는 지원하지 않습니다(링크 대상을 직접 지정하세요): '\(path)'."
         }
     }
 }
 
 /// 파일 I/O를 주입 가능하게 추상화한다 — file-safety 로직을 실제 디스크 없이 단위 테스트할 수 있도록(#58).
 public protocol FileSafetyIO: Sendable {
-    /// 경로의 텍스트(없으면 nil).
+    /// 경로의 텍스트(없거나 못 읽으면 nil). 존재 여부는 ``exists(_:)``로 구분한다.
     func readIfExists(_ path: String) -> String?
-    /// 경로(파일/디렉터리)가 존재하는가 — 백업 경로 충돌 회피에 쓴다.
+    /// 경로(파일/디렉터리)가 존재하는가 — 백업 경로 충돌 회피 + unreadable 판별에 쓴다.
     func exists(_ path: String) -> Bool
-    /// **원자적 쓰기**(임시 파일 → rename): 부분 기록을 방지한다.
+    /// 경로 자체가 심볼릭 링크인가(링크를 따라가지 않고 판별).
+    func isSymlink(_ path: String) -> Bool
+    /// **원자적 쓰기**(임시 파일 → rename): 부분 기록 방지. 부모 디렉터리를 생성하고 기존 파일 권한을 보존한다.
     func writeAtomically(_ contents: String, to path: String) throws
     /// 기존 파일을 백업 경로로 복사한다(원본 보존). **목적지가 이미 있으면 덮어쓰지 않고 throw**(데이터 보호).
     func copy(from source: String, to destination: String) throws
@@ -80,9 +90,21 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
     public func exists(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: path)
     }
+    public func isSymlink(_ path: String) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
+    }
     public func writeAtomically(_ contents: String, to path: String) throws {
-        // Foundation의 `.atomic`은 임시 파일에 쓴 뒤 rename으로 교체한다(부분 기록 방지).
-        try Data(contents.utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+        let url = URL(fileURLWithPath: path)
+        // fresh 머신/CI 이미지에서 `~/.swiftpm/configuration`가 없을 수 있다 — `.atomic`은 중간 디렉터리를 만들지
+        // 않으므로 부모를 먼저 생성한다(bootstrap 가능하게).
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // 기존 파일 권한 보존: `.atomic`은 새 inode를 만들어 rename하므로 0600 파일이 umask 기본(0644)으로 느슨해질 수
+        // 있다 — 갱신 전 권한을 읽어 쓰기 후 복원한다(사용자가 정한 보호 권한 유지).
+        let existingPermissions = (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber
+        try Data(contents.utf8).write(to: url, options: .atomic)
+        if let permissions = existingPermissions {
+            try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
+        }
     }
     public func copy(from source: String, to destination: String) throws {
         // 백업은 **절대 기존 파일을 덮어쓰지 않는다**(데이터 보호) — 목적지가 있으면 손실 대신 실패시킨다.
@@ -97,17 +119,31 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
 public enum FileSafety {
     /// 신규 내용을 쓸 **계획**을 만든다(디스크 미변경). dry-run은 이 계획을 출력만 하고 ``apply(_:io:)``를 호출하지 않는
     /// 것으로 구현된다. `update`면 기존 백업과 충돌하지 않는 유니크 백업 경로를 `io.exists`로 탐색해 잡는다.
-    public static func plan(path: String, newContents: String, now: Date, io: FileSafetyIO) -> FileWritePlan {
+    ///
+    /// 거부(throw): 대상이 **심볼릭 링크**(원자적 쓰기가 링크를 대체해 dotfile 구성 파괴)이거나, **존재하지만 못 읽는**
+    /// 파일(create로 오분류해 백업 없이 덮어쓰는 것 방지)인 경우. `diff`의 민감 값은 `redact`로 가린다(로그 노출 방지).
+    public static func plan(
+        path: String,
+        newContents: String,
+        now: Date,
+        io: FileSafetyIO,
+        redact: (String) -> String = FileSafety.redactDiffLine
+    ) throws -> FileWritePlan {
+        if io.isSymlink(path) {
+            throw FileSafetyError.symlinkNotSupported(path)
+        }
         guard let existing = io.readIfExists(path) else {
+            // 못 읽는데 존재하면(권한/ACL) create로 오분류하지 말고 거부한다(데이터 보존).
+            guard !io.exists(path) else { throw FileSafetyError.unreadable(path) }
             return FileWritePlan(path: path, action: .create, backupPath: nil,
-                                 diff: lineDiff(old: "", new: newContents), newContents: newContents)
+                                 diff: lineDiff(old: "", new: newContents, redact: redact), newContents: newContents)
         }
         if existing == newContents {
             return FileWritePlan(path: path, action: .unchanged, backupPath: nil, diff: "", newContents: newContents)
         }
         return FileWritePlan(path: path, action: .update,
                              backupPath: backupPath(for: path, now: now, io: io),
-                             diff: lineDiff(old: existing, new: newContents), newContents: newContents)
+                             diff: lineDiff(old: existing, new: newContents, redact: redact), newContents: newContents)
     }
 
     /// 계획을 적용한다(백업 + 원자적 쓰기). `unchanged`면 no-op. dry-run에서는 호출하지 않는다.
@@ -151,19 +187,38 @@ public enum FileSafety {
     }
 
     /// 라인 단위 diff(stdlib ``CollectionDifference`` 사용 — 핸드롤 LCS 불필요). 제거는 `- `, 추가는 `+ ` 접두로,
-    /// 각각 라인 오프셋 오름차순으로 출력한다. 변경이 없으면 빈 문자열.
-    static func lineDiff(old: String, new: String) -> String {
+    /// **파일 순서(오프셋 오름차순)** 로 출력한다(`removals`·`insertions` 모두 오프셋 오름차순 제공). 각 라인은 `redact`로
+    /// 민감 값을 가린 뒤 출력한다(기존 config의 토큰/자격증명이 미리보기·로그로 새지 않도록). 변경이 없으면 빈 문자열.
+    static func lineDiff(old: String, new: String, redact: (String) -> String = FileSafety.redactDiffLine) -> String {
         let oldLines = old.isEmpty ? [] : old.components(separatedBy: "\n")
         let newLines = new.isEmpty ? [] : new.components(separatedBy: "\n")
         let difference = newLines.difference(from: oldLines)
         if difference.isEmpty { return "" }
         var rendered: [String] = []
-        for case let .remove(_, line, _) in difference.removals.reversed() {   // removals는 내림차순 → 오름차순으로
-            rendered.append("- \(line)")
+        for case let .remove(_, line, _) in difference.removals {     // removals는 오프셋 오름차순 → 파일 순서대로
+            rendered.append("- \(redact(line))")
         }
-        for case let .insert(_, line, _) in difference.insertions {            // insertions는 이미 오름차순
-            rendered.append("+ \(line)")
+        for case let .insert(_, line, _) in difference.insertions {   // insertions도 오프셋 오름차순
+            rendered.append("+ \(redact(line))")
         }
         return rendered.joined(separator: "\n")
+    }
+
+    /// diff 미리보기에 넣기 전 라인의 **민감 값을 가린다**(기본 redactor). 민감 키(token·password·secret 등)가 있는
+    /// 라인은 값 노출을 막기 위해 통째로 가리고, URL의 userinfo(`scheme://user:pw@host`)는 자격증명을 `***@`로 마스킹한다.
+    /// 호출자(setup 명령)는 더 정밀한 의미 기반 redactor를 주입할 수 있다.
+    public static func redactDiffLine(_ line: String) -> String {
+        let lowercased = line.lowercased()
+        let sensitiveKeys = ["token", "password", "secret", "credential", "authorization",
+                             "apikey", "api_key", "accesskey", "access_key", "privatekey", "private_key"]
+        if sensitiveKeys.contains(where: lowercased.contains) {
+            return "<민감 설정값 가려짐>"
+        }
+        // `scheme://userinfo@host`의 userinfo 마스킹(자격증명 노출 차단). authority(첫 `/`·`"`·공백 이전)의 `@`만.
+        guard let schemeRange = line.range(of: "://") else { return line }
+        let authorityStart = schemeRange.upperBound
+        let authorityEnd = line[authorityStart...].firstIndex(where: { $0 == "/" || $0 == "\"" || $0 == " " }) ?? line.endIndex
+        guard let at = line[authorityStart..<authorityEnd].firstIndex(of: "@") else { return line }
+        return String(line[..<authorityStart]) + "***@" + String(line[line.index(after: at)...])
     }
 }
