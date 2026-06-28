@@ -2,7 +2,8 @@ import ArgumentParser
 import Foundation
 import RegistryCore
 
-/// `setup`·`setup package`가 공유하는 옵션(#59). base URL은 필수, scope는 반복 가능, `--dry-run`은 미적용 미리보기.
+/// `setup`·`setup package`·`setup xcode`가 공유하는 옵션(#59/#60). base URL은 필수, scope는 반복 가능,
+/// `--dry-run`은 미적용 미리보기.
 struct SetupOptions: ParsableArguments {
     @ArgumentParser.Option(name: [.customLong("path")], help: "대상 프로젝트 경로(기본: 현재 디렉터리).")
     var path: String = FileManager.default.currentDirectoryPath
@@ -18,8 +19,8 @@ struct SetupOptions: ParsableArguments {
     var dryRun: Bool = false
 }
 
-/// `swiftregistry setup` — 프로젝트 종류를 탐지해 적절히 분기한다(SwiftPM은 즉시 구성, Xcode는 `setup xcode`로 안내).
-/// `swiftregistry setup package`(하위 명령)는 SwiftPM 패키지를 명시적으로 구성한다.
+/// `swiftregistry setup` — 프로젝트 종류를 탐지해 적절히 분기한다(SwiftPM·Xcode 자동). 명시적으로 `setup package`·
+/// `setup xcode`(하위 명령)로도 구성할 수 있다.
 struct Setup: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "setup",
@@ -30,13 +31,19 @@ struct Setup: ParsableCommand {
     @OptionGroup var options: SetupOptions
 
     func run() throws {
+        let io = FileManagerFileSafetyIO()
         let detection = try ProjectDetector.detect(at: options.path, fileSystem: FileManagerProjectFileSystem())
         switch detection.kind {
         case .swiftPackage:
-            try SetupRunner.runPackage(root: detection.root, options: options)
+            let plan = try RegistrySetup.planPackage(root: detection.root, registryURL: options.url,
+                                                     scopes: options.scopes, now: Date(), io: io)
+            try SetupRunner.apply(plan, options: options, kindLabel: "SwiftPM 패키지", io: io)
         case .xcodeWorkspace, .xcodeProjectOnly:
-            try SetupRunner.runPackage(root: detection.root, options: options,
-                                       kindLabel: "Xcode 프로젝트", extraNotes: RegistrySetup.xcodeNotes(kind: detection.kind))
+            let plan = try RegistrySetup.planXcode(artifactPath: detection.primaryPath ?? options.path,
+                                                   kind: detection.kind, registryURL: options.url,
+                                                   scopes: options.scopes, now: Date(), io: io)
+            try SetupRunner.apply(plan, options: options, kindLabel: "Xcode 프로젝트",
+                                  extraNotes: RegistrySetup.xcodeNotes(kind: detection.kind), io: io)
         case .unknown:
             FileHandle.standardError.write(Data(
                 "SwiftPM(Package.swift)·Xcode 프로젝트를 찾지 못했습니다: '\(options.path)'.\n".utf8))
@@ -55,18 +62,22 @@ struct SetupPackage: ParsableCommand {
     @OptionGroup var options: SetupOptions
 
     func run() throws {
+        let io = FileManagerFileSafetyIO()
         let detection = try ProjectDetector.detect(at: options.path, fileSystem: FileManagerProjectFileSystem())
         guard detection.kind == .swiftPackage else {
             FileHandle.standardError.write(Data(
                 "SwiftPM 패키지가 아닙니다(Package.swift 없음): '\(options.path)'.\n".utf8))
             throw ExitCode.failure
         }
-        try SetupRunner.runPackage(root: detection.root, options: options)
+        let plan = try RegistrySetup.planPackage(root: detection.root, registryURL: options.url,
+                                                 scopes: options.scopes, now: Date(), io: io)
+        try SetupRunner.apply(plan, options: options, kindLabel: "SwiftPM 패키지", io: io)
     }
 }
 
 /// `swiftregistry setup xcode` — Xcode workspace(`*.xcworkspace`)·xcodeproj-only(`*.xcodeproj`)에 레지스트리를 구성한다.
-/// 설정 위치는 SwiftPM과 동일(`<root>/.swiftpm/configuration/registries.json`)이되, 캐시된 Package.resolved 안내를 덧붙인다.
+/// 설정 파일은 **Xcode가 읽는 위치**(`<…>.xcworkspace/xcshareddata/swiftpm/configuration/…`)에 둔다. Package.swift가
+/// 함께 있는 mixed root에서도 Xcode 산출물을 찾아 구성한다(``ProjectDetector/findXcodeArtifact(at:fileSystem:)``).
 struct SetupXcode: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "xcode",
@@ -76,24 +87,25 @@ struct SetupXcode: ParsableCommand {
     @OptionGroup var options: SetupOptions
 
     func run() throws {
-        let detection = try ProjectDetector.detect(at: options.path, fileSystem: FileManagerProjectFileSystem())
-        guard detection.kind == .xcodeWorkspace || detection.kind == .xcodeProjectOnly else {
+        let io = FileManagerFileSafetyIO()
+        guard let detection = ProjectDetector.findXcodeArtifact(at: options.path,
+                                                                fileSystem: FileManagerProjectFileSystem()),
+              let artifactPath = detection.primaryPath else {
             FileHandle.standardError.write(Data(
-                "Xcode 프로젝트(*.xcworkspace·*.xcodeproj)가 아닙니다: '\(options.path)'.\n".utf8))
+                "Xcode 프로젝트(*.xcworkspace·*.xcodeproj)를 찾지 못했습니다: '\(options.path)'.\n".utf8))
             throw ExitCode.failure
         }
-        try SetupRunner.runPackage(root: detection.root, options: options,
-                                   kindLabel: "Xcode 프로젝트", extraNotes: RegistrySetup.xcodeNotes(kind: detection.kind))
+        let plan = try RegistrySetup.planXcode(artifactPath: artifactPath, kind: detection.kind,
+                                               registryURL: options.url, scopes: options.scopes, now: Date(), io: io)
+        try SetupRunner.apply(plan, options: options, kindLabel: "Xcode 프로젝트",
+                              extraNotes: RegistrySetup.xcodeNotes(kind: detection.kind), io: io)
     }
 }
 
-/// setup 계열의 공통 실행: 계획 산출 → dry-run이면 요약·diff 출력만, 아니면 안전장치 경유 적용.
+/// setup 계열의 공통 출력·적용: dry-run이면 요약·diff만 출력, 아니면 안전장치(#58)를 경유해 적용한다.
 enum SetupRunner {
-    static func runPackage(root: String, options: SetupOptions, kindLabel: String = "SwiftPM 패키지", extraNotes: [String] = []) throws {
-        let io = FileManagerFileSafetyIO()
-        let plan = try RegistrySetup.planPackage(
-            root: root, registryURL: options.url, scopes: options.scopes, now: Date(), io: io)
-
+    static func apply(_ plan: RegistrySetup.Plan, options: SetupOptions, kindLabel: String,
+                      extraNotes: [String] = [], io: FileSafetyIO) throws {
         print(options.dryRun ? "[dry-run] 적용하지 않고 계획만 출력합니다." : "\(kindLabel)에 레지스트리를 구성합니다.")
         for line in plan.summary { print("  - \(line)") }
         for note in extraNotes { print("  - \(note)") }

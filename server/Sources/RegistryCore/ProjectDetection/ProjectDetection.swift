@@ -117,6 +117,28 @@ public enum ProjectDetector {
         return ProjectDetection(kind: .unknown, primaryPath: nil, root: path)
     }
 
+    /// `setup xcode` 전용: 경로(또는 그 디렉터리 내)에서 **Xcode 산출물**(`.xcworkspace` 우선, 없으면 `.xcodeproj`)을
+    /// 찾는다. ``detect(at:fileSystem:)``의 `Package.swift` 우선순위를 무시하므로, app+package가 공존하는 mixed root에서도
+    /// Xcode 산출물을 잡는다(사용자가 번들 경로를 직접 지정하지 않아도 됨). 못 찾으면 nil.
+    public static func findXcodeArtifact(at path: String, fileSystem: ProjectFileSystem) -> ProjectDetection? {
+        let name = (path as NSString).lastPathComponent
+        if name.hasSuffix(".xcworkspace"), fileSystem.isDirectory(path) {
+            return ProjectDetection(kind: .xcodeWorkspace, primaryPath: path, root: parent(of: path))
+        }
+        if name.hasSuffix(".xcodeproj"), fileSystem.isDirectory(path) {
+            return ProjectDetection(kind: .xcodeProjectOnly, primaryPath: path, root: parent(of: path))
+        }
+        guard fileSystem.isDirectory(path) else { return nil }
+        let entries = fileSystem.entries(of: path).sorted()
+        if let workspace = entries.first(where: { $0.hasSuffix(".xcworkspace") && fileSystem.isDirectory(join(path, $0)) }) {
+            return ProjectDetection(kind: .xcodeWorkspace, primaryPath: join(path, workspace), root: path)
+        }
+        if let project = entries.first(where: { $0.hasSuffix(".xcodeproj") && fileSystem.isDirectory(join(path, $0)) }) {
+            return ProjectDetection(kind: .xcodeProjectOnly, primaryPath: join(path, project), root: path)
+        }
+        return nil
+    }
+
     private static func parent(of path: String) -> String {
         // bare 산출물(`Package.swift`·`App.xcworkspace`처럼 cwd의 이름만)의 부모는 빈 문자열이 된다 — root는
         // setup/doctor가 쓰는 디렉터리이므로 빈 값 대신 현재 디렉터리(`.`)로 정규화한다.
