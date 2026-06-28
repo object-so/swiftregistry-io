@@ -102,19 +102,49 @@ public enum RegistryDoctor {
         }
         items.append(DiagnosticItem(severity: .ok, title: "\(prefix)registries.json 발견", detail: configurationPath))
 
-        // 스키마 검사: `registries`/`authentication`이 **존재하지만 객체가 아니면**(예: `"registries": []`) 나머지
-        //    도구가 쓸 수 없는 구조적 손상이므로 오류로 본다(`?? [:]`로 빈 것처럼 삼켜 통과시키지 않는다).
-        for section in ["registries", "authentication"] {
-            if let value = configuration.root[section], value != .null, value.objectValue == nil {
-                items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(section) 섹션이 객체가 아닙니다",
-                                            detail: "\(configurationPath): `\(section)`는 JSON 객체여야 합니다 — `swiftregistry setup`으로 재생성하세요."))
+        // 스키마 검증 = **SwiftPM 로드 가능성**. SwiftPM `RegistryConfiguration` 디코딩 규칙을 그대로 따른다(검증: upstream
+        // RegistryConfiguration.swift 소스). 위반은 파일이 통째로 로드 불가이므로 경고가 아니라 **오류**(CI 게이트 통과 금지).
+        // ① version: 필수·정수·== currentVersion(1)만 SwiftPM이 읽는다(누락/2/비정수 → keyNotFound·"invalid version"·typeMismatch).
+        guard configuration.root["version"]?.intValue == RegistriesConfiguration.currentVersion else {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)version 필드가 유효하지 않습니다",
+                                        detail: "SwiftPM은 version=\(RegistriesConfiguration.currentVersion)인 registries.json만 읽습니다 — 누락·다른 값·비정수면 로드에 실패합니다."))
+            return
+        }
+        // ② registries: 필수·객체(누락/null/비객체 → decode 실패). 빈 객체({})는 유효(레지스트리 미설정).
+        guard let registriesValue = configuration.root["registries"], registriesValue != .null else {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)registries 섹션이 없습니다",
+                                        detail: "SwiftPM은 `registries` 키를 요구합니다(누락·null이면 로드 실패) — `swiftregistry setup`으로 생성하세요."))
+            return
+        }
+        guard let registries = registriesValue.objectValue else {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)registries 섹션이 객체가 아닙니다",
+                                        detail: "\(configurationPath): `registries`는 JSON 객체여야 합니다 — `swiftregistry setup`으로 재생성하세요."))
+            return
+        }
+        // ③ authentication: 선택(없으면 빈). 있으면 객체여야 하고, **각 항목은 type∈{token,basic} 객체**여야 한다 —
+        //    비객체·type 누락/무효는 SwiftPM이 파일 전체 decode에 실패하므로 오류. (host 키 자체는 SwiftPM decode 시 미검증.)
+        let authenticationValue = configuration.root["authentication"]
+        if let authenticationValue, authenticationValue != .null, authenticationValue.objectValue == nil {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)authentication 섹션이 객체가 아닙니다",
+                                        detail: "\(configurationPath): `authentication`는 JSON 객체여야 합니다 — `swiftregistry setup`으로 재생성하세요."))
+            return
+        }
+        let authentication = authenticationValue?.objectValue ?? [:]
+        for host in authentication.keys.sorted() {
+            guard let entry = authentication[host]?.objectValue else {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)authentication '\(host)' 항목이 객체가 아닙니다",
+                                            detail: "SwiftPM은 인증 항목으로 {\"type\": \"token\"} 객체를 기대합니다 — 문자열 등이면 파일 로드 실패."))
+                return
+            }
+            guard let type = entry["type"]?.stringValue, type == "token" || type == "basic" else {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)authentication '\(host)'의 type이 유효하지 않습니다",
+                                            detail: "type은 \"token\" 또는 \"basic\"이어야 합니다 — 누락·기타 값이면 SwiftPM 로드 실패(토큰 값은 netrc/keychain)."))
                 return
             }
         }
 
-        // 3) 레지스트리/scope 설정. 각 항목의 scope 키 문법(SE-0292)·url 존재·**유효성**(setup과 동일 규칙)을 검사하고,
-        //    표시 URL은 **가린다**. setup/모델이 거부하는 값(무효 scope 키·무효 URL)은 오류로 올린다. 유효 host만 인증 점검에 쓴다.
-        let registries = configuration.root["registries"]?.objectValue ?? [:]
+        // ④ 레지스트리/scope 매핑. 각 비-기본 키는 **raw**(트리밍 없이) SE-0292 scope여야 하고, 각 값은 `url`을 가진
+        //    객체여야 하며(누락·비객체 → 로드 실패), url은 절대 https origin이어야 한다(setup 규칙). 표시 URL은 가린다.
         var validHosts: [String] = []
         if registries.isEmpty {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)레지스트리가 설정되지 않았습니다",
@@ -123,15 +153,21 @@ public enum RegistryDoctor {
             for key in registries.keys.sorted() {
                 let isDefault = key == RegistriesConfiguration.defaultScopeKey
                 let label = isDefault ? "기본 레지스트리" : "scope '\(key)' 레지스트리"
-                // 비-기본 키는 SE-0292 scope 문법을 검증한다 — 모델(`setRegistry`)이 거부하는 키는 오류로 surface.
-                if !isDefault, (try? RegistriesConfiguration.scopeKey(key)) == nil {
+                // 비-기본 키는 **raw**(트리밍 없이) SE-0292 문법을 검증 — SwiftPM은 JSON 키 원문을 검증하므로 ` Acme `처럼
+                // 공백 포함 키는 거부된다(모델 `Scope`/`setRegistry`와 동일 규칙).
+                if !isDefault, (try? Scope(key)) == nil {
                     items.append(DiagnosticItem(severity: .error, title: "\(prefix)scope 키 '\(key)'가 유효하지 않습니다",
-                                                detail: "SE-0292 scope 문법 위반 — `swiftregistry setup --scope`가 거부하는 매핑입니다."))
+                                                detail: "SE-0292 scope 문법 위반(공백·허용되지 않는 문자 등) — SwiftPM/`setup`이 거부하는 키입니다."))
                     continue
                 }
-                guard let rawURL = registries[key]?["url"]?.stringValue, !rawURL.isEmpty else {
-                    items.append(DiagnosticItem(severity: .warning, title: "\(prefix)\(label) 매핑이 비어 있습니다",
-                                                detail: "url이 없어 SwiftPM이 사용할 수 없습니다."))
+                guard let entry = registries[key]?.objectValue else {
+                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label) 항목이 객체가 아닙니다",
+                                                detail: "SwiftPM은 {\"url\": …} 객체를 기대합니다 — 문자열 등이면 파일 로드 실패."))
+                    continue
+                }
+                guard let rawURL = entry["url"]?.stringValue, !rawURL.isEmpty else {
+                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label)에 url이 없습니다",
+                                                detail: "SwiftPM은 각 레지스트리 항목에 url을 요구합니다 — 누락이면 파일 로드 실패."))
                     continue
                 }
                 if let validated = try? RegistriesConfiguration.validateRegistryURL(rawURL) {
@@ -144,23 +180,17 @@ public enum RegistryDoctor {
             }
         }
 
-        // 4) 인증 선언 여부(값 미노출). host 키가 있어도 **`type`이 비어 있으면 인증으로 보지 않는다** — SwiftPM은
-        //    `authentication.<host>.type`(예: "token") 없이는 Bearer를 보내지 않아 비공개 레지스트리가 401로 실패하므로,
-        //    `{}` 같은 빈 항목을 OK로 오인하면 안 된다. 토큰 값 자체는 netrc/keychain 소관이라 doctor는 읽지 않는다.
-        let authentication = configuration.root["authentication"]?.objectValue ?? [:]
-        let unauthenticated = validHosts.filter { host in
-            guard let type = authentication[host]?["type"]?.stringValue else { return true }
-            return type.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        let unauthenticatedSorted = Set(unauthenticated).sorted()
+        // ⑤ 인증 선언 advisory(soft). 위에서 모든 auth 항목의 형식은 검증됐다(로드 가능). 유효 host 중 authentication에
+        //    키가 없는 것은 비공개 레지스트리에서 401이 날 수 있어 경고한다(파일은 로드되므로 오류는 아님). 값은 미노출.
+        let unauthenticated = Set(validHosts.filter { authentication[$0] == nil }).sorted()
         if validHosts.isEmpty {
             // 유효한 레지스트리 없음 — 위에서 이미 경고함.
-        } else if unauthenticatedSorted.isEmpty {
+        } else if unauthenticated.isEmpty {
             items.append(DiagnosticItem(severity: .ok, title: "\(prefix)레지스트리 인증 선언됨",
                                         detail: "모든 레지스트리 host에 인증(type 포함)이 선언됨 — 토큰 값은 netrc/keychain에서 관리하며 doctor는 값을 확인하지 않습니다."))
         } else {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)일부 레지스트리에 인증이 선언되지 않았습니다",
-                                        detail: "\(unauthenticatedSorted.joined(separator: ", ")) — 비공개 레지스트리면 `swiftregistry login`(authentication.<host>.type=\"token\" 필요; 토큰은 netrc/keychain에 저장, 이 파일엔 미기록)."))
+                                        detail: "\(unauthenticated.joined(separator: ", ")) — 비공개 레지스트리면 `swiftregistry login`(authentication.<host>.type=\"token\" 필요; 토큰은 netrc/keychain에 저장, 이 파일엔 미기록)."))
         }
     }
 

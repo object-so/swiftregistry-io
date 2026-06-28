@@ -113,14 +113,69 @@ struct RegistryDoctorTests {
         for item in report.items { #expect(!(item.detail ?? "").contains("s3cr3t"), "userinfo 노출 금지: \(item.detail ?? "")") }
     }
 
-    @Test("인증 항목에 type이 없으면 인증으로 보지 않고 경고한다(R2-1)")
+    @Test("type 없는 인증 항목({})은 오류로 진단한다(SwiftPM은 type 필수 — 파일 로드 불가)(R2-1·R3-4)")
     func diagnosesAuthEntryWithoutType() {
-        // host 키는 있으나 빈 객체({}) — SwiftPM은 type 없이는 Bearer 미전송 → 인증 안 된 것으로 본다(거짓 OK 금지).
+        // host 키는 있으나 빈 객체({}) — SwiftPM은 authentication 항목에 type을 요구(keyNotFound)해 파일 전체 로드에
+        // 실패하므로, 단순 '미인증'이 아니라 오류(거짓 OK·거짓 통과 금지).
         let config = "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{\"reg.example.com\":{}},\"version\":1}"
         let stub = packageStub(config: config)
         let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
-        #expect(!report.hasError)
-        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("인증") && ($0.detail ?? "").contains("reg.example.com") })
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("type이 유효하지 않습니다") })
+    }
+
+    @Test("레지스트리 항목 값이 객체가 아니면 오류로 진단한다(R3-1)")
+    func diagnosesNonObjectRegistryEntry() {
+        // {"[default]":"https://…"} — 값이 문자열 → SwiftPM decode 실패 → 오류(미싱 url 경고로 삼키지 않음).
+        let stub = packageStub(config: "{\"registries\":{\"[default]\":\"https://reg.example.com\"},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("항목이 객체가 아닙니다") })
+    }
+
+    @Test("앞뒤 공백이 있는 scope 키는 트리밍 없이 거부한다(R3-2)")
+    func diagnosesUntrimmedScopeKey() {
+        // " Acme " — SwiftPM은 JSON 키 원문을 검증하므로 거부. 트리밍 후 통과시키면 안 된다.
+        let stub = packageStub(config: "{\"registries\":{\" Acme \":{\"url\":\"https://reg.example.com\"}},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("scope 키") && $0.title.contains("유효하지 않습니다") })
+    }
+
+    @Test("registries 섹션이 없거나 null이면 오류로 진단한다(R3-3)")
+    func diagnosesMissingRegistriesSection() {
+        // 누락 → SwiftPM keyNotFound. (빈 객체 {}는 별도 테스트에서 유효한 fallback 경고.)
+        let missing = packageStub(config: "{\"authentication\":{},\"version\":1}")
+        let missingReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: missing, io: missing)
+        #expect(missingReport.hasError)
+        #expect(missingReport.items.contains { $0.severity == .error && $0.title.contains("registries 섹션이 없습니다") })
+        // null → SwiftPM valueNotFound.
+        let nullStub = packageStub(config: "{\"registries\":null,\"authentication\":{},\"version\":1}")
+        let nullReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: nullStub, io: nullStub)
+        #expect(nullReport.hasError)
+    }
+
+    @Test("authentication 항목이 객체가 아니면 오류로 진단한다(R3-4)")
+    func diagnosesMalformedAuthEntry() {
+        // host 값이 문자열 → SwiftPM decode 실패 → 오류(미인증 경고로 삼키지 않음).
+        let config = "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{\"reg.example.com\":\"tok\"},\"version\":1}"
+        let stub = packageStub(config: config)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("항목이 객체가 아닙니다") })
+    }
+
+    @Test("version이 누락·다른 값·비정수면 오류로 진단한다(R3-5)")
+    func diagnosesInvalidVersion() {
+        // version=2 → SwiftPM "invalid version: 2".
+        let v2 = packageStub(config: "{\"registries\":{},\"authentication\":{},\"version\":2}")
+        let v2Report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: v2, io: v2)
+        #expect(v2Report.hasError)
+        #expect(v2Report.items.contains { $0.severity == .error && $0.title.contains("version 필드가 유효하지 않습니다") })
+        // version 누락 → SwiftPM keyNotFound.
+        let missing = packageStub(config: "{\"registries\":{},\"authentication\":{}}")
+        let missingReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: missing, io: missing)
+        #expect(missingReport.hasError)
     }
 
     @Test("registries 섹션이 객체가 아니면(스키마 오류) 오류로 진단한다(R2-2)")
@@ -158,11 +213,13 @@ struct RegistryDoctorTests {
         })
     }
 
-    @Test("url이 없는 scope 항목은 비어 있음으로 경고한다(R3)")
+    @Test("url이 없는 레지스트리 항목은 오류로 진단한다(SwiftPM은 url 필수)")
     func diagnosesScopeWithoutURL() {
+        // SwiftPM은 각 항목에 url을 요구(keyNotFound) → 경고가 아니라 오류(파일 로드 불가).
         let stub = packageStub(config: "{\"registries\":{\"Acme\":{\"supportsAvailability\":true}},\"authentication\":{},\"version\":1}")
         let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
-        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("비어 있습니다") })
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("url이 없습니다") })
     }
 
     @Test("여러 host 중 일부만 인증되면 인증 없는 host를 경고한다(R2)")
