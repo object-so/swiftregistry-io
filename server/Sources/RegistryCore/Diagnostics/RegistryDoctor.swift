@@ -153,44 +153,20 @@ public enum RegistryDoctor {
                 return
             }
         }
-        // ③b 선택 상위 필드 타입: `security`는 객체(struct), `replaceScmWithRegistry`는 불리언이어야 한다 — 타입이
-        //    틀리면(`security: []`·`replaceScmWithRegistry: "yes"`) SwiftPM decode 실패. 존재할 때만 타입을 본다.
+        // ③b 선택 상위 필드: `security`(struct), `replaceScmWithRegistry`(Bool). `security`는 SwiftPM 디코더와 **동일
+        //    범위**로 검증한다(알려진 키 타입만; 미지 키는 SwiftPM Codable이 무시하므로 검사 안 함 — R7-2). 위반은 오류.
         if let security = configuration.root["security"], security != .null {
             guard let securityObject = security.objectValue else {
                 items.append(DiagnosticItem(severity: .error, title: "\(prefix)security 필드가 객체가 아닙니다",
                                             detail: "\(configurationPath): `security`는 JSON 객체여야 합니다 — 다른 타입이면 SwiftPM 로드 실패."))
                 return
             }
-            // security의 알려진 직접 하위(default·registryOverrides·scopeOverrides·packageOverrides)는 **모두 객체**다(소스 확인).
-            // 하나라도 비-객체면(예: `security.default: []`) SwiftPM decode 실패 → 오류.
-            for subKey in securityObject.keys.sorted()
-            where securityObject[subKey] != .null && securityObject[subKey]?.objectValue == nil {
-                items.append(DiagnosticItem(severity: .error, title: "\(prefix)security.\(subKey)가 객체가 아닙니다",
-                                            detail: "SwiftPM은 security의 \(subKey)를 객체로 decode합니다 — 다른 타입이면 파일 로드 실패."))
-                return
-            }
-            // 알려진 nested policy 객체도 **구조(객체)**를 검증한다(R6 — Codex 예: `default.signing`이 문자열,
-            // `registryOverrides` 항목이 문자열). default.signing과 각 override 항목 값이 비-객체면 SwiftPM decode 실패 → 오류.
-            if let signing = securityObject["default"]?.objectValue?["signing"], signing != .null, signing.objectValue == nil {
-                items.append(DiagnosticItem(severity: .error, title: "\(prefix)security.default.signing이 객체가 아닙니다",
-                                            detail: "SwiftPM은 signing을 객체로 decode합니다 — 다른 타입이면 파일 로드 실패."))
-                return
-            }
-            for overrideKey in ["registryOverrides", "scopeOverrides", "packageOverrides"] {
-                guard let overrides = securityObject[overrideKey]?.objectValue else { continue }
-                for entryKey in overrides.keys.sorted()
-                where overrides[entryKey] != .null && overrides[entryKey]?.objectValue == nil {
-                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)security.\(overrideKey) '\(entryKey)' 항목이 객체가 아닙니다",
-                                                detail: "SwiftPM은 \(overrideKey) 항목을 객체로 decode합니다 — 다른 타입이면 파일 로드 실패."))
-                    return
-                }
-            }
-            // 구조(객체 타입)는 nested까지 검증했으나, 서명 정책의 **enum 값**(onUnsigned 등)·override 키 포맷은 SwiftPM
-            // 버전별 스키마라 doctor가 재구현하지 않는다(ponytail: 구조는 검증, enum 의미는 SwiftPM 소관). 비어있지 않은
-            // security는 OK로 단정하지 않고 enum 값 미검증을 경고로 알린다(거짓 clean 방지).
+            if let error = securitySchemaError(securityObject, prefix: prefix) { items.append(error); return }
+            // 알려진 키의 타입(nested 포함)은 검증했으나, 서명 정책의 **enum 값**(onUnsigned 등)·packageOverrides 식별자
+            // 키 문법은 SwiftPM 버전별 스키마라 doctor가 재구현하지 않는다(ponytail). 비어있지 않으면 미검증을 경고로 알린다.
             if !securityObject.isEmpty {
                 items.append(DiagnosticItem(severity: .warning, title: "\(prefix)security 서명 정책의 enum 값은 doctor가 검증하지 않습니다",
-                                            detail: "구조(객체 타입)는 확인했으나 onUnsigned 등 enum 값은 미검증입니다 — `swift package` 명령으로 확인하세요."))
+                                            detail: "타입은 확인했으나 onUnsigned 등 enum 값은 미검증입니다 — `swift package` 명령으로 확인하세요."))
             }
         }
         if let replace = configuration.root["replaceScmWithRegistry"], replace != .null, !isBool(replace) {
@@ -224,6 +200,9 @@ public enum RegistryDoctor {
                                                 detail: "SE-0292 scope 문법 위반(공백·허용되지 않는 문자 등) — SwiftPM/`setup`이 거부하는 키입니다."))
                     continue
                 }
+                // `[default]`는 SwiftPM이 decodeIfPresent로 읽으므로 `null`은 "기본 레지스트리 없음"(유효)이다 — 오류가
+                // 아니라 부재로 본다(R7-4). 비-기본 키의 null은 decode(Registry.self)가 실패하므로 아래 객체 검사에서 오류.
+                if isDefault, registries[key] == .null { continue }
                 guard let entry = registries[key]?.objectValue else {
                     items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label) 항목이 객체가 아닙니다",
                                                 detail: "SwiftPM은 {\"url\": …} 객체를 기대합니다 — 문자열 등이면 파일 로드 실패."))
@@ -276,6 +255,50 @@ public enum RegistryDoctor {
     private static func isBool(_ value: JSONValue) -> Bool {
         if case .bool = value { return true }
         return false
+    }
+
+    /// `security` 블록을 SwiftPM 디코더와 **동일 범위**로 검증한다(검증: upstream RegistryConfiguration Security/Global/
+    /// Signing 소스). SwiftPM Codable이 **무시하는 미지 키는 검사하지 않고**(R7-2 — 미래/벤더 키로 거짓 실패 금지), 알려진
+    /// 키의 **타입**(객체/문자열/불리언)만 본다. enum 값(onUnsigned 등)·packageOverrides 식별자 키 문법은 버전별 스키마라
+    /// doctor가 재구현하지 않는다(§3-규율 2·ponytail). 로드 불가(타입 오류)면 첫 오류 항목을, 없으면 nil.
+    private static func securitySchemaError(_ security: [String: JSONValue], prefix: String) -> DiagnosticItem? {
+        func err(_ title: String) -> DiagnosticItem {
+            DiagnosticItem(severity: .error, title: "\(prefix)\(title)",
+                           detail: "SwiftPM이 registries.json을 decode하지 못하는 형식입니다 — 해당 필드의 JSON 타입을 확인하세요.")
+        }
+        /// 값이 존재(비-null)하는데 객체가 아니면 true.
+        func presentNonObject(_ key: String, in object: [String: JSONValue]) -> Bool {
+            guard let value = object[key], value != .null else { return false }
+            return value.objectValue == nil
+        }
+        // default(Global): 객체 + signing(객체) + signing의 알려진 필드 타입(문자열/불리언/객체; enum 값은 미검증).
+        if presentNonObject("default", in: security) { return err("security.default가 객체가 아닙니다") }
+        if let signing = security["default"]?.objectValue?["signing"], signing != .null {
+            guard let signingObject = signing.objectValue else { return err("security.default.signing이 객체가 아닙니다") }
+            for stringField in ["onUnsigned", "onUntrustedCertificate", "trustedRootCertificatesPath"] {
+                if let value = signingObject[stringField], value != .null, value.stringValue == nil {
+                    return err("security.default.signing.\(stringField)가 문자열이 아닙니다")
+                }
+            }
+            if let value = signingObject["includeDefaultTrustedRootCertificates"], value != .null, !isBool(value) {
+                return err("security.default.signing.includeDefaultTrustedRootCertificates가 불리언이 아닙니다")
+            }
+            if presentNonObject("validationChecks", in: signingObject) { return err("security.default.signing.validationChecks가 객체가 아닙니다") }
+        }
+        // override 딕셔너리: 객체 + 각 항목 값이 객체. scopeOverrides 키는 SE-0292 scope여야(SwiftPM이 Scope로 decode).
+        for overrideKey in ["registryOverrides", "scopeOverrides", "packageOverrides"] {
+            guard let raw = security[overrideKey], raw != .null else { continue }
+            guard let overrides = raw.objectValue else { return err("security.\(overrideKey)가 객체가 아닙니다") }
+            for entryKey in overrides.keys.sorted() {
+                if overrideKey == "scopeOverrides", (try? Scope(entryKey)) == nil {
+                    return err("security.scopeOverrides 키 '\(entryKey)'가 유효한 scope가 아닙니다")
+                }
+                if let value = overrides[entryKey], value != .null, value.objectValue == nil {
+                    return err("security.\(overrideKey) '\(entryKey)' 항목이 객체가 아닙니다")
+                }
+            }
+        }
+        return nil
     }
 
     /// 프로젝트 종류에 맞는 registries.json 경로(#60 헬퍼 재사용).

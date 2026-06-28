@@ -262,6 +262,46 @@ struct RegistryDoctorTests {
         #expect(overrideReport.items.contains { $0.severity == .error && $0.title.contains("registryOverrides") && $0.title.contains("객체가 아닙니다") })
     }
 
+    @Test("security의 미지(미디코드) 키는 오류가 아니다(SwiftPM이 무시)(R7-2)")
+    func diagnosesUnknownSecurityKeyIsNotError() {
+        // futureFlag는 SwiftPM Security 디코더가 무시하는 미지 키 → 거짓 오류로 막으면 안 된다.
+        let stub = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"futureFlag\":true},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!report.hasError)
+    }
+
+    @Test("scopeOverrides의 무효 scope 키는 오류로 진단한다(R7-1)")
+    func diagnosesInvalidScopeOverrideKey() {
+        // SwiftPM은 scopeOverrides 키를 Scope로 decode → "Bad Scope!"는 거부.
+        let stub = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"scopeOverrides\":{\"Bad Scope!\":{}}},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("scopeOverrides 키") && $0.title.contains("유효한 scope가 아닙니다") })
+    }
+
+    @Test("signing의 알려진 필드 타입이 틀리면 오류로 진단한다(R7-3)")
+    func diagnosesMalformedSigningFieldTypes() {
+        // includeDefaultTrustedRootCertificates가 문자열 → SwiftPM decode 실패.
+        let badBool = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"default\":{\"signing\":{\"includeDefaultTrustedRootCertificates\":\"yes\"}}},\"version\":1}")
+        let boolReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: badBool, io: badBool)
+        #expect(boolReport.hasError)
+        #expect(boolReport.items.contains { $0.severity == .error && $0.title.contains("includeDefaultTrustedRootCertificates가 불리언이 아닙니다") })
+        // validationChecks가 배열 → SwiftPM decode 실패.
+        let badChecks = packageStub(config: "{\"registries\":{},\"authentication\":{},\"security\":{\"default\":{\"signing\":{\"validationChecks\":[]}}},\"version\":1}")
+        let checksReport = RegistryDoctor.diagnose(path: "/pkg", fileSystem: badChecks, io: badChecks)
+        #expect(checksReport.hasError)
+        #expect(checksReport.items.contains { $0.severity == .error && $0.title.contains("validationChecks가 객체가 아닙니다") })
+    }
+
+    @Test("[default]가 null이면 '기본 없음'으로 보고 오류가 아니다(R7-4)")
+    func diagnosesNullDefaultRegistryAsAbsent() {
+        // SwiftPM은 [default]를 decodeIfPresent로 읽으므로 null은 부재(유효) — 오류로 막으면 안 된다.
+        let stub = packageStub(config: "{\"registries\":{\"[default]\":null},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!report.hasError)
+        #expect(!report.items.contains { $0.severity == .error && $0.title.contains("항목이 객체가 아닙니다") })
+    }
+
     @Test("대소문자만 다른 중복 scope 키는 모호로 경고한다(R5-4)")
     func diagnosesCaseInsensitiveDuplicateScopes() {
         // Acme/acme가 서로 다른 URL → SwiftPM은 하나만 적용(모호) → 경고.
