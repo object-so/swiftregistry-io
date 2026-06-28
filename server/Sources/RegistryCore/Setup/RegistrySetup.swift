@@ -50,6 +50,22 @@ public enum RegistrySetup {
         (root as NSString).appendingPathComponent(".swiftpm/configuration/registries.json")
     }
 
+    /// Xcode 프로젝트 설정에 덧붙이는 안내(#60). registries.json 위치는 SwiftPM과 동일(`<root>/.swiftpm/configuration`)
+    /// 이지만, Xcode는 **캐시된 Package.resolved** 때문에 변경이 즉시 반영되지 않을 수 있다 — resolve-test(#63)로 확인하게
+    /// 안내한다. workspace는 포함된 여러 project에 동일 설정이 적용됨을 덧붙인다.
+    public static func xcodeNotes(kind: ProjectKind) -> [String] {
+        var notes = ["Xcode는 캐시된 Package.resolved 때문에 변경이 즉시 반영되지 않을 수 있습니다 — `swiftregistry resolve-test`(#63)로 확인하세요."]
+        switch kind {
+        case .xcodeWorkspace:
+            notes.append("workspace에 포함된 여러 project가 있으면 동일 레지스트리 설정이 함께 적용됩니다.")
+        case .xcodeProjectOnly:
+            notes.append("workspace 없이 .xcodeproj만 있는 프로젝트입니다 — 필요하면 workspace로 열어 패키지 의존성을 관리하세요.")
+        case .swiftPackage, .unknown:
+            break
+        }
+        return notes
+    }
+
     private static func existingConfiguration(at path: String, io: FileSafetyIO) throws -> RegistriesConfiguration {
         guard let text = io.readIfExists(path) else { return RegistriesConfiguration() }
         return try RegistriesConfiguration.parse(Data(text.utf8))

@@ -23,8 +23,8 @@ struct SetupOptions: ParsableArguments {
 struct Setup: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "setup",
-        abstract: "프로젝트 종류를 탐지해 레지스트리를 구성한다(SwiftPM 즉시 / Xcode는 setup xcode).",
-        subcommands: [SetupPackage.self]
+        abstract: "프로젝트 종류를 탐지해 레지스트리를 구성한다(SwiftPM·Xcode 자동 분기).",
+        subcommands: [SetupPackage.self, SetupXcode.self]
     )
 
     @OptionGroup var options: SetupOptions
@@ -35,9 +35,8 @@ struct Setup: ParsableCommand {
         case .swiftPackage:
             try SetupRunner.runPackage(root: detection.root, options: options)
         case .xcodeWorkspace, .xcodeProjectOnly:
-            FileHandle.standardError.write(Data(
-                "Xcode 프로젝트가 감지되었습니다 — 'swiftregistry setup xcode'로 구성하세요(#60).\n".utf8))
-            throw ExitCode.failure
+            try SetupRunner.runPackage(root: detection.root, options: options,
+                                       kindLabel: "Xcode 프로젝트", extraNotes: RegistrySetup.xcodeNotes(kind: detection.kind))
         case .unknown:
             FileHandle.standardError.write(Data(
                 "SwiftPM(Package.swift)·Xcode 프로젝트를 찾지 못했습니다: '\(options.path)'.\n".utf8))
@@ -66,15 +65,38 @@ struct SetupPackage: ParsableCommand {
     }
 }
 
+/// `swiftregistry setup xcode` — Xcode workspace(`*.xcworkspace`)·xcodeproj-only(`*.xcodeproj`)에 레지스트리를 구성한다.
+/// 설정 위치는 SwiftPM과 동일(`<root>/.swiftpm/configuration/registries.json`)이되, 캐시된 Package.resolved 안내를 덧붙인다.
+struct SetupXcode: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "xcode",
+        abstract: "Xcode workspace(*.xcworkspace)·xcodeproj-only(*.xcodeproj)에 레지스트리를 구성한다."
+    )
+
+    @OptionGroup var options: SetupOptions
+
+    func run() throws {
+        let detection = try ProjectDetector.detect(at: options.path, fileSystem: FileManagerProjectFileSystem())
+        guard detection.kind == .xcodeWorkspace || detection.kind == .xcodeProjectOnly else {
+            FileHandle.standardError.write(Data(
+                "Xcode 프로젝트(*.xcworkspace·*.xcodeproj)가 아닙니다: '\(options.path)'.\n".utf8))
+            throw ExitCode.failure
+        }
+        try SetupRunner.runPackage(root: detection.root, options: options,
+                                   kindLabel: "Xcode 프로젝트", extraNotes: RegistrySetup.xcodeNotes(kind: detection.kind))
+    }
+}
+
 /// setup 계열의 공통 실행: 계획 산출 → dry-run이면 요약·diff 출력만, 아니면 안전장치 경유 적용.
 enum SetupRunner {
-    static func runPackage(root: String, options: SetupOptions) throws {
+    static func runPackage(root: String, options: SetupOptions, kindLabel: String = "SwiftPM 패키지", extraNotes: [String] = []) throws {
         let io = FileManagerFileSafetyIO()
         let plan = try RegistrySetup.planPackage(
             root: root, registryURL: options.url, scopes: options.scopes, now: Date(), io: io)
 
-        print(options.dryRun ? "[dry-run] 적용하지 않고 계획만 출력합니다." : "SwiftPM 패키지에 레지스트리를 구성합니다.")
+        print(options.dryRun ? "[dry-run] 적용하지 않고 계획만 출력합니다." : "\(kindLabel)에 레지스트리를 구성합니다.")
         for line in plan.summary { print("  - \(line)") }
+        for note in extraNotes { print("  - \(note)") }
         if !plan.registries.diff.isEmpty {
             print("  변경 미리보기(registries.json):")
             for diffLine in plan.registries.diff.split(separator: "\n", omittingEmptySubsequences: false) {

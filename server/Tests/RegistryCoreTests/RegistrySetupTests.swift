@@ -75,4 +75,19 @@ struct RegistrySetupTests {
             _ = try RegistrySetup.planPackage(root: "/pkg", registryURL: "http://insecure", now: epoch, io: StubIO())
         }
     }
+
+    @Test("Xcode 안내는 캐시된 Package.resolved 경고와 종류별 안내를 포함한다")
+    func xcodeNotesIncludeResolvedWarning() {
+        let workspace = RegistrySetup.xcodeNotes(kind: .xcodeWorkspace)
+        #expect(workspace.contains { $0.contains("Package.resolved") })
+        #expect(workspace.contains { $0.contains("resolve-test") })
+        #expect(workspace.contains { $0.contains("workspace") })
+
+        let project = RegistrySetup.xcodeNotes(kind: .xcodeProjectOnly)
+        #expect(project.contains { $0.contains("Package.resolved") })
+        #expect(project.contains { $0.contains(".xcodeproj") })
+
+        // 비-Xcode 종류엔 종류별 추가 안내가 없다(캐시 경고만).
+        #expect(RegistrySetup.xcodeNotes(kind: .swiftPackage).count == 1)
+    }
 }
