@@ -61,68 +61,107 @@ public enum RegistryDoctor {
         items.append(DiagnosticItem(severity: .ok, title: "프로젝트 종류: \(label(for: detection.kind))",
                                     detail: detection.primaryPath))
 
-        // 2) registries.json 위치 + 존재 + 파싱. 존재하지만 못 읽으면(권한·디렉터리 등) "없음"이 아니라 오류로 본다.
-        let configurationPath = configurationPath(for: detection)
+        // 2) 진단할 registries.json 위치(들). mixed root(`Package.swift`+Xcode 산출물 공존)는 detect가 SwiftPM을
+        //    우선하지만 `setup xcode`는 Xcode 위치에 쓰므로(#60), 두 위치를 **모두** 진단해 깨진 Xcode 설정을 놓치지
+        //    않는다(여러 위치면 [SwiftPM]/[Xcode] 접두로 구분). 위치별로 존재·파싱·스키마·URL·인증을 검사한다.
+        var locations: [(label: String, path: String)] = [("SwiftPM", configurationPath(for: detection))]
+        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: path, fileSystem: fileSystem) {
+            locations.append(("Xcode", configurationPath(for: xcode)))
+        } else if detection.kind != .swiftPackage {
+            locations = [("Xcode", configurationPath(for: detection))]
+        }
+        for location in locations {
+            let prefix = locations.count > 1 ? "[\(location.label)] " : ""
+            diagnoseConfiguration(at: location.path, prefix: prefix, io: io, into: &items)
+        }
+        return DiagnosticReport(items: items)
+    }
+
+    /// 한 registries.json 위치의 존재·파싱·스키마·레지스트리 URL·인증을 진단해 ``items``에 추가한다. CI 게이트로서
+    /// `setup`/모델이 **거부하는** 설정(스키마 오류·무효 URL·무효 scope 키)은 경고가 아니라 **오류**로 올린다 — 깨진
+    /// 설정이 exit 0으로 통과하지 않도록. URL은 ``ConfigurationError/redact(_:)``로 가려 출력(토큰 누출 차단).
+    private static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem]) {
+        // 존재하지만 못 읽으면(권한·디렉터리 등) "없음"이 아니라 오류로 본다.
         guard let text = io.readIfExists(configurationPath) else {
             if io.exists(configurationPath) {
-                items.append(DiagnosticItem(severity: .error, title: "registries.json을 읽을 수 없습니다",
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)registries.json을 읽을 수 없습니다",
                                             detail: "\(configurationPath) — 권한 또는 파일 형식(디렉터리 여부)을 확인하세요."))
             } else {
-                items.append(DiagnosticItem(severity: .warning, title: "registries.json이 없습니다",
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)registries.json이 없습니다",
                                             detail: "\(configurationPath) — `swiftregistry setup`으로 생성하세요."))
             }
-            return DiagnosticReport(items: items)
+            return
         }
         let configuration: RegistriesConfiguration
         do {
             configuration = try RegistriesConfiguration.parse(Data(text.utf8))
         } catch {
-            items.append(DiagnosticItem(severity: .error, title: "registries.json이 손상되었습니다",
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)registries.json이 손상되었습니다",
                                         detail: "\(configurationPath): \(error)"))
-            return DiagnosticReport(items: items)
+            return
         }
-        items.append(DiagnosticItem(severity: .ok, title: "registries.json 발견", detail: configurationPath))
+        items.append(DiagnosticItem(severity: .ok, title: "\(prefix)registries.json 발견", detail: configurationPath))
 
-        // 3) 레지스트리/scope 설정 여부. 각 항목의 url 존재·**유효성**(setup과 동일 규칙)을 검사하고, 표시 URL은 **가린다**
-        //    (손편집된 config의 userinfo·토큰이 doctor 출력/CI 로그로 새지 않도록). 유효한 host만 모아 인증 점검에 쓴다.
+        // 스키마 검사: `registries`/`authentication`이 **존재하지만 객체가 아니면**(예: `"registries": []`) 나머지
+        //    도구가 쓸 수 없는 구조적 손상이므로 오류로 본다(`?? [:]`로 빈 것처럼 삼켜 통과시키지 않는다).
+        for section in ["registries", "authentication"] {
+            if let value = configuration.root[section], value != .null, value.objectValue == nil {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(section) 섹션이 객체가 아닙니다",
+                                            detail: "\(configurationPath): `\(section)`는 JSON 객체여야 합니다 — `swiftregistry setup`으로 재생성하세요."))
+                return
+            }
+        }
+
+        // 3) 레지스트리/scope 설정. 각 항목의 scope 키 문법(SE-0292)·url 존재·**유효성**(setup과 동일 규칙)을 검사하고,
+        //    표시 URL은 **가린다**. setup/모델이 거부하는 값(무효 scope 키·무효 URL)은 오류로 올린다. 유효 host만 인증 점검에 쓴다.
         let registries = configuration.root["registries"]?.objectValue ?? [:]
         var validHosts: [String] = []
         if registries.isEmpty {
-            items.append(DiagnosticItem(severity: .warning, title: "레지스트리가 설정되지 않았습니다",
+            items.append(DiagnosticItem(severity: .warning, title: "\(prefix)레지스트리가 설정되지 않았습니다",
                                         detail: "기본·scope 레지스트리가 없어 SwiftPM이 소스 컨트롤(GitHub 등)로 fallback합니다 — `swiftregistry setup`."))
         } else {
             for key in registries.keys.sorted() {
-                let label = key == RegistriesConfiguration.defaultScopeKey ? "기본 레지스트리" : "scope '\(key)' 레지스트리"
+                let isDefault = key == RegistriesConfiguration.defaultScopeKey
+                let label = isDefault ? "기본 레지스트리" : "scope '\(key)' 레지스트리"
+                // 비-기본 키는 SE-0292 scope 문법을 검증한다 — 모델(`setRegistry`)이 거부하는 키는 오류로 surface.
+                if !isDefault, (try? RegistriesConfiguration.scopeKey(key)) == nil {
+                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)scope 키 '\(key)'가 유효하지 않습니다",
+                                                detail: "SE-0292 scope 문법 위반 — `swiftregistry setup --scope`가 거부하는 매핑입니다."))
+                    continue
+                }
                 guard let rawURL = registries[key]?["url"]?.stringValue, !rawURL.isEmpty else {
-                    items.append(DiagnosticItem(severity: .warning, title: "\(label) 매핑이 비어 있습니다",
+                    items.append(DiagnosticItem(severity: .warning, title: "\(prefix)\(label) 매핑이 비어 있습니다",
                                                 detail: "url이 없어 SwiftPM이 사용할 수 없습니다."))
                     continue
                 }
                 if let validated = try? RegistriesConfiguration.validateRegistryURL(rawURL) {
-                    items.append(DiagnosticItem(severity: .ok, title: label, detail: ConfigurationError.redact(validated)))
+                    items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label)", detail: ConfigurationError.redact(validated)))
                     if let host = URL(string: validated)?.host { validHosts.append(host) }
                 } else {
-                    items.append(DiagnosticItem(severity: .warning, title: "\(label) URL이 유효하지 않습니다",
-                                                detail: "\(ConfigurationError.redact(rawURL)) — 절대 https origin이어야 합니다(`swiftregistry setup`)."))
+                    items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label) URL이 유효하지 않습니다",
+                                                detail: "\(ConfigurationError.redact(rawURL)) — 절대 https origin이어야 합니다(setup이 거부하는 값입니다)."))
                 }
             }
         }
 
-        // 4) 인증 선언 여부(값 미노출). **모든** 레지스트리 host를 검사해 인증이 빠진 host를 경고한다(일부만 선언돼도
-        //    나머지가 resolution에서 실패하므로). 토큰 값 자체는 netrc/keychain에서 관리하므로 doctor는 읽지 않는다.
+        // 4) 인증 선언 여부(값 미노출). host 키가 있어도 **`type`이 비어 있으면 인증으로 보지 않는다** — SwiftPM은
+        //    `authentication.<host>.type`(예: "token") 없이는 Bearer를 보내지 않아 비공개 레지스트리가 401로 실패하므로,
+        //    `{}` 같은 빈 항목을 OK로 오인하면 안 된다. 토큰 값 자체는 netrc/keychain 소관이라 doctor는 읽지 않는다.
         let authentication = configuration.root["authentication"]?.objectValue ?? [:]
-        let unauthenticated = Set(validHosts).subtracting(authentication.keys).sorted()
+        let unauthenticated = validHosts.filter { host in
+            guard let type = authentication[host]?["type"]?.stringValue else { return true }
+            return type.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let unauthenticatedSorted = Set(unauthenticated).sorted()
         if validHosts.isEmpty {
             // 유효한 레지스트리 없음 — 위에서 이미 경고함.
-        } else if unauthenticated.isEmpty {
-            items.append(DiagnosticItem(severity: .ok, title: "레지스트리 인증 선언됨",
-                                        detail: "모든 레지스트리 host에 인증이 선언됨(토큰 값은 netrc/keychain — doctor는 값을 확인하지 않습니다)."))
+        } else if unauthenticatedSorted.isEmpty {
+            items.append(DiagnosticItem(severity: .ok, title: "\(prefix)레지스트리 인증 선언됨",
+                                        detail: "모든 레지스트리 host에 인증(type 포함)이 선언됨 — 토큰 값은 netrc/keychain에서 관리하며 doctor는 값을 확인하지 않습니다."))
         } else {
-            items.append(DiagnosticItem(severity: .warning, title: "일부 레지스트리에 인증이 선언되지 않았습니다",
-                                        detail: "\(unauthenticated.joined(separator: ", ")) — 비공개 레지스트리면 `swiftregistry login`(토큰은 netrc/keychain에 저장, 이 파일엔 미기록)."))
+            items.append(DiagnosticItem(severity: .warning, title: "\(prefix)일부 레지스트리에 인증이 선언되지 않았습니다",
+                                        detail: "\(unauthenticatedSorted.joined(separator: ", ")) — 비공개 레지스트리면 `swiftregistry login`(authentication.<host>.type=\"token\" 필요; 토큰은 netrc/keychain에 저장, 이 파일엔 미기록)."))
         }
-
-        return DiagnosticReport(items: items)
     }
 
     /// 프로젝트 종류에 맞는 registries.json 경로(#60 헬퍼 재사용).

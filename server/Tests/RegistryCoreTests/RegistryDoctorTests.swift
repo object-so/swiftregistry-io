@@ -103,13 +103,59 @@ struct RegistryDoctorTests {
         #expect(report.items.contains { ($0.detail ?? "").contains("App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json") })
     }
 
-    @Test("무효한/자격증명 포함 레지스트리 URL은 경고하고 값을 가린다(R1·R5)")
+    @Test("무효한/자격증명 포함 레지스트리 URL은 오류로 진단하고 값을 가린다(R1·R5·R2-4)")
     func diagnosesInvalidOrCredentialURL() {
-        // http(무효) + userinfo 포함(무효) — 둘 다 경고, 출력에 비밀 미노출.
+        // http(무효) + userinfo 포함(무효) — setup이 거부하는 값이므로 오류(exit 1), 출력에 비밀 미노출.
         let stub = packageStub(config: "{\"registries\":{\"[default]\":{\"url\":\"http://insecure.example.com\"},\"Acme\":{\"url\":\"https://user:s3cr3t@reg.example.com\"}},\"authentication\":{},\"version\":1}")
         let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
-        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("유효하지 않습니다") })
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("URL이 유효하지 않습니다") })
         for item in report.items { #expect(!(item.detail ?? "").contains("s3cr3t"), "userinfo 노출 금지: \(item.detail ?? "")") }
+    }
+
+    @Test("인증 항목에 type이 없으면 인증으로 보지 않고 경고한다(R2-1)")
+    func diagnosesAuthEntryWithoutType() {
+        // host 키는 있으나 빈 객체({}) — SwiftPM은 type 없이는 Bearer 미전송 → 인증 안 된 것으로 본다(거짓 OK 금지).
+        let config = "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{\"reg.example.com\":{}},\"version\":1}"
+        let stub = packageStub(config: config)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!report.hasError)
+        #expect(report.items.contains { $0.severity == .warning && $0.title.contains("인증") && ($0.detail ?? "").contains("reg.example.com") })
+    }
+
+    @Test("registries 섹션이 객체가 아니면(스키마 오류) 오류로 진단한다(R2-2)")
+    func diagnosesMalformedRegistriesSection() {
+        // 유효 JSON이지만 registries가 배열 → 도구가 쓸 수 없는 구조적 손상 → 오류(exit 1).
+        let stub = packageStub(config: "{\"registries\":[],\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("registries 섹션이 객체가 아닙니다") })
+    }
+
+    @Test("SE-0292 위반 scope 키는 오류로 진단한다(R2-5)")
+    func diagnosesInvalidScopeKey() {
+        // "Bad Scope!"는 유효 URL이지만 scope 문법 위반 → setRegistry가 거부하므로 오류.
+        let stub = packageStub(config: "{\"registries\":{\"Bad Scope!\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{},\"version\":1}")
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.severity == .error && $0.title.contains("scope 키") && $0.title.contains("유효하지 않습니다") })
+    }
+
+    @Test("mixed root(Package.swift+xcworkspace)는 Xcode 설정 위치도 진단한다(R2-3)")
+    func diagnosesMixedRootChecksXcodeLocation() {
+        // Package.swift + App.xcworkspace 공존. package config는 있고 xcode config는 없음 →
+        // doctor가 Xcode 위치까지 검사해 "없음"을 [Xcode] 경고로 보고해야 한다(setup xcode가 쓴 설정을 놓치지 않도록).
+        let stub = StubFS(dirs: ["/mix", "/mix/App.xcworkspace"],
+                          files: ["/mix/Package.swift"],
+                          listing: ["/mix": ["App.xcworkspace", "Package.swift"]])
+        stub.store["/mix/.swiftpm/configuration/registries.json"] =
+            "{\"registries\":{\"[default]\":{\"url\":\"https://reg.example.com\"}},\"authentication\":{},\"version\":1}"
+        let report = RegistryDoctor.diagnose(path: "/mix", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.severity == .ok && $0.title.contains("[SwiftPM] registries.json 발견") })
+        #expect(report.items.contains {
+            $0.severity == .warning && $0.title.contains("[Xcode]")
+                && ($0.detail ?? "").contains("App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json")
+        })
     }
 
     @Test("url이 없는 scope 항목은 비어 있음으로 경고한다(R3)")
