@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 
 /// 설정 파일을 디스크에 쓰기 전 변경을 안전하게 다루는 공통 primitives(#58). setup 계열 명령이 이 유틸을 통해서만
 /// 디스크에 쓴다: 계획(plan) 산출 → `--dry-run`이면 출력만, 아니면 적용(apply: 백업 + 원자적 쓰기).
@@ -50,6 +55,8 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
     case unreadable(String)
     /// 대상이 심볼릭 링크다 — 원자적 쓰기가 링크를 일반 파일로 대체해 사용자 dotfile 구성을 망가뜨리므로 거부.
     case symlinkNotSupported(String)
+    /// 원자적 쓰기(임시 파일 생성 또는 rename)에 실패했다.
+    case writeFailed(String)
 
     public var description: String {
         switch self {
@@ -61,6 +68,8 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
             return "파일이 존재하지만 읽을 수 없습니다(권한 확인 필요): '\(path)'."
         case .symlinkNotSupported(let path):
             return "심볼릭 링크는 지원하지 않습니다(링크 대상을 직접 지정하세요): '\(path)'."
+        case .writeFailed(let path):
+            return "파일을 원자적으로 쓰지 못했습니다: '\(path)'."
         }
     }
 }
@@ -94,16 +103,23 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
         (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
     }
     public func writeAtomically(_ contents: String, to path: String) throws {
+        let fileManager = FileManager.default
         let url = URL(fileURLWithPath: path)
-        // fresh 머신/CI 이미지에서 `~/.swiftpm/configuration`가 없을 수 있다 — `.atomic`은 중간 디렉터리를 만들지
-        // 않으므로 부모를 먼저 생성한다(bootstrap 가능하게).
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // 기존 파일 권한 보존: `.atomic`은 새 inode를 만들어 rename하므로 0600 파일이 umask 기본(0644)으로 느슨해질 수
-        // 있다 — 갱신 전 권한을 읽어 쓰기 후 복원한다(사용자가 정한 보호 권한 유지).
-        let existingPermissions = (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber
-        try Data(contents.utf8).write(to: url, options: .atomic)
-        if let permissions = existingPermissions {
-            try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
+        let directory = url.deletingLastPathComponent()
+        // fresh 머신/CI 이미지에서 `~/.swiftpm/configuration`가 없을 수 있다 — 부모를 먼저 생성한다(bootstrap 가능하게).
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        // 목표 권한: 기존 파일이 있으면 그 권한을 보존하고, 없으면 **비공개 기본(0600)** — 설정에 인증 토큰이 보존될 수
+        // 있으므로(API가 dry-run diff에서 그런 라인을 가린다) 공유 머신의 다른 사용자가 읽지 못하게 한다.
+        let mode = ((try? fileManager.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber) ?? NSNumber(value: 0o600)
+        // 같은 디렉터리에 **처음부터 목표 권한으로** 임시 파일을 만든 뒤 POSIX `rename`으로 원자적 교체한다 — `.atomic`+
+        // 사후 chmod의 "권한이 느슨한 창(window)"이 없다(rename은 임시 파일의 권한을 그대로 가져온다).
+        let tempPath = directory.appendingPathComponent(".\(url.lastPathComponent).\(ProcessInfo.processInfo.processIdentifier).tmp").path
+        guard fileManager.createFile(atPath: tempPath, contents: Data(contents.utf8), attributes: [.posixPermissions: mode]) else {
+            throw FileSafetyError.writeFailed(path)
+        }
+        guard rename(tempPath, path) == 0 else {
+            try? fileManager.removeItem(atPath: tempPath)
+            throw FileSafetyError.writeFailed(path)
         }
     }
     public func copy(from source: String, to destination: String) throws {

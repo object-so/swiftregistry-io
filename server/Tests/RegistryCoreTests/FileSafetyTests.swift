@@ -177,12 +177,15 @@ struct FileSafetyTests {
         let nested = root.appendingPathComponent("nested/config/registries.json").path
         try FileSafety.apply(try FileSafety.plan(path: nested, newContents: "{\"version\":1}", now: epoch, io: io), io: io)
         #expect(io.readIfExists(nested) == "{\"version\":1}")
+        // 신규 생성은 **비공개 0600**이어야 한다(보존된 토큰이 공유 머신의 타 사용자에게 노출되지 않게).
+        let createMode = (try fm.attributesOfItem(atPath: nested)[.posixPermissions] as? NSNumber)?.uint16Value
+        #expect(createMode == 0o600, "신규 생성은 비공개 0600 권한: \(createMode.map { String($0, radix: 8) } ?? "nil")")
 
-        // 0600 권한이 update 후에도 보존된다(.atomic 새 inode가 0644로 느슨해지지 않음).
-        try fm.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: nested)
+        // 사용자가 0640으로 바꿔도 update가 그 권한을 보존한다(권한 창 없이).
+        try fm.setAttributes([.posixPermissions: NSNumber(value: 0o640)], ofItemAtPath: nested)
         try FileSafety.apply(try FileSafety.plan(path: nested, newContents: "{\"version\":2}", now: epoch, io: io), io: io)
         let mode = (try fm.attributesOfItem(atPath: nested)[.posixPermissions] as? NSNumber)?.uint16Value
-        #expect(mode == 0o600, "권한 보존: \(mode.map { String($0, radix: 8) } ?? "nil")")
+        #expect(mode == 0o640, "권한 보존: \(mode.map { String($0, radix: 8) } ?? "nil")")
 
         // 심볼릭 링크는 거부된다.
         let linkPath = root.appendingPathComponent("link.json").path
