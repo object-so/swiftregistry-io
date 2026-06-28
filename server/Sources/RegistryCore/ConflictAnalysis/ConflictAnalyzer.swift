@@ -1,0 +1,130 @@
+import Foundation
+
+/// `swiftregistry analyze`의 **순수 로직**(#62). 해석된 의존성(``ResolvedPin``)과 registries.json(``RegistriesConfiguration``)
+/// 을 대조해 **Git URL ↔ registry 식별자 충돌**과 **scope 매핑 누락/fallback 위험**을 진단한다. 파일 I/O·네트워크 없음.
+///
+/// 충돌 판단의 핵심: Git clone URL(`host/owner/repo`)에서 registry 관례인 **`owner.repo` 식별자**를 유도해(소문자,
+/// `.git` 제거) registry pin 식별자와 비교한다. 같은 패키지가 Git과 registry 양쪽으로 들어오면 SwiftPM 식별자
+/// 충돌/소스 모호로 이어질 수 있으므로 오류로 본다.
+
+/// 충돌 진단 한 건. 심각도는 ``DiagnosticSeverity``를 재사용한다(ok/warning/error).
+public struct ConflictFinding: Equatable, Sendable {
+    public let severity: DiagnosticSeverity
+    /// 대상 패키지 식별자(`owner.repo` 또는 scope.name).
+    public let package: String
+    public let summary: String
+    public let recommendation: String?
+
+    public init(severity: DiagnosticSeverity, package: String, summary: String, recommendation: String? = nil) {
+        self.severity = severity
+        self.package = package
+        self.summary = summary
+        self.recommendation = recommendation
+    }
+}
+
+/// 충돌 분석 결과. 종료 코드는 ``hasConflict``로 정한다(충돌 있으면 실패).
+public struct ConflictReport: Equatable, Sendable {
+    public let findings: [ConflictFinding]
+    public init(findings: [ConflictFinding]) { self.findings = findings }
+
+    /// 오류(충돌) 항목이 하나라도 있으면 true(CLI 종료 코드 1).
+    public var hasConflict: Bool { findings.contains { $0.severity == .error } }
+    /// 경고 항목이 하나라도 있으면 true.
+    public var hasWarning: Bool { findings.contains { $0.severity == .warning } }
+}
+
+/// Git↔registry 의존성 충돌·scope 매핑 위험을 진단하는 순수 로직(#62).
+public enum ConflictAnalyzer {
+    /// 해석된 pin과 registries.json(없으면 nil)을 대조해 충돌·위험을 진단한다.
+    /// - 규칙 1(오류): Git pin의 `owner.repo` 식별자가 registry pin 식별자와 일치 = 동일 패키지가 양쪽으로 선언됨.
+    /// - 규칙 2(경고): registry pin의 scope가 registries.json에 미매핑(기본 레지스트리도 없음) = 해석 실패/fallback 위험.
+    /// - 규칙 3(경고): Git pin의 scope가 registries.json에 매핑됨 = registry로도 해석될 수 있음(replaceScmWithRegistry 전환 위험).
+    public static func analyze(pins: [ResolvedPin], registries: RegistriesConfiguration?) -> ConflictReport {
+        var findings: [ConflictFinding] = []
+        let registryIdentities = Set(pins.filter { $0.kind == .registry }.map { $0.identity })
+        let scmPins = pins.filter { $0.kind == .sourceControl }
+
+        // 규칙 1: Git pin이 registry 식별자와 동일 패키지 → 충돌(오류).
+        for pin in scmPins {
+            guard let candidate = gitRegistryIdentity(for: pin.location) else { continue }
+            if registryIdentities.contains(candidate) {
+                findings.append(ConflictFinding(
+                    severity: .error, package: candidate,
+                    summary: "동일 패키지가 Git URL(\(redactedLocation(pin.location)))과 registry 식별자('\(candidate)') 양쪽으로 선언되었습니다.",
+                    recommendation: "하나의 소스로 통일하세요 — registry를 쓰려면 `.package(id: \"\(candidate)\")`만 남기고 Git 의존성을 제거(또는 반대로)."))
+            }
+        }
+
+        // 규칙 2: registry pin의 scope가 매핑 안 됨 → 경고(기본 레지스트리도 없으면). registries.json 자체가 없으면
+        // "설정 부재"는 CLI가 한 번 안내하므로 여기선 per-scope 경고를 내지 않는다(= 설정은 있는데 이 scope만 누락한 경우만).
+        for pin in pins where pin.kind == .registry {
+            guard let registries else { continue }
+            let scope = scopePart(of: pin.identity)
+            guard !scope.isEmpty else { continue }
+            if registries.registryURL(scope: scope) == nil, registries.registryURL(scope: nil) == nil {
+                findings.append(ConflictFinding(
+                    severity: .warning, package: pin.identity,
+                    summary: "registry 의존성 '\(pin.identity)'의 scope '\(scope)'가 registries.json에 매핑되지 않았습니다.",
+                    recommendation: "`swiftregistry setup --scope \(scope) --url <registry>`로 매핑하세요 — 미매핑이면 새 체크아웃에서 해석에 실패하거나 소스 컨트롤로 fallback합니다."))
+            }
+        }
+
+        // 규칙 3: Git pin의 scope가 registries.json에 매핑됨 → registry로도 해석될 수 있음(경고). 규칙 1(충돌)과 중복 제외.
+        for pin in scmPins {
+            guard let candidate = gitRegistryIdentity(for: pin.location), !registryIdentities.contains(candidate) else { continue }
+            let scope = scopePart(of: candidate)
+            guard !scope.isEmpty, registries?.registryURL(scope: scope) != nil else { continue }
+            findings.append(ConflictFinding(
+                severity: .warning, package: candidate,
+                summary: "Git 의존성 '\(redactedLocation(pin.location))'의 scope '\(scope)'가 registries.json에 매핑되어 있어 registry로도 해석될 수 있습니다.",
+                recommendation: "의도한 소스를 확인하세요 — replaceScmWithRegistry가 활성화되면 이 의존성이 registry로 전환될 수 있습니다."))
+        }
+
+        return ConflictReport(findings: findings.sorted {
+            ($0.severity == $1.severity) ? ($0.package < $1.package) : (severityRank($0.severity) < severityRank($1.severity))
+        })
+    }
+
+    /// Git clone URL에서 registry 관례 식별자 `owner.repo`(소문자, `.git` 제거)를 유도한다. `https://`/`ssh://`와
+    /// scp 형식(`git@host:owner/repo`)을 모두 지원한다. 경로 컴포넌트가 2개 미만이면 nil.
+    static func gitRegistryIdentity(for location: String?) -> String? {
+        guard var path = location, !path.isEmpty else { return nil }
+        if let range = path.range(of: "://") { path = String(path[range.upperBound...]) }  // scheme 제거
+        if let range = path.range(of: "@") { path = String(path[range.upperBound...]) }     // userinfo/scp 사용자 제거
+        path = path.replacingOccurrences(of: ":", with: "/")                                // scp host:owner → host/owner
+        let comps = path.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        guard comps.count >= 2 else { return nil }
+        var repo = comps[comps.count - 1]
+        if repo.hasSuffix(".git") { repo.removeLast(4) }
+        let owner = comps[comps.count - 2]
+        guard !repo.isEmpty, !owner.isEmpty else { return nil }
+        return "\(owner).\(repo)".lowercased()
+    }
+
+    /// 식별자의 scope 부분(첫 `.` 앞). scope.name이 아니면 빈 문자열.
+    private static func scopePart(of identity: String) -> String {
+        guard let dot = identity.firstIndex(of: ".") else { return "" }
+        return String(identity[..<dot])
+    }
+
+    /// 위치(Git URL)를 출력하기 전 userinfo(토큰 가능)를 제거한다(보안 제품 — 비밀 미노출). 파싱 실패 시 통째로 가린다.
+    private static func redactedLocation(_ location: String?) -> String {
+        guard let location, !location.isEmpty else { return "(알 수 없음)" }
+        if var components = URLComponents(string: location), components.host != nil {
+            components.user = nil
+            components.password = nil
+            if let string = components.string { return string }
+        }
+        // scp 형식 등 URLComponents로 안 풀리면 식별자만 노출(비밀 가능 부분 차단).
+        return gitRegistryIdentity(for: location) ?? "(가려짐)"
+    }
+
+    private static func severityRank(_ severity: DiagnosticSeverity) -> Int {
+        switch severity {
+        case .error: return 0
+        case .warning: return 1
+        case .ok: return 2
+        }
+    }
+}

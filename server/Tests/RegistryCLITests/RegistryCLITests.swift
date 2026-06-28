@@ -127,6 +127,53 @@ final class RegistryCLITests: XCTestCase {
         XCTAssertFalse(doctor.output.contains("ghp_"), "자격증명 값 미노출")
     }
 
+    /// `analyze`가 Package.resolved의 Git↔registry 충돌을 탐지해 종료 코드 1로 보고하고(핵심 Acceptance), 충돌이
+    /// 없으면 0으로 끝나며, 어떤 파일도 변경하지 않음을 빌드된 바이너리 서브프로세스로 검증한다(#62 통합 테스트).
+    func testAnalyzeDetectsGitRegistryConflicts() throws {
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory.appendingPathComponent("sr-analyze-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        fileManager.createFile(atPath: directory.appendingPathComponent("Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\n".utf8))
+        // registry로 mona.LinkedList, Git으로 동일 패키지(github.com/mona/LinkedList) → 충돌.
+        let resolved = """
+        {"pins":[
+          {"identity":"mona.linkedlist","kind":"registry","location":"mona.LinkedList"},
+          {"identity":"linkedlist","kind":"remoteSourceControl","location":"https://github.com/mona/LinkedList.git"}
+        ],"version":2}
+        """
+        let resolvedPath = directory.appendingPathComponent("Package.resolved")
+        fileManager.createFile(atPath: resolvedPath.path, contents: Data(resolved.utf8))
+        let before = try Data(contentsOf: resolvedPath)
+
+        // Package.resolved 없는 빈 디렉터리(다른 곳) → 오류(코드 1) + 안내.
+        let noResolvedDir = fileManager.temporaryDirectory.appendingPathComponent("sr-analyze-empty-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: noResolvedDir, withIntermediateDirectories: true)
+        fileManager.createFile(atPath: noResolvedDir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
+        defer { try? fileManager.removeItem(at: noResolvedDir) }
+        let missing = try runCLI(["analyze", "--path", noResolvedDir.path])
+        XCTAssertEqual(missing.code, 1, missing.output)
+        XCTAssertTrue(missing.output.contains("Package.resolved"), missing.output)
+
+        // 충돌 탐지 → 종료 코드 1 + [오류] 보고.
+        let conflict = try runCLI(["analyze", "--path", directory.path])
+        XCTAssertEqual(conflict.code, 1, conflict.output)
+        XCTAssertTrue(conflict.output.contains("[오류]"), conflict.output)
+        XCTAssertTrue(conflict.output.contains("mona.linkedlist"), conflict.output)
+        // 읽기 전용: Package.resolved가 바뀌지 않아야 한다.
+        XCTAssertEqual(try Data(contentsOf: resolvedPath), before, "analyze는 어떤 파일도 변경하지 않아야 한다")
+
+        // 충돌 없는 그래프 → 종료 코드 0 + OK.
+        let clean = """
+        {"pins":[{"identity":"argumentparser","kind":"remoteSourceControl","location":"https://github.com/apple/swift-argument-parser.git"}],"version":2}
+        """
+        fileManager.createFile(atPath: resolvedPath.path, contents: Data(clean.utf8))
+        let ok = try runCLI(["analyze", "--path", directory.path])
+        XCTAssertEqual(ok.code, 0, ok.output)
+        XCTAssertTrue(ok.output.contains("충돌이 발견되지 않았습니다"), ok.output)
+    }
+
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
     private func runCLI(_ arguments: [String]) throws -> (output: String, code: Int32) {
         let process = Process()

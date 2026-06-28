@@ -315,8 +315,8 @@ public enum RegistryDoctor {
         return nil
     }
 
-    /// 프로젝트 종류에 맞는 registries.json 경로(#60 헬퍼 재사용).
-    static func configurationPath(for detection: ProjectDetection) -> String {
+    /// 프로젝트 종류에 맞는 registries.json 경로(#60 헬퍼 재사용). analyze(#62)도 scope 매핑 점검에 재사용한다.
+    public static func configurationPath(for detection: ProjectDetection) -> String {
         switch detection.kind {
         case .swiftPackage:
             return RegistrySetup.configurationPath(root: detection.root)

@@ -1,0 +1,79 @@
+import Foundation
+
+/// `Package.resolved`의 **읽기 전용** 파서(#62). 해석된 의존성 그래프의 각 pin(식별자·소스 종류·위치)을 뽑아
+/// ``ConflictAnalyzer``가 Git URL ↔ registry 식별자 충돌을 진단하는 입력으로 쓴다. JSON 파싱은 ``JSONValue``를
+/// 재사용한다(임의 정밀도·미지 키 보존). 파일은 절대 변경하지 않는다.
+
+/// pin의 소스 종류. SwiftPM `Package.resolved`의 `kind` 필드에 대응한다.
+public enum PinKind: Equatable, Sendable {
+    /// `remoteSourceControl`/`localSourceControl` — Git 등 소스 컨트롤.
+    case sourceControl
+    /// `registry` — SwiftPM 레지스트리(scope.name 식별자).
+    case registry
+    /// 미지/기타 종류(원문 보존).
+    case other(String)
+}
+
+/// 해석된 의존성 한 개(식별자·종류·위치).
+public struct ResolvedPin: Equatable, Sendable {
+    /// SwiftPM이 계산한 패키지 식별자(Git는 last-path-component, registry는 scope.name). 비교는 소문자로 한다.
+    public let identity: String
+    public let kind: PinKind
+    /// 소스 위치(Git clone URL 또는 registry 식별자). 없을 수 있다.
+    public let location: String?
+
+    public init(identity: String, kind: PinKind, location: String?) {
+        self.identity = identity
+        self.kind = kind
+        self.location = location
+    }
+}
+
+/// `Package.resolved`(v1 object 형식 / v2·v3 pins 배열)에서 pin 목록을 파싱하는 읽기 전용 유틸.
+public enum PackageResolved {
+    /// `Package.resolved` 바이트를 파싱한다(최상위 객체 아님 → throw). v2/v3는 최상위 `pins` 배열, v1은 `object.pins`
+    /// 배열(모두 source control, 식별자=`package`·위치=`repositoryURL`)을 읽는다. 알 수 없는 형식은 빈 목록.
+    public static func parse(_ data: Data) throws -> [ResolvedPin] {
+        let value = try JSONValue.parse(data)
+        guard let root = value.objectValue else { throw ConflictAnalysisError.notAnObject }
+        if let pins = root["pins"]?.arrayValue {            // v2/v3
+            return try pins.map { try pin(from: $0, v1: false) }
+        }
+        if let pins = root["object"]?["pins"]?.arrayValue { // v1
+            return try pins.map { try pin(from: $0, v1: true) }
+        }
+        return []
+    }
+
+    private static func pin(from value: JSONValue, v1: Bool) throws -> ResolvedPin {
+        guard let object = value.objectValue else { throw ConflictAnalysisError.malformedPin }
+        if v1 {
+            // v1: kind 없음(전부 source control), 식별자=`package`, 위치=`repositoryURL`.
+            let identity = (object["package"]?.stringValue ?? "").lowercased()
+            return ResolvedPin(identity: identity, kind: .sourceControl, location: object["repositoryURL"]?.stringValue)
+        }
+        let identity = (object["identity"]?.stringValue ?? "").lowercased()
+        let location = object["location"]?.stringValue
+        let kind: PinKind
+        switch object["kind"]?.stringValue {
+        case "remoteSourceControl", "localSourceControl": kind = .sourceControl
+        case "registry": kind = .registry
+        case .some(let raw): kind = .other(raw)
+        case nil: kind = .sourceControl   // kind 누락은 관용적으로 source control로 본다.
+        }
+        return ResolvedPin(identity: identity, kind: kind, location: location)
+    }
+}
+
+/// `Package.resolved` 파싱·충돌 분석 실패 사유(#62).
+public enum ConflictAnalysisError: Error, Equatable, CustomStringConvertible {
+    case notAnObject
+    case malformedPin
+
+    public var description: String {
+        switch self {
+        case .notAnObject: return "Package.resolved의 최상위가 JSON 객체가 아닙니다."
+        case .malformedPin: return "Package.resolved의 pin 항목이 객체가 아닙니다."
+        }
+    }
+}

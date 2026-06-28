@@ -1,0 +1,112 @@
+import Foundation
+import Testing
+@testable import RegistryCore
+
+/// `analyze`의 충돌 분석 로직(#62) — Package.resolved 파싱 + Git↔registry 충돌·scope 매핑 위험을 결정적으로 검증.
+@Suite("의존성 충돌 분석(analyze)")
+struct ConflictAnalyzerTests {
+    /// scope→url을 매핑한 registries.json 구성.
+    private func registries(scopes: [String: String] = [:], defaultURL: String? = nil) -> RegistriesConfiguration {
+        var config = RegistriesConfiguration()
+        if let defaultURL { try? config.setRegistry(scope: nil, url: defaultURL) }
+        for (scope, url) in scopes { try? config.setRegistry(scope: scope, url: url) }
+        return config
+    }
+
+    @Test("Git clone URL에서 owner.repo 식별자를 유도한다(https·scp·.git)")
+    func derivesGitRegistryIdentity() {
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/Mona/LinkedList.git") == "mona.linkedlist")
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/mona/LinkedList") == "mona.linkedlist")
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "git@github.com:mona/LinkedList.git") == "mona.linkedlist")
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://x-access-token:SECRET@github.com/mona/LinkedList.git") == "mona.linkedlist")
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "notaurl") == nil)
+    }
+
+    @Test("Package.resolved v2 pins(registry/sourceControl)를 파싱한다")
+    func parsesPackageResolvedV2() throws {
+        let json = """
+        {"pins":[
+          {"identity":"mona.linkedlist","kind":"registry","location":"mona.LinkedList"},
+          {"identity":"swift-nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio.git"}
+        ],"version":2}
+        """
+        let pins = try PackageResolved.parse(Data(json.utf8))
+        #expect(pins.count == 2)
+        #expect(pins.contains { $0.identity == "mona.linkedlist" && $0.kind == .registry })
+        #expect(pins.contains { $0.identity == "swift-nio" && $0.kind == .sourceControl })
+    }
+
+    @Test("Package.resolved v1 object.pins(전부 source control)를 파싱한다")
+    func parsesPackageResolvedV1() throws {
+        let json = """
+        {"object":{"pins":[{"package":"SwiftNIO","repositoryURL":"https://github.com/apple/swift-nio.git","state":{}}]},"version":1}
+        """
+        let pins = try PackageResolved.parse(Data(json.utf8))
+        #expect(pins.count == 1)
+        #expect(pins[0].kind == .sourceControl)
+        #expect(pins[0].identity == "swiftnio")
+        #expect(pins[0].location == "https://github.com/apple/swift-nio.git")
+    }
+
+    @Test("최상위가 객체가 아니면 오류를 던진다")
+    func rejectsNonObjectResolved() {
+        #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data("[]".utf8)) }
+    }
+
+    @Test("동일 패키지가 Git과 registry 양쪽이면 충돌(오류)로 진단한다(핵심 Acceptance)")
+    func detectsGitVsRegistryConflict() {
+        let pins = [
+            ResolvedPin(identity: "mona.linkedlist", kind: .registry, location: "mona.LinkedList"),
+            ResolvedPin(identity: "linkedlist", kind: .sourceControl, location: "https://github.com/mona/LinkedList.git"),
+        ]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["mona": "https://reg.example.com"]))
+        #expect(report.hasConflict)
+        #expect(report.findings.contains { $0.severity == .error && $0.package == "mona.linkedlist" && $0.summary.contains("양쪽으로 선언") })
+        // 비밀(토큰)·민감 정보가 출력에 없어야 한다.
+        for finding in report.findings { #expect(!(finding.summary.contains("SECRET"))) }
+    }
+
+    @Test("충돌이 없으면 빈 리포트(오류 없음)")
+    func noConflictForDistinctPackages() {
+        let pins = [
+            ResolvedPin(identity: "apple.swift-nio", kind: .registry, location: "apple.swift-nio"),
+            ResolvedPin(identity: "argumentparser", kind: .sourceControl, location: "https://github.com/apple/swift-argument-parser.git"),
+        ]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["apple": "https://reg.example.com"]))
+        #expect(!report.hasConflict)
+    }
+
+    @Test("registry 의존성의 scope가 미매핑이면 경고한다(fallback 위험)")
+    func warnsUnmappedRegistryScope() {
+        let pins = [ResolvedPin(identity: "acme.widgets", kind: .registry, location: "acme.widgets")]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["other": "https://reg.example.com"]))
+        #expect(!report.hasConflict)
+        #expect(report.findings.contains { $0.severity == .warning && $0.summary.contains("acme") && $0.summary.contains("매핑되지 않았습니다") })
+    }
+
+    @Test("기본 레지스트리가 있으면 미매핑 scope를 경고하지 않는다")
+    func defaultRegistrySuppressesUnmappedWarning() {
+        let pins = [ResolvedPin(identity: "acme.widgets", kind: .registry, location: "acme.widgets")]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(defaultURL: "https://reg.example.com"))
+        #expect(!report.findings.contains { $0.summary.contains("매핑되지 않았습니다") })
+    }
+
+    @Test("Git 의존성 scope가 매핑돼 있으면 registry 해석 가능을 경고한다(fallback 위험)")
+    func warnsGitScopeMappedToRegistry() {
+        let pins = [ResolvedPin(identity: "linkedlist", kind: .sourceControl, location: "https://github.com/mona/LinkedList.git")]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["mona": "https://reg.example.com"]))
+        #expect(!report.hasConflict)
+        #expect(report.findings.contains { $0.severity == .warning && $0.package == "mona.linkedlist" && $0.summary.contains("registry로도 해석") })
+    }
+
+    @Test("registries.json이 없으면 충돌만 보고하고 scope 경고는 내지 않는다")
+    func handlesMissingRegistries() {
+        let pins = [
+            ResolvedPin(identity: "mona.linkedlist", kind: .registry, location: "mona.LinkedList"),
+            ResolvedPin(identity: "linkedlist", kind: .sourceControl, location: "https://github.com/mona/LinkedList.git"),
+        ]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: nil)
+        #expect(report.hasConflict)   // 충돌은 registries 없이도 탐지
+        #expect(!report.findings.contains { $0.summary.contains("매핑되지 않았습니다") })
+    }
+}

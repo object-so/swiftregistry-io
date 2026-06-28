@@ -34,13 +34,80 @@ struct Doctor: ParsableCommand {
     }
 }
 
-/// `swiftregistry analyze` — Git URL과 레지스트리 식별자 충돌을 분석한다. 실제 구현은 #62.
+/// `swiftregistry analyze` — 해석된 의존성(Package.resolved)에서 Git URL과 registry 식별자 충돌·scope 매핑 위험을
+/// 분석한다(#62). **읽기 전용** — 어떤 파일도 변경하지 않는다. 충돌(오류)이 있으면 종료 코드 1.
 struct Analyze: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "analyze",
-        abstract: "Git URL과 레지스트리 식별자 충돌을 분석한다(구현 예정)."
+        abstract: "Git URL과 레지스트리 식별자 충돌을 분석한다(읽기 전용)."
     )
-    func run() throws { try stubNotImplemented("analyze", issue: "#62") }
+
+    @ArgumentParser.Option(name: [.customLong("path")], help: "분석할 프로젝트 경로(기본: 현재 디렉터리).")
+    var path: String = FileManager.default.currentDirectoryPath
+
+    func run() throws {
+        let fileSystem = FileManagerProjectFileSystem()
+        let io = FileManagerFileSafetyIO()
+
+        let detection: ProjectDetection
+        do {
+            detection = try ProjectDetector.detect(at: path, fileSystem: fileSystem)
+        } catch {
+            FileHandle.standardError.write(Data("프로젝트 경로를 분석할 수 없습니다: \(error)\n".utf8))
+            throw ExitCode.failure
+        }
+
+        // Package.resolved(해석된 의존성 그래프)를 읽는다 — 없으면 먼저 resolve가 필요하다.
+        let resolvedPath = Self.packageResolvedPath(for: detection)
+        guard let resolvedText = io.readIfExists(resolvedPath) else {
+            FileHandle.standardError.write(Data("Package.resolved를 찾을 수 없습니다: \(resolvedPath) — 먼저 의존성을 해석(resolve)하세요.\n".utf8))
+            throw ExitCode.failure
+        }
+        let pins: [ResolvedPin]
+        do {
+            pins = try PackageResolved.parse(Data(resolvedText.utf8))
+        } catch {
+            FileHandle.standardError.write(Data("Package.resolved를 파싱하지 못했습니다: \(error)\n".utf8))
+            throw ExitCode.failure
+        }
+
+        // registries.json은 선택 — 없거나 손상되면 scope 매핑 점검은 생략하고 충돌만 분석한다.
+        let registriesPath = RegistryDoctor.configurationPath(for: detection)
+        let registriesText = io.readIfExists(registriesPath)
+        let registries = registriesText.flatMap { try? RegistriesConfiguration.parse(Data($0.utf8)) }
+        if registriesText == nil {
+            print("[정보] registries.json이 없습니다(\(registriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
+        }
+
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries)
+        if report.findings.isEmpty {
+            print("[OK] Git URL ↔ registry 식별자 충돌이 발견되지 않았습니다(pin \(pins.count)개 분석).")
+        } else {
+            for finding in report.findings {
+                print("[\(finding.severity.rawValue)] \(finding.package)")
+                print("       \(finding.summary)")
+                if let recommendation = finding.recommendation { print("       → \(recommendation)") }
+            }
+        }
+        if report.hasConflict {
+            throw ExitCode.failure   // 충돌(오류)이 있으면 비-제로 종료(CI 게이트로 사용 가능)
+        }
+    }
+
+    /// 프로젝트 종류에 맞는 Package.resolved 경로. SwiftPM은 `<root>/Package.resolved`, Xcode는
+    /// `<artifact>/[project.xcworkspace/]xcshareddata/swiftpm/Package.resolved`(레지스트리 설정과 동일 베이스, 파일만 다름).
+    static func packageResolvedPath(for detection: ProjectDetection) -> String {
+        switch detection.kind {
+        case .swiftPackage, .unknown:
+            return (detection.root as NSString).appendingPathComponent("Package.resolved")
+        case .xcodeWorkspace:
+            let base = detection.primaryPath ?? detection.root
+            return (base as NSString).appendingPathComponent("xcshareddata/swiftpm/Package.resolved")
+        case .xcodeProjectOnly:
+            let base = detection.primaryPath ?? detection.root
+            return (base as NSString).appendingPathComponent("project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+        }
+    }
 }
 
 /// `swiftregistry resolve-test` — 의존성 resolution을 검증한다. 실제 구현은 #63.
