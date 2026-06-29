@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+### Added
+- **`swiftregistry analyze`** (#62): 해석된 의존성(`Package.resolved` v1/v2/v3)을 읽어 **Git URL ↔ registry
+  식별자 충돌**과 **scope 매핑 누락/fallback 위험**을 진단하는 **읽기 전용** 개발자 명령. Git clone URL에서
+  registry 관례 식별자(`owner.repo`)를 유도해 registry pin과 대조하고(동일 패키지 양쪽 선언 → 오류), registries.json
+  scope 매핑을 교차 점검합니다(미매핑·매핑된 Git scope → fallback 경고). 충돌 시 종료 코드 1. 순수 로직은
+  `RegistryCore/ConflictAnalysis`(`PackageResolved`·`ConflictAnalyzer`)에 두고 CLI는 thin wrapper로 분리.
+
 ## [0.4.0] - 2026-06-22
 
 **Phase 3 — Publish pipeline MVP.** SE-0391 `PUT /{scope}/{name}/{version}` 발행 엔드포인트 전체를

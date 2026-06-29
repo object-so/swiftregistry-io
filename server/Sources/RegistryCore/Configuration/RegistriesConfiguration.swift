@@ -25,6 +25,26 @@ public struct RegistriesConfiguration: Equatable, Sendable {
 
     public init(root: [String: JSONValue]) { self.root = root }
 
+    /// 두 구성을 병합한다 — SwiftPM의 **프로젝트-로컬 + 사용자-레벨**(`~/.swiftpm/configuration/registries.json`) 병합과
+    /// 동형으로, `higher`(로컬)의 `registries`/`authentication` 항목이 `lower`(사용자)의 같은 키를 덮어쓴다(로컬 우선).
+    /// 한쪽이 nil이면 다른 쪽을 그대로 돌려준다(둘 다 nil이면 nil). 미지 상위 키는 `lower`의 것을 보존한다.
+    public static func merged(_ higher: RegistriesConfiguration?, over lower: RegistriesConfiguration?) -> RegistriesConfiguration? {
+        guard let higher else { return lower }
+        guard let lower else { return higher }
+        var root = lower.root
+        for section in ["registries", "authentication"] {
+            var merged = lower.root[section]?.objectValue ?? [:]
+            for (key, value) in higher.root[section]?.objectValue ?? [:] {
+                // scope/host 키는 **대소문자 무시**로 비교되므로(`registryURL`도 그렇게 조회), `lower`의 같은(케이스 무시) 키를
+                // 모두 제거한 뒤 `higher`(로컬) 키를 넣는다 — 로컬 우선이 case-insensitive 조회에서도 지켜지도록(예: 전역 `Acme` ✕ 로컬 `acme`).
+                for existing in merged.keys where existing.caseInsensitiveCompare(key) == .orderedSame { merged[existing] = nil }
+                merged[key] = value
+            }
+            if !merged.isEmpty { root[section] = .object(merged) }
+        }
+        return RegistriesConfiguration(root: root)
+    }
+
     /// JSON 데이터를 파싱한다(최상위가 객체가 아니면 거부). 미지 키는 보존된다.
     public static func parse(_ data: Data) throws -> RegistriesConfiguration {
         let value = try JSONValue.parse(data)

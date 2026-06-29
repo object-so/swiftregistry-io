@@ -290,4 +290,28 @@ struct ConfigurationTests {
         #expect(config == (try RegistriesConfiguration.parse(body)), "BOM 유무가 파싱 결과에 영향 없어야")
         #expect(try JSONValue.parse(bom + body) == (try JSONValue.parse(body)), "JSONValue 레벨 동치")
     }
+
+    @Test("merged는 로컬을 사용자-레벨에 덮어쓴다(로컬 우선; 한쪽 nil이면 다른 쪽)")
+    func mergesLocalOverUser() throws {
+        var user = RegistriesConfiguration()
+        try user.setRegistry(scope: "mona", url: "https://user.example.com")   // 사용자-레벨에만 있는 scope
+        try user.setRegistry(scope: "acme", url: "https://user.example.com")   // 양쪽에 있는 scope
+        var local = RegistriesConfiguration()
+        try local.setRegistry(scope: "acme", url: "https://local.example.com")  // 로컬이 acme를 덮어씀
+
+        let merged = RegistriesConfiguration.merged(local, over: user)
+        #expect(merged?.registryURL(scope: "mona") == "https://user.example.com", "사용자-레벨 전용 scope 보존")
+        #expect(merged?.registryURL(scope: "acme") == "https://local.example.com", "로컬이 우선")
+        // 한쪽이 nil이면 다른 쪽 그대로.
+        #expect(RegistriesConfiguration.merged(nil, over: user)?.registryURL(scope: "mona") == "https://user.example.com")
+        #expect(RegistriesConfiguration.merged(local, over: nil)?.registryURL(scope: "acme") == "https://local.example.com")
+        #expect(RegistriesConfiguration.merged(nil, over: nil) == nil)
+
+        // 대소문자만 다른 키(전역 `Acme` vs 로컬 `acme`)도 로컬이 우선해야 한다(case-insensitive dedup) — R5-2.
+        let userCased = RegistriesConfiguration(root: ["registries": .object(["Acme": .object(["url": .string("https://user.example.com")])]), "version": .int(1)])
+        let localCased = RegistriesConfiguration(root: ["registries": .object(["acme": .object(["url": .string("https://local.example.com")])]), "version": .int(1)])
+        let mergedCased = RegistriesConfiguration.merged(localCased, over: userCased)
+        #expect(mergedCased?.registryURL(scope: "acme") == "https://local.example.com", "대소문자 무시 조회에서도 로컬 우선")
+        #expect(mergedCased?.root["registries"]?.objectValue?.count == 1, "케이스 중복 키가 collapse돼야")
+    }
 }

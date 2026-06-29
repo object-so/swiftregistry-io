@@ -127,11 +127,90 @@ final class RegistryCLITests: XCTestCase {
         XCTAssertFalse(doctor.output.contains("ghp_"), "자격증명 값 미노출")
     }
 
+    /// `analyze`가 Package.resolved의 Git↔registry 충돌을 탐지해 종료 코드 1로 보고하고(핵심 Acceptance), 충돌이
+    /// 없으면 0으로 끝나며, 어떤 파일도 변경하지 않음을 빌드된 바이너리 서브프로세스로 검증한다(#62 통합 테스트).
+    func testAnalyzeDetectsGitRegistryConflicts() throws {
+        let fileManager = FileManager.default
+        // 실제 HOME의 ~/.swiftpm/configuration/registries.json이 분석 결과를 오염시키지 않도록 빈 임시 HOME으로 격리한다(R4-4).
+        let home = fileManager.temporaryDirectory.appendingPathComponent("sr-home-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: home) }
+        func analyze(_ path: String) throws -> (output: String, code: Int32) { try runCLI(["analyze", "--path", path], home: home.path) }
+
+        let directory = fileManager.temporaryDirectory.appendingPathComponent("sr-analyze-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        fileManager.createFile(atPath: directory.appendingPathComponent("Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\n".utf8))
+        // registry로 mona.LinkedList, Git으로 동일 패키지(github.com/mona/LinkedList) → 충돌.
+        let resolved = """
+        {"pins":[
+          {"identity":"mona.linkedlist","kind":"registry","location":"mona.LinkedList"},
+          {"identity":"linkedlist","kind":"remoteSourceControl","location":"https://github.com/mona/LinkedList.git"}
+        ],"version":2}
+        """
+        let resolvedPath = directory.appendingPathComponent("Package.resolved")
+        fileManager.createFile(atPath: resolvedPath.path, contents: Data(resolved.utf8))
+        let before = try Data(contentsOf: resolvedPath)
+
+        // Package.resolved 없는 빈 디렉터리(다른 곳) → 오류(코드 1) + 안내.
+        let noResolvedDir = fileManager.temporaryDirectory.appendingPathComponent("sr-analyze-empty-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: noResolvedDir, withIntermediateDirectories: true)
+        fileManager.createFile(atPath: noResolvedDir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
+        defer { try? fileManager.removeItem(at: noResolvedDir) }
+        let missing = try analyze(noResolvedDir.path)
+        XCTAssertEqual(missing.code, 1, missing.output)
+        XCTAssertTrue(missing.output.contains("Package.resolved"), missing.output)
+
+        // 충돌 탐지 → 종료 코드 1 + [오류] 보고.
+        let conflict = try analyze(directory.path)
+        XCTAssertEqual(conflict.code, 1, conflict.output)
+        XCTAssertTrue(conflict.output.contains("[오류]"), conflict.output)
+        XCTAssertTrue(conflict.output.contains("mona.linkedlist"), conflict.output)
+        // 읽기 전용: Package.resolved가 바뀌지 않아야 한다.
+        XCTAssertEqual(try Data(contentsOf: resolvedPath), before, "analyze는 어떤 파일도 변경하지 않아야 한다")
+
+        // 충돌 없는 그래프 → 종료 코드 0 + OK.
+        let clean = """
+        {"pins":[{"identity":"argumentparser","kind":"remoteSourceControl","location":"https://github.com/apple/swift-argument-parser.git"}],"version":2}
+        """
+        fileManager.createFile(atPath: resolvedPath.path, contents: Data(clean.utf8))
+        let ok = try analyze(directory.path)
+        XCTAssertEqual(ok.code, 0, ok.output)
+        XCTAssertTrue(ok.output.contains("충돌이 발견되지 않았습니다"), ok.output)
+
+        // registries.json이 손상돼 있으면 조용히 [OK] 처리하지 않고 경고로 surface한다(R2-2).
+        let configDir = directory.appendingPathComponent(".swiftpm/configuration")
+        try fileManager.createDirectory(at: configDir, withIntermediateDirectories: true)
+        fileManager.createFile(atPath: configDir.appendingPathComponent("registries.json").path, contents: Data("{not valid json".utf8))
+        let malformed = try analyze(directory.path)
+        XCTAssertEqual(malformed.code, 0, malformed.output)   // 충돌은 없으므로 0이되,
+        XCTAssertTrue(malformed.output.contains("파싱하지 못했습니다"), "손상된 registries.json은 경고로 표시\n\(malformed.output)")
+
+        // 사용자-레벨(임시 HOME) registries.json이 $HOME으로 읽혀 병합됨을 검증한다(R3·R6). 로컬 손상 config는 제거하고,
+        // 사용자-레벨에 mona scope를 매핑 → mona git pin이 fallback 경고로 surface되면 사용자 설정이 읽힌 것.
+        try? fileManager.removeItem(at: configDir)
+        let userConfigDir = home.appendingPathComponent(".swiftpm/configuration")
+        try fileManager.createDirectory(at: userConfigDir, withIntermediateDirectories: true)
+        fileManager.createFile(atPath: userConfigDir.appendingPathComponent("registries.json").path,
+                               contents: Data(#"{"registries":{"mona":{"url":"https://reg.example.com"}},"authentication":{},"version":1}"#.utf8))
+        let gitOnly = #"{"pins":[{"identity":"linkedlist","kind":"remoteSourceControl","location":"https://github.com/mona/LinkedList.git"}],"version":2}"#
+        fileManager.createFile(atPath: resolvedPath.path, contents: Data(gitOnly.utf8))
+        let userMerged = try analyze(directory.path)
+        XCTAssertEqual(userMerged.code, 0, userMerged.output)
+        XCTAssertTrue(userMerged.output.contains("해석될 수 있습니다"), "사용자-레벨 mona 매핑($HOME)이 병합돼 fallback 경고\n\(userMerged.output)")
+    }
+
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
-    private func runCLI(_ arguments: [String]) throws -> (output: String, code: Int32) {
+    private func runCLI(_ arguments: [String], home: String? = nil) throws -> (output: String, code: Int32) {
         let process = Process()
         process.executableURL = Self.productsDirectory.appendingPathComponent("swiftregistry")
         process.arguments = arguments
+        if let home {
+            var environment = ProcessInfo.processInfo.environment
+            environment["HOME"] = home   // 사용자-레벨 ~/.swiftpm 설정에서 테스트를 격리(R4-4).
+            process.environment = environment
+        }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
