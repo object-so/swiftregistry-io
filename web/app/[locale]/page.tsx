@@ -1,4 +1,5 @@
 import { getDictionary } from "@/lib/i18n";
+import { appHref } from "@/lib/urls";
 
 const REPO_URL = "https://github.com/jaemyeong/swiftregistry-io";
 
@@ -27,9 +28,9 @@ export default async function LandingPage({
       </p>
 
       <div className="mt-2 flex flex-wrap gap-3">
-        {/* 대시보드/문서 라우트(#67·#69)가 생기기 전까지 현재 작동하는 저장소/README를 가리킨다. */}
+        {/* "시작하기"는 가입 = app 호스트(헤더 CTA와 일관). 문서는 현재 문서가 있는 README로. */}
         <a
-          href={REPO_URL}
+          href={appHref(`/${locale}/signup`)}
           className="rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
         >
           {t.hero.primary}

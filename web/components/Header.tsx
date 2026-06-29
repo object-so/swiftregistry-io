@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Dictionary } from "@/lib/i18n";
+import { appHref } from "@/lib/urls";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { LangToggle } from "./LangToggle";
@@ -39,18 +40,19 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
         <div className="ml-auto flex items-center gap-2">
           <LangToggle locale={locale} label={dict.actions.language} />
           <ThemeToggle label={dict.actions.theme} />
-          <Link
-            href={`/${locale}/login`}
+          {/* 인증/대시보드는 app 호스트(app.swiftregistry.io)로 — 공개 오리진에서 서빙하지 않도록 절대 URL. */}
+          <a
+            href={appHref(`/${locale}/login`)}
             className="hidden rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink sm:inline-flex"
           >
             {dict.cta.login}
-          </Link>
-          <Link
-            href={`/${locale}/signup`}
+          </a>
+          <a
+            href={appHref(`/${locale}/signup`)}
             className="inline-flex rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
           >
             {dict.cta.start}
-          </Link>
+          </a>
         </div>
       </div>
     </header>
