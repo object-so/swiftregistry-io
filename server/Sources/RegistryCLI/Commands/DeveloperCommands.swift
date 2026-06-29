@@ -68,7 +68,10 @@ struct Analyze: ParsableCommand {
 
         // SwiftPM은 프로젝트-로컬과 **사용자-레벨**(~/.swiftpm/configuration/registries.json) registries를 병합(로컬 우선)해
         // resolve한다 — scope 매핑 점검이 사용자-레벨 기본/매핑을 놓치지 않도록 사용자 설정을 한 번 읽어 각 위치에 병합한다(#62 R3).
-        let userRegistriesPath = (NSHomeDirectory() as NSString).appendingPathComponent(".swiftpm/configuration/registries.json")
+        // SwiftPM과 동일하게 **`$HOME`을 우선** 존중한다(CI·컨테이너·테스트의 HOME override 반영) — `NSHomeDirectory()`는
+        // 플랫폼에 따라 override를 무시하고 로그인 홈(getpwuid)을 돌려줄 수 있어 엉뚱한 사용자 config를 읽게 된다(R6).
+        let homeDirectory = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        let userRegistriesPath = (homeDirectory as NSString).appendingPathComponent(".swiftpm/configuration/registries.json")
         let userRegistries: RegistriesConfiguration?
         if let userText = io.readIfExists(userRegistriesPath) {
             if let parsed = try? RegistriesConfiguration.parse(Data(userText.utf8)) {

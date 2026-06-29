@@ -186,6 +186,19 @@ final class RegistryCLITests: XCTestCase {
         let malformed = try analyze(directory.path)
         XCTAssertEqual(malformed.code, 0, malformed.output)   // 충돌은 없으므로 0이되,
         XCTAssertTrue(malformed.output.contains("파싱하지 못했습니다"), "손상된 registries.json은 경고로 표시\n\(malformed.output)")
+
+        // 사용자-레벨(임시 HOME) registries.json이 $HOME으로 읽혀 병합됨을 검증한다(R3·R6). 로컬 손상 config는 제거하고,
+        // 사용자-레벨에 mona scope를 매핑 → mona git pin이 fallback 경고로 surface되면 사용자 설정이 읽힌 것.
+        try? fileManager.removeItem(at: configDir)
+        let userConfigDir = home.appendingPathComponent(".swiftpm/configuration")
+        try fileManager.createDirectory(at: userConfigDir, withIntermediateDirectories: true)
+        fileManager.createFile(atPath: userConfigDir.appendingPathComponent("registries.json").path,
+                               contents: Data(#"{"registries":{"mona":{"url":"https://reg.example.com"}},"authentication":{},"version":1}"#.utf8))
+        let gitOnly = #"{"pins":[{"identity":"linkedlist","kind":"remoteSourceControl","location":"https://github.com/mona/LinkedList.git"}],"version":2}"#
+        fileManager.createFile(atPath: resolvedPath.path, contents: Data(gitOnly.utf8))
+        let userMerged = try analyze(directory.path)
+        XCTAssertEqual(userMerged.code, 0, userMerged.output)
+        XCTAssertTrue(userMerged.output.contains("해석될 수 있습니다"), "사용자-레벨 mona 매핑($HOME)이 병합돼 fallback 경고\n\(userMerged.output)")
     }
 
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
