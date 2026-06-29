@@ -1,23 +1,179 @@
 @import "tailwindcss";
 
-/* Swift Registry 테마 토큰(Object Design System 기반, 다크 기본 + Swift 오렌지 accent).
-   전체 디자인 토큰/Pretendard 폰트 포팅은 Phase 6에서 진행한다. */
-:root {
-  --accent: #f05138;
-  --accent-2: #ff6a4d;
-  --bg: #090b10;
-  --surface: #10141c;
-  --text: #eaedf3;
-  --text-2: #a4adbc;
-  --border: #222936;
+/* ============================================================
+   Swift Registry — 디자인 토큰
+   Object Design System의 구조(타입 스케일·gray 중립·status·라운드)를
+   차용하되, 브랜드는 스펙/스크린샷대로 **다크 기본 + Swift 오렌지**.
+   - 정적 토큰(폰트·타입·라운드·브랜드/status)은 @theme.
+   - 표면/텍스트/보더는 런타임 CSS 변수로 두고 `[data-theme]`로 토글.
+   ============================================================ */
+
+@theme {
+  /* ---------- Family ---------- */
+  --font-sans: "Pretendard Std", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* ---------- Type scale (Object DS, px) ---------- */
+  --text-2xs: 12px;
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-md: 18px;
+  --text-lg: 20px;
+  --text-xl: 24px;
+  --text-2xl: 30px;
+  --text-3xl: 38px;
+  --text-4xl: 48px;
+  --text-5xl: 64px;
+  --text-6xl: 88px;
+
+  /* ---------- Tracking (tight on display/heading) ---------- */
+  --tracking-tighter: -0.045em;
+  --tracking-tight: -0.03em;
+  --tracking-snug: -0.01em;
+  --tracking-wide: 0.01em;
+  --tracking-wider: 0.08em;
+
+  /* ---------- Radius (1px 보더 카드 / 8~14px 라운드) ---------- */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 9999px;
+
+  /* ---------- Brand · Swift 오렌지 (테마 무관) ---------- */
+  --color-accent: #f05138;
+  --color-accent-2: #ff6a4d;
+  --color-accent-hover: #ff6a4d;
+  --color-on-accent: #ffffff;
+
+  /* ---------- Status (Object DS hues) ---------- */
+  --color-success: #40c057;
+  --color-warning: #fab005;
+  --color-error: #fa5252;
+  --color-info: #4dabf7;
 }
 
-html {
+/* 표면·텍스트·보더 — @theme inline 으로 유틸리티가 런타임 변수를 직접 가리키게 한다
+   (bg-canvas/text-ink/border-line 등이 [data-theme] 전환에 즉시 반응). */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+}
+
+/* ---------- 테마: 다크 기본 ---------- */
+:root {
+  --canvas: #090b10;
+  --surface: #10141c;
+  --elevated: #161c27;
+  --ink: #eaedf3;
+  --ink-2: #a4adbc;
+  --ink-3: #6b7585;
+  --line: #222936;
+  --line-strong: #2e3646;
   color-scheme: dark;
 }
 
+/* ---------- 테마: 라이트 토글 ---------- */
+[data-theme="light"] {
+  --canvas: #ffffff;
+  --surface: #f8f9fa;
+  --elevated: #ffffff;
+  --ink: #212529;
+  --ink-2: #495057;
+  --ink-3: #868e96;
+  --line: #dee2e6;
+  --line-strong: #ced4da;
+  color-scheme: light;
+}
+
+/* ============================================================
+   Pretendard Std — self-host (woff2, 9웨이트). Korean + Latin.
+   브라우저는 실제 렌더되는 웨이트만 내려받는다(font-display: swap).
+   ============================================================ */
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-Thin.woff2") format("woff2");
+  font-weight: 100;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-ExtraLight.woff2") format("woff2");
+  font-weight: 200;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-Light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-ExtraBold.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pretendard Std";
+  src: url("/fonts/PretendardStd-Black.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---------- Base ---------- */
+html {
+  font-family: var(--font-sans);
+}
+
 body {
-  background: var(--bg);
-  color: var(--text);
+  background: var(--canvas);
+  color: var(--ink);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
 }

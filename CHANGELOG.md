@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Added
+- **웹 토대** (#65): 공개 사이트/대시보드용 Next.js(App Router)+TypeScript+Tailwind v4 스캐폴드 위에 Object DS
+  디자인 토큰을 **다크 기본 + Swift 오렌지(#F05138)**로 이식(타입 스케일·gray 중립·status·라운드/보더), Pretendard
+  Std 9웨이트 self-host(woff2), 다크/라이트 테마 토글(시스템 감지·FOUC 방지), i18n `ko`/`en`/`ja` 라우팅·언어 토글,
+  그리고 모든 페이지 공통 크롬(헤더: 로고·네비·언어/테마 토글·로그인/시작하기, 푸터)을 추가합니다.
+
 ## [0.6.0] - 2026-06-29
 
 **Phase 5 — CLI MVP.** 개발자용 `swiftregistry` CLI를 도입해 SwiftPM/Xcode 프로젝트의 레지스트리 설정을 안전하게
