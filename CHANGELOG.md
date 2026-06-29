@@ -7,12 +7,12 @@
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-06-29
+## [0.6.0] - 2026-06-29
 
 **Phase 5 — CLI MVP.** 개발자용 `swiftregistry` CLI를 도입해 SwiftPM/Xcode 프로젝트의 레지스트리 설정을 안전하게
-**생성·진단·검증**합니다. 자격증명(토큰)은 항상 netrc/keychain으로만 다뤄 커밋 대상 파일에 쓰지 않으며, 모든 명령
-출력에서 토큰·Authorization·URL userinfo·민감 query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 thin
-wrapper로 분리해 결정적으로 테스트합니다(주입 가능한 파일/프로세스 추상화).
+**생성·진단·검증**합니다. 자격증명(토큰)은 **netrc로만** 다뤄 커밋 대상 파일에 쓰지 않으며(macOS Keychain 항목은
+SwiftPM·사용자 소관 — `login`/`logout`은 netrc만 관리), 모든 명령 출력에서 토큰·Authorization·URL userinfo·민감
+query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 thin wrapper로 분리해 결정적으로 테스트합니다(주입 가능한 파일/프로세스 추상화).
 
 ### Added
 - **`swiftregistry setup [package|xcode]`** (#59·#60): 프로젝트 종류를 자동 탐지해 `registries.json`을 안전하게
@@ -26,12 +26,34 @@ wrapper로 분리해 결정적으로 테스트합니다(주입 가능한 파일/
   충돌**과 **scope 매핑 누락/fallback 위험**을 진단하는 **읽기 전용** 명령(충돌 시 종료 코드 1). Git clone URL에서
   registry 관례 식별자(`owner.repo`)를 유도해 registry pin과 대조하고, 프로젝트-로컬+사용자-레벨 `registries.json`을
   병합(로컬 우선)해 scope 매핑을 교차 점검합니다.
-- **`swiftregistry resolve-test`** (#63): 생성한 설정으로 의존성 resolve가 GitHub 직접 접근 없이 실제로 성공하는지
+- **`swiftregistry resolve-test`** (#63): 생성한 레지스트리 설정으로 의존성 resolve가 성공하는지 실제로 실행해
   검증합니다 — `swift package resolve`(SwiftPM) 또는 `xcodebuild -resolvePackageDependencies`(Xcode)를 **격리
-  캐시(clean resolve)**로 실행하고, 성공/실패/건너뜀(도구 미설치)을 종료 코드·요약으로 보고합니다(타임아웃 지원).
+  캐시(clean resolve)**로 돌려 기존 `.build`·공유 캐시가 결과를 가리지 않게 하고, 성공/실패/건너뜀(도구 미설치)을 종료
+  코드·요약으로 보고합니다(타임아웃 지원). 단 공개 호스트 차단이나 네트워크 egress 검사는 하지 않으므로, SCM 의존성·
+  fallback이 있으면 GitHub에 접촉할 수 있습니다(설정한 레지스트리로의 resolve 가능성 검증이지 GitHub 무접속 보장은 아님).
 - **RegistryCore 토대** (#56·#57·#58): 비파괴 `registries.json`/`mirrors.json` 도메인 모델(임의 정밀도 수치
   round-trip·미지 키 보존), 프로젝트 종류 탐지(SwiftPM/Xcode workspace/xcodeproj, mixed root), 원자적 파일 안전
   쓰기(백업 보존·CAS·`flock`·심볼릭 링크 거부·자격증명 redaction).
+
+## [0.5.0] - 2026-06-27
+
+**Phase 4 — Auth, tokens & permissions.** 세션·토큰 기반 인증, 권한·조직 모델, 비공개 패키지 읽기 인가, 감사 로깅을
+도입해 발행·읽기 경로를 프로덕션 수준으로 강화합니다. 자격증명은 해시만 저장하고 평문 토큰은 보관하지 않습니다.
+
+### Added
+- **인증·세션** (#46·#49): 회원가입·로그인·대시보드 세션 쿠키 + **세션/Bearer 인증 미들웨어**(토큰 last-used 추적).
+- **API 토큰** (#48): 토큰 발급·목록·폐기. **peppered 토큰 해싱**(#44)으로 서버는 해시만 저장합니다.
+- **권한 모델** (#45): scope 기반 권한(read/write/admin·package/org) 및 토큰 scope 검사.
+- **조직·멤버십** (#47): 조직 생성·멤버십 관리, scope는 조직 소유(org-for-scope) 정책.
+- **비공개 읽기 인가** (#50): 비공개 패키지 read/publish 인증을 미들웨어·발행 visibility·캐시 전 구간에서 강제(익명 read는 public만).
+- **감사 로깅** (#39·#51): 발행(시도·성공·실패)과 인증·토큰·조직 이벤트(로그인 시도/실패·토큰 발급/폐기·역할 변경)를 감사 이벤트로 기록.
+- **CLI `login`/`logout`** (#52): 레지스트리 자격증명을 **netrc**에 안전하게 저장/제거(do-no-harm 보존; macOS Keychain은 별도).
+- **OpenAPI 계약** (#53): 인증 security scheme·엔드포인트를 포함한 API 계약 문서.
+- **데이터 모델·마이그레이션** (#43): auth/org/token/audit Fluent 모델 및 마이그레이션.
+
+### Security
+- 비공개 패키지 read 인가 강제, 토큰은 **peppered 해시만 저장**(평문 미보관), 실패한 로그인도 감사 보존.
+- 토큰 발급 시 `Token.name` 검증(#158)으로 비밀이 actorLabel·감사 로그에 새지 않게 차단.
 
 ## [0.4.0] - 2026-06-22
 
@@ -142,7 +164,9 @@ wrapper로 분리해 결정적으로 테스트합니다(주입 가능한 파일/
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.1.0...v0.2.0
