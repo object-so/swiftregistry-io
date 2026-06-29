@@ -6,8 +6,10 @@ import Foundation
 
 /// pin의 소스 종류. SwiftPM `Package.resolved`의 `kind` 필드에 대응한다.
 public enum PinKind: Equatable, Sendable {
-    /// `remoteSourceControl`/`localSourceControl` — Git 등 소스 컨트롤.
-    case sourceControl
+    /// `remoteSourceControl` — 원격 Git clone URL(레지스트리 식별자 충돌 분석 대상).
+    case remoteSourceControl
+    /// `localSourceControl` — 로컬 경로 의존성(원격 Git이 아니므로 레지스트리 충돌 분석에서 제외).
+    case localSourceControl
     /// `registry` — SwiftPM 레지스트리(scope.name 식별자).
     case registry
     /// 미지/기타 종류(원문 보존).
@@ -48,18 +50,19 @@ public enum PackageResolved {
     private static func pin(from value: JSONValue, v1: Bool) throws -> ResolvedPin {
         guard let object = value.objectValue else { throw ConflictAnalysisError.malformedPin }
         if v1 {
-            // v1: kind 없음(전부 source control), 식별자=`package`, 위치=`repositoryURL`.
+            // v1: kind 없음(전부 원격 source control), 식별자=`package`, 위치=`repositoryURL`.
             let identity = (object["package"]?.stringValue ?? "").lowercased()
-            return ResolvedPin(identity: identity, kind: .sourceControl, location: object["repositoryURL"]?.stringValue)
+            return ResolvedPin(identity: identity, kind: .remoteSourceControl, location: object["repositoryURL"]?.stringValue)
         }
         let identity = (object["identity"]?.stringValue ?? "").lowercased()
         let location = object["location"]?.stringValue
         let kind: PinKind
         switch object["kind"]?.stringValue {
-        case "remoteSourceControl", "localSourceControl": kind = .sourceControl
+        case "remoteSourceControl": kind = .remoteSourceControl
+        case "localSourceControl": kind = .localSourceControl
         case "registry": kind = .registry
         case .some(let raw): kind = .other(raw)
-        case nil: kind = .sourceControl   // kind 누락은 관용적으로 source control로 본다.
+        case nil: kind = .remoteSourceControl   // kind 누락은 관용적으로 원격 source control로 본다.
         }
         return ResolvedPin(identity: identity, kind: kind, location: location)
     }

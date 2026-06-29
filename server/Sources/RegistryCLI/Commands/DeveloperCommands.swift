@@ -57,39 +57,58 @@ struct Analyze: ParsableCommand {
             throw ExitCode.failure
         }
 
-        // Package.resolved(해석된 의존성 그래프)를 읽는다 — 없으면 먼저 resolve가 필요하다.
-        let resolvedPath = Self.packageResolvedPath(for: detection)
-        guard let resolvedText = io.readIfExists(resolvedPath) else {
-            FileHandle.standardError.write(Data("Package.resolved를 찾을 수 없습니다: \(resolvedPath) — 먼저 의존성을 해석(resolve)하세요.\n".utf8))
-            throw ExitCode.failure
-        }
-        let pins: [ResolvedPin]
-        do {
-            pins = try PackageResolved.parse(Data(resolvedText.utf8))
-        } catch {
-            FileHandle.standardError.write(Data("Package.resolved를 파싱하지 못했습니다: \(error)\n".utf8))
-            throw ExitCode.failure
+        // 분석할 위치(들). mixed root(Package.swift + Xcode 산출물)는 doctor/setup과 동일하게 두 위치(root/Package.resolved와
+        // Xcode xcshareddata/swiftpm/Package.resolved)를 모두 분석한다(#62 F2 — Xcode 충돌을 놓치지 않도록).
+        var locations: [(label: String, detection: ProjectDetection)] = [("SwiftPM", detection)]
+        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
+            locations.append(("Xcode", xcode))
+        } else if detection.kind != .swiftPackage {
+            locations = [("Xcode", detection)]
         }
 
-        // registries.json은 선택 — 없거나 손상되면 scope 매핑 점검은 생략하고 충돌만 분석한다.
-        let registriesPath = RegistryDoctor.configurationPath(for: detection)
-        let registriesText = io.readIfExists(registriesPath)
-        let registries = registriesText.flatMap { try? RegistriesConfiguration.parse(Data($0.utf8)) }
-        if registriesText == nil {
-            print("[정보] registries.json이 없습니다(\(registriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
-        }
-
-        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries)
-        if report.findings.isEmpty {
-            print("[OK] Git URL ↔ registry 식별자 충돌이 발견되지 않았습니다(pin \(pins.count)개 분석).")
-        } else {
-            for finding in report.findings {
-                print("[\(finding.severity.rawValue)] \(finding.package)")
-                print("       \(finding.summary)")
-                if let recommendation = finding.recommendation { print("       → \(recommendation)") }
+        var checkedPaths: [String] = []
+        var analyzedAny = false
+        var anyConflict = false
+        for location in locations {
+            let resolvedPath = Self.packageResolvedPath(for: location.detection)
+            checkedPaths.append(resolvedPath)
+            guard let resolvedText = io.readIfExists(resolvedPath) else { continue }   // 그 위치에 Package.resolved 없으면 건너뜀
+            let prefix = locations.count > 1 ? "[\(location.label)] " : ""
+            let pins: [ResolvedPin]
+            do {
+                pins = try PackageResolved.parse(Data(resolvedText.utf8))
+            } catch {
+                FileHandle.standardError.write(Data("\(prefix)Package.resolved를 파싱하지 못했습니다(\(resolvedPath)): \(error)\n".utf8))
+                throw ExitCode.failure
             }
+            analyzedAny = true
+
+            // registries.json은 선택 — 없거나 손상되면 scope 매핑 점검은 생략하고 충돌만 분석한다.
+            let registriesPath = RegistryDoctor.configurationPath(for: location.detection)
+            let registriesText = io.readIfExists(registriesPath)
+            let registries = registriesText.flatMap { try? RegistriesConfiguration.parse(Data($0.utf8)) }
+            if registriesText == nil {
+                print("\(prefix)[정보] registries.json이 없습니다(\(registriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
+            }
+
+            let report = ConflictAnalyzer.analyze(pins: pins, registries: registries)
+            if report.findings.isEmpty {
+                print("\(prefix)[OK] Git URL ↔ registry 식별자 충돌이 발견되지 않았습니다(pin \(pins.count)개 분석).")
+            } else {
+                for finding in report.findings {
+                    print("\(prefix)[\(finding.severity.rawValue)] \(finding.package)")
+                    print("\(prefix)       \(finding.summary)")
+                    if let recommendation = finding.recommendation { print("\(prefix)       → \(recommendation)") }
+                }
+            }
+            if report.hasConflict { anyConflict = true }
         }
-        if report.hasConflict {
+
+        if !analyzedAny {
+            FileHandle.standardError.write(Data("Package.resolved를 찾을 수 없습니다(\(checkedPaths.joined(separator: ", "))) — 먼저 의존성을 해석(resolve)하세요.\n".utf8))
+            throw ExitCode.failure
+        }
+        if anyConflict {
             throw ExitCode.failure   // 충돌(오류)이 있으면 비-제로 종료(CI 게이트로 사용 가능)
         }
     }

@@ -33,7 +33,7 @@ struct ConflictAnalyzerTests {
         let pins = try PackageResolved.parse(Data(json.utf8))
         #expect(pins.count == 2)
         #expect(pins.contains { $0.identity == "mona.linkedlist" && $0.kind == .registry })
-        #expect(pins.contains { $0.identity == "swift-nio" && $0.kind == .sourceControl })
+        #expect(pins.contains { $0.identity == "swift-nio" && $0.kind == .remoteSourceControl })
     }
 
     @Test("Package.resolved v1 object.pins(전부 source control)를 파싱한다")
@@ -43,7 +43,7 @@ struct ConflictAnalyzerTests {
         """
         let pins = try PackageResolved.parse(Data(json.utf8))
         #expect(pins.count == 1)
-        #expect(pins[0].kind == .sourceControl)
+        #expect(pins[0].kind == .remoteSourceControl)
         #expect(pins[0].identity == "swiftnio")
         #expect(pins[0].location == "https://github.com/apple/swift-nio.git")
     }
@@ -57,7 +57,7 @@ struct ConflictAnalyzerTests {
     func detectsGitVsRegistryConflict() {
         let pins = [
             ResolvedPin(identity: "mona.linkedlist", kind: .registry, location: "mona.LinkedList"),
-            ResolvedPin(identity: "linkedlist", kind: .sourceControl, location: "https://github.com/mona/LinkedList.git"),
+            ResolvedPin(identity: "linkedlist", kind: .remoteSourceControl, location: "https://github.com/mona/LinkedList.git"),
         ]
         let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["mona": "https://reg.example.com"]))
         #expect(report.hasConflict)
@@ -70,7 +70,7 @@ struct ConflictAnalyzerTests {
     func noConflictForDistinctPackages() {
         let pins = [
             ResolvedPin(identity: "apple.swift-nio", kind: .registry, location: "apple.swift-nio"),
-            ResolvedPin(identity: "argumentparser", kind: .sourceControl, location: "https://github.com/apple/swift-argument-parser.git"),
+            ResolvedPin(identity: "argumentparser", kind: .remoteSourceControl, location: "https://github.com/apple/swift-argument-parser.git"),
         ]
         let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["apple": "https://reg.example.com"]))
         #expect(!report.hasConflict)
@@ -93,7 +93,7 @@ struct ConflictAnalyzerTests {
 
     @Test("Git 의존성 scope가 매핑돼 있으면 registry 해석 가능을 경고한다(fallback 위험)")
     func warnsGitScopeMappedToRegistry() {
-        let pins = [ResolvedPin(identity: "linkedlist", kind: .sourceControl, location: "https://github.com/mona/LinkedList.git")]
+        let pins = [ResolvedPin(identity: "linkedlist", kind: .remoteSourceControl, location: "https://github.com/mona/LinkedList.git")]
         let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["mona": "https://reg.example.com"]))
         #expect(!report.hasConflict)
         #expect(report.findings.contains { $0.severity == .warning && $0.package == "mona.linkedlist" && $0.summary.contains("registry로도 해석") })
@@ -103,10 +103,44 @@ struct ConflictAnalyzerTests {
     func handlesMissingRegistries() {
         let pins = [
             ResolvedPin(identity: "mona.linkedlist", kind: .registry, location: "mona.LinkedList"),
-            ResolvedPin(identity: "linkedlist", kind: .sourceControl, location: "https://github.com/mona/LinkedList.git"),
+            ResolvedPin(identity: "linkedlist", kind: .remoteSourceControl, location: "https://github.com/mona/LinkedList.git"),
         ]
         let report = ConflictAnalyzer.analyze(pins: pins, registries: nil)
         #expect(report.hasConflict)   // 충돌은 registries 없이도 탐지
         #expect(!report.findings.contains { $0.summary.contains("매핑되지 않았습니다") })
+    }
+
+    @Test("로컬 경로/파일 URL은 식별자를 유도하지 않는다(거짓 충돌 방지)(F1)")
+    func rejectsLocalAndFileLocations() {
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "file:///Users/acme/widgets") == nil)
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "/Users/acme/widgets") == nil)
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "../sibling/widgets") == nil)
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "~/dev/widgets") == nil)
+    }
+
+    @Test("로컬(localSourceControl) 의존성은 registry와 충돌로 보지 않는다(F1)")
+    func localSourceControlDoesNotConflict() {
+        // 로컬 경로 의존성 'acme.widgets'와 같은 이름의 registry pin이 있어도 충돌이 아니다(로컬은 원격 Git이 아님).
+        let pins = [
+            ResolvedPin(identity: "acme.widgets", kind: .registry, location: "acme.widgets"),
+            ResolvedPin(identity: "widgets", kind: .localSourceControl, location: "/Users/acme/widgets"),
+        ]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["acme": "https://reg.example.com"]))
+        #expect(!report.hasConflict)
+    }
+
+    @Test("출력에서 Git URL의 query·fragment 자격증명을 제거한다(F3)")
+    func stripsQueryAndFragmentCredentials() {
+        let pins = [
+            ResolvedPin(identity: "mona.linkedlist", kind: .registry, location: "mona.LinkedList"),
+            ResolvedPin(identity: "linkedlist", kind: .remoteSourceControl,
+                        location: "https://github.com/mona/LinkedList.git?token=SECRETQ#frag=SECRETF"),
+        ]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: nil)
+        #expect(report.hasConflict)
+        for finding in report.findings {
+            #expect(!finding.summary.contains("SECRETQ"), "query 자격증명 노출 금지: \(finding.summary)")
+            #expect(!finding.summary.contains("SECRETF"), "fragment 자격증명 노출 금지: \(finding.summary)")
+        }
     }
 }

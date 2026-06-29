@@ -43,7 +43,8 @@ public enum ConflictAnalyzer {
     public static func analyze(pins: [ResolvedPin], registries: RegistriesConfiguration?) -> ConflictReport {
         var findings: [ConflictFinding] = []
         let registryIdentities = Set(pins.filter { $0.kind == .registry }.map { $0.identity })
-        let scmPins = pins.filter { $0.kind == .sourceControl }
+        // 원격 Git pin만 레지스트리 충돌 분석 대상 — 로컬(localSourceControl) 의존성은 원격 URL이 아니므로 제외(거짓 충돌 방지).
+        let scmPins = pins.filter { $0.kind == .remoteSourceControl }
 
         // 규칙 1: Git pin이 registry 식별자와 동일 패키지 → 충돌(오류).
         for pin in scmPins {
@@ -90,8 +91,12 @@ public enum ConflictAnalyzer {
     /// scp 형식(`git@host:owner/repo`)을 모두 지원한다. 경로 컴포넌트가 2개 미만이면 nil.
     static func gitRegistryIdentity(for location: String?) -> String? {
         guard var path = location, !path.isEmpty else { return nil }
+        // 로컬 경로/파일 URL은 원격 Git이 아니므로 제외(레지스트리 식별자로 오인 금지) — file://·절대/상대 경로·홈(~).
+        if path.lowercased().hasPrefix("file:") || path.hasPrefix("/") || path.hasPrefix(".") || path.hasPrefix("~") { return nil }
         if let range = path.range(of: "://") { path = String(path[range.upperBound...]) }  // scheme 제거
         if let range = path.range(of: "@") { path = String(path[range.upperBound...]) }     // userinfo/scp 사용자 제거
+        if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }                    // query 제거(식별자에 미포함)
+        if let f = path.firstIndex(of: "#") { path = String(path[..<f]) }                    // fragment 제거
         path = path.replacingOccurrences(of: ":", with: "/")                                // scp host:owner → host/owner
         let comps = path.split(separator: "/").map(String.init).filter { !$0.isEmpty }
         guard comps.count >= 2 else { return nil }
@@ -112,8 +117,11 @@ public enum ConflictAnalyzer {
     private static func redactedLocation(_ location: String?) -> String {
         guard let location, !location.isEmpty else { return "(알 수 없음)" }
         if var components = URLComponents(string: location), components.host != nil {
+            // userinfo뿐 아니라 query·fragment도 자격증명 벡터이므로 모두 제거(CI 로그에 토큰 노출 금지 — §보안).
             components.user = nil
             components.password = nil
+            components.query = nil
+            components.fragment = nil
             if let string = components.string { return string }
         }
         // scp 형식 등 URLComponents로 안 풀리면 식별자만 노출(비밀 가능 부분 차단).
