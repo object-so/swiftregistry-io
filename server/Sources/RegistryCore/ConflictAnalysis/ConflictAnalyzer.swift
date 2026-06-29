@@ -96,14 +96,15 @@ public enum ConflictAnalyzer {
         // 로컬 경로/파일 URL은 원격 Git이 아니므로 제외(레지스트리 식별자로 오인 금지) — file://·절대/상대 경로·홈(~).
         if path.lowercased().hasPrefix("file:") || path.hasPrefix("/") || path.hasPrefix(".") || path.hasPrefix("~") { return nil }
         if let range = path.range(of: "://") { path = String(path[range.upperBound...]) }  // scheme 제거
+        // query·fragment를 userinfo(@)보다 **먼저** 제거 — query/fragment 안의 @(토큰·이메일 등)가 userinfo로 오인돼
+        // 경로가 잘려나가지 않도록(userinfo @는 URL 구조상 경로/query보다 앞에 온다).
+        if let cut = path.firstIndex(where: { $0 == "?" || $0 == "#" }) { path = String(path[..<cut]) }
         if let range = path.range(of: "@") { path = String(path[range.upperBound...]) }     // userinfo/scp 사용자 제거
-        if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }                    // query 제거(식별자에 미포함)
-        if let f = path.firstIndex(of: "#") { path = String(path[..<f]) }                    // fragment 제거
         path = path.replacingOccurrences(of: ":", with: "/")                                // scp host:owner → host/owner
         let comps = path.split(separator: "/").map(String.init).filter { !$0.isEmpty }
         guard comps.count >= 2 else { return nil }
         var repo = comps[comps.count - 1]
-        if repo.hasSuffix(".git") { repo.removeLast(4) }
+        if repo.lowercased().hasSuffix(".git") { repo.removeLast(4) }                        // `.git`/`.GIT` 대소문자 무시
         let owner = comps[comps.count - 2]
         guard !repo.isEmpty, !owner.isEmpty else { return nil }
         // registry 패키지명 문법(`[a-z0-9]([-_]?[a-z0-9])*`)은 점을 허용하지 않으므로, 점이 든 repo(예: `GRDB.swift`)는

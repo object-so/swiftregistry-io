@@ -53,6 +53,26 @@ struct ConflictAnalyzerTests {
         #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data("[]".utf8)) }
     }
 
+    @Test("pins 키가 배열이 아니면(손상 lockfile) 빈 그래프 대신 오류를 던진다(R4-2)")
+    func rejectsMalformedPins() throws {
+        #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data(#"{"pins":"oops","version":2}"#.utf8)) }
+        #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data(#"{"object":{"pins":{}},"version":1}"#.utf8)) }
+        // pins 키 자체가 없으면(의존성 없음) 빈 목록은 허용.
+        #expect(try PackageResolved.parse(Data(#"{"version":2}"#.utf8)).isEmpty)
+    }
+
+    @Test("query/fragment 안의 @가 userinfo로 오인되지 않는다(R4-3)")
+    func handlesAtInQueryWhenDerivingIdentity() {
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/mona/LinkedList.git?email=a@b.com") == "mona.linkedlist")
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/mona/LinkedList.git#x=a@b") == "mona.linkedlist")
+    }
+
+    @Test("대문자 .GIT 접미사도 대소문자 무시로 제거한다(R4-5)")
+    func stripsGitSuffixCaseInsensitively() {
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/mona/LinkedList.GIT") == "mona.linkedlist")
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/mona/LinkedList.Git") == "mona.linkedlist")
+    }
+
     @Test("동일 패키지가 Git과 registry 양쪽이면 충돌(오류)로 진단한다(핵심 Acceptance)")
     func detectsGitVsRegistryConflict() {
         let pins = [

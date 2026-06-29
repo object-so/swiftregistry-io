@@ -38,10 +38,14 @@ public enum PackageResolved {
     public static func parse(_ data: Data) throws -> [ResolvedPin] {
         let value = try JSONValue.parse(data)
         guard let root = value.objectValue else { throw ConflictAnalysisError.notAnObject }
-        if let pins = root["pins"]?.arrayValue {            // v2/v3
+        // `pins`(v2/v3)·`object.pins`(v1) 키가 **있으면** 배열이어야 한다 — 잘못된 형태(손상·절단 lockfile)를 빈 그래프로
+        // 삼켜 [OK]로 오인하지 않도록 throw한다. 두 키가 모두 없으면(의존성 없음) 빈 목록.
+        if let pinsValue = root["pins"] {            // v2/v3
+            guard let pins = pinsValue.arrayValue else { throw ConflictAnalysisError.malformedPin }
             return try pins.map { try pin(from: $0, v1: false) }
         }
-        if let pins = root["object"]?["pins"]?.arrayValue { // v1
+        if let object = root["object"]?.objectValue, let pinsValue = object["pins"] { // v1
+            guard let pins = pinsValue.arrayValue else { throw ConflictAnalysisError.malformedPin }
             return try pins.map { try pin(from: $0, v1: true) }
         }
         return []

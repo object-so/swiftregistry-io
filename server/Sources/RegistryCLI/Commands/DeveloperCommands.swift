@@ -69,7 +69,17 @@ struct Analyze: ParsableCommand {
         // SwiftPM은 프로젝트-로컬과 **사용자-레벨**(~/.swiftpm/configuration/registries.json) registries를 병합(로컬 우선)해
         // resolve한다 — scope 매핑 점검이 사용자-레벨 기본/매핑을 놓치지 않도록 사용자 설정을 한 번 읽어 각 위치에 병합한다(#62 R3).
         let userRegistriesPath = (NSHomeDirectory() as NSString).appendingPathComponent(".swiftpm/configuration/registries.json")
-        let userRegistries = io.readIfExists(userRegistriesPath).flatMap { try? RegistriesConfiguration.parse(Data($0.utf8)) }
+        let userRegistries: RegistriesConfiguration?
+        if let userText = io.readIfExists(userRegistriesPath) {
+            if let parsed = try? RegistriesConfiguration.parse(Data(userText.utf8)) {
+                userRegistries = parsed
+            } else {
+                userRegistries = nil   // 로컬과 동일하게 손상은 조용히 무시하지 않고 경고로 surface(R4-1).
+                print("[경고] 사용자-레벨 registries.json을 파싱하지 못했습니다(\(userRegistriesPath)) — 사용자-레벨 scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
+            }
+        } else {
+            userRegistries = nil
+        }
 
         var checkedPaths: [String] = []
         var analyzedAny = false

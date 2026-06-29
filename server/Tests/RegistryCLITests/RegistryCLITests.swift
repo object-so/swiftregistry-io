@@ -131,6 +131,12 @@ final class RegistryCLITests: XCTestCase {
     /// 없으면 0으로 끝나며, 어떤 파일도 변경하지 않음을 빌드된 바이너리 서브프로세스로 검증한다(#62 통합 테스트).
     func testAnalyzeDetectsGitRegistryConflicts() throws {
         let fileManager = FileManager.default
+        // 실제 HOME의 ~/.swiftpm/configuration/registries.json이 분석 결과를 오염시키지 않도록 빈 임시 HOME으로 격리한다(R4-4).
+        let home = fileManager.temporaryDirectory.appendingPathComponent("sr-home-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: home) }
+        func analyze(_ path: String) throws -> (output: String, code: Int32) { try runCLI(["analyze", "--path", path], home: home.path) }
+
         let directory = fileManager.temporaryDirectory.appendingPathComponent("sr-analyze-\(UUID().uuidString)")
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: directory) }
@@ -152,12 +158,12 @@ final class RegistryCLITests: XCTestCase {
         try fileManager.createDirectory(at: noResolvedDir, withIntermediateDirectories: true)
         fileManager.createFile(atPath: noResolvedDir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
         defer { try? fileManager.removeItem(at: noResolvedDir) }
-        let missing = try runCLI(["analyze", "--path", noResolvedDir.path])
+        let missing = try analyze(noResolvedDir.path)
         XCTAssertEqual(missing.code, 1, missing.output)
         XCTAssertTrue(missing.output.contains("Package.resolved"), missing.output)
 
         // 충돌 탐지 → 종료 코드 1 + [오류] 보고.
-        let conflict = try runCLI(["analyze", "--path", directory.path])
+        let conflict = try analyze(directory.path)
         XCTAssertEqual(conflict.code, 1, conflict.output)
         XCTAssertTrue(conflict.output.contains("[오류]"), conflict.output)
         XCTAssertTrue(conflict.output.contains("mona.linkedlist"), conflict.output)
@@ -169,7 +175,7 @@ final class RegistryCLITests: XCTestCase {
         {"pins":[{"identity":"argumentparser","kind":"remoteSourceControl","location":"https://github.com/apple/swift-argument-parser.git"}],"version":2}
         """
         fileManager.createFile(atPath: resolvedPath.path, contents: Data(clean.utf8))
-        let ok = try runCLI(["analyze", "--path", directory.path])
+        let ok = try analyze(directory.path)
         XCTAssertEqual(ok.code, 0, ok.output)
         XCTAssertTrue(ok.output.contains("충돌이 발견되지 않았습니다"), ok.output)
 
@@ -177,16 +183,21 @@ final class RegistryCLITests: XCTestCase {
         let configDir = directory.appendingPathComponent(".swiftpm/configuration")
         try fileManager.createDirectory(at: configDir, withIntermediateDirectories: true)
         fileManager.createFile(atPath: configDir.appendingPathComponent("registries.json").path, contents: Data("{not valid json".utf8))
-        let malformed = try runCLI(["analyze", "--path", directory.path])
+        let malformed = try analyze(directory.path)
         XCTAssertEqual(malformed.code, 0, malformed.output)   // 충돌은 없으므로 0이되,
         XCTAssertTrue(malformed.output.contains("파싱하지 못했습니다"), "손상된 registries.json은 경고로 표시\n\(malformed.output)")
     }
 
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
-    private func runCLI(_ arguments: [String]) throws -> (output: String, code: Int32) {
+    private func runCLI(_ arguments: [String], home: String? = nil) throws -> (output: String, code: Int32) {
         let process = Process()
         process.executableURL = Self.productsDirectory.appendingPathComponent("swiftregistry")
         process.arguments = arguments
+        if let home {
+            var environment = ProcessInfo.processInfo.environment
+            environment["HOME"] = home   // 사용자-레벨 ~/.swiftpm 설정에서 테스트를 격리(R4-4).
+            process.environment = environment
+        }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
