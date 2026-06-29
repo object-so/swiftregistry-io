@@ -102,6 +102,7 @@ struct Analyze: ParsableCommand {
             // 경고로 surface한다(SwiftPM이 로드 못 하는 config인데 [OK]로 오인되지 않도록 — `doctor`로 정밀 진단 안내).
             // 로컬을 사용자-레벨에 병합(로컬 우선)해 scope 매핑 점검에 쓴다.
             let registriesPath = RegistryDoctor.configurationPath(for: location.detection)
+            let localExists = io.exists(registriesPath)
             var localRegistries: RegistriesConfiguration?
             if let registriesText = io.readIfExists(registriesPath) {
                 if let parsed = try? RegistriesConfiguration.parse(Data(registriesText.utf8)) {
@@ -109,9 +110,13 @@ struct Analyze: ParsableCommand {
                 } else {
                     print("\(prefix)[경고] registries.json을 파싱하지 못했습니다(\(registriesPath)) — 로컬 scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
                 }
+            } else if localExists {
+                // 존재하지만 읽을 수 없음(권한·디렉터리) — 부재로 오인하지 않고 경고로 surface(doctor와 동일, R5-3).
+                print("\(prefix)[경고] registries.json을 읽을 수 없습니다(\(registriesPath)) — 권한 또는 파일 형식(디렉터리)을 확인하세요. 로컬 scope 매핑 점검을 건너뜁니다.")
             }
             let registries = RegistriesConfiguration.merged(localRegistries, over: userRegistries)
-            if registries == nil {
+            // 로컬 파일이 아예 없고(읽기불가/손상 아님) 사용자 설정도 없을 때만 "없음" 안내(읽기불가·손상은 이미 경고함).
+            if registries == nil, !localExists {
                 print("\(prefix)[정보] registries.json이 없습니다(로컬 \(registriesPath), 사용자 \(userRegistriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
             }
 

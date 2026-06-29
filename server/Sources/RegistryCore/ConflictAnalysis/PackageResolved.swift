@@ -54,12 +54,15 @@ public enum PackageResolved {
     private static func pin(from value: JSONValue, v1: Bool) throws -> ResolvedPin {
         guard let object = value.objectValue else { throw ConflictAnalysisError.malformedPin }
         if v1 {
-            // v1: kind 없음(전부 원격 source control), 식별자=`package`, 위치=`repositoryURL`.
-            let identity = (object["package"]?.stringValue ?? "").lowercased()
-            return ResolvedPin(identity: identity, kind: .remoteSourceControl, location: object["repositoryURL"]?.stringValue)
+            // v1: kind 없음(전부 원격 source control), 식별자=`package`, 위치=`repositoryURL`(둘 다 필수).
+            guard let identity = object["package"]?.stringValue, !identity.isEmpty,
+                  let location = object["repositoryURL"]?.stringValue else { throw ConflictAnalysisError.malformedPin }
+            return ResolvedPin(identity: identity.lowercased(), kind: .remoteSourceControl, location: location)
         }
-        let identity = (object["identity"]?.stringValue ?? "").lowercased()
-        let location = object["location"]?.stringValue
+        // v2/v3: `identity`·`location`은 필수 — 누락 pin을 빈 식별자로 삼켜 분석을 건너뛰지 않도록 throw(부분 생성/손상 lockfile).
+        guard let rawIdentity = object["identity"]?.stringValue, !rawIdentity.isEmpty,
+              let location = object["location"]?.stringValue else { throw ConflictAnalysisError.malformedPin }
+        let identity = rawIdentity.lowercased()
         let kind: PinKind
         switch object["kind"]?.stringValue {
         case "remoteSourceControl": kind = .remoteSourceControl

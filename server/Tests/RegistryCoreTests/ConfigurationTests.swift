@@ -306,5 +306,12 @@ struct ConfigurationTests {
         #expect(RegistriesConfiguration.merged(nil, over: user)?.registryURL(scope: "mona") == "https://user.example.com")
         #expect(RegistriesConfiguration.merged(local, over: nil)?.registryURL(scope: "acme") == "https://local.example.com")
         #expect(RegistriesConfiguration.merged(nil, over: nil) == nil)
+
+        // 대소문자만 다른 키(전역 `Acme` vs 로컬 `acme`)도 로컬이 우선해야 한다(case-insensitive dedup) — R5-2.
+        let userCased = RegistriesConfiguration(root: ["registries": .object(["Acme": .object(["url": .string("https://user.example.com")])]), "version": .int(1)])
+        let localCased = RegistriesConfiguration(root: ["registries": .object(["acme": .object(["url": .string("https://local.example.com")])]), "version": .int(1)])
+        let mergedCased = RegistriesConfiguration.merged(localCased, over: userCased)
+        #expect(mergedCased?.registryURL(scope: "acme") == "https://local.example.com", "대소문자 무시 조회에서도 로컬 우선")
+        #expect(mergedCased?.root["registries"]?.objectValue?.count == 1, "케이스 중복 키가 collapse돼야")
     }
 }

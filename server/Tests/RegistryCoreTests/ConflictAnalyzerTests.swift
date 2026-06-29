@@ -59,6 +59,13 @@ struct ConflictAnalyzerTests {
         #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data(#"{"object":{"pins":{}},"version":1}"#.utf8)) }
         // pins 키 자체가 없으면(의존성 없음) 빈 목록은 허용.
         #expect(try PackageResolved.parse(Data(#"{"version":2}"#.utf8)).isEmpty)
+        // pin이 필수 필드(identity/location) 누락이면 throw(R5-1).
+        #expect(throws: ConflictAnalysisError.self) {
+            try PackageResolved.parse(Data(#"{"pins":[{"kind":"registry","location":"a.b"}],"version":2}"#.utf8))
+        }
+        #expect(throws: ConflictAnalysisError.self) {
+            try PackageResolved.parse(Data(#"{"pins":[{"identity":"a.b","kind":"registry"}],"version":2}"#.utf8))
+        }
     }
 
     @Test("query/fragment 안의 @가 userinfo로 오인되지 않는다(R4-3)")

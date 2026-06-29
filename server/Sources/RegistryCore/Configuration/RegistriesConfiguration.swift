@@ -34,7 +34,12 @@ public struct RegistriesConfiguration: Equatable, Sendable {
         var root = lower.root
         for section in ["registries", "authentication"] {
             var merged = lower.root[section]?.objectValue ?? [:]
-            for (key, value) in higher.root[section]?.objectValue ?? [:] { merged[key] = value }
+            for (key, value) in higher.root[section]?.objectValue ?? [:] {
+                // scope/host 키는 **대소문자 무시**로 비교되므로(`registryURL`도 그렇게 조회), `lower`의 같은(케이스 무시) 키를
+                // 모두 제거한 뒤 `higher`(로컬) 키를 넣는다 — 로컬 우선이 case-insensitive 조회에서도 지켜지도록(예: 전역 `Acme` ✕ 로컬 `acme`).
+                for existing in merged.keys where existing.caseInsensitiveCompare(key) == .orderedSame { merged[existing] = nil }
+                merged[key] = value
+            }
             if !merged.isEmpty { root[section] = .object(merged) }
         }
         return RegistriesConfiguration(root: root)
