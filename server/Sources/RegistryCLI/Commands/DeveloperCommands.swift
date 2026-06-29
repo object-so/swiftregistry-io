@@ -1,4 +1,5 @@
 import ArgumentParser
+import Dispatch
 import Foundation
 import RegistryCore
 
@@ -161,11 +162,82 @@ struct Analyze: ParsableCommand {
     }
 }
 
-/// `swiftregistry resolve-test` — 의존성 resolution을 검증한다. 실제 구현은 #63.
+/// `swiftregistry resolve-test` — 생성한 설정으로 의존성 resolve가 실제로 성공하는지 검증한다(#63). 프로젝트 종류에 따라
+/// `swift package resolve` 또는 `xcodebuild -resolvePackageDependencies`를 실행하고 결과를 요약한다(자격증명 마스킹).
+/// resolve 실패면 종료 코드 1, 도구 미설치·종류 불명은 건너뜀(종료 코드 0).
 struct ResolveTest: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "resolve-test",
-        abstract: "의존성 resolution을 검증한다(구현 예정)."
+        abstract: "의존성 resolution을 실제로 실행해 검증한다."
     )
-    func run() throws { try stubNotImplemented("resolve-test", issue: "#63") }
+
+    @ArgumentParser.Option(name: [.customLong("path")], help: "검증할 프로젝트 경로(기본: 현재 디렉터리).")
+    var path: String = FileManager.default.currentDirectoryPath
+
+    @ArgumentParser.Option(name: [.customLong("timeout")], help: "resolve 타임아웃(초, 기본 300).")
+    var timeout: Double = 300
+
+    func run() throws {
+        let detection: ProjectDetection
+        do {
+            detection = try ProjectDetector.detect(at: path, fileSystem: FileManagerProjectFileSystem())
+        } catch {
+            FileHandle.standardError.write(Data("프로젝트 경로를 검증할 수 없습니다: \(error)\n".utf8))
+            throw ExitCode.failure
+        }
+        let report = ResolveCheck.run(detection: detection, runner: FoundationResolveRunner(timeout: timeout))
+        let label: String
+        switch report.outcome {
+        case .success: label = "성공"
+        case .failure: label = "실패"
+        case .skipped: label = "건너뜀"
+        }
+        print("[\(label)] \(report.commandDescription)")
+        print(report.summary)
+        if report.failed { throw ExitCode.failure }
+    }
+}
+
+/// Foundation `Process`로 resolve 명령을 실행하는 실제 러너(#63). PATH 탐색은 `/usr/bin/env`에 위임하고(미설치면 env가
+/// 종료 코드 127), 타임아웃 시 프로세스를 종료한다. 출력(stdout+stderr)을 합쳐 돌려준다.
+struct FoundationResolveRunner: ResolveProcessRunner {
+    let timeout: Double
+
+    /// 프로세스+타임아웃 플래그를 @Sendable work item에 안전히 넘기기 위한 박스.
+    private final class RunBox: @unchecked Sendable {
+        let process: Process
+        var timedOut = false
+        init(_ process: Process) { self.process = process }
+    }
+
+    func run(_ command: ResolveCommand) throws -> ProcessExecution {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [command.executable] + command.arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: command.directory)
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+
+        do {
+            try process.run()
+        } catch {
+            throw ProcessRunError.notFound(command.executable)
+        }
+
+        // 타임아웃 시 프로세스 종료(파이프가 닫혀 아래 read가 풀린다).
+        let box = RunBox(process)
+        let killItem = DispatchWorkItem { if box.process.isRunning { box.timedOut = true; box.process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killItem)
+
+        // EOF까지 읽으면 프로세스 종료/파이프 닫힘에 동기화된다(파이프 버퍼 deadlock 회피 — 단일 파이프 합본).
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        killItem.cancel()
+
+        if box.timedOut { throw ProcessRunError.timedOut }
+        let exitCode = process.terminationStatus
+        if exitCode == 127 { throw ProcessRunError.notFound(command.executable) }   // env: command not found
+        return ProcessExecution(exitCode: exitCode, output: String(decoding: data, as: UTF8.self))
+    }
 }

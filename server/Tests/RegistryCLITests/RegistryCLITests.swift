@@ -201,6 +201,34 @@ final class RegistryCLITests: XCTestCase {
         XCTAssertTrue(userMerged.output.contains("해석될 수 있습니다"), "사용자-레벨 mona 매핑($HOME)이 병합돼 fallback 경고\n\(userMerged.output)")
     }
 
+    /// `resolve-test`가 프로젝트 종류를 알 수 없으면 건너뜀(종료 코드 0)으로 보고하고, 의존성 없는 SwiftPM 패키지는 실제
+    /// `swift package resolve`를 실행해 성공(종료 코드 0)으로 보고함을 빌드된 바이너리 서브프로세스로 검증한다(#63 통합).
+    func testResolveTestRunsAndSkips() throws {
+        let fileManager = FileManager.default
+
+        // 프로젝트 아님 → 건너뜀(종료 코드 0) + 안내.
+        let empty = fileManager.temporaryDirectory.appendingPathComponent("sr-rt-empty-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: empty, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: empty) }
+        let skip = try runCLI(["resolve-test", "--path", empty.path])
+        XCTAssertEqual(skip.code, 0, skip.output)
+        XCTAssertTrue(skip.output.contains("건너뜀"), skip.output)
+
+        // 의존성 없는 SwiftPM 패키지 → 실제 `swift package resolve` 실행 → 성공(네트워크 불필요).
+        let pkg = fileManager.temporaryDirectory.appendingPathComponent("sr-rt-pkg-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: pkg, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: pkg) }
+        let manifest = """
+        // swift-tools-version:6.0
+        import PackageDescription
+        let package = Package(name: "RT")
+        """
+        fileManager.createFile(atPath: pkg.appendingPathComponent("Package.swift").path, contents: Data(manifest.utf8))
+        let ok = try runCLI(["resolve-test", "--path", pkg.path])
+        XCTAssertEqual(ok.code, 0, "의존성 없는 패키지는 resolve 성공\n\(ok.output)")
+        XCTAssertTrue(ok.output.contains("성공"), ok.output)
+    }
+
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
     private func runCLI(_ arguments: [String], home: String? = nil) throws -> (output: String, code: Int32) {
         let process = Process()

@@ -13,6 +13,11 @@
   registry 관례 식별자(`owner.repo`)를 유도해 registry pin과 대조하고(동일 패키지 양쪽 선언 → 오류), registries.json
   scope 매핑을 교차 점검합니다(미매핑·매핑된 Git scope → fallback 경고). 충돌 시 종료 코드 1. 순수 로직은
   `RegistryCore/ConflictAnalysis`(`PackageResolved`·`ConflictAnalyzer`)에 두고 CLI는 thin wrapper로 분리.
+- **`swiftregistry resolve-test`** (#63): 생성한 설정으로 의존성 resolve가 실제로 성공하는지 검증하는 개발자 명령.
+  프로젝트 종류에 따라 `swift package resolve`(SwiftPM) 또는 `xcodebuild -resolvePackageDependencies`(Xcode)를
+  실행하고, 성공/실패/건너뜀(도구 미설치·종류 불명)을 종료 코드·요약으로 보고합니다(실패 시 종료 코드 1). 출력의
+  토큰·Authorization·URL userinfo·민감 query는 마스킹합니다. 프로세스 실행은 주입 가능한 `ResolveProcessRunner`로
+  추상화해(`RegistryCore/Resolve/ResolveCheck`) fake 러너로 단위 테스트하고, 타임아웃을 지원합니다.
 
 ## [0.4.0] - 2026-06-22
 
