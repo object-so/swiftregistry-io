@@ -71,14 +71,16 @@ public enum ConflictAnalyzer {
             }
         }
 
-        // 규칙 3: Git pin의 scope가 registries.json에 매핑됨 → registry로도 해석될 수 있음(경고). 규칙 1(충돌)과 중복 제외.
+        // 규칙 3: Git pin의 scope가 매핑됐거나 **기본 레지스트리**가 있으면 registry로도 해석될 수 있음(경고). 규칙 1(충돌)과
+        // 중복 제외. 기본 레지스트리는 scope 무관하게 SCM→registry 변환의 fallback이 되므로 규칙 2와 동일하게 함께 본다(R2-3).
         for pin in scmPins {
             guard let candidate = gitRegistryIdentity(for: pin.location), !registryIdentities.contains(candidate) else { continue }
             let scope = scopePart(of: candidate)
-            guard !scope.isEmpty, registries?.registryURL(scope: scope) != nil else { continue }
+            guard !scope.isEmpty,
+                  registries?.registryURL(scope: scope) != nil || registries?.registryURL(scope: nil) != nil else { continue }
             findings.append(ConflictFinding(
                 severity: .warning, package: candidate,
-                summary: "Git 의존성 '\(redactedLocation(pin.location))'의 scope '\(scope)'가 registries.json에 매핑되어 있어 registry로도 해석될 수 있습니다.",
+                summary: "Git 의존성 '\(redactedLocation(pin.location))'(scope '\(scope)')가 registries.json의 레지스트리로도 해석될 수 있습니다.",
                 recommendation: "의도한 소스를 확인하세요 — replaceScmWithRegistry가 활성화되면 이 의존성이 registry로 전환될 수 있습니다."))
         }
 
@@ -104,7 +106,10 @@ public enum ConflictAnalyzer {
         if repo.hasSuffix(".git") { repo.removeLast(4) }
         let owner = comps[comps.count - 2]
         guard !repo.isEmpty, !owner.isEmpty else { return nil }
-        return "\(owner).\(repo)".lowercased()
+        // registry 패키지명 문법(`[a-z0-9]([-_]?[a-z0-9])*`)은 점을 허용하지 않으므로, 점이 든 repo(예: `GRDB.swift`)는
+        // registry에서 `grdb_swift`처럼 점이 `_`로 매핑된다. 후보 식별자도 동일하게 정규화해 매칭 누락을 막는다(.git 제거 후).
+        let normalizedRepo = repo.replacingOccurrences(of: ".", with: "_")
+        return "\(owner).\(normalizedRepo)".lowercased()
     }
 
     /// 식별자의 scope 부분(첫 `.` 앞). scope.name이 아니면 빈 문자열.

@@ -83,11 +83,19 @@ struct Analyze: ParsableCommand {
             }
             analyzedAny = true
 
-            // registries.json은 선택 — 없거나 손상되면 scope 매핑 점검은 생략하고 충돌만 분석한다.
+            // registries.json은 선택 — **없음**과 **손상(파싱 실패)**을 구분한다. 손상이면 조용히 무시(없음 취급)하지 않고
+            // 경고로 surface한다(SwiftPM이 로드 못 하는 config인데 [OK]로 오인되지 않도록 — `doctor`로 정밀 진단 안내).
             let registriesPath = RegistryDoctor.configurationPath(for: location.detection)
-            let registriesText = io.readIfExists(registriesPath)
-            let registries = registriesText.flatMap { try? RegistriesConfiguration.parse(Data($0.utf8)) }
-            if registriesText == nil {
+            let registries: RegistriesConfiguration?
+            if let registriesText = io.readIfExists(registriesPath) {
+                if let parsed = try? RegistriesConfiguration.parse(Data(registriesText.utf8)) {
+                    registries = parsed
+                } else {
+                    registries = nil
+                    print("\(prefix)[경고] registries.json을 파싱하지 못했습니다(\(registriesPath)) — scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
+                }
+            } else {
+                registries = nil
                 print("\(prefix)[정보] registries.json이 없습니다(\(registriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
             }
 

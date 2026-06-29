@@ -172,6 +172,14 @@ final class RegistryCLITests: XCTestCase {
         let ok = try runCLI(["analyze", "--path", directory.path])
         XCTAssertEqual(ok.code, 0, ok.output)
         XCTAssertTrue(ok.output.contains("충돌이 발견되지 않았습니다"), ok.output)
+
+        // registries.json이 손상돼 있으면 조용히 [OK] 처리하지 않고 경고로 surface한다(R2-2).
+        let configDir = directory.appendingPathComponent(".swiftpm/configuration")
+        try fileManager.createDirectory(at: configDir, withIntermediateDirectories: true)
+        fileManager.createFile(atPath: configDir.appendingPathComponent("registries.json").path, contents: Data("{not valid json".utf8))
+        let malformed = try runCLI(["analyze", "--path", directory.path])
+        XCTAssertEqual(malformed.code, 0, malformed.output)   // 충돌은 없으므로 0이되,
+        XCTAssertTrue(malformed.output.contains("파싱하지 못했습니다"), "손상된 registries.json은 경고로 표시\n\(malformed.output)")
     }
 
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.

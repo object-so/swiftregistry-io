@@ -96,7 +96,7 @@ struct ConflictAnalyzerTests {
         let pins = [ResolvedPin(identity: "linkedlist", kind: .remoteSourceControl, location: "https://github.com/mona/LinkedList.git")]
         let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["mona": "https://reg.example.com"]))
         #expect(!report.hasConflict)
-        #expect(report.findings.contains { $0.severity == .warning && $0.package == "mona.linkedlist" && $0.summary.contains("registry로도 해석") })
+        #expect(report.findings.contains { $0.severity == .warning && $0.package == "mona.linkedlist" && $0.summary.contains("해석될 수 있습니다") })
     }
 
     @Test("registries.json이 없으면 충돌만 보고하고 scope 경고는 내지 않는다")
@@ -127,6 +127,30 @@ struct ConflictAnalyzerTests {
         ]
         let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(scopes: ["acme": "https://reg.example.com"]))
         #expect(!report.hasConflict)
+    }
+
+    @Test("점이 든 repo는 registry 관례(_)로 정규화해 매칭한다(R2-1)")
+    func normalizesDottedRepoNames() {
+        // GRDB.swift → groue.grdb_swift (registry 패키지명은 점 불허, _로 매핑).
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/groue/GRDB.swift") == "groue.grdb_swift")
+        #expect(ConflictAnalyzer.gitRegistryIdentity(for: "https://github.com/groue/GRDB.swift.git") == "groue.grdb_swift")
+        // 점 정규화로 Git↔registry 충돌이 탐지돼야 한다.
+        let pins = [
+            ResolvedPin(identity: "groue.grdb_swift", kind: .registry, location: "groue.grdb_swift"),
+            ResolvedPin(identity: "grdb.swift", kind: .remoteSourceControl, location: "https://github.com/groue/GRDB.swift.git"),
+        ]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: nil)
+        #expect(report.hasConflict)
+        #expect(report.findings.contains { $0.severity == .error && $0.package == "groue.grdb_swift" })
+    }
+
+    @Test("기본 레지스트리만 있어도 Git pin의 fallback 위험을 경고한다(R2-3)")
+    func warnsGitFallbackWithDefaultRegistry() {
+        // scope 매핑 없이 기본 레지스트리만 설정 → SCM→registry 변환 fallback 위험을 경고해야 한다.
+        let pins = [ResolvedPin(identity: "linkedlist", kind: .remoteSourceControl, location: "https://github.com/mona/LinkedList.git")]
+        let report = ConflictAnalyzer.analyze(pins: pins, registries: registries(defaultURL: "https://reg.example.com"))
+        #expect(!report.hasConflict)
+        #expect(report.findings.contains { $0.severity == .warning && $0.package == "mona.linkedlist" && $0.summary.contains("해석될 수 있습니다") })
     }
 
     @Test("출력에서 Git URL의 query·fragment 자격증명을 제거한다(F3)")
