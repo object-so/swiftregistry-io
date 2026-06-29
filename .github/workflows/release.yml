@@ -17,7 +17,7 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # 태그 커밋이 main에 포함됐는지 확인하려면 전체 히스토리가 필요하다.
 
