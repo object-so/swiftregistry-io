@@ -207,8 +207,13 @@ services:
       context: .
       dockerfile: infra/docker/web.Dockerfile
       # NEXT_PUBLIC_* 는 빌드타임에 인라인되므로 build arg로 전달한다.
+      # 특히 호스트 분리상 auth/대시보드 링크(appHref)는 APP_BASE_URL을 빌드에 주입해야
+      # 공개 오리진으로 새지 않는다.
       args:
         NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
+        NEXT_PUBLIC_APP_BASE_URL: ${NEXT_PUBLIC_APP_BASE_URL:-}
+        NEXT_PUBLIC_PUBLIC_BASE_URL: ${NEXT_PUBLIC_PUBLIC_BASE_URL:-}
+        NEXT_PUBLIC_REGISTRY_BASE_URL: ${NEXT_PUBLIC_REGISTRY_BASE_URL:-}
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
