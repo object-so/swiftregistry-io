@@ -18,7 +18,12 @@ export function LangToggle({ locale, label }: { locale: string; label: string })
   function onChange(event: React.ChangeEvent<HTMLSelectElement>) {
     const next = event.target.value;
     const rest = pathname.replace(/^\/[^/]+/, "");
-    router.push(`/${next}${rest || ""}`);
+    // 언어만 바꾸고 같은 페이지에 머무르므로 query/hash(예: ?plan=…, utm_*, #anchor)를 보존한다.
+    // onChange는 클릭 시 클라이언트에서만 실행되므로 useSearchParams 훅(정적 생성 영향) 없이
+    // window.location에서 직접 읽는다.
+    const search = typeof window !== "undefined" ? window.location.search : "";
+    const hash = typeof window !== "undefined" ? window.location.hash : "";
+    router.push(`/${next}${rest}${search}${hash}`);
   }
 
   return (

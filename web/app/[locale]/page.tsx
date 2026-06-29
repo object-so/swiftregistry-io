@@ -1,5 +1,6 @@
-import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
+
+const REPO_URL = "https://github.com/jaemyeong/swiftregistry-io";
 
 export default async function LandingPage({
   params,
@@ -26,18 +27,19 @@ export default async function LandingPage({
       </p>
 
       <div className="mt-2 flex flex-wrap gap-3">
-        <Link
-          href={`/${locale}/signup`}
+        {/* 대시보드/문서 라우트(#67·#69)가 생기기 전까지 현재 작동하는 저장소/README를 가리킨다. */}
+        <a
+          href={REPO_URL}
           className="rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
         >
           {t.hero.primary}
-        </Link>
-        <Link
-          href={`/${locale}/docs`}
+        </a>
+        <a
+          href={`${REPO_URL}#readme`}
           className="rounded-lg border border-line px-5 py-3 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
         >
           {t.hero.secondary}
-        </Link>
+        </a>
       </div>
     </main>
   );

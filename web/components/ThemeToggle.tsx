@@ -31,6 +31,7 @@ export function ThemeToggle({ label }: { label: string }) {
       onClick={toggle}
       aria-label={label}
       title={label}
+      aria-pressed={theme === "light"}
       className="grid size-9 place-items-center rounded-lg border border-line text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
     >
       {theme === "dark" ? <MoonIcon /> : <SunIcon />}
