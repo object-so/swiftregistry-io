@@ -7,17 +7,31 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-06-29
+
+**Phase 5 — CLI MVP.** 개발자용 `swiftregistry` CLI를 도입해 SwiftPM/Xcode 프로젝트의 레지스트리 설정을 안전하게
+**생성·진단·검증**합니다. 자격증명(토큰)은 항상 netrc/keychain으로만 다뤄 커밋 대상 파일에 쓰지 않으며, 모든 명령
+출력에서 토큰·Authorization·URL userinfo·민감 query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 thin
+wrapper로 분리해 결정적으로 테스트합니다(주입 가능한 파일/프로세스 추상화).
+
 ### Added
-- **`swiftregistry analyze`** (#62): 해석된 의존성(`Package.resolved` v1/v2/v3)을 읽어 **Git URL ↔ registry
-  식별자 충돌**과 **scope 매핑 누락/fallback 위험**을 진단하는 **읽기 전용** 개발자 명령. Git clone URL에서
-  registry 관례 식별자(`owner.repo`)를 유도해 registry pin과 대조하고(동일 패키지 양쪽 선언 → 오류), registries.json
-  scope 매핑을 교차 점검합니다(미매핑·매핑된 Git scope → fallback 경고). 충돌 시 종료 코드 1. 순수 로직은
-  `RegistryCore/ConflictAnalysis`(`PackageResolved`·`ConflictAnalyzer`)에 두고 CLI는 thin wrapper로 분리.
-- **`swiftregistry resolve-test`** (#63): 생성한 설정으로 의존성 resolve가 실제로 성공하는지 검증하는 개발자 명령.
-  프로젝트 종류에 따라 `swift package resolve`(SwiftPM) 또는 `xcodebuild -resolvePackageDependencies`(Xcode)를
-  실행하고, 성공/실패/건너뜀(도구 미설치·종류 불명)을 종료 코드·요약으로 보고합니다(실패 시 종료 코드 1). 출력의
-  토큰·Authorization·URL userinfo·민감 query는 마스킹합니다. 프로세스 실행은 주입 가능한 `ResolveProcessRunner`로
-  추상화해(`RegistryCore/Resolve/ResolveCheck`) fake 러너로 단위 테스트하고, 타임아웃을 지원합니다.
+- **`swiftregistry setup [package|xcode]`** (#59·#60): 프로젝트 종류를 자동 탐지해 `registries.json`을 안전하게
+  생성/갱신합니다 — 원자적 쓰기·백업·diff·`--dry-run`, 비파괴 머지(다른 scope·미지 키 보존). SwiftPM은
+  `<root>/.swiftpm/configuration/`, Xcode는 산출물의 `xcshareddata/swiftpm/configuration/`(workspace·xcodeproj
+  위치)에 씁니다. 토큰은 파일에 기록하지 않습니다.
+- **`swiftregistry doctor`** (#61): 경로·`registries.json`의 건강 상태를 진단합니다 — SwiftPM `RegistryConfiguration`
+  스키마(version·registries·authentication·security·replaceScmWithRegistry)와 scope 문법·URL·인증을 검사해
+  SwiftPM이 로드할 수 없는 설정을 오류로 게이트합니다(오류 시 종료 코드 1, CI 게이트). 자격증명 값은 노출하지 않습니다.
+- **`swiftregistry analyze`** (#62): 해석된 의존성(`Package.resolved` v1/v2/v3)을 읽어 **Git URL ↔ registry 식별자
+  충돌**과 **scope 매핑 누락/fallback 위험**을 진단하는 **읽기 전용** 명령(충돌 시 종료 코드 1). Git clone URL에서
+  registry 관례 식별자(`owner.repo`)를 유도해 registry pin과 대조하고, 프로젝트-로컬+사용자-레벨 `registries.json`을
+  병합(로컬 우선)해 scope 매핑을 교차 점검합니다.
+- **`swiftregistry resolve-test`** (#63): 생성한 설정으로 의존성 resolve가 GitHub 직접 접근 없이 실제로 성공하는지
+  검증합니다 — `swift package resolve`(SwiftPM) 또는 `xcodebuild -resolvePackageDependencies`(Xcode)를 **격리
+  캐시(clean resolve)**로 실행하고, 성공/실패/건너뜀(도구 미설치)을 종료 코드·요약으로 보고합니다(타임아웃 지원).
+- **RegistryCore 토대** (#56·#57·#58): 비파괴 `registries.json`/`mirrors.json` 도메인 모델(임의 정밀도 수치
+  round-trip·미지 키 보존), 프로젝트 종류 탐지(SwiftPM/Xcode workspace/xcodeproj, mixed root), 원자적 파일 안전
+  쓰기(백업 보존·CAS·`flock`·심볼릭 링크 거부·자격증명 redaction).
 
 ## [0.4.0] - 2026-06-22
 
