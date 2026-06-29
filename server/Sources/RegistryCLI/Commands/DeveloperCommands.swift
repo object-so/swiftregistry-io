@@ -178,23 +178,43 @@ struct ResolveTest: ParsableCommand {
     var timeout: Double = 300
 
     func run() throws {
+        let fileSystem = FileManagerProjectFileSystem()
+        // R1-1: 상대 `--path`를 절대경로로 정규화 — 자식 프로세스 cwd 변경 시 `--package-path`/Xcode 산출물 인자가 이중
+        // 해석(`Examples/App/Examples/App`)되어 실패하는 것을 막는다.
+        let absolutePath = URL(fileURLWithPath: path).path
         let detection: ProjectDetection
         do {
-            detection = try ProjectDetector.detect(at: path, fileSystem: FileManagerProjectFileSystem())
+            detection = try ProjectDetector.detect(at: absolutePath, fileSystem: fileSystem)
         } catch {
             FileHandle.standardError.write(Data("프로젝트 경로를 검증할 수 없습니다: \(error)\n".utf8))
             throw ExitCode.failure
         }
-        let report = ResolveCheck.run(detection: detection, runner: FoundationResolveRunner(timeout: timeout))
-        let label: String
-        switch report.outcome {
-        case .success: label = "성공"
-        case .failure: label = "실패"
-        case .skipped: label = "건너뜀"
+
+        // R1-2: mixed root(Package.swift + Xcode 산출물)는 doctor/analyze/setup과 동일하게 두 위치를 모두 검증한다.
+        var detections: [ProjectDetection] = [detection]
+        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
+            detections.append(xcode)
         }
-        print("[\(label)] \(report.commandDescription)")
-        print(report.summary)
-        if report.failed { throw ExitCode.failure }
+
+        let runner = FoundationResolveRunner(timeout: timeout)
+        var anyFailed = false
+        for det in detections {
+            let prefix = detections.count > 1 ? "[\(det.kind == .swiftPackage ? "SwiftPM" : "Xcode")] " : ""
+            // R1-4: 위치별 격리 scratch로 clean resolve(기존 .build·공유 캐시 무시) — 설정한 레지스트리를 실제로 접촉하는지 검증.
+            let scratch = (NSTemporaryDirectory() as NSString).appendingPathComponent("sr-resolve-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(atPath: scratch) }
+            let report = ResolveCheck.run(detection: det, runner: runner, scratchPath: scratch)
+            let label: String
+            switch report.outcome {
+            case .success: label = "성공"
+            case .failure: label = "실패"
+            case .skipped: label = "건너뜀"
+            }
+            print("\(prefix)[\(label)] \(report.commandDescription)")
+            print("\(prefix)\(report.summary)")
+            if report.failed { anyFailed = true }
+        }
+        if anyFailed { throw ExitCode.failure }
     }
 }
 

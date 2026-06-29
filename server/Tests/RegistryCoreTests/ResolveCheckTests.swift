@@ -96,4 +96,25 @@ struct ResolveCheckTests {
         }
         #expect(report.summary.contains("reg.example.com"), "host는 남아 진단 가능")
     }
+
+    @Test("camelCase/대문자 query 자격증명도 대소문자 무시로 마스킹한다(R1-3)")
+    func masksCamelCaseQueryCredentials() {
+        let raw = "fetch https://reg.example.com/p?accessToken=AAA111&API_KEY=BBB222&Token=CCC333"
+        let runner = FakeRunner(.success(ProcessExecution(exitCode: 1, output: raw)))
+        let report = ResolveCheck.run(detection: detection(.swiftPackage), runner: runner)
+        for secret in ["AAA111", "BBB222", "CCC333"] {
+            #expect(!report.summary.contains(secret), "query 자격증명 노출 금지: \(secret)\n\(report.summary)")
+        }
+    }
+
+    @Test("scratchPath를 주면 clean resolve 플래그를 붙인다(R1-4)")
+    func addsCleanResolveFlags() {
+        let swift = ResolveCheck.command(for: detection(.swiftPackage, root: "/proj"), scratchPath: "/tmp/s")
+        #expect(swift?.arguments == ["package", "resolve", "--package-path", "/proj", "--scratch-path", "/tmp/s", "--disable-dependency-cache"])
+        let xcode = ResolveCheck.command(for: detection(.xcodeWorkspace, primary: "/proj/App.xcworkspace"), scratchPath: "/tmp/s")
+        #expect(xcode?.arguments.contains("-clonedSourcePackagesDirPath") == true)
+        #expect(xcode?.arguments.contains("/tmp/s") == true)
+        // scratchPath 없으면 격리 플래그 미포함(기존 동작).
+        #expect(ResolveCheck.command(for: detection(.swiftPackage, root: "/proj"))?.arguments == ["package", "resolve", "--package-path", "/proj"])
+    }
 }

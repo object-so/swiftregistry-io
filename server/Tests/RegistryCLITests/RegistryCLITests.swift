@@ -227,13 +227,19 @@ final class RegistryCLITests: XCTestCase {
         let ok = try runCLI(["resolve-test", "--path", pkg.path])
         XCTAssertEqual(ok.code, 0, "의존성 없는 패키지는 resolve 성공\n\(ok.output)")
         XCTAssertTrue(ok.output.contains("성공"), ok.output)
+
+        // 상대경로 --path도 절대경로로 정규화해 올바르게 resolve한다(R1-1) — 자식 cwd를 패키지 부모로, --path는 디렉터리 이름만.
+        let relative = try runCLI(["resolve-test", "--path", pkg.lastPathComponent], cwd: pkg.deletingLastPathComponent().path)
+        XCTAssertEqual(relative.code, 0, "상대경로 --path도 성공\n\(relative.output)")
+        XCTAssertTrue(relative.output.contains("성공"), relative.output)
     }
 
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
-    private func runCLI(_ arguments: [String], home: String? = nil) throws -> (output: String, code: Int32) {
+    private func runCLI(_ arguments: [String], home: String? = nil, cwd: String? = nil) throws -> (output: String, code: Int32) {
         let process = Process()
         process.executableURL = Self.productsDirectory.appendingPathComponent("swiftregistry")
         process.arguments = arguments
+        if let cwd { process.currentDirectoryURL = URL(fileURLWithPath: cwd) }
         if let home {
             var environment = ProcessInfo.processInfo.environment
             environment["HOME"] = home   // 사용자-레벨 ~/.swiftpm 설정에서 테스트를 격리(R4-4).

@@ -74,25 +74,32 @@ public struct ResolveReport: Equatable, Sendable {
 
 /// 의존성 resolve를 실제로 실행해 검증하는 순수 로직(#63).
 public enum ResolveCheck {
-    /// 프로젝트 종류에 맞는 resolve 명령. 종류 불명이면 nil.
-    public static func command(for detection: ProjectDetection) -> ResolveCommand? {
+    /// 프로젝트 종류에 맞는 resolve 명령. 종류 불명이면 nil. `scratchPath`(격리 빌드/캐시 디렉터리)가 주어지면 기존
+    /// `.build`·공유 캐시를 쓰지 않고 **clean resolve**를 강제해, 설정한 레지스트리를 실제로 접촉하는지 검증한다(#63 R1-4 —
+    /// 캐시에서 성공하면 registry 미접촉으로 검증 의미가 없으므로). 플래그 검증: Context7(swift package resolve 옵션).
+    public static func command(for detection: ProjectDetection, scratchPath: String? = nil) -> ResolveCommand? {
         switch detection.kind {
         case .swiftPackage:
-            return ResolveCommand(executable: "swift", arguments: ["package", "resolve", "--package-path", detection.root], directory: detection.root)
-        case .xcodeWorkspace:
+            var arguments = ["package", "resolve", "--package-path", detection.root]
+            if let scratchPath { arguments += ["--scratch-path", scratchPath, "--disable-dependency-cache"] }
+            return ResolveCommand(executable: "swift", arguments: arguments, directory: detection.root)
+        case .xcodeWorkspace, .xcodeProjectOnly:
             let path = detection.primaryPath ?? detection.root
-            return ResolveCommand(executable: "xcodebuild", arguments: ["-resolvePackageDependencies", "-workspace", path], directory: detection.root)
-        case .xcodeProjectOnly:
-            let path = detection.primaryPath ?? detection.root
-            return ResolveCommand(executable: "xcodebuild", arguments: ["-resolvePackageDependencies", "-project", path], directory: detection.root)
+            let flag = detection.kind == .xcodeWorkspace ? "-workspace" : "-project"
+            var arguments = ["-resolvePackageDependencies", flag, path]
+            if let scratchPath {
+                arguments += ["-clonedSourcePackagesDirPath", scratchPath, "-derivedDataPath", (scratchPath as NSString).appendingPathComponent("DerivedData")]
+            }
+            return ResolveCommand(executable: "xcodebuild", arguments: arguments, directory: detection.root)
         case .unknown:
             return nil
         }
     }
 
     /// 프로젝트의 resolve를 주입된 러너로 실행하고 결과를 해석한다(출력은 자격증명 마스킹). 도구 미설치·종류 불명은 건너뜀.
-    public static func run(detection: ProjectDetection, runner: ResolveProcessRunner) -> ResolveReport {
-        guard let command = command(for: detection) else {
+    /// `scratchPath`가 주어지면 clean resolve를 강제한다(캐시·기존 빌드 무시 — 실제 레지스트리 접촉 검증).
+    public static func run(detection: ProjectDetection, runner: ResolveProcessRunner, scratchPath: String? = nil) -> ResolveReport {
+        guard let command = command(for: detection, scratchPath: scratchPath) else {
             return ResolveReport(outcome: .skipped, commandDescription: "(없음)",
                                  summary: "프로젝트 종류를 알 수 없어 resolve를 실행할 수 없습니다 — SwiftPM/Xcode 프로젝트인지 확인하세요.", exitCode: nil)
         }
@@ -122,7 +129,7 @@ public enum ResolveCheck {
         let patterns: [(String, String)] = [
             ("(?i)(authorization:\\s*).+", "$1***"),                                    // Authorization: Bearer xxx (값 전체)
             ("(?i)(bearer\\s+)[A-Za-z0-9._\\-]+", "$1***"),                              // Bearer xxx
-            ("([?&](?:token|access[_-]?token|api[_-]?key|apikey|password|secret)=)[^&\\s]+", "$1***"), // ?token=xxx
+            ("(?i)([?&](?:token|access[_-]?token|api[_-]?key|apikey|password|secret)=)[^&\\s]+", "$1***"), // ?token=xxx (대소문자 무시)
             ("://[^/@\\s]+@", "://***@"),                                                // scheme://user:pass@host → ://***@host
         ]
         var result = text
