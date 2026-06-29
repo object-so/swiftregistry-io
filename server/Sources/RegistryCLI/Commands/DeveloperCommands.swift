@@ -223,11 +223,9 @@ struct ResolveTest: ParsableCommand {
 struct FoundationResolveRunner: ResolveProcessRunner {
     let timeout: Double
 
-    /// 프로세스+타임아웃 플래그를 @Sendable work item에 안전히 넘기기 위한 박스.
-    private final class RunBox: @unchecked Sendable {
-        let process: Process
-        var timedOut = false
-        init(_ process: Process) { self.process = process }
+    /// 출력 누적 + 프로세스를 @Sendable 클로저에 안전히 넘기기 위한 박스.
+    private final class OutputBox: @unchecked Sendable {
+        var data = Data()
     }
 
     func run(_ command: ResolveCommand) throws -> ProcessExecution {
@@ -239,25 +237,36 @@ struct FoundationResolveRunner: ResolveProcessRunner {
         process.standardOutput = pipe
         process.standardError = pipe
 
+        // 프로세스 종료 신호.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+
         do {
             try process.run()
         } catch {
             throw ProcessRunError.notFound(command.executable)
         }
 
-        // 타임아웃 시 프로세스 종료(파이프가 닫혀 아래 read가 풀린다).
-        let box = RunBox(process)
-        let killItem = DispatchWorkItem { if box.process.isRunning { box.timedOut = true; box.process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killItem)
+        // 출력은 **백그라운드**에서 EOF까지 읽는다 — 타임아웃 시 메인 흐름이 read를 기다리지 않고 즉시 반환하도록(자식
+        // 프로세스(git/ssh 등)가 파이프를 잡고 있어도 --timeout을 넘겨 블록되지 않게; R2-2).
+        let box = OutputBox()
+        let readDone = DispatchSemaphore(value: 0)
+        let handle = pipe.fileHandleForReading
+        DispatchQueue.global().async {
+            box.data = handle.readDataToEndOfFile()
+            readDone.signal()
+        }
 
-        // EOF까지 읽으면 프로세스 종료/파이프 닫힘에 동기화된다(파이프 버퍼 deadlock 회피 — 단일 파이프 합본).
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        killItem.cancel()
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()                          // 상위 프로세스에 SIGTERM(자식 정리 위임)
+            _ = readDone.wait(timeout: .now() + 2)       // read가 곧 풀리면 수거, 아니면 무시(블록 금지)
+            throw ProcessRunError.timedOut
+        }
 
-        if box.timedOut { throw ProcessRunError.timedOut }
+        // 정상 종료 — 프로세스가 끝났으니 파이프 EOF도 곧 온다(짧게 대기).
+        _ = readDone.wait(timeout: .now() + 5)
         let exitCode = process.terminationStatus
         if exitCode == 127 { throw ProcessRunError.notFound(command.executable) }   // env: command not found
-        return ProcessExecution(exitCode: exitCode, output: String(decoding: data, as: UTF8.self))
+        return ProcessExecution(exitCode: exitCode, output: String(decoding: box.data, as: UTF8.self))
     }
 }

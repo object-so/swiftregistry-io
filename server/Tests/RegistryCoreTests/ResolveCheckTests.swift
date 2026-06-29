@@ -87,11 +87,11 @@ struct ResolveCheckTests {
         let raw = """
         GET https://user:s3cr3t@reg.example.com/p?token=ABCDEF123 HTTP/1.1
         Authorization: Bearer ZYXW9876tok
-        bearer LMNOPtoken
+        bearer LMNOP/base64+token==
         """
         let runner = FakeRunner(.success(ProcessExecution(exitCode: 1, output: raw)))
         let report = ResolveCheck.run(detection: detection(.swiftPackage), runner: runner)
-        for secret in ["s3cr3t", "ABCDEF123", "ZYXW9876tok", "LMNOPtoken"] {
+        for secret in ["s3cr3t", "ABCDEF123", "ZYXW9876tok", "LMNOP/base64+token=="] {
             #expect(!report.summary.contains(secret), "자격증명 노출 금지: \(secret)\n\(report.summary)")
         }
         #expect(report.summary.contains("reg.example.com"), "host는 남아 진단 가능")
@@ -114,6 +114,7 @@ struct ResolveCheckTests {
         let xcode = ResolveCheck.command(for: detection(.xcodeWorkspace, primary: "/proj/App.xcworkspace"), scratchPath: "/tmp/s")
         #expect(xcode?.arguments.contains("-clonedSourcePackagesDirPath") == true)
         #expect(xcode?.arguments.contains("/tmp/s") == true)
+        #expect(xcode?.arguments.contains("-disablePackageRepositoryCache") == true, "Xcode repo 캐시 비활성(R2-1)")
         // scratchPath 없으면 격리 플래그 미포함(기존 동작).
         #expect(ResolveCheck.command(for: detection(.swiftPackage, root: "/proj"))?.arguments == ["package", "resolve", "--package-path", "/proj"])
     }

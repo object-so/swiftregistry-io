@@ -88,7 +88,11 @@ public enum ResolveCheck {
             let flag = detection.kind == .xcodeWorkspace ? "-workspace" : "-project"
             var arguments = ["-resolvePackageDependencies", flag, path]
             if let scratchPath {
-                arguments += ["-clonedSourcePackagesDirPath", scratchPath, "-derivedDataPath", (scratchPath as NSString).appendingPathComponent("DerivedData")]
+                // 클론·DerivedData 위치 격리 + **-disablePackageRepositoryCache**로 로컬 repo 캐시까지 비활성 — 따뜻한
+                // 캐시에서 성공해 registry를 실제 접촉하지 않는 것을 막는다(R2-1; xcodebuild help로 플래그 확인).
+                arguments += ["-clonedSourcePackagesDirPath", scratchPath,
+                              "-derivedDataPath", (scratchPath as NSString).appendingPathComponent("DerivedData"),
+                              "-disablePackageRepositoryCache"]
             }
             return ResolveCommand(executable: "xcodebuild", arguments: arguments, directory: detection.root)
         case .unknown:
@@ -128,7 +132,7 @@ public enum ResolveCheck {
     static func maskCredentials(_ text: String) -> String {
         let patterns: [(String, String)] = [
             ("(?i)(authorization:\\s*).+", "$1***"),                                    // Authorization: Bearer xxx (값 전체)
-            ("(?i)(bearer\\s+)[A-Za-z0-9._\\-]+", "$1***"),                              // Bearer xxx
+            ("(?i)(bearer\\s+)\\S+", "$1***"),                                          // Bearer xxx (base64 `+/=` 포함 전체 토큰)
             ("(?i)([?&](?:token|access[_-]?token|api[_-]?key|apikey|password|secret)=)[^&\\s]+", "$1***"), // ?token=xxx (대소문자 무시)
             ("://[^/@\\s]+@", "://***@"),                                                // scheme://user:pass@host → ://***@host
         ]
