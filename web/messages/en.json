@@ -1,9 +1,19 @@
 {
   "wordmark": "Swift Registry",
   "tagline": "Build Swift packages without slow Git clones or direct GitHub access.",
-  "description": "A SwiftPM-compatible package registry and enterprise Swift package supply-chain platform.",
-  "ctaPrimary": "Get started",
-  "ctaSecondary": "Read the docs",
-  "status": "Phase 0 — in development",
-  "nav": { "product": "Product", "enterprise": "Enterprise", "docs": "Docs", "pricing": "Pricing" }
+  "description": "A SwiftPM-compatible package registry and enterprise Swift supply-chain platform.",
+  "nav": {
+    "products": "Product",
+    "packages": "Packages",
+    "faq": "FAQ",
+    "pricing": "Pricing",
+    "status": "Status"
+  },
+  "cta": { "login": "Log in", "start": "Get started" },
+  "actions": { "theme": "Toggle theme", "language": "Select language" },
+  "hero": { "eyebrow": "SwiftPM registry", "primary": "Get started", "secondary": "Read the docs" },
+  "footer": {
+    "tagline": "SwiftPM registry + enterprise supply-chain platform.",
+    "copyright": "© 2026 Swift Registry"
+  }
 }

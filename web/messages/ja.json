@@ -1,9 +1,19 @@
 {
   "wordmark": "Swift Registry",
   "tagline": "遅い Git クローンや GitHub への直接アクセスなしで Swift パッケージをビルド。",
-  "description": "SwiftPM 互換のパッケージレジストリであり、エンタープライズ向け Swift パッケージサプライチェーンプラットフォーム。",
-  "ctaPrimary": "はじめる",
-  "ctaSecondary": "ドキュメント",
-  "status": "Phase 0 — 開発中",
-  "nav": { "product": "製品", "enterprise": "エンタープライズ", "docs": "ドキュメント", "pricing": "料金" }
+  "description": "SwiftPM 互換のパッケージレジストリ、そしてエンタープライズ Swift サプライチェーン基盤。",
+  "nav": {
+    "products": "製品",
+    "packages": "パッケージ",
+    "faq": "FAQ",
+    "pricing": "料金",
+    "status": "ステータス"
+  },
+  "cta": { "login": "ログイン", "start": "始める" },
+  "actions": { "theme": "テーマ切替", "language": "言語選択" },
+  "hero": { "eyebrow": "SwiftPM レジストリ", "primary": "始める", "secondary": "ドキュメント" },
+  "footer": {
+    "tagline": "SwiftPM レジストリ + エンタープライズ供給網基盤。",
+    "copyright": "© 2026 Swift Registry"
+  }
 }
