@@ -66,6 +66,11 @@ struct Analyze: ParsableCommand {
             locations = [("Xcode", detection)]
         }
 
+        // SwiftPM은 프로젝트-로컬과 **사용자-레벨**(~/.swiftpm/configuration/registries.json) registries를 병합(로컬 우선)해
+        // resolve한다 — scope 매핑 점검이 사용자-레벨 기본/매핑을 놓치지 않도록 사용자 설정을 한 번 읽어 각 위치에 병합한다(#62 R3).
+        let userRegistriesPath = (NSHomeDirectory() as NSString).appendingPathComponent(".swiftpm/configuration/registries.json")
+        let userRegistries = io.readIfExists(userRegistriesPath).flatMap { try? RegistriesConfiguration.parse(Data($0.utf8)) }
+
         var checkedPaths: [String] = []
         var analyzedAny = false
         var anyConflict = false
@@ -83,20 +88,21 @@ struct Analyze: ParsableCommand {
             }
             analyzedAny = true
 
-            // registries.json은 선택 — **없음**과 **손상(파싱 실패)**을 구분한다. 손상이면 조용히 무시(없음 취급)하지 않고
+            // registries.json은 선택 — 로컬의 **없음**과 **손상(파싱 실패)**을 구분한다. 손상이면 조용히 무시하지 않고
             // 경고로 surface한다(SwiftPM이 로드 못 하는 config인데 [OK]로 오인되지 않도록 — `doctor`로 정밀 진단 안내).
+            // 로컬을 사용자-레벨에 병합(로컬 우선)해 scope 매핑 점검에 쓴다.
             let registriesPath = RegistryDoctor.configurationPath(for: location.detection)
-            let registries: RegistriesConfiguration?
+            var localRegistries: RegistriesConfiguration?
             if let registriesText = io.readIfExists(registriesPath) {
                 if let parsed = try? RegistriesConfiguration.parse(Data(registriesText.utf8)) {
-                    registries = parsed
+                    localRegistries = parsed
                 } else {
-                    registries = nil
-                    print("\(prefix)[경고] registries.json을 파싱하지 못했습니다(\(registriesPath)) — scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
+                    print("\(prefix)[경고] registries.json을 파싱하지 못했습니다(\(registriesPath)) — 로컬 scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
                 }
-            } else {
-                registries = nil
-                print("\(prefix)[정보] registries.json이 없습니다(\(registriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
+            }
+            let registries = RegistriesConfiguration.merged(localRegistries, over: userRegistries)
+            if registries == nil {
+                print("\(prefix)[정보] registries.json이 없습니다(로컬 \(registriesPath), 사용자 \(userRegistriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
             }
 
             let report = ConflictAnalyzer.analyze(pins: pins, registries: registries)
