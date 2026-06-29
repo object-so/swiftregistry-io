@@ -9,11 +9,27 @@
     "pricing": "가격",
     "status": "상태"
   },
-  "cta": { "login": "로그인", "start": "시작하기" },
-  "actions": { "theme": "테마 전환", "language": "언어 선택" },
-  "hero": { "eyebrow": "SwiftPM 레지스트리", "primary": "시작하기", "secondary": "문서 보기" },
+  "cta": {
+    "login": "로그인",
+    "start": "시작하기"
+  },
+  "actions": {
+    "theme": "테마 전환",
+    "language": "언어 선택"
+  },
+  "hero": {
+    "eyebrow": "SwiftPM 레지스트리",
+    "primary": "시작하기",
+    "secondary": "문서 보기"
+  },
   "footer": {
     "tagline": "SwiftPM 레지스트리 + 엔터프라이즈 공급망 플랫폼.",
     "copyright": "© 2026 Swift Registry"
+  },
+  "comingSoon": {
+    "eyebrow": "준비 중",
+    "title": "곧 제공됩니다",
+    "body": "이 페이지는 현재 준비 중입니다. 다음 업데이트에서 제공될 예정입니다.",
+    "home": "홈으로 돌아가기"
   }
 }

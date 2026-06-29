@@ -9,11 +9,27 @@
     "pricing": "Pricing",
     "status": "Status"
   },
-  "cta": { "login": "Log in", "start": "Get started" },
-  "actions": { "theme": "Toggle theme", "language": "Select language" },
-  "hero": { "eyebrow": "SwiftPM registry", "primary": "Get started", "secondary": "Read the docs" },
+  "cta": {
+    "login": "Log in",
+    "start": "Get started"
+  },
+  "actions": {
+    "theme": "Toggle theme",
+    "language": "Select language"
+  },
+  "hero": {
+    "eyebrow": "SwiftPM registry",
+    "primary": "Get started",
+    "secondary": "Read the docs"
+  },
   "footer": {
     "tagline": "SwiftPM registry + enterprise supply-chain platform.",
     "copyright": "© 2026 Swift Registry"
+  },
+  "comingSoon": {
+    "eyebrow": "Coming soon",
+    "title": "We're working on it",
+    "body": "This page isn't ready yet — it'll be available in an upcoming update.",
+    "home": "Back to home"
   }
 }

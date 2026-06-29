@@ -1,25 +1,40 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { getDictionary } from "@/lib/i18n";
 
-/// 아직 빌드되지 않은 내부 라우트(헤더 nav: packages/faq/pricing/status 등)에 대한 브랜드 플레이스홀더.
-/// 실제 페이지가 추가되면(#67·#68) 그 라우트 파일이 이 catch-all보다 우선하므로 자연히 대체된다.
-/// [locale] 레이아웃의 공통 크롬(헤더/푸터) 안에서 렌더되어 raw 404 대신 일관된 "준비 중" 화면을 보인다.
-export default function ComingSoon() {
+/// 헤더 nav가 노출하지만 아직 페이지가 없는 **알려진** 향후 라우트만 "준비 중"(200)으로 보인다.
+/// 실제 페이지가 추가되면(#67·#68) 그 라우트 파일이 이 catch-all보다 우선한다.
+const KNOWN_ROUTES = new Set(["packages", "faq", "pricing", "status"]);
+
+/// 미빌드 nav 라우트용 브랜드 플레이스홀더. 그 외(오타·깊은 경로 등 미지 URL)는 진짜 404로 보내
+/// 끊긴 링크를 가리거나 크롤러에 200을 주지 않는다. 문안은 현재 로케일로 번역된다.
+export default async function ComingSoon({
+  params,
+}: {
+  params: Promise<{ locale: string; slug: string[] }>;
+}) {
+  const { locale, slug } = await params;
+  if (slug.length !== 1 || !KNOWN_ROUTES.has(slug[0])) {
+    notFound();
+  }
+  const t = getDictionary(locale);
+
   return (
     <main className="mx-auto flex max-w-6xl flex-col items-start gap-5 px-6 py-24 sm:py-32">
       <span className="text-2xs font-semibold uppercase tracking-wider text-accent">
-        준비 중
+        {t.comingSoon.eyebrow}
       </span>
       <h1 className="text-4xl font-extrabold tracking-tight text-ink">
-        곧 제공됩니다
+        {t.comingSoon.title}
       </h1>
       <p className="max-w-xl text-md leading-relaxed text-ink-2">
-        이 페이지는 현재 준비 중입니다. 다음 업데이트에서 제공될 예정입니다.
+        {t.comingSoon.body}
       </p>
       <Link
-        href="/"
+        href={`/${locale}`}
         className="rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
       >
-        홈으로 돌아가기
+        {t.comingSoon.home}
       </Link>
     </main>
   );
