@@ -13,6 +13,7 @@ export function CodeBlock({
   copyLabel = "복사",
   copiedLabel = "복사됨",
   failedLabel = "복사 실패",
+  regionLabel = "코드",
   className = "",
 }: {
   code: string;
@@ -21,6 +22,8 @@ export function CodeBlock({
   copyLabel?: string;
   copiedLabel?: string;
   failedLabel?: string;
+  /** 스크롤 가능한 코드 영역의 접근 가능한 이름(스크린리더용). */
+  regionLabel?: string;
   className?: string;
 }) {
   const [state, setState] = useState<CopyState>("idle");
@@ -70,7 +73,13 @@ export function CodeBlock({
           {label}
         </button>
       </div>
-      <pre className="overflow-x-auto px-4 py-3">
+      {/* 가로 스크롤 컨테이너는 키보드로도 조작 가능해야 한다(WCAG 2.1.1, axe: scrollable-region-focusable). */}
+      <pre
+        tabIndex={0}
+        role="region"
+        aria-label={language ? `${regionLabel} (${language})` : regionLabel}
+        className="overflow-x-auto px-4 py-3"
+      >
         <code className="font-mono text-sm leading-relaxed text-ink">
           {code}
         </code>

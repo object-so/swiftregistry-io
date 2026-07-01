@@ -38,6 +38,8 @@ jobs:
               - '.github/workflows/ci.yml'
             web:
               - 'web/**'
+              # OpenAPI 계약 변경은 생성 타입(web/lib/api)과의 drift 체크를 위해 web 잡을 돌린다.
+              - 'contracts/openapi/**'
               - '.github/workflows/ci.yml'
             mcp:
               - 'mcp/**'
@@ -133,6 +135,13 @@ jobs:
           pnpm --dir web run --if-present lint
           pnpm --dir web run build
           pnpm --dir web run --if-present test
+      - name: OpenAPI 생성 타입 drift 체크
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          # 계약(contracts/openapi)과 커밋된 생성 타입(web/lib/api)이 어긋나면 실패 —
+          # 계약만 바꾸고 재생성(gen:api)을 잊는 PR을 막는다.
+          pnpm --dir web run --if-present gen:api
+          git diff --exit-code -- web/lib/api/management.ts web/lib/api/registry.ts
 
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   mcp:

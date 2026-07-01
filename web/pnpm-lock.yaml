@@ -11,6 +11,9 @@ importers:
       next:
         specifier: ^15.1.7
         version: 15.5.19(@babel/core@7.29.7)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      openapi-fetch:
+        specifier: ^0.17.0
+        version: 0.17.0
       react:
         specifier: ^19.0.0
         version: 19.2.7
@@ -45,9 +48,6 @@ importers:
       jsdom:
         specifier: '27'
         version: 27.4.0
-      openapi-fetch:
-        specifier: '0'
-        version: 0.17.0
       openapi-typescript:
         specifier: '7'
         version: 7.13.0(typescript@5.9.3)

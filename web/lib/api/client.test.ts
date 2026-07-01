@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, unwrap } from "./client";
+import { ApiError, resolveBaseUrl, unwrap } from "./client";
+
+describe("resolveBaseUrl", () => {
+  it("끝 슬래시를 제거한다(이중 슬래시 URL 방지)", () => {
+    expect(resolveBaseUrl("X", "https://app.example.com/")).toBe(
+      "https://app.example.com",
+    );
+    expect(resolveBaseUrl("X", "https://app.example.com//")).toBe(
+      "https://app.example.com",
+    );
+  });
+
+  it("미설정이면 죽은 상대 URL 대신 명확한 에러를 던진다", () => {
+    // 빈 baseUrl의 상대 경로는 서버 컨텍스트에서 TypeError 크래시, 브라우저에선 404 HTML — 조용한 실패 금지.
+    expect(() => resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", undefined)).toThrow(
+      /NEXT_PUBLIC_APP_BASE_URL/,
+    );
+    expect(() => resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", "")).toThrow();
+  });
+});
 
 describe("unwrap", () => {
   it("성공 응답이면 data를 반환한다", async () => {

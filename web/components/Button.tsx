@@ -1,3 +1,7 @@
+"use client";
+
+// 계약에 onClick 등 이벤트 핸들러가 포함되므로 클라이언트 컴포넌트다 — 서버 컴포넌트 페이지가
+// 핸들러와 함께 렌더해도 RSC 직렬화 에러가 나지 않는다. 정적 링크 CTA는 <a>/<Link>를 그대로 쓴다.
 import type { ButtonHTMLAttributes } from "react";
 
 const VARIANT_CLASS = {

@@ -25,6 +25,12 @@ describe("CodeBlock", () => {
     expect(screen.getByText("bash")).toBeInTheDocument();
   });
 
+  it("가로 스크롤 코드 영역이 키보드로 포커스 가능하고 접근 가능한 이름을 가진다", () => {
+    render(<CodeBlock code={CODE} language="bash" />);
+    const region = screen.getByRole("region", { name: "코드 (bash)" });
+    expect(region).toHaveAttribute("tabindex", "0");
+  });
+
   it("복사 버튼이 코드를 클립보드에 쓰고 피드백 후 2초 뒤 원복한다", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     stubClipboard(writeText);
