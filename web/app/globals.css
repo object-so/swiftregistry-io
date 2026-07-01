@@ -47,11 +47,6 @@
   --color-accent-hover: #ff6a4d;
   --color-on-accent: #ffffff;
 
-  /* ---------- Status (Object DS hues) ---------- */
-  --color-success: #40c057;
-  --color-warning: #fab005;
-  --color-error: #fa5252;
-  --color-info: #4dabf7;
 }
 
 /* 표면·텍스트·보더 — @theme inline 으로 유틸리티가 런타임 변수를 직접 가리키게 한다
@@ -65,6 +60,11 @@
   --color-ink-3: var(--ink-3);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
+  /* status도 테마별 — 텍스트로 쓰일 때 두 테마 모두 WCAG 4.5:1을 만족해야 한다. */
+  --color-success: var(--status-success);
+  --color-warning: var(--status-warning);
+  --color-error: var(--status-error);
+  --color-info: var(--status-info);
 }
 
 /* ---------- 테마: 다크 기본 ---------- */
@@ -74,9 +74,15 @@
   --elevated: #161c27;
   --ink: #eaedf3;
   --ink-2: #a4adbc;
-  --ink-3: #6b7585;
+  /* ink-3: 정보성 보조 텍스트로 쓰이므로 surface 위 4.5:1 이상(#7d8798 ≈ 5.1:1). */
+  --ink-3: #7d8798;
   --line: #222936;
   --line-strong: #2e3646;
+  /* Object DS status hue — 다크 surface 위 5.6~9.9:1로 텍스트 사용 가능. */
+  --status-success: #40c057;
+  --status-warning: #fab005;
+  --status-error: #fa5252;
+  --status-info: #4dabf7;
   color-scheme: dark;
 }
 
@@ -87,9 +93,14 @@
   --elevated: #ffffff;
   --ink: #212529;
   --ink-2: #495057;
-  --ink-3: #868e96;
+  --ink-3: #5f6b7a;
   --line: #dee2e6;
   --line-strong: #ced4da;
+  /* 라이트 표면에서는 동일 hue의 진한 변형이 필요(#f8f9fa 위 4.5:1 이상). */
+  --status-success: #1a7f37;
+  --status-warning: #9a6700;
+  --status-error: #cf222e;
+  --status-info: #0969da;
   color-scheme: light;
 }
 

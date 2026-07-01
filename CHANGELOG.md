@@ -12,6 +12,10 @@
   디자인 토큰을 **다크 기본 + Swift 오렌지(#F05138)**로 이식(타입 스케일·gray 중립·status·라운드/보더), Pretendard
   Std 9웨이트 self-host(woff2), 다크/라이트 테마 토글(시스템 감지·FOUC 방지), i18n `ko`/`en`/`ja` 라우팅·언어 토글,
   그리고 모든 페이지 공통 크롬(헤더: 로고·네비·언어/테마 토글·로그인/시작하기, 푸터)을 추가합니다.
+- **웹 API 클라이언트·재사용 컴포넌트** (#66): `contracts/openapi`에서 생성한 OpenAPI 타입 클라이언트
+  (`openapi-typescript`/`openapi-fetch` — management=app 호스트, registry=registry 호스트, 로케일 헤더·에러 래퍼)와
+  교체 가능한 모킹 경계, 그리고 핵심 재사용 컴포넌트(클립보드 복사 코드블록·메트릭 카드·status 배지·버튼·카드)를
+  Object DS 토큰으로 추가합니다. vitest+Testing Library 컴포넌트 테스트가 CI `web` 잡에서 실행됩니다.
 
 ## [0.6.0] - 2026-06-29
 
