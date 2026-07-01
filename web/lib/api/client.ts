@@ -62,7 +62,8 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly body: unknown,
   ) {
-    super(`Registry API 오류 (HTTP ${status})`);
+    // management/registry 두 클라이언트가 공용하므로 특정 API 이름을 박지 않는다.
+    super(`API 요청 실패 (HTTP ${status})`);
     this.name = "ApiError";
   }
 }
