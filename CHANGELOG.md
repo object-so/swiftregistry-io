@@ -8,6 +8,12 @@
 ## [Unreleased]
 
 ### Added
+- **미러 프로필 CRUD·no-github-required 진단 리포트 API** (#74): 조직 미러 프로필을 테넌트 스코프 리소스로
+  노출합니다 — `POST/GET /api/orgs/:id/mirrors`, `PATCH/DELETE /api/orgs/:id/mirrors/:mirrorId`(쓰기 owner·
+  읽기 멤버, 인가는 스토어가 권위적 DB 읽기로 강제·비인가/cross-tenant는 `404`, 이름 중복 `409`, upstream URL
+  검증 실패 `422`, 생성/수정/삭제 감사). 그리고 `POST /api/orgs/:id/mirror-report` — 제출된 의존성 URL 그래프를
+  레지스트리 미러(`RepositoryMapping`)로 해소해 #72 엔진으로 위반/pass 리포트를 반환합니다(무효 URL은 별도 보고·
+  pass를 막음). OpenAPI 계약(`management-v1.yaml`)과 생성 클라이언트(`management.ts`)에 반영했습니다.
 - **미러 진단 도메인(Phase 7 토대)** (#72): `RegistryCore`에 "Mirror & no-GitHub-required" 순수 도메인을
   도입합니다 — 공개 소스 호스트 판정(`PublicSourceHosts`; `github.com` 핵심 + gitlab/bitbucket/codeberg/
   sourceforge, 서브도메인 포함), 외부 URL→레지스트리 scope·name 미러 매핑 규칙(`MirrorMapping`/`MirrorMap`,

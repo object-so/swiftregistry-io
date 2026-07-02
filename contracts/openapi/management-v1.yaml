@@ -230,6 +230,96 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/mirrors:
+    post:
+      tags: [organizations]
+      operationId: createOrgMirror
+      summary: 미러 프로필 생성(owner 전용)
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/OrgID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateMirrorRequest" } } }
+      responses:
+        "201":
+          description: 생성된 미러.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Mirror" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: 이미 사용 중인 미러 이름.
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+    get:
+      tags: [organizations]
+      operationId: listOrgMirrors
+      summary: 미러 프로필 목록(멤버)
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/OrgID" }]
+      responses:
+        "200":
+          description: 미러 목록.
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Mirror" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/mirrors/{mirrorId}:
+    patch:
+      tags: [organizations]
+      operationId: updateOrgMirror
+      summary: 미러 upstream 갱신(owner 전용)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+        - { name: mirrorId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/UpdateMirrorRequest" } } }
+      responses:
+        "200":
+          description: 갱신된 미러.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Mirror" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+    delete:
+      tags: [organizations]
+      operationId: deleteOrgMirror
+      summary: 미러 삭제(owner 전용)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+        - { name: mirrorId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: 삭제됨. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/mirror-report:
+    post:
+      tags: [organizations]
+      operationId: orgMirrorReport
+      summary: no-github-required 진단 리포트(멤버)
+      description: 제출된 의존성 URL 그래프를 레지스트리 미러로 해소해 위반/pass 리포트를 반환한다.
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/OrgID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/MirrorReportRequest" } } }
+      responses:
+        "200":
+          description: 진단 리포트.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MirrorReport" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
   /api/orgs/{id}/members:
     post:
       tags: [organizations]
@@ -562,6 +652,52 @@ components:
         ip: { type: [string, "null"] }
         createdAt: { type: [string, "null"], format: date-time }
       required: [id, action, subject]
+
+    # ---- mirrors (Phase 7 · #74)
+    CreateMirrorRequest:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [git, registry] }
+        upstreamURL: { type: string, description: "upstream 미러 엔드포인트(자격증명·query/fragment 불가)." }
+      required: [name, kind, upstreamURL]
+    UpdateMirrorRequest:
+      type: object
+      properties:
+        upstreamURL: { type: string }
+      required: [upstreamURL]
+    Mirror:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        organizationID: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, enum: [git, registry] }
+        upstreamURL: { type: string }
+        createdAt: { type: [string, "null"], format: date-time }
+      required: [id, organizationID, name, kind, upstreamURL]
+    MirrorReportRequest:
+      type: object
+      properties:
+        dependencies: { type: array, items: { type: string }, description: "의존성 저장소 URL(임의 표기 — 서버가 정규화)." }
+      required: [dependencies]
+    MirrorReportItem:
+      type: object
+      properties:
+        repositoryURL: { type: string, description: "정규형." }
+        status: { type: string, enum: [not_public, resolved, registry_miss], description: "#72 DependencyMirrorStatus." }
+        resolvedScope: { type: [string, "null"] }
+        resolvedName: { type: [string, "null"] }
+      required: [repositoryURL, status]
+    MirrorReport:
+      type: object
+      description: "no-github-required 진단 리포트. pass는 위반 0 **및** 무효 URL 0일 때만 참(보수적)."
+      properties:
+        dependencies: { type: array, items: { $ref: "#/components/schemas/MirrorReportItem" } }
+        violationCount: { type: integer }
+        pass: { type: boolean }
+        invalidURLs: { type: array, items: { type: string } }
+      required: [dependencies, violationCount, pass, invalidURLs]
 
     # ---- tokens
     CreateTokenRequest:
