@@ -7,6 +7,15 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-07-02
+
+**Phase 6 — Web public site & dashboard MVP.** swiftregistry.io 공개 사이트와 대시보드의 UI MVP를
+Next.js(App Router)+TypeScript+Tailwind v4 위에 Object DS(다크 기본·Swift 오렌지)로 구축합니다. 공개
+마케팅·패키지 탐색·시스템 상태·인증 대시보드(조직/토큰/결제/조직 생성)를 `ko`/`en`/`ja` 3로케일로 제공하고,
+공개 호스트와 앱(인증) 호스트를 분리합니다. 카탈로그·status·대시보드 데이터는 registry-read(SE-0292)에 해당
+API가 없어 모킹 경계(`lib/api`)로 제공하며 실연동 지점을 명시합니다. Playwright E2E가 수용 플로우와
+테마·로케일·a11y 회귀를 CI에서 검증합니다.
+
 ### Added
 - **웹 토대** (#65): 공개 사이트/대시보드용 Next.js(App Router)+TypeScript+Tailwind v4 스캐폴드 위에 Object DS
   디자인 토큰을 **다크 기본 + Swift 오렌지(#F05138)**로 이식(타입 스케일·gray 중립·status·라운드/보더), Pretendard
@@ -28,6 +37,9 @@
   scope 점유 → CLI 발행 안내)을 `ko`/`en`/`ja`로 추가합니다. UI 전용이며 인증/도메인 데이터는 모킹
   어댑터로 제공(목업 배너 명시), 실연동은 `lib/api` 경계에서 교체합니다. 모든 라우트가 실재하게 되어 임시
   "준비 중" catch-all은 제거했습니다.
+- **E2E 수용 검증** (#70): Playwright로 Phase 6 수용 플로우(가입→로그인→조직·scope 생성→릴리스 확인→설정 명령
+  복사→대시보드 메트릭)와 테마 토글·로케일 전환·기본 a11y 스모크를 결정적(mock)으로 검증하고, CI `web` 잡에
+  연계합니다.
 
 ## [0.6.0] - 2026-06-29
 
