@@ -1,0 +1,159 @@
+import Foundation
+import Vapor
+import RegistryCore
+
+/// 조직 미러 프로필 CRUD(`/api/orgs/:id/mirrors`, #74). 세션 인증. 인가(쓰기=owner·읽기=멤버)는 스토어가
+/// 트랜잭션 내 권위적 DB 읽기로 강제한다 — 컨트롤러는 caller 신원만 전달하고 결과 오류를 problem+json으로 매핑한다.
+/// cross-tenant/비인가는 404로 흡수(존재/역할 oracle 방지). 403은 쓰지 않는다. (진단 리포트 엔드포인트는 후속 커밋.)
+struct MirrorController: RouteCollection {
+    func boot(routes: any RoutesBuilder) throws {
+        let mirrors = routes.grouped(SessionGuard()).grouped("api", "orgs", ":id", "mirrors")
+        mirrors.post(use: create)                    // POST   /api/orgs/:id/mirrors            201 (owner)
+        mirrors.get(use: list)                       // GET    /api/orgs/:id/mirrors            200 (멤버)
+        mirrors.patch(":mirrorId", use: update)      // PATCH  /api/orgs/:id/mirrors/:mirrorId  200 (owner)
+        mirrors.delete(":mirrorId", use: remove)     // DELETE /api/orgs/:id/mirrors/:mirrorId  204 (owner)
+    }
+
+    func create(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        try AuthController.requireJSON(req)
+        let actor = try OrgController.actor(req)
+        let store = try Self.store(req)
+        let orgID = try OrgController.uuidParam(req, "id")
+        let body: CreateMirrorRequest
+        do { body = try req.content.decode(CreateMirrorRequest.self) }
+        catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
+        guard let kind = MirrorKind(rawValue: body.kind) else {
+            throw RegistryAbort(.unprocessableEntity(detail: "알 수 없는 미러 종류: '\(body.kind)'(git|registry).", instance: path))
+        }
+        do {
+            let summary = try await store.createMirror(org: orgID, caller: actor.userID,
+                                                       name: body.name, kind: kind, upstreamURL: body.upstreamURL)
+            let response = Response(status: .created)
+            try response.content.encode(MirrorResponse(summary))
+            await req.audit(action: "mirror.created", subject: summary.name, detail: "kind=\(kind.rawValue)",
+                            organizationID: orgID, organizationLabel: OrgController.orgLabel(actor, orgID),
+                            actorUserID: actor.userID, actorLabel: actor.email)
+            return response
+        } catch let error as MirrorStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
+    func list(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        let actor = try OrgController.actor(req)
+        let store = try Self.store(req)
+        let orgID = try OrgController.uuidParam(req, "id")
+        do {
+            let mirrors = try await store.listMirrors(org: orgID, caller: actor.userID)
+            let response = Response(status: .ok)
+            try response.content.encode(mirrors.map(MirrorItem.init(_:)))
+            return response
+        } catch let error as MirrorStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
+    func update(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        try AuthController.requireJSON(req)
+        let actor = try OrgController.actor(req)
+        let store = try Self.store(req)
+        let orgID = try OrgController.uuidParam(req, "id")
+        let mirrorID = try OrgController.uuidParam(req, "mirrorId")
+        let body: UpdateMirrorRequest
+        do { body = try req.content.decode(UpdateMirrorRequest.self) }
+        catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
+        do {
+            let summary = try await store.updateMirror(org: orgID, caller: actor.userID,
+                                                       mirrorID: mirrorID, upstreamURL: body.upstreamURL)
+            let response = Response(status: .ok)
+            try response.content.encode(MirrorResponse(summary))
+            await req.audit(action: "mirror.updated", subject: summary.name,
+                            organizationID: orgID, organizationLabel: OrgController.orgLabel(actor, orgID),
+                            actorUserID: actor.userID, actorLabel: actor.email)
+            return response
+        } catch let error as MirrorStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
+    func remove(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        let actor = try OrgController.actor(req)
+        let store = try Self.store(req)
+        let orgID = try OrgController.uuidParam(req, "id")
+        let mirrorID = try OrgController.uuidParam(req, "mirrorId")
+        do {
+            try await store.deleteMirror(org: orgID, caller: actor.userID, mirrorID: mirrorID)
+            await req.audit(action: "mirror.deleted", subject: mirrorID.uuidString,
+                            organizationID: orgID, organizationLabel: OrgController.orgLabel(actor, orgID),
+                            actorUserID: actor.userID, actorLabel: actor.email)
+            return Response(status: .noContent)
+        } catch let error as MirrorStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
+    // MARK: - helpers
+
+    static func store(_ req: Request) throws -> any MirrorManaging {
+        guard let store = req.mirrorStore else {
+            req.logger.error("미러 스토어가 구성되지 않았습니다.")
+            throw RegistryAbort(.internalServerError(instance: req.url.path))
+        }
+        return store
+    }
+
+    static func problem(for error: MirrorStoreError, instance: String) -> RegistryProblem {
+        switch error {
+        case .notFound:
+            return .notFound(detail: "미러를 찾을 수 없습니다.", instance: instance)
+        case .nameTaken:
+            return .conflict(detail: "이미 사용 중인 미러 이름입니다.", instance: instance)
+        case .invalidUpstream:
+            return .unprocessableEntity(detail: "upstream URL 형식이 올바르지 않습니다(자격증명·부적합 스킴·query/fragment 불가).", instance: instance)
+        }
+    }
+}
+
+// MARK: - DTOs
+
+struct CreateMirrorRequest: Content {
+    let name: String
+    let kind: String
+    let upstreamURL: String
+}
+
+struct UpdateMirrorRequest: Content {
+    let upstreamURL: String
+}
+
+struct MirrorResponse: Content {
+    let id: UUID
+    let organizationID: UUID
+    let name: String
+    let kind: String
+    let upstreamURL: String
+    let createdAt: String?
+
+    init(_ s: MirrorSummary) {
+        self.id = s.id; self.organizationID = s.organizationID; self.name = s.name
+        self.kind = s.kind.rawValue; self.upstreamURL = s.upstreamURL
+        self.createdAt = TokenController.iso8601(s.createdAt)
+    }
+}
+
+struct MirrorItem: Content {
+    let id: UUID
+    let name: String
+    let kind: String
+    let upstreamURL: String
+    let createdAt: String?
+
+    init(_ s: MirrorSummary) {
+        self.id = s.id; self.name = s.name; self.kind = s.kind.rawValue
+        self.upstreamURL = s.upstreamURL; self.createdAt = TokenController.iso8601(s.createdAt)
+    }
+}
