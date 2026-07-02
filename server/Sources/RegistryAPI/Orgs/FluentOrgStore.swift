@@ -138,22 +138,28 @@ struct FluentOrgStore: OrgManaging {
             .first() != nil
         else { throw OrgStoreError.notFound }
 
-        // page/perPage는 컨트롤러에서 정규화되나 스토어에서도 방어적으로 클램프한다(직접 호출·잘못된 값 대비).
-        let safePage = max(page, 1)
-        let safePerPage = min(max(perPage, 1), 100)
-        let offset = (safePage - 1) * safePerPage
-
+        let (offset, limit) = Self.auditPageBounds(page: page, perPage: perPage)
         var query = AuditEvent.query(on: database).filter(\.$organization.$id == org)
         if let action, !action.isEmpty { query = query.filter(\.$action == action) }
         let events = try await query
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)   // createdAt 동률에도 결정적 총순서 — 페이지 경계에서 중복/누락 방지.
-            .range(offset ..< (offset + safePerPage))
+            .range(offset ..< (offset + limit))
             .all()
         return try events.map { event in
             AuditSummary(id: try event.requireID(), action: event.action, subject: event.subject,
                          actorLabel: event.actorLabel, detail: event.detail, ip: event.ip, createdAt: event.createdAt)
         }
+    }
+
+    /// page/perPage를 안전 범위로 정규화하고 (offset, limit)을 계산한다. **page 상한(100만)으로 offset 오버플로우
+    /// (Swift 정수 오버플로우는 런타임 트랩→프로세스 중단, Codex #215 P1)를 막는다** — 100만 페이지 × ≤100 = 1e8로
+    /// 유한하며, 실 감사 테이블은 이 깊이에 도달하지 않는다(그 전에 action 필터/기간으로 좁힌다). 순수 함수(DB 불필요)
+    /// 라 단위 테스트로 회귀를 고정한다. ponytail: page 상한 100만, 그 이상 필요하면 keyset 페이지네이션으로.
+    static func auditPageBounds(page: Int, perPage: Int) -> (offset: Int, limit: Int) {
+        let safePerPage = min(max(perPage, 1), 100)
+        let safePage = min(max(page, 1), 1_000_000)
+        return ((safePage - 1) * safePerPage, safePerPage)
     }
 
     private static func authorizeOwnerLocked(_ tx: any Database, org: UUID, caller: UUID) async throws -> Int {

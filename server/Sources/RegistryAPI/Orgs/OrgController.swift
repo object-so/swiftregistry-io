@@ -88,6 +88,9 @@ struct OrgController: RouteCollection {
                                                          action: action, page: page, perPage: perPage)
             let response = Response(status: .ok)
             try response.content.encode(events.map(AuditItem.init(_:)))
+            // 감사 응답은 owner 전용 민감 데이터(actor 라벨·detail·IP) → 세션 쿠키 대시보드에서 로그아웃/권한상실 후
+            // 브라우저·공유 캐시에 남지 않도록 no-store(민감 인증 응답 규약 — AuthController/ReadCachePolicy와 동일).
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))

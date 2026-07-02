@@ -191,7 +191,7 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 18)
+        #expect(names.count == 19)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
         #expect(index("CreateOrganization") < index("CreateMembership"))
@@ -207,6 +207,8 @@ struct EntityTests {
         #expect(index("CreateUser") < index("AddPasswordHashToUser"))
         #expect(index("CreateToken") < index("AddTokenUsageColumns"))
         #expect(index("CreateAuditEvent") < index("AddAuditEventIP"))
+        // audit_events 조회 인덱스(#183)는 테이블 생성 뒤에 온다.
+        #expect(index("CreateAuditEvent") < index("AddAuditEventOrgCreatedIndex"))
         // packages.visibility 추가 컬럼(#50)은 CreatePackage 뒤에 와야 한다(백필·DEFAULT가 테이블 실재 전제).
         #expect(index("CreatePackage") < index("AddPackageVisibility"))
         // tokens.scopes CHECK 확장은 CreateToken이 만든 제약을 drop+재정의하므로 그 뒤에 와야 한다.

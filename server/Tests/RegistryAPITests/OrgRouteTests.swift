@@ -375,8 +375,25 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertTrue(res.body.string.contains("org.member.added"))
+                // 감사 응답은 민감(actor·IP) → 캐시 금지(Codex #215 F4).
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             })
         }
+    }
+
+    func testAuditPageBoundsClampToPreventIntegerOverflow() {
+        // Codex #215 F1(P1): page 상한이 없으면 (page-1)*perPage가 Int.max에서 오버플로우→런타임 트랩→서버 중단.
+        // 순수 함수라 DB 없이 회귀를 고정한다.
+        let huge = FluentOrgStore.auditPageBounds(page: Int.max, perPage: 100)
+        XCTAssertEqual(huge.limit, 100)
+        XCTAssertGreaterThanOrEqual(huge.offset, 0, "오버플로우/음수 없음")
+        XCTAssertLessThanOrEqual(huge.offset, 1_000_000 * 100, "page 상한으로 유한")
+        // 정상/경계 케이스
+        XCTAssertEqual(FluentOrgStore.auditPageBounds(page: 2, perPage: 10).offset, 10)
+        let clampedLow = FluentOrgStore.auditPageBounds(page: 0, perPage: 0)
+        XCTAssertEqual(clampedLow.offset, 0)
+        XCTAssertEqual(clampedLow.limit, 1, "perPage 최소 1")
+        XCTAssertEqual(FluentOrgStore.auditPageBounds(page: -5, perPage: 999).limit, 100, "perPage 상한 100")
     }
 
     func testListAuditNonOwnerReturns404() async throws {
