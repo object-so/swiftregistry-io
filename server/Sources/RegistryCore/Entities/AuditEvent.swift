@@ -164,3 +164,26 @@ public struct CreateAuditEvent: AsyncMigration {
         try await database.schema(AuditEvent.schema).delete()
     }
 }
+
+
+/// `audit_events`에 org 감사 조회(`GET /api/orgs/:id/audit`, #183)의 접근 패턴을 지원하는 복합 인덱스를 더한다.
+/// 쿼리는 `organization_id` 필터 + `created_at DESC, id DESC` 정렬이라, append-only·전 org 공유 테이블이 커지면
+/// 인덱스 없이는 스캔+정렬로 저하된다. 기존 `CreateAuditEvent`를 건드리지 않고 별도 마이그레이션으로 더한다(멱등).
+/// ponytail: 단일 복합 인덱스 `(organization_id, created_at DESC, id DESC)`. action 필터는 org 프리픽스로 좁힌 뒤
+/// 인라인 필터(대부분 org별 이벤트 수가 작아 충분) — action 필터가 실측 핫하면 `(org, action, created_at, id)` 추가.
+public struct AddAuditEventOrgCreatedIndex: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        guard let sql = database as? any SQLDatabase else { return }
+        try await sql.raw("""
+            CREATE INDEX IF NOT EXISTS idx_audit_events_org_created
+            ON audit_events (organization_id, created_at DESC, id DESC)
+            """).run()
+    }
+
+    public func revert(on database: any Database) async throws {
+        guard let sql = database as? any SQLDatabase else { return }
+        try await sql.raw("DROP INDEX IF EXISTS idx_audit_events_org_created").run()
+    }
+}

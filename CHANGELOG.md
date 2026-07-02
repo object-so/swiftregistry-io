@@ -14,6 +14,11 @@
   logout은 파일 없으면 no-op). `--swiftpm-config` 경로 옵션을 추가했습니다. 이로써 `swift package-registry set`으로만
   구성한 레지스트리도 SwiftPM이 Bearer 토큰을 전송해 401 없이 resolve됩니다(기존 안내 경고 대체). 토큰 평문은 여전히
   registries.json에 쓰지 않습니다(netrc/keychain 전담) — `type`은 비밀이 아닌 인증방식 선언일 뿐입니다.
+- **조직 감사 조회 엔드포인트** (#183): `GET /api/orgs/:id/audit` — 조직 owner가 자기 조직의 감사 이벤트를
+  최신순으로 조회합니다(세션 인증). **owner 전용**이며 비-owner·비-멤버·cross-tenant·미지 org는 모두 `404`로
+  흡수합니다(존재/역할 oracle 방지, `403` 미사용 — 기존 org 라우트와 동일 규약). 페이지네이션(`page` 1-base·
+  `perPage` 1…100 클램프)과 선택 `action` 필터를 지원하고, 응답은 비밀을 담지 않습니다(`AuditEvent` 기록
+  단계 보장). owner 인가는 스토어가 권위적 DB 읽기로 강제합니다.
 
 ### Changed
 - **프로덕션 web 이미지 슬리밍** (#201): Next `output: "standalone"`로 전환해 런타임 이미지에서

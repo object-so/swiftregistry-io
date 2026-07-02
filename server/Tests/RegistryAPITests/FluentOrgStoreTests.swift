@@ -277,4 +277,81 @@ final class FluentOrgStoreTests: XCTestCase {
             XCTAssertEqual(finalOwners, 1, "최종 owner 1명 유지(0명 방지)")
         }
     }
+
+    // MARK: - listAuditEvents (org 감사 조회 · owner 전용)
+
+    /// 감사 이벤트를 org에 직접 심는다(라벨-with-FK 불변식 충족). createdAt은 @Timestamp(on: .create)로 자동 설정.
+    private func seedAudit(_ app: Application, org: UUID, slug: String, action: String, subject: String) async throws {
+        try await AuditEvent(organizationID: org, organizationLabel: slug, action: action, subject: subject).create(on: app.db)
+    }
+
+    func testListAuditEventsOwnerSeesOrgEvents() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            for i in 0..<3 { try await self.seedAudit(app, org: org, slug: "acme", action: "org.member.added", subject: "s\(i)") }
+            let store = FluentOrgStore(database: app.db)
+            let events = try await store.listAuditEvents(org: org, caller: owner, action: nil, page: 1, perPage: 50)
+            XCTAssertEqual(events.count, 3)
+            XCTAssertTrue(events.allSatisfy { $0.action == "org.member.added" })
+        }
+    }
+
+    func testListAuditEventsPaginatesWithoutOverlap() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            for i in 0..<3 { try await self.seedAudit(app, org: org, slug: "acme", action: "a", subject: "s\(i)") }
+            let store = FluentOrgStore(database: app.db)
+            let page1 = try await store.listAuditEvents(org: org, caller: owner, action: nil, page: 1, perPage: 2)
+            let page2 = try await store.listAuditEvents(org: org, caller: owner, action: nil, page: 2, perPage: 2)
+            XCTAssertEqual(page1.count, 2)
+            XCTAssertEqual(page2.count, 1)
+            // 결정적 총순서(createdAt desc, id desc)로 페이지 간 중복/누락이 없어야 한다.
+            let ids = Set(page1.map(\.id)).union(page2.map(\.id))
+            XCTAssertEqual(ids.count, 3, "페이지 간 중복/누락 없음")
+        }
+    }
+
+    func testListAuditEventsFiltersByAction() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            try await self.seedAudit(app, org: org, slug: "acme", action: "org.member.added", subject: "s1")
+            try await self.seedAudit(app, org: org, slug: "acme", action: "org.member.removed", subject: "s2")
+            let store = FluentOrgStore(database: app.db)
+            let filtered = try await store.listAuditEvents(org: org, caller: owner, action: "org.member.added", page: 1, perPage: 50)
+            XCTAssertEqual(filtered.count, 1)
+            XCTAssertEqual(filtered.first?.action, "org.member.added")
+        }
+    }
+
+    func testListAuditEventsNonOwnerMemberReturnsNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let member = try await self.seedUser(app, "m@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [member])
+            try await self.seedAudit(app, org: org, slug: "acme", action: "a", subject: "s")
+            let store = FluentOrgStore(database: app.db)
+            // 멤버(비-owner)는 감사 로그를 볼 수 없다 — notFound(역할 oracle 없음).
+            await XCTAssertThrowsErrorAsync(try await store.listAuditEvents(org: org, caller: member, action: nil, page: 1, perPage: 50)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    func testListAuditEventsCrossTenantReturnsNotFound() async throws {
+        try await withDB { app in
+            let ownerA = try await self.seedUser(app, "a@example.com")
+            let ownerB = try await self.seedUser(app, "b@example.com")
+            _ = try await self.seedOrg(app, slug: "orga", owners: [ownerA])
+            let orgB = try await self.seedOrg(app, slug: "orgb", owners: [ownerB])
+            try await self.seedAudit(app, org: orgB, slug: "orgb", action: "a", subject: "s")
+            let store = FluentOrgStore(database: app.db)
+            // ownerA가 orgB 감사를 조회하려 하면 orgB owner가 아니라 notFound(cross-tenant 격리).
+            await XCTAssertThrowsErrorAsync(try await store.listAuditEvents(org: orgB, caller: ownerA, action: nil, page: 1, perPage: 50)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
 }

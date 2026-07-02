@@ -119,6 +119,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 조직 감사 이벤트 조회(owner 전용)
+         * @description 조직의 감사 이벤트를 최신순으로 조회한다. **owner만** 가능하며 비-owner/비-멤버/cross-tenant는 404(역할/존재 oracle 방지). `page`(1-base)·`perPage`(1…100)로 페이지네이션하고 `action`으로 필터할 수 있다. 응답은 민감 데이터(actor 라벨·detail·IP)를 담아 `Cache-Control: private, no-store`로 반환한다.
+         */
+        get: operations["listOrgAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/members": {
         parameters: {
             query?: never;
@@ -298,6 +318,21 @@ export interface components {
         };
         Scope: {
             name: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+        };
+        /** @description 조직 감사 이벤트(비밀 미포함 — detail/ip에도 시크릿 없음). */
+        AuditEvent: {
+            /** Format: uuid */
+            id: string;
+            /** @description 동작(예: org.member.added). */
+            action: string;
+            /** @description 대상 식별자. */
+            subject: string;
+            /** @description 행위자 라벨(예: 이메일). */
+            actorLabel?: string | null;
+            detail?: string | null;
+            ip?: string | null;
             /** Format: date-time */
             createdAt?: string | null;
         };
@@ -598,6 +633,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Scope"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listOrgAudit: {
+        parameters: {
+            query?: {
+                page?: number;
+                perPage?: number;
+                /** @description 이 action만 필터(예: org.member.added). */
+                action?: string;
+            };
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 조직 감사 이벤트 목록(최신순). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEvent"][];
                 };
             };
             400: components["responses"]["BadRequest"];

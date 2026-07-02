@@ -28,6 +28,8 @@ public enum RegistryPersistence {
             WidenTokenScopeCheck(),
             // 대시보드 로그인 세션(users를 FK 참조하므로 CreateUser 뒤).
             CreateSession(),
+            // #183: org 감사 조회 인덱스(audit_events 존재 후 — 인덱스 추가만이라 순서 무관, 끝에 append).
+            AddAuditEventOrgCreatedIndex(),
         ]
     }
 }

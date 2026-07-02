@@ -12,6 +12,7 @@ struct OrgController: RouteCollection {
         orgs.post(use: create)                                 // POST   /api/orgs                  201
         orgs.get(use: listMine)                                // GET    /api/orgs                  200
         orgs.get(":id", "scopes", use: listScopes)             // GET    /api/orgs/:id/scopes       200
+        orgs.get(":id", "audit", use: listAudit)               // GET    /api/orgs/:id/audit        200 (owner 전용)
         orgs.post(":id", "members", use: addMember)            // POST   /api/orgs/:id/members      201
         orgs.delete(":id", "members", ":userId", use: removeMember)  // DELETE …/members/:userId    204
         orgs.patch(":id", "members", ":userId", use: changeRole)     // PATCH  …/members/:userId     200
@@ -65,6 +66,31 @@ struct OrgController: RouteCollection {
             let scopes = try await store.listScopes(org: orgID, caller: actor.userID)
             let response = Response(status: .ok)
             try response.content.encode(scopes.map(ScopeItem.init(_:)))
+            return response
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
+    // MARK: - GET /api/orgs/:id/audit  (owner 전용)
+
+    func listAudit(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        let actor = try Self.actor(req)
+        let store = try Self.store(req)
+        let orgID = try Self.uuidParam(req, "id")
+        // 페이지네이션(1-base, perPage 1…100 클램프) + 선택 action 필터. 미지/잘못된 쿼리 파라미터는 기본값으로 흡수.
+        let page = max(req.query[Int.self, at: "page"] ?? 1, 1)
+        let perPage = min(max(req.query[Int.self, at: "perPage"] ?? 50, 1), 100)
+        let action = req.query[String.self, at: "action"]
+        do {
+            let events = try await store.listAuditEvents(org: orgID, caller: actor.userID,
+                                                         action: action, page: page, perPage: perPage)
+            let response = Response(status: .ok)
+            try response.content.encode(events.map(AuditItem.init(_:)))
+            // 감사 응답은 owner 전용 민감 데이터(actor 라벨·detail·IP) → 세션 쿠키 대시보드에서 로그아웃/권한상실 후
+            // 브라우저·공유 캐시에 남지 않도록 no-store(민감 인증 응답 규약 — AuthController/ReadCachePolicy와 동일).
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -269,5 +295,21 @@ struct ScopeItem: Content {
 
     init(_ s: ScopeSummary) {
         self.name = s.name; self.createdAt = TokenController.iso8601(s.createdAt)
+    }
+}
+
+struct AuditItem: Content {
+    let id: UUID
+    let action: String
+    let subject: String
+    let actorLabel: String?
+    let detail: String?
+    let ip: String?
+    let createdAt: String?
+
+    init(_ s: AuditSummary) {
+        self.id = s.id; self.action = s.action; self.subject = s.subject
+        self.actorLabel = s.actorLabel; self.detail = s.detail; self.ip = s.ip
+        self.createdAt = TokenController.iso8601(s.createdAt)
     }
 }
