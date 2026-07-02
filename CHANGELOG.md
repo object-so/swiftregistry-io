@@ -8,6 +8,12 @@
 ## [Unreleased]
 
 ### Added
+- **CLI login/logout이 SwiftPM registries.json 인증도 관리** (#181): `swiftregistry login`이 netrc에 더해
+  `~/.swiftpm/configuration/registries.json`의 `authentication.<host>.type = "token"`(SE-0378)을 **do-no-harm**으로
+  upsert하고, `logout`이 해당 host 항목을 제거합니다(다른 host·미지 키 보존; 표준 JSON 객체가 아니면 거부·미덮어쓰기;
+  logout은 파일 없으면 no-op). `--swiftpm-config` 경로 옵션을 추가했습니다. 이로써 `swift package-registry set`으로만
+  구성한 레지스트리도 SwiftPM이 Bearer 토큰을 전송해 401 없이 resolve됩니다(기존 안내 경고 대체). 토큰 평문은 여전히
+  registries.json에 쓰지 않습니다(netrc/keychain 전담) — `type`은 비밀이 아닌 인증방식 선언일 뿐입니다.
 - **조직 감사 조회 엔드포인트** (#183): `GET /api/orgs/:id/audit` — 조직 owner가 자기 조직의 감사 이벤트를
   최신순으로 조회합니다(세션 인증). **owner 전용**이며 비-owner·비-멤버·cross-tenant·미지 org는 모두 `404`로
   흡수합니다(존재/역할 oracle 방지, `403` 미사용 — 기존 org 라우트와 동일 규약). 페이지네이션(`page` 1-base·
