@@ -120,14 +120,6 @@ struct FluentOrgStore: OrgManaging {
         return scopes.map { ScopeSummary(name: $0.name, createdAt: $0.createdAt) }
     }
 
-    // MARK: - 트랜잭션 헬퍼(행 잠금)
-
-    /// 조직의 owner 행 전체를 **`user_id` 정렬 순서**로 `FOR UPDATE` 잠그고(동시 강등/제거를 직렬화하며 **데드락
-    /// 회피** — 두 트랜잭션이 같은 순서로 같은 집합을 잠금), caller가 그 집합에 속하는지로 owner 인가를 한다.
-    /// caller가 owner 집합에 없으면(비-owner/비-멤버/cross-tenant) notFound(역할/존재 oracle 없음). 반환은 owner 수.
-    ///
-    /// caller 자기 행만 먼저 잠근 뒤 owner 집합을 잠그면 서로 상대 행을 보유한 두 owner가 교착하므로, owner 집합을
-    /// 일관 순서로 한 번에 잠그고 caller 멤버십을 그 잠긴 집합에서 도출한다(별도 caller-행 잠금 없음).
     func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary] {
         // owner 전용 권위적 확인(non-owner/비-멤버/cross-tenant/미지 org → notFound; 역할/존재 oracle 없음).
         // 읽기이므로 FOR UPDATE 불필요 — 쓰기 경로의 마지막-owner 직렬화와 달리 stale 읽기는 무해하다.
@@ -162,6 +154,14 @@ struct FluentOrgStore: OrgManaging {
         return ((safePage - 1) * safePerPage, safePerPage)
     }
 
+    // MARK: - 트랜잭션 헬퍼(행 잠금)
+
+    /// 조직의 owner 행 전체를 **`user_id` 정렬 순서**로 `FOR UPDATE` 잠그고(동시 강등/제거를 직렬화하며 **데드락
+    /// 회피** — 두 트랜잭션이 같은 순서로 같은 집합을 잠금), caller가 그 집합에 속하는지로 owner 인가를 한다.
+    /// caller가 owner 집합에 없으면(비-owner/비-멤버/cross-tenant) notFound(역할/존재 oracle 없음). 반환은 owner 수.
+    ///
+    /// caller 자기 행만 먼저 잠근 뒤 owner 집합을 잠그면 서로 상대 행을 보유한 두 owner가 교착하므로, owner 집합을
+    /// 일관 순서로 한 번에 잠그고 caller 멤버십을 그 잠긴 집합에서 도출한다(별도 caller-행 잠금 없음).
     private static func authorizeOwnerLocked(_ tx: any Database, org: UUID, caller: UUID) async throws -> Int {
         let sql = tx as! any SQLDatabase
         struct OwnerRow: Decodable { let user_id: UUID }
