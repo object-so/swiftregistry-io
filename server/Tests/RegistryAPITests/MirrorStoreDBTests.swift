@@ -110,4 +110,48 @@ final class MirrorStoreDBTests: XCTestCase {
             XCTAssertTrue(map.mappings.isEmpty)
         }
     }
+
+    /// scope+package+repository mapping을 심는다(진단 해소용).
+    private func seedMappedPackage(_ app: Application, org: UUID, scope: String, name: String,
+                                   visibility: PackageVisibility, repoURL: String) async throws {
+        let ps = PackageScope(organizationID: org, scope: try Scope(scope)); try await ps.create(on: app.db)
+        let pkg = Package(scopeID: try ps.requireID(), name: try PackageName(name), visibility: visibility)
+        try await pkg.create(on: app.db)
+        try await RepositoryMapping(packageID: try pkg.requireID(), repositoryURL: try RepositoryURL(repoURL)).create(on: app.db)
+    }
+
+    func testRegistryMirrorMapExcludesOtherOrgPrivate() async throws {
+        // F1(Codex #219 P1): 진단은 타 org의 private 패키지를 해소·노출하지 않는다(anti-enumeration).
+        try await withDB { app in
+            let a = try await self.seedUser(app, "a@example.com")
+            let b = try await self.seedUser(app, "b@example.com")
+            let orgA = try await self.seedOrg(app, slug: "orga", owners: [a])
+            let orgB = try await self.seedOrg(app, slug: "orgb", owners: [b])
+            try await self.seedMappedPackage(app, org: orgB, scope: "teamb", name: "secret", visibility: .private, repoURL: "https://github.com/orgb/secret")
+            try await self.seedMappedPackage(app, org: orgB, scope: "oss", name: "lib", visibility: .public, repoURL: "https://github.com/pub/lib")
+            let store = FluentMirrorStore(database: app.db)
+            let priv = try RepositoryURL("https://github.com/orgb/secret")
+            let pub = try RepositoryURL("https://github.com/pub/lib")
+
+            // orgA 멤버는 orgB private을 해소 못함(누출 방지), 공개는 해소.
+            let mapA = try await store.registryMirrorMap(org: orgA, caller: a, for: [priv, pub])
+            XCTAssertNil(mapA.mapping(for: priv), "타 org private은 미해소")
+            XCTAssertNotNil(mapA.mapping(for: pub), "공개 패키지는 해소")
+            // orgB owner는 자기 org private 해소.
+            let mapB = try await store.registryMirrorMap(org: orgB, caller: b, for: [priv])
+            XCTAssertEqual(mapB.mapping(for: priv)?.name.value, "secret")
+        }
+    }
+
+    func testCreateWhitespaceURLReturnsInvalidUpstream() async throws {
+        // F3(Codex #219): 경로 공백 URL은 DB CHECK가 거부 → init 검증이 먼저 걸러 422(500 아님).
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "o@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentMirrorStore(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.createMirror(org: org, caller: owner, name: "up", kind: .registry, upstreamURL: "https://mirror.example.com/a b")) { e in
+                XCTAssertEqual(e as? MirrorStoreError, .invalidUpstream)
+            }
+        }
+    }
 }

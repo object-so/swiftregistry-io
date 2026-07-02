@@ -57,6 +57,11 @@ public final class MirrorProfile: Model, @unchecked Sendable {
     static func validateUpstreamURL(_ url: String, kind: MirrorKind) throws {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MirrorProfileError.emptyUpstreamURL }
+        // URL에 **내부 공백/제어문자**가 있으면 무효다(예: 경로의 공백) — DB CHECK(`!~ '[[:space:]]'`)도 거부하므로
+        // init에서 먼저 걸러 저장 경로가 500 대신 형식 오류(422)로 매핑되게 한다.
+        guard !trimmed.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }) else {
+            throw MirrorProfileError.invalidUpstreamForm
+        }
         guard hasUsableForm(trimmed, kind: kind) else { throw MirrorProfileError.invalidUpstreamForm }
         guard !containsCredentials(trimmed) else { throw MirrorProfileError.credentialsNotAllowed }
         guard !trimmed.contains("?"), !trimmed.contains("#") else { throw MirrorProfileError.unexpectedComponent }

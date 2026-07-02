@@ -25,6 +25,11 @@ struct MirrorController: RouteCollection {
         let body: CreateMirrorRequest
         do { body = try req.content.decode(CreateMirrorRequest.self) }
         catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
+        // 이름은 비어 있지 않고 제어문자가 없어야 한다(감사 subject로 쓰이며, 빈 이름은 사용 불가한 프로필을 만든다).
+        guard !body.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !body.name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+            throw RegistryAbort(.unprocessableEntity(detail: "미러 이름이 비어 있거나 제어문자를 포함합니다.", instance: path))
+        }
         guard let kind = MirrorKind(rawValue: body.kind) else {
             throw RegistryAbort(.unprocessableEntity(detail: "알 수 없는 미러 종류: '\(body.kind)'(git|registry).", instance: path))
         }
@@ -50,7 +55,8 @@ struct MirrorController: RouteCollection {
         do {
             let mirrors = try await store.listMirrors(org: orgID, caller: actor.userID)
             let response = Response(status: .ok)
-            try response.content.encode(mirrors.map(MirrorItem.init(_:)))
+            // OpenAPI `Mirror[]` 계약과 일치(organizationID 포함) — MirrorResponse를 그대로 쓴다.
+            try response.content.encode(mirrors.map(MirrorResponse.init(_:)))
             return response
         } catch let error as MirrorStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -113,7 +119,7 @@ struct MirrorController: RouteCollection {
         var deps: [RepositoryURL] = []
         var invalid: [String] = []
         for raw in body.dependencies {
-            if let url = try? RepositoryURL(raw) { deps.append(url) } else { invalid.append(raw) }
+            if let url = try? RepositoryURL(raw) { deps.append(url) } else { invalid.append(Self.redactInvalidURL(raw)) }
         }
         do {
             let map = try await store.registryMirrorMap(org: orgID, caller: actor.userID, for: deps)
@@ -127,6 +133,24 @@ struct MirrorController: RouteCollection {
     }
 
     // MARK: - helpers
+
+    /// 무효 의존성 URL을 리포트에 담기 전 **자격증명·query·fragment를 제거**한다(대시보드/CI가 표시·로그하므로
+    /// `https://token@…`·`…?access_token=…`가 새지 않게 한다, Codex #219). 파싱 불가면 `@` 이전(userinfo)을 통째로 버린다.
+    static func redactInvalidURL(_ raw: String) -> String {
+        // 문자열 기반(재인코딩 없이) — 자격증명(userinfo)·query·fragment만 제거하고 나머지는 원형 보존.
+        var s = raw
+        if let cut = s.firstIndex(where: { $0 == "?" || $0 == "#" }) { s = String(s[..<cut]) }   // 토큰이 붙는 query/fragment 제거
+        if let schemeEnd = s.range(of: "://") {
+            let afterScheme = s[schemeEnd.upperBound...]
+            let authorityEnd = afterScheme.firstIndex(of: "/") ?? afterScheme.endIndex
+            if let at = afterScheme[..<authorityEnd].lastIndex(of: "@") {
+                s = String(s[..<schemeEnd.upperBound]) + String(afterScheme[afterScheme.index(after: at)...])
+            }
+        } else if let at = s.firstIndex(of: "@") {
+            s = String(s[s.index(after: at)...])   // 스킴 없는 scp 유사(user@host:path) userinfo 제거
+        }
+        return s
+    }
 
     static func store(_ req: Request) throws -> any MirrorManaging {
         guard let store = req.mirrorStore else {
@@ -172,19 +196,6 @@ struct MirrorResponse: Content {
         self.id = s.id; self.organizationID = s.organizationID; self.name = s.name
         self.kind = s.kind.rawValue; self.upstreamURL = s.upstreamURL
         self.createdAt = TokenController.iso8601(s.createdAt)
-    }
-}
-
-struct MirrorItem: Content {
-    let id: UUID
-    let name: String
-    let kind: String
-    let upstreamURL: String
-    let createdAt: String?
-
-    init(_ s: MirrorSummary) {
-        self.id = s.id; self.name = s.name; self.kind = s.kind.rawValue
-        self.upstreamURL = s.upstreamURL; self.createdAt = TokenController.iso8601(s.createdAt)
     }
 }
 

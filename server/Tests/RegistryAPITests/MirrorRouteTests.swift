@@ -148,13 +148,25 @@ final class MirrorRouteTests: XCTestCase {
 
     // MARK: - list / update / delete
 
-    func testListReturns200() async throws {
+    func testListReturns200WithContractShape() async throws {
         try await withMirrorApp { app in
             try await app.test(.GET, "api/orgs/\(UUID())/mirrors", beforeRequest: { req in Self.withSession(&req) },
                                afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertTrue(res.body.string.contains("upstream"))
+                // OpenAPI `Mirror` 계약은 organizationID를 required로 두므로 list 응답에도 있어야 한다(Codex #219 F2).
+                XCTAssertTrue(res.body.string.contains("organizationID"))
             })
+        }
+    }
+
+    func testCreateBlankNameReturns422() async throws {
+        // blank 이름은 감사 subject를 무효화(감사 누락)하고 사용 불가 프로필을 만든다 → 422(Codex #219 F4).
+        try await withMirrorApp { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/mirrors", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateMirrorRequest(name: "   ", kind: "git", upstreamURL: "https://git.example.com/o/r"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
         }
     }
 
@@ -228,6 +240,20 @@ final class MirrorRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertTrue(res.body.string.contains("\"pass\":false"), "무효 URL이 있으면 pass 아님")
                 XCTAssertTrue(res.body.string.contains("not a url"), "무효 URL 보고")
+            })
+        }
+    }
+
+    func testReportRedactsInvalidCredentialURL() async throws {
+        // 무효 URL(자격증명 포함)은 redact되어 리포트/로그에 시크릿이 노출되지 않는다(Codex #219 F5).
+        try await withMirrorApp(store: StubMirrorStore(reportMap: MirrorFixtures.emptyMirrorMap)) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/mirror-report", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(MirrorReportRequest(dependencies: ["https://user:sekrit@github.com/a/b"]))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertFalse(res.body.string.contains("sekrit"), "자격증명이 리포트에 노출되지 않는다")
+                XCTAssertTrue(res.body.string.contains("github.com"), "redact된 형태(host 보존)로 보고")
             })
         }
     }

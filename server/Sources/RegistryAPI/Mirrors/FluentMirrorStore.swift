@@ -78,7 +78,10 @@ struct FluentMirrorStore: MirrorManaging {
             .filter(\.$id ~~ mappings.map { $0.$package.id })
             .with(\.$scope)
             .all()
-        let packageByID = Dictionary(packages.compactMap { pkg in (try? pkg.requireID()).map { ($0, pkg) } },
+        // **anti-enumeration(#50 규약)**: 요청자가 볼 수 있는 패키지만 해소한다 — public 또는 **요청 org 소유** private.
+        // 그렇지 않으면 타 org의 private 패키지 식별자가 진단 리포트로 cross-tenant 누출된다(Codex #219 P1).
+        let visible = packages.filter { $0.visibility == .public || $0.scope.$organization.id == org }
+        let packageByID = Dictionary(visible.compactMap { pkg in (try? pkg.requireID()).map { ($0, pkg) } },
                                      uniquingKeysWith: { first, _ in first })
         let rules: [MirrorMapping] = mappings.compactMap { mapping in
             guard let pkg = packageByID[mapping.$package.id],
