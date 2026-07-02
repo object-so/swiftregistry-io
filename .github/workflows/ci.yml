@@ -130,6 +130,10 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install, lint, build, test
         if: steps.detect.outputs.exists == 'true'
+        env:
+          # E2E가 재사용할 .next 를 호스트 게이팅 OFF(단일 호스트)로 빌드한다 — NEXT_PUBLIC_*는 빌드 타임
+          # 인라인이므로 여기서 비워야 /ko/login·/dashboard 가 app 호스트로 redirect되지 않는다(#70/#206).
+          NEXT_PUBLIC_APP_BASE_URL: ""
         run: |
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web run --if-present lint
@@ -142,6 +146,12 @@ jobs:
           # 계약만 바꾸고 재생성(gen:api)을 잊는 PR을 막는다.
           pnpm --dir web run --if-present gen:api
           git diff --exit-code -- web/lib/api/management.ts web/lib/api/registry.ts
+      - name: E2E 수용 테스트 (Playwright)
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          # 앞선 build 스텝의 .next 를 next start 로 서빙해 mock 기반 수용 플로우를 검증한다(#70).
+          pnpm --dir web run e2e:install
+          pnpm --dir web run e2e
 
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   mcp:

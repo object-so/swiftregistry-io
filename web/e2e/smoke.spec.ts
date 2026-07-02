@@ -1,0 +1,56 @@
+import { test, expect } from "@playwright/test";
+
+// #70 회귀 스모크 — 테마 토글·로케일 전환·기본 a11y 어포던스. mock 기반 결정적 실행.
+test.describe("테마·로케일·a11y 스모크", () => {
+  test("테마 토글이 html[data-theme]를 dark↔light로 바꾼다", async ({ page }) => {
+    await page.goto("/ko");
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    const toggle = page.getByRole("button", { name: "테마 전환" });
+    await toggle.click();
+    await expect(html).toHaveAttribute("data-theme", "light");
+    await toggle.click();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+  });
+
+  test("언어 전환이 경로와 html[lang]을 바꾼다", async ({ page }) => {
+    await page.goto("/ko");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+    // LangToggle <select>는 로케일마다 aria-label이 바뀌므로 combobox 롤로 잡는다(로케일 무관).
+    const langSelect = page.getByRole("combobox");
+    await langSelect.selectOption("en");
+    await expect(page).toHaveURL(/\/en(\/|$)/);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.getByRole("combobox").selectOption("ja");
+    await expect(page).toHaveURL(/\/ja(\/|$)/);
+    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  });
+
+  for (const locale of ["ko", "en", "ja"] as const) {
+    test(`홈 렌더 스모크(${locale})`, async ({ page }) => {
+      await page.goto(`/${locale}`);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      // 공통 크롬(워드마크 링크)이 뜬다 — 로케일 무관 앵커.
+      await expect(
+        page.getByRole("link", { name: /Swift Registry/ }).first(),
+      ).toBeVisible();
+    });
+  }
+
+  test("a11y 스모크 — 라벨·라이브영역·포커스 가능한 코드영역", async ({ page }) => {
+    // 폼 입력은 접근 가능한 이름을 가진다(getByLabel 성공 = 라벨이 연결됨).
+    await page.goto("/ko/login");
+    await expect(page.getByLabel("이메일")).toBeVisible();
+    await expect(page.getByLabel("비밀번호")).toBeVisible();
+
+    // 가로 스크롤 코드영역은 키보드 조작 가능(role=region + tabindex, WCAG 2.1.1)하고 접근명을 가진다.
+    await page.goto("/ko/packages/mona/LinkedList");
+    const region = page.getByRole("region", { name: /코드/ }).first();
+    await expect(region).toHaveAttribute("tabindex", "0");
+
+    // 헤더 컨트롤은 접근 가능한 이름을 가진다.
+    await page.goto("/ko");
+    await expect(page.getByRole("button", { name: "테마 전환" })).toBeVisible();
+    await expect(page.getByLabel("언어 선택")).toBeVisible();
+  });
+});
