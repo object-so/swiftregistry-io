@@ -20,11 +20,12 @@
   `perPage` 1…100 클램프)과 선택 `action` 필터를 지원하고, 응답은 비밀을 담지 않습니다(`AuditEvent` 기록
   단계 보장). owner 인가는 스토어가 권위적 DB 읽기로 강제합니다.
 - **private read 거부 감사** (#183): 인증된 요청이 존재하는 private 패키지를 미인가로 거부당하면
-  `package.read.denied` 감사 이벤트를 남깁니다. read 경로는 anti-enumeration으로 미인가 private을 **부재와 동일한
-  `404`로 유지**하되(와이어 응답 무변경), 컨트롤러가 `.unrestricted` 존재 프로브로 "존재하나 미인가"를 감사
-  전용으로 구분합니다. **익명·무효 토큰 요청과 실제 부재는 감사하지 않습니다**(스캔/프로브 노이즈·허위 deny
-  배제). 감사 actor는 토큰 이름 등 비밀이 아닌 라벨이며 평문 토큰은 남기지 않습니다. (private read **허용**
-  감사는 볼륨을 고려해 이 릴리스 범위 밖입니다.)
+  `package.read.denied` 감사 이벤트를 **소유 조직에 귀속**해 남깁니다(그 조직의 `GET /api/orgs/:id/audit`
+  피드에 노출). read 경로는 anti-enumeration으로 미인가 private을 **부재와 동일한 `404`로 유지**하되(와이어 응답
+  무변경), `packageOwner` 존재 프로브로 "존재하나 미인가"를 감사 전용으로 구분합니다. 릴리스 목록·메타데이터·
+  소스 아카이브·매니페스트(SwiftPM resolve가 fetch) read 경로가 공유합니다. **익명·무효 토큰 요청과 실제 부재는
+  감사하지 않습니다**(스캔/프로브 노이즈·허위 deny 배제). 감사 actor·조직 라벨은 비밀이 아니며 평문 토큰은
+  남기지 않습니다. (private read **허용** 감사는 볼륨을 고려해 이 릴리스 범위 밖입니다.)
 
 ### Changed
 - **프로덕션 web 이미지 슬리밍** (#201): Next `output: "standalone"`로 전환해 런타임 이미지에서

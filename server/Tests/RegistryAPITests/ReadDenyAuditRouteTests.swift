@@ -15,6 +15,8 @@ final class ReadDenyAuditRouteTests: XCTestCase {
     private static let otherUser = UUID()
     /// 감사 actorLabel — 토큰 **이름**(비밀 아님)을 모델링한다. bearer 시크릿 문자열과 무관해야 누출 검증이 유효하다.
     private static let tokenLabel = "acme-ci-token"
+    /// private 패키지 소유 org slug(감사 귀속 라벨) — deny 이벤트가 이 org 감사 피드에 노출되도록.
+    private static let ownerSlug = "acme-org"
 
     /// org 토큰 → `package:read` 신원(감사 라벨·userID 포함). 무등록 토큰은 invalidToken → 미들웨어가 익명 처리.
     private struct StubReadAuthenticator: PublishAuthenticator {
@@ -38,7 +40,8 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             .init(scope: "demo", name: "public-pkg", canonicalURL: "github.com/demo/public-pkg",
                   releases: [release], visibility: .public),
             .init(scope: "acme", name: "secret", canonicalURL: "github.com/acme/secret",
-                  releases: [release], visibility: .private, ownerOrganizationID: ownerOrg),
+                  releases: [release], visibility: .private, ownerOrganizationID: ownerOrg,
+                  ownerOrganizationSlug: ownerSlug),
         ])
     }
 
@@ -55,6 +58,7 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             let registry = RegistryRouting.group(app)
             let readRoutes = registry.grouped(ReadCachePolicyMiddleware(), ReadIdentityMiddleware())
             try readRoutes.register(collection: PackageController())
+            try readRoutes.register(collection: ManifestController())
             try await body(app, audit)
         } catch {
             try? await app.asyncShutdown()
@@ -63,9 +67,14 @@ final class ReadDenyAuditRouteTests: XCTestCase {
         try await app.asyncShutdown()
     }
 
+    private static let swiftAccept = "application/vnd.swift.registry.v1+swift"
     private var acceptHeaders: HTTPHeaders { ["Accept": Self.registryAccept] }
     private func bearerHeaders(_ token: String) -> HTTPHeaders {
         ["Accept": Self.registryAccept, "Authorization": "Bearer \(token)"]
+    }
+    /// 매니페스트(`Package.swift`) 라우트는 swift 표현을 요구한다(SE-0292 §4.3).
+    private func swiftBearerHeaders(_ token: String) -> HTTPHeaders {
+        ["Accept": Self.swiftAccept, "Authorization": "Bearer \(token)"]
     }
 
     // MARK: - deny 감사(인증된 요청)
@@ -81,8 +90,36 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             XCTAssertEqual(rec?.subject, "acme.secret")
             XCTAssertEqual(rec?.actorLabel, Self.tokenLabel, "토큰 이름 라벨이 actor로 기록")
             XCTAssertEqual(rec?.actorUserID, Self.otherUser)
+            // F1(Codex #216): 소유 org에 귀속돼야 org 감사 피드(GET /api/orgs/:id/audit)에 노출된다.
+            XCTAssertEqual(rec?.organizationID, Self.ownerOrg, "deny는 소유 org에 귀속")
+            XCTAssertEqual(rec?.organizationLabel, Self.ownerSlug)
             let leaked = await audit.leaks("other-tok")
             XCTAssertFalse(leaked, "평문 토큰(bearer 시크릿)이 감사에 누출되지 않는다")
+        }
+    }
+
+    func testAuthenticatedDeniedManifestReadIsAudited() async throws {
+        // F2(Codex #216): SwiftPM resolve가 fetch하는 매니페스트 라우트의 거부도 감사(공유 헬퍼).
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app, audit in
+            try await app.test(.GET, "acme/secret/1.0.0/Package.swift", headers: swiftBearerHeaders("other-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertEqual(rec?.subject, "acme.secret@1.0.0")
+            XCTAssertEqual(rec?.organizationID, Self.ownerOrg)
+        }
+    }
+
+    func testAuthenticatedDeniedJSONFormVersionReadIsAudited() async throws {
+        // F3(Codex #216): `.json` 표현형(`1.0.0.json`)은 첫 조회가 invalidVersion→stripped 재시도가 은닉
+        // private로 packageNotFound가 될 수 있어 retry 경로도 감사한다.
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app, audit in
+            try await app.test(.GET, "acme/secret/1.0.0.json", headers: bearerHeaders("other-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertNotNil(rec, ".json 표현형 거부도 감사")
+            XCTAssertEqual(rec?.subject, "acme.secret@1.0.0")
         }
     }
 

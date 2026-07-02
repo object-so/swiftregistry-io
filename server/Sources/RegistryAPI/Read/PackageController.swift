@@ -21,26 +21,6 @@ struct PackageController: RouteCollection {
         segment.hasSuffix(".json") ? String(segment.dropLast(".json".count)) : segment
     }
 
-
-    /// read가 `.packageNotFound`로 끝났을 때, **인증된 요청**이 "존재하나 미인가"로 거부된 것이면 감사한다(#183 Part1).
-    /// 와이어 응답은 404 그대로(anti-enumeration 유지) — 여기서는 `package.read.denied` 감사 이벤트만 남긴다.
-    ///
-    /// - **오직 `.packageNotFound`만** 후보다: 인가 predicate가 **패키지 단위**로 은닉하므로 private 미인가는
-    ///   부재와 같은 `.packageNotFound`가 된다. `.versionNotFound`/`.artifactNotFound`는 요청자가 이미 그 패키지를
-    ///   볼 수 있다는 뜻이라 deny가 아니다.
-    /// - **익명 요청(`actor == nil`)은 감사하지 않는다** — 공개 스캔/프로브의 노이즈·볼륨을 남기지 않기 위함.
-    /// - `.unrestricted` 프로브로 **인가를 무시하고 존재만** 확인한다: 성공하면 패키지는 존재하나 인가에서 걸린 것
-    ///   (deny→감사), 여전히 not-found면 실제 부재(감사 안 함). 프로브는 **인증된 404에서만** 돌아 비용이 제한된다.
-    private func auditDeniedReadIfHidden(_ req: Request, error: RegistryReadError,
-                                        scope: String, name: String, version: String?) async {
-        guard error == .packageNotFound, let actor = req.readIdentity?.actor else { return }
-        let exists = (try? await req.packageQuery.listReleases(scope: scope, name: name, authorization: .unrestricted)) != nil
-        guard exists else { return }
-        let subject = version.map { "\(scope).\(name)@\($0)" } ?? "\(scope).\(name)"
-        await req.audit(action: "package.read.denied", subject: subject,
-                        actorUserID: actor.userID, actorLabel: actor.label)
-    }
-
     // MARK: - §4.1 GET /{scope}/{name}
 
     /// 한 패키지의 모든 릴리스를 버전 키 OBJECT로 렌더한다. yanked 행도 유지하되 inline `problem`(410)을
@@ -56,7 +36,7 @@ struct PackageController: RouteCollection {
         do {
             result = try await req.packageQuery.listReleases(scope: scope, name: name, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
-            await auditDeniedReadIfHidden(req, error: error, scope: scope, name: name, version: nil)
+            await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: nil)
             throw RegistryAbort(error, instance: req.url.path)
         }
 
@@ -117,12 +97,16 @@ struct PackageController: RouteCollection {
         } catch let error as RegistryReadError {
             guard rawVersion.hasSuffix(".json"), error == .invalidVersion || error == .versionNotFound else {
                 // packageNotFound(은닉된 private)은 여기서 확정 throw된다 — retry는 version 문제에만 해당.
-                await auditDeniedReadIfHidden(req, error: error, scope: scope, name: name, version: rawVersion)
+                await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: rawVersion)
                 throw RegistryAbort(error, instance: req.url.path)
             }
+            let stripped = String(rawVersion.dropLast(".json".count))
             do {
-                detail = try await req.packageQuery.release(scope: scope, name: name, version: String(rawVersion.dropLast(".json".count)), authorization: req.readAuthorization)
+                detail = try await req.packageQuery.release(scope: scope, name: name, version: stripped, authorization: req.readAuthorization)
             } catch let retryError as RegistryReadError {
+                // `1.0.0.json`은 첫 조회가 `.invalidVersion`(구문)일 수 있어 가시성 신호가 아니다 — stripped 재시도가
+                // 은닉 private로 `.packageNotFound`가 될 수 있으므로 여기서도 감사한다(Codex #216 F3).
+                await req.auditDeniedReadIfHidden(error: retryError, scope: scope, name: name, version: stripped)
                 throw RegistryAbort(retryError, instance: req.url.path)
             }
         }
@@ -194,7 +178,7 @@ struct PackageController: RouteCollection {
         do {
             detail = try await req.packageQuery.release(scope: scope, name: name, version: version, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
-            await auditDeniedReadIfHidden(req, error: error, scope: scope, name: name, version: version)
+            await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: version)
             throw RegistryAbort(error, instance: req.url.path)       // .packageNotFound/.versionNotFound → 404
         }
         guard !detail.isYanked else {

@@ -25,6 +25,8 @@ struct ManifestController: RouteCollection {
         do {
             set = try await req.packageQuery.manifests(scope: scope, name: name, version: version, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
+            // SwiftPM은 resolve 시 매니페스트도 fetch하므로, 은닉 private의 거부 read도 감사한다(Codex #216 F2).
+            await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: version)
             throw RegistryAbort(error, instance: req.url.path)
         }
 
