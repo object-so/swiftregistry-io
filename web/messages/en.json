@@ -190,6 +190,8 @@
     "published": "Published",
     "notFound": "Package not found",
     "notFoundDesc": "The requested package is not in the registry.",
-    "back": "Back to packages"
+    "back": "Back to packages",
+    "register": "Register the registry",
+    "addDependency": "Add the dependency to Package.swift"
   }
 }

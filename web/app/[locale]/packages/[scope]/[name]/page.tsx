@@ -33,12 +33,10 @@ export default async function PackageDetailPage({
   }
 
   const id = `${pkg.scope}.${pkg.name}`;
-  const installCode = [
-    `swift package-registry set https://registry.swiftregistry.io`,
-    ``,
-    `// Package.swift`,
-    `.package(id: "${id}", from: "${pkg.latestVersion}")`,
-  ].join("\n");
+  // 셸 명령과 Swift 매니페스트를 각각 복사 가능한 블록으로 분리한다 — 혼합 복사는 터미널·Package.swift
+  // 어느 쪽에도 붙여넣기 무효이기 때문(#68 Codex).
+  const registerCode = `swift package-registry set https://registry.swiftregistry.io`;
+  const dependencyCode = `.package(id: "${id}", from: "${pkg.latestVersion}")`;
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-16 sm:py-20">
@@ -66,9 +64,27 @@ export default async function PackageDetailPage({
         <p className="mt-2 text-sm leading-relaxed text-ink-2">
           {t.package.installDesc}
         </p>
-        <div className="mt-3">
+
+        <p className="mt-4 text-xs font-semibold text-ink-2">
+          1. {t.package.register}
+        </p>
+        <div className="mt-2">
           <CodeBlock
-            code={installCode}
+            code={registerCode}
+            language="bash"
+            copyLabel={t.codeBlock.copy}
+            copiedLabel={t.codeBlock.copied}
+            failedLabel={t.codeBlock.failed}
+            regionLabel={t.codeBlock.region}
+          />
+        </div>
+
+        <p className="mt-4 text-xs font-semibold text-ink-2">
+          2. {t.package.addDependency}
+        </p>
+        <div className="mt-2">
+          <CodeBlock
+            code={dependencyCode}
             language="swift"
             copyLabel={t.codeBlock.copy}
             copiedLabel={t.codeBlock.copied}

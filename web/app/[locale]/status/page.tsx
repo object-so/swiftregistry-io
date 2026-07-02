@@ -58,8 +58,9 @@ export default async function StatusPage({
         <h1 className="text-3xl font-extrabold tracking-tight text-ink">
           {t.status.title}
         </h1>
+        {/* 전용 구독 플로우 전까지 업데이트가 실제 게시되는 저장소 릴리스로 보낸다(무동작 href="#" 대신). */}
         <a
-          href="#"
+          href="https://github.com/jaemyeong/swiftregistry-io/releases"
           className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
         >
           {t.status.subscribe}

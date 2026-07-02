@@ -190,6 +190,8 @@
     "published": "公開日",
     "notFound": "パッケージが見つかりません",
     "notFoundDesc": "要求されたパッケージはレジストリにありません。",
-    "back": "パッケージ一覧へ"
+    "back": "パッケージ一覧へ",
+    "register": "レジストリを登録",
+    "addDependency": "Package.swift に依存を追加"
   }
 }

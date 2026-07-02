@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
-import { mockPackages } from "@/lib/api/mock";
+import { publicPackages } from "@/lib/api/mock";
 
 const PAGE_SIZE = 6;
 
@@ -37,10 +37,10 @@ export default async function PackagesPage({
 
   const query = q.trim().toLowerCase();
   const filtered = query
-    ? mockPackages.filter((p) =>
+    ? publicPackages.filter((p) =>
         `${p.scope}.${p.name} ${p.summary}`.toLowerCase().includes(query),
       )
-    : mockPackages;
+    : publicPackages;
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const current = Math.min(Math.max(1, Number.parseInt(page, 10) || 1), totalPages);
