@@ -139,6 +139,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/mirrors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 미러 프로필 목록(멤버) */
+        get: operations["listOrgMirrors"];
+        put?: never;
+        /** 미러 프로필 생성(owner 전용) */
+        post: operations["createOrgMirror"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/mirrors/{mirrorId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 미러 삭제(owner 전용) */
+        delete: operations["deleteOrgMirror"];
+        options?: never;
+        head?: never;
+        /** 미러 upstream 갱신(owner 전용) */
+        patch: operations["updateOrgMirror"];
+        trace?: never;
+    };
+    "/api/orgs/{id}/mirror-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * no-github-required 진단 리포트(멤버)
+         * @description 제출된 의존성 URL 그래프를 레지스트리 미러로 해소해 위반/pass 리포트를 반환한다.
+         */
+        post: operations["orgMirrorReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/members": {
         parameters: {
             query?: never;
@@ -335,6 +391,50 @@ export interface components {
             ip?: string | null;
             /** Format: date-time */
             createdAt?: string | null;
+        };
+        CreateMirrorRequest: {
+            name: string;
+            /** @enum {string} */
+            kind: "git" | "registry";
+            /** @description upstream 미러 엔드포인트(자격증명·query/fragment 불가). */
+            upstreamURL: string;
+        };
+        UpdateMirrorRequest: {
+            upstreamURL: string;
+        };
+        Mirror: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            name: string;
+            /** @enum {string} */
+            kind: "git" | "registry";
+            upstreamURL: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+        };
+        MirrorReportRequest: {
+            /** @description 의존성 저장소 URL(임의 표기 — 서버가 정규화). */
+            dependencies: string[];
+        };
+        MirrorReportItem: {
+            /** @description 정규형. */
+            repositoryURL: string;
+            /**
+             * @description #72 DependencyMirrorStatus.
+             * @enum {string}
+             */
+            status: "not_public" | "resolved" | "registry_miss";
+            resolvedScope?: string | null;
+            resolvedName?: string | null;
+        };
+        /** @description no-github-required 진단 리포트. pass는 위반 0 **및** 무효 URL 0일 때만 참(보수적). */
+        MirrorReport: {
+            dependencies: components["schemas"]["MirrorReportItem"][];
+            violationCount: number;
+            pass: boolean;
+            invalidURLs: string[];
         };
         CreateTokenRequest: {
             name: string;
@@ -669,6 +769,161 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listOrgMirrors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 미러 목록. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mirror"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createOrgMirror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMirrorRequest"];
+            };
+        };
+        responses: {
+            /** @description 생성된 미러. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mirror"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 이미 사용 중인 미러 이름. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    deleteOrgMirror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                mirrorId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 삭제됨. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateOrgMirror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                mirrorId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMirrorRequest"];
+            };
+        };
+        responses: {
+            /** @description 갱신된 미러. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mirror"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    orgMirrorReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MirrorReportRequest"];
+            };
+        };
+        responses: {
+            /** @description 진단 리포트. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
         };
     };
     addOrgMember: {
