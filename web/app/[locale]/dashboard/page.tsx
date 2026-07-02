@@ -69,7 +69,7 @@ export default async function DashboardPage({
               {t.dash.packages}
             </h2>
             <Link
-              href={`/${locale}/dashboard`}
+              href={`/${locale}/dashboard/new`}
               className="text-xs font-semibold text-accent-ink hover:underline"
             >
               {t.dash.newPackage}

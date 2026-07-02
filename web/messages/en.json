@@ -220,6 +220,23 @@
       "owner": "Owner",
       "admin": "Admin",
       "member": "Member"
+    },
+    "create": {
+      "newTitle": "Create organization",
+      "newSub": "Create an organization and claim a package scope. Packages are published via the CLI.",
+      "orgName": "Organization name",
+      "slug": "Slug",
+      "slugHint": "Lowercase, digits, hyphens; ≤63 chars. ≤39 when claiming a scope.",
+      "claimScope": "Claim a package scope of the same name",
+      "claimScopeHint": "Reserves a package scope named after the slug.",
+      "submit": "Create",
+      "errName": "Enter an organization name.",
+      "errSlug": "Lowercase, digits and hyphens only; cannot start with a hyphen.",
+      "errSlugLen": "Slug is too long.",
+      "successTitle": "Organization created",
+      "successBody": "You can now publish packages under this scope.",
+      "publishHint": "Publish your first package with the CLI:",
+      "cancel": "Cancel"
     }
   },
   "tokens": {

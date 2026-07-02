@@ -1,0 +1,106 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { NewOrgForm } from "./NewOrgForm";
+import { TokenManager } from "./TokenManager";
+
+const orgLabels = {
+  orgName: "조직 이름",
+  slug: "슬러그",
+  slugHint: "hint",
+  claimScope: "scope 점유",
+  claimScopeHint: "hint2",
+  submit: "만들기",
+  cancel: "취소",
+  errName: "이름 필요",
+  errSlug: "잘못된 슬러그",
+  errSlugLen: "너무 김",
+  successTitle: "생성됨",
+  successBody: "완료",
+  publishHint: "발행",
+  copy: "복사",
+  copied: "복사됨",
+  failed: "실패",
+  region: "코드",
+  backHref: "dashboard",
+  backLabel: "대시보드",
+};
+
+// 라우터 push는 이 폼에서 안 쓰지만 컴포넌트 트리 안전을 위해 모킹.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+describe("NewOrgForm", () => {
+  function fill(name: string, slug: string) {
+    render(<NewOrgForm locale="ko" labels={orgLabels} />);
+    fireEvent.change(screen.getByLabelText("조직 이름"), {
+      target: { value: name },
+    });
+    fireEvent.change(screen.getByLabelText("슬러그"), {
+      target: { value: slug },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "만들기" }));
+  }
+
+  it("이름이 비면 에러를 보인다", () => {
+    fill("", "acme");
+    expect(screen.getByText("이름 필요")).toBeInTheDocument();
+  });
+
+  it("대문자·시작 하이픈 슬러그는 거부한다", () => {
+    fill("Acme", "-Bad");
+    expect(screen.getByText("잘못된 슬러그")).toBeInTheDocument();
+  });
+
+  it("scope 점유 시 39자 초과 슬러그를 거부한다", () => {
+    fill("Acme", "a".repeat(40));
+    expect(screen.getByText("너무 김")).toBeInTheDocument();
+  });
+
+  it("유효 입력이면 성공 화면과 발행 명령을 보인다", () => {
+    fill("Acme", "acme");
+    expect(screen.getByText("생성됨")).toBeInTheDocument();
+    expect(screen.getByText(/package-registry publish acme\./)).toBeInTheDocument();
+  });
+});
+
+describe("TokenManager", () => {
+  const labels = {
+    create: "토큰 발급",
+    nameLabel: "토큰 이름",
+    namePlaceholder: "ci",
+    createdOnce: "한 번만 표시",
+    revoke: "폐기",
+    revoked: "폐기됨",
+    lastUsed: "마지막",
+    never: "없음",
+    empty: "없음",
+    scopes: "권한",
+    copy: "복사",
+    copied: "복사됨",
+    failed: "실패",
+    region: "코드",
+  };
+
+  it("토큰을 발급하면 원본을 1회 표시한다", () => {
+    render(<TokenManager locale="ko" initial={[]} labels={labels} />);
+    fireEvent.change(screen.getByLabelText("토큰 이름"), {
+      target: { value: "ci-publish" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "토큰 발급" }));
+    expect(screen.getByText("한 번만 표시")).toBeInTheDocument();
+    expect(screen.getByText(/^swr_/)).toBeInTheDocument();
+  });
+
+  it("폐기하면 폐기됨 배지를 보인다", () => {
+    render(
+      <TokenManager
+        locale="ko"
+        initial={[
+          { id: "t1", name: "old", scopes: ["read"], lastUsedAt: null, revoked: false },
+        ]}
+        labels={labels}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "폐기" }));
+    expect(screen.getByText("폐기됨")).toBeInTheDocument();
+  });
+});

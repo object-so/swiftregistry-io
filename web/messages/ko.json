@@ -220,6 +220,23 @@
       "owner": "소유자",
       "admin": "관리자",
       "member": "멤버"
+    },
+    "create": {
+      "newTitle": "조직 만들기",
+      "newSub": "조직을 만들고 패키지 scope를 점유합니다. 패키지는 CLI로 발행합니다.",
+      "orgName": "조직 이름",
+      "slug": "슬러그",
+      "slugHint": "소문자·숫자·하이픈, 63자 이하. scope 점유 시 39자 이하.",
+      "claimScope": "동일 이름의 패키지 scope 점유",
+      "claimScopeHint": "체크하면 슬러그와 같은 이름의 패키지 scope를 예약합니다.",
+      "submit": "만들기",
+      "errName": "조직 이름을 입력하세요.",
+      "errSlug": "소문자·숫자·하이픈만, 하이픈으로 시작할 수 없습니다.",
+      "errSlugLen": "슬러그가 너무 깁니다.",
+      "successTitle": "조직을 만들었습니다",
+      "successBody": "이제 이 scope로 패키지를 발행할 수 있습니다.",
+      "publishHint": "CLI로 첫 패키지를 발행하세요:",
+      "cancel": "취소"
     }
   },
   "tokens": {

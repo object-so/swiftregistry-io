@@ -220,6 +220,23 @@
       "owner": "オーナー",
       "admin": "管理者",
       "member": "メンバー"
+    },
+    "create": {
+      "newTitle": "組織を作成",
+      "newSub": "組織を作成しパッケージ scope を確保します。パッケージは CLI で公開します。",
+      "orgName": "組織名",
+      "slug": "スラッグ",
+      "slugHint": "小文字・数字・ハイフン、63文字以下。scope 確保時は39文字以下。",
+      "claimScope": "同名のパッケージ scope を確保",
+      "claimScopeHint": "スラッグと同名のパッケージ scope を予約します。",
+      "submit": "作成",
+      "errName": "組織名を入力してください。",
+      "errSlug": "小文字・数字・ハイフンのみ、ハイフンで始められません。",
+      "errSlugLen": "スラッグが長すぎます。",
+      "successTitle": "組織を作成しました",
+      "successBody": "この scope でパッケージを公開できます。",
+      "publishHint": "CLI で最初のパッケージを公開:",
+      "cancel": "キャンセル"
     }
   },
   "tokens": {
