@@ -102,15 +102,29 @@ public struct RegistriesConfiguration: Equatable, Sendable {
         return authentication[key]?["type"]?.stringValue
     }
 
+    /// host에 `authentication.<host>` 항목이 있는가(대소문자 무시). logout이 **제거할 것이 없을 때** 재직렬화·백업·재작성을
+    /// 건너뛰기 위한 판별용(do-no-harm — 무관한 파일을 건드리지 않는다).
+    public func hasAuthentication(host: String) -> Bool {
+        guard let key = try? Self.validateHost(host),
+              let authentication = root["authentication"]?.objectValue else { return false }
+        return !Self.hostKeys(matching: key, in: authentication).isEmpty
+    }
+
     /// `authentication.<host>.type`을 upsert한다(기본 `"token"`, SE-0378). 다른 host·host 항목 내 미지 키는 보존하고
     /// `type`만 갱신한다(do-no-harm). host는 bare host 문법으로 검증(scheme/경로/자격증명/공백 거부). **토큰 등 비밀은
     /// 만들지 않는다** — `type`은 SwiftPM에 "이 host는 토큰 인증"임을 알리는 비밀 아닌 선언일 뿐이다.
     public mutating func setAuthentication(host: String, type: String = "token") throws {
         let requestedKey = try Self.validateHost(host)
+        // do-no-harm: 기존 `authentication`이 객체도 null도 아니면(문자열·배열 등) malformed → 거부(덮어쓰지 않음).
+        if let existing = root["authentication"], existing.objectValue == nil, existing != .null {
+            throw ConfigurationError.malformedAuthentication
+        }
         var authentication = root["authentication"]?.objectValue ?? [:]
-        // 케이스 변형(`Host`/`host`)을 collapse — 첫(정렬) 매치의 표기·미지 키를 보존하고 `type`만 갱신.
+        // SwiftPM은 `authentication`을 **소문자 host 키**로 조회한다(RegistryConfiguration.authenticationStorageKey).
+        // 케이스 변형(`Host`/`host`)을 collapse하되 정본 키를 **소문자로 재삽입**해 SwiftPM이 항목을 찾게 한다
+        // (첫 매치의 미지 엔트리 키는 보존, `type`만 갱신). 포트는 소문자화가 무해하므로 그대로 유지된다.
         let matches = Self.hostKeys(matching: requestedKey, in: authentication)
-        let canonicalKey = matches.first ?? requestedKey
+        let canonicalKey = requestedKey.lowercased()
         var entry = matches.first.flatMap { authentication[$0]?.objectValue } ?? [:]
         entry["type"] = .string(type)
         for match in matches { authentication[match] = nil }
@@ -195,6 +209,8 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     case invalidMirror(String)
     /// authentication host 키가 bare host 문법에 맞지 않는다(scheme·경로·자격증명·공백 포함).
     case invalidHost(String)
+    /// 기존 `authentication` 섹션이 JSON 객체(또는 null)가 아니다 — do-no-harm으로 덮어쓰지 않고 거부한다.
+    case malformedAuthentication
 
     public var description: String {
         switch self {
@@ -208,6 +224,8 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
             return "유효하지 않은 mirror 엔드포인트입니다(비어 있거나 URL 형식 아님): '\(Self.redact(raw))'."
         case .invalidHost(let raw):
             return "유효하지 않은 host입니다(scheme·경로·자격증명·공백 없는 bare host여야 함): '\(Self.redact(raw))'."
+        case .malformedAuthentication:
+            return "기존 authentication 섹션이 JSON 객체가 아니어서 do-no-harm으로 거부했습니다(덮어쓰지 않음)."
         }
     }
 

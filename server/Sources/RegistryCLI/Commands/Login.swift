@@ -54,15 +54,17 @@ struct Login: ParsableCommand {
         warnMacOSKeychain(host: host, action: "갱신")
         // SE-0378: SwiftPM이 이 host에 Bearer 토큰을 보내도록 registries.json의 authentication.<host>.type="token" 을
         // do-no-harm으로 upsert한다(#181). 파일이 표준 JSON 객체가 아니면 덮어쓰지 않고 안내한다 — netrc 토큰은 이미 저장됨.
+        // authKey는 netrc machine(포트 제거)과 달리 SwiftPM 조회 키(소문자 host+포트)를 쓴다 — 비기본 포트도 매치되도록.
+        let authHost = SwiftPMRegistryAuth.authKey(fromRegistry: registry)
         let configPath = swiftpmConfig ?? SwiftPMRegistryAuth.defaultConfigPath
         do {
-            let plan = try SwiftPMRegistryAuth.run(host: host, action: .login, path: configPath,
+            let plan = try SwiftPMRegistryAuth.run(host: authHost, action: .login, path: configPath,
                                                    now: Date(), io: FileManagerFileSafetyIO())
             switch plan.action {
             case .create, .update:
-                print("registries.json에 authentication.\(host).type=\"token\"을 설정했습니다(\(plan.path)).")
+                print("registries.json에 authentication.\(authHost).type=\"token\"을 설정했습니다(\(plan.path)).")
             case .unchanged:
-                print("registries.json의 authentication.\(host)는 이미 token으로 설정돼 있습니다(\(plan.path)).")
+                print("registries.json의 authentication.\(authHost)는 이미 token으로 설정돼 있습니다(\(plan.path)).")
             }
         } catch {
             FileHandle.standardError.write(Data(
@@ -132,12 +134,14 @@ struct Logout: ParsableCommand {
         print("'\(host)' 자격증명을 제거했습니다(\(file.path)).")
         warnMacOSKeychain(host: host, action: "제거")
         // SE-0378: registries.json의 authentication.<host> 항목도 제거한다(do-no-harm; #181).
+        // authKey는 login과 동일한 SwiftPM 조회 키(소문자 host+포트)를 써 로그인 시 만든 항목을 정확히 제거한다.
+        let authHost = SwiftPMRegistryAuth.authKey(fromRegistry: registry)
         let configPath = swiftpmConfig ?? SwiftPMRegistryAuth.defaultConfigPath
         do {
-            let plan = try SwiftPMRegistryAuth.run(host: host, action: .logout, path: configPath,
+            let plan = try SwiftPMRegistryAuth.run(host: authHost, action: .logout, path: configPath,
                                                    now: Date(), io: FileManagerFileSafetyIO())
             if plan.action == .update {
-                print("registries.json에서 authentication.\(host)를 제거했습니다(\(plan.path)).")
+                print("registries.json에서 authentication.\(authHost)를 제거했습니다(\(plan.path)).")
             }
         } catch {
             FileHandle.standardError.write(Data(
