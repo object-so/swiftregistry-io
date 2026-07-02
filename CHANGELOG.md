@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Changed
+- **프로덕션 web 이미지 슬리밍** (#201): Next `output: "standalone"`로 전환해 런타임 이미지에서
+  devDependencies를 배제합니다. `web.Dockerfile` runtime 스테이지가 전체 `node_modules`(~1.1GB) 대신 추적된
+  standalone 런타임(~35MB)·정적 자산(`.next/static`)·`public/`만 복사합니다. 빌드 이미지 396MB, `/api/healthz`
+  200 확인, vitest·typescript·playwright 등 devDependencies 미포함.
+
 ## [0.7.0] - 2026-07-02
 
 **Phase 6 — Web public site & dashboard MVP.** swiftregistry.io 공개 사이트와 대시보드의 UI MVP를
