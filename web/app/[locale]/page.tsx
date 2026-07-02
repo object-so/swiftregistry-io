@@ -1,7 +1,18 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { appHref } from "@/lib/urls";
 import { Card } from "@/components/Card";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  const t = getDictionary(locale);
+  return { title: t.wordmark, description: t.tagline };
+}
 
 export default async function LandingPage({
   params,
@@ -20,7 +31,7 @@ export default async function LandingPage({
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_75%_15%,rgba(240,81,56,0.14),transparent_65%)]"
         />
         <div className="relative mx-auto flex max-w-6xl flex-col gap-7 px-6 py-24 sm:py-32">
-          <span className="text-2xs font-semibold uppercase tracking-wider text-accent">
+          <span className="text-2xs font-semibold uppercase tracking-wider text-accent-ink">
             {t.hero.eyebrow}
           </span>
           <h1 className="max-w-3xl text-5xl font-extrabold leading-none tracking-tighter text-ink sm:text-6xl">

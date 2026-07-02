@@ -12,7 +12,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.pricing.title} — Swift Registry` };
+  return {
+    title: `${t.pricing.title} — Swift Registry`,
+    description: t.pricing.sub,
+  };
 }
 
 export default async function PricingPage({

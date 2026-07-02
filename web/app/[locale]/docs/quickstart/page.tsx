@@ -9,7 +9,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.quickstart.title} — Swift Registry` };
+  return {
+    title: `${t.quickstart.title} — Swift Registry`,
+    description: t.quickstart.sub,
+  };
 }
 
 export default async function QuickstartPage({
@@ -35,7 +38,7 @@ export default async function QuickstartPage({
             <h2 className="flex items-center gap-3 text-md font-bold tracking-snug text-ink">
               <span
                 aria-hidden="true"
-                className="grid size-7 shrink-0 place-items-center rounded-full border border-line text-sm font-semibold text-accent"
+                className="grid size-7 shrink-0 place-items-center rounded-full border border-line text-sm font-semibold text-accent-ink"
               >
                 {index + 1}
               </span>

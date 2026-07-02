@@ -8,7 +8,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.faq.title} — Swift Registry` };
+  return { title: `${t.faq.title} — Swift Registry`, description: t.tagline };
 }
 
 export default async function FaqPage({
@@ -32,7 +32,7 @@ export default async function FaqPage({
             key={item.q}
             className="group rounded-lg border border-line bg-surface"
           >
-            <summary className="cursor-pointer list-none px-5 py-4 text-md font-semibold text-ink transition-colors hover:text-accent [&::-webkit-details-marker]:hidden">
+            <summary className="cursor-pointer list-none px-5 py-4 text-md font-semibold text-ink transition-colors hover:text-accent-ink [&::-webkit-details-marker]:hidden">
               <span
                 aria-hidden="true"
                 className="mr-3 inline-block text-ink-3 transition-transform group-open:rotate-90"

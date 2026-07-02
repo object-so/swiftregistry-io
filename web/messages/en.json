@@ -57,7 +57,6 @@
   "pricing": {
     "title": "Pricing",
     "sub": "Start free during the public beta. Enterprise plans are on the way.",
-    "contact": "Contact us",
     "plans": [
       {
         "name": "Cloud",
@@ -113,7 +112,7 @@
       },
       {
         "q": "Are private packages supported?",
-        "a": "Yes. Packages are managed per organization and scope, and only tokens with granted permissions can read or publish. Every publish and access is audit-logged."
+        "a": "Yes. Packages are managed per organization and scope, and only tokens with granted permissions can read or publish. Every publish and every org/token change is audit-logged."
       },
       {
         "q": "How do I migrate from Git dependencies?",
@@ -121,7 +120,7 @@
       },
       {
         "q": "How is security handled?",
-        "a": "Tokens are stored only as hashes — never in plaintext. Published archives are immutable, all input is validated, and publish/read paths are audit-logged."
+        "a": "Tokens are stored only as hashes — never in plaintext. Published archives are immutable, all input is validated, and publish paths plus org/token changes are audit-logged. Read-access auditing is on the roadmap."
       }
     ]
   },
