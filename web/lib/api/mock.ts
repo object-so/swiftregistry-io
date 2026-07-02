@@ -58,3 +58,113 @@ export const mockMetrics: MockMetric[] = [
   { label: "다운로드 (30일)", value: "1.2M", delta: { value: "+8.4%", direction: "up" } },
   { label: "퍼블리시 (30일)", value: "318", delta: { value: "+12", direction: "up" } },
 ];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 카탈로그·status 모킹 (#68). registry-read(SE-0292)는 목록/검색·status API가 없으므로
+// 이 표면들은 모킹 어댑터로 제공한다. 실제 카탈로그 API가 생기면 lib/api/client.ts로 교체한다.
+// 릴리스 목록은 registry-read `/{scope}/{name}` 응답 shape을 따른다.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface MockRelease {
+  version: string;
+  publishedAt: string;
+}
+
+export interface MockPackage {
+  scope: string;
+  name: string;
+  summary: string;
+  latestVersion: string;
+  downloads30d: number;
+  releases: MockRelease[];
+}
+
+export const mockPackages: MockPackage[] = [
+  {
+    scope: "mona",
+    name: "LinkedList",
+    summary: "이중 연결 리스트 자료구조 — SE-0292 예제 패키지.",
+    latestVersion: "1.2.0",
+    downloads30d: 48210,
+    releases: [
+      { version: "1.2.0", publishedAt: "2026-06-20T00:00:00Z" },
+      { version: "1.1.0", publishedAt: "2026-05-02T00:00:00Z" },
+      { version: "1.0.0", publishedAt: "2026-03-11T00:00:00Z" },
+    ],
+  },
+  {
+    scope: "acme",
+    name: "NetworkKit",
+    summary: "async/await 기반 경량 HTTP 클라이언트.",
+    latestVersion: "0.9.3",
+    downloads30d: 15630,
+    releases: [
+      { version: "0.9.3", publishedAt: "2026-06-25T00:00:00Z" },
+      { version: "0.9.2", publishedAt: "2026-06-01T00:00:00Z" },
+    ],
+  },
+  {
+    scope: "acme",
+    name: "DesignTokens",
+    summary: "사내 디자인 토큰을 Swift 타입으로 노출하는 비공개 패키지.",
+    latestVersion: "3.4.1",
+    downloads30d: 2870,
+    releases: [{ version: "3.4.1", publishedAt: "2026-06-28T00:00:00Z" }],
+  },
+  {
+    scope: "swiftlang",
+    name: "Collections",
+    summary: "고성능 컬렉션 자료구조 모음.",
+    latestVersion: "1.1.4",
+    downloads30d: 302140,
+    releases: [
+      { version: "1.1.4", publishedAt: "2026-06-18T00:00:00Z" },
+      { version: "1.1.3", publishedAt: "2026-04-22T00:00:00Z" },
+    ],
+  },
+];
+
+export function findMockPackage(
+  scope: string,
+  name: string,
+): MockPackage | undefined {
+  return mockPackages.find(
+    (p) =>
+      p.scope.toLowerCase() === scope.toLowerCase() &&
+      p.name.toLowerCase() === name.toLowerCase(),
+  );
+}
+
+export type StatusLevel = "operational" | "degraded" | "down";
+
+export interface MockComponent {
+  name: string;
+  status: StatusLevel;
+}
+
+export interface MockStatus {
+  overall: StatusLevel;
+  uptime90d: string;
+  /** 90일 일별 상태(오래된→최신). status 바 렌더용. */
+  history: StatusLevel[];
+  components: MockComponent[];
+}
+
+// 90일 히스토리 — 대부분 정상, 몇 개 degraded/down(스크린샷 톤 재현). 결정적(랜덤 미사용).
+const HISTORY_90D: StatusLevel[] = Array.from({ length: 90 }, (_, i) => {
+  if (i === 27) return "down";
+  if (i === 61 || i === 62) return "degraded";
+  return "operational";
+});
+
+export const mockStatus: MockStatus = {
+  overall: "operational",
+  uptime90d: "99.98%",
+  history: HISTORY_90D,
+  components: [
+    { name: "Registry API", status: "operational" },
+    { name: "패키지 다운로드", status: "operational" },
+    { name: "발행 파이프라인", status: "operational" },
+    { name: "웹·대시보드", status: "operational" },
+  ],
+};

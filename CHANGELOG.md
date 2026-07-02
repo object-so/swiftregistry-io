@@ -19,6 +19,10 @@
 - **공개 마케팅 페이지** (#67): 랜딩(오렌지 라디얼 히어로·가치 제안 카드), pricing(Cloud/Enterprise Cloud/
   Enterprise Server 플랜 카드), FAQ(네이티브 접이식 Q&A), docs quickstart(SwiftPM 표준 명령 + 복사 버튼)를
   `ko`/`en`/`ja` 3로케일로 추가합니다. `/docs`는 quickstart로 리다이렉트합니다.
+- **패키지 탐색·상태 페이지** (#68): packages 카탈로그(검색·페이지네이션, SSR GET 폼), 패키지 상세
+  (`[scope]/[name]` — 릴리스 목록·SwiftPM 설정 명령 복사), status(종합 배너·90일 가동률 바·구성요소 상태,
+  home.png 재현)를 추가합니다. registry-read(SE-0292)에 목록/status API가 없어 카탈로그·status는 모킹
+  어댑터(`lib/api/mock.ts`)로 제공하며 실연동 경계를 명시합니다.
 
 ## [0.6.0] - 2026-06-29
 

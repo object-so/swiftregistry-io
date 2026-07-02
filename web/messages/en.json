@@ -148,5 +148,41 @@
       }
     ],
     "note": "For private packages and automated project setup/diagnosis, the swiftregistry CLI (setup · doctor · analyze) has you covered."
+  },
+  "status": {
+    "title": "System Status",
+    "subscribe": "Subscribe to updates",
+    "allOk": "All systems operational",
+    "degraded": "Some components degraded",
+    "down": "Outage in progress",
+    "uptime90": "Uptime, last 90 days",
+    "components": "Components",
+    "ago90": "90 days ago",
+    "today": "Today",
+    "level": {
+      "operational": "Operational",
+      "degraded": "Degraded",
+      "down": "Down"
+    }
+  },
+  "packages": {
+    "title": "Packages",
+    "sub": "Browse Swift packages published to the registry.",
+    "search": "Search packages",
+    "empty": "No packages match your search.",
+    "downloads": "Downloads (30d)",
+    "latest": "latest",
+    "prev": "Previous",
+    "next": "Next",
+    "page": "Page"
+  },
+  "package": {
+    "releases": "Releases",
+    "install": "Install",
+    "installDesc": "Register the registry and add the dependency to use this package.",
+    "published": "Published",
+    "notFound": "Package not found",
+    "notFoundDesc": "The requested package is not in the registry.",
+    "back": "Back to packages"
   }
 }
