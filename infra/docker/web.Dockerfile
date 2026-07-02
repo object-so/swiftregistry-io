@@ -22,16 +22,17 @@ ENV NEXT_PUBLIC_REGISTRY_BASE_URL=$NEXT_PUBLIC_REGISTRY_BASE_URL
 RUN pnpm run build
 
 FROM node:20-slim AS runtime
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 ENV NODE_ENV=production
-RUN corepack enable
+# standalone server.js 는 이 두 env로 바인딩한다. 컨테이너 외부 노출을 위해 0.0.0.0.
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
 WORKDIR /app
-COPY --from=build /app/package.json /app/pnpm-lock.yaml ./
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/.next ./.next
-# self-host 폰트 등 정적 자산(/fonts/*.woff2)은 런타임에 public/ 에서 서빙된다 → 런타임 이미지에 복사.
+# Next standalone: 추적된 prod 런타임(server.js + 최소 node_modules)만 담아 devDependencies를 배제한다(#201).
+# static 자산(.next/static)과 public/(self-host 폰트 포함)은 standalone에 안 들어가므로 별도 복사한다.
+# NEXT_PUBLIC_* 는 빌드타임 인라인이라 runtime env가 필요 없고, next.config 는 server.js에 번들된다.
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
-COPY --from=build /app/next.config.ts ./next.config.ts
 USER node
 EXPOSE 3000
-CMD ["pnpm", "run", "start"]
+CMD ["node", "server.js"]
