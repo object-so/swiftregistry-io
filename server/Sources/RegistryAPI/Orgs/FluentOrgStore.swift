@@ -128,6 +128,34 @@ struct FluentOrgStore: OrgManaging {
     ///
     /// caller 자기 행만 먼저 잠근 뒤 owner 집합을 잠그면 서로 상대 행을 보유한 두 owner가 교착하므로, owner 집합을
     /// 일관 순서로 한 번에 잠그고 caller 멤버십을 그 잠긴 집합에서 도출한다(별도 caller-행 잠금 없음).
+    func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary] {
+        // owner 전용 권위적 확인(non-owner/비-멤버/cross-tenant/미지 org → notFound; 역할/존재 oracle 없음).
+        // 읽기이므로 FOR UPDATE 불필요 — 쓰기 경로의 마지막-owner 직렬화와 달리 stale 읽기는 무해하다.
+        guard try await Membership.query(on: database)
+            .filter(\.$organization.$id == org)
+            .filter(\.$user.$id == caller)
+            .filter(\.$role == .owner)
+            .first() != nil
+        else { throw OrgStoreError.notFound }
+
+        // page/perPage는 컨트롤러에서 정규화되나 스토어에서도 방어적으로 클램프한다(직접 호출·잘못된 값 대비).
+        let safePage = max(page, 1)
+        let safePerPage = min(max(perPage, 1), 100)
+        let offset = (safePage - 1) * safePerPage
+
+        var query = AuditEvent.query(on: database).filter(\.$organization.$id == org)
+        if let action, !action.isEmpty { query = query.filter(\.$action == action) }
+        let events = try await query
+            .sort(\.$createdAt, .descending)
+            .sort(\.$id, .descending)   // createdAt 동률에도 결정적 총순서 — 페이지 경계에서 중복/누락 방지.
+            .range(offset ..< (offset + safePerPage))
+            .all()
+        return try events.map { event in
+            AuditSummary(id: try event.requireID(), action: event.action, subject: event.subject,
+                         actorLabel: event.actorLabel, detail: event.detail, ip: event.ip, createdAt: event.createdAt)
+        }
+    }
+
     private static func authorizeOwnerLocked(_ tx: any Database, org: UUID, caller: UUID) async throws -> Int {
         let sql = tx as! any SQLDatabase
         struct OwnerRow: Decodable { let user_id: UUID }

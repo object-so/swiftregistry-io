@@ -18,6 +18,10 @@ public protocol OrgManaging: Sendable {
     func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool)
     /// 조직이 소유한 scope 목록 — caller가 **멤버일 때만**(아니면 notFound). `GET …/scopes` 백엔드.
     func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary]
+    /// 조직의 감사 이벤트를 최신순으로 페이지네이션해 반환한다 — caller가 **owner일 때만**(아니면 notFound).
+    /// `action`이 있으면 그 action만 필터. 감사 로그는 민감하므로 멤버가 아닌 **owner 전용**이다(존재/역할 oracle 없음).
+    /// 반환 요약은 비밀을 담지 않는다(``AuditEvent`` 기록 단계에서 이미 배제). `GET …/audit` 백엔드.
+    func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary]
 }
 
 /// 조직 요약(생성 응답 + 목록). `role`은 호출자 기준(생성 시 owner).
@@ -66,6 +70,22 @@ public struct ScopeSummary: Sendable, Equatable {
 
     public init(name: String, createdAt: Date?) {
         self.name = name; self.createdAt = createdAt
+    }
+}
+
+/// 감사 이벤트 요약(org 감사 조회 응답). **비밀 미포함**(``AuditEvent`` 기록 단계 보장 — detail/ip에도 시크릿 없음).
+public struct AuditSummary: Sendable, Equatable {
+    public let id: UUID
+    public let action: String
+    public let subject: String
+    public let actorLabel: String?
+    public let detail: String?
+    public let ip: String?
+    public let createdAt: Date?
+
+    public init(id: UUID, action: String, subject: String, actorLabel: String?, detail: String?, ip: String?, createdAt: Date?) {
+        self.id = id; self.action = action; self.subject = subject
+        self.actorLabel = actorLabel; self.detail = detail; self.ip = ip; self.createdAt = createdAt
     }
 }
 

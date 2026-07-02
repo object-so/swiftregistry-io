@@ -33,16 +33,20 @@ final class OrgRouteTests: XCTestCase {
         var removeError: OrgStoreError?
         var changeError: OrgStoreError?
         var scopesError: OrgStoreError?
+        var auditError: OrgStoreError?
         var changeIsNoOp = false
         private(set) var lastCreateOwner: UUID?
         private(set) var lastListUser: UUID?
         private(set) var lastAdd: (org: UUID, caller: UUID, target: UUID, role: MembershipRole)?
         private(set) var lastRemove: (org: UUID, caller: UUID, target: UUID)?
+        private(set) var lastAudit: (org: UUID, caller: UUID, action: String?, page: Int, perPage: Int)?
 
         init(createError: OrgStoreError? = nil, addError: OrgStoreError? = nil, removeError: OrgStoreError? = nil,
-             changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, changeIsNoOp: Bool = false) {
+             changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, auditError: OrgStoreError? = nil,
+             changeIsNoOp: Bool = false) {
             self.createError = createError; self.addError = addError; self.removeError = removeError
-            self.changeError = changeError; self.scopesError = scopesError; self.changeIsNoOp = changeIsNoOp
+            self.changeError = changeError; self.scopesError = scopesError; self.auditError = auditError
+            self.changeIsNoOp = changeIsNoOp
         }
         func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary {
             lastCreateOwner = ownerUserID
@@ -70,10 +74,17 @@ final class OrgRouteTests: XCTestCase {
             if let scopesError { throw scopesError }
             return [ScopeSummary(name: "acme", createdAt: Date())]
         }
+        func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary] {
+            lastAudit = (org, caller, action, page, perPage)
+            if let auditError { throw auditError }
+            return [AuditSummary(id: UUID(), action: "org.member.added", subject: "s1",
+                                 actorLabel: "me@example.com", detail: "role=member", ip: nil, createdAt: Date())]
+        }
         var createOwner: UUID? { lastCreateOwner }
         var listUser: UUID? { lastListUser }
         var addArgs: (org: UUID, caller: UUID, target: UUID, role: MembershipRole)? { lastAdd }
         var removeArgs: (org: UUID, caller: UUID, target: UUID)? { lastRemove }
+        var auditArgs: (org: UUID, caller: UUID, action: String?, page: Int, perPage: Int)? { lastAudit }
     }
 
     private func withOrgApp(
@@ -352,6 +363,44 @@ final class OrgRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertTrue(res.body.string.contains("acme"))
             })
+        }
+    }
+
+    // MARK: - audit (owner-only / query params)
+
+    func testListAuditReturns200WithItems() async throws {
+        try await withOrgApp { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/audit", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("org.member.added"))
+            })
+        }
+    }
+
+    func testListAuditNonOwnerReturns404() async throws {
+        // 비-owner(멤버 포함)는 스토어가 notFound → 컨트롤러 404(존재/역할 oracle 없음).
+        try await withOrgApp(store: StubOrgStore(auditError: .notFound)) { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/audit", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testListAuditPassesPaginationAndActionFilter() async throws {
+        let store = StubOrgStore()
+        let org = UUID()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.GET, "api/orgs/\(org)/audit?page=2&perPage=10&action=org.member.added",
+                               beforeRequest: { req in Self.withSession(&req) },
+                               afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            let args = await store.auditArgs
+            XCTAssertEqual(args?.org, org)
+            XCTAssertEqual(args?.caller, Self.actorUserID)
+            XCTAssertEqual(args?.page, 2)
+            XCTAssertEqual(args?.perPage, 10)
+            XCTAssertEqual(args?.action, "org.member.added")
         }
     }
 

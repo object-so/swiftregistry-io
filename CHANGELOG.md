@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+### Added
+- **조직 감사 조회 엔드포인트** (#183): `GET /api/orgs/:id/audit` — 조직 owner가 자기 조직의 감사 이벤트를
+  최신순으로 조회합니다(세션 인증). **owner 전용**이며 비-owner·비-멤버·cross-tenant·미지 org는 모두 `404`로
+  흡수합니다(존재/역할 oracle 방지, `403` 미사용 — 기존 org 라우트와 동일 규약). 페이지네이션(`page` 1-base·
+  `perPage` 1…100 클램프)과 선택 `action` 필터를 지원하고, 응답은 비밀을 담지 않습니다(`AuditEvent` 기록
+  단계 보장). owner 인가는 스토어가 권위적 DB 읽기로 강제합니다.
+
 ### Changed
 - **프로덕션 web 이미지 슬리밍** (#201): Next `output: "standalone"`로 전환해 런타임 이미지에서
   devDependencies를 배제합니다. `web.Dockerfile` runtime 스테이지가 전체 `node_modules`(~1.1GB) 대신 추적된
