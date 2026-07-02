@@ -236,7 +236,8 @@
       "successTitle": "組織を作成しました",
       "successBody": "この scope でパッケージを公開できます。",
       "publishHint": "CLI で最初のパッケージを公開:",
-      "cancel": "キャンセル"
+      "cancel": "キャンセル",
+      "noScopeBody": "scope を確保していません。後で scope を確保すると、その名前でパッケージを公開できます。"
     },
     "metrics": {
       "uptime90": "稼働率 (90日)",

@@ -48,6 +48,7 @@ export default async function NewOrgPage({
             errSlugLen: c.errSlugLen,
             successTitle: c.successTitle,
             successBody: c.successBody,
+            noScopeBody: c.noScopeBody,
             publishHint: c.publishHint,
             copy: t.codeBlock.copy,
             copied: t.codeBlock.copied,

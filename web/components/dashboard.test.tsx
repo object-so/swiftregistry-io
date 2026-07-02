@@ -16,6 +16,7 @@ const orgLabels = {
   errSlugLen: "너무 김",
   successTitle: "생성됨",
   successBody: "완료",
+  noScopeBody: "scope 미점유",
   publishHint: "발행",
   copy: "복사",
   copied: "복사됨",
@@ -106,7 +107,8 @@ describe("TokenManager", () => {
         labels={labels}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "폐기" }));
+    // revoke 버튼은 토큰명으로 구분되는 접근명을 가진다("폐기: old").
+    fireEvent.click(screen.getByRole("button", { name: "폐기: old" }));
     expect(screen.getByText("폐기됨")).toBeInTheDocument();
   });
 });

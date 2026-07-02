@@ -236,7 +236,8 @@
       "successTitle": "Organization created",
       "successBody": "You can now publish packages under this scope.",
       "publishHint": "Publish your first package with the CLI:",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "noScopeBody": "No scope was claimed. Claim a scope later to publish packages under that name."
     },
     "metrics": {
       "uptime90": "Uptime (90d)",

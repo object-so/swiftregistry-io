@@ -236,7 +236,8 @@
       "successTitle": "조직을 만들었습니다",
       "successBody": "이제 이 scope로 패키지를 발행할 수 있습니다.",
       "publishHint": "CLI로 첫 패키지를 발행하세요:",
-      "cancel": "취소"
+      "cancel": "취소",
+      "noScopeBody": "scope를 점유하지 않았습니다. 나중에 scope를 점유하면 그 이름으로 패키지를 발행할 수 있습니다."
     },
     "metrics": {
       "uptime90": "가동률 (90일)",

@@ -135,7 +135,11 @@ export function TokenManager({
                 </span>
               </div>
               {!t.revoked ? (
-                <Button variant="secondary" onClick={() => revoke(t.id)}>
+                <Button
+                  variant="secondary"
+                  onClick={() => revoke(t.id)}
+                  aria-label={`${labels.revoke}: ${t.name}`}
+                >
                   {labels.revoke}
                 </Button>
               ) : null}

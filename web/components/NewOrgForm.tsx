@@ -19,6 +19,7 @@ export interface NewOrgLabels {
   errSlugLen: string;
   successTitle: string;
   successBody: string;
+  noScopeBody: string;
   publishHint: string;
   copy: string;
   copied: string;
@@ -46,7 +47,10 @@ export function NewOrgForm({
   const [slug, setSlug] = useState("");
   const [claim, setClaim] = useState(true);
   const [errors, setErrors] = useState<{ name?: string; slug?: string }>({});
-  const [created, setCreated] = useState<{ slug: string } | null>(null);
+  const [created, setCreated] = useState<{
+    slug: string;
+    claimed: boolean;
+  } | null>(null);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -58,7 +62,7 @@ export function NewOrgForm({
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     // mock 성공 — 실 API 연동 시 createManagementClient().POST("/api/orgs", …)로 교체.
-    setCreated({ slug });
+    setCreated({ slug, claimed: claim });
   }
 
   if (created) {
@@ -68,20 +72,27 @@ export function NewOrgForm({
         <h2 className="text-md font-bold tracking-snug text-ink">
           {labels.successTitle}
         </h2>
-        <p className="mt-2 text-sm text-ink-2">{labels.successBody}</p>
-        <p className="mt-4 text-xs font-semibold text-ink-2">
-          {labels.publishHint}
-        </p>
-        <div className="mt-2">
-          <CodeBlock
-            code={publishCode}
-            language="bash"
-            copyLabel={labels.copy}
-            copiedLabel={labels.copied}
-            failedLabel={labels.failed}
-            regionLabel={labels.region}
-          />
-        </div>
+        {/* scope를 점유한 경우에만 그 이름으로 발행할 수 있으므로 발행 명령을 안내한다. */}
+        {created.claimed ? (
+          <>
+            <p className="mt-2 text-sm text-ink-2">{labels.successBody}</p>
+            <p className="mt-4 text-xs font-semibold text-ink-2">
+              {labels.publishHint}
+            </p>
+            <div className="mt-2">
+              <CodeBlock
+                code={publishCode}
+                language="bash"
+                copyLabel={labels.copy}
+                copiedLabel={labels.copied}
+                failedLabel={labels.failed}
+                regionLabel={labels.region}
+              />
+            </div>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-ink-2">{labels.noScopeBody}</p>
+        )}
         <p className="mt-4 text-sm">
           <Link
             href={`/${locale}/${labels.backHref}`}
