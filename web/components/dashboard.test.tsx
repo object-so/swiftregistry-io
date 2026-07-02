@@ -56,9 +56,22 @@ describe("NewOrgForm", () => {
     expect(screen.getByText("너무 김")).toBeInTheDocument();
   });
 
-  it("scope 점유 시 연속/꼬리 하이픈 슬러그를 거부한다(SE-0292 문법)", () => {
-    // claimScope 기본 on — SCOPE_RE가 연속 하이픈을 막는다.
+  it("연속/꼬리 하이픈 슬러그를 거부한다(서버 org slug 문법)", () => {
+    // claim on/off 무관하게 연속 하이픈은 서버가 거부하므로 클라이언트도 막는다.
     fill("Acme", "a--b");
+    expect(screen.getByText("잘못된 슬러그")).toBeInTheDocument();
+  });
+
+  it("claim 해제해도 꼬리 하이픈 슬러그를 거부한다", () => {
+    render(<NewOrgForm locale="ko" labels={orgLabels} />);
+    fireEvent.click(screen.getByRole("checkbox")); // claim off
+    fireEvent.change(screen.getByLabelText("조직 이름"), {
+      target: { value: "Acme" },
+    });
+    fireEvent.change(screen.getByLabelText("슬러그"), {
+      target: { value: "acme-" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "만들기" }));
     expect(screen.getByText("잘못된 슬러그")).toBeInTheDocument();
   });
 
