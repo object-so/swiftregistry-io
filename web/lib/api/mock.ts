@@ -58,3 +58,135 @@ export const mockMetrics: MockMetric[] = [
   { label: "다운로드 (30일)", value: "1.2M", delta: { value: "+8.4%", direction: "up" } },
   { label: "퍼블리시 (30일)", value: "318", delta: { value: "+12", direction: "up" } },
 ];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 카탈로그·status 모킹 (#68). registry-read(SE-0292)는 목록/검색·status API가 없으므로
+// 이 표면들은 모킹 어댑터로 제공한다. 실제 카탈로그 API가 생기면 lib/api/client.ts로 교체한다.
+//
+// ⚠️ 이 mock은 registry-read 응답의 drop-in이 아니라 **UI 표시용 view 모델**이다. 실연동 시:
+//   - 버전 목록: registry-read `/{scope}/{name}`(ReleaseList) = { [version]: {url, problem?} } 맵을 배열로 변환.
+//   - 발행일(publishedAt): ReleaseList엔 없고 per-version `/{scope}/{name}/{version}`(ReleaseMetadata)에서 가져와야 함.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface MockRelease {
+  version: string;
+  /** UI 표시용 — 실연동 시 per-version ReleaseMetadata에서 채운다(ReleaseList엔 없음). */
+  publishedAt: string;
+}
+
+export interface MockPackage {
+  scope: string;
+  name: string;
+  summary: string;
+  latestVersion: string;
+  downloads30d: number;
+  /** 공개 표면(카탈로그·상세)은 public만 노출한다 — private는 존재/이름조차 누출하면 안 된다(#68 Codex). */
+  visibility: "public" | "private";
+  releases: MockRelease[];
+}
+
+export const mockPackages: MockPackage[] = [
+  {
+    scope: "mona",
+    name: "LinkedList",
+    summary: "이중 연결 리스트 자료구조 — SE-0292 예제 패키지.",
+    latestVersion: "1.2.0",
+    downloads30d: 48210,
+    visibility: "public",
+    releases: [
+      { version: "1.2.0", publishedAt: "2026-06-20T00:00:00Z" },
+      { version: "1.1.0", publishedAt: "2026-05-02T00:00:00Z" },
+      { version: "1.0.0", publishedAt: "2026-03-11T00:00:00Z" },
+    ],
+  },
+  {
+    scope: "acme",
+    name: "NetworkKit",
+    summary: "async/await 기반 경량 HTTP 클라이언트.",
+    latestVersion: "0.9.3",
+    downloads30d: 15630,
+    visibility: "public",
+    releases: [
+      { version: "0.9.3", publishedAt: "2026-06-25T00:00:00Z" },
+      { version: "0.9.2", publishedAt: "2026-06-01T00:00:00Z" },
+    ],
+  },
+  {
+    scope: "acme",
+    name: "DesignTokens",
+    summary: "사내 디자인 토큰을 Swift 타입으로 노출하는 비공개 패키지.",
+    latestVersion: "3.4.1",
+    downloads30d: 2870,
+    visibility: "private",
+    releases: [{ version: "3.4.1", publishedAt: "2026-06-28T00:00:00Z" }],
+  },
+  {
+    scope: "swiftlang",
+    name: "Collections",
+    summary: "고성능 컬렉션 자료구조 모음.",
+    latestVersion: "1.1.4",
+    downloads30d: 302140,
+    visibility: "public",
+    releases: [
+      { version: "1.1.4", publishedAt: "2026-06-18T00:00:00Z" },
+      { version: "1.1.3", publishedAt: "2026-04-22T00:00:00Z" },
+    ],
+  },
+];
+
+/// 공개 카탈로그·검색용 — public 패키지만. private는 인증된 대시보드(#69)에서만 노출한다.
+export const publicPackages: MockPackage[] = mockPackages.filter(
+  (p) => p.visibility === "public",
+);
+
+/// 패키지 조회. `includePrivate=false`(기본)면 public만 — 공개 상세 페이지가 private를 404로 처리해
+/// 존재/이름을 누출하지 않게 한다.
+export function findMockPackage(
+  scope: string,
+  name: string,
+  includePrivate = false,
+): MockPackage | undefined {
+  return mockPackages.find(
+    (p) =>
+      (includePrivate || p.visibility === "public") &&
+      p.scope.toLowerCase() === scope.toLowerCase() &&
+      p.name.toLowerCase() === name.toLowerCase(),
+  );
+}
+
+export type StatusLevel = "operational" | "degraded" | "down";
+
+/// 자체 인프라 구성요소 — 이름은 UI 라벨이므로 로케일별로 번역한다(페이지에서 t.status.componentNames[key]).
+export type ComponentKey = "registryApi" | "downloads" | "publish" | "web";
+
+export interface MockComponent {
+  key: ComponentKey;
+  status: StatusLevel;
+}
+
+export interface MockStatus {
+  overall: StatusLevel;
+  uptime90d: string;
+  /** 90일 일별 상태(오래된→최신). status 바 렌더용. */
+  history: StatusLevel[];
+  components: MockComponent[];
+}
+
+// 90일 히스토리 — 대부분 정상, 몇 개 degraded/down(스크린샷 톤 재현). 결정적(랜덤 미사용).
+const HISTORY_90D: StatusLevel[] = Array.from({ length: 90 }, (_, i) => {
+  if (i === 27) return "down";
+  if (i === 61 || i === 62) return "degraded";
+  return "operational";
+});
+
+export const mockStatus: MockStatus = {
+  overall: "operational",
+  uptime90d: "99.98%",
+  history: HISTORY_90D,
+  components: [
+    { key: "registryApi", status: "operational" },
+    { key: "downloads", status: "operational" },
+    { key: "publish", status: "operational" },
+    { key: "web", status: "operational" },
+  ],
+};
