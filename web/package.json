@@ -31,7 +31,7 @@
     "@types/node": "^20",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "5",
+    "@vitejs/plugin-react": "6",
     "jsdom": "27",
     "openapi-typescript": "7",
     "tailwindcss": "^4.3.2",
