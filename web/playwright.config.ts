@@ -24,12 +24,16 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    // 프로덕션 빌드 산출물(.next)로 서빙 — 결정적. .next 선행 필요:
-    // CI는 앞선 build 스텝이, 로컬은 `pnpm build`가 만든다(없으면 next start가 명확히 실패).
-    command: "pnpm run start",
+    // E2E는 mock 기반 단일 호스트로 돈다. NEXT_PUBLIC_APP_BASE_URL을 빈 값으로 고정해 middleware
+    // 호스트 게이팅을 결정적으로 끈다 — direnv/.env(.env.example의 http://localhost:3000)가 로드돼 있어도
+    // /ko/login·/ko/signup·/ko/dashboard 가 다른 호스트로 redirect되지 않게(Codex #206). NEXT_PUBLIC_*는
+    // 빌드 타임에 인라인되므로 로컬은 이 env로 빌드부터 수행하고, CI는 build 스텝(동일 env)의 .next를 재사용한다.
+    command: process.env.CI
+      ? "pnpm run start"
+      : "pnpm run build && pnpm run start",
     url: baseURL,
     reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-    env: { PORT: String(PORT) },
+    timeout: 180_000,
+    env: { PORT: String(PORT), NEXT_PUBLIC_APP_BASE_URL: "" },
   },
 });
