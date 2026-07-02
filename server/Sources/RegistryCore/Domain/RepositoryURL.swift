@@ -33,6 +33,12 @@ public struct RepositoryURL: Hashable, Sendable, Codable, CustomStringConvertibl
 
     public var description: String { canonical }
 
+    /// 정규형의 host(포트·경로 제외, 소문자, IPv6는 대괄호 없는 형태). 미러 공개-호스트 판정(#72)에 쓴다.
+    /// 정규형은 항상 잘 형성된 `https://host[:port]/owner/repo`이므로 파싱 실패는 없다(방어적으로 옵셔널).
+    public var host: String? {
+        URLComponents(string: canonical)?.host?.lowercased()
+    }
+
     /// 두 URL이 같은 저장소를 가리키는가(정규형 동일).
     public func conflicts(with other: RepositoryURL) -> Bool {
         canonical == other.canonical

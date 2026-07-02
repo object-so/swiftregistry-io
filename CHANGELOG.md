@@ -8,6 +8,12 @@
 ## [Unreleased]
 
 ### Added
+- **미러 진단 도메인(Phase 7 토대)** (#72): `RegistryCore`에 "Mirror & no-GitHub-required" 순수 도메인을
+  도입합니다 — 공개 소스 호스트 판정(`PublicSourceHosts`; `github.com` 핵심 + gitlab/bitbucket/codeberg/
+  sourceforge, 서브도메인 포함), 외부 URL→레지스트리 scope·name 미러 매핑 규칙(`MirrorMapping`/`MirrorMap`,
+  우선순위·활성 플래그), 그리고 의존성별 상태(`DependencyMirrorStatus` = `not_public`/`resolved`/
+  `registry_miss`)를 결정론적으로 산출하는 위반 판정 엔진(`MirrorDiagnostics`). 기존 `RepositoryURL`
+  정규화·`Scope`/`PackageName` canonicalization을 재사용하며 HTTP/IO는 없습니다(상위 API·CLI·web 계층의 입력).
 - **CLI login/logout이 SwiftPM registries.json 인증도 관리** (#181): `swiftregistry login`이 netrc에 더해
   `~/.swiftpm/configuration/registries.json`의 `authentication.<host>.type = "token"`(SE-0378)을 **do-no-harm**으로
   upsert하고, `logout`이 해당 host 항목을 제거합니다(다른 host·미지 키 보존; 표준 JSON 객체가 아니면 거부·미덮어쓰기;
