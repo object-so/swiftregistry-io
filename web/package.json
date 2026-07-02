@@ -12,7 +12,9 @@
     "typecheck": "next typegen && tsc --noEmit",
     "gen:api": "openapi-typescript ../contracts/openapi/management-v1.yaml -o lib/api/management.ts && openapi-typescript ../contracts/openapi/registry-read-v1.yaml -o lib/api/registry.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "e2e": "playwright test",
+    "e2e:install": "playwright install --with-deps chromium"
   },
   "dependencies": {
     "next": "^15.1.7",
@@ -21,6 +23,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "1",
     "@tailwindcss/postcss": "^4.3.2",
     "@testing-library/jest-dom": "6",
     "@testing-library/react": "16",

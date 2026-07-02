@@ -142,6 +142,12 @@ jobs:
           # 계약만 바꾸고 재생성(gen:api)을 잊는 PR을 막는다.
           pnpm --dir web run --if-present gen:api
           git diff --exit-code -- web/lib/api/management.ts web/lib/api/registry.ts
+      - name: E2E 수용 테스트 (Playwright)
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          # 앞선 build 스텝의 .next 를 next start 로 서빙해 mock 기반 수용 플로우를 검증한다(#70).
+          pnpm --dir web run e2e:install
+          pnpm --dir web run e2e
 
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   mcp:
