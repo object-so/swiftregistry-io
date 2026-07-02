@@ -17,7 +17,7 @@
     "e2e:install": "playwright install --with-deps chromium"
   },
   "dependencies": {
-    "next": "^15.1.7",
+    "next": "^16.2.10",
     "openapi-fetch": "^0.17.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
