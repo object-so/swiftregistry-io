@@ -29,3 +29,13 @@ GitHub 트래킹 이슈(`type:epic`, "Roadmap & Tracking")와 현재 페이즈 �
 - 본 제품은 보안 제품입니다. 시크릿을 로그에 남기지 말고, 아티팩트는 불변(immutable)으로
   유지하며, 모든 입력을 검증하세요. `SECURITY.md`를 참고하세요.
 - 사용자에게는 한국어로 응답하세요(사용자의 전역 선호). 코드/식별자는 영문으로 유지하세요.
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
