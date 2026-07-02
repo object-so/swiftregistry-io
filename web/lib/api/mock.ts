@@ -11,7 +11,7 @@ export const mockMe: Me = {
   user: {
     id: "00000000-0000-0000-0000-000000000001",
     email: "dev@example.com",
-    name: "개발자",
+    name: "Alex",
   },
   memberships: [
     {
@@ -45,18 +45,20 @@ export const mockTokens: TokenMetadata[] = [
   },
 ];
 
-/// 임시 메트릭 — status/대시보드 카드용. 실제 API 스키마가 생기면(#68/#69) 교체한다.
+/// 임시 메트릭 — status/대시보드 카드용. label은 UI 라벨이므로 key로 두고 페이지에서 로케일 번역한다
+/// (t.dash.metrics[key]). 실제 API 스키마가 생기면 교체.
+export type MetricKey = "uptime90" | "downloads30" | "publishes30";
+
 export interface MockMetric {
-  label: string;
+  key: MetricKey;
   value: string;
   delta?: { value: string; direction: "up" | "down" | "flat" };
-  status?: "operational" | "degraded" | "down";
 }
 
 export const mockMetrics: MockMetric[] = [
-  { label: "가동률 (90일)", value: "99.98%", status: "operational" },
-  { label: "다운로드 (30일)", value: "1.2M", delta: { value: "+8.4%", direction: "up" } },
-  { label: "퍼블리시 (30일)", value: "318", delta: { value: "+12", direction: "up" } },
+  { key: "uptime90", value: "99.98%" },
+  { key: "downloads30", value: "1.2M", delta: { value: "+8.4%", direction: "up" } },
+  { key: "publishes30", value: "318", delta: { value: "+12", direction: "up" } },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
