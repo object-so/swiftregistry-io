@@ -1,6 +1,7 @@
 import XCTVapor
 @testable import RegistryAPI
 import RegistryCore
+import RegistryTestSupport
 
 /// `/api/orgs/:id/mirrors`(미러 프로필 CRUD, #74)를 **DB 없이** 검증한다(스텁 MirrorManaging + 스텁 세션).
 /// 인가는 스토어가 강제하므로(컨트롤러는 caller 전달·오류 매핑) 여기선 상태코드·problem 매핑·인자 전달·감사를 확인한다.
@@ -26,13 +27,21 @@ final class MirrorRouteTests: XCTestCase {
         var listError: MirrorStoreError?
         var updateError: MirrorStoreError?
         var deleteError: MirrorStoreError?
+        var reportError: MirrorStoreError?
+        var reportMap: MirrorMap = MirrorMap()
         private(set) var lastCreate: (org: UUID, caller: UUID, name: String, kind: MirrorKind, url: String)?
         private(set) var lastDelete: (org: UUID, caller: UUID, mirrorID: UUID)?
 
         init(createError: MirrorStoreError? = nil, listError: MirrorStoreError? = nil,
-             updateError: MirrorStoreError? = nil, deleteError: MirrorStoreError? = nil) {
+             updateError: MirrorStoreError? = nil, deleteError: MirrorStoreError? = nil,
+             reportError: MirrorStoreError? = nil, reportMap: MirrorMap = MirrorMap()) {
             self.createError = createError; self.listError = listError
             self.updateError = updateError; self.deleteError = deleteError
+            self.reportError = reportError; self.reportMap = reportMap
+        }
+        func registryMirrorMap(org: UUID, caller: UUID, for dependencies: [RepositoryURL]) async throws -> MirrorMap {
+            if let reportError { throw reportError }
+            return reportMap
         }
         func createMirror(org: UUID, caller: UUID, name: String, kind: MirrorKind, upstreamURL: String) async throws -> MirrorSummary {
             lastCreate = (org, caller, name, kind, upstreamURL)
@@ -174,6 +183,61 @@ final class MirrorRouteTests: XCTestCase {
             let args = await store.deleteArgs
             XCTAssertEqual(args?.mirrorID, mirrorID)
             XCTAssertEqual(args?.caller, Self.actorUserID)
+        }
+    }
+
+    // MARK: - mirror-report (no-github-required 진단, #73 fixture 통합)
+
+    func testReportPassWhenAllResolved() async throws {
+        // #73 공용 fixture — 미러 해소 맵이면 GitHub 3개 resolved, 내부 not_public → 위반 0(pass).
+        let store = StubMirrorStore(reportMap: MirrorFixtures.resolvingMirrorMap)
+        try await withMirrorApp(store: store) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/mirror-report", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(MirrorReportRequest(dependencies: MirrorFixtures.dependencies.map(\.canonical)))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("\"pass\":true"))
+                XCTAssertTrue(res.body.string.contains("\"violationCount\":0"))
+            })
+        }
+    }
+
+    func testReportViolationsWhenNoMirror() async throws {
+        // 미러 맵 없음 → GitHub 3개 registry_miss(위반), 내부 not_public → 위반 3(pass=false).
+        try await withMirrorApp(store: StubMirrorStore(reportMap: MirrorFixtures.emptyMirrorMap)) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/mirror-report", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(MirrorReportRequest(dependencies: MirrorFixtures.dependencies.map(\.canonical)))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("\"violationCount\":3"))
+                XCTAssertTrue(res.body.string.contains("\"pass\":false"))
+                XCTAssertTrue(res.body.string.contains("registry_miss"))
+            })
+        }
+    }
+
+    func testReportInvalidURLBlocksPass() async throws {
+        // 무효 URL은 invalidURLs로 보고되고 pass를 막는다(은닉 방지).
+        try await withMirrorApp(store: StubMirrorStore(reportMap: MirrorFixtures.resolvingMirrorMap)) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/mirror-report", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(MirrorReportRequest(dependencies: ["not a url", "https://github.com/apple/swift-nio"]))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("\"pass\":false"), "무효 URL이 있으면 pass 아님")
+                XCTAssertTrue(res.body.string.contains("not a url"), "무효 URL 보고")
+            })
+        }
+    }
+
+    func testReportNonMemberReturns404() async throws {
+        try await withMirrorApp(store: StubMirrorStore(reportError: .notFound)) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/mirror-report", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(MirrorReportRequest(dependencies: ["https://github.com/apple/swift-nio"]))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
         }
     }
 

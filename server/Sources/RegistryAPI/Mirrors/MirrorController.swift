@@ -7,11 +7,13 @@ import RegistryCore
 /// cross-tenant/비인가는 404로 흡수(존재/역할 oracle 방지). 403은 쓰지 않는다. (진단 리포트 엔드포인트는 후속 커밋.)
 struct MirrorController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
-        let mirrors = routes.grouped(SessionGuard()).grouped("api", "orgs", ":id", "mirrors")
+        let orgs = routes.grouped(SessionGuard()).grouped("api", "orgs")
+        let mirrors = orgs.grouped(":id", "mirrors")
         mirrors.post(use: create)                    // POST   /api/orgs/:id/mirrors            201 (owner)
         mirrors.get(use: list)                       // GET    /api/orgs/:id/mirrors            200 (멤버)
         mirrors.patch(":mirrorId", use: update)      // PATCH  /api/orgs/:id/mirrors/:mirrorId  200 (owner)
         mirrors.delete(":mirrorId", use: remove)     // DELETE /api/orgs/:id/mirrors/:mirrorId  204 (owner)
+        orgs.post(":id", "mirror-report", use: report)  // POST /api/orgs/:id/mirror-report     200 (멤버) — no-github-required 진단
     }
 
     func create(_ req: Request) async throws -> Response {
@@ -96,6 +98,34 @@ struct MirrorController: RouteCollection {
         }
     }
 
+    // MARK: - POST /api/orgs/:id/mirror-report  (no-github-required 진단, 멤버)
+
+    func report(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        try AuthController.requireJSON(req)
+        let actor = try OrgController.actor(req)
+        let store = try Self.store(req)
+        let orgID = try OrgController.uuidParam(req, "id")
+        let body: MirrorReportRequest
+        do { body = try req.content.decode(MirrorReportRequest.self) }
+        catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
+        // 제출 URL 정규화 — 파싱 실패는 진단에서 제외하고 별도 보고(무효 URL은 pass를 막는다, 은닉 방지).
+        var deps: [RepositoryURL] = []
+        var invalid: [String] = []
+        for raw in body.dependencies {
+            if let url = try? RepositoryURL(raw) { deps.append(url) } else { invalid.append(raw) }
+        }
+        do {
+            let map = try await store.registryMirrorMap(org: orgID, caller: actor.userID, for: deps)
+            let diagnoses = MirrorDiagnostics.evaluate(dependencies: deps, map: map)
+            let response = Response(status: .ok)
+            try response.content.encode(MirrorReportResponse(diagnoses: diagnoses, invalidURLs: invalid))
+            return response
+        } catch let error as MirrorStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
     // MARK: - helpers
 
     static func store(_ req: Request) throws -> any MirrorManaging {
@@ -155,5 +185,43 @@ struct MirrorItem: Content {
     init(_ s: MirrorSummary) {
         self.id = s.id; self.name = s.name; self.kind = s.kind.rawValue
         self.upstreamURL = s.upstreamURL; self.createdAt = TokenController.iso8601(s.createdAt)
+    }
+}
+
+// MARK: 진단 리포트 DTO
+
+struct MirrorReportRequest: Content {
+    /// 제출된 의존성 저장소 URL(임의 표기 — 서버가 정규화·판정).
+    let dependencies: [String]
+}
+
+/// 한 의존성의 진단 항목(계약 status raw value는 #72 `DependencyMirrorStatus`와 동일).
+struct MirrorReportItem: Content {
+    let repositoryURL: String
+    let status: String
+    let resolvedScope: String?
+    let resolvedName: String?
+
+    init(_ d: DependencyDiagnosis) {
+        self.repositoryURL = d.repositoryURL.canonical
+        self.status = d.status.rawValue
+        self.resolvedScope = d.resolvedScope?.value
+        self.resolvedName = d.resolvedName?.value
+    }
+}
+
+/// no-github-required 진단 리포트. `pass`는 위반 0 **및** 무효 URL 0일 때만 참(무효 URL이 GitHub 의존을 은닉할 수 있어 보수적).
+struct MirrorReportResponse: Content {
+    let dependencies: [MirrorReportItem]
+    let violationCount: Int
+    let pass: Bool
+    let invalidURLs: [String]
+
+    init(diagnoses: [DependencyDiagnosis], invalidURLs: [String]) {
+        self.dependencies = diagnoses.map(MirrorReportItem.init(_:))
+        let v = MirrorDiagnostics.violations(diagnoses).count
+        self.violationCount = v
+        self.pass = v == 0 && invalidURLs.isEmpty
+        self.invalidURLs = invalidURLs
     }
 }

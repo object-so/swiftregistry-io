@@ -59,6 +59,37 @@ struct FluentMirrorStore: MirrorManaging {
         }
     }
 
+    func registryMirrorMap(org: UUID, caller: UUID, for dependencies: [RepositoryURL]) async throws -> MirrorMap {
+        // 멤버 확인(엔드포인트 auth·cross-tenant 격리 — 아니면 notFound, oracle 없음).
+        guard try await Membership.query(on: database)
+            .filter(\.$organization.$id == org)
+            .filter(\.$user.$id == caller)
+            .first() != nil
+        else { throw MirrorStoreError.notFound }
+
+        guard !dependencies.isEmpty else { return MirrorMap() }
+        // 레지스트리 전역 매핑(canonical_url 유일)을 배치 조회하고 Package(scope·name)를 join한다.
+        let canonicals = dependencies.map(\.canonical)
+        let mappings = try await RepositoryMapping.query(on: database)
+            .filter(\.$canonicalURL ~~ canonicals)
+            .all()
+        guard !mappings.isEmpty else { return MirrorMap() }
+        let packages = try await Package.query(on: database)
+            .filter(\.$id ~~ mappings.map { $0.$package.id })
+            .with(\.$scope)
+            .all()
+        let packageByID = Dictionary(packages.compactMap { pkg in (try? pkg.requireID()).map { ($0, pkg) } },
+                                     uniquingKeysWith: { first, _ in first })
+        let rules: [MirrorMapping] = mappings.compactMap { mapping in
+            guard let pkg = packageByID[mapping.$package.id],
+                  let url = try? RepositoryURL(mapping.canonicalURL),
+                  let scope = try? Scope(pkg.scope.name),
+                  let name = try? PackageName(pkg.name) else { return nil }
+            return MirrorMapping(repositoryURL: url, scope: scope, name: name)
+        }
+        return MirrorMap(rules)
+    }
+
     // MARK: - helpers
 
     /// caller가 org의 owner인지 권위적으로 확인(아니면 notFound — 비-owner/비-멤버/cross-tenant oracle 없음).

@@ -13,6 +13,11 @@ public protocol MirrorManaging: Sendable {
     func updateMirror(org: UUID, caller: UUID, mirrorID: UUID, upstreamURL: String) async throws -> MirrorSummary
     /// **owner 전용**. 미러를 삭제한다. 미지 mirror/비-owner → `notFound`.
     func deleteMirror(org: UUID, caller: UUID, mirrorID: UUID) async throws
+
+    /// no-github-required 진단용 — 제출된 의존성 URL을 **레지스트리 미러**(``RepositoryMapping``: canonical URL↔패키지)로
+    /// 해소하는 ``MirrorMap``을 만든다(#74). caller가 org **멤버일 때만**(아니면 `notFound`). 매핑은 레지스트리 전역
+    /// (canonical_url 유일)이며, 매핑이 있는 의존성만 규칙이 된다. 컨트롤러가 이 맵으로 ``MirrorDiagnostics``를 돌린다.
+    func registryMirrorMap(org: UUID, caller: UUID, for dependencies: [RepositoryURL]) async throws -> MirrorMap
 }
 
 /// 미러 프로필 요약(CRUD 응답). 자격증명은 담지 않는다(``MirrorProfile``이 upstream URL의 userinfo를 거부).
