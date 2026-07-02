@@ -18,27 +18,31 @@ import RegistryCore
 /// 무효 토큰을 들고 와도 public 패키지는 정상 200을 받는다(인증 실패를 401로 바꾸지 않는다).
 struct ReadIdentityMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
-        let authorized = await tokenOrgs(request)
-        request.readIdentity = ReadIdentity(authorizedOrgIDs: authorized)
+        request.readIdentity = await resolveIdentity(request)
         return try await next.respond(to: request)
     }
 
-    /// `Authorization`(Bearer 또는 Basic-password) 토큰 → `package:read`를 부여하면 그 토큰의 org id 집합.
-    /// 미구성/무효(AuthError)/오류는 빈 집합(비-거부). last-used 텔레메트리는 ``PublishTokenAuthenticator``가 기록한다.
-    private func tokenOrgs(_ request: Request) async -> Set<UUID> {
+    /// `Authorization`(Bearer 또는 Basic-password) 토큰을 **비-거부**로 해석해 read 신원을 만든다.
+    /// **유효 토큰이면** 감사용 `actor`를 채우고(#183 Part1), `package:read`+org면 그 org를 권한 집합에 넣는다.
+    /// 자격증명 부재/미구성/무효(AuthError)/오류는 익명(빈 권한 + actor nil). last-used 텔레메트리는
+    /// ``PublishTokenAuthenticator``가 기록한다.
+    private func resolveIdentity(_ request: Request) async -> ReadIdentity {
         guard let token = Self.bearerToken(request.headers), !token.isEmpty,
               let authenticator = request.publishAuthenticator else {
-            return []
+            return .anonymous
         }
         do {
             let identity = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(request))
+            // 유효 토큰 → 인증된 요청(감사 actor). actorLabel은 비밀이 아니다(토큰 이름 등).
+            let actor = ReadActor(userID: identity.userID, label: identity.actorLabel)
             guard let orgID = identity.organizationID,
                   Permission.tokenGrants(identity.scopes, .packageRead) else {
-                return []
+                // 유효하나 이 org private 미인가(package:read 없음/org 없음) — 권한은 비지만 **인증됨**(deny 감사 대상).
+                return ReadIdentity(authorizedOrgIDs: [], actor: actor)
             }
-            return [orgID]
+            return ReadIdentity(authorizedOrgIDs: [orgID], actor: actor)
         } catch {
-            return []   // 비-거부: 무효/만료/폐기 토큰은 익명으로(public만).
+            return .anonymous   // 비-거부: 무효/만료/폐기 토큰은 익명으로(public만, 감사 actor 없음).
         }
     }
 

@@ -18,15 +18,19 @@ public struct InMemoryPackageQuery: PackageQuery {
         public let visibility: PackageVisibility
         /// 소유 조직 id(read 인가 predicate에 넘겨 private 멤버십 판정에 쓴다). public 픽스처엔 무의미(기본 임의값).
         public let ownerOrganizationID: UUID
+        /// 소유 조직 slug(#183 Part1 deny 감사 귀속 라벨). private 픽스처에서 설정. 기본은 빈 문자열.
+        public let ownerOrganizationSlug: String
 
         public init(scope: String, name: String, canonicalURL: String, releases: [ReleaseFixture],
-                    visibility: PackageVisibility = .public, ownerOrganizationID: UUID = UUID()) {
+                    visibility: PackageVisibility = .public, ownerOrganizationID: UUID = UUID(),
+                    ownerOrganizationSlug: String = "") {
             self.scope = scope
             self.name = name
             self.canonicalURL = canonicalURL
             self.releases = releases
             self.visibility = visibility
             self.ownerOrganizationID = ownerOrganizationID
+            self.ownerOrganizationSlug = ownerOrganizationSlug
         }
     }
 
@@ -76,6 +80,13 @@ public struct InMemoryPackageQuery: PackageQuery {
         let package = try locate(scope, name, authorization)
         let items = try sortedItems(package)
         return ReleaseListResult(scope: scope.value, name: name.value, releases: items, latestVersion: ReleaseOrdering.selectLatest(items))
+    }
+
+
+    /// #183 Part1 감사 프로브 — 인가 무시하고 존재하는 픽스처의 소유 org(id·slug)를 돌려준다(없으면 nil).
+    public func packageOwner(scope: String, name: String) async -> PackageOwner? {
+        guard let pkg = packages.first(where: { $0.scope == scope && $0.name == name }) else { return nil }
+        return PackageOwner(organizationID: pkg.ownerOrganizationID, organizationSlug: pkg.ownerOrganizationSlug)
     }
 
     public func release(scope: String, name: String, version: String, authorization: ReadAuthorization) async throws -> ReleaseDetail {

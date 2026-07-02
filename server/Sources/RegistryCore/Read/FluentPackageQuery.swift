@@ -164,6 +164,25 @@ public struct FluentPackageQuery: PackageQuery {
         return package
     }
 
+
+    /// #183 Part1 감사 프로브 — 인가 무시하고 패키지 존재+소유 org(id·slug)를 조회한다(없으면 nil). best-effort.
+    public func packageOwner(scope: String, name: String) async -> PackageOwner? {
+        guard let parsedScope = try? Scope(scope), let parsedName = try? PackageName(name) else { return nil }
+        do {
+            guard let scopeRow = try await PackageScope.query(on: database)
+                .filter(\.$name == parsedScope.value)
+                .with(\.$organization)
+                .first() else { return nil }
+            guard try await Package.query(on: database)
+                .filter(\.$scope.$id == scopeRow.requireID())
+                .filter(\.$name == parsedName.value)
+                .first() != nil else { return nil }
+            return PackageOwner(organizationID: scopeRow.$organization.id, organizationSlug: scopeRow.organization.slug)
+        } catch {
+            return nil
+        }
+    }
+
     private func findRelease(packageID: Package.IDValue, version: SemanticVersion) async throws -> Release {
         guard let release = try await Release.query(on: database)
             .filter(\.$package.$id == packageID)
