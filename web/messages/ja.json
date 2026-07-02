@@ -26,12 +26,6 @@
     "tagline": "SwiftPM レジストリ + エンタープライズ供給網基盤。",
     "copyright": "© 2026 Swift Registry"
   },
-  "comingSoon": {
-    "eyebrow": "準備中",
-    "title": "近日公開",
-    "body": "このページは現在準備中です。次回のアップデートで提供予定です。",
-    "home": "ホームに戻る"
-  },
   "codeBlock": {
     "copy": "コピー",
     "copied": "コピー済み",
@@ -193,5 +187,63 @@
     "back": "パッケージ一覧へ",
     "register": "レジストリを登録",
     "addDependency": "Package.swift に依存を追加"
+  },
+  "auth": {
+    "loginTitle": "ログイン",
+    "signupTitle": "始める",
+    "email": "メールアドレス",
+    "password": "パスワード",
+    "name": "名前（任意）",
+    "login": "ログイン",
+    "signup": "登録",
+    "toSignup": "アカウントがない場合は登録",
+    "toLogin": "すでにアカウントをお持ちの方はログイン",
+    "signupSent": "入力されたアドレスに確認メールを送信しました。リンクからアカウントを有効化してください。",
+    "preview": "プレビュー — 認証はまだモックです。"
+  },
+  "dash": {
+    "nav": {
+      "home": "ダッシュボード",
+      "tokens": "トークン",
+      "billing": "請求"
+    },
+    "greeting": "こんにちは、{name}さん",
+    "subtitle": "レジストリ活動の概要です。",
+    "orgs": "組織",
+    "packages": "マイパッケージ",
+    "recent": "最近の活動",
+    "newPackage": "パッケージを作成",
+    "empty": "まだありません。",
+    "private": "非公開",
+    "public": "公開",
+    "role": {
+      "owner": "オーナー",
+      "admin": "管理者",
+      "member": "メンバー"
+    }
+  },
+  "tokens": {
+    "title": "API トークン",
+    "sub": "Bearer 認証用のトークンを発行・管理します。",
+    "create": "トークンを発行",
+    "nameLabel": "トークン名",
+    "namePlaceholder": "例: ci-publish",
+    "createdOnce": "このトークンは今回だけ表示されます — 安全な場所にコピーしてください。",
+    "revoke": "失効",
+    "revoked": "失効済み",
+    "lastUsed": "最終使用",
+    "never": "未使用",
+    "empty": "発行済みトークンはありません。",
+    "scopes": "権限"
+  },
+  "billing": {
+    "title": "請求",
+    "sub": "現在のプランと使用量です。",
+    "plan": "プラン",
+    "cloudFree": "Cloud（公開ベータ）",
+    "usage": "使用量",
+    "upgrade": "営業に問い合わせ",
+    "placeholder": "請求は準備中です — 公開ベータ期間中は無料でご利用いただけます。",
+    "viewStatus": "システムステータスを見る"
   }
 }

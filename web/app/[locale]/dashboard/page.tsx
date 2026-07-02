@@ -1,0 +1,102 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getDictionary } from "@/lib/i18n";
+import { mockMe, mockOrgs, mockPackages, mockMetrics } from "@/lib/api/mock";
+import { DashboardShell } from "@/components/DashboardShell";
+import { MetricCard } from "@/components/MetricCard";
+import { Card } from "@/components/Card";
+import { Badge } from "@/components/Badge";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  const t = getDictionary(locale);
+  return { title: `${t.dash.nav.home} — Swift Registry`, description: t.dash.subtitle };
+}
+
+export default async function DashboardPage({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  const t = getDictionary(locale);
+  // 인증 대시보드이므로 조직 소속 패키지(private 포함)를 보여준다 — 공개 카탈로그(public만)와 대비.
+  const myScopes = new Set(mockOrgs.map((o) => o.slug.toLowerCase()));
+  const myPackages = mockPackages.filter((p) =>
+    myScopes.has(p.scope.toLowerCase()),
+  );
+
+  return (
+    <DashboardShell locale={locale} dict={t} active="home">
+      <h1 className="text-2xl font-extrabold tracking-tight text-ink">
+        {t.dash.greeting.replace("{name}", mockMe.user.name)}
+      </h1>
+      <p className="mt-2 text-sm text-ink-2">{t.dash.subtitle}</p>
+
+      <div className="mt-6 grid gap-4 sm:grid-cols-3">
+        {mockMetrics.map((m) => (
+          <MetricCard
+            key={m.label}
+            label={m.label}
+            value={m.value}
+            delta={m.delta}
+          />
+        ))}
+      </div>
+
+      <section className="mt-10 grid gap-6 lg:grid-cols-2">
+        <div>
+          <h2 className="text-sm font-semibold text-ink-2">{t.dash.orgs}</h2>
+          <ul className="mt-3 flex flex-col gap-2">
+            {mockOrgs.map((o) => (
+              <Card key={o.id} className="flex items-center justify-between py-3">
+                <span className="text-sm font-semibold text-ink">{o.name}</span>
+                <span className="text-xs text-ink-3">
+                  {o.role ? t.dash.role[o.role] : ""}
+                </span>
+              </Card>
+            ))}
+          </ul>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-ink-2">
+              {t.dash.packages}
+            </h2>
+            <Link
+              href={`/${locale}/dashboard`}
+              className="text-xs font-semibold text-accent-ink hover:underline"
+            >
+              {t.dash.newPackage}
+            </Link>
+          </div>
+          <ul className="mt-3 flex flex-col gap-2">
+            {myPackages.length === 0 ? (
+              <p className="text-sm text-ink-3">{t.dash.empty}</p>
+            ) : (
+              myPackages.map((p) => (
+                <Card
+                  key={`${p.scope}.${p.name}`}
+                  className="flex items-center justify-between py-3"
+                >
+                  <span className="text-sm font-semibold text-ink">
+                    <span className="text-ink-3">{p.scope}.</span>
+                    {p.name}
+                  </span>
+                  <Badge status={p.visibility === "private" ? "warning" : "info"}>
+                    {p.visibility === "private" ? t.dash.private : t.dash.public}
+                  </Badge>
+                </Card>
+              ))
+            )}
+          </ul>
+        </div>
+      </section>
+    </DashboardShell>
+  );
+}

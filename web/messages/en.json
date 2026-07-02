@@ -26,12 +26,6 @@
     "tagline": "SwiftPM registry + enterprise supply-chain platform.",
     "copyright": "© 2026 Swift Registry"
   },
-  "comingSoon": {
-    "eyebrow": "Coming soon",
-    "title": "We're working on it",
-    "body": "This page isn't ready yet — it'll be available in an upcoming update.",
-    "home": "Back to home"
-  },
   "codeBlock": {
     "copy": "Copy",
     "copied": "Copied",
@@ -193,5 +187,63 @@
     "back": "Back to packages",
     "register": "Register the registry",
     "addDependency": "Add the dependency to Package.swift"
+  },
+  "auth": {
+    "loginTitle": "Log in",
+    "signupTitle": "Get started",
+    "email": "Email",
+    "password": "Password",
+    "name": "Name (optional)",
+    "login": "Log in",
+    "signup": "Sign up",
+    "toSignup": "No account? Sign up",
+    "toLogin": "Already have an account? Log in",
+    "signupSent": "We sent a confirmation email to that address. Use the link to activate your account.",
+    "preview": "Preview — authentication is still a mockup."
+  },
+  "dash": {
+    "nav": {
+      "home": "Dashboard",
+      "tokens": "Tokens",
+      "billing": "Billing"
+    },
+    "greeting": "Welcome, {name}",
+    "subtitle": "An overview of your registry activity.",
+    "orgs": "Organizations",
+    "packages": "Your packages",
+    "recent": "Recent activity",
+    "newPackage": "New package",
+    "empty": "Nothing yet.",
+    "private": "Private",
+    "public": "Public",
+    "role": {
+      "owner": "Owner",
+      "admin": "Admin",
+      "member": "Member"
+    }
+  },
+  "tokens": {
+    "title": "API tokens",
+    "sub": "Issue and manage tokens for Bearer authentication.",
+    "create": "Create token",
+    "nameLabel": "Token name",
+    "namePlaceholder": "e.g. ci-publish",
+    "createdOnce": "This token is shown only once — copy it somewhere safe now.",
+    "revoke": "Revoke",
+    "revoked": "Revoked",
+    "lastUsed": "Last used",
+    "never": "Never",
+    "empty": "No tokens yet.",
+    "scopes": "Scopes"
+  },
+  "billing": {
+    "title": "Billing",
+    "sub": "Your current plan and usage.",
+    "plan": "Plan",
+    "cloudFree": "Cloud (public beta)",
+    "usage": "Usage",
+    "upgrade": "Contact sales",
+    "placeholder": "Billing is coming soon — it's free during the public beta.",
+    "viewStatus": "View system status"
   }
 }

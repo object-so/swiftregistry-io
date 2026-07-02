@@ -1,0 +1,72 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getDictionary } from "@/lib/i18n";
+import { mockMetrics } from "@/lib/api/mock";
+import { DashboardShell } from "@/components/DashboardShell";
+import { Card } from "@/components/Card";
+import { MetricCard } from "@/components/MetricCard";
+
+const REPO_ISSUES = "https://github.com/jaemyeong/swiftregistry-io/issues";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  const t = getDictionary(locale);
+  return { title: `${t.billing.title} — Swift Registry`, description: t.billing.sub };
+}
+
+export default async function BillingPage({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  const t = getDictionary(locale);
+
+  return (
+    <DashboardShell locale={locale} dict={t} active="billing">
+      <h1 className="text-2xl font-extrabold tracking-tight text-ink">
+        {t.billing.title}
+      </h1>
+      <p className="mt-2 text-sm text-ink-2">{t.billing.sub}</p>
+
+      <Card className="mt-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-ink-2">{t.billing.plan}</p>
+          <p className="mt-1 text-lg font-bold text-ink">{t.billing.cloudFree}</p>
+        </div>
+        <a
+          href={REPO_ISSUES}
+          className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+        >
+          {t.billing.upgrade}
+        </a>
+      </Card>
+
+      <p className="mt-4 rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2">
+        {t.billing.placeholder}
+      </p>
+
+      <h2 className="mt-10 text-sm font-semibold text-ink-2">
+        {t.billing.usage}
+      </h2>
+      <div className="mt-3 grid gap-4 sm:grid-cols-3">
+        {mockMetrics.map((m) => (
+          <MetricCard key={m.label} label={m.label} value={m.value} />
+        ))}
+      </div>
+
+      <p className="mt-8 text-sm">
+        <Link
+          href={`/${locale}/status`}
+          className="font-semibold text-accent-ink hover:underline"
+        >
+          {t.billing.viewStatus} →
+        </Link>
+      </p>
+    </DashboardShell>
+  );
+}

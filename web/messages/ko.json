@@ -26,12 +26,6 @@
     "tagline": "SwiftPM 레지스트리 + 엔터프라이즈 공급망 플랫폼.",
     "copyright": "© 2026 Swift Registry"
   },
-  "comingSoon": {
-    "eyebrow": "준비 중",
-    "title": "곧 제공됩니다",
-    "body": "이 페이지는 현재 준비 중입니다. 다음 업데이트에서 제공될 예정입니다.",
-    "home": "홈으로 돌아가기"
-  },
   "codeBlock": {
     "copy": "복사",
     "copied": "복사됨",
@@ -193,5 +187,63 @@
     "back": "패키지 목록으로",
     "register": "레지스트리 등록",
     "addDependency": "Package.swift에 의존성 추가"
+  },
+  "auth": {
+    "loginTitle": "로그인",
+    "signupTitle": "시작하기",
+    "email": "이메일",
+    "password": "비밀번호",
+    "name": "이름(선택)",
+    "login": "로그인",
+    "signup": "가입하기",
+    "toSignup": "계정이 없으신가요? 가입",
+    "toLogin": "이미 계정이 있으신가요? 로그인",
+    "signupSent": "입력하신 주소로 확인 메일을 보냈습니다. 메일의 링크로 계정을 활성화하세요.",
+    "preview": "미리보기 — 인증은 아직 목업입니다."
+  },
+  "dash": {
+    "nav": {
+      "home": "대시보드",
+      "tokens": "토큰",
+      "billing": "결제"
+    },
+    "greeting": "안녕하세요, {name}님",
+    "subtitle": "레지스트리 활동 개요입니다.",
+    "orgs": "조직",
+    "packages": "내 패키지",
+    "recent": "최근 활동",
+    "newPackage": "패키지 만들기",
+    "empty": "아직 없습니다.",
+    "private": "비공개",
+    "public": "공개",
+    "role": {
+      "owner": "소유자",
+      "admin": "관리자",
+      "member": "멤버"
+    }
+  },
+  "tokens": {
+    "title": "API 토큰",
+    "sub": "Bearer 인증에 사용할 토큰을 발급·관리합니다.",
+    "create": "토큰 발급",
+    "nameLabel": "토큰 이름",
+    "namePlaceholder": "예: ci-publish",
+    "createdOnce": "이 토큰은 지금 한 번만 표시됩니다 — 안전한 곳에 복사해 두세요.",
+    "revoke": "폐기",
+    "revoked": "폐기됨",
+    "lastUsed": "마지막 사용",
+    "never": "사용 안 함",
+    "empty": "발급된 토큰이 없습니다.",
+    "scopes": "권한"
+  },
+  "billing": {
+    "title": "결제",
+    "sub": "현재 플랜과 사용량입니다.",
+    "plan": "플랜",
+    "cloudFree": "Cloud (공개 베타)",
+    "usage": "사용량",
+    "upgrade": "플랜 문의",
+    "placeholder": "결제는 준비 중입니다 — 공개 베타 기간에는 무료로 이용하실 수 있습니다.",
+    "viewStatus": "시스템 상태 보기"
   }
 }
