@@ -1,0 +1,145 @@
+import XCTVapor
+@testable import RegistryAPI
+import RegistryCore
+
+/// (#183 Part1) private read **거부 감사**(`package.read.denied`)를 DB 없이 검증한다. 핵심 불변식:
+/// - **인증된** 요청이 존재하는 private를 미인가로 거부당하면 감사(와이어는 404 그대로).
+/// - **익명/무효 토큰**은 감사하지 않는다(스캔·프로브 노이즈·볼륨 배제).
+/// - **실제 부재**(어떤 인가로도 없음)는 감사하지 않는다(허위 deny 방지).
+/// - **인가된 성공**(owner 토큰)은 deny 감사가 없다.
+/// allow 감사는 이슈 권고(볼륨↑·비활성 기본)대로 이 PR 범위 밖이다.
+final class ReadDenyAuditRouteTests: XCTestCase {
+    private static let registryAccept = "application/vnd.swift.registry.v1+json"
+    private static let ownerOrg = UUID()
+    private static let otherOrg = UUID()
+    private static let otherUser = UUID()
+    /// 감사 actorLabel — 토큰 **이름**(비밀 아님)을 모델링한다. bearer 시크릿 문자열과 무관해야 누출 검증이 유효하다.
+    private static let tokenLabel = "acme-ci-token"
+
+    /// org 토큰 → `package:read` 신원(감사 라벨·userID 포함). 무등록 토큰은 invalidToken → 미들웨어가 익명 처리.
+    private struct StubReadAuthenticator: PublishAuthenticator {
+        let tokenToOrg: [String: UUID]
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
+            guard let org = tokenToOrg[bearer] else { throw AuthError.invalidToken }
+            return PublishIdentity(tokenID: UUID(), userID: ReadDenyAuditRouteTests.otherUser,
+                                   organizationID: org, actorLabel: ReadDenyAuditRouteTests.tokenLabel,
+                                   scopes: [.packageRead])
+        }
+    }
+
+    /// public 1개 + private "acme/secret"(ownerOrg 소유) 1개.
+    private static var query: InMemoryPackageQuery {
+        let release = InMemoryPackageQuery.ReleaseFixture(
+            version: "1.0.0", isYanked: false, createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            sourceArchive: nil,
+            manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9")]
+        )
+        return InMemoryPackageQuery(packages: [
+            .init(scope: "demo", name: "public-pkg", canonicalURL: "github.com/demo/public-pkg",
+                  releases: [release], visibility: .public),
+            .init(scope: "acme", name: "secret", canonicalURL: "github.com/acme/secret",
+                  releases: [release], visibility: .private, ownerOrganizationID: ownerOrg),
+        ])
+    }
+
+    private func withReadApp(tokenToOrg: [String: UUID] = [:],
+                             _ body: (Application, CapturingAuditLog) async throws -> Void) async throws {
+        let audit = CapturingAuditLog()
+        let app = try await Application.make(.testing)
+        do {
+            RegistryRouting.installProblemRenderer(app)
+            app.packageQueryFactory = { _ in Self.query }
+            app.registryBaseURL = "https://registry.test"
+            app.publishAuthenticatorFactory = { _ in StubReadAuthenticator(tokenToOrg: tokenToOrg) }
+            app.auditLogFactory = { _ in audit }
+            let registry = RegistryRouting.group(app)
+            let readRoutes = registry.grouped(ReadCachePolicyMiddleware(), ReadIdentityMiddleware())
+            try readRoutes.register(collection: PackageController())
+            try await body(app, audit)
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
+    }
+
+    private var acceptHeaders: HTTPHeaders { ["Accept": Self.registryAccept] }
+    private func bearerHeaders(_ token: String) -> HTTPHeaders {
+        ["Accept": Self.registryAccept, "Authorization": "Bearer \(token)"]
+    }
+
+    // MARK: - deny 감사(인증된 요청)
+
+    func testAuthenticatedDeniedPrivateListReadIsAudited() async throws {
+        // 다른 org 토큰이 존재하는 private를 조회 → 404(유지) + package.read.denied 감사.
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app, audit in
+            try await app.test(.GET, "acme/secret", headers: bearerHeaders("other-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)   // 와이어 응답은 부재와 동일(anti-enumeration 유지)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertNotNil(rec, "인증된 private 거부는 감사된다")
+            XCTAssertEqual(rec?.subject, "acme.secret")
+            XCTAssertEqual(rec?.actorLabel, Self.tokenLabel, "토큰 이름 라벨이 actor로 기록")
+            XCTAssertEqual(rec?.actorUserID, Self.otherUser)
+            let leaked = await audit.leaks("other-tok")
+            XCTAssertFalse(leaked, "평문 토큰(bearer 시크릿)이 감사에 누출되지 않는다")
+        }
+    }
+
+    func testAuthenticatedDeniedPrivateVersionReadIsAudited() async throws {
+        // 메타데이터 라우트도 동일 — subject에 버전 포함.
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app, audit in
+            try await app.test(.GET, "acme/secret/1.0.0", headers: bearerHeaders("other-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertEqual(rec?.subject, "acme.secret@1.0.0")
+        }
+    }
+
+    // MARK: - 감사하지 않는 경우
+
+    func testAnonymousDeniedPrivateReadIsNotAudited() async throws {
+        // 익명(토큰 없음)의 private 404는 감사하지 않는다(프로브 노이즈 배제).
+        try await withReadApp { app, audit in
+            try await app.test(.GET, "acme/secret", headers: acceptHeaders) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertNil(rec, "익명 요청은 deny 감사 안 함")
+        }
+    }
+
+    func testInvalidTokenDeniedReadIsNotAudited() async throws {
+        // 무효 토큰은 익명으로 강등 → deny 감사 안 함(actor 없음).
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app, audit in
+            try await app.test(.GET, "acme/secret", headers: bearerHeaders("bogus")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertNil(rec, "무효 토큰(익명)은 deny 감사 안 함")
+        }
+    }
+
+    func testTrulyAbsentPackageIsNotAudited() async throws {
+        // 인증됐어도 **실제 부재**(어떤 인가로도 없음)는 deny가 아니다 — allow-all 프로브도 실패.
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app, audit in
+            try await app.test(.GET, "demo/ghost", headers: bearerHeaders("other-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertNil(rec, "실제 부재는 deny 감사 안 함(허위 deny 방지)")
+        }
+    }
+
+    func testAuthorizedPrivateReadIsNotDeniedAudited() async throws {
+        // 소유 org 토큰의 정상 200 read는 deny 감사가 없다.
+        try await withReadApp(tokenToOrg: ["member-tok": Self.ownerOrg]) { app, audit in
+            try await app.test(.GET, "acme/secret", headers: bearerHeaders("member-tok")) { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+            let rec = await audit.first(action: "package.read.denied")
+            XCTAssertNil(rec, "인가된 성공 read는 deny 감사 없음")
+        }
+    }
+}
