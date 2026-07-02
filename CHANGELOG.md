@@ -16,6 +16,9 @@
   (`openapi-typescript`/`openapi-fetch` — management=app 호스트, registry=registry 호스트, 로케일 헤더·에러 래퍼)와
   교체 가능한 모킹 경계, 그리고 핵심 재사용 컴포넌트(클립보드 복사 코드블록·메트릭 카드·status 배지·버튼·카드)를
   Object DS 토큰으로 추가합니다. vitest+Testing Library 컴포넌트 테스트가 CI `web` 잡에서 실행됩니다.
+- **공개 마케팅 페이지** (#67): 랜딩(오렌지 라디얼 히어로·가치 제안 카드), pricing(Cloud/Enterprise Cloud/
+  Enterprise Server 플랜 카드), FAQ(네이티브 접이식 Q&A), docs quickstart(SwiftPM 표준 명령 + 복사 버튼)를
+  `ko`/`en`/`ja` 3로케일로 추가합니다. `/docs`는 quickstart로 리다이렉트합니다.
 
 ## [0.6.0] - 2026-06-29
 

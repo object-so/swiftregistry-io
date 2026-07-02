@@ -31,5 +31,122 @@
     "title": "We're working on it",
     "body": "This page isn't ready yet — it'll be available in an upcoming update.",
     "home": "Back to home"
+  },
+  "codeBlock": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "failed": "Copy failed",
+    "region": "Code"
+  },
+  "home": {
+    "features": [
+      {
+        "title": "Fast dependency resolution",
+        "body": "Fetch only manifests and source archives instead of full Git clones. Resolution gets lighter in CI and local builds."
+      },
+      {
+        "title": "Private supply chain",
+        "body": "Publish and consume internal packages safely with org/scope/token permissions and audit logs. Credentials are stored only as hashes."
+      },
+      {
+        "title": "SwiftPM native",
+        "body": "A faithful implementation of the SE-0292 package registry standard. One line of configuration and your existing workflow just works."
+      }
+    ]
+  },
+  "pricing": {
+    "title": "Pricing",
+    "sub": "Start free during the public beta. Enterprise plans are on the way.",
+    "plans": [
+      {
+        "name": "Cloud",
+        "price": "Free",
+        "period": "public beta",
+        "desc": "Managed registry on swiftregistry.io — start right away.",
+        "features": [
+          "Public & private packages",
+          "Org, scope & token management",
+          "Audit logs",
+          "Community support"
+        ],
+        "cta": "Get started"
+      },
+      {
+        "name": "Enterprise Cloud",
+        "price": "Coming soon",
+        "period": "",
+        "desc": "Managed registry in an isolated, dedicated environment.",
+        "features": [
+          "Everything in Cloud",
+          "SSO & fine-grained permissions",
+          "SLA & dedicated support",
+          "Compliance reporting"
+        ],
+        "cta": "Contact us"
+      },
+      {
+        "name": "Enterprise Server",
+        "price": "Coming soon",
+        "period": "",
+        "desc": "Self-hosted registry on your own infrastructure.",
+        "features": [
+          "Air-gapped & private networks",
+          "JFrog Artifactory integration (roadmap)",
+          "Mirroring (roadmap)",
+          "Dedicated support"
+        ],
+        "cta": "Contact us"
+      }
+    ]
+  },
+  "faq": {
+    "title": "Frequently asked questions",
+    "items": [
+      {
+        "q": "What is a Swift package registry?",
+        "a": "A standard (SE-0292) that lets SwiftPM download packages over an HTTP API instead of Git repositories. Swift Registry is a hosted implementation serving release lists, manifests and source archives directly."
+      },
+      {
+        "q": "How do builds work without GitHub access?",
+        "a": "The registry itself serves the manifests and source archives needed for resolution, so build machines never need to reach GitHub. Mirroring of public packages is on the roadmap."
+      },
+      {
+        "q": "Are private packages supported?",
+        "a": "Yes. Packages are managed per organization and scope, and only tokens with granted permissions can read or publish. Every publish and every org/token change is audit-logged."
+      },
+      {
+        "q": "How do I migrate from Git dependencies?",
+        "a": "Register the registry with swift package-registry set. The bundled swiftregistry CLI helps with setup, doctor and analyze commands for project configuration and conflict diagnosis."
+      },
+      {
+        "q": "How is security handled?",
+        "a": "Tokens are stored only as hashes — never in plaintext. Published archives are immutable, all input is validated, and publish paths plus org/token changes are audit-logged. Read-access auditing is on the roadmap."
+      }
+    ]
+  },
+  "quickstart": {
+    "title": "Quickstart",
+    "sub": "Get going in minutes with standard SwiftPM commands.",
+    "steps": [
+      {
+        "title": "Register the registry",
+        "body": "Register the registry for your project (or globally with --global).",
+        "code": "swift package-registry set https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "Add a dependency",
+        "body": "Declare dependencies in Package.swift using scope.name identifiers.",
+        "code": ".package(id: \"mona.LinkedList\", from: \"1.0.0\")",
+        "lang": "swift"
+      },
+      {
+        "title": "Resolve & build",
+        "body": "SwiftPM now fetches dependencies from the registry — no Git clones.",
+        "code": "swift package resolve",
+        "lang": "bash"
+      }
+    ],
+    "note": "For private packages and automated project setup/diagnosis, the swiftregistry CLI (setup · doctor · analyze) has you covered."
   }
 }

@@ -65,6 +65,9 @@
   --color-warning: var(--status-warning);
   --color-error: var(--status-error);
   --color-info: var(--status-info);
+  /* accent를 '텍스트'로 쓸 때의 테마별 변형 — 브랜드 #f05138은 라이트 표면에서 3.5:1이라
+     정보성 텍스트(eyebrow·단계 번호 등)는 이 토큰을 쓴다. 채움 배경(bg-accent)·장식은 브랜드색 유지. */
+  --color-accent-ink: var(--accent-ink);
 }
 
 /* ---------- 테마: 다크 기본 ---------- */
@@ -83,6 +86,8 @@
   --status-warning: #fab005;
   --status-error: #fa5252;
   --status-info: #4dabf7;
+  /* accent 텍스트 — 다크 canvas/surface 위 5.2~5.6:1 통과라 브랜드색 그대로. */
+  --accent-ink: #f05138;
   color-scheme: dark;
 }
 
@@ -101,6 +106,8 @@
   --status-warning: #9a6700;
   --status-error: #cf222e;
   --status-info: #0969da;
+  /* 라이트 표면 위 4.9~5.2:1을 만족하는 진한 오렌지(브랜드 hue 유지). */
+  --accent-ink: #c73a20;
   color-scheme: light;
 }
 
