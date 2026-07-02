@@ -4,8 +4,9 @@ import Foundation
 /// ``JSONValue`` 로 보존(미지 키 포함)하고, 알려진 필드(`registries`/`version`)만 타입 안전한 접근자·검증
 /// 뮤테이터로 다룬다. CLI(#58~)가 이 모델만 쓰고 파일 I/O는 위임받는다.
 ///
-/// **자격증명 비포함**: 토큰은 이 파일(커밋 대상)에 두지 않고 netrc/keychain으로만 다룬다(SKILL 안전 제약).
-/// 따라서 이 모델은 토큰 필드를 노출·생성하지 않으며, `authentication` 섹션의 미지 키도 그대로 보존만 한다.
+/// **자격증명 비포함**: 토큰 등 비밀은 이 파일(커밋 대상)에 두지 않고 netrc/keychain으로만 다룬다(SKILL 안전 제약).
+/// 따라서 이 모델은 토큰 필드를 노출·생성하지 않는다. 단 `authentication.<host>.type`(SE-0378)은 **비밀이 아니라
+/// "이 host는 토큰 인증"이라는 선언**이므로 `setAuthentication`으로 upsert할 수 있다(값은 항상 `type`뿐, 토큰 없음).
 public struct RegistriesConfiguration: Equatable, Sendable {
     /// 최상위 JSON 객체(미지 키 포함 — 비파괴 보존). 알려진 키는 접근자로 다룬다.
     public private(set) var root: [String: JSONValue]
@@ -92,6 +93,58 @@ public struct RegistriesConfiguration: Equatable, Sendable {
         root["registries"] = .object(registries)
     }
 
+    // MARK: - authentication (SE-0378) — 인증방식 선언(`type`)만, 토큰 등 비밀은 만들지 않는다.
+
+    /// host의 `authentication.<host>.type`(없으면 nil). host 키는 **대소문자 무시**로 찾는다(host는 대소문자 무관).
+    public func authenticationType(host: String) -> String? {
+        guard let authentication = root["authentication"]?.objectValue,
+              let key = Self.hostKeys(matching: host, in: authentication).first else { return nil }
+        return authentication[key]?["type"]?.stringValue
+    }
+
+    /// `authentication.<host>.type`을 upsert한다(기본 `"token"`, SE-0378). 다른 host·host 항목 내 미지 키는 보존하고
+    /// `type`만 갱신한다(do-no-harm). host는 bare host 문법으로 검증(scheme/경로/자격증명/공백 거부). **토큰 등 비밀은
+    /// 만들지 않는다** — `type`은 SwiftPM에 "이 host는 토큰 인증"임을 알리는 비밀 아닌 선언일 뿐이다.
+    public mutating func setAuthentication(host: String, type: String = "token") throws {
+        let requestedKey = try Self.validateHost(host)
+        var authentication = root["authentication"]?.objectValue ?? [:]
+        // 케이스 변형(`Host`/`host`)을 collapse — 첫(정렬) 매치의 표기·미지 키를 보존하고 `type`만 갱신.
+        let matches = Self.hostKeys(matching: requestedKey, in: authentication)
+        let canonicalKey = matches.first ?? requestedKey
+        var entry = matches.first.flatMap { authentication[$0]?.objectValue } ?? [:]
+        entry["type"] = .string(type)
+        for match in matches { authentication[match] = nil }
+        authentication[canonicalKey] = .object(entry)
+        root["authentication"] = .object(authentication)
+        if root["version"] == nil { root["version"] = .int(Self.currentVersion) }
+    }
+
+    /// host의 `authentication.<host>` 항목을 제거한다(다른 host·미지 키 보존). host는 대소문자 무시로 찾는다. 없으면 no-op.
+    public mutating func removeAuthentication(host: String) {
+        guard let requestedKey = try? Self.validateHost(host),
+              var authentication = root["authentication"]?.objectValue else { return }
+        for match in Self.hostKeys(matching: requestedKey, in: authentication) { authentication[match] = nil }
+        root["authentication"] = .object(authentication)
+    }
+
+    /// `authentication`에서 host와 **대소문자 무시**로 일치하는 모든 키(정렬, 결정적). host는 대소문자 무관이므로
+    /// 케이스 변형을 한꺼번에 collapse하는 데 쓴다(scope의 ``scopeKeys``와 동형).
+    static func hostKeys(matching host: String, in authentication: [String: JSONValue]) -> [String] {
+        authentication.keys.filter { $0.caseInsensitiveCompare(host) == .orderedSame }.sorted()
+    }
+
+    /// host 키 검증: non-empty bare host(선택적 `:port`). scheme(`://`)·경로(`/`)·자격증명(`@`)·공백/제어문자는 거부한다
+    /// (registries.json 키에 URL·자격증명이 섞이지 않도록). 원래 표기를 보존한다(trim만).
+    static func validateHost(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("://"), !trimmed.contains("/"), !trimmed.contains("@"),
+              !trimmed.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }) else {
+            throw ConfigurationError.invalidHost(raw)
+        }
+        return trimmed
+    }
+
     /// scope(`nil`=기본) → registries 객체 키. 기본은 `[default]`. 그 외는 **원래 대소문자를 보존**한다 —
     /// SwiftPM이 `swift package-registry set --scope Acme`로 키를 `"Acme"` 그대로 쓰므로, 소문자 정규화하면 기존
     /// 키를 못 찾아 중복 키가 생긴다(비파괴 위반). 문법만 SE-0292 ``Scope``로 검증하고 raw(trim)를 키로 쓴다.
@@ -140,6 +193,8 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     case invalidScope(String)
     /// mirror 매핑의 original/mirror 엔드포인트가 비었거나 형식이 유효하지 않다.
     case invalidMirror(String)
+    /// authentication host 키가 bare host 문법에 맞지 않는다(scheme·경로·자격증명·공백 포함).
+    case invalidHost(String)
 
     public var description: String {
         switch self {
@@ -151,6 +206,8 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
             return "유효하지 않은 scope입니다(SE-0292 문법): '\(Self.redact(raw))'."
         case .invalidMirror(let raw):
             return "유효하지 않은 mirror 엔드포인트입니다(비어 있거나 URL 형식 아님): '\(Self.redact(raw))'."
+        case .invalidHost(let raw):
+            return "유효하지 않은 host입니다(scheme·경로·자격증명·공백 없는 bare host여야 함): '\(Self.redact(raw))'."
         }
     }
 

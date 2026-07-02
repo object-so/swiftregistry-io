@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+### Added
+- **CLI login/logout이 SwiftPM registries.json 인증도 관리** (#181): `swiftregistry login`이 netrc에 더해
+  `~/.swiftpm/configuration/registries.json`의 `authentication.<host>.type = "token"`(SE-0378)을 **do-no-harm**으로
+  upsert하고, `logout`이 해당 host 항목을 제거합니다(다른 host·미지 키 보존; 표준 JSON 객체가 아니면 거부·미덮어쓰기;
+  logout은 파일 없으면 no-op). `--swiftpm-config` 경로 옵션을 추가했습니다. 이로써 `swift package-registry set`으로만
+  구성한 레지스트리도 SwiftPM이 Bearer 토큰을 전송해 401 없이 resolve됩니다(기존 안내 경고 대체). 토큰 평문은 여전히
+  registries.json에 쓰지 않습니다(netrc/keychain 전담) — `type`은 비밀이 아닌 인증방식 선언일 뿐입니다.
+
 ### Changed
 - **프로덕션 web 이미지 슬리밍** (#201): Next `output: "standalone"`로 전환해 런타임 이미지에서
   devDependencies를 배제합니다. `web.Dockerfile` runtime 스테이지가 전체 `node_modules`(~1.1GB) 대신 추적된
