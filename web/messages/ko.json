@@ -163,7 +163,14 @@
       "operational": "정상",
       "degraded": "저하",
       "down": "장애"
-    }
+    },
+    "componentNames": {
+      "registryApi": "Registry API",
+      "downloads": "패키지 다운로드",
+      "publish": "발행 파이프라인",
+      "web": "웹·대시보드"
+    },
+    "barSummary": "{uptime} — 정상 {op}일, 저하 {deg}일, 장애 {down}일"
   },
   "packages": {
     "title": "패키지",

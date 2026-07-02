@@ -35,6 +35,16 @@ export default async function StatusPage({
   const { locale } = await params;
   const t = getDictionary(locale);
   const s = mockStatus;
+  // 바 상태를 색 이외 수단으로도 제공한다(WCAG 1.4.1) — aria-label에 일수 요약을 넣는다.
+  const counts = s.history.reduce(
+    (acc, level) => ({ ...acc, [level]: acc[level] + 1 }),
+    { operational: 0, degraded: 0, down: 0 } as Record<StatusLevel, number>,
+  );
+  const barLabel = t.status.barSummary
+    .replace("{uptime}", s.uptime90d)
+    .replace("{op}", String(counts.operational))
+    .replace("{deg}", String(counts.degraded))
+    .replace("{down}", String(counts.down));
   const bannerText =
     s.overall === "operational"
       ? t.status.allOk
@@ -80,7 +90,7 @@ export default async function StatusPage({
         <div
           className="mt-4 flex h-9 items-stretch gap-[2px]"
           role="img"
-          aria-label={`${t.status.uptime90}: ${s.uptime90d}`}
+          aria-label={`${t.status.uptime90}: ${barLabel}`}
         >
           {s.history.map((level, i) => (
             <span
@@ -103,10 +113,12 @@ export default async function StatusPage({
       <ul className="mt-3 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
         {s.components.map((c) => (
           <li
-            key={c.name}
+            key={c.key}
             className="flex items-center justify-between px-5 py-4"
           >
-            <span className="text-sm text-ink">{c.name}</span>
+            <span className="text-sm text-ink">
+              {t.status.componentNames[c.key]}
+            </span>
             <Badge status={BADGE_STATUS[c.status]}>
               {t.status.level[c.status]}
             </Badge>

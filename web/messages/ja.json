@@ -163,7 +163,14 @@
       "operational": "正常",
       "degraded": "低下",
       "down": "障害"
-    }
+    },
+    "componentNames": {
+      "registryApi": "Registry API",
+      "downloads": "パッケージダウンロード",
+      "publish": "公開パイプライン",
+      "web": "ウェブ・ダッシュボード"
+    },
+    "barSummary": "{uptime} — 正常 {op}日、低下 {deg}日、障害 {down}日"
   },
   "packages": {
     "title": "パッケージ",

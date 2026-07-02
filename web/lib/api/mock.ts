@@ -62,11 +62,15 @@ export const mockMetrics: MockMetric[] = [
 // ─────────────────────────────────────────────────────────────────────────────
 // 카탈로그·status 모킹 (#68). registry-read(SE-0292)는 목록/검색·status API가 없으므로
 // 이 표면들은 모킹 어댑터로 제공한다. 실제 카탈로그 API가 생기면 lib/api/client.ts로 교체한다.
-// 릴리스 목록은 registry-read `/{scope}/{name}` 응답 shape을 따른다.
+//
+// ⚠️ 이 mock은 registry-read 응답의 drop-in이 아니라 **UI 표시용 view 모델**이다. 실연동 시:
+//   - 버전 목록: registry-read `/{scope}/{name}`(ReleaseList) = { [version]: {url, problem?} } 맵을 배열로 변환.
+//   - 발행일(publishedAt): ReleaseList엔 없고 per-version `/{scope}/{name}/{version}`(ReleaseMetadata)에서 가져와야 함.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface MockRelease {
   version: string;
+  /** UI 표시용 — 실연동 시 per-version ReleaseMetadata에서 채운다(ReleaseList엔 없음). */
   publishedAt: string;
 }
 
@@ -137,8 +141,11 @@ export function findMockPackage(
 
 export type StatusLevel = "operational" | "degraded" | "down";
 
+/// 자체 인프라 구성요소 — 이름은 UI 라벨이므로 로케일별로 번역한다(페이지에서 t.status.componentNames[key]).
+export type ComponentKey = "registryApi" | "downloads" | "publish" | "web";
+
 export interface MockComponent {
-  name: string;
+  key: ComponentKey;
   status: StatusLevel;
 }
 
@@ -162,9 +169,9 @@ export const mockStatus: MockStatus = {
   uptime90d: "99.98%",
   history: HISTORY_90D,
   components: [
-    { name: "Registry API", status: "operational" },
-    { name: "패키지 다운로드", status: "operational" },
-    { name: "발행 파이프라인", status: "operational" },
-    { name: "웹·대시보드", status: "operational" },
+    { key: "registryApi", status: "operational" },
+    { key: "downloads", status: "operational" },
+    { key: "publish", status: "operational" },
+    { key: "web", status: "operational" },
   ],
 };

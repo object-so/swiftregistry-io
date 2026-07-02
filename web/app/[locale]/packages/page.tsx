@@ -2,9 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { mockPackages } from "@/lib/api/mock";
-import { Card } from "@/components/Card";
 
 const PAGE_SIZE = 6;
+
+/// searchParams 값은 키가 반복되면 string[]가 된다 — 첫 값만 취해 string으로 정규화한다
+/// (안 하면 q.trim() 등에서 TypeError→500).
+function first(v: string | string[] | undefined): string {
+  return Array.isArray(v) ? (v[0] ?? "") : (v ?? "");
+}
 
 export async function generateMetadata({
   params,
@@ -22,10 +27,12 @@ export default async function PackagesPage({
   searchParams,
 }: {
   params: Promise<{ locale: string }>;
-  searchParams: Promise<{ q?: string; page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { locale } = await params;
-  const { q = "", page = "1" } = await searchParams;
+  const sp = await searchParams;
+  const q = first(sp.q);
+  const page = first(sp.page) || "1";
   const t = getDictionary(locale);
 
   const query = q.trim().toLowerCase();

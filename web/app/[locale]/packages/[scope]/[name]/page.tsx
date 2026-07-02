@@ -4,7 +4,6 @@ import { notFound } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { findMockPackage } from "@/lib/api/mock";
 import { CodeBlock } from "@/components/CodeBlock";
-import { Card } from "@/components/Card";
 
 export async function generateMetadata({
   params,
@@ -94,7 +93,10 @@ export default async function PackageDetailPage({
               </span>
               <span className="text-2xs tabular-nums text-ink-3">
                 {t.package.published}{" "}
-                {new Date(r.publishedAt).toLocaleDateString(locale)}
+                {/* UTC로 고정 포맷 — 빌드 머신 타임존에 따라 날짜가 하루 어긋나지 않게. */}
+                {new Date(r.publishedAt).toLocaleDateString(locale, {
+                  timeZone: "UTC",
+                })}
               </span>
             </li>
           ))}
