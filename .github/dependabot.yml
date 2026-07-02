@@ -15,6 +15,12 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # @types/node 는 런타임 Node major(20 — web.Dockerfile node:20-slim / CI node-version:20)에 고정한다.
+      # major(21+)를 받으면 상위 Node 전용 API가 tsc를 통과해 Node 20 이미지에서 런타임에 깨질 수 있으므로
+      # major는 무시하고 20.x 라인의 patch/minor만 받는다(#198 Codex).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # mcp — TypeScript MCP 서버 (npm)
   - package-ecosystem: "npm"
