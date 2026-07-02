@@ -19,17 +19,6 @@ func warnMacOSKeychain(host: String, action: String) {
     #endif
 }
 
-/// `swift package-registry set`으로만 구성한 레지스트리는 netrc만으로 Bearer 인증이 모호할 수 있다 — SE-0378의
-/// login 흐름은 `~/.swiftpm/configuration/registries.json`의 `authentication.<host>.type`도 갱신한다. 이 명령은
-/// netrc만 쓰므로 그런 구성에선 SwiftPM이 토큰을 안 보내 resolution이 401일 수 있음을 stderr로 안내한다
-/// (registries.json 직접 갱신은 후속 이슈 #181로 분리). 모든 플랫폼.
-func warnSwiftPMRegistryConfig(host: String) {
-    let note = "참고: `swift package-registry set`으로 추가한 레지스트리는 SwiftPM이 Bearer 토큰을 보내려면 " +
-        "~/.swiftpm/configuration/registries.json의 authentication.\(host).type = \"token\" 설정이 추가로 필요할 수 " +
-        "있습니다(없으면 resolution이 401). `swift package-registry login`을 쓰거나 그 설정을 확인하세요.\n"
-    FileHandle.standardError.write(Data(note.utf8))
-}
-
 /// `swiftregistry login` — 레지스트리 API 토큰을 netrc(0600)에 저장해 SwiftPM/CLI가 인증 요청을 보내게 한다.
 /// 토큰은 **절대 stdout/로그에 출력하지 않는다**(파일에만 0600으로). SwiftPM 레지스트리 netrc 규약과 호환된다.
 struct Login: ParsableCommand {
@@ -48,6 +37,10 @@ struct Login: ParsableCommand {
     @ArgumentParser.Option(name: .long, help: "netrc 파일 경로(기본 ~/.netrc).")
     var netrc: String?
 
+    @ArgumentParser.Option(name: .customLong("swiftpm-config"),
+        help: "SwiftPM registries.json 경로(기본 ~/.swiftpm/configuration/registries.json).")
+    var swiftpmConfig: String?
+
     func run() throws {
         let host = RegistryCredentials.host(from: registry)
         let token = try Self.readToken(stdin: tokenStdin)
@@ -59,7 +52,24 @@ struct Login: ParsableCommand {
         try file.save(machine: host, login: "token", password: token)
         print("'\(host)' 토큰을 저장했습니다(\(file.path), 0600). 토큰은 출력하지 않습니다.")
         warnMacOSKeychain(host: host, action: "갱신")
-        warnSwiftPMRegistryConfig(host: host)
+        // SE-0378: SwiftPM이 이 host에 Bearer 토큰을 보내도록 registries.json의 authentication.<host>.type="token" 을
+        // do-no-harm으로 upsert한다(#181). 파일이 표준 JSON 객체가 아니면 덮어쓰지 않고 안내한다 — netrc 토큰은 이미 저장됨.
+        // authKey는 netrc machine(포트 제거)과 달리 SwiftPM 조회 키(소문자 host+포트)를 쓴다 — 비기본 포트도 매치되도록.
+        let authHost = SwiftPMRegistryAuth.authKey(fromRegistry: registry)
+        let configPath = swiftpmConfig ?? SwiftPMRegistryAuth.defaultConfigPath
+        do {
+            let plan = try SwiftPMRegistryAuth.run(host: authHost, action: .login, path: configPath,
+                                                   now: Date(), io: FileManagerFileSafetyIO())
+            switch plan.action {
+            case .create, .update:
+                print("registries.json에 authentication.\(authHost).type=\"token\"을 설정했습니다(\(plan.path)).")
+            case .unchanged:
+                print("registries.json의 authentication.\(authHost)는 이미 token으로 설정돼 있습니다(\(plan.path)).")
+            }
+        } catch {
+            FileHandle.standardError.write(Data(
+                "경고: '\(configPath)'의 authentication 항목을 갱신하지 못했습니다(파일이 표준 JSON 객체가 아니거나 접근 불가 — 덮어쓰지 않았습니다). netrc 토큰은 저장되었습니다. 필요하면 파일을 직접 확인하세요.\n".utf8))
+        }
     }
 
     /// 토큰 입력 소스(우선순위): **`--token-stdin` 명시 시 stdin 우선** → 그 외엔 `SWIFTREGISTRY_TOKEN` → 대화형
@@ -113,11 +123,29 @@ struct Logout: ParsableCommand {
     @ArgumentParser.Option(name: .long, help: "netrc 파일 경로(기본 ~/.netrc).")
     var netrc: String?
 
+    @ArgumentParser.Option(name: .customLong("swiftpm-config"),
+        help: "SwiftPM registries.json 경로(기본 ~/.swiftpm/configuration/registries.json).")
+    var swiftpmConfig: String?
+
     func run() throws {
         let host = RegistryCredentials.host(from: registry)
         let file = NetrcFile(path: netrc ?? NetrcFile.defaultPath)
         try file.remove(machine: host)
         print("'\(host)' 자격증명을 제거했습니다(\(file.path)).")
         warnMacOSKeychain(host: host, action: "제거")
+        // SE-0378: registries.json의 authentication.<host> 항목도 제거한다(do-no-harm; #181).
+        // authKey는 login과 동일한 SwiftPM 조회 키(소문자 host+포트)를 써 로그인 시 만든 항목을 정확히 제거한다.
+        let authHost = SwiftPMRegistryAuth.authKey(fromRegistry: registry)
+        let configPath = swiftpmConfig ?? SwiftPMRegistryAuth.defaultConfigPath
+        do {
+            let plan = try SwiftPMRegistryAuth.run(host: authHost, action: .logout, path: configPath,
+                                                   now: Date(), io: FileManagerFileSafetyIO())
+            if plan.action == .update {
+                print("registries.json에서 authentication.\(authHost)를 제거했습니다(\(plan.path)).")
+            }
+        } catch {
+            FileHandle.standardError.write(Data(
+                "경고: '\(configPath)'의 authentication 항목을 제거하지 못했습니다(파일이 표준 JSON 객체가 아니거나 접근 불가 — 덮어쓰지 않았습니다).\n".utf8))
+        }
     }
 }
