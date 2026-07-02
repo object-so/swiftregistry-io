@@ -28,8 +28,10 @@ export interface NewOrgLabels {
   backLabel: string;
 }
 
-// slug: URL-safe 소문자 식별자(하이픈으로 시작 불가). claimScope 시 scope 문법상 ≤39, 아니면 ≤63(계약).
+// slug: URL-safe 소문자 식별자(하이픈으로 시작 불가, 끝 하이픈 허용).
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+// scope(claimScope 시): SE-0292 문법 — 하이픈은 반드시 영숫자 앞(시작/끝/연속 하이픈 금지), ≤39.
+const SCOPE_RE = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9]))*$/;
 
 /// 조직 생성 폼(mock) — 계약(CreateOrgRequest)에 맞춘 클라이언트 검증. 성공 시 점유한 scope로 발행하는
 /// CLI 명령을 안내한다(패키지는 폼이 아니라 발행으로 생성되므로).
@@ -50,7 +52,8 @@ export function NewOrgForm({
     event.preventDefault();
     const next: { name?: string; slug?: string } = {};
     if (!name.trim()) next.name = labels.errName;
-    if (!SLUG_RE.test(slug)) next.slug = labels.errSlug;
+    // claimScope면 scope 문법(연속·꼬리 하이픈 금지)까지 강제 — 서버 계약과 일치시켜 무효값이 통과하지 않게.
+    if (!(claim ? SCOPE_RE : SLUG_RE).test(slug)) next.slug = labels.errSlug;
     else if (slug.length > (claim ? 39 : 63)) next.slug = labels.errSlugLen;
     setErrors(next);
     if (Object.keys(next).length > 0) return;
@@ -107,7 +110,7 @@ export function NewOrgForm({
           className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-line-strong focus:outline-none"
         />
         {errors.name ? (
-          <span id="orgName-err" className="text-xs text-error">
+          <span id="orgName-err" role="alert" className="text-xs text-error">
             {errors.name}
           </span>
         ) : null}
@@ -129,7 +132,7 @@ export function NewOrgForm({
           {labels.slugHint}
         </span>
         {errors.slug ? (
-          <span id="slug-err" className="text-xs text-error">
+          <span id="slug-err" role="alert" className="text-xs text-error">
             {errors.slug}
           </span>
         ) : null}

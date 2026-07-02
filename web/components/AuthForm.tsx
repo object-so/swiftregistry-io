@@ -48,7 +48,11 @@ export function AuthForm({
       <p className="mt-2 text-xs text-ink-3">{labels.preview}</p>
 
       {sent ? (
-        <p className="mt-6 rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2">
+        // 폼이 언마운트되며 포커스가 유실되므로 status live region으로 안내를 낭독한다(WCAG 4.1.3).
+        <p
+          role="status"
+          className="mt-6 rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2"
+        >
           {labels.sentMessage}
         </p>
       ) : (

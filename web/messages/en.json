@@ -237,6 +237,11 @@
       "successBody": "You can now publish packages under this scope.",
       "publishHint": "Publish your first package with the CLI:",
       "cancel": "Cancel"
+    },
+    "metrics": {
+      "uptime90": "Uptime (90d)",
+      "downloads30": "Downloads (30d)",
+      "publishes30": "Publishes (30d)"
     }
   },
   "tokens": {

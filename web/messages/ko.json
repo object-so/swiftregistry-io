@@ -237,6 +237,11 @@
       "successBody": "이제 이 scope로 패키지를 발행할 수 있습니다.",
       "publishHint": "CLI로 첫 패키지를 발행하세요:",
       "cancel": "취소"
+    },
+    "metrics": {
+      "uptime90": "가동률 (90일)",
+      "downloads30": "다운로드 (30일)",
+      "publishes30": "퍼블리시 (30일)"
     }
   },
   "tokens": {

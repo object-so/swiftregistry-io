@@ -55,6 +55,12 @@ describe("NewOrgForm", () => {
     expect(screen.getByText("너무 김")).toBeInTheDocument();
   });
 
+  it("scope 점유 시 연속/꼬리 하이픈 슬러그를 거부한다(SE-0292 문법)", () => {
+    // claimScope 기본 on — SCOPE_RE가 연속 하이픈을 막는다.
+    fill("Acme", "a--b");
+    expect(screen.getByText("잘못된 슬러그")).toBeInTheDocument();
+  });
+
   it("유효 입력이면 성공 화면과 발행 명령을 보인다", () => {
     fill("Acme", "acme");
     expect(screen.getByText("생성됨")).toBeInTheDocument();

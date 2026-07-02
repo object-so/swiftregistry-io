@@ -40,8 +40,8 @@ export default async function DashboardPage({
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
         {mockMetrics.map((m) => (
           <MetricCard
-            key={m.label}
-            label={m.label}
+            key={m.key}
+            label={t.dash.metrics[m.key]}
             value={m.value}
             delta={m.delta}
           />
@@ -50,15 +50,26 @@ export default async function DashboardPage({
 
       <section className="mt-10 grid gap-6 lg:grid-cols-2">
         <div>
-          <h2 className="text-sm font-semibold text-ink-2">{t.dash.orgs}</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-ink-2">{t.dash.orgs}</h2>
+            {/* 조직 생성 → org 폼(라벨·목적지 일치). */}
+            <Link
+              href={`/${locale}/dashboard/new`}
+              className="text-xs font-semibold text-accent-ink hover:underline"
+            >
+              {t.dash.create.newTitle}
+            </Link>
+          </div>
           <ul className="mt-3 flex flex-col gap-2">
             {mockOrgs.map((o) => (
-              <Card key={o.id} className="flex items-center justify-between py-3">
-                <span className="text-sm font-semibold text-ink">{o.name}</span>
-                <span className="text-xs text-ink-3">
-                  {o.role ? t.dash.role[o.role] : ""}
-                </span>
-              </Card>
+              <li key={o.id}>
+                <Card className="flex items-center justify-between py-3">
+                  <span className="text-sm font-semibold text-ink">{o.name}</span>
+                  <span className="text-xs text-ink-3">
+                    {o.role ? t.dash.role[o.role] : ""}
+                  </span>
+                </Card>
+              </li>
             ))}
           </ul>
         </div>
@@ -68,33 +79,35 @@ export default async function DashboardPage({
             <h2 className="text-sm font-semibold text-ink-2">
               {t.dash.packages}
             </h2>
+            {/* 패키지는 발행으로 생기므로 CTA는 발행 가이드(quickstart)로 — 라벨·목적지 일치. */}
             <Link
-              href={`/${locale}/dashboard/new`}
+              href={`/${locale}/docs/quickstart`}
               className="text-xs font-semibold text-accent-ink hover:underline"
             >
               {t.dash.newPackage}
             </Link>
           </div>
-          <ul className="mt-3 flex flex-col gap-2">
-            {myPackages.length === 0 ? (
-              <p className="text-sm text-ink-3">{t.dash.empty}</p>
-            ) : (
-              myPackages.map((p) => (
-                <Card
-                  key={`${p.scope}.${p.name}`}
-                  className="flex items-center justify-between py-3"
-                >
-                  <span className="text-sm font-semibold text-ink">
-                    <span className="text-ink-3">{p.scope}.</span>
-                    {p.name}
-                  </span>
-                  <Badge status={p.visibility === "private" ? "warning" : "info"}>
-                    {p.visibility === "private" ? t.dash.private : t.dash.public}
-                  </Badge>
-                </Card>
-              ))
-            )}
-          </ul>
+          {myPackages.length === 0 ? (
+            <p className="mt-3 text-sm text-ink-3">{t.dash.empty}</p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-2">
+              {myPackages.map((p) => (
+                <li key={`${p.scope}.${p.name}`}>
+                  <Card className="flex items-center justify-between py-3">
+                    <span className="text-sm font-semibold text-ink">
+                      <span className="text-ink-3">{p.scope}.</span>
+                      {p.name}
+                    </span>
+                    <Badge
+                      status={p.visibility === "private" ? "warning" : "info"}
+                    >
+                      {p.visibility === "private" ? t.dash.private : t.dash.public}
+                    </Badge>
+                  </Card>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
     </DashboardShell>

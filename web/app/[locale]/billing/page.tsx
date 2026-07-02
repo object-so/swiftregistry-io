@@ -55,7 +55,7 @@ export default async function BillingPage({
       </h2>
       <div className="mt-3 grid gap-4 sm:grid-cols-3">
         {mockMetrics.map((m) => (
-          <MetricCard key={m.label} label={m.label} value={m.value} />
+          <MetricCard key={m.key} label={t.dash.metrics[m.key]} value={m.value} />
         ))}
       </div>
 

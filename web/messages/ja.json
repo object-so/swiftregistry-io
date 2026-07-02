@@ -237,6 +237,11 @@
       "successBody": "この scope でパッケージを公開できます。",
       "publishHint": "CLI で最初のパッケージを公開:",
       "cancel": "キャンセル"
+    },
+    "metrics": {
+      "uptime90": "稼働率 (90日)",
+      "downloads30": "ダウンロード (30日)",
+      "publishes30": "公開 (30日)"
     }
   },
   "tokens": {
