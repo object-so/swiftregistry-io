@@ -87,8 +87,14 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
 public protocol FileSafetyIO: Sendable {
     /// 경로의 텍스트(없거나 못 읽으면 nil). 존재 여부는 ``exists(_:)``로 구분한다.
     func readIfExists(_ path: String) -> String?
+    /// 경로의 **원본 바이트**(없거나 못 읽으면 nil). ``readIfExists(_:)``의 손실 UTF-8 디코딩(잘못된 바이트를 U+FFFD로
+    /// 대체)이 검증을 우회하는 것을 막는다 — doctor가 유효 UTF-8 여부를 원본 바이트로 판별하는 데 쓴다.
+    func readBytesIfExists(_ path: String) -> Data?
     /// 경로(파일/디렉터리)가 존재하는가 — 백업 경로 충돌 회피 + unreadable 판별에 쓴다.
     func exists(_ path: String) -> Bool
+    /// 경로가 **일반 파일**로 존재하는가(디렉터리는 false). 디렉터리명 `Package.swift`를 패키지 루트로 오인하지 않도록
+    /// 상향 탐색이 정규 파일만 인정하는 데 쓴다(``ProjectDetector``와 동일 기준).
+    func isFile(_ path: String) -> Bool
     /// 경로 자체가 심볼릭 링크인가(링크를 따라가지 않고 판별).
     func isSymlink(_ path: String) -> Bool
     /// **원자적 쓰기**(유니크 임시 파일 → rename/link): 부분 기록 방지. 부모 디렉터리 생성·기존 파일 권한 보존·신규는
@@ -101,6 +107,17 @@ public protocol FileSafetyIO: Sendable {
     func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T
 }
 
+extension FileSafetyIO {
+    /// 기본 구현: 텍스트를 UTF-8로 인코딩해 돌려준다(손실 없음 — 인메모리 테스트 IO처럼 String만 다루는 경우).
+    /// 실제 파일 IO는 원본 바이트를 그대로 읽도록 override한다(잘못된 UTF-8 검출).
+    public func readBytesIfExists(_ path: String) -> Data? {
+        readIfExists(path).map { Data($0.utf8) }
+    }
+    /// 기본 구현: `exists`로 근사한다(파일/디렉터리 구분이 없는 인메모리 IO용). 실제 파일 IO는 정규 파일만 참으로
+    /// override한다(디렉터리 제외).
+    public func isFile(_ path: String) -> Bool { exists(path) }
+}
+
 /// `FileManager` 기반 실제 파일 I/O.
 public struct FileManagerFileSafetyIO: FileSafetyIO {
     public init() {}
@@ -109,8 +126,15 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
+    public func readBytesIfExists(_ path: String) -> Data? {
+        FileManager.default.contents(atPath: path)   // 원본 바이트(손실 디코딩 없음)
+    }
     public func exists(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: path)
+    }
+    public func isFile(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
     }
     public func isSymlink(_ path: String) -> Bool {
         (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
