@@ -235,6 +235,88 @@ final class RegistryCLITests: XCTestCase {
     }
 
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
+    /// `mirror check`(no-github-required 진단, #76)가 공개 호스트 의존을 위반으로 종료 코드 1에 매핑하고, 미러 매핑으로
+    /// 해소되면 통과(0)함을 빌드된 바이너리로 검증한다(완료 기준: github fixture→위반+비제로 / mirror-map→pass+0 / 플래그 조합).
+    func testMirrorCheckDiagnosesPublicHostDependencies() throws {
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        fileManager.createFile(atPath: directory.appendingPathComponent("Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\n".utf8))
+        // 공개 호스트(github) 1 + 내부 호스트(비공개) 1.
+        let resolved = """
+        {"pins":[
+          {"identity":"swift-nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio.git","state":{"revision":"a","version":"2.0.0"}},
+          {"identity":"toolkit","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/toolkit.git","state":{"revision":"b","version":"1.0.0"}}
+        ],"version":3}
+        """
+        fileManager.createFile(atPath: directory.appendingPathComponent("Package.resolved").path, contents: Data(resolved.utf8))
+        let path = directory.path
+
+        // 플래그 없음 → 사용 오류(비-제로).
+        XCTAssertEqual(try runCLI(["mirror", "check", "--path", path]).code, 1, "플래그 최소 1개 필요")
+
+        // --deny-public-host → github 위반, 내부 호스트 OK, 종료 코드 1.
+        let deny = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(deny.code, 1, "공개 호스트 의존은 위반(비-제로).\n\(deny.output)")
+        XCTAssertTrue(deny.output.contains("github.com/apple/swift-nio"))
+        XCTAssertTrue(deny.output.contains("위반"))
+        XCTAssertFalse(deny.output.contains("[위반] https://git.internal.acme.com"), "내부 호스트는 위반 아님")
+
+        // --fail-on-registry-miss + mirror-map(swift-nio 해소) → 위반 없음, 종료 코드 0.
+        let mapPath = directory.appendingPathComponent("map.json").path
+        fileManager.createFile(atPath: mapPath, contents: Data(#"{"mappings":[{"repositoryURL":"https://github.com/apple/swift-nio","scope":"apple","name":"swift-nio"}]}"#.utf8))
+        let pass = try runCLI(["mirror", "check", "--path", path, "--fail-on-registry-miss", "--mirror-map", mapPath])
+        XCTAssertEqual(pass.code, 0, "미러로 해소되면 통과(0).\n\(pass.output)")
+        XCTAssertTrue(pass.output.contains("통과"))
+
+        // 같은 상황에서 --deny-public-host는 매핑 여부와 무관하게 여전히 위반(공개 호스트 존재 자체).
+        let denyEvenResolved = try runCLI(["mirror", "check", "--path", path, "--deny-public-host", "--mirror-map", mapPath])
+        XCTAssertEqual(denyEvenResolved.code, 1, "--deny-public-host는 미러 해소돼도 공개 호스트면 위반")
+
+        // --json 출력(기계 판독): 위반 카운트·passed.
+        let json = try runCLI(["mirror", "check", "--path", path, "--deny-public-host", "--json"])
+        XCTAssertEqual(json.code, 1)
+        XCTAssertTrue(json.output.contains("\"passed\" : false"))
+        XCTAssertTrue(json.output.contains("\"violationCount\" : 1"))
+        XCTAssertTrue(json.output.contains("registry_miss"))
+    }
+
+    /// `mirror check`는 **fail-closed**여야 한다(#76 리뷰 F1·F2): Package.resolved를 못 찾거나, 원격 pin URL이 파싱
+    /// 불가(자격증명 URL 등)면 조용히 통과하지 않고 위반/실패로 종료한다. 자격증명은 출력에 노출하지 않는다.
+    func testMirrorCheckFailsClosedOnMissingLockfileAndUnparseablePins() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-fc-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
+        let path = dir.path
+
+        // F1: Package.resolved 없음 → 통과(0)가 아니라 실패(비-제로).
+        let missing = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(missing.code, 1, "lockfile 없으면 게이트 통과 금지(false-green 방지).\n\(missing.output)")
+
+        // F2: 자격증명이 든 원격 pin URL(파싱 불가) → 위반으로 실패, 자격증명(SECRET)은 출력에 미노출.
+        let resolved = """
+        {"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://x-access-token:SECRET@github.com/apple/swift-nio.git","state":{"revision":"a"}}],"version":3}
+        """
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path, contents: Data(resolved.utf8))
+        let creds = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(creds.code, 1, "자격증명이 든 원격 의존은 위반(fail-closed).\n\(creds.output)")
+        XCTAssertTrue(creds.output.contains("credentialed"), "http userinfo(토큰)는 credentialed로 분류")
+        XCTAssertFalse(creds.output.contains("SECRET"), "자격증명은 출력에 노출하지 않는다")
+
+        // G1: mixed root(Package.swift + .xcworkspace)에서 Xcode Package.resolved가 없으면 — root만 검사하고 통과하지 않고 실패.
+        let workspace = dir.appendingPathComponent("App.xcworkspace")
+        try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
+        // dir/Package.resolved(위에서 만든 자격증명 pin)를 정상 pin으로 교체해 root는 통과 가능하게 두고 Xcode 위치만 비운다.
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        let mixedMissing = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(mixedMissing.code, 1, "mixed root에서 Xcode lockfile이 없으면 통과 금지(그래프 미검증).\n\(mixedMissing.output)")
+    }
+
     private func runCLI(_ arguments: [String], home: String? = nil, cwd: String? = nil) throws -> (output: String, code: Int32) {
         let process = Process()
         process.executableURL = Self.productsDirectory.appendingPathComponent("swiftregistry")

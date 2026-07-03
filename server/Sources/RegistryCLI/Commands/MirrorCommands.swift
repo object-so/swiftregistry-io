@@ -7,9 +7,154 @@ import RegistryCore
 struct MirrorCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mirror",
-        abstract: "SwiftPM 의존성 미러(mirrors.json)를 구성·점검한다(add·import·doctor).",
-        subcommands: [MirrorAdd.self, MirrorImport.self, MirrorDoctor.self]
+        abstract: "SwiftPM 의존성 미러(mirrors.json)를 구성·점검한다(add·import·doctor·check).",
+        subcommands: [MirrorAdd.self, MirrorImport.self, MirrorDoctor.self, MirrorCheck.self]
     )
+}
+
+/// `swiftregistry mirror check` — 해석된 의존성(Package.resolved)이 **공개 소스 호스트**(github.com 등)에 의존하는지
+/// 진단하는 **읽기 전용** CI 게이트(#76). 판정은 ``MirrorDiagnostics``(#72) 재사용, 여기서는 플래그·종료 코드·출력만 정한다.
+/// 위반이 있으면 종료 코드 1. `--json`으로 기계 판독 출력.
+///  - `--deny-public-host`: 공개 호스트 의존(미러 해소 여부 무관)을 전부 위반으로 본다.
+///  - `--fail-on-registry-miss`: 공개 호스트인데 미러로 해소되지 않는 의존(`--mirror-map`의 매핑에 없음)만 위반.
+struct MirrorCheck: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "check",
+        abstract: "Package.resolved 의존성이 공개 호스트에 의존하는지 진단한다(no-github-required CI 게이트, 위반 시 종료 코드 1).")
+
+    @ArgumentParser.Option(name: .customLong("path"), help: "대상 프로젝트 경로(기본: 현재 디렉터리).")
+    var path: String = FileManager.default.currentDirectoryPath
+
+    @ArgumentParser.Flag(name: .customLong("deny-public-host"), help: "공개 호스트(github.com 등) 의존을 전부 위반으로 본다.")
+    var denyPublicHost: Bool = false
+
+    @ArgumentParser.Flag(name: .customLong("fail-on-registry-miss"), help: "미러로 해소되지 않는 공개 호스트 의존만 위반으로 본다.")
+    var failOnRegistryMiss: Bool = false
+
+    @ArgumentParser.Option(name: .customLong("mirror-map"), help: "미러 매핑 JSON 파일(--fail-on-registry-miss 해소에 사용).")
+    var mirrorMapPath: String?
+
+    @ArgumentParser.Flag(name: .customLong("json"), help: "기계 판독용 JSON으로 출력한다.")
+    var jsonOutput: Bool = false
+
+    /// 기계 판독 출력용 진단 항목(안정 계약 — status raw value는 #72 그대로).
+    private struct Item: Encodable {
+        let location: String
+        let repositoryURL: String
+        let status: String
+        let resolvedScope: String?
+        let resolvedName: String?
+        let isViolation: Bool
+    }
+
+    /// http/https URL의 authority(`://` 뒤 첫 `/` 이전)에 userinfo(`@`)가 있는가 — 토큰 벡터. ssh `git@host:path`(scheme
+    /// 없음)나 `ssh://` 형은 사용자명이 관례라 여기서 걸리지 않고 이후 검증으로 넘어간다(#76 리뷰 G4).
+    static func hasHTTPUserinfo(_ raw: String) -> Bool {
+        let lower = raw.lowercased()
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://"), let range = raw.range(of: "://") else { return false }
+        return raw[range.upperBound...].prefix { $0 != "/" }.contains("@")
+    }
+
+    func run() throws {
+        guard denyPublicHost || failOnRegistryMiss else {
+            FileHandle.standardError.write(Data("--deny-public-host 또는 --fail-on-registry-miss 중 하나 이상을 지정하세요.\n".utf8))
+            throw ExitCode.failure
+        }
+        let fileSystem = FileManagerProjectFileSystem()
+        let io = FileManagerFileSafetyIO()
+
+        // 미러 매핑(옵션) — --fail-on-registry-miss 해소에 사용. 없으면 빈 맵(모든 공개 호스트가 registryMiss).
+        var map = MirrorMap()
+        if let mirrorMapPath {
+            // 원본 바이트로 읽는다 — 손실 UTF-8 디코딩(잘못된 바이트→U+FFFD)이 매핑 URL을 조용히 변형하지 않도록
+            // (MirrorImport와 동일 규약, #75 R11). JSONDecoder가 잘못된 UTF-8/JSON을 거부한다.
+            guard let bytes = io.readBytesIfExists(mirrorMapPath) else {
+                FileHandle.standardError.write(Data("미러 매핑 파일을 읽을 수 없습니다: \(mirrorMapPath)\n".utf8))
+                throw ExitCode.failure
+            }
+            do { map = try MirrorMapFile.parse(bytes) }
+            catch {
+                FileHandle.standardError.write(Data("미러 매핑 파일 형식이 유효하지 않습니다: \(mirrorMapPath)\n".utf8))
+                throw ExitCode.failure
+            }
+        }
+
+        let locations: [(label: String, detection: ProjectDetection)]
+        do { locations = try resolvedAnalysisLocations(at: path, fileSystem: fileSystem) }
+        catch {
+            FileHandle.standardError.write(Data("프로젝트 경로를 분석할 수 없습니다: \(error)\n".utf8))
+            throw ExitCode.failure
+        }
+
+        var items: [Item] = []
+        var seenURLs = Set<String>()   // mixed-root(SwiftPM+Xcode)에서 동일 의존이 두 번 계수되지 않도록(정규 URL 기준, #76 리뷰 F3).
+        for location in locations {
+            let resolvedPath = Analyze.packageResolvedPath(for: location.detection)
+            // **발견된 위치는 모두 검증 대상.** mixed root의 SwiftPM/Xcode 중 하나라도 Package.resolved가 없으면 그 그래프를
+            // 확인 못 하므로 게이트를 통과시키지 않는다(uncommitted lockfile로 우회 방지, #76 리뷰 G1/F1).
+            guard let bytes = io.readBytesIfExists(resolvedPath) else {
+                FileHandle.standardError.write(Data(
+                    "[\(location.label)] Package.resolved를 찾을 수 없습니다(\(resolvedPath)) — `swift package resolve`로 해소·커밋한 뒤 다시 실행하세요. 검증하지 못한 의존성 그래프가 있어 게이트를 통과시키지 않습니다.\n".utf8))
+                throw ExitCode.failure
+            }
+            let pins: [ResolvedPin]
+            do { pins = try PackageResolved.parse(bytes) }
+            catch {
+                FileHandle.standardError.write(Data("[\(location.label)] Package.resolved를 파싱하지 못했습니다(\(resolvedPath)): \(error)\n".utf8))
+                throw ExitCode.failure
+            }
+            // 원격 소스 컨트롤 의존만 진단 대상(레지스트리/로컬 pin 제외).
+            for pin in pins where pin.kind == .remoteSourceControl {
+                guard let rawLocation = pin.location else { continue }   // remoteSourceControl은 파서가 location을 보장하나 방어.
+                // **http(s) userinfo(토큰)를 canonicalize 전에 거부한다** — RepositoryURL은 user-only userinfo(`tok@host`)를
+                // 조용히 strip해 `resolved`로 통과시킬 수 있어, 자격증명이 든 URL이 Package.resolved에 남는다(#76 리뷰 G4).
+                if Self.hasHTTPUserinfo(rawLocation) {
+                    items.append(Item(location: location.label,
+                                      repositoryURL: "(자격증명이 포함된 의존성 URL — pin: \(pin.identity))",
+                                      status: "credentialed", resolvedScope: nil, resolvedName: nil, isViolation: true))
+                    continue
+                }
+                guard let url = try? RepositoryURL(rawLocation) else {
+                    // **파싱 불가한 원격 의존 = 검증 불가 → fail-closed(위반).** 자격증명 URL(`tok@github`)·비정상 URL이
+                    // 조용히 게이트를 우회하지 않게 한다(#76 리뷰 F2). URL 원문은 담지 않는다(자격증명 벡터) — pin 식별자만.
+                    items.append(Item(location: location.label,
+                                      repositoryURL: "(파싱할 수 없는 의존성 URL — pin: \(pin.identity))",
+                                      status: "unparseable", resolvedScope: nil, resolvedName: nil, isViolation: true))
+                    continue
+                }
+                guard seenURLs.insert(url.canonical).inserted else { continue }   // mixed-root 중복 제거(F3).
+                let diagnosis = MirrorDiagnostics.evaluate(dependencies: [url], map: map)[0]
+                let violation = (denyPublicHost && diagnosis.status != .notPublic)
+                    || (failOnRegistryMiss && diagnosis.status == .registryMiss)
+                items.append(Item(location: location.label,
+                                  repositoryURL: url.canonical,
+                                  status: diagnosis.status.rawValue,
+                                  resolvedScope: diagnosis.resolvedScope?.value,
+                                  resolvedName: diagnosis.resolvedName?.value,
+                                  isViolation: violation))
+            }
+        }
+
+        // (발견된 모든 위치의 lockfile을 위 루프에서 필수로 읽으므로 — 하나라도 없으면 이미 throw — 여기 도달하면 검증 완료.)
+        let violations = items.filter(\.isViolation)
+        if jsonOutput {
+            struct Report: Encodable { let passed: Bool; let violationCount: Int; let items: [Item] }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let report = Report(passed: violations.isEmpty, violationCount: violations.count, items: items)
+            print(String(decoding: try encoder.encode(report), as: UTF8.self))
+        } else {
+            for item in items {
+                let mark = item.isViolation ? "위반" : "OK"
+                let resolved = item.resolvedScope.map { "\($0).\(item.resolvedName ?? "")" }
+                print("[\(mark)] \(item.repositoryURL) — \(item.status)\(resolved.map { " → \($0)" } ?? "")")
+            }
+            print(violations.isEmpty
+                  ? "통과: 공개 호스트 위반 없음(의존성 \(items.count)개 검사)."
+                  : "실패: 위반 \(violations.count)건 / 의존성 \(items.count)개.")
+        }
+        if !violations.isEmpty { throw ExitCode.failure }
+    }
 }
 
 /// `swiftregistry mirror add` — 원격 URL/식별자(`--original`)를 레지스트리/내부 미러(`--mirror`)로 매핑해 mirrors.json에

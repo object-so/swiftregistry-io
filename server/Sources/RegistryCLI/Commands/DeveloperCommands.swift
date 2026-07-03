@@ -35,6 +35,20 @@ struct Doctor: ParsableCommand {
     }
 }
 
+/// 프로젝트 경로의 분석 대상 위치(들)를 탐지한다 — mixed root(Package.swift + Xcode 산출물)면 SwiftPM·Xcode 둘 다.
+/// Package.resolved가 `root/.swiftpm`과 Xcode `xcshareddata/swiftpm` 양쪽에 있을 수 있어 어느 쪽도 놓치지 않는다
+/// (#62 F2). `analyze`(충돌 분석)와 `mirror check`(no-github-required 진단, #76)가 공유한다.
+func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSystem) throws -> [(label: String, detection: ProjectDetection)] {
+    let detection = try ProjectDetector.detect(at: path, fileSystem: fileSystem)
+    var locations: [(label: String, detection: ProjectDetection)] = [("SwiftPM", detection)]
+    if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
+        locations.append(("Xcode", xcode))
+    } else if detection.kind != .swiftPackage {
+        locations = [("Xcode", detection)]
+    }
+    return locations
+}
+
 /// `swiftregistry analyze` — 해석된 의존성(Package.resolved)에서 Git URL과 registry 식별자 충돌·scope 매핑 위험을
 /// 분석한다(#62). **읽기 전용** — 어떤 파일도 변경하지 않는다. 충돌(오류)이 있으면 종료 코드 1.
 struct Analyze: ParsableCommand {
@@ -50,21 +64,13 @@ struct Analyze: ParsableCommand {
         let fileSystem = FileManagerProjectFileSystem()
         let io = FileManagerFileSafetyIO()
 
-        let detection: ProjectDetection
+        // 분석할 위치(들). mixed root(Package.swift + Xcode 산출물)는 두 위치를 모두 분석한다(#62 F2 — 공용 헬퍼).
+        let locations: [(label: String, detection: ProjectDetection)]
         do {
-            detection = try ProjectDetector.detect(at: path, fileSystem: fileSystem)
+            locations = try resolvedAnalysisLocations(at: path, fileSystem: fileSystem)
         } catch {
             FileHandle.standardError.write(Data("프로젝트 경로를 분석할 수 없습니다: \(error)\n".utf8))
             throw ExitCode.failure
-        }
-
-        // 분석할 위치(들). mixed root(Package.swift + Xcode 산출물)는 doctor/setup과 동일하게 두 위치(root/Package.resolved와
-        // Xcode xcshareddata/swiftpm/Package.resolved)를 모두 분석한다(#62 F2 — Xcode 충돌을 놓치지 않도록).
-        var locations: [(label: String, detection: ProjectDetection)] = [("SwiftPM", detection)]
-        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
-            locations.append(("Xcode", xcode))
-        } else if detection.kind != .swiftPackage {
-            locations = [("Xcode", detection)]
         }
 
         // SwiftPM은 프로젝트-로컬과 **사용자-레벨**(~/.swiftpm/configuration/registries.json) registries를 병합(로컬 우선)해
@@ -182,28 +188,24 @@ struct ResolveTest: ParsableCommand {
         // R1-1: 상대 `--path`를 절대경로로 정규화 — 자식 프로세스 cwd 변경 시 `--package-path`/Xcode 산출물 인자가 이중
         // 해석(`Examples/App/Examples/App`)되어 실패하는 것을 막는다.
         let absolutePath = URL(fileURLWithPath: path).path
-        let detection: ProjectDetection
+        // R1-2: mixed root(Package.swift + Xcode 산출물)는 두 위치를 모두 검증한다 — analyze/mirror check와 **동일 헬퍼**로
+        // 위치 탐지 규칙을 일원화한다(#62 F2 · #76 리뷰 F5 — 규칙이 세 곳으로 갈라지지 않도록).
+        let locations: [(label: String, detection: ProjectDetection)]
         do {
-            detection = try ProjectDetector.detect(at: absolutePath, fileSystem: fileSystem)
+            locations = try resolvedAnalysisLocations(at: absolutePath, fileSystem: fileSystem)
         } catch {
             FileHandle.standardError.write(Data("프로젝트 경로를 검증할 수 없습니다: \(error)\n".utf8))
             throw ExitCode.failure
         }
 
-        // R1-2: mixed root(Package.swift + Xcode 산출물)는 doctor/analyze/setup과 동일하게 두 위치를 모두 검증한다.
-        var detections: [ProjectDetection] = [detection]
-        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
-            detections.append(xcode)
-        }
-
         let runner = FoundationResolveRunner(timeout: timeout)
         var anyFailed = false
-        for det in detections {
-            let prefix = detections.count > 1 ? "[\(det.kind == .swiftPackage ? "SwiftPM" : "Xcode")] " : ""
+        for location in locations {
+            let prefix = locations.count > 1 ? "[\(location.label)] " : ""
             // R1-4: 위치별 격리 scratch로 clean resolve(기존 .build·공유 캐시 무시) — 설정한 레지스트리를 실제로 접촉하는지 검증.
             let scratch = (NSTemporaryDirectory() as NSString).appendingPathComponent("sr-resolve-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(atPath: scratch) }
-            let report = ResolveCheck.run(detection: det, runner: runner, scratchPath: scratch)
+            let report = ResolveCheck.run(detection: location.detection, runner: runner, scratchPath: scratch)
             let label: String
             switch report.outcome {
             case .success: label = "성공"
