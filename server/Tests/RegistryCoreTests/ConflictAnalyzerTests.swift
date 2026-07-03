@@ -57,8 +57,10 @@ struct ConflictAnalyzerTests {
     func rejectsMalformedPins() throws {
         #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data(#"{"pins":"oops","version":2}"#.utf8)) }
         #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data(#"{"object":{"pins":{}},"version":1}"#.utf8)) }
-        // pins 키 자체가 없으면(의존성 없음) 빈 목록은 허용.
-        #expect(try PackageResolved.parse(Data(#"{"version":2}"#.utf8)).isEmpty)
+        // pins 섹션 자체가 없으면 손상·플레이스홀더다 — SwiftPM은 의존성이 없어도 `pins: []`를 쓰므로 빈 그래프로 삼키지 않고
+        // 오류를 던진다(보안 게이트 fail-closed, #76 리뷰 G2/G3). 진짜 의존성 없음은 `{"pins":[]}`로 표현된다.
+        #expect(throws: ConflictAnalysisError.self) { try PackageResolved.parse(Data(#"{"version":2}"#.utf8)) }
+        #expect(try PackageResolved.parse(Data(#"{"pins":[],"version":2}"#.utf8)).isEmpty, "빈 pins 배열은 의존성 없음(허용)")
         // pin이 필수 필드(identity/location) 누락이면 throw(R5-1).
         #expect(throws: ConflictAnalysisError.self) {
             try PackageResolved.parse(Data(#"{"pins":[{"kind":"registry","location":"a.b"}],"version":2}"#.utf8))
