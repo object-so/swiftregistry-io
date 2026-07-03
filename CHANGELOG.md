@@ -14,6 +14,25 @@
   검증 실패 `422`, 생성/수정/삭제 감사). 그리고 `POST /api/orgs/:id/mirror-report` — 제출된 의존성 URL 그래프를
   레지스트리 미러(`RepositoryMapping`)로 해소해 #72 엔진으로 위반/pass 리포트를 반환합니다(무효 URL은 별도 보고·
   pass를 막음). OpenAPI 계약(`management-v1.yaml`)과 생성 클라이언트(`management.ts`)에 반영했습니다.
+- **CLI `swiftregistry mirror` 명령군** (#75): 프로젝트의 `.swiftpm/configuration/mirrors.json`을 **do-no-harm**으로
+  구성·점검합니다 — `mirror add --original --mirror`(원격→레지스트리/내부 미러 매핑 비파괴 upsert), `mirror import --from`
+  (소스 mirrors.json의 매핑을 대상으로 병합, 다른 매핑·미지 키 보존; SwiftPM 스키마가 아닌 소스는 거부하고, 중복 `original`은
+  SwiftPM처럼 first-wins로 병합, 형식 불량 항목은 건너뛰며 경고), `mirror doctor`(읽기 전용 점검 — 유효 UTF-8·JSON 객체·
+  최상위 스키마(`object` 배열·`version`)·엔드포인트 형식/자격증명·중복 원격·형식 불량 항목을 검사, 문제 시 종료 코드 1로 CI
+  게이트 가능; **SwiftPM이 실제로 거부하는 형태**(비-배열 `object`·`version` 누락·잘못된 UTF-8 바이트·문자열 누락 매핑)에
+  false-green을 내지 않으며, SwiftPM이 허용하는 정수형·Int 범위 `version`(`1.0`·`1e0`)만 통과시키고 범위 밖(`1e20`)은 위반으로
+  본다). `add`/`import`는 기존 대상이 SwiftPM이 로드할 수 없는 형태(잘못된 UTF-8·스키마 위반·형식 불량 항목)이면 거부하고
+  (정규화·덮어쓰기 방지), 유효 매핑이 없는 `import`는 빈 파일을 만들지 않으며, 잘못된 UTF-8 소스는 거부한다. 상대 경로를
+  포함해 `Package.swift`를 상향 탐색해 패키지 루트의 mirrors.json을 대상으로 삼는다(중첩 `.swiftpm`에 쓰지 않음).
+  엔드포인트 검증은 scheme-relative userinfo(`//token@host`)를 거부하고(토큰 기록 방지), `doctor`는 앞뒤 공백이 낀
+  저장 엔드포인트(SwiftPM literal 매칭 실패)를 문제로 보고한다. `add`/`import`는 대상을 `doctor`와 **동일 기준**으로
+  검증(엔드포인트 형식/자격증명/공백·중복 원격 포함)해 unhealthy 대상에 성공을 보고하지 않으며, 소스의 공백 변형 중복
+  `original`도 정규화 first-wins로 병합한다. **Xcode 프로젝트**(`.xcworkspace`/`.xcodeproj`)는 Xcode가 읽는
+  `xcshareddata/swiftpm/configuration/mirrors.json`에 쓰며, Package.swift가 함께 있는 mixed root는 `--xcode` 플래그로
+  Xcode 경로를 명시한다(`setup`/`setup xcode` 규약). 잘못된 `--path`(존재하지 않음·프로젝트 아님)는 조용히 fallback하지
+  않고 오류를 표면화한다. 모든 쓰기는 백업+원자적 쓰기(`FileSafety`)이며
+  `--dry-run`으로 diff만 미리봅니다. 엔드포인트의 자격증명(userinfo)은 거부하고, 진단·오류 출력에 엔드포인트 값을 담지
+  않아 토큰이 로그로 새지 않습니다. 계획·병합·점검 로직은 `RegistryCore`의 `MirrorSetup`에 두고 CLI는 배선만 합니다.
 - **미러 진단 도메인(Phase 7 토대)** (#72): `RegistryCore`에 "Mirror & no-GitHub-required" 순수 도메인을
   도입합니다 — 공개 소스 호스트 판정(`PublicSourceHosts`; `github.com` 핵심 + gitlab/bitbucket/codeberg/
   sourceforge, 서브도메인 포함), 외부 URL→레지스트리 scope·name 미러 매핑 규칙(`MirrorMapping`/`MirrorMap`,
