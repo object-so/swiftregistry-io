@@ -290,12 +290,17 @@ final class RegistryCLITests: XCTestCase {
         let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-fc-\(UUID().uuidString)")
         try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: dir) }
-        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
+        // 의존성을 **선언한** manifest — 선언이 있는데 lockfile이 없으면 fail-closed여야 한다(R2-3의 dep-free 예외와 구분).
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path, contents: Data("""
+        // swift-tools-version:6.0
+        import PackageDescription
+        let package = Package(name: "fc", dependencies: [.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")])
+        """.utf8))
         let path = dir.path
 
-        // F1: Package.resolved 없음 → 통과(0)가 아니라 실패(비-제로).
+        // F1: 의존성 선언은 있는데 Package.resolved 없음 → 통과(0)가 아니라 실패(비-제로).
         let missing = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
-        XCTAssertEqual(missing.code, 1, "lockfile 없으면 게이트 통과 금지(false-green 방지).\n\(missing.output)")
+        XCTAssertEqual(missing.code, 1, "선언된 의존성의 lockfile이 없으면 게이트 통과 금지(false-green 방지).\n\(missing.output)")
 
         // F2: 자격증명이 든 원격 pin URL(파싱 불가) → 위반으로 실패, 자격증명(SECRET)은 출력에 미노출.
         let resolved = """
@@ -310,11 +315,67 @@ final class RegistryCLITests: XCTestCase {
         // G1: mixed root(Package.swift + .xcworkspace)에서 Xcode Package.resolved가 없으면 — root만 검사하고 통과하지 않고 실패.
         let workspace = dir.appendingPathComponent("App.xcworkspace")
         try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
-        // dir/Package.resolved(위에서 만든 자격증명 pin)를 정상 pin으로 교체해 root는 통과 가능하게 두고 Xcode 위치만 비운다.
+        // dir/Package.resolved(위에서 만든 자격증명 pin)를 정상 pin으로 **명시 삭제 후** 교체해 root는 통과 가능하게 두고
+        // Xcode 위치만 비운다 — 교체 실패로 stale credentialed pin이 남아 "다른 이유로" 실패해도 통과하는 약한 단언을
+        // 막는다(#76 리뷰 R2-2: 실패 원인을 Xcode lockfile 부재로 고정).
+        try fileManager.removeItem(at: dir.appendingPathComponent("Package.resolved"))
         fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path,
                                contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
         let mixedMissing = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
         XCTAssertEqual(mixedMissing.code, 1, "mixed root에서 Xcode lockfile이 없으면 통과 금지(그래프 미검증).\n\(mixedMissing.output)")
+        XCTAssertTrue(mixedMissing.output.contains("[Xcode]") && mixedMissing.output.contains("찾을 수 없습니다"),
+                      "실패 원인이 Xcode lockfile 부재여야 한다(다른 원인으로 우연히 실패하면 안 됨).\n\(mixedMissing.output)")
+        XCTAssertFalse(mixedMissing.output.contains("credentialed"), "root fixture 교체가 적용돼야 한다(stale credentialed pin 잔존 금지)")
+    }
+
+    /// #76 리뷰 R2-3: 의존성 선언이 전혀 없는 프로젝트는 SwiftPM이 Package.resolved를 만들지 않는다(dep-free) —
+    /// lockfile 부재를 무조건 실패로 만들면 영구 false-fail. 선언 없음이 **증명**되면 통과, 선언이 있으면 fail-closed 유지.
+    func testMirrorCheckExemptsDependencyFreeProjectsWithoutLockfile() throws {
+        let fileManager = FileManager.default
+
+        // (a) 의존성 선언 없는 SwiftPM 패키지 + lockfile 없음 → 통과(0).
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-df-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: \"df\")\n".utf8))
+        let pass = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(pass.code, 0, "dep-free 패키지는 lockfile 없이 통과해야 한다.\n\(pass.output)")
+
+        // (b) SPM 패키지 참조 없는 Xcode 프로젝트 + lockfile 없음 → 통과(0).
+        let xdir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-dfx-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: xdir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: xdir) }
+        fileManager.createFile(atPath: xdir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = {}; }\n".utf8))
+        let xpass = try runCLI(["mirror", "check", "--path", xdir.path, "--deny-public-host"])
+        XCTAssertEqual(xpass.code, 0, "SPM 참조 없는 Xcode 프로젝트도 lockfile 없이 통과해야 한다.\n\(xpass.output)")
+
+        // (c) Xcode 프로젝트에 SwiftPackageReference가 선언돼 있으면 lockfile 필수(fail-closed 유지) → 실패(1).
+        fileManager.createFile(atPath: xdir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let xfail = try runCLI(["mirror", "check", "--path", xdir.path, "--deny-public-host"])
+        XCTAssertEqual(xfail.code, 1, "SPM 참조가 선언된 Xcode 프로젝트는 lockfile 없이 통과 금지.\n\(xfail.output)")
+    }
+
+    /// #76 리뷰 R2-1: 선행 공백이 붙은 credentialed URL(` https://tok@github…`)은 `hasHTTPUserinfo`의 prefix 검사만
+    /// 비켜가고 RepositoryURL(내부에서 trim)은 userinfo를 strip해 resolved로 통과시킬 수 있다 — trim 후 검사해
+    /// credentialed 위반으로 잡는 회귀 테스트.
+    func testMirrorCheckCatchesCredentialedURLWithLeadingWhitespace() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-trim-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
+        let resolved = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":" https://ghp_SECRET@github.com/apple/swift-nio.git","state":{"revision":"a"}}],"version":3}"#
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path, contents: Data(resolved.utf8))
+        // 미러 맵이 swift-nio를 해소하는 상황 — trim 없이는 credentialed 검사가 비켜가 resolved(통과 0)가 된다.
+        let mapPath = dir.appendingPathComponent("map.json").path
+        fileManager.createFile(atPath: mapPath, contents: Data(#"{"mappings":[{"repositoryURL":"https://github.com/apple/swift-nio","scope":"apple","name":"swift-nio"}]}"#.utf8))
+        let result = try runCLI(["mirror", "check", "--path", dir.path, "--fail-on-registry-miss", "--mirror-map", mapPath])
+        XCTAssertEqual(result.code, 1, "선행 공백 credentialed URL이 resolved로 통과하면 안 된다.\n\(result.output)")
+        XCTAssertTrue(result.output.contains("credentialed"), "credentialed 위반으로 분류.\n\(result.output)")
+        XCTAssertFalse(result.output.contains("ghp_SECRET"), "자격증명은 출력에 노출하지 않는다")
     }
 
     private func runCLI(_ arguments: [String], home: String? = nil, cwd: String? = nil) throws -> (output: String, code: Int32) {

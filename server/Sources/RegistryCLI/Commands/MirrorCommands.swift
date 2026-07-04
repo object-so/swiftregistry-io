@@ -47,6 +47,27 @@ struct MirrorCheck: ParsableCommand {
         let isViolation: Bool
     }
 
+    /// 이 위치에 SwiftPM 패키지 의존성 **선언이 전혀 없음을 증명**할 수 있는가 — lockfile 부재 예외 판별(#76 리뷰 R2-3).
+    /// 의존성이 없으면 SwiftPM은 Package.resolved를 만들지 않으므로 부재가 정상이다. 판별은 fail-closed: 읽기 실패·판별
+    /// 불가(워크스페이스는 멤버 프로젝트 열거가 필요)·미지 종류는 전부 false(=lockfile 요구 유지).
+    /// ponytail: 텍스트 마커 스캔(`.package(`/`SwiftPackageReference`) — 주석 속 마커나 로컬 path 전용 의존은 과잉
+    /// 요구(fail-closed 방향)로 남는다. 정밀 판별이 필요해지면 `swift package dump-package` 파싱으로 업그레이드.
+    static func provablyDependencyFree(_ detection: ProjectDetection, io: FileSafetyIO) -> Bool {
+        switch detection.kind {
+        case .swiftPackage:
+            let manifest = (detection.root as NSString).appendingPathComponent("Package.swift")
+            guard let text = io.readIfExists(manifest) else { return false }
+            return !text.contains(".package(")
+        case .xcodeProjectOnly:
+            let pbxproj = ((detection.primaryPath ?? detection.root) as NSString).appendingPathComponent("project.pbxproj")
+            guard let text = io.readIfExists(pbxproj) else { return false }
+            // XCRemote/XCLocalSwiftPackageReference 공통 마커 — 원격·로컬 SPM 참조 모두 lockfile 요구를 유지한다.
+            return !text.contains("SwiftPackageReference")
+        case .xcodeWorkspace, .unknown:
+            return false
+        }
+    }
+
     /// http/https URL의 authority(`://` 뒤 첫 `/` 이전)에 userinfo(`@`)가 있는가 — 토큰 벡터. ssh `git@host:path`(scheme
     /// 없음)나 `ssh://` 형은 사용자명이 관례라 여기서 걸리지 않고 이후 검증으로 넘어간다(#76 리뷰 G4).
     static func hasHTTPUserinfo(_ raw: String) -> Bool {
@@ -91,8 +112,15 @@ struct MirrorCheck: ParsableCommand {
         for location in locations {
             let resolvedPath = Analyze.packageResolvedPath(for: location.detection)
             // **발견된 위치는 모두 검증 대상.** mixed root의 SwiftPM/Xcode 중 하나라도 Package.resolved가 없으면 그 그래프를
-            // 확인 못 하므로 게이트를 통과시키지 않는다(uncommitted lockfile로 우회 방지, #76 리뷰 G1/F1).
+            // 확인 못 하므로 게이트를 통과시키지 않는다(uncommitted lockfile로 우회 방지, #76 리뷰 G1/F1). 단, 의존성
+            // **선언이 전혀 없는** 위치는 SwiftPM이 lockfile을 만들지 않으므로(실증: dep-free `swift package resolve`는
+            // Package.resolved 미생성) 부재가 정상이다 — 선언 없음이 증명될 때만 제외한다(#76 리뷰 R2-3).
             guard let bytes = io.readBytesIfExists(resolvedPath) else {
+                if Self.provablyDependencyFree(location.detection, io: io) {
+                    FileHandle.standardError.write(Data(
+                        "[\(location.label)] Package.resolved 없음 — 패키지 의존성 선언이 없어(dep-free) 검사에서 제외합니다.\n".utf8))
+                    continue
+                }
                 FileHandle.standardError.write(Data(
                     "[\(location.label)] Package.resolved를 찾을 수 없습니다(\(resolvedPath)) — `swift package resolve`로 해소·커밋한 뒤 다시 실행하세요. 검증하지 못한 의존성 그래프가 있어 게이트를 통과시키지 않습니다.\n".utf8))
                 throw ExitCode.failure
@@ -105,7 +133,10 @@ struct MirrorCheck: ParsableCommand {
             }
             // 원격 소스 컨트롤 의존만 진단 대상(레지스트리/로컬 pin 제외).
             for pin in pins where pin.kind == .remoteSourceControl {
-                guard let rawLocation = pin.location else { continue }   // remoteSourceControl은 파서가 location을 보장하나 방어.
+                guard let rawPinLocation = pin.location else { continue }   // remoteSourceControl은 파서가 location을 보장하나 방어.
+                // credentialed 검사와 RepositoryURL이 **같은 문자열**을 보도록 trim을 선행한다 — RepositoryURL은 내부에서
+                // trim하므로, 여기서 안 하면 ` https://tok@host`(선행 공백)가 prefix 검사만 비켜가 resolved로 통과한다(#76 리뷰 R2-1).
+                let rawLocation = rawPinLocation.trimmingCharacters(in: .whitespacesAndNewlines)
                 // **http(s) userinfo(토큰)를 canonicalize 전에 거부한다** — RepositoryURL은 user-only userinfo(`tok@host`)를
                 // 조용히 strip해 `resolved`로 통과시킬 수 있어, 자격증명이 든 URL이 Package.resolved에 남는다(#76 리뷰 G4).
                 if Self.hasHTTPUserinfo(rawLocation) {
@@ -135,7 +166,7 @@ struct MirrorCheck: ParsableCommand {
             }
         }
 
-        // (발견된 모든 위치의 lockfile을 위 루프에서 필수로 읽으므로 — 하나라도 없으면 이미 throw — 여기 도달하면 검증 완료.)
+        // (발견된 위치의 lockfile은 위 루프에서 필수로 읽고 — 없으면 throw — dep-free 증명 위치만 제외되므로 여기 도달하면 검증 완료.)
         let violations = items.filter(\.isViolation)
         if jsonOutput {
             struct Report: Encodable { let passed: Bool; let violationCount: Int; let items: [Item] }
