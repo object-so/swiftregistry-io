@@ -483,5 +483,36 @@
       "보안 검토"
     ],
     "csSubmit": "영업팀에 문의하기"
+  },
+  "deployment": {
+    "depTitle": "배포 모델 비교",
+    "depSub": "소규모 iOS 팀부터 대규모 격리망 엔터프라이즈까지.",
+    "depRoadmapNote": "계획된 엔터프라이즈 배포 모델입니다. 현재는 관리형 Cloud 등급만 제공되며, 아래 엔터프라이즈 등급은 로드맵상 개발이 진행 중입니다.",
+    "depRowLabel": "기능",
+    "depYes": "포함",
+    "depNo": "미포함",
+    "depCta": "영업팀에 문의하기",
+    "cols": [
+      { "label": "Cloud" },
+      { "label": "Enterprise Cloud" },
+      { "label": "EC PrivateLink" },
+      { "label": "Enterprise Server" },
+      { "label": "Air-gapped" }
+    ],
+    "rows": [
+      { "label": "관리 주체", "cells": ["Swift Registry", "Swift Registry", "Swift Registry", "고객", "고객"] },
+      { "label": "네트워크 모델", "cells": ["공용", "격리 테넌트", "PrivateLink", "내부망", "에어갭"] },
+      { "label": "데이터 위치", "cells": ["멀티테넌트", "전용 리전", "전용 리전", "고객 네트워크", "고객 네트워크"] },
+      { "label": "전용 데이터베이스", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "전용 아티팩트 저장소", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "프라이빗 엔드포인트", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "JFrog 연동", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "SIEM 내보내기", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "오프라인 설치", "cells": ["no", "no", "no", "yes", "yes"] },
+      { "label": "고객 관리형 키", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "적합 대상", "cells": ["소규모 팀", "규제 기업", "보안망", "대기업", "격리 환경"] },
+      { "label": "시작 가격", "cells": ["$0", "문의", "문의", "문의", "문의"] }
+    ]
   }
 }

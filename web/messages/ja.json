@@ -483,5 +483,36 @@
       "セキュリティレビュー"
     ],
     "csSubmit": "営業に問い合わせ"
+  },
+  "deployment": {
+    "depTitle": "デプロイモデル比較",
+    "depSub": "小規模iOSチームから大規模隔離網エンタープライズまで。",
+    "depRoadmapNote": "予定されているエンタープライズデプロイモデルです。現在は マネージドの Cloud のみ利用可能で、以下のエンタープライズ階層はロードマップ上で開発中です。",
+    "depRowLabel": "機能",
+    "depYes": "対応",
+    "depNo": "非対応",
+    "depCta": "営業に問い合わせ",
+    "cols": [
+      { "label": "Cloud" },
+      { "label": "Enterprise Cloud" },
+      { "label": "EC PrivateLink" },
+      { "label": "Enterprise Server" },
+      { "label": "Air-gapped" }
+    ],
+    "rows": [
+      { "label": "管理主体", "cells": ["Swift Registry", "Swift Registry", "Swift Registry", "顧客", "顧客"] },
+      { "label": "ネットワーク", "cells": ["公開", "隔離", "PrivateLink", "内部網", "エアギャップ"] },
+      { "label": "データ所在", "cells": ["マルチテナント", "専用", "専用", "社内", "社内"] },
+      { "label": "専用DB", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "専用ストレージ", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "プライベート", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "JFrog連携", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "SIEM", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "オフライン", "cells": ["no", "no", "no", "yes", "yes"] },
+      { "label": "顧客管理キー", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "適合", "cells": ["小規模", "規制企業", "セキュア網", "大企業", "隔離環境"] },
+      { "label": "開始価格", "cells": ["$0", "問合せ", "問合せ", "問合せ", "問合せ"] }
+    ]
   }
 }
