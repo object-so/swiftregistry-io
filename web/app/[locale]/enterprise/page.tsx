@@ -4,7 +4,9 @@ import { getDictionary } from "@/lib/i18n";
 import { Card } from "@/components/Card";
 import { CodeBlock } from "@/components/CodeBlock";
 
-const REPO_ISSUES = "https://github.com/jaemyeong/swiftregistry-io/issues";
+// 이 페이지가 겨냥하는 제한된 네트워크에서는 github.com이 차단될 수 있으므로
+// 영업/문의 CTA는 GitHub이 아닌 메일 채널(org 정본 연락처)로 보낸다.
+const SALES_MAILTO = "mailto:root@object.so?subject=Swift%20Registry%20Enterprise";
 const MODELS_ID = "deployment-models";
 
 // 터미널 출력은 기술 텍스트라 로케일 무관 — 디자인 원문 그대로 컴포넌트에 고정한다.
@@ -20,12 +22,11 @@ const AFTER_LINES: { text: string; tone?: "error" | "success" }[] = [
   { text: "Fetched apple.swift-log 1.5.0 (registry)", tone: "success" },
   { text: "Build complete · 0 GitHub requests", tone: "success" },
 ];
-const DOCTOR_CMD = `$ swiftregistry doctor \\
+// 실제 CLI: `swiftregistry mirror check`(#75/#76). `--deny-public-host`는 boolean 플래그로
+// 공개 호스트(github.com 등) 의존을 전부 위반으로 본다(MirrorCommands.swift MirrorCheck).
+const MIRROR_CHECK_CMD = `$ swiftregistry mirror check \\
     --path MyApp.xcworkspace \\
-    --deny-public-host github.com \\
-    --deny-public-host raw.githubusercontent.com \\
-    --deny-public-host objects.githubusercontent.com \\
-    --fail-on-registry-miss`;
+    --deny-public-host`;
 
 // 배포 모델 아이콘 — 장식용(aria-hidden), 번역 대상이 아니므로 위치 인덱스로 매핑한다.
 const MODEL_ICONS = [
@@ -142,7 +143,7 @@ export default async function EnterprisePage({
             </span>
           </div>
           <div className="mt-7 flex flex-wrap gap-3">
-            <a href={REPO_ISSUES} className={CTA_PRIMARY}>
+            <a href={SALES_MAILTO} className={CTA_PRIMARY}>
               {e.ctaSales}
             </a>
             <a href={`#${MODELS_ID}`} className={CTA_SECONDARY}>
@@ -311,10 +312,10 @@ export default async function EnterprisePage({
 
         {/* Bottom CTAs */}
         <div className="mt-12 flex flex-wrap justify-center gap-3">
-          <a href={REPO_ISSUES} className={CTA_PRIMARY}>
+          <a href={SALES_MAILTO} className={CTA_PRIMARY}>
             {e.ctaSales}
           </a>
-          <a href={REPO_ISSUES} className={CTA_SECONDARY}>
+          <a href={SALES_MAILTO} className={CTA_SECONDARY}>
             {e.ctaSecurity}
           </a>
         </div>
@@ -352,7 +353,7 @@ export default async function EnterprisePage({
           </h3>
           <CodeBlock
             className="mt-3"
-            code={DOCTOR_CMD}
+            code={MIRROR_CHECK_CMD}
             language="terminal"
             copyLabel={cb.copy}
             copiedLabel={cb.copied}
