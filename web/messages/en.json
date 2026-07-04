@@ -441,5 +441,27 @@
       { "title": "Regulated enterprise needing auditability", "plan": "Enterprise", "pain": "Lacks package change history and governance.", "flow": "Enforce immutable releases, signing, audit logs.", "impact": "Compliance + full traceability." },
       { "title": "CI team reducing resolve time", "plan": "Team", "pain": "CI spends too long cloning dependencies.", "flow": "Download cached artifacts with a CI token.", "impact": "21h+ CI time saved monthly." }
     ]
+  },
+  "trust": {
+    "trustTitle": "Trust built for serious engineering teams",
+    "trustSub": "Swift Registry guarantees supply-chain integrity with immutability, verification, and access control.",
+    "complianceTitle": "Compliance roadmap",
+    "contactTitle": "Need a security review?",
+    "contactSub": "We provide detailed materials and review support for enterprise security teams.",
+    "contactCta": "Contact sales",
+    "items": [
+      { "title": "Immutable releases", "desc": "Published versions are immutable and cannot be overwritten." },
+      { "title": "Checksum verification", "desc": "Every artifact is verified with SHA-256." },
+      { "title": "Token-based access control", "desc": "Fine-grained control with scoped, expiring tokens." },
+      { "title": "Package signing", "desc": "Publish-time signing and enforcement — on the roadmap." },
+      { "title": "Audit logs", "desc": "Every publish, token, and permission change is logged." },
+      { "title": "Infrastructure security", "desc": "Isolated object storage on hardened cloud infrastructure." }
+    ],
+    "badges": [
+      { "label": "SOC 2 Type II" },
+      { "label": "ISO 27001" },
+      { "label": "GDPR" },
+      { "label": "Responsible disclosure" }
+    ]
   }
 }
