@@ -7,7 +7,8 @@
     "packages": "Packages",
     "faq": "FAQ",
     "pricing": "Pricing",
-    "status": "Status"
+    "status": "Status",
+    "enterprise": "Enterprise"
   },
   "cta": {
     "login": "Log in",
@@ -268,5 +269,116 @@
     "upgrade": "Contact sales",
     "placeholder": "Billing is coming soon — it's free during the public beta.",
     "viewStatus": "View system status"
+  },
+  "enterprise": {
+    "eyebrow": "ENTERPRISE",
+    "heroTitle": "Swift package delivery for restricted enterprise networks",
+    "heroSub": "Large companies often block github.com from internal dev networks and CI. Swift Registry builds SwiftPM dependencies through approved internal endpoints.",
+    "keyMsg": "No GitHub required during build",
+    "ctaSales": "Talk to enterprise sales",
+    "ctaCompare": "Compare deployment options",
+    "ctaSecurity": "Request security package",
+    "beforeLabel": "Before — GitHub blocked",
+    "afterLabel": "After — internal registry",
+    "modelsTitle": "Deployment models",
+    "models": [
+      {
+        "t": "Enterprise Cloud",
+        "d": "Dedicated isolated tenant, customer domain, dedicated storage/DB, SSO/SCIM, audit logs, SLA."
+      },
+      {
+        "t": "Enterprise Cloud + PrivateLink",
+        "d": "Private endpoint and private DNS — connect with no public internet exposure."
+      },
+      {
+        "t": "Enterprise Server",
+        "d": "Customer-managed install. Runs in your network, AWS account, Kubernetes, or VM."
+      },
+      {
+        "t": "Air-gapped Enterprise Server",
+        "d": "Offline install for fully isolated environments, with offline updates and internal CA."
+      }
+    ],
+    "netTitle": "Network topology",
+    "netInternalLabel": "Internal",
+    "netLegend": "The lock icon marks the internal network; other hops traverse the public internet.",
+    "diagrams": [
+      {
+        "nodes": [
+          {
+            "label": "Developer Mac / CI",
+            "int": false
+          },
+          {
+            "label": "VPN",
+            "int": false
+          },
+          {
+            "label": "Internal endpoint",
+            "int": true
+          },
+          {
+            "label": "Swift Registry Enterprise",
+            "int": true
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "label": "Developer Mac / CI",
+            "int": false
+          },
+          {
+            "label": "JFrog Artifactory",
+            "int": true
+          },
+          {
+            "label": "Internal Swift registry",
+            "int": true
+          }
+        ]
+      }
+    ],
+    "featTitle": "Enterprise features",
+    "features": [
+      "SSO / SAML / OIDC",
+      "SCIM",
+      "IP allowlist",
+      "PrivateLink",
+      "Private DNS",
+      "Customer-managed keys",
+      "Dedicated storage/DB",
+      "JFrog integration",
+      "GitHub Enterprise Server",
+      "Internal Git mirror",
+      "SIEM export",
+      "Package approval workflow",
+      "No-public-host validation",
+      "Binary artifact proxy",
+      "Signing certificate policies"
+    ],
+    "ng": {
+      "eyebrow": "ENTERPRISE · NETWORK",
+      "title": "Build without direct GitHub access",
+      "sub": "When company policy blocks github.com, xcodebuild fails. Swift Registry lets Xcode and CI resolve packages from approved internal endpoints.",
+      "detectTitle": "Detected public hosts",
+      "hosts": [
+        "github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "storage.googleapis.com",
+        "arbitrary binary target hosts"
+      ],
+      "validateTitle": "Validation command",
+      "resultTitle": "Result",
+      "results": [
+        "Registry configuration found.",
+        "Mirror configuration found.",
+        "Binary artifacts are proxied internally.",
+        "No GitHub access required.",
+        "xcodebuild -resolvePackageDependencies succeeded."
+      ]
+    }
   }
 }

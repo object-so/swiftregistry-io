@@ -5,14 +5,22 @@ import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { LangToggle } from "./LangToggle";
 
-const NAV_KEYS = ["products", "packages", "faq", "pricing", "status"] as const;
+const NAV_KEYS = [
+  "products",
+  "packages",
+  "enterprise",
+  "faq",
+  "pricing",
+  "status",
+] as const;
 
 /// 모든 페이지에 노출되는 글로벌 크롬 헤더.
-/// 로고 · 네비(제품/패키지/FAQ/가격/상태) · 언어/테마 토글 · 로그인/시작하기 CTA.
+/// 로고 · 네비(제품/패키지/엔터프라이즈/FAQ/가격/상태) · 언어/테마 토글 · 로그인/시작하기 CTA.
 export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
   const navHref: Record<(typeof NAV_KEYS)[number], string> = {
     products: `/${locale}`,
     packages: `/${locale}/packages`,
+    enterprise: `/${locale}/enterprise`,
     faq: `/${locale}/faq`,
     pricing: `/${locale}/pricing`,
     status: `/${locale}/status`,

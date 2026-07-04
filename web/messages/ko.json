@@ -7,7 +7,8 @@
     "packages": "패키지",
     "faq": "FAQ",
     "pricing": "가격",
-    "status": "상태"
+    "status": "상태",
+    "enterprise": "엔터프라이즈"
   },
   "cta": {
     "login": "로그인",
@@ -268,5 +269,116 @@
     "upgrade": "플랜 문의",
     "placeholder": "결제는 준비 중입니다 — 공개 베타 기간에는 무료로 이용하실 수 있습니다.",
     "viewStatus": "시스템 상태 보기"
+  },
+  "enterprise": {
+    "eyebrow": "ENTERPRISE",
+    "heroTitle": "제한된 엔터프라이즈 네트워크를 위한 Swift 패키지 전달",
+    "heroSub": "대기업은 종종 내부 개발망과 CI에서 github.com을 차단합니다. Swift Registry는 승인된 내부 엔드포인트를 통해 SwiftPM 의존성을 빌드합니다.",
+    "keyMsg": "빌드 중 GitHub 불필요",
+    "ctaSales": "엔터프라이즈 영업 문의",
+    "ctaCompare": "배포 옵션 비교",
+    "ctaSecurity": "보안 패키지 요청",
+    "beforeLabel": "이전 — GitHub 차단됨",
+    "afterLabel": "이후 — 내부 레지스트리",
+    "modelsTitle": "배포 모델",
+    "models": [
+      {
+        "t": "Enterprise Cloud",
+        "d": "전용 격리 테넌트, 고객 도메인, 전용 스토리지/DB, SSO/SCIM, 감사 로그, SLA."
+      },
+      {
+        "t": "Enterprise Cloud + PrivateLink",
+        "d": "프라이빗 엔드포인트와 프라이빗 DNS로 공용 인터넷 노출 없이 연결합니다."
+      },
+      {
+        "t": "Enterprise Server",
+        "d": "고객 관리형 설치판. 고객 네트워크, AWS 계정, Kubernetes, VM에서 실행됩니다."
+      },
+      {
+        "t": "Air-gapped Enterprise Server",
+        "d": "완전 격리 환경용 오프라인 설치. 오프라인 업데이트와 내부 CA를 지원합니다."
+      }
+    ],
+    "netTitle": "네트워크 구성",
+    "netInternalLabel": "내부",
+    "netLegend": "잠금 아이콘은 내부 네트워크를 나타냅니다. 그 외 구간은 공용 인터넷을 경유합니다.",
+    "diagrams": [
+      {
+        "nodes": [
+          {
+            "label": "개발 Mac / CI",
+            "int": false
+          },
+          {
+            "label": "VPN",
+            "int": false
+          },
+          {
+            "label": "내부 엔드포인트",
+            "int": true
+          },
+          {
+            "label": "Swift Registry Enterprise",
+            "int": true
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "label": "개발 Mac / CI",
+            "int": false
+          },
+          {
+            "label": "JFrog Artifactory",
+            "int": true
+          },
+          {
+            "label": "내부 Swift 레지스트리",
+            "int": true
+          }
+        ]
+      }
+    ],
+    "featTitle": "엔터프라이즈 기능",
+    "features": [
+      "SSO / SAML / OIDC",
+      "SCIM",
+      "IP 허용 목록",
+      "PrivateLink",
+      "프라이빗 DNS",
+      "고객 관리형 키",
+      "전용 스토리지/DB",
+      "JFrog 연동",
+      "GitHub Enterprise 연동",
+      "내부 Git 미러",
+      "SIEM 내보내기",
+      "패키지 승인 워크플로",
+      "공용 호스트 검증",
+      "바이너리 아티팩트 프록시",
+      "서명 인증서 정책"
+    ],
+    "ng": {
+      "eyebrow": "ENTERPRISE · NETWORK",
+      "title": "직접적인 GitHub 접근 없이 빌드하세요",
+      "sub": "회사 보안 정책이 github.com을 차단하면 xcodebuild가 실패합니다. Swift Registry는 Xcode와 CI가 승인된 내부 엔드포인트에서 패키지를 해석하도록 합니다.",
+      "detectTitle": "감지되는 공용 호스트",
+      "hosts": [
+        "github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "storage.googleapis.com",
+        "임의 바이너리 타깃 호스트"
+      ],
+      "validateTitle": "검증 명령",
+      "resultTitle": "결과",
+      "results": [
+        "레지스트리 구성이 발견됨.",
+        "미러 구성이 발견됨.",
+        "바이너리 아티팩트가 내부적으로 프록시됨.",
+        "GitHub 접근이 필요하지 않음.",
+        "xcodebuild -resolvePackageDependencies 성공."
+      ]
+    }
   }
 }
