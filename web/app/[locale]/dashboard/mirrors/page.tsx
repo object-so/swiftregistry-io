@@ -214,6 +214,8 @@ export default async function MirrorsPage({
         {/* 3. mirrors.json — 저장소별 매핑에서 생성 */}
         <h3 className="mt-6 text-sm font-semibold text-ink">{m.jsonHeading}</h3>
         <p className="mt-1 font-mono text-2xs text-ink-3">{m.jsonPath}</p>
+        {/* SwiftPM은 original을 정확한 URL 스펠링(https/.git/SSH)으로 매칭 — 열거 대신 요구를 명시. */}
+        <p className="mt-2 text-xs text-ink-3">{m.exactMatchNote}</p>
         <CodeBlock
           code={mirrorsJson}
           language="json"

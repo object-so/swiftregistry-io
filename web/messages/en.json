@@ -301,7 +301,8 @@
       "registry": "Registry"
     },
     "jsonHeading": "mirrors.json",
-    "jsonPath": ".swiftpm/configuration/mirrors.json"
+    "jsonPath": ".swiftpm/configuration/mirrors.json",
+    "exactMatchNote": "In mirrors.json each original must exactly match the dependency URL you declared — https, .git, and SSH (git@…) forms are distinct, so add an entry per form your projects use. The report above shows normalized (canonical) URLs."
   },
   "enterprise": {
     "eyebrow": "ENTERPRISE",

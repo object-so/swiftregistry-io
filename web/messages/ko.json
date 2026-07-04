@@ -301,7 +301,8 @@
       "registry": "레지스트리"
     },
     "jsonHeading": "mirrors.json",
-    "jsonPath": ".swiftpm/configuration/mirrors.json"
+    "jsonPath": ".swiftpm/configuration/mirrors.json",
+    "exactMatchNote": "mirrors.json의 각 original은 선언한 의존성 URL과 정확히 일치해야 합니다 — https·.git·SSH(git@…) 형태가 서로 달라 프로젝트가 쓰는 형태마다 항목이 필요합니다. 위 리포트는 정규화(canonical) URL을 표시합니다."
   },
   "enterprise": {
     "eyebrow": "ENTERPRISE",
