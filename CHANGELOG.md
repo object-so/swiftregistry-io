@@ -8,6 +8,16 @@
 ## [Unreleased]
 
 ### Added
+- **CLI `swiftregistry mirror check` — no-github-required CI 게이트** (#76): 해석된 의존성(`Package.resolved`)이 공개
+  소스 호스트(github.com 등)에 의존하는지 **읽기 전용**으로 진단합니다. `--deny-public-host`는 공개 호스트 의존을
+  (미러 해소 여부와 무관하게) 전부 위반으로, `--fail-on-registry-miss`는 미러로 해소되지 않는 공개 호스트 의존만
+  위반으로 봅니다. 미러 매핑은 `--mirror-map <json>`(오프라인 파일; API는 DB에서 같은 `MirrorMap`을 구성)으로 주입하고,
+  위반이 있으면 종료 코드 1로 파이프라인을 실패시킵니다. 사람이 읽는 리포트 기본, `--json`으로 기계 판독 출력. 판정은
+  #72 위반 엔진(`MirrorDiagnostics`)을 재사용하고 CLI는 종료 코드·출력 포맷만 정합니다. **fail-closed** 게이트 —
+  발견된 모든 `Package.resolved` 위치(mixed root의 SwiftPM+Xcode)를 필수 검증하고, lockfile이 없거나 `pins` 섹션이 없거나
+  (`{"version":3}`) 원격 pin URL이 파싱 불가·자격증명 포함(`ghp_…@github` 등 http userinfo)이면 통과시키지 않습니다(자격증명
+  값은 미노출). 동일 의존은 정규 URL 기준 1회만 계수합니다. 새 `MirrorMapFile` 파서로 매핑 파일을 읽습니다(`analyze`와 위치
+  탐지 헬퍼 공유).
 - **미러 프로필 CRUD·no-github-required 진단 리포트 API** (#74): 조직 미러 프로필을 테넌트 스코프 리소스로
   노출합니다 — `POST/GET /api/orgs/:id/mirrors`, `PATCH/DELETE /api/orgs/:id/mirrors/:mirrorId`(쓰기 owner·
   읽기 멤버, 인가는 스토어가 권위적 DB 읽기로 강제·비인가/cross-tenant는 `404`, 이름 중복 `409`, upstream URL

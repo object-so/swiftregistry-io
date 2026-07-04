@@ -235,6 +235,302 @@ final class RegistryCLITests: XCTestCase {
     }
 
     /// 빌드된 `swiftregistry` 바이너리를 서브프로세스로 실행해 표준출력/에러와 종료 코드를 돌려준다.
+    /// `mirror check`(no-github-required 진단, #76)가 공개 호스트 의존을 위반으로 종료 코드 1에 매핑하고, 미러 매핑으로
+    /// 해소되면 통과(0)함을 빌드된 바이너리로 검증한다(완료 기준: github fixture→위반+비제로 / mirror-map→pass+0 / 플래그 조합).
+    func testMirrorCheckDiagnosesPublicHostDependencies() throws {
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        fileManager.createFile(atPath: directory.appendingPathComponent("Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\n".utf8))
+        // 공개 호스트(github) 1 + 내부 호스트(비공개) 1.
+        let resolved = """
+        {"pins":[
+          {"identity":"swift-nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio.git","state":{"revision":"a","version":"2.0.0"}},
+          {"identity":"toolkit","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/toolkit.git","state":{"revision":"b","version":"1.0.0"}}
+        ],"version":3}
+        """
+        fileManager.createFile(atPath: directory.appendingPathComponent("Package.resolved").path, contents: Data(resolved.utf8))
+        let path = directory.path
+
+        // 플래그 없음 → 사용 오류(비-제로).
+        XCTAssertEqual(try runCLI(["mirror", "check", "--path", path]).code, 1, "플래그 최소 1개 필요")
+
+        // --deny-public-host → github 위반, 내부 호스트 OK, 종료 코드 1.
+        let deny = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(deny.code, 1, "공개 호스트 의존은 위반(비-제로).\n\(deny.output)")
+        XCTAssertTrue(deny.output.contains("github.com/apple/swift-nio"))
+        XCTAssertTrue(deny.output.contains("위반"))
+        XCTAssertFalse(deny.output.contains("[위반] https://git.internal.acme.com"), "내부 호스트는 위반 아님")
+
+        // --fail-on-registry-miss + mirror-map(swift-nio 해소) → 위반 없음, 종료 코드 0.
+        let mapPath = directory.appendingPathComponent("map.json").path
+        fileManager.createFile(atPath: mapPath, contents: Data(#"{"mappings":[{"repositoryURL":"https://github.com/apple/swift-nio","scope":"apple","name":"swift-nio"}]}"#.utf8))
+        let pass = try runCLI(["mirror", "check", "--path", path, "--fail-on-registry-miss", "--mirror-map", mapPath])
+        XCTAssertEqual(pass.code, 0, "미러로 해소되면 통과(0).\n\(pass.output)")
+        XCTAssertTrue(pass.output.contains("통과"))
+
+        // 같은 상황에서 --deny-public-host는 매핑 여부와 무관하게 여전히 위반(공개 호스트 존재 자체).
+        let denyEvenResolved = try runCLI(["mirror", "check", "--path", path, "--deny-public-host", "--mirror-map", mapPath])
+        XCTAssertEqual(denyEvenResolved.code, 1, "--deny-public-host는 미러 해소돼도 공개 호스트면 위반")
+
+        // --json 출력(기계 판독): 위반 카운트·passed.
+        let json = try runCLI(["mirror", "check", "--path", path, "--deny-public-host", "--json"])
+        XCTAssertEqual(json.code, 1)
+        XCTAssertTrue(json.output.contains("\"passed\" : false"))
+        XCTAssertTrue(json.output.contains("\"violationCount\" : 1"))
+        XCTAssertTrue(json.output.contains("registry_miss"))
+    }
+
+    /// `mirror check`는 **fail-closed**여야 한다(#76 리뷰 F1·F2): Package.resolved를 못 찾거나, 원격 pin URL이 파싱
+    /// 불가(자격증명 URL 등)면 조용히 통과하지 않고 위반/실패로 종료한다. 자격증명은 출력에 노출하지 않는다.
+    func testMirrorCheckFailsClosedOnMissingLockfileAndUnparseablePins() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-fc-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        // 의존성을 **선언한** manifest — 선언이 있는데 lockfile이 없으면 fail-closed여야 한다(R2-3의 dep-free 예외와 구분).
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path, contents: Data("""
+        // swift-tools-version:6.0
+        import PackageDescription
+        let package = Package(name: "fc", dependencies: [.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")])
+        """.utf8))
+        let path = dir.path
+
+        // F1: 의존성 선언은 있는데 Package.resolved 없음 → 통과(0)가 아니라 실패(비-제로).
+        let missing = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(missing.code, 1, "선언된 의존성의 lockfile이 없으면 게이트 통과 금지(false-green 방지).\n\(missing.output)")
+
+        // F2: 자격증명이 든 원격 pin URL(파싱 불가) → 위반으로 실패, 자격증명(SECRET)은 출력에 미노출.
+        let resolved = """
+        {"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://x-access-token:SECRET@github.com/apple/swift-nio.git","state":{"revision":"a"}}],"version":3}
+        """
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path, contents: Data(resolved.utf8))
+        let creds = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(creds.code, 1, "자격증명이 든 원격 의존은 위반(fail-closed).\n\(creds.output)")
+        XCTAssertTrue(creds.output.contains("credentialed"), "http userinfo(토큰)는 credentialed로 분류")
+        XCTAssertFalse(creds.output.contains("SECRET"), "자격증명은 출력에 노출하지 않는다")
+
+        // R4-3: JSON의 status는 #72 계약 값(not_public/resolved/registry_miss)만 — 평가 불가 사유는 별도 reason 필드.
+        let credsJSON = try runCLI(["mirror", "check", "--path", path, "--deny-public-host", "--json"])
+        XCTAssertEqual(credsJSON.code, 1)
+        XCTAssertTrue(credsJSON.output.contains("\"reason\" : \"credentialed\""), "평가 불가 사유는 reason 필드로.\n\(credsJSON.output)")
+        XCTAssertFalse(credsJSON.output.contains("\"status\" : \"credentialed\""), "status에 계약 외 값 금지(R4-3).\n\(credsJSON.output)")
+
+        // R5-3: git:// 스킴의 userinfo도 토큰 벡터 — http(s)만 검사하면 우회된다(ssh 관례 사용자명은 계속 허용).
+        try fileManager.removeItem(at: dir.appendingPathComponent("Package.resolved"))
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"git://ghp_SECRET2@github.com/apple/swift-nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        let gitCreds = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(gitCreds.code, 1, "git:// userinfo(토큰)도 credentialed 위반.\n\(gitCreds.output)")
+        XCTAssertTrue(gitCreds.output.contains("credentialed"))
+        XCTAssertFalse(gitCreds.output.contains("ghp_SECRET2"), "자격증명 미노출")
+
+        // G1: mixed root(Package.swift + .xcworkspace)에서 Xcode Package.resolved가 없으면 — root만 검사하고 통과하지 않고 실패.
+        let workspace = dir.appendingPathComponent("App.xcworkspace")
+        try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
+        // dir/Package.resolved(위에서 만든 자격증명 pin)를 정상 pin으로 **명시 삭제 후** 교체해 root는 통과 가능하게 두고
+        // Xcode 위치만 비운다 — 교체 실패로 stale credentialed pin이 남아 "다른 이유로" 실패해도 통과하는 약한 단언을
+        // 막는다(#76 리뷰 R2-2: 실패 원인을 Xcode lockfile 부재로 고정).
+        try fileManager.removeItem(at: dir.appendingPathComponent("Package.resolved"))
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        let mixedMissing = try runCLI(["mirror", "check", "--path", path, "--deny-public-host"])
+        XCTAssertEqual(mixedMissing.code, 1, "mixed root에서 Xcode lockfile이 없으면 통과 금지(그래프 미검증).\n\(mixedMissing.output)")
+        XCTAssertTrue(mixedMissing.output.contains("[Xcode]") && mixedMissing.output.contains("찾을 수 없습니다"),
+                      "실패 원인이 Xcode lockfile 부재여야 한다(다른 원인으로 우연히 실패하면 안 됨).\n\(mixedMissing.output)")
+        XCTAssertFalse(mixedMissing.output.contains("credentialed"), "root fixture 교체가 적용돼야 한다(stale credentialed pin 잔존 금지)")
+    }
+
+    /// #76 리뷰 R2-3: 의존성 선언이 전혀 없는 프로젝트는 SwiftPM이 Package.resolved를 만들지 않는다(dep-free) —
+    /// lockfile 부재를 무조건 실패로 만들면 영구 false-fail. 선언 없음이 **증명**되면 통과, 선언이 있으면 fail-closed 유지.
+    func testMirrorCheckExemptsDependencyFreeProjectsWithoutLockfile() throws {
+        let fileManager = FileManager.default
+
+        // (a) 의존성 선언 없는 SwiftPM 패키지 + lockfile 없음 → 통과(0).
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-df-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: \"df\")\n".utf8))
+        let pass = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(pass.code, 0, "dep-free 패키지는 lockfile 없이 통과해야 한다.\n\(pass.output)")
+
+        // (b) SPM 패키지 참조 없는 Xcode 프로젝트 + lockfile 없음 → 통과(0).
+        let xdir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-dfx-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: xdir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: xdir) }
+        fileManager.createFile(atPath: xdir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = {}; }\n".utf8))
+        let xpass = try runCLI(["mirror", "check", "--path", xdir.path, "--deny-public-host"])
+        XCTAssertEqual(xpass.code, 0, "SPM 참조 없는 Xcode 프로젝트도 lockfile 없이 통과해야 한다.\n\(xpass.output)")
+
+        // (c) Xcode 프로젝트에 SwiftPackageReference가 선언돼 있으면 lockfile 필수(fail-closed 유지) → 실패(1).
+        fileManager.createFile(atPath: xdir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let xfail = try runCLI(["mirror", "check", "--path", xdir.path, "--deny-public-host"])
+        XCTAssertEqual(xfail.code, 1, "SPM 참조가 선언된 Xcode 프로젝트는 lockfile 없이 통과 금지.\n\(xfail.output)")
+
+        // (d) #76 리뷰 R3-1: `.package (url:` — 공백이 낀 **유효 Swift 선언**을 dep-free로 오판하면 안 된다(정확
+        // substring이 아니라 whitespace-tolerant 감지). 선언이 있으므로 lockfile 없으면 실패(1).
+        let wdir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-dfw-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: wdir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: wdir) }
+        fileManager.createFile(atPath: wdir.appendingPathComponent("Package.swift").path, contents: Data("""
+        // swift-tools-version:6.0
+        import PackageDescription
+        let package = Package(name: "w", dependencies: [.package (url: "https://github.com/apple/swift-nio.git", from: "2.0.0")])
+        """.utf8))
+        let wfail = try runCLI(["mirror", "check", "--path", wdir.path, "--deny-public-host"])
+        XCTAssertEqual(wfail.code, 1, "공백 낀 .package ( 선언도 의존성 선언 — dep-free 오판 금지.\n\(wfail.output)")
+
+        // (e) #76 리뷰 R5-1: 로컬 path 전용 의존만 선언한 패키지 — SwiftPM은 lockfile을 만들지 않는다(실증) → 통과.
+        // 로컬 의존의 manifest까지 **재귀 검사**해 원격 선언이 없음을 증명한 경우에만 면제한다.
+        let pdir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-dfp-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: pdir.appendingPathComponent("Dep"), withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: pdir) }
+        fileManager.createFile(atPath: pdir.appendingPathComponent("Package.swift").path, contents: Data("""
+        // swift-tools-version:6.0
+        import PackageDescription
+        let package = Package(name: "p", dependencies: [.package(path: "Dep")])
+        """.utf8))
+        fileManager.createFile(atPath: pdir.appendingPathComponent("Dep/Package.swift").path,
+                               contents: Data("// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: \"Dep\")\n".utf8))
+        let ppass = try runCLI(["mirror", "check", "--path", pdir.path, "--deny-public-host"])
+        XCTAssertEqual(ppass.code, 0, "로컬 path 전용 의존(전이 원격 없음)은 lockfile 없이 통과.\n\(ppass.output)")
+
+        // (f) 로컬 의존의 manifest가 원격(url:)을 선언하면 — 전이 그래프가 미검증이므로 lockfile 요구 유지(fail-closed).
+        fileManager.createFile(atPath: pdir.appendingPathComponent("Dep/Package.swift").path, contents: Data("""
+        // swift-tools-version:6.0
+        import PackageDescription
+        let package = Package(name: "Dep", dependencies: [.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")])
+        """.utf8))
+        let pfail = try runCLI(["mirror", "check", "--path", pdir.path, "--deny-public-host"])
+        XCTAssertEqual(pfail.code, 1, "로컬 의존의 전이 원격 선언은 fail-closed(lockfile 필요).\n\(pfail.output)")
+    }
+
+    /// #76 리뷰 R5-2: 워크스페이스 멤버 비교는 **전체 경로**로 — 중첩 멤버(`Sub/App.xcodeproj`)와 이름만 같은
+    /// 루트의 독립 `App.xcodeproj`를 혼동하면 독립 프로젝트의 그래프가 검사에서 빠진다(게이트 우회).
+    func testMirrorCheckComparesWorkspaceMembersByFullPath() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-fp-\(UUID().uuidString)")
+        let workspace = dir.appendingPathComponent("App.xcworkspace")
+        let wsLock = workspace.appendingPathComponent("xcshareddata/swiftpm")
+        try fileManager.createDirectory(at: wsLock, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        // 워크스페이스는 **중첩** 멤버(Sub/App.xcodeproj)만 참조하고 자체 lockfile은 유효.
+        fileManager.createFile(atPath: workspace.appendingPathComponent("contents.xcworkspacedata").path, contents: Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Workspace version = "1.0">
+           <FileRef location = "group:Sub/App.xcodeproj"></FileRef>
+        </Workspace>
+        """.utf8))
+        fileManager.createFile(atPath: wsLock.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        try fileManager.createDirectory(at: dir.appendingPathComponent("Sub/App.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("Sub/App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        // 루트의 **독립** App.xcodeproj(이름만 동일, 멤버 아님): SPM 참조 + lockfile 없음 → 반드시 검사돼 실패해야 한다.
+        try fileManager.createDirectory(at: dir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let result = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(result.code, 1, "이름만 같은 독립 프로젝트가 멤버로 오인돼 검사에서 빠지면 안 된다.\n\(result.output)")
+        XCTAssertTrue(result.output.contains("App.xcodeproj"), "실패 원인에 독립 프로젝트가 명시돼야 한다.\n\(result.output)")
+    }
+
+    /// #76 리뷰 R3-2: mixed/pure Xcode root에 산출물이 **여러 개**면 전부 검사해야 한다 — 첫 매치(정렬상 워크스페이스)
+    /// 하나만 보면 두 번째 산출물의 의존성 그래프가 검사에서 빠져 게이트가 우회된다.
+    func testMirrorCheckEnumeratesAllXcodeArtifacts() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-multi-\(UUID().uuidString)")
+        // 첫 산출물(App.xcworkspace)은 **유효한 내부-호스트 lockfile**을 갖춰 통과 가능 — 두 번째를 안 보면 전체가 통과해버린다.
+        let wsLockDir = dir.appendingPathComponent("App.xcworkspace/xcshareddata/swiftpm")
+        try fileManager.createDirectory(at: wsLockDir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: wsLockDir.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        // 두 번째 산출물(Zed.xcodeproj)은 SPM 참조를 선언했지만 lockfile 없음 → 반드시 검사돼 실패해야 한다.
+        try fileManager.createDirectory(at: dir.appendingPathComponent("Zed.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("Zed.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let result = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(result.code, 1, "두 번째 Xcode 산출물(Zed.xcodeproj)의 미해소 그래프를 검사해야 한다.\n\(result.output)")
+        XCTAssertTrue(result.output.contains("Zed.xcodeproj"), "실패 원인에 두 번째 산출물이 명시돼야 한다.\n\(result.output)")
+    }
+
+    /// #76 리뷰 R4-1: 표준 워크스페이스-래퍼 레이아웃(App.xcworkspace가 App.xcodeproj를 멤버로 참조)에서 Xcode는
+    /// lockfile을 **워크스페이스 아래 하나만** 쓴다 — 멤버 프로젝트에 별도 lockfile을 요구하면 영구 false-fail.
+    func testMirrorCheckSkipsWorkspaceMemberProjects() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-wrap-\(UUID().uuidString)")
+        let workspace = dir.appendingPathComponent("App.xcworkspace")
+        let wsLock = workspace.appendingPathComponent("xcshareddata/swiftpm")
+        try fileManager.createDirectory(at: wsLock, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: workspace.appendingPathComponent("contents.xcworkspacedata").path, contents: Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Workspace version = "1.0">
+           <FileRef location = "group:App.xcodeproj"></FileRef>
+        </Workspace>
+        """.utf8))
+        fileManager.createFile(atPath: wsLock.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        // 멤버 프로젝트에 SPM 참조가 있어도 lockfile은 워크스페이스 소유 — 별도 요구 금지.
+        try fileManager.createDirectory(at: dir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let result = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(result.code, 0, "워크스페이스 멤버 프로젝트에 별도 lockfile을 요구하면 안 된다(래퍼 레이아웃).\n\(result.output)")
+    }
+
+    /// #76 리뷰 R4-2: 멤버 프로젝트 전부에 SPM 참조가 없는 워크스페이스는 lockfile이 없는 것이 정상 — 통과.
+    /// 멤버에 참조가 생기면 다시 fail-closed.
+    func testMirrorCheckExemptsDependencyFreeWorkspace() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-dfws-\(UUID().uuidString)")
+        let workspace = dir.appendingPathComponent("Only.xcworkspace")
+        try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: workspace.appendingPathComponent("contents.xcworkspacedata").path, contents: Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Workspace version = "1.0">
+           <FileRef location = "group:App.xcodeproj"></FileRef>
+        </Workspace>
+        """.utf8))
+        try fileManager.createDirectory(at: dir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = {}; }\n".utf8))
+        let pass = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(pass.code, 0, "SPM 참조 없는 워크스페이스는 lockfile 없이 통과해야 한다.\n\(pass.output)")
+
+        fileManager.createFile(atPath: dir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let fail = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(fail.code, 1, "멤버에 SPM 참조가 생기면 워크스페이스 lockfile 필수(fail-closed).\n\(fail.output)")
+    }
+
+    /// #76 리뷰 R2-1: 선행 공백이 붙은 credentialed URL(` https://tok@github…`)은 `hasHTTPUserinfo`의 prefix 검사만
+    /// 비켜가고 RepositoryURL(내부에서 trim)은 userinfo를 strip해 resolved로 통과시킬 수 있다 — trim 후 검사해
+    /// credentialed 위반으로 잡는 회귀 테스트.
+    func testMirrorCheckCatchesCredentialedURLWithLeadingWhitespace() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-trim-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.swift").path, contents: Data("// swift-tools-version:6.0\n".utf8))
+        let resolved = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":" https://ghp_SECRET@github.com/apple/swift-nio.git","state":{"revision":"a"}}],"version":3}"#
+        fileManager.createFile(atPath: dir.appendingPathComponent("Package.resolved").path, contents: Data(resolved.utf8))
+        // 미러 맵이 swift-nio를 해소하는 상황 — trim 없이는 credentialed 검사가 비켜가 resolved(통과 0)가 된다.
+        let mapPath = dir.appendingPathComponent("map.json").path
+        fileManager.createFile(atPath: mapPath, contents: Data(#"{"mappings":[{"repositoryURL":"https://github.com/apple/swift-nio","scope":"apple","name":"swift-nio"}]}"#.utf8))
+        let result = try runCLI(["mirror", "check", "--path", dir.path, "--fail-on-registry-miss", "--mirror-map", mapPath])
+        XCTAssertEqual(result.code, 1, "선행 공백 credentialed URL이 resolved로 통과하면 안 된다.\n\(result.output)")
+        XCTAssertTrue(result.output.contains("credentialed"), "credentialed 위반으로 분류.\n\(result.output)")
+        XCTAssertFalse(result.output.contains("ghp_SECRET"), "자격증명은 출력에 노출하지 않는다")
+    }
+
     private func runCLI(_ arguments: [String], home: String? = nil, cwd: String? = nil) throws -> (output: String, code: Int32) {
         let process = Process()
         process.executableURL = Self.productsDirectory.appendingPathComponent("swiftregistry")

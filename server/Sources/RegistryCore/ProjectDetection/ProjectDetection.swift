@@ -120,23 +120,31 @@ public enum ProjectDetector {
     /// `setup xcode` 전용: 경로(또는 그 디렉터리 내)에서 **Xcode 산출물**(`.xcworkspace` 우선, 없으면 `.xcodeproj`)을
     /// 찾는다. ``detect(at:fileSystem:)``의 `Package.swift` 우선순위를 무시하므로, app+package가 공존하는 mixed root에서도
     /// Xcode 산출물을 잡는다(사용자가 번들 경로를 직접 지정하지 않아도 됨). 못 찾으면 nil.
+    /// **설정 대상 하나를 고르는 선택용**이다 — 검증 누락이 문제되는 곳(mirror check 등)은
+    /// ``findXcodeArtifacts(at:fileSystem:)``의 전수 열거를 쓴다.
     public static func findXcodeArtifact(at path: String, fileSystem: ProjectFileSystem) -> ProjectDetection? {
+        findXcodeArtifacts(at: path, fileSystem: fileSystem).first
+    }
+
+    /// 검증용 **전수 열거**: 경로 자체가 산출물이면 그것 하나, 디렉터리면 그 안의 **모든** Xcode 산출물을
+    /// 워크스페이스(정렬)→프로젝트(정렬) 순으로 반환한다 — 첫 원소는 ``findXcodeArtifact(at:fileSystem:)``의
+    /// 선택(워크스페이스 우선)과 동일하다. 첫 매치 하나만 보면 mixed root의 두 번째 산출물 의존성 그래프가
+    /// 검사에서 빠져 no-GitHub 게이트가 우회된다(#76 리뷰 R3-2).
+    public static func findXcodeArtifacts(at path: String, fileSystem: ProjectFileSystem) -> [ProjectDetection] {
         let name = (path as NSString).lastPathComponent
         if name.hasSuffix(".xcworkspace"), fileSystem.isDirectory(path) {
-            return ProjectDetection(kind: .xcodeWorkspace, primaryPath: path, root: parent(of: path))
+            return [ProjectDetection(kind: .xcodeWorkspace, primaryPath: path, root: parent(of: path))]
         }
         if name.hasSuffix(".xcodeproj"), fileSystem.isDirectory(path) {
-            return ProjectDetection(kind: .xcodeProjectOnly, primaryPath: path, root: parent(of: path))
+            return [ProjectDetection(kind: .xcodeProjectOnly, primaryPath: path, root: parent(of: path))]
         }
-        guard fileSystem.isDirectory(path) else { return nil }
+        guard fileSystem.isDirectory(path) else { return [] }
         let entries = fileSystem.entries(of: path).sorted()
-        if let workspace = entries.first(where: { $0.hasSuffix(".xcworkspace") && fileSystem.isDirectory(join(path, $0)) }) {
-            return ProjectDetection(kind: .xcodeWorkspace, primaryPath: join(path, workspace), root: path)
-        }
-        if let project = entries.first(where: { $0.hasSuffix(".xcodeproj") && fileSystem.isDirectory(join(path, $0)) }) {
-            return ProjectDetection(kind: .xcodeProjectOnly, primaryPath: join(path, project), root: path)
-        }
-        return nil
+        let workspaces = entries.filter { $0.hasSuffix(".xcworkspace") && fileSystem.isDirectory(join(path, $0)) }
+            .map { ProjectDetection(kind: .xcodeWorkspace, primaryPath: join(path, $0), root: path) }
+        let projects = entries.filter { $0.hasSuffix(".xcodeproj") && fileSystem.isDirectory(join(path, $0)) }
+            .map { ProjectDetection(kind: .xcodeProjectOnly, primaryPath: join(path, $0), root: path) }
+        return workspaces + projects
     }
 
     private static func parent(of path: String) -> String {

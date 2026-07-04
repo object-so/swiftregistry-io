@@ -48,7 +48,8 @@ public enum PackageResolved {
             guard let pins = pinsValue.arrayValue else { throw ConflictAnalysisError.malformedPin }
             return try pins.map { try pin(from: $0, v1: true) }
         }
-        return []
+        // pins 섹션이 아예 없음 = 손상·플레이스홀더(SwiftPM은 항상 pins를 씀) → 빈 그래프로 삼키지 않고 거부한다.
+        throw ConflictAnalysisError.missingPinsSection
     }
 
     private static func pin(from value: JSONValue, v1: Bool) throws -> ResolvedPin {
@@ -79,11 +80,15 @@ public enum PackageResolved {
 public enum ConflictAnalysisError: Error, Equatable, CustomStringConvertible {
     case notAnObject
     case malformedPin
+    /// `pins`(v2/v3)·`object.pins`(v1) 섹션이 아예 없다 — SwiftPM은 의존성이 없어도 `pins: []`를 쓰므로, 섹션 부재는
+    /// 손상·플레이스홀더 lockfile이다. 빈 그래프로 삼켜 [OK]로 오인하지 않도록 거부한다(보안 게이트 fail-closed, #76 리뷰).
+    case missingPinsSection
 
     public var description: String {
         switch self {
         case .notAnObject: return "Package.resolved의 최상위가 JSON 객체가 아닙니다."
         case .malformedPin: return "Package.resolved의 pin 항목이 객체가 아닙니다."
+        case .missingPinsSection: return "Package.resolved에 pins 섹션이 없습니다(손상·플레이스홀더 lockfile)."
         }
     }
 }
