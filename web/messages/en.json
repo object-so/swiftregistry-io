@@ -206,7 +206,8 @@
     "nav": {
       "home": "Dashboard",
       "tokens": "Tokens",
-      "billing": "Billing"
+      "billing": "Billing",
+      "mirrors": "Mirrors"
     },
     "greeting": "Welcome, {name}",
     "subtitle": "An overview of your registry activity.",
@@ -269,6 +270,39 @@
     "upgrade": "Contact sales",
     "placeholder": "Billing is coming soon — it's free during the public beta.",
     "viewStatus": "View system status"
+  },
+  "mirrors": {
+    "title": "Git mirrors",
+    "sub": "Manage SwiftPM mirror profiles. A mirror is not a registry — it rewrites Git URLs to internal hosts.",
+    "create": "Create profile",
+    "report": {
+      "heading": "Mirror check report",
+      "pass": "Pass",
+      "fail": "Fail",
+      "passSummary": "No public-host violations",
+      "failSummary": "Public-host dependencies need a mirror",
+      "failInvalidSummary": "Some dependency URLs could not be verified — see below.",
+      "violations": "{count} violation(s)",
+      "scopeNote": "Checks remote source-control dependencies against public source hosts (github.com, gitlab.com, bitbucket.org, codeberg.org, sourceforge.net). Binary artifact hosts are not validated.",
+      "status": {
+        "resolved": "Resolved via mirror",
+        "registry_miss": "No mirror mapping",
+        "not_public": "Not a public host"
+      },
+      "invalidHeading": "Unverifiable URLs",
+      "invalidNote": "These dependency URLs could not be parsed, so their hosts were not verified."
+    },
+    "profilesHeading": "Mirror profiles",
+    "normTitle": "URL normalization",
+    "normExample": "github.com/apple/swift-log → github.com/apple/swift-log.git → git@github.com:apple/swift-log.git",
+    "mappingsHeading": "Mirror mappings",
+    "kind": {
+      "git": "Git",
+      "registry": "Registry"
+    },
+    "jsonHeading": "mirrors.json",
+    "jsonPath": ".swiftpm/configuration/mirrors.json",
+    "exactMatchNote": "In mirrors.json each original must exactly match the dependency URL you declared — https, .git, and SSH (git@…) forms are distinct, so add an entry per form your projects use. The report above shows normalized (canonical) URLs."
   },
   "enterprise": {
     "eyebrow": "ENTERPRISE",

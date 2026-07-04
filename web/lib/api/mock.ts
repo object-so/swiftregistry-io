@@ -192,3 +192,74 @@ export const mockStatus: MockStatus = {
     { key: "web", status: "operational" },
   ],
 };
+
+type Mirror = components["schemas"]["Mirror"];
+type MirrorReport = components["schemas"]["MirrorReport"];
+
+// ⚠️ 모킹 — 미러 프로필(엔드포인트) 목록. 실제 연동은 #222. `name`은 프로필 라벨(예: "company-ios"),
+// `upstreamURL`은 미러 엔드포인트, `kind`는 git/registry 프로필을 구분한다(저장소별 매핑 아님 — 아래 별도).
+export const mockMirrors: Mirror[] = [
+  {
+    id: "00000000-0000-0000-0000-0000000000b1",
+    organizationID: "00000000-0000-0000-0000-0000000000a1",
+    name: "company-ios",
+    kind: "git",
+    upstreamURL: "https://git.company.internal",
+  },
+  {
+    id: "00000000-0000-0000-0000-0000000000b2",
+    organizationID: "00000000-0000-0000-0000-0000000000a1",
+    name: "internal-registry",
+    kind: "registry",
+    upstreamURL: "https://registry.company.internal",
+  },
+];
+
+// ⚠️ 모킹 — 저장소별 원본→미러 매핑(mirrors.json 내용). OpenAPI Mirror 타입엔 없는 별도 개념이라
+// 로컬 타입으로 둔다. 실제 연동은 #222.
+export interface MirrorMapping {
+  original: string;
+  mirror: string;
+}
+
+export const mockMirrorMappings: MirrorMapping[] = [
+  // SwiftPM 미러는 original URL을 정확한 스펠링으로 매칭한다(.git 유무 구분) — 프로젝트가
+  // 어느 형태로 선언했든 치환되도록 canonical·.git 두 형태를 모두 등록한다.
+  { original: "https://github.com/apple/swift-log", mirror: "https://git.company.internal/mirrors/apple/swift-log.git" },
+  { original: "https://github.com/apple/swift-log.git", mirror: "https://git.company.internal/mirrors/apple/swift-log.git" },
+  { original: "https://github.com/apple/swift-collections", mirror: "https://git.company.internal/mirrors/apple/swift-collections.git" },
+  { original: "https://github.com/apple/swift-collections.git", mirror: "https://git.company.internal/mirrors/apple/swift-collections.git" },
+  { original: "https://github.com/vapor/vapor", mirror: "https://git.company.internal/mirrors/vapor/vapor.git" },
+  { original: "https://github.com/vapor/vapor.git", mirror: "https://git.company.internal/mirrors/vapor/vapor.git" },
+];
+
+// ⚠️ 모킹 — no-github-required 진단 리포트. CLI `swiftregistry mirror check`와 동일 계약(#72/#77):
+// status는 #72 DependencyMirrorStatus, pass는 위반 0 **및** 무효 URL 0일 때만 참(보수적).
+// registry_miss만 위반으로 계수하며(공개 호스트 + 미러 매핑 없음), 위반 1건 + 무효 URL 1건으로 FAIL 경로를 재현한다.
+export const mockMirrorReport: MirrorReport = {
+  dependencies: [
+    {
+      repositoryURL: "https://github.com/apple/swift-log",
+      status: "resolved",
+      resolvedScope: "apple",
+      resolvedName: "swift-log",
+    },
+    {
+      repositoryURL: "https://github.com/apple/swift-collections",
+      status: "resolved",
+      resolvedScope: "apple",
+      resolvedName: "swift-collections",
+    },
+    {
+      repositoryURL: "https://git.company.internal/tools/design-system",
+      status: "not_public",
+    },
+    {
+      repositoryURL: "https://github.com/pointfreeco/swift-composable-architecture",
+      status: "registry_miss",
+    },
+  ],
+  violationCount: 1,
+  pass: false,
+  invalidURLs: ["htps://packages.example/legacy-tool.git"],
+};
