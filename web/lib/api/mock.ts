@@ -192,3 +192,64 @@ export const mockStatus: MockStatus = {
     { key: "web", status: "operational" },
   ],
 };
+
+type Mirror = components["schemas"]["Mirror"];
+type MirrorReport = components["schemas"]["MirrorReport"];
+
+// ⚠️ 모킹 — Git 미러 프로필(엔드포인트) 목록. 실제 연동은 #222.
+// ponytail: OpenAPI Mirror는 단일 엔드포인트(name + upstreamURL)라 별도 "original" 필드가 없다 —
+// 디자인의 original→mirror 매핑 행은 name(원본 저장소 식별)→upstreamURL(내부 미러 엔드포인트)로 표시한다.
+export const mockMirrors: Mirror[] = [
+  {
+    id: "00000000-0000-0000-0000-0000000000b1",
+    organizationID: "00000000-0000-0000-0000-0000000000a1",
+    name: "github.com/apple/swift-log.git",
+    kind: "git",
+    upstreamURL: "https://git.company.internal/mirrors/apple/swift-log.git",
+  },
+  {
+    id: "00000000-0000-0000-0000-0000000000b2",
+    organizationID: "00000000-0000-0000-0000-0000000000a1",
+    name: "github.com/apple/swift-collections.git",
+    kind: "git",
+    upstreamURL: "https://git.company.internal/mirrors/apple/swift-collections.git",
+  },
+  {
+    id: "00000000-0000-0000-0000-0000000000b3",
+    organizationID: "00000000-0000-0000-0000-0000000000a1",
+    name: "github.com/vapor/vapor.git",
+    kind: "git",
+    upstreamURL: "https://git.company.internal/mirrors/vapor/vapor.git",
+  },
+];
+
+// ⚠️ 모킹 — no-github-required 진단 리포트. CLI `swiftregistry mirror check`와 동일 계약(#72/#77):
+// status는 #72 DependencyMirrorStatus, pass는 위반 0 **및** 무효 URL 0일 때만 참(보수적).
+// registry_miss만 위반으로 계수하며(공개 호스트 + 미러 매핑 없음), 위반 1건 + 무효 URL 1건으로 FAIL 경로를 재현한다.
+export const mockMirrorReport: MirrorReport = {
+  dependencies: [
+    {
+      repositoryURL: "https://github.com/apple/swift-log.git",
+      status: "resolved",
+      resolvedScope: "apple",
+      resolvedName: "swift-log",
+    },
+    {
+      repositoryURL: "https://github.com/apple/swift-collections.git",
+      status: "resolved",
+      resolvedScope: "apple",
+      resolvedName: "swift-collections",
+    },
+    {
+      repositoryURL: "https://git.company.internal/tools/design-system.git",
+      status: "not_public",
+    },
+    {
+      repositoryURL: "https://github.com/pointfreeco/swift-composable-architecture.git",
+      status: "registry_miss",
+    },
+  ],
+  violationCount: 1,
+  pass: false,
+  invalidURLs: ["htps://packages.example/legacy-tool.git"],
+};

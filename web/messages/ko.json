@@ -206,7 +206,8 @@
     "nav": {
       "home": "대시보드",
       "tokens": "토큰",
-      "billing": "결제"
+      "billing": "결제",
+      "mirrors": "미러"
     },
     "greeting": "안녕하세요, {name}님",
     "subtitle": "레지스트리 활동 개요입니다.",
@@ -269,6 +270,36 @@
     "upgrade": "플랜 문의",
     "placeholder": "결제는 준비 중입니다 — 공개 베타 기간에는 무료로 이용하실 수 있습니다.",
     "viewStatus": "시스템 상태 보기"
+  },
+  "mirrors": {
+    "title": "Git 미러",
+    "sub": "SwiftPM 미러 프로필을 관리합니다. 미러는 레지스트리가 아니며, Git URL을 내부 호스트로 다시 씁니다.",
+    "create": "프로필 생성",
+    "report": {
+      "heading": "미러 점검 리포트",
+      "pass": "통과",
+      "fail": "실패",
+      "passSummary": "공개 호스트 위반 없음",
+      "failSummary": "공개 호스트 의존성에 미러가 필요합니다",
+      "failInvalidSummary": "일부 의존성 URL을 검증할 수 없습니다 — 아래를 확인하세요.",
+      "violations": "위반 {count}건",
+      "scopeNote": "원격 소스 컨트롤 의존성을 공개 소스 호스트(github.com, gitlab.com, bitbucket.org, codeberg.org, sourceforge.net) 기준으로 점검합니다. 바이너리 아티팩트 호스트는 검증하지 않습니다.",
+      "status": {
+        "resolved": "미러로 해소됨",
+        "registry_miss": "미러 매핑 없음",
+        "not_public": "공개 호스트 아님"
+      },
+      "invalidHeading": "검증 불가 URL",
+      "invalidNote": "이 의존성 URL은 파싱할 수 없어 호스트를 검증하지 못했습니다."
+    },
+    "profilesHeading": "미러 프로필",
+    "normTitle": "URL 정규화",
+    "normExample": "github.com/apple/swift-log → github.com/apple/swift-log.git → git@github.com:apple/swift-log.git",
+    "profile": "프로필",
+    "profileName": "company-ios",
+    "internal": "내부",
+    "jsonHeading": "mirrors.json",
+    "jsonPath": ".swiftpm/configuration/mirrors.json"
   },
   "enterprise": {
     "eyebrow": "ENTERPRISE",
