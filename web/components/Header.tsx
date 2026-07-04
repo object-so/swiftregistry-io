@@ -28,12 +28,12 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
 
   return (
     <header className="sticky top-0 z-50 border-b border-line bg-canvas/80 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-6">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-6 lg:gap-6">
         <Link href={`/${locale}`} aria-label={dict.wordmark}>
           <Logo />
         </Link>
 
-        <nav className="hidden items-center gap-6 text-sm text-ink-2 md:flex">
+        <nav className="hidden items-center gap-4 text-sm text-ink-2 md:flex lg:gap-6">
           {NAV_KEYS.map((key) => (
             <Link
               key={key}

@@ -365,17 +365,16 @@
       "detectTitle": "감지되는 공용 호스트",
       "hosts": [
         "github.com",
-        "raw.githubusercontent.com",
-        "objects.githubusercontent.com",
-        "storage.googleapis.com",
-        "임의 바이너리 타깃 호스트"
+        "gitlab.com",
+        "bitbucket.org",
+        "codeberg.org",
+        "sourceforge.net"
       ],
       "validateTitle": "검증 명령",
       "resultTitle": "결과",
       "results": [
         "레지스트리 구성이 발견됨.",
         "미러 구성이 발견됨.",
-        "바이너리 아티팩트가 내부적으로 프록시됨.",
         "GitHub 접근이 필요하지 않음.",
         "xcodebuild -resolvePackageDependencies 성공."
       ]

@@ -24,7 +24,8 @@ const AFTER_LINES: { text: string; tone?: "error" | "success" }[] = [
 ];
 // 실제 CLI: `swiftregistry mirror check`(#75/#76). `--deny-public-host`는 boolean 플래그로
 // 공개 호스트(github.com 등) 의존을 전부 위반으로 본다(MirrorCommands.swift MirrorCheck).
-const MIRROR_CHECK_CMD = `$ swiftregistry mirror check \\
+// 복사 버튼이 code를 verbatim 복사하므로 프롬프트($)를 넣지 않는다 — 붙여넣어 바로 실행 가능하게.
+const MIRROR_CHECK_CMD = `swiftregistry mirror check \\
     --path MyApp.xcworkspace \\
     --deny-public-host`;
 

@@ -365,17 +365,16 @@
       "detectTitle": "検出される公開ホスト",
       "hosts": [
         "github.com",
-        "raw.githubusercontent.com",
-        "objects.githubusercontent.com",
-        "storage.googleapis.com",
-        "任意のバイナリホスト"
+        "gitlab.com",
+        "bitbucket.org",
+        "codeberg.org",
+        "sourceforge.net"
       ],
       "validateTitle": "検証コマンド",
       "resultTitle": "結果",
       "results": [
         "レジストリ構成を発見。",
         "ミラー構成を発見。",
-        "バイナリアーティファクトを内部プロキシ。",
         "GitHubアクセス不要。",
         "xcodebuild -resolvePackageDependencies 成功。"
       ]
