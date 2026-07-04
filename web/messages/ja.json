@@ -427,5 +427,19 @@
       { "title": "GitHubインポートと移行", "desc": "リポジトリを検出してパッケージを登録し、移行PRを自動生成します。", "shot": "import · migration PR bot" },
       { "title": "チーム・エンタープライズ管理", "desc": "SSO・RBAC・SCIM・IP許可リストで大規模組織を管理します。", "shot": "sso · rbac · scim" }
     ]
+  },
+  "useCases": {
+    "ucTitle": "どんなチームにも合う方法があります",
+    "ucSub": "規模と目標に応じた Swift Registry の価値をご覧ください。",
+    "ucPain": "課題",
+    "ucFlow": "ワークフロー",
+    "ucImpact": "効果",
+    "cases": [
+      { "title": "多数のパッケージを持つ大型iOSアプリ", "plan": "Team", "pain": "数十のGit依存のclone resolveが遅い。", "flow": "すべての依存をレジストリIDに切替。", "impact": "resolve時間60%短縮。" },
+      { "title": "内部モジュールを管理するモバイル基盤チーム", "plan": "Business", "pain": "内部モジュールのバージョン管理と配信が分散。", "flow": "非公開スコープにモジュールを公開・署名。", "impact": "一貫したバージョンと監査証跡。" },
+      { "title": "非公開パッケージを配布するSDK企業", "plan": "Business", "pain": "顧客へのSDK安全配信が困難。", "flow": "トークンベースのアクセス制御で配布。", "impact": "顧客別アクセスと使用量追跡。" },
+      { "title": "監査性が必要な規制企業", "plan": "Enterprise", "pain": "パッケージ変更履歴とガバナンスが不足。", "flow": "不変リリース・署名強制・監査ログを適用。", "impact": "コンプライアンスと完全な追跡性。" },
+      { "title": "resolve時間を削減したいCIチーム", "plan": "Team", "pain": "CIが依存clone に時間を浪費。", "flow": "CIトークンでキャッシュ済みアーティファクトをDL。", "impact": "月21時間以上のCI時間節約。" }
+    ]
   }
 }

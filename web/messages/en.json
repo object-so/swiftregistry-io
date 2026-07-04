@@ -427,5 +427,19 @@
       { "title": "GitHub import & migration", "desc": "Detect repos, register packages, and open migration PRs automatically.", "shot": "import · migration PR bot" },
       { "title": "Team & enterprise admin", "desc": "Manage large orgs with SSO, RBAC, SCIM, and IP allowlists.", "shot": "sso · rbac · scim" }
     ]
+  },
+  "useCases": {
+    "ucTitle": "There is a fit for every team",
+    "ucSub": "See the value Swift Registry brings by team size and goal.",
+    "ucPain": "Pain",
+    "ucFlow": "Workflow",
+    "ucImpact": "Impact",
+    "cases": [
+      { "title": "Large iOS app with many packages", "plan": "Team", "pain": "Cloning dozens of Git deps is slow to resolve.", "flow": "Switch all deps to registry IDs.", "impact": "60% faster resolves." },
+      { "title": "Mobile platform team with internal modules", "plan": "Business", "pain": "Internal module versioning and delivery is fragmented.", "flow": "Publish and sign modules in a private scope.", "impact": "Consistent versions + audit trail." },
+      { "title": "SDK company distributing private packages", "plan": "Business", "pain": "Hard to deliver SDKs to customers securely.", "flow": "Distribute private packages with token-based access.", "impact": "Per-customer access + usage tracking." },
+      { "title": "Regulated enterprise needing auditability", "plan": "Enterprise", "pain": "Lacks package change history and governance.", "flow": "Enforce immutable releases, signing, audit logs.", "impact": "Compliance + full traceability." },
+      { "title": "CI team reducing resolve time", "plan": "Team", "pain": "CI spends too long cloning dependencies.", "flow": "Download cached artifacts with a CI token.", "impact": "21h+ CI time saved monthly." }
+    ]
   }
 }
