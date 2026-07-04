@@ -11,6 +11,11 @@ GitHub 트래킹 이슈(`type:epic`, "Roadmap & Tracking")와 현재 페이즈 �
 - **GitHub Flow** + **Conventional Commits** + **머지 커밋** PR. 모든 PR에는 자동으로
   **Codex** 적대적 리뷰가 달립니다(폴링 → 반영 → 머지). **CodeRabbit은 무시합니다.** CI
   `ci-success`는 반드시 통과해야 합니다. **완전 자율**: 수동 승인을 기다리지 않고 머지·릴리스합니다.
+- **진행 원장** — 세션 포인터는 `.agents/progress.md`(git-ignored)에 기록·갱신합니다. 새 세션
+  재개 시 AGENTS.md·트래킹 이슈(현재 상태 섹션)와 함께 **가장 먼저** 읽으세요(AGENTS.md
+  "중단 시 재개" 0단계). Codex clean 판정은 formal review가 아니라 **PR 이슈 코멘트**
+  ("Didn't find any major issues" + Reviewed commit==head)로 올 수 있으니 코멘트 채널을
+  `--paginate`로 반드시 확인하세요.
 
 ## 이 저장소에서 사용 가능한 도구
 - **Serena** — 심볼 기반 코드 도구이며 지원 언어는 `swift`, `typescript`입니다
