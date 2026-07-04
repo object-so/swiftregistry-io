@@ -356,6 +356,39 @@ final class RegistryCLITests: XCTestCase {
                                contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
         let xfail = try runCLI(["mirror", "check", "--path", xdir.path, "--deny-public-host"])
         XCTAssertEqual(xfail.code, 1, "SPM 참조가 선언된 Xcode 프로젝트는 lockfile 없이 통과 금지.\n\(xfail.output)")
+
+        // (d) #76 리뷰 R3-1: `.package (url:` — 공백이 낀 **유효 Swift 선언**을 dep-free로 오판하면 안 된다(정확
+        // substring이 아니라 whitespace-tolerant 감지). 선언이 있으므로 lockfile 없으면 실패(1).
+        let wdir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-dfw-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: wdir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: wdir) }
+        fileManager.createFile(atPath: wdir.appendingPathComponent("Package.swift").path, contents: Data("""
+        // swift-tools-version:6.0
+        import PackageDescription
+        let package = Package(name: "w", dependencies: [.package (url: "https://github.com/apple/swift-nio.git", from: "2.0.0")])
+        """.utf8))
+        let wfail = try runCLI(["mirror", "check", "--path", wdir.path, "--deny-public-host"])
+        XCTAssertEqual(wfail.code, 1, "공백 낀 .package ( 선언도 의존성 선언 — dep-free 오판 금지.\n\(wfail.output)")
+    }
+
+    /// #76 리뷰 R3-2: mixed/pure Xcode root에 산출물이 **여러 개**면 전부 검사해야 한다 — 첫 매치(정렬상 워크스페이스)
+    /// 하나만 보면 두 번째 산출물의 의존성 그래프가 검사에서 빠져 게이트가 우회된다.
+    func testMirrorCheckEnumeratesAllXcodeArtifacts() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-multi-\(UUID().uuidString)")
+        // 첫 산출물(App.xcworkspace)은 **유효한 내부-호스트 lockfile**을 갖춰 통과 가능 — 두 번째를 안 보면 전체가 통과해버린다.
+        let wsLockDir = dir.appendingPathComponent("App.xcworkspace/xcshareddata/swiftpm")
+        try fileManager.createDirectory(at: wsLockDir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: wsLockDir.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        // 두 번째 산출물(Zed.xcodeproj)은 SPM 참조를 선언했지만 lockfile 없음 → 반드시 검사돼 실패해야 한다.
+        try fileManager.createDirectory(at: dir.appendingPathComponent("Zed.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("Zed.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let result = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(result.code, 1, "두 번째 Xcode 산출물(Zed.xcodeproj)의 미해소 그래프를 검사해야 한다.\n\(result.output)")
+        XCTAssertTrue(result.output.contains("Zed.xcodeproj"), "실패 원인에 두 번째 산출물이 명시돼야 한다.\n\(result.output)")
     }
 
     /// #76 리뷰 R2-1: 선행 공백이 붙은 credentialed URL(` https://tok@github…`)은 `hasHTTPUserinfo`의 prefix 검사만

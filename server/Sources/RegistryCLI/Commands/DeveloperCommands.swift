@@ -40,13 +40,20 @@ struct Doctor: ParsableCommand {
 /// (#62 F2). `analyze`(충돌 분석)와 `mirror check`(no-github-required 진단, #76)가 공유한다.
 func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSystem) throws -> [(label: String, detection: ProjectDetection)] {
     let detection = try ProjectDetector.detect(at: path, fileSystem: fileSystem)
-    var locations: [(label: String, detection: ProjectDetection)] = [("SwiftPM", detection)]
-    if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
-        locations.append(("Xcode", xcode))
-    } else if detection.kind != .swiftPackage {
-        locations = [("Xcode", detection)]
+    // Xcode 산출물은 **전수 열거**한다 — 첫 매치 하나만 보면 같은 root의 두 번째 워크스페이스/프로젝트 그래프가
+    // 분석·게이트에서 빠진다(#76 리뷰 R3-2). 산출물이 하나면 기존 라벨("Xcode")을 유지하고, 여럿이면 이름을 붙여
+    // 어느 산출물이 실패했는지 출력에서 구분한다.
+    func xcodeLocations(_ artifacts: [ProjectDetection]) -> [(label: String, detection: ProjectDetection)] {
+        if artifacts.count == 1 { return [("Xcode", artifacts[0])] }
+        return artifacts.map { ("Xcode(\((($0.primaryPath ?? $0.root) as NSString).lastPathComponent))", $0) }
     }
-    return locations
+    if detection.kind == .swiftPackage {
+        return [("SwiftPM", detection)]
+            + xcodeLocations(ProjectDetector.findXcodeArtifacts(at: detection.root, fileSystem: fileSystem))
+    }
+    let artifacts = ProjectDetector.findXcodeArtifacts(at: path, fileSystem: fileSystem)
+    guard !artifacts.isEmpty else { return [("Xcode", detection)] }   // .unknown 등 — 기존 fail-closed 경로 유지.
+    return xcodeLocations(artifacts)
 }
 
 /// `swiftregistry analyze` — 해석된 의존성(Package.resolved)에서 Git URL과 registry 식별자 충돌·scope 매핑 위험을

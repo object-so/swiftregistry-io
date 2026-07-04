@@ -57,7 +57,8 @@ struct MirrorCheck: ParsableCommand {
         case .swiftPackage:
             let manifest = (detection.root as NSString).appendingPathComponent("Package.swift")
             guard let text = io.readIfExists(manifest) else { return false }
-            return !text.contains(".package(")
+            // `.package (url:` 처럼 공백이 낀 유효 Swift 선언도 잡는다 — 정확 substring은 우회된다(#76 리뷰 R3-1).
+            return text.range(of: #"\.package\s*\("#, options: .regularExpression) == nil
         case .xcodeProjectOnly:
             let pbxproj = ((detection.primaryPath ?? detection.root) as NSString).appendingPathComponent("project.pbxproj")
             guard let text = io.readIfExists(pbxproj) else { return false }
