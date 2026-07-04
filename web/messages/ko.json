@@ -307,7 +307,7 @@
         "nodes": [
           {
             "label": "개발 Mac / CI",
-            "int": false
+            "int": true
           },
           {
             "label": "VPN",
@@ -327,7 +327,7 @@
         "nodes": [
           {
             "label": "개발 Mac / CI",
-            "int": false
+            "int": true
           },
           {
             "label": "JFrog Artifactory",

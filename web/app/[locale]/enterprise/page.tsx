@@ -25,9 +25,12 @@ const AFTER_LINES: { text: string; tone?: "error" | "success" }[] = [
 // 실제 CLI: `swiftregistry mirror check`(#75/#76). `--deny-public-host`는 boolean 플래그로
 // 공개 호스트(github.com 등) 의존을 전부 위반으로 본다(MirrorCommands.swift MirrorCheck).
 // 복사 버튼이 code를 verbatim 복사하므로 프롬프트($)를 넣지 않는다 — 붙여넣어 바로 실행 가능하게.
+// 미러 기반 설정 검증이므로 mirror-aware 플래그(--fail-on-registry-miss + --mirror-map)를 쓴다.
+// --deny-public-host는 미러로 해소돼도 공개 호스트 의존을 전부 위반으로 봐(exit 1) "미러 구성 PASS" 서사와 모순.
 const MIRROR_CHECK_CMD = `swiftregistry mirror check \\
     --path MyApp.xcworkspace \\
-    --deny-public-host`;
+    --mirror-map mirrors.json \\
+    --fail-on-registry-miss`;
 
 // 배포 모델 아이콘 — 장식용(aria-hidden), 번역 대상이 아니므로 위치 인덱스로 매핑한다.
 const MODEL_ICONS = [
