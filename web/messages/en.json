@@ -453,9 +453,9 @@
       { "title": "Immutable releases", "desc": "Published versions cannot be overwritten — only yanked." },
       { "title": "Checksum verification", "desc": "Every artifact is verified with SHA-256." },
       { "title": "Token-based access control", "desc": "Fine-grained control with scoped, expiring tokens." },
-      { "title": "Package signing", "desc": "Sign releases and enforce signing at publish." },
+      { "title": "Package signing", "desc": "Publish-time signing and enforcement — on the roadmap." },
       { "title": "Audit logs", "desc": "Every publish, token, and permission change is logged." },
-      { "title": "Infrastructure security", "desc": "Multi-region CDN, isolated object storage, IP allowlists." }
+      { "title": "Infrastructure security", "desc": "Isolated object storage on hardened cloud infrastructure." }
     ],
     "badges": [
       { "label": "SOC 2 Type II" },
