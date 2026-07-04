@@ -483,5 +483,36 @@
       "Security review"
     ],
     "csSubmit": "Contact sales"
+  },
+  "deployment": {
+    "depTitle": "Compare deployment models",
+    "depSub": "From small iOS teams to large restricted-network enterprises.",
+    "depRoadmapNote": "Planned enterprise deployment models. Today the managed Cloud tier is available; the enterprise tiers below are on our roadmap and in active development.",
+    "depRowLabel": "Feature",
+    "depYes": "Included",
+    "depNo": "Not included",
+    "depCta": "Contact sales",
+    "cols": [
+      { "label": "Cloud" },
+      { "label": "Enterprise Cloud" },
+      { "label": "EC PrivateLink" },
+      { "label": "Enterprise Server" },
+      { "label": "Air-gapped" }
+    ],
+    "rows": [
+      { "label": "Managed by", "cells": ["Swift Registry", "Swift Registry", "Swift Registry", "Customer", "Customer"] },
+      { "label": "Network model", "cells": ["Public", "Isolated", "PrivateLink", "Internal", "Air-gapped"] },
+      { "label": "Data location", "cells": ["Multi-tenant", "Dedicated", "Dedicated", "Your network", "Your network"] },
+      { "label": "Dedicated database", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "Dedicated artifact storage", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "Private endpoint", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "JFrog integration", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "SIEM export", "cells": ["no", "yes", "yes", "yes", "yes"] },
+      { "label": "Offline install", "cells": ["no", "no", "no", "yes", "yes"] },
+      { "label": "Customer-managed keys", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "Best for", "cells": ["Small teams", "Regulated", "Secure net", "Large org", "Isolated"] },
+      { "label": "Starting price", "cells": ["$0", "Contact", "Contact", "Contact", "Contact"] }
+    ]
   }
 }
