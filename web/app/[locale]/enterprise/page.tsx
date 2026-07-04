@@ -1,11 +1,12 @@
 import { Fragment } from "react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { Card } from "@/components/Card";
 import { CodeBlock } from "@/components/CodeBlock";
 
-// 이 페이지가 겨냥하는 제한된 네트워크에서는 github.com이 차단될 수 있으므로
-// 영업/문의 CTA는 GitHub이 아닌 메일 채널(org 정본 연락처)로 보낸다.
+// 영업 문의(ctaSales)는 전용 /contact-sales 라우트로 보낸다(#231). 보안 패키지 요청(ctaSecurity)은
+// 영업이 아닌 보안 채널이고 github.com이 차단될 수 있는 네트워크를 겨냥하므로 메일(org 정본 연락처)로 유지한다.
 const SALES_MAILTO = "mailto:root@object.so?subject=Swift%20Registry%20Enterprise";
 const MODELS_ID = "deployment-models";
 
@@ -147,9 +148,9 @@ export default async function EnterprisePage({
             </span>
           </div>
           <div className="mt-7 flex flex-wrap gap-3">
-            <a href={SALES_MAILTO} className={CTA_PRIMARY}>
+            <Link href={`/${locale}/contact-sales`} className={CTA_PRIMARY}>
               {e.ctaSales}
-            </a>
+            </Link>
             <a href={`#${MODELS_ID}`} className={CTA_SECONDARY}>
               {e.ctaCompare}
             </a>
@@ -316,9 +317,9 @@ export default async function EnterprisePage({
 
         {/* Bottom CTAs */}
         <div className="mt-12 flex flex-wrap justify-center gap-3">
-          <a href={SALES_MAILTO} className={CTA_PRIMARY}>
+          <Link href={`/${locale}/contact-sales`} className={CTA_PRIMARY}>
             {e.ctaSales}
-          </a>
+          </Link>
           <a href={SALES_MAILTO} className={CTA_SECONDARY}>
             {e.ctaSecurity}
           </a>
