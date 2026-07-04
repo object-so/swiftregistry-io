@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
 import type { components } from "@/lib/api/management";
-import { mockMirrors, mockMirrorReport } from "@/lib/api/mock";
+import { mockMirrors, mockMirrorMappings, mockMirrorReport } from "@/lib/api/mock";
 import { DashboardShell } from "@/components/DashboardShell";
 import { Card } from "@/components/Card";
 import { Badge, type BadgeStatus } from "@/components/Badge";
@@ -37,12 +37,12 @@ export default async function MirrorsPage({
   const m = t.mirrors;
   const report = mockMirrorReport;
 
-  // SwiftPM mirrors.json — 붙여넣기 가능하도록 프롬프트 없이 생성한다(name=원본, upstreamURL=미러).
+  // SwiftPM mirrors.json — 붙여넣기 가능하도록 프롬프트 없이 저장소별 매핑에서 생성한다.
   const mirrorsJson = JSON.stringify(
     {
-      object: mockMirrors.map((x) => ({
-        original: `https://${x.name}`,
-        mirror: x.upstreamURL,
+      object: mockMirrorMappings.map((mp) => ({
+        original: mp.original,
+        mirror: mp.mirror,
       })),
       version: 1,
     },
@@ -147,12 +147,8 @@ export default async function MirrorsPage({
         ) : null}
       </section>
 
-      {/* (b) MirrorProfile 목록 — 디자인 MIRRORS 매핑 화면 */}
+      {/* (b) 미러 프로필(엔드포인트) + 저장소별 매핑 + mirrors.json */}
       <section className="mt-10" aria-labelledby="mir-profiles-h">
-        <h2 id="mir-profiles-h" className="sr-only">
-          {m.profilesHeading}
-        </h2>
-
         {/* URL 정규화 안내 배너 */}
         <div className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3">
           <span aria-hidden="true" className="text-warning">
@@ -166,33 +162,56 @@ export default async function MirrorsPage({
           </div>
         </div>
 
-        <p className="mt-4 text-sm font-semibold text-ink-2">
-          {m.profile}:{" "}
-          <span className="font-mono text-accent-ink">{m.profileName}</span>
-        </p>
-
+        {/* 1. 미러 프로필(엔드포인트) — name=프로필 라벨, upstreamURL=엔드포인트, kind=git/registry */}
+        <h2 id="mir-profiles-h" className="mt-4 text-sm font-semibold text-ink-2">
+          {m.profilesHeading}
+        </h2>
         <ul className="mt-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
           {mockMirrors.map((x) => (
             <li
               key={x.id}
               className="flex items-center gap-3 px-5 py-3 font-mono text-xs"
             >
-              <span className="min-w-0 flex-1 truncate text-ink-3">
+              <span className="min-w-0 flex-1 truncate text-ink">
                 {x.name}
               </span>
-              <span aria-hidden="true" className="text-accent-ink">
-                →
-              </span>
-              <span className="min-w-0 flex-1 truncate text-ink">
+              <span className="min-w-0 flex-1 truncate text-ink-2">
                 {x.upstreamURL}
               </span>
-              <Badge status="info" className="shrink-0">
-                {m.internal}
+              <Badge
+                status={x.kind === "git" ? "info" : "neutral"}
+                className="shrink-0"
+              >
+                {m.kind[x.kind]}
               </Badge>
             </li>
           ))}
         </ul>
 
+        {/* 2. 저장소별 원본→미러 매핑(mirrors.json이 담는 내용) */}
+        <h3 className="mt-6 text-sm font-semibold text-ink-2">
+          {m.mappingsHeading}
+        </h3>
+        <ul className="mt-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+          {mockMirrorMappings.map((mp) => (
+            <li
+              key={mp.original}
+              className="flex items-center gap-3 px-5 py-3 font-mono text-xs"
+            >
+              <span className="min-w-0 flex-1 truncate text-ink-3">
+                {mp.original}
+              </span>
+              <span aria-hidden="true" className="text-accent-ink">
+                →
+              </span>
+              <span className="min-w-0 flex-1 truncate text-ink">
+                {mp.mirror}
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        {/* 3. mirrors.json — 저장소별 매핑에서 생성 */}
         <h3 className="mt-6 text-sm font-semibold text-ink">{m.jsonHeading}</h3>
         <p className="mt-1 font-mono text-2xs text-ink-3">{m.jsonPath}</p>
         <CodeBlock

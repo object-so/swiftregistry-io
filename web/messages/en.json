@@ -295,9 +295,11 @@
     "profilesHeading": "Mirror profiles",
     "normTitle": "URL normalization",
     "normExample": "github.com/apple/swift-log → github.com/apple/swift-log.git → git@github.com:apple/swift-log.git",
-    "profile": "Profile",
-    "profileName": "company-ios",
-    "internal": "Internal",
+    "mappingsHeading": "Mirror mappings",
+    "kind": {
+      "git": "Git",
+      "registry": "Registry"
+    },
     "jsonHeading": "mirrors.json",
     "jsonPath": ".swiftpm/configuration/mirrors.json"
   },

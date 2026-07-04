@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
-import { mockMirrors, mockMirrorReport } from "@/lib/api/mock";
+import { mockMirrors, mockMirrorMappings, mockMirrorReport } from "@/lib/api/mock";
 import MirrorsPage from "./page";
 
 // 서버 컴포넌트(async)는 await로 해석한 JSX를 render한다.
@@ -39,9 +39,15 @@ describe("MirrorsPage", () => {
       screen.getByText(mockMirrorReport.invalidURLs[0]),
     ).toBeInTheDocument();
 
-    // (b) MirrorProfile 매핑 목록 — 프로필 라벨 + 각 매핑 행 + "Internal" 배지.
-    expect(screen.getByText(m.profileName)).toBeInTheDocument();
+    // (b) 미러 프로필(엔드포인트) + 저장소별 매핑 목록.
+    expect(screen.getByText(m.profilesHeading)).toBeInTheDocument();
+    // 프로필 엔드포인트 라벨(company-ios) + kind 배지(Git)가 보인다.
     expect(screen.getByText(mockMirrors[0].name)).toBeInTheDocument();
-    expect(screen.getAllByText(m.internal)).toHaveLength(mockMirrors.length);
+    expect(screen.getAllByText(m.kind.git).length).toBeGreaterThan(0);
+    // 매핑 헤딩 + 원본 저장소 URL(swift-log)이 보인다.
+    expect(screen.getByText(m.mappingsHeading)).toBeInTheDocument();
+    expect(
+      screen.getByText(mockMirrorMappings[0].original),
+    ).toBeInTheDocument();
   });
 });

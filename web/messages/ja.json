@@ -295,9 +295,11 @@
     "profilesHeading": "ミラープロファイル",
     "normTitle": "URL正規化",
     "normExample": "github.com/apple/swift-log → github.com/apple/swift-log.git → git@github.com:apple/swift-log.git",
-    "profile": "プロファイル",
-    "profileName": "company-ios",
-    "internal": "内部",
+    "mappingsHeading": "ミラーマッピング",
+    "kind": {
+      "git": "Git",
+      "registry": "レジストリ"
+    },
     "jsonHeading": "mirrors.json",
     "jsonPath": ".swiftpm/configuration/mirrors.json"
   },

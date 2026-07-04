@@ -196,31 +196,36 @@ export const mockStatus: MockStatus = {
 type Mirror = components["schemas"]["Mirror"];
 type MirrorReport = components["schemas"]["MirrorReport"];
 
-// ⚠️ 모킹 — Git 미러 프로필(엔드포인트) 목록. 실제 연동은 #222.
-// ponytail: OpenAPI Mirror는 단일 엔드포인트(name + upstreamURL)라 별도 "original" 필드가 없다 —
-// 디자인의 original→mirror 매핑 행은 name(원본 저장소 식별)→upstreamURL(내부 미러 엔드포인트)로 표시한다.
+// ⚠️ 모킹 — 미러 프로필(엔드포인트) 목록. 실제 연동은 #222. `name`은 프로필 라벨(예: "company-ios"),
+// `upstreamURL`은 미러 엔드포인트, `kind`는 git/registry 프로필을 구분한다(저장소별 매핑 아님 — 아래 별도).
 export const mockMirrors: Mirror[] = [
   {
     id: "00000000-0000-0000-0000-0000000000b1",
     organizationID: "00000000-0000-0000-0000-0000000000a1",
-    name: "github.com/apple/swift-log.git",
+    name: "company-ios",
     kind: "git",
-    upstreamURL: "https://git.company.internal/mirrors/apple/swift-log.git",
+    upstreamURL: "https://git.company.internal",
   },
   {
     id: "00000000-0000-0000-0000-0000000000b2",
     organizationID: "00000000-0000-0000-0000-0000000000a1",
-    name: "github.com/apple/swift-collections.git",
-    kind: "git",
-    upstreamURL: "https://git.company.internal/mirrors/apple/swift-collections.git",
+    name: "internal-registry",
+    kind: "registry",
+    upstreamURL: "https://registry.company.internal",
   },
-  {
-    id: "00000000-0000-0000-0000-0000000000b3",
-    organizationID: "00000000-0000-0000-0000-0000000000a1",
-    name: "github.com/vapor/vapor.git",
-    kind: "git",
-    upstreamURL: "https://git.company.internal/mirrors/vapor/vapor.git",
-  },
+];
+
+// ⚠️ 모킹 — 저장소별 원본→미러 매핑(mirrors.json 내용). OpenAPI Mirror 타입엔 없는 별도 개념이라
+// 로컬 타입으로 둔다. 실제 연동은 #222.
+export interface MirrorMapping {
+  original: string;
+  mirror: string;
+}
+
+export const mockMirrorMappings: MirrorMapping[] = [
+  { original: "https://github.com/apple/swift-log.git", mirror: "https://git.company.internal/mirrors/apple/swift-log.git" },
+  { original: "https://github.com/apple/swift-collections.git", mirror: "https://git.company.internal/mirrors/apple/swift-collections.git" },
+  { original: "https://github.com/vapor/vapor.git", mirror: "https://git.company.internal/mirrors/vapor/vapor.git" },
 ];
 
 // ⚠️ 모킹 — no-github-required 진단 리포트. CLI `swiftregistry mirror check`와 동일 계약(#72/#77):
@@ -229,23 +234,23 @@ export const mockMirrors: Mirror[] = [
 export const mockMirrorReport: MirrorReport = {
   dependencies: [
     {
-      repositoryURL: "https://github.com/apple/swift-log.git",
+      repositoryURL: "https://github.com/apple/swift-log",
       status: "resolved",
       resolvedScope: "apple",
       resolvedName: "swift-log",
     },
     {
-      repositoryURL: "https://github.com/apple/swift-collections.git",
+      repositoryURL: "https://github.com/apple/swift-collections",
       status: "resolved",
       resolvedScope: "apple",
       resolvedName: "swift-collections",
     },
     {
-      repositoryURL: "https://git.company.internal/tools/design-system.git",
+      repositoryURL: "https://git.company.internal/tools/design-system",
       status: "not_public",
     },
     {
-      repositoryURL: "https://github.com/pointfreeco/swift-composable-architecture.git",
+      repositoryURL: "https://github.com/pointfreeco/swift-composable-architecture",
       status: "registry_miss",
     },
   ],
