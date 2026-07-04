@@ -50,16 +50,19 @@ func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSystem,
     }
     // 워크스페이스가 멤버로 참조하는 프로젝트는 제외한다 — 표준 래퍼 레이아웃(App.xcworkspace + App.xcodeproj)에서
     // lockfile은 워크스페이스가 소유하므로 멤버 프로젝트에 별도 lockfile을 요구하면 영구 false-fail이 된다(#76 리뷰
-    // R4-1). 멤버십을 읽지 못하면(워크스페이스데이터 부재 등) 제외하지 않는다 — 더 많이 검사하는 방향이 안전.
+    // R4-1). 비교는 **정규화한 전체 경로**로 한다 — 이름만 비교하면 중첩 멤버(`Sub/App.xcodeproj`)와 이름만 같은
+    // 루트의 독립 프로젝트를 혼동해 독립 그래프가 검사에서 빠진다(R5-2). 멤버십을 읽지 못하면(워크스페이스데이터
+    // 부재 등) 제외하지 않는다 — 더 많이 검사하는 방향이 안전.
     func excludingWorkspaceMembers(_ artifacts: [ProjectDetection]) -> [ProjectDetection] {
-        let memberNames = Set(artifacts.filter { $0.kind == .xcodeWorkspace }.flatMap { workspace -> [String] in
+        func normalize(_ path: String) -> String { URL(fileURLWithPath: path).standardized.path }
+        let memberPaths = Set(artifacts.filter { $0.kind == .xcodeWorkspace }.flatMap { workspace -> [String] in
             guard let wsPath = workspace.primaryPath,
                   let members = XcodeWorkspaceMembers.projectLocations(workspacePath: wsPath, io: io) else { return [] }
-            return members.map { ($0 as NSString).lastPathComponent }
+            return members.map(normalize)
         })
-        guard !memberNames.isEmpty else { return artifacts }
+        guard !memberPaths.isEmpty else { return artifacts }
         return artifacts.filter {
-            $0.kind != .xcodeProjectOnly || !memberNames.contains((($0.primaryPath ?? $0.root) as NSString).lastPathComponent)
+            $0.kind != .xcodeProjectOnly || !memberPaths.contains(normalize($0.primaryPath ?? $0.root))
         }
     }
     if detection.kind == .swiftPackage {

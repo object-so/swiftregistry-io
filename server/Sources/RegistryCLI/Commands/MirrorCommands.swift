@@ -59,10 +59,8 @@ struct MirrorCheck: ParsableCommand {
     static func provablyDependencyFree(_ detection: ProjectDetection, io: FileSafetyIO) -> Bool {
         switch detection.kind {
         case .swiftPackage:
-            let manifest = (detection.root as NSString).appendingPathComponent("Package.swift")
-            guard let text = io.readIfExists(manifest) else { return false }
-            // `.package (url:` 처럼 공백이 낀 유효 Swift 선언도 잡는다 — 정확 substring은 우회된다(#76 리뷰 R3-1).
-            return text.range(of: #"\.package\s*\("#, options: .regularExpression) == nil
+            var visited = Set<String>()
+            return Self.manifestProvesNoRemoteDependencies(root: detection.root, io: io, visited: &visited, depth: 0)
         case .xcodeProjectOnly:
             let pbxproj = ((detection.primaryPath ?? detection.root) as NSString).appendingPathComponent("project.pbxproj")
             guard let text = io.readIfExists(pbxproj) else { return false }
@@ -84,11 +82,48 @@ struct MirrorCheck: ParsableCommand {
         }
     }
 
-    /// http/https URL의 authority(`://` 뒤 첫 `/` 이전)에 userinfo(`@`)가 있는가 — 토큰 벡터. ssh `git@host:path`(scheme
-    /// 없음)나 `ssh://` 형은 사용자명이 관례라 여기서 걸리지 않고 이후 검증으로 넘어간다(#76 리뷰 G4).
-    static func hasHTTPUserinfo(_ raw: String) -> Bool {
+    /// manifest(와 로컬 path 의존들의 manifest, **재귀**)에 원격/레지스트리 의존 선언이 전혀 없음을 증명한다(#76 리뷰
+    /// R5-1 — 로컬 path 전용 의존도 SwiftPM은 lockfile을 만들지 않으므로 부재가 정상이나, 로컬 의존의 **전이 원격
+    /// 의존**이 있으면 lockfile이 필요하다). `.package(` 선언마다 분류: `path:` → 로컬(대상 manifest 재귀 — 로컬이라
+    /// 항상 읽을 수 있다) / `url:`·`id:` → 원격/레지스트리(false) / 그 외(변수 간접 등 판별 불가) → false(fail-closed).
+    /// 읽기 실패·과깊이도 false. 순환은 방문 집합으로 종료(재방문 노드의 선언은 자기 프레임에서 이미 검사됨).
+    static func manifestProvesNoRemoteDependencies(root: String, io: FileSafetyIO, visited: inout Set<String>, depth: Int) -> Bool {
+        guard depth <= 8 else { return false }
+        let normalizedRoot = URL(fileURLWithPath: root).standardized.path
+        guard visited.insert(normalizedRoot).inserted else { return true }
+        guard let text = io.readIfExists((normalizedRoot as NSString).appendingPathComponent("Package.swift")),
+              let declRegex = try? NSRegularExpression(pattern: #"\.package\s*\("#),
+              let localRegex = try? NSRegularExpression(pattern: #"\A\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?path\s*:\s*"([^"]*)""#),
+              let remoteRegex = try? NSRegularExpression(pattern: #"\A\.package\s*\(\s*[^)]{0,300}?\b(?:url|id)\s*:"#) else { return false }
+        let ns = text as NSString
+        for match in declRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            // 선언 인자 창(선언 시작부터 최대 400자)으로 인자 형태를 분류한다.
+            let window = ns.substring(with: NSRange(location: match.range.location,
+                                                    length: min(400, ns.length - match.range.location)))
+            let windowRange = NSRange(location: 0, length: (window as NSString).length)
+            if let local = localRegex.firstMatch(in: window, range: windowRange),
+               let valueRange = Range(local.range(at: 1), in: window) {
+                let value = String(window[valueRange])
+                let target = value.hasPrefix("/") ? value : (normalizedRoot as NSString).appendingPathComponent(value)
+                guard Self.manifestProvesNoRemoteDependencies(root: target, io: io, visited: &visited, depth: depth + 1) else {
+                    return false
+                }
+            } else if remoteRegex.firstMatch(in: window, range: windowRange) != nil {
+                return false
+            } else {
+                return false   // 판별 불가한 선언 형태 — fail-closed(lockfile 요구 유지).
+            }
+        }
+        return true
+    }
+
+    /// http/https/git URL의 authority(`://` 뒤 첫 `/` 이전)에 userinfo(`@`)가 있는가 — 토큰 벡터. git 프로토콜은
+    /// 인증 채널이 없어 userinfo 자체가 비정상이다(#76 리뷰 R5-3 — RepositoryURL이 user-only를 strip해 resolved로
+    /// 통과시키는 것 차단). ssh `git@host:path`(scheme 없음)·`ssh://` 형만 사용자명이 관례(인증은 키)라 제외한다(G4).
+    static func hasCredentialUserinfo(_ raw: String) -> Bool {
         let lower = raw.lowercased()
-        guard lower.hasPrefix("http://") || lower.hasPrefix("https://"), let range = raw.range(of: "://") else { return false }
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("git://"),
+              let range = raw.range(of: "://") else { return false }
         return raw[range.upperBound...].prefix { $0 != "/" }.contains("@")
     }
 
@@ -153,9 +188,9 @@ struct MirrorCheck: ParsableCommand {
                 // credentialed 검사와 RepositoryURL이 **같은 문자열**을 보도록 trim을 선행한다 — RepositoryURL은 내부에서
                 // trim하므로, 여기서 안 하면 ` https://tok@host`(선행 공백)가 prefix 검사만 비켜가 resolved로 통과한다(#76 리뷰 R2-1).
                 let rawLocation = rawPinLocation.trimmingCharacters(in: .whitespacesAndNewlines)
-                // **http(s) userinfo(토큰)를 canonicalize 전에 거부한다** — RepositoryURL은 user-only userinfo(`tok@host`)를
-                // 조용히 strip해 `resolved`로 통과시킬 수 있어, 자격증명이 든 URL이 Package.resolved에 남는다(#76 리뷰 G4).
-                if Self.hasHTTPUserinfo(rawLocation) {
+                // **http(s)/git userinfo(토큰)를 canonicalize 전에 거부한다** — RepositoryURL은 user-only userinfo(`tok@host`)를
+                // 조용히 strip해 `resolved`로 통과시킬 수 있어, 자격증명이 든 URL이 Package.resolved에 남는다(#76 리뷰 G4·R5-3).
+                if Self.hasCredentialUserinfo(rawLocation) {
                     items.append(Item(location: location.label,
                                       repositoryURL: "(자격증명이 포함된 의존성 URL — pin: \(pin.identity))",
                                       status: nil, reason: "credentialed", resolvedScope: nil, resolvedName: nil, isViolation: true))
