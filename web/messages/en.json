@@ -463,5 +463,25 @@
       { "label": "GDPR" },
       { "label": "Responsible disclosure" }
     ]
+  },
+  "contactSales": {
+    "csTitle": "Let us talk enterprise",
+    "csSub": "We tailor a rollout to your scale, security needs, and migration plan.",
+    "csPoints": [
+      "Dedicated region & private cloud/VPC",
+      "SSO, SCIM, IP allowlist",
+      "Custom retention and SLA",
+      "Security review & onboarding support"
+    ],
+    "csTopicsLabel": "Helpful to include",
+    "csTopics": [
+      "SSO",
+      "SCIM",
+      "Dedicated region",
+      "Private cloud",
+      "SLA",
+      "Security review"
+    ],
+    "csSubmit": "Contact sales"
   }
 }

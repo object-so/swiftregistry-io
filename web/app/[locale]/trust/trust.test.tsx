@@ -8,9 +8,6 @@ async function renderPage(locale: string) {
   render(await TrustPage({ params: Promise.resolve({ locale }) }));
 }
 
-// 문의 CTA는 죽은 href 없이 메일 채널로 보낸다(enterprise와 동일 상수).
-const SALES_MAILTO = "mailto:root@object.so?subject=Swift%20Registry%20Enterprise";
-
 describe("TrustPage", () => {
   it.each(locales)("%s 로케일 핵심 콘텐츠를 렌더한다", async (locale) => {
     const t = getDictionary(locale).trust;
@@ -28,8 +25,8 @@ describe("TrustPage", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: t.complianceTitle }),
     ).toBeInTheDocument();
-    // 문의 CTA — 접근 가능한 이름 + 실제 mailto href.
+    // 문의 CTA — 접근 가능한 이름 + 전용 /contact-sales 라우트(#231).
     const cta = screen.getByRole("link", { name: t.contactCta });
-    expect(cta).toHaveAttribute("href", SALES_MAILTO);
+    expect(cta).toHaveAttribute("href", `/${locale}/contact-sales`);
   });
 });

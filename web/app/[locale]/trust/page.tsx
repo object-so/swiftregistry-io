@@ -1,14 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { Card } from "@/components/Card";
 
 // eyebrow는 디자인 원문 그대로의 고정 브랜드 라벨 — 로케일 무관이라 i18n에 넣지 않고 상수로 둔다.
 const EYEBROW = "SECURITY & TRUST";
 
-// 이 페이지가 겨냥하는 제한된 네트워크에서는 github.com이 차단될 수 있고 /contact-sales 라우트는
-// 아직 없으므로, 보안/영업 문의 CTA는 죽은 href 없이 메일 채널(org 정본 연락처)로 보낸다.
-// enterprise/page.tsx와 동일한 상수 — 문의 채널이 하나뿐이라 페이지별 상수로 둔다(공유 모듈 미도입).
-const SALES_MAILTO = "mailto:root@object.so?subject=Swift%20Registry%20Enterprise";
+// 문의 CTA는 죽은 href 없이 전용 /contact-sales 라우트(#231)로 보낸다.
 const CTA_PRIMARY =
   "inline-flex items-center justify-center rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover";
 
@@ -149,7 +147,7 @@ export default async function TrustPage({
         </div>
       </Card>
 
-      {/* 보안 검토 문의 CTA — 가운데 정렬 카드, 실제 mailto href + 접근 가능한 이름 */}
+      {/* 문의 CTA — 가운데 정렬 카드, 전용 /contact-sales 라우트 + 접근 가능한 이름 */}
       <Card className="mt-6 text-center">
         <h2 className="text-lg font-extrabold tracking-snug text-ink">
           {t.contactTitle}
@@ -157,9 +155,12 @@ export default async function TrustPage({
         <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-ink-2">
           {t.contactSub}
         </p>
-        <a href={SALES_MAILTO} className={`mt-4 ${CTA_PRIMARY}`}>
+        <Link
+          href={`/${locale}/contact-sales`}
+          className={`mt-4 ${CTA_PRIMARY}`}
+        >
           {t.contactCta}
-        </a>
+        </Link>
       </Card>
     </main>
   );
