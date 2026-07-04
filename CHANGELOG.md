@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-07-04
+
 ### Added
 - **CLI `swiftregistry mirror check` — no-github-required CI 게이트** (#76): 해석된 의존성(`Package.resolved`)이 공개
   소스 호스트(github.com 등)에 의존하는지 **읽기 전용**으로 진단합니다. `--deny-public-host`는 공개 호스트 의존을
@@ -67,6 +69,12 @@
   소스 아카이브·매니페스트(SwiftPM resolve가 fetch) read 경로가 공유합니다. **익명·무효 토큰 요청과 실제 부재는
   감사하지 않습니다**(스캔/프로브 노이즈·허위 deny 배제). 감사 actor·조직 라벨은 비밀이 아니며 평문 토큰은
   남기지 않습니다. (private read **허용** 감사는 볼륨을 고려해 이 릴리스 범위 밖입니다.)
+- **웹 엔터프라이즈 페이지·미러 대시보드** (#77): 제한된 엔터프라이즈 네트워크를 위한 `/[locale]/enterprise`
+  페이지(no-GitHub 가치 제안·before/after 빌드·배포 모델 4종·네트워크 토폴로지·`swiftregistry mirror check`
+  검증)와 대시보드 `/[locale]/dashboard/mirrors`(no-github-required pass/fail 리포트·의존성별 상태(#72
+  `not_public`/`resolved`/`registry_miss`)·MirrorProfile 엔드포인트 목록·`mirrors.json`)를 추가합니다.
+  Object DS 토큰, i18n ko/en/ja, 접근성(상태를 색+텍스트로 병행·WCAG 1.4.1). 데이터는 OpenAPI 생성 타입
+  fixture이며 라이브 API 배선은 후속(#222)입니다.
 
 ### Changed
 - **프로덕션 web 이미지 슬리밍** (#201): Next `output: "standalone"`로 전환해 런타임 이미지에서
@@ -265,7 +273,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jaemyeong/swiftregistry-io/compare/v0.4.0...v0.5.0
