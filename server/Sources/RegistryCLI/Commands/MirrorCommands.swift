@@ -37,11 +37,15 @@ struct MirrorCheck: ParsableCommand {
     @ArgumentParser.Flag(name: .customLong("json"), help: "기계 판독용 JSON으로 출력한다.")
     var jsonOutput: Bool = false
 
-    /// 기계 판독 출력용 진단 항목(안정 계약 — status raw value는 #72 그대로).
+    /// 기계 판독 출력용 진단 항목(안정 계약). `status`는 **#72 계약 값만** 담는다(`not_public`/`resolved`/
+    /// `registry_miss`) — 평가 자체가 불가능한 pin(자격증명·파싱 불가)은 status를 생략하고 `reason`
+    /// (`credentialed`/`unparseable`)이 원인을 담는다. 계약 외 값을 status에 싣지 않는다(#76 리뷰 R4-3 —
+    /// #72 enum으로 디코드하는 자동화가 위반 보고 시점에 깨지지 않게).
     private struct Item: Encodable {
         let location: String
         let repositoryURL: String
-        let status: String
+        let status: String?
+        let reason: String?
         let resolvedScope: String?
         let resolvedName: String?
         let isViolation: Bool
@@ -64,7 +68,18 @@ struct MirrorCheck: ParsableCommand {
             guard let text = io.readIfExists(pbxproj) else { return false }
             // XCRemote/XCLocalSwiftPackageReference 공통 마커 — 원격·로컬 SPM 참조 모두 lockfile 요구를 유지한다.
             return !text.contains("SwiftPackageReference")
-        case .xcodeWorkspace, .unknown:
+        case .xcodeWorkspace:
+            // 워크스페이스는 **멤버 프로젝트 전부**의 pbxproj를 읽어 SPM 참조가 없음을 증명해야 dep-free다(#76 리뷰
+            // R4-2 — 참조가 없으면 Xcode는 워크스페이스 lockfile을 쓰지 않으므로 부재가 정상). 워크스페이스데이터나
+            // 멤버 pbxproj를 하나라도 읽지 못하면 false(fail-closed — lockfile 요구 유지).
+            let workspacePath = detection.primaryPath ?? detection.root
+            guard let members = XcodeWorkspaceMembers.projectLocations(workspacePath: workspacePath, io: io) else { return false }
+            for member in members {
+                let pbxproj = (member as NSString).appendingPathComponent("project.pbxproj")
+                guard let text = io.readIfExists(pbxproj), !text.contains("SwiftPackageReference") else { return false }
+            }
+            return true
+        case .unknown:
             return false
         }
     }
@@ -102,7 +117,7 @@ struct MirrorCheck: ParsableCommand {
         }
 
         let locations: [(label: String, detection: ProjectDetection)]
-        do { locations = try resolvedAnalysisLocations(at: path, fileSystem: fileSystem) }
+        do { locations = try resolvedAnalysisLocations(at: path, fileSystem: fileSystem, io: io) }
         catch {
             FileHandle.standardError.write(Data("프로젝트 경로를 분석할 수 없습니다: \(error)\n".utf8))
             throw ExitCode.failure
@@ -143,7 +158,7 @@ struct MirrorCheck: ParsableCommand {
                 if Self.hasHTTPUserinfo(rawLocation) {
                     items.append(Item(location: location.label,
                                       repositoryURL: "(자격증명이 포함된 의존성 URL — pin: \(pin.identity))",
-                                      status: "credentialed", resolvedScope: nil, resolvedName: nil, isViolation: true))
+                                      status: nil, reason: "credentialed", resolvedScope: nil, resolvedName: nil, isViolation: true))
                     continue
                 }
                 guard let url = try? RepositoryURL(rawLocation) else {
@@ -151,7 +166,7 @@ struct MirrorCheck: ParsableCommand {
                     // 조용히 게이트를 우회하지 않게 한다(#76 리뷰 F2). URL 원문은 담지 않는다(자격증명 벡터) — pin 식별자만.
                     items.append(Item(location: location.label,
                                       repositoryURL: "(파싱할 수 없는 의존성 URL — pin: \(pin.identity))",
-                                      status: "unparseable", resolvedScope: nil, resolvedName: nil, isViolation: true))
+                                      status: nil, reason: "unparseable", resolvedScope: nil, resolvedName: nil, isViolation: true))
                     continue
                 }
                 guard seenURLs.insert(url.canonical).inserted else { continue }   // mixed-root 중복 제거(F3).
@@ -161,6 +176,7 @@ struct MirrorCheck: ParsableCommand {
                 items.append(Item(location: location.label,
                                   repositoryURL: url.canonical,
                                   status: diagnosis.status.rawValue,
+                                  reason: nil,
                                   resolvedScope: diagnosis.resolvedScope?.value,
                                   resolvedName: diagnosis.resolvedName?.value,
                                   isViolation: violation))
@@ -179,7 +195,8 @@ struct MirrorCheck: ParsableCommand {
             for item in items {
                 let mark = item.isViolation ? "위반" : "OK"
                 let resolved = item.resolvedScope.map { "\($0).\(item.resolvedName ?? "")" }
-                print("[\(mark)] \(item.repositoryURL) — \(item.status)\(resolved.map { " → \($0)" } ?? "")")
+                // 평가된 pin은 #72 status, 평가 불가 pin은 reason(credentialed/unparseable)을 표시한다(R4-3).
+                print("[\(mark)] \(item.repositoryURL) — \(item.status ?? item.reason ?? "?")\(resolved.map { " → \($0)" } ?? "")")
             }
             print(violations.isEmpty
                   ? "통과: 공개 호스트 위반 없음(의존성 \(items.count)개 검사)."

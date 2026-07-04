@@ -38,7 +38,8 @@ struct Doctor: ParsableCommand {
 /// 프로젝트 경로의 분석 대상 위치(들)를 탐지한다 — mixed root(Package.swift + Xcode 산출물)면 SwiftPM·Xcode 둘 다.
 /// Package.resolved가 `root/.swiftpm`과 Xcode `xcshareddata/swiftpm` 양쪽에 있을 수 있어 어느 쪽도 놓치지 않는다
 /// (#62 F2). `analyze`(충돌 분석)와 `mirror check`(no-github-required 진단, #76)가 공유한다.
-func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSystem) throws -> [(label: String, detection: ProjectDetection)] {
+func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSystem,
+                               io: FileSafetyIO) throws -> [(label: String, detection: ProjectDetection)] {
     let detection = try ProjectDetector.detect(at: path, fileSystem: fileSystem)
     // Xcode 산출물은 **전수 열거**한다 — 첫 매치 하나만 보면 같은 root의 두 번째 워크스페이스/프로젝트 그래프가
     // 분석·게이트에서 빠진다(#76 리뷰 R3-2). 산출물이 하나면 기존 라벨("Xcode")을 유지하고, 여럿이면 이름을 붙여
@@ -47,13 +48,48 @@ func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSystem) t
         if artifacts.count == 1 { return [("Xcode", artifacts[0])] }
         return artifacts.map { ("Xcode(\((($0.primaryPath ?? $0.root) as NSString).lastPathComponent))", $0) }
     }
+    // 워크스페이스가 멤버로 참조하는 프로젝트는 제외한다 — 표준 래퍼 레이아웃(App.xcworkspace + App.xcodeproj)에서
+    // lockfile은 워크스페이스가 소유하므로 멤버 프로젝트에 별도 lockfile을 요구하면 영구 false-fail이 된다(#76 리뷰
+    // R4-1). 멤버십을 읽지 못하면(워크스페이스데이터 부재 등) 제외하지 않는다 — 더 많이 검사하는 방향이 안전.
+    func excludingWorkspaceMembers(_ artifacts: [ProjectDetection]) -> [ProjectDetection] {
+        let memberNames = Set(artifacts.filter { $0.kind == .xcodeWorkspace }.flatMap { workspace -> [String] in
+            guard let wsPath = workspace.primaryPath,
+                  let members = XcodeWorkspaceMembers.projectLocations(workspacePath: wsPath, io: io) else { return [] }
+            return members.map { ($0 as NSString).lastPathComponent }
+        })
+        guard !memberNames.isEmpty else { return artifacts }
+        return artifacts.filter {
+            $0.kind != .xcodeProjectOnly || !memberNames.contains((($0.primaryPath ?? $0.root) as NSString).lastPathComponent)
+        }
+    }
     if detection.kind == .swiftPackage {
         return [("SwiftPM", detection)]
-            + xcodeLocations(ProjectDetector.findXcodeArtifacts(at: detection.root, fileSystem: fileSystem))
+            + xcodeLocations(excludingWorkspaceMembers(ProjectDetector.findXcodeArtifacts(at: detection.root, fileSystem: fileSystem)))
     }
-    let artifacts = ProjectDetector.findXcodeArtifacts(at: path, fileSystem: fileSystem)
+    let artifacts = excludingWorkspaceMembers(ProjectDetector.findXcodeArtifacts(at: path, fileSystem: fileSystem))
     guard !artifacts.isEmpty else { return [("Xcode", detection)] }   // .unknown 등 — 기존 fail-closed 경로 유지.
     return xcodeLocations(artifacts)
+}
+
+/// 워크스페이스 `contents.xcworkspacedata`의 FileRef에서 참조된 `.xcodeproj` 위치를 추출한다. 반환 경로는
+/// `group:`/`container:` 상대 참조를 워크스페이스 **부모 디렉터리** 기준으로 해석한 것(`absolute:`는 그대로).
+/// 워크스페이스데이터를 읽지 못하면 nil — 호출부가 fail-closed(멤버십 불명 = 제외/면제하지 않음)로 판단한다.
+/// ponytail: 텍스트 정규식 추출 — group 중첩 상대경로가 부모 기준 해석과 어긋나면 "못 읽는 멤버"로 fail-closed된다.
+/// 정밀 해석이 필요해지면 XML 파서로 업그레이드.
+enum XcodeWorkspaceMembers {
+    static func projectLocations(workspacePath: String, io: FileSafetyIO) -> [String]? {
+        let dataPath = (workspacePath as NSString).appendingPathComponent("contents.xcworkspacedata")
+        guard let xml = io.readIfExists(dataPath),
+              let regex = try? NSRegularExpression(pattern: #"location\s*=\s*"([^"]*)""#) else { return nil }
+        let parent = (workspacePath as NSString).deletingLastPathComponent
+        return regex.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)).compactMap { match in
+            guard let range = Range(match.range(at: 1), in: xml) else { return nil }
+            var location = String(xml[range])
+            if let colon = location.firstIndex(of: ":") { location = String(location[location.index(after: colon)...]) }
+            guard !location.isEmpty, location.hasSuffix(".xcodeproj") else { return nil }
+            return location.hasPrefix("/") ? location : (parent as NSString).appendingPathComponent(location)
+        }
+    }
 }
 
 /// `swiftregistry analyze` — 해석된 의존성(Package.resolved)에서 Git URL과 registry 식별자 충돌·scope 매핑 위험을
@@ -74,7 +110,7 @@ struct Analyze: ParsableCommand {
         // 분석할 위치(들). mixed root(Package.swift + Xcode 산출물)는 두 위치를 모두 분석한다(#62 F2 — 공용 헬퍼).
         let locations: [(label: String, detection: ProjectDetection)]
         do {
-            locations = try resolvedAnalysisLocations(at: path, fileSystem: fileSystem)
+            locations = try resolvedAnalysisLocations(at: path, fileSystem: fileSystem, io: io)
         } catch {
             FileHandle.standardError.write(Data("프로젝트 경로를 분석할 수 없습니다: \(error)\n".utf8))
             throw ExitCode.failure
@@ -199,7 +235,7 @@ struct ResolveTest: ParsableCommand {
         // 위치 탐지 규칙을 일원화한다(#62 F2 · #76 리뷰 F5 — 규칙이 세 곳으로 갈라지지 않도록).
         let locations: [(label: String, detection: ProjectDetection)]
         do {
-            locations = try resolvedAnalysisLocations(at: absolutePath, fileSystem: fileSystem)
+            locations = try resolvedAnalysisLocations(at: absolutePath, fileSystem: fileSystem, io: FileManagerFileSafetyIO())
         } catch {
             FileHandle.standardError.write(Data("프로젝트 경로를 검증할 수 없습니다: \(error)\n".utf8))
             throw ExitCode.failure

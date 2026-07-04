@@ -312,6 +312,12 @@ final class RegistryCLITests: XCTestCase {
         XCTAssertTrue(creds.output.contains("credentialed"), "http userinfo(토큰)는 credentialed로 분류")
         XCTAssertFalse(creds.output.contains("SECRET"), "자격증명은 출력에 노출하지 않는다")
 
+        // R4-3: JSON의 status는 #72 계약 값(not_public/resolved/registry_miss)만 — 평가 불가 사유는 별도 reason 필드.
+        let credsJSON = try runCLI(["mirror", "check", "--path", path, "--deny-public-host", "--json"])
+        XCTAssertEqual(credsJSON.code, 1)
+        XCTAssertTrue(credsJSON.output.contains("\"reason\" : \"credentialed\""), "평가 불가 사유는 reason 필드로.\n\(credsJSON.output)")
+        XCTAssertFalse(credsJSON.output.contains("\"status\" : \"credentialed\""), "status에 계약 외 값 금지(R4-3).\n\(credsJSON.output)")
+
         // G1: mixed root(Package.swift + .xcworkspace)에서 Xcode Package.resolved가 없으면 — root만 검사하고 통과하지 않고 실패.
         let workspace = dir.appendingPathComponent("App.xcworkspace")
         try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
@@ -389,6 +395,57 @@ final class RegistryCLITests: XCTestCase {
         let result = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
         XCTAssertEqual(result.code, 1, "두 번째 Xcode 산출물(Zed.xcodeproj)의 미해소 그래프를 검사해야 한다.\n\(result.output)")
         XCTAssertTrue(result.output.contains("Zed.xcodeproj"), "실패 원인에 두 번째 산출물이 명시돼야 한다.\n\(result.output)")
+    }
+
+    /// #76 리뷰 R4-1: 표준 워크스페이스-래퍼 레이아웃(App.xcworkspace가 App.xcodeproj를 멤버로 참조)에서 Xcode는
+    /// lockfile을 **워크스페이스 아래 하나만** 쓴다 — 멤버 프로젝트에 별도 lockfile을 요구하면 영구 false-fail.
+    func testMirrorCheckSkipsWorkspaceMemberProjects() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-wrap-\(UUID().uuidString)")
+        let workspace = dir.appendingPathComponent("App.xcworkspace")
+        let wsLock = workspace.appendingPathComponent("xcshareddata/swiftpm")
+        try fileManager.createDirectory(at: wsLock, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: workspace.appendingPathComponent("contents.xcworkspacedata").path, contents: Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Workspace version = "1.0">
+           <FileRef location = "group:App.xcodeproj"></FileRef>
+        </Workspace>
+        """.utf8))
+        fileManager.createFile(atPath: wsLock.appendingPathComponent("Package.resolved").path,
+                               contents: Data(#"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://git.internal.acme.com/team/nio.git","state":{"revision":"a"}}],"version":3}"#.utf8))
+        // 멤버 프로젝트에 SPM 참조가 있어도 lockfile은 워크스페이스 소유 — 별도 요구 금지.
+        try fileManager.createDirectory(at: dir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let result = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(result.code, 0, "워크스페이스 멤버 프로젝트에 별도 lockfile을 요구하면 안 된다(래퍼 레이아웃).\n\(result.output)")
+    }
+
+    /// #76 리뷰 R4-2: 멤버 프로젝트 전부에 SPM 참조가 없는 워크스페이스는 lockfile이 없는 것이 정상 — 통과.
+    /// 멤버에 참조가 생기면 다시 fail-closed.
+    func testMirrorCheckExemptsDependencyFreeWorkspace() throws {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("sr-mcheck-dfws-\(UUID().uuidString)")
+        let workspace = dir.appendingPathComponent("Only.xcworkspace")
+        try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: dir) }
+        fileManager.createFile(atPath: workspace.appendingPathComponent("contents.xcworkspacedata").path, contents: Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Workspace version = "1.0">
+           <FileRef location = "group:App.xcodeproj"></FileRef>
+        </Workspace>
+        """.utf8))
+        try fileManager.createDirectory(at: dir.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        fileManager.createFile(atPath: dir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = {}; }\n".utf8))
+        let pass = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(pass.code, 0, "SPM 참조 없는 워크스페이스는 lockfile 없이 통과해야 한다.\n\(pass.output)")
+
+        fileManager.createFile(atPath: dir.appendingPathComponent("App.xcodeproj/project.pbxproj").path,
+                               contents: Data("// !$*UTF8*$!\n{ objects = { X = { isa = XCRemoteSwiftPackageReference; }; }; }\n".utf8))
+        let fail = try runCLI(["mirror", "check", "--path", dir.path, "--deny-public-host"])
+        XCTAssertEqual(fail.code, 1, "멤버에 SPM 참조가 생기면 워크스페이스 lockfile 필수(fail-closed).\n\(fail.output)")
     }
 
     /// #76 리뷰 R2-1: 선행 공백이 붙은 credentialed URL(` https://tok@github…`)은 `hasHTTPUserinfo`의 prefix 검사만
