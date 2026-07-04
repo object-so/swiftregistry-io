@@ -450,7 +450,7 @@
     "contactSub": "We provide detailed materials and review support for enterprise security teams.",
     "contactCta": "Contact sales",
     "items": [
-      { "title": "Immutable releases", "desc": "Published versions cannot be overwritten — only yanked." },
+      { "title": "Immutable releases", "desc": "Published versions are immutable and cannot be overwritten." },
       { "title": "Checksum verification", "desc": "Every artifact is verified with SHA-256." },
       { "title": "Token-based access control", "desc": "Fine-grained control with scoped, expiring tokens." },
       { "title": "Package signing", "desc": "Publish-time signing and enforcement — on the roadmap." },
