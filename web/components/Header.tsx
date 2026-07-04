@@ -5,14 +5,22 @@ import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { LangToggle } from "./LangToggle";
 
-const NAV_KEYS = ["products", "packages", "faq", "pricing", "status"] as const;
+const NAV_KEYS = [
+  "products",
+  "packages",
+  "enterprise",
+  "faq",
+  "pricing",
+  "status",
+] as const;
 
 /// 모든 페이지에 노출되는 글로벌 크롬 헤더.
-/// 로고 · 네비(제품/패키지/FAQ/가격/상태) · 언어/테마 토글 · 로그인/시작하기 CTA.
+/// 로고 · 네비(제품/패키지/엔터프라이즈/FAQ/가격/상태) · 언어/테마 토글 · 로그인/시작하기 CTA.
 export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
   const navHref: Record<(typeof NAV_KEYS)[number], string> = {
     products: `/${locale}`,
     packages: `/${locale}/packages`,
+    enterprise: `/${locale}/enterprise`,
     faq: `/${locale}/faq`,
     pricing: `/${locale}/pricing`,
     status: `/${locale}/status`,
@@ -20,12 +28,12 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
 
   return (
     <header className="sticky top-0 z-50 border-b border-line bg-canvas/80 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-6">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-6 lg:gap-6">
         <Link href={`/${locale}`} aria-label={dict.wordmark}>
           <Logo />
         </Link>
 
-        <nav className="hidden items-center gap-6 text-sm text-ink-2 md:flex">
+        <nav className="hidden items-center gap-4 text-sm text-ink-2 md:flex lg:gap-6">
           {NAV_KEYS.map((key) => (
             <Link
               key={key}
