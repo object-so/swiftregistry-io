@@ -413,5 +413,19 @@
         "xcodebuild -resolvePackageDependencies succeeded."
       ]
     }
+  },
+  "product": {
+    "prodTitle": "A complete registry platform for SwiftPM teams",
+    "prodSub": "From private hosting to supply-chain security, manage every stage of package delivery in one place.",
+    "prodLearn": "Learn more",
+    "modules": [
+      { "title": "Private Swift registry", "desc": "Host private packages in org-scoped namespaces with access control.", "shot": "registry · packages list" },
+      { "title": "Public registry cache", "desc": "Cache public Swift packages as immutable artifacts to accelerate resolves.", "shot": "cache · hit rate 87%" },
+      { "title": "CI acceleration", "desc": "Replace Git clones with artifact downloads to cut resolve time.", "shot": "21.4h saved / mo" },
+      { "title": "Supply-chain security", "desc": "Package signing, checksum verification, secret scanning, and audit logs.", "shot": "signing · audit trail" },
+      { "title": "Binary artifact hosting", "desc": "Distribute XCFrameworks and binary targets reliably.", "shot": "binaryTarget · xcframework" },
+      { "title": "GitHub import & migration", "desc": "Detect repos, register packages, and open migration PRs automatically.", "shot": "import · migration PR bot" },
+      { "title": "Team & enterprise admin", "desc": "Manage large orgs with SSO, RBAC, SCIM, and IP allowlists.", "shot": "sso · rbac · scim" }
+    ]
   }
 }

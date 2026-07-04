@@ -413,5 +413,19 @@
         "xcodebuild -resolvePackageDependencies 成功。"
       ]
     }
+  },
+  "product": {
+    "prodTitle": "SwiftPMチームのための完全なレジストリ基盤",
+    "prodSub": "非公開ホスティングからサプライチェーンセキュリティまで、パッケージ配信のすべてを一元管理します。",
+    "prodLearn": "詳細",
+    "modules": [
+      { "title": "非公開Swiftレジストリ", "desc": "組織専用スコープに非公開パッケージをホストし、アクセスを制御します。", "shot": "registry · packages list" },
+      { "title": "公開レジストリキャッシュ", "desc": "公開Swiftパッケージを不変アーティファクトとしてキャッシュし resolve を高速化します。", "shot": "cache · hit rate 87%" },
+      { "title": "CI高速化", "desc": "Git clone をアーティファクトDLに置き換え、依存解決時間を短縮します。", "shot": "21.4h saved / mo" },
+      { "title": "サプライチェーンセキュリティ", "desc": "パッケージ署名、チェックサム検証、シークレットスキャン、監査ログを提供します。", "shot": "signing · audit trail" },
+      { "title": "バイナリアーティファクト", "desc": "XCFramework とバイナリターゲットを安定的に配布します。", "shot": "binaryTarget · xcframework" },
+      { "title": "GitHubインポートと移行", "desc": "リポジトリを検出してパッケージを登録し、移行PRを自動生成します。", "shot": "import · migration PR bot" },
+      { "title": "チーム・エンタープライズ管理", "desc": "SSO・RBAC・SCIM・IP許可リストで大規模組織を管理します。", "shot": "sso · rbac · scim" }
+    ]
   }
 }

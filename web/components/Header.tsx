@@ -18,7 +18,7 @@ const NAV_KEYS = [
 /// 로고 · 네비(제품/패키지/엔터프라이즈/FAQ/가격/상태) · 언어/테마 토글 · 로그인/시작하기 CTA.
 export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
   const navHref: Record<(typeof NAV_KEYS)[number], string> = {
-    products: `/${locale}`,
+    products: `/${locale}/product`,
     packages: `/${locale}/packages`,
     enterprise: `/${locale}/enterprise`,
     faq: `/${locale}/faq`,
