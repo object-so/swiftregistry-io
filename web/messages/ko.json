@@ -505,7 +505,7 @@
       { "label": "데이터 위치", "cells": ["멀티테넌트", "전용 리전", "전용 리전", "고객 네트워크", "고객 네트워크"] },
       { "label": "전용 데이터베이스", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "전용 아티팩트 저장소", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "프라이빗 엔드포인트", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "프라이빗 엔드포인트", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "JFrog 연동", "cells": ["no", "no", "yes", "yes", "yes"] },
       { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "SIEM 내보내기", "cells": ["no", "yes", "yes", "yes", "yes"] },

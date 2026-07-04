@@ -505,7 +505,7 @@
       { "label": "データ所在", "cells": ["マルチテナント", "専用", "専用", "社内", "社内"] },
       { "label": "専用DB", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "専用ストレージ", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "プライベート", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "プライベート", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "JFrog連携", "cells": ["no", "no", "yes", "yes", "yes"] },
       { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "SIEM", "cells": ["no", "yes", "yes", "yes", "yes"] },

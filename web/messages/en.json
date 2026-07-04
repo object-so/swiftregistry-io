@@ -505,7 +505,7 @@
       { "label": "Data location", "cells": ["Multi-tenant", "Dedicated", "Dedicated", "Your network", "Your network"] },
       { "label": "Dedicated database", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "Dedicated artifact storage", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "Private endpoint", "cells": ["no", "no", "yes", "yes", "yes"] },
+      { "label": "Private endpoint", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "JFrog integration", "cells": ["no", "no", "yes", "yes", "yes"] },
       { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
       { "label": "SIEM export", "cells": ["no", "yes", "yes", "yes", "yes"] },

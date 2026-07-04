@@ -151,9 +151,9 @@ export default async function EnterprisePage({
             <Link href={`/${locale}/contact-sales`} className={CTA_PRIMARY}>
               {e.ctaSales}
             </Link>
-            <a href={`#${MODELS_ID}`} className={CTA_SECONDARY}>
+            <Link href={`/${locale}/deployment`} className={CTA_SECONDARY}>
               {e.ctaCompare}
-            </a>
+            </Link>
           </div>
         </div>
       </section>
