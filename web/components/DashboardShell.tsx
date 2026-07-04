@@ -33,7 +33,7 @@ export function DashboardShell({
 
       <nav
         aria-label={dict.dash.nav.home}
-        className="flex gap-1 border-b border-line"
+        className="flex gap-1 overflow-x-auto border-b border-line"
       >
         {tabs.map((tab) => {
           const isActive = tab === active;
@@ -42,7 +42,7 @@ export function DashboardShell({
               key={tab}
               href={`/${locale}/${TAB_PATH[tab]}`}
               aria-current={isActive ? "page" : undefined}
-              className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
+              className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
                 isActive
                   ? "border-accent text-ink"
                   : "border-transparent text-ink-2 hover:text-ink"

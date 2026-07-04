@@ -223,8 +223,13 @@ export interface MirrorMapping {
 }
 
 export const mockMirrorMappings: MirrorMapping[] = [
+  // SwiftPM 미러는 original URL을 정확한 스펠링으로 매칭한다(.git 유무 구분) — 프로젝트가
+  // 어느 형태로 선언했든 치환되도록 canonical·.git 두 형태를 모두 등록한다.
+  { original: "https://github.com/apple/swift-log", mirror: "https://git.company.internal/mirrors/apple/swift-log.git" },
   { original: "https://github.com/apple/swift-log.git", mirror: "https://git.company.internal/mirrors/apple/swift-log.git" },
+  { original: "https://github.com/apple/swift-collections", mirror: "https://git.company.internal/mirrors/apple/swift-collections.git" },
   { original: "https://github.com/apple/swift-collections.git", mirror: "https://git.company.internal/mirrors/apple/swift-collections.git" },
+  { original: "https://github.com/vapor/vapor", mirror: "https://git.company.internal/mirrors/vapor/vapor.git" },
   { original: "https://github.com/vapor/vapor.git", mirror: "https://git.company.internal/mirrors/vapor/vapor.git" },
 ];
 

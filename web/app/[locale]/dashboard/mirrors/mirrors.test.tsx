@@ -45,9 +45,10 @@ describe("MirrorsPage", () => {
     expect(screen.getByText(mockMirrors[0].name)).toBeInTheDocument();
     expect(screen.getAllByText(m.kind.git).length).toBeGreaterThan(0);
     // 매핑 헤딩 + 원본 저장소 URL(swift-log)이 보인다.
+    // 원본 URL은 리포트·매핑 목록·mirrors.json에 중복 등장하므로 존재만 확인한다.
     expect(screen.getByText(m.mappingsHeading)).toBeInTheDocument();
     expect(
-      screen.getByText(mockMirrorMappings[0].original),
-    ).toBeInTheDocument();
+      screen.getAllByText(mockMirrorMappings[0].original).length,
+    ).toBeGreaterThan(0);
   });
 });
