@@ -518,14 +518,14 @@
   "jfrog": {
     "jfTitle": "기존 JFrog Artifactory와 함께 작동",
     "jfSub": "Swift Registry는 JFrog를 대체하지 않고 보완합니다. JFrog Swift 가상 저장소를 향한 registries.json과 내부 미러를 향한 mirrors.json을 생성합니다.",
-    "jfRoadmapNote": "JFrog Artifactory 통합은 Enterprise Server 로드맵에 있는 기능으로, 아직 정식 제공되지 않습니다.",
+    "jfRoadmapNote": "JFrog Artifactory 통합은 Enterprise 배포 로드맵에 있는 기능으로, 아직 정식 제공되지 않습니다.",
     "jfDiagram": [
-      { "label": "Xcode / CI", "int": false },
+      { "label": "Xcode / CI", "int": true },
       { "label": "Setup Assistant", "int": true },
       { "label": "JFrog Swift 가상 저장소", "int": true }
     ],
     "jfInternalLabel": "내부",
-    "jfLegend": "잠금 아이콘은 내부 네트워크를 나타냅니다. 그 외 구간은 공용 인터넷을 경유합니다.",
+    "jfLegend": "잠금 아이콘은 내부 네트워크 안의 노드를 나타냅니다.",
     "jfFeatures": [
       "JFrog Swift 저장소용 registries.json 생성",
       "내부 Git 미러용 mirrors.json 생성",

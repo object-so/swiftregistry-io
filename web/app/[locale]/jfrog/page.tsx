@@ -28,7 +28,7 @@ export async function generateMetadata({
   const t = getDictionary(locale);
   return {
     title: `${t.jfrog.jfTitle} — Swift Registry`,
-    description: t.jfrog.jfSub,
+    description: `${t.jfrog.jfRoadmapNote} ${t.jfrog.jfSub}`,
   };
 }
 

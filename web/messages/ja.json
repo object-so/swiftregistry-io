@@ -518,14 +518,14 @@
   "jfrog": {
     "jfTitle": "既存のJFrog Artifactoryと連携",
     "jfSub": "Swift Registry は JFrog を置き換えず補完します。JFrog Swift 仮想リポジトリ向けの registries.json と内部ミラー向けの mirrors.json を生成します。",
-    "jfRoadmapNote": "JFrog Artifactory 連携は Enterprise Server のロードマップ上の機能で、まだ一般提供されていません。",
+    "jfRoadmapNote": "JFrog Artifactory 連携は Enterprise デプロイのロードマップ上の機能で、まだ一般提供されていません。",
     "jfDiagram": [
-      { "label": "Xcode / CI", "int": false },
+      { "label": "Xcode / CI", "int": true },
       { "label": "Setup Assistant", "int": true },
       { "label": "JFrog Swift仮想リポジトリ", "int": true }
     ],
     "jfInternalLabel": "内部",
-    "jfLegend": "鍵アイコンは内部ネットワークを示します。その他の区間は公開インターネットを経由します。",
+    "jfLegend": "鍵アイコンは内部ネットワーク内のノードを示します。",
     "jfFeatures": [
       "JFrog Swiftリポジトリ用 registries.json を生成",
       "内部Gitミラー用 mirrors.json を生成",
