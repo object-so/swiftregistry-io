@@ -150,6 +150,25 @@
       }
     ]
   },
+  "xcode": {
+    "title": "Xcode でレジストリを使う",
+    "sub": "Xcode ワークスペースまたはプロジェクトがレジストリからパッケージを解決するよう構成します。",
+    "steps": [
+      {
+        "title": "プロジェクトを構成",
+        "body": "プロジェクトディレクトリでレジストリ URL とともに setup コマンドを実行します。.xcworkspace または .xcodeproj を検出してレジストリ設定を書き込みます。--dry-run で変更を先にプレビューできます。",
+        "code": "swiftregistry setup xcode --url https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "識別子でパッケージを参照",
+        "body": "レジストリを構成すると、Xcode は scope.name 識別子で参照された依存をレジストリから解決します — Git clone の代わりに不変・チェックサム検証済みのアーティファクト。",
+        "code": "acme.networkkit",
+        "lang": "text"
+      }
+    ],
+    "note": "Package.swift と Xcode プロジェクトが同じディレクトリにある場合は setup xcode を明示的に実行してください — swiftregistry setup（サブコマンドなし）は SwiftPM パッケージを先に構成します。"
+  },
   "migration": {
     "title": "Git 依存関係からの移行",
     "sub": "既存の SwiftPM 依存関係を Git URL からレジストリのパッケージ識別子へ移します。",

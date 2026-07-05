@@ -150,6 +150,25 @@
       }
     ]
   },
+  "xcode": {
+    "title": "Using the registry in Xcode",
+    "sub": "Configure an Xcode workspace or project to resolve packages from the registry.",
+    "steps": [
+      {
+        "title": "Configure the project",
+        "body": "Run the setup command in your project directory with your registry URL. It detects the .xcworkspace or .xcodeproj and writes the registry configuration. Add --dry-run to preview the changes first.",
+        "code": "swiftregistry setup xcode --url https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "Reference packages by identifier",
+        "body": "With the registry configured, Xcode resolves dependencies referenced by their scope.name identifier from the registry — immutable, checksum-verified artifacts instead of Git clones.",
+        "code": "acme.networkkit",
+        "lang": "text"
+      }
+    ],
+    "note": "For a directory that contains both Package.swift and an Xcode project, run setup xcode explicitly — swiftregistry setup (no subcommand) configures the SwiftPM package first."
+  },
   "migration": {
     "title": "Migrating from Git dependencies",
     "sub": "Move existing SwiftPM dependencies from Git URLs to registry package identifiers.",
