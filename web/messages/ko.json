@@ -150,6 +150,25 @@
       }
     ]
   },
+  "xcode": {
+    "title": "Xcode에서 레지스트리 사용",
+    "sub": "Xcode 워크스페이스 또는 프로젝트가 레지스트리에서 패키지를 해석하도록 구성합니다.",
+    "steps": [
+      {
+        "title": "프로젝트 구성",
+        "body": "프로젝트 디렉터리에서 setup 명령을 실행합니다. .xcworkspace 또는 .xcodeproj를 탐지해 레지스트리 설정을 기록합니다. --dry-run으로 변경을 먼저 미리 볼 수 있습니다.",
+        "code": "swiftregistry setup xcode",
+        "lang": "bash"
+      },
+      {
+        "title": "Xcode에서 패키지 추가",
+        "body": "Xcode 15 이상에서 File ▸ Add Package Dependencies를 선택하고 패키지 식별자(scope.name)를 입력합니다 — Git URL이 필요 없습니다.",
+        "code": "acme.networkkit",
+        "lang": "text"
+      }
+    ],
+    "note": "자체 호스팅 레지스트리는 --url, 현재 디렉터리 밖의 프로젝트는 --path를 사용하세요. swiftregistry setup(서브커맨드 없이)은 SwiftPM·Xcode 프로젝트를 자동 탐지합니다."
+  },
   "migration": {
     "title": "Git 의존성에서 마이그레이션",
     "sub": "기존 SwiftPM 의존성을 Git URL에서 레지스트리 패키지 식별자로 옮깁니다.",

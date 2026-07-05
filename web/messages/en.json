@@ -150,6 +150,25 @@
       }
     ]
   },
+  "xcode": {
+    "title": "Using the registry in Xcode",
+    "sub": "Configure an Xcode workspace or project to resolve packages from the registry.",
+    "steps": [
+      {
+        "title": "Configure the project",
+        "body": "Run the setup command in your project directory. It detects the .xcworkspace or .xcodeproj and writes the registry configuration. Add --dry-run to preview the changes first.",
+        "code": "swiftregistry setup xcode",
+        "lang": "bash"
+      },
+      {
+        "title": "Add packages in Xcode",
+        "body": "In Xcode 15 or later, choose File ▸ Add Package Dependencies and enter the package identifier (scope.name) — no Git URL required.",
+        "code": "acme.networkkit",
+        "lang": "text"
+      }
+    ],
+    "note": "Pass --url for a self-hosted registry or --path to target a project outside the current directory. Running swiftregistry setup (no subcommand) auto-detects SwiftPM vs Xcode projects."
+  },
   "migration": {
     "title": "Migrating from Git dependencies",
     "sub": "Move existing SwiftPM dependencies from Git URLs to registry package identifiers.",
