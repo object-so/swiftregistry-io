@@ -162,7 +162,7 @@
       },
       {
         "title": "Swap URLs for package identifiers",
-        "body": "In Package.swift, replace each Git-URL dependency with its registry identifier (scope.name) — for example github.com/acme/networkkit becomes acme.networkkit:",
+        "body": "In Package.swift, replace each Git-URL dependency with its registry identifier (scope.name) — for example github.com/acme/networkkit becomes acme.networkkit (requires swift-tools-version 5.7 or later). Also update any target .product(name:package:) references to the new identifier:",
         "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
@@ -173,7 +173,7 @@
         "lang": "bash"
       }
     ],
-    "note": "For large projects, the swiftregistry CLI (setup · doctor) can generate the registry configuration for you instead of editing each dependency by hand."
+    "note": "The swiftregistry CLI (setup · doctor) generates and validates your registries.json configuration; Package.swift dependency edits stay manual."
   },
   "quickstart": {
     "title": "Quickstart",

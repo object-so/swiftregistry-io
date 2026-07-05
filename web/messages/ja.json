@@ -162,7 +162,7 @@
       },
       {
         "title": "URL をパッケージ識別子に置換",
-        "body": "Package.swift で各 Git URL 依存をレジストリ識別子（scope.name）に置き換えます — 例: github.com/acme/networkkit → acme.networkkit:",
+        "body": "Package.swift で各 Git URL 依存をレジストリ識別子（scope.name）に置き換えます — 例: github.com/acme/networkkit → acme.networkkit（swift-tools-version 5.7 以降が必要）。ターゲットの .product(name:package:) 参照も新しい識別子に更新してください:",
         "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
@@ -173,7 +173,7 @@
         "lang": "bash"
       }
     ],
-    "note": "大規模プロジェクトでは、各依存を手動編集する代わりに swiftregistry CLI（setup · doctor）でレジストリ設定を生成できます。"
+    "note": "swiftregistry CLI（setup · doctor）は registries.json 設定を生成・検証します。Package.swift の依存編集は手動で行います。"
   },
   "quickstart": {
     "title": "クイックスタート",
