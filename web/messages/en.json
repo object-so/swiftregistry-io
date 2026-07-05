@@ -1,7 +1,6 @@
 {
   "wordmark": "Swift Registry",
   "tagline": "Build Swift packages without slow Git clones or direct GitHub access.",
-  "description": "A SwiftPM-compatible package registry and enterprise Swift supply-chain platform.",
   "nav": {
     "products": "Product",
     "packages": "Packages",
@@ -18,11 +17,6 @@
     "theme": "Toggle theme",
     "language": "Select language"
   },
-  "hero": {
-    "eyebrow": "SwiftPM registry",
-    "primary": "Get started",
-    "secondary": "Read the docs"
-  },
   "footer": {
     "tagline": "SwiftPM registry + enterprise supply-chain platform.",
     "copyright": "© 2026 Swift Registry"
@@ -34,20 +28,56 @@
     "region": "Code"
   },
   "home": {
-    "features": [
-      {
-        "title": "Fast dependency resolution",
-        "body": "Fetch only manifests and source archives instead of full Git clones. Resolution gets lighter in CI and local builds."
-      },
-      {
-        "title": "Private supply chain",
-        "body": "Publish and consume internal packages safely with org/scope/token permissions and audit logs. Credentials are stored only as hashes."
-      },
-      {
-        "title": "SwiftPM native",
-        "body": "A faithful implementation of the SE-0292 package registry standard. One line of configuration and your existing workflow just works."
-      }
-    ]
+    "eyebrow": "SWIFTPM PACKAGE REGISTRY",
+    "title1": "Turn Git-clone dependency resolution",
+    "title2": "into immutable, auditable artifacts",
+    "sub": "Swift Registry is a package registry and delivery platform for SwiftPM. Replace slow Git-based dependency resolution with fast, immutable, auditable package artifacts.",
+    "ctaPrimary": "Get started",
+    "ctaSecondary": "Read the docs",
+    "terminalLabel": "Terminal — one-command setup",
+    "terminalDone": "Resolved dependencies from registry",
+    "examplesLabel": "Example public packages",
+    "examples": ["apple.swift-log", "vapor.vapor", "pointfreeco.swift-composable-architecture"],
+    "problemEy": "The problem",
+    "problemTitle": "At scale, Git-based SwiftPM dependencies are slow, mutable, and hard to audit",
+    "p1t": "Slow resolution",
+    "p1d": "Every dependency is a full Git clone. With many packages, CI spends minutes just resolving.",
+    "p2t": "Mutable tags",
+    "p2d": "Git tags can move, be deleted, or rewritten. No guarantee yesterday’s 1.2.0 equals today’s.",
+    "p3t": "No audit trail",
+    "p3d": "No central record of what was published or changed, or by whom. Supply-chain verification is hard.",
+    "solEy": "The solution",
+    "solTitle": "Registry-based immutable source archives",
+    "solSub": "Immutable, checksum-verified releases with access control and CI acceleration.",
+    "s1t": "Immutable releases",
+    "s1d": "Once published, a version never changes. Sealed with a SHA-256 checksum.",
+    "s2t": "CI acceleration",
+    "s2d": "Cached artifact downloads instead of full Git clones speed up resolution in CI.",
+    "s3t": "Access control",
+    "s3d": "Access tokens with read and publish scopes secure your private packages. RBAC and SSO are on the roadmap.",
+    "s4t": "Audit trail",
+    "s4d": "Every publish, token, and permission change is logged. Built for regulated environments.",
+    "howEy": "How it works",
+    "howTitle": "Three lines is all it takes",
+    "h1t": "Set the registry",
+    "h1d": "Register the registry with SwiftPM in a single command.",
+    "h2t": ".package(url:) → .package(id:)",
+    "h2d": "Swap Git URLs for package identifiers.",
+    "h3t": "Resolve & build as usual",
+    "h3d": "SwiftPM handles the rest. Works in Xcode and the CLI.",
+    "howDone": "immutable · checksum verified",
+    "secEy": "Supply-chain security",
+    "secTitle": "Verifiable by default",
+    "sec1t": "Immutable releases",
+    "sec1d": "Published versions can’t be overwritten or moved.",
+    "sec2t": "Checksum verification",
+    "sec2d": "Every artifact is verified with a SHA-256 checksum.",
+    "sec3t": "Hashed credentials",
+    "sec3d": "Tokens are stored only as hashes, never in plaintext.",
+    "sec4t": "Audit log",
+    "sec4d": "Every publish, token, and permission change is recorded.",
+    "ctaTitle": "Adopt it in a single afternoon",
+    "ctaSub": "Start free. No credit card required."
   },
   "pricing": {
     "title": "Pricing",

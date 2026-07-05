@@ -1,7 +1,6 @@
 {
   "wordmark": "Swift Registry",
   "tagline": "느린 Git 클론이나 GitHub 직접 접근 없이 Swift 패키지를 빌드하세요.",
-  "description": "SwiftPM 호환 패키지 레지스트리이자 엔터프라이즈 Swift 패키지 공급망 플랫폼.",
   "nav": {
     "products": "제품",
     "packages": "패키지",
@@ -18,11 +17,6 @@
     "theme": "테마 전환",
     "language": "언어 선택"
   },
-  "hero": {
-    "eyebrow": "SwiftPM 레지스트리",
-    "primary": "시작하기",
-    "secondary": "문서 보기"
-  },
   "footer": {
     "tagline": "SwiftPM 레지스트리 + 엔터프라이즈 공급망 플랫폼.",
     "copyright": "© 2026 Swift Registry"
@@ -34,20 +28,56 @@
     "region": "코드"
   },
   "home": {
-    "features": [
-      {
-        "title": "빠른 의존성 해석",
-        "body": "전체 Git 클론 대신 매니페스트와 소스 아카이브만 내려받습니다. CI와 로컬 빌드의 resolve가 가벼워집니다."
-      },
-      {
-        "title": "비공개 공급망",
-        "body": "조직·스코프·토큰 권한과 감사 로그로 사내 패키지를 안전하게 발행하고 소비합니다. 자격증명은 해시로만 저장됩니다."
-      },
-      {
-        "title": "SwiftPM 네이티브",
-        "body": "SE-0292 표준 패키지 레지스트리 API를 그대로 구현했습니다. 설정 한 줄이면 기존 워크플로가 그대로 동작합니다."
-      }
-    ]
+    "eyebrow": "SWIFTPM 패키지 레지스트리",
+    "title1": "Git clone 기반 의존성 해석을",
+    "title2": "불변·감사 가능한 아티팩트로",
+    "sub": "Swift Registry는 SwiftPM을 위한 패키지 레지스트리 및 전송 플랫폼입니다. 느린 Git 기반 의존성 해석을 빠르고 불변하며 감사 가능한 패키지 아티팩트로 대체하세요.",
+    "ctaPrimary": "시작하기",
+    "ctaSecondary": "문서 보기",
+    "terminalLabel": "터미널 — 명령 한 줄로 설정",
+    "terminalDone": "레지스트리에서 의존성을 해석했습니다",
+    "examplesLabel": "공개 패키지 예시",
+    "examples": ["apple.swift-log", "vapor.vapor", "pointfreeco.swift-composable-architecture"],
+    "problemEy": "문제",
+    "problemTitle": "대규모에서 Git 기반 SwiftPM 의존성은 느리고, 가변적이며, 감사하기 어렵습니다",
+    "p1t": "느린 해석",
+    "p1d": "모든 의존성을 전체 Git clone으로 가져옵니다. 패키지가 많은 CI에서 해석에만 수 분이 걸립니다.",
+    "p2t": "가변 태그",
+    "p2d": "Git 태그는 이동·삭제·재작성될 수 있습니다. 어제의 1.2.0이 오늘의 1.2.0과 같다는 보장이 없습니다.",
+    "p3t": "감사 부재",
+    "p3d": "무엇이 게시·변경되었는지, 누구에 의한 것인지에 대한 중앙 기록이 없습니다. 공급망 검증이 어렵습니다.",
+    "solEy": "해결책",
+    "solTitle": "레지스트리 기반의 불변 소스 아카이브",
+    "solSub": "체크섬으로 검증되며 접근 제어와 CI 가속이 적용된 불변 릴리스.",
+    "s1t": "불변 릴리스",
+    "s1d": "한 번 게시된 버전은 절대 바뀌지 않습니다. SHA-256 체크섬으로 봉인.",
+    "s2t": "CI 가속",
+    "s2d": "clone 대신 캐시된 아티팩트 다운로드로 CI 해석을 가속합니다.",
+    "s3t": "접근 제어",
+    "s3d": "read·publish 스코프 액세스 토큰으로 비공개 패키지를 보호합니다. RBAC·SSO는 로드맵에 있습니다.",
+    "s4t": "감사 추적",
+    "s4d": "모든 게시·토큰·권한 변경을 기록합니다. 규제 환경에 대응.",
+    "howEy": "작동 방식",
+    "howTitle": "세 줄이면 충분합니다",
+    "h1t": "레지스트리 설정",
+    "h1d": "한 번의 명령으로 SwiftPM에 레지스트리를 등록합니다.",
+    "h2t": ".package(url:)를 .package(id:)로",
+    "h2d": "Git URL을 패키지 식별자로 교체합니다.",
+    "h3t": "평소처럼 resolve·build",
+    "h3d": "SwiftPM이 나머지를 처리합니다. Xcode와 CLI 모두 지원.",
+    "howDone": "불변 · 체크섬 검증",
+    "secEy": "공급망 보안",
+    "secTitle": "기본적으로 검증 가능합니다",
+    "sec1t": "불변 릴리스",
+    "sec1d": "게시된 버전은 덮어쓰거나 이동할 수 없습니다.",
+    "sec2t": "체크섬 검증",
+    "sec2d": "모든 아티팩트를 SHA-256 체크섬으로 검증합니다.",
+    "sec3t": "자격증명 해시 저장",
+    "sec3d": "토큰은 평문이 아니라 해시로만 저장됩니다.",
+    "sec4t": "감사 로그",
+    "sec4d": "모든 게시·토큰·권한 변경을 기록합니다.",
+    "ctaTitle": "한 번의 오후면 도입할 수 있습니다",
+    "ctaSub": "무료로 시작하세요. 신용카드가 필요 없습니다."
   },
   "pricing": {
     "title": "가격",
