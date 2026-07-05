@@ -514,5 +514,28 @@
       { "label": "Best for", "cells": ["Small teams", "Regulated", "Secure net", "Large org", "Isolated"] },
       { "label": "Starting price", "cells": ["$0", "Contact", "Contact", "Contact", "Contact"] }
     ]
+  },
+  "jfrog": {
+    "jfTitle": "Works with your existing JFrog Artifactory",
+    "jfSub": "Swift Registry complements JFrog rather than replacing it. It generates registries.json for your JFrog Swift virtual repo and mirrors.json for internal mirrors.",
+    "jfRoadmapNote": "JFrog Artifactory integration is on the roadmap for Enterprise deployments — not yet generally available.",
+    "jfDiagram": [
+      { "label": "Xcode / CI", "int": true },
+      { "label": "Setup Assistant", "int": true },
+      { "label": "JFrog Swift virtual repo", "int": true }
+    ],
+    "jfInternalLabel": "Internal",
+    "jfLegend": "The lock icon marks nodes inside your internal network.",
+    "jfFeatures": [
+      "Generate registries.json for the JFrog Swift repository",
+      "Generate mirrors.json for internal Git mirrors",
+      "Sync package metadata",
+      "Import approved public packages",
+      "Validate no GitHub access",
+      "Publish private packages into Artifactory"
+    ],
+    "jfCmdTitle": "Setup command",
+    "jfCmdNote": "Illustrative only — this JFrog-backed setup flow is planned and not yet available.",
+    "jfCta": "Configure JFrog-backed registry"
   }
 }
