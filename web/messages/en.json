@@ -150,6 +150,29 @@
       }
     ]
   },
+  "basics": {
+    "title": "What is a package registry?",
+    "sub": "How SwiftPM package registries work, and why they beat Git-based dependency resolution.",
+    "sections": [
+      {
+        "title": "A standard, not a fork",
+        "body": "A Swift package registry implements SE-0292 — the official SwiftPM standard for downloading packages over an HTTP API instead of cloning Git repositories. Swift Registry is a hosted implementation of that standard."
+      },
+      {
+        "title": "Immutable, verifiable releases",
+        "body": "Each published version is a sealed source archive with a SHA-256 checksum. Once published, a version never changes — so yesterday's 1.2.0 is byte-for-byte today's 1.2.0."
+      },
+      {
+        "title": "Package identifiers",
+        "body": "Instead of a Git URL, each package has a scope.name identifier (for example acme.networkkit). SwiftPM resolves that identifier to a versioned artifact from the registry."
+      },
+      {
+        "title": "Faster, auditable resolution",
+        "body": "Resolving downloads cached artifacts instead of performing full Git clones, and every publish is recorded — useful for CI speed and supply-chain review."
+      }
+    ],
+    "note": "Ready to try it? The quickstart walks you through your first resolve in a few commands."
+  },
   "xcode": {
     "title": "Using the registry in Xcode",
     "sub": "Configure an Xcode workspace or project to resolve packages from the registry.",
