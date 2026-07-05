@@ -58,14 +58,6 @@ export default async function StatusPage({
       : s.overall === "degraded"
         ? t.status.degraded
         : t.status.down;
-  // 과거 인시던트 요약은 가동률 바와 동일한 history에서 파생한다(가공 인시던트 서사 없이,
-  // 저하/장애 일수만 정직하게 표기 — 바와 정합). 전부 정상일 때만 "인시던트 없음".
-  const hadIncidents = counts.degraded + counts.down > 0;
-  const incidentText = hadIncidents
-    ? t.status.incidentSummary
-        .replace("{deg}", String(counts.degraded))
-        .replace("{down}", String(counts.down))
-    : t.status.noIncidents;
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-16 sm:py-20">
@@ -147,19 +139,18 @@ export default async function StatusPage({
         ))}
       </ul>
 
-      {/* 과거 인시던트 — 모니터링 백엔드 연동(#222) 전까지 실제 인시던트가 없으므로 정직한 빈 상태.
-          가공 인시던트/무동작 링크(디자인의 clickable 인시던트→incidentDetail은 미존재 라우트)를 만들지 않는다. */}
+      {/* 과거 인시던트 — 모니터링 백엔드(#222) 전까지 실제 인시던트 리포트가 없어 빈 상태를 강제한다.
+          mock 가동률 바(시각 톤용 저하/장애일)에서 인시던트를 파생하면 가공 이력이 되므로 하지 않는다(Codex R2).
+          디자인의 clickable 인시던트→incidentDetail도 미존재 라우트(dead link)라 채택하지 않는다. */}
       <h2 className="mt-10 text-sm font-semibold text-ink-2">
         {t.status.pastIncidents}
       </h2>
       <div className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-surface px-5 py-4">
         <span
           aria-hidden="true"
-          className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-            hadIncidents ? "bg-warning" : "bg-success"
-          }`}
+          className="h-2.5 w-2.5 shrink-0 rounded-full bg-success"
         />
-        <span className="text-sm text-ink-2">{incidentText}</span>
+        <span className="text-sm text-ink-2">{t.status.noIncidents}</span>
       </div>
     </main>
   );

@@ -168,8 +168,7 @@
     },
     "barSummary": "{uptime} — 正常 {op}日、低下 {deg}日、障害 {down}日",
     "pastIncidents": "過去のインシデント",
-    "noIncidents": "過去90日間に報告されたインシデントはありません。",
-    "incidentSummary": "過去90日間に低下 {deg}日・障害 {down}日がありました。"
+    "noIncidents": "報告されたインシデントはありません。"
   },
   "packages": {
     "title": "パッケージ",

@@ -168,8 +168,7 @@
     },
     "barSummary": "{uptime} — 정상 {op}일, 저하 {deg}일, 장애 {down}일",
     "pastIncidents": "과거 인시던트",
-    "noIncidents": "지난 90일간 보고된 인시던트가 없습니다.",
-    "incidentSummary": "지난 90일간 저하 {deg}일 · 장애 {down}일이 있었습니다."
+    "noIncidents": "보고된 인시던트가 없습니다."
   },
   "packages": {
     "title": "패키지",
