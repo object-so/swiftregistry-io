@@ -1,10 +1,16 @@
-import Link from "next/link";
-import { getDictionary, defaultLocale } from "@/lib/i18n";
+"use client";
 
-// Next.js not-found 경계는 params(locale)를 받지 못하므로 기본 로케일 사전으로 렌더한다.
-// Claude Design error 화면 재현: 중앙 정렬 + 큰 mono 코드 + 제목·본문 + 홈·상태 링크.
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { getDictionary, defaultLocale, isLocale } from "@/lib/i18n";
+
+// Next.js not-found 경계는 params(locale)를 받지 못하므로, 현재 경로의 첫 세그먼트로 로케일을
+// 판별해 요청 로케일 그대로 404를 렌더한다(주변 헤더/푸터 셸의 로케일과 일치 — Codex #253).
 export default function NotFound() {
-  const t = getDictionary(defaultLocale).error;
+  const pathname = usePathname();
+  const seg = pathname?.split("/")[1];
+  const locale = isLocale(seg) ? seg : defaultLocale;
+  const t = getDictionary(locale).error;
 
   return (
     <main className="mx-auto grid min-h-[70vh] max-w-lg place-items-center px-6 py-12">
@@ -19,13 +25,13 @@ export default function NotFound() {
         <p className="mt-3 text-md leading-relaxed text-ink-2">{t.body}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2.5">
           <Link
-            href={`/${defaultLocale}`}
+            href={`/${locale}`}
             className="rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
           >
             {t.home}
           </Link>
           <Link
-            href={`/${defaultLocale}/status`}
+            href={`/${locale}/status`}
             className="rounded-lg border border-line px-5 py-2.5 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
           >
             {t.status}
