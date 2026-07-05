@@ -150,6 +150,7 @@
       }
     ]
   },
+  "docsLabel": "Documentation",
   "basics": {
     "title": "What is a package registry?",
     "sub": "How SwiftPM package registries work, and why they beat Git-based dependency resolution.",
