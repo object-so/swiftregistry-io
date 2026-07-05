@@ -212,6 +212,13 @@
     "next": "Next",
     "page": "Page"
   },
+  "error": {
+    "code": "404",
+    "title": "Page not found",
+    "body": "The page you requested doesn't exist or has moved.",
+    "home": "Go home",
+    "status": "System status"
+  },
   "package": {
     "releases": "Releases",
     "verified": "Every release is immutable and SHA-256 checksum-verified.",
