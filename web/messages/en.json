@@ -151,6 +151,29 @@
     ]
   },
   "docsLabel": "Documentation",
+  "troubleshooting": {
+    "title": "Troubleshooting",
+    "sub": "Common issues when adopting the registry, and how to resolve them.",
+    "sections": [
+      {
+        "title": "Authentication still fails after logging in (macOS)",
+        "body": "On macOS, SwiftPM may prefer a Keychain entry over netrc. If requests stay unauthenticated after swiftregistry login, clear the stale Keychain item for the registry host, or configure SwiftPM to use netrc."
+      },
+      {
+        "title": "'.package(id:) is unavailable'",
+        "body": "Registry dependencies require swift-tools-version 5.7 or later. Bump the version at the top of Package.swift."
+      },
+      {
+        "title": "SwiftPM refuses an http registry",
+        "body": "SwiftPM blocks plaintext http by default. Use an https registry URL. For local testing only, SwiftPM accepts --allow-insecure-http."
+      },
+      {
+        "title": "No Package.resolved after resolving",
+        "body": "A package with no dependencies does not produce a Package.resolved file — that is expected, not an error."
+      }
+    ],
+    "note": "Still stuck? swiftregistry doctor diagnoses your registry configuration read-only, and analyze inspects a resolved dependency graph."
+  },
   "ci": {
     "title": "Continuous integration",
     "sub": "Resolve packages from the registry in CI — faster builds and no Git clones.",
