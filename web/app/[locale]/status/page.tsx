@@ -58,6 +58,14 @@ export default async function StatusPage({
       : s.overall === "degraded"
         ? t.status.degraded
         : t.status.down;
+  // 과거 인시던트 요약은 가동률 바와 동일한 history에서 파생한다(가공 인시던트 서사 없이,
+  // 저하/장애 일수만 정직하게 표기 — 바와 정합). 전부 정상일 때만 "인시던트 없음".
+  const hadIncidents = counts.degraded + counts.down > 0;
+  const incidentText = hadIncidents
+    ? t.status.incidentSummary
+        .replace("{deg}", String(counts.degraded))
+        .replace("{down}", String(counts.down))
+    : t.status.noIncidents;
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-16 sm:py-20">
@@ -82,7 +90,7 @@ export default async function StatusPage({
           <span
             aria-hidden="true"
             className={`h-3 w-3 shrink-0 rounded-full ${BAR_CLASS[s.overall]} ${
-              s.overall === "operational" ? "animate-pulse" : ""
+              s.overall === "operational" ? "motion-safe:animate-pulse" : ""
             }`}
           />
           <span className="text-md font-semibold text-ink">{bannerText}</span>
@@ -145,19 +153,13 @@ export default async function StatusPage({
         {t.status.pastIncidents}
       </h2>
       <div className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-surface px-5 py-4">
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
+        <span
           aria-hidden="true"
-          className="shrink-0 text-success"
-        >
-          <path d="M20 6 9 17l-5-5" />
-        </svg>
-        <span className="text-sm text-ink-2">{t.status.noIncidents}</span>
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+            hadIncidents ? "bg-warning" : "bg-success"
+          }`}
+        />
+        <span className="text-sm text-ink-2">{incidentText}</span>
       </div>
     </main>
   );

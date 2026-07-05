@@ -168,7 +168,8 @@
     },
     "barSummary": "{uptime} — {op} days operational, {deg} degraded, {down} down",
     "pastIncidents": "Past incidents",
-    "noIncidents": "No incidents reported in the last 90 days."
+    "noIncidents": "No incidents reported in the last 90 days.",
+    "incidentSummary": "Degraded on {deg} day(s), down on {down} day(s) in the last 90 days."
   },
   "packages": {
     "title": "Packages",

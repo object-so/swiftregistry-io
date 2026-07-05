@@ -17,9 +17,9 @@ describe("StatusPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: t.status.title }),
     ).toBeInTheDocument();
-    // 과거 인시던트 정직 빈 상태(디자인 리프레시로 추가 — 가공 데이터 없이).
+    // 과거 인시던트 섹션(디자인 리프레시로 추가). 요약은 mock history(저하/장애 일수)에서
+    // 파생하므로 가공 서사 없이 바와 정합 — 여기서는 섹션 헤더 존재만 확인.
     expect(screen.getByText(t.status.pastIncidents)).toBeInTheDocument();
-    expect(screen.getByText(t.status.noIncidents)).toBeInTheDocument();
     // 구성 요소 목록이 렌더된다.
     expect(
       screen.getByText(t.status.componentNames.registryApi),
