@@ -18,6 +18,7 @@ export default async function DocsLayout({
     { href: `/${locale}/docs/quickstart`, label: t.quickstart.title },
     { href: `/${locale}/docs/migration`, label: t.migration.title },
     { href: `/${locale}/docs/xcode`, label: t.xcode.title },
+    { href: `/${locale}/docs/ci`, label: t.ci.title },
   ];
 
   return (

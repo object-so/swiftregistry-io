@@ -151,6 +151,31 @@
     ]
   },
   "docsLabel": "ドキュメント",
+  "ci": {
+    "title": "継続的インテグレーション(CI)",
+    "sub": "CI でレジストリからパッケージを解決します — より速いビルドと Git clone の排除。",
+    "steps": [
+      {
+        "title": "レジストリを登録",
+        "body": "解決の前に SwiftPM がレジストリを指すステップを追加します。",
+        "code": "swift package-registry set https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "非公開パッケージの認証",
+        "body": "CI シークレットのレジストリトークンを stdin から読み込みます。netrc（0600）に保存され、出力されません — 公開パッケージはこのステップを省略します。",
+        "code": "printf '%s' \"$SWIFTREGISTRY_TOKEN\" | swiftregistry login --token-stdin",
+        "lang": "bash"
+      },
+      {
+        "title": "解決",
+        "body": "通常どおり解決します。SwiftPM は Git clone の代わりにレジストリからキャッシュ済み・チェックサム検証済みのアーティファクトを取得します。",
+        "code": "swift package resolve",
+        "lang": "bash"
+      }
+    ],
+    "note": "トークンはコマンド引数ではなく stdin（または SWIFTREGISTRY_TOKEN）で渡し、CI ログやプロセス一覧に露出しないようにします。"
+  },
   "basics": {
     "title": "パッケージレジストリとは？",
     "sub": "SwiftPM パッケージレジストリの仕組みと、Git ベースの依存解決より優れている理由。",

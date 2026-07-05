@@ -151,6 +151,31 @@
     ]
   },
   "docsLabel": "Documentation",
+  "ci": {
+    "title": "Continuous integration",
+    "sub": "Resolve packages from the registry in CI — faster builds and no Git clones.",
+    "steps": [
+      {
+        "title": "Register the registry",
+        "body": "Add a step that points SwiftPM at the registry before resolving.",
+        "code": "swift package-registry set https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "Authenticate for private packages",
+        "body": "Read a registry token from a CI secret through stdin. It is stored in netrc (0600) and never printed — public packages skip this step.",
+        "code": "printf '%s' \"$SWIFTREGISTRY_TOKEN\" | swiftregistry login --token-stdin",
+        "lang": "bash"
+      },
+      {
+        "title": "Resolve",
+        "body": "Resolve as usual. SwiftPM downloads cached, checksum-verified artifacts from the registry instead of cloning Git repositories.",
+        "code": "swift package resolve",
+        "lang": "bash"
+      }
+    ],
+    "note": "Pass the token through stdin (or SWIFTREGISTRY_TOKEN), never as a command argument, so it never appears in CI logs or the process list."
+  },
   "basics": {
     "title": "What is a package registry?",
     "sub": "How SwiftPM package registries work, and why they beat Git-based dependency resolution.",
