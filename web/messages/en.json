@@ -214,6 +214,7 @@
   },
   "package": {
     "releases": "Releases",
+    "verified": "Every release is immutable and SHA-256 checksum-verified.",
     "install": "Install",
     "installDesc": "Register the registry and add the dependency to use this package.",
     "published": "Published",
