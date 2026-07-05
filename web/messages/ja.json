@@ -151,6 +151,25 @@
     ]
   },
   "docsLabel": "ドキュメント",
+  "setup": {
+    "title": "セットアップアシスタント",
+    "sub": "コマンド1つでどんなプロジェクトもレジストリ用に構成します。",
+    "steps": [
+      {
+        "title": "プロジェクトを自動構成",
+        "body": "レジストリ URL とともに setup を実行します。ディレクトリが SwiftPM パッケージか Xcode プロジェクトかを検出し、適切な設定を書き込みます。--dry-run で先にプレビューできます。",
+        "code": "swiftregistry setup --url https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "または特定の種類を指定",
+        "body": "特定のプロジェクト種類には setup package または setup xcode を使います — 1つのディレクトリに Package.swift と Xcode プロジェクトが両方ある場合、自動検出は SwiftPM パッケージを先に構成するため明示が必要です。",
+        "code": "swiftregistry setup xcode --url https://registry.swiftregistry.io",
+        "lang": "bash"
+      }
+    ],
+    "note": "その後 swiftregistry doctor で設定を読み取り専用で検証してください。"
+  },
   "api": {
     "title": "レジストリ HTTP API",
     "sub": "レジストリは SwiftPM レジストリ標準（SE-0292）を実装します。SwiftPM やツールが呼び出すエンドポイントです。",

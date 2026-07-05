@@ -48,12 +48,20 @@ export default async function ApiPage({
 
       <p className="mt-8 text-sm leading-relaxed text-ink-2">{t.api.note}</p>
 
-      <Link
-        href={`/${locale}/docs/troubleshooting`}
-        className="mt-8 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-ink hover:underline"
-      >
-        ← {t.troubleshooting.title}
-      </Link>
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 text-sm font-semibold">
+        <Link
+          href={`/${locale}/docs/troubleshooting`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          ← {t.troubleshooting.title}
+        </Link>
+        <Link
+          href={`/${locale}/docs/setup`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          {t.setup.title} →
+        </Link>
+      </div>
     </main>
   );
 }
