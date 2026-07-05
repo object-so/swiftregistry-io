@@ -151,6 +151,29 @@
     ]
   },
   "docsLabel": "ドキュメント",
+  "troubleshooting": {
+    "title": "トラブルシューティング",
+    "sub": "レジストリ導入時によくある問題と解決方法。",
+    "sections": [
+      {
+        "title": "ログイン後も認証に失敗する (macOS)",
+        "body": "macOS では SwiftPM が netrc より Keychain のエントリを優先することがあります。swiftregistry login 後も認証されない場合は、レジストリホストの古い Keychain 項目を削除するか、SwiftPM が netrc を使うよう構成してください。"
+      },
+      {
+        "title": "'.package(id:) is unavailable' エラー",
+        "body": "レジストリ依存は swift-tools-version 5.7 以降が必要です。Package.swift 冒頭のバージョンを上げてください。"
+      },
+      {
+        "title": "SwiftPM が http レジストリを拒否する",
+        "body": "SwiftPM は既定で平文 http をブロックします。https のレジストリ URL を使ってください。ローカルテストに限り SwiftPM は --allow-insecure-http を許可します。"
+      },
+      {
+        "title": "解決後に Package.resolved がない",
+        "body": "依存のないパッケージは Package.resolved を生成しません — エラーではなく正常です。"
+      }
+    ],
+    "note": "それでも解決しない場合、swiftregistry doctor がレジストリ設定を読み取り専用で診断し、analyze が解決済みの依存グラフを点検します。"
+  },
   "ci": {
     "title": "継続的インテグレーション(CI)",
     "sub": "CI でレジストリからパッケージを解決します — より速いビルドと Git clone の排除。",
