@@ -166,7 +166,9 @@
       "publish": "公開パイプライン",
       "web": "ウェブ・ダッシュボード"
     },
-    "barSummary": "{uptime} — 正常 {op}日、低下 {deg}日、障害 {down}日"
+    "barSummary": "{uptime} — 正常 {op}日、低下 {deg}日、障害 {down}日",
+    "pastIncidents": "過去のインシデント",
+    "noIncidents": "報告されたインシデントはありません。"
   },
   "packages": {
     "title": "パッケージ",

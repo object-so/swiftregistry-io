@@ -17,6 +17,13 @@ const BAR_CLASS: Record<StatusLevel, string> = {
   down: "bg-error",
 };
 
+// 종합 상태 배너 배경 — 색은 강조일 뿐, 상태는 배너 문구로도 전달한다(WCAG 1.4.1).
+const BANNER_STYLE: Record<StatusLevel, string> = {
+  operational: "border-success/30 bg-success/10",
+  degraded: "border-warning/30 bg-warning/10",
+  down: "border-error/30 bg-error/10",
+};
+
 export async function generateMetadata({
   params,
 }: {
@@ -67,15 +74,20 @@ export default async function StatusPage({
         </a>
       </div>
 
-      {/* 종합 상태 배너 */}
-      <div className="mt-8 flex items-center justify-between gap-4 rounded-lg border border-line bg-surface px-5 py-4">
+      {/* 종합 상태 배너 — 상태는 배너 문구(bannerText)로 전달하고, 점은 색 강조(aria-hidden). */}
+      <div
+        className={`mt-8 flex items-center justify-between gap-4 rounded-xl border px-5 py-4 ${BANNER_STYLE[s.overall]}`}
+      >
         <span className="flex items-center gap-3">
-          <Badge status={BADGE_STATUS[s.overall]}>
-            {t.status.level[s.overall]}
-          </Badge>
+          <span
+            aria-hidden="true"
+            className={`h-3 w-3 shrink-0 rounded-full ${BAR_CLASS[s.overall]} ${
+              s.overall === "operational" ? "motion-safe:animate-pulse" : ""
+            }`}
+          />
           <span className="text-md font-semibold text-ink">{bannerText}</span>
         </span>
-        <span className="text-md font-bold tabular-nums text-success">
+        <span className="font-mono text-md font-bold tabular-nums text-success">
           {s.uptime90d}
         </span>
       </div>
@@ -126,6 +138,20 @@ export default async function StatusPage({
           </li>
         ))}
       </ul>
+
+      {/* 과거 인시던트 — 모니터링 백엔드(#222) 전까지 실제 인시던트 리포트가 없어 빈 상태를 강제한다.
+          mock 가동률 바(시각 톤용 저하/장애일)에서 인시던트를 파생하면 가공 이력이 되므로 하지 않는다(Codex R2).
+          디자인의 clickable 인시던트→incidentDetail도 미존재 라우트(dead link)라 채택하지 않는다. */}
+      <h2 className="mt-10 text-sm font-semibold text-ink-2">
+        {t.status.pastIncidents}
+      </h2>
+      <div className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-surface px-5 py-4">
+        <span
+          aria-hidden="true"
+          className="h-2.5 w-2.5 shrink-0 rounded-full bg-success"
+        />
+        <span className="text-sm text-ink-2">{t.status.noIncidents}</span>
+      </div>
     </main>
   );
 }
