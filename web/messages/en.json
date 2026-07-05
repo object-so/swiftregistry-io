@@ -54,7 +54,7 @@
     "s2t": "CI acceleration",
     "s2d": "Cached artifact downloads instead of full Git clones speed up resolution in CI.",
     "s3t": "Access control",
-    "s3d": "Per-scope tokens deliver private packages safely. RBAC and SSO are on the roadmap.",
+    "s3d": "Access tokens with read and publish scopes secure your private packages. RBAC and SSO are on the roadmap.",
     "s4t": "Audit trail",
     "s4d": "Every publish, token, and permission change is logged. Built for regulated environments.",
     "howEy": "How it works",

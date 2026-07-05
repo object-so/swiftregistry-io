@@ -233,11 +233,17 @@ export default async function LandingPage({
               Package.swift
             </div>
             <div className="overflow-x-auto px-4 py-4 font-mono text-xs leading-loose">
-              <div className="whitespace-nowrap text-ink-3 line-through">
+              <div
+                aria-hidden="true"
+                className="whitespace-nowrap text-ink-3 line-through"
+              >
                 .package(url: &quot;https://github.com/mycompany/design-system.git&quot;,
                 from: &quot;1.2.0&quot;)
               </div>
-              <div className="mt-1 whitespace-nowrap text-ink-2">
+              <div
+                aria-hidden="true"
+                className="mt-1 whitespace-nowrap text-ink-2"
+              >
                 .package(id: &quot;mycompany.design-system&quot;, from:
                 &quot;1.2.0&quot;)
               </div>
