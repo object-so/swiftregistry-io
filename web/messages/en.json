@@ -160,9 +160,9 @@
       { "title": "GET /{scope}/{name}/{version}/Package.swift", "body": "Fetch the package manifest. (§4.3)" },
       { "title": "GET /{scope}/{name}/{version}.zip", "body": "Download the immutable source archive (Content-Type: application/zip). (§4.4)" },
       { "title": "GET /identifiers?url={repository-url}", "body": "Look up package identifiers for a source-control URL. (§4.5)" },
-      { "title": "PUT /{scope}/{name}/{version}", "body": "Publish a release by uploading a multipart/form-data body with a source-archive part. Requires a token. (§4.6)" }
+      { "title": "PUT /{scope}/{name}/{version}", "body": "Publish a release by uploading a multipart/form-data body with a source-archive part. Requires a token. (SE-0391)" }
     ],
-    "note": "Responses follow the SE-0292 media types; errors use problem+json (RFC 7807). Private packages require a token via netrc — see the CI guide."
+    "note": "Responses follow the SE-0292 media types; errors are generally problem+json (RFC 7807). Authenticate direct API calls with an Authorization: Bearer token."
   },
   "troubleshooting": {
     "title": "Troubleshooting",

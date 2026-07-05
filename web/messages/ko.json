@@ -160,9 +160,9 @@
       { "title": "GET /{scope}/{name}/{version}/Package.swift", "body": "패키지 매니페스트. (§4.3)" },
       { "title": "GET /{scope}/{name}/{version}.zip", "body": "불변 소스 아카이브 다운로드(Content-Type: application/zip). (§4.4)" },
       { "title": "GET /identifiers?url={repository-url}", "body": "소스 컨트롤 URL로 패키지 식별자 역조회. (§4.5)" },
-      { "title": "PUT /{scope}/{name}/{version}", "body": "multipart/form-data 본문에 source-archive 파트를 담아 릴리스를 게시. 토큰 필요. (§4.6)" }
+      { "title": "PUT /{scope}/{name}/{version}", "body": "multipart/form-data 본문에 source-archive 파트를 담아 릴리스를 게시. 토큰 필요. (SE-0391)" }
     ],
-    "note": "응답은 SE-0292 미디어 타입을 따르고, 오류는 problem+json(RFC 7807)입니다. 비공개 패키지는 netrc 토큰이 필요합니다 — CI 가이드를 참조하세요."
+    "note": "응답은 SE-0292 미디어 타입을 따르고, 오류는 대체로 problem+json(RFC 7807)입니다. API를 직접 호출할 때는 Authorization: Bearer 토큰으로 인증하세요."
   },
   "troubleshooting": {
     "title": "문제 해결",
