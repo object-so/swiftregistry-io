@@ -151,6 +151,25 @@
     ]
   },
   "docsLabel": "Documentation",
+  "setup": {
+    "title": "Setup assistant",
+    "sub": "Configure any project for the registry with a single command.",
+    "steps": [
+      {
+        "title": "Auto-configure the project",
+        "body": "Run setup with your registry URL. It detects whether the directory is a SwiftPM package or an Xcode project and writes the right configuration. Add --dry-run to preview first.",
+        "code": "swiftregistry setup --url https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "Or target a specific type",
+        "body": "Use setup package or setup xcode for a specific project type — also required when a directory contains both Package.swift and an Xcode project, since auto-detect configures the SwiftPM package first.",
+        "code": "swiftregistry setup xcode --url https://registry.swiftregistry.io",
+        "lang": "bash"
+      }
+    ],
+    "note": "Run swiftregistry doctor afterward to verify the configuration read-only."
+  },
   "api": {
     "title": "Registry HTTP API",
     "sub": "The registry implements the SwiftPM registry standard (SE-0292). These are the endpoints SwiftPM and your tools call.",
