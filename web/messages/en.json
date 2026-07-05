@@ -166,7 +166,9 @@
       "publish": "Publish pipeline",
       "web": "Web & dashboard"
     },
-    "barSummary": "{uptime} — {op} days operational, {deg} degraded, {down} down"
+    "barSummary": "{uptime} — {op} days operational, {deg} degraded, {down} down",
+    "pastIncidents": "Past incidents",
+    "noIncidents": "No incidents reported in the last 90 days."
   },
   "packages": {
     "title": "Packages",

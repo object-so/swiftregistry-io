@@ -17,6 +17,13 @@ const BAR_CLASS: Record<StatusLevel, string> = {
   down: "bg-error",
 };
 
+// 종합 상태 배너 배경 — 색은 강조일 뿐, 상태는 배너 문구로도 전달한다(WCAG 1.4.1).
+const BANNER_STYLE: Record<StatusLevel, string> = {
+  operational: "border-success/30 bg-success/10",
+  degraded: "border-warning/30 bg-warning/10",
+  down: "border-error/30 bg-error/10",
+};
+
 export async function generateMetadata({
   params,
 }: {
@@ -67,15 +74,20 @@ export default async function StatusPage({
         </a>
       </div>
 
-      {/* 종합 상태 배너 */}
-      <div className="mt-8 flex items-center justify-between gap-4 rounded-lg border border-line bg-surface px-5 py-4">
+      {/* 종합 상태 배너 — 상태는 배너 문구(bannerText)로 전달하고, 점은 색 강조(aria-hidden). */}
+      <div
+        className={`mt-8 flex items-center justify-between gap-4 rounded-xl border px-5 py-4 ${BANNER_STYLE[s.overall]}`}
+      >
         <span className="flex items-center gap-3">
-          <Badge status={BADGE_STATUS[s.overall]}>
-            {t.status.level[s.overall]}
-          </Badge>
+          <span
+            aria-hidden="true"
+            className={`h-3 w-3 shrink-0 rounded-full ${BAR_CLASS[s.overall]} ${
+              s.overall === "operational" ? "animate-pulse" : ""
+            }`}
+          />
           <span className="text-md font-semibold text-ink">{bannerText}</span>
         </span>
-        <span className="text-md font-bold tabular-nums text-success">
+        <span className="font-mono text-md font-bold tabular-nums text-success">
           {s.uptime90d}
         </span>
       </div>
@@ -126,6 +138,27 @@ export default async function StatusPage({
           </li>
         ))}
       </ul>
+
+      {/* 과거 인시던트 — 모니터링 백엔드 연동(#222) 전까지 실제 인시던트가 없으므로 정직한 빈 상태.
+          가공 인시던트/무동작 링크(디자인의 clickable 인시던트→incidentDetail은 미존재 라우트)를 만들지 않는다. */}
+      <h2 className="mt-10 text-sm font-semibold text-ink-2">
+        {t.status.pastIncidents}
+      </h2>
+      <div className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-surface px-5 py-4">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          aria-hidden="true"
+          className="shrink-0 text-success"
+        >
+          <path d="M20 6 9 17l-5-5" />
+        </svg>
+        <span className="text-sm text-ink-2">{t.status.noIncidents}</span>
+      </div>
     </main>
   );
 }

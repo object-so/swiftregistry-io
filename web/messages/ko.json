@@ -166,7 +166,9 @@
       "publish": "발행 파이프라인",
       "web": "웹·대시보드"
     },
-    "barSummary": "{uptime} — 정상 {op}일, 저하 {deg}일, 장애 {down}일"
+    "barSummary": "{uptime} — 정상 {op}일, 저하 {deg}일, 장애 {down}일",
+    "pastIncidents": "과거 인시던트",
+    "noIncidents": "지난 90일간 보고된 인시던트가 없습니다."
   },
   "packages": {
     "title": "패키지",
