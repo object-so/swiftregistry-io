@@ -60,12 +60,20 @@ export default async function XcodePage({
         {t.xcode.note}
       </p>
 
-      <Link
-        href={`/${locale}/docs/migration`}
-        className="mt-8 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-ink hover:underline"
-      >
-        ← {t.migration.title}
-      </Link>
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 text-sm font-semibold">
+        <Link
+          href={`/${locale}/docs/migration`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          ← {t.migration.title}
+        </Link>
+        <Link
+          href={`/${locale}/docs/ci`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          {t.ci.title} →
+        </Link>
+      </div>
     </main>
   );
 }

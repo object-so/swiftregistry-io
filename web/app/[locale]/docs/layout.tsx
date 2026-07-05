@@ -20,6 +20,7 @@ export default async function DocsLayout({
     { href: `/${locale}/docs/xcode`, label: t.xcode.title },
     { href: `/${locale}/docs/ci`, label: t.ci.title },
     { href: `/${locale}/docs/troubleshooting`, label: t.troubleshooting.title },
+    { href: `/${locale}/docs/api`, label: t.api.title },
   ];
 
   return (

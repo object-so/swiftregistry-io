@@ -60,12 +60,20 @@ export default async function CiPage({
         {t.ci.note}
       </p>
 
-      <Link
-        href={`/${locale}/docs/xcode`}
-        className="mt-8 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-ink hover:underline"
-      >
-        ← {t.xcode.title}
-      </Link>
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 text-sm font-semibold">
+        <Link
+          href={`/${locale}/docs/xcode`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          ← {t.xcode.title}
+        </Link>
+        <Link
+          href={`/${locale}/docs/troubleshooting`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          {t.troubleshooting.title} →
+        </Link>
+      </div>
     </main>
   );
 }

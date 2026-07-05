@@ -151,6 +151,19 @@
     ]
   },
   "docsLabel": "Documentation",
+  "api": {
+    "title": "Registry HTTP API",
+    "sub": "The registry implements the SwiftPM registry standard (SE-0292). These are the endpoints SwiftPM and your tools call.",
+    "sections": [
+      { "title": "GET /{scope}/{name}", "body": "List a package's releases. (SE-0292 §4.1)" },
+      { "title": "GET /{scope}/{name}/{version}", "body": "Fetch metadata for a specific release. (§4.2)" },
+      { "title": "GET /{scope}/{name}/{version}/Package.swift", "body": "Fetch the package manifest. (§4.3)" },
+      { "title": "GET /{scope}/{name}/{version}.zip", "body": "Download the immutable source archive (Content-Type: application/zip). (§4.4)" },
+      { "title": "GET /identifiers?url={repository-url}", "body": "Look up package identifiers for a source-control URL. (§4.5)" },
+      { "title": "PUT /{scope}/{name}/{version}", "body": "Publish a release by uploading a multipart/form-data body with a source-archive part. Requires a token. (SE-0391)" }
+    ],
+    "note": "Responses follow the SE-0292 media types; errors are generally problem+json (RFC 7807). Authenticate direct API calls with an Authorization: Bearer token."
+  },
   "troubleshooting": {
     "title": "Troubleshooting",
     "sub": "Common issues when adopting the registry, and how to resolve them.",

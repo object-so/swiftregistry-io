@@ -151,6 +151,19 @@
     ]
   },
   "docsLabel": "문서",
+  "api": {
+    "title": "레지스트리 HTTP API",
+    "sub": "레지스트리는 SwiftPM 레지스트리 표준(SE-0292)을 구현합니다. SwiftPM과 도구가 호출하는 엔드포인트입니다.",
+    "sections": [
+      { "title": "GET /{scope}/{name}", "body": "패키지의 릴리스 목록. (SE-0292 §4.1)" },
+      { "title": "GET /{scope}/{name}/{version}", "body": "특정 릴리스의 메타데이터. (§4.2)" },
+      { "title": "GET /{scope}/{name}/{version}/Package.swift", "body": "패키지 매니페스트. (§4.3)" },
+      { "title": "GET /{scope}/{name}/{version}.zip", "body": "불변 소스 아카이브 다운로드(Content-Type: application/zip). (§4.4)" },
+      { "title": "GET /identifiers?url={repository-url}", "body": "소스 컨트롤 URL로 패키지 식별자 역조회. (§4.5)" },
+      { "title": "PUT /{scope}/{name}/{version}", "body": "multipart/form-data 본문에 source-archive 파트를 담아 릴리스를 게시. 토큰 필요. (SE-0391)" }
+    ],
+    "note": "응답은 SE-0292 미디어 타입을 따르고, 오류는 대체로 problem+json(RFC 7807)입니다. API를 직접 호출할 때는 Authorization: Bearer 토큰으로 인증하세요."
+  },
   "troubleshooting": {
     "title": "문제 해결",
     "sub": "레지스트리 도입 시 흔한 문제와 해결 방법.",

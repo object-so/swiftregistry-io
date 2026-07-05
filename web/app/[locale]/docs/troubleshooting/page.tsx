@@ -50,12 +50,20 @@ export default async function TroubleshootingPage({
         {t.troubleshooting.note}
       </p>
 
-      <Link
-        href={`/${locale}/docs/ci`}
-        className="mt-8 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-ink hover:underline"
-      >
-        ← {t.ci.title}
-      </Link>
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 text-sm font-semibold">
+        <Link
+          href={`/${locale}/docs/ci`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          ← {t.ci.title}
+        </Link>
+        <Link
+          href={`/${locale}/docs/api`}
+          className="inline-flex items-center gap-1.5 text-accent-ink hover:underline"
+        >
+          {t.api.title} →
+        </Link>
+      </div>
     </main>
   );
 }
