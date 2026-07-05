@@ -205,6 +205,7 @@
     "sub": "Browse Swift packages published to the registry.",
     "search": "Search packages",
     "empty": "No packages match your search.",
+    "count": "{n} packages",
     "downloads": "Downloads (30d)",
     "latest": "latest",
     "prev": "Previous",

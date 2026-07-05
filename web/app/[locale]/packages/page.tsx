@@ -70,6 +70,10 @@ export default async function PackagesPage({
         />
       </form>
 
+      <p className="mt-6 text-2xs tabular-nums text-ink-3">
+        {t.packages.count.replace("{n}", filtered.length.toLocaleString(locale))}
+      </p>
+
       {shown.length === 0 ? (
         <p className="mt-10 text-sm text-ink-2">{t.packages.empty}</p>
       ) : (
@@ -78,7 +82,7 @@ export default async function PackagesPage({
             <li key={`${p.scope}.${p.name}`}>
               <Link
                 href={`/${locale}/packages/${p.scope}/${p.name}`}
-                className="block h-full rounded-lg border border-line bg-surface p-5 transition-colors hover:border-line-strong"
+                className="block h-full rounded-xl border border-line bg-surface p-5 transition-colors hover:border-line-strong"
               >
                 <div className="flex items-baseline justify-between gap-3">
                   <h2 className="text-md font-bold tracking-snug text-ink">
