@@ -160,7 +160,7 @@
       { "title": "GET /{scope}/{name}/{version}/Package.swift", "body": "パッケージマニフェスト。（§4.3）" },
       { "title": "GET /{scope}/{name}/{version}.zip", "body": "不変ソースアーカイブのダウンロード（Content-Type: application/zip）。（§4.4）" },
       { "title": "GET /identifiers?url={repository-url}", "body": "ソースコントロール URL からパッケージ識別子を逆引き。（§4.5）" },
-      { "title": "PUT /{scope}/{name}/{version}", "body": "ソースアーカイブ（application/zip）をアップロードしてリリースを公開。トークンが必要。（§4.6）" }
+      { "title": "PUT /{scope}/{name}/{version}", "body": "multipart/form-data 本文に source-archive パートを含めてリリースを公開。トークンが必要。（§4.6）" }
     ],
     "note": "レスポンスは SE-0292 のメディアタイプに従い、エラーは problem+json（RFC 7807）です。非公開パッケージには netrc トークンが必要です — CI ガイドを参照してください。"
   },
