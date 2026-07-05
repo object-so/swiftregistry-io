@@ -9,11 +9,15 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("DocsNav", () => {
-  it("4개 문서 링크와 활성 상태를 렌더한다", () => {
+  it("전달된 항목과 활성 상태를 렌더한다", () => {
     const t = getDictionary("en");
-    render(<DocsNav />);
+    const items = [
+      { href: "/en/docs/basics", label: t.basics.title },
+      { href: "/en/docs/migration", label: t.migration.title },
+      { href: "/en/docs/xcode", label: t.xcode.title },
+    ];
+    render(<DocsNav items={items} label={t.docsLabel} />);
 
-    // 4개 문서 링크(요청 로케일).
     expect(
       screen.getByRole("link", { name: t.basics.title }),
     ).toHaveAttribute("href", "/en/docs/basics");

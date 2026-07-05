@@ -2,26 +2,24 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { getDictionary, defaultLocale, isLocale } from "@/lib/i18n";
 
-// 문서 사이드바 — 현재 경로의 로케일·활성 문서를 usePathname으로 판별한다.
-export default function DocsNav() {
+type Item = { href: string; label: string };
+
+// 문서 사이드바 — 라벨은 서버 layout이 계산해 props로 넘긴다(client 번들에 사전 JSON 미포함).
+// 여기서는 usePathname으로 활성 항목만 판별한다(Codex #257).
+export default function DocsNav({
+  items,
+  label,
+}: {
+  items: Item[];
+  label: string;
+}) {
   const pathname = usePathname() ?? "";
-  const seg = pathname.split("/")[1];
-  const locale = isLocale(seg) ? seg : defaultLocale;
-  const t = getDictionary(locale);
-
-  const items = [
-    { href: `/${locale}/docs/basics`, label: t.basics.title },
-    { href: `/${locale}/docs/quickstart`, label: t.quickstart.title },
-    { href: `/${locale}/docs/migration`, label: t.migration.title },
-    { href: `/${locale}/docs/xcode`, label: t.xcode.title },
-  ];
 
   return (
-    <nav aria-label={t.docsLabel}>
+    <nav aria-label={label}>
       <p className="mb-3 text-2xs font-semibold uppercase tracking-wider text-ink-3">
-        {t.docsLabel}
+        {label}
       </p>
       <ul className="flex flex-col gap-1">
         {items.map((item) => {
