@@ -514,5 +514,28 @@
       { "label": "適合", "cells": ["小規模", "規制企業", "セキュア網", "大企業", "隔離環境"] },
       { "label": "開始価格", "cells": ["$0", "問合せ", "問合せ", "問合せ", "問合せ"] }
     ]
+  },
+  "jfrog": {
+    "jfTitle": "既存のJFrog Artifactoryと連携",
+    "jfSub": "Swift Registry は JFrog を置き換えず補完します。JFrog Swift 仮想リポジトリ向けの registries.json と内部ミラー向けの mirrors.json を生成します。",
+    "jfRoadmapNote": "JFrog Artifactory 連携は Enterprise Server のロードマップ上の機能で、まだ一般提供されていません。",
+    "jfDiagram": [
+      { "label": "Xcode / CI", "int": false },
+      { "label": "Setup Assistant", "int": true },
+      { "label": "JFrog Swift仮想リポジトリ", "int": true }
+    ],
+    "jfInternalLabel": "内部",
+    "jfLegend": "鍵アイコンは内部ネットワークを示します。その他の区間は公開インターネットを経由します。",
+    "jfFeatures": [
+      "JFrog Swiftリポジトリ用 registries.json を生成",
+      "内部Gitミラー用 mirrors.json を生成",
+      "パッケージメタデータ同期",
+      "承認済み公開パッケージの取込",
+      "GitHubアクセスなしを検証",
+      "非公開パッケージをArtifactoryに公開"
+    ],
+    "jfCmdTitle": "設定コマンド",
+    "jfCmdNote": "例示のみ — JFrog バックエンドのセットアップフローは計画中で、まだ提供されていません。",
+    "jfCta": "JFrogバックエンドを構成"
   }
 }
