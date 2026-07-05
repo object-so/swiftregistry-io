@@ -367,6 +367,12 @@
     "home": "Go home",
     "status": "System status"
   },
+  "appError": {
+    "title": "Something went wrong",
+    "body": "An unexpected error occurred while loading this page. Please try again.",
+    "retry": "Try again",
+    "home": "Go home"
+  },
   "package": {
     "releases": "Releases",
     "verified": "Every release is immutable and SHA-256 checksum-verified.",
