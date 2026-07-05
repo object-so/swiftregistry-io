@@ -98,7 +98,23 @@ export default async function PackageDetailPage({
         <h2 className="text-md font-bold tracking-snug text-ink">
           {t.package.releases}
         </h2>
-        <ul className="mt-3 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+        {/* 구현된 보안 보증만 표기(불변·SHA-256). 서명·권고 등 미구현/데이터 없음은 표시하지 않는다. */}
+        <p className="mt-1.5 flex items-center gap-1.5 text-2xs text-ink-3">
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            aria-hidden="true"
+            className="shrink-0 text-success"
+          >
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+          {t.package.verified}
+        </p>
+        <ul className="mt-3 divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
           {pkg.releases.map((r) => (
             <li
               key={r.version}
