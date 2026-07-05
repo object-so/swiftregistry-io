@@ -150,6 +150,31 @@
       }
     ]
   },
+  "migration": {
+    "title": "Git 依存関係からの移行",
+    "sub": "既存の SwiftPM 依存関係を Git URL からレジストリのパッケージ識別子へ移します。",
+    "steps": [
+      {
+        "title": "レジストリを登録",
+        "body": "プロジェクト（または --global で全体）に SwiftPM レジストリを登録します。",
+        "code": "swift package-registry set https://registry.swiftregistry.io",
+        "lang": "bash"
+      },
+      {
+        "title": "URL をパッケージ識別子に置換",
+        "body": "Package.swift で各 Git URL 依存をレジストリ識別子（scope.name）に置き換えます — 例: github.com/acme/networkkit → acme.networkkit:",
+        "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
+        "lang": "swift"
+      },
+      {
+        "title": "解決と検証",
+        "body": "通常どおり解決します。SwiftPM は Git clone の代わりにレジストリから不変・チェックサム検証済みのアーティファクトを取得します。",
+        "code": "swift package resolve",
+        "lang": "bash"
+      }
+    ],
+    "note": "大規模プロジェクトでは、各依存を手動編集する代わりに swiftregistry CLI（setup · doctor）でレジストリ設定を生成できます。"
+  },
   "quickstart": {
     "title": "クイックスタート",
     "sub": "標準の SwiftPM コマンドだけで数分で始められます。",
