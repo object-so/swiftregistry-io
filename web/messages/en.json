@@ -95,7 +95,8 @@
     ]
   },
   "faq": {
-    "title": "Frequently asked questions",
+    "title": "SwiftPM Registry FAQ",
+    "sub": "Practical, technical answers for engineers used to the Git URL workflow.",
     "items": [
       {
         "q": "What is a Swift package registry?",
