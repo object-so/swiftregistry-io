@@ -40,7 +40,7 @@ export default async function FaqPage({
               {/* +/− 부호로 열림 상태를 텍스트로 표시(색 외 신호). 상태는 details[open]이 스크린리더에 전달하므로 부호는 aria-hidden. */}
               <span
                 aria-hidden="true"
-                className="shrink-0 font-mono text-xl leading-none text-accent"
+                className="shrink-0 font-mono text-xl leading-none text-accent-ink"
               >
                 <span className="group-open:hidden">+</span>
                 <span className="hidden group-open:inline">−</span>
