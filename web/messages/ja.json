@@ -156,18 +156,18 @@
     "steps": [
       {
         "title": "プロジェクトを構成",
-        "body": "プロジェクトディレクトリで setup コマンドを実行します。.xcworkspace または .xcodeproj を検出してレジストリ設定を書き込みます。--dry-run で変更を先にプレビューできます。",
-        "code": "swiftregistry setup xcode",
+        "body": "プロジェクトディレクトリでレジストリ URL とともに setup コマンドを実行します。.xcworkspace または .xcodeproj を検出してレジストリ設定を書き込みます。--dry-run で変更を先にプレビューできます。",
+        "code": "swiftregistry setup xcode --url https://registry.swiftregistry.io",
         "lang": "bash"
       },
       {
-        "title": "Xcode でパッケージを追加",
-        "body": "Xcode 15 以降で File ▸ Add Package Dependencies を選び、パッケージ識別子（scope.name）を入力します — Git URL は不要です。",
+        "title": "識別子でパッケージを参照",
+        "body": "レジストリを構成すると、Xcode は scope.name 識別子で参照された依存をレジストリから解決します — Git clone の代わりに不変・チェックサム検証済みのアーティファクト。",
         "code": "acme.networkkit",
         "lang": "text"
       }
     ],
-    "note": "セルフホストのレジストリは --url、現在のディレクトリ外のプロジェクトは --path を使います。swiftregistry setup（サブコマンドなし）は SwiftPM・Xcode プロジェクトを自動検出します。"
+    "note": "Package.swift と Xcode プロジェクトが同じディレクトリにある場合は setup xcode を明示的に実行してください — swiftregistry setup（サブコマンドなし）は SwiftPM パッケージを先に構成します。"
   },
   "migration": {
     "title": "Git 依存関係からの移行",
