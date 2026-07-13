@@ -326,23 +326,7 @@
   "status": {
     "title": "System Status",
     "subscribe": "Subscribe to updates",
-    "allOk": "All systems operational",
-    "degraded": "Some components degraded",
-    "down": "Outage in progress",
-    "uptime90": "Uptime, last 90 days",
-    "uptimeUnavailable": "Uptime monitoring is not yet available.",
-    "components": "Components",
-    "level": {
-      "operational": "Operational",
-      "degraded": "Degraded",
-      "down": "Down"
-    },
-    "componentNames": {
-      "registryApi": "Registry API",
-      "downloads": "Package downloads",
-      "publish": "Publish pipeline",
-      "web": "Web & dashboard"
-    },
+    "monitoringPending": "Real-time monitoring is not yet connected. Status and uptime data will appear here once the monitoring backend ships.",
     "pastIncidents": "Past incidents",
     "noIncidents": "No incidents reported."
   },

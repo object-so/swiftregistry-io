@@ -1,27 +1,5 @@
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
-import type { StatusLevel } from "@/lib/api/mock";
-import { mockStatus } from "@/lib/api/mock";
-import { Badge, type BadgeStatus } from "@/components/Badge";
-
-const BADGE_STATUS: Record<StatusLevel, BadgeStatus> = {
-  operational: "success",
-  degraded: "warning",
-  down: "error",
-};
-
-const BAR_CLASS: Record<StatusLevel, string> = {
-  operational: "bg-success",
-  degraded: "bg-warning",
-  down: "bg-error",
-};
-
-// 종합 상태 배너 배경 — 색은 강조일 뿐, 상태는 배너 문구로도 전달한다(WCAG 1.4.1).
-const BANNER_STYLE: Record<StatusLevel, string> = {
-  operational: "border-success/30 bg-success/10",
-  degraded: "border-warning/30 bg-warning/10",
-  down: "border-error/30 bg-error/10",
-};
 
 export async function generateMetadata({
   params,
@@ -30,7 +8,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.status.title} — Swift Registry`, description: t.status.allOk };
+  return {
+    title: `${t.status.title} — Swift Registry`,
+    description: t.status.monitoringPending,
+  };
 }
 
 export default async function StatusPage({
@@ -40,13 +21,6 @@ export default async function StatusPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
-  const s = mockStatus;
-  const bannerText =
-    s.overall === "operational"
-      ? t.status.allOk
-      : s.overall === "degraded"
-        ? t.status.degraded
-        : t.status.down;
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-16 sm:py-20">
@@ -63,57 +37,21 @@ export default async function StatusPage({
         </a>
       </div>
 
-      {/* 종합 상태 배너 — 상태는 배너 문구(bannerText)로 전달하고, 점은 색 강조(aria-hidden). */}
-      <div
-        className={`mt-8 flex items-center justify-between gap-4 rounded-xl border px-5 py-4 ${BANNER_STYLE[s.overall]}`}
-      >
-        <span className="flex items-center gap-3">
-          <span
-            aria-hidden="true"
-            className={`h-3 w-3 shrink-0 rounded-full ${BAR_CLASS[s.overall]} ${
-              s.overall === "operational" ? "motion-safe:animate-pulse" : ""
-            }`}
-          />
-          <span className="text-md font-semibold text-ink">{bannerText}</span>
+      {/* 실시간 모니터링(전체 상태·컴포넌트별 상태·가동률)은 백엔드(#222) 전까지 연동되지
+          않았다. 가짜 "정상 작동" 배너·컴포넌트 배지를 보여주면 아래 과거 인시던트
+          섹션의 정직성 정책과 자기모순이 되므로(Codex 지적, PR #265), 전체를 하나의
+          정직한 대기 상태로 통합한다. */}
+      <div className="mt-8 flex items-center gap-3 rounded-xl border border-line bg-surface px-5 py-4">
+        <span
+          aria-hidden="true"
+          className="h-3 w-3 shrink-0 rounded-full bg-ink-3"
+        />
+        <span className="text-md font-semibold text-ink">
+          {t.status.monitoringPending}
         </span>
       </div>
 
-      {/* 가동률(90일) — 실측 모니터링 백엔드(#222) 전까지 가동률·이력을 발명하지 않고
-          빈 상태를 강제한다(과거 인시던트 섹션과 동일 정직성 정책). */}
-      <h2 className="mt-10 text-sm font-semibold text-ink-2">
-        {t.status.uptime90}
-      </h2>
-      <div className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-surface px-5 py-4">
-        <span
-          aria-hidden="true"
-          className="h-2.5 w-2.5 shrink-0 rounded-full bg-ink-3"
-        />
-        <span className="text-sm text-ink-2">{t.status.uptimeUnavailable}</span>
-      </div>
-
-      {/* 구성 요소별 상태 */}
-      <h2 className="mt-10 text-sm font-semibold text-ink-2">
-        {t.status.components}
-      </h2>
-      <ul className="mt-3 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-        {s.components.map((c) => (
-          <li
-            key={c.key}
-            className="flex items-center justify-between px-5 py-4"
-          >
-            <span className="text-sm text-ink">
-              {t.status.componentNames[c.key]}
-            </span>
-            <Badge status={BADGE_STATUS[c.status]}>
-              {t.status.level[c.status]}
-            </Badge>
-          </li>
-        ))}
-      </ul>
-
-      {/* 과거 인시던트 — 모니터링 백엔드(#222) 전까지 실제 인시던트 리포트가 없어 빈 상태를 강제한다.
-          mock 가동률 바(시각 톤용 저하/장애일)에서 인시던트를 파생하면 가공 이력이 되므로 하지 않는다(Codex R2).
-          디자인의 clickable 인시던트→incidentDetail도 미존재 라우트(dead link)라 채택하지 않는다. */}
+      {/* 과거 인시던트 — 모니터링 백엔드(#222) 전까지 실제 인시던트 리포트가 없어 빈 상태를 강제한다. */}
       <h2 className="mt-10 text-sm font-semibold text-ink-2">
         {t.status.pastIncidents}
       </h2>

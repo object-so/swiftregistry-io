@@ -19,13 +19,11 @@ describe("StatusPage", () => {
     ).toBeInTheDocument();
     // 과거 인시던트 섹션 — 실 인시던트 리포트 없어 빈 상태 강제(#222 전까지).
     expect(screen.getByText(t.status.pastIncidents)).toBeInTheDocument();
-    // 구성 요소 목록이 렌더된다.
-    expect(
-      screen.getByText(t.status.componentNames.registryApi),
-    ).toBeInTheDocument();
-    // 정직성: 가공 가동률(%)·90일 히스토리 바는 렌더되지 않는다 — 실측 모니터링(#222)
-    // 전까지 빈 상태를 강제한다(과거 인시던트 섹션과 동일 정책).
+    expect(screen.getByText(t.status.noIncidents)).toBeInTheDocument();
+    // 정직성(Codex 지적 반영): 실측 모니터링 없이 "정상 작동 중" 배너·컴포넌트별
+    // 운영중 배지·가공 가동률(%)을 표시하지 않는다 — 페이지 전체가 하나의 정직한
+    // 대기 상태 메시지로 통일된다.
     expect(screen.queryByText(/%$/)).not.toBeInTheDocument();
-    expect(screen.getByText(t.status.uptimeUnavailable)).toBeInTheDocument();
+    expect(screen.getByText(t.status.monitoringPending)).toBeInTheDocument();
   });
 });
