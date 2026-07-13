@@ -326,31 +326,14 @@
   "status": {
     "title": "System Status",
     "subscribe": "Subscribe to updates",
-    "allOk": "All systems operational",
-    "degraded": "Some components degraded",
-    "down": "Outage in progress",
-    "uptime90": "Uptime, last 90 days",
-    "components": "Components",
-    "ago90": "90 days ago",
-    "today": "Today",
-    "level": {
-      "operational": "Operational",
-      "degraded": "Degraded",
-      "down": "Down"
-    },
-    "componentNames": {
-      "registryApi": "Registry API",
-      "downloads": "Package downloads",
-      "publish": "Publish pipeline",
-      "web": "Web & dashboard"
-    },
-    "barSummary": "{uptime} — {op} days operational, {deg} degraded, {down} down",
+    "monitoringPending": "Real-time monitoring is not yet connected. Status and uptime data will appear here once the monitoring backend ships.",
     "pastIncidents": "Past incidents",
     "noIncidents": "No incidents reported."
   },
   "packages": {
     "title": "Packages",
     "sub": "Browse Swift packages published to the registry.",
+    "mockNotice": "Example data. Package names and download counts will reflect the real registry once backend integration is complete.",
     "search": "Search packages",
     "empty": "No packages match your search.",
     "count": "{n} packages",

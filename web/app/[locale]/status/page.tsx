@@ -1,28 +1,5 @@
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
-import type { StatusLevel } from "@/lib/api/mock";
-import { mockStatus } from "@/lib/api/mock";
-import { Badge, type BadgeStatus } from "@/components/Badge";
-import { Card } from "@/components/Card";
-
-const BADGE_STATUS: Record<StatusLevel, BadgeStatus> = {
-  operational: "success",
-  degraded: "warning",
-  down: "error",
-};
-
-const BAR_CLASS: Record<StatusLevel, string> = {
-  operational: "bg-success",
-  degraded: "bg-warning",
-  down: "bg-error",
-};
-
-// 종합 상태 배너 배경 — 색은 강조일 뿐, 상태는 배너 문구로도 전달한다(WCAG 1.4.1).
-const BANNER_STYLE: Record<StatusLevel, string> = {
-  operational: "border-success/30 bg-success/10",
-  degraded: "border-warning/30 bg-warning/10",
-  down: "border-error/30 bg-error/10",
-};
 
 export async function generateMetadata({
   params,
@@ -31,7 +8,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.status.title} — Swift Registry`, description: t.status.allOk };
+  return {
+    title: `${t.status.title} — Swift Registry`,
+    description: t.status.monitoringPending,
+  };
 }
 
 export default async function StatusPage({
@@ -41,23 +21,6 @@ export default async function StatusPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
-  const s = mockStatus;
-  // 바 상태를 색 이외 수단으로도 제공한다(WCAG 1.4.1) — aria-label에 일수 요약을 넣는다.
-  const counts = s.history.reduce(
-    (acc, level) => ({ ...acc, [level]: acc[level] + 1 }),
-    { operational: 0, degraded: 0, down: 0 } as Record<StatusLevel, number>,
-  );
-  const barLabel = t.status.barSummary
-    .replace("{uptime}", s.uptime90d)
-    .replace("{op}", String(counts.operational))
-    .replace("{deg}", String(counts.degraded))
-    .replace("{down}", String(counts.down));
-  const bannerText =
-    s.overall === "operational"
-      ? t.status.allOk
-      : s.overall === "degraded"
-        ? t.status.degraded
-        : t.status.down;
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-16 sm:py-20">
@@ -74,74 +37,21 @@ export default async function StatusPage({
         </a>
       </div>
 
-      {/* 종합 상태 배너 — 상태는 배너 문구(bannerText)로 전달하고, 점은 색 강조(aria-hidden). */}
-      <div
-        className={`mt-8 flex items-center justify-between gap-4 rounded-xl border px-5 py-4 ${BANNER_STYLE[s.overall]}`}
-      >
-        <span className="flex items-center gap-3">
-          <span
-            aria-hidden="true"
-            className={`h-3 w-3 shrink-0 rounded-full ${BAR_CLASS[s.overall]} ${
-              s.overall === "operational" ? "motion-safe:animate-pulse" : ""
-            }`}
-          />
-          <span className="text-md font-semibold text-ink">{bannerText}</span>
-        </span>
-        <span className="font-mono text-md font-bold tabular-nums text-success">
-          {s.uptime90d}
+      {/* 실시간 모니터링(전체 상태·컴포넌트별 상태·가동률)은 백엔드(#222) 전까지 연동되지
+          않았다. 가짜 "정상 작동" 배너·컴포넌트 배지를 보여주면 아래 과거 인시던트
+          섹션의 정직성 정책과 자기모순이 되므로(Codex 지적, PR #265), 전체를 하나의
+          정직한 대기 상태로 통합한다. */}
+      <div className="mt-8 flex items-center gap-3 rounded-xl border border-line bg-surface px-5 py-4">
+        <span
+          aria-hidden="true"
+          className="h-3 w-3 shrink-0 rounded-full bg-ink-3"
+        />
+        <span className="text-md font-semibold text-ink">
+          {t.status.monitoringPending}
         </span>
       </div>
 
-      {/* 90일 가동률 바 */}
-      <Card className="mt-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink">
-            {t.status.uptime90}
-          </h2>
-          <span className="text-sm tabular-nums text-ink-3">{s.uptime90d}</span>
-        </div>
-        <div
-          className="mt-4 flex h-9 items-stretch gap-[2px]"
-          role="img"
-          aria-label={`${t.status.uptime90}: ${barLabel}`}
-        >
-          {s.history.map((level, i) => (
-            <span
-              key={i}
-              title={t.status.level[level]}
-              className={`flex-1 rounded-sm ${BAR_CLASS[level]}`}
-            />
-          ))}
-        </div>
-        <div className="mt-2 flex justify-between text-2xs text-ink-3">
-          <span>{t.status.ago90}</span>
-          <span>{t.status.today}</span>
-        </div>
-      </Card>
-
-      {/* 구성 요소별 상태 */}
-      <h2 className="mt-10 text-sm font-semibold text-ink-2">
-        {t.status.components}
-      </h2>
-      <ul className="mt-3 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-        {s.components.map((c) => (
-          <li
-            key={c.key}
-            className="flex items-center justify-between px-5 py-4"
-          >
-            <span className="text-sm text-ink">
-              {t.status.componentNames[c.key]}
-            </span>
-            <Badge status={BADGE_STATUS[c.status]}>
-              {t.status.level[c.status]}
-            </Badge>
-          </li>
-        ))}
-      </ul>
-
-      {/* 과거 인시던트 — 모니터링 백엔드(#222) 전까지 실제 인시던트 리포트가 없어 빈 상태를 강제한다.
-          mock 가동률 바(시각 톤용 저하/장애일)에서 인시던트를 파생하면 가공 이력이 되므로 하지 않는다(Codex R2).
-          디자인의 clickable 인시던트→incidentDetail도 미존재 라우트(dead link)라 채택하지 않는다. */}
+      {/* 과거 인시던트 — 모니터링 백엔드(#222) 전까지 실제 인시던트 리포트가 없어 빈 상태를 강제한다. */}
       <h2 className="mt-10 text-sm font-semibold text-ink-2">
         {t.status.pastIncidents}
       </h2>

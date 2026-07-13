@@ -17,12 +17,13 @@ describe("StatusPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: t.status.title }),
     ).toBeInTheDocument();
-    // 과거 인시던트 섹션(디자인 리프레시로 추가). 요약은 mock history(저하/장애 일수)에서
-    // 파생하므로 가공 서사 없이 바와 정합 — 여기서는 섹션 헤더 존재만 확인.
+    // 과거 인시던트 섹션 — 실 인시던트 리포트 없어 빈 상태 강제(#222 전까지).
     expect(screen.getByText(t.status.pastIncidents)).toBeInTheDocument();
-    // 구성 요소 목록이 렌더된다.
-    expect(
-      screen.getByText(t.status.componentNames.registryApi),
-    ).toBeInTheDocument();
+    expect(screen.getByText(t.status.noIncidents)).toBeInTheDocument();
+    // 정직성(Codex 지적 반영): 실측 모니터링 없이 "정상 작동 중" 배너·컴포넌트별
+    // 운영중 배지·가공 가동률(%)을 표시하지 않는다 — 페이지 전체가 하나의 정직한
+    // 대기 상태 메시지로 통일된다.
+    expect(screen.queryByText(/%$/)).not.toBeInTheDocument();
+    expect(screen.getByText(t.status.monitoringPending)).toBeInTheDocument();
   });
 });

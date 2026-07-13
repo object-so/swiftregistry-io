@@ -156,42 +156,9 @@ export function findMockPackage(
   );
 }
 
-export type StatusLevel = "operational" | "degraded" | "down";
-
-/// 자체 인프라 구성요소 — 이름은 UI 라벨이므로 로케일별로 번역한다(페이지에서 t.status.componentNames[key]).
-export type ComponentKey = "registryApi" | "downloads" | "publish" | "web";
-
-export interface MockComponent {
-  key: ComponentKey;
-  status: StatusLevel;
-}
-
-export interface MockStatus {
-  overall: StatusLevel;
-  uptime90d: string;
-  /** 90일 일별 상태(오래된→최신). status 바 렌더용. */
-  history: StatusLevel[];
-  components: MockComponent[];
-}
-
-// 90일 히스토리 — 대부분 정상, 몇 개 degraded/down(스크린샷 톤 재현). 결정적(랜덤 미사용).
-const HISTORY_90D: StatusLevel[] = Array.from({ length: 90 }, (_, i) => {
-  if (i === 27) return "down";
-  if (i === 61 || i === 62) return "degraded";
-  return "operational";
-});
-
-export const mockStatus: MockStatus = {
-  overall: "operational",
-  uptime90d: "99.98%",
-  history: HISTORY_90D,
-  components: [
-    { key: "registryApi", status: "operational" },
-    { key: "downloads", status: "operational" },
-    { key: "publish", status: "operational" },
-    { key: "web", status: "operational" },
-  ],
-};
+// 가동률·전체 상태·컴포넌트별 상태는 실측 모니터링(#222) 전까지 의도적으로 없다 — 발명해
+// 렌더하면 가공 데이터가 되므로, status 페이지는 이 데이터 부재 자체를 정직하게 보여준다
+// (Codex: "정상 작동 중" 배너·컴포넌트 배지를 모니터링 없이 표시하지 말 것).
 
 type Mirror = components["schemas"]["Mirror"];
 type MirrorReport = components["schemas"]["MirrorReport"];
