@@ -103,11 +103,12 @@ paths:
         - $ref: "#/components/parameters/Scope"
         - $ref: "#/components/parameters/Name"
         - $ref: "#/components/parameters/Version"
+        - $ref: "#/components/parameters/AcceptRegistry"
         - name: X-Swift-Registry-Visibility
           in: header
           required: false
-          description: '신규 패키지의 공개 범위(`public`|`private`). 미지정·미지의 값은 `private`(fail-safe). 기존 패키지 재발행 시 무시됨(영속 계층이 결정).'
-          schema: { type: string, enum: [public, private] }
+          description: '신규 패키지의 공개 범위. 인식 값은 `public`|`private`, **그 외 값(미지정 포함)은 거부하지 않고 `private`로 강등**(fail-safe — bogus 값도 201). 기존 패키지 재발행 시 무시됨(영속 계층이 결정).'
+          schema: { type: string, example: "public" }
       requestBody:
         required: true
         description: >
@@ -122,8 +123,9 @@ paths:
                 source-archive: { type: string, format: binary }
       responses:
         "201":
-          description: 발행 완료.
+          description: 발행 완료. 라우트가 협상 그룹에 등록되어 다른 registry 성공 응답과 동일하게 Content-Version을 단다.
           headers:
+            Content-Version: { $ref: "#/components/headers/ContentVersion" }
             Location:
               description: 발행된 릴리스의 절대 URL(§4.2 메타데이터 경로).
               schema: { type: string, format: uri }
@@ -140,6 +142,7 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "406": { $ref: "#/components/responses/NotAcceptable" }
         "409":
           description: 이 버전은 이미 발행됨(재발행 불가).
           content:

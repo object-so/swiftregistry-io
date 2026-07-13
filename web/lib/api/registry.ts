@@ -118,8 +118,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description 신규 패키지의 공개 범위(`public`|`private`). 미지정·미지의 값은 `private`(fail-safe). 기존 패키지 재발행 시 무시됨(영속 계층이 결정). */
-                    "X-Swift-Registry-Visibility"?: "public" | "private";
+                    /** @description 레지스트리 미디어 타입(예: `application/vnd.swift.registry.v1+json`). 미지원 버전 → 415, 형식 오류 → 400. */
+                    Accept?: components["parameters"]["AcceptRegistry"];
+                    /** @description 신규 패키지의 공개 범위. 인식 값은 `public`|`private`, **그 외 값(미지정 포함)은 거부하지 않고 `private`로 강등**(fail-safe — bogus 값도 201). 기존 패키지 재발행 시 무시됨(영속 계층이 결정). */
+                    "X-Swift-Registry-Visibility"?: string;
                 };
                 path: {
                     /** @description 대소문자 무시 — 서버가 소문자로 정규화한다. */
@@ -141,9 +143,10 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description 발행 완료. */
+                /** @description 발행 완료. 라우트가 협상 그룹에 등록되어 다른 registry 성공 응답과 동일하게 Content-Version을 단다. */
                 201: {
                     headers: {
+                        "Content-Version": components["headers"]["ContentVersion"];
                         /** @description 발행된 릴리스의 절대 URL(§4.2 메타데이터 경로). */
                         Location?: string;
                         [name: string]: unknown;
@@ -170,6 +173,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
+                406: components["responses"]["NotAcceptable"];
                 /** @description 이 버전은 이미 발행됨(재발행 불가). */
                 409: {
                     headers: {
