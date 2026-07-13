@@ -19,6 +19,9 @@ const APP_HOST = (() => {
     return "";
   }
 })();
+// APP_HOST 미설정 시 게이트를 열어두지 않는다(fail-closed) — 배포에서 env 누락이 곧
+// 공개 호스트 노출이 되는 걸 막는다. 의도적 로컬 단일 호스트 개발만 이 플래그로 예외.
+const ALLOW_SINGLE_HOST_DEV = process.env.ALLOW_SINGLE_HOST_DEV === "true";
 
 /// locale 접두 정규화 + 앱 세그먼트 호스트 게이팅.
 export function middleware(request: NextRequest) {
@@ -33,15 +36,19 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // /{locale}/{segment}/... 에서 segment가 앱 전용인데 요청 호스트가 app 호스트가 아니면 app 호스트로 보낸다.
-  // APP_HOST 미설정(단일 호스트 로컬 개발)이면 게이팅하지 않는다.
+  // /{locale}/{segment}/... 에서 segment가 앱 전용이면 호스트를 검사한다.
   const segment = pathname.split("/")[2];
-  if (APP_HOST && segment && APP_SEGMENTS.has(segment)) {
-    const reqHost = request.headers.get("host");
-    if (reqHost && reqHost !== APP_HOST) {
-      return NextResponse.redirect(
-        `${APP_BASE}${pathname}${request.nextUrl.search}`,
-      );
+  if (segment && APP_SEGMENTS.has(segment)) {
+    if (APP_HOST) {
+      const reqHost = request.headers.get("host");
+      if (reqHost && reqHost !== APP_HOST) {
+        return NextResponse.redirect(
+          `${APP_BASE}${pathname}${request.nextUrl.search}`,
+        );
+      }
+    } else if (!ALLOW_SINGLE_HOST_DEV) {
+      // fail-closed: APP_HOST도, 명시적 단일 호스트 opt-in도 없으면 앱 세그먼트를 차단한다.
+      return new NextResponse(null, { status: 404 });
     }
   }
 

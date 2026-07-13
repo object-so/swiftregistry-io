@@ -1,0 +1,66 @@
+import { NextRequest } from "next/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const ORIGINAL_ENV = { ...process.env };
+
+// middleware.ts는 모듈 로드 시점에 process.env를 읽어 상수를 고정하므로, env를 바꾼 뒤
+// resetModules + 동적 import로 매 테스트마다 새로 평가해야 한다.
+async function loadMiddleware() {
+  vi.resetModules();
+  const mod = await import("./middleware");
+  return mod.middleware;
+}
+
+function makeRequest(path: string, host: string) {
+  return new NextRequest(`http://${host}${path}`, { headers: { host } });
+}
+
+describe("middleware — app 세그먼트 호스트 게이팅", () => {
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it("APP_HOST 미설정 + 단일호스트 opt-in 없음 → 앱 세그먼트를 404로 차단한다(fail-closed)", async () => {
+    delete process.env.NEXT_PUBLIC_APP_BASE_URL;
+    delete process.env.ALLOW_SINGLE_HOST_DEV;
+    const middleware = await loadMiddleware();
+    const res = middleware(makeRequest("/ko/dashboard", "example.com"));
+    expect(res.status).toBe(404);
+  });
+
+  it("APP_HOST 미설정 + ALLOW_SINGLE_HOST_DEV=true → 앱 세그먼트를 통과시킨다(명시적 로컬 단일호스트)", async () => {
+    delete process.env.NEXT_PUBLIC_APP_BASE_URL;
+    process.env.ALLOW_SINGLE_HOST_DEV = "true";
+    const middleware = await loadMiddleware();
+    const res = middleware(makeRequest("/ko/dashboard", "example.com"));
+    expect(res.status).not.toBe(404);
+  });
+
+  it("APP_HOST 설정 + 다른 호스트에서 요청 → app 호스트로 redirect", async () => {
+    process.env.NEXT_PUBLIC_APP_BASE_URL = "https://app.swiftregistry.io";
+    delete process.env.ALLOW_SINGLE_HOST_DEV;
+    const middleware = await loadMiddleware();
+    const res = middleware(makeRequest("/ko/dashboard", "swiftregistry.io"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe(
+      "https://app.swiftregistry.io/ko/dashboard",
+    );
+  });
+
+  it("APP_HOST 설정 + 같은 호스트에서 요청 → 통과(redirect 없음)", async () => {
+    process.env.NEXT_PUBLIC_APP_BASE_URL = "https://app.swiftregistry.io";
+    delete process.env.ALLOW_SINGLE_HOST_DEV;
+    const middleware = await loadMiddleware();
+    const res = middleware(makeRequest("/ko/dashboard", "app.swiftregistry.io"));
+    expect(res.status).not.toBe(404);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("비-앱 세그먼트(/ko/packages)는 APP_HOST 미설정이어도 항상 통과한다", async () => {
+    delete process.env.NEXT_PUBLIC_APP_BASE_URL;
+    delete process.env.ALLOW_SINGLE_HOST_DEV;
+    const middleware = await loadMiddleware();
+    const res = middleware(makeRequest("/ko/packages", "example.com"));
+    expect(res.status).not.toBe(404);
+  });
+});

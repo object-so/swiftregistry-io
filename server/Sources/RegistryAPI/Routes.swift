@@ -32,7 +32,9 @@ func routes(_ app: Application) throws {
             ready = false
         }
 
-        // Redis: PING(설정된 경우만).
+        // Redis: PING(설정된 경우만). 미설정도 준비 실패로 본다 — 세션·rate limit이
+        // Redis에 의존하므로, 미설정 상태로 뜬 인스턴스는 실제로는 요청을 받을 준비가
+        // 안 된 것이다(이전엔 "skipped"로 ready에 영향 없어 fail-open이었다).
         if req.application.redis.configuration != nil {
             do {
                 _ = try await req.redis.ping().get()
@@ -42,12 +44,13 @@ func routes(_ app: Application) throws {
                 ready = false
             }
         } else {
-            checks["redis"] = "skipped"
+            checks["redis"] = "unconfigured"
+            ready = false
         }
 
         // S3: **구성된 아티팩트 스토어**가 있으면 실제 준비 점검(object-level headObject — 자격증명/엔드포인트/
         // 리전 검증, 최소권한 IAM 호환). S3_ENDPOINT 유무가 아니라 스토어 구성 여부로 게이트한다(네이티브 AWS는
-        // endpoint가 비어 있음).
+        // endpoint가 비어 있음). 미설정도 준비 실패로 본다 — publish가 아티팩트 스토어에 의존한다.
         if let store = req.artifactStore {
             do {
                 try await store.checkReady()
@@ -57,7 +60,8 @@ func routes(_ app: Application) throws {
                 ready = false
             }
         } else {
-            checks["s3"] = "skipped"
+            checks["s3"] = "unconfigured"
+            ready = false
         }
 
         let report = ReadyResponse(status: ready ? "ready" : "not_ready", checks: checks)
