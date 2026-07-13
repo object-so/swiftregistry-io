@@ -87,6 +87,24 @@ jobs:
     if: ${{ needs.changes.outputs.server == 'true' }}
     runs-on: ubuntu-latest
     container: swift:6.1
+    # DB 통합 테스트(10개 파일 — append-only 감사 불변성 등 이 제품 핵심 보안 보증 포함)가
+    # 여태 postgres 부재로 XCTSkip이었다(#268). job이 container 모드라 service는 서비스명으로
+    # 접근한다(host 포트 매핑 불필요 — 같은 Docker network).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: swiftregistry
+          POSTGRES_PASSWORD: swiftregistry
+          POSTGRES_DB: swiftregistry
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RUN_DB_INTEGRATION_TESTS: "1"
+      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
     steps:
       - uses: actions/checkout@v7
       - name: Cache Swift .build
