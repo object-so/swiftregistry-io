@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { findMockPackage } from "@/lib/api/mock";
 import { CodeBlock } from "@/components/CodeBlock";
+import { MockDataNotice } from "@/components/MockDataNotice";
 
 export async function generateMetadata({
   params,
@@ -46,6 +47,10 @@ export default async function PackageDetailPage({
       >
         ← {t.package.back}
       </Link>
+
+      <div className="mt-4">
+        <MockDataNotice text={t.packages.mockNotice} />
+      </div>
 
       <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-ink">
         <span className="text-ink-3">{pkg.scope}.</span>

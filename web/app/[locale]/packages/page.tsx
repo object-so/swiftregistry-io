@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { publicPackages } from "@/lib/api/mock";
+import { MockDataNotice } from "@/components/MockDataNotice";
 
 const PAGE_SIZE = 6;
 
@@ -55,6 +56,10 @@ export default async function PackagesPage({
         {t.packages.title}
       </h1>
       <p className="mt-3 text-md leading-relaxed text-ink-2">{t.packages.sub}</p>
+
+      <div className="mt-6">
+        <MockDataNotice text={t.packages.mockNotice} />
+      </div>
 
       <form method="get" className="mt-8 max-w-md">
         <label htmlFor="q" className="sr-only">

@@ -168,23 +168,13 @@ export interface MockComponent {
 
 export interface MockStatus {
   overall: StatusLevel;
-  uptime90d: string;
-  /** 90일 일별 상태(오래된→최신). status 바 렌더용. */
-  history: StatusLevel[];
   components: MockComponent[];
 }
 
-// 90일 히스토리 — 대부분 정상, 몇 개 degraded/down(스크린샷 톤 재현). 결정적(랜덤 미사용).
-const HISTORY_90D: StatusLevel[] = Array.from({ length: 90 }, (_, i) => {
-  if (i === 27) return "down";
-  if (i === 61 || i === 62) return "degraded";
-  return "operational";
-});
-
+// 가동률(%)·90일 히스토리는 실측 모니터링(#222) 전까지 의도적으로 없다 — mock 수치/이력을
+// 발명해 렌더하면 가공 데이터가 되므로, status 페이지는 이 필드 부재를 빈 상태로 정직하게 보여준다.
 export const mockStatus: MockStatus = {
   overall: "operational",
-  uptime90d: "99.98%",
-  history: HISTORY_90D,
   components: [
     { key: "registryApi", status: "operational" },
     { key: "downloads", status: "operational" },

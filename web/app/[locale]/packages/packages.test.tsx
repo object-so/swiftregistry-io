@@ -36,5 +36,7 @@ describe("PackagesPage", () => {
     expect(
       screen.getByText(publicPackages[0].summary),
     ).toBeInTheDocument();
+    // 정직성: 다운로드 수 등 예시 데이터임을 고지한다(#264).
+    expect(screen.getByText(t.packages.mockNotice)).toBeInTheDocument();
   });
 });

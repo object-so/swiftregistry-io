@@ -34,5 +34,7 @@ describe("PackageDetailPage", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: t.package.install }),
     ).toBeInTheDocument();
+    // 정직성: 다운로드 수 등 예시 데이터임을 고지한다(#264).
+    expect(screen.getByText(t.packages.mockNotice)).toBeInTheDocument();
   });
 });

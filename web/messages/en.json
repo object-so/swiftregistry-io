@@ -330,9 +330,8 @@
     "degraded": "Some components degraded",
     "down": "Outage in progress",
     "uptime90": "Uptime, last 90 days",
+    "uptimeUnavailable": "Uptime monitoring is not yet available.",
     "components": "Components",
-    "ago90": "90 days ago",
-    "today": "Today",
     "level": {
       "operational": "Operational",
       "degraded": "Degraded",
@@ -344,13 +343,13 @@
       "publish": "Publish pipeline",
       "web": "Web & dashboard"
     },
-    "barSummary": "{uptime} — {op} days operational, {deg} degraded, {down} down",
     "pastIncidents": "Past incidents",
     "noIncidents": "No incidents reported."
   },
   "packages": {
     "title": "Packages",
     "sub": "Browse Swift packages published to the registry.",
+    "mockNotice": "Example data. Package names and download counts will reflect the real registry once backend integration is complete.",
     "search": "Search packages",
     "empty": "No packages match your search.",
     "count": "{n} packages",

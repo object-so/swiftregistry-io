@@ -330,9 +330,8 @@
     "degraded": "一部コンポーネントが低下",
     "down": "障害発生中",
     "uptime90": "過去90日の稼働率",
+    "uptimeUnavailable": "稼働率モニタリングはまだ提供していません。",
     "components": "コンポーネント",
-    "ago90": "90日前",
-    "today": "今日",
     "level": {
       "operational": "正常",
       "degraded": "低下",
@@ -344,13 +343,13 @@
       "publish": "公開パイプライン",
       "web": "ウェブ・ダッシュボード"
     },
-    "barSummary": "{uptime} — 正常 {op}日、低下 {deg}日、障害 {down}日",
     "pastIncidents": "過去のインシデント",
     "noIncidents": "報告されたインシデントはありません。"
   },
   "packages": {
     "title": "パッケージ",
     "sub": "レジストリに公開された Swift パッケージを探索。",
+    "mockNotice": "サンプルデータです。パッケージ名・ダウンロード数はバックエンド連携完了後に実際のレジストリ値へ切り替わります。",
     "search": "パッケージを検索",
     "empty": "一致するパッケージがありません。",
     "count": "{n}件のパッケージ",

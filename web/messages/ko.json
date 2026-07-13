@@ -330,9 +330,8 @@
     "degraded": "일부 구성요소 성능 저하",
     "down": "장애 발생",
     "uptime90": "지난 90일 가동률",
+    "uptimeUnavailable": "가동률 모니터링을 아직 제공하지 않습니다.",
     "components": "구성 요소",
-    "ago90": "90일 전",
-    "today": "오늘",
     "level": {
       "operational": "정상",
       "degraded": "저하",
@@ -344,13 +343,13 @@
       "publish": "발행 파이프라인",
       "web": "웹·대시보드"
     },
-    "barSummary": "{uptime} — 정상 {op}일, 저하 {deg}일, 장애 {down}일",
     "pastIncidents": "과거 인시던트",
     "noIncidents": "보고된 인시던트가 없습니다."
   },
   "packages": {
     "title": "패키지",
     "sub": "레지스트리에 발행된 Swift 패키지를 탐색하세요.",
+    "mockNotice": "예시 데이터입니다. 패키지 이름·다운로드 수는 백엔드 연동 완료 후 실제 레지스트리 값으로 표시됩니다.",
     "search": "패키지 검색",
     "empty": "일치하는 패키지가 없습니다.",
     "count": "{n}개 패키지",

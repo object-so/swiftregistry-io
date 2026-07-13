@@ -3,7 +3,6 @@ import { getDictionary } from "@/lib/i18n";
 import type { StatusLevel } from "@/lib/api/mock";
 import { mockStatus } from "@/lib/api/mock";
 import { Badge, type BadgeStatus } from "@/components/Badge";
-import { Card } from "@/components/Card";
 
 const BADGE_STATUS: Record<StatusLevel, BadgeStatus> = {
   operational: "success",
@@ -42,16 +41,6 @@ export default async function StatusPage({
   const { locale } = await params;
   const t = getDictionary(locale);
   const s = mockStatus;
-  // 바 상태를 색 이외 수단으로도 제공한다(WCAG 1.4.1) — aria-label에 일수 요약을 넣는다.
-  const counts = s.history.reduce(
-    (acc, level) => ({ ...acc, [level]: acc[level] + 1 }),
-    { operational: 0, degraded: 0, down: 0 } as Record<StatusLevel, number>,
-  );
-  const barLabel = t.status.barSummary
-    .replace("{uptime}", s.uptime90d)
-    .replace("{op}", String(counts.operational))
-    .replace("{deg}", String(counts.degraded))
-    .replace("{down}", String(counts.down));
   const bannerText =
     s.overall === "operational"
       ? t.status.allOk
@@ -87,37 +76,20 @@ export default async function StatusPage({
           />
           <span className="text-md font-semibold text-ink">{bannerText}</span>
         </span>
-        <span className="font-mono text-md font-bold tabular-nums text-success">
-          {s.uptime90d}
-        </span>
       </div>
 
-      {/* 90일 가동률 바 */}
-      <Card className="mt-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink">
-            {t.status.uptime90}
-          </h2>
-          <span className="text-sm tabular-nums text-ink-3">{s.uptime90d}</span>
-        </div>
-        <div
-          className="mt-4 flex h-9 items-stretch gap-[2px]"
-          role="img"
-          aria-label={`${t.status.uptime90}: ${barLabel}`}
-        >
-          {s.history.map((level, i) => (
-            <span
-              key={i}
-              title={t.status.level[level]}
-              className={`flex-1 rounded-sm ${BAR_CLASS[level]}`}
-            />
-          ))}
-        </div>
-        <div className="mt-2 flex justify-between text-2xs text-ink-3">
-          <span>{t.status.ago90}</span>
-          <span>{t.status.today}</span>
-        </div>
-      </Card>
+      {/* 가동률(90일) — 실측 모니터링 백엔드(#222) 전까지 가동률·이력을 발명하지 않고
+          빈 상태를 강제한다(과거 인시던트 섹션과 동일 정직성 정책). */}
+      <h2 className="mt-10 text-sm font-semibold text-ink-2">
+        {t.status.uptime90}
+      </h2>
+      <div className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-surface px-5 py-4">
+        <span
+          aria-hidden="true"
+          className="h-2.5 w-2.5 shrink-0 rounded-full bg-ink-3"
+        />
+        <span className="text-sm text-ink-2">{t.status.uptimeUnavailable}</span>
+      </div>
 
       {/* 구성 요소별 상태 */}
       <h2 className="mt-10 text-sm font-semibold text-ink-2">
