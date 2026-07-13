@@ -35,11 +35,13 @@ jobs:
           filters: |
             server:
               - 'server/**'
+              - 'infra/docker/server.Dockerfile'
               - '.github/workflows/ci.yml'
             web:
               - 'web/**'
               # OpenAPI 계약 변경은 생성 타입(web/lib/api)과의 drift 체크를 위해 web 잡을 돌린다.
               - 'contracts/openapi/**'
+              - 'infra/docker/web.Dockerfile'
               - '.github/workflows/ci.yml'
             mcp:
               - 'mcp/**'
@@ -190,16 +192,31 @@ jobs:
           pnpm --dir mcp run build
           pnpm --dir mcp run --if-present test
 
+  # Dockerfile이 실제로 빌드되는지 검증(push 없음 — 이미지 배포는 별도 정책, §7). 지금까지 CI가
+  # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
+  docker-build:
+    needs: changes
+    if: ${{ needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build server image
+        if: ${{ needs.changes.outputs.server == 'true' }}
+        run: docker build -f infra/docker/server.Dockerfile -t swiftregistry-server:ci-verify .
+      - name: Build web image
+        if: ${{ needs.changes.outputs.web == 'true' }}
+        run: docker build -f infra/docker/web.Dockerfile -t swiftregistry-web:ci-verify .
+
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
     runs-on: ubuntu-latest
-    needs: [changes, lint, server, web, mcp]
+    needs: [changes, lint, server, web, mcp, docker-build]
     if: always()
     steps:
       - name: Aggregate job results
         run: |
-          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }}"
+          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }}"
           echo "results: $results"
           for r in $results; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
