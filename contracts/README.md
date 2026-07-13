@@ -4,36 +4,32 @@
 
 ## 현재 상태
 
-이른 단계(early phased build, pre-1.0)이며 하위 디렉터리는 아직 비어 있습니다. 계약은 대응하는 구현 페이즈와 함께 채워집니다.
-
-- `openapi/` — 백엔드 API가 만들어지는 Phase 2 전후로 생성됩니다.
-- `mcp/` — mcp 서버가 구현되는 Phase 11에서 채워집니다.
-- `registry-spec-notes/` — SwiftPM 레지스트리 프로토콜 구현 중(Phase 2~3) 누적됩니다.
+`openapi/`·`registry-spec-notes/`는 이미 채워져 있습니다(Phase 2~3 구현과 함께 누적). `mcp/`만 아직 비어 있습니다(mcp 서버가 구현되는 Phase 11에서 채워집니다).
 
 ## 디렉터리 구조
 
 ```
 contracts/
-  openapi/              OpenAPI 스펙(백엔드에서 생성). web 타입 클라이언트의 입력
+  openapi/              OpenAPI 스펙(손으로 유지 — 정본 와이어 계약). web 타입 클라이언트의 입력
   mcp/                  MCP 도구 입력/출력 JSON Schema. mcp 서버 도구 계약의 정본
   registry-spec-notes/  SwiftPM 레지스트리 프로토콜 해석·결정 노트
 ```
 
-## OpenAPI는 백엔드에서 생성
+## OpenAPI는 손으로 유지 + 검증
 
-`openapi/`의 스펙은 손으로 작성하지 않고 **백엔드(`server`)에서 생성**합니다. 흐름은 다음과 같습니다.
+`openapi/`의 스펙(`registry-read-v1.yaml`·`management-v1.yaml`)은 **손으로 작성·수정**합니다. 백엔드가 스펙에서 코드를 생성하지도, 스펙이 백엔드에서 생성되지도 않습니다 — `scripts/generate-openapi.sh`는 두 스펙의 필수 경로·스키마·헤더 누락을 검증하는 스크립트입니다(생성기 아님). 흐름은 다음과 같습니다.
 
 ```mermaid
 flowchart LR
-    Server["server/ (RegistryAPI)"] -->|generate| OpenAPI["contracts/openapi"]
+    OpenAPI["contracts/openapi (손으로 유지)"] -->|validate| Script["scripts/generate-openapi.sh"]
     OpenAPI -->|타입 생성| Web["web/ (타입 클라이언트)"]
 ```
 
 ```bash
-make openapi          # scripts/generate-openapi.sh 실행 → contracts/openapi 갱신
+make openapi          # scripts/generate-openapi.sh 실행 → 두 스펙의 필수 경로·스키마 검증
 ```
 
-스크립트가 아직 없으면(Phase 2 이전) `make openapi`는 안내 메시지만 출력합니다.
+코드-우선 생성기가 추가되면 이 스크립트가 산출 단계로 확장됩니다(현재는 검증 전용).
 
 ## MCP 계약
 
@@ -46,4 +42,4 @@ make openapi          # scripts/generate-openapi.sh 실행 → contracts/openapi
 ## 개발 메모
 
 - 계약 변경은 소비자(`web` 타입, `mcp` 도구)에 파급되므로, 변경 시 관련 패키지 빌드를 함께 확인합니다.
-- 생성물(OpenAPI)은 수동 편집하지 말고 백엔드 소스를 고쳐 재생성합니다.
+- OpenAPI 스펙 변경 시 서버 라우트와 어긋나지 않는지 직접 대조하고, `make openapi`로 필수 경로·스키마 누락을 검증합니다.
