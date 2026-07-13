@@ -21,13 +21,16 @@ check() {
   if grep -qF "$2" "$1"; then :; else echo "✗ 누락($(basename "$1")): $3" >&2; fail=1; fi
 }
 
-# read API(SE-0292) — 5종 경로 + problem+json + Content-Version.
+# read API(SE-0292) — 5종 read 경로 + publish + problem+json + Content-Version.
 check "$READ_SPEC" "openapi: 3." "openapi 3.x 선언"
 check "$READ_SPEC" "/{scope}/{name}:" "§4.1 목록 경로"
 check "$READ_SPEC" "/{scope}/{name}/{version}:" "§4.2 메타데이터 경로"
 check "$READ_SPEC" "/{scope}/{name}/{version}/Package.swift:" "§4.3 매니페스트 경로"
 check "$READ_SPEC" "/{scope}/{name}/{version}.zip:" "§4.4 아카이브 경로"
 check "$READ_SPEC" "/identifiers:" "§4.5 식별자 경로"
+# §4.6 발행은 §4.2와 같은 경로 키를 공유(get+put)라 경로 존재만으로는 put 누락을 못 잡는다 — put 오퍼레이션
+# 자체를 검사한다(#273: PublishController에는 있는데 스펙에서 빠졌던 드리프트 재발 방지).
+check "$READ_SPEC" "summary: 소스 아카이브 발행 (§4.6)" "§4.6 발행 PUT 오퍼레이션"
 check "$READ_SPEC" "Problem:" "Problem 스키마"
 check "$READ_SPEC" "ContentVersion:" "Content-Version 헤더"
 

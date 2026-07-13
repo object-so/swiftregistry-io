@@ -113,7 +113,101 @@ export interface paths {
                 415: components["responses"]["UnsupportedMediaType"];
             };
         };
-        put?: never;
+        /** 소스 아카이브 발행 (§4.6) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description 신규 패키지의 공개 범위(`public`|`private`). 미지정·미지의 값은 `private`(fail-safe). 기존 패키지 재발행 시 무시됨(영속 계층이 결정). */
+                    "X-Swift-Registry-Visibility"?: "public" | "private";
+                };
+                path: {
+                    /** @description 대소문자 무시 — 서버가 소문자로 정규화한다. */
+                    scope: components["parameters"]["Scope"];
+                    /** @description 대소문자 무시 — 서버가 소문자로 정규화한다. */
+                    name: components["parameters"]["Name"];
+                    /** @description SemVer precedence 정규형(build 메타데이터 없음). */
+                    version: components["parameters"]["Version"];
+                };
+                cookie?: never;
+            };
+            /** @description multipart/form-data. `source-archive` 파트(파일명 불필요)에 원시 zip 바이트 또는 `Content-Transfer-Encoding: base64`로 인코딩된 바이트. 그 외 CTE(quoted-printable 등)는 422. */
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: binary */
+                        "source-archive": string;
+                    };
+                };
+            };
+            responses: {
+                /** @description 발행 완료. */
+                201: {
+                    headers: {
+                        /** @description 발행된 릴리스의 절대 URL(§4.2 메타데이터 경로). */
+                        Location?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Problem"];
+                /** @description Bearer 토큰 누락/무효. */
+                401: {
+                    headers: {
+                        "WWW-Authenticate"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description 스코프 부족(`package:publish` 없음) 또는 대상 스코프에 발행 권한 없음. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description 이 버전은 이미 발행됨(재발행 불가). */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description 아카이브·매니페스트 크기/개수/압축비 한도 초과(`PUBLISH_MAX_*`). */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Content-Type이 multipart/form-data가 아님. */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효. */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
         post?: never;
         delete?: never;
         options?: never;
