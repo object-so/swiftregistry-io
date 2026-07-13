@@ -43,4 +43,4 @@ infra/
 
 - Terraform/Helm 적용은 AWS CLI 프로필 또는 CI OIDC 자격증명을 사용합니다(`AWS_REGION=ap-northeast-2`, `AWS_PROFILE`). 시크릿은 배포 환경에서 주입하며 커밋하지 않습니다.
 - 로컬 개발은 이 디렉터리의 클라우드 인프라가 아니라 루트 `make dev`(Docker Compose: PostgreSQL·Redis·MinIO·Mailpit)로 합니다.
-- PostgreSQL 백업/복구 스크립트는 `scripts/`(예: `backup-postgres.sh`)와 연계됩니다(루트 `make backup`).
+- PostgreSQL 백업/복구는 루트 `make backup`이 `scripts/backup-postgres.sh`를 찾아 실행합니다. 이 스크립트는 아직 없습니다(Phase 13 예정) — 그 전까지 `make backup`은 안내 메시지만 출력합니다.

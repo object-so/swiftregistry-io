@@ -5,8 +5,8 @@ import RegistryAPI
 import RegistryCore
 
 /// `swiftregistry` — Swift Registry 서버 + 개발자 CLI.
-/// 서버: serve / migrate / seed. 자격증명: login / logout. **개발자(Phase 5 CLI MVP)**: setup / doctor /
-/// analyze / resolve-test(현재 골격 — 실제 동작은 후속 이슈 #59~#63에서 구현).
+/// 서버: serve / migrate / seed. 자격증명: login / logout. 개발자: setup / doctor / analyze /
+/// resolve-test / mirror(구현 완료 — DeveloperCommands.swift).
 @main
 struct SwiftRegistryCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
