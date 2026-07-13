@@ -34,6 +34,12 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
-    env: { PORT: String(PORT), NEXT_PUBLIC_APP_BASE_URL: "" },
+    // ALLOW_SINGLE_HOST_DEV: middleware.ts는 APP_HOST 미설정 시 fail-closed(404)가 기본이라
+    // (#264 PR #266), 이 의도적 단일 호스트 E2E 모드는 명시 opt-in이 필요하다.
+    env: {
+      PORT: String(PORT),
+      NEXT_PUBLIC_APP_BASE_URL: "",
+      ALLOW_SINGLE_HOST_DEV: "true",
+    },
   },
 });

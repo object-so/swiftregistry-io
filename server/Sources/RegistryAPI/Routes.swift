@@ -32,7 +32,11 @@ func routes(_ app: Application) throws {
             ready = false
         }
 
-        // Redis: PING(설정된 경우만).
+        // Redis: PING(설정된 경우만). 미설정은 준비에 영향 없다(fail-open 유지, 의도적) —
+        // 세션은 FluentSessionStore(DB 기반)라 Redis 무관이고, rate limiting 등 다른 Redis
+        // 소비자는 아직 구현되지 않았다(현재 Redis 참조는 이 설정·헬스체크뿐). Redis가 실제
+        // 기능의 필수 의존성이 되는 시점에 그 기능과 함께 이 체크를 fail-closed로 바꾼다
+        // (Codex 지적, #264 PR #266 — QUEUE_BACKEND=database/sqs처럼 Redis 없는 배포도 유효).
         if req.application.redis.configuration != nil {
             do {
                 _ = try await req.redis.ping().get()
@@ -47,7 +51,7 @@ func routes(_ app: Application) throws {
 
         // S3: **구성된 아티팩트 스토어**가 있으면 실제 준비 점검(object-level headObject — 자격증명/엔드포인트/
         // 리전 검증, 최소권한 IAM 호환). S3_ENDPOINT 유무가 아니라 스토어 구성 여부로 게이트한다(네이티브 AWS는
-        // endpoint가 비어 있음).
+        // endpoint가 비어 있음). 미설정도 준비 실패로 본다 — publish가 아티팩트 스토어에 의존한다.
         if let store = req.artifactStore {
             do {
                 try await store.checkReady()
@@ -57,7 +61,8 @@ func routes(_ app: Application) throws {
                 ready = false
             }
         } else {
-            checks["s3"] = "skipped"
+            checks["s3"] = "unconfigured"
+            ready = false
         }
 
         let report = ReadyResponse(status: ready ? "ready" : "not_ready", checks: checks)
