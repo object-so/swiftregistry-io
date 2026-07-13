@@ -36,12 +36,16 @@ jobs:
             server:
               - 'server/**'
               - 'infra/docker/server.Dockerfile'
+              # 루트 .dockerignore는 두 Dockerfile의 빌드 컨텍스트(COPY server/... 대상)에
+              # 영향을 준다 — 이것만 바뀐 PR도 docker-build 검증을 받아야 한다(Codex 지적, PR #272).
+              - '.dockerignore'
               - '.github/workflows/ci.yml'
             web:
               - 'web/**'
               # OpenAPI 계약 변경은 생성 타입(web/lib/api)과의 drift 체크를 위해 web 잡을 돌린다.
               - 'contracts/openapi/**'
               - 'infra/docker/web.Dockerfile'
+              - '.dockerignore'
               - '.github/workflows/ci.yml'
             mcp:
               - 'mcp/**'
