@@ -34,6 +34,7 @@ tags:
   - name: manifest
   - name: source-archive
   - name: identifiers
+  - name: publish
 
 paths:
   /{scope}/{name}:
@@ -93,6 +94,75 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+    put:
+      tags: [publish]
+      summary: 소스 아카이브 발행 (§4.6)
+      security:
+        - BearerToken: []
+      parameters:
+        - $ref: "#/components/parameters/Scope"
+        - $ref: "#/components/parameters/Name"
+        - $ref: "#/components/parameters/Version"
+        - $ref: "#/components/parameters/AcceptRegistry"
+        - name: X-Swift-Registry-Visibility
+          in: header
+          required: false
+          description: '신규 패키지의 공개 범위. 인식 값은 `public`|`private`, **그 외 값(미지정 포함)은 거부하지 않고 `private`로 강등**(fail-safe — bogus 값도 201). 기존 패키지 재발행 시 무시됨(영속 계층이 결정).'
+          schema: { type: string, example: "public" }
+      requestBody:
+        required: true
+        description: >
+          multipart/form-data. `source-archive` 파트(파일명 불필요)에 원시 zip 바이트 또는
+          `Content-Transfer-Encoding: base64`로 인코딩된 바이트. 그 외 CTE(quoted-printable 등)는 422.
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [source-archive]
+              properties:
+                source-archive: { type: string, format: binary }
+      responses:
+        "201":
+          description: 발행 완료. 라우트가 협상 그룹에 등록되어 다른 registry 성공 응답과 동일하게 Content-Version을 단다.
+          headers:
+            Content-Version: { $ref: "#/components/headers/ContentVersion" }
+            Location:
+              description: 발행된 릴리스의 절대 URL(§4.2 메타데이터 경로).
+              schema: { type: string, format: uri }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401":
+          description: Bearer 토큰 누락/무효.
+          headers:
+            WWW-Authenticate: { schema: { type: string, example: "Bearer" } }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: 스코프 부족(`package:publish` 없음) 또는 대상 스코프에 발행 권한 없음.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "406": { $ref: "#/components/responses/NotAcceptable" }
+        "409":
+          description: 이 버전은 이미 발행됨(재발행 불가).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "413":
+          description: 아카이브·매니페스트 크기/개수/압축비 한도 초과(`PUBLISH_MAX_*`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "415":
+          description: 'Content-Type이 multipart/form-data가 아님.'
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: '본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효.'
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 
   /{scope}/{name}/{version}/Package.swift:
     get:
