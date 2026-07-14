@@ -1,7 +1,18 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { NewOrgForm } from "./NewOrgForm";
 import { TokenManager } from "./TokenManager";
+
+// POST /api/orgs를 openapi-fetch 결과 형태({data,error,response})로 흉내낸다 — fetch 자체를
+// stub하면 openapi-fetch가 내부에서 캡처한 참조를 우회 못 해 실제 네트워크 요청을 시도한다.
+const postOrgs = vi.fn();
+vi.mock("@/lib/api/client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client");
+  return {
+    ...actual,
+    createManagementClient: () => ({ POST: postOrgs }),
+  };
+});
 
 const orgLabels = {
   orgName: "조직 이름",
@@ -14,6 +25,8 @@ const orgLabels = {
   errName: "이름 필요",
   errSlug: "잘못된 슬러그",
   errSlugLen: "너무 김",
+  errConflict: "이미 사용 중",
+  errServer: "서버 오류",
   successTitle: "생성됨",
   successBody: "완료",
   noScopeBody: "scope 미점유",
@@ -26,8 +39,8 @@ const orgLabels = {
   backLabel: "대시보드",
 };
 
-// 라우터 push는 이 폼에서 안 쓰지만 컴포넌트 트리 안전을 위해 모킹.
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+// router.refresh는 이 폼이 성공 시 호출하지만 컴포넌트 트리 안전을 위해 모킹.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 describe("NewOrgForm", () => {
   function fill(name: string, slug: string) {
@@ -75,10 +88,34 @@ describe("NewOrgForm", () => {
     expect(screen.getByText("잘못된 슬러그")).toBeInTheDocument();
   });
 
-  it("유효 입력이면 성공 화면과 발행 명령을 보인다", () => {
-    fill("Acme", "acme");
-    expect(screen.getByText("생성됨")).toBeInTheDocument();
-    expect(screen.getByText(/package-registry publish acme\./)).toBeInTheDocument();
+  describe("POST /api/orgs 연동", () => {
+    it("성공 시 성공 화면과 발행 명령을 보인다", async () => {
+      postOrgs.mockResolvedValue({
+        data: { id: "1", name: "Acme", slug: "acme" },
+        response: new Response(null, { status: 201 }),
+      });
+      fill("Acme", "acme");
+      await waitFor(() => expect(screen.getByText("생성됨")).toBeInTheDocument());
+      expect(screen.getByText(/package-registry publish acme\./)).toBeInTheDocument();
+    });
+
+    it("409 충돌이면 구체적 오류를 보인다", async () => {
+      postOrgs.mockResolvedValue({
+        error: { title: "conflict" },
+        response: new Response(null, { status: 409 }),
+      });
+      fill("Acme", "acme");
+      await waitFor(() => expect(screen.getByText("이미 사용 중")).toBeInTheDocument());
+    });
+
+    it("5xx면 일반 서버 오류를 보인다", async () => {
+      postOrgs.mockResolvedValue({
+        error: undefined,
+        response: new Response(null, { status: 503 }),
+      });
+      fill("Acme", "acme");
+      await waitFor(() => expect(screen.getByText("서버 오류")).toBeInTheDocument());
+    });
   });
 });
 

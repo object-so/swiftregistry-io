@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CodeBlock } from "./CodeBlock";
 import { Button } from "./Button";
 import { Card } from "./Card";
+import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 
 export interface NewOrgLabels {
   orgName: string;
@@ -17,6 +19,8 @@ export interface NewOrgLabels {
   errName: string;
   errSlug: string;
   errSlugLen: string;
+  errConflict: string;
+  errServer: string;
   successTitle: string;
   successBody: string;
   noScopeBody: string;
@@ -33,8 +37,8 @@ export interface NewOrgLabels {
 // 검증과 동일: `^[a-z0-9](-?[a-z0-9])*$`). 길이만 다르다: org slug ≤63, claimScope 시 scope ≤39.
 const IDENT_RE = /^[a-z0-9](?:-?[a-z0-9])*$/;
 
-/// 조직 생성 폼(mock) — 계약(CreateOrgRequest)에 맞춘 클라이언트 검증. 성공 시 점유한 scope로 발행하는
-/// CLI 명령을 안내한다(패키지는 폼이 아니라 발행으로 생성되므로).
+/// 조직 생성 폼(#222) — `POST /api/orgs`를 호출해 계약(CreateOrgRequest)대로 조직을 생성한다.
+/// 성공 시 점유한 scope로 발행하는 CLI 명령을 안내한다(패키지는 폼이 아니라 발행으로 생성되므로).
 export function NewOrgForm({
   locale,
   labels,
@@ -42,16 +46,18 @@ export function NewOrgForm({
   locale: string;
   labels: NewOrgLabels;
 }) {
+  const router = useRouter();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [claim, setClaim] = useState(true);
-  const [errors, setErrors] = useState<{ name?: string; slug?: string }>({});
+  const [errors, setErrors] = useState<{ name?: string; slug?: string; form?: string }>({});
+  const [pending, setPending] = useState(false);
   const [created, setCreated] = useState<{
     slug: string;
     claimed: boolean;
   } | null>(null);
 
-  function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
     const next: { name?: string; slug?: string } = {};
     if (!name.trim()) next.name = labels.errName;
@@ -60,8 +66,26 @@ export function NewOrgForm({
     else if (slug.length > (claim ? 39 : 63)) next.slug = labels.errSlugLen;
     setErrors(next);
     if (Object.keys(next).length > 0) return;
-    // mock 성공 — 실 API 연동 시 createManagementClient().POST("/api/orgs", …)로 교체.
-    setCreated({ slug, claimed: claim });
+
+    setPending(true);
+    try {
+      await unwrap(
+        createManagementClient(locale).POST("/api/orgs", {
+          body: { name: name.trim(), slug, claimScope: claim },
+        }),
+      );
+      setCreated({ slug, claimed: claim });
+      // 대시보드의 조직 목록(서버 컴포넌트, getMyOrgs)이 새 조직을 반영하도록 갱신한다.
+      router.refresh();
+    } catch (err) {
+      // 409(slug/scope 충돌)만 구체적으로 안내하고, 그 외(5xx 등)는 일반 서버 오류로 뭉친다 —
+      // 로그인 폼과 동일하게 실제 장애를 사용자 입력 오류로 오인하지 않도록 구분한다(#222 패턴).
+      const message =
+        err instanceof ApiError && err.status === 409 ? labels.errConflict : labels.errServer;
+      setErrors({ form: message });
+    } finally {
+      setPending(false);
+    }
   }
 
   if (created) {
@@ -161,8 +185,16 @@ export function NewOrgForm({
         </span>
       </label>
 
+      {errors.form ? (
+        <span role="alert" className="text-xs text-error">
+          {errors.form}
+        </span>
+      ) : null}
+
       <div className="mt-2 flex gap-3">
-        <Button type="submit">{labels.submit}</Button>
+        <Button type="submit" disabled={pending}>
+          {labels.submit}
+        </Button>
         <Link
           href={`/${locale}/${labels.backHref}`}
           className="inline-flex items-center rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:text-ink"

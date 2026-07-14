@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
-import { mockOrgs, mockPackages, mockMetrics } from "@/lib/api/mock";
+import { mockPackages, mockMetrics } from "@/lib/api/mock";
 import { getSessionUser } from "@/lib/auth/session";
+import { getMyOrgs } from "@/lib/api/orgs";
 import { DashboardShell } from "@/components/DashboardShell";
 import { MetricCard } from "@/components/MetricCard";
 import { Card } from "@/components/Card";
@@ -30,8 +31,9 @@ export default async function DashboardPage({
   // getSessionUser라 layout과 같은 요청 사이클에서 fetch가 중복되지 않는다.
   const me = await getSessionUser();
   if (!me) redirect(`/${locale}/login`);
+  const orgs = await getMyOrgs();
   // 인증 대시보드이므로 조직 소속 패키지(private 포함)를 보여준다 — 공개 카탈로그(public만)와 대비.
-  const myScopes = new Set(mockOrgs.map((o) => o.slug.toLowerCase()));
+  const myScopes = new Set(orgs.map((o) => o.slug.toLowerCase()));
   const myPackages = mockPackages.filter((p) =>
     myScopes.has(p.scope.toLowerCase()),
   );
@@ -66,18 +68,22 @@ export default async function DashboardPage({
               {t.dash.create.newTitle}
             </Link>
           </div>
-          <ul className="mt-3 flex flex-col gap-2">
-            {mockOrgs.map((o) => (
-              <li key={o.id}>
-                <Card className="flex items-center justify-between py-3">
-                  <span className="text-sm font-semibold text-ink">{o.name}</span>
-                  <span className="text-xs text-ink-3">
-                    {o.role ? t.dash.role[o.role] : ""}
-                  </span>
-                </Card>
-              </li>
-            ))}
-          </ul>
+          {orgs.length === 0 ? (
+            <p className="mt-3 text-sm text-ink-3">{t.dash.empty}</p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-2">
+              {orgs.map((o) => (
+                <li key={o.id}>
+                  <Card className="flex items-center justify-between py-3">
+                    <span className="text-sm font-semibold text-ink">{o.name}</span>
+                    <span className="text-xs text-ink-3">
+                      {t.dash.role[o.role]}
+                    </span>
+                  </Card>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div>
