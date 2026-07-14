@@ -11,12 +11,26 @@ describe("resolveBaseUrl", () => {
     );
   });
 
-  it("미설정이면 죽은 상대 URL 대신 명확한 에러를 던진다", () => {
-    // 빈 baseUrl의 상대 경로는 서버 컨텍스트에서 TypeError 크래시, 브라우저에선 404 HTML — 조용한 실패 금지.
-    expect(() => resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", undefined)).toThrow(
-      /NEXT_PUBLIC_APP_BASE_URL/,
-    );
-    expect(() => resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", "")).toThrow();
+  it("브라우저 컨텍스트에서 미설정이면 same-origin(빈 문자열)으로 폴백한다", () => {
+    // rewrites(#222)가 /api/*를 프록시하므로 상대 경로가 더 이상 죽은 경로가 아니다 — 단일 호스트
+    // 개발(ALLOW_SINGLE_HOST_DEV)에서 로그인이 동작하려면 필요하다.
+    expect(resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", undefined)).toBe("");
+    expect(resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", "")).toBe("");
+  });
+
+  it("서버 컨텍스트(window 없음)에서 미설정이면 죽은 상대 URL 대신 명확한 에러를 던진다", () => {
+    // 빈 baseUrl의 상대 경로는 서버 컨텍스트에서 TypeError 크래시 — 조용한 실패 금지.
+    const originalWindow = globalThis.window;
+    // @ts-expect-error 서버(RSC) 컨텍스트를 시뮬레이션하기 위해 일시적으로 지운다.
+    delete globalThis.window;
+    try {
+      expect(() => resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", undefined)).toThrow(
+        /NEXT_PUBLIC_APP_BASE_URL/,
+      );
+      expect(() => resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", "")).toThrow();
+    } finally {
+      globalThis.window = originalWindow;
+    }
   });
 });
 

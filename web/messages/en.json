@@ -379,7 +379,9 @@
     "toSignup": "No account? Sign up",
     "toLogin": "Already have an account? Log in",
     "signupSent": "We sent a confirmation email to that address. Use the link to activate your account.",
-    "preview": "Preview — authentication is still a mockup."
+    "preview": "Preview — authentication is still a mockup.",
+    "error": "Incorrect email or password.",
+    "serverError": "Login failed due to a temporary error. Please try again shortly."
   },
   "dash": {
     "nav": {
@@ -388,6 +390,9 @@
       "billing": "Billing",
       "mirrors": "Mirrors"
     },
+    "logout": "Log out",
+    "logoutError": "Logout failed. Please try again.",
+    "preview": "Login/logout are wired to real sessions. Orgs, packages, and metrics are still sample data.",
     "greeting": "Welcome, {name}",
     "subtitle": "An overview of your registry activity.",
     "orgs": "Organizations",

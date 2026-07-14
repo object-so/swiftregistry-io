@@ -191,12 +191,15 @@ jobs:
       - name: Install, lint, build, test
         if: steps.detect.outputs.exists == 'true'
         env:
-          # E2E가 재사용할 .next 를 호스트 게이팅 OFF(단일 호스트)로 빌드한다 — NEXT_PUBLIC_*는 빌드 타임
-          # 인라인이므로 여기서 비워야 /ko/login·/dashboard 가 app 호스트로 redirect되지 않는다(#70/#206).
-          NEXT_PUBLIC_APP_BASE_URL: ""
-          # middleware.ts는 APP_HOST 미설정 시 fail-closed(404)가 기본이다 — E2E의 의도적 단일 호스트
-          # 모드임을 명시해 예외를 켠다(Codex 지적, #264 PR #266).
-          ALLOW_SINGLE_HOST_DEV: "true"
+          # E2E가 재사용할 .next 를 빌드한다. NEXT_PUBLIC_*는 빌드 타임 인라인이므로 playwright.config.ts의
+          # webServer env(E2E_PORT 기본 3100의 self-origin)와 정확히 같은 값이어야 한다 — 그래야
+          # middleware.ts의 host 게이팅(APP_HOST)이 요청 Host와 일치해 /ko/login·/dashboard 가 리다이렉트
+          # 없이 그대로 열린다(#70/#206, #222에서 빈 값 방식은 폐기 — client.ts가 빈 baseURL을 거부한다).
+          NEXT_PUBLIC_APP_BASE_URL: "http://127.0.0.1:3100"
+          # next.config.ts의 rewrites()도 빌드 타임에 평가된다(런타임 재평가 아님) — 이게 없으면
+          # /api/* 프록시 규칙 자체가 빈 배열로 굳어져 로그인/로그아웃이 CI에서만 깨진다(#222).
+          # playwright.config.ts의 mock-api-server 포트(E2E_API_PORT 기본 3101)와 일치해야 한다.
+          API_INTERNAL_URL: "http://127.0.0.1:3101"
         run: |
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web run --if-present lint
@@ -263,7 +266,13 @@ jobs:
         run: docker build -f infra/docker/server.Dockerfile -t swiftregistry-server:ci-verify .
       - name: Build web image
         if: ${{ needs.changes.outputs.web == 'true' }}
-        run: docker build -f infra/docker/web.Dockerfile -t swiftregistry-web:ci-verify .
+        # API_INTERNAL_URL은 필수 build arg다(web.Dockerfile이 비어있으면 빌드를 실패시킨다,
+        # #222 Codex 지적) — docker-compose.yml의 프로덕션 값(api:8080)과 맞춘다.
+        # NEXT_PUBLIC_APP_BASE_URL도 함께 줘야 한다 — 없으면 next.config.ts의 rewrites()가
+        # ALLOW_SINGLE_HOST_DEV 없이는 fail-closed(빈 rewrite)로 빌드해, CI가 "성공"으로
+        # 검증한 이미지가 실제로는 로그인/로그아웃 프록시가 빠진 상태일 수 있었다(#222 Codex
+        # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
+        run: docker build -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t swiftregistry-web:ci-verify .
 
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.

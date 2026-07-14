@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { Dictionary } from "@/lib/i18n";
+import { LogoutButton } from "./LogoutButton";
 
 type Tab = "home" | "tokens" | "billing" | "mirrors";
 
@@ -11,8 +12,9 @@ const TAB_PATH: Record<Tab, string> = {
   mirrors: "dashboard/mirrors",
 };
 
-/// 대시보드 공통 셸 — 서브내비(대시보드/토큰/결제/미러) + 목업 인증 안내 배너 + 콘텐츠.
-/// 실제 인증 가드/세션은 선행 페이즈 API 연동 시 추가한다(현재는 mockMe 가정, preview 배너로 명시).
+/// 대시보드 공통 셸 — 서브내비(대시보드/토큰/결제/미러) + 로그아웃 + 목업 데이터 안내 배너 + 콘텐츠.
+/// 인증 가드는 `dashboard/layout.tsx`(#222)가 담당 — /dashboard 세그먼트만. /tokens, /billing은
+/// 별도 스코프(#277 해결 후)라 이 셸의 tab 링크가 가리키긴 하지만 아직 가드되지 않는다.
 export function DashboardShell({
   locale,
   dict,
@@ -28,30 +30,33 @@ export function DashboardShell({
   return (
     <main className="mx-auto max-w-5xl px-6 py-12 sm:py-16">
       <p className="mb-6 rounded-lg border border-line bg-surface px-4 py-2 text-xs text-ink-2">
-        {dict.auth.preview}
+        {dict.dash.preview}
       </p>
 
       <nav
         aria-label={dict.dash.nav.home}
-        className="flex gap-1 overflow-x-auto border-b border-line"
+        className="flex items-center justify-between gap-1 overflow-x-auto border-b border-line"
       >
-        {tabs.map((tab) => {
-          const isActive = tab === active;
-          return (
-            <Link
-              key={tab}
-              href={`/${locale}/${TAB_PATH[tab]}`}
-              aria-current={isActive ? "page" : undefined}
-              className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
-                isActive
-                  ? "border-accent text-ink"
-                  : "border-transparent text-ink-2 hover:text-ink"
-              }`}
-            >
-              {dict.dash.nav[tab]}
-            </Link>
-          );
-        })}
+        <div className="flex gap-1">
+          {tabs.map((tab) => {
+            const isActive = tab === active;
+            return (
+              <Link
+                key={tab}
+                href={`/${locale}/${TAB_PATH[tab]}`}
+                aria-current={isActive ? "page" : undefined}
+                className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
+                  isActive
+                    ? "border-accent text-ink"
+                    : "border-transparent text-ink-2 hover:text-ink"
+                }`}
+              >
+                {dict.dash.nav[tab]}
+              </Link>
+            );
+          })}
+        </div>
+        <LogoutButton locale={locale} label={dict.dash.logout} errorLabel={dict.dash.logoutError} />
       </nav>
 
       <div className="mt-8">{children}</div>
