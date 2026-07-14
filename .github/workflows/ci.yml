@@ -268,7 +268,11 @@ jobs:
         if: ${{ needs.changes.outputs.web == 'true' }}
         # API_INTERNAL_URL은 필수 build arg다(web.Dockerfile이 비어있으면 빌드를 실패시킨다,
         # #222 Codex 지적) — docker-compose.yml의 프로덕션 값(api:8080)과 맞춘다.
-        run: docker build -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 -t swiftregistry-web:ci-verify .
+        # NEXT_PUBLIC_APP_BASE_URL도 함께 줘야 한다 — 없으면 next.config.ts의 rewrites()가
+        # ALLOW_SINGLE_HOST_DEV 없이는 fail-closed(빈 rewrite)로 빌드해, CI가 "성공"으로
+        # 검증한 이미지가 실제로는 로그인/로그아웃 프록시가 빠진 상태일 수 있었다(#222 Codex
+        # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
+        run: docker build -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t swiftregistry-web:ci-verify .
 
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
