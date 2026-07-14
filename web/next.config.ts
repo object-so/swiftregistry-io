@@ -14,8 +14,31 @@ const nextConfig: NextConfig = {
   async rewrites() {
     const apiInternalUrl = process.env.API_INTERNAL_URL;
     if (!apiInternalUrl) return [];
+    // middleware.ts는 대시보드/로그인 등 앱 세그먼트를 app 호스트(NEXT_PUBLIC_APP_BASE_URL)로만
+    // 게이팅하는데, 이 rewrite는 host 조건이 없으면 모든 호스트(공개 마케팅 호스트 포함)에서
+    // /api/*가 그대로 프록시돼 세션 쿠키 발급·조직/토큰 관리 API가 마케팅 표면에 노출된다(#222
+    // Codex 지적). app 호스트가 설정된 경우 그 호스트에서 온 요청으로 제한한다 — 단일 호스트 개발
+    // (NEXT_PUBLIC_APP_BASE_URL 미설정)에서는 호스트 분리 자체가 없으므로 제한하지 않는다.
+    // matchHas()가 req.headers.host에서 포트를 잘라내고 hostname만 비교하므로(Next.js 내부
+    // 구현, prepare-destination.js) has.value에는 포트 없는 hostname만 써야 한다 — 포트를
+    // 포함하면(.host) 매칭이 항상 실패한다. 매칭은 `new RegExp(`^${value}$`)`로 이미 자동
+    // 앵커링되므로 직접 ^...$를 추가할 필요도 없다.
+    let appHostname: string | undefined;
+    try {
+      appHostname = process.env.NEXT_PUBLIC_APP_BASE_URL
+        ? new URL(process.env.NEXT_PUBLIC_APP_BASE_URL).hostname
+        : undefined;
+    } catch {
+      appHostname = undefined;
+    }
     return [
-      { source: "/api/:path*", destination: `${apiInternalUrl.replace(/\/+$/, "")}/api/:path*` },
+      {
+        source: "/api/:path*",
+        destination: `${apiInternalUrl.replace(/\/+$/, "")}/api/:path*`,
+        ...(appHostname
+          ? { has: [{ type: "host" as const, value: appHostname.replace(/\./g, "\\.") }] }
+          : {}),
+      },
     ];
   },
 };

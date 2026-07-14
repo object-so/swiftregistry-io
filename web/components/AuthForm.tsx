@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "./Button";
-import { createManagementClient, unwrap } from "@/lib/api/client";
+import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 
 export interface AuthLabels {
   title: string;
@@ -17,6 +17,7 @@ export interface AuthLabels {
   preview: string;
   sentMessage?: string;
   error?: string;
+  serverError?: string;
 }
 
 /// 로그인/가입 진입 폼. login은 `POST /api/auth/login`을 호출해 세션 쿠키를 수립하고 대시보드로
@@ -33,7 +34,7 @@ export function AuthForm({
 }) {
   const router = useRouter();
   const [sent, setSent] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"credentials" | "server" | null>(null);
   const [pending, setPending] = useState(false);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -42,7 +43,7 @@ export function AuthForm({
       setSent(true);
       return;
     }
-    setError(false);
+    setError(null);
     setPending(true);
     const formData = new FormData(event.currentTarget);
     const email = String(formData.get("email") ?? "");
@@ -55,8 +56,10 @@ export function AuthForm({
       );
       router.push(`/${locale}/dashboard`);
       router.refresh();
-    } catch {
-      setError(true);
+    } catch (err) {
+      // 401(자격증명 오류)만 "이메일/비밀번호 확인" 메시지로 보여준다. 그 외(503 등 실제 장애)를
+      // 같은 메시지로 뭉치면 운영 장애가 사용자 실수처럼 보인다(#222 Codex 지적).
+      setError(err instanceof ApiError && err.status === 401 ? "credentials" : "server");
       setPending(false);
     }
   }
@@ -97,9 +100,9 @@ export function AuthForm({
             required
             autoComplete={mode === "login" ? "current-password" : "new-password"}
           />
-          {error && labels.error ? (
+          {error ? (
             <p role="alert" className="text-sm text-red-500">
-              {labels.error}
+              {error === "credentials" ? labels.error : labels.serverError ?? labels.error}
             </p>
           ) : null}
           <Button type="submit" disabled={pending} className="mt-2 w-full">

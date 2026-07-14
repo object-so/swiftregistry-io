@@ -32,6 +32,7 @@ export default async function LoginPage({
         altHref: "signup",
         preview: t.auth.preview,
         error: t.auth.error,
+        serverError: t.auth.serverError,
       }}
     />
   );
