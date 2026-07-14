@@ -99,4 +99,9 @@ func routes(_ app: Application) throws {
 
     // 미러 프로필 CRUD(`/api/orgs/:id/mirrors`, #74) — org 하위 세션 인증 관리 API.
     try app.register(collection: MirrorController())
+
+    // SE-0378 `POST /login` — stock `swift package-registry login`이 자격증명을 검증하는 레지스트리
+    // 프로토콜 엔드포인트(#224). SE-0292 read/publish 전용 규약(Content-Version 등)을 요구하지 않으므로
+    // 협상 그룹 밖(앱 루트)에 둔다. 발행 인증 경로(PublishTokenAuthenticator)를 그대로 재사용.
+    try app.register(collection: LoginController())
 }
