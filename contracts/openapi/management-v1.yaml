@@ -254,6 +254,43 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/tokens:
+    post:
+      tags: [organizations]
+      operationId: createOrgToken
+      summary: 세션 인증으로 API 토큰 발급(owner 전용, #277)
+      description: >
+        세션 인증 owner가 자기 조직의 API 토큰을 발급한다 — `/api/tokens`(Bearer 전용)와 별개 경로로, 신규
+        가입자가 세션만으로 publish용 최초 토큰을 얻을 수 없던 콜드스타트 문제를 해소한다. **평문 토큰은 응답에
+        1회만** 포함된다. `scopes` 미지정 시 owner 역할이 허용하는 canonical 전체(`org:admin` 포함)를 기본
+        발급한다 — 이 최초 토큰만으로 이후 추가 토큰 발급까지 이어갈 수 있어야 하기 때문이다. 지정 시 caller의
+        역할(owner)이 허용하는 범위로 캡된다(`Permission.roleGrants`). 비-owner/비-멤버/cross-tenant는 404.
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOrgTokenRequest" }
+      responses:
+        "201":
+          description: 발급된 토큰(평문 `token` 1회 노출 — 해시 미포함).
+          headers:
+            Cache-Control: { schema: { type: string, example: "no-store" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedToken" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: caller 역할을 벗어난 스코프 요청.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
   /api/orgs/{id}/mirrors:
     post:
       tags: [organizations]
@@ -743,6 +780,18 @@ components:
           items: { type: string, description: "canonical scope(package:*/org:*)." }
         expiresAt: { type: [string, "null"], format: date-time }
       required: [name, scopes]
+    CreateOrgTokenRequest:
+      type: object
+      description: >
+        `scopes` 미지정 시 owner 역할이 허용하는 canonical 전체를 기본 발급(#277 부트스트랩). 지정 시
+        canonical(`package:*`/`org:*`)만 허용하고 caller 역할을 벗어나면 403.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        scopes:
+          type: array
+          items: { type: string, description: "canonical scope(package:*/org:*)." }
+        expiresAt: { type: [string, "null"], format: date-time }
+      required: [name]
     CreatedToken:
       type: object
       description: 발급 응답. **`token` 평문은 1회만** 노출되고 다시 조회할 수 없다.

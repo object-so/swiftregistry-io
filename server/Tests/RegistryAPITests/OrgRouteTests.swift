@@ -35,19 +35,21 @@ final class OrgRouteTests: XCTestCase {
         var scopesError: OrgStoreError?
         var packagesError: OrgStoreError?
         var auditError: OrgStoreError?
+        var requireOwnerError: OrgStoreError?
         var changeIsNoOp = false
         private(set) var lastCreateOwner: UUID?
         private(set) var lastListUser: UUID?
         private(set) var lastAdd: (org: UUID, caller: UUID, target: UUID, role: MembershipRole)?
         private(set) var lastRemove: (org: UUID, caller: UUID, target: UUID)?
         private(set) var lastAudit: (org: UUID, caller: UUID, action: String?, page: Int, perPage: Int)?
+        private(set) var lastRequireOwner: (org: UUID, caller: UUID)?
 
         init(createError: OrgStoreError? = nil, addError: OrgStoreError? = nil, removeError: OrgStoreError? = nil,
              changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, packagesError: OrgStoreError? = nil,
-             auditError: OrgStoreError? = nil, changeIsNoOp: Bool = false) {
+             auditError: OrgStoreError? = nil, requireOwnerError: OrgStoreError? = nil, changeIsNoOp: Bool = false) {
             self.createError = createError; self.addError = addError; self.removeError = removeError
             self.changeError = changeError; self.scopesError = scopesError; self.packagesError = packagesError
-            self.auditError = auditError; self.changeIsNoOp = changeIsNoOp
+            self.auditError = auditError; self.requireOwnerError = requireOwnerError; self.changeIsNoOp = changeIsNoOp
         }
         func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary {
             lastCreateOwner = ownerUserID
@@ -90,20 +92,29 @@ final class OrgRouteTests: XCTestCase {
         var addArgs: (org: UUID, caller: UUID, target: UUID, role: MembershipRole)? { lastAdd }
         var removeArgs: (org: UUID, caller: UUID, target: UUID)? { lastRemove }
         var auditArgs: (org: UUID, caller: UUID, action: String?, page: Int, perPage: Int)? { lastAudit }
+        var requireOwnerArgs: (org: UUID, caller: UUID)? { lastRequireOwner }
+
+        func requireOwner(org: UUID, caller: UUID) async throws {
+            lastRequireOwner = (org, caller)
+            if let requireOwnerError { throw requireOwnerError }
+        }
     }
 
     private func withOrgApp(
         actor: AuthenticatedActor? = OrgRouteTests.actor(),
         store: (any OrgManaging)? = StubOrgStore(),
+        tokenStore: (any TokenManaging)? = nil,
+        tokenHasher: TokenHasher? = OrgRouteTests.testHasher(),
         auditLog: (any AuditLogging)? = nil,
         _ body: (Application) async throws -> Void
     ) async throws {
         let app = try await Application.make(.testing)
         do {
             RegistryRouting.installProblemRenderer(app)
-            app.tokenHasher = Self.testHasher()
+            app.tokenHasher = tokenHasher
             app.sessionStoreFactory = { _ in StubSession(actor: actor) }
             if let store { app.orgStoreFactory = { _ in store } }
+            if let tokenStore { app.tokenStoreFactory = { _ in tokenStore } }
             if let auditLog { app.auditLogFactory = { _ in auditLog } }
             try app.register(collection: OrgController())
             try await body(app)
@@ -456,5 +467,95 @@ final class OrgRouteTests: XCTestCase {
             try await app.test(.GET, "api/orgs", beforeRequest: { req in Self.withSession(&req) },
                                afterResponse: { res async in XCTAssertEqual(res.status, .internalServerError) })
         }
+    }
+
+    // MARK: - POST /api/orgs/:id/tokens (owner-only 세션 발급, #277)
+
+    func testCreateOrgTokenAsOwnerReturns201WithPlaintextAndOwnerEquivalentDefaultScopes() async throws {
+        let org = UUID()
+        try await withOrgApp(store: StubOrgStore(), tokenStore: TokenRouteTests.StubTokenStore()) { app in
+            try await app.test(.POST, "api/orgs/\(org)/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgTokenRequest(name: "bootstrap", scopes: nil, expiresAt: nil))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .created)
+                let body = res.body.string
+                // 평문 토큰이 1회 노출되고(swr_ 접두사), 미지정 시 owner 동등 canonical 전체(orgAdmin 포함 —
+                // 이게 없으면 이 토큰만으로는 이후 추가 토큰 발급을 못 한다, #277 핵심 제약)가 기본 발급된다.
+                XCTAssertTrue(body.contains("\"token\":\"swr_"))
+                XCTAssertTrue(body.contains("org:admin"))
+                XCTAssertTrue(body.contains("package:publish"))
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+            })
+        }
+    }
+
+    func testCreateOrgTokenNonOwnerReturns404() async throws {
+        // 비-owner(멤버 포함)는 스토어가 notFound → 컨트롤러 404(listAudit과 동일 oracle 방지 원칙).
+        try await withOrgApp(store: StubOrgStore(requireOwnerError: .notFound),
+                             tokenStore: TokenRouteTests.StubTokenStore()) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgTokenRequest(name: "bootstrap", scopes: nil, expiresAt: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testCreateOrgTokenMissingPepperIsBlockedBySessionGuardBefore500() async throws {
+        // TOKEN_HASH_PEPPER 미설정 시 SessionGuard가 세션 쿠키 해시에도 같은 해셔를 요구하므로 내 핸들러 코드에
+        // 도달하기 전 이미 500으로 막힌다(핸들러 자체의 tokenHasher guard는 이 경로에선 도달 불가한 방어 코드).
+        try await withOrgApp(store: StubOrgStore(), tokenStore: TokenRouteTests.StubTokenStore(), tokenHasher: nil) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgTokenRequest(name: "bootstrap", scopes: nil, expiresAt: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .internalServerError) })
+        }
+    }
+
+    func testCreateOrgTokenUnconfiguredTokenStoreReturns500() async throws {
+        try await withOrgApp(store: StubOrgStore(), tokenStore: nil) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgTokenRequest(name: "bootstrap", scopes: nil, expiresAt: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .internalServerError) })
+        }
+    }
+
+    func testCreateOrgTokenInvalidNameReturns422() async throws {
+        try await withOrgApp(store: StubOrgStore(), tokenStore: TokenRouteTests.StubTokenStore()) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgTokenRequest(name: "", scopes: nil, expiresAt: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+        }
+    }
+
+    func testCreateOrgTokenWithExplicitNarrowerScopeIsRespected() async throws {
+        let tokenStore = TokenRouteTests.StubTokenStore()
+        try await withOrgApp(store: StubOrgStore(), tokenStore: tokenStore) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgTokenRequest(name: "ci-publish", scopes: ["package:publish"], expiresAt: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+            let records = await tokenStore.createdRecords
+            XCTAssertEqual(records.last?.scopes, [.packagePublish])
+        }
+    }
+
+    func testCreateOrgTokenIsAuditedWithSessionMarker() async throws {
+        let audit = CapturingAuditLog()
+        let org = UUID()
+        try await withOrgApp(store: StubOrgStore(), tokenStore: TokenRouteTests.StubTokenStore(), auditLog: audit) { app in
+            try await app.test(.POST, "api/orgs/\(org)/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateOrgTokenRequest(name: "bootstrap", scopes: nil, expiresAt: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+        }
+        let issued = await audit.first(action: "token.issued")
+        XCTAssertNotNil(issued)
+        XCTAssertEqual(issued?.organizationID, org)
+        XCTAssertEqual(issued?.actorUserID, Self.actorUserID)
+        // via=session — Bearer 경로(TokenController)와 감사 로그에서 구분 가능해야 한다.
+        XCTAssertTrue(issued?.detail?.contains("via=session") ?? false)
     }
 }

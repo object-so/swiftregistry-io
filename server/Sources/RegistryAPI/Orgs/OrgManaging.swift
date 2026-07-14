@@ -26,6 +26,10 @@ public protocol OrgManaging: Sendable {
     /// `action`이 있으면 그 action만 필터. 감사 로그는 민감하므로 멤버가 아닌 **owner 전용**이다(존재/역할 oracle 없음).
     /// 반환 요약은 비밀을 담지 않는다(``AuditEvent`` 기록 단계에서 이미 배제). `GET …/audit` 백엔드.
     func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary]
+    /// caller가 org의 **owner**인지 권위적으로 확인한다(비owner/비멤버/cross-tenant/미지 org → notFound, 존재/역할
+    /// oracle 없음) — `listAuditEvents`와 동일한 owner 전용 판정. 순수 인가 게이트라 결과값은 없다(`#277`,
+    /// `POST …/tokens` 백엔드 — 세션 인증 owner가 최초 API 토큰을 발급받는 경로).
+    func requireOwner(org: UUID, caller: UUID) async throws
 }
 
 /// 조직 요약(생성 응답 + 목록). `role`은 호출자 기준(생성 시 owner).

@@ -412,4 +412,54 @@ final class FluentOrgStoreTests: XCTestCase {
             XCTAssertEqual(packages, [])
         }
     }
+
+    // MARK: - requireOwner (#277 — 세션 인증 토큰 발급 인가 게이트)
+
+    func testRequireOwnerSucceedsForActualOwner() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+            try await store.requireOwner(org: org, caller: owner)   // 던지지 않으면 성공.
+        }
+    }
+
+    func testRequireOwnerNonOwnerMemberReturnsNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let member = try await self.seedUser(app, "m@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [member])
+            let store = FluentOrgStore(database: app.db)
+            // listAuditEvents와 동일 정책 — 멤버(비-owner)는 notFound(역할 oracle 없음).
+            await XCTAssertThrowsErrorAsync(try await store.requireOwner(org: org, caller: member)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    func testRequireOwnerCrossTenantReturnsNotFound() async throws {
+        try await withDB { app in
+            let ownerA = try await self.seedUser(app, "a@example.com")
+            let ownerB = try await self.seedUser(app, "b@example.com")
+            _ = try await self.seedOrg(app, slug: "orga", owners: [ownerA])
+            let orgB = try await self.seedOrg(app, slug: "orgb", owners: [ownerB])
+            let store = FluentOrgStore(database: app.db)
+            // ownerA가 orgB owner가 아니므로 notFound(cross-tenant 격리).
+            await XCTAssertThrowsErrorAsync(try await store.requireOwner(org: orgB, caller: ownerA)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    func testRequireOwnerNonMemberReturnsNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let stranger = try await self.seedUser(app, "stranger@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.requireOwner(org: org, caller: stranger)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
 }

@@ -170,6 +170,17 @@ struct FluentOrgStore: OrgManaging {
         }
     }
 
+    func requireOwner(org: UUID, caller: UUID) async throws {
+        // listAuditEvents와 동일한 owner 전용 권위적 확인(non-owner/비-멤버/cross-tenant/미지 org → notFound;
+        // 역할/존재 oracle 없음). 순수 인가 게이트라 FOR UPDATE 불필요(쓰기 경로 아님, stale 읽기 무해).
+        guard try await Membership.query(on: database)
+            .filter(\.$organization.$id == org)
+            .filter(\.$user.$id == caller)
+            .filter(\.$role == .owner)
+            .first() != nil
+        else { throw OrgStoreError.notFound }
+    }
+
     /// page/perPage를 안전 범위로 정규화하고 (offset, limit)을 계산한다. **page 상한(100만)으로 offset 오버플로우
     /// (Swift 정수 오버플로우는 런타임 트랩→프로세스 중단, Codex #215 P1)를 막는다** — 100만 페이지 × ≤100 = 1e8로
     /// 유한하며, 실 감사 테이블은 이 깊이에 도달하지 않는다(그 전에 action 필터/기간으로 좁힌다). 순수 함수(DB 불필요)
