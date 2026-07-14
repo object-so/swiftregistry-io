@@ -354,4 +354,62 @@ final class FluentOrgStoreTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - listPackages
+
+    func testListPackagesReturnsPackagesAcrossOwnedScopesSortedByName() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let scopeA = PackageScope(organizationID: org, scope: try Scope("acme"))
+            try await scopeA.create(on: app.db)
+            let scopeB = PackageScope(organizationID: org, scope: try Scope("acme-labs"))
+            try await scopeB.create(on: app.db)
+            try await Package(scopeID: try scopeA.requireID(), name: try PackageName("networkkit"),
+                              visibility: .public).create(on: app.db)
+            try await Package(scopeID: try scopeB.requireID(), name: try PackageName("designtokens"),
+                              visibility: .private).create(on: app.db)
+
+            let store = FluentOrgStore(database: app.db)
+            let packages = try await store.listPackages(org: org, caller: owner)
+
+            XCTAssertEqual(packages.count, 2)
+            // 이름순 정렬 — scope와 무관하게 designtokens < networkkit.
+            XCTAssertEqual(packages.map(\.name), ["designtokens", "networkkit"])
+            let networkkit = packages.first { $0.name == "networkkit" }
+            XCTAssertEqual(networkkit?.scope, "acme")
+            XCTAssertEqual(networkkit?.visibility, .public)
+            let designtokens = packages.first { $0.name == "designtokens" }
+            XCTAssertEqual(designtokens?.scope, "acme-labs")
+            XCTAssertEqual(designtokens?.visibility, .private)
+        }
+    }
+
+    func testListPackagesNonMemberReturnsNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let stranger = try await self.seedUser(app, "stranger@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let scope = PackageScope(organizationID: org, scope: try Scope("acme"))
+            try await scope.create(on: app.db)
+            try await Package(scopeID: try scope.requireID(), name: try PackageName("networkkit"),
+                              visibility: .public).create(on: app.db)
+
+            let store = FluentOrgStore(database: app.db)
+            // 비-멤버는 목록 자체를 볼 수 없다(cross-tenant 격리, listScopes와 동일 정책).
+            await XCTAssertThrowsErrorAsync(try await store.listPackages(org: org, caller: stranger)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    func testListPackagesReturnsEmptyWhenOrgOwnsNoScopes() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+            let packages = try await store.listPackages(org: org, caller: owner)
+            XCTAssertEqual(packages, [])
+        }
+    }
 }

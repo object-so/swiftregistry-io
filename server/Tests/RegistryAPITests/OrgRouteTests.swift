@@ -33,6 +33,7 @@ final class OrgRouteTests: XCTestCase {
         var removeError: OrgStoreError?
         var changeError: OrgStoreError?
         var scopesError: OrgStoreError?
+        var packagesError: OrgStoreError?
         var auditError: OrgStoreError?
         var changeIsNoOp = false
         private(set) var lastCreateOwner: UUID?
@@ -42,11 +43,11 @@ final class OrgRouteTests: XCTestCase {
         private(set) var lastAudit: (org: UUID, caller: UUID, action: String?, page: Int, perPage: Int)?
 
         init(createError: OrgStoreError? = nil, addError: OrgStoreError? = nil, removeError: OrgStoreError? = nil,
-             changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, auditError: OrgStoreError? = nil,
-             changeIsNoOp: Bool = false) {
+             changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, packagesError: OrgStoreError? = nil,
+             auditError: OrgStoreError? = nil, changeIsNoOp: Bool = false) {
             self.createError = createError; self.addError = addError; self.removeError = removeError
-            self.changeError = changeError; self.scopesError = scopesError; self.auditError = auditError
-            self.changeIsNoOp = changeIsNoOp
+            self.changeError = changeError; self.scopesError = scopesError; self.packagesError = packagesError
+            self.auditError = auditError; self.changeIsNoOp = changeIsNoOp
         }
         func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary {
             lastCreateOwner = ownerUserID
@@ -73,6 +74,10 @@ final class OrgRouteTests: XCTestCase {
         func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary] {
             if let scopesError { throw scopesError }
             return [ScopeSummary(name: "acme", createdAt: Date())]
+        }
+        func listPackages(org: UUID, caller: UUID) async throws -> [PackageSummary] {
+            if let packagesError { throw packagesError }
+            return [PackageSummary(scope: "acme", name: "networkkit", visibility: .public, createdAt: Date())]
         }
         func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary] {
             lastAudit = (org, caller, action, page, perPage)
@@ -363,6 +368,29 @@ final class OrgRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertTrue(res.body.string.contains("acme"))
             })
+        }
+    }
+
+    // MARK: - packages
+
+    func testListPackagesReturns200() async throws {
+        try await withOrgApp { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/packages", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("networkkit"))
+                XCTAssertTrue(res.body.string.contains("\"visibility\":\"public\""))
+            })
+        }
+    }
+
+    func testForeignOrgPackagesReturns404Not403() async throws {
+        // cross-tenant: 스토어가 notFound → 404(403 아님 — 존재/역할 oracle 방지, scopes와 동일 정책).
+        try await withOrgApp(store: StubOrgStore(packagesError: .notFound)) { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/packages", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
         }
     }
 

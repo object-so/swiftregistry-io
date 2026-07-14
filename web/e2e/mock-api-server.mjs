@@ -114,6 +114,17 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (method === "GET" && /^\/api\/orgs\/[^/]+\/packages$/.test(url)) {
+    // GET /api/orgs가 항상 빈 배열이라(#222) 이 mock 자체는 현재 e2e에서 호출되지 않지만,
+    // getPackagesForOrgs()가 org별로 이 경로를 조회하므로 형태를 맞춰둔다.
+    if (hasSessionCookie(req)) {
+      sendJson(res, 200, []);
+    } else {
+      sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
+    }
+    return;
+  }
+
   sendJson(res, 404, { type: "about:blank", title: "Not Found", status: 404 });
 });
 

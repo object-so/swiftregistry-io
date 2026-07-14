@@ -192,6 +192,30 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/packages:
+    get:
+      tags: [organizations]
+      operationId: listOrgPackages
+      summary: 조직이 소유한 scope에 속한 패키지 목록(멤버만)
+      description: >
+        조직이 점유한 모든 패키지 scope에 속한 패키지를 나열한다(비공개 포함 — 대시보드는 인증된 소유자용이라
+        SwiftPM 표준 read API의 공개 전용 제약과 다르다). caller가 멤버가 아니면 404(존재/역할 oracle 방지).
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+      responses:
+        "200":
+          description: 조직 소유 scope에 속한 패키지 목록.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrgPackage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/orgs/{id}/audit:
     get:
       tags: [organizations]
@@ -640,6 +664,15 @@ components:
         name: { type: string }
         createdAt: { type: [string, "null"], format: date-time }
       required: [name]
+    OrgPackage:
+      type: object
+      description: "조직 소유 scope에 속한 패키지(대시보드 전용 — 비공개 포함)."
+      properties:
+        scope: { type: string }
+        name: { type: string }
+        visibility: { type: string, enum: [public, private] }
+        createdAt: { type: [string, "null"], format: date-time }
+      required: [scope, name, visibility]
     AuditEvent:
       type: object
       description: "조직 감사 이벤트(비밀 미포함 — detail/ip에도 시크릿 없음)."

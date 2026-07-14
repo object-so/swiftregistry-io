@@ -392,7 +392,7 @@
     },
     "logout": "Log out",
     "logoutError": "Logout failed. Please try again.",
-    "preview": "Login, logout, and orgs are wired to real data. Packages and metrics are still sample data.",
+    "preview": "Login, logout, orgs, and packages are wired to real data. Metrics are still sample data.",
     "greeting": "Welcome, {name}",
     "subtitle": "An overview of your registry activity.",
     "orgs": "Organizations",

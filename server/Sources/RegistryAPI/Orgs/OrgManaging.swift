@@ -18,6 +18,10 @@ public protocol OrgManaging: Sendable {
     func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool)
     /// 조직이 소유한 scope 목록 — caller가 **멤버일 때만**(아니면 notFound). `GET …/scopes` 백엔드.
     func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary]
+    /// 조직이 소유한 모든 scope에 속한 패키지 목록(비공개 포함) — caller가 **멤버일 때만**(아니면 notFound).
+    /// SwiftPM 표준 read API(``PackageController``)와 달리 인증된 소유자 전용이라 visibility 무관 전부 노출한다.
+    /// `GET …/packages` 백엔드.
+    func listPackages(org: UUID, caller: UUID) async throws -> [PackageSummary]
     /// 조직의 감사 이벤트를 최신순으로 페이지네이션해 반환한다 — caller가 **owner일 때만**(아니면 notFound).
     /// `action`이 있으면 그 action만 필터. 감사 로그는 민감하므로 멤버가 아닌 **owner 전용**이다(존재/역할 oracle 없음).
     /// 반환 요약은 비밀을 담지 않는다(``AuditEvent`` 기록 단계에서 이미 배제). `GET …/audit` 백엔드.
@@ -70,6 +74,19 @@ public struct ScopeSummary: Sendable, Equatable {
 
     public init(name: String, createdAt: Date?) {
         self.name = name; self.createdAt = createdAt
+    }
+}
+
+/// 조직 소유 scope에 속한 패키지 요약(대시보드 전용 — 비공개 포함).
+public struct PackageSummary: Sendable, Equatable {
+    public let scope: String
+    public let name: String
+    public let visibility: PackageVisibility
+    public let createdAt: Date?
+
+    public init(scope: String, name: String, visibility: PackageVisibility, createdAt: Date?) {
+        self.scope = scope; self.name = name
+        self.visibility = visibility; self.createdAt = createdAt
     }
 }
 
