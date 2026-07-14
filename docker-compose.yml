@@ -211,13 +211,16 @@ services:
       # 공개 오리진으로 새지 않는다.
       # API_INTERNAL_URL도 NEXT_PUBLIC_은 아니지만 next.config.ts의 rewrites()가 next build
       # 시점에 평가·고정되므로 빌드에 필요하다 — 런타임 environment 값만으로는 /api/* 프록시가
-      # 빈 채로 굳어 로그인/로그아웃이 깨진다(#222 Codex 지적).
+      # 빈 채로 굳어 로그인/로그아웃이 깨진다(#222 Codex 지적). ALLOW_SINGLE_HOST_DEV도 같은
+      # 이유로 빌드타임에 필요하다 — rewrites()가 이 값에 따라 host 게이팅 여부를 fail-closed로
+      # 결정한다(미설정 시 프록시 자체를 비활성화).
       args:
         NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
         NEXT_PUBLIC_APP_BASE_URL: ${NEXT_PUBLIC_APP_BASE_URL:-}
         NEXT_PUBLIC_PUBLIC_BASE_URL: ${NEXT_PUBLIC_PUBLIC_BASE_URL:-}
         NEXT_PUBLIC_REGISTRY_BASE_URL: ${NEXT_PUBLIC_REGISTRY_BASE_URL:-}
         API_INTERNAL_URL: http://api:8080
+        ALLOW_SINGLE_HOST_DEV: ${ALLOW_SINGLE_HOST_DEV:-}
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}

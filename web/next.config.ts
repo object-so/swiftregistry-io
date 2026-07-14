@@ -31,6 +31,12 @@ const nextConfig: NextConfig = {
     } catch {
       appHostname = undefined;
     }
+    // app 호스트가 없으면(미설정 또는 파싱 실패) middleware.ts와 동일하게 fail-closed한다 —
+    // 명시적 단일 호스트 개발(ALLOW_SINGLE_HOST_DEV=true) opt-in에서만 게이팅 없이 프록시를
+    // 허용한다. 그렇지 않으면 설정 실수로 NEXT_PUBLIC_APP_BASE_URL이 빠졌을 때 middleware는
+    // 앱 세그먼트를 막아도 이 rewrite는 fail-open으로 모든 호스트에 열려 비일관적이었다(#222
+    // Codex 지적).
+    if (!appHostname && process.env.ALLOW_SINGLE_HOST_DEV !== "true") return [];
     return [
       {
         source: "/api/:path*",

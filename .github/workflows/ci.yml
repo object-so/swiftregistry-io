@@ -266,7 +266,9 @@ jobs:
         run: docker build -f infra/docker/server.Dockerfile -t swiftregistry-server:ci-verify .
       - name: Build web image
         if: ${{ needs.changes.outputs.web == 'true' }}
-        run: docker build -f infra/docker/web.Dockerfile -t swiftregistry-web:ci-verify .
+        # API_INTERNAL_URL은 필수 build arg다(web.Dockerfile이 비어있으면 빌드를 실패시킨다,
+        # #222 Codex 지적) — docker-compose.yml의 프로덕션 값(api:8080)과 맞춘다.
+        run: docker build -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 -t swiftregistry-web:ci-verify .
 
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.

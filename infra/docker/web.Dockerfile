@@ -22,8 +22,17 @@ ENV NEXT_PUBLIC_REGISTRY_BASE_URL=$NEXT_PUBLIC_REGISTRY_BASE_URL
 # NEXT_PUBLIC_* 는 아니지만 next.config.ts의 rewrites()가 빌드 시점(next build)에 평가되어
 # 결과가 고정되므로, /api/* 프록시가 동작하려면 이 값도 빌드에 필요하다(런타임 env로는 늦음,
 # #222 Codex 지적). session.ts 등 런타임 fetch는 별도로 컨테이너 environment의 값을 읽는다.
+# rewrites()는 NEXT_PUBLIC_APP_BASE_URL의 host로 프록시를 게이팅하고, 그 값이 없으면
+# ALLOW_SINGLE_HOST_DEV=true일 때만 게이팅 없이 연다(fail-closed, #222 Codex 지적) — 둘 다
+# 빌드 타임 값이 필요하다.
 ARG API_INTERNAL_URL=
+ARG ALLOW_SINGLE_HOST_DEV=
 ENV API_INTERNAL_URL=$API_INTERNAL_URL
+ENV ALLOW_SINGLE_HOST_DEV=$ALLOW_SINGLE_HOST_DEV
+# 빈 값이면 이미지는 여전히 "빌드"는 되지만 /api/* 프록시가 없는 죽은 로그인/로그아웃으로 조용히
+# 구워진다 — CI의 docker-build 검증이 이를 못 잡았다(#222 Codex 지적). 필수 값 누락을 빌드
+# 실패로 드러낸다.
+RUN test -n "$API_INTERNAL_URL" || { echo "ERROR: API_INTERNAL_URL build arg가 필요합니다 — next.config.ts의 rewrites()가 빌드 시점에 이 값을 읽습니다(docker-compose.yml build.args 참고)." >&2; exit 1; }
 RUN pnpm run build
 
 FROM node:20-slim AS runtime

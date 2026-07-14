@@ -4,17 +4,19 @@ import type { paths as RegistryPaths } from "./registry";
 
 // 호스트 분리(에픽 #64): 관리 API(auth/org/token)는 app 호스트, SwiftPM read API는 registry 호스트.
 // NEXT_PUBLIC_* 는 빌드타임 인라인이며, 끝 슬래시는 이중 슬래시를 만들 수 있어 제거한다.
-/// 베이스 URL 해석 — 미설정이면 즉시 명확하게 실패한다. 빈 값으로 만든 상대 URL은 서버 컨텍스트
-/// (RSC/route handler)에서 `new Request("/path")` TypeError로 크래시하고, 브라우저에서도 이 앱 오리진에
-/// API가 없어(rewrites/프록시 없음) 404 HTML만 받는 죽은 경로다 — 조용한 실패보다 설정 누락을 드러낸다.
+/// 베이스 URL 해석. 서버 컨텍스트(RSC/route handler)에서 빈 값은 `new Request("/path")` TypeError로
+/// 크래시하므로 미설정이면 즉시 명확하게 실패한다 — 조용한 실패보다 설정 누락을 드러낸다.
+/// 브라우저에서는 same-origin(빈 문자열 base → 상대 경로)으로 폴백한다: next.config.ts의
+/// rewrites(#222)가 /api/*를 API_INTERNAL_URL로 프록시하므로 더 이상 죽은 경로가 아니고, 단일
+/// 호스트 개발(ALLOW_SINGLE_HOST_DEV, NEXT_PUBLIC_APP_BASE_URL을 의도적으로 비움)에서 로그인이
+/// 동작하려면 필요하다(#222 Codex 지적 — 이전엔 이 모드에서 로그인 자체가 항상 실패했다).
 export function resolveBaseUrl(name: string, raw: string | undefined): string {
   const base = (raw ?? "").replace(/\/+$/, "");
-  if (!base) {
-    throw new Error(
-      `${name} 가 설정되지 않았습니다 — API 클라이언트는 절대 베이스 URL이 필요합니다(.env.example 참고).`,
-    );
-  }
-  return base;
+  if (base) return base;
+  if (typeof window !== "undefined") return "";
+  throw new Error(
+    `${name} 가 설정되지 않았습니다 — API 클라이언트는 절대 베이스 URL이 필요합니다(.env.example 참고).`,
+  );
 }
 
 /// 모든 요청에 현재 로케일을 Accept-Language로 붙이는 미들웨어.
