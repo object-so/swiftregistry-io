@@ -119,6 +119,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 조직이 소유한 scope에 속한 패키지 목록(멤버만)
+         * @description 조직이 점유한 모든 패키지 scope에 속한 패키지를 나열한다(비공개 포함 — 대시보드는 인증된 소유자용이라 SwiftPM 표준 read API의 공개 전용 제약과 다르다). caller가 멤버가 아니면 404(존재/역할 oracle 방지).
+         */
+        get: operations["listOrgPackages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/audit": {
         parameters: {
             query?: never;
@@ -374,6 +394,15 @@ export interface components {
         };
         Scope: {
             name: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+        };
+        /** @description 조직 소유 scope에 속한 패키지(대시보드 전용 — 비공개 포함). */
+        OrgPackage: {
+            scope: string;
+            name: string;
+            /** @enum {string} */
+            visibility: "public" | "private";
             /** Format: date-time */
             createdAt?: string | null;
         };
@@ -733,6 +762,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Scope"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listOrgPackages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 조직 소유 scope에 속한 패키지 목록. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPackage"][];
                 };
             };
             400: components["responses"]["BadRequest"];

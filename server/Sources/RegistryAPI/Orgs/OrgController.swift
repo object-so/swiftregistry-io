@@ -12,6 +12,7 @@ struct OrgController: RouteCollection {
         orgs.post(use: create)                                 // POST   /api/orgs                  201
         orgs.get(use: listMine)                                // GET    /api/orgs                  200
         orgs.get(":id", "scopes", use: listScopes)             // GET    /api/orgs/:id/scopes       200
+        orgs.get(":id", "packages", use: listPackages)         // GET    /api/orgs/:id/packages     200
         orgs.get(":id", "audit", use: listAudit)               // GET    /api/orgs/:id/audit        200 (owner 전용)
         orgs.post(":id", "members", use: addMember)            // POST   /api/orgs/:id/members      201
         orgs.delete(":id", "members", ":userId", use: removeMember)  // DELETE …/members/:userId    204
@@ -66,6 +67,26 @@ struct OrgController: RouteCollection {
             let scopes = try await store.listScopes(org: orgID, caller: actor.userID)
             let response = Response(status: .ok)
             try response.content.encode(scopes.map(ScopeItem.init(_:)))
+            return response
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
+    // MARK: - GET /api/orgs/:id/packages
+
+    func listPackages(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        let actor = try Self.actor(req)
+        let store = try Self.store(req)
+        let orgID = try Self.uuidParam(req, "id")
+        do {
+            let packages = try await store.listPackages(org: orgID, caller: actor.userID)
+            let response = Response(status: .ok)
+            try response.content.encode(packages.map(OrgPackageItem.init(_:)))
+            // 비공개 패키지 이름/visibility가 담기므로 감사 응답과 동일하게 no-store — 로그아웃·
+            // 멤버십 변경 후 브라우저/중간 캐시가 이 응답을 재사용하지 않도록 한다(#222 Codex 지적).
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -295,6 +316,18 @@ struct ScopeItem: Content {
 
     init(_ s: ScopeSummary) {
         self.name = s.name; self.createdAt = TokenController.iso8601(s.createdAt)
+    }
+}
+
+struct OrgPackageItem: Content {
+    let scope: String
+    let name: String
+    let visibility: String
+    let createdAt: String?
+
+    init(_ s: PackageSummary) {
+        self.scope = s.scope; self.name = s.name
+        self.visibility = s.visibility.rawValue; self.createdAt = TokenController.iso8601(s.createdAt)
     }
 }
 

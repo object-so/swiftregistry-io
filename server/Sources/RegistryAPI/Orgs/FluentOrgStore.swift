@@ -120,6 +120,32 @@ struct FluentOrgStore: OrgManaging {
         return scopes.map { ScopeSummary(name: $0.name, createdAt: $0.createdAt) }
     }
 
+    func listPackages(org: UUID, caller: UUID) async throws -> [PackageSummary] {
+        // listScopes와 동일한 멤버십 확인(cross-tenant/비-멤버 → notFound, oracle 없음).
+        guard try await Membership.query(on: database)
+            .filter(\.$organization.$id == org)
+            .filter(\.$user.$id == caller)
+            .first() != nil
+        else { throw OrgStoreError.notFound }
+
+        let scopeIDs = try await PackageScope.query(on: database)
+            .filter(\.$organization.$id == org)
+            .all()
+            .map { try $0.requireID() }
+        guard !scopeIDs.isEmpty else { return [] }
+
+        // .with(\.$scope)로 eager load — scope 프로퍼티는 join만으로는 안 채워진다.
+        let packages = try await Package.query(on: database)
+            .filter(\.$scope.$id ~~ scopeIDs)
+            .with(\.$scope)
+            .sort(\.$name)
+            .all()
+        return packages.map { package in
+            PackageSummary(scope: package.scope.name, name: package.name,
+                           visibility: package.visibility, createdAt: package.createdAt)
+        }
+    }
+
     func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary] {
         // owner 전용 권위적 확인(non-owner/비-멤버/cross-tenant/미지 org → notFound; 역할/존재 oracle 없음).
         // 읽기이므로 FOR UPDATE 불필요 — 쓰기 경로의 마지막-owner 직렬화와 달리 stale 읽기는 무해하다.

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
-import { mockPackages, mockMetrics } from "@/lib/api/mock";
+import { mockMetrics } from "@/lib/api/mock";
 import { getSessionUser } from "@/lib/auth/session";
-import { getMyOrgs } from "@/lib/api/orgs";
+import { getMyOrgs, getPackagesForOrgs } from "@/lib/api/orgs";
 import { DashboardShell } from "@/components/DashboardShell";
 import { MetricCard } from "@/components/MetricCard";
 import { Card } from "@/components/Card";
@@ -32,11 +32,9 @@ export default async function DashboardPage({
   const me = await getSessionUser();
   if (!me) redirect(`/${locale}/login`);
   const orgs = await getMyOrgs();
-  // 패키지는 아직 mock이다(#222 후속 슬라이스) — org slug를 곧바로 "점유한 scope"로 취급해
-  // 필터링하면 claimScope=false인 조직이나 우연히 겹치는 slug에서 남의 mock 패키지가 내
-  // 것처럼 보일 수 있었다(#222 Codex 지적). 실제 scope 소유 여부(listOrgScopes)를 배선하기
-  // 전까지는 org 멤버십과 무관하게 mock 목록을 그대로 보여준다.
-  const myPackages = mockPackages;
+  // GET /api/orgs/:id/packages(#222 후속) — 조직이 실제로 점유한 scope에 속한 패키지만
+  // 반환하므로, org slug를 scope로 오추정하던 이전 mock 필터링과 달리 정확하다.
+  const myPackages = await getPackagesForOrgs(orgs);
 
   return (
     <DashboardShell locale={locale} dict={t} active="home">
