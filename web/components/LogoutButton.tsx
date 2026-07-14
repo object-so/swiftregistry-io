@@ -5,9 +5,11 @@ import { createManagementClient, unwrap } from "@/lib/api/client";
 /// 대시보드 로그아웃(#222) — 세션 쿠키를 지우고 로그인으로 이동. logout은 무인증(idempotent)이라
 /// 실패해도(이미 만료 등) 항상 로그인으로 보낸다.
 ///
-/// router.push+router.refresh() 대신 전체 페이지 이동을 쓰는 이유: refresh()는 현재(대시보드)
-/// 서버 컴포넌트를 다시 fetch하는데, 이 요청이 로그아웃 응답과 겹치면 프록시가 간헐적으로 503을
-/// 반환한다(세션 자체는 정상 삭제됨 — 응답 전달 레이어 문제). 하드 네비게이션은 이 경합을 원천 차단한다.
+/// router.push+router.refresh() 대신 전체 페이지 이동을 쓰는 이유: 실제 UI 클릭 경로에서만(curl
+/// 단독 재현 불가) POST /api/auth/logout이 간헐적으로 503을 반환하는 현상을 관찰했다(세션 자체는
+/// 응답 코드와 무관하게 서버에서 항상 정상 삭제됨 — logout 직후 /api/auth/me가 매번 401).
+/// 근본 원인은 미확정(응답 전달/프록시 레이어의 경합으로 추정하나 미확인)이라, router.refresh()
+/// 제거가 503을 없앤다는 보장은 없다 — 클라이언트 상태를 확실히 리셋하는 방어적 단순화로 남긴다.
 export function LogoutButton({ locale, label }: { locale: string; label: string }) {
   async function handleLogout() {
     try {

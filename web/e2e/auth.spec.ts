@@ -25,6 +25,8 @@ test.describe("인증 세션", () => {
 
     // finally 블록은 로그아웃 응답 상태와 무관하게 항상 /login으로 보내므로, URL 확인만으로는
     // 로그아웃 요청 자체가 실패해도(예: 503) 테스트가 통과해버린다 — 응답을 직접 검증한다(#222).
+    // 주의: mock-api-server.mjs는 /api/auth/logout에 항상 204만 반환하므로, 이 assertion은
+    // 프로덕션에서 관찰된 간헐적 503을 재현하거나 방지하지 못한다(순수 회귀 방지용).
     const [logoutResponse] = await Promise.all([
       page.waitForResponse((res) => res.url().endsWith("/api/auth/logout") && res.request().method() === "POST"),
       page.getByRole("button", { name: "로그아웃" }).click(),
