@@ -19,6 +19,11 @@ ENV NEXT_PUBLIC_DEFAULT_LOCALE=$NEXT_PUBLIC_DEFAULT_LOCALE
 ENV NEXT_PUBLIC_APP_BASE_URL=$NEXT_PUBLIC_APP_BASE_URL
 ENV NEXT_PUBLIC_PUBLIC_BASE_URL=$NEXT_PUBLIC_PUBLIC_BASE_URL
 ENV NEXT_PUBLIC_REGISTRY_BASE_URL=$NEXT_PUBLIC_REGISTRY_BASE_URL
+# NEXT_PUBLIC_* 는 아니지만 next.config.ts의 rewrites()가 빌드 시점(next build)에 평가되어
+# 결과가 고정되므로, /api/* 프록시가 동작하려면 이 값도 빌드에 필요하다(런타임 env로는 늦음,
+# #222 Codex 지적). session.ts 등 런타임 fetch는 별도로 컨테이너 environment의 값을 읽는다.
+ARG API_INTERNAL_URL=
+ENV API_INTERNAL_URL=$API_INTERNAL_URL
 RUN pnpm run build
 
 FROM node:20-slim AS runtime

@@ -56,7 +56,7 @@ export function DashboardShell({
             );
           })}
         </div>
-        <LogoutButton locale={locale} label={dict.dash.logout} />
+        <LogoutButton locale={locale} label={dict.dash.logout} errorLabel={dict.dash.logoutError} />
       </nav>
 
       <div className="mt-8">{children}</div>

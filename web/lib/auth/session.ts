@@ -25,6 +25,12 @@ export const getSessionUser = cache(async (): Promise<Me | null> => {
     headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.value}` },
     cache: "no-store",
   });
-  if (!response.ok) return null;
+  // 401만 "미인증"으로 취급해 로그인으로 보낸다. 5xx/기타 예상 밖 상태를 같은 취급하면 API 장애 시
+  // 인증된 사용자까지 로그아웃된 것처럼 로그인 화면에 갇힌다(#222 Codex 지적) — throw해 [locale]/
+  // error.tsx 에러 바운더리(#237)가 장애임을 보여주게 한다.
+  if (response.status === 401) return null;
+  if (!response.ok) {
+    throw new Error(`세션 조회 실패(GET /api/auth/me → ${response.status})`);
+  }
   return (await response.json()) as Me;
 });

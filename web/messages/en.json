@@ -390,6 +390,7 @@
       "mirrors": "Mirrors"
     },
     "logout": "Log out",
+    "logoutError": "Logout failed. Please try again.",
     "preview": "Login/logout are wired to real sessions. Orgs, packages, and metrics are still sample data.",
     "greeting": "Welcome, {name}",
     "subtitle": "An overview of your registry activity.",

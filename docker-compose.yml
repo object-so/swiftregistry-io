@@ -209,11 +209,15 @@ services:
       # NEXT_PUBLIC_* 는 빌드타임에 인라인되므로 build arg로 전달한다.
       # 특히 호스트 분리상 auth/대시보드 링크(appHref)는 APP_BASE_URL을 빌드에 주입해야
       # 공개 오리진으로 새지 않는다.
+      # API_INTERNAL_URL도 NEXT_PUBLIC_은 아니지만 next.config.ts의 rewrites()가 next build
+      # 시점에 평가·고정되므로 빌드에 필요하다 — 런타임 environment 값만으로는 /api/* 프록시가
+      # 빈 채로 굳어 로그인/로그아웃이 깨진다(#222 Codex 지적).
       args:
         NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
         NEXT_PUBLIC_APP_BASE_URL: ${NEXT_PUBLIC_APP_BASE_URL:-}
         NEXT_PUBLIC_PUBLIC_BASE_URL: ${NEXT_PUBLIC_PUBLIC_BASE_URL:-}
         NEXT_PUBLIC_REGISTRY_BASE_URL: ${NEXT_PUBLIC_REGISTRY_BASE_URL:-}
+        API_INTERNAL_URL: http://api:8080
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
@@ -221,8 +225,8 @@ services:
       # fail-closed(404)로 차단한다(#264 PR #266). 단일 호스트 compose 개발을 원하면
       # .env에서 NEXT_PUBLIC_APP_BASE_URL을 비우고 이 값을 true로 설정한다.
       ALLOW_SINGLE_HOST_DEV: ${ALLOW_SINGLE_HOST_DEV:-}
-      # 서버 전용(빌드타임 인라인 아님) — next.config.ts rewrites(/api/* 프록시)와 대시보드 인증
-      # 가드(서버 컴포넌트 fetch)가 사용. 컨테이너 간 통신이므로 내부 서비스명(api:8080)을 쓴다.
+      # 대시보드 인증 가드(session.ts, 서버 컴포넌트 fetch)는 런타임에 이 값을 읽는다 — build
+      # args의 값과 동일하게 유지할 것(컨테이너 간 통신이므로 내부 서비스명 api:8080을 쓴다).
       API_INTERNAL_URL: http://api:8080
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
