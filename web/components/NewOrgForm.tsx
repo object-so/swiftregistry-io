@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CodeBlock } from "./CodeBlock";
 import { Button } from "./Button";
 import { Card } from "./Card";
+import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 
 export interface NewOrgLabels {
   orgName: string;
@@ -17,6 +19,8 @@ export interface NewOrgLabels {
   errName: string;
   errSlug: string;
   errSlugLen: string;
+  errConflict: string;
+  errServer: string;
   successTitle: string;
   successBody: string;
   noScopeBody: string;
@@ -33,8 +37,8 @@ export interface NewOrgLabels {
 // 검증과 동일: `^[a-z0-9](-?[a-z0-9])*$`). 길이만 다르다: org slug ≤63, claimScope 시 scope ≤39.
 const IDENT_RE = /^[a-z0-9](?:-?[a-z0-9])*$/;
 
-/// 조직 생성 폼(mock) — 계약(CreateOrgRequest)에 맞춘 클라이언트 검증. 성공 시 점유한 scope로 발행하는
-/// CLI 명령을 안내한다(패키지는 폼이 아니라 발행으로 생성되므로).
+/// 조직 생성 폼(#222) — `POST /api/orgs`를 호출해 계약(CreateOrgRequest)대로 조직을 생성한다.
+/// 성공 시 점유한 scope로 발행하는 CLI 명령을 안내한다(패키지는 폼이 아니라 발행으로 생성되므로).
 export function NewOrgForm({
   locale,
   labels,
@@ -42,16 +46,18 @@ export function NewOrgForm({
   locale: string;
   labels: NewOrgLabels;
 }) {
+  const router = useRouter();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [claim, setClaim] = useState(true);
-  const [errors, setErrors] = useState<{ name?: string; slug?: string }>({});
+  const [errors, setErrors] = useState<{ name?: string; slug?: string; form?: string }>({});
+  const [pending, setPending] = useState(false);
   const [created, setCreated] = useState<{
     slug: string;
     claimed: boolean;
   } | null>(null);
 
-  function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
     const next: { name?: string; slug?: string } = {};
     if (!name.trim()) next.name = labels.errName;
@@ -60,8 +66,39 @@ export function NewOrgForm({
     else if (slug.length > (claim ? 39 : 63)) next.slug = labels.errSlugLen;
     setErrors(next);
     if (Object.keys(next).length > 0) return;
-    // mock 성공 — 실 API 연동 시 createManagementClient().POST("/api/orgs", …)로 교체.
-    setCreated({ slug, claimed: claim });
+
+    setPending(true);
+    try {
+      await unwrap(
+        createManagementClient(locale).POST("/api/orgs", {
+          body: { name: name.trim(), slug, claimScope: claim },
+        }),
+      );
+      setCreated({ slug, claimed: claim });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        // 세션이 만료/폐기된 상태로 폼에 머물러 있었던 경우 — "일시적 오류" 안내로 재시도를
+        // 유도하면 계속 401만 받는다. 로그인으로 즉시 보낸다(#222 Codex 지적).
+        window.location.assign(`/${locale}/login`);
+        return;
+      }
+      // 409(slug/scope 충돌)만 구체적으로 안내하고, 그 외(5xx 등)는 일반 서버 오류로 뭉친다 —
+      // 로그인 폼과 동일하게 실제 장애를 사용자 입력 오류로 오인하지 않도록 구분한다(#222 패턴).
+      const message =
+        err instanceof ApiError && err.status === 409 ? labels.errConflict : labels.errServer;
+      setErrors({ form: message });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  /// 성공 화면의 "대시보드로" 링크 — router.refresh()는 현재 라우트(/dashboard/new)만
+  /// 재검증하므로, 이동 직후 refresh해야 /dashboard의 캐시된 RSC payload가 새 조직 없이
+  /// 재사용되는 걸 막는다(#222 Codex 지적).
+  function goToDashboard(event: React.MouseEvent) {
+    event.preventDefault();
+    router.push(`/${locale}/${labels.backHref}`);
+    router.refresh();
   }
 
   if (created) {
@@ -95,6 +132,7 @@ export function NewOrgForm({
         <p className="mt-4 text-sm">
           <Link
             href={`/${locale}/${labels.backHref}`}
+            onClick={goToDashboard}
             className="font-semibold text-accent-ink hover:underline"
           >
             {labels.backLabel} →
@@ -161,8 +199,16 @@ export function NewOrgForm({
         </span>
       </label>
 
+      {errors.form ? (
+        <span role="alert" className="text-xs text-error">
+          {errors.form}
+        </span>
+      ) : null}
+
       <div className="mt-2 flex gap-3">
-        <Button type="submit">{labels.submit}</Button>
+        <Button type="submit" disabled={pending}>
+          {labels.submit}
+        </Button>
         <Link
           href={`/${locale}/${labels.backHref}`}
           className="inline-flex items-center rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:text-ink"

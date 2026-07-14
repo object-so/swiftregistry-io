@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
-import { mockOrgs, mockPackages, mockMetrics } from "@/lib/api/mock";
+import { mockPackages, mockMetrics } from "@/lib/api/mock";
 import { getSessionUser } from "@/lib/auth/session";
+import { getMyOrgs } from "@/lib/api/orgs";
 import { DashboardShell } from "@/components/DashboardShell";
 import { MetricCard } from "@/components/MetricCard";
 import { Card } from "@/components/Card";
@@ -30,11 +31,12 @@ export default async function DashboardPage({
   // getSessionUser라 layout과 같은 요청 사이클에서 fetch가 중복되지 않는다.
   const me = await getSessionUser();
   if (!me) redirect(`/${locale}/login`);
-  // 인증 대시보드이므로 조직 소속 패키지(private 포함)를 보여준다 — 공개 카탈로그(public만)와 대비.
-  const myScopes = new Set(mockOrgs.map((o) => o.slug.toLowerCase()));
-  const myPackages = mockPackages.filter((p) =>
-    myScopes.has(p.scope.toLowerCase()),
-  );
+  const orgs = await getMyOrgs();
+  // 패키지는 아직 mock이다(#222 후속 슬라이스) — org slug를 곧바로 "점유한 scope"로 취급해
+  // 필터링하면 claimScope=false인 조직이나 우연히 겹치는 slug에서 남의 mock 패키지가 내
+  // 것처럼 보일 수 있었다(#222 Codex 지적). 실제 scope 소유 여부(listOrgScopes)를 배선하기
+  // 전까지는 org 멤버십과 무관하게 mock 목록을 그대로 보여준다.
+  const myPackages = mockPackages;
 
   return (
     <DashboardShell locale={locale} dict={t} active="home">
@@ -66,18 +68,22 @@ export default async function DashboardPage({
               {t.dash.create.newTitle}
             </Link>
           </div>
-          <ul className="mt-3 flex flex-col gap-2">
-            {mockOrgs.map((o) => (
-              <li key={o.id}>
-                <Card className="flex items-center justify-between py-3">
-                  <span className="text-sm font-semibold text-ink">{o.name}</span>
-                  <span className="text-xs text-ink-3">
-                    {o.role ? t.dash.role[o.role] : ""}
-                  </span>
-                </Card>
-              </li>
-            ))}
-          </ul>
+          {orgs.length === 0 ? (
+            <p className="mt-3 text-sm text-ink-3">{t.dash.empty}</p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-2">
+              {orgs.map((o) => (
+                <li key={o.id}>
+                  <Card className="flex items-center justify-between py-3">
+                    <span className="text-sm font-semibold text-ink">{o.name}</span>
+                    <span className="text-xs text-ink-3">
+                      {t.dash.role[o.role]}
+                    </span>
+                  </Card>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div>
