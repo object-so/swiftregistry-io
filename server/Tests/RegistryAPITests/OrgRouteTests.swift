@@ -381,6 +381,8 @@ final class OrgRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertTrue(res.body.string.contains("networkkit"))
                 XCTAssertTrue(res.body.string.contains("\"visibility\":\"public\""))
+                // 비공개 패키지 이름/visibility가 담기므로 감사 응답과 동일하게 캐시 금지(#222 Codex 지적).
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             })
         }
     }

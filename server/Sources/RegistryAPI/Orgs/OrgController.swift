@@ -84,6 +84,9 @@ struct OrgController: RouteCollection {
             let packages = try await store.listPackages(org: orgID, caller: actor.userID)
             let response = Response(status: .ok)
             try response.content.encode(packages.map(OrgPackageItem.init(_:)))
+            // 비공개 패키지 이름/visibility가 담기므로 감사 응답과 동일하게 no-store — 로그아웃·
+            // 멤버십 변경 후 브라우저/중간 캐시가 이 응답을 재사용하지 않도록 한다(#222 Codex 지적).
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
