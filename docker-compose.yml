@@ -221,6 +221,9 @@ services:
       # fail-closed(404)로 차단한다(#264 PR #266). 단일 호스트 compose 개발을 원하면
       # .env에서 NEXT_PUBLIC_APP_BASE_URL을 비우고 이 값을 true로 설정한다.
       ALLOW_SINGLE_HOST_DEV: ${ALLOW_SINGLE_HOST_DEV:-}
+      # 서버 전용(빌드타임 인라인 아님) — next.config.ts rewrites(/api/* 프록시)와 대시보드 인증
+      # 가드(서버 컴포넌트 fetch)가 사용. 컨테이너 간 통신이므로 내부 서비스명(api:8080)을 쓴다.
+      API_INTERNAL_URL: http://api:8080
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     depends_on:

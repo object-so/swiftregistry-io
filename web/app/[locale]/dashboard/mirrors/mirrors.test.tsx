@@ -1,8 +1,14 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
 import { mockMirrors, mockMirrorMappings, mockMirrorReport } from "@/lib/api/mock";
 import MirrorsPage from "./page";
+
+// DashboardShell이 LogoutButton(useRouter 사용)을 렌더하므로 컴포넌트 트리 안전을 위해 모킹(#222,
+// components/dashboard.test.tsx와 동일 패턴).
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
 
 // 서버 컴포넌트(async)는 await로 해석한 JSX를 render한다.
 async function renderPage(locale: string) {

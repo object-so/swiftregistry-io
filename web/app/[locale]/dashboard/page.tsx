@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
-import { mockMe, mockOrgs, mockPackages, mockMetrics } from "@/lib/api/mock";
+import { mockOrgs, mockPackages, mockMetrics } from "@/lib/api/mock";
+import { getSessionUser } from "@/lib/auth/session";
 import { DashboardShell } from "@/components/DashboardShell";
 import { MetricCard } from "@/components/MetricCard";
 import { Card } from "@/components/Card";
@@ -24,6 +26,10 @@ export default async function DashboardPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
+  // layout의 인증 가드가 이미 리다이렉트했으므로 여기 도달했다면 me는 존재한다. cache()로 감싼
+  // getSessionUser라 layout과 같은 요청 사이클에서 fetch가 중복되지 않는다.
+  const me = await getSessionUser();
+  if (!me) redirect(`/${locale}/login`);
   // 인증 대시보드이므로 조직 소속 패키지(private 포함)를 보여준다 — 공개 카탈로그(public만)와 대비.
   const myScopes = new Set(mockOrgs.map((o) => o.slug.toLowerCase()));
   const myPackages = mockPackages.filter((p) =>
@@ -33,7 +39,7 @@ export default async function DashboardPage({
   return (
     <DashboardShell locale={locale} dict={t} active="home">
       <h1 className="text-2xl font-extrabold tracking-tight text-ink">
-        {t.dash.greeting.replace("{name}", mockMe.user.name)}
+        {t.dash.greeting.replace("{name}", me.user.name)}
       </h1>
       <p className="mt-2 text-sm text-ink-2">{t.dash.subtitle}</p>
 

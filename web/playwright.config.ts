@@ -1,12 +1,17 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// E2E 수용 테스트(#70). 전부 mock 데이터 기반이라 백엔드 없이 결정적으로 실행된다.
-// - NEXT_PUBLIC_APP_BASE_URL 미설정 → middleware 호스트 게이팅 비활성(단일 호스트) → 대시보드·로그인 등
-//   앱 세그먼트가 localhost에서 그대로 열린다.
+// E2E 수용 테스트(#70). 백엔드(Vapor) 없이 결정적으로 실행된다 — auth(login/logout/me)는
+// e2e/mock-api-server.mjs(결정적 mock, #222)가 담당하고, 나머지 데이터는 여전히 lib/api/mock.ts.
+// - NEXT_PUBLIC_APP_BASE_URL을 self(baseURL)로 고정 → middleware 호스트 게이팅이 켜져도 요청 Host와
+//   일치해 그대로 통과(#206) — 빈 값이면 client.ts의 resolveBaseUrl이 즉시 던지므로(#222 로그인
+//   연동 후) 더 이상 빈 값을 쓸 수 없다. NEXT_PUBLIC_*는 빌드 타임 인라인이므로 로컬은 이 env로
+//   빌드부터 수행하고, CI는 build 스텝(동일 env — ci.yml과 여기 값이 일치해야 함)의 .next를 재사용한다.
 // - colorScheme 'dark' 고정 → layout FOUC 스크립트는 저장된 테마가 없을 때 시스템 설정을 읽으므로,
 //   이를 dark로 고정해 초기 테마를 결정적으로 만든다.
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 const baseURL = `http://127.0.0.1:${PORT}`;
+const API_PORT = Number(process.env.E2E_API_PORT ?? 3101);
+const apiInternalUrl = `http://127.0.0.1:${API_PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -23,23 +28,29 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    // E2E는 mock 기반 단일 호스트로 돈다. NEXT_PUBLIC_APP_BASE_URL을 빈 값으로 고정해 middleware
-    // 호스트 게이팅을 결정적으로 끈다 — direnv/.env(.env.example의 http://localhost:3000)가 로드돼 있어도
-    // /ko/login·/ko/signup·/ko/dashboard 가 다른 호스트로 redirect되지 않게(Codex #206). NEXT_PUBLIC_*는
-    // 빌드 타임에 인라인되므로 로컬은 이 env로 빌드부터 수행하고, CI는 build 스텝(동일 env)의 .next를 재사용한다.
-    command: process.env.CI
-      ? "pnpm run start"
-      : "pnpm run build && pnpm run start",
-    url: baseURL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-    // ALLOW_SINGLE_HOST_DEV: middleware.ts는 APP_HOST 미설정 시 fail-closed(404)가 기본이라
-    // (#264 PR #266), 이 의도적 단일 호스트 E2E 모드는 명시 opt-in이 필요하다.
-    env: {
-      PORT: String(PORT),
-      NEXT_PUBLIC_APP_BASE_URL: "",
-      ALLOW_SINGLE_HOST_DEV: "true",
+  webServer: [
+    {
+      // auth mock — next 서버보다 먼저 떠서 API_INTERNAL_URL이 가리킬 수 있어야 한다.
+      command: `node e2e/mock-api-server.mjs`,
+      url: `${apiInternalUrl}/api/auth/me`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
+      env: { PORT: String(API_PORT) },
     },
-  },
+    {
+      command: process.env.CI
+        ? "pnpm run start"
+        : "pnpm run build && pnpm run start",
+      url: baseURL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+      env: {
+        PORT: String(PORT),
+        NEXT_PUBLIC_APP_BASE_URL: baseURL,
+        // 서버 전용(빌드타임 인라인 아님) — dashboard 인증 가드(next/headers 쿠키 forward)와
+        // next.config.ts rewrites(브라우저 /api/* 프록시) 둘 다 mock-api-server를 가리킨다.
+        API_INTERNAL_URL: apiInternalUrl,
+      },
+    },
+  ],
 });
