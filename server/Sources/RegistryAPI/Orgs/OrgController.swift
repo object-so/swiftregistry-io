@@ -137,16 +137,7 @@ struct OrgController: RouteCollection {
         let actor = try Self.actor(req)
         let store = try Self.store(req)
         let orgID = try Self.uuidParam(req, "id")
-        do {
-            try await store.requireOwner(org: orgID, caller: actor.userID)
-        } catch let error as OrgStoreError {
-            throw RegistryAbort(Self.problem(for: error, instance: path))
-        }
 
-        guard let tokenStore = req.tokenStore else {
-            req.logger.error("토큰 스토어가 구성되지 않았습니다.")
-            throw RegistryAbort(.internalServerError(instance: path))
-        }
         // SessionGuard가 이미 `tokenHasher` nil을 500으로 막는다(세션 쿠키 해시에도 같은 해셔를 쓰므로) — 여기
         // 도달했다면 항상 non-nil이다. TokenController.create의 "가드 통과 후 예상 상태 없음" 방어 패턴과 동형.
         guard let hasher = req.application.tokenHasher else {
@@ -163,11 +154,17 @@ struct OrgController: RouteCollection {
                 detail: "토큰 이름은 1~100자의 출력 가능한 문자여야 합니다(제어문자·개행 불가).", instance: path))
         }
 
-        // 스코프 미지정 시 owner 역할이 허용하는 canonical 전체를 기본값으로 삼는다 — orgAdmin을 반드시 포함해야
-        // 이 최초 토큰만으로 이후 추가 토큰 발급(/api/tokens)까지 이어갈 수 있다(TokenController.create의 권한
-        // 상승 차단 로직상, packagePublish뿐인 토큰으로는 orgAdmin 토큰을 못 만든다 — #277 핵심 제약).
+        // 스코프 미지정(필드 자체가 없음) 시 owner 역할이 허용하는 canonical 전체를 기본값으로 삼는다 — orgAdmin을
+        // 반드시 포함해야 이 최초 토큰만으로 이후 추가 토큰 발급(/api/tokens)까지 이어갈 수 있다(TokenController.create의
+        // 권한 상승 차단 로직상, packagePublish뿐인 토큰으로는 orgAdmin 토큰을 못 만든다 — #277 핵심 제약).
+        // **명시적으로 빈 배열(`"scopes": []`)은 "미지정"과 다르게 취급해 거부한다** — 빈 멀티셀렉트·직렬화 실수가
+        // 조용히 최대 권한(orgAdmin 포함) 기본값으로 새면 안 된다(Codex #281 P2).
         let requested: [TokenScope]
-        if let raw = body.scopes, !raw.isEmpty {
+        if let raw = body.scopes {
+            guard !raw.isEmpty else {
+                throw RegistryAbort(.unprocessableEntity(
+                    detail: "scopes를 빈 배열로 지정할 수 없습니다(생략하면 기본값이 적용됩니다).", instance: path))
+            }
             let parsed = try TokenController.parseCanonicalScopes(raw, path: path)
             for scope in parsed where !Permission.roleGrants(.owner, scope) {
                 throw RegistryAbort(.forbidden(
@@ -191,13 +188,15 @@ struct OrgController: RouteCollection {
             expiresAt = nil
         }
 
-        // 평문+해시 생성(평문은 응답에 1회만, 저장은 해시만) — TokenController.create와 동일 계약.
+        // 평문+해시 생성(평문은 응답에 1회만, 저장은 해시만) — TokenController.create와 동일 계약. owner 인가
+        // 확인과 삽입은 store가 하나의 트랜잭션으로 원자적으로 묶는다(Codex #281 P1 — TOCTOU 경합 차단).
         let generated = hasher.generate()
         let summary: TokenSummary
         do {
-            summary = try await tokenStore.create(NewTokenRecord(
-                organizationID: orgID, name: body.name, tokenHash: generated.hash,
-                scopes: requested, expiresAt: expiresAt))
+            summary = try await store.createTokenAsOwner(org: orgID, caller: actor.userID, name: body.name,
+                                                          tokenHash: generated.hash, scopes: requested, expiresAt: expiresAt)
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
         } catch let error as TokenStoreError {
             throw RegistryAbort(TokenController.problem(for: error, instance: path))
         } catch {

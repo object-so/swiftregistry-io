@@ -413,31 +413,50 @@ final class FluentOrgStoreTests: XCTestCase {
         }
     }
 
-    // MARK: - requireOwner (#277 — 세션 인증 토큰 발급 인가 게이트)
+    // MARK: - createTokenAsOwner (#277 — 세션 인증 토큰 발급, 인가+삽입 원자성)
 
-    func testRequireOwnerSucceedsForActualOwner() async throws {
+    private func dummyHash(_ seed: String) -> String {
+        try! TokenHasher(pepper: "test-pepper").hash(seed)
+    }
+
+    func testCreateTokenAsOwnerSucceedsAndPersistsRow() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "owner@example.com")
             let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
             let store = FluentOrgStore(database: app.db)
-            try await store.requireOwner(org: org, caller: owner)   // 던지지 않으면 성공.
+            let summary = try await store.createTokenAsOwner(
+                org: org, caller: owner, name: "bootstrap", tokenHash: self.dummyHash("t1"),
+                scopes: [.packageAdmin, .orgAdmin], expiresAt: nil)
+            XCTAssertEqual(summary.name, "bootstrap")
+            XCTAssertEqual(Set(summary.scopes), [.packageAdmin, .orgAdmin])
+            let count = try await Token.query(on: app.db).filter(\.$organization.$id == org).count()
+            XCTAssertEqual(count, 1, "실제 토큰 행이 삽입돼야 한다")
+            // canonical scope(package:*/org:*) 행이 남으면 withDB의 정리 단계(autoRevert)가
+            // WidenTokenScopeCheck를 legacy-only 제약으로 되돌리려다 이 행과 충돌해 실패한다 —
+            // 다른 DB 테스트의 스키마 상태까지 오염시키므로 명시적으로 지운다.
+            try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
         }
     }
 
-    func testRequireOwnerNonOwnerMemberReturnsNotFound() async throws {
+    func testCreateTokenAsOwnerNonOwnerMemberReturnsNotFoundAndInsertsNothing() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "owner@example.com")
             let member = try await self.seedUser(app, "m@example.com")
             let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [member])
             let store = FluentOrgStore(database: app.db)
-            // listAuditEvents와 동일 정책 — 멤버(비-owner)는 notFound(역할 oracle 없음).
-            await XCTAssertThrowsErrorAsync(try await store.requireOwner(org: org, caller: member)) { error in
+            // listAuditEvents와 동일 정책 — 멤버(비-owner)는 notFound(역할 oracle 없음). 인가 실패 시 트랜잭션이
+            // 롤백돼 토큰 행이 남지 않아야 한다(Codex #281 P1 — 인가와 삽입의 원자성).
+            await XCTAssertThrowsErrorAsync(try await store.createTokenAsOwner(
+                org: org, caller: member, name: "x", tokenHash: self.dummyHash("t2"),
+                scopes: [.packagePublish], expiresAt: nil)) { error in
                 XCTAssertEqual(error as? OrgStoreError, .notFound)
             }
+            let count = try await Token.query(on: app.db).filter(\.$organization.$id == org).count()
+            XCTAssertEqual(count, 0, "인가 실패 시 토큰 행이 남으면 안 된다")
         }
     }
 
-    func testRequireOwnerCrossTenantReturnsNotFound() async throws {
+    func testCreateTokenAsOwnerCrossTenantReturnsNotFound() async throws {
         try await withDB { app in
             let ownerA = try await self.seedUser(app, "a@example.com")
             let ownerB = try await self.seedUser(app, "b@example.com")
@@ -445,19 +464,23 @@ final class FluentOrgStoreTests: XCTestCase {
             let orgB = try await self.seedOrg(app, slug: "orgb", owners: [ownerB])
             let store = FluentOrgStore(database: app.db)
             // ownerA가 orgB owner가 아니므로 notFound(cross-tenant 격리).
-            await XCTAssertThrowsErrorAsync(try await store.requireOwner(org: orgB, caller: ownerA)) { error in
+            await XCTAssertThrowsErrorAsync(try await store.createTokenAsOwner(
+                org: orgB, caller: ownerA, name: "x", tokenHash: self.dummyHash("t3"),
+                scopes: [.packagePublish], expiresAt: nil)) { error in
                 XCTAssertEqual(error as? OrgStoreError, .notFound)
             }
         }
     }
 
-    func testRequireOwnerNonMemberReturnsNotFound() async throws {
+    func testCreateTokenAsOwnerNonMemberReturnsNotFound() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "owner@example.com")
             let stranger = try await self.seedUser(app, "stranger@example.com")
             let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
             let store = FluentOrgStore(database: app.db)
-            await XCTAssertThrowsErrorAsync(try await store.requireOwner(org: org, caller: stranger)) { error in
+            await XCTAssertThrowsErrorAsync(try await store.createTokenAsOwner(
+                org: org, caller: stranger, name: "x", tokenHash: self.dummyHash("t4"),
+                scopes: [.packagePublish], expiresAt: nil)) { error in
                 XCTAssertEqual(error as? OrgStoreError, .notFound)
             }
         }

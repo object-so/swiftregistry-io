@@ -170,15 +170,24 @@ struct FluentOrgStore: OrgManaging {
         }
     }
 
-    func requireOwner(org: UUID, caller: UUID) async throws {
-        // listAuditEvents와 동일한 owner 전용 권위적 확인(non-owner/비-멤버/cross-tenant/미지 org → notFound;
-        // 역할/존재 oracle 없음). 순수 인가 게이트라 FOR UPDATE 불필요(쓰기 경로 아님, stale 읽기 무해).
-        guard try await Membership.query(on: database)
-            .filter(\.$organization.$id == org)
-            .filter(\.$user.$id == caller)
-            .filter(\.$role == .owner)
-            .first() != nil
-        else { throw OrgStoreError.notFound }
+    func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
+                            scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary {
+        try await database.transaction { tx in
+            // authorizeOwnerLocked가 owner 집합을 FOR UPDATE로 잠그고 caller가 그 안에 있는지 확인한다 —
+            // 이 잠금이 유지되는 동안 삽입까지 마쳐야 "확인 후 강등"(TOCTOU) 경합을 차단한다(Codex #281 P1).
+            _ = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
+            let token = try Token(organizationID: org, name: name, tokenHash: tokenHash,
+                                  scopes: scopes, expiresAt: expiresAt)
+            do {
+                try await token.create(on: tx)
+            } catch {
+                if FluentTokenStore.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
+                throw error
+            }
+            return TokenSummary(id: try token.requireID(), name: token.name, scopes: token.scopes,
+                                lastUsedAt: nil, lastUsedIP: nil, expiresAt: token.expiresAt,
+                                revokedAt: nil, createdAt: token.createdAt)
+        }
     }
 
     /// page/perPage를 안전 범위로 정규화하고 (offset, limit)을 계산한다. **page 상한(100만)으로 offset 오버플로우
