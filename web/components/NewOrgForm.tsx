@@ -75,9 +75,13 @@ export function NewOrgForm({
         }),
       );
       setCreated({ slug, claimed: claim });
-      // 대시보드의 조직 목록(서버 컴포넌트, getMyOrgs)이 새 조직을 반영하도록 갱신한다.
-      router.refresh();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        // 세션이 만료/폐기된 상태로 폼에 머물러 있었던 경우 — "일시적 오류" 안내로 재시도를
+        // 유도하면 계속 401만 받는다. 로그인으로 즉시 보낸다(#222 Codex 지적).
+        window.location.assign(`/${locale}/login`);
+        return;
+      }
       // 409(slug/scope 충돌)만 구체적으로 안내하고, 그 외(5xx 등)는 일반 서버 오류로 뭉친다 —
       // 로그인 폼과 동일하게 실제 장애를 사용자 입력 오류로 오인하지 않도록 구분한다(#222 패턴).
       const message =
@@ -86,6 +90,15 @@ export function NewOrgForm({
     } finally {
       setPending(false);
     }
+  }
+
+  /// 성공 화면의 "대시보드로" 링크 — router.refresh()는 현재 라우트(/dashboard/new)만
+  /// 재검증하므로, 이동 직후 refresh해야 /dashboard의 캐시된 RSC payload가 새 조직 없이
+  /// 재사용되는 걸 막는다(#222 Codex 지적).
+  function goToDashboard(event: React.MouseEvent) {
+    event.preventDefault();
+    router.push(`/${locale}/${labels.backHref}`);
+    router.refresh();
   }
 
   if (created) {
@@ -119,6 +132,7 @@ export function NewOrgForm({
         <p className="mt-4 text-sm">
           <Link
             href={`/${locale}/${labels.backHref}`}
+            onClick={goToDashboard}
             className="font-semibold text-accent-ink hover:underline"
           >
             {labels.backLabel} →

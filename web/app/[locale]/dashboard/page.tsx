@@ -32,11 +32,11 @@ export default async function DashboardPage({
   const me = await getSessionUser();
   if (!me) redirect(`/${locale}/login`);
   const orgs = await getMyOrgs();
-  // 인증 대시보드이므로 조직 소속 패키지(private 포함)를 보여준다 — 공개 카탈로그(public만)와 대비.
-  const myScopes = new Set(orgs.map((o) => o.slug.toLowerCase()));
-  const myPackages = mockPackages.filter((p) =>
-    myScopes.has(p.scope.toLowerCase()),
-  );
+  // 패키지는 아직 mock이다(#222 후속 슬라이스) — org slug를 곧바로 "점유한 scope"로 취급해
+  // 필터링하면 claimScope=false인 조직이나 우연히 겹치는 slug에서 남의 mock 패키지가 내
+  // 것처럼 보일 수 있었다(#222 Codex 지적). 실제 scope 소유 여부(listOrgScopes)를 배선하기
+  // 전까지는 org 멤버십과 무관하게 mock 목록을 그대로 보여준다.
+  const myPackages = mockPackages;
 
   return (
     <DashboardShell locale={locale} dict={t} active="home">

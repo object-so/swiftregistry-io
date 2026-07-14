@@ -7,7 +7,10 @@ test.describe("인증 세션", () => {
     await page.getByLabel("이메일").fill("wrong@example.com");
     await page.getByLabel("비밀번호").fill("wrong-password");
     await page.getByRole("button", { name: "로그인" }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    // getByRole("alert") 단독으로는 Next.js의 route announcer(`#__next-route-announcer__`,
+    // 마찬가지로 role=alert)와 매치가 겹쳐 strict mode violation이 날 수 있다(flaky) — 폼 안의
+    // alert로 좁힌다.
+    await expect(page.locator("form").getByRole("alert")).toBeVisible();
     await expect(page).toHaveURL(/\/ko\/login$/);
   });
 

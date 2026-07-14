@@ -5,7 +5,9 @@ import { TokenManager } from "./TokenManager";
 
 // POST /api/orgs를 openapi-fetch 결과 형태({data,error,response})로 흉내낸다 — fetch 자체를
 // stub하면 openapi-fetch가 내부에서 캡처한 참조를 우회 못 해 실제 네트워크 요청을 시도한다.
-const postOrgs = vi.fn();
+// vi.mock 팩토리는 import보다 앞으로 호이스팅되므로 일반 top-level 변수를 클로저로 참조하면
+// 초기화 순서 오류가 날 수 있다 — vi.hoisted()로 감싸 팩토리와 같은 시점에 끌어올린다(#222 Codex 지적).
+const { postOrgs } = vi.hoisted(() => ({ postOrgs: vi.fn() }));
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client");
   return {
