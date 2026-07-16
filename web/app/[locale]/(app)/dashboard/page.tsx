@@ -5,7 +5,6 @@ import { getDictionary } from "@/lib/i18n";
 import { mockMetrics } from "@/lib/api/mock";
 import { getSessionUser } from "@/lib/auth/session";
 import { getMyOrgs, getPackagesForOrgs } from "@/lib/api/orgs";
-import { DashboardShell } from "@/components/DashboardShell";
 import { MetricCard } from "@/components/MetricCard";
 import { Card } from "@/components/Card";
 import { Badge } from "@/components/Badge";
@@ -37,7 +36,7 @@ export default async function DashboardPage({
   const myPackages = await getPackagesForOrgs(orgs);
 
   return (
-    <DashboardShell locale={locale} dict={t} active="home">
+    <>
       <h1 className="text-2xl font-extrabold tracking-tight text-ink">
         {t.dash.greeting.replace("{name}", me.user.name)}
       </h1>
@@ -120,6 +119,6 @@ export default async function DashboardPage({
           )}
         </div>
       </section>
-    </DashboardShell>
+    </>
   );
 }

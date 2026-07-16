@@ -3,7 +3,6 @@ import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { getMyOrgs } from "@/lib/api/orgs";
 import { getTokensForOrg } from "@/lib/api/tokens";
-import { DashboardShell } from "@/components/DashboardShell";
 import { TokenManager } from "@/components/TokenManager";
 
 export async function generateMetadata({
@@ -35,7 +34,7 @@ export default async function TokensPage({
   const tokens = ownerOrg ? await getTokensForOrg(ownerOrg.id) : [];
 
   return (
-    <DashboardShell locale={locale} dict={t} active="tokens">
+    <>
       <h1 className="text-2xl font-extrabold tracking-tight text-ink">
         {t.tokens.title}
       </h1>
@@ -88,6 +87,6 @@ export default async function TokensPage({
           </p>
         )}
       </div>
-    </DashboardShell>
+    </>
   );
 }

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
-import { DashboardShell } from "@/components/DashboardShell";
 import { NewOrgForm } from "@/components/NewOrgForm";
 
 export async function generateMetadata({
@@ -26,7 +25,7 @@ export default async function NewOrgPage({
   const c = t.dash.create;
 
   return (
-    <DashboardShell locale={locale} dict={t} active="home">
+    <>
       <h1 className="text-2xl font-extrabold tracking-tight text-ink">
         {c.newTitle}
       </h1>
@@ -61,6 +60,6 @@ export default async function NewOrgPage({
           }}
         />
       </div>
-    </DashboardShell>
+    </>
   );
 }

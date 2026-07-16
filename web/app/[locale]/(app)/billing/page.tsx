@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { mockMetrics } from "@/lib/api/mock";
-import { DashboardShell } from "@/components/DashboardShell";
 import { Card } from "@/components/Card";
 import { MetricCard } from "@/components/MetricCard";
 
@@ -27,7 +26,7 @@ export default async function BillingPage({
   const t = getDictionary(locale);
 
   return (
-    <DashboardShell locale={locale} dict={t} active="billing">
+    <>
       <h1 className="text-2xl font-extrabold tracking-tight text-ink">
         {t.billing.title}
       </h1>
@@ -67,6 +66,6 @@ export default async function BillingPage({
           {t.billing.viewStatus} →
         </Link>
       </p>
-    </DashboardShell>
+    </>
   );
 }

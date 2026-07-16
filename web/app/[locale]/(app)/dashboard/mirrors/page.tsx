@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
 import type { components } from "@/lib/api/management";
 import { mockMirrors, mockMirrorMappings, mockMirrorReport } from "@/lib/api/mock";
-import { DashboardShell } from "@/components/DashboardShell";
 import { Card } from "@/components/Card";
 import { Badge, type BadgeStatus } from "@/components/Badge";
 import { CodeBlock } from "@/components/CodeBlock";
@@ -51,7 +50,7 @@ export default async function MirrorsPage({
   );
 
   return (
-    <DashboardShell locale={locale} dict={t} active="mirrors">
+    <>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-ink">
@@ -226,6 +225,6 @@ export default async function MirrorsPage({
           className="mt-2"
         />
       </section>
-    </DashboardShell>
+    </>
   );
 }

@@ -4,8 +4,8 @@ import { getDictionary, locales } from "@/lib/i18n";
 import { mockMirrors, mockMirrorMappings, mockMirrorReport } from "@/lib/api/mock";
 import MirrorsPage from "./page";
 
-// DashboardShell이 LogoutButton(useRouter 사용)을 렌더하므로 컴포넌트 트리 안전을 위해 모킹(#222,
-// components/dashboard.test.tsx와 동일 패턴).
+// page.tsx는 이제 순수 콘텐츠만 반환하지만(#230, 셸은 (app)/layout.tsx로 이동), next/navigation을
+// 참조하는 하위 컴포넌트가 없더라도 테스트 환경에서 해당 모듈 자체는 안전하게 모킹해 둔다.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
