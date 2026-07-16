@@ -10,8 +10,9 @@ test("수용 플로우: 가입→로그인→조직 생성→릴리스→설정 
     await page.getByLabel("이메일").fill("dev@example.com");
     await page.getByLabel("비밀번호").fill("hunter2-secret");
     await page.getByRole("button", { name: "가입하기" }).click();
-    // 계정 존재 여부를 노출하지 않는 고정 안내(WCAG live region).
-    await expect(page.getByRole("status")).toContainText("확인 메일");
+    // 계정 존재 여부를 노출하지 않는 고정 안내(WCAG live region). #235부터 signup이 실제
+    // POST /api/auth/signup을 호출한다(e2e/mock-api-server.mjs가 항상 202로 응답).
+    await expect(page.getByRole("status")).toContainText("가입 요청이 접수");
   });
 
   await test.step("로그인 — 대시보드로 이동", async () => {

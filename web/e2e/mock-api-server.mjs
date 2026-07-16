@@ -56,6 +56,14 @@ function readJsonBody(req) {
 const server = createServer(async (req, res) => {
   const { method, url } = req;
 
+  if (method === "POST" && url === "/api/auth/signup") {
+    // 실제 서버(`AuthController.signup`)와 동일하게 입력과 무관하게 항상 202 + 고정 메시지
+    // (계정 존재 여부를 노출하지 않는 enumeration-safe 계약, #235).
+    await readJsonBody(req).catch(() => ({}));
+    sendJson(res, 202, { message: "가입 요청이 접수되었습니다." });
+    return;
+  }
+
   if (method === "POST" && url === "/api/auth/login") {
     // 실패 케이스 e2e 검증용 — 이 이메일만 401(그 외는 전부 성공, credential 검증 없음).
     const body = await readJsonBody(req).catch(() => ({}));
