@@ -37,6 +37,10 @@ export default async function SignupPage({
         noCard: t.auth.signupNoCard,
         terms: t.auth.signupTerms,
         sentMessage: t.auth.signupSent,
+        codeCopy: t.codeBlock.copy,
+        codeCopied: t.codeBlock.copied,
+        codeFailed: t.codeBlock.failed,
+        codeRegion: t.codeBlock.region,
       }}
     />
   );

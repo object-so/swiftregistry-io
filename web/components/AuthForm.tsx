@@ -23,6 +23,12 @@ export interface AuthLabels {
   noCard?: string;
   terms?: string;
   sentMessage?: string;
+  // hero 컬럼의 CodeBlock 복사 버튼 라벨(로케일별) — 없으면 CodeBlock 기본값(한국어)으로
+  // 떨어져 en/ja 페이지에 한국어 UI가 섞인다(#235 Codex 지적).
+  codeCopy?: string;
+  codeCopied?: string;
+  codeFailed?: string;
+  codeRegion?: string;
 }
 
 const TERMINAL = {
@@ -159,7 +165,14 @@ export function AuthForm({
           <p className="mt-3 text-sm leading-relaxed text-ink-2">{labels.blurb}</p>
         ) : null}
         <div className="mt-6">
-          <CodeBlock language={TERMINAL.file} code={TERMINAL.code} />
+          <CodeBlock
+            language={TERMINAL.file}
+            code={TERMINAL.code}
+            copyLabel={labels.codeCopy}
+            copiedLabel={labels.codeCopied}
+            failedLabel={labels.codeFailed}
+            regionLabel={labels.codeRegion}
+          />
         </div>
         {labels.noCard ? (
           <p className="mt-5 flex items-center gap-2 text-sm text-ink-3">
