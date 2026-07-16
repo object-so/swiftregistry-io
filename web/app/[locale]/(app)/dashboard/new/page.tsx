@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
-import { DashboardShell } from "@/components/DashboardShell";
+import { getSessionUser } from "@/lib/auth/session";
 import { NewOrgForm } from "@/components/NewOrgForm";
 
 export async function generateMetadata({
@@ -23,10 +24,14 @@ export default async function NewOrgPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
+  // (app)/layout.tsx의 가드는 클라이언트 네비게이션에서 재실행되지 않는다 — 세션 만료 후
+  // 사이드바로 이 페이지에 진입해도 안전하도록 페이지 자신도 재확인한다(Codex #287 지적,
+  // billing/tokens/mirrors와 동일 패턴).
+  if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const c = t.dash.create;
 
   return (
-    <DashboardShell locale={locale} dict={t} active="home">
+    <>
       <h1 className="text-2xl font-extrabold tracking-tight text-ink">
         {c.newTitle}
       </h1>
@@ -61,6 +66,6 @@ export default async function NewOrgPage({
           }}
         />
       </div>
-    </DashboardShell>
+    </>
   );
 }

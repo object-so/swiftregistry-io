@@ -41,7 +41,7 @@ export function LogoutButton({
   }
 
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-2">
       {error && (
         <span role="alert" className="text-xs text-red-500">
           {errorLabel}
@@ -51,10 +51,33 @@ export function LogoutButton({
         type="button"
         onClick={handleLogout}
         disabled={pending}
-        className="shrink-0 whitespace-nowrap text-sm font-semibold text-ink-2 transition-colors hover:text-ink disabled:opacity-60"
+        aria-label={label}
+        className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-ink-2 transition-colors hover:text-ink disabled:opacity-60"
       >
-        {label}
+        <LogoutIcon />
+        {/* 아이콘 전용으로 축소되는 좁은 사이드바(#230 AppShell)에서도 aria-label로 이름은
+            유지된다 — 라벨 텍스트만 넓은 화면에서 추가로 보인다. */}
+        <span className="hidden md:inline">{label}</span>
       </button>
     </div>
+  );
+}
+
+function LogoutIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="M16 17l5-5-5-5M21 12H9" />
+    </svg>
   );
 }

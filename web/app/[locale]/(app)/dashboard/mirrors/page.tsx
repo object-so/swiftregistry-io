@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import type { components } from "@/lib/api/management";
 import { mockMirrors, mockMirrorMappings, mockMirrorReport } from "@/lib/api/mock";
-import { DashboardShell } from "@/components/DashboardShell";
+import { getSessionUser } from "@/lib/auth/session";
 import { Card } from "@/components/Card";
 import { Badge, type BadgeStatus } from "@/components/Badge";
 import { CodeBlock } from "@/components/CodeBlock";
@@ -34,6 +35,9 @@ export default async function MirrorsPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
+  // (app)/layout.tsx의 가드는 클라이언트 네비게이션에서 재실행되지 않는다 — 세션 만료 후
+  // 사이드바로 이 페이지에 진입해도 안전하도록 페이지 자신도 재확인한다(Codex #287 지적).
+  if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const m = t.mirrors;
   const report = mockMirrorReport;
 
@@ -51,7 +55,7 @@ export default async function MirrorsPage({
   );
 
   return (
-    <DashboardShell locale={locale} dict={t} active="mirrors">
+    <>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-ink">
@@ -226,6 +230,6 @@ export default async function MirrorsPage({
           className="mt-2"
         />
       </section>
-    </DashboardShell>
+    </>
   );
 }
