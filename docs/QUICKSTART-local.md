@@ -11,12 +11,16 @@
 cp .env.example .env
 ```
 
-`.env`에서 최소한 아래 값을 dev용 임의 문자열로 채웁니다(운영에는 절대 재사용하지 마세요):
+`.env`에서 최소한 아래 값을 dev용 임의 문자열로 채웁니다(운영에는 절대 재사용하지 마세요).
+**`$(openssl rand -hex 32)`를 `.env` 파일에 그대로 붙여넣지 마세요** — `.env`는 셸이 아니라 단순
+`KEY=VALUE` 텍스트라 명령어가 치환되지 않고 리터럴 문자열로 저장됩니다. 대신 셸에서 먼저 값을
+만들어 실제 값을 써 넣으세요:
 
 ```bash
-TOKEN_HASH_PEPPER=$(openssl rand -hex 32)
-SESSION_SECRET=$(openssl rand -hex 32)
-JWT_SIGNING_SECRET=$(openssl rand -hex 32)
+sed -i.bak "s|^TOKEN_HASH_PEPPER=.*|TOKEN_HASH_PEPPER=$(openssl rand -hex 32)|" .env
+sed -i.bak "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -hex 32)|" .env
+sed -i.bak "s|^JWT_SIGNING_SECRET=.*|JWT_SIGNING_SECRET=$(openssl rand -hex 32)|" .env
+rm -f .env.bak
 ```
 
 `direnv`를 쓴다면 `direnv allow`로 `.env`를 셸에 로드합니다.
@@ -85,8 +89,11 @@ curl -s -b cookies.txt -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens"
 
 ## 4. 토큰을 netrc/registries.json에 저장
 
-stock `swift package-registry login`은 SE-0378 `/login` 엔드포인트를 요구하는데 이 프로젝트는
-아직 그 경로를 안 열어(별도 이슈), 자체 CLI를 씁니다:
+서버의 SE-0378 `POST /login` 엔드포인트(`LoginController`) 자체는 이미 열려 있습니다.
+그런데도 stock `swift package-registry login`을 로컬에서 쓸 수 없는 이유는 서버가 아니라
+**클라이언트 제약** 때문입니다 — 이 서브커맨드에는 `--allow-insecure-http`가 아예 없어서
+`http://localhost:8080`을 항상 `invalid URL`로 거부합니다(`swift package-registry publish`와
+달리 이 플래그 자체가 없습니다). 그래서 자체 CLI를 씁니다:
 
 ```bash
 swift build --package-path server -c release --product swiftregistry
@@ -189,11 +196,12 @@ netrc의 토큰을 사용합니다.
 | 증상 | 원인 | 해결 |
 |---|---|---|
 | `swift package-registry set` → `invalid URL` | SwiftPM은 HTTPS가 기본, http는 명시적 허용 필요 | `--allow-insecure-http` 추가 |
-| `swift package-registry login` → `/login` 404 | stock SE-0378 엔드포인트를 이 프로젝트가 아직 안 엶(별도 이슈) | 자체 `swiftregistry login`(netrc+registries.json) 사용 |
+| `swift package-registry login` → `invalid URL` | 서버의 `POST /login`은 이미 열려 있음 — `login` 서브커맨드에 `--allow-insecure-http` 옵션 자체가 없어 http를 항상 거부(클라이언트 제약) | 자체 `swiftregistry login`(netrc+registries.json) 사용 |
 | `swift package-registry publish` → `invalid URL`(`--allow-insecure-http`를 줘도) | **결정적**(재현 100%): registries.json에 해당 호스트의 `authentication` 항목이 있으면 SwiftPM이 HTTP publish 자체를 거부(업스트림 보안 정책, [#7170](https://github.com/swiftlang/swift-package-manager/issues/7170)) — 자격증명 평문 유출 방지가 목적 | 로컬은 §5처럼 `curl PUT`으로 직접 발행. 프로덕션(HTTPS)은 이 제약이 없어 stock `publish`가 정상 동작 |
 | `publish` → `401 유효한 Bearer 토큰이 필요합니다` | `.env`에 `PUBLISH_TOKEN` 미설정(compose 기본 빈값=비활성) 또는 DB 토큰 미저장/불일치 | §3처럼 세션 기반 `POST /api/orgs/:id/tokens`로 실제 DB 토큰 발급 |
 | `swift package resolve`가 발행된 비공개 패키지를 "not found"로 못 찾음 | macOS SwiftPM이 netrc보다 Keychain 우선 조회 — Keychain엔 토큰이 없어 무인증 요청 전송 | `--netrc` 플래그로 강제 |
 | releases 응답의 `url`이 `https://`로 나와 후속 요청이 실패 | `REGISTRY_BASE_URL` 미설정 시 `X-Forwarded-Proto`가 정확히 `http`가 아니면 https로 파생(리버스 프록시 없이 직접 접속하면 이 헤더 자체가 없음) | `docker-compose.yml`의 `api` 서비스에 `REGISTRY_BASE_URL: http://localhost:8080`을 전달(이 저장소는 이미 반영됨) |
+| 포트 충돌 회피로 `.env`의 `API_PORT`만 바꿨는데 여전히 `:8080`을 가리키는 URL이 응답에 나옴 | `.env.example`의 `REGISTRY_BASE_URL=http://localhost:8080`이 고정값이라 `API_PORT`를 따라가지 않음(다른 `*_URL` 값들도 동일 — §0 상단 주석 참고) | `.env`에서 `REGISTRY_BASE_URL`도 새 포트로 함께 수정 |
 | `.env` 미작성 시 발행 계속 비활성 | compose의 `PUBLISH_TOKEN: ${PUBLISH_TOKEN:-}`가 빈 값으로 남음 | `.env` 작성은 §0에서 이미 처리 — 재확인 시 `docker compose config` |
 | `docker compose up -d`가 최신 코드를 안 씀 | 기존 이미지 재사용, 자동 재빌드 안 함 | `docker compose build api && docker compose up -d api worker` |
 
