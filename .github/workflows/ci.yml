@@ -153,6 +153,21 @@ jobs:
           done
           mc alias set local "$S3_ENDPOINT" "$S3_ACCESS_KEY_ID" "$S3_SECRET_ACCESS_KEY"
           mc mb --ignore-existing "local/$S3_BUCKET_ARTIFACTS"
+      - name: swiftformat --lint(스타일 게이트, #271)
+        # nicklockwood/SwiftFormat 릴리스의 Linux(amd64) 정적 바이너리를 특정 버전으로 핀 고정하고
+        # 다운로드 직후 sha256을 검증한다 — MinIO/mc(위 스텝)와 동일한 패턴(PR #275 교훈).
+        # .swiftformat(루트)이 codebase 기존 스타일에 맞춰져 있어 이 스텝은 diff 0을 기대한다.
+        env:
+          SWIFTFORMAT_VERSION: "0.62.1"
+          SWIFTFORMAT_SHA256: 61ff55f3581e2144a4ad114831167102c38be853df75c1477d20b40a8e8120aa
+        run: |
+          apt-get update -qq && apt-get install -y -qq curl unzip
+          curl -sSL "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat_linux.zip" -o /tmp/swiftformat_linux.zip
+          echo "${SWIFTFORMAT_SHA256}  /tmp/swiftformat_linux.zip" | sha256sum -c -
+          unzip -q /tmp/swiftformat_linux.zip -d /usr/local/bin
+          mv /usr/local/bin/swiftformat_linux /usr/local/bin/swiftformat
+          chmod +x /usr/local/bin/swiftformat
+          swiftformat --lint server
       - name: Build and test
         run: |
           if [ -f server/Package.swift ]; then
