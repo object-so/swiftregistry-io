@@ -118,6 +118,9 @@ make seed                  # DB 마이그레이션 적용 (데모 org/scope/pack
 MinIO 콘솔은 `http://localhost:9001`, Mailpit은 `http://localhost:8025`. 정리는 `make dev-down`(볼륨까지
 지우려면 `make dev-down ARGS=-v`). 전체 작업 목록은 `make help`에서 확인할 수 있습니다.
 
+가입부터 패키지 발행·해소(resolve)까지 실제 명령으로 재현하려면
+[`docs/QUICKSTART-local.md`](docs/QUICKSTART-local.md)를 참고하세요.
+
 ## CLI (preview)
 
 ```bash
