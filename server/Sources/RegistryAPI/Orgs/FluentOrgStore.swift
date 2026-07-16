@@ -170,6 +170,26 @@ struct FluentOrgStore: OrgManaging {
         }
     }
 
+    func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
+                            scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary {
+        try await database.transaction { tx in
+            // authorizeOwnerLocked가 owner 집합을 FOR UPDATE로 잠그고 caller가 그 안에 있는지 확인한다 —
+            // 이 잠금이 유지되는 동안 삽입까지 마쳐야 "확인 후 강등"(TOCTOU) 경합을 차단한다(Codex #281 P1).
+            _ = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
+            let token = try Token(organizationID: org, name: name, tokenHash: tokenHash,
+                                  scopes: scopes, expiresAt: expiresAt)
+            do {
+                try await token.create(on: tx)
+            } catch {
+                if FluentTokenStore.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
+                throw error
+            }
+            return TokenSummary(id: try token.requireID(), name: token.name, scopes: token.scopes,
+                                lastUsedAt: nil, lastUsedIP: nil, expiresAt: token.expiresAt,
+                                revokedAt: nil, createdAt: token.createdAt)
+        }
+    }
+
     /// page/perPage를 안전 범위로 정규화하고 (offset, limit)을 계산한다. **page 상한(100만)으로 offset 오버플로우
     /// (Swift 정수 오버플로우는 런타임 트랩→프로세스 중단, Codex #215 P1)를 막는다** — 100만 페이지 × ≤100 = 1e8로
     /// 유한하며, 실 감사 테이블은 이 깊이에 도달하지 않는다(그 전에 action 필터/기간으로 좁힌다). 순수 함수(DB 불필요)

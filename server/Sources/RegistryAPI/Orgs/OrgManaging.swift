@@ -26,6 +26,13 @@ public protocol OrgManaging: Sendable {
     /// `action`이 있으면 그 action만 필터. 감사 로그는 민감하므로 멤버가 아닌 **owner 전용**이다(존재/역할 oracle 없음).
     /// 반환 요약은 비밀을 담지 않는다(``AuditEvent`` 기록 단계에서 이미 배제). `GET …/audit` 백엔드.
     func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary]
+    /// **owner 전용** 인가와 토큰 발급을 하나의 트랜잭션으로 **원자적으로** 수행한다(`#277`, `POST …/tokens` 백엔드).
+    /// 인가 확인(FOR UPDATE)과 토큰 삽입을 분리하면, 그 사이에 caller가 강등/제거돼도 여전히 토큰이 발급되는
+    /// TOCTOU 경합이 생긴다(Codex #281 P1) — `addMember`/`removeMember`/`changeRole`과 동일하게 행 잠금 안에서
+    /// 처리한다. 비owner/비멤버/cross-tenant/미지 org → `OrgStoreError.notFound`(존재/역할 oracle 없음).
+    /// `tokenHash` UNIQUE 위반(사실상 불가능)은 `TokenStoreError.hashCollision`.
+    func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
+                            scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary
 }
 
 /// 조직 요약(생성 응답 + 목록). `role`은 호출자 기준(생성 시 owner).

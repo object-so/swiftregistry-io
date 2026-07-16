@@ -14,6 +14,7 @@ struct OrgController: RouteCollection {
         orgs.get(":id", "scopes", use: listScopes)             // GET    /api/orgs/:id/scopes       200
         orgs.get(":id", "packages", use: listPackages)         // GET    /api/orgs/:id/packages     200
         orgs.get(":id", "audit", use: listAudit)               // GET    /api/orgs/:id/audit        200 (owner 전용)
+        orgs.post(":id", "tokens", use: createToken)           // POST   /api/orgs/:id/tokens       201 (owner 전용)
         orgs.post(":id", "members", use: addMember)            // POST   /api/orgs/:id/members      201
         orgs.delete(":id", "members", ":userId", use: removeMember)  // DELETE …/members/:userId    204
         orgs.patch(":id", "members", ":userId", use: changeRole)     // PATCH  …/members/:userId     200
@@ -116,6 +117,107 @@ struct OrgController: RouteCollection {
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
         }
+    }
+
+    // MARK: - POST /api/orgs/:id/tokens  (owner 전용 — 세션 인증으로 최초 API 토큰 발급, #277)
+
+    /// 세션 인증 owner가 자기 조직의 API 토큰을 발급한다(`TokenController`의 Bearer 전용 `/api/tokens`와 별개 경로).
+    /// **#277 배경**: 신규 가입자가 signup→login→조직 생성까지는 세션만으로 되지만, 그 다음 publish용 최초 Bearer
+    /// 토큰을 발급받을 방법이 없었다(`/api/tokens`가 Bearer+orgAdmin 전용이라 콜드스타트 불가). 이 라우트가 그 간극을
+    /// 메운다 — `TokenController`는 건드리지 않고, `OrgController`가 이미 쓰는 owner 전용 SessionGuard 패턴
+    /// (`listAudit`와 동형)으로 별도 진입점을 연다.
+    ///
+    /// 보안 근거(왜 owner 승격 없이도 안전한가): 세션은 이미 `changeRole`로 owner 승격까지 허용하는 신뢰 경계다 —
+    /// owner 동등 스코프의 토큰 발급은 그 신뢰 경계 안에서 **새로운 권한 확장이 아니다**. 유일한 차이는 발급된
+    /// 토큰이 HttpOnly 세션 쿠키와 달리 **평문으로 유출 가능한 장수명 자격증명**이라는 점 — 이 트레이드오프는
+    /// owner가 실제로 필요로 하는 것(publish 자동화·CI 등)이라 감수한다.
+    func createToken(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        try AuthController.requireJSON(req)
+        let actor = try Self.actor(req)
+        let store = try Self.store(req)
+        let orgID = try Self.uuidParam(req, "id")
+
+        // SessionGuard가 이미 `tokenHasher` nil을 500으로 막는다(세션 쿠키 해시에도 같은 해셔를 쓰므로) — 여기
+        // 도달했다면 항상 non-nil이다. TokenController.create의 "가드 통과 후 예상 상태 없음" 방어 패턴과 동형.
+        guard let hasher = req.application.tokenHasher else {
+            req.logger.error("SessionGuard 통과 후 tokenHasher가 없습니다.")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+
+        let body: CreateOrgTokenRequest
+        do { body = try req.content.decode(CreateOrgTokenRequest.self) }
+        catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
+
+        guard TokenController.isValidName(body.name) else {
+            throw RegistryAbort(.unprocessableEntity(
+                detail: "토큰 이름은 1~100자의 출력 가능한 문자여야 합니다(제어문자·개행 불가).", instance: path))
+        }
+
+        // 스코프 미지정(필드 자체가 없음) 시 owner 역할이 허용하는 canonical 전체를 기본값으로 삼는다 — orgAdmin을
+        // 반드시 포함해야 이 최초 토큰만으로 이후 추가 토큰 발급(/api/tokens)까지 이어갈 수 있다(TokenController.create의
+        // 권한 상승 차단 로직상, packagePublish뿐인 토큰으로는 orgAdmin 토큰을 못 만든다 — #277 핵심 제약).
+        // **필드가 존재하되 값이 빈 배열이거나 명시적 null이면 둘 다 "미지정과 다른, 잘못된 명시 지정"으로 간주해
+        // 거부한다** — 빈 멀티셀렉트·직렬화 실수·명시적 `"scopes": null`이 조용히 최대 권한(orgAdmin 포함) 기본값으로
+        // 새면 안 된다(Codex #281 P2, 이후 null 케이스 재지적으로 확장).
+        let requested: [TokenScope]
+        if body.scopesExplicitlyProvided {
+            guard let raw = body.scopes, !raw.isEmpty else {
+                throw RegistryAbort(.unprocessableEntity(
+                    detail: "scopes를 빈 배열이나 null로 지정할 수 없습니다(생략하면 기본값이 적용됩니다).", instance: path))
+            }
+            let parsed = try TokenController.parseCanonicalScopes(raw, path: path)
+            for scope in parsed where !Permission.roleGrants(.owner, scope) {
+                throw RegistryAbort(.forbidden(
+                    detail: "역할 권한을 벗어난 스코프는 발급할 수 없습니다: '\(scope.rawValue)'.", instance: path))
+            }
+            requested = parsed
+        } else {
+            requested = TokenScope.allCases.filter { $0.rawValue.contains(":") && Permission.roleGrants(.owner, $0) }
+        }
+
+        let expiresAt: Date?
+        if let raw = body.expiresAt {
+            guard let parsed = TokenController.parseISO8601(raw) else {
+                throw RegistryAbort(.unprocessableEntity(detail: "expiresAt은 ISO 8601 형식이어야 합니다.", instance: path))
+            }
+            guard parsed > Date() else {
+                throw RegistryAbort(.unprocessableEntity(detail: "expiresAt은 미래여야 합니다.", instance: path))
+            }
+            expiresAt = parsed
+        } else {
+            expiresAt = nil
+        }
+
+        // 평문+해시 생성(평문은 응답에 1회만, 저장은 해시만) — TokenController.create와 동일 계약. owner 인가
+        // 확인과 삽입은 store가 하나의 트랜잭션으로 원자적으로 묶는다(Codex #281 P1 — TOCTOU 경합 차단).
+        let generated = hasher.generate()
+        let summary: TokenSummary
+        do {
+            summary = try await store.createTokenAsOwner(org: orgID, caller: actor.userID, name: body.name,
+                                                          tokenHash: generated.hash, scopes: requested, expiresAt: expiresAt)
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        } catch let error as TokenStoreError {
+            throw RegistryAbort(TokenController.problem(for: error, instance: path))
+        } catch {
+            req.logger.error("토큰 발급 영속 실패: \(String(reflecting: error))")
+            throw RegistryAbort(.internalServerError(instance: path))
+        }
+
+        let dto = CreatedTokenResponse(
+            id: summary.id, token: generated.plaintext, name: summary.name,
+            scopes: summary.scopes.map(\.rawValue),
+            expiresAt: TokenController.iso8601(summary.expiresAt), createdAt: TokenController.iso8601(summary.createdAt))
+        let response = Response(status: .created)
+        try response.content.encode(dto)
+        // 평문 토큰을 담은 응답은 절대 캐시하지 않는다(TokenController.create와 동일 계약).
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        await req.audit(action: "token.issued", subject: summary.id.uuidString,
+                        detail: "scopes=\(summary.scopes.map(\.rawValue).joined(separator: ",")),via=session",
+                        organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
+                        actorUserID: actor.userID, actorLabel: actor.email)
+        return response
     }
 
     // MARK: - POST /api/orgs/:id/members
@@ -261,6 +363,44 @@ struct CreateOrgRequest: Content {
     let name: String
     let slug: String
     let claimScope: Bool?
+}
+
+/// `scopes` 미지정 시 owner 역할이 허용하는 canonical 전체를 기본 발급(#277 부트스트랩). 지정 시 canonical
+/// (`package:*`/`org:*`)만 허용하고 caller 역할을 벗어나면 403 — `TokenController.create`와 동형 계약.
+// `scopes`는 커스텀 디코딩으로 "필드 자체가 없음"과 "필드가 있고 값이 명시적 null"을 구분한다 — Swift Codable의
+// 표준 `decodeIfPresent`는 둘 다 동일하게 nil로 합쳐버려서, 명시적 null이 "미지정"과 똑같이 owner 동등 최대 권한
+// 기본값(orgAdmin 포함)으로 조용히 새는 구멍이 있었다(Codex #281 재지적).
+struct CreateOrgTokenRequest: Content {
+    let name: String
+    let scopes: [String]?
+    let scopesExplicitlyProvided: Bool
+    let expiresAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, scopes, expiresAt
+    }
+
+    init(name: String, scopes: [String]?, expiresAt: String?) {
+        self.name = name
+        self.scopes = scopes
+        self.scopesExplicitlyProvided = scopes != nil
+        self.expiresAt = expiresAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        scopesExplicitlyProvided = container.contains(.scopes)
+        scopes = try container.decodeIfPresent([String].self, forKey: .scopes)
+        expiresAt = try container.decodeIfPresent(String.self, forKey: .expiresAt)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(scopes, forKey: .scopes)
+        try container.encodeIfPresent(expiresAt, forKey: .expiresAt)
+    }
 }
 
 struct AddMemberRequest: Content {

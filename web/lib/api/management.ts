@@ -159,6 +159,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 세션 인증으로 API 토큰 발급(owner 전용,
+         * @description 세션 인증 owner가 자기 조직의 API 토큰을 발급한다 — `/api/tokens`(Bearer 전용)와 별개 경로로, 신규 가입자가 세션만으로 publish용 최초 토큰을 얻을 수 없던 콜드스타트 문제를 해소한다. **평문 토큰은 응답에 1회만** 포함된다. `scopes` 미지정 시 owner 역할이 허용하는 canonical 전체(`org:admin` 포함)를 기본 발급한다 — 이 최초 토큰만으로 이후 추가 토큰 발급까지 이어갈 수 있어야 하기 때문이다. 지정 시 caller의 역할(owner)이 허용하는 범위로 캡된다(`Permission.roleGrants`). 비-owner/비-멤버/cross-tenant는 404.
+         */
+        post: operations["createOrgToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/mirrors": {
         parameters: {
             query?: never;
@@ -468,6 +488,13 @@ export interface components {
         CreateTokenRequest: {
             name: string;
             scopes: string[];
+            /** Format: date-time */
+            expiresAt?: string | null;
+        };
+        /** @description `scopes` 필드 자체를 생략하면 owner 역할이 허용하는 canonical 전체를 기본 발급(#277 부트스트랩). 지정 시 canonical(`package:*`/`org:*`)만 허용하고 caller 역할을 벗어나면 403. **필드는 있지만 값이 빈 배열이거나 명시적 `null`이면 둘 다 422로 거부** — "미지정"과 다른 잘못된 명시 지정으로 간주해 조용히 기본값으로 새지 않는다. */
+        CreateOrgTokenRequest: {
+            name: string;
+            scopes?: string[];
             /** Format: date-time */
             expiresAt?: string | null;
         };
@@ -824,6 +851,48 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    createOrgToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrgTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description 발급된 토큰(평문 `token` 1회 노출 — 해시 미포함). */
+            201: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedToken"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description caller 역할을 벗어난 스코프 요청. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
         };
     };
     listOrgMirrors: {
