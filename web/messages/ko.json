@@ -389,9 +389,11 @@
   "dash": {
     "nav": {
       "home": "대시보드",
+      "scopes": "스코프",
+      "mirrors": "미러",
+      "audit": "감사 로그",
       "tokens": "토큰",
-      "billing": "결제",
-      "mirrors": "미러"
+      "billing": "결제"
     },
     "logout": "로그아웃",
     "logoutError": "로그아웃에 실패했습니다. 다시 시도해 주세요.",
@@ -496,6 +498,39 @@
     "jsonHeading": "mirrors.json",
     "jsonPath": ".swiftpm/configuration/mirrors.json",
     "exactMatchNote": "mirrors.json의 각 original은 선언한 의존성 URL과 정확히 일치해야 합니다 — https·.git·SSH(git@…) 형태가 서로 달라 프로젝트가 쓰는 형태마다 항목이 필요합니다. 위 리포트는 정규화(canonical) URL을 표시합니다."
+  },
+  "scopes": {
+    "title": "스코프",
+    "sub": "소속 조직이 점유한 패키지 scope 목록입니다.",
+    "createLink": "조직 만들기",
+    "colName": "이름",
+    "colOrg": "조직",
+    "colPkgs": "패키지",
+    "empty": "아직 점유한 scope가 없습니다.",
+    "reserved": "apple, swift, vapor, pointfreeco 등 일부 이름은 예약되어 있어 새로 점유할 수 없습니다."
+  },
+  "audit": {
+    "title": "감사 로그",
+    "sub": "조직 내 변경 이력입니다. 소유자만 조회할 수 있습니다.",
+    "orgLabel": "조직",
+    "empty": "아직 기록된 이벤트가 없습니다.",
+    "noOrg": "소유한 조직이 없습니다.",
+    "noOrgLink": "조직 만들기",
+    "action": {
+      "token.issued": "토큰을 발급함",
+      "token.revoked": "토큰을 폐기함",
+      "org.member.added": "멤버를 추가함",
+      "org.member.removed": "멤버를 제거함",
+      "org.member.role_changed": "역할을 변경함",
+      "mirror.created": "미러를 생성함",
+      "mirror.updated": "미러를 수정함",
+      "mirror.deleted": "미러를 삭제함",
+      "org.created": "조직을 생성함",
+      "package.publish": "패키지를 게시함",
+      "package.read.denied": "패키지 접근이 거부됨",
+      "auth.login.succeeded": "로그인함",
+      "auth.login.failed": "로그인에 실패함"
+    }
   },
   "enterprise": {
     "eyebrow": "ENTERPRISE",

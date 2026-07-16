@@ -389,9 +389,11 @@
   "dash": {
     "nav": {
       "home": "ダッシュボード",
+      "scopes": "スコープ",
+      "mirrors": "ミラー",
+      "audit": "監査ログ",
       "tokens": "トークン",
-      "billing": "請求",
-      "mirrors": "ミラー"
+      "billing": "請求"
     },
     "logout": "ログアウト",
     "logoutError": "ログアウトに失敗しました。もう一度お試しください。",
@@ -496,6 +498,39 @@
     "jsonHeading": "mirrors.json",
     "jsonPath": ".swiftpm/configuration/mirrors.json",
     "exactMatchNote": "mirrors.json の各 original は宣言した依存 URL と完全一致が必要です — https・.git・SSH(git@…)は別物なので、プロジェクトが使う形式ごとにエントリが必要です。上のレポートは正規化(canonical)URL を表示します。"
+  },
+  "scopes": {
+    "title": "スコープ",
+    "sub": "所属組織が占有しているパッケージ scope の一覧です。",
+    "createLink": "組織を作成",
+    "colName": "名前",
+    "colOrg": "組織",
+    "colPkgs": "パッケージ",
+    "empty": "まだ占有している scope がありません。",
+    "reserved": "apple、swift、vapor、pointfreeco などの名前は予約済みで、新規に占有できません。"
+  },
+  "audit": {
+    "title": "監査ログ",
+    "sub": "組織内の変更履歴です。所有者のみ閲覧できます。",
+    "orgLabel": "組織",
+    "empty": "まだ記録されたイベントがありません。",
+    "noOrg": "所有している組織がありません。",
+    "noOrgLink": "組織を作成",
+    "action": {
+      "token.issued": "トークンを発行しました",
+      "token.revoked": "トークンを失効しました",
+      "org.member.added": "メンバーを追加しました",
+      "org.member.removed": "メンバーを削除しました",
+      "org.member.role_changed": "役割を変更しました",
+      "mirror.created": "ミラーを作成しました",
+      "mirror.updated": "ミラーを更新しました",
+      "mirror.deleted": "ミラーを削除しました",
+      "org.created": "組織を作成しました",
+      "package.publish": "パッケージを公開しました",
+      "package.read.denied": "パッケージへのアクセスが拒否されました",
+      "auth.login.succeeded": "ログインしました",
+      "auth.login.failed": "ログインに失敗しました"
+    }
   },
   "enterprise": {
     "eyebrow": "ENTERPRISE",
