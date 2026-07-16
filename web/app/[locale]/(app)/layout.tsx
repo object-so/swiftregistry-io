@@ -20,8 +20,23 @@ export default async function AppLayout({
   if (!me) {
     redirect(`/${locale}/login`);
   }
+  // AppShell은 클라이언트 컴포넌트라 여기 넘기는 값은 그대로 번들에 직렬화된다 — Dictionary
+  // 전체(로케일당 ~34-40KB)가 아니라 실제로 쓰는 라벨만 추려 넘긴다(#236 PR #257 교훈 재적용,
+  // Codex #287 지적).
   return (
-    <AppShell locale={locale} dict={t} me={me}>
+    <AppShell
+      locale={locale}
+      me={me}
+      labels={{
+        wordmark: t.wordmark,
+        nav: t.dash.nav,
+        logout: t.dash.logout,
+        logoutError: t.dash.logoutError,
+        preview: t.dash.preview,
+        theme: t.actions.theme,
+        language: t.actions.language,
+      }}
+    >
       {children}
     </AppShell>
   );

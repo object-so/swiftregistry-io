@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { Dictionary } from "@/lib/i18n";
 import type { Me } from "@/lib/auth/session";
 import { Logo } from "./Logo";
 import { LangToggle } from "./LangToggle";
@@ -11,6 +10,19 @@ import { ThemeToggle } from "./ThemeToggle";
 import { LogoutButton } from "./LogoutButton";
 
 type NavKey = "home" | "mirrors" | "tokens" | "billing";
+
+// 클라이언트 컴포넌트라 여기 담기는 필드는 그대로 JS 번들에 직렬화된다 — Dictionary 전체(로케일당
+// ~34-40KB)를 넘기지 않고 실제로 쓰는 라벨만 서버(layout.tsx)에서 추려 전달한다(#236 PR #257과
+// 동일 교훈, Codex #287 지적).
+export interface AppShellLabels {
+  wordmark: string;
+  nav: Record<NavKey, string>;
+  logout: string;
+  logoutError: string;
+  preview: string;
+  theme: string;
+  language: string;
+}
 
 // 디자인 사이드바(sideItems, 15항목)의 상대 순서 중 실제로 존재하는 4개 라우트만 노출한다.
 // 나머지(scopes/signing/certificates/analytics/security/audit/team/integrations/settings 등)는
@@ -46,12 +58,12 @@ function activeKeyFor(pathname: string, locale: string): NavKey {
 /// "계정" 화면(#232)도 아직 없어 아바타/이름은 클릭 불가능한 순수 표시로 둔다.
 export function AppShell({
   locale,
-  dict,
+  labels,
   me,
   children,
 }: {
   locale: string;
-  dict: Dictionary;
+  labels: AppShellLabels;
   me: Me;
   children: ReactNode;
 }) {
@@ -64,11 +76,13 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen">
-      <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col border-r border-line bg-surface p-3.5">
+      {/* 좁은 화면(md 미만)에서는 아이콘 전용으로 축소한다 — 항상 248px를 예약하면 폰/좁은
+          split-screen에서 본문이 찌부러진다(Codex #287 지적). */}
+      <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-line bg-surface p-2.5 md:w-[248px] md:p-3.5">
         <Link
           href={`/${locale}/dashboard`}
-          className="flex items-center px-2 pb-4 pt-1"
-          aria-label={dict.wordmark}
+          className="flex items-center justify-center px-1 pb-4 pt-1 md:justify-start md:px-2"
+          aria-label={labels.wordmark}
         >
           <Logo />
         </Link>
@@ -81,7 +95,8 @@ export function AppShell({
                 key={key}
                 href={`/${locale}/${NAV_PATH[key]}`}
                 aria-current={isActive ? "page" : undefined}
-                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                title={labels.nav[key]}
+                className={`flex items-center justify-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors md:justify-start ${
                   isActive
                     ? "bg-elevated font-semibold text-ink"
                     : "font-medium text-ink-2 hover:bg-elevated hover:text-ink"
@@ -93,21 +108,21 @@ export function AppShell({
                 >
                   {NAV_ICON[key]}
                 </span>
-                {dict.dash.nav[key]}
+                <span className="hidden md:inline">{labels.nav[key]}</span>
               </Link>
             );
           })}
         </nav>
 
         <div className="mt-2 flex flex-col gap-2 border-t border-line pt-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-center gap-2.5 md:justify-start">
             <span
               aria-hidden="true"
               className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-sm font-bold text-on-accent"
             >
               {initial}
             </span>
-            <div className="min-w-0 flex-1">
+            <div className="hidden min-w-0 flex-1 md:block">
               <div className="truncate text-sm font-semibold text-ink">
                 {me.user.name}
               </div>
@@ -117,24 +132,34 @@ export function AppShell({
                 </div>
               ) : null}
             </div>
-            <ThemeToggle label={dict.actions.theme} />
+            <ThemeToggle label={labels.theme} />
           </div>
-          <LogoutButton
-            locale={locale}
-            label={dict.dash.logout}
-            errorLabel={dict.dash.logoutError}
-          />
+          <div className="flex justify-center md:justify-start">
+            <LogoutButton
+              locale={locale}
+              label={labels.logout}
+              errorLabel={labels.logoutError}
+            />
+          </div>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-20 flex h-[60px] items-center gap-4 border-b border-line bg-canvas/85 px-7 backdrop-blur">
-          <div className="text-[15px] font-bold text-ink">{dict.dash.nav[active]}</div>
+        <div className="sticky top-0 z-20 flex h-[60px] items-center gap-4 border-b border-line bg-canvas/85 px-4 backdrop-blur md:px-7">
+          <div className="text-[15px] font-bold text-ink">{labels.nav[active]}</div>
           <div className="ml-auto flex items-center gap-2">
-            <LangToggle locale={locale} label={dict.actions.language} />
+            <LangToggle locale={locale} label={labels.language} />
           </div>
         </div>
-        <main className="flex-1 px-7 py-8">{children}</main>
+        <main className="flex-1 px-4 py-8 md:px-7">
+          {/* 로그인/로그아웃/조직/패키지/토큰은 실연동, 나머지(지표·미러·빌링 세부)는 여전히
+              예시 데이터 — 예전 DashboardShell이 모든 앱 화면에 렌더하던 고지를 그대로 유지한다
+              (셸 교체로 빠질 뻔했던 고지, Codex #287 지적). */}
+          <p className="mb-6 rounded-lg border border-line bg-surface px-4 py-2 text-xs text-ink-2">
+            {labels.preview}
+          </p>
+          {children}
+        </main>
       </div>
     </div>
   );
