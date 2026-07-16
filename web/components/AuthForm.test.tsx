@@ -1,0 +1,171 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthForm } from "./AuthForm";
+
+// dashboard.test.tsx와 동일 패턴 — openapi-fetch가 전역 fetch 참조를 내부 캡처하므로
+// vi.stubGlobal("fetch", ...)는 안 먹는다. 클라이언트 팩토리 자체를 모킹한다.
+const { postCalls } = vi.hoisted(() => ({ postCalls: vi.fn() }));
+vi.mock("@/lib/api/client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client");
+  return {
+    ...actual,
+    createManagementClient: () => ({ POST: postCalls }),
+  };
+});
+
+const push = vi.fn();
+const refresh = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, refresh }),
+}));
+
+const loginLabels = {
+  title: "로그인",
+  email: "이메일",
+  password: "비밀번호",
+  submit: "로그인",
+  alt: "계정이 없으신가요? 가입",
+  altHref: "signup",
+  error: "이메일 또는 비밀번호가 올바르지 않습니다.",
+  serverError: "일시적인 오류가 발생했습니다.",
+};
+
+const signupLabels = {
+  title: "시작하기",
+  email: "이메일",
+  password: "비밀번호",
+  name: "이름(선택)",
+  submit: "가입하기",
+  alt: "이미 계정이 있으신가요? 로그인",
+  altHref: "login",
+  // signup 페이지는 이 키에 422(입력값 오류) 전용 문구를 채운다(로그인의 401 문구와는 다름) —
+  // 컴포넌트는 항상 labels.error만 읽으므로 실제 페이지 배선과 동일하게 여기서 값을 바꾼다.
+  error: "이메일 형식과 비밀번호를 확인해 주세요.",
+  serverError: "일시적인 오류가 발생했습니다.",
+  blurb: "빠르게 시작하세요.",
+  noCard: "신용카드 없이 무료로 시작",
+  terms: "가입하면 약관에 동의하는 것으로 간주됩니다.",
+  sentMessage: "가입 요청이 접수되었습니다. 이제 로그인할 수 있습니다.",
+};
+
+describe("AuthForm — login", () => {
+  beforeEach(() => {
+    postCalls.mockReset();
+    push.mockReset();
+    refresh.mockReset();
+  });
+
+  it("OAuth·SSO 버튼을 렌더하지 않는다(백엔드 미지원 — 정직성)", () => {
+    render(<AuthForm locale="ko" mode="login" labels={loginLabels} />);
+    expect(screen.queryByText("GitHub")).not.toBeInTheDocument();
+    expect(screen.queryByText("Google")).not.toBeInTheDocument();
+    expect(screen.queryByText(/SSO/i)).not.toBeInTheDocument();
+  });
+
+  it("성공하면 로그인 API를 호출하고 대시보드로 이동한다", async () => {
+    postCalls.mockResolvedValue({
+      data: { user: { id: "1", email: "a@b.com", name: "A" }, memberships: [] },
+      response: new Response(null, { status: 200 }),
+    });
+    render(<AuthForm locale="ko" mode="login" labels={loginLabels} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "a@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "correct-horse-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/ko/dashboard"));
+    expect(refresh).toHaveBeenCalled();
+    expect(postCalls).toHaveBeenCalledWith("/api/auth/login", {
+      body: { email: "a@b.com", password: "correct-horse-1" },
+    });
+  });
+
+  it("401이면 자격증명 오류를 보인다", async () => {
+    postCalls.mockResolvedValue({ error: undefined, response: new Response(null, { status: 401 }) });
+    render(<AuthForm locale="ko" mode="login" labels={loginLabels} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "a@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    await waitFor(() =>
+      expect(screen.getByText("이메일 또는 비밀번호가 올바르지 않습니다.")).toBeInTheDocument(),
+    );
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("5xx면 일반 서버 오류를 보인다(자격증명 오류와 구분)", async () => {
+    postCalls.mockResolvedValue({ error: undefined, response: new Response(null, { status: 503 }) });
+    render(<AuthForm locale="ko" mode="login" labels={loginLabels} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "a@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    await waitFor(() => expect(screen.getByText("일시적인 오류가 발생했습니다.")).toBeInTheDocument());
+  });
+});
+
+describe("AuthForm — signup", () => {
+  beforeEach(() => {
+    postCalls.mockReset();
+  });
+
+  it("회사명·역할 선택 필드를 렌더하지 않는다(백엔드 SignupRequest에 없음)", () => {
+    render(<AuthForm locale="ko" mode="signup" labels={signupLabels} />);
+    expect(screen.queryByLabelText(/회사/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("이름(선택)")).toBeInTheDocument();
+    expect(screen.getByLabelText("이메일")).toBeInTheDocument();
+    expect(screen.getByLabelText("비밀번호")).toBeInTheDocument();
+  });
+
+  it("성공하면 실제 signup API를 호출하고(빈 이름은 생략) 접수 메시지를 보인다", async () => {
+    postCalls.mockResolvedValue({
+      data: { message: "가입 요청이 접수되었습니다." },
+      response: new Response(null, { status: 202 }),
+    });
+    render(<AuthForm locale="ko" mode="signup" labels={signupLabels} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "new@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "correct-horse-battery-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(signupLabels.sentMessage));
+    expect(postCalls).toHaveBeenCalledWith("/api/auth/signup", {
+      body: { email: "new@b.com", password: "correct-horse-battery-1", name: undefined },
+    });
+  });
+
+  it("이름을 입력하면 trim해서 함께 보낸다", async () => {
+    postCalls.mockResolvedValue({
+      data: { message: "가입 요청이 접수되었습니다." },
+      response: new Response(null, { status: 202 }),
+    });
+    render(<AuthForm locale="ko" mode="signup" labels={signupLabels} />);
+    fireEvent.change(screen.getByLabelText("이름(선택)"), { target: { value: "  진재명  " } });
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "new@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "correct-horse-battery-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
+
+    await waitFor(() =>
+      expect(postCalls).toHaveBeenCalledWith("/api/auth/signup", {
+        body: { email: "new@b.com", password: "correct-horse-battery-1", name: "진재명" },
+      }),
+    );
+  });
+
+  it("422면 입력값 확인 오류를 보인다", async () => {
+    // 이메일 값은 서버가 422로 거부하는 상황을 흉내내는 것이 목적이라, jsdom의 type="email" 네이티브
+    // 검증(형식이 틀리면 submit 이벤트 자체가 안 일어남)을 피하기 위해 문법상 유효한 값을 쓴다.
+    postCalls.mockResolvedValue({ error: undefined, response: new Response(null, { status: 422 }) });
+    render(<AuthForm locale="ko" mode="signup" labels={signupLabels} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "weak@example.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "short" } });
+    fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
+    await waitFor(() => expect(screen.getByText(signupLabels.error)).toBeInTheDocument());
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("5xx면 일반 서버 오류를 보인다(입력값 오류와 구분)", async () => {
+    postCalls.mockResolvedValue({ error: undefined, response: new Response(null, { status: 503 }) });
+    render(<AuthForm locale="ko" mode="signup" labels={signupLabels} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "a@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "correct-horse-battery-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
+    await waitFor(() => expect(screen.getByText(signupLabels.serverError)).toBeInTheDocument());
+  });
+});

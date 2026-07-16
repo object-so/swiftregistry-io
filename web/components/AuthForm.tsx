@@ -4,6 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "./Button";
+import { Card } from "./Card";
+import { CodeBlock } from "./CodeBlock";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 
 export interface AuthLabels {
@@ -14,15 +16,26 @@ export interface AuthLabels {
   submit: string;
   alt: string;
   altHref: string;
-  preview: string;
+  error: string;
+  serverError: string;
+  // signup 전용(디자인 hero 컬럼) — mode="signup"일 때만 사용.
+  blurb?: string;
+  noCard?: string;
+  terms?: string;
   sentMessage?: string;
-  error?: string;
-  serverError?: string;
 }
 
-/// 로그인/가입 진입 폼. login은 `POST /api/auth/login`을 호출해 세션 쿠키를 수립하고 대시보드로
-/// 이동한다(#222). signup은 아직 mock — API 계약대로 enumeration-safe 안내 메시지만 표시(항상
-/// 동일 응답, 계정 존재 여부 미노출) — 실 연동은 후속 스코프.
+const TERMINAL = {
+  file: "first-resolve.sh",
+  code: "$ swift package resolve\n✓ Resolved 72 packages · registry · 2.1s",
+};
+
+/// 로그인/가입 진입 폼(#222 로그인 실연동, #235 signup 실연동+디자인 반영).
+///
+/// 디자인 목업의 GitHub/Google OAuth 버튼·SSO 링크·역할(role) 선택·회사명 필드는 뺐다 — 백엔드가
+/// OAuth/SSO를 구현하지 않았고(`AuthController`는 email/password만), `SignupRequest`에도 role·회사
+/// 필드가 없다. 정직성 규율상 응답 없는 버튼이나 저장되지 않는 입력을 보여줄 수 없다(#230/#222와
+/// 동일 원칙). "비밀번호 찾기" 링크도 같은 이유로 제외(백엔드에 재설정 플로우 없음) — 후속 스코프.
 export function AuthForm({
   locale,
   mode,
@@ -34,20 +47,36 @@ export function AuthForm({
 }) {
   const router = useRouter();
   const [sent, setSent] = useState(false);
-  const [error, setError] = useState<"credentials" | "server" | null>(null);
+  const [error, setError] = useState<"invalid" | "server" | null>(null);
   const [pending, setPending] = useState(false);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mode === "signup") {
-      setSent(true);
-      return;
-    }
     setError(null);
     setPending(true);
     const formData = new FormData(event.currentTarget);
     const email = String(formData.get("email") ?? "");
     const password = String(formData.get("password") ?? "");
+
+    if (mode === "signup") {
+      const name = String(formData.get("name") ?? "").trim();
+      try {
+        await unwrap(
+          createManagementClient(locale).POST("/api/auth/signup", {
+            body: { email, password, name: name || undefined },
+          }),
+        );
+        setSent(true);
+      } catch (err) {
+        // 422(이메일 형식·비밀번호 정책 위반)만 구체 안내, 그 외(5xx 등 실 장애)는 일반 서버 오류로
+        // 뭉친다 — 로그인 폼과 동일 패턴(#222 Codex 지적)으로 실 장애를 입력 오류로 오인시키지 않는다.
+        setError(err instanceof ApiError && err.status === 422 ? "invalid" : "server");
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
+
     try {
       await unwrap(
         createManagementClient(locale).POST("/api/auth/login", {
@@ -57,68 +86,104 @@ export function AuthForm({
       router.push(`/${locale}/dashboard`);
       router.refresh();
     } catch (err) {
-      // 401(자격증명 오류)만 "이메일/비밀번호 확인" 메시지로 보여준다. 그 외(503 등 실제 장애)를
-      // 같은 메시지로 뭉치면 운영 장애가 사용자 실수처럼 보인다(#222 Codex 지적).
-      setError(err instanceof ApiError && err.status === 401 ? "credentials" : "server");
+      setError(err instanceof ApiError && err.status === 401 ? "invalid" : "server");
       setPending(false);
     }
   }
 
-  return (
-    <main className="mx-auto flex min-h-[70vh] max-w-sm flex-col justify-center px-6 py-16">
-      <h1 className="text-2xl font-extrabold tracking-tight text-ink">
-        {labels.title}
-      </h1>
-      {mode === "signup" ? (
-        <p className="mt-2 text-xs text-ink-3">{labels.preview}</p>
+  const form = sent ? (
+    // 폼이 언마운트되며 포커스가 유실되므로 status live region으로 안내를 낭독한다(WCAG 4.1.3).
+    <p
+      role="status"
+      className="rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2"
+    >
+      {labels.sentMessage}
+    </p>
+  ) : (
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+      {mode === "signup" && labels.name ? (
+        <Field id="name" label={labels.name} type="text" autoComplete="name" />
       ) : null}
-
-      {sent ? (
-        // 폼이 언마운트되며 포커스가 유실되므로 status live region으로 안내를 낭독한다(WCAG 4.1.3).
-        <p
-          role="status"
-          className="mt-6 rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2"
-        >
-          {labels.sentMessage}
+      <Field id="email" label={labels.email} type="email" required autoComplete="email" />
+      <Field
+        id="password"
+        label={labels.password}
+        type="password"
+        required
+        autoComplete={mode === "login" ? "current-password" : "new-password"}
+      />
+      {error ? (
+        <p role="alert" className="text-sm text-error">
+          {error === "invalid" ? labels.error : labels.serverError}
         </p>
-      ) : (
-        <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4">
-          {mode === "signup" && labels.name ? (
-            <Field id="name" label={labels.name} type="text" autoComplete="name" />
-          ) : null}
-          <Field
-            id="email"
-            label={labels.email}
-            type="email"
-            required
-            autoComplete="email"
-          />
-          <Field
-            id="password"
-            label={labels.password}
-            type="password"
-            required
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-          />
-          {error ? (
-            <p role="alert" className="text-sm text-red-500">
-              {error === "credentials" ? labels.error : labels.serverError ?? labels.error}
-            </p>
-          ) : null}
-          <Button type="submit" disabled={pending} className="mt-2 w-full">
-            {labels.submit}
-          </Button>
-        </form>
-      )}
+      ) : null}
+      <Button type="submit" disabled={pending} className="mt-1 w-full">
+        {labels.submit}
+      </Button>
+      {mode === "signup" && labels.terms ? (
+        <p className="text-center text-2xs leading-relaxed text-ink-3">{labels.terms}</p>
+      ) : null}
+    </form>
+  );
 
-      <p className="mt-6 text-sm text-ink-2">
-        <Link
-          href={`/${locale}/${labels.altHref}`}
-          className="font-semibold text-accent-ink hover:underline"
-        >
-          {labels.alt}
-        </Link>
-      </p>
+  const altLink = (
+    <p className="text-center text-sm text-ink-2">
+      <Link
+        href={`/${locale}/${labels.altHref}`}
+        className="font-semibold text-accent-ink hover:underline"
+      >
+        {labels.alt}
+      </Link>
+    </p>
+  );
+
+  if (mode === "login") {
+    return (
+      <main className="mx-auto flex min-h-[70vh] max-w-sm flex-col justify-center px-6 py-16">
+        <h1 className="text-center text-2xl font-extrabold tracking-tight text-ink">
+          {labels.title}
+        </h1>
+        <Card className="mt-7 flex flex-col gap-5 p-7">
+          {form}
+          {altLink}
+        </Card>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto grid max-w-4xl items-center gap-12 px-6 py-16 md:grid-cols-2">
+      <div>
+        <h1 className="text-3xl font-extrabold tracking-tight text-ink">{labels.title}</h1>
+        {labels.blurb ? (
+          <p className="mt-3 text-sm leading-relaxed text-ink-2">{labels.blurb}</p>
+        ) : null}
+        <div className="mt-6">
+          <CodeBlock language={TERMINAL.file} code={TERMINAL.code} />
+        </div>
+        {labels.noCard ? (
+          <p className="mt-5 flex items-center gap-2 text-sm text-ink-3">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className="text-success"
+              aria-hidden="true"
+            >
+              <path d="M9 12l2 2 4-4" />
+              <circle cx="12" cy="12" r="9" />
+            </svg>
+            {labels.noCard}
+          </p>
+        ) : null}
+      </div>
+      <Card className="flex flex-col gap-5 p-7">
+        {form}
+        {altLink}
+      </Card>
     </main>
   );
 }

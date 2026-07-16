@@ -31,7 +31,11 @@ export default async function SignupPage({
         submit: t.auth.signup,
         alt: t.auth.toLogin,
         altHref: "login",
-        preview: t.auth.preview,
+        error: t.auth.signupError,
+        serverError: t.auth.serverError,
+        blurb: t.auth.signupBlurb,
+        noCard: t.auth.signupNoCard,
+        terms: t.auth.signupTerms,
         sentMessage: t.auth.signupSent,
       }}
     />

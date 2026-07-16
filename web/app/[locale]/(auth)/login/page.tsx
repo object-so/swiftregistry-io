@@ -30,7 +30,6 @@ export default async function LoginPage({
         submit: t.auth.login,
         alt: t.auth.toSignup,
         altHref: "signup",
-        preview: t.auth.preview,
         error: t.auth.error,
         serverError: t.auth.serverError,
       }}

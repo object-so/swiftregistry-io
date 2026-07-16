@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import "../globals.css";
-import { locales, isLocale, getDictionary } from "@/lib/i18n";
-import { Header } from "@/components/Header";
-import { Footer } from "@/components/Footer";
+import { locales, isLocale } from "@/lib/i18n";
 
 export const metadata: Metadata = {
   title: "Swift Registry",
@@ -22,6 +20,8 @@ export function generateStaticParams() {
 // 서버 기본은 dark이므로 dark 사용자는 깜빡임이 없고, light 선택 사용자만 즉시 보정된다.
 const THEME_INIT = `(function(){try{var t=localStorage.getItem('theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`;
 
+/// 공개 크롬(Header/Footer)과 인증 셸(미니멀 톱바)이 서로 다르므로(#235), 그 선택은
+/// `(public)`/`(auth)` 라우트 그룹의 하위 layout이 맡는다 — 여기는 html/body/테마 초기화만.
 export default async function LocaleLayout({
   children,
   params,
@@ -33,15 +33,12 @@ export default async function LocaleLayout({
   if (!isLocale(locale)) {
     notFound();
   }
-  const dict = getDictionary(locale);
 
   return (
     <html lang={locale} data-theme="dark" suppressHydrationWarning>
       <body className="flex min-h-screen flex-col">
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
-        <Header locale={locale} dict={dict} />
-        <div className="flex-1">{children}</div>
-        <Footer dict={dict} />
+        {children}
       </body>
     </html>
   );
