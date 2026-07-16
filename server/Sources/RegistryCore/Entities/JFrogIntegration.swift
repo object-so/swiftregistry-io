@@ -1,0 +1,379 @@
+import FluentKit
+import Foundation
+import SQLKit
+
+/// 조직의 JFrog Artifactory Swift 저장소 연결. `(organization, name)` 으로 유일.
+/// #79 — 이후 모든 Phase 8 계층(설정 생성기·API·CLI·doctor)의 공통 입력.
+public final class JFrogIntegration: Model, @unchecked Sendable {
+    public static let schema = "jfrog_integrations"
+
+    @ID(key: .id)
+    public var id: UUID?
+
+    @Parent(key: "organization_id")
+    public var organization: Organization
+
+    /// 조직 내 식별 이름.
+    @Field(key: "name")
+    public var name: String
+
+    /// JFrog Swift 저장소 base URL(정규화됨 — 후행 슬래시 제거).
+    @Field(key: "base_url")
+    public var baseURL: String
+
+    /// Artifactory 저장소 키(예: `swift-virtual`).
+    @Field(key: "repository_key")
+    public var repositoryKey: String
+
+    /// 저장소 레이아웃 종류.
+    @Field(key: "store_type")
+    public var storeType: JFrogStoreType
+
+    /// 인증 참조 종류(`environmentVariable`/`keychainReference`/`serverSecretID`) — 값 자체가 아니라
+    /// "어디서 찾을지"만 저장한다. 실제 토큰은 이 테이블에도, 다른 어떤 컬럼에도 평문 저장되지 않는다.
+    @Field(key: "auth_reference_kind")
+    public var authReferenceKind: String
+
+    /// 인증 참조 식별자(환경변수 이름/keychain 키/서버 시크릿 ID) — 토큰 값 자체가 아니다.
+    @Field(key: "auth_reference_value")
+    public var authReferenceValue: String
+
+    @Timestamp(key: "created_at", on: .create)
+    public var createdAt: Date?
+
+    @Timestamp(key: "updated_at", on: .update)
+    public var updatedAt: Date?
+
+    public init() {}
+
+    /// JFrog 연결을 생성한다. base URL은 **HTTPS만**, **사설/루프백/링크로컬 IP 리터럴과 localhost류
+    /// 호스트명은 거부**한다(SSRF 방어 — 클라우드 메타데이터 엔드포인트 169.254.169.254 포함). repo key는
+    /// Artifactory 저장소 키 형식만 허용한다.
+    /// - Throws: 검증 실패 시 ``JFrogIntegrationError``.
+    public init(
+        id: UUID? = nil,
+        organizationID: Organization.IDValue,
+        name: String,
+        baseURL: String,
+        repositoryKey: String,
+        storeType: JFrogStoreType,
+        authReference: JFrogAuthReference
+    ) throws {
+        let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = repositoryKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        try Self.validateBaseURL(trimmedURL)
+        try Self.validateRepositoryKey(trimmedKey)
+        self.id = id
+        self.$organization.id = organizationID
+        self.name = name
+        self.baseURL = Self.normalizeBaseURL(trimmedURL)
+        self.repositoryKey = trimmedKey
+        self.storeType = storeType
+        let (kind, value) = Self.encode(authReference)
+        self.authReferenceKind = kind
+        self.authReferenceValue = value
+    }
+
+    /// 디코딩된 인증 참조. 저장된 kind가 알 수 없으면 nil(마이그레이션 불일치 등 방어적 처리).
+    public var authReference: JFrogAuthReference? {
+        Self.decode(kind: authReferenceKind, value: authReferenceValue)
+    }
+
+    // MARK: - Base URL 검증(SSRF 방어) — init + 미들웨어에서 공유.
+
+    /// base URL 정책 검증. 모든 저장 경로에서 공유한다(init + 미들웨어). 선행/후행 공백이 스킴 검사를
+    /// 우회하지 못하도록 **내부에서 trim** 후 검사한다.
+    static func validateBaseURL(_ url: String) throws {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw JFrogIntegrationError.emptyBaseURL }
+        guard !trimmed.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }) else {
+            throw JFrogIntegrationError.invalidBaseURLForm
+        }
+        guard trimmed.contains("://") else { throw JFrogIntegrationError.invalidBaseURLForm }
+        let schemeRange = trimmed.range(of: "://")!
+        let scheme = trimmed[..<schemeRange.lowerBound].lowercased()
+        guard scheme == "https" else { throw JFrogIntegrationError.httpsRequired }
+
+        let afterScheme = trimmed[schemeRange.upperBound...]
+        let authority = afterScheme.prefix { $0 != "/" }
+        guard !authority.isEmpty, !authority.contains(where: \.isWhitespace) else {
+            throw JFrogIntegrationError.invalidBaseURLForm
+        }
+        // userinfo(자격증명)는 self-hosted MirrorProfile과 동일하게 전면 거부 — 토큰이 URL에 섞이는
+        // 경로 자체를 없앤다.
+        guard !authority.contains("@") else { throw JFrogIntegrationError.credentialsNotAllowed }
+        guard !trimmed.contains("?"), !trimmed.contains("#") else {
+            throw JFrogIntegrationError.unexpectedComponent
+        }
+
+        let hostPort = authority
+        let host = Self.extractHost(from: hostPort)
+        guard !host.isEmpty else { throw JFrogIntegrationError.invalidBaseURLForm }
+        guard Self.isPublicHost(host) else { throw JFrogIntegrationError.privateOrLoopbackHost }
+    }
+
+    /// authority(`host[:port]` 또는 `[ipv6]:port`)에서 host만 추출한다(포트 제거, IPv6 대괄호 제거).
+    static func extractHost(from authority: Substring) -> String {
+        if authority.hasPrefix("[") {
+            guard let close = authority.firstIndex(of: "]") else { return "" }
+            return String(authority[authority.index(after: authority.startIndex)..<close])
+        }
+        if let colon = authority.firstIndex(of: ":") {
+            return String(authority[..<colon])
+        }
+        return String(authority)
+    }
+
+    /// host가 사설/루프백/링크로컬/예약 IP 리터럴이거나 `localhost`류가 아니면 true.
+    /// DNS 이름(예: `mycompany.jfrog.io`)은 리터럴이 아니므로 통과시킨다 — 실제 해석 시점(#81 test
+    /// connection의 아웃바운드 호출)의 DNS 리바인딩 방어는 이 정적 검증의 범위 밖이며 별도 과제다.
+    static func isPublicHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        if lower == "localhost" || lower.hasSuffix(".localhost") || lower.hasSuffix(".local") {
+            return false
+        }
+        if let v4 = parseIPv4(lower) {
+            return !isPrivateOrReservedIPv4(v4)
+        }
+        if let v6 = parseIPv6(lower) {
+            if let mapped = ipv4MappedAddress(v6) {
+                return !isPrivateOrReservedIPv4(mapped)
+            }
+            return !isPrivateOrReservedIPv6(v6)
+        }
+        return true
+    }
+
+    /// 표준 점십진(dotted-decimal) IPv4만 인식한다(선행 0 있는 옥텟은 8진수 오인 방지를 위해 거부 —
+    /// 예: "127.0.0.01"). 이 함수가 IP로 인식하지 못하는 비표준 표기(정수/8진/16진 인코딩 등)는
+    /// 호스트명으로 취급돼 그대로 통과한다 — 알려진 한계이며 실제 해석 방어는 #81의 몫이다.
+    static func parseIPv4(_ host: String) -> [UInt8]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var octets: [UInt8] = []
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3, part.allSatisfy(\.isNumber) else { return nil }
+            if part.count > 1 && part.first == "0" { return nil }  // 선행 0(8진수 오인 방지)
+            guard let value = UInt8(part) else { return nil }
+            octets.append(value)
+        }
+        return octets
+    }
+
+    static func isPrivateOrReservedIPv4(_ octets: [UInt8]) -> Bool {
+        let (a, b) = (octets[0], octets[1])
+        if a == 0 { return true }  // 0.0.0.0/8
+        if a == 10 { return true }  // 10.0.0.0/8
+        if a == 127 { return true }  // 127.0.0.0/8 loopback
+        if a == 169, b == 254 { return true }  // 169.254.0.0/16 link-local(클라우드 메타데이터 포함)
+        if a == 172, (16...31).contains(b) { return true }  // 172.16.0.0/12
+        if a == 192, b == 168 { return true }  // 192.168.0.0/16
+        if a == 192, b == 0 { return true }  // 192.0.0.0/24 IETF 프로토콜 할당
+        if a == 100, (64...127).contains(b) { return true }  // 100.64.0.0/10 CGNAT
+        if a == 198, (18...19).contains(b) { return true }  // 198.18.0.0/15 벤치마크
+        if a >= 224 { return true }  // 224.0.0.0/4 멀티캐스트 + 240.0.0.0/4 예약 + 255.255.255.255
+        return false
+    }
+
+    /// 표준 콜론 표기(압축 `::` 포함) IPv6만 인식한다. 8개 16비트 그룹으로 반환.
+    static func parseIPv6(_ host: String) -> [UInt16]? {
+        guard host.contains(":") else { return nil }
+        let doubleColonParts = host.components(separatedBy: "::")
+        guard doubleColonParts.count <= 2 else { return nil }
+
+        func parseGroups(_ s: String) -> [UInt16]? {
+            if s.isEmpty { return [] }
+            var groups: [UInt16] = []
+            for part in s.split(separator: ":", omittingEmptySubsequences: false) {
+                // 마지막 그룹이 임베디드 IPv4(dotted)일 수 있다(예: ::ffff:192.168.0.1).
+                if part.contains(".") {
+                    guard let v4 = parseIPv4(String(part)) else { return nil }
+                    groups.append(UInt16(v4[0]) << 8 | UInt16(v4[1]))
+                    groups.append(UInt16(v4[2]) << 8 | UInt16(v4[3]))
+                    continue
+                }
+                guard !part.isEmpty, part.count <= 4, part.allSatisfy(\.isHexDigit) else { return nil }
+                guard let value = UInt16(part, radix: 16) else { return nil }
+                groups.append(value)
+            }
+            return groups
+        }
+
+        if doubleColonParts.count == 2 {
+            guard let head = parseGroups(doubleColonParts[0]), let tail = parseGroups(doubleColonParts[1]) else {
+                return nil
+            }
+            let missing = 8 - head.count - tail.count
+            guard missing >= 0 else { return nil }
+            return head + Array(repeating: 0, count: missing) + tail
+        }
+        guard let groups = parseGroups(host), groups.count == 8 else { return nil }
+        return groups
+    }
+
+    /// IPv4-mapped IPv6(`::ffff:a.b.c.d`, 그룹 0-4가 0, 그룹5가 0xffff)면 임베디드 IPv4를 반환한다.
+    static func ipv4MappedAddress(_ groups: [UInt16]) -> [UInt8]? {
+        guard groups.count == 8 else { return nil }
+        guard groups[0...4].allSatisfy({ $0 == 0 }), groups[5] == 0xFFFF else { return nil }
+        let high = groups[6], low = groups[7]
+        return [UInt8(high >> 8), UInt8(high & 0xFF), UInt8(low >> 8), UInt8(low & 0xFF)]
+    }
+
+    static func isPrivateOrReservedIPv6(_ groups: [UInt16]) -> Bool {
+        if groups.allSatisfy({ $0 == 0 }) { return true }  // :: (미지정)
+        if groups[0...6].allSatisfy({ $0 == 0 }) && groups[7] == 1 { return true }  // ::1 loopback
+        if (groups[0] & 0xFE00) == 0xFC00 { return true }  // fc00::/7 unique local
+        if (groups[0] & 0xFFC0) == 0xFE80 { return true }  // fe80::/10 link-local
+        if (groups[0] & 0xFF00) == 0xFF00 { return true }  // ff00::/8 멀티캐스트
+        return false
+    }
+
+    // MARK: - Repository key 검증
+
+    /// Artifactory 저장소 키 형식(영숫자로 시작, 이후 영숫자/`-`/`_`/`.`, 1~64자).
+    static func validateRepositoryKey(_ key: String) throws {
+        guard !key.isEmpty else { throw JFrogIntegrationError.emptyRepositoryKey }
+        guard key.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"#, options: .regularExpression) != nil else {
+            throw JFrogIntegrationError.invalidRepositoryKeyForm
+        }
+    }
+
+    // MARK: - 정규화
+
+    /// 후행 슬래시를 제거해 정규형으로 저장한다(비교·생성기 입력 안정화).
+    static func normalizeBaseURL(_ url: String) -> String {
+        var result = url
+        while result.hasSuffix("/") { result.removeLast() }
+        return result
+    }
+
+    // MARK: - 인증 참조 인코딩(두 개의 평문 컬럼 — 종류 + 식별자, 토큰 값 아님)
+
+    static func encode(_ reference: JFrogAuthReference) -> (kind: String, value: String) {
+        switch reference {
+        case .environmentVariable(let name): return ("environmentVariable", name)
+        case .keychainReference(let name): return ("keychainReference", name)
+        case .serverSecretID(let id): return ("serverSecretID", id)
+        }
+    }
+
+    static func decode(kind: String, value: String) -> JFrogAuthReference? {
+        switch kind {
+        case "environmentVariable": return .environmentVariable(value)
+        case "keychainReference": return .keychainReference(value)
+        case "serverSecretID": return .serverSecretID(value)
+        default: return nil
+        }
+    }
+}
+
+/// `jfrog_integrations` 테이블 생성. (organization, name) 복합 유일.
+public struct CreateJFrogIntegration: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        try await database.schema(JFrogIntegration.schema)
+            .id()
+            .field("organization_id", .uuid, .required, .references(Organization.schema, "id", onDelete: .cascade))
+            .field("name", .string, .required)
+            .field("base_url", .string, .required)
+            .field("repository_key", .string, .required)
+            .field("store_type", .string, .required)
+            .field("auth_reference_kind", .string, .required)
+            .field("auth_reference_value", .string, .required)
+            .field("created_at", .datetime)
+            .field("updated_at", .datetime)
+            .unique(on: "organization_id", "name")
+            .create()
+
+        // raw SQL 경로 백스톱: HTTPS 강제·자격증명 금지·알려진 store_type/auth kind만 허용.
+        // 사설/링크로컬 IP 거부는 SQL 정규식으로 완전히 재현하기 어려워 앱 계층(init/미들웨어)에
+        // 일임한다 — 여기서는 이미 처리된 명백한 위반(스킴·자격증명·공백)만 백스톱한다.
+        if let sql = database as? any SQLDatabase {
+            try await sql.raw("""
+                ALTER TABLE jfrog_integrations
+                ADD CONSTRAINT jfrog_base_url_https_no_secrets
+                CHECK (
+                    length(base_url) > 0
+                    AND base_url = btrim(base_url, E' \\t\\n\\r\\f\\x0B')
+                    AND base_url !~ '[[:space:]]'
+                    AND base_url NOT LIKE '%?%'
+                    AND base_url NOT LIKE '%#%'
+                    AND base_url ~* '^https://'
+                    AND base_url !~ '://[^/]*@'
+                )
+                """).run()
+            try await sql.raw("""
+                ALTER TABLE jfrog_integrations
+                ADD CONSTRAINT jfrog_store_type_known
+                CHECK (store_type IN ('virtual', 'remote', 'local'))
+                """).run()
+            try await sql.raw("""
+                ALTER TABLE jfrog_integrations
+                ADD CONSTRAINT jfrog_auth_reference_kind_known
+                CHECK (auth_reference_kind IN ('environmentVariable', 'keychainReference', 'serverSecretID'))
+                """).run()
+        }
+    }
+
+    public func revert(on database: any Database) async throws {
+        try await database.schema(JFrogIntegration.schema).delete()
+    }
+}
+
+/// 모든 Fluent 저장 경로(빈 init + `.save()`, seed/import 포함)에서 base URL·repo key 정책을
+/// 강제하는 미들웨어. throwing 편의 init을 우회하더라도 SSRF 벡터가 저장되지 않게 한다.
+public struct JFrogIntegrationMiddleware: AsyncModelMiddleware {
+    public init() {}
+
+    public func create(model: JFrogIntegration, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        try Self.revalidate(model)
+        try await next.create(model, on: db)
+    }
+
+    public func update(model: JFrogIntegration, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+        try Self.revalidate(model)
+        try await next.update(model, on: db)
+    }
+
+    private static func revalidate(_ model: JFrogIntegration) throws {
+        model.baseURL = model.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.repositoryKey = model.repositoryKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        try JFrogIntegration.validateBaseURL(model.baseURL)
+        try JFrogIntegration.validateRepositoryKey(model.repositoryKey)
+        model.baseURL = JFrogIntegration.normalizeBaseURL(model.baseURL)
+    }
+}
+
+/// ``JFrogIntegration`` 구성 실패 사유.
+public enum JFrogIntegrationError: Error, Equatable, Sendable, CustomStringConvertible {
+    case emptyBaseURL
+    case invalidBaseURLForm
+    case httpsRequired
+    case credentialsNotAllowed
+    case unexpectedComponent
+    case privateOrLoopbackHost
+    case emptyRepositoryKey
+    case invalidRepositoryKeyForm
+
+    public var description: String {
+        switch self {
+        case .emptyBaseURL:
+            return "JFrog 저장소 base URL이 비어 있습니다."
+        case .invalidBaseURLForm:
+            return "JFrog 저장소 base URL 형식이 유효하지 않습니다."
+        case .httpsRequired:
+            return "JFrog 저장소 base URL은 HTTPS만 허용합니다."
+        case .credentialsNotAllowed:
+            return "JFrog 저장소 base URL에 자격증명(userinfo)을 포함할 수 없습니다. 인증은 별도 참조로 저장하세요."
+        case .unexpectedComponent:
+            return "JFrog 저장소 base URL에 query/fragment를 포함할 수 없습니다(토큰 누출 방지)."
+        case .privateOrLoopbackHost:
+            return "JFrog 저장소 base URL은 사설/루프백/링크로컬 호스트를 가리킬 수 없습니다(SSRF 방어)."
+        case .emptyRepositoryKey:
+            return "JFrog 저장소 키가 비어 있습니다."
+        case .invalidRepositoryKeyForm:
+            return "JFrog 저장소 키 형식이 유효하지 않습니다(영숫자로 시작, 영숫자/-/_/. 만 허용, 최대 64자)."
+        }
+    }
+}

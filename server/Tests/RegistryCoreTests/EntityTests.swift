@@ -173,6 +173,112 @@ struct EntityTests {
         }
     }
 
+    @Test("JFrog base URL은 HTTPS만 허용하고 사설/루프백/링크로컬 호스트를 거부한다(SSRF 방어)")
+    func jfrogRejectsPrivateAndInsecureHosts() throws {
+        let orgID = UUID()
+        let ok = try JFrogIntegration(
+            organizationID: orgID, name: "prod", baseURL: "https://acme.jfrog.io/artifactory/api/swift/swift-virtual/",
+            repositoryKey: "swift-virtual", storeType: .virtual, authReference: .environmentVariable("JFROG_TOKEN")
+        )
+        // 후행 슬래시는 정규화되어 제거된다.
+        #expect(ok.baseURL == "https://acme.jfrog.io/artifactory/api/swift/swift-virtual")
+        #expect(ok.authReference == .environmentVariable("JFROG_TOKEN"))
+
+        // HTTP는 거부(HTTPS 강제).
+        #expect(throws: JFrogIntegrationError.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "http", baseURL: "http://acme.jfrog.io/artifactory",
+                                      repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // 자격증명(userinfo) 거부.
+        #expect(throws: JFrogIntegrationError.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "cred", baseURL: "https://token@acme.jfrog.io/x",
+                                      repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // query/fragment(토큰 벡터) 거부.
+        #expect(throws: JFrogIntegrationError.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "q", baseURL: "https://acme.jfrog.io/x?token=secret",
+                                      repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // 빈 URL 거부.
+        #expect(throws: JFrogIntegrationError.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "empty", baseURL: "   ",
+                                      repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // localhost류 거부.
+        for host in ["https://localhost/x", "https://foo.localhost/x", "https://bar.local/x"] {
+            #expect(throws: JFrogIntegrationError.self) {
+                _ = try JFrogIntegration(organizationID: orgID, name: "local", baseURL: host,
+                                          repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+            }
+        }
+        // IPv4 사설/루프백/링크로컬(클라우드 메타데이터 169.254.169.254 포함) 거부.
+        for ip in ["127.0.0.1", "10.0.0.5", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1"] {
+            #expect(throws: JFrogIntegrationError.self) {
+                _ = try JFrogIntegration(organizationID: orgID, name: "priv", baseURL: "https://\(ip)/x",
+                                          repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+            }
+        }
+        // 선행 0(8진수 오인 방지) 있는 IPv4 옥텟은 IP로 인식하지 않고 호스트명 취급 — 그래도 허용된다는
+        // 사실 자체를 문서화(알려진 한계, #81에서 실제 해석 시점 방어 필요).
+        #expect(throws: Never.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "octal", baseURL: "https://127.0.0.01/x",
+                                      repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // IPv6 루프백/링크로컬/ULA/IPv4-mapped 거부.
+        for host in ["[::1]", "[fe80::1]", "[fc00::1]", "[::ffff:127.0.0.1]", "[::ffff:169.254.169.254]"] {
+            #expect(throws: JFrogIntegrationError.self) {
+                _ = try JFrogIntegration(organizationID: orgID, name: "v6", baseURL: "https://\(host)/x",
+                                          repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+            }
+        }
+        // 공인 IP 리터럴 자체는 허용(사설 대역이 아니면 통과).
+        #expect(throws: Never.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "pubip", baseURL: "https://8.8.8.8/x",
+                                      repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+    }
+
+    @Test("JFrog repository key 형식을 검증한다")
+    func jfrogValidatesRepositoryKey() throws {
+        let orgID = UUID()
+        #expect(throws: Never.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "ok", baseURL: "https://acme.jfrog.io/x",
+                                      repositoryKey: "swift-virtual_01", storeType: .virtual, authReference: .keychainReference("k"))
+        }
+        // 빈 키 거부.
+        #expect(throws: JFrogIntegrationError.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "empty", baseURL: "https://acme.jfrog.io/x",
+                                      repositoryKey: "", storeType: .virtual, authReference: .keychainReference("k"))
+        }
+        // 특수문자로 시작하거나 공백을 포함하면 거부.
+        #expect(throws: JFrogIntegrationError.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "bad", baseURL: "https://acme.jfrog.io/x",
+                                      repositoryKey: "-bad", storeType: .virtual, authReference: .keychainReference("k"))
+        }
+        #expect(throws: JFrogIntegrationError.self) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "space", baseURL: "https://acme.jfrog.io/x",
+                                      repositoryKey: "has space", storeType: .virtual, authReference: .keychainReference("k"))
+        }
+    }
+
+    @Test("JFrog 인증 참조는 세 종류 모두 라운드트립하고 토큰 값 자체를 담지 않는다")
+    func jfrogAuthReferenceRoundTrips() throws {
+        let orgID = UUID()
+        let byEnv = try JFrogIntegration(organizationID: orgID, name: "env", baseURL: "https://acme.jfrog.io/x",
+                                          repositoryKey: "k", storeType: .remote, authReference: .environmentVariable("JFROG_TOKEN"))
+        #expect(byEnv.authReference == .environmentVariable("JFROG_TOKEN"))
+        #expect(byEnv.authReferenceKind == "environmentVariable")
+        #expect(byEnv.authReferenceValue == "JFROG_TOKEN")
+
+        let byKeychain = try JFrogIntegration(organizationID: orgID, name: "kc", baseURL: "https://acme.jfrog.io/x",
+                                               repositoryKey: "k", storeType: .local, authReference: .keychainReference("swiftregistry-jfrog"))
+        #expect(byKeychain.authReference == .keychainReference("swiftregistry-jfrog"))
+
+        let bySecret = try JFrogIntegration(organizationID: orgID, name: "sec", baseURL: "https://acme.jfrog.io/x",
+                                             repositoryKey: "k", storeType: .virtual, authReference: .serverSecretID("secret-123"))
+        #expect(bySecret.authReference == .serverSecretID("secret-123"))
+    }
+
     @Test("스키마 이름이 안정적이다")
     func schemaNamesStable() {
         #expect(Organization.schema == "organizations")
@@ -184,6 +290,7 @@ struct EntityTests {
         #expect(Artifact.schema == "artifacts")
         #expect(RepositoryMapping.schema == "repository_mappings")
         #expect(MirrorProfile.schema == "mirror_profiles")
+        #expect(JFrogIntegration.schema == "jfrog_integrations")
         #expect(Token.schema == "tokens")
         #expect(AuditEvent.schema == "audit_events")
     }
@@ -191,7 +298,7 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 19)
+        #expect(names.count == 20)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
         #expect(index("CreateOrganization") < index("CreateMembership"))
@@ -215,6 +322,8 @@ struct EntityTests {
         #expect(index("CreateToken") < index("WidenTokenScopeCheck"))
         // sessions는 users를 FK 참조하므로 CreateUser 뒤에 온다.
         #expect(index("CreateUser") < index("CreateSession"))
+        // JFrog 연동(Phase 8 #79)은 organizations를 FK 참조하므로 CreateOrganization 뒤에 온다.
+        #expect(index("CreateOrganization") < index("CreateJFrogIntegration"))
     }
 
     @Test("Phase 4 추가 인증 필드(password_hash·last_used_ip·revoked_at·ip)가 모델에 존재한다")
