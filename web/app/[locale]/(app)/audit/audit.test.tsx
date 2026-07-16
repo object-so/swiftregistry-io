@@ -28,21 +28,30 @@ vi.mock("@/lib/api/orgs", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/api/audit", () => ({
-  getAuditEventsForOrg: vi.fn().mockResolvedValue([
-    {
-      id: "e1",
-      action: "token.issued",
-      subject: "ci-publish",
-      actorLabel: "dev@example.com",
-      detail: "scopes=package:read",
-      createdAt: "2026-01-01T00:00:00Z",
-    },
-  ]),
-}));
+vi.mock("@/lib/api/audit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/audit")>();
+  return {
+    ...actual,
+    getAuditEventsForOrg: vi.fn().mockResolvedValue([
+      {
+        id: "e1",
+        action: "token.issued",
+        subject: "ci-publish",
+        actorLabel: "dev@example.com",
+        detail: "scopes=package:read",
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ]),
+  };
+});
 
 async function renderPage(locale: string) {
-  render(await AuditPage({ params: Promise.resolve({ locale }) }));
+  render(
+    await AuditPage({
+      params: Promise.resolve({ locale }),
+      searchParams: Promise.resolve({}),
+    }),
+  );
 }
 
 describe("AuditPage", () => {

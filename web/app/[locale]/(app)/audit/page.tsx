@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { getMyOrgs } from "@/lib/api/orgs";
-import { getAuditEventsForOrg } from "@/lib/api/audit";
+import { AUDIT_PER_PAGE, getAuditEventsForOrg } from "@/lib/api/audit";
 import { getSessionUser } from "@/lib/auth/session";
 
 export async function generateMetadata({
@@ -18,8 +18,10 @@ export async function generateMetadata({
 
 export default async function AuditPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ page?: string }>;
 }) {
   const { locale } = await params;
   const t = getDictionary(locale).audit;
@@ -27,14 +29,20 @@ export default async function AuditPage({
   // 사이드바로 이 페이지에 진입해도 안전하도록 페이지 자신도 재확인한다(#230 패턴).
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
 
+  // 서버 GET /api/orgs/:id/audit는 page/perPage를 지원한다 — 명시 전달하지 않으면 최신 첫
+  // 페이지(50건)에 갇혀 그보다 오래된 이벤트를 조회할 방법이 없다(Codex #288 지적).
+  const rawPage = Number((await searchParams).page);
+  const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+
   // 감사 로그는 owner 전용(#277/#285와 동일 이유) — 여러 조직을 소유해도 slug 정렬로 결정적 선택.
   const orgs = await getMyOrgs();
   const ownerOrg =
     orgs
       .filter((o) => o.role === "owner")
       .sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
-  const events = ownerOrg ? await getAuditEventsForOrg(ownerOrg.id) : [];
+  const events = ownerOrg ? await getAuditEventsForOrg(ownerOrg.id, page) : [];
   const actionLabels = t.action as Record<string, string | undefined>;
+  const hasNextPage = events.length === AUDIT_PER_PAGE;
 
   return (
     <>
@@ -74,6 +82,28 @@ export default async function AuditPage({
                 ))}
               </ul>
             )}
+            {page > 1 || hasNextPage ? (
+              <div className="mt-4 flex items-center justify-between gap-3">
+                {page > 1 ? (
+                  <Link
+                    href={`/${locale}/audit?page=${page - 1}`}
+                    className="text-sm font-semibold text-accent-ink hover:underline"
+                  >
+                    ← {t.prevPage}
+                  </Link>
+                ) : (
+                  <span />
+                )}
+                {hasNextPage ? (
+                  <Link
+                    href={`/${locale}/audit?page=${page + 1}`}
+                    className="text-sm font-semibold text-accent-ink hover:underline"
+                  >
+                    {t.nextPage} →
+                  </Link>
+                ) : null}
+              </div>
+            ) : null}
           </>
         ) : (
           <p className="text-sm text-ink-3">

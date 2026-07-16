@@ -87,13 +87,6 @@ export default async function ScopesPage({
           </ul>
         </div>
       )}
-
-      <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3">
-        <span aria-hidden="true" className="text-warning">
-          ⚠
-        </span>
-        <p className="text-sm leading-relaxed text-ink-2">{t.reserved}</p>
-      </div>
     </>
   );
 }

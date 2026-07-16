@@ -506,8 +506,7 @@
     "colName": "이름",
     "colOrg": "조직",
     "colPkgs": "패키지",
-    "empty": "아직 점유한 scope가 없습니다.",
-    "reserved": "apple, swift, vapor, pointfreeco 등 일부 이름은 예약되어 있어 새로 점유할 수 없습니다."
+    "empty": "아직 점유한 scope가 없습니다."
   },
   "audit": {
     "title": "감사 로그",
@@ -516,6 +515,8 @@
     "empty": "아직 기록된 이벤트가 없습니다.",
     "noOrg": "소유한 조직이 없습니다.",
     "noOrgLink": "조직 만들기",
+    "prevPage": "이전",
+    "nextPage": "다음",
     "action": {
       "token.issued": "토큰을 발급함",
       "token.revoked": "토큰을 폐기함",
@@ -527,6 +528,8 @@
       "mirror.deleted": "미러를 삭제함",
       "org.created": "조직을 생성함",
       "package.publish": "패키지를 게시함",
+      "package.publish.denied": "패키지 게시가 거부됨",
+      "package.publish.rejected": "패키지 게시가 반려됨",
       "package.read.denied": "패키지 접근이 거부됨",
       "auth.login.succeeded": "로그인함",
       "auth.login.failed": "로그인에 실패함"

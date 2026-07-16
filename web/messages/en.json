@@ -506,8 +506,7 @@
     "colName": "Name",
     "colOrg": "Organization",
     "colPkgs": "Packages",
-    "empty": "No scopes claimed yet.",
-    "reserved": "Some names (apple, swift, vapor, pointfreeco, etc.) are reserved and can't be claimed."
+    "empty": "No scopes claimed yet."
   },
   "audit": {
     "title": "Audit log",
@@ -516,6 +515,8 @@
     "empty": "No events recorded yet.",
     "noOrg": "You don't own an organization.",
     "noOrgLink": "Create an organization",
+    "prevPage": "Previous",
+    "nextPage": "Next",
     "action": {
       "token.issued": "issued a token",
       "token.revoked": "revoked a token",
@@ -527,6 +528,8 @@
       "mirror.deleted": "deleted a mirror",
       "org.created": "created the organization",
       "package.publish": "published a package",
+      "package.publish.denied": "was denied a package publish",
+      "package.publish.rejected": "had a package publish rejected",
       "package.read.denied": "was denied package access",
       "auth.login.succeeded": "logged in",
       "auth.login.failed": "failed to log in"

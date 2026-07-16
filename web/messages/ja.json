@@ -506,8 +506,7 @@
     "colName": "名前",
     "colOrg": "組織",
     "colPkgs": "パッケージ",
-    "empty": "まだ占有している scope がありません。",
-    "reserved": "apple、swift、vapor、pointfreeco などの名前は予約済みで、新規に占有できません。"
+    "empty": "まだ占有している scope がありません。"
   },
   "audit": {
     "title": "監査ログ",
@@ -516,6 +515,8 @@
     "empty": "まだ記録されたイベントがありません。",
     "noOrg": "所有している組織がありません。",
     "noOrgLink": "組織を作成",
+    "prevPage": "前へ",
+    "nextPage": "次へ",
     "action": {
       "token.issued": "トークンを発行しました",
       "token.revoked": "トークンを失効しました",
@@ -527,6 +528,8 @@
       "mirror.deleted": "ミラーを削除しました",
       "org.created": "組織を作成しました",
       "package.publish": "パッケージを公開しました",
+      "package.publish.denied": "パッケージ公開が拒否されました",
+      "package.publish.rejected": "パッケージ公開が却下されました",
       "package.read.denied": "パッケージへのアクセスが拒否されました",
       "auth.login.succeeded": "ログインしました",
       "auth.login.failed": "ログインに失敗しました"
