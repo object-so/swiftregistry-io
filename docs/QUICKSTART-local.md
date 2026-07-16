@@ -1,0 +1,196 @@
+# QUICKSTART — 로컬 publish/resolve 왕복
+
+이 문서는 클린 체크아웃에서 Swift Registry를 로컬로 띄우고, 패키지를 발행(publish)한 뒤
+소비 패키지에서 해소(resolve)하는 전 과정을 실제로 재현한 로그를 바탕으로 작성했습니다
+(2026-07-16 실증, macOS·Swift 6.3.3). 트러블슈팅 섹션에는 이 과정에서 실제로 부딪힌 마찰과
+그 근본 원인을 그대로 남겼습니다.
+
+## 0. 사전 준비
+
+```bash
+cp .env.example .env
+```
+
+`.env`에서 최소한 아래 값을 dev용 임의 문자열로 채웁니다(운영에는 절대 재사용하지 마세요):
+
+```bash
+TOKEN_HASH_PEPPER=$(openssl rand -hex 32)
+SESSION_SECRET=$(openssl rand -hex 32)
+JWT_SIGNING_SECRET=$(openssl rand -hex 32)
+```
+
+`direnv`를 쓴다면 `direnv allow`로 `.env`를 셸에 로드합니다.
+
+## 1. 스택 기동
+
+```bash
+docker compose up -d
+```
+
+**주의**: `docker compose up -d`는 이미 빌드된 이미지가 있으면 재사용하고 재빌드하지 않습니다.
+최신 커밋을 반영하려면 반드시 먼저 재빌드하세요:
+
+```bash
+docker compose build api
+docker compose up -d api worker
+```
+
+기동이 끝나면 확인:
+
+```bash
+curl -s http://localhost:8080/readyz
+# {"status":"ready","checks":{"database":"ok","redis":"ok","s3":"ok"}}
+```
+
+## 2. 가입 → 로그인 → 조직 생성(스코프 클레임)
+
+```bash
+EMAIL="demo@example.com"
+PASSWORD="Correct-Horse-Battery-Staple-9"
+
+curl -s -X POST http://localhost:8080/api/auth/signup \
+  -H "Content-Type: application/json" \
+  -d "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}"
+# {"message":"가입 요청이 접수되었습니다."}  — 열거 방지를 위해 항상 202/이 메시지를 반환합니다.
+
+curl -s -c cookies.txt -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}"
+# {"user":{...},"memberships":[]}  — 세션 쿠키가 cookies.txt에 저장됩니다.
+
+curl -s -b cookies.txt -X POST http://localhost:8080/api/orgs \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Demo Org","slug":"demo-org","claimScope":true}'
+# {"id":"<ORG_ID>","slug":"demo-org","claimedScope":"demo-org",...}
+```
+
+`claimScope: true`를 지정하면 조직 slug와 동일한 패키지 scope(`demo-org`)를 이 조직이
+소유하게 됩니다 — 이 scope 아래로만 발행할 수 있습니다.
+
+## 3. 최초 API 토큰 발급 (세션 기반)
+
+세션 인증만으로 owner가 최초 Bearer 토큰을 발급받습니다(`POST /api/orgs/:id/tokens` — #277):
+
+```bash
+ORG_ID="<위 응답의 id>"
+curl -s -b cookies.txt -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"quickstart-publish"}'
+# {"token":"swr_...","scopes":["package:read","package:publish","package:admin","org:read","org:admin"],...}
+```
+
+`scopes`를 생략하면 owner 역할이 허용하는 canonical 전체가 기본 발급됩니다(`org:admin` 포함 —
+이 토큰만으로 이후 팀원 초대·추가 토큰 발급까지 이어갈 수 있어야 하기 때문입니다). **`token`
+필드는 이 응답에서만 평문으로 노출되고 이후 다시 조회할 수 없습니다.**
+
+## 4. 토큰을 netrc/registries.json에 저장
+
+stock `swift package-registry login`은 SE-0378 `/login` 엔드포인트를 요구하는데 이 프로젝트는
+아직 그 경로를 안 열어(별도 이슈), 자체 CLI를 씁니다:
+
+```bash
+cd server
+swift build -c release --product swiftregistry
+TOKEN="<위에서 받은 평문 토큰>"
+echo -n "$TOKEN" | .build/release/swiftregistry login --registry "http://localhost:8080" --token-stdin
+```
+
+`~/.netrc`(0600)와 `~/.swiftpm/configuration/registries.json`의 `authentication` 항목이
+갱신됩니다. 토큰 자체는 출력되지 않습니다.
+
+기본 레지스트리도 등록합니다:
+
+```bash
+swift package-registry set http://localhost:8080 --global --allow-insecure-http
+```
+
+## 5. 패키지 발행 — `curl PUT`으로 직접 호출
+
+**여기서부터 stock `swift package-registry publish` 대신 REST API를 직접 호출합니다.**
+이유는 트러블슈팅 섹션 참고 — 요약하면 SwiftPM의 `publish` 서브커맨드는 *레지스트리에
+인증이 설정돼 있으면 HTTP(비-HTTPS) publish 자체를 거부*하도록 설계돼 있어(업스트림 정책,
+[swiftlang/swift-package-manager#7170](https://github.com/swiftlang/swift-package-manager/issues/7170)),
+토큰이 필요한 로컬 swiftregistry에서는 `--allow-insecure-http`를 줘도 절대 통과하지 못합니다.
+
+**5-1. 아카이브만 준비**(`--dry-run`은 네트워크를 안 쓰므로 이 검증에 안 걸립니다 — 단,
+`registries.json`의 `authentication`이 비어 있어야 통과합니다. `set`으로 등록한 registry에
+이미 인증이 붙어 있다면 그 항목만 잠시 비웠다가 복원하세요):
+
+```bash
+mkdir -p Sources/DemoPackage
+cat > Package.swift <<'PKG'
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(
+    name: "demo-package",
+    products: [.library(name: "demo-package", targets: ["DemoPackage"])],
+    targets: [.target(name: "DemoPackage")]
+)
+PKG
+echo 'public func greet() -> String { "Hello from Swift Registry!" }' > Sources/DemoPackage/DemoPackage.swift
+
+swift package-registry publish demo-org.demo-package 1.0.0 \
+  --dry-run --url http://localhost:8080 --allow-insecure-http \
+  --scratch-directory ./publish-out
+# demo-org.demo-package@1.0.0 was successfully prepared for publishing but was not
+# published due to dry run flag. Artifacts available at './publish-out'.
+```
+
+**5-2. 실제 발행**(REST API PUT, SE-0391 §4.6):
+
+```bash
+curl -s -i -X PUT "http://localhost:8080/demo-org/demo-package/1.0.0" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -H "Accept: application/vnd.swift.registry.v1+json" \
+  -F "source-archive=@./publish-out/demo-org.demo-package-1.0.0.zip;type=application/zip"
+# HTTP/1.1 201 Created
+# location: http://localhost:8080/demo-org/demo-package/1.0.0
+```
+
+## 6. 소비 패키지에서 해소(resolve)
+
+```bash
+mkdir -p ../demo-consumer/Sources/demo-consumer && cd ../demo-consumer
+cat > Package.swift <<'PKG'
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(
+    name: "demo-consumer",
+    dependencies: [.package(id: "demo-org.demo-package", from: "1.0.0")],
+    targets: [.executableTarget(name: "demo-consumer",
+        dependencies: [.product(name: "demo-package", package: "demo-org.demo-package")])]
+)
+PKG
+echo 'import DemoPackage
+print(greet())' > Sources/demo-consumer/main.swift
+
+swift package resolve --netrc
+swift build --netrc
+.build/debug/demo-consumer
+# Hello from Swift Registry!
+```
+
+**`--netrc` 플래그가 필수입니다** — macOS에서 SwiftPM은 기본적으로 netrc보다 Keychain을
+우선 조회하는데, 로컬 Keychain에는 당연히 이 토큰이 없어 자격증명 없이 요청을 보내고
+비공개 패키지가 조용히 "package not found"로 실패합니다. `--netrc`로 강제해야 실제로
+netrc의 토큰을 사용합니다.
+
+## 트러블슈팅
+
+| 증상 | 원인 | 해결 |
+|---|---|---|
+| `swift package-registry set` → `invalid URL` | SwiftPM은 HTTPS가 기본, http는 명시적 허용 필요 | `--allow-insecure-http` 추가 |
+| `swift package-registry login` → `/login` 404 | stock SE-0378 엔드포인트를 이 프로젝트가 아직 안 엶(별도 이슈) | 자체 `swiftregistry login`(netrc+registries.json) 사용 |
+| `swift package-registry publish` → `invalid URL`(`--allow-insecure-http`를 줘도) | **결정적**(재현 100%): registries.json에 해당 호스트의 `authentication` 항목이 있으면 SwiftPM이 HTTP publish 자체를 거부(업스트림 보안 정책, [#7170](https://github.com/swiftlang/swift-package-manager/issues/7170)) — 자격증명 평문 유출 방지가 목적 | 로컬은 §5처럼 `curl PUT`으로 직접 발행. 프로덕션(HTTPS)은 이 제약이 없어 stock `publish`가 정상 동작 |
+| `publish` → `401 유효한 Bearer 토큰이 필요합니다` | `.env`에 `PUBLISH_TOKEN` 미설정(compose 기본 빈값=비활성) 또는 DB 토큰 미저장/불일치 | §3처럼 세션 기반 `POST /api/orgs/:id/tokens`로 실제 DB 토큰 발급 |
+| `swift package resolve`가 발행된 비공개 패키지를 "not found"로 못 찾음 | macOS SwiftPM이 netrc보다 Keychain 우선 조회 — Keychain엔 토큰이 없어 무인증 요청 전송 | `--netrc` 플래그로 강제 |
+| releases 응답의 `url`이 `https://`로 나와 후속 요청이 실패 | `REGISTRY_BASE_URL` 미설정 시 `X-Forwarded-Proto`가 정확히 `http`가 아니면 https로 파생(리버스 프록시 없이 직접 접속하면 이 헤더 자체가 없음) | `docker-compose.yml`의 `api` 서비스에 `REGISTRY_BASE_URL: http://localhost:8080`을 전달(이 저장소는 이미 반영됨) |
+| `.env` 미작성 시 발행 계속 비활성 | compose의 `PUBLISH_TOKEN: ${PUBLISH_TOKEN:-}`가 빈 값으로 남음 | `.env` 작성은 §0에서 이미 처리 — 재확인 시 `docker compose config` |
+| `docker compose up -d`가 최신 코드를 안 씀 | 기존 이미지 재사용, 자동 재빌드 안 함 | `docker compose build api && docker compose up -d api worker` |
+
+## 참고
+
+- `swift package-registry publish`가 로컬 HTTP+인증 조합에서 원천적으로 막히는 것은
+  swiftregistry의 결함이 아니라 SwiftPM 클라이언트의 의도적 설계입니다. 프로덕션
+  (`https://registry.swiftregistry.io`)에서는 이 문제가 아예 없으므로, §5의 `curl PUT`
+  우회는 **로컬 개발 전용**입니다.
