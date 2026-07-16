@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NewOrgForm } from "./NewOrgForm";
 import { TokenManager } from "./TokenManager";
 
@@ -7,13 +7,21 @@ import { TokenManager } from "./TokenManager";
 // stub하면 openapi-fetch가 내부에서 캡처한 참조를 우회 못 해 실제 네트워크 요청을 시도한다.
 // vi.mock 팩토리는 import보다 앞으로 호이스팅되므로 일반 top-level 변수를 클로저로 참조하면
 // 초기화 순서 오류가 날 수 있다 — vi.hoisted()로 감싸 팩토리와 같은 시점에 끌어올린다(#222 Codex 지적).
-const { postOrgs } = vi.hoisted(() => ({ postOrgs: vi.fn() }));
+const { postOrgs, deleteOrgs } = vi.hoisted(() => ({ postOrgs: vi.fn(), deleteOrgs: vi.fn() }));
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client");
   return {
     ...actual,
-    createManagementClient: () => ({ POST: postOrgs }),
+    createManagementClient: () => ({ POST: postOrgs, DELETE: deleteOrgs }),
   };
+});
+
+// TokenManager는 401에서 window.location.assign으로 이동한다(NewOrgForm과 동일 패턴) — jsdom의
+// 실제 navigation을 막기 위해 spy로 교체.
+const assignSpy = vi.fn();
+Object.defineProperty(window, "location", {
+  value: { ...window.location, assign: assignSpy },
+  writable: true,
 });
 
 const orgLabels = {
@@ -133,26 +141,59 @@ describe("TokenManager", () => {
     never: "없음",
     empty: "없음",
     scopes: "권한",
+    errServer: "서버 오류",
     copy: "복사",
     copied: "복사됨",
     failed: "실패",
     region: "코드",
   };
 
-  it("토큰을 발급하면 원본을 1회 표시한다", () => {
-    render(<TokenManager locale="ko" initial={[]} labels={labels} />);
+  beforeEach(() => {
+    postOrgs.mockReset();
+    deleteOrgs.mockReset();
+    assignSpy.mockReset();
+  });
+
+  it("토큰을 발급하면 원본을 1회 표시한다", async () => {
+    postOrgs.mockResolvedValue({
+      data: { id: "t1", name: "ci-publish", token: "swr_abc123", scopes: ["package:publish"] },
+      response: new Response(null, { status: 201 }),
+    });
+    render(<TokenManager locale="ko" orgId="org1" initial={[]} labels={labels} />);
     fireEvent.change(screen.getByLabelText("토큰 이름"), {
       target: { value: "ci-publish" },
     });
     fireEvent.click(screen.getByRole("button", { name: "토큰 발급" }));
-    expect(screen.getByText("한 번만 표시")).toBeInTheDocument();
-    expect(screen.getByText(/^swr_/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("한 번만 표시")).toBeInTheDocument());
+    expect(screen.getByText("swr_abc123")).toBeInTheDocument();
+    expect(postOrgs).toHaveBeenCalledWith("/api/orgs/{id}/tokens", {
+      params: { path: { id: "org1" } },
+      body: { name: "ci-publish" },
+    });
   });
 
-  it("폐기하면 폐기됨 배지를 보인다", () => {
+  it("발급 5xx면 일반 서버 오류를 보인다", async () => {
+    postOrgs.mockResolvedValue({ error: undefined, response: new Response(null, { status: 503 }) });
+    render(<TokenManager locale="ko" orgId="org1" initial={[]} labels={labels} />);
+    fireEvent.change(screen.getByLabelText("토큰 이름"), { target: { value: "ci" } });
+    fireEvent.click(screen.getByRole("button", { name: "토큰 발급" }));
+    await waitFor(() => expect(screen.getByText("서버 오류")).toBeInTheDocument());
+  });
+
+  it("발급 401이면 로그인으로 이동한다", async () => {
+    postOrgs.mockResolvedValue({ error: undefined, response: new Response(null, { status: 401 }) });
+    render(<TokenManager locale="ko" orgId="org1" initial={[]} labels={labels} />);
+    fireEvent.change(screen.getByLabelText("토큰 이름"), { target: { value: "ci" } });
+    fireEvent.click(screen.getByRole("button", { name: "토큰 발급" }));
+    await waitFor(() => expect(assignSpy).toHaveBeenCalledWith("/ko/login"));
+  });
+
+  it("폐기하면 폐기됨 배지를 보인다", async () => {
+    deleteOrgs.mockResolvedValue({ response: new Response(null, { status: 204 }) });
     render(
       <TokenManager
         locale="ko"
+        orgId="org1"
         initial={[
           { id: "t1", name: "old", scopes: ["read"], lastUsedAt: null, revoked: false },
         ]}
@@ -161,6 +202,26 @@ describe("TokenManager", () => {
     );
     // revoke 버튼은 토큰명으로 구분되는 접근명을 가진다("폐기: old").
     fireEvent.click(screen.getByRole("button", { name: "폐기: old" }));
-    expect(screen.getByText("폐기됨")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("폐기됨")).toBeInTheDocument());
+    expect(deleteOrgs).toHaveBeenCalledWith("/api/orgs/{id}/tokens/{tokenId}", {
+      params: { path: { id: "org1", tokenId: "t1" } },
+    });
+  });
+
+  it("폐기 5xx면 일반 서버 오류를 보이고 폐기됨으로 바뀌지 않는다", async () => {
+    deleteOrgs.mockResolvedValue({ error: undefined, response: new Response(null, { status: 503 }) });
+    render(
+      <TokenManager
+        locale="ko"
+        orgId="org1"
+        initial={[
+          { id: "t1", name: "old", scopes: ["read"], lastUsedAt: null, revoked: false },
+        ]}
+        labels={labels}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "폐기: old" }));
+    await waitFor(() => expect(screen.getByText("서버 오류")).toBeInTheDocument());
+    expect(screen.queryByText("폐기됨")).not.toBeInTheDocument();
   });
 });

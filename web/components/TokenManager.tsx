@@ -5,6 +5,7 @@ import { CodeBlock } from "./CodeBlock";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { Badge } from "./Badge";
+import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 
 export interface TokenRow {
   id: string;
@@ -25,20 +26,24 @@ export interface TokenLabels {
   never: string;
   empty: string;
   scopes: string;
+  errServer: string;
   copy: string;
   copied: string;
   failed: string;
   region: string;
 }
 
-/// 토큰 관리 — 목록·발급(원본 1회 표시+복사)·폐기. 실 API 연동 전 mock 상태로 동작하며, 발급 시 원본은
-/// 서버가 1회만 반환하는 계약(CreatedToken)을 그대로 흉내 낸다(재조회 불가).
+/// 토큰 관리(#222) — 목록·발급(원본 1회 표시+복사)·폐기를 `POST/GET/DELETE /api/orgs/:orgId/tokens`(#277)로
+/// 실연동한다. 원본 토큰은 발급 응답에만 담기고(CreatedToken 계약) 재조회 불가 — 로컬 state에도 별도
+/// 보관하지 않고 발급 직후 한 번만 보여준다.
 export function TokenManager({
   locale,
+  orgId,
   initial,
   labels,
 }: {
   locale: string;
+  orgId: string;
   initial: TokenRow[];
   labels: TokenLabels;
 }) {
@@ -47,31 +52,71 @@ export function TokenManager({
   const [created, setCreated] = useState<{ name: string; secret: string } | null>(
     null,
   );
+  const [pending, setPending] = useState(false);
+  const [revokingID, setRevokingID] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  function create(event: React.FormEvent) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    // 원본 토큰은 발급 순간에만 존재 — 클라이언트에서 mock 시크릿을 만들고 목록엔 메타데이터만 남긴다.
-    const secret = `swr_${crypto.randomUUID().replace(/-/g, "")}`;
-    setTokens((prev) => [
-      {
-        id: crypto.randomUUID(),
-        name: trimmed,
-        scopes: ["package:read", "package:publish"],
-        lastUsedAt: null,
-        revoked: false,
-      },
-      ...prev,
-    ]);
-    setCreated({ name: trimmed, secret });
-    setName("");
+  function handleUnauthorized(err: unknown): boolean {
+    if (err instanceof ApiError && err.status === 401) {
+      // NewOrgForm과 동일 패턴 — 세션 만료 상태로 페이지에 머물러 있었다면 재시도 대신 로그인으로.
+      window.location.assign(`/${locale}/login`);
+      return true;
+    }
+    return false;
   }
 
-  function revoke(id: string) {
-    setTokens((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, revoked: true } : t)),
-    );
+  async function create(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed || pending) return;
+    setError(null);
+    setPending(true);
+    try {
+      const data = await unwrap(
+        createManagementClient(locale).POST("/api/orgs/{id}/tokens", {
+          params: { path: { id: orgId } },
+          body: { name: trimmed },
+        }),
+      );
+      setTokens((prev) => [
+        {
+          id: data.id,
+          name: data.name,
+          scopes: data.scopes,
+          lastUsedAt: null,
+          revoked: false,
+        },
+        ...prev,
+      ]);
+      setCreated({ name: data.name, secret: data.token });
+      setName("");
+    } catch (err) {
+      if (handleUnauthorized(err)) return;
+      setError(labels.errServer);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    if (revokingID) return;
+    setError(null);
+    setRevokingID(id);
+    try {
+      await unwrap(
+        createManagementClient(locale).DELETE("/api/orgs/{id}/tokens/{tokenId}", {
+          params: { path: { id: orgId, tokenId: id } },
+        }),
+      );
+      setTokens((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, revoked: true } : t)),
+      );
+    } catch (err) {
+      if (handleUnauthorized(err)) return;
+      setError(labels.errServer);
+    } finally {
+      setRevokingID(null);
+    }
   }
 
   return (
@@ -88,10 +133,16 @@ export function TokenManager({
             className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
           />
         </label>
-        <Button type="submit" disabled={!name.trim()}>
+        <Button type="submit" disabled={!name.trim() || pending}>
           {labels.create}
         </Button>
       </form>
+
+      {error ? (
+        <p role="alert" className="text-xs text-error">
+          {error}
+        </p>
+      ) : null}
 
       {created ? (
         <Card className="border-accent/40">
@@ -138,6 +189,7 @@ export function TokenManager({
                 <Button
                   variant="secondary"
                   onClick={() => revoke(t.id)}
+                  disabled={revokingID === t.id}
                   aria-label={`${labels.revoke}: ${t.name}`}
                 >
                   {labels.revoke}

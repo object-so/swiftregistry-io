@@ -13,8 +13,8 @@ const TAB_PATH: Record<Tab, string> = {
 };
 
 /// 대시보드 공통 셸 — 서브내비(대시보드/토큰/결제/미러) + 로그아웃 + 목업 데이터 안내 배너 + 콘텐츠.
-/// 인증 가드는 `dashboard/layout.tsx`(#222)가 담당 — /dashboard 세그먼트만. /tokens, /billing은
-/// 별도 스코프(#277 해결 후)라 이 셸의 tab 링크가 가리키긴 하지만 아직 가드되지 않는다.
+/// 인증 가드는 세그먼트별 layout.tsx가 각자 담당한다 — /dashboard(#222)와 /tokens(#222, #277
+/// 완결 후 실데이터 연동과 함께 추가)는 가드됨. /billing은 아직 실데이터 연동 전(#283)이라 미가드.
 export function DashboardShell({
   locale,
   dict,
