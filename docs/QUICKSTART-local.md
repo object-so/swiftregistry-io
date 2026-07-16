@@ -5,6 +5,9 @@
 (2026-07-16 실증, macOS·Swift 6.3.3). 트러블슈팅 섹션에는 이 과정에서 실제로 부딪힌 마찰과
 그 근본 원인을 그대로 남겼습니다.
 
+**필요 도구**: `docker`, `curl`, `jq`(§5-1 dry-run 인증 토글에 사용 — macOS는 기본 미설치,
+`brew install jq`), Swift 6.3.3+.
+
 ## 0. 사전 준비
 
 ```bash
@@ -109,9 +112,17 @@ read -rs TOKEN
 `http://localhost:8080`을 항상 `invalid URL`로 거부합니다(`swift package-registry publish`와
 달리 이 플래그 자체가 없습니다). 그래서 자체 CLI를 씁니다:
 
+아래 단계들은 이 CLI를 반복 호출하고, §7에서 이 전역 SwiftPM 설정을 되돌립니다 —
+`$WORK/demo-consumer`로 이동한 뒤에도 동작하도록 절대경로로, 되돌릴 수 있도록 변경 전
+상태를 먼저 저장해 둡니다:
+
 ```bash
+REGISTRIES_JSON="$HOME/.swiftpm/configuration/registries.json"
+[ -f "$REGISTRIES_JSON" ] && cp "$REGISTRIES_JSON" "$WORK/registries.json.pre-demo.bak"
+
 swift build --package-path server -c release --product swiftregistry
-echo -n "$TOKEN" | server/.build/release/swiftregistry login --registry "http://localhost:8080" --token-stdin
+SWIFTREGISTRY_CLI="$(pwd)/server/.build/release/swiftregistry"
+echo -n "$TOKEN" | "$SWIFTREGISTRY_CLI" login --registry "http://localhost:8080" --token-stdin
 ```
 
 `--package-path`로 빌드하면 현재 디렉터리가 바뀌지 않습니다 — 아래 단계들은 저장소
@@ -121,7 +132,8 @@ echo -n "$TOKEN" | server/.build/release/swiftregistry login --registry "http://
 `~/.netrc`(0600)와 `~/.swiftpm/configuration/registries.json`의 `authentication` 항목이
 갱신됩니다. 토큰 자체는 출력되지 않습니다.
 
-기본 레지스트리도 등록합니다:
+기본 레지스트리도 등록합니다(이미 다른 기본 레지스트리가 설정돼 있었다면 위에서 저장한
+백업으로 §7이 정확히 복원합니다):
 
 ```bash
 swift package-registry set http://localhost:8080 --global --allow-insecure-http
@@ -158,9 +170,8 @@ let package = Package(
 PKG
 echo 'public func greet() -> String { "Hello from Swift Registry!" }' > Sources/DemoPackage/DemoPackage.swift
 
-REGISTRIES_JSON="$HOME/.swiftpm/configuration/registries.json"
 cp "$REGISTRIES_JSON" "$WORK/registries.json.bak"
-jq '.authentication = {}' "$REGISTRIES_JSON" > "$WORK/registries.json.tmp" && mv "$WORK/registries.json.tmp" "$REGISTRIES_JSON"
+jq 'del(.authentication["localhost:8080"])' "$REGISTRIES_JSON" > "$WORK/registries.json.tmp" && mv "$WORK/registries.json.tmp" "$REGISTRIES_JSON"
 
 swift package-registry publish demo-org.demo-package 1.0.0 \
   --dry-run --url http://localhost:8080 --allow-insecure-http \
@@ -214,18 +225,23 @@ netrc의 토큰을 사용합니다.
 
 §4의 `swift package-registry set --global`은 **사용자 전역** SwiftPM 설정을 바꿉니다 — 이
 데모 이후에도 `localhost:8080`이 다른 프로젝트의 기본 레지스트리로 계속 잡혀 있으면, 레지스트리
-의존성이 있는 다른 패키지가 조용히 이 죽은 로컬 서버를 가리키게 됩니다. 데모가 끝나면 해제하세요:
+의존성이 있는 다른 패키지가 조용히 이 죽은 로컬 서버를 가리키게 됩니다. `$SWIFTREGISTRY_CLI`는
+§4에서 저장소 루트 기준 절대경로로 저장해 두었으므로 §6에서 `$WORK/demo-consumer`로 이동한
+뒤에도(그리고 `$WORK` 삭제 이후에도) 그대로 동작합니다. `~/.netrc`의 `localhost:8080` 항목은
+`logout`으로 지우고(`--registry` 기본값은 프로덕션 호스트라 명시해야 합니다), 전역 SwiftPM
+설정은 §4에서 저장한 백업으로 복원합니다(백업이 없었다면 이 데모가 파일을 새로 만든
+것이므로 통째로 지웁니다):
 
 ```bash
-swift package-registry unset --global
+"$SWIFTREGISTRY_CLI" logout --registry "http://localhost:8080"
+
+if [ -f "$WORK/registries.json.pre-demo.bak" ]; then
+  mv "$WORK/registries.json.pre-demo.bak" "$REGISTRIES_JSON"
+else
+  rm -f "$REGISTRIES_JSON"
+fi
+
 rm -rf "$WORK"
-```
-
-(선택) `~/.netrc`와 `~/.swiftpm/configuration/registries.json`에 남은 `localhost:8080`
-인증 항목까지 지우려면(`--registry` 기본값은 프로덕션 호스트라 명시해야 합니다):
-
-```bash
-server/.build/release/swiftregistry logout --registry "http://localhost:8080"
 ```
 
 ## 트러블슈팅
