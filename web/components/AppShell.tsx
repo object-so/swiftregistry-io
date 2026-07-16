@@ -121,7 +121,9 @@ export function AppShell({
         </nav>
 
         <div className="mt-2 flex flex-col gap-2 border-t border-line pt-3">
-          <div className="flex items-center justify-center gap-2.5 md:justify-start">
+          {/* md 미만(w-16 rail, 내부 폭 ~44px)에선 아바타+ThemeToggle을 한 줄에 못 담아
+              넘친다 — 세로로 쌓아 각자 44px 안에 들어가게 한다(Codex #287 3라운드 지적). */}
+          <div className="flex flex-col items-center gap-2 md:flex-row md:justify-start md:gap-2.5">
             <span
               aria-hidden="true"
               className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-sm font-bold text-on-accent"
