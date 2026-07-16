@@ -89,11 +89,14 @@ stock `swift package-registry login`은 SE-0378 `/login` 엔드포인트를 요�
 아직 그 경로를 안 열어(별도 이슈), 자체 CLI를 씁니다:
 
 ```bash
-cd server
-swift build -c release --product swiftregistry
+swift build --package-path server -c release --product swiftregistry
 TOKEN="<위에서 받은 평문 토큰>"
-echo -n "$TOKEN" | .build/release/swiftregistry login --registry "http://localhost:8080" --token-stdin
+echo -n "$TOKEN" | server/.build/release/swiftregistry login --registry "http://localhost:8080" --token-stdin
 ```
+
+`--package-path`로 빌드하면 현재 디렉터리가 바뀌지 않습니다 — 아래 단계들은 저장소
+바깥의 별도 작업 디렉터리를 쓰므로, `cd server`로 들어간 채 남아있으면 이후 `Package.swift`
+생성이 저장소 자신의 `server/Package.swift`를 덮어씁니다.
 
 `~/.netrc`(0600)와 `~/.swiftpm/configuration/registries.json`의 `authentication` 항목이
 갱신됩니다. 토큰 자체는 출력되지 않습니다.
@@ -116,8 +119,14 @@ swift package-registry set http://localhost:8080 --global --allow-insecure-http
 `registries.json`의 `authentication`이 비어 있어야 통과합니다. `set`으로 등록한 registry에
 이미 인증이 붙어 있다면 그 항목만 잠시 비웠다가 복원하세요):
 
+저장소 바깥의 임시 작업 디렉터리를 씁니다(패키지 소스와 `--scratch-directory`를
+둘 다 그 안에, 서로 다른 하위 경로로 둡니다 — `--scratch-directory`가 패키지 디렉터리
+**안**에 있으면 SwiftPM이 그 디렉터리 자체를 소스 아카이브에 재귀적으로 포함시킵니다):
+
 ```bash
-mkdir -p Sources/DemoPackage
+WORK="$(mktemp -d)"
+mkdir -p "$WORK/demo-package/Sources/DemoPackage" "$WORK/publish-out"
+cd "$WORK/demo-package"
 cat > Package.swift <<'PKG'
 // swift-tools-version:5.9
 import PackageDescription
@@ -131,9 +140,9 @@ echo 'public func greet() -> String { "Hello from Swift Registry!" }' > Sources/
 
 swift package-registry publish demo-org.demo-package 1.0.0 \
   --dry-run --url http://localhost:8080 --allow-insecure-http \
-  --scratch-directory ./publish-out
+  --scratch-directory "$WORK/publish-out"
 # demo-org.demo-package@1.0.0 was successfully prepared for publishing but was not
-# published due to dry run flag. Artifacts available at './publish-out'.
+# published due to dry run flag. Artifacts available at '$WORK/publish-out'.
 ```
 
 **5-2. 실제 발행**(REST API PUT, SE-0391 §4.6):
@@ -142,7 +151,7 @@ swift package-registry publish demo-org.demo-package 1.0.0 \
 curl -s -i -X PUT "http://localhost:8080/demo-org/demo-package/1.0.0" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Accept: application/vnd.swift.registry.v1+json" \
-  -F "source-archive=@./publish-out/demo-org.demo-package-1.0.0.zip;type=application/zip"
+  -F "source-archive=@${WORK}/publish-out/demo-org.demo-package-1.0.0.zip;type=application/zip"
 # HTTP/1.1 201 Created
 # location: http://localhost:8080/demo-org/demo-package/1.0.0
 ```
@@ -150,7 +159,7 @@ curl -s -i -X PUT "http://localhost:8080/demo-org/demo-package/1.0.0" \
 ## 6. 소비 패키지에서 해소(resolve)
 
 ```bash
-mkdir -p ../demo-consumer/Sources/demo-consumer && cd ../demo-consumer
+mkdir -p "$WORK/demo-consumer/Sources/demo-consumer" && cd "$WORK/demo-consumer"
 cat > Package.swift <<'PKG'
 // swift-tools-version:5.9
 import PackageDescription
