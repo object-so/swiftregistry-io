@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { mockMetrics } from "@/lib/api/mock";
+import { getSessionUser } from "@/lib/auth/session";
 import { Card } from "@/components/Card";
 import { MetricCard } from "@/components/MetricCard";
 
@@ -24,6 +26,10 @@ export default async function BillingPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
+  // (app)/layout.tsx의 가드는 클라이언트 네비게이션에서 재실행되지 않는다(Next.js가 유지되는
+  // 공유 레이아웃을 리렌더하지 않음) — 최초 진입 후 세션이 만료된 채 사이드바로 이 페이지에
+  // 진입해도 안전하도록 페이지 자신도 재확인한다(dashboard/page.tsx와 동일 패턴, Codex #287 지적).
+  if (!(await getSessionUser())) redirect(`/${locale}/login`);
 
   return (
     <>

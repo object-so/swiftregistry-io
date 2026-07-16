@@ -84,7 +84,13 @@ export function AppShell({
           className="flex items-center justify-center px-1 pb-4 pt-1 md:justify-start md:px-2"
           aria-label={labels.wordmark}
         >
-          <Logo />
+          {/* 좁은 사이드바(w-16)엔 풀 워드마크가 넘친다 — 타일만, md 이상에서 풀 로고로 전환. */}
+          <span className="md:hidden">
+            <Logo iconOnly />
+          </span>
+          <span className="hidden md:inline">
+            <Logo />
+          </span>
         </Link>
 
         <nav className="flex flex-1 flex-col gap-0.5 overflow-auto">

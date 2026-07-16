@@ -8,7 +8,22 @@ import MirrorsPage from "./page";
 // 참조하는 하위 컴포넌트가 없더라도 테스트 환경에서 해당 모듈 자체는 안전하게 모킹해 둔다.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  redirect: vi.fn(),
 }));
+
+// page.tsx가 클라이언트 네비게이션 재인증 가드로 getSessionUser()를 직접 호출한다(#230,
+// Codex #287 지적) — next/headers의 cookies()는 실제 요청 스코프 밖(vitest)에서 호출되면
+// 던지므로, 세션 조회 자체를 모킹해 인증된 사용자로 통과시킨다.
+vi.mock("@/lib/auth/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/session")>();
+  return {
+    ...actual,
+    getSessionUser: vi.fn().mockResolvedValue({
+      user: { id: "u1", email: "dev@example.com", name: "Dev" },
+      memberships: [],
+    }),
+  };
+});
 
 // 서버 컴포넌트(async)는 await로 해석한 JSX를 render한다.
 async function renderPage(locale: string) {
