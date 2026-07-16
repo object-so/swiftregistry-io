@@ -39,6 +39,10 @@ jobs:
               # 루트 .dockerignore는 두 Dockerfile의 빌드 컨텍스트(COPY server/... 대상)에
               # 영향을 준다 — 이것만 바뀐 PR도 docker-build 검증을 받아야 한다(Codex 지적, PR #272).
               - '.dockerignore'
+              # 루트 .swiftformat만 바뀐 PR도 server job의 swiftformat --lint로 검증받아야
+              # 한다 — 없으면 이 필터를 안 타 job이 skip되고 ci-success가 skip을 통과로
+              # 집계해 설정 변경이 검증 없이 머지될 수 있다(Codex 지적, PR #290, #271).
+              - '.swiftformat'
               - '.github/workflows/ci.yml'
             web:
               - 'web/**'
