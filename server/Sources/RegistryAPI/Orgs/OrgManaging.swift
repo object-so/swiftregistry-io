@@ -33,6 +33,14 @@ public protocol OrgManaging: Sendable {
     /// `tokenHash` UNIQUE 위반(사실상 불가능)은 `TokenStoreError.hashCollision`.
     func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
                             scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary
+    /// 조직의 API 토큰 목록(메타데이터만, 평문/해시 없음) — caller가 **owner일 때만**(아니면 notFound).
+    /// `listAuditEvents`와 동일한 owner 전용 읽기 패턴(FOR UPDATE 불필요 — stale 읽기 무해). `GET …/tokens` 백엔드.
+    func listTokensAsOwner(org: UUID, caller: UUID) async throws -> [TokenSummary]
+    /// **owner 전용** 인가와 토큰 폐기를 하나의 트랜잭션으로 원자적으로 수행한다(`createTokenAsOwner`와 동일하게
+    /// TOCTOU 경합 차단 — 인가 확인 중 caller가 강등돼도 그 사이 폐기가 끼어들 수 없다). 멱등(이미 폐기됐어도 성공).
+    /// 비owner/비멤버/cross-tenant/미지 org → `OrgStoreError.notFound`. 토큰이 이 조직 소속이 아니면
+    /// `TokenStoreError.notFound`. `DELETE …/tokens/:tokenId` 백엔드.
+    func revokeTokenAsOwner(org: UUID, caller: UUID, tokenID: UUID) async throws
 }
 
 /// 조직 요약(생성 응답 + 목록). `role`은 호출자 기준(생성 시 owner).

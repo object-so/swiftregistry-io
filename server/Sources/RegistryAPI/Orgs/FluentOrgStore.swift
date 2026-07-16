@@ -190,6 +190,42 @@ struct FluentOrgStore: OrgManaging {
         }
     }
 
+    func listTokensAsOwner(org: UUID, caller: UUID) async throws -> [TokenSummary] {
+        // listAuditEvents와 동일한 owner 전용 확인(읽기이므로 FOR UPDATE 불필요).
+        guard try await Membership.query(on: database)
+            .filter(\.$organization.$id == org)
+            .filter(\.$user.$id == caller)
+            .filter(\.$role == .owner)
+            .first() != nil
+        else { throw OrgStoreError.notFound }
+
+        let tokens = try await Token.query(on: database)
+            .filter(\.$organization.$id == org)
+            .sort(\.$createdAt, .descending)
+            .all()
+        return try tokens.map { token in
+            TokenSummary(id: try token.requireID(), name: token.name, scopes: token.scopes,
+                        lastUsedAt: token.lastUsedAt, lastUsedIP: token.lastUsedIP,
+                        expiresAt: token.expiresAt, revokedAt: token.revokedAt, createdAt: token.createdAt)
+        }
+    }
+
+    func revokeTokenAsOwner(org: UUID, caller: UUID, tokenID: UUID) async throws {
+        try await database.transaction { tx in
+            // createTokenAsOwner와 동일하게 owner 집합을 FOR UPDATE로 잠근 채 폐기까지 마친다(TOCTOU 차단).
+            _ = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
+            guard let token = try await Token.query(on: tx)
+                .filter(\.$id == tokenID)
+                .filter(\.$organization.$id == org)
+                .first()
+            else { throw TokenStoreError.notFound }
+            // 멱등: 이미 폐기됐으면 그대로 성공(timestamp 보존) — FluentTokenStore.revoke와 동일 계약.
+            guard token.revokedAt == nil else { return }
+            token.revokedAt = Date()
+            try await token.update(on: tx)
+        }
+    }
+
     /// page/perPage를 안전 범위로 정규화하고 (offset, limit)을 계산한다. **page 상한(100만)으로 offset 오버플로우
     /// (Swift 정수 오버플로우는 런타임 트랩→프로세스 중단, Codex #215 P1)를 막는다** — 100만 페이지 × ≤100 = 1e8로
     /// 유한하며, 실 감사 테이블은 이 깊이에 도달하지 않는다(그 전에 action 필터/기간으로 좁힌다). 순수 함수(DB 불필요)
