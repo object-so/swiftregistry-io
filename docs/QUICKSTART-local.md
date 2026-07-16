@@ -48,7 +48,12 @@ curl -s http://localhost:8080/readyz
 
 ## 2. 가입 → 로그인 → 조직 생성(스코프 클레임)
 
+이 문서 전체가 하나의 임시 작업 디렉터리(`$WORK`)를 공유합니다 — 세션 쿠키를 포함해 어떤
+산출물도 저장소 체크아웃 안에 남기지 않기 위해서입니다(저장소 루트에 `cookies.txt`를 그대로
+쓰면 `.gitignore`가 잡아주지 않아 실수로 커밋될 수 있습니다):
+
 ```bash
+WORK="$(mktemp -d)"
 EMAIL="demo@example.com"
 PASSWORD="Correct-Horse-Battery-Staple-9"
 
@@ -57,12 +62,12 @@ curl -s -X POST http://localhost:8080/api/auth/signup \
   -d "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}"
 # {"message":"가입 요청이 접수되었습니다."}  — 열거 방지를 위해 항상 202/이 메시지를 반환합니다.
 
-curl -s -c cookies.txt -X POST http://localhost:8080/api/auth/login \
+curl -s -c "$WORK/cookies.txt" -X POST http://localhost:8080/api/auth/login \
   -H "Content-Type: application/json" \
   -d "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}"
-# {"user":{...},"memberships":[]}  — 세션 쿠키가 cookies.txt에 저장됩니다.
+# {"user":{...},"memberships":[]}  — 세션 쿠키가 $WORK/cookies.txt에 저장됩니다.
 
-curl -s -b cookies.txt -X POST http://localhost:8080/api/orgs \
+curl -s -b "$WORK/cookies.txt" -X POST http://localhost:8080/api/orgs \
   -H "Content-Type: application/json" \
   -d '{"name":"Demo Org","slug":"demo-org","claimScope":true}'
 # {"id":"<ORG_ID>","slug":"demo-org","claimedScope":"demo-org",...}
@@ -77,7 +82,7 @@ curl -s -b cookies.txt -X POST http://localhost:8080/api/orgs \
 
 ```bash
 ORG_ID="<위 응답의 id>"
-curl -s -b cookies.txt -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens" \
+curl -s -b "$WORK/cookies.txt" -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens" \
   -H "Content-Type: application/json" \
   -d '{"name":"quickstart-publish"}'
 # {"token":"swr_...","scopes":["package:read","package:publish","package:admin","org:read","org:admin"],...}
@@ -86,6 +91,15 @@ curl -s -b cookies.txt -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens"
 `scopes`를 생략하면 owner 역할이 허용하는 canonical 전체가 기본 발급됩니다(`org:admin` 포함 —
 이 토큰만으로 이후 팀원 초대·추가 토큰 발급까지 이어갈 수 있어야 하기 때문입니다). **`token`
 필드는 이 응답에서만 평문으로 노출되고 이후 다시 조회할 수 없습니다.**
+
+응답의 `token` 값을 아래 명령으로 셸에 저장하세요. 이 토큰은 `org:admin`을 포함한 강력한
+자격증명이라, 커맨드라인에 직접 타이핑하면 대부분의 인터랙티브 셸 히스토리(`~/.bash_history`
+등)에 그대로 남습니다 — `read -rs`(에코 없음, 히스토리 미기록)로 붙여넣으세요:
+
+```bash
+read -rs TOKEN
+# (프롬프트 없이 대기 — 위 응답의 token 값을 붙여넣고 Enter, 화면에 표시되지 않습니다)
+```
 
 ## 4. 토큰을 netrc/registries.json에 저장
 
@@ -97,7 +111,6 @@ curl -s -b cookies.txt -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens"
 
 ```bash
 swift build --package-path server -c release --product swiftregistry
-TOKEN="<위에서 받은 평문 토큰>"
 echo -n "$TOKEN" | server/.build/release/swiftregistry login --registry "http://localhost:8080" --token-stdin
 ```
 
@@ -123,15 +136,15 @@ swift package-registry set http://localhost:8080 --global --allow-insecure-http
 토큰이 필요한 로컬 swiftregistry에서는 `--allow-insecure-http`를 줘도 절대 통과하지 못합니다.
 
 **5-1. 아카이브만 준비**(`--dry-run`은 네트워크를 안 쓰므로 이 검증에 안 걸립니다 — 단,
-`registries.json`의 `authentication`이 비어 있어야 통과합니다. `set`으로 등록한 registry에
-이미 인증이 붙어 있다면 그 항목만 잠시 비웠다가 복원하세요):
+`registries.json`의 `authentication`이 **비어 있어야만** 통과합니다. §4의 `swiftregistry login`이
+이미 `authentication.localhost:8080`을 채워놨으므로, 그대로 실행하면 `invalid URL`로 실패합니다.
+아래처럼 그 항목만 잠시 비웠다가 복원하세요 — 실제 코드로, 텍스트 설명만이 아닙니다):
 
-저장소 바깥의 임시 작업 디렉터리를 씁니다(패키지 소스와 `--scratch-directory`를
-둘 다 그 안에, 서로 다른 하위 경로로 둡니다 — `--scratch-directory`가 패키지 디렉터리
-**안**에 있으면 SwiftPM이 그 디렉터리 자체를 소스 아카이브에 재귀적으로 포함시킵니다):
+`$WORK`는 §2에서 만든 것을 그대로 씁니다(패키지 소스와 `--scratch-directory`를 그 안에 서로
+다른 하위 경로로 둡니다 — `--scratch-directory`가 패키지 디렉터리 **안**에 있으면 SwiftPM이
+그 디렉터리 자체를 소스 아카이브에 재귀적으로 포함시킵니다):
 
 ```bash
-WORK="$(mktemp -d)"
 mkdir -p "$WORK/demo-package/Sources/DemoPackage" "$WORK/publish-out"
 cd "$WORK/demo-package"
 cat > Package.swift <<'PKG'
@@ -145,11 +158,17 @@ let package = Package(
 PKG
 echo 'public func greet() -> String { "Hello from Swift Registry!" }' > Sources/DemoPackage/DemoPackage.swift
 
+REGISTRIES_JSON="$HOME/.swiftpm/configuration/registries.json"
+cp "$REGISTRIES_JSON" "$WORK/registries.json.bak"
+jq '.authentication = {}' "$REGISTRIES_JSON" > "$WORK/registries.json.tmp" && mv "$WORK/registries.json.tmp" "$REGISTRIES_JSON"
+
 swift package-registry publish demo-org.demo-package 1.0.0 \
   --dry-run --url http://localhost:8080 --allow-insecure-http \
   --scratch-directory "$WORK/publish-out"
 # demo-org.demo-package@1.0.0 was successfully prepared for publishing but was not
 # published due to dry run flag. Artifacts available at '$WORK/publish-out'.
+
+cp "$WORK/registries.json.bak" "$REGISTRIES_JSON"
 ```
 
 **5-2. 실제 발행**(REST API PUT, SE-0391 §4.6):
@@ -190,6 +209,24 @@ swift build --netrc
 우선 조회하는데, 로컬 Keychain에는 당연히 이 토큰이 없어 자격증명 없이 요청을 보내고
 비공개 패키지가 조용히 "package not found"로 실패합니다. `--netrc`로 강제해야 실제로
 netrc의 토큰을 사용합니다.
+
+## 7. 정리(cleanup)
+
+§4의 `swift package-registry set --global`은 **사용자 전역** SwiftPM 설정을 바꿉니다 — 이
+데모 이후에도 `localhost:8080`이 다른 프로젝트의 기본 레지스트리로 계속 잡혀 있으면, 레지스트리
+의존성이 있는 다른 패키지가 조용히 이 죽은 로컬 서버를 가리키게 됩니다. 데모가 끝나면 해제하세요:
+
+```bash
+swift package-registry unset --global
+rm -rf "$WORK"
+```
+
+(선택) `~/.netrc`와 `~/.swiftpm/configuration/registries.json`에 남은 `localhost:8080`
+인증 항목까지 지우려면(`--registry` 기본값은 프로덕션 호스트라 명시해야 합니다):
+
+```bash
+server/.build/release/swiftregistry logout --registry "http://localhost:8080"
+```
 
 ## 트러블슈팅
 
