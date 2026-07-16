@@ -5,6 +5,8 @@ import { locales, defaultLocale } from "@/lib/i18n";
 // private mock 데이터가 새지 않도록 app 호스트로 redirect 한다(호스트 분리, web/README).
 const APP_SEGMENTS = new Set([
   "dashboard",
+  "scopes",
+  "audit",
   "tokens",
   "billing",
   "login",

@@ -4,6 +4,14 @@ import type { components } from "./management";
 
 export type OrgMembership = components["schemas"]["OrgMembership"];
 export type OrgPackage = components["schemas"]["OrgPackage"];
+export type Scope = components["schemas"]["Scope"];
+
+/// scope 자체는 조직 소속 자원이지 서버가 개별 visibility/example을 붙여주지 않는다(#232 스코핑
+/// 확인) — 화면에서 "어느 조직 소속인지" 보여주려면 이렇게 조직 컨텍스트를 붙여 반환해야 한다.
+export interface OrgScope extends Scope {
+  organizationID: string;
+  organizationName: string;
+}
 
 /// 대시보드 "내 조직" 목록 — 서버 컴포넌트 전용(#222). `dashboard/layout.tsx`의 인증 가드를 통과한
 /// 뒤에만 호출되므로 세션은 항상 존재한다고 가정하되, 방어적으로 미인증이면 빈 배열을 반환한다
@@ -32,6 +40,27 @@ export async function getPackagesForOrgs(orgs: OrgMembership[]): Promise<OrgPack
         throw new Error(`조직 패키지 조회 실패(GET /api/orgs/${org.id}/packages → ${response.status})`);
       }
       return (await response.json()) as OrgPackage[];
+    }),
+  );
+  return lists.flat();
+}
+
+/// 주어진 조직들이 점유한 scope 전체 — getPackagesForOrgs()와 동일 패턴(병렬 GET, 401 흡수,
+/// 그 외 non-2xx는 throw).
+export async function getScopesForOrgs(orgs: OrgMembership[]): Promise<OrgScope[]> {
+  const lists = await Promise.all(
+    orgs.map(async (org): Promise<OrgScope[]> => {
+      const response = await authenticatedGet(`/api/orgs/${org.id}/scopes`);
+      if (!response || response.status === 401) return [];
+      if (!response.ok) {
+        throw new Error(`조직 scope 조회 실패(GET /api/orgs/${org.id}/scopes → ${response.status})`);
+      }
+      const scopes = (await response.json()) as Scope[];
+      return scopes.map((s) => ({
+        ...s,
+        organizationID: org.id,
+        organizationName: org.name,
+      }));
     }),
   );
   return lists.flat();

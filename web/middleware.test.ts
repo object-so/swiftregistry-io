@@ -63,4 +63,17 @@ describe("middleware — app 세그먼트 호스트 게이팅", () => {
     const res = middleware(makeRequest("/ko/packages", "example.com"));
     expect(res.status).not.toBe(404);
   });
+
+  // #232에서 scopes/audit을 APP_SEGMENTS에 추가하지 않아 호스트 게이팅이 통째로 스킵됐던
+  // 회귀(Codex 지적) — 신규 앱 세그먼트가 추가될 때마다 이 목록에 실제로 등록됐는지 확인한다.
+  it.each(["dashboard", "scopes", "audit", "tokens", "billing"])(
+    "앱 세그먼트 /ko/%s는 APP_HOST 미설정 + opt-in 없음 → 404로 차단한다",
+    async (segment) => {
+      delete process.env.NEXT_PUBLIC_APP_BASE_URL;
+      delete process.env.ALLOW_SINGLE_HOST_DEV;
+      const middleware = await loadMiddleware();
+      const res = middleware(makeRequest(`/ko/${segment}`, "example.com"));
+      expect(res.status).toBe(404);
+    },
+  );
 });
