@@ -36,6 +36,9 @@ final class OrgRouteTests: XCTestCase {
         var packagesError: OrgStoreError?
         var auditError: OrgStoreError?
         var createTokenAuthError: OrgStoreError?
+        var listTokensAuthError: OrgStoreError?
+        var revokeTokenAuthError: OrgStoreError?
+        var revokeTokenError: TokenStoreError?
         var changeIsNoOp = false
         private(set) var lastCreateOwner: UUID?
         private(set) var lastListUser: UUID?
@@ -43,13 +46,19 @@ final class OrgRouteTests: XCTestCase {
         private(set) var lastRemove: (org: UUID, caller: UUID, target: UUID)?
         private(set) var lastAudit: (org: UUID, caller: UUID, action: String?, page: Int, perPage: Int)?
         private(set) var lastCreateToken: (org: UUID, caller: UUID, name: String, tokenHash: String, scopes: [TokenScope], expiresAt: Date?)?
+        private(set) var lastListTokens: (org: UUID, caller: UUID)?
+        private(set) var lastRevokeToken: (org: UUID, caller: UUID, tokenID: UUID)?
 
         init(createError: OrgStoreError? = nil, addError: OrgStoreError? = nil, removeError: OrgStoreError? = nil,
              changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, packagesError: OrgStoreError? = nil,
-             auditError: OrgStoreError? = nil, createTokenAuthError: OrgStoreError? = nil, changeIsNoOp: Bool = false) {
+             auditError: OrgStoreError? = nil, createTokenAuthError: OrgStoreError? = nil,
+             listTokensAuthError: OrgStoreError? = nil, revokeTokenAuthError: OrgStoreError? = nil,
+             revokeTokenError: TokenStoreError? = nil, changeIsNoOp: Bool = false) {
             self.createError = createError; self.addError = addError; self.removeError = removeError
             self.changeError = changeError; self.scopesError = scopesError; self.packagesError = packagesError
             self.auditError = auditError; self.createTokenAuthError = createTokenAuthError; self.changeIsNoOp = changeIsNoOp
+            self.listTokensAuthError = listTokensAuthError; self.revokeTokenAuthError = revokeTokenAuthError
+            self.revokeTokenError = revokeTokenError
         }
         func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary {
             lastCreateOwner = ownerUserID
@@ -93,6 +102,8 @@ final class OrgRouteTests: XCTestCase {
         var removeArgs: (org: UUID, caller: UUID, target: UUID)? { lastRemove }
         var auditArgs: (org: UUID, caller: UUID, action: String?, page: Int, perPage: Int)? { lastAudit }
         var createTokenArgs: (org: UUID, caller: UUID, name: String, tokenHash: String, scopes: [TokenScope], expiresAt: Date?)? { lastCreateToken }
+        var listTokensArgs: (org: UUID, caller: UUID)? { lastListTokens }
+        var revokeTokenArgs: (org: UUID, caller: UUID, tokenID: UUID)? { lastRevokeToken }
 
         func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
                                 scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary {
@@ -100,6 +111,17 @@ final class OrgRouteTests: XCTestCase {
             if let createTokenAuthError { throw createTokenAuthError }
             return TokenSummary(id: UUID(), name: name, scopes: scopes, lastUsedAt: nil, lastUsedIP: nil,
                                 expiresAt: expiresAt, revokedAt: nil, createdAt: Date())
+        }
+        func listTokensAsOwner(org: UUID, caller: UUID) async throws -> [TokenSummary] {
+            lastListTokens = (org, caller)
+            if let listTokensAuthError { throw listTokensAuthError }
+            return [TokenSummary(id: UUID(), name: "ci-publish", scopes: [.packagePublish], lastUsedAt: nil,
+                                 lastUsedIP: nil, expiresAt: nil, revokedAt: nil, createdAt: Date())]
+        }
+        func revokeTokenAsOwner(org: UUID, caller: UUID, tokenID: UUID) async throws {
+            lastRevokeToken = (org, caller, tokenID)
+            if let revokeTokenAuthError { throw revokeTokenAuthError }
+            if let revokeTokenError { throw revokeTokenError }
         }
     }
 
@@ -577,5 +599,85 @@ final class OrgRouteTests: XCTestCase {
         XCTAssertEqual(issued?.actorUserID, Self.actorUserID)
         // via=session — Bearer 경로(TokenController)와 감사 로그에서 구분 가능해야 한다.
         XCTAssertTrue(issued?.detail?.contains("via=session") ?? false)
+    }
+
+    // MARK: - GET /api/orgs/:id/tokens (owner-only 세션 조회, #222)
+
+    func testListOrgTokensAsOwnerReturns200WithMetadataOnly() async throws {
+        let org = UUID()
+        let store = StubOrgStore()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.GET, "api/orgs/\(org)/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                let body = res.body.string
+                // 메타데이터만 노출되고 평문 토큰은 절대 포함되지 않는다.
+                XCTAssertTrue(body.contains("ci-publish"))
+                XCTAssertFalse(body.contains("\"token\""))
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            })
+        }
+        let args = await store.listTokensArgs
+        XCTAssertEqual(args?.org, org)
+        XCTAssertEqual(args?.caller, Self.actorUserID)
+    }
+
+    func testListOrgTokensNonOwnerReturns404() async throws {
+        try await withOrgApp(store: StubOrgStore(listTokensAuthError: .notFound)) { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    // MARK: - DELETE /api/orgs/:id/tokens/:tokenId (owner-only 세션 폐기, #222)
+
+    func testRevokeOrgTokenAsOwnerReturns204() async throws {
+        let org = UUID()
+        let tokenID = UUID()
+        let store = StubOrgStore()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.DELETE, "api/orgs/\(org)/tokens/\(tokenID)", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
+        }
+        let args = await store.revokeTokenArgs
+        XCTAssertEqual(args?.org, org)
+        XCTAssertEqual(args?.caller, Self.actorUserID)
+        XCTAssertEqual(args?.tokenID, tokenID)
+    }
+
+    func testRevokeOrgTokenNonOwnerReturns404() async throws {
+        try await withOrgApp(store: StubOrgStore(revokeTokenAuthError: .notFound)) { app in
+            try await app.test(.DELETE, "api/orgs/\(UUID())/tokens/\(UUID())", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testRevokeOrgTokenNotInOrgReturns404() async throws {
+        // 토큰이 이 조직 소속이 아니면(cross-tenant) TokenStoreError.notFound → 404(존재 oracle 없음).
+        try await withOrgApp(store: StubOrgStore(revokeTokenError: .notFound)) { app in
+            try await app.test(.DELETE, "api/orgs/\(UUID())/tokens/\(UUID())", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testRevokeOrgTokenIsAuditedWithSessionMarker() async throws {
+        let audit = CapturingAuditLog()
+        let org = UUID()
+        let tokenID = UUID()
+        try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
+            try await app.test(.DELETE, "api/orgs/\(org)/tokens/\(tokenID)", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
+        }
+        let revoked = await audit.first(action: "token.revoked")
+        XCTAssertNotNil(revoked)
+        XCTAssertEqual(revoked?.organizationID, org)
+        XCTAssertEqual(revoked?.subject, tokenID.uuidString)
+        XCTAssertTrue(revoked?.detail?.contains("via=session") ?? false)
     }
 }

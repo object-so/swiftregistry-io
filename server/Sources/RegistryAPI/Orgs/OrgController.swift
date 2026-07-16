@@ -15,6 +15,8 @@ struct OrgController: RouteCollection {
         orgs.get(":id", "packages", use: listPackages)         // GET    /api/orgs/:id/packages     200
         orgs.get(":id", "audit", use: listAudit)               // GET    /api/orgs/:id/audit        200 (owner 전용)
         orgs.post(":id", "tokens", use: createToken)           // POST   /api/orgs/:id/tokens       201 (owner 전용)
+        orgs.get(":id", "tokens", use: listTokens)             // GET    /api/orgs/:id/tokens       200 (owner 전용)
+        orgs.delete(":id", "tokens", ":tokenId", use: revokeToken)  // DELETE …/tokens/:tokenId       204 (owner 전용)
         orgs.post(":id", "members", use: addMember)            // POST   /api/orgs/:id/members      201
         orgs.delete(":id", "members", ":userId", use: removeMember)  // DELETE …/members/:userId    204
         orgs.patch(":id", "members", ":userId", use: changeRole)     // PATCH  …/members/:userId     200
@@ -218,6 +220,46 @@ struct OrgController: RouteCollection {
                         organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
                         actorUserID: actor.userID, actorLabel: actor.email)
         return response
+    }
+
+    // MARK: - GET /api/orgs/:id/tokens  (owner 전용, 메타데이터만)
+
+    func listTokens(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        let actor = try Self.actor(req)
+        let store = try Self.store(req)
+        let orgID = try Self.uuidParam(req, "id")
+        do {
+            let summaries = try await store.listTokensAsOwner(org: orgID, caller: actor.userID)
+            let response = Response(status: .ok)
+            try response.content.encode(summaries.map(TokenMetadataResponse.init(from:)))
+            // 평문은 없지만 토큰 이름·스코프도 민감 메타데이터 — createToken/listAudit와 동일하게 no-store.
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+            return response
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
+    // MARK: - DELETE /api/orgs/:id/tokens/:tokenId  (owner 전용, 멱등)
+
+    func revokeToken(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        let actor = try Self.actor(req)
+        let store = try Self.store(req)
+        let orgID = try Self.uuidParam(req, "id")
+        let tokenID = try Self.uuidParam(req, "tokenId")
+        do {
+            try await store.revokeTokenAsOwner(org: orgID, caller: actor.userID, tokenID: tokenID)
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        } catch let error as TokenStoreError {
+            throw RegistryAbort(TokenController.problem(for: error, instance: path))
+        }
+        await req.audit(action: "token.revoked", subject: tokenID.uuidString, detail: "via=session",
+                        organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
+                        actorUserID: actor.userID, actorLabel: actor.email)
+        return Response(status: .noContent)
     }
 
     // MARK: - POST /api/orgs/:id/members

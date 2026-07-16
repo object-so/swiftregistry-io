@@ -166,7 +166,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 조직 API 토큰 목록 조회(owner 전용, 메타데이터만,
+         * @description 세션 인증 owner가 자기 조직이 발급한 API 토큰 목록을 조회한다(평문·해시 미포함). 비-owner/비-멤버/ cross-tenant는 404. 응답은 민감 메타데이터를 담아 `Cache-Control: private, no-store`로 반환한다.
+         */
+        get: operations["listOrgTokens"];
         put?: never;
         /**
          * 세션 인증으로 API 토큰 발급(owner 전용,
@@ -174,6 +178,26 @@ export interface paths {
          */
         post: operations["createOrgToken"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/tokens/{tokenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 조직 API 토큰 폐기(owner 전용, 멱등,
+         * @description 세션 인증 owner가 자기 조직의 API 토큰을 폐기한다(소프트 삭제 — `revokedAt` 설정, 하드 삭제 아님). 이미 폐기된 토큰을 다시 폐기해도 204(멱등). 비-owner/비-멤버/cross-tenant는 404. 토큰이 이 조직 소속이 아니어도(다른 조직 소유) 존재 oracle 방지를 위해 동일하게 404.
+         */
+        delete: operations["revokeOrgToken"];
         options?: never;
         head?: never;
         patch?: never;
@@ -853,6 +877,33 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listOrgTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 토큰 메타데이터 목록(최신순). */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenMetadata"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     createOrgToken: {
         parameters: {
             query?: never;
@@ -893,6 +944,31 @@ export interface operations {
             404: components["responses"]["NotFound"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    revokeOrgToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                tokenId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 폐기됨(또는 이미 폐기된 상태 — 멱등). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listOrgMirrors: {

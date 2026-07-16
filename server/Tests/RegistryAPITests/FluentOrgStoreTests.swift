@@ -485,4 +485,114 @@ final class FluentOrgStoreTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - listTokensAsOwner / revokeTokenAsOwner (#222 — 세션 인증 토큰 목록·폐기)
+
+    func testListTokensAsOwnerReturnsTokensForOrgOnly() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let otherOwner = try await self.seedUser(app, "other@example.com")
+            let otherOrg = try await self.seedOrg(app, slug: "other", owners: [otherOwner])
+            let store = FluentOrgStore(database: app.db)
+            _ = try await store.createTokenAsOwner(org: org, caller: owner, name: "ci",
+                tokenHash: self.dummyHash("l1"), scopes: [.packagePublish], expiresAt: nil)
+            _ = try await store.createTokenAsOwner(org: otherOrg, caller: otherOwner, name: "other-org-token",
+                tokenHash: self.dummyHash("l2"), scopes: [.packagePublish], expiresAt: nil)
+
+            let tokens = try await store.listTokensAsOwner(org: org, caller: owner)
+            XCTAssertEqual(tokens.count, 1, "다른 조직의 토큰이 섞이면 안 된다")
+            XCTAssertEqual(tokens.first?.name, "ci")
+
+            try await Token.query(on: app.db).filter(\.$organization.$id ~~ [org, otherOrg]).delete()
+        }
+    }
+
+    func testListTokensAsOwnerNonOwnerReturnsNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let member = try await self.seedUser(app, "m@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [member])
+            let store = FluentOrgStore(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.listTokensAsOwner(org: org, caller: member)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
+    func testRevokeTokenAsOwnerSoftDeletesRow() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+            let summary = try await store.createTokenAsOwner(org: org, caller: owner, name: "ci",
+                tokenHash: self.dummyHash("r1"), scopes: [.packagePublish], expiresAt: nil)
+
+            try await store.revokeTokenAsOwner(org: org, caller: owner, tokenID: summary.id)
+
+            let token = try await Token.find(summary.id, on: app.db)
+            XCTAssertNotNil(token?.revokedAt, "폐기 후 revokedAt이 설정돼야 한다(하드 삭제 아님)")
+            try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
+        }
+    }
+
+    func testRevokeTokenAsOwnerIsIdempotent() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db)
+            let summary = try await store.createTokenAsOwner(org: org, caller: owner, name: "ci",
+                tokenHash: self.dummyHash("r2"), scopes: [.packagePublish], expiresAt: nil)
+
+            try await store.revokeTokenAsOwner(org: org, caller: owner, tokenID: summary.id)
+            let firstRevokedAt = try await Token.find(summary.id, on: app.db)?.revokedAt
+            // 두 번째 호출도 에러 없이 성공하고 기존 revokedAt을 보존해야 한다(FluentTokenStore.revoke와 동일 계약).
+            try await store.revokeTokenAsOwner(org: org, caller: owner, tokenID: summary.id)
+            let secondRevokedAt = try await Token.find(summary.id, on: app.db)?.revokedAt
+            XCTAssertEqual(firstRevokedAt, secondRevokedAt)
+
+            try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
+        }
+    }
+
+    func testRevokeTokenAsOwnerCrossTenantTokenReturnsTokenNotFound() async throws {
+        try await withDB { app in
+            let ownerA = try await self.seedUser(app, "a@example.com")
+            let orgA = try await self.seedOrg(app, slug: "orga", owners: [ownerA])
+            let ownerB = try await self.seedUser(app, "b@example.com")
+            let orgB = try await self.seedOrg(app, slug: "orgb", owners: [ownerB])
+            let store = FluentOrgStore(database: app.db)
+            let summary = try await store.createTokenAsOwner(org: orgB, caller: ownerB, name: "b-token",
+                tokenHash: self.dummyHash("r3"), scopes: [.packagePublish], expiresAt: nil)
+
+            // orgA owner가 orgB 소속 토큰을 폐기 시도 — 자기 조직 owner이므로 org 인가는 통과하지만
+            // 토큰이 이 조직 소속이 아니므로 TokenStoreError.notFound(존재 oracle 없음).
+            await XCTAssertThrowsErrorAsync(
+                try await store.revokeTokenAsOwner(org: orgA, caller: ownerA, tokenID: summary.id)
+            ) { error in
+                XCTAssertEqual(error as? TokenStoreError, .notFound)
+            }
+            try await Token.query(on: app.db).filter(\.$organization.$id == orgB).delete()
+        }
+    }
+
+    func testRevokeTokenAsOwnerNonOwnerReturnsOrgNotFound() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let member = try await self.seedUser(app, "m@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [member])
+            let store = FluentOrgStore(database: app.db)
+            let summary = try await store.createTokenAsOwner(org: org, caller: owner, name: "ci",
+                tokenHash: self.dummyHash("r4"), scopes: [.packagePublish], expiresAt: nil)
+
+            await XCTAssertThrowsErrorAsync(
+                try await store.revokeTokenAsOwner(org: org, caller: member, tokenID: summary.id)
+            ) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+            let token = try await Token.find(summary.id, on: app.db)
+            XCTAssertNil(token?.revokedAt, "인가 실패 시 폐기되면 안 된다")
+            try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
+        }
+    }
 }

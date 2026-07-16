@@ -5,7 +5,6 @@ import type { components } from "./management";
 
 type Me = components["schemas"]["Me"];
 type Org = components["schemas"]["Org"];
-type TokenMetadata = components["schemas"]["TokenMetadata"];
 
 export const mockMe: Me = {
   user: {
@@ -31,17 +30,6 @@ export const mockOrgs: Org[] = [
     role: "owner",
     claimedScope: "acme",
     createdAt: "2026-06-01T00:00:00Z",
-  },
-];
-
-export const mockTokens: TokenMetadata[] = [
-  {
-    id: "00000000-0000-0000-0000-0000000000b1",
-    name: "ci-publish",
-    scopes: ["package:publish", "org:read"],
-    lastUsedAt: "2026-06-28T09:00:00Z",
-    revoked: false,
-    createdAt: "2026-06-20T00:00:00Z",
   },
 ];
 
