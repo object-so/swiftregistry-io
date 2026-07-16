@@ -9,10 +9,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.auth.loginTitle} — Swift Registry` };
+  return { title: `${t.auth.signupTitle} — Swift Registry` };
 }
 
-export default async function LoginPage({
+export default async function SignupPage({
   params,
 }: {
   params: Promise<{ locale: string }>;
@@ -22,17 +22,25 @@ export default async function LoginPage({
   return (
     <AuthForm
       locale={locale}
-      mode="login"
+      mode="signup"
       labels={{
-        title: t.auth.loginTitle,
+        title: t.auth.signupTitle,
         email: t.auth.email,
         password: t.auth.password,
-        submit: t.auth.login,
-        alt: t.auth.toSignup,
-        altHref: "signup",
-        preview: t.auth.preview,
-        error: t.auth.error,
+        name: t.auth.name,
+        submit: t.auth.signup,
+        alt: t.auth.toLogin,
+        altHref: "login",
+        error: t.auth.signupError,
         serverError: t.auth.serverError,
+        blurb: t.auth.signupBlurb,
+        noCard: t.auth.signupNoCard,
+        terms: t.auth.signupTerms,
+        sentMessage: t.auth.signupSent,
+        codeCopy: t.codeBlock.copy,
+        codeCopied: t.codeBlock.copied,
+        codeFailed: t.codeBlock.failed,
+        codeRegion: t.codeBlock.region,
       }}
     />
   );
