@@ -9,8 +9,15 @@
 # 있어 보수적으로 끈 규칙(redundantThrows·redundantRawValues 등)이다. redundantOptionalBinding은
 # 스타일과 무관 — 이 codebase 규모(210파일)에서 CI Linux 컨테이너 대상 실측 시 간헐적으로
 # per-file 룰 타임아웃을 유발해(swiftformat 0.62.1 알려진 성능 이슈) CI 신뢰성을 위해 껐다.
+# --exclude .build는 방어적 조치다 — swiftformat 0.62.1이 기본 파일 탐색에서 `.build`를
+# 이름으로 이미 하드코딩 제외함을 실증 확인(빈 git 저장소·.gitignore 없는 환경에서도 재현,
+# 서버 checkouts 1만여 개 .swift 파일 0건 방문)했지만, 향후 버전 변경 리스크에 대비해 명시.
+# --language-mode 6은 server/Package.swift가 swift-tools-version:6.0이라 파서를 맞춘 것
+# (Codex 지적, PR #290) — 옵션 추가로 위반 수 변화 없음을 재확인.
 --callsiteparen same-line
+--exclude .build
 --ifdef no-indent
+--language-mode 6
 --nospaceoperators ...,..<
 --patternlet inline
 --stripunusedargs closure-only
