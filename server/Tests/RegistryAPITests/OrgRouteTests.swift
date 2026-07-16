@@ -537,6 +537,19 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
+    func testCreateOrgTokenExplicitNullScopesReturns422() async throws {
+        // 명시적 `"scopes": null`은 "필드 자체가 없음"(기본값 적용)과 구분해 거부한다 — Swift Codable의 표준
+        // decodeIfPresent는 둘 다 동일하게 nil로 합쳐 owner 동등 최대 권한 기본값으로 조용히 샐 수 있었다
+        // (Codex #281 재지적, 커스텀 디코딩의 scopesExplicitlyProvided로 구분).
+        try await withOrgApp(store: StubOrgStore()) { app in
+            try await app.test(.POST, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
+                Self.withSession(&req)
+                req.headers.contentType = .json
+                req.body = ByteBuffer(string: "{\"name\":\"bootstrap\",\"scopes\":null}")
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+        }
+    }
+
     func testCreateOrgTokenWithExplicitNarrowerScopeIsRespected() async throws {
         let store = StubOrgStore()
         try await withOrgApp(store: store) { app in

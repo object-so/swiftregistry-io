@@ -157,13 +157,14 @@ struct OrgController: RouteCollection {
         // 스코프 미지정(필드 자체가 없음) 시 owner 역할이 허용하는 canonical 전체를 기본값으로 삼는다 — orgAdmin을
         // 반드시 포함해야 이 최초 토큰만으로 이후 추가 토큰 발급(/api/tokens)까지 이어갈 수 있다(TokenController.create의
         // 권한 상승 차단 로직상, packagePublish뿐인 토큰으로는 orgAdmin 토큰을 못 만든다 — #277 핵심 제약).
-        // **명시적으로 빈 배열(`"scopes": []`)은 "미지정"과 다르게 취급해 거부한다** — 빈 멀티셀렉트·직렬화 실수가
-        // 조용히 최대 권한(orgAdmin 포함) 기본값으로 새면 안 된다(Codex #281 P2).
+        // **필드가 존재하되 값이 빈 배열이거나 명시적 null이면 둘 다 "미지정과 다른, 잘못된 명시 지정"으로 간주해
+        // 거부한다** — 빈 멀티셀렉트·직렬화 실수·명시적 `"scopes": null`이 조용히 최대 권한(orgAdmin 포함) 기본값으로
+        // 새면 안 된다(Codex #281 P2, 이후 null 케이스 재지적으로 확장).
         let requested: [TokenScope]
-        if let raw = body.scopes {
-            guard !raw.isEmpty else {
+        if body.scopesExplicitlyProvided {
+            guard let raw = body.scopes, !raw.isEmpty else {
                 throw RegistryAbort(.unprocessableEntity(
-                    detail: "scopes를 빈 배열로 지정할 수 없습니다(생략하면 기본값이 적용됩니다).", instance: path))
+                    detail: "scopes를 빈 배열이나 null로 지정할 수 없습니다(생략하면 기본값이 적용됩니다).", instance: path))
             }
             let parsed = try TokenController.parseCanonicalScopes(raw, path: path)
             for scope in parsed where !Permission.roleGrants(.owner, scope) {
@@ -366,10 +367,40 @@ struct CreateOrgRequest: Content {
 
 /// `scopes` 미지정 시 owner 역할이 허용하는 canonical 전체를 기본 발급(#277 부트스트랩). 지정 시 canonical
 /// (`package:*`/`org:*`)만 허용하고 caller 역할을 벗어나면 403 — `TokenController.create`와 동형 계약.
+// `scopes`는 커스텀 디코딩으로 "필드 자체가 없음"과 "필드가 있고 값이 명시적 null"을 구분한다 — Swift Codable의
+// 표준 `decodeIfPresent`는 둘 다 동일하게 nil로 합쳐버려서, 명시적 null이 "미지정"과 똑같이 owner 동등 최대 권한
+// 기본값(orgAdmin 포함)으로 조용히 새는 구멍이 있었다(Codex #281 재지적).
 struct CreateOrgTokenRequest: Content {
     let name: String
     let scopes: [String]?
+    let scopesExplicitlyProvided: Bool
     let expiresAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, scopes, expiresAt
+    }
+
+    init(name: String, scopes: [String]?, expiresAt: String?) {
+        self.name = name
+        self.scopes = scopes
+        self.scopesExplicitlyProvided = scopes != nil
+        self.expiresAt = expiresAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        scopesExplicitlyProvided = container.contains(.scopes)
+        scopes = try container.decodeIfPresent([String].self, forKey: .scopes)
+        expiresAt = try container.decodeIfPresent(String.self, forKey: .expiresAt)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(scopes, forKey: .scopes)
+        try container.encodeIfPresent(expiresAt, forKey: .expiresAt)
+    }
 }
 
 struct AddMemberRequest: Content {

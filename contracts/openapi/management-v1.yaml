@@ -784,8 +784,10 @@ components:
     CreateOrgTokenRequest:
       type: object
       description: >
-        `scopes` 미지정 시 owner 역할이 허용하는 canonical 전체를 기본 발급(#277 부트스트랩). 지정 시
-        canonical(`package:*`/`org:*`)만 허용하고 caller 역할을 벗어나면 403.
+        `scopes` 필드 자체를 생략하면 owner 역할이 허용하는 canonical 전체를 기본 발급(#277 부트스트랩). 지정 시
+        canonical(`package:*`/`org:*`)만 허용하고 caller 역할을 벗어나면 403. **필드는 있지만 값이 빈 배열이거나
+        명시적 `null`이면 둘 다 422로 거부** — "미지정"과 다른 잘못된 명시 지정으로 간주해 조용히 기본값으로
+        새지 않는다.
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
         scopes:
