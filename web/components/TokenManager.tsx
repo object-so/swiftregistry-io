@@ -75,7 +75,10 @@ export function TokenManager({
       const data = await unwrap(
         createManagementClient(locale).POST("/api/orgs/{id}/tokens", {
           params: { path: { id: orgId } },
-          body: { name: trimmed },
+          // scopes를 생략하면 서버가 owner 동등 canonical 전체(org:admin 포함)를 기본 발급한다(#277
+          // 콜드스타트 부트스트랩용 설계). 이 폼은 일반적인 API 토큰 발급(CI publish 등)이 목적이라
+          // 최소 권한을 명시한다 — org:admin이 조용히 딸려오면 최소 권한 원칙 위반(Codex #285 지적).
+          body: { name: trimmed, scopes: ["package:read", "package:publish"] },
         }),
       );
       setTokens((prev) => [

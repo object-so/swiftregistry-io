@@ -168,7 +168,7 @@ describe("TokenManager", () => {
     expect(screen.getByText("swr_abc123")).toBeInTheDocument();
     expect(postOrgs).toHaveBeenCalledWith("/api/orgs/{id}/tokens", {
       params: { path: { id: "org1" } },
-      body: { name: "ci-publish" },
+      body: { name: "ci-publish", scopes: ["package:read", "package:publish"] },
     });
   });
 

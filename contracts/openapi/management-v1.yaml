@@ -312,6 +312,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/TokenMetadata" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
@@ -331,6 +332,7 @@ paths:
         - { name: tokenId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "204": { description: 폐기됨(또는 이미 폐기된 상태 — 멱등). }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 

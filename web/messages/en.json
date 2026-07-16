@@ -448,7 +448,8 @@
     "scopes": "Scopes",
     "errServer": "Failed to issue or revoke the token. Please try again.",
     "noOrg": "You need to own an organization before issuing tokens.",
-    "noOrgLink": "Create an organization"
+    "noOrgLink": "Create an organization",
+    "orgLabel": "Organization"
   },
   "billing": {
     "title": "Billing",

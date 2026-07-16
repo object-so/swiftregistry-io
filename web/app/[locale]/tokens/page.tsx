@@ -24,10 +24,14 @@ export default async function TokensPage({
   const { locale } = await params;
   const t = getDictionary(locale);
 
-  // 토큰 발급/관리는 owner 전용(#277) — 여러 조직을 소유해도 이 페이지는 첫 owner 조직 하나만
-  // 다룬다(다중 조직 선택 UI는 이 슬라이스 범위 밖, YAGNI). owner인 조직이 없으면 빈 상태 안내.
+  // 토큰 발급/관리는 owner 전용(#277) — 여러 조직을 소유해도 이 페이지는 owner 조직 중 하나만
+  // 다룬다(다중 조직 선택 UI는 이 슬라이스 범위 밖, YAGNI). 어느 조직이 골라졌는지 화면에 명시하고,
+  // slug 기준 정렬로 매 렌더 같은 조직이 선택되게 한다(getMyOrgs는 순서를 보장하지 않음 — Codex #285 지적).
   const orgs = await getMyOrgs();
-  const ownerOrg = orgs.find((o) => o.role === "owner") ?? null;
+  const ownerOrg =
+    orgs
+      .filter((o) => o.role === "owner")
+      .sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
   const tokens = ownerOrg ? await getTokensForOrg(ownerOrg.id) : [];
 
   return (
@@ -39,34 +43,39 @@ export default async function TokensPage({
 
       <div className="mt-6">
         {ownerOrg ? (
-          <TokenManager
-            locale={locale}
-            orgId={ownerOrg.id}
-            initial={tokens.map((tok) => ({
-              id: tok.id,
-              name: tok.name,
-              scopes: tok.scopes,
-              lastUsedAt: tok.lastUsedAt,
-              revoked: tok.revoked,
-            }))}
-            labels={{
-              create: t.tokens.create,
-              nameLabel: t.tokens.nameLabel,
-              namePlaceholder: t.tokens.namePlaceholder,
-              createdOnce: t.tokens.createdOnce,
-              revoke: t.tokens.revoke,
-              revoked: t.tokens.revoked,
-              lastUsed: t.tokens.lastUsed,
-              never: t.tokens.never,
-              empty: t.tokens.empty,
-              scopes: t.tokens.scopes,
-              errServer: t.tokens.errServer,
-              copy: t.codeBlock.copy,
-              copied: t.codeBlock.copied,
-              failed: t.codeBlock.failed,
-              region: t.codeBlock.region,
-            }}
-          />
+          <>
+            <p className="mb-4 text-xs text-ink-3">
+              {t.tokens.orgLabel}: <span className="font-semibold text-ink-2">{ownerOrg.name}</span>
+            </p>
+            <TokenManager
+              locale={locale}
+              orgId={ownerOrg.id}
+              initial={tokens.map((tok) => ({
+                id: tok.id,
+                name: tok.name,
+                scopes: tok.scopes,
+                lastUsedAt: tok.lastUsedAt,
+                revoked: tok.revoked,
+              }))}
+              labels={{
+                create: t.tokens.create,
+                nameLabel: t.tokens.nameLabel,
+                namePlaceholder: t.tokens.namePlaceholder,
+                createdOnce: t.tokens.createdOnce,
+                revoke: t.tokens.revoke,
+                revoked: t.tokens.revoked,
+                lastUsed: t.tokens.lastUsed,
+                never: t.tokens.never,
+                empty: t.tokens.empty,
+                scopes: t.tokens.scopes,
+                errServer: t.tokens.errServer,
+                copy: t.codeBlock.copy,
+                copied: t.codeBlock.copied,
+                failed: t.codeBlock.failed,
+                region: t.codeBlock.region,
+              }}
+            />
+          </>
         ) : (
           <p className="text-sm text-ink-3">
             {t.tokens.noOrg}{" "}

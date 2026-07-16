@@ -448,7 +448,8 @@
     "scopes": "권한",
     "errServer": "토큰 발급/폐기에 실패했습니다. 잠시 후 다시 시도하세요.",
     "noOrg": "토큰을 발급하려면 먼저 조직을 소유해야 합니다.",
-    "noOrgLink": "조직 만들기"
+    "noOrgLink": "조직 만들기",
+    "orgLabel": "조직"
   },
   "billing": {
     "title": "결제",
