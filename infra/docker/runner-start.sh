@@ -24,6 +24,14 @@ RUNNER_TOKEN="$(gh api -X POST "repos/${GH_OWNER}/${GH_REPO}/actions/runners/reg
 
 DOCKER_SOCK_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}' | sed 's#^unix://##')"
 
+# 러너가 job/service 컨테이너를 띄울 때(container:/services:) 실제 docker 데몬(호스트)에게
+# "이 경로를 마운트해줘"라고 요청하는데, 그 경로가 우리 러너 컨테이너 *내부*의 경로면
+# 데몬 입장에서는 존재하지 않는 경로다("mounts denied" — sibling-container/DooD 전형적 함정).
+# _work 디렉터리를 호스트의 실제 경로에 컨테이너와 동일한 경로로 바인드 마운트해 두 쪽의
+# 경로 해석이 일치하게 만든다.
+WORK_HOST_DIR="${HOME}/.swiftregistry-runner-work"
+mkdir -p "${WORK_HOST_DIR}"
+
 echo "[3/4] 기존 컨테이너 정리(있으면)..."
 docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
 
@@ -32,6 +40,7 @@ docker run -d \
   --name "${CONTAINER_NAME}" \
   --restart unless-stopped \
   -v "${DOCKER_SOCK_HOST}:/var/run/docker.sock" \
+  -v "${WORK_HOST_DIR}:/home/runner/actions-runner/_work" \
   -e GH_OWNER="${GH_OWNER}" \
   -e GH_REPO="${GH_REPO}" \
   -e RUNNER_TOKEN="${RUNNER_TOKEN}" \

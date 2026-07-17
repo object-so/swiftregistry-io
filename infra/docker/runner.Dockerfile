@@ -20,7 +20,7 @@ ARG RUNNER_SHA256=6d1e85bfd1a506a8b17c1f1b9b57dba458ffed90898799aaa9f599520b0d92
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl ca-certificates tar gzip jq git sudo docker.io \
+        curl ca-certificates tar gzip jq git sudo docker.io libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -s /bin/bash runner \
