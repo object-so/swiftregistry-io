@@ -1,14 +1,18 @@
 #!/bin/bash
 # jaemyeong/swiftregistry-io self-hosted 러너 엔트리포인트.
-# RUNNER_TOKEN은 등록 시점에만 쓰는 단기 등록 토큰이다(장기 크리덴셜을 이미지/컨테이너에
+# 등록 토큰은 등록 시점에만 쓰는 단기 토큰이다(장기 크리덴셜을 이미지/컨테이너에
 # 굽지 않는다) — 호스트에서 매 기동 전
 #   gh api -X POST repos/<owner>/<repo>/actions/runners/registration-token --jq .token
-# 으로 새로 발급해 넘긴다(infra/docker/runner-start.sh 참고).
+# 으로 새로 발급해 넘긴다(infra/docker/runner-start.sh 참고). **환경변수(-e)가 아니라
+# 파일 마운트로 전달한다**(Codex 지적) — env로 넣으면 docker socket 접근권이
+# 있는 모든 프로세스(마운트된 소켓을 통해 같은 저장소 PR의 job 코드도 포함)가
+# `docker inspect`로 컨테이너 설정(Config.Env)을 그대로 읽어 토큰을 훔칠 수 있다.
+# 파일은 등록 완료 직후 삭제한다(호스트 원본도 함께 사라짐 — bind mount는 동일 inode).
 set -euo pipefail
 
 : "${GH_OWNER:?GH_OWNER 필요}"
 : "${GH_REPO:?GH_REPO 필요}"
-: "${RUNNER_TOKEN:?RUNNER_TOKEN 필요 — gh api -X POST repos/\$GH_OWNER/\$GH_REPO/actions/runners/registration-token --jq .token 로 발급}"
+: "${RUNNER_TOKEN_FILE:?RUNNER_TOKEN_FILE 필요 — runner-start.sh가 마운트하는 등록 토큰 파일 경로}"
 
 : "${RUNNER_HOME:?RUNNER_HOME 필요 — 호스트의 실제 절대경로여야 한다(DooD 경로 일치용, runner-start.sh 참고)}"
 
@@ -27,12 +31,12 @@ if [ ! -x "${RUNNER_HOME}/config.sh" ]; then
 fi
 cd "${RUNNER_HOME}"
 
-# 등록 해제(cleanup)용으로 토큰을 셸 지역 변수에 별도 보관한다(export 안 함 → 자식
-# 프로세스에 상속 안 됨). run_and_wait()가 job을 띄우기 직전에 원본 RUNNER_TOKEN 환경
-# 변수는 unset한다(Codex 지적) — 그러지 않으면 같은 저장소의(Dependabot 포함) 어떤
-# job 스텝이든 이 프로세스의 상속된 환경변수를 읽어 등록 토큰(~1시간 유효)을 훔쳐
-# 자기 러너를 위장 등록할 수 있다. 재등록이 필요해지면(폴백) REMOVAL_TOKEN에서 복원한다.
-REMOVAL_TOKEN="${RUNNER_TOKEN}"
+# 마운트된 파일에서 토큰을 읽어 셸 지역 변수(export 안 됨 → 자식 프로세스에 상속 안
+# 됨)에 보관하고, 파일 자체는 즉시 삭제한다 — docker inspect가 보여줄 수 있는 건
+# 마운트 "경로"뿐이니, 내용을 읽자마자 지우면 그 이후엔 아무도 못 읽는다. 재등록이
+# 필요해지면(폴백) 이 REMOVAL_TOKEN에서 재사용한다.
+REMOVAL_TOKEN="$(cat "${RUNNER_TOKEN_FILE}")"
+rm -f "${RUNNER_TOKEN_FILE}"
 
 register() {
   ./config.sh --unattended \
@@ -52,7 +56,6 @@ cleanup() {
 trap cleanup TERM INT
 
 run_and_wait() {
-  unset RUNNER_TOKEN
   ./run.sh &
   wait $!
 }
@@ -71,8 +74,8 @@ if [ -f "${RUNNER_HOME}/.runner" ]; then
     echo "기존 등록이 유효하지 않은 것으로 보임(GitHub 쪽에서 삭제됐을 수 있음) — 재등록 후 재시도."
     rm -f "${RUNNER_HOME}/.runner"
     # 이 폴백에 도달했다는 것 자체가 러너가 오래 오프라인이었다는 신호라, 컨테이너
-    # 시작 시 주입된 RUNNER_TOKEN(등록 토큰, ~1시간 유효)도 이미 만료됐을 가능성이
-    # 높다(Codex 지적) — 컨테이너 내부에서 스스로 새 토큰을 발급하려면 장기 크리덴셜을
+    # 시작 시 마운트됐던 등록 토큰(REMOVAL_TOKEN, ~1시간 유효)도 이미 만료됐을
+    # 가능성이 높다(Codex 지적) — 컨테이너 내부에서 스스로 새 토큰을 발급하려면 장기 크리덴셜을
     # 넣어야 하는데, 그건 "장기 크리덴셜을 이미지/컨테이너에 안 굽는다"는 원칙과
     # 충돌한다. 대신 재등록이 실패하면(십중팔구 만료된 토큰 때문) 무한 재시작 루프로
     # 조용히 빠지는 대신 사람이 알아챌 명확한 안내를 남기고 종료한다.

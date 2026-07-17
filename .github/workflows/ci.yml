@@ -17,16 +17,22 @@ permissions:
   pull-requests: read
 
 # GitHub-hosted 러너가 계정 빌링/스펜딩 리밋으로 막혀(2026-07-16, #293) self-hosted로
-# 전환했다. self-hosted 러너에서 fork PR의 코드를 실행하지 않도록(시크릿 탈취 방지) 모든
-# job의 `if:`에 `github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`
-# 가드를 건다(push 이벤트는 영향 없음 — job `if:`는 workflow-level env를 못 읽으므로 인라인).
+# 전환했다. self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니므로, fork
+# PR뿐 아니라 **Dependabot PR도 신뢰 안 된 코드로 취급**해 실행하지 않는다(Codex 지적,
+# PR #294 — Dependabot npm PR은 head.repo.full_name이 이 저장소와 같아 fork 판정만으론
+# 못 거른다; --ignore-scripts를 걸어도 build/test 스텝 자체가 악성 패키지 코드를 실행할
+# 수 있음). 모든 job의 `if:`에
+# `github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')`
+# 가드를 건다(push 이벤트는 영향 없음 — job `if:`는 workflow-level env를 못 읽으므로
+# 인라인). **결과**: Dependabot PR은 ci-success가 자동 실패해 required check 미충족
+# → 자동 머지 불가, 사람이 직접 검토 후 수동 조치가 필요하다(GitHub-hosted 복구 전까지).
 
 jobs:
   # 변경 영역 감지. server/web/mcp 잡은 해당 영역(또는 이 워크플로 자체)이 바뀐 PR에서만 실행해
   # 불필요한 풀빌드를 피한다. 안 바뀐 잡은 skip 되고 ci-success가 skip을 통과로 집계하므로
   # required check는 항상 만족된다.
   changes:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
     runs-on: [self-hosted, Linux, ARM64]
     outputs:
       server: ${{ steps.filter.outputs.server }}
@@ -72,7 +78,7 @@ jobs:
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -104,7 +110,7 @@ jobs:
   # Package.swift 가 아직 없으면 build를 건너뛴다(잡 성공).
   server:
     needs: changes
-    if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     container: swift:6.1
     # DB 통합 테스트(10개 파일 — append-only 감사 불변성 등 이 제품 핵심 보안 보증 포함)가
@@ -220,7 +226,7 @@ jobs:
   # web(Next.js). web/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   web:
     needs: changes
-    if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -277,7 +283,7 @@ jobs:
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   mcp:
     needs: changes
-    if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -312,7 +318,7 @@ jobs:
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
   docker-build:
     needs: changes
-    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7

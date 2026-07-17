@@ -22,6 +22,22 @@ docker build -f infra/docker/runner.Dockerfile -t "${IMAGE_TAG}" .
 echo "[2/4] 등록 토큰 발급..."
 RUNNER_TOKEN="$(gh api -X POST "repos/${GH_OWNER}/${GH_REPO}/actions/runners/registration-token" --jq .token)"
 
+# 토큰을 컨테이너 환경변수(-e)로 넣지 않는다(Codex 지적) — docker socket 접근권이 있는
+# *모든* 프로세스(마운트된 소켓을 통해 같은 저장소 PR의 job 코드도 포함)가
+# `docker inspect swiftregistry-runner`로 컨테이너 설정(Config.Env)을 그대로 읽어
+# ~1시간 유효한 등록 토큰을 훔쳐 위장 러너를 등록할 수 있었다. 대신 임시 **디렉터리**를
+# 만들어 그 안에 토큰 파일을 넣고 디렉터리째 바인드 마운트한다 — docker inspect는 마운트
+# "경로"만 보여줄 뿐 파일 "내용"은 노출하지 않는다. entrypoint가 등록 완료 직후 이 파일을
+# 삭제한다(호스트 원본도 함께 삭제됨 — bind mount는 동일 inode). **개별 파일을 직접
+# 마운트하면 안 된다** — 그 파일 자체가 마운트 포인트가 되어 컨테이너 내부에서
+# unlink하면 "Device or resource busy"로 거부된다(실측 확인) — 디렉터리를 마운트하고
+# 그 안의 파일을 지우면 마운트 포인트(디렉터리)는 그대로 두고 안의 일반 파일만 정상
+# 삭제된다.
+TOKEN_DIR="$(mktemp -d)"
+chmod 700 "${TOKEN_DIR}"
+printf '%s' "${RUNNER_TOKEN}" > "${TOKEN_DIR}/token"
+chmod 600 "${TOKEN_DIR}/token"
+
 DOCKER_SOCK_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}' | sed 's#^unix://##')"
 
 # 러너가 job/service 컨테이너를 띄울 때(container:/services:) 실제 docker 데몬(호스트)에게
@@ -45,9 +61,10 @@ docker run -d \
   --restart unless-stopped \
   -v "${DOCKER_SOCK_HOST}:/var/run/docker.sock" \
   -v "${RUNNER_HOME_DIR}:${RUNNER_HOME_DIR}" \
+  -v "${TOKEN_DIR}:/home/runner/.token-secret" \
   -e GH_OWNER="${GH_OWNER}" \
   -e GH_REPO="${GH_REPO}" \
-  -e RUNNER_TOKEN="${RUNNER_TOKEN}" \
+  -e RUNNER_TOKEN_FILE=/home/runner/.token-secret/token \
   -e RUNNER_NAME="${RUNNER_NAME}" \
   -e RUNNER_HOME="${RUNNER_HOME_DIR}" \
   "${IMAGE_TAG}"
