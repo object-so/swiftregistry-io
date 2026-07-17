@@ -256,7 +256,7 @@ jobs:
           # playwright.config.ts의 mock-api-server 포트(E2E_API_PORT 기본 3101)와 일치해야 한다.
           API_INTERNAL_URL: "http://127.0.0.1:3101"
         run: |
-          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web install --frozen-lockfile --ignore-scripts
           pnpm --dir web run --if-present lint
           pnpm --dir web run build
           pnpm --dir web run --if-present test
@@ -303,7 +303,7 @@ jobs:
       - name: Install, lint, build, test
         if: steps.detect.outputs.exists == 'true'
         run: |
-          pnpm --dir mcp install --frozen-lockfile
+          pnpm --dir mcp install --frozen-lockfile --ignore-scripts
           pnpm --dir mcp run --if-present lint
           pnpm --dir mcp run build
           pnpm --dir mcp run --if-present test

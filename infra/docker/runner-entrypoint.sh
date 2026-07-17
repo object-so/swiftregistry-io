@@ -27,10 +27,17 @@ if [ ! -x "${RUNNER_HOME}/config.sh" ]; then
 fi
 cd "${RUNNER_HOME}"
 
+# 등록 해제(cleanup)용으로 토큰을 셸 지역 변수에 별도 보관한다(export 안 함 → 자식
+# 프로세스에 상속 안 됨). run_and_wait()가 job을 띄우기 직전에 원본 RUNNER_TOKEN 환경
+# 변수는 unset한다(Codex 지적) — 그러지 않으면 같은 저장소의(Dependabot 포함) 어떤
+# job 스텝이든 이 프로세스의 상속된 환경변수를 읽어 등록 토큰(~1시간 유효)을 훔쳐
+# 자기 러너를 위장 등록할 수 있다. 재등록이 필요해지면(폴백) REMOVAL_TOKEN에서 복원한다.
+REMOVAL_TOKEN="${RUNNER_TOKEN}"
+
 register() {
   ./config.sh --unattended \
     --url "https://github.com/${GH_OWNER}/${GH_REPO}" \
-    --token "${RUNNER_TOKEN}" \
+    --token "${REMOVAL_TOKEN}" \
     --name "${RUNNER_NAME}" \
     --replace \
     ${RUNNER_LABELS:+--labels "${RUNNER_LABELS}"}
@@ -40,11 +47,12 @@ SHUTTING_DOWN=0
 cleanup() {
   SHUTTING_DOWN=1
   echo "종료 신호 수신 — 러너 등록 해제 중..."
-  ./config.sh remove --token "${RUNNER_TOKEN}" || true
+  ./config.sh remove --token "${REMOVAL_TOKEN}" || true
 }
 trap cleanup TERM INT
 
 run_and_wait() {
+  unset RUNNER_TOKEN
   ./run.sh &
   wait $!
 }
