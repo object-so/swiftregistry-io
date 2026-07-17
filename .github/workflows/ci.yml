@@ -138,10 +138,14 @@ jobs:
         with:
           path: server/.build
           # Package.resolved + 소스 해시로 키. 소스만 바뀌면 restore-keys로 의존성 컴파일 결과를 복원해 증분 빌드.
-          key: swift6-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-${{ hashFiles('server/Sources/**', 'server/Tests/**') }}
+          # runner.arch도 키에 포함한다 — self-hosted 전환(#293) 전 GitHub-hosted(X64)에서
+          # 쌓인 캐시를 ARM64 러너가 restore-keys로 그대로 복원해 "no such module 'NIOCore'"류
+          # exec-format/모듈 불일치 실패를 반복 유발했다(같은 지점 2회 재현, §3-규율 2로
+          # 원인 규명 — 실측: run 29554307072/29555437363 둘 다 swift6-Linux-* 캐시 히트).
+          key: swift6-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/Package.resolved') }}-${{ hashFiles('server/Sources/**', 'server/Tests/**') }}
           restore-keys: |
-            swift6-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-
-            swift6-${{ runner.os }}-
+            swift6-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/Package.resolved') }}-
+            swift6-${{ runner.os }}-${{ runner.arch }}-
       # MinIO는 service container로 못 쓴다 — 표준 minio/minio 이미지의 CMD가 인자 없는 `minio`뿐이라
       # `server /data`를 넘겨야 하는데 GitHub Actions service container는 command override를 지원하지
       # 않는다(#268). bitnami/minio 등 대안 이미지도 Docker Hub에서 이미 제거됨(실증 확인). 대신 이
