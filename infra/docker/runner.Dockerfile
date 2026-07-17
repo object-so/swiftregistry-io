@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+# jaemyeong/swiftregistry-io 전용 self-hosted GitHub Actions 러너.
+# GitHub-hosted 러너가 계정 빌링/스펜딩 리밋으로 막혀(2026-07-16) 대체로 도입한다.
+#
+# Linux 컨테이너로 띄우는 이유: ci.yml의 server job이 `container: swift:6.1` +
+# `services: postgres/redis/minio`를 쓰는데, GitHub Actions의 job container/service
+# container는 Linux 러너에서만 동작한다(macOS/Windows 러너 미지원). 이 Mac은 arm64라
+# 호스트 네이티브로 러너를 띄우면 macOS가 되어 그 잡을 못 돌린다 — 그래서 러너 프로세스
+# 자체를 Linux 컨테이너 안에서 실행하고, 호스트 Docker 소켓을 마운트해 컨테이너 안에서
+# 다시 컨테이너(container:/services:/docker build)를 띄울 수 있게 한다.
+#
+# 서드파티 러너 이미지(myoung34/github-runner 등) 대신 GitHub 공식 릴리스 tarball만 쓴다
+# — 이 저장소는 보안 제품이라 공급망 신뢰 표면을 늘리지 않는다(체크섬 검증 포함).
+FROM ubuntu:24.04
+
+ARG RUNNER_VERSION=2.335.1
+ARG RUNNER_ARCH=arm64
+ARG RUNNER_SHA256=6d1e85bfd1a506a8b17c1f1b9b57dba458ffed90898799aaa9f599520b0d9207
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl ca-certificates tar gzip jq git sudo docker.io \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -s /bin/bash runner \
+    && usermod -aG docker runner \
+    # 호스트(Docker Desktop) 쪽 docker.sock은 컨테이너 안에서 group=root(GID 0)로 보인다
+    # (로컬 `docker` 그룹 GID와 다름) — root 그룹에도 넣어야 실제로 소켓에 접근 가능하다.
+    && usermod -aG root runner
+
+WORKDIR /home/runner/actions-runner
+
+RUN curl -fsSL -o runner.tar.gz \
+        "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${RUNNER_ARCH}-${RUNNER_VERSION}.tar.gz" \
+    && echo "${RUNNER_SHA256}  runner.tar.gz" | sha256sum -c - \
+    && tar xzf runner.tar.gz \
+    && rm runner.tar.gz \
+    && ./bin/installdependencies.sh \
+    && chown -R runner:runner /home/runner
+
+USER runner
+
+COPY --chown=runner:runner infra/docker/runner-entrypoint.sh /home/runner/entrypoint.sh
+
+ENTRYPOINT ["/home/runner/entrypoint.sh"]

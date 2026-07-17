@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# jaemyeong/swiftregistry-io 전용 self-hosted 러너를 (재)기동한다.
+#
+# 등록 토큰은 매 실행 시 `gh api`(이미 인증된 로컬 gh CLI)로 새로 발급한다 — 장기
+# PAT/크리덴셜을 컨테이너나 파일에 저장하지 않는다(등록 토큰은 ~1시간 후 만료, 러너
+# 등록·해제에만 쓰이고 저장소 쓰기 권한은 없다). 이미 같은 이름의 러너가 등록돼 있으면
+# --replace 로 대체 등록된다(runner-entrypoint.sh).
+#
+# 사용법: infra/docker/runner-start.sh
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+GH_OWNER="jaemyeong"
+GH_REPO="swiftregistry-io"
+RUNNER_NAME="${RUNNER_NAME:-swiftregistry-runner-1}"
+IMAGE_TAG="swiftregistry-runner:latest"
+CONTAINER_NAME="swiftregistry-runner"
+
+echo "[1/4] 이미지 빌드..."
+docker build -f infra/docker/runner.Dockerfile -t "${IMAGE_TAG}" .
+
+echo "[2/4] 등록 토큰 발급..."
+RUNNER_TOKEN="$(gh api -X POST "repos/${GH_OWNER}/${GH_REPO}/actions/runners/registration-token" --jq .token)"
+
+DOCKER_SOCK_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}' | sed 's#^unix://##')"
+
+echo "[3/4] 기존 컨테이너 정리(있으면)..."
+docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+
+echo "[4/4] 러너 컨테이너 기동..."
+docker run -d \
+  --name "${CONTAINER_NAME}" \
+  --restart unless-stopped \
+  -v "${DOCKER_SOCK_HOST}:/var/run/docker.sock" \
+  -e GH_OWNER="${GH_OWNER}" \
+  -e GH_REPO="${GH_REPO}" \
+  -e RUNNER_TOKEN="${RUNNER_TOKEN}" \
+  -e RUNNER_NAME="${RUNNER_NAME}" \
+  "${IMAGE_TAG}"
+
+echo "기동 완료. 상태 확인: docker logs -f ${CONTAINER_NAME}"
+echo "GitHub 등록 확인: gh api repos/${GH_OWNER}/${GH_REPO}/actions/runners --jq '.runners[] | {name, status, labels: [.labels[].name]}'"

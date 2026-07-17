@@ -14,8 +14,10 @@ permissions:
 jobs:
   release:
     # tag ref 에서만 실행한다(브랜치에서의 수동 실행 차단). 엄격 SemVer 및 main 포함 검증은 아래 스텝에서 강제한다.
+    # (self-hosted 전환 — #293. 릴리스는 태그 push/수동 실행에서만 트리거되고 fork PR과
+    # 무관해 fork 가드는 불필요.)
     if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
         with:
