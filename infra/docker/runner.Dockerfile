@@ -35,7 +35,12 @@ RUN useradd -m -s /bin/bash runner \
     && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
     && chmod 0440 /etc/sudoers.d/runner
 
-WORKDIR /home/runner/actions-runner
+# 러너 tarball은 이미지 레이어 안의 "시드" 경로(/opt/runner-seed)에 둔다 — 실제 실행은
+# 컨테이너 기동 시 RUNNER_HOME(호스트 실경로와 동일한 문자열)으로 복사한 뒤 거기서
+# 이뤄진다(엔트리포인트 참고). container:/services: job이 뜰 때 러너가 자기 설치
+# 디렉터리(externals 등)까지 호스트 docker 데몬에 마운트 요청하므로, _work뿐 아니라
+# 러너 홈 전체가 데몬이 실재를 아는 경로여야 한다("mounts denied" 재발 방지).
+WORKDIR /opt/runner-seed
 
 RUN curl -fsSL -o runner.tar.gz \
         "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${RUNNER_ARCH}-${RUNNER_VERSION}.tar.gz" \
@@ -43,7 +48,7 @@ RUN curl -fsSL -o runner.tar.gz \
     && tar xzf runner.tar.gz \
     && rm runner.tar.gz \
     && ./bin/installdependencies.sh \
-    && chown -R runner:runner /home/runner
+    && chown -R runner:runner /opt/runner-seed /home/runner
 
 USER runner
 

@@ -10,23 +10,27 @@ set -euo pipefail
 : "${GH_REPO:?GH_REPO 필요}"
 : "${RUNNER_TOKEN:?RUNNER_TOKEN 필요 — gh api -X POST repos/\$GH_OWNER/\$GH_REPO/actions/runners/registration-token --jq .token 로 발급}"
 
-: "${RUNNER_WORK_DIR:?RUNNER_WORK_DIR 필요 — 호스트의 실제 절대경로여야 한다(DooD 경로 일치용, runner-start.sh 참고)}"
+: "${RUNNER_HOME:?RUNNER_HOME 필요 — 호스트의 실제 절대경로여야 한다(DooD 경로 일치용, runner-start.sh 참고)}"
 
 RUNNER_NAME="${RUNNER_NAME:-$(hostname)}"
 RUNNER_LABELS="${RUNNER_LABELS:-}"
 
-cd /home/runner/actions-runner
+# 러너 설치 전체(externals/bin/_work 등)를 컨테이너 내부 전용 경로(/home/runner/...)가
+# 아니라 호스트의 실제 절대경로(RUNNER_HOME, runner-start.sh가 동일 문자열로 바인드
+# 마운트해 둔다) 아래서 돌린다 — container:/services: job이 뜰 때 러너가 자기 설치
+# 디렉터리(externals 등)까지 포함해 호스트 docker 데몬에 마운트을 요청하는데, 그 경로
+# 문자열이 데몬(=호스트) 입장에서 실재해야 "mounts denied"가 안 난다. 시드(이미지에
+# 미리 풀어둔 원본)를 최초 1회만 복사한다(이후 재기동은 이미 있으므로 skip).
+if [ ! -x "${RUNNER_HOME}/config.sh" ]; then
+  mkdir -p "${RUNNER_HOME}"
+  cp -a /opt/runner-seed/. "${RUNNER_HOME}/"
+fi
+cd "${RUNNER_HOME}"
 
-# --work에 컨테이너 내부 상대경로(_work) 대신 호스트의 실제 절대경로 문자열을 그대로
-# 쓴다 — job이 container:/services:를 쓸 때 러너가 "이 경로를 마운트해줘"라고 요청하는
-# 대상은 우리 컨테이너가 아니라 호스트 docker 데몬이므로, 데몬이 실제로 아는 경로여야
-# "mounts denied"가 안 난다(runner-start.sh가 이 경로를 호스트에도 동일 문자열로
-# 바인드 마운트해 둔다).
 ./config.sh --unattended \
   --url "https://github.com/${GH_OWNER}/${GH_REPO}" \
   --token "${RUNNER_TOKEN}" \
   --name "${RUNNER_NAME}" \
-  --work "${RUNNER_WORK_DIR}" \
   --replace \
   ${RUNNER_LABELS:+--labels "${RUNNER_LABELS}"}
 
