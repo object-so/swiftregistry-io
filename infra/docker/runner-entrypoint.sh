@@ -62,7 +62,16 @@ if [ -f "${RUNNER_HOME}/.runner" ]; then
   if ! run_and_wait && [ "${SHUTTING_DOWN}" != "1" ]; then
     echo "기존 등록이 유효하지 않은 것으로 보임(GitHub 쪽에서 삭제됐을 수 있음) — 재등록 후 재시도."
     rm -f "${RUNNER_HOME}/.runner"
-    register
+    # 이 폴백에 도달했다는 것 자체가 러너가 오래 오프라인이었다는 신호라, 컨테이너
+    # 시작 시 주입된 RUNNER_TOKEN(등록 토큰, ~1시간 유효)도 이미 만료됐을 가능성이
+    # 높다(Codex 지적) — 컨테이너 내부에서 스스로 새 토큰을 발급하려면 장기 크리덴셜을
+    # 넣어야 하는데, 그건 "장기 크리덴셜을 이미지/컨테이너에 안 굽는다"는 원칙과
+    # 충돌한다. 대신 재등록이 실패하면(십중팔구 만료된 토큰 때문) 무한 재시작 루프로
+    # 조용히 빠지는 대신 사람이 알아챌 명확한 안내를 남기고 종료한다.
+    if ! register; then
+      echo "::error::재등록 실패 — 등록 토큰이 만료됐을 가능성이 높습니다. 호스트에서 infra/docker/runner-start.sh를 다시 실행해 새 토큰으로 재기동하세요."
+      exit 1
+    fi
     run_and_wait
   fi
 else
