@@ -150,7 +150,7 @@ flowchart TD
   ```bash
   gh api repos/{owner}/{repo}/issues/<n>/comments -f body="@codex review"
   ```
-- **유한한 grace window(예: 최대 ~8분)만** Codex 리뷰를 기다립니다. 그 안에 actionable 코멘트가 오면
+- **유한한 grace window(예: 최대 ~15분)만** Codex 리뷰를 기다립니다. 그 안에 actionable 코멘트가 오면
   fix 커밋을 push하고 스레드에 답/`resolve` 한 뒤 `@codex review`로 재트리거합니다(역시 유한 대기).
   피드백은 판단을 가지고 적용합니다(따르기 전에 검증, 틀린 제안은 스레드에서 반론).
   ```bash
@@ -164,7 +164,7 @@ flowchart TD
 - **머지 게이트 = 세 조건 모두 충족**:
   1. `ci-success` 가 green,
   2. **Codex가 이 PR을 실제로 리뷰했고, 최신 변경에 대해 기회를 가짐** — Codex 리뷰 객체가 PR에 1개
-     이상 존재하고(리뷰가 실제로 발생), 마지막 push/`@codex review` 이후 **settle window(~6–8분)** 동안
+     이상 존재하고(리뷰가 실제로 발생), 마지막 push/`@codex review` 이후 **settle window(~10–15분+)** 동안
      새 actionable 코멘트가 오지 않음. (Codex의 재리뷰 신호 — 최신 head 리뷰 객체 / 👍 / 재앵커링 — 는
      불안정하므로 "정확히 최신 head SHA의 리뷰 객체"를 요구하지 않는다. 그 요구는 무한 대기를 유발한다.
      대신 "리뷰가 발생했다 + settle window 동안 무지적"으로 판정하고, head 리뷰/👍가 잡히면 더 빨리 통과한다.)
@@ -186,7 +186,7 @@ flowchart TD
   #   HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
   #   gh api --paginate --slurp .../pulls/<n>/reviews --jq "[.[][]|select(.commit_id==\"$HEAD\" and (.user.login|test(\"codex\";\"i\")))]|length"
   #   gh api .../issues/comments/$CID/reactions --jq '[.[]|select(.content=="+1" and (.user.login|test("codex";"i")))]|length'
-  # settle window: 위 즉시신호가 없으면, 마지막 push/@codex review 이후 ~6–8분 동안 새 actionable 코멘트가
+  # settle window: 위 즉시신호가 없으면, 마지막 push/@codex review 이후 ~10–15분+ 동안 새 actionable 코멘트가
   # 없을 때 (2) 충족으로 본다. window 동안 actionable이 오면 (3)에서 반영하고 window를 리셋한다.
 
   # (3) reviewThreads GraphQL로 미해결(actionable) Codex 스레드 == 0 확인 후:
@@ -198,6 +198,27 @@ flowchart TD
 - PR을 닫으면 (`Closes #` 를 통해) 그 이슈도 닫힙니다. 페이즈 epic 체크리스트를 갱신하세요.
   페이즈의 수용 기준이 모두 충족되면 페이즈 epic에 증거를 코멘트하고, 마일스톤을 닫고,
   **GitHub Release**를 만듭니다([Releases](#releases) 참고).
+
+### 8. 정기 폴러 (2-Cron) — 세션 간 자율 유지
+
+턴이 끊기는 경우(rate limit·컨텍스트 한도·세션 종료)를 대비해, 자율 루프 진입 시 두 개의
+Cron을 자기 프로비저닝합니다(재사용 워크플로 문서 §6 기반, 이 프로젝트에서 실제 운용 중):
+
+- **RETRY**(`[AUTONOMOUS_DEV_RETRY_V1]`, 10분 상시) — 상태 복원 + 사용량 스냅샷 + 정체
+  재개 + main CI 건강성 + 60분 주기 전체 리포트 + 크론 자체 조정(열린 PR ↔ PR_GATE 존재
+  대조). 게이트 판정·머지는 하지 않습니다(읽기·리포트만).
+- **PR_GATE**(`[AUTONOMOUS_DEV_PR_GATE_V1]`, 열린 자기 PR이 있을 때만, 10분 오프셋) —
+  머지 게이트 폴링·판정·머지를 **독점**합니다. 열린 자기 PR이 0이 되면 자기 삭제.
+
+두 Cron은 서로 다른 분 오프셋(RETRY `3,13,23,33,43,53` / PR_GATE `8,18,28,38,48,58`)으로
+같은 틱 충돌을 피합니다. `CronList`로 존재를 확인하고, 없으면 `CronCreate`로 생성하세요.
+
+**사용량 페이싱**: 5시간 세션 사용량(`Session`)으로 신규 작업 착수를 조절합니다
+(🟢<70% 평소 진행 / 🟡70–85% 신규 대형 작업 착수 금지 / 🟠85–95% 다음 안전 지점에서 신규
+sub-issue 착수 중단 / 🔴≥95% 즉시 클린 pause + 진행 원장에 `paused_reason: usage` 기록).
+7일 사용량(`max(Weekly, Fable)`)이 95% 이상이면 별도 하드플로어로 동일하게 클린 pause합니다.
+pause 시 RETRY는 살려둬 임계 아래로 내려가거나 윈도우가 리셋되면 자동 재개합니다(사용자
+개입 불필요) — 이는 사용자가 명시 요청한 `paused`(§5.6류)와는 다른 상태입니다.
 
 ### If interrupted — 중단 시 재개
 
@@ -244,6 +265,22 @@ skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift
 
 `main` 브랜치 보호: `ci-success` 요구, PR 필수, 필수 승인 수 = 0(완전 자율 하에 에이전트가
 self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
+
+### 러너: self-hosted (2026-07-17부터, #293)
+
+GitHub-hosted 러너가 계정 빌링/스펜딩 리밋 소진으로 CI를 돌릴 수 없게 되어(2026-07-16),
+모든 job의 `runs-on`을 이 저장소 전용 self-hosted 러너(`[self-hosted, Linux, ARM64]`)로
+전환했다. 구성은 `infra/docker/runner.Dockerfile`(GitHub 공식 러너 tarball만 사용, 체크섬
+검증)·`runner-entrypoint.sh`(단기 등록 토큰만 사용)·`runner-start.sh`(로컬 `gh api`로
+등록 토큰 발급 후 컨테이너 기동)를 참고. `container:`/`services:`가 Linux 러너에서만
+동작해 macOS 네이티브 대신 Linux 컨테이너로 감쌌고, 호스트 Docker 소켓을 마운트해 job
+컨테이너(`docker build`, `container: swift:6.1` 등)를 띄운다.
+
+**주의 — 이 프로젝트는 일반적인 조직×가시성 러너 라우팅 규칙의 명시적 예외다.**
+`object-so` 조직 소속이 아닌 개인 계정(`jaemyeong`) 저장소는 통상 GitHub-hosted가
+기본값이지만, 이 저장소는 빌링 차단으로 인해 **당분간 self-hosted를 강제**한다(빌링
+정상화되면 `runs-on: ubuntu-latest`로 되돌릴 수 있음). CI는 이제 이 Mac이 켜져 있고
+러너 컨테이너가 떠 있을 때만 동작한다(꺼지면 job이 큐잉).
 
 ---
 
