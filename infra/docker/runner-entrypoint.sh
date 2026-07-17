@@ -35,8 +35,16 @@ cd "${RUNNER_HOME}"
 # 됨)에 보관하고, 파일 자체는 즉시 삭제한다 — docker inspect가 보여줄 수 있는 건
 # 마운트 "경로"뿐이니, 내용을 읽자마자 지우면 그 이후엔 아무도 못 읽는다. 재등록이
 # 필요해지면(폴백) 이 REMOVAL_TOKEN에서 재사용한다.
-REMOVAL_TOKEN="$(cat "${RUNNER_TOKEN_FILE}")"
-rm -f "${RUNNER_TOKEN_FILE}"
+# **파일이 없으면 조용히 건너뛴다(Codex 지적)** — 최초 등록 성공 시 이 파일을 곧바로
+# 지우는데, `--restart unless-stopped` 컨테이너가 호스트 재부팅 등으로 나중에 자동
+# 재시작되면(= runner-start.sh를 다시 실행한 게 아님) 이 파일이 이미 없다. 무조건
+# cat하면 여기서 바로 죽어, 아래 ".runner 존재 → 토큰 없이 재개" 분기에 도달하지도
+# 못하고 3라운드에서 만든 재시작 복원력이 무력화된다.
+REMOVAL_TOKEN=""
+if [ -f "${RUNNER_TOKEN_FILE}" ]; then
+  REMOVAL_TOKEN="$(cat "${RUNNER_TOKEN_FILE}")"
+  rm -f "${RUNNER_TOKEN_FILE}"
+fi
 
 register() {
   ./config.sh --unattended \
@@ -47,17 +55,47 @@ register() {
     ${RUNNER_LABELS:+--labels "${RUNNER_LABELS}"}
 }
 
+# `docker restart`/호스트 재부팅으로 컨테이너가 멈출 때도 SIGTERM이 온다 — 이전엔
+# 여기서 매번 `config.sh remove`로 실제 등록을 해제해 로컬 .runner/.credentials까지
+# 지워버렸다(실측 확인: docker restart 직후 재시작 시나리오가 "이미 등록됨" 분기를
+# 못 타고 빈 REMOVAL_TOKEN으로 register()가 실패). `--restart unless-stopped`(일시
+# 재시작 의도)와 "종료 시 등록 해제"(영구 제거 의도)는 근본적으로 충돌하고, 스크립트
+# 입장에서 SIGTERM만으로는 이 둘을 구분할 수 없다 — 그래서 자동 등록 해제 자체를
+# 하지 않는다. 컨테이너가 재시작되면 로컬 설정이 그대로 남아있어 재등록 없이 재개되고
+# (위 .runner 분기), 정말로 완전히 안 쓰게 되면 GitHub가 14일 후 자동 정리한다(Codex
+# 3라운드 지적과 동일 메커니즘 — 여기선 그걸 역이용해 안전망으로 삼는다).
+#
+# docker는 SIGTERM을 컨테이너의 PID 1(이 스크립트)에만 보내고, 자식 프로세스(run.sh)에는
+# 자동으로 전달하지 않는다 — 트랩에서 명시적으로 run.sh에 SIGTERM을 넘겨줘야 Runner.Listener가
+# GitHub 쪽 세션을 정리하기 시작한다. bash의 `wait`는 트랩된 신호를 받으면 자식 종료를
+# 기다리지 않고 즉시 반환하므로(실측: 트랩 직후 wait가 143으로 즉시 리턴) kill -TERM만 보내고
+# 기다리지 않으면 run.sh가 세션 정리를 끝내기도 전에 PID 네임스페이스 종료로 함께 죽어버린다
+# — 이러면 "A session for this runner already exists" 충돌이 GitHub 쪽 자연 타임아웃까지
+# (수분) 반복된다(수정 전 실측: docker restart 후 재접속까지 ~4분). 아래처럼 kill -TERM 이후
+# 자식이 실제로 죽을 때까지 별도 루프로 기다리면 run.sh가 세션을 정리할 시간을 벌어, 재시작
+# 직후 짧은(수십 초) "Conflict, retrying" 트랜지언트 후 자체 재접속 로직으로 빠르게 정착한다
+# (수정 후 실측: ~30초). **단, job 실행 중에 재시작되면 그 job은 docker의 grace period(기본
+# 10초) 만료 시 SIGKILL로 그대로 중단된다** — 이 대기 루프가 구제하는 건 idle 상태뿐이다.
 SHUTTING_DOWN=0
+RUN_PID=""
 cleanup() {
   SHUTTING_DOWN=1
-  echo "종료 신호 수신 — 러너 등록 해제 중..."
-  ./config.sh remove --token "${REMOVAL_TOKEN}" || true
+  if [ -n "${RUN_PID}" ]; then
+    kill -TERM "${RUN_PID}" 2>/dev/null || true
+  fi
 }
 trap cleanup TERM INT
 
 run_and_wait() {
   ./run.sh &
-  wait $!
+  RUN_PID=$!
+  wait "${RUN_PID}" 2>/dev/null
+  local status=$?
+  while kill -0 "${RUN_PID}" 2>/dev/null; do
+    wait "${RUN_PID}" 2>/dev/null
+    status=$?
+  done
+  return "${status}"
 }
 
 # 이미 등록된 러너(.runner 파일 존재)면 재등록하지 않는다(Codex 지적) — 등록 토큰은
