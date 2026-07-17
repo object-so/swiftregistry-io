@@ -27,27 +27,45 @@ if [ ! -x "${RUNNER_HOME}/config.sh" ]; then
 fi
 cd "${RUNNER_HOME}"
 
-# 이미 등록된 러너(.runner 파일 존재)면 재등록하지 않는다(Codex 지적) — 등록 토큰은
-# ~1시간 후 만료되는데, `--restart unless-stopped`인 컨테이너가 호스트 재부팅 등으로
-# 한참 뒤 자동 재시작되면 이 스크립트를 다시 실행한 게 아니라서 만료된 토큰 그대로
-# config.sh를 또 돌리게 된다 — 그러면 재등록이 실패해 CI가 계속 오프라인으로 남는다.
-# 최초 1회만 등록하고, 그 다음 재기동부터는 이미 있는 설정으로 바로 run.sh를 돌린다.
-if [ -f "${RUNNER_HOME}/.runner" ]; then
-  echo "이미 등록된 러너 설정 발견 — 재등록 없이 재개."
-else
+register() {
   ./config.sh --unattended \
     --url "https://github.com/${GH_OWNER}/${GH_REPO}" \
     --token "${RUNNER_TOKEN}" \
     --name "${RUNNER_NAME}" \
     --replace \
     ${RUNNER_LABELS:+--labels "${RUNNER_LABELS}"}
-fi
+}
 
+SHUTTING_DOWN=0
 cleanup() {
+  SHUTTING_DOWN=1
   echo "종료 신호 수신 — 러너 등록 해제 중..."
   ./config.sh remove --token "${RUNNER_TOKEN}" || true
 }
 trap cleanup TERM INT
 
-./run.sh &
-wait $!
+run_and_wait() {
+  ./run.sh &
+  wait $!
+}
+
+# 이미 등록된 러너(.runner 파일 존재)면 재등록하지 않는다(Codex 지적) — 등록 토큰은
+# ~1시간 후 만료되는데, `--restart unless-stopped`인 컨테이너가 호스트 재부팅 등으로
+# 한참 뒤 자동 재시작되면 이 스크립트를 다시 실행한 게 아니라서 만료된 토큰 그대로
+# config.sh를 또 돌리게 된다 — 그러면 재등록이 실패해 CI가 계속 오프라인으로 남는다.
+if [ -f "${RUNNER_HOME}/.runner" ]; then
+  echo "이미 등록된 러너 설정 발견 — 재등록 없이 재개 시도."
+  # 단, GitHub는 14일 이상 오프라인인 러너를 서버 쪽에서 자동 삭제한다(Codex 지적) —
+  # 그러면 로컬 .runner는 남아있어도 run.sh가 즉시 에러로 종료된다. 정상 종료 신호(위
+  # cleanup)로 인한 종료가 아닌데 run.sh가 실패하면, 삭제된 등록으로 판단해 재등록 후
+  # 다시 시도한다(무한 재시도 방지를 위해 이 폴백은 1회만).
+  if ! run_and_wait && [ "${SHUTTING_DOWN}" != "1" ]; then
+    echo "기존 등록이 유효하지 않은 것으로 보임(GitHub 쪽에서 삭제됐을 수 있음) — 재등록 후 재시도."
+    rm -f "${RUNNER_HOME}/.runner"
+    register
+    run_and_wait
+  fi
+else
+  register
+  run_and_wait
+fi
