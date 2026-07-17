@@ -27,12 +27,21 @@ if [ ! -x "${RUNNER_HOME}/config.sh" ]; then
 fi
 cd "${RUNNER_HOME}"
 
-./config.sh --unattended \
-  --url "https://github.com/${GH_OWNER}/${GH_REPO}" \
-  --token "${RUNNER_TOKEN}" \
-  --name "${RUNNER_NAME}" \
-  --replace \
-  ${RUNNER_LABELS:+--labels "${RUNNER_LABELS}"}
+# 이미 등록된 러너(.runner 파일 존재)면 재등록하지 않는다(Codex 지적) — 등록 토큰은
+# ~1시간 후 만료되는데, `--restart unless-stopped`인 컨테이너가 호스트 재부팅 등으로
+# 한참 뒤 자동 재시작되면 이 스크립트를 다시 실행한 게 아니라서 만료된 토큰 그대로
+# config.sh를 또 돌리게 된다 — 그러면 재등록이 실패해 CI가 계속 오프라인으로 남는다.
+# 최초 1회만 등록하고, 그 다음 재기동부터는 이미 있는 설정으로 바로 run.sh를 돌린다.
+if [ -f "${RUNNER_HOME}/.runner" ]; then
+  echo "이미 등록된 러너 설정 발견 — 재등록 없이 재개."
+else
+  ./config.sh --unattended \
+    --url "https://github.com/${GH_OWNER}/${GH_REPO}" \
+    --token "${RUNNER_TOKEN}" \
+    --name "${RUNNER_NAME}" \
+    --replace \
+    ${RUNNER_LABELS:+--labels "${RUNNER_LABELS}"}
+fi
 
 cleanup() {
   echo "종료 신호 수신 — 러너 등록 해제 중..."
