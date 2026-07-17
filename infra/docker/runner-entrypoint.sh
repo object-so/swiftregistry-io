@@ -10,16 +10,23 @@ set -euo pipefail
 : "${GH_REPO:?GH_REPO 필요}"
 : "${RUNNER_TOKEN:?RUNNER_TOKEN 필요 — gh api -X POST repos/\$GH_OWNER/\$GH_REPO/actions/runners/registration-token --jq .token 로 발급}"
 
+: "${RUNNER_WORK_DIR:?RUNNER_WORK_DIR 필요 — 호스트의 실제 절대경로여야 한다(DooD 경로 일치용, runner-start.sh 참고)}"
+
 RUNNER_NAME="${RUNNER_NAME:-$(hostname)}"
 RUNNER_LABELS="${RUNNER_LABELS:-}"
 
 cd /home/runner/actions-runner
 
+# --work에 컨테이너 내부 상대경로(_work) 대신 호스트의 실제 절대경로 문자열을 그대로
+# 쓴다 — job이 container:/services:를 쓸 때 러너가 "이 경로를 마운트해줘"라고 요청하는
+# 대상은 우리 컨테이너가 아니라 호스트 docker 데몬이므로, 데몬이 실제로 아는 경로여야
+# "mounts denied"가 안 난다(runner-start.sh가 이 경로를 호스트에도 동일 문자열로
+# 바인드 마운트해 둔다).
 ./config.sh --unattended \
   --url "https://github.com/${GH_OWNER}/${GH_REPO}" \
   --token "${RUNNER_TOKEN}" \
   --name "${RUNNER_NAME}" \
-  --work _work \
+  --work "${RUNNER_WORK_DIR}" \
   --replace \
   ${RUNNER_LABELS:+--labels "${RUNNER_LABELS}"}
 

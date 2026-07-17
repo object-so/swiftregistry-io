@@ -27,7 +27,13 @@ RUN useradd -m -s /bin/bash runner \
     && usermod -aG docker runner \
     # 호스트(Docker Desktop) 쪽 docker.sock은 컨테이너 안에서 group=root(GID 0)로 보인다
     # (로컬 `docker` 그룹 GID와 다름) — root 그룹에도 넣어야 실제로 소켓에 접근 가능하다.
-    && usermod -aG root runner
+    && usermod -aG root runner \
+    # GitHub-hosted 러너와 동일하게 runner 계정에 passwordless sudo를 준다 —
+    # `playwright install --with-deps`류 스텝이 비대화식으로 apt 설치를 하려면 필요하다
+    # (GitHub 공식 러너 이미지의 기본 동작과 동일한 모델; 이미 docker.sock을 마운트해
+    # 컨테이너 내부 root 권한과 동등한 능력이 있으므로 추가 공격 표면은 미미하다).
+    && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
+    && chmod 0440 /etc/sudoers.d/runner
 
 WORKDIR /home/runner/actions-runner
 
