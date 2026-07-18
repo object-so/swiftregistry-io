@@ -89,11 +89,16 @@ trap cleanup TERM INT
 run_and_wait() {
   ./run.sh &
   RUN_PID=$!
-  wait "${RUN_PID}" 2>/dev/null
-  local status=$?
+  # `wait`가 트랩된 신호로 143을 반환하면 `set -e`가 이 함수를 호출부와 무관하게
+  # 즉시 종료시켜, 아래 "자식이 실제로 죽을 때까지 대기" 루프에 도달하지 못한다
+  # (Codex 지적) — `wait ... || status=$?` 형태로 -e를 우회한다. `|| true`처럼 뒤에서
+  # 그냥 무시하면 그 compound의 exit status가 0으로 덮여 실제 wait 종료 코드를 잃는다;
+  # `|| status=$?`는 실패 시에만 우변이 실행되어 실제 코드를 그대로 담고, 우변(대입문)
+  # 자체는 항상 성공이라 전체 compound가 -e를 트리거하지 않는다.
+  local status=0
+  wait "${RUN_PID}" 2>/dev/null || status=$?
   while kill -0 "${RUN_PID}" 2>/dev/null; do
-    wait "${RUN_PID}" 2>/dev/null
-    status=$?
+    wait "${RUN_PID}" 2>/dev/null || status=$?
   done
   return "${status}"
 }

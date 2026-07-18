@@ -37,6 +37,14 @@ TOKEN_DIR="$(mktemp -d)"
 chmod 700 "${TOKEN_DIR}"
 printf '%s' "${RUNNER_TOKEN}" > "${TOKEN_DIR}/token"
 chmod 600 "${TOKEN_DIR}/token"
+# 0700/0600인데 컨테이너 안 runner 계정(UID 1001)이 읽을 수 있는 이유(Codex가 UID
+# 불일치를 우려해 지적) — Docker Desktop for Mac(이 문서화된 개발 환경)의 바인드 마운트는
+# 호스트 UID를 그대로 노출하지 않고 마운트를 요청한 컨테이너 프로세스의 UID로 소유권을
+# 매핑한다(실측 확인: `docker exec swiftregistry-runner stat`으로 이 디렉터리가 호스트
+# UID 501이 아니라 runner:runner(1001)로 보임). 네이티브 Linux Docker(원격 데몬 등)로
+# 옮기면 이 매핑이 없어 UID가 실제로 불일치할 수 있으니, 그 경우엔 재현 여부부터
+# 재확인할 것 — 여기서 world-readable로 풀면 호스트 쪽 다른 로컬 사용자에게 토큰이
+# 노출되는 더 나쁜 회귀가 된다.
 
 DOCKER_SOCK_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}' | sed 's#^unix://##')"
 

@@ -74,6 +74,7 @@ jobs:
               - 'infra/docker/runner.Dockerfile'
               - 'infra/docker/runner-entrypoint.sh'
               - 'infra/docker/runner-start.sh'
+              - '.dockerignore'
               - '.github/workflows/ci.yml'
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
