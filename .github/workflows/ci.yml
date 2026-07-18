@@ -22,7 +22,7 @@ permissions:
 # PR #294 — Dependabot npm PR은 head.repo.full_name이 이 저장소와 같아 fork 판정만으론
 # 못 거른다; --ignore-scripts를 걸어도 build/test 스텝 자체가 악성 패키지 코드를 실행할
 # 수 있음). 모든 job의 `if:`에
-# `github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')`
+# `github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')`
 # 가드를 건다(push 이벤트는 영향 없음 — job `if:`는 workflow-level env를 못 읽으므로
 # 인라인). **결과**: Dependabot PR은 ci-success가 자동 실패해 required check 미충족
 # → 자동 머지 불가, 사람이 직접 검토 후 수동 조치가 필요하다(GitHub-hosted 복구 전까지).
@@ -32,7 +32,7 @@ jobs:
   # 불필요한 풀빌드를 피한다. 안 바뀐 잡은 skip 되고 ci-success가 skip을 통과로 집계하므로
   # required check는 항상 만족된다.
   changes:
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
     runs-on: [self-hosted, Linux, ARM64]
     outputs:
       server: ${{ steps.filter.outputs.server }}
@@ -79,7 +79,7 @@ jobs:
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -111,7 +111,7 @@ jobs:
   # Package.swift 가 아직 없으면 build를 건너뛴다(잡 성공).
   server:
     needs: changes
-    if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
+    if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     container: swift:6.1
     # DB 통합 테스트(10개 파일 — append-only 감사 불변성 등 이 제품 핵심 보안 보증 포함)가
@@ -227,7 +227,7 @@ jobs:
   # web(Next.js). web/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   web:
     needs: changes
-    if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
+    if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -284,7 +284,7 @@ jobs:
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   mcp:
     needs: changes
-    if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
+    if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -319,7 +319,7 @@ jobs:
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
   docker-build:
     needs: changes
-    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
+    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
@@ -355,7 +355,7 @@ jobs:
         # 브랜치라 fork 판정을 통과)이 이 구멍으로 그대로 새는 걸 Codex가 재지적해
         # (§3-규율 2와 동형의 실수) dependabot 조건도 함께 걸었다. 여기서 명시적으로
         # 실패시켜 fail-open을 fail-closed로 바꾼다.
-        if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') }}
+        if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]') }}
         run: |
           echo "::error::fork 또는 Dependabot PR은 self-hosted 러너에서 코드를 실행하지 않는다(하위 job 전부 skip) — 검증 없이 머지 가능한 상태를 막기 위해 ci-success를 명시적으로 실패시킨다."
           exit 1

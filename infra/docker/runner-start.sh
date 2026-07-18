@@ -61,6 +61,12 @@ RUNNER_HOME_DIR="${HOME}/.swiftregistry-runner-home"
 mkdir -p "${RUNNER_HOME_DIR}"
 
 echo "[3/4] 기존 컨테이너 정리(있으면)..."
+# `docker rm -f`는 SIGKILL로 강제 제거한다(Codex 지적) — PID 1(entrypoint)이 SIGTERM을
+# 아예 못 받아 cleanup 트랩이 run.sh에 종료 신호를 넘길 기회 자체가 없다. 그러면 방금
+# 만든 "idle 상태에서 GitHub 세션을 정리할 시간을 번다"는 재시작 수정이 여기서는 전혀
+# 작동 안 해 매번 stale session 상태로 재등록하게 된다 — 먼저 정상 종료(SIGTERM, entrypoint가
+# run.sh 세션 정리를 기다림)를 시도하고, 그 다음에 컨테이너를 제거한다.
+docker stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
 docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
 
 echo "[4/4] 러너 컨테이너 기동..."
