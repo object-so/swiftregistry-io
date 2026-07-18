@@ -66,7 +66,11 @@ echo "[3/4] 기존 컨테이너 정리(있으면)..."
 # 만든 "idle 상태에서 GitHub 세션을 정리할 시간을 번다"는 재시작 수정이 여기서는 전혀
 # 작동 안 해 매번 stale session 상태로 재등록하게 된다 — 먼저 정상 종료(SIGTERM, entrypoint가
 # run.sh 세션 정리를 기다림)를 시도하고, 그 다음에 컨테이너를 제거한다.
-docker stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+# docker stop 기본 타임아웃(Linux 10초)은 GitHub 세션 정리를 기다리기엔 짧을 수 있다
+# (Codex 지적) — 넘기면 결국 SIGKILL로 강제종료돼 이 스텝 전체가 무의미해진다. 30초로
+# 넉넉히 준다(job이 실행 중이 아닌 idle 러너 재시작 기준 — job 중단 문제는 별개 한계로
+# entrypoint 쪽 주석에 문서화돼 있음).
+docker stop -t 30 "${CONTAINER_NAME}" >/dev/null 2>&1 || true
 docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
 
 echo "[4/4] 러너 컨테이너 기동..."

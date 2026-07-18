@@ -115,7 +115,10 @@ if [ -f "${RUNNER_HOME}/.runner" ]; then
   # 다시 시도한다(무한 재시도 방지를 위해 이 폴백은 1회만).
   if ! run_and_wait && [ "${SHUTTING_DOWN}" != "1" ]; then
     echo "기존 등록이 유효하지 않은 것으로 보임(GitHub 쪽에서 삭제됐을 수 있음) — 재등록 후 재시도."
-    rm -f "${RUNNER_HOME}/.runner"
+    # `.runner`만 지우면 `.credentials`가 남아 config.sh가 "이미 설정됨"으로 오판해
+    # actions/runner#3241과 동형의 실패를 낼 수 있다(Codex 지적) — 로컬 설정 파일
+    # 전체를 지워야 진짜 깨끗한 재등록이 된다.
+    rm -f "${RUNNER_HOME}/.runner" "${RUNNER_HOME}/.credentials" "${RUNNER_HOME}/.credentials_rsaparams" "${RUNNER_HOME}/.runner_migrated"
     # 이 폴백에 도달했다는 것 자체가 러너가 오래 오프라인이었다는 신호라, 컨테이너
     # 시작 시 마운트됐던 등록 토큰(REMOVAL_TOKEN, ~1시간 유효)도 이미 만료됐을
     # 가능성이 높다(Codex 지적) — 컨테이너 내부에서 스스로 새 토큰을 발급하려면 장기 크리덴셜을
