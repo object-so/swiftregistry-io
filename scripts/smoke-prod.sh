@@ -62,7 +62,10 @@ with_timeout() {
 		"$TIMEOUT_BIN" "$@"
 	else
 		if [ "$timeout_warned" -eq 0 ]; then
-			printf '  \033[33m!\033[0m timeout/gtimeout 없음 — TLS 검사에 타임아웃을 걸 수 없다(macOS: brew install coreutils)\n'
+			# 🔴 **stderr 로 낸다.** `with_timeout` 은 `pem="$(...)"` 안에서 호출되므로 stdout 은
+			# 통째로 캡처되어 운영자에게 보이지 않는다 — 443 이 블랙홀일 때 "왜 멈췄는지" 알려줄
+			# 유일한 단서가 사라진다(경고를 넣은 의미 자체가 없어진다).
+			printf '  \033[33m!\033[0m timeout/gtimeout 없음 — TLS 검사에 타임아웃을 걸 수 없다(macOS: brew install coreutils)\n' >&2
 			timeout_warned=1
 		fi
 		shift # 초 인자를 버린다

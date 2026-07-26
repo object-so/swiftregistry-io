@@ -41,7 +41,15 @@ set -euo pipefail
 # (영역 하나당 한 줄 또는 공백 구분. 각 항목은 `<ZONE_ID>=<FQDN>[,<FQDN>...]`)
 : "${DDNS_ZONES:?DDNS_ZONES 필요 — \"<ZONE_ID>=<fqdn>[,<fqdn>...]\" 항목들(공백/줄바꿈 구분)}"
 TTL="${TTL:-60}"
+# 🔴 **정확히 `1` 만 dry-run 이다.** "비어 있지 않으면 참"으로 두면 서비스 매니저나 운영자가
+# dry-run 을 **끄려고** 넣은 `DRY_RUN=0`·`false` 가 오히려 dry-run 을 켠다 — 그러면 IP 가 바뀌어도
+# UPSERT 를 전부 건너뛰고 **성공으로 종료**해, 낡은 DNS 를 유지하면서 타이머는 정상으로 보인다.
+# (`ACK_SHARED_DOCKER_DAEMON`·`ALLOW_STAGING_CERT` 와 같은 계열 — 이 저장소에서 세 번째다.)
 DRY_RUN="${DRY_RUN:-}"
+if [ -n "$DRY_RUN" ] && [ "$DRY_RUN" != "1" ]; then
+	log "WARN: DRY_RUN=$DRY_RUN 은 무시한다(정확히 \"1\" 만 dry-run). 실제 반영을 진행한다"
+	DRY_RUN=""
+fi
 
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1"; }
 

@@ -153,14 +153,25 @@ case "$cmd" in
 		# `ACK_SHARED_DOCKER_DAEMON=0` 이나 `false` 도 **명시적 수용으로 읽혀** 러너 탐지를
 		# 통째로 건너뛴다 — 거부하려고 쓴 값이 승인으로 동작하는, 최악의 방향 오류다.
 		if [ "${ACK_SHARED_DOCKER_DAEMON:-}" != "1" ]; then
-			# 🔴 `docker ps` 는 **실행 중**만 보여준다. 러너가 정지·재생성 중이면 목록에서 빠져
-			# 가드가 통과하고, 그 러너가 다시 뜨는 순간 같은 데몬에 프로덕션 시크릿이 노출된
-			# 상태가 된다 — 배포 시점의 우연한 타이밍이 보안 경계를 정한다.
-			# `-a` 로 **정지된 컨테이너까지** 본다(존재 자체가 위험이다).
-			runners="$(docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}' 2>/dev/null | grep -iE 'runner|actions-runner' || true)"
+			# 🔴 컨테이너만 보면 **시점 검사**에 그친다. `infra/docker/runner-start.sh` 는 러너를
+			# `docker stop` → `docker rm -f` → `docker run` 으로 재생성하므로, 그 창에 배포하면
+			# 컨테이너가 없어 통과하고 **직후 러너가 뜨는 순간 위험해진다** — 배포 시점의 우연한
+			# 타이밍이 보안 경계를 정하게 된다.
+			#
+			# 그래서 **컨테이너(정지분 포함) + 이미지**를 함께 본다. 이미지는 컨테이너 재생성
+			# 창에도 남아 있으므로 "이 호스트는 러너를 돌리는 호스트다"라는 사실을 안정적으로
+			# 드러낸다. 러너를 완전히 걷어냈다면 이미지도 지웠을 것이다(`docker rmi`).
+			#
+			# ⚠️ 이것은 **탐지이지 강제가 아니다.** 배포 후에 러너를 새로 만드는 것을 이 스크립트가
+			# 막을 수는 없다 — 진짜 강제는 러너에서 실행 가능한 워크플로를 배포 전용으로 한정하는
+			# 것이고(#115 P3-7/P3-9), 근본 해결은 시크릿을 파일에서 읽는 것이다(#320).
+			# `ACK_SHARED_DOCKER_DAEMON=1` 은 그 사실을 아는 상태에서의 **명시적 수용**을 뜻한다.
+			runner_c="$(docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}' 2>/dev/null | grep -iE 'runner|actions-runner' || true)"
+			runner_i="$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -iE 'runner' || true)"
+			runners="$(printf '%s\n%s' "$runner_c" "$runner_i" | grep -v '^$' || true)"
 			if [ -n "$runners" ]; then
-				printf '\033[31m발견된 러너 컨테이너:\033[0m\n%s\n' "$runners" >&2
-				die "같은 Docker 데몬에 GitHub Actions 러너가 있다. 이 데몬에서 도는 어떤 잡이든 \`docker inspect\` 로 프로덕션 시크릿(TOKEN_HASH_PEPPER·DB·S3·JWT·세션)을 읽을 수 있다. 러너에서 실행 가능한 워크플로를 배포 전용으로 한정했다면 ACK_SHARED_DOCKER_DAEMON=1 을 주고 다시 실행할 것"
+				printf '\033[31m발견된 러너 흔적(컨테이너·이미지):\033[0m\n%s\n' "$runners" >&2
+				die "이 Docker 데몬은 GitHub Actions 러너를 돌리는(또는 돌린 적 있는) 호스트다. 이 데몬에서 도는 어떤 잡이든 \`docker inspect\` 로 프로덕션 시크릿(TOKEN_HASH_PEPPER·DB·S3·JWT·세션)을 읽을 수 있고, 러너 컨테이너가 지금 없어도 재생성되면 그 즉시 위험해진다. 러너에서 실행 가능한 워크플로를 배포 전용으로 한정했다면 ACK_SHARED_DOCKER_DAEMON=1 을 주고 다시 실행할 것(이건 탐지이지 강제가 아니다 — 근거는 이 스크립트 주석 참고)"
 			fi
 		else
 			log "⚠️  ACK_SHARED_DOCKER_DAEMON: 공유 데몬 위험을 명시 수용했다(러너 워크플로가 배포 전용인지 확인할 것)"
