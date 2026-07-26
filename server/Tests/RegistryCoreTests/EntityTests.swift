@@ -221,7 +221,9 @@ struct EntityTests {
         // 비정규 숫자 표기(선행 0·정수·8진·16진·축약·**혼합 16진**)는 이 파서가 IP로 인식하지
         // 못하지만 리졸버는 전부 127.0.0.1로 정규화한다 — 검증기·해석기 불일치를 남기지 않도록 거부한다.
         for host in ["127.0.0.01", "2130706433", "0x7f000001", "127.1", "0177.0.0.1", "1.2.3.4.5",
-                     "0x7f.0.0.1", "0x7f.1", "127.0x0.0.1", "0x7F.0X0.0.1"] {
+                     "0x7f.0.0.1", "0x7f.1", "127.0x0.0.1", "0x7F.0X0.0.1",
+                     // 클라우드 메타데이터를 혼합 진법으로 감춘 형태 + `0x`가 끝 라벨에 오는 형태.
+                     "0xa9.0xfe.0xa9.0xfe", "127.0.0.0x1", "0177.0.0.0x1", "0x7f.0x0.0x0.0x1"] {
             #expect(throws: JFrogIntegrationError.invalidBaseURLForm) {
                 _ = try JFrogIntegration(organizationID: orgID, name: "numeric", baseURL: "https://\(host)/x",
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
@@ -240,7 +242,10 @@ struct EntityTests {
         // 뒤 셋은 IPv4를 내장·별칭하는 범위라 임베디드 주소를 꺼내 사설 여부를 판정해야 한다
         // (`2002:7f00:0001::` = 6to4로 감싼 127.0.0.1, `64:ff9b::7f00:1` = NAT64로 감싼 127.0.0.1).
         for host in ["[::1]", "[fe80::1]", "[fc00::1]", "[fec0::1]", "[::ffff:127.0.0.1]",
-                     "[::ffff:169.254.169.254]", "[2002:7f00:0001::]", "[2002:a9fe:a9fe::]", "[64:ff9b::7f00:1]"] {
+                     "[::ffff:169.254.169.254]", "[2002:7f00:0001::]", "[2002:a9fe:a9fe::]", "[64:ff9b::7f00:1]",
+                     // IPv4-compatible(RFC 4291 §2.5.5.1, 폐지)과 IPv4-translated/SIIT — 둘 다
+                     // `::/64` 접두 뒤 마지막 32비트가 IPv4다. mapped(`::ffff:`)만 잡으면 샌다.
+                     "[::127.0.0.1]", "[::169.254.169.254]", "[::ffff:0:169.254.169.254]", "[::ffff:0:127.0.0.1]"] {
             #expect(throws: JFrogIntegrationError.self) {
                 _ = try JFrogIntegration(organizationID: orgID, name: "v6", baseURL: "https://\(host)/x",
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
@@ -252,7 +257,8 @@ struct EntityTests {
                                       repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
         }
         // 같은 특수 범위라도 임베디드 IPv4가 공인이면 통과 — 과잉 거부 방지.
-        for host in ["[::ffff:8.8.8.8]", "[2002:0808:0808::]", "[64:ff9b::808:808]"] {
+        for host in ["[::ffff:8.8.8.8]", "[2002:0808:0808::]", "[64:ff9b::808:808]",
+                     "[::8.8.8.8]", "[::ffff:0:8.8.8.8]"] {
             #expect(throws: Never.self) {
                 _ = try JFrogIntegration(organizationID: orgID, name: "pubv6", baseURL: "https://\(host)/x",
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
@@ -386,8 +392,11 @@ struct EntityTests {
                                  repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
         }
         // 이전에는 첫 콜론 이후를 통째로 버려 사용 불가 엔드포인트가 그대로 저장됐다.
+        // 선행 0은 길이 제한 때문에 `:00443`은 통과하고 `:065535`는 거부되는 비일관이 있었다 —
+        // 표기 자체를 거부해 일관성을 맞춘다.
         for authority in ["acme.jfrog.io:abc", "acme.jfrog.io:99999", "acme.jfrog.io:", "acme.jfrog.io:0",
-                          "acme.jfrog.io:8443x", "acme.jfrog.io:-1", "[2001:db8::1]:abc", "[2001:db8::1]:70000"] {
+                          "acme.jfrog.io:8443x", "acme.jfrog.io:-1", "[2001:db8::1]:abc", "[2001:db8::1]:70000",
+                          "acme.jfrog.io:00443", "acme.jfrog.io:065535", "acme.jfrog.io:08443"] {
             #expect(throws: JFrogIntegrationError.invalidPort) { _ = try make("https://\(authority)/artifactory") }
         }
         // 유효 포트는 통과하고 정규화 후에도 보존된다.

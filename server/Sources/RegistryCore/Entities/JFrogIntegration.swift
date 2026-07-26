@@ -164,7 +164,9 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
             guard let colon = authority.firstIndex(of: ":") else { return }
             portPart = authority[authority.index(after: colon)...]
         }
-        guard !portPart.isEmpty, portPart.count <= 5,
+        // 선행 0을 거부한다 — 허용하면 길이 제한(<=5) 탓에 `:00443`은 통과하고 `:065535`는
+        // 거부되는 비일관이 생긴다. 정규 표기 하나만 받는 편이 일관적이다.
+        guard !portPart.isEmpty, portPart.count <= 5, portPart.first != "0",
             portPart.allSatisfy({ $0.isASCII && $0.isNumber }),
             let port = Int(portPart), (1...65535).contains(port)
         else { throw JFrogIntegrationError.invalidPort }
@@ -195,9 +197,14 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     /// 파싱되지 않으면 거부한다.
     ///
     /// 판정은 **라벨 단위**로 한다(호스트 전체를 한 덩어리로 보면 `0x7f.0.0.1`처럼 16진 라벨과
-    /// 십진 라벨이 섞인 표기를 놓친다). 모든 라벨이 십진수이거나 `0x`+16진수면 IP를 의도한
-    /// 표기로 본다. 진짜 DNS 이름은 라벨이 전부 숫자일 수 없으므로(TLD는 알파벳, RFC 1123 §2.1)
-    /// 정상 호스트를 오탐할 위험이 없다.
+    /// 십진 라벨이 섞인 표기를 놓친다). 모든 라벨이 십진수이거나 `0x`+16진수면 IP를 의도한 표기로 본다.
+    ///
+    /// **과잉 거부 위험이 없는 근거**: 리졸버는 이런 문자열을 DNS 조회 *이전에* `inet_aton`으로
+    /// 선점한다(실측: `12345` → `0.0.48.57`, `2130706433` → `127.0.0.1`). 즉 전부 숫자인 호스트는
+    /// 애초에 이름으로 도달할 경로가 없어 거부해도 잃을 정상 입력이 없다. `163.com`처럼 전부 숫자인
+    /// SLD는 알파벳 TLD 라벨 덕분에 이 검사에 걸리지 않는다. (RFC 1123 §2.1도 최상위 라벨이
+    /// 알파벳이라고 서술하나, 그 문장은 비규범 DISCUSSION이고 단일 라벨 호스트를 커버하지 못해
+    /// 단독 근거로 쓰지 않는다.)
     static func isNumericHostSpelling(_ host: String) -> Bool {
         guard !host.isEmpty else { return false }
         for label in host.split(separator: ".", omittingEmptySubsequences: false) {
@@ -314,8 +321,13 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         func bytes(_ high: UInt16, _ low: UInt16) -> [UInt8] {
             [UInt8(high >> 8), UInt8(high & 0xFF), UInt8(low >> 8), UInt8(low & 0xFF)]
         }
-        // `::ffff:a.b.c.d` — IPv4-mapped(RFC 4291 §2.5.5.2)
-        if groups[0...4].allSatisfy({ $0 == 0 }), groups[5] == 0xFFFF { return bytes(groups[6], groups[7]) }
+        // `::/64` 접두 — 마지막 32비트가 IPv4인 모든 형태를 한 규칙으로 덮는다. 개별 접두를
+        // 열거하면 변형 하나씩 새기 때문이다(실제로 mapped만 잡던 시절 아래 셋이 전부 통과했다).
+        //   `::a.b.c.d`           IPv4-compatible(RFC 4291 §2.5.5.1, 폐지)
+        //   `::ffff:a.b.c.d`      IPv4-mapped(RFC 4291 §2.5.5.2)
+        //   `::ffff:0:a.b.c.d`    IPv4-translated / SIIT
+        // `::/64`는 예약 대역이라 글로벌 유니캐스트가 존재하지 않으므로 과잉 거부 위험이 없다.
+        if groups[0...3].allSatisfy({ $0 == 0 }) { return bytes(groups[6], groups[7]) }
         // `2002:AABB:CCDD::/16` — 6to4(RFC 3056), 그룹 1·2가 IPv4
         if groups[0] == 0x2002 { return bytes(groups[1], groups[2]) }
         // `64:ff9b::a.b.c.d` — NAT64 well-known prefix(RFC 6052 §2.1), 그룹 6·7이 IPv4
