@@ -14,8 +14,17 @@ permissions:
 jobs:
   release:
     # tag ref 에서만 실행한다(브랜치에서의 수동 실행 차단). 엄격 SemVer 및 main 포함 검증은 아래 스텝에서 강제한다.
+    # (self-hosted 전환 — #293. 릴리스는 태그 push/수동 실행에서만 트리거되고 fork PR과
+    # 무관해 fork 가드는 불필요.)
+    # ⚠️ 알려진 트레이드오프(Codex 지적, PR #294): 이 job은 `contents: write`를 쓰는데
+    # PR CI와 **같은** self-hosted 러너를 공유한다 — 러너가 job 사이 완전히 격리된
+    # ephemeral 환경이 아니므로, 만약 PR job(예: 악성/손상된 의존성 설치 스크립트)이 러너를
+    # 침해하면 그 침해가 이후 태그 빌드까지 지속될 수 있다(GitHub 공식 가이드가 명시하는
+    # self-hosted 러너의 알려진 리스크). 지금은 GitHub-hosted 러너가 계정 빌링으로 막혀
+    # 있어 대안이 없고, 이 저장소가 신뢰된 단일 관리자만 PR을 여는 개인 레포라 위험도가
+    # 낮다고 판단해 당장은 수용한다 — 진짜 해법(릴리스 전용 격리 러너)은 #293 후속 항목.
     if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v7
         with:
