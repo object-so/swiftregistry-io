@@ -67,6 +67,10 @@ current="$ip_a"
 log "현재 공인 IP: $current"
 
 # 영역별로 **따로** 배치를 만들어 각각 전송한다.
+# 🔴 "변경이 발견됐는가"(found_changes)와 "실제로 전송했는가"(updated_any)를 **분리**한다.
+# 하나로 묶으면 DRY_RUN에서 변경을 찾고도 전송을 건너뛰므로 마지막에 "이미 최신"이라고
+# 보고하게 되어, 운영자가 실제 갱신이 불필요하다고 오판할 수 있다.
+found_changes=0
 updated_any=0
 failed=0
 
@@ -106,6 +110,7 @@ for entry in $DDNS_ZONES; do
 		continue
 	fi
 
+	found_changes=1
 	batch="{\"Comment\":\"swiftregistry ddns\",\"Changes\":[${changes%,}]}"
 	if [ -n "$DRY_RUN" ]; then
 		log "  DRY_RUN — 전송하지 않는다:"
@@ -129,5 +134,12 @@ if [ "$failed" -ne 0 ]; then
 	log "일부 영역 갱신에 실패했다"
 	exit 1
 fi
-[ "$updated_any" -eq 1 ] && log "갱신 완료" || log "모든 영역이 이미 최신 — 아무것도 하지 않았다"
+if [ "$found_changes" -eq 0 ]; then
+	log "모든 영역이 이미 최신 — 아무것도 하지 않았다"
+elif [ "$updated_any" -eq 1 ]; then
+	log "갱신 완료"
+else
+	# 변경은 있었지만 전송하지 않은 경우 = DRY_RUN. "최신"이라고 말하면 안 된다.
+	log "DRY_RUN — 갱신 대상이 있었으나 전송하지 않았다. 실제 반영하려면 DRY_RUN 없이 다시 실행할 것"
+fi
 exit 0

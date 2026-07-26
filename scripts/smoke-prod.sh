@@ -49,7 +49,10 @@ head_ "1. 세 호스트가 응답하는가"
 # **정상 배포에서 실패**한다. 로케일 붙은 경로를 직접 찌르고, 정규화 리다이렉트는 따로 확인한다.
 expect_status "https://${PUBLIC_HOST}/${LOCALE}"   200 "공개 사이트(로케일 경로)"
 expect_status "https://${APP_HOST}/${LOCALE}/login" 200 "대시보드 호스트(로그인 페이지)"
-expect_status "https://${REGISTRY_HOST}/healthz"   200 "레지스트리 healthz"
+# 🔴 `/healthz`(liveness)가 아니라 `/readyz`(readiness)를 본다. `/healthz`는 프로세스가 살아
+# 있으면 DB·Redis·MinIO가 전부 죽어 있어도 200을 준다 — 그러면 이 스모크가 통과하는데도
+# 발행·다운로드·인증 동작이 전부 불가능한 상태를 놓친다. `/readyz`가 실제 의존성을 점검한다.
+expect_status "https://${REGISTRY_HOST}/readyz"    200 "레지스트리 readyz(DB·Redis·S3 점검)"
 
 head_ "1-b. 로케일 정규화 리다이렉트"
 root_code="$(status_of "https://${PUBLIC_HOST}/")"

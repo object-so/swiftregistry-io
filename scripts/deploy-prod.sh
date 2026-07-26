@@ -41,7 +41,7 @@ case "$perm" in
 esac
 
 # 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
-if grep -Eq '^(POSTGRES_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
+if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
 	die "$PROD_ENV_FILE 에 값이 비어 있는 시크릿이 있다. 전부 생성해 채울 것"
 fi
 
@@ -76,14 +76,44 @@ run_compose() {
 
 case "$cmd" in
 	up)
-		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE)"
+		# 🔴 **기본이 재빌드다.** 이미지가 이미 있으면 compose 의 `up` 은 소스가 바뀌어도 그대로
+		# 재사용한다 — pull 후 배포했는데 **성공 로그를 내면서 이전 릴리스를 계속 서빙**하는,
+		# 가장 알아채기 어려운 종류의 실패다. 명시적으로 건너뛰려면 `--no-build` 를 준다.
+		build_flag="--build"
+		rest=""
+		for a in "$@"; do
+			if [ "$a" = "--no-build" ]; then
+				build_flag=""
+				log "⚠️  --no-build: 기존 이미지를 그대로 쓴다(소스 변경이 반영되지 않는다)"
+			else
+				rest="$rest $a"
+			fi
+		done
+		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
-		run_compose up -d --wait "$@"
+		# shellcheck disable=SC2086
+		run_compose up -d --wait $build_flag $rest
+
+		# 🔴 Caddyfile 은 bind mount 라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
+		# Caddy 는 파일을 감시하지 않는다 — 즉 라우팅·TLS·보안 헤더 수정이 **조용히 누락**된다.
+		# 무중단 reload 로 확실히 반영한다(방금 재생성된 경우엔 같은 설정이라 no-op).
+		log "Caddy 설정 리로드(bind-mount 변경 반영)"
+		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
+			|| log "⚠️  caddy reload 실패 — 설정 변경이 반영되지 않았을 수 있다. 로그를 확인할 것"
+
 		log "기동 완료. 스모크 테스트를 실행할 것: ./scripts/smoke-prod.sh"
 		;;
 	down)
-		# 🔴 볼륨은 절대 함께 지우지 않는다(-v 금지) — pgdata/miniodata/caddydata 손실은
-		# 각각 데이터 손실·아티팩트 손실·ACME 한도 소모를 뜻한다.
+		# 🔴 볼륨 삭제 플래그를 **거부**한다. 통과시키면 pgdata/miniodata/caddydata 가 사라져
+		# 각각 DB 손실·아티팩트 손실·인증서 재발급(ACME 주당 5회 한도 소모)을 뜻한다.
+		# 주석으로 "지우지 않는다"고 적어두고 인자를 그대로 넘기면 약속이 지켜지지 않는다.
+		for a in "$@"; do
+			case "$a" in
+				-v | --volumes)
+					die "이 래퍼는 볼륨 삭제를 허용하지 않는다($a). 정말 필요하면 각 볼륨을 개별로, 백업 후 직접 지울 것"
+					;;
+			esac
+		done
 		log "프로덕션 스택 중지 (볼륨은 보존)"
 		run_compose down "$@"
 		;;

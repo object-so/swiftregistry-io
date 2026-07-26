@@ -23,6 +23,15 @@
 # 공유**한다 — 프로덕션 기동이 개발 데이터를 재사용하거나 덮어쓸 수 있다.
 name: swiftregistry-prod
 
+# 🔴 Docker 기본 로깅 드라이버(json-file)는 **회전을 하지 않는다**. 접근 로그를 켠 상태로
+# 방치하면 컨테이너 로그가 무한히 쌓여, PostgreSQL·MinIO 데이터가 있는 **같은 디스크**를
+# 채운다(이 호스트는 여유 공간이 넉넉하지 않다). 모든 서비스에 회전 한도를 건다.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   # ── 리버스 프록시 + 자동 TLS ────────────────────────────────────────────────
   caddy:
@@ -57,6 +66,7 @@ services:
         condition: service_healthy
       web:
         condition: service_healthy
+    logging: *default-logging
     restart: unless-stopped
 
   # ── 데이터 계층 (외부 노출 없음) ─────────────────────────────────────────────
@@ -73,6 +83,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    logging: *default-logging
     restart: unless-stopped
 
   redis:
@@ -85,6 +96,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+    logging: *default-logging
     restart: unless-stopped
 
   # 아티팩트 스토리지. 다운로드가 **프록시 스트리밍**(레지스트리가 무결성·yank·감사 seam을 통제,
@@ -93,19 +105,26 @@ services:
   minio:
     image: minio/minio:latest
     command: ["server", "/data", "--console-address", ":9001"]
+    # 🔴 루트 자격증명은 **부트스트랩 전용**이며 앱에 주지 않는다. 이 값을 그대로 API에 주면
+    # API 컨테이너가 뚫렸을 때 MinIO **슈퍼유저**를 넘겨주는 셈이라, 불변이어야 할 패키지
+    # 아티팩트를 삭제·교체할 수 있고 무관한 static 버킷까지 열린다.
     environment:
-      MINIO_ROOT_USER: "${S3_ACCESS_KEY_ID:?}"
-      MINIO_ROOT_PASSWORD: "${S3_SECRET_ACCESS_KEY:?}"
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:?MINIO_ROOT_USER 필요 — 부트스트랩 전용, API 자격증명과 달라야 한다}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD 필요 — 부트스트랩 전용}"
     volumes:
       - miniodata:/data
+    logging: *default-logging
     restart: unless-stopped
 
+  # 버킷 생성 + **API 전용 최소권한 서비스 계정** 발급(멱등). 루트로 접속해 작업한 뒤 종료한다.
   minio-init:
     image: minio/mc:latest
     depends_on:
       minio:
         condition: service_started
     environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:?}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?}"
       S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
       S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
@@ -116,13 +135,42 @@ services:
       - |
         set -e
         i=0
-        until mc alias set local http://minio:9000 "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" >/dev/null 2>&1; do
+        until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do
           i=$$((i+1)); [ $$i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
           echo "minio 준비 대기 중... ($$i)"; sleep 2
         done
         mc mb --ignore-existing "local/$$S3_BUCKET_ARTIFACTS"
         mc mb --ignore-existing "local/$$S3_BUCKET_STATIC"
-        echo "MinIO buckets ready"
+
+        # API 전용 정책: **아티팩트 버킷에만**, 그리고 **삭제 권한 없이**.
+        # 아티팩트는 도메인상 불변이므로(ImmutableModelMiddleware<Artifact>(allowDelete: false))
+        # DeleteObject를 주지 않는 것이 앱의 보증과 스토리지 권한을 일치시킨다 — API가 뚫려도
+        # 이미 발행된 아티팩트를 지우거나 바꿔치기할 수 없다. static 버킷도 접근 대상이 아니다.
+        cat > /tmp/api-policy.json <<'POLICY'
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            { "Effect": "Allow",
+              "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
+              "Resource": ["arn:aws:s3:::BUCKET"] },
+            { "Effect": "Allow",
+              "Action": ["s3:GetObject", "s3:PutObject",
+                         "s3:ListMultipartUploadParts", "s3:AbortMultipartUpload"],
+              "Resource": ["arn:aws:s3:::BUCKET/*"] }
+          ]
+        }
+        POLICY
+        sed -i "s|BUCKET|$$S3_BUCKET_ARTIFACTS|g" /tmp/api-policy.json
+
+        # mc 버전에 따라 policy 하위 명령이 다르다(create/attach vs add/set) — 둘 다 시도한다.
+        mc admin policy create local swiftregistry-api /tmp/api-policy.json 2>/dev/null \
+          || mc admin policy add local swiftregistry-api /tmp/api-policy.json
+        mc admin user add local "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" 2>/dev/null || true
+        mc admin policy attach local swiftregistry-api --user "$$S3_ACCESS_KEY_ID" 2>/dev/null \
+          || mc admin policy set local swiftregistry-api "user=$$S3_ACCESS_KEY_ID"
+
+        echo "MinIO ready: buckets + least-privilege API user"
+    logging: *default-logging
     restart: "no"
 
   # ── 애플리케이션 ────────────────────────────────────────────────────────────
@@ -152,6 +200,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    logging: *default-logging
     restart: "no"
 
   api:
@@ -203,6 +252,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+    logging: *default-logging
     restart: unless-stopped
 
   worker:
@@ -219,6 +269,7 @@ services:
       migrate:
         condition: service_completed_successfully
     # 개발용은 스텁이라 restart:"no"였다. 운영에서는 상시 기동해야 한다.
+    logging: *default-logging
     restart: unless-stopped
 
   web:
@@ -251,6 +302,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
+    logging: *default-logging
     restart: unless-stopped
 
 volumes:

@@ -29,7 +29,10 @@
 			wrap json
 			request>headers>Authorization delete
 			request>headers>Cookie delete
-			request>headers>Set-Cookie delete
+			# 🔴 세션 토큰은 **응답** 헤더로 나간다 — `/api/auth/login` 이 `Set-Cookie: swr_session=...`
+			# 을 내려준다. 요청 헤더에서 `Set-Cookie` 를 지우는 건 존재하지도 않는 키를 지우는 것이라
+			# 아무것도 보호하지 못한다. 반드시 `resp_headers` 를 대상으로 해야 한다.
+			resp_headers>Set-Cookie delete
 		}
 	}
 }
@@ -76,15 +79,13 @@
 		max_size {$MAX_REQUEST_BODY}
 	}
 
-	reverse_proxy api:8080 {
-		# 아티팩트 다운로드는 프록시 스트리밍이라 응답이 크고 오래 걸릴 수 있다.
-		# Caddy는 기본적으로 응답을 버퍼링하지 않으므로(스트리밍) 별도 설정이 필요 없다.
-		transport http {
-			# 대용량 업로드/다운로드가 중간에 끊기지 않도록 여유를 준다.
-			read_timeout 300s
-			write_timeout 300s
-		}
-	}
+	# 아티팩트 다운로드는 프록시 스트리밍이라 응답이 크고 오래 걸릴 수 있다.
+	#
+	# 🔴 `transport http` 의 `read_timeout`/`write_timeout` 을 두지 **않는다**. 이 둘은 idle
+	# 타임아웃이 아니라 **전체 전송 마감시한**이다 — 300s 를 주면 느린 회선(대략 7Mbit/s 이하)에서
+	# 한도에 가까운 아카이브 전송이 정확히 그 시점에 끊긴다. 여유를 주는 게 아니라 없던 제한을
+	# 만드는 것이다. 기본값이 무제한이고 Caddy 는 응답을 버퍼링하지 않으므로(스트리밍) 그대로 둔다.
+	reverse_proxy api:8080
 }
 
 # ── 리다이렉트 (www.* 와 .net → 정본) ───────────────────────────────────────────
