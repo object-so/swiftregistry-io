@@ -150,7 +150,7 @@ flowchart TD
   ```bash
   gh api repos/{owner}/{repo}/issues/<n>/comments -f body="@codex review"
   ```
-- **유한한 grace window(예: 최대 ~8분)만** Codex 리뷰를 기다립니다. 그 안에 actionable 코멘트가 오면
+- **유한한 grace window(예: 최대 ~15분)만** Codex 리뷰를 기다립니다. 그 안에 actionable 코멘트가 오면
   fix 커밋을 push하고 스레드에 답/`resolve` 한 뒤 `@codex review`로 재트리거합니다(역시 유한 대기).
   피드백은 판단을 가지고 적용합니다(따르기 전에 검증, 틀린 제안은 스레드에서 반론).
   ```bash
@@ -164,7 +164,7 @@ flowchart TD
 - **머지 게이트 = 세 조건 모두 충족**:
   1. `ci-success` 가 green,
   2. **Codex가 이 PR을 실제로 리뷰했고, 최신 변경에 대해 기회를 가짐** — Codex 리뷰 객체가 PR에 1개
-     이상 존재하고(리뷰가 실제로 발생), 마지막 push/`@codex review` 이후 **settle window(~6–8분)** 동안
+     이상 존재하고(리뷰가 실제로 발생), 마지막 push/`@codex review` 이후 **settle window(~10–15분+)** 동안
      새 actionable 코멘트가 오지 않음. (Codex의 재리뷰 신호 — 최신 head 리뷰 객체 / 👍 / 재앵커링 — 는
      불안정하므로 "정확히 최신 head SHA의 리뷰 객체"를 요구하지 않는다. 그 요구는 무한 대기를 유발한다.
      대신 "리뷰가 발생했다 + settle window 동안 무지적"으로 판정하고, head 리뷰/👍가 잡히면 더 빨리 통과한다.)
@@ -186,7 +186,7 @@ flowchart TD
   #   HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
   #   gh api --paginate --slurp .../pulls/<n>/reviews --jq "[.[][]|select(.commit_id==\"$HEAD\" and (.user.login|test(\"codex\";\"i\")))]|length"
   #   gh api .../issues/comments/$CID/reactions --jq '[.[]|select(.content=="+1" and (.user.login|test("codex";"i")))]|length'
-  # settle window: 위 즉시신호가 없으면, 마지막 push/@codex review 이후 ~6–8분 동안 새 actionable 코멘트가
+  # settle window: 위 즉시신호가 없으면, 마지막 push/@codex review 이후 ~10–15분+ 동안 새 actionable 코멘트가
   # 없을 때 (2) 충족으로 본다. window 동안 actionable이 오면 (3)에서 반영하고 window를 리셋한다.
 
   # (3) reviewThreads GraphQL로 미해결(actionable) Codex 스레드 == 0 확인 후:
@@ -198,6 +198,67 @@ flowchart TD
 - PR을 닫으면 (`Closes #` 를 통해) 그 이슈도 닫힙니다. 페이즈 epic 체크리스트를 갱신하세요.
   페이즈의 수용 기준이 모두 충족되면 페이즈 epic에 증거를 코멘트하고, 마일스톤을 닫고,
   **GitHub Release**를 만듭니다([Releases](#releases) 참고).
+
+### 8. 정기 폴러 (2-Cron) — 세션 간 자율 유지
+
+턴이 끊기는 경우(rate limit·컨텍스트 한도·세션 종료)를 대비해, 자율 루프 진입 시 두 개의
+Cron을 자기 프로비저닝합니다(재사용 워크플로 문서 §6 기반, 이 프로젝트에서 실제 운용 중):
+
+- **RETRY**(`[AUTONOMOUS_DEV_RETRY_V1]`, 10분 상시) — 상태 복원 + 사용량 스냅샷 + 정체
+  재개 + main CI 건강성 + 60분 주기 전체 리포트 + 크론 자체 조정(열린 PR ↔ PR_GATE 존재
+  대조). 게이트 판정·머지는 하지 않습니다(읽기·리포트만).
+- **PR_GATE**(`[AUTONOMOUS_DEV_PR_GATE_V1]`, 열린 자기 PR이 있을 때만, 10분 주기·RETRY 대비
+  **5분** 위상차) — 머지 게이트 폴링·판정·머지를 **독점**합니다. 열린 자기 PR이 0이 되면 자기 삭제.
+
+두 Cron은 같은 10분 주기를 **5분 어긋나게**(RETRY `3,13,23,33,43,53` / PR_GATE
+`8,18,28,38,48,58`) 돌려 같은 틱 충돌을 피합니다. 10분 주기를 10분 밀면 같은 분에 겹치므로,
+위상차는 반드시 주기의 절반입니다. 스케줄링 도구(`CronList`/`CronCreate`/`CronDelete` 등)를 **쓸 수 있는
+환경이면** 먼저 목록을 조회해 중복을 피하고 없을 때만 생성하세요. 생성 직후 실제 등록된 표현식을
+다시 조회해 오프셋이 의도대로 들어갔는지 확인합니다(과거 두 폴러를 같은 오프셋으로 잘못 만든
+사고가 있었습니다).
+
+**스케줄링 도구가 없는 환경의 폴백** — 2-Cron은 턴이 끊겼을 때 루프를 되살리는 *편의 장치이지
+전제 조건이 아닙니다*. 도구가 없으면 프로비저닝을 시도하며 막히지 말고, 위 두 루틴의 체크리스트를
+**매 턴 시작 시 인라인으로** 수행한 뒤 평소대로 진행하세요. 자율성의 실제 근거는 Cron이 아니라
+GitHub에 있는 영속 상태(트래킹 이슈·마일스톤·PR·Releases)와 진행 원장이며, 이는
+[중단 시 재개](#if-interrupted--중단-시-재개)가 정의하는 그대로입니다. 폴링 주기가 사라지는 대신
+사용자 턴이 재개 신호가 되므로, 리포트는 주기가 아니라 **의미 있는 진척이 생겼을 때** 올립니다.
+
+**사용량 페이싱**: 5시간 세션 사용량(`Session`)으로 신규 작업 착수를 조절합니다
+(🟢<70% 평소 진행 / 🟡70–85% 신규 대형 작업 착수 금지 / 🟠85–95% 다음 안전 지점에서 신규
+sub-issue 착수 중단 / 🔴≥95% 즉시 클린 pause + 진행 원장에 `paused_reason: usage` 기록).
+7일 사용량(`max(Weekly, Fable)`)이 95% 이상이면 별도 하드플로어로 동일하게 클린 pause합니다.
+pause 시 RETRY는 살려둬 임계 아래로 내려가거나 윈도우가 리셋되면 자동 재개합니다(사용자
+개입 불필요).
+
+**수치의 출처와, 없을 때의 폴백** — 이 백분율은 에이전트 런타임이 노출하는 사용량 스냅샷에서
+읽습니다(예: Claude Code는 로컬 엔드포인트 `http://localhost:6736/v1/usage`로 `Session`·
+`Weekly`·`Fable` 항목을 돌려줍니다). **런타임이 이런 카운터를 주지 않으면 수치를 추측하지도,
+그렇다고 멈추지도 마세요** — 측정 불가를 이유로 중단하는 건 과잉 반응이고, 임의 가정은 페이싱
+규칙을 무의미하게 만듭니다. 대신 페이싱의 *목적*("한도에 닿기 전에 클린 지점에 도달한다")을
+다른 수단으로 달성하세요: 작업을 작고 재개 가능한 단위로 쪼개고, 커밋·push·원장 기록을 자주
+해서 **모든 지점을 클린 지점으로** 만들며, 대형 병렬 fan-out을 피합니다. 그러면 세션이 예고
+없이 끊겨도 손실이 한 단위를 넘지 않습니다.
+
+**사용자 명시 pause(`paused_reason: user`)** — 위의 사용량 pause와 **다른 상태**입니다.
+이 문서 첫머리의 원칙("지속 상태는 GitHub에 둔다")이 여기에도 그대로 적용됩니다. 진행 원장은
+git-ignored라 새 체크아웃·다른 머신·`.agents/` 유실 시 사라지므로, **원장에만 적으면 다음
+세션이 사용자의 중단 요청을 보지 못한 채 push·머지를 재개합니다.**
+
+- **기록(정본 = GitHub)**: 사용자가 중단을 요청하면 **트래킹 이슈에 코멘트**로 중단 시각(UTC)·
+  사유(`paused_reason: user`)·재개 지점(브랜치·PR·다음 한 걸음)을 남깁니다. 같은 내용을 진행
+  원장에 `paused: <UTC 타임스탬프>` / `paused_reason: user`로 **캐시**합니다.
+- **효과**: RETRY·PR_GATE를 포함한 모든 루틴은 매 틱 **가장 먼저** 이 상태를 확인하고, pause 중이면
+  라이브니스 한 줄만 남기고 즉시 종료합니다 — 신규 착수·머지·push를 하지 않습니다.
+- **확인은 매 틱, GitHub 기준**: 원장은 로컬 캐시일 뿐이므로 **매 틱 트래킹 이슈의 최신 pause/해제
+  상태를 읽어 판단**하고, 원장은 그 결과와 일치시킵니다. "새 세션에서만 GitHub을 본다"로는
+  부족합니다 — 이미 돌고 있는 폴러가 **다른 세션·다른 머신에서 기록된 pause를 영영 못 보고**
+  push·머지를 계속하거나, 반대로 해제됐는데 계속 멈춰 있을 수 있습니다. 불일치 시 **GitHub이
+  이깁니다**(조회는 이슈 코멘트 1회라 10분 주기에 부담이 되지 않습니다).
+- **해제**: **사용자의 명시적 재개 요청만** 이 상태를 풉니다. 사용량 pause와 달리 시간이
+  지난다고 자동 재개되지 않습니다. 해제할 때는 트래킹 이슈에 해제 코멘트를 남기고, 원장의
+  기존 표식도 지우거나 무효화 표기로 덮어써 다음 틱이 남은 표식을 보고 "아직 정지 중"으로
+  오판하지 않게 합니다.
 
 ### If interrupted — 중단 시 재개
 
@@ -244,6 +305,22 @@ skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift
 
 `main` 브랜치 보호: `ci-success` 요구, PR 필수, 필수 승인 수 = 0(완전 자율 하에 에이전트가
 self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
+
+### 러너: self-hosted (2026-07-17부터, #293)
+
+GitHub-hosted 러너가 계정 빌링/스펜딩 리밋 소진으로 CI를 돌릴 수 없게 되어(2026-07-16),
+모든 job의 `runs-on`을 이 저장소 전용 self-hosted 러너(`[self-hosted, Linux, ARM64]`)로
+전환했다. 구성은 `infra/docker/runner.Dockerfile`(GitHub 공식 러너 tarball만 사용, 체크섬
+검증)·`runner-entrypoint.sh`(단기 등록 토큰만 사용)·`runner-start.sh`(로컬 `gh api`로
+등록 토큰 발급 후 컨테이너 기동)를 참고. `container:`/`services:`가 Linux 러너에서만
+동작해 macOS 네이티브 대신 Linux 컨테이너로 감쌌고, 호스트 Docker 소켓을 마운트해 job
+컨테이너(`docker build`, `container: swift:6.1` 등)를 띄운다.
+
+**주의 — 이 프로젝트는 일반적인 조직×가시성 러너 라우팅 규칙의 명시적 예외다.**
+`object-so` 조직 소속이 아닌 개인 계정(`jaemyeong`) 저장소는 통상 GitHub-hosted가
+기본값이지만, 이 저장소는 빌링 차단으로 인해 **당분간 self-hosted를 강제**한다(빌링
+정상화되면 `runs-on: ubuntu-latest`로 되돌릴 수 있음). CI는 이제 이 Mac이 켜져 있고
+러너 컨테이너가 떠 있을 때만 동작한다(꺼지면 job이 큐잉).
 
 ---
 
