@@ -7,11 +7,35 @@
 #   ./scripts/route53-ddns.sh                 # 실제 반영
 #   DRY_RUN=1 ./scripts/route53-ddns.sh       # 조회·비교만
 #
-# systemd timer 예시(5분마다):
-#   [Unit] Description=Route53 DDNS
-#   [Service] Type=oneshot
-#   ExecStart=/opt/swiftregistry/scripts/route53-ddns.sh
-#   EnvironmentFile=/etc/swiftregistry/ddns.env
+# 🔴 **이 스크립트는 스스로 반복하지 않는다 — 스케줄러를 반드시 함께 설치해야 한다.**
+# 아래는 유닛 **두 개**다. `.service` 만 넣으면 한 번 돌고 끝나며(이전 판의 예시가 그랬다),
+# IP 가 바뀌어도 레코드가 갱신되지 않는다 — "DDNS 를 설정했다"고 믿는 상태로 서비스가 죽는다.
+#
+#   /etc/systemd/system/swiftregistry-ddns.service
+#     [Unit]
+#     Description=Route53 DDNS for swiftregistry
+#     After=network-online.target
+#     Wants=network-online.target
+#     [Service]
+#     Type=oneshot
+#     EnvironmentFile=/etc/swiftregistry/ddns.env
+#     ExecStart=/opt/swiftregistry/scripts/route53-ddns.sh
+#
+#   /etc/systemd/system/swiftregistry-ddns.timer
+#     [Unit]
+#     Description=Run Route53 DDNS every 5 minutes
+#     [Timer]
+#     OnBootSec=2min
+#     OnUnitActiveSec=5min
+#     Unit=swiftregistry-ddns.service
+#     [Install]
+#     WantedBy=timers.target
+#
+#   설치·확인:
+#     sudo systemctl daemon-reload
+#     sudo systemctl enable --now swiftregistry-ddns.timer
+#     systemctl list-timers swiftregistry-ddns.timer   # ← NEXT/LEFT 가 보여야 실제로 걸린 것이다
+#     journalctl -u swiftregistry-ddns.service -n 20
 #
 # 필요한 IAM 권한은 **두 가지**다 — 해당 영역의 `ChangeResourceRecordSets` **와**
 # `ListResourceRecordSets`. 이 스크립트는 갱신 전에 반드시 현재 값을 조회하므로,
