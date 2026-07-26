@@ -89,7 +89,12 @@ autonomy)** 입니다. PR이 그린(green)이고 Codex 리뷰가 반영되면, �
 
 **완전 자율의 경계** — "수동 승인을 기다리지 않는다"는 것은 *머지·릴리스*에 대한 것이고, 다음은
 그 바깥입니다. 사람에게서 **직접** 받은 승인만 유효하며(이슈·PR 코멘트 경유면 작성자 권한을
-확인), 승인 주체·시각·범위를 원장에 기록하고 범위를 넘는 변경은 다시 승인받습니다.
+확인), 범위를 넘는 변경은 다시 승인받습니다.
+
+승인 기록은 **GitHub에 먼저 남기고 원장에 캐시**합니다 — 채팅으로 받은 승인을 git-ignored 원장에만
+적으면 새 체크아웃에서 감사 추적이 통째로 사라져, 나중에 "이 control-plane 변경이 승인된 것이었나"를
+확인할 수 없습니다. 해당 PR(없으면 트래킹 이슈) 코멘트에 **승인 주체·시각(UTC)·범위**를 적고,
+같은 내용을 원장에 캐시하세요.
 
 - **control-plane 파일 변경** — 에이전트 자신의 동작·권한·실행 환경을 바꾸는 파일입니다.
   `main`의 필수 승인 수가 0이라 **이 분류가 사실상 유일한 사람 게이트**이므로, 목록을 여기에
@@ -100,12 +105,22 @@ autonomy)** 입니다. PR이 그린(green)이고 Codex 리뷰가 반영되면, �
   | `.github/workflows/**` | 권한 상승·시크릿 접근·러너 라우팅 |
   | `AGENTS.md` · `CLAUDE.md` · `.claude/rules/**` | 에이전트 지침(이 파일 포함) |
   | `.claude/settings*.json` · `.claude/hooks/**` | 강제 정책·훅(실행 코드) |
+  | `.serena/project.yml` | `read_only`·`excluded_tools` 로 **편집 도구 자체를 바꾼다** |
   | `.envrc` | 셸 진입 시 실행되는 코드 |
-  | `CODEOWNERS` · `.github/dependabot.yml` | 리뷰·의존성 자동화 경계 |
+  | `.github/CODEOWNERS` · `.github/dependabot.yml` | 리뷰·의존성 자동화 경계 |
+  | `infra/docker/runner-*.sh` · `infra/docker/runner.Dockerfile` | CI 러너의 실행 환경·권한 |
   | `scripts/deploy-*.sh` · `docker-compose.prod.yml` · `infra/caddy/**` | 프로덕션 배포 경로 |
+
+  경로는 **실제 저장소와 대조해 유지하세요** — `CODEOWNERS` 는 루트가 아니라 `.github/` 아래에
+  있습니다. 목록에 없는 파일이 에이전트 동작·권한·실행 환경을 바꾼다면 그것도 control-plane이며,
+  발견 즉시 이 표에 추가합니다.
 
   코드 PR 에 이 파일을 **섞지 마세요** — 섞는 순간 그 PR 전체가 사람 승인 대기가 되어 자율
   머지가 막힙니다. 지침·워크플로 변경은 **별도 PR** 로 분리합니다.
+- 🔴 **저장소 설정·브랜치 보호 변경** — `gh api` 로 `ci-success` required check 를 지우거나,
+  PR 필수를 끄거나, 허용 머지 방식·`delete_repo` 를 바꾸는 것은 **머지 게이트 자체를 무력화**하는
+  경로입니다. 이 세션의 토큰에는 `repo`·`admin:org`·`delete_repo` 가 있어 실제로 가능하므로,
+  **읽기·조회는 자율, 쓰기는 승인 대상**입니다. 게이트가 자기 자신을 끌 수 있으면 게이트가 아닙니다.
 - **GitHub secret/variable 신설** — 위 분류에 준해 승인 대상입니다. 이미 승인된 항목의
   **값 갱신**은 자율로 하고 결과만 보고합니다.
 - **클라우드 콘솔 권한·정책 변경**(IAM·DNS 레코드·권한 부여) — 읽기·조회는 자율입니다. **변경**은
@@ -375,13 +390,21 @@ git-ignored라 새 체크아웃·다른 머신·`.agents/` 유실 시 사라지�
   입니다 — `#115` 같은 이슈 번호는 주석이 아닙니다(그냥 `#` 이후를 버리면 값이 통째로 사라집니다).
   줄바꿈이 필요할 만큼 긴 값은 그 자체가 신호입니다 — 산문으로 옮기고 블록에는 요약만 둡니다.
 
+  🔴 **한 줄에 두 키를 담지 마세요.** `- paused: 아니오 / paused_reason: 없음` 처럼 쓰면 줄 단위
+  파서가 `paused_reason` 을 **없는 것으로** 읽고, 위의 보수적 폴백에 따라 사용량 pause 를
+  사용자 pause 로 취급해 **자동 재개가 영영 일어나지 않습니다**. 키마다 한 줄입니다.
+
   ```markdown
   <!-- AGENT_STATE:BEGIN -->
   - 현재 sub-issue: #115 / 브랜치: feat/115-prod-compose-caddy / PR: #315 (게이트 대기)
-  - paused: 아니오 / paused_reason: 없음
+  - paused: 아니오
+  - paused_reason: 없음
   - merge_flags: --merge --delete-branch   # squash/rebase 불가
   <!-- AGENT_STATE:END -->
   ```
+
+  (`현재 sub-issue` 줄처럼 **하나의 상태를 이루는 값**을 ` / ` 로 잇는 것은 괜찮습니다 — 금지되는
+  것은 **서로 독립적으로 조회되는 키**를 한 줄에 묶는 것입니다.)
 
 블록에 두는 필드(위의 현재 이슈/브랜치/PR·게이트 상태·`paused`·`last_report_at` 외에):
 
