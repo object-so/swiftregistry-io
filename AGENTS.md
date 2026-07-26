@@ -344,8 +344,10 @@ flowchart TD
   # 더 강한(즉시 통과) 신호 — 있으면 settle 안 기다리고 통과: head 리뷰 객체(commit_id==HEAD) 또는
   # 최신 트리거(id=$CID)에 Codex 👍(작성자 chatgpt-codex-connector[bot] 확인).
   #   HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)
-  #   gh api --paginate --slurp .../pulls/<n>/reviews --jq "[.[][]|select(.commit_id==\"$HEAD\" and (.user.login|test(\"codex\";\"i\")))]|length"
-  #   gh api .../issues/comments/$CID/reactions --jq '[.[]|select(.content=="+1" and (.user.login|test("codex";"i")))]|length'
+    #   gh api --paginate --slurp .../pulls/<n>/reviews --jq "[.[][]|select(.commit_id==\"$HEAD\" and .user.login==\"chatgpt-codex-connector[bot]\")]|length"
+    #   gh api .../issues/comments/$CID/reactions --jq '[.[]|select(.content=="+1" and .user.login=="chatgpt-codex-connector[bot]")]|length'
+    #   ⚠️ **정확 일치**다 — `test("codex";"i")` 는 `codex` 를 포함한 사람 계정까지 잡는다.
+    #   REST 는 `[bot]` 접미사가 붙고 GraphQL 은 붙지 않는다(§ 파생 쿼리 참조).
   # settle window: 위 즉시신호가 없으면, 마지막 push/@codex review 이후 ~10–15분+ 동안 새 actionable 코멘트가
   # 없을 때 (2) 충족으로 본다. window 동안 actionable이 오면 (3)에서 반영하고 window를 리셋한다.
 
@@ -423,7 +425,10 @@ Cron을 자기 프로비저닝합니다(재사용 워크플로 문서 §6 기반
    같은 이유로 걷어낸 것들이 있습니다.
 2. 원장의 `수정-필요` 는 그 파생 결과의 **캐시**입니다.
 3. 스레드로 드러나지 않는 지적(코멘트 채널로만 온 것)도 **파생 대상에 포함**합니다 —
-   같은 PR 의 **Codex 작성 최상위 코멘트 중 현재 head 이후에 달린 것**을 함께 읽습니다.
+   같은 PR 의 **Codex 작성 최상위 코멘트** 중 본문의 `Reviewed commit:` 이 **현재 head 와 일치**
+   하는 것을 함께 읽습니다. 🔴 **시각으로 결속하지 마세요** — 커밋의 author/committer date 는
+   push 시각이 아니고 임의 설정도 가능해, "head 이후에 달린 코멘트"는 그 head 를 본 코멘트임을
+   보장하지 못합니다. Codex 코멘트는 본문에 검토 커밋을 명시하므로 그것을 씁니다.
    PR_GATE 가 그것을 먼저 보더라도 **처리하지 않고 그대로 둡니다**(수정은 RETRY 전담이므로).
    전달할 필요가 없습니다 — RETRY 가 같은 조회로 **다시 발견**하기 때문입니다.
 
@@ -455,7 +460,12 @@ Cron을 자기 프로비저닝합니다(재사용 워크플로 문서 §6 기반
 되살릴 주체가 사라집니다). 남은 수명을 조회할 수 없는 환경이면 **생성 시각을 AGENT_STATE 에
 기록**해 두고 그것으로 계산합니다 — 키는 `retry_job_created` · `pr_gate_job_created` 이고 값은
 UTC 타임스탬프입니다(job id 와 같은 줄에 두지 말고 **키마다 한 줄**). 이름을 정해두지 않으면
-세션마다 다른 키를 만들어 다음 세션이 찾지 못합니다. 리포트의 Cron 항목에 남은 수명을 함께 싣습니다.
+세션마다 다른 키를 만들어 다음 세션이 찾지 못합니다.
+
+🔴 **그 기록마저 없으면(새 체크아웃 등) 남은 수명을 "모른다"로 두지 말고 그냥 재생성하세요.**
+Cron 재생성은 싸고 만료는 조용해서 비쌉니다 — 모르는 채 두면 어느 시점에 루프가 소리 없이
+죽습니다. 재생성하면 그 시점이 새 기준이 되므로 **모름 자체가 해소**됩니다(정본 프롬프트가 이
+문서에 있으므로 재생성에 다른 정보는 필요 없습니다). 리포트의 Cron 항목에 남은 수명을 함께 싣습니다.
 
 **정본 프롬프트 전문** — 재사용 워크플로 문서는 이 저장소에 커밋돼 있지 않으므로, 대조 기준이
 없으면 drift 검사가 불가능합니다. 그래서 두 프롬프트를 여기에 그대로 싣습니다. Cron 생성·재생성·
