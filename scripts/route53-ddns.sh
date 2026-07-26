@@ -46,12 +46,18 @@ TTL="${TTL:-60}"
 # UPSERT 를 전부 건너뛰고 **성공으로 종료**해, 낡은 DNS 를 유지하면서 타이머는 정상으로 보인다.
 # (`ACK_SHARED_DOCKER_DAEMON`·`ALLOW_STAGING_CERT` 와 같은 계열 — 이 저장소에서 세 번째다.)
 DRY_RUN="${DRY_RUN:-}"
+
+log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1"; }
+
+# 🔴 이 검증은 **`log()` 정의 뒤**에 있어야 한다. 위쪽에 두면 `log` 가 아직 함수가 아니라서
+# macOS 에서는 시스템 `/usr/bin/log` 로, Linux 에서는 command-not-found 로 떨어진다 —
+# 후자는 `set -e` 하에서 **exit 127**이라 Route 53 를 조회조차 못 하고 죽는다(IP 가 바뀌어도
+# DNS 가 낡은 채 남는다). 실제로 한 번 이렇게 넣었다가 잡혔고, 그때 macOS 의 `log` 가 인자를
+# 되울린 usage 에러를 내 경고로 오인해 검증까지 통과했다.
 if [ -n "$DRY_RUN" ] && [ "$DRY_RUN" != "1" ]; then
 	log "WARN: DRY_RUN=$DRY_RUN 은 무시한다(정확히 \"1\" 만 dry-run). 실제 반영을 진행한다"
 	DRY_RUN=""
 fi
-
-log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1"; }
 
 # 공인 IP 조회. 단일 제공자에 의존하면 그쪽 장애가 곧 잘못된 갱신이 되므로 2곳을 대조한다.
 #
