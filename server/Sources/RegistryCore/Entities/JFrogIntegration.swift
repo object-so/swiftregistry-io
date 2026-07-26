@@ -177,7 +177,10 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     /// DNS 이름(예: `mycompany.jfrog.io`)은 리터럴이 아니므로 통과시킨다 — 실제 해석 시점(#81 test
     /// connection의 아웃바운드 호출)의 DNS 리바인딩 방어는 이 정적 검증의 범위 밖이며 별도 과제다.
     static func isPublicHost(_ host: String) -> Bool {
-        let lower = host.lowercased()
+        // 후행 루트 점(`localhost.`)은 루트까지 명시한 정규 FQDN 표기이고 동일하게 해석된다 —
+        // 제거하지 않으면 아래 문자열 비교와 IP 파싱이 전부 빗나가 가드를 그대로 통과한다.
+        var lower = host.lowercased()
+        while lower.hasSuffix(".") { lower.removeLast() }
         if lower == "localhost" || lower.hasSuffix(".localhost") || lower.hasSuffix(".local") {
             return false
         }
@@ -230,12 +233,17 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         let doubleColonParts = host.components(separatedBy: "::")
         guard doubleColonParts.count <= 2 else { return nil }
 
-        func parseGroups(_ s: String) -> [UInt16]? {
+        // `allowEmbeddedIPv4`: 임베디드 IPv4(dotted)는 주소의 **마지막 32비트**에만 올 수 있다
+        // (RFC 4291 §2.2 form 3). 그러므로 `::` 앞 세그먼트에서는 아예 허용하지 않고, 뒤 세그먼트
+        // (또는 `::`가 없는 전체)에서는 마지막 컴포넌트일 때만 허용한다. 이 제약이 없으면
+        // `[127.0.0.1:1:2:3:4:5:6]`처럼 점 표기가 2그룹으로 확장돼 총 8그룹을 채우며 통과한다.
+        func parseGroups(_ s: String, allowEmbeddedIPv4: Bool) -> [UInt16]? {
             if s.isEmpty { return [] }
             var groups: [UInt16] = []
-            for part in s.split(separator: ":", omittingEmptySubsequences: false) {
-                // 마지막 그룹이 임베디드 IPv4(dotted)일 수 있다(예: ::ffff:192.168.0.1).
+            let parts = s.split(separator: ":", omittingEmptySubsequences: false)
+            for (index, part) in parts.enumerated() {
                 if part.contains(".") {
+                    guard allowEmbeddedIPv4, index == parts.count - 1 else { return nil }
                     guard let v4 = parseIPv4(String(part)) else { return nil }
                     groups.append(UInt16(v4[0]) << 8 | UInt16(v4[1]))
                     groups.append(UInt16(v4[2]) << 8 | UInt16(v4[3]))
@@ -249,7 +257,9 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         }
 
         if doubleColonParts.count == 2 {
-            guard let head = parseGroups(doubleColonParts[0]), let tail = parseGroups(doubleColonParts[1]) else {
+            guard let head = parseGroups(doubleColonParts[0], allowEmbeddedIPv4: false),
+                let tail = parseGroups(doubleColonParts[1], allowEmbeddedIPv4: true)
+            else {
                 return nil
             }
             // `::`는 **최소 한 개** 이상의 0 그룹을 대체해야 한다(RFC 4291 §2.2). 8개 그룹이 이미
@@ -258,7 +268,7 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
             guard missing > 0 else { return nil }
             return head + Array(repeating: 0, count: missing) + tail
         }
-        guard let groups = parseGroups(host), groups.count == 8 else { return nil }
+        guard let groups = parseGroups(host, allowEmbeddedIPv4: true), groups.count == 8 else { return nil }
         return groups
     }
 

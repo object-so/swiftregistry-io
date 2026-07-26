@@ -301,6 +301,35 @@ struct EntityTests {
         }
         // 압축 표기가 실제로 그룹을 줄이는 정상 입력은 계속 통과한다.
         #expect(throws: Never.self) { _ = try make("https://[2001:db8::1]/artifactory") }
+        // 임베디드 IPv4는 **마지막 32비트**에만 올 수 있다(RFC 4291 §2.2 form 3). 중간에 오면
+        // 점 표기가 2그룹으로 확장돼 총 8그룹을 채우며 통과해 버린다.
+        for host in ["[127.0.0.1:1:2:3:4:5:6]", "[::ffff:127.0.0.1:1]", "[127.0.0.1::]"] {
+            #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://\(host)/artifactory") }
+        }
+        // 마지막에 오는 정상 임베디드 IPv4는 계속 인식된다(사설 대역이므로 SSRF로 거부).
+        #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://[::ffff:127.0.0.1]/artifactory") }
+        #expect(throws: Never.self) { _ = try make("https://[::ffff:8.8.8.8]/artifactory") }
+        #expect(throws: Never.self) { _ = try make("https://[1:2:3:4:5:6:8.8.8.8]/artifactory") }
+    }
+
+    @Test("JFrog base URL은 후행 루트 점(FQDN 표기)을 정규화한 뒤 판정한다")
+    func jfrogNormalizesTrailingRootDot() throws {
+        let orgID = UUID()
+        func make(_ url: String) throws -> JFrogIntegration {
+            try JFrogIntegration(organizationID: orgID, name: "fqdn", baseURL: url,
+                                 repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // `localhost.`는 루트까지 명시한 정규 FQDN 표기이며 동일하게 루프백으로 해석된다.
+        // 후행 점을 제거하지 않으면 문자열 비교가 전부 빗나가 SSRF 가드를 그대로 통과한다.
+        for host in ["localhost.", "foo.localhost.", "bar.local."] {
+            #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://\(host)/artifactory") }
+        }
+        // IP 리터럴도 같은 표기가 가능하므로 함께 정규화된다.
+        for host in ["127.0.0.1.", "169.254.169.254.", "10.0.0.5."] {
+            #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://\(host)/artifactory") }
+        }
+        // 공인 호스트의 FQDN 표기는 계속 허용된다.
+        #expect(throws: Never.self) { _ = try make("https://acme.jfrog.io./artifactory") }
         // 비-리터럴 호스트의 퍼센트 인코딩은 호스트 난독화 벡터라 거부한다(`%31%32%37...` → 127.x).
         #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://%31%32%37.0.0.1/artifactory") }
         // 공인 IPv6 리터럴은 zone-id 없이 그대로 허용된다.
