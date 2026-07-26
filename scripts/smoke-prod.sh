@@ -227,20 +227,29 @@ for h in "$PUBLIC_HOST" "$APP_HOST" "$REGISTRY_HOST"; do
 	# 만료 검사는 그 둘만 보므로, Caddy 가 엉뚱한 사이트 블록의 인증서를 서빙해도(호스트 오타·
 	# 사이트 주소 누락) 스모크가 전부 초록이다 — 정식 전환 후에야 브라우저가 잡는다.
 	# 그래서 SAN(없으면 CN)에 이 호스트가 실제로 있는지 **직접 대조**한다.
-	san="$(printf '%s' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr -d ' ' || echo "")"
-	[ -n "$san" ] || san="$(printf '%s' "$pem" | openssl x509 -noout -subject 2>/dev/null || echo "")"
+	# 🔴 **`-ext subjectAltName` 출력은 헤딩 줄로 시작한다** — 실측:
+	#     X509v3 Subject Alternative Name:
+	#         DNS:p.example, DNS:www.p.example
+	# 그래서 출력 전체를 콤마로 감싸 부분 문자열로 찾으면 **첫 항목 앞에 콤마가 없어**
+	# 단일 SAN 은 물론 복수 SAN 의 첫 항목까지 못 찾는다(둘 다 실패함을 인증서로 확인했다).
+	# 항목을 줄 단위로 **추출해서** 정확히 대조한다.
+	san_hosts="$(printf '%s' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null \
+		| tr ',' '\n' | sed -n 's/^[[:space:]]*DNS:[[:space:]]*//p' | tr -d ' ' || true)"
+	if [ -z "$san_hosts" ]; then
+		# SAN 이 없는 인증서는 CN 으로 폴백한다(현대 브라우저는 CN 을 보지 않지만, 여기서는
+		# "무엇을 서빙 중인가"를 알려주는 진단 가치가 있다).
+		san_hosts="$(printf '%s' "$pem" | openssl x509 -noout -subject 2>/dev/null \
+			| sed -n 's/.*CN[[:space:]]*=[[:space:]]*\([^,/]*\).*/\1/p' | tr -d ' ' || true)"
+	fi
 	host_in_cert=0
-	case ",${san}," in
-		*",DNS:${h},"* | *"CN=${h}"* ) host_in_cert=1 ;;
-	esac
+	printf '%s\n' "$san_hosts" | grep -qxF "$h" && host_in_cert=1
 	# 와일드카드 인증서: `*.example.com` 은 `a.example.com` 만 덮고 `example.com` 은 못 덮는다.
 	if [ "$host_in_cert" = "0" ]; then
 		case "$h" in
-			*.*.* | *.* )
-				wild="*.${h#*.}"
-				case ",${san}," in *",DNS:${wild},"* ) host_in_cert=1 ;; esac ;;
+			*.*) printf '%s\n' "$san_hosts" | grep -qxF "*.${h#*.}" && host_in_cert=1 ;;
 		esac
 	fi
+	san="$(printf '%s' "$san_hosts" | tr '\n' ' ')"
 	if [ "$host_in_cert" = "1" ]; then
 		ok "$h 인증서에 호스트명 포함"
 	else

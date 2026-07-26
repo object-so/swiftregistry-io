@@ -78,20 +78,35 @@ fi
 # 있다 — `ACME_EMAIL=ops@example.com` 이 그렇다. `${VAR:?}` 는 비어 있지 않으니 통과하고
 # `caddy validate` 는 CA 에 접속하지 않으므로, **배포는 성공한 것처럼 뜨고 인증서 발급만 조용히
 # 실패**한다(스모크가 TLS 에서야 잡는다). RFC 2606 예약 도메인과 형식 오류를 여기서 거부한다.
+# 🔴 **env 파일 값은 compose 와 **같은 규칙**으로 읽어야 한다.** 원시 `sed` 결과를 그대로 쓰면
+# `MINIO_ROOT_USER=root # bootstrap` 과 `S3_ACCESS_KEY_ID=root` 가 **다른 값으로 보인다** —
+# compose 는 인라인 주석을 떼어 두 컨테이너에 **같은 자격증명**을 주는데 검사만 통과한다.
+# 규칙: 값이 따옴표로 시작하면 닫는 따옴표까지가 값이고(그 안의 `#` 는 리터럴), 아니면
+# **공백 뒤의 `#`** 부터가 주석이다. 앞뒤 공백은 버린다.
+env_value() {
+	_ev_raw="$(sed -n "s/^$1=//p" "$PROD_ENV_FILE" | tail -1)"
+	case "$_ev_raw" in
+		\"*) _ev_raw="${_ev_raw#\"}"; _ev_raw="${_ev_raw%%\"*}" ;;
+		\'*) _ev_raw="${_ev_raw#\'}"; _ev_raw="${_ev_raw%%\'*}" ;;
+		*)   _ev_raw="$(printf '%s' "$_ev_raw" | sed 's/[[:space:]][[:space:]]*#.*$//')" ;;
+	esac
+	printf '%s' "$_ev_raw" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
 # 🔴 **MinIO 루트 자격증명과 API 자격증명이 같으면 안 된다.** 같으면 api 컨테이너가 **루트로**
 # 인증하므로 `minio-init` 이 붙인 제한 정책(아티팩트 버킷 전용·삭제 불가)이 통째로 무의미해진다 —
 # 컨테이너가 뚫렸을 때 불변이어야 할 아티팩트를 지우고 static 버킷까지 열 수 있다.
 # `.env.prod.example` 이 이걸 경고하지만 **경고는 강제가 아니다.** 비어 있지 않은지만 보던 검사에
 # 동일성 검사를 더한다.
-_mru="$(sed -n 's/^MINIO_ROOT_USER=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
-_mrp="$(sed -n 's/^MINIO_ROOT_PASSWORD=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
-_sak="$(sed -n 's/^S3_ACCESS_KEY_ID=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
-_ssk="$(sed -n 's/^S3_SECRET_ACCESS_KEY=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
+_mru="$(env_value MINIO_ROOT_USER)"
+_mrp="$(env_value MINIO_ROOT_PASSWORD)"
+_sak="$(env_value S3_ACCESS_KEY_ID)"
+_ssk="$(env_value S3_SECRET_ACCESS_KEY)"
 [ "$_mru" != "$_sak" ] || die "MINIO_ROOT_USER 와 S3_ACCESS_KEY_ID 가 같다. api 가 MinIO 루트로 인증하게 되어 minio-init 의 제한 정책이 무의미해진다 — 아티팩트 삭제·교체와 static 버킷 접근이 열린다. 서로 다른 값으로 생성할 것"
 [ "$_mrp" != "$_ssk" ] || die "MINIO_ROOT_PASSWORD 와 S3_SECRET_ACCESS_KEY 가 같다(위와 같은 이유). 서로 다른 값으로 생성할 것"
 unset _mru _mrp _sak _ssk
 
-acme_email="$(sed -n 's/^ACME_EMAIL=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
+acme_email="$(env_value ACME_EMAIL)"
 # 🔴 **도메인은 대소문자를 구분하지 않는다.** 아래 패턴 매칭은 구분하므로 `ops@EXAMPLE.COM` 이
 # 예약 도메인 분기를 그대로 지나 `*@*.*` 로 떨어져 **통과**한다 — 같은 예약 도메인인데 표기만
 # 다른 것이고, 통과하면 이 가드가 막으려던 실패 모드(배포는 성공한 것처럼 뜨고 발급만 조용히
@@ -99,7 +114,10 @@ acme_email="$(sed -n 's/^ACME_EMAIL=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"
 # 소문자화하고 원본은 메시지·설정에 그대로 쓴다.
 acme_email_lc="$(printf '%s' "$acme_email" | tr '[:upper:]' '[:lower:]')"
 case "$acme_email_lc" in
-	*@example.com | *@example.org | *@example.net | *@*.example \
+	*@example.com | *@*.example.com \
+	| *@example.org | *@*.example.org \
+	| *@example.net | *@*.example.net \
+	| *@*.example \
 	| *@localhost | *@*.localhost | *@*.test | *@*.invalid)
 		die "ACME_EMAIL=$acme_email 은 예약 도메인이라 Let's Encrypt 가 계정 등록을 거부한다(RFC 2606). 실제 수신 가능한 주소로 바꿀 것 — 인증서 만료 알림이 여기로 간다"
 		;;
@@ -147,11 +165,7 @@ DOCKER_DIR="$(dirname "$DOCKER_BIN")"
 # 각 호스트에 접두사를 붙일 수 없다. 사람이 맞춰야 하는 두 번째 변수를 만들면 그 동기화 누락이
 # 곧 "일부 별칭만 리다이렉트되는" 조용한 결함이 되므로, **한 곳에서 계산**한다.
 # compose 의 값 우선순위는 셸 환경 > `--env-file` 이라 `env -i` 로 넘긴 이 값이 그대로 쓰인다.
-redirect_hosts_raw="$(sed -n 's/^REDIRECT_HOSTS=//p' "$PROD_ENV_FILE" | tail -1)"
-case "$redirect_hosts_raw" in
-	\"*\") redirect_hosts_raw="${redirect_hosts_raw#\"}"; redirect_hosts_raw="${redirect_hosts_raw%\"}" ;;
-	\'*\') redirect_hosts_raw="${redirect_hosts_raw#\'}"; redirect_hosts_raw="${redirect_hosts_raw%\'}" ;;
-esac
+redirect_hosts_raw="$(env_value REDIRECT_HOSTS)"
 REDIRECT_HOSTS_HTTP=""
 for _h in $redirect_hosts_raw; do
 	REDIRECT_HOSTS_HTTP="${REDIRECT_HOSTS_HTTP}${REDIRECT_HOSTS_HTTP:+ }http://${_h}"
@@ -386,7 +400,7 @@ case "$cmd" in
 		# 모든 HTTP 검사가 TLS 에서 먼저 죽는다. 환경 파일의 `ACME_CA` 로 판별해 자동으로
 		# 허용 플래그를 켠다 — 운영자가 매번 기억해야 하는 것을 줄인다. 정식 CA 면 켜지 않으므로,
 		# 정식 전환 후 발급이 실패해 staging 인증서가 남아 있으면 스모크가 그것을 잡아낸다.
-		acme_ca="$(sed -n 's/^ACME_CA=//p' "$PROD_ENV_FILE" | tail -1)"
+		acme_ca="$(env_value ACME_CA)"
 		case "$acme_ca" in
 			*staging*)
 				log "⚠️  staging CA 배포 감지 — 인증서 검증을 우회한다(ALLOW_STAGING_CERT=1). 정식 전환 후에는 이 경고가 사라져야 한다"
@@ -457,6 +471,14 @@ case "$cmd" in
 		else
 			run_compose pull caddy postgres redis minio minio-init
 		fi
+		;;
+	exec)
+		# 🔴 **문서가 부르는 명령은 실제로 있어야 한다.** `.env.prod.example` 의 비밀번호 회전
+		# 절차가 `deploy-prod.sh exec postgres psql ...` 을 지시하는데 이 분기가 없어
+		# "unknown command" 로 죽었다 — 안내를 구현하면서 **안내가 가리키는 명령**을 빠뜨렸다.
+		# `-T` 는 붙이지 않는다(회전 절차는 대화형 psql 도 쓸 수 있어야 한다).
+		[ "$#" -gt 0 ] || die "exec 에 서비스명과 명령이 필요하다 (예: exec postgres psql -U <user>)"
+		run_compose exec "$@"
 		;;
 	logs | ps)
 		run_compose "$cmd" "$@"
