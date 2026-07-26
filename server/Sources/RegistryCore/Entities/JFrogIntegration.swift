@@ -130,6 +130,10 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
             // 비-리터럴 호스트의 퍼센트 인코딩은 IP 리터럴을 감추는 난독화 벡터다(`%31%32%37...` → 127.x).
             throw JFrogIntegrationError.invalidBaseURLForm
         }
+        let policyHost = Self.normalizeHostForPolicy(host)
+        guard !Self.isNumericHostSpelling(policyHost) || Self.parseIPv4(policyHost) != nil else {
+            throw JFrogIntegrationError.invalidBaseURLForm
+        }
         guard Self.isPublicHost(host) else { throw JFrogIntegrationError.privateOrLoopbackHost }
     }
 
@@ -176,11 +180,29 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     /// host가 사설/루프백/링크로컬/예약 IP 리터럴이거나 `localhost`류가 아니면 true.
     /// DNS 이름(예: `mycompany.jfrog.io`)은 리터럴이 아니므로 통과시킨다 — 실제 해석 시점(#81 test
     /// connection의 아웃바운드 호출)의 DNS 리바인딩 방어는 이 정적 검증의 범위 밖이며 별도 과제다.
-    static func isPublicHost(_ host: String) -> Bool {
-        // 후행 루트 점(`localhost.`)은 루트까지 명시한 정규 FQDN 표기이고 동일하게 해석된다 —
-        // 제거하지 않으면 아래 문자열 비교와 IP 파싱이 전부 빗나가 가드를 그대로 통과한다.
+    /// 정책 판정용 정규화: 소문자 + 후행 루트 점 제거. 후행 루트 점(`localhost.`)은 루트까지 명시한
+    /// 정규 FQDN 표기이고 동일하게 해석되므로, 제거하지 않으면 문자열 비교와 IP 파싱이 전부 빗나간다.
+    static func normalizeHostForPolicy(_ host: String) -> String {
         var lower = host.lowercased()
         while lower.hasSuffix(".") { lower.removeLast() }
+        return lower
+    }
+
+    /// 호스트가 "숫자 표기"인지 — 정수(`2130706433`)·8진(`0177.0.0.1`)·16진(`0x7f000001`)·
+    /// 축약(`127.1`)·선행 0(`127.0.0.01`) 전부 포함. 이 표기들은 ``parseIPv4``가 IP로 인식하지
+    /// 못해 DNS 이름으로 통과하지만 리졸버는 전부 `127.0.0.1`로 정규화한다 — 검증기와 해석기가
+    /// 다른 것을 보는 상태이므로, 정규 점십진으로 파싱되지 않으면 거부한다. 진짜 DNS 이름은 마지막
+    /// 라벨이 전부 숫자일 수 없으므로(RFC 1123 §2.1) 정상 호스트를 오탐할 위험이 없다.
+    static func isNumericHostSpelling(_ host: String) -> Bool {
+        if host.hasPrefix("0x") || host.hasPrefix("0X") {
+            let rest = host.dropFirst(2)
+            return !rest.isEmpty && rest.allSatisfy { $0.isASCII && $0.isHexDigit }
+        }
+        return !host.isEmpty && host.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") }
+    }
+
+    static func isPublicHost(_ host: String) -> Bool {
+        let lower = normalizeHostForPolicy(host)
         if lower == "localhost" || lower.hasSuffix(".localhost") || lower.hasSuffix(".local") {
             return false
         }
@@ -197,8 +219,9 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     }
 
     /// 표준 점십진(dotted-decimal) IPv4만 인식한다(선행 0 있는 옥텟은 8진수 오인 방지를 위해 거부 —
-    /// 예: "127.0.0.01"). 이 함수가 IP로 인식하지 못하는 비표준 표기(정수/8진/16진 인코딩 등)는
-    /// 호스트명으로 취급돼 그대로 통과한다 — 알려진 한계이며 실제 해석 방어는 #81의 몫이다.
+    /// 예: "127.0.0.01"). 이 함수가 인식하지 못하는 비표준 숫자 표기(정수/8진/16진/축약)는
+    /// ``isNumericHostSpelling``이 걸러 ``validateBaseURL``에서 거부하므로 호스트명으로 새지 않는다.
+    /// 남는 한계는 **DNS 이름이 사설 IP로 해석되는 경우**뿐이며, 그 방어는 실제 해석 시점(#81)의 몫이다.
     static func parseIPv4(_ host: String) -> [UInt8]? {
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return nil }

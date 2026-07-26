@@ -218,10 +218,21 @@ struct EntityTests {
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
             }
         }
-        // 선행 0(8진수 오인 방지) 있는 IPv4 옥텟은 IP로 인식하지 않고 호스트명 취급 — 그래도 허용된다는
-        // 사실 자체를 문서화(알려진 한계, #81에서 실제 해석 시점 방어 필요).
+        // 비정규 숫자 표기(선행 0·정수·8진·16진·축약)는 이 파서가 IP로 인식하지 못하지만 리졸버는
+        // 전부 127.0.0.1로 정규화한다 — 검증기·해석기 불일치를 남기지 않도록 거부한다.
+        for host in ["127.0.0.01", "2130706433", "0x7f000001", "127.1", "0177.0.0.1", "1.2.3.4.5"] {
+            #expect(throws: JFrogIntegrationError.invalidBaseURLForm) {
+                _ = try JFrogIntegration(organizationID: orgID, name: "numeric", baseURL: "https://\(host)/x",
+                                          repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+            }
+        }
+        // 정규 점십진 표기는 영향받지 않는다 — 공인은 통과, 사설은 SSRF 사유로 거부.
         #expect(throws: Never.self) {
-            _ = try JFrogIntegration(organizationID: orgID, name: "octal", baseURL: "https://127.0.0.01/x",
+            _ = try JFrogIntegration(organizationID: orgID, name: "canon", baseURL: "https://8.8.8.8/x",
+                                      repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) {
+            _ = try JFrogIntegration(organizationID: orgID, name: "canonpriv", baseURL: "https://127.0.0.1/x",
                                       repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
         }
         // IPv6 루프백/링크로컬/ULA/IPv4-mapped 거부.
