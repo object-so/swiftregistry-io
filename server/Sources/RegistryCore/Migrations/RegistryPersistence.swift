@@ -30,6 +30,8 @@ public enum RegistryPersistence {
             CreateSession(),
             // #183: org 감사 조회 인덱스(audit_events 존재 후 — 인덱스 추가만이라 순서 무관, 끝에 append).
             AddAuditEventOrgCreatedIndex(),
+            // Phase 8 #79: JFrog 연동(organization FK만 있는 독립 테이블 — 순서 무관, 끝에 append).
+            CreateJFrogIntegration(),
         ]
     }
 }

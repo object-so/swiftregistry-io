@@ -44,9 +44,11 @@ public func configure(_ app: Application) async throws {
 
     // 모델 미들웨어(모든 Fluent 저장 경로에서 불변식 강제):
     // - 미러 upstream URL 정책(자격증명/query 금지)
+    // - JFrog base URL 정책(HTTPS·사설/루프백 IP 거부, SSRF 방어)
     // - 저장소 매핑 canonical_url 정규화(충돌 감지 보장)
     // - 감사 이벤트 append-only(수정/삭제 금지), 아티팩트 불변(수정 금지)
     app.databases.middleware.use(MirrorProfileMiddleware(), on: .psql)
+    app.databases.middleware.use(JFrogIntegrationMiddleware(), on: .psql)
     app.databases.middleware.use(RepositoryMappingMiddleware(), on: .psql)
     app.databases.middleware.use(ReleaseMiddleware(), on: .psql)
     app.databases.middleware.use(ImmutableModelMiddleware<AuditEvent>(allowDelete: false), on: .psql)

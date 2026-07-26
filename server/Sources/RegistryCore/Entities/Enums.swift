@@ -36,3 +36,22 @@ public enum MirrorKind: String, Codable, Sendable, CaseIterable {
     case git
     case registry
 }
+
+/// JFrog Artifactory Swift 저장소 레이아웃 종류. `virtual`이 기본 권장(remote+local을 하나의
+/// 엔드포인트로 통합해 노출하므로 SwiftPM 클라이언트가 붙이기 가장 단순함).
+public enum JFrogStoreType: String, Codable, Sendable, CaseIterable {
+    case virtual
+    case remote
+    case local
+}
+
+/// JFrog 인증 토큰의 **참조**(값 자체 아님) — 실제 시크릿은 환경변수/keychain/서버측 시크릿
+/// 저장소에만 두고, 이 타입은 "어디서 찾을지"만 가리킨다. DB에는 종류+식별자만 평문 저장된다.
+public enum JFrogAuthReference: Sendable, Equatable {
+    /// 프로세스 환경변수 이름(예: `JFROG_SWIFTREGISTRY_TOKEN`).
+    case environmentVariable(String)
+    /// OS keychain 항목 식별자(CLI/로컬 워크플로용).
+    case keychainReference(String)
+    /// 서버측 시크릿 저장소의 식별자(대시보드/API 워크플로용).
+    case serverSecretID(String)
+}
