@@ -1,0 +1,232 @@
+# Swift Registry — 온프레미스 프로덕션 스택 (#115).
+#
+# 실행:
+#   docker compose --env-file /etc/swiftregistry/prod.env -f docker-compose.prod.yml up -d --build
+#
+# `--env-file`을 쓰는 이유: compose의 `${VAR}` 보간과 컨테이너 environment를 **한 경로로** 처리하기
+# 위해서다. 서비스별 `env_file:`은 컨테이너 런타임에만 값을 주고 보간에는 쓰이지 않아, web의
+# 빌드 인자(NEXT_PUBLIC_* 등 빌드타임에 구워지는 값)를 채우지 못한다.
+#
+# 🔴 이 파일은 개발용 docker-compose.yml과 **독립**이다(override 아님). 두 파일을 겹쳐 쓰면
+# 개발용의 `127.0.0.1:` 포트 게시와 `SWIFTREGISTRY_ENV: development`가 딸려 들어온다.
+#
+# 🔴 공개 포트는 **caddy의 80/443뿐**이다. 나머지 서비스는 `ports:`를 아예 두지 않아 compose
+# 내부 네트워크에서만 도달 가능하다(127.0.0.1 바인딩보다 강하다 — 호스트 로컬 프로세스도 못 붙는다).
+
+services:
+  # ── 리버스 프록시 + 자동 TLS ────────────────────────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 🔴 caddydata에 발급받은 인증서가 들어간다. 이 볼륨을 잃으면 재발급이 필요하고
+      # Let's Encrypt의 "주당 동일 SAN 5회" 한도를 소모한다 — 절대 `docker volume prune` 대상에
+      # 들어가지 않게 할 것.
+      - caddydata:/data
+      - caddyconfig:/config
+    environment:
+      # 값에 콜론이 들어가면 YAML이 매핑으로 읽으므로 `${VAR:?...}` 형태는 전부 인용한다.
+      ACME_EMAIL: "${ACME_EMAIL:?ACME_EMAIL 필요 — 인증서 만료 알림 수신 주소}"
+      PUBLIC_HOST: "${PUBLIC_HOST:?PUBLIC_HOST 필요 — 예 swiftregistry.io}"
+      APP_HOST: "${APP_HOST:?APP_HOST 필요 — 예 app.swiftregistry.io}"
+      REGISTRY_HOST: "${REGISTRY_HOST:?REGISTRY_HOST 필요 — 예 registry.swiftregistry.io}"
+      REDIRECT_HOSTS: "${REDIRECT_HOSTS:?REDIRECT_HOSTS 필요 — 공백 구분 FQDN 목록}"
+      # 최초 검증은 staging CA로 돌려 실패해도 운영 한도를 태우지 않는다.
+      # 성공 확인 후 이 값을 비우고 재기동하면 정식 인증서를 받는다.
+      ACME_CA: ${ACME_CA:-}
+      # publish(PUT)는 소스 아카이브를 통째로 올린다 — 앱의 PUBLISH_MAX_ARCHIVE_BYTES보다
+      # 넉넉해야 프록시가 먼저 자르지 않는다.
+      MAX_REQUEST_BODY: ${MAX_REQUEST_BODY:-256MB}
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-604800}
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── 데이터 계층 (외부 노출 없음) ─────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}"
+      POSTGRES_DB: "${POSTGRES_DB:?}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # 아티팩트 스토리지. 다운로드가 **프록시 스트리밍**(레지스트리가 무결성·yank·감사 seam을 통제,
+  # presigned 리다이렉트 아님 — contracts/registry-spec-notes/read-api.md §4.4)이라 트래픽이 전부
+  # 이 호스트의 업링크를 지난다. 그래서 S3가 아니라 로컬 MinIO에 둔다(S3는 백업 미러 전용).
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${S3_ACCESS_KEY_ID:?}"
+      MINIO_ROOT_PASSWORD: "${S3_SECRET_ACCESS_KEY:?}"
+    volumes:
+      - miniodata:/data
+    restart: unless-stopped
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_started
+    environment:
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
+      S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
+      S3_BUCKET_STATIC: ${S3_BUCKET_STATIC:-swiftregistry-web}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        i=0
+        until mc alias set local http://minio:9000 "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" >/dev/null 2>&1; do
+          i=$$((i+1)); [ $$i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
+          echo "minio 준비 대기 중... ($$i)"; sleep 2
+        done
+        mc mb --ignore-existing "local/$$S3_BUCKET_ARTIFACTS"
+        mc mb --ignore-existing "local/$$S3_BUCKET_STATIC"
+        echo "MinIO buckets ready"
+    restart: "no"
+
+  # ── 애플리케이션 ────────────────────────────────────────────────────────────
+  migrate:
+    image: swiftregistry-server:prod
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    command: ["migrate"]
+    environment:
+      SWIFTREGISTRY_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: swiftregistry-server:prod
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    command: ["serve"]
+    environment:
+      SWIFTREGISTRY_ENV: production
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_FORCE_PATH_STYLE: "true"
+      S3_REGION: ${S3_REGION:-ap-northeast-2}
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
+      S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
+      # 🔴 운영 필수. 미설정이면 DB 토큰 인증과 세션이 통째로 막힌다(SessionGuard가 이 값으로
+      # 세션 쿠키도 해시한다). 분실·교체 시 발급된 전 토큰이 무효가 되므로 생성 즉시 백업할 것.
+      TOKEN_HASH_PEPPER: "${TOKEN_HASH_PEPPER:?TOKEN_HASH_PEPPER 필요 — 운영 필수, 분실 시 전 토큰 무효}"
+      JWT_SIGNING_SECRET: "${JWT_SIGNING_SECRET:?}"
+      SESSION_SECRET: "${SESSION_SECRET:?}"
+      # 공개 오리진을 명시한다. 미설정 시 X-Forwarded-Proto에서 파생되는데, 프록시 구성이 바뀌면
+      # releases/Location URL이 틀어져 SwiftPM 클라이언트의 후속 요청이 깨진다.
+      REGISTRY_BASE_URL: https://${REGISTRY_HOST}
+      # 🔴 PUBLISH_TOKEN은 **dev 전용 백도어**다. 운영에서는 반드시 빈 값으로 둔다 —
+      # 값이 있으면 그 토큰만으로 인증 없이 발행이 가능해진다.
+      PUBLISH_TOKEN: ""
+      PUBLISH_MAX_ARCHIVE_BYTES: ${PUBLISH_MAX_ARCHIVE_BYTES:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  worker:
+    image: swiftregistry-server:prod
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    entrypoint: ["/app/RegistryWorker"]
+    environment:
+      SWIFTREGISTRY_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # 개발용은 스텁이라 restart:"no"였다. 운영에서는 상시 기동해야 한다.
+    restart: unless-stopped
+
+  web:
+    image: swiftregistry-web:prod
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      # 🔴 아래 값들은 **빌드타임에 구워진다**. next.config.ts의 rewrites()와 middleware.ts의
+      # 호스트 게이팅이 build 시점에 평가·고정되므로, 런타임 environment만으로는 /api 프록시가
+      # 빈 채로 굳고 앱 세그먼트가 fail-closed 404가 된다(#222에서 실증).
+      # → 호스트명을 바꾸면 **반드시 재빌드**해야 한다. `up -d`만으로는 반영되지 않는다.
+      args:
+        NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
+        NEXT_PUBLIC_APP_BASE_URL: https://${APP_HOST}
+        NEXT_PUBLIC_PUBLIC_BASE_URL: https://${PUBLIC_HOST}
+        NEXT_PUBLIC_REGISTRY_BASE_URL: https://${REGISTRY_HOST}
+        API_INTERNAL_URL: http://api:8080
+        # 🔴 반드시 빈 값. 값이 있으면 호스트 게이팅이 꺼져 공개 호스트에서도 앱 세그먼트가 열린다.
+        ALLOW_SINGLE_HOST_DEV: ""
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
+      ALLOW_SINGLE_HOST_DEV: ""
+      API_INTERNAL_URL: http://api:8080
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/api/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  caddydata:
+  caddyconfig:

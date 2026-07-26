@@ -1,0 +1,78 @@
+# Swift Registry — 온프레미스 리버스 프록시 + 자동 TLS (#115).
+#
+# 호스트명은 docker-compose.prod.yml이 환경변수로 주입한다(하드코딩 금지 — 스테이징·개발용
+# 다른 도메인으로도 같은 파일을 쓴다).
+#
+# Caddy는 `reverse_proxy`에서 **원본 Host 헤더를 그대로 전달**한다. Next.js middleware의 호스트
+# 게이팅(공개 호스트에서 앱 세그먼트 차단)이 Host를 보고 판단하므로 이 동작이 필수다.
+# X-Forwarded-{For,Proto,Host}도 자동으로 붙는다.
+{
+	email {$ACME_EMAIL}
+
+	# 기본은 정식 CA. 최초 구성 검증 때는 ACME_CA에 staging 디렉터리를 넣어 한 번 돌리고,
+	# 전 과정이 확인되면 값을 비워 재기동해 정식 인증서를 받는다. Let's Encrypt는 **주당 동일
+	# SAN 5회** 한도가 있어 staging 없이 시도하다 실패하면 재시도 예산을 태운다.
+	#   ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
+	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+
+	# 접근 로그는 stdout(docker logs)으로. Caddy는 요청 본문과 Authorization 헤더를 기본으로
+	# 기록하지 않는다 — 토큰이 로그로 새지 않는 근거이며, 커스텀 로그 포맷을 추가할 때 이 성질을
+	# 깨지 않도록 주의할 것.
+}
+
+(security_headers) {
+	header {
+		# HSTS. max-age는 환경변수로 조절한다 — 최초 배포는 짧게(기본 7일) 시작해 구성이
+		# 안정된 뒤 늘린다. preload는 넣지 않는다(등록되면 사실상 되돌릴 수 없다).
+		Strict-Transport-Security "max-age={$HSTS_MAX_AGE}; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# 서버 소프트웨어·버전 노출 제거.
+		-Server
+	}
+}
+
+# ── 공개 마케팅/문서 사이트 (정본) ──────────────────────────────────────────────
+{$PUBLIC_HOST} {
+	import security_headers
+	reverse_proxy web:3000
+}
+
+# ── 인증된 대시보드 ─────────────────────────────────────────────────────────────
+# web 컨테이너는 공개 사이트와 동일하다. 어떤 세그먼트를 열지는 Next.js middleware가 Host로
+# 판단하므로(fail-closed), 프록시는 Host만 보존하면 된다.
+{$APP_HOST} {
+	import security_headers
+	reverse_proxy web:3000
+}
+
+# ── SwiftPM 레지스트리 API ──────────────────────────────────────────────────────
+# 🔴 대시보드 라우트를 이 호스트에 두지 않는다(AGENTS.md Hostnames 규약).
+{$REGISTRY_HOST} {
+	import security_headers
+
+	# publish(SE-0391 PUT)는 소스 아카이브를 통째로 올린다. 이 값이 앱의
+	# PUBLISH_MAX_ARCHIVE_BYTES보다 작으면 **프록시가 먼저 잘라** 앱의 검증·에러 메시지가
+	# 아니라 정체불명의 413이 나간다.
+	request_body {
+		max_size {$MAX_REQUEST_BODY}
+	}
+
+	reverse_proxy api:8080 {
+		# 아티팩트 다운로드는 프록시 스트리밍이라 응답이 크고 오래 걸릴 수 있다.
+		# Caddy는 기본적으로 응답을 버퍼링하지 않으므로(스트리밍) 별도 설정이 필요 없다.
+		transport http {
+			# 대용량 업로드/다운로드가 중간에 끊기지 않도록 여유를 준다.
+			read_timeout 300s
+			write_timeout 300s
+		}
+	}
+}
+
+# ── 리다이렉트 (www.* 와 .net → 정본) ───────────────────────────────────────────
+# REDIRECT_HOSTS는 공백 구분 목록이며 Caddyfile 사이트 주소 문법이 그대로 받는다.
+{$REDIRECT_HOSTS} {
+	import security_headers
+	redir https://{$PUBLIC_HOST}{uri} permanent
+}
