@@ -189,16 +189,27 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     }
 
     /// 호스트가 "숫자 표기"인지 — 정수(`2130706433`)·8진(`0177.0.0.1`)·16진(`0x7f000001`)·
-    /// 축약(`127.1`)·선행 0(`127.0.0.01`) 전부 포함. 이 표기들은 ``parseIPv4``가 IP로 인식하지
-    /// 못해 DNS 이름으로 통과하지만 리졸버는 전부 `127.0.0.1`로 정규화한다 — 검증기와 해석기가
-    /// 다른 것을 보는 상태이므로, 정규 점십진으로 파싱되지 않으면 거부한다. 진짜 DNS 이름은 마지막
-    /// 라벨이 전부 숫자일 수 없으므로(RFC 1123 §2.1) 정상 호스트를 오탐할 위험이 없다.
+    /// **혼합 16진**(`0x7f.0.0.1`, `127.0x0.0.1`)·축약(`127.1`)·선행 0(`127.0.0.01`) 전부 포함.
+    /// 이 표기들은 ``parseIPv4``가 IP로 인식하지 못해 DNS 이름으로 통과하지만 리졸버는 전부
+    /// `127.0.0.1`로 정규화한다 — 검증기와 해석기가 다른 것을 보는 상태이므로, 정규 점십진으로
+    /// 파싱되지 않으면 거부한다.
+    ///
+    /// 판정은 **라벨 단위**로 한다(호스트 전체를 한 덩어리로 보면 `0x7f.0.0.1`처럼 16진 라벨과
+    /// 십진 라벨이 섞인 표기를 놓친다). 모든 라벨이 십진수이거나 `0x`+16진수면 IP를 의도한
+    /// 표기로 본다. 진짜 DNS 이름은 라벨이 전부 숫자일 수 없으므로(TLD는 알파벳, RFC 1123 §2.1)
+    /// 정상 호스트를 오탐할 위험이 없다.
     static func isNumericHostSpelling(_ host: String) -> Bool {
-        if host.hasPrefix("0x") || host.hasPrefix("0X") {
-            let rest = host.dropFirst(2)
-            return !rest.isEmpty && rest.allSatisfy { $0.isASCII && $0.isHexDigit }
+        guard !host.isEmpty else { return false }
+        for label in host.split(separator: ".", omittingEmptySubsequences: false) {
+            guard !label.isEmpty else { return false }
+            if label.hasPrefix("0x") || label.hasPrefix("0X") {
+                let rest = label.dropFirst(2)
+                guard !rest.isEmpty, rest.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
+            } else {
+                guard label.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+            }
         }
-        return !host.isEmpty && host.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") }
+        return true
     }
 
     static func isPublicHost(_ host: String) -> Bool {
@@ -210,9 +221,9 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
             return !isPrivateOrReservedIPv4(v4)
         }
         if let v6 = parseIPv6(strippingZoneID(lower)) {
-            if let mapped = ipv4MappedAddress(v6) {
-                return !isPrivateOrReservedIPv4(mapped)
-            }
+            // IPv4를 내장·별칭하는 범위는 임베디드 주소부터 판정한다 — 공인 IPv6처럼 보이지만
+            // 실제로는 사설 IPv4를 가리킬 수 있다.
+            if let embedded = embeddedIPv4(v6), isPrivateOrReservedIPv4(embedded) { return false }
             return !isPrivateOrReservedIPv6(v6)
         }
         return true
@@ -295,12 +306,23 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         return groups
     }
 
-    /// IPv4-mapped IPv6(`::ffff:a.b.c.d`, 그룹 0-4가 0, 그룹5가 0xffff)면 임베디드 IPv4를 반환한다.
-    static func ipv4MappedAddress(_ groups: [UInt16]) -> [UInt8]? {
+    /// IPv4를 **내장하거나 별칭하는** IPv6 범위에서 임베디드 IPv4를 꺼낸다. 이 범위들은 IPv6
+    /// 사설 대역 검사만으로는 걸러지지 않는다 — 예컨대 `2002:7f00:0001::`은 `fc00::/7`에도
+    /// `fe80::/10`에도 걸리지 않지만 6to4로 감싼 `127.0.0.1`이다.
+    static func embeddedIPv4(_ groups: [UInt16]) -> [UInt8]? {
         guard groups.count == 8 else { return nil }
-        guard groups[0...4].allSatisfy({ $0 == 0 }), groups[5] == 0xFFFF else { return nil }
-        let high = groups[6], low = groups[7]
-        return [UInt8(high >> 8), UInt8(high & 0xFF), UInt8(low >> 8), UInt8(low & 0xFF)]
+        func bytes(_ high: UInt16, _ low: UInt16) -> [UInt8] {
+            [UInt8(high >> 8), UInt8(high & 0xFF), UInt8(low >> 8), UInt8(low & 0xFF)]
+        }
+        // `::ffff:a.b.c.d` — IPv4-mapped(RFC 4291 §2.5.5.2)
+        if groups[0...4].allSatisfy({ $0 == 0 }), groups[5] == 0xFFFF { return bytes(groups[6], groups[7]) }
+        // `2002:AABB:CCDD::/16` — 6to4(RFC 3056), 그룹 1·2가 IPv4
+        if groups[0] == 0x2002 { return bytes(groups[1], groups[2]) }
+        // `64:ff9b::a.b.c.d` — NAT64 well-known prefix(RFC 6052 §2.1), 그룹 6·7이 IPv4
+        if groups[0] == 0x0064, groups[1] == 0xFF9B, groups[2...5].allSatisfy({ $0 == 0 }) {
+            return bytes(groups[6], groups[7])
+        }
+        return nil
     }
 
     static func isPrivateOrReservedIPv6(_ groups: [UInt16]) -> Bool {
@@ -308,6 +330,7 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if groups[0...6].allSatisfy({ $0 == 0 }) && groups[7] == 1 { return true }  // ::1 loopback
         if (groups[0] & 0xFE00) == 0xFC00 { return true }  // fc00::/7 unique local
         if (groups[0] & 0xFFC0) == 0xFE80 { return true }  // fe80::/10 link-local
+        if (groups[0] & 0xFFC0) == 0xFEC0 { return true }  // fec0::/10 site-local(폐지됐으나 여전히 라우팅되는 망 존재, RFC 3879)
         if (groups[0] & 0xFF00) == 0xFF00 { return true }  // ff00::/8 멀티캐스트
         return false
     }

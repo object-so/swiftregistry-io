@@ -18,6 +18,16 @@
 # 우연히 같았을 뿐).
 # --language-mode 6은 server/Package.swift가 swift-tools-version:6.0이라 파서를 맞춘 것
 # (Codex 지적, PR #290) — 옵션 추가로 위반 수 변화 없음을 재확인.
+#
+# [#313] 아래 6개 규칙은 **스타일 판단이 아니라 CI 신뢰성** 때문에 껐다. swiftformat 0.62.1은
+# rule별 내부 타임아웃을 갖는데 그 값이 CLI/설정 어디에도 노출되지 않아(--help·--options 전수
+# 확인, --timezone만 존재) 늘릴 방법이 없다. 현재 CI 러너는 macOS 위 Linux 컨테이너 안에서 다시
+# job 컨테이너를 띄우고 워크스페이스를 bind mount로 읽는 구조라, 같은 명령이 로컬 0.08초 대비
+# CI에서 10초 이상 걸리다 규칙별로 끊긴다(PR #291에서 2회 발생, 매번 다른 규칙 — 특정 규칙의
+# 결함이 아니라 전반적 I/O 지연). 끄기 전에 6개 전부 `swiftformat --lint server --rules <R>`로
+# **현재 위반 0/211**임을 확인했으므로 오늘 기준 커버리지 손실은 없다. redundantSwiftUIGroup·
+# redundantViewBuilder는 애초에 SwiftUI 전용이라 서버 코드베이스에서 영구히 무의미하다.
+# 나머지 4개는 조직 러너(네이티브 Linux·로컬 디스크)로 이전(#302)한 뒤 재측정해 되살릴 것.
 --callsiteparen same-line
 --exclude server/.build
 --ifdef no-indent
@@ -26,4 +36,4 @@
 --patternlet inline
 --stripunusedargs closure-only
 --xcodeindentation enabled
---disable wrapIfStatementBodies,wrapFunctionBodies,wrapPropertyBodies,wrapLoopBodies,wrapMultilineStatementBraces,consecutiveSpaces,sortImports,indent,wrapArguments,hoistTry,blankLinesBetweenScopes,numberFormatting,elseOnSameLine,redundantParens,redundantSwiftTestingSuite,noForceUnwrapInTests,redundantEquatable,hoistPatternLet,extensionAccessControl,andOperator,braces,redundantMemberwiseInit,blankLinesAtStartOfScope,trailingCommas,redundantType,unusedArguments,trailingClosures,redundantThrows,redundantRawValues,enumNamespaces,trailingSpace,consecutiveBlankLines,spaceInsideComments,spaceAroundOperators,spaceAroundComments,redundantSelf,docComments,blankLinesAroundMark,redundantOptionalBinding
+--disable wrapIfStatementBodies,wrapFunctionBodies,wrapPropertyBodies,wrapLoopBodies,wrapMultilineStatementBraces,consecutiveSpaces,sortImports,indent,wrapArguments,hoistTry,blankLinesBetweenScopes,numberFormatting,elseOnSameLine,redundantParens,redundantSwiftTestingSuite,noForceUnwrapInTests,redundantEquatable,hoistPatternLet,extensionAccessControl,andOperator,braces,redundantMemberwiseInit,blankLinesAtStartOfScope,trailingCommas,redundantType,unusedArguments,trailingClosures,redundantThrows,redundantRawValues,enumNamespaces,trailingSpace,consecutiveBlankLines,spaceInsideComments,spaceAroundOperators,spaceAroundComments,redundantSelf,docComments,blankLinesAroundMark,redundantOptionalBinding,redundantSwiftUIGroup,redundantViewBuilder,redundantPublic,sortDeclarations,blankLinesAtEndOfScope,modifiersOnSameLine

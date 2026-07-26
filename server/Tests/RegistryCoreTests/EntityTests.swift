@@ -218,9 +218,10 @@ struct EntityTests {
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
             }
         }
-        // 비정규 숫자 표기(선행 0·정수·8진·16진·축약)는 이 파서가 IP로 인식하지 못하지만 리졸버는
-        // 전부 127.0.0.1로 정규화한다 — 검증기·해석기 불일치를 남기지 않도록 거부한다.
-        for host in ["127.0.0.01", "2130706433", "0x7f000001", "127.1", "0177.0.0.1", "1.2.3.4.5"] {
+        // 비정규 숫자 표기(선행 0·정수·8진·16진·축약·**혼합 16진**)는 이 파서가 IP로 인식하지
+        // 못하지만 리졸버는 전부 127.0.0.1로 정규화한다 — 검증기·해석기 불일치를 남기지 않도록 거부한다.
+        for host in ["127.0.0.01", "2130706433", "0x7f000001", "127.1", "0177.0.0.1", "1.2.3.4.5",
+                     "0x7f.0.0.1", "0x7f.1", "127.0x0.0.1", "0x7F.0X0.0.1"] {
             #expect(throws: JFrogIntegrationError.invalidBaseURLForm) {
                 _ = try JFrogIntegration(organizationID: orgID, name: "numeric", baseURL: "https://\(host)/x",
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
@@ -235,8 +236,11 @@ struct EntityTests {
             _ = try JFrogIntegration(organizationID: orgID, name: "canonpriv", baseURL: "https://127.0.0.1/x",
                                       repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
         }
-        // IPv6 루프백/링크로컬/ULA/IPv4-mapped 거부.
-        for host in ["[::1]", "[fe80::1]", "[fc00::1]", "[::ffff:127.0.0.1]", "[::ffff:169.254.169.254]"] {
+        // IPv6 루프백/링크로컬/ULA/site-local/IPv4-mapped/6to4/NAT64 거부.
+        // 뒤 셋은 IPv4를 내장·별칭하는 범위라 임베디드 주소를 꺼내 사설 여부를 판정해야 한다
+        // (`2002:7f00:0001::` = 6to4로 감싼 127.0.0.1, `64:ff9b::7f00:1` = NAT64로 감싼 127.0.0.1).
+        for host in ["[::1]", "[fe80::1]", "[fc00::1]", "[fec0::1]", "[::ffff:127.0.0.1]",
+                     "[::ffff:169.254.169.254]", "[2002:7f00:0001::]", "[2002:a9fe:a9fe::]", "[64:ff9b::7f00:1]"] {
             #expect(throws: JFrogIntegrationError.self) {
                 _ = try JFrogIntegration(organizationID: orgID, name: "v6", baseURL: "https://\(host)/x",
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
@@ -246,6 +250,13 @@ struct EntityTests {
         #expect(throws: Never.self) {
             _ = try JFrogIntegration(organizationID: orgID, name: "pubip", baseURL: "https://8.8.8.8/x",
                                       repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // 같은 특수 범위라도 임베디드 IPv4가 공인이면 통과 — 과잉 거부 방지.
+        for host in ["[::ffff:8.8.8.8]", "[2002:0808:0808::]", "[64:ff9b::808:808]"] {
+            #expect(throws: Never.self) {
+                _ = try JFrogIntegration(organizationID: orgID, name: "pubv6", baseURL: "https://\(host)/x",
+                                          repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+            }
         }
     }
 
