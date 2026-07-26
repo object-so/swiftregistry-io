@@ -392,11 +392,23 @@ Cron을 자기 프로비저닝합니다(재사용 워크플로 문서 §6 기반
          nodes { isResolved isOutdated path line comments(first:1){nodes{author{login}}} } } } } }' \
      --jq '.data.repository.pullRequest.reviewThreads.nodes[]
            | select(.isResolved==false) | select(.isOutdated==false)
-           | select(.comments.nodes[0].author.login=="chatgpt-codex-connector[bot]")'
+           | select(.comments.nodes[0].author.login=="chatgpt-codex-connector")'
    ```
 
    `--paginate` 와 `isOutdated` 를 빼지 마세요. 그리고 봇 로그인은 **정확히 일치**로 봅니다 —
    부분 일치(`test("codex")`)는 `codex` 를 포함한 사람 계정까지 잡습니다.
+
+   🔴 **로그인 문자열이 API 마다 다릅니다.** 실측:
+
+   | API | 필드 | 값 |
+   |---|---|---|
+   | GraphQL | `author.login` | `chatgpt-codex-connector` |
+   | REST | `user.login` | `chatgpt-codex-connector`**`[bot]`** |
+
+   같은 봇인데(양쪽 다 `Bot` 타입) 접미사 유무가 다릅니다. 한쪽 값을 다른 쪽에 쓰면 **매칭이
+   0건이 되고, 그 0 은 "할 일 없음"과 구별되지 않아 조용히 지나갑니다.** 실제로 이 문서가
+   GraphQL 쿼리에 `[bot]` 을 붙여 모든 지적을 걸러내고 있었고, 미해결 스레드 수와 대조해보고서야
+   드러났습니다. **필터 결과가 0 이면 필터 없이 센 값과 대조하세요.**
 2. 원장의 `수정-필요` 는 그 파생 결과의 **캐시**입니다.
 3. 스레드로 드러나지 않는 지적(코멘트 채널로만 온 것)은 **발견한 턴에서 바로 처리**합니다.
    폴러 사이로 넘기지 마세요 — 넘기려면 전달 매체가 필요하고, 매체를 두면 그 매체의 소비 표시·
