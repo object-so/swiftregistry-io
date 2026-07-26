@@ -102,6 +102,12 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         guard !authority.isEmpty, !authority.contains(where: \.isWhitespace) else {
             throw JFrogIntegrationError.invalidBaseURLForm
         }
+        // authority는 ASCII만 허용한다. 비-ASCII를 두면 이 검증기와 실제 해석기(Foundation
+        // `URL(string:)`)가 서로 다른 문자열을 보게 된다 — 전각 숫자 `１２７.０.０.１`이나 표의문자
+        // 마침표 `127。0。0。1`은 여기서는 호스트명으로 통과하지만 IDNA 정규화를 거치면 `127.0.0.1`이
+        // 되어 루프백에 도달한다. 국제화 도메인은 punycode(`xn--…`, ASCII)로 제공해야 한다.
+        // 경로(path)의 비-ASCII는 SSRF 판정과 무관하므로 제한하지 않는다.
+        guard authority.allSatisfy(\.isASCII) else { throw JFrogIntegrationError.invalidBaseURLForm }
         // userinfo(자격증명)는 self-hosted MirrorProfile과 동일하게 전면 거부 — 토큰이 URL에 섞이는
         // 경로 자체를 없앤다.
         guard !authority.contains("@") else { throw JFrogIntegrationError.credentialsNotAllowed }
@@ -246,8 +252,10 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
             guard let head = parseGroups(doubleColonParts[0]), let tail = parseGroups(doubleColonParts[1]) else {
                 return nil
             }
+            // `::`는 **최소 한 개** 이상의 0 그룹을 대체해야 한다(RFC 4291 §2.2). 8개 그룹이 이미
+            // 다 있는데 `::`가 붙은 `1:2:3:4:5:6:7:8::`류는 잘못된 표기이므로 거부한다.
             let missing = 8 - head.count - tail.count
-            guard missing >= 0 else { return nil }
+            guard missing > 0 else { return nil }
             return head + Array(repeating: 0, count: missing) + tail
         }
         guard let groups = parseGroups(host), groups.count == 8 else { return nil }
@@ -367,10 +375,15 @@ public struct CreateJFrogIntegration: AsyncMigration {
                 CHECK (auth_reference_kind IN ('environmentVariable', 'keychainReference', 'serverSecretID'))
                 """).run()
             // 인증 참조 식별자가 비면 자격증명을 해석할 수 없는 행이 된다 — raw SQL 경로 백스톱.
+            // 공백 문자 집합은 `base_url` 제약과 동일하게 **명시**한다 — 인자 하나짜리 `btrim`은
+            // 스페이스만 제거하므로 `E'\t\n'` 같은 값이 앱 검증(거부)과 달리 통과해 버린다.
             try await sql.raw("""
                 ALTER TABLE jfrog_integrations
                 ADD CONSTRAINT jfrog_auth_reference_value_present
-                CHECK (length(btrim(auth_reference_value)) > 0)
+                CHECK (
+                    length(auth_reference_value) > 0
+                    AND auth_reference_value = btrim(auth_reference_value, E' \\t\\n\\r\\f\\x0B')
+                )
                 """).run()
         }
     }

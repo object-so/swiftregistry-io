@@ -295,10 +295,36 @@ struct EntityTests {
         for host in ["[not-an-ip]", "[acme.jfrog.io]", "[%25eth0]", "[]"] {
             #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://\(host)/artifactory") }
         }
+        // `::`는 최소 한 개의 0 그룹을 대체해야 한다 — 8개 그룹이 이미 다 있는데 `::`가 붙으면 잘못된 표기.
+        for host in ["[1:2:3:4:5:6:7:8::]", "[::1:2:3:4:5:6:7:8]", "[1:2:3:4:5:6:7::8]"] {
+            #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://\(host)/artifactory") }
+        }
+        // 압축 표기가 실제로 그룹을 줄이는 정상 입력은 계속 통과한다.
+        #expect(throws: Never.self) { _ = try make("https://[2001:db8::1]/artifactory") }
         // 비-리터럴 호스트의 퍼센트 인코딩은 호스트 난독화 벡터라 거부한다(`%31%32%37...` → 127.x).
         #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://%31%32%37.0.0.1/artifactory") }
         // 공인 IPv6 리터럴은 zone-id 없이 그대로 허용된다.
         #expect(throws: Never.self) { _ = try make("https://[2001:4860:4860::8888]/artifactory") }
+    }
+
+    @Test("JFrog base URL은 비-ASCII 호스트를 거부한다(IDNA 정규화 우회 차단)")
+    func jfrogRejectsNonASCIIHosts() throws {
+        let orgID = UUID()
+        func make(_ url: String) throws -> JFrogIntegration {
+            try JFrogIntegration(organizationID: orgID, name: "idna", baseURL: url,
+                                 repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // 검증기와 실제 해석기가 서로 다른 문자열을 보는 것이 근본 문제다. 전각 숫자는 Swift의
+        // `Character.isNumber`가 true로 보지만 `UInt8(_:)`는 ASCII만 파싱해 nil을 반환하므로
+        // `parseIPv4`가 실패하고 호스트명으로 통과한다 — 그런데 Foundation `URL(string:)`은 IDNA
+        // 정규화로 `127.0.0.1`을 만들어낸다. 표의문자 마침표도 `.` 분리에 걸리지 않아 같은 구멍이다.
+        for host in ["１２７.０.０.１", "127。0。0。1", "ｌｏｃａｌｈｏｓｔ", "аcme.jfrog.io"] {
+            #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://\(host)/artifactory") }
+        }
+        // 국제화 도메인은 punycode(ASCII)로 제공해야 하며, 그 형태는 계속 허용된다.
+        #expect(throws: Never.self) { _ = try make("https://xn--e1afmkfd.example.com/artifactory") }
+        // 경로의 비-ASCII는 SSRF 판정과 무관하므로 제한하지 않는다(authority만 ASCII 강제).
+        #expect(throws: Never.self) { _ = try make("https://acme.jfrog.io/artifactory/저장소") }
     }
 
     @Test("JFrog base URL은 포트를 검증한다(비숫자·범위 초과·빈 포트 거부)")
