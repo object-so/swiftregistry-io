@@ -66,6 +66,19 @@ if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_K
 	die "$PROD_ENV_FILE 에 값이 비어 있는 시크릿이 있다. 전부 생성해 채울 것"
 fi
 
+# 🔴 **빈 값만 막아서는 부족하다.** 템플릿 기본값 중에는 *채워져 있는데 런타임에 실패하는* 것이
+# 있다 — `ACME_EMAIL=ops@example.com` 이 그렇다. `${VAR:?}` 는 비어 있지 않으니 통과하고
+# `caddy validate` 는 CA 에 접속하지 않으므로, **배포는 성공한 것처럼 뜨고 인증서 발급만 조용히
+# 실패**한다(스모크가 TLS 에서야 잡는다). RFC 2606 예약 도메인과 형식 오류를 여기서 거부한다.
+acme_email="$(sed -n 's/^ACME_EMAIL=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
+case "$acme_email" in
+	*@example.com | *@example.org | *@example.net | *@*.example | *@localhost | *@*.test | *@*.invalid)
+		die "ACME_EMAIL=$acme_email 은 예약 도메인이라 Let's Encrypt 가 계정 등록을 거부한다(RFC 2606). 실제 수신 가능한 주소로 바꿀 것 — 인증서 만료 알림이 여기로 간다"
+		;;
+	*@*.*) ;;
+	*) die "ACME_EMAIL 이 이메일 형식이 아니다: '${acme_email}'. 실제 수신 가능한 주소를 넣을 것" ;;
+esac
+
 cmd="${1:-}"
 [ -n "$cmd" ] || die "명령이 필요하다: up | smoke | down | config | logs | ps | pull"
 shift || true
