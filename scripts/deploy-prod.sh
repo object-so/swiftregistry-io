@@ -384,14 +384,12 @@ case "$cmd" in
 		[ -x "$REPO_ROOT/scripts/smoke-prod.sh" ] || die "scripts/smoke-prod.sh 를 실행할 수 없다"
 		smoke_env=()
 		for k in PUBLIC_HOST APP_HOST REGISTRY_HOST REDIRECT_HOSTS NEXT_PUBLIC_DEFAULT_LOCALE; do
-			# 마지막 정의가 이긴다(compose env 파일 관례). 주석 줄은 `^` 앵커로 제외된다.
-			v="$(sed -n "s/^${k}=//p" "$PROD_ENV_FILE" | tail -1)"
+			# compose 와 **같은 규칙**으로 읽는다. 원시 `sed` 로 읽으면
+			# `PUBLIC_HOST=prod.example # canonical` 이 주석째로 스모크에 전달되고,
+			# 따옴표 뒤에 주석이 붙은 형태도 벗겨지지 않는다.
+			# (`env_value` 를 만들어 5곳에 적용하면서 이 6번째를 빠뜨렸다.)
+			v="$(env_value "$k")"
 			[ -n "$v" ] || continue
-			# env 파일에 남아 있을 수 있는 감싼 따옴표를 벗긴다(compose 도 같은 처리를 한다).
-			case "$v" in
-				\"*\") v="${v#\"}"; v="${v%\"}" ;;
-				\'*\') v="${v#\'}"; v="${v%\'}" ;;
-			esac
 			smoke_env+=("${k}=${v}")
 		done
 		[ "${#smoke_env[@]}" -gt 0 ] || die "$PROD_ENV_FILE 에서 호스트명을 찾지 못했다"
