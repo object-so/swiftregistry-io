@@ -14,10 +14,24 @@
 	# SAN 5회** 한도가 있어 staging 없이 시도하다 실패하면 재시도 예산을 태운다.
 	#   ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+}
 
-	# 접근 로그는 stdout(docker logs)으로. Caddy는 요청 본문과 Authorization 헤더를 기본으로
-	# 기록하지 않는다 — 토큰이 로그로 새지 않는 근거이며, 커스텀 로그 포맷을 추가할 때 이 성질을
-	# 깨지 않도록 주의할 것.
+# 접근 로그. **사이트 블록마다 `log` 디렉티브가 있어야** method·path·status·latency·client가
+# `docker logs`에 남는다 — 전역 옵션이나 주석만으로는 요청 로그가 생기지 않는다.
+#
+# 🔴 Caddy의 접근 로그는 **요청 헤더를 포함**한다. `Authorization`(Bearer 토큰)과 `Cookie`(세션)를
+# `format filter`로 명시 삭제한다. 기본 동작에 기대지 말 것 — 버전에 따라 다르고, 이 저장소는
+# 토큰을 다루는 레지스트리다. 커스텀 포맷을 추가할 때 이 두 줄을 함께 옮기지 않으면 토큰이 샌다.
+(access_log) {
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>headers>Authorization delete
+			request>headers>Cookie delete
+			request>headers>Set-Cookie delete
+		}
+	}
 }
 
 (security_headers) {
@@ -36,6 +50,7 @@
 # ── 공개 마케팅/문서 사이트 (정본) ──────────────────────────────────────────────
 {$PUBLIC_HOST} {
 	import security_headers
+	import access_log
 	reverse_proxy web:3000
 }
 
@@ -44,6 +59,7 @@
 # 판단하므로(fail-closed), 프록시는 Host만 보존하면 된다.
 {$APP_HOST} {
 	import security_headers
+	import access_log
 	reverse_proxy web:3000
 }
 
@@ -51,6 +67,7 @@
 # 🔴 대시보드 라우트를 이 호스트에 두지 않는다(AGENTS.md Hostnames 규약).
 {$REGISTRY_HOST} {
 	import security_headers
+	import access_log
 
 	# publish(SE-0391 PUT)는 소스 아카이브를 통째로 올린다. 이 값이 앱의
 	# PUBLISH_MAX_ARCHIVE_BYTES보다 작으면 **프록시가 먼저 잘라** 앱의 검증·에러 메시지가
@@ -74,5 +91,6 @@
 # REDIRECT_HOSTS는 공백 구분 목록이며 Caddyfile 사이트 주소 문법이 그대로 받는다.
 {$REDIRECT_HOSTS} {
 	import security_headers
+	import access_log
 	redir https://{$PUBLIC_HOST}{uri} permanent
 }

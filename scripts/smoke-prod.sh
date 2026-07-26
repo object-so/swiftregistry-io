@@ -41,10 +41,25 @@ expect_status() {
 	fi
 }
 
+LOCALE="${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}"
+
 head_ "1. 세 호스트가 응답하는가"
-expect_status "https://${PUBLIC_HOST}/"        200 "공개 사이트"
-expect_status "https://${APP_HOST}/"           200 "대시보드 호스트"
-expect_status "https://${REGISTRY_HOST}/healthz" 200 "레지스트리 healthz"
+# 🔴 로케일 없는 경로(`/` 포함)는 middleware가 `/{locale}`로 307 정규화한다. `status_of`는
+# 리다이렉트를 따라가지 않으므로(301 자체를 검증해야 하므로) 루트를 200으로 기대하면
+# **정상 배포에서 실패**한다. 로케일 붙은 경로를 직접 찌르고, 정규화 리다이렉트는 따로 확인한다.
+expect_status "https://${PUBLIC_HOST}/${LOCALE}"   200 "공개 사이트(로케일 경로)"
+expect_status "https://${APP_HOST}/${LOCALE}/login" 200 "대시보드 호스트(로그인 페이지)"
+expect_status "https://${REGISTRY_HOST}/healthz"   200 "레지스트리 healthz"
+
+head_ "1-b. 로케일 정규화 리다이렉트"
+root_code="$(status_of "https://${PUBLIC_HOST}/")"
+if [ "$root_code" = "307" ] || [ "$root_code" = "308" ] || [ "$root_code" = "302" ]; then
+	ok "루트 → /${LOCALE} 정규화 ($root_code)"
+elif [ "$root_code" = "200" ]; then
+	ok "루트가 직접 200 (미들웨어 정규화 없음 — 구성에 따라 정상)"
+else
+	bad "루트 — 기대 200 또는 3xx, 실제 $root_code"
+fi
 
 head_ "2. 리다이렉트가 정본 호스트로 301 하는가"
 for h in $REDIRECT_HOSTS; do
@@ -57,28 +72,38 @@ for h in $REDIRECT_HOSTS; do
 	fi
 done
 
-head_ "3. 대시보드 로그인 폼이 뜨는가"
-# 단순 200 이 아니라 로그인 페이지가 실제로 렌더되는지 본다 — 호스트 게이팅이 잘못되면
-# 200 대신 404 가, 앱이 죽으면 5xx 가 나온다.
-login_url="https://${APP_HOST}/${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}/login"
-expect_status "$login_url" 200 "로그인 페이지"
+head_ "3. 호스트 분리가 동작하는가"
+# 🔴 `APP_HOST`가 설정된 정상 배포에서 공개 호스트의 앱 세그먼트 요청은 **404가 아니라 app
+# 호스트로의 307 리다이렉트**다(web/middleware.ts, web/middleware.test.ts가 명시 검증).
+# 404는 `APP_HOST` 자체가 없을 때의 fail-closed 동작이므로, 404를 기대하면 정상 배포에서
+# 거짓 보안 경보가 뜬다. 여기서는 307과 Location의 호스트를 검증한다.
+dash_path="/${LOCALE}/dashboard"
+dash_code="$(status_of "https://${PUBLIC_HOST}${dash_path}")"
+dash_loc="$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time "$CURL_TIMEOUT" "https://${PUBLIC_HOST}${dash_path}" 2>/dev/null || echo "")"
+case "$dash_code" in
+	307 | 308 | 302)
+		if [ "${dash_loc#https://${APP_HOST}}" != "$dash_loc" ]; then
+			ok "공개 호스트 ${dash_path} → app 호스트로 $dash_code"
+		else
+			bad "리다이렉트 대상이 app 호스트가 아니다 — $dash_loc"
+		fi
+		;;
+	404)
+		bad "🔴 404 — APP_HOST 미설정으로 fail-closed 상태다(빌드 인자 NEXT_PUBLIC_APP_BASE_URL 확인)"
+		;;
+	200)
+		bad "🔴 공개 호스트에서 대시보드가 그대로 열렸다 — 호스트 분리가 꺼져 있다(ALLOW_SINGLE_HOST_DEV 확인)"
+		;;
+	*) bad "공개 호스트 ${dash_path} — 기대 3xx, 실제 $dash_code" ;;
+esac
 
-head_ "4. 호스트 게이팅이 공개 호스트에서 앱 세그먼트를 막는가"
-# 공개 호스트로 대시보드 경로를 요청하면 열려서는 안 된다(fail-closed → 404).
-gated="$(status_of "https://${PUBLIC_HOST}/${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}/dashboard")"
-if [ "$gated" = "404" ]; then
-	ok "공개 호스트의 /dashboard 차단 (404)"
-elif [ "$gated" = "200" ]; then
-	bad "🔴 공개 호스트에서 /dashboard 가 열렸다 — 호스트 게이팅이 꺼져 있다(ALLOW_SINGLE_HOST_DEV 확인)"
-else
-	bad "공개 호스트 /dashboard — 기대 404, 실제 $gated"
-fi
+head_ "4. 인증이 필요한 API 가 실제로 401 을 주는가"
+# 🔴 세션 조회 라우트는 `AuthController.boot`가 `/api/auth/me`로 등록한다(`/api/me`는 없다).
+# 잘못된 경로를 찌르면 정상 배포에서도 404가 나와 스크립트가 항상 실패한다.
+# 200이면 인증이 통째로 빠진 것이고, 000이면 프록시가 죽은 것이다.
+expect_status "https://${APP_HOST}/api/auth/me" 401 "미인증 /api/auth/me"
 
-head_ "5. 인증이 필요한 API 가 실제로 401 을 주는가"
-# 200 이면 인증이 통째로 빠진 것이고, 000 이면 프록시가 죽은 것이다.
-expect_status "https://${APP_HOST}/api/me" 401 "미인증 /api/me"
-
-head_ "6. TLS 인증서 잔여 기간"
+head_ "5. TLS 인증서 잔여 기간"
 for h in "$PUBLIC_HOST" "$APP_HOST" "$REGISTRY_HOST"; do
 	end="$(echo | openssl s_client -servername "$h" -connect "${h}:443" 2>/dev/null \
 		| openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || echo "")"

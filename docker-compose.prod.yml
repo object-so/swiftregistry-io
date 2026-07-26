@@ -1,7 +1,12 @@
 # Swift Registry — 온프레미스 프로덕션 스택 (#115).
 #
-# 실행:
-#   docker compose --env-file /etc/swiftregistry/prod.env -f docker-compose.prod.yml up -d --build
+# 🔴 **직접 `docker compose`로 띄우지 말고 `scripts/deploy-prod.sh`를 쓴다.**
+#
+# compose의 값 우선순위는 **셸 환경변수 > `--env-file` > `.env`**다. direnv가 활성화된 체크아웃에서
+# `.envrc`가 개발용 `.env`를 이미 export해 두었다면, 두 템플릿이 공유하는 이름(MinIO 자격증명,
+# `TOKEN_HASH_PEPPER` 등)이 **`--env-file`을 무시하고 개발값 그대로** 쓰인다 — 공개 배포에
+# `minioadmin` / `change-me-dev-only`가 실리는 사고가 된다. deploy-prod.sh는 `env -i`로 환경을
+# 비운 뒤 프로덕션 파일만 로드해 이 경로를 원천 차단한다.
 #
 # `--env-file`을 쓰는 이유: compose의 `${VAR}` 보간과 컨테이너 environment를 **한 경로로** 처리하기
 # 위해서다. 서비스별 `env_file:`은 컨테이너 런타임에만 값을 주고 보간에는 쓰이지 않아, web의
@@ -12,6 +17,11 @@
 #
 # 🔴 공개 포트는 **caddy의 80/443뿐**이다. 나머지 서비스는 `ports:`를 아예 두지 않아 compose
 # 내부 네트워크에서만 도달 가능하다(127.0.0.1 바인딩보다 강하다 — 호스트 로컬 프로세스도 못 붙는다).
+
+# 🔴 프로젝트명을 고정한다. 개발용 compose는 이름을 두지 않아 **디렉터리명**에서 파생되는데,
+# 같은 체크아웃에서 두 스택을 띄우면 프로젝트명이 겹쳐 `pgdata`·`miniodata` 같은 **named volume을
+# 공유**한다 — 프로덕션 기동이 개발 데이터를 재사용하거나 덮어쓸 수 있다.
+name: swiftregistry-prod
 
 services:
   # ── 리버스 프록시 + 자동 TLS ────────────────────────────────────────────────
@@ -122,9 +132,23 @@ services:
       context: .
       dockerfile: infra/docker/server.Dockerfile
     command: ["migrate"]
+    # 🔴 `migrate`도 `configure(app)` 전체를 실행한다 — `configurePublishAuth`가 운영에서
+    # `TOKEN_HASH_PEPPER` 부재 시 fail-closed로 중단시키고(Configure.swift:71), 그 앞의
+    # `configureArtifactStorage`는 S3 설정을 읽는다. 따라서 api와 **같은 env 세트**가 필요하다.
+    # 이게 없으면 migrate가 비정상 종료하고, api의 `service_completed_successfully` 의존이
+    # 영원히 충족되지 않아 스택 전체가 뜨지 않는다.
     environment:
       SWIFTREGISTRY_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      S3_ENDPOINT: http://minio:9000
+      S3_FORCE_PATH_STYLE: "true"
+      S3_REGION: ${S3_REGION:-ap-northeast-2}
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
+      S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
+      TOKEN_HASH_PEPPER: "${TOKEN_HASH_PEPPER:?}"
+      JWT_SIGNING_SECRET: "${JWT_SIGNING_SECRET:?}"
+      SESSION_SECRET: "${SESSION_SECRET:?}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -156,6 +180,11 @@ services:
       # 공개 오리진을 명시한다. 미설정 시 X-Forwarded-Proto에서 파생되는데, 프록시 구성이 바뀌면
       # releases/Location URL이 틀어져 SwiftPM 클라이언트의 후속 요청이 깨진다.
       REGISTRY_BASE_URL: https://${REGISTRY_HOST}
+      # 🔴 이 토폴로지에서 api는 **published 포트가 없고** 모든 외부 요청이 caddy를 거쳐 들어온다.
+      # 즉 소켓 peer 주소는 언제나 caddy 컨테이너의 내부 IP다. 이 opt-in이 없으면 토큰
+      # `last_used_ip`와 감사 기록이 전부 같은 내부 IP로 채워져 남용 탐지·감사 가치를 잃는다
+      # (AuthGuard.trustForwardedFor). caddy가 유일한 신뢰 엣지이므로 켜는 것이 맞다.
+      TRUST_X_FORWARDED_FOR: "true"
       # 🔴 PUBLISH_TOKEN은 **dev 전용 백도어**다. 운영에서는 반드시 빈 값으로 둔다 —
       # 값이 있으면 그 토큰만으로 인증 없이 발행이 가능해진다.
       PUBLISH_TOKEN: ""

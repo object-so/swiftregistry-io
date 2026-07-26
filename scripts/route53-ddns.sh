@@ -27,8 +27,16 @@
 
 set -euo pipefail
 
-: "${HOSTED_ZONE_ID:?HOSTED_ZONE_ID 필요 — Route 53 호스팅 영역 ID}"
-: "${DDNS_RECORDS:?DDNS_RECORDS 필요 — 공백 구분 FQDN 목록}"
+# 🔴 `.io`와 `.net`은 **서로 다른 호스팅 영역**이다. Route 53의 change batch는 단일 영역으로
+# 스코프되므로, 두 도메인의 레코드를 한 배치에 담아 하나의 zone ID로 보내면 거부된다 —
+# 그러면 IP가 바뀌었을 때 한쪽(또는 양쪽) 도메인이 낡은 주소를 가리킨 채 남는다.
+# 그래서 **영역별 매핑**을 받는다.
+#
+#   DDNS_ZONES="Z123ABC=swiftregistry.io,www.swiftregistry.io,app.swiftregistry.io,registry.swiftregistry.io
+#               Z456DEF=swiftregistry.net,www.swiftregistry.net"
+#
+# (영역 하나당 한 줄 또는 공백 구분. 각 항목은 `<ZONE_ID>=<FQDN>[,<FQDN>...]`)
+: "${DDNS_ZONES:?DDNS_ZONES 필요 — \"<ZONE_ID>=<fqdn>[,<fqdn>...]\" 항목들(공백/줄바꿈 구분)}"
 TTL="${TTL:-60}"
 DRY_RUN="${DRY_RUN:-}"
 
@@ -58,36 +66,68 @@ fi
 current="$ip_a"
 log "현재 공인 IP: $current"
 
-changes=""
-for fqdn in $DDNS_RECORDS; do
-	existing="$(aws route53 list-resource-record-sets \
-		--hosted-zone-id "$HOSTED_ZONE_ID" \
-		--query "ResourceRecordSets[?Name=='${fqdn}.' && Type=='A'].ResourceRecords[0].Value | [0]" \
-		--output text 2>/dev/null || echo "None")"
+# 영역별로 **따로** 배치를 만들어 각각 전송한다.
+updated_any=0
+failed=0
 
-	if [ "$existing" = "$current" ]; then
-		log "  $fqdn — 변경 없음"
+for entry in $DDNS_ZONES; do
+	zone="${entry%%=*}"
+	records="${entry#*=}"
+	if [ "$zone" = "$entry" ] || [ -z "$zone" ] || [ -z "$records" ]; then
+		log "ERROR: DDNS_ZONES 항목 형식 오류 — '<ZONE_ID>=<fqdn>[,<fqdn>...]' 이어야 한다: '$entry'"
+		failed=1
 		continue
 	fi
-	log "  $fqdn — ${existing} → ${current} (갱신 대상)"
-	changes="${changes}{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"${fqdn}\",\"Type\":\"A\",\"TTL\":${TTL},\"ResourceRecords\":[{\"Value\":\"${current}\"}]}},"
+
+	log "영역 $zone"
+	changes=""
+	# 콤마 구분 FQDN 순회(IFS를 지역적으로 바꿔 공백 구분과 섞이지 않게 한다).
+	old_ifs="$IFS"
+	IFS=','
+	for fqdn in $records; do
+		IFS="$old_ifs"
+		[ -n "$fqdn" ] || continue
+		existing="$(aws route53 list-resource-record-sets \
+			--hosted-zone-id "$zone" \
+			--query "ResourceRecordSets[?Name=='${fqdn}.' && Type=='A'].ResourceRecords[0].Value | [0]" \
+			--output text 2>/dev/null || echo "None")"
+		if [ "$existing" = "$current" ]; then
+			log "  $fqdn — 변경 없음"
+		else
+			log "  $fqdn — ${existing} → ${current} (갱신 대상)"
+			changes="${changes}{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"${fqdn}\",\"Type\":\"A\",\"TTL\":${TTL},\"ResourceRecords\":[{\"Value\":\"${current}\"}]}},"
+		fi
+		IFS=','
+	done
+	IFS="$old_ifs"
+
+	if [ -z "$changes" ]; then
+		log "  → 이 영역은 이미 최신"
+		continue
+	fi
+
+	batch="{\"Comment\":\"swiftregistry ddns\",\"Changes\":[${changes%,}]}"
+	if [ -n "$DRY_RUN" ]; then
+		log "  DRY_RUN — 전송하지 않는다:"
+		printf '%s\n' "  $batch"
+		continue
+	fi
+
+	# 한 영역이 실패해도 나머지 영역은 계속 갱신한다 — 한쪽 실패로 다른 도메인까지
+	# 낡은 주소로 남기지 않기 위해서다. 종료 코드로 실패를 알린다.
+	if aws route53 change-resource-record-sets \
+		--hosted-zone-id "$zone" --change-batch "$batch" \
+		--query 'ChangeInfo.Id' --output text; then
+		updated_any=1
+	else
+		log "  ERROR: 영역 $zone 갱신 실패"
+		failed=1
+	fi
 done
 
-if [ -z "$changes" ]; then
-	log "모든 레코드가 이미 최신이다 — 아무것도 하지 않는다"
-	exit 0
+if [ "$failed" -ne 0 ]; then
+	log "일부 영역 갱신에 실패했다"
+	exit 1
 fi
-
-batch="{\"Comment\":\"swiftregistry ddns\",\"Changes\":[${changes%,}]}"
-
-if [ -n "$DRY_RUN" ]; then
-	log "DRY_RUN — 아래 배치를 전송하지 않는다:"
-	printf '%s\n' "$batch"
-	exit 0
-fi
-
-aws route53 change-resource-record-sets \
-	--hosted-zone-id "$HOSTED_ZONE_ID" \
-	--change-batch "$batch" \
-	--query 'ChangeInfo.Id' --output text
-log "갱신 완료"
+[ "$updated_any" -eq 1 ] && log "갱신 완료" || log "모든 영역이 이미 최신 — 아무것도 하지 않았다"
+exit 0
