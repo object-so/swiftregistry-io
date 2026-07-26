@@ -33,6 +33,15 @@ PROD_ENV_FILE="${PROD_ENV_FILE:-/etc/swiftregistry/prod.env}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+# 🔴 **상대 경로를 즉시 절대 경로로 고정한다.** 아래 존재·권한·소유자 검사는 **호출자의 현재
+# 디렉터리** 기준으로 풀리는데, `run_compose` 는 `REPO_ROOT` 로 이동한 뒤 같은 문자열을
+# `--env-file` 에 넘긴다 — 상대 경로면 **검사한 파일과 compose 가 읽는 파일이 서로 다르다.**
+# 검사를 통과한 안전한 파일 대신 엉뚱한(혹은 없는) 파일로 배포되는 경로다.
+case "$PROD_ENV_FILE" in
+	/*) ;;
+	*) PROD_ENV_FILE="$(cd "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd)/$(basename "$PROD_ENV_FILE")" || true ;;
+esac
+
 die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
 log() { printf '\033[1m%s\033[0m\n' "$1"; }
 
@@ -73,6 +82,22 @@ shift || true
 DOCKER_BIN="$(command -v docker)" || die "docker 를 찾을 수 없다"
 DOCKER_DIR="$(dirname "$DOCKER_BIN")"
 
+# 🔴 `REDIRECT_HOSTS_HTTP` 를 **파생**시킨다. Caddyfile 이 별칭의 http 진입에서도 곧바로 301
+# 하려면 사이트 주소마다 `http://` 스킴이 필요한데, `{$REDIRECT_HOSTS}` 는 한 덩어리로 치환돼
+# 각 호스트에 접두사를 붙일 수 없다. 사람이 맞춰야 하는 두 번째 변수를 만들면 그 동기화 누락이
+# 곧 "일부 별칭만 리다이렉트되는" 조용한 결함이 되므로, **한 곳에서 계산**한다.
+# compose 의 값 우선순위는 셸 환경 > `--env-file` 이라 `env -i` 로 넘긴 이 값이 그대로 쓰인다.
+redirect_hosts_raw="$(sed -n 's/^REDIRECT_HOSTS=//p' "$PROD_ENV_FILE" | tail -1)"
+case "$redirect_hosts_raw" in
+	\"*\") redirect_hosts_raw="${redirect_hosts_raw#\"}"; redirect_hosts_raw="${redirect_hosts_raw%\"}" ;;
+	\'*\') redirect_hosts_raw="${redirect_hosts_raw#\'}"; redirect_hosts_raw="${redirect_hosts_raw%\'}" ;;
+esac
+REDIRECT_HOSTS_HTTP=""
+for _h in $redirect_hosts_raw; do
+	REDIRECT_HOSTS_HTTP="${REDIRECT_HOSTS_HTTP}${REDIRECT_HOSTS_HTTP:+ }http://${_h}"
+done
+[ -n "$REDIRECT_HOSTS_HTTP" ] || die "$PROD_ENV_FILE 의 REDIRECT_HOSTS 가 비어 있다"
+
 run_compose() {
 	env -i \
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
@@ -80,6 +105,7 @@ run_compose() {
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
+		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
 		sh -euc '
 			cd "$REPO_ROOT"
 			exec docker compose --env-file "$PROD_ENV_FILE" -f "$COMPOSE_FILE" "$@"
@@ -123,7 +149,10 @@ case "$cmd" in
 		# 해제 조건: 러너에서 실행 가능한 워크플로를 **배포 전용으로 한정**했다면
 		# `ACK_SHARED_DOCKER_DAEMON=1` 로 명시 확인한다. 이 변수는 `run_compose` 의 `env -i` 를
 		# 타지 않으므로 스택에 새어 들어가지 않는다.
-		if [ -z "${ACK_SHARED_DOCKER_DAEMON:-}" ]; then
+		# 🔴 **정확히 `1` 만 수용한다.** `[ -z ... ]` 로 "비어 있지 않으면 통과" 하면
+		# `ACK_SHARED_DOCKER_DAEMON=0` 이나 `false` 도 **명시적 수용으로 읽혀** 러너 탐지를
+		# 통째로 건너뛴다 — 거부하려고 쓴 값이 승인으로 동작하는, 최악의 방향 오류다.
+		if [ "${ACK_SHARED_DOCKER_DAEMON:-}" != "1" ]; then
 			runners="$(docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null | grep -iE 'runner|actions-runner' || true)"
 			if [ -n "$runners" ]; then
 				printf '\033[31m발견된 러너 컨테이너:\033[0m\n%s\n' "$runners" >&2

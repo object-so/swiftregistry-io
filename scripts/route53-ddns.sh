@@ -13,8 +13,11 @@
 #   ExecStart=/opt/swiftregistry/scripts/route53-ddns.sh
 #   EnvironmentFile=/etc/swiftregistry/ddns.env
 #
-# 필요한 IAM 권한은 **해당 호스팅 영역에 대한 ChangeResourceRecordSets 뿐**이다.
-# 광범위한 route53:* 를 주지 말 것 — 이 자격증명은 인터넷에 노출된 호스트에 상주한다.
+# 필요한 IAM 권한은 **두 가지**다 — 해당 영역의 `ChangeResourceRecordSets` **와**
+# `ListResourceRecordSets`. 이 스크립트는 갱신 전에 반드시 현재 값을 조회하므로,
+# "변경 권한만 주면 된다"고 읽고 읽기 권한을 빼면 **모든 조회가 거부되어 레코드가 전부
+# 건너뛰어지고 타이머가 DNS 를 한 번도 갱신하지 못한 채 실패**한다.
+# 광범위한 route53:* 는 주지 말 것 — 이 자격증명은 인터넷에 노출된 호스트에 상주한다.
 #   {
 #     "Version": "2012-10-17",
 #     "Statement": [

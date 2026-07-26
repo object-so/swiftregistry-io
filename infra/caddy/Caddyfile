@@ -90,10 +90,23 @@
 	# 그대로 프록시하면 `POST https://registry.../api/auth/login` 같은 요청이 통한다.
 	# 세션 쿠키·CSRF·CORS 정책이 app 호스트를 전제로 설계돼 있으므로 호스트 분리가 곧 방어선이다.
 	#
-	# SE-0292/SE-0391 레지스트리 엔드포인트는 `/{scope}/{name}/...`·`/identifiers`·`/login`·
-	# `/healthz`·`/readyz`로 **`/api` 접두사를 쓰지 않으므로** 이 차단이 레지스트리 기능을
-	# 건드리지 않는다. 404로 응답해 다른 호스트에 라우트가 존재한다는 사실도 노출하지 않는다.
-	@management path /api/*
+	# 🔴 **`/api/*` 를 통째로 막으면 안 된다.** 스코프가 `api` 인 패키지는 모든 레지스트리 URL 이
+	# `/api/` 로 시작한다 — `GET /api/client`, `PUT /api/client/1.0.0` 처럼. 광역 매처는 그 패키지들을
+	# 전부 404 로 죽인다(보안 구멍을 막다가 정상 기능을 막는 것).
+	#
+	# 그래서 **실제 관리 라우트 접두사 3개만** 막는다. 앱의 등록 위치와 1:1 대응한다:
+	#   AuthController   grouped("api","auth")    → /api/auth/*
+	#   TokenController  grouped("api","tokens")  → /api/tokens, /api/tokens/*
+	#   OrgController    grouped("api","orgs")    → /api/orgs, /api/orgs/*
+	#   MirrorController grouped("api","orgs")    → 위에 포함
+	#
+	# 스코프 `api` + 이름이 `auth`/`tokens`/`orgs` 인 경우만 여전히 가려지는데, 그건 **앱 자체가
+	# 이미 갖고 있는 충돌**이다(Vapor 라우터는 정적 세그먼트를 파라미터보다 우선하므로 같은
+	# 요청이 앱에서도 관리 API 로 간다). 즉 여기 차단은 앱 라우팅을 그대로 반영할 뿐 새 손실이 없다.
+	#
+	# 404 로 응답해 다른 호스트에 라우트가 존재한다는 사실도 노출하지 않는다.
+	# 관리 라우트를 추가할 때 이 목록을 함께 갱신하지 않으면 그 라우트가 레지스트리 호스트에 열린다.
+	@management path /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/*
 	respond @management 404
 
 	# publish(SE-0391 PUT)는 소스 아카이브를 통째로 올린다. 이 값이 앱의
@@ -115,16 +128,21 @@
 # ── 리다이렉트 (www.* 와 .net → 정본) ───────────────────────────────────────────
 # REDIRECT_HOSTS는 공백 구분 목록이며 Caddyfile 사이트 주소 문법이 그대로 받는다.
 #
-# 🔴 **`http://` 진입은 2홉이다** — 여기에 `http://` 리스너를 명시하지 않았으므로 Caddy의
-# 자동 HTTPS가 `http://www.example.io/x` 에 **308**로 답해 `https://www.example.io/x` 로 올린 뒤,
-# 그 HTTPS 요청이 아래 **301**을 받아 정본으로 간다. 최종 도착지와 301은 규약대로다.
+# 🔴 **`http://` 별칭도 직접 301 한다.** `http://` 리스너를 명시하지 않으면 Caddy 자동 HTTPS가
+# 먼저 **308**로 같은 별칭의 HTTPS 로 올리고, 그 다음에야 301이 나간다 — 최종 도착지는 맞지만
+# "각 별칭은 정본으로 **301**" 이라는 AGENTS.md 규약과 어긋난다.
 #
-# 직접 `http://별칭 → 301 정본` 1홉으로 만들려면 각 호스트에 `http://` 접두사가 붙은 사이트
-# 주소가 필요한데, `{$REDIRECT_HOSTS}`는 한 덩어리로 치환되므로 첫 호스트에만 접두사가 붙는다.
-# 따라서 **변수를 둘로 쪼개야 하고, 그 둘의 동기화 누락이 곧 "일부 별칭만 리다이렉트되는"
-# 조용한 결함**이 된다(이 PR에서 반복해 고친 계열). 홉 하나를 줄이자고 그 위험을 사지 않는다.
-# 대신 `scripts/smoke-prod.sh` 가 **http 진입점까지 따라가 최종 도착지를 검증**한다.
-# 전역 `http://` 캐치올 블록도 쓰지 않는다 — ACME HTTP-01 챌린지 경로와 얽힐 위험이 있다.
+# `{$REDIRECT_HOSTS}`는 한 덩어리로 치환되므로 각 호스트에 `http://` 를 붙일 수 없다. 그래서
+# **`scripts/deploy-prod.sh` 가 `REDIRECT_HOSTS` 에서 `REDIRECT_HOSTS_HTTP` 를 파생**시켜
+# 넘긴다 — 사람이 두 변수를 손으로 맞추는 게 아니라 한 곳에서 계산하므로 동기화 누락이 없다.
+# 래퍼를 거치지 않고 compose 를 직접 부르면 compose 의 `:?` 가 즉시 실패시킨다.
+# http 진입 — 자동 HTTPS의 308을 거치지 않고 곧바로 정본으로 301 한다.
+# 보안 헤더는 평문 응답이라 의미가 없고(HSTS는 HTTPS 응답에서만 유효), 즉시 리다이렉트만 한다.
+{$REDIRECT_HOSTS_HTTP} {
+	import access_log
+	redir https://{$PUBLIC_HOST}{uri} 301
+}
+
 {$REDIRECT_HOSTS} {
 	import security_headers
 	import access_log

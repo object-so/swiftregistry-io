@@ -76,6 +76,11 @@ services:
       APP_HOST: "${APP_HOST:?APP_HOST 필요 — 예 app.swiftregistry.io}"
       REGISTRY_HOST: "${REGISTRY_HOST:?REGISTRY_HOST 필요 — 예 registry.swiftregistry.io}"
       REDIRECT_HOSTS: "${REDIRECT_HOSTS:?REDIRECT_HOSTS 필요 — 공백 구분 FQDN 목록}"
+      # `http://` 접두사가 붙은 같은 목록. Caddyfile 이 별칭의 **http 진입에서도 곧바로 301** 하려면
+      # 사이트 주소마다 스킴이 필요한데 `{$REDIRECT_HOSTS}` 는 한 덩어리로 치환돼 불가능하다.
+      # `scripts/deploy-prod.sh` 가 `REDIRECT_HOSTS` 에서 **파생**해 넘긴다(손으로 맞추는 두 번째
+      # 변수가 아니다). 래퍼 없이 compose 를 직접 부르면 여기서 즉시 실패한다.
+      REDIRECT_HOSTS_HTTP: "${REDIRECT_HOSTS_HTTP:?REDIRECT_HOSTS_HTTP 는 scripts/deploy-prod.sh 가 파생한다 - compose 를 직접 부르지 말고 래퍼를 쓸 것}"
       # 최초 검증은 staging CA로 돌려 실패해도 운영 한도를 태우지 않는다.
       # 성공 확인 후 이 값을 비우고 재기동하면 정식 인증서를 받는다.
       # 🔴 `${ACME_CA:-}` 로 두면 env 파일에서 **키를 빼도** 컨테이너는 빈 값을 받고,
@@ -242,15 +247,28 @@ services:
         # `mc admin user list` 출력은 `<상태> <accessKey> <정책>` 3필드라 sh 의 `read` 로
         # 파싱된다(이 이미지에는 grep·awk·sed 가 없다). 삭제가 아니라 **disable** 을 쓴다 —
         # 접근은 즉시 끊기면서 기록이 남고, `S3_ACCESS_KEY_ID` 를 오타로 준 경우에도 되돌릴 수 있다.
-        users="$$(mc admin user list local)" || { echo "유저 목록 조회 실패 — 회전 정리를 건너뛴다"; users=""; }
-        printf '%s\n' "$$users" | while read -r st user pol rest; do
+        # 🔴 **실패를 삼키지 않는다.** `|| echo` 로 넘기면 관리 API 일시 오류나 권한 문제로
+        # 비활성화가 실패해도 `minio-init` 이 성공으로 끝나고, **옛 자격증명이 살아 있는 채로
+        # 배포가 "성공" 보고**된다 — 회전했다고 믿는 순간이 가장 위험하다.
+        # (`caddy reload` 에서 이미 한 번 고쳤던 패턴이라 여기서 반복하지 않는다.)
+        #
+        # `while` 을 파이프가 아니라 **파일 리다이렉트**로 돌린다. 파이프는 서브셸을 만들어
+        # 루프 안에서 세운 실패 플래그가 밖으로 전달되지 않는다.
+        mc admin user list local > /tmp/users.txt
+        revoke_failed=0
+        while read -r st user pol rest; do
           [ -n "$$user" ] || continue
           [ "$$pol" = "swiftregistry-api" ] || continue
           [ "$$user" != "$$S3_ACCESS_KEY_ID" ] || continue
           [ "$$st" = "enabled" ] || continue
           echo "⚠️  이전 API 서비스 계정 발견 — 비활성화한다: $$user"
-          mc admin user disable local "$$user" || echo "  비활성화 실패: $$user (수동 처리 필요)"
-        done
+          mc admin user disable local "$$user" || { echo "  🔴 비활성화 실패: $$user"; revoke_failed=1; }
+        done < /tmp/users.txt
+        if [ "$$revoke_failed" -ne 0 ]; then
+          echo "🔴 이전 API 자격증명을 무효화하지 못했다 — 옛 키가 아직 아티팩트 버킷에 쓸 수 있다."
+          echo "   배포를 성공으로 보고하지 않는다. MinIO 상태를 확인하고 다시 실행할 것."
+          exit 1
+        fi
 
         echo "MinIO ready: buckets + least-privilege API user"
     logging: *default-logging
