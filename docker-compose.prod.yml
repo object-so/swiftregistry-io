@@ -234,6 +234,24 @@ services:
         mc admin policy attach local swiftregistry-api --user "$$S3_ACCESS_KEY_ID" 2>/dev/null \
           || mc admin policy set local swiftregistry-api "user=$$S3_ACCESS_KEY_ID"
 
+        # 🔴 **회전 시 이전 서비스 계정을 무효화한다.** `S3_ACCESS_KEY_ID` 를 바꿔 재배포하면
+        # 위에서 새 유저를 만들어 정책을 붙이지만, `miniodata` 볼륨에 남아 있는 **옛 유저는
+        # 그대로 `swiftregistry-api` 정책을 유지**한다 — 즉 회전을 했는데 옛 자격증명이 계속
+        # 아티팩트 버킷에 쓸 수 있다. 회전의 목적 자체가 무산된다.
+        #
+        # `mc admin user list` 출력은 `<상태> <accessKey> <정책>` 3필드라 sh 의 `read` 로
+        # 파싱된다(이 이미지에는 grep·awk·sed 가 없다). 삭제가 아니라 **disable** 을 쓴다 —
+        # 접근은 즉시 끊기면서 기록이 남고, `S3_ACCESS_KEY_ID` 를 오타로 준 경우에도 되돌릴 수 있다.
+        users="$$(mc admin user list local)" || { echo "유저 목록 조회 실패 — 회전 정리를 건너뛴다"; users=""; }
+        printf '%s\n' "$$users" | while read -r st user pol rest; do
+          [ -n "$$user" ] || continue
+          [ "$$pol" = "swiftregistry-api" ] || continue
+          [ "$$user" != "$$S3_ACCESS_KEY_ID" ] || continue
+          [ "$$st" = "enabled" ] || continue
+          echo "⚠️  이전 API 서비스 계정 발견 — 비활성화한다: $$user"
+          mc admin user disable local "$$user" || echo "  비활성화 실패: $$user (수동 처리 필요)"
+        done
+
         echo "MinIO ready: buckets + least-privilege API user"
     logging: *default-logging
     restart: "no"

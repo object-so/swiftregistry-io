@@ -42,7 +42,12 @@ fi
 #   - Linux: coreutils `timeout`
 #   - macOS: coreutils 설치 시 `gtimeout`
 # 둘 다 없으면 한 번만 경고하고 타임아웃 없이 진행한다(검사 자체를 건너뛰지는 않는다).
-TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
+# 🔴 호출자가 `TIMEOUT_BIN` 을 주입하면 그것을 우선한다. `deploy-prod.sh smoke` 는 `env -i` 로
+# 고정 PATH 를 주는데, Apple Silicon macOS 의 `gtimeout` 은 `/opt/homebrew/bin` 에 있어 그 PATH 에
+# 없다 — 그러면 여기서 탐지에 실패해 **`openssl s_client` 가 무제한 대기 폴백으로 떨어지고**,
+# 타임아웃 방어가 조용히 사라진다(환경 격리를 강화하다 다른 방어를 깬 사례).
+# 그래서 래퍼가 `env -i` **이전에** 절대경로로 찾아 넘겨준다.
+TIMEOUT_BIN="${TIMEOUT_BIN:-$(command -v timeout || command -v gtimeout || true)}"
 timeout_warned=0
 with_timeout() {
 	if [ -n "$TIMEOUT_BIN" ]; then
@@ -117,7 +122,15 @@ head_ "2. 리다이렉트가 정본 호스트로 301 하는가"
 for h in $REDIRECT_HOSTS; do
 	code="$(status_of "https://${h}/")"
 	loc="$(curl "${curl_opts[@]}" -o /dev/null -w '%{redirect_url}' "https://${h}/" 2>/dev/null || echo "")"
-	if [ "$code" = "301" ] && [ "${loc#https://${PUBLIC_HOST}}" != "$loc" ]; then
+	# 🔴 **접두사 제거 비교를 쓰지 않는다.** `${loc#https://$PUBLIC_HOST}` 방식은
+	# `https://swiftregistry.io.attacker.example/` 처럼 **기대 문자열로 시작하기만 하면** 통과한다
+	# — 리다이렉트 탈취를 검사가 승인해 주는 꼴이다. 호스트 경계까지 포함해 정확히 매칭한다.
+	case "$loc" in
+		"https://${PUBLIC_HOST}" | "https://${PUBLIC_HOST}/"* | "https://${PUBLIC_HOST}?"*)
+			host_ok=1 ;;
+		*) host_ok=0 ;;
+	esac
+	if [ "$code" = "301" ] && [ "$host_ok" = "1" ]; then
 		ok "$h → $loc"
 	else
 		bad "$h — 기대 301→https://${PUBLIC_HOST}, 실제 $code→${loc:-없음}"
@@ -156,11 +169,13 @@ dash_code="$(status_of "https://${PUBLIC_HOST}${dash_path}")"
 dash_loc="$(curl "${curl_opts[@]}" -o /dev/null -w '%{redirect_url}' "https://${PUBLIC_HOST}${dash_path}" 2>/dev/null || echo "")"
 case "$dash_code" in
 	307 | 308 | 302)
-		if [ "${dash_loc#https://${APP_HOST}}" != "$dash_loc" ]; then
-			ok "공개 호스트 ${dash_path} → app 호스트로 $dash_code"
-		else
-			bad "리다이렉트 대상이 app 호스트가 아니다 — $dash_loc"
-		fi
+		# 위와 같은 이유로 정확 매칭한다(접두사 비교는 `app.swiftregistry.io.evil.example` 을 통과시킨다).
+		case "$dash_loc" in
+			"https://${APP_HOST}" | "https://${APP_HOST}/"* | "https://${APP_HOST}?"*)
+				ok "공개 호스트 ${dash_path} → app 호스트로 $dash_code" ;;
+			*)
+				bad "리다이렉트 대상이 app 호스트가 아니다 — ${dash_loc:-없음}" ;;
+		esac
 		;;
 	404)
 		bad "🔴 404 — APP_HOST 미설정으로 fail-closed 상태다(빌드 인자 NEXT_PUBLIC_APP_BASE_URL 확인)"

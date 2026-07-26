@@ -101,9 +101,13 @@ for entry in $DDNS_ZONES; do
 		# 가리키는 레코드에 불필요한 UPSERT를 쏘거나(변경 API 호출 낭비 + 잘못된 "갱신했다" 로그),
 		# 더 나쁘게는 조회가 안 되는 상태에서 **모든 FQDN을 갱신 대상으로 착각**한다.
 		# 종료 코드를 별도로 잡아 실패면 그 영역을 건너뛴다.
+		# 🔴 **레코드 셋 전체를 비교한다.** `ResourceRecords[0].Value` 는 첫 값만 보므로,
+		# 값이 여러 개인 A 레코드에서 첫 값이 우연히 현재 IP 와 같으면 "변경 없음" 으로 보고하고
+		# **나머지 낡은 주소가 DNS 에 그대로 남는다** — 트래픽 일부가 계속 옛 호스트로 간다.
+		# 전체 값을 개행 구분으로 받아, 값이 정확히 하나이고 그것이 현재 IP 일 때만 최신으로 본다.
 		if existing="$(aws route53 list-resource-record-sets \
 			--hosted-zone-id "$zone" \
-			--query "ResourceRecordSets[?Name=='${fqdn}.' && Type=='A'].ResourceRecords[0].Value | [0]" \
+			--query "ResourceRecordSets[?Name=='${fqdn}.' && Type=='A'].ResourceRecords[].Value" \
 			--output text 2>&1)"; then
 			:
 		else
@@ -112,12 +116,16 @@ for entry in $DDNS_ZONES; do
 			IFS=','
 			continue
 		fi
-		if [ "$existing" = "$current" ]; then
+		# `--output text` 는 여러 값을 **탭**으로 이어 붙인다. 공백류를 한 칸으로 정규화해
+		# "값이 하나이고 그것이 현재 IP" 인 경우만 최신으로 판정한다.
+		existing_norm="$(printf '%s' "$existing" | tr '\t\n' '  ' | tr -s ' ' | sed 's/^ *//; s/ *$//')"
+		if [ "$existing_norm" = "$current" ]; then
 			log "  $fqdn — 변경 없음"
 		else
-			# `None` 은 aws CLI 가 "매칭 레코드 없음"에 대해 내는 정상 응답이다(위에서 조회 성공을
+			# 빈 문자열은 aws CLI 가 "매칭 레코드 없음"에 대해 내는 정상 응답이다(위에서 조회 성공을
 			# 이미 확인했으므로 여기서는 진짜 부재를 뜻한다) — 최초 생성 경로다.
-			log "  $fqdn — ${existing} → ${current} (갱신 대상)"
+			# 값이 여러 개면 UPSERT 가 셋 전체를 현재 IP 하나로 교체하므로 낡은 값도 함께 사라진다.
+			log "  $fqdn — ${existing_norm:-<없음>} → ${current} (갱신 대상)"
 			changes="${changes}{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"${fqdn}\",\"Type\":\"A\",\"TTL\":${TTL},\"ResourceRecords\":[{\"Value\":\"${current}\"}]}},"
 		fi
 		IFS=','

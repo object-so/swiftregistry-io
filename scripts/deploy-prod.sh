@@ -111,6 +111,28 @@ case "$cmd" in
 		# 문서에 적혀 있었다) Caddy 의 `{$VAR:default}` 가 기본값을 쓰지 않고 빈 문자열을
 		# 치환해 `acme_ca` 인자가 0개가 되어 파싱이 실패한다 — staging 단계는 통과하고
 		# **정식 전환 시점에만** 터지는 종류의 결함이다.
+		# 🔴 **같은 Docker 데몬에 GitHub Actions 러너가 있으면 기동을 막는다.**
+		#
+		# 컨테이너가 뜨면 시크릿은 컨테이너 environment 에 실리고, 데몬 접근 권한이 있는 누구나
+		# `docker inspect` 로 평문을 읽는다(compose 로는 막을 수 없다 — 헤더 주석 참고).
+		# 같은 데몬에서 임의 PR 의 CI 잡이 돌면 그 잡이 프로덕션 시크릿을 통째로 가져간다.
+		#
+		# 직전 라운드에서 이것을 "배포 토폴로지 요건" 으로 **문서화만** 했는데, 문서는 강제가
+		# 아니다. 여기서 실제로 검사해 운영자가 배포 시점에 마주하게 만든다.
+		#
+		# 해제 조건: 러너에서 실행 가능한 워크플로를 **배포 전용으로 한정**했다면
+		# `ACK_SHARED_DOCKER_DAEMON=1` 로 명시 확인한다. 이 변수는 `run_compose` 의 `env -i` 를
+		# 타지 않으므로 스택에 새어 들어가지 않는다.
+		if [ -z "${ACK_SHARED_DOCKER_DAEMON:-}" ]; then
+			runners="$(docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null | grep -iE 'runner|actions-runner' || true)"
+			if [ -n "$runners" ]; then
+				printf '\033[31m발견된 러너 컨테이너:\033[0m\n%s\n' "$runners" >&2
+				die "같은 Docker 데몬에 GitHub Actions 러너가 있다. 이 데몬에서 도는 어떤 잡이든 \`docker inspect\` 로 프로덕션 시크릿(TOKEN_HASH_PEPPER·DB·S3·JWT·세션)을 읽을 수 있다. 러너에서 실행 가능한 워크플로를 배포 전용으로 한정했다면 ACK_SHARED_DOCKER_DAEMON=1 을 주고 다시 실행할 것"
+			fi
+		else
+			log "⚠️  ACK_SHARED_DOCKER_DAEMON: 공유 데몬 위험을 명시 수용했다(러너 워크플로가 배포 전용인지 확인할 것)"
+		fi
+
 		log "Caddyfile 사전 검증"
 		run_compose run --rm --no-deps caddy \
 			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
@@ -186,6 +208,13 @@ case "$cmd" in
 		# `PUBLIC_HOST`·`MIN_CERT_DAYS`·`CURL_TIMEOUT` 등 다른 값도 같은 방식으로 샌다.
 		#
 		# smoke-prod.sh 는 curl·openssl·timeout·date·sed 를 쓰므로 PATH 와 HOME 만 남긴다.
+		# 🔴 `env -i` 의 고정 PATH 는 Homebrew 접두사(`/opt/homebrew/bin`)를 포함하지 않는다.
+		# macOS 에서 `gtimeout` 이 거기 있으므로, **격리 이전에** 절대경로로 찾아 명시적으로
+		# 넘긴다 — 그러지 않으면 스모크가 탐지에 실패해 `openssl s_client` 무제한 대기 폴백으로
+		# 떨어지고, 타임아웃 방어가 조용히 사라진다. PATH 를 넓히는 대신 필요한 것만 전달한다.
+		tmo="$(command -v timeout || command -v gtimeout || true)"
+		[ -n "$tmo" ] && smoke_env+=("TIMEOUT_BIN=$tmo")
+
 		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
 		env -i \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
