@@ -222,6 +222,30 @@ for h in "$PUBLIC_HOST" "$APP_HOST" "$REGISTRY_HOST"; do
 	pem="$(echo | with_timeout "$CURL_TIMEOUT" openssl s_client -servername "$h" -connect "${h}:443" 2>/dev/null || echo "")"
 	end="$(printf '%s' "$pem" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || echo "")"
 	issuer="$(printf '%s' "$pem" | openssl x509 -noout -issuer 2>/dev/null || echo "")"
+	# 🔴 **`-k` 는 호스트명 검증까지 끈다.** staging 인증서를 허용하려고 `-k` 를 켜면 curl 은
+	# 서명 신뢰뿐 아니라 **인증서가 그 호스트명을 담고 있는지도 확인하지 않는다**. 아래 발급자·
+	# 만료 검사는 그 둘만 보므로, Caddy 가 엉뚱한 사이트 블록의 인증서를 서빙해도(호스트 오타·
+	# 사이트 주소 누락) 스모크가 전부 초록이다 — 정식 전환 후에야 브라우저가 잡는다.
+	# 그래서 SAN(없으면 CN)에 이 호스트가 실제로 있는지 **직접 대조**한다.
+	san="$(printf '%s' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr -d ' ' || echo "")"
+	[ -n "$san" ] || san="$(printf '%s' "$pem" | openssl x509 -noout -subject 2>/dev/null || echo "")"
+	host_in_cert=0
+	case ",${san}," in
+		*",DNS:${h},"* | *"CN=${h}"* ) host_in_cert=1 ;;
+	esac
+	# 와일드카드 인증서: `*.example.com` 은 `a.example.com` 만 덮고 `example.com` 은 못 덮는다.
+	if [ "$host_in_cert" = "0" ]; then
+		case "$h" in
+			*.*.* | *.* )
+				wild="*.${h#*.}"
+				case ",${san}," in *",DNS:${wild},"* ) host_in_cert=1 ;; esac ;;
+		esac
+	fi
+	if [ "$host_in_cert" = "1" ]; then
+		ok "$h 인증서에 호스트명 포함"
+	else
+		bad "$h 인증서에 이 호스트명이 없다 — Caddy 가 다른 사이트 블록의 인증서를 서빙 중일 수 있다(사이트 주소 오타·누락 확인). SAN=${san:-읽기 실패}"
+	fi
 	if [ -z "$end" ]; then
 		bad "$h — 인증서를 읽지 못했다(${CURL_TIMEOUT}s 타임아웃 또는 핸드셰이크 실패)"
 		continue

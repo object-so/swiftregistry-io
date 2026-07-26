@@ -78,6 +78,19 @@ fi
 # 있다 — `ACME_EMAIL=ops@example.com` 이 그렇다. `${VAR:?}` 는 비어 있지 않으니 통과하고
 # `caddy validate` 는 CA 에 접속하지 않으므로, **배포는 성공한 것처럼 뜨고 인증서 발급만 조용히
 # 실패**한다(스모크가 TLS 에서야 잡는다). RFC 2606 예약 도메인과 형식 오류를 여기서 거부한다.
+# 🔴 **MinIO 루트 자격증명과 API 자격증명이 같으면 안 된다.** 같으면 api 컨테이너가 **루트로**
+# 인증하므로 `minio-init` 이 붙인 제한 정책(아티팩트 버킷 전용·삭제 불가)이 통째로 무의미해진다 —
+# 컨테이너가 뚫렸을 때 불변이어야 할 아티팩트를 지우고 static 버킷까지 열 수 있다.
+# `.env.prod.example` 이 이걸 경고하지만 **경고는 강제가 아니다.** 비어 있지 않은지만 보던 검사에
+# 동일성 검사를 더한다.
+_mru="$(sed -n 's/^MINIO_ROOT_USER=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
+_mrp="$(sed -n 's/^MINIO_ROOT_PASSWORD=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
+_sak="$(sed -n 's/^S3_ACCESS_KEY_ID=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
+_ssk="$(sed -n 's/^S3_SECRET_ACCESS_KEY=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
+[ "$_mru" != "$_sak" ] || die "MINIO_ROOT_USER 와 S3_ACCESS_KEY_ID 가 같다. api 가 MinIO 루트로 인증하게 되어 minio-init 의 제한 정책이 무의미해진다 — 아티팩트 삭제·교체와 static 버킷 접근이 열린다. 서로 다른 값으로 생성할 것"
+[ "$_mrp" != "$_ssk" ] || die "MINIO_ROOT_PASSWORD 와 S3_SECRET_ACCESS_KEY 가 같다(위와 같은 이유). 서로 다른 값으로 생성할 것"
+unset _mru _mrp _sak _ssk
+
 acme_email="$(sed -n 's/^ACME_EMAIL=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
 # 🔴 **도메인은 대소문자를 구분하지 않는다.** 아래 패턴 매칭은 구분하므로 `ops@EXAMPLE.COM` 이
 # 예약 도메인 분기를 그대로 지나 `*@*.*` 로 떨어져 **통과**한다 — 같은 예약 도메인인데 표기만
@@ -86,11 +99,31 @@ acme_email="$(sed -n 's/^ACME_EMAIL=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"
 # 소문자화하고 원본은 메시지·설정에 그대로 쓴다.
 acme_email_lc="$(printf '%s' "$acme_email" | tr '[:upper:]' '[:lower:]')"
 case "$acme_email_lc" in
-	*@example.com | *@example.org | *@example.net | *@*.example | *@localhost | *@*.test | *@*.invalid)
+	*@example.com | *@example.org | *@example.net | *@*.example \
+	| *@localhost | *@*.localhost | *@*.test | *@*.invalid)
 		die "ACME_EMAIL=$acme_email 은 예약 도메인이라 Let's Encrypt 가 계정 등록을 거부한다(RFC 2606). 실제 수신 가능한 주소로 바꿀 것 — 인증서 만료 알림이 여기로 간다"
 		;;
-	*@*.*) ;;
-	*) die "ACME_EMAIL 이 이메일 형식이 아니다: '${acme_email}'. 실제 수신 가능한 주소를 넣을 것" ;;
+esac
+# 🔴 **`*@*.*` 는 형식 검사가 아니다.** `foo@@swiftregistry.io`·`foo bar@swiftregistry.io` 처럼
+# 명백히 잘못된 주소도 "@ 뒤에 점이 있다"는 조건만 만족하면 통과한다. 통과하면 이 가드가 막으려던
+# 실패 모드(배포는 성공한 것처럼 뜨고 **발급만 조용히 실패**)가 그대로 일어난다.
+# 완전한 RFC 5322 검증은 하지 않는다(정규식으로 될 일이 아니고 여기 목적도 아니다). 대신
+# **ACME 계정 등록을 확실히 깨뜨리는 형태**를 거부한다: `@` 개수, 빈 로컬/도메인 파트, 공백·제어
+# 문자, 점으로 시작·끝나는 도메인, 연속된 점, TLD 없음.
+# 위 예약 도메인 목록에 `*@*.localhost` 를 추가한 것도 같은 이유다 — `ops@foo.localhost` 는
+# 서브도메인이라 `*@localhost` 에 걸리지 않고 빠져나갔다.
+case "$acme_email_lc" in
+	*[!a-z0-9._%+-@]* ) die "ACME_EMAIL 에 이메일에 쓸 수 없는 문자가 있다(공백 포함?): '${acme_email}'" ;;
+esac
+acme_local="${acme_email_lc%@*}"
+acme_domain="${acme_email_lc##*@}"
+[ "$(printf '%s' "$acme_email_lc" | tr -cd '@' | wc -c | tr -d ' ')" = "1" ] \
+	|| die "ACME_EMAIL 의 '@' 가 정확히 1개가 아니다: '${acme_email}'"
+[ -n "$acme_local" ] || die "ACME_EMAIL 의 로컬 파트가 비었다: '${acme_email}'"
+case "$acme_domain" in
+	"" | .* | *. | *..* ) die "ACME_EMAIL 의 도메인이 잘못됐다: '${acme_email}'" ;;
+	*.* ) ;;
+	* ) die "ACME_EMAIL 도메인에 TLD 가 없다: '${acme_email}'" ;;
 esac
 
 cmd="${1:-}"
@@ -154,8 +187,12 @@ unset _v _cur _abs
 # `DOCKER_CONFIG=/Users/First Last/.docker` 같은 정상 값이 세 인자로 갈라져 `env` 가
 # `Last/.docker` 를 실행할 명령으로 오인한다. 이 저장소에서 **같은 단어분리 결함이 세 번째**다
 # (`REDIRECT_HOSTS` 의 `source`, `smoke` 의 `env $(printf ...)`, 그리고 여기).
+# `SSH_AUTH_SOCK` 은 **선택 변수가 아니라 접근 변수**다 — `ssh://` 엔드포인트에서 키가 agent 에만
+# 있으면 이게 없이는 데몬에 붙지 못한다. 그런데 엔드포인트 **일치 검사는 이걸 못 잡는다**:
+# 양쪽이 같은 `ssh://...` 문자열로 해석되므로 비교는 통과하고, 실제 연결만 실패한다.
+# → 아래 `verify_endpoint_reachable()` 가 **문자열이 아니라 연결로** 검증한다.
 docker_endpoint_env=()
-for _v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION; do
+for _v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION SSH_AUTH_SOCK; do
 	eval "_cur=\${$_v:-}"
 	[ -n "$_cur" ] && docker_endpoint_env+=("$_v=$_cur")
 done
@@ -260,15 +297,24 @@ case "$cmd" in
 
 		# 🔴 가드가 본 데몬과 compose 가 쓸 데몬이 같은지 **실제로 확인**한다. 다르면 가드가
 		# 검사한 곳이 아닌 데가 배포 대상이므로, 러너 판정이 통째로 무의미해진다.
+		# 🔴 **문자열이 아니라 데몬 ID 로, 해석이 아니라 실제 연결로 확인한다.**
+		# 엔드포인트 URL 을 비교하면 두 부류를 놓친다: ①양쪽이 같은 `ssh://` 문자열로 해석되지만
+		# `SSH_AUTH_SOCK` 이 없어 배포 쪽만 연결에 실패하는 경우 ②상대경로가 서로 다른 절대경로로
+		# 풀려 같은 문자열이 다른 대상을 가리키는 경우. **연결해서 데몬 ID 를 받아 비교**하면
+		# 내가 어떤 변수를 열거하지 못했든 불일치와 도달 불가가 모두 드러난다.
 		guard_endpoint="$(current_docker_endpoint)"
-		deploy_endpoint="$(env -i "${docker_endpoint_env[@]}" \
+		guard_id="$(docker info --format '{{.ID}}' 2>/dev/null || true)"
+		[ -n "$guard_id" ] || die "러너 가드가 Docker 데몬에 연결하지 못했다($guard_endpoint). 데몬 상태를 확인할 것"
+		if ! deploy_id="$(env -i "${docker_endpoint_env[@]}" \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 			HOME="${HOME:-/root}" \
-			sh -c 'docker context inspect --format "{{.Endpoints.docker.Host}}" 2>/dev/null || printf "%s" "${DOCKER_HOST:-unix:///var/run/docker.sock}"')"
-		if [ "$guard_endpoint" != "$deploy_endpoint" ]; then
-			die "러너 가드와 배포가 서로 다른 Docker 데몬을 본다 — 가드=[$guard_endpoint] 배포=[$deploy_endpoint]. 엔드포인트 선택 변수(DOCKER_HOST·DOCKER_CONTEXT·DOCKER_CONFIG 등)가 래퍼를 통과하지 못한 것이다. 가드 판정이 무의미해지므로 중단한다"
+			sh -c 'docker info --format "{{.ID}}"' 2>&1)"; then
+			die "배포 환경(env -i)에서 Docker 데몬에 연결할 수 없다: ${deploy_id}. 데몬에 **닿기 위해** 필요한 변수가 래퍼를 통과하지 못한 것이다(ssh:// 엔드포인트의 SSH_AUTH_SOCK, TLS 인증서 경로 등). 가드는 통과했으므로 이 상태로 진행하면 가드가 검사하지 않은 곳에 배포된다"
 		fi
-		log "Docker 데몬 일치 확인: $deploy_endpoint"
+		if [ "$guard_id" != "$deploy_id" ]; then
+			die "러너 가드와 배포가 서로 다른 Docker 데몬을 본다 — 가드=[$guard_id @ $guard_endpoint] 배포=[$deploy_id]. 엔드포인트 변수(DOCKER_HOST·DOCKER_CONTEXT·DOCKER_CONFIG 등)가 래퍼를 통과하지 못했거나 다르게 해석된 것이다. 가드 판정이 무의미해지므로 중단한다"
+		fi
+		log "Docker 데몬 일치 확인: $guard_endpoint (ID 대조 완료)"
 
 		log "Caddyfile 사전 검증"
 		run_compose run --rm --no-deps caddy \
@@ -278,7 +324,24 @@ case "$cmd" in
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
 		# shellcheck disable=SC2086
-		run_compose up -d --wait $build_flag $rest
+		# 🔴 **`up` 이 실패하면 비밀번호 회전 함정을 먼저 짚어준다.** postgres 이미지는
+		# `POSTGRES_PASSWORD` 를 pgdata 초기화 시 1회만 쓰므로, 이미 초기화된 볼륨에서 이 값만
+		# 바꾸면 DB 안의 역할은 그대로인데 migrate·api 는 새 값으로 붙으려 한다. `pg_isready` 는
+		# 비밀번호를 보지 않아 **healthcheck 는 초록인데 앱만 인증 실패**로 죽는 — 원인을 찾기
+		# 가장 어려운 형태다. 볼륨이 이미 있을 때만 안내한다(최초 배포에는 해당 없는 이야기다).
+		if ! run_compose up -d --wait $build_flag $rest; then
+			if run_compose ps -q postgres >/dev/null 2>&1 \
+				&& run_compose logs --no-color --tail 200 postgres api migrate 2>/dev/null \
+				   | grep -qiE 'password authentication failed|FATAL:.*authenticat'; then
+				printf '\n  \033[33m!\033[0m \033[1mDB 인증 실패로 보인다 — POSTGRES_PASSWORD 를 바꾼 적이 있나?\033[0m\n' >&2
+				printf '    postgres 이미지는 이 값을 pgdata 초기화 시 **1회만** 쓴다. 이미 초기화된 볼륨에서는\n' >&2
+				printf '    파일만 바꿔도 DB 안의 역할 비밀번호는 그대로다. 회전은 **DB 를 먼저** 바꿔야 한다:\n' >&2
+				printf '      1) sudo %s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
+				printf '      2) 그다음 %s 의 값을 <new> 로 바꾸고 다시 up\n' "$PROD_ENV_FILE" >&2
+				printf '    (자세한 절차는 .env.prod.example 의 POSTGRES_PASSWORD 주석)\n\n' >&2
+			fi
+			die "스택 기동에 실패했다. 위 로그를 확인할 것"
+		fi
 
 		# 🔴 Caddyfile 은 bind mount 라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
 		# Caddy 는 파일을 감시하지 않는다 — 즉 라우팅·TLS·보안 헤더 수정이 **조용히 누락**된다.
