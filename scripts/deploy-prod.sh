@@ -111,8 +111,25 @@ for _h in $redirect_hosts_raw; do
 done
 [ -n "$REDIRECT_HOSTS_HTTP" ] || die "$PROD_ENV_FILE 의 REDIRECT_HOSTS 가 비어 있다"
 
+# 🔴 **데몬 선택 변수는 `env -i` 를 통과시킨다.** 러너 가드는 주변 환경에서 돌아
+# `DOCKER_HOST`/`DOCKER_CONTEXT` 를 반영하는데, `env -i` 가 그것을 버리면 **가드가 검사한 데몬과
+# 실제로 배포되는 데몬이 달라진다** — 운영자가 깨끗한 원격 데몬을 가리켜 가드를 통과시켰는데
+# 스택은 기본(로컬) 데몬에 뜨고, 그 로컬 데몬이 바로 가드가 막으려던 러너 호스트일 수 있다.
+# 그러면 프로덕션 시크릿이 평문으로 **정확히 피하려던 곳**에 올라간다.
+#
+# 이 변수들은 앱 설정이 아니라 **엔드포인트 선택**이므로 통과시켜도 `env -i` 의 목적
+# (direnv 개발값 차단)을 해치지 않는다. 설정돼 있을 때만 넘긴다.
+docker_endpoint_env() {
+	[ -n "${DOCKER_HOST:-}" ] && printf 'DOCKER_HOST=%s\n' "$DOCKER_HOST"
+	[ -n "${DOCKER_CONTEXT:-}" ] && printf 'DOCKER_CONTEXT=%s\n' "$DOCKER_CONTEXT"
+	[ -n "${DOCKER_TLS_VERIFY:-}" ] && printf 'DOCKER_TLS_VERIFY=%s\n' "$DOCKER_TLS_VERIFY"
+	[ -n "${DOCKER_CERT_PATH:-}" ] && printf 'DOCKER_CERT_PATH=%s\n' "$DOCKER_CERT_PATH"
+	true
+}
+
 run_compose() {
-	env -i \
+	# shellcheck disable=SC2046
+	env -i $(docker_endpoint_env) \
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 		HOME="${HOME:-/root}" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
