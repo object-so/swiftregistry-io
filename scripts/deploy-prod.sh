@@ -122,9 +122,22 @@ done
 docker_endpoint_env() {
 	[ -n "${DOCKER_HOST:-}" ] && printf 'DOCKER_HOST=%s\n' "$DOCKER_HOST"
 	[ -n "${DOCKER_CONTEXT:-}" ] && printf 'DOCKER_CONTEXT=%s\n' "$DOCKER_CONTEXT"
+	# `DOCKER_CONFIG` 는 `config.json` 이 든 디렉터리를 가리키고, 그 파일의 `currentContext` 가
+	# 데몬을 정한다 — 즉 이것도 엔드포인트 선택 변수다(한 번 빠뜨려 지적받았다).
+	[ -n "${DOCKER_CONFIG:-}" ] && printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG"
 	[ -n "${DOCKER_TLS_VERIFY:-}" ] && printf 'DOCKER_TLS_VERIFY=%s\n' "$DOCKER_TLS_VERIFY"
 	[ -n "${DOCKER_CERT_PATH:-}" ] && printf 'DOCKER_CERT_PATH=%s\n' "$DOCKER_CERT_PATH"
+	[ -n "${DOCKER_API_VERSION:-}" ] && printf 'DOCKER_API_VERSION=%s\n' "$DOCKER_API_VERSION"
 	true
+}
+
+# 🔴 **열거에 기대지 않고 실제로 대조한다.** 위 목록은 이미 두 번 불완전했다
+# (`DOCKER_CONFIG` 를 빠뜨려 지적받았다) — 앞으로도 새 변수가 생기면 또 빠질 것이다.
+# 그래서 **가드가 본 엔드포인트와 compose 가 쓸 엔드포인트를 실제로 비교**한다. 이 검사는
+# 내가 어떤 변수를 잊었든 불일치를 잡아낸다.
+current_docker_endpoint() {
+	docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null \
+		|| printf '%s' "${DOCKER_HOST:-unix:///var/run/docker.sock}"
 }
 
 run_compose() {
@@ -206,6 +219,18 @@ case "$cmd" in
 		else
 			log "⚠️  ACK_SHARED_DOCKER_DAEMON: 공유 데몬 위험을 명시 수용했다(러너 워크플로가 배포 전용인지 확인할 것)"
 		fi
+
+		# 🔴 가드가 본 데몬과 compose 가 쓸 데몬이 같은지 **실제로 확인**한다. 다르면 가드가
+		# 검사한 곳이 아닌 데가 배포 대상이므로, 러너 판정이 통째로 무의미해진다.
+		guard_endpoint="$(current_docker_endpoint)"
+		deploy_endpoint="$(env -i $(docker_endpoint_env) \
+			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
+			HOME="${HOME:-/root}" \
+			sh -c 'docker context inspect --format "{{.Endpoints.docker.Host}}" 2>/dev/null || printf "%s" "${DOCKER_HOST:-unix:///var/run/docker.sock}"')"
+		if [ "$guard_endpoint" != "$deploy_endpoint" ]; then
+			die "러너 가드와 배포가 서로 다른 Docker 데몬을 본다 — 가드=[$guard_endpoint] 배포=[$deploy_endpoint]. 엔드포인트 선택 변수(DOCKER_HOST·DOCKER_CONTEXT·DOCKER_CONFIG 등)가 래퍼를 통과하지 못한 것이다. 가드 판정이 무의미해지므로 중단한다"
+		fi
+		log "Docker 데몬 일치 확인: $deploy_endpoint"
 
 		log "Caddyfile 사전 검증"
 		run_compose run --rm --no-deps caddy \
