@@ -30,9 +30,17 @@ CURL_TIMEOUT="${CURL_TIMEOUT:-15}"
 # 🔴 그런데 우회를 켜는 순간 **"정식 CA 로 전환했는데 실패해서 아직 staging 인증서를 서빙 중"**
 # 인 상태도 조용히 통과한다. 그래서 아래 5번에서 **발급자(issuer)를 직접 확인**해,
 # 이 플래그 없이 staging 인증서를 만나면 실패시키고, 플래그가 있으면 명시적으로 보고한다.
+# 🔴 **정확히 `1` 만 수용한다.** "비어 있지 않으면 통과"로 두면 `ALLOW_STAGING_CERT=0` 이나
+# `false` 처럼 **거부하려고 쓴 값이 우회를 켜고**, 아래 발급자 검사까지 staging 인증서를
+# "의도적 허용"으로 통과시킨다. `deploy-prod.sh` 의 `ACK_SHARED_DOCKER_DAEMON` 과 같은 계열이라
+# 함께 맞춘다(한쪽만 고치면 다른 쪽이 같은 방식으로 뚫린다).
 ALLOW_STAGING_CERT="${ALLOW_STAGING_CERT:-}"
+if [ -n "$ALLOW_STAGING_CERT" ] && [ "$ALLOW_STAGING_CERT" != "1" ]; then
+	printf '  \033[33m!\033[0m ALLOW_STAGING_CERT=%s 는 무시한다(정확히 "1" 만 우회를 켠다)\n' "$ALLOW_STAGING_CERT"
+	ALLOW_STAGING_CERT=""
+fi
 curl_opts=(-sS --max-time "$CURL_TIMEOUT")
-if [ -n "$ALLOW_STAGING_CERT" ]; then
+if [ "$ALLOW_STAGING_CERT" = "1" ]; then
 	curl_opts+=(-k)
 fi
 
@@ -142,15 +150,22 @@ head_ "2-b. http 진입점이 결국 정본 HTTPS 에 도달하는가"
 # HTTPS 요청이 301 을 받는다(Caddyfile 주석 참고). HTTPS 만 검사하면 이 진입점이 통째로
 # 미검증으로 남으므로, 여기서는 **리다이렉트를 따라가(-L) 최종 도착지**를 확인한다.
 for h in $REDIRECT_HOSTS; do
-	final="$(curl "${curl_opts[@]}" -L -o /dev/null -w '%{url_effective}' "http://${h}/" 2>/dev/null || echo "")"
-	case "$final" in
-		"https://${PUBLIC_HOST}" | "https://${PUBLIC_HOST}/"*)
-			ok "http://$h → $final"
-			;;
-		*)
-			bad "http://$h — 최종 도착지가 정본이 아니다: ${final:-없음}"
-			;;
+	# 🔴 **첫 응답이 곧 301이어야 한다.** 최종 도착지만 보면 Caddyfile 의 명시 `http://` 블록이
+	# 사라지거나 일부 별칭을 누락해도 자동 HTTPS 의 308 → HTTPS 별칭의 301 경로로 결국 정본에
+	# 닿아 **통과한다** — 즉 규약 위반을 검사가 승인한다. 첫 홉의 코드와 Location 을 직접 본다.
+	first_code="$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' "http://${h}/" 2>/dev/null || echo "000")"
+	first_loc="$(curl "${curl_opts[@]}" -o /dev/null -w '%{redirect_url}' "http://${h}/" 2>/dev/null || echo "")"
+	case "$first_loc" in
+		"https://${PUBLIC_HOST}" | "https://${PUBLIC_HOST}/"* | "https://${PUBLIC_HOST}?"*) loc_ok=1 ;;
+		*) loc_ok=0 ;;
 	esac
+	if [ "$first_code" = "301" ] && [ "$loc_ok" = "1" ]; then
+		ok "http://$h → 301 → $first_loc"
+	elif [ "$first_code" = "308" ]; then
+		bad "http://$h — **308**(자동 HTTPS 업그레이드)이 먼저 나온다. Caddyfile 의 http 별칭 블록이 이 호스트를 덮지 못한다(REDIRECT_HOSTS_HTTP 파생 확인)"
+	else
+		bad "http://$h — 기대 301→https://${PUBLIC_HOST}, 실제 $first_code→${first_loc:-없음}"
+	fi
 done
 
 head_ "3. 호스트 분리가 동작하는가"

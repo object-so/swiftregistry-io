@@ -153,7 +153,11 @@ case "$cmd" in
 		# `ACK_SHARED_DOCKER_DAEMON=0` 이나 `false` 도 **명시적 수용으로 읽혀** 러너 탐지를
 		# 통째로 건너뛴다 — 거부하려고 쓴 값이 승인으로 동작하는, 최악의 방향 오류다.
 		if [ "${ACK_SHARED_DOCKER_DAEMON:-}" != "1" ]; then
-			runners="$(docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null | grep -iE 'runner|actions-runner' || true)"
+			# 🔴 `docker ps` 는 **실행 중**만 보여준다. 러너가 정지·재생성 중이면 목록에서 빠져
+			# 가드가 통과하고, 그 러너가 다시 뜨는 순간 같은 데몬에 프로덕션 시크릿이 노출된
+			# 상태가 된다 — 배포 시점의 우연한 타이밍이 보안 경계를 정한다.
+			# `-a` 로 **정지된 컨테이너까지** 본다(존재 자체가 위험이다).
+			runners="$(docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}' 2>/dev/null | grep -iE 'runner|actions-runner' || true)"
 			if [ -n "$runners" ]; then
 				printf '\033[31m발견된 러너 컨테이너:\033[0m\n%s\n' "$runners" >&2
 				die "같은 Docker 데몬에 GitHub Actions 러너가 있다. 이 데몬에서 도는 어떤 잡이든 \`docker inspect\` 로 프로덕션 시크릿(TOKEN_HASH_PEPPER·DB·S3·JWT·세션)을 읽을 수 있다. 러너에서 실행 가능한 워크플로를 배포 전용으로 한정했다면 ACK_SHARED_DOCKER_DAEMON=1 을 주고 다시 실행할 것"

@@ -110,7 +110,7 @@ for entry in $DDNS_ZONES; do
 		# 전체 값을 개행 구분으로 받아, 값이 정확히 하나이고 그것이 현재 IP 일 때만 최신으로 본다.
 		if existing="$(aws route53 list-resource-record-sets \
 			--hosted-zone-id "$zone" \
-			--query "ResourceRecordSets[?Name=='${fqdn}.' && Type=='A'].ResourceRecords[].Value" \
+			--query "ResourceRecordSets[?Name=='${fqdn}.' && Type=='A'].[TTL,ResourceRecords[].Value]" \
 			--output text 2>&1)"; then
 			:
 		else
@@ -121,8 +121,12 @@ for entry in $DDNS_ZONES; do
 		fi
 		# `--output text` 는 여러 값을 **탭**으로 이어 붙인다. 공백류를 한 칸으로 정규화해
 		# "값이 하나이고 그것이 현재 IP" 인 경우만 최신으로 판정한다.
+		# 🔴 **TTL 도 비교 대상이다.** 값만 보면 주소는 같고 TTL 만 다른 레코드에서 UPSERT 를
+		# 건너뛰어, `TTL` 환경변수를 바꿔도 DNS 에 영영 반영되지 않는다(설정을 고쳤는데 아무 일도
+		# 일어나지 않는, 알아채기 어려운 부류).
+		# `--output text` 는 `[TTL, 값들]` 을 탭으로 이어 붙이므로 첫 필드가 TTL 이다.
 		existing_norm="$(printf '%s' "$existing" | tr '\t\n' '  ' | tr -s ' ' | sed 's/^ *//; s/ *$//')"
-		if [ "$existing_norm" = "$current" ]; then
+		if [ "$existing_norm" = "${TTL} ${current}" ]; then
 			log "  $fqdn — 변경 없음"
 		else
 			# 빈 문자열은 aws CLI 가 "매칭 레코드 없음"에 대해 내는 정상 응답이다(위에서 조회 성공을
