@@ -124,7 +124,29 @@ for h in $REDIRECT_HOSTS; do
 	fi
 done
 
+head_ "2-b. http 진입점이 결국 정본 HTTPS 에 도달하는가"
+# 🔴 별칭 블록에 `http://` 리스너가 없어 Caddy 자동 HTTPS 가 **308**로 먼저 답하고, 그 뒤의
+# HTTPS 요청이 301 을 받는다(Caddyfile 주석 참고). HTTPS 만 검사하면 이 진입점이 통째로
+# 미검증으로 남으므로, 여기서는 **리다이렉트를 따라가(-L) 최종 도착지**를 확인한다.
+for h in $REDIRECT_HOSTS; do
+	final="$(curl "${curl_opts[@]}" -L -o /dev/null -w '%{url_effective}' "http://${h}/" 2>/dev/null || echo "")"
+	case "$final" in
+		"https://${PUBLIC_HOST}" | "https://${PUBLIC_HOST}/"*)
+			ok "http://$h → $final"
+			;;
+		*)
+			bad "http://$h — 최종 도착지가 정본이 아니다: ${final:-없음}"
+			;;
+	esac
+done
+
 head_ "3. 호스트 분리가 동작하는가"
+# 🔴 레지스트리 호스트에서 **관리 API 가 차단**되는지 확인한다. `TokenController`·`AuthController`·
+# `OrgController` 는 앱 루트에 등록돼 있어(Routes.swift) Caddy 가 api:8080 을 무조건 프록시하면
+# 레지스트리 호스트로도 도달한다 — 세션·CSRF·CORS 정책이 app 호스트를 전제로 설계돼 있으므로
+# 호스트 분리 자체가 방어선이다. Caddyfile 의 `@management path /api/*` → 404 를 검증한다.
+expect_status "https://${REGISTRY_HOST}/api/auth/me" 404 "레지스트리 호스트에서 관리 API 차단"
+# 같은 경로가 app 호스트에서는 살아 있어야 한다(아래 4번이 401 로 확인).
 # 🔴 `APP_HOST`가 설정된 정상 배포에서 공개 호스트의 앱 세그먼트 요청은 **404가 아니라 app
 # 호스트로의 307 리다이렉트**다(web/middleware.ts, web/middleware.test.ts가 명시 검증).
 # 404는 `APP_HOST` 자체가 없을 때의 fail-closed 동작이므로, 404를 기대하면 정상 배포에서

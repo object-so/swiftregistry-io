@@ -20,7 +20,12 @@
 #   sudo ./scripts/deploy-prod.sh down
 #
 # 환경 파일 기본 경로는 /etc/swiftregistry/prod.env 이며 PROD_ENV_FILE 로 바꿀 수 있다.
-# 그 파일은 root:root 0600 이어야 한다(러너 사용자가 읽을 수 없어야 한다).
+# 그 파일은 root:root 0600 이어야 한다.
+#
+# 🔴 다만 이것이 막는 것은 **파일 읽기**까지다. 컨테이너가 뜨면 시크릿은 컨테이너 environment 에
+# 실리고 Docker 소켓 접근 권한이 있는 누구나 `docker inspect` 로 평문을 본다 —
+# **"러너 사용자는 시크릿을 읽을 수 없다"는 진술은 스택이 떠 있는 동안 거짓이다.**
+# 상세와 배포 토폴로지 요건은 docker-compose.prod.yml 헤더 참고.
 
 set -euo pipefail
 
@@ -165,10 +170,27 @@ case "$cmd" in
 				log "⚠️  staging CA 배포 감지 — 인증서 검증을 우회한다(ALLOW_STAGING_CERT=1). 정식 전환 후에는 이 경고가 사라져야 한다"
 				smoke_env+=("ALLOW_STAGING_CERT=1")
 				;;
+			*)
+				# 🔴 **명시적으로 비운다.** 아래 `env -i` 가 이미 상속을 끊지만, 이 한 줄이 의도를
+				# 코드로 남긴다 — 정식 CA 배포에서는 어떤 경로로도 우회가 켜지면 안 된다.
+				smoke_env+=("ALLOW_STAGING_CERT=")
+				;;
 		esac
 
+		# 🔴 **`env -i` 로 호출자 환경을 끊는다.** 이 래퍼의 존재 이유가 `env -i` 격리인데
+		# 스모크 경로만 그것을 하지 않으면, 운영자 셸에 남은 값이 그대로 새어 들어간다.
+		#
+		# 구체적 사고: staging 통과 후 셸에 `ALLOW_STAGING_CERT=1` 이 export 된 채로 정식 CA 로
+		# 전환하면, 그 값이 상속되어 `curl -k` 가 켜지고 **여전히 staging 인증서를 서빙 중인 상태를
+		# "의도적 허용" 으로 통과**시킨다 — 정확히 그 상황을 잡으라고 넣은 발급자 검사가 무력화된다.
+		# `PUBLIC_HOST`·`MIN_CERT_DAYS`·`CURL_TIMEOUT` 등 다른 값도 같은 방식으로 샌다.
+		#
+		# smoke-prod.sh 는 curl·openssl·timeout·date·sed 를 쓰므로 PATH 와 HOME 만 남긴다.
 		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
-		env "${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
+		env -i \
+			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+			HOME="${HOME:-/root}" \
+			"${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
 		;;
 	down)
 		# 🔴 볼륨 삭제 플래그를 **거부**한다. 통과시키면 pgdata/miniodata/caddydata 가 사라져
