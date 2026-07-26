@@ -134,6 +134,16 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         guard !Self.isNumericHostSpelling(policyHost) || Self.parseIPv4(policyHost) != nil else {
             throw JFrogIntegrationError.invalidBaseURLForm
         }
+        // 위 검사들이 못 잡는 문법은 **다운스트림 소비자가 실제로 쓰는 파서**에 위임한다. 손으로 쓴
+        // authority 스캐너는 `https://acme.jfrog.io\artifactory`처럼 `/`가 아닌 구분자를 호스트에
+        // 흡수해 통과시키지만 Foundation은 nil을 돌려준다 — 그 간극을 두면 저장은 되는데 설정
+        // 생성·연결 테스트에서 쓸 수 없는 값이 영속된다(`RegistriesConfiguration`이 같은 파서 사용).
+        // 호스트 문자열까지 대조하지는 않는다 — Foundation은 zone-id의 `%25`를 디코딩하는 반면 이
+        // 파서는 원문을 유지해 표기 차이만으로 어긋나며, 그 표기 차이는 위의 zone-id·퍼센트·비-ASCII
+        // 가드가 이미 개별적으로 처리한다.
+        guard let parsed = URL(string: trimmed), parsed.host != nil else {
+            throw JFrogIntegrationError.invalidBaseURLForm
+        }
         guard Self.isPublicHost(host) else { throw JFrogIntegrationError.privateOrLoopbackHost }
     }
 
@@ -343,6 +353,12 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if (groups[0] & 0xFE00) == 0xFC00 { return true }  // fc00::/7 unique local
         if (groups[0] & 0xFFC0) == 0xFE80 { return true }  // fe80::/10 link-local
         if (groups[0] & 0xFFC0) == 0xFEC0 { return true }  // fec0::/10 site-local(폐지됐으나 여전히 라우팅되는 망 존재, RFC 3879)
+        // `64:ff9b:1::/48` — local-use NAT64 접두(RFC 8215). RFC 6052의 임베딩 레이아웃이 접두
+        // 길이(/48·/56·/64·/96)마다 달라 정적 추출로 전부 덮기 어렵고, 공개 레지스트리 엔드포인트가
+        // local-use 접두로 주소지정될 일이 없으므로 **블록째** 거부한다. well-known `64:ff9b::/96`은
+        // 임베디드 IPv4를 꺼내 판정하므로(공인 IPv4의 NAT64 경유는 정당) 여기서 다루지 않는다.
+        // ⚠️ 사업자 고유 NSP(network-specific prefix)는 알 수 없어 정적 검증 범위 밖이다 — #81의 몫.
+        if groups[0] == 0x0064, groups[1] == 0xFF9B, groups[2] == 0x0001 { return true }
         if (groups[0] & 0xFF00) == 0xFF00 { return true }  // ff00::/8 멀티캐스트
         return false
     }

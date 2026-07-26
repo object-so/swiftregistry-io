@@ -245,7 +245,10 @@ struct EntityTests {
                      "[::ffff:169.254.169.254]", "[2002:7f00:0001::]", "[2002:a9fe:a9fe::]", "[64:ff9b::7f00:1]",
                      // IPv4-compatible(RFC 4291 §2.5.5.1, 폐지)과 IPv4-translated/SIIT — 둘 다
                      // `::/64` 접두 뒤 마지막 32비트가 IPv4다. mapped(`::ffff:`)만 잡으면 샌다.
-                     "[::127.0.0.1]", "[::169.254.169.254]", "[::ffff:0:169.254.169.254]", "[::ffff:0:127.0.0.1]"] {
+                     "[::127.0.0.1]", "[::169.254.169.254]", "[::ffff:0:169.254.169.254]", "[::ffff:0:127.0.0.1]",
+                     // local-use NAT64 접두(RFC 8215) — `64:ff9b:1:7f00:0:100::`은 RFC 6052 /48
+                     // 레이아웃으로 127.0.0.1을 담는다. 레이아웃이 배포마다 달라 블록째 거부한다.
+                     "[64:ff9b:1:7f00:0:100::]", "[64:ff9b:1::1]", "[64:ff9b:1:a9fe:0:a9fe::]"] {
             #expect(throws: JFrogIntegrationError.self) {
                 _ = try JFrogIntegration(organizationID: orgID, name: "v6", baseURL: "https://\(host)/x",
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
@@ -360,6 +363,11 @@ struct EntityTests {
         #expect(throws: Never.self) { _ = try make("https://acme.jfrog.io./artifactory") }
         // 비-리터럴 호스트의 퍼센트 인코딩은 호스트 난독화 벡터라 거부한다(`%31%32%37...` → 127.x).
         #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://%31%32%37.0.0.1/artifactory") }
+        // 손으로 쓴 authority 스캐너가 `/`가 아닌 구분자를 호스트에 흡수해 통과시키던 형태 —
+        // Foundation `URL(string:)`은 nil을 반환하므로 저장돼도 실제로 쓸 수 없는 값이 된다.
+        for url in ["https://acme.jfrog.io\\artifactory", "https://acme.jfrog.io|x", "https://acme.jfrog.io^x"] {
+            #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make(url) }
+        }
         // 공인 IPv6 리터럴은 zone-id 없이 그대로 허용된다.
         #expect(throws: Never.self) { _ = try make("https://[2001:4860:4860::8888]/artifactory") }
     }
