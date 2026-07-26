@@ -19,7 +19,11 @@
 	# 때만 기본값을 쓴다 — "설정됐지만 빈 값"은 빈 문자열이 그대로 치환되어 `acme_ca` 가 인자
 	# 0개가 되고 **Caddyfile 파싱이 실패해 Caddy 가 아예 기동하지 못한다**(전면 장애).
 	# compose env 파일에 `ACME_CA=` 를 적는 것은 unset 이 아니라 빈 값이다.
-	# `scripts/deploy-prod.sh up` 이 `up` 전에 `caddy validate` 로 이 부류를 먼저 걸러낸다.
+	# 그래서 `docker-compose.prod.yml` 은 `ACME_CA` 를 `${ACME_CA:?...}` 로 선언해 unset·빈 값
+	# 양쪽을 compose 단계에서 막는다 — 즉 **아래 기본값은 compose 배포 경로에서는 도달하지 않고**,
+	# `caddy validate` 를 compose 밖에서 단독 실행할 때만 쓰인다. 이 파일만 보고 "비워도 기본값이
+	# 적용된다"고 읽으면 안 된다.
+	# `scripts/deploy-prod.sh up` 이 `up` 전에 `caddy validate` 로 이 부류를 한 번 더 걸러낸다.
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 }
 

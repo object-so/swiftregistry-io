@@ -134,12 +134,28 @@ case "$cmd" in
 		# 셸에서 맨손으로 `./scripts/smoke-prod.sh` 를 부르면 호스트명을 **하나도 받지 못하고**
 		# 기본 프로덕션 호스트로 폴백한다 — 스테이징이나 커스텀 호스트 배포에서 엉뚱한 대상을
 		# 검사하게 된다. 환경 파일에서 호스트 관련 값만 뽑아 명시적으로 넘긴다.
+		#
+		# 🔴 값을 **셸 워드 스플리팅으로 조립하지 않는다.** `REDIRECT_HOSTS` 는 공백 구분
+		# 목록이라(`"www.x.io x.net www.x.net"`) 인용 없이 펼치면 `env` 가 두 번째 호스트를
+		# 실행할 명령으로 오인하고(`env: can't execute 'x.net'`) 나머지 변수는 스크립트에
+		# 아예 전달되지 않는다. 이 스크립트가 env 파일을 `source` 하지 않는 이유와 정확히
+		# 같은 함정이므로, 키별로 값을 그대로 떼어내 배열로 넘긴다.
 		[ -x "$REPO_ROOT/scripts/smoke-prod.sh" ] || die "scripts/smoke-prod.sh 를 실행할 수 없다"
-		host_env="$(grep -E '^(PUBLIC_HOST|APP_HOST|REGISTRY_HOST|REDIRECT_HOSTS|NEXT_PUBLIC_DEFAULT_LOCALE)=' "$PROD_ENV_FILE" || true)"
-		[ -n "$host_env" ] || die "$PROD_ENV_FILE 에서 호스트명을 찾지 못했다"
+		smoke_env=()
+		for k in PUBLIC_HOST APP_HOST REGISTRY_HOST REDIRECT_HOSTS NEXT_PUBLIC_DEFAULT_LOCALE; do
+			# 마지막 정의가 이긴다(compose env 파일 관례). 주석 줄은 `^` 앵커로 제외된다.
+			v="$(sed -n "s/^${k}=//p" "$PROD_ENV_FILE" | tail -1)"
+			[ -n "$v" ] || continue
+			# env 파일에 남아 있을 수 있는 감싼 따옴표를 벗긴다(compose 도 같은 처리를 한다).
+			case "$v" in
+				\"*\") v="${v#\"}"; v="${v%\"}" ;;
+				\'*\') v="${v#\'}"; v="${v%\'}" ;;
+			esac
+			smoke_env+=("${k}=${v}")
+		done
+		[ "${#smoke_env[@]}" -gt 0 ] || die "$PROD_ENV_FILE 에서 호스트명을 찾지 못했다"
 		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
-		# shellcheck disable=SC2046
-		env $(printf '%s ' $host_env) "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
+		env "${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
 		;;
 	down)
 		# 🔴 볼륨 삭제 플래그를 **거부**한다. 통과시키면 pgdata/miniodata/caddydata 가 사라져

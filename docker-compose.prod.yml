@@ -56,7 +56,11 @@ services:
       REDIRECT_HOSTS: "${REDIRECT_HOSTS:?REDIRECT_HOSTS 필요 — 공백 구분 FQDN 목록}"
       # 최초 검증은 staging CA로 돌려 실패해도 운영 한도를 태우지 않는다.
       # 성공 확인 후 이 값을 비우고 재기동하면 정식 인증서를 받는다.
-      ACME_CA: ${ACME_CA:-}
+      # 🔴 `${ACME_CA:-}` 로 두면 env 파일에서 **키를 빼도** 컨테이너는 빈 값을 받고,
+      # Caddy 는 `acme_ca` 인자 0개로 파싱에 실패해 기동하지 못한다(80/443 전면 장애).
+      # `:?` 는 unset·빈 값 **양쪽** 모두에서 compose 단계에서 즉시 실패하므로,
+      # 알아보기 힘든 Caddyfile 파싱 에러가 아니라 명확한 메시지를 받는다.
+      ACME_CA: "${ACME_CA:?ACME_CA 가 필요하다 - staging 또는 정식 CA 디렉터리 URL 을 명시할 것(빈 값 금지)}"
       # publish(PUT)는 소스 아카이브를 통째로 올린다 — 앱의 PUBLISH_MAX_ARCHIVE_BYTES보다
       # 넉넉해야 프록시가 먼저 자르지 않는다.
       MAX_REQUEST_BODY: ${MAX_REQUEST_BODY:-256MB}
@@ -171,21 +175,25 @@ services:
         # 더 강한 보증(root 자격증명까지 유출된 경우 대비)이 필요하면 버킷을 `mc mb --with-lock`
         # 으로 새로 만들고 `mc retention set --default GOVERNANCE <N>d`를 건다 — 보존 기간은
         # 운영 정책 결정이라 여기서 임의로 정하지 않는다.
-        cat > /tmp/api-policy.json <<'POLICY'
+        # 🔴 `minio/mc` 이미지에는 **sed·awk·grep 이 없다**(sh·cat·sleep·tr·printf·mc 뿐).
+        # 자리표시자를 `sed -i` 로 치환하면 `set -e` 하에서 exit 127 로 여기서 중단되어
+        # **정책·API 유저가 아예 생성되지 않고**, 그 뒤 api 가 S3 에 인증할 수 없어 스택이
+        # 기동하지 못한다. 따옴표 없는 heredoc 으로 셸이 직접 치환하게 해 외부 도구 의존을 없앤다.
+        # (compose 의 `$$` 는 컨테이너 셸에 `$` 하나로 전달된다.)
+        cat > /tmp/api-policy.json <<POLICY
         {
           "Version": "2012-10-17",
           "Statement": [
             { "Effect": "Allow",
               "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
-              "Resource": ["arn:aws:s3:::BUCKET"] },
+              "Resource": ["arn:aws:s3:::$$S3_BUCKET_ARTIFACTS"] },
             { "Effect": "Allow",
               "Action": ["s3:GetObject", "s3:PutObject",
                          "s3:ListMultipartUploadParts", "s3:AbortMultipartUpload"],
-              "Resource": ["arn:aws:s3:::BUCKET/*"] }
+              "Resource": ["arn:aws:s3:::$$S3_BUCKET_ARTIFACTS/*"] }
           ]
         }
         POLICY
-        sed -i "s|BUCKET|$$S3_BUCKET_ARTIFACTS|g" /tmp/api-policy.json
 
         # mc 버전에 따라 policy 하위 명령이 다르다(create/attach vs add/set) — 둘 다 시도한다.
         mc admin policy create local swiftregistry-api /tmp/api-policy.json 2>/dev/null \
