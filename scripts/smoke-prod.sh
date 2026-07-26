@@ -56,18 +56,19 @@ fi
 # 타임아웃 방어가 조용히 사라진다(환경 격리를 강화하다 다른 방어를 깬 사례).
 # 그래서 래퍼가 `env -i` **이전에** 절대경로로 찾아 넘겨준다.
 TIMEOUT_BIN="${TIMEOUT_BIN:-$(command -v timeout || command -v gtimeout || true)}"
-timeout_warned=0
+# 🔴 **없으면 여기서 한 번, 눈에 보이게 알린다.** 이 경고를 `with_timeout` 안에서 내면 호출부의
+# `pem="$(... 2>/dev/null)"` 이 통째로 삼켜서, 443 이 블랙홀일 때 "왜 멈췄는지" 알려줄 유일한
+# 단서가 사라진다 — 경고를 stdout 에서 stderr 로 옮겨 고쳤던 결함이 다른 층에서 되살아난다.
+# 시작 시점이면 어떤 호출부의 리디렉션도 이 출력에 닿지 못한다.
+if [ -z "$TIMEOUT_BIN" ]; then
+	printf '  \033[33m!\033[0m timeout/gtimeout 없음 — TLS 검사에 타임아웃을 걸 수 없다. 443 이 블랙홀이면 커널 연결 타임아웃까지 멈춘 것처럼 보인다(macOS: brew install coreutils)\n' >&2
+fi
 with_timeout() {
 	if [ -n "$TIMEOUT_BIN" ]; then
 		"$TIMEOUT_BIN" "$@"
 	else
-		if [ "$timeout_warned" -eq 0 ]; then
-			# 🔴 **stderr 로 낸다.** `with_timeout` 은 `pem="$(...)"` 안에서 호출되므로 stdout 은
-			# 통째로 캡처되어 운영자에게 보이지 않는다 — 443 이 블랙홀일 때 "왜 멈췄는지" 알려줄
-			# 유일한 단서가 사라진다(경고를 넣은 의미 자체가 없어진다).
-			printf '  \033[33m!\033[0m timeout/gtimeout 없음 — TLS 검사에 타임아웃을 걸 수 없다(macOS: brew install coreutils)\n' >&2
-			timeout_warned=1
-		fi
+		# 경고는 **스크립트 시작 시점**에 이미 냈다(아래 pre-flight). 여기서 내면 호출부의
+		# `2>/dev/null` 이 그대로 삼켜, 경고를 stderr 로 옮긴 의미까지 사라진다.
 		shift # 초 인자를 버린다
 		"$@"
 	fi

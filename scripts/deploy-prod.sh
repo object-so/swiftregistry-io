@@ -119,17 +119,33 @@ done
 #
 # 이 변수들은 앱 설정이 아니라 **엔드포인트 선택**이므로 통과시켜도 `env -i` 의 목적
 # (direnv 개발값 차단)을 해치지 않는다. 설정돼 있을 때만 넘긴다.
-docker_endpoint_env() {
-	[ -n "${DOCKER_HOST:-}" ] && printf 'DOCKER_HOST=%s\n' "$DOCKER_HOST"
-	[ -n "${DOCKER_CONTEXT:-}" ] && printf 'DOCKER_CONTEXT=%s\n' "$DOCKER_CONTEXT"
-	# `DOCKER_CONFIG` 는 `config.json` 이 든 디렉터리를 가리키고, 그 파일의 `currentContext` 가
-	# 데몬을 정한다 — 즉 이것도 엔드포인트 선택 변수다(한 번 빠뜨려 지적받았다).
-	[ -n "${DOCKER_CONFIG:-}" ] && printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG"
-	[ -n "${DOCKER_TLS_VERIFY:-}" ] && printf 'DOCKER_TLS_VERIFY=%s\n' "$DOCKER_TLS_VERIFY"
-	[ -n "${DOCKER_CERT_PATH:-}" ] && printf 'DOCKER_CERT_PATH=%s\n' "$DOCKER_CERT_PATH"
-	[ -n "${DOCKER_API_VERSION:-}" ] && printf 'DOCKER_API_VERSION=%s\n' "$DOCKER_API_VERSION"
-	true
-}
+# 🔴 **디렉터리를 가리키는 변수는 여기서 절대화한다.** `run_compose` 는 `cd "$REPO_ROOT"` 를
+# 한 뒤 docker 를 부르므로, 상대경로 `DOCKER_CONFIG=./dc` 는 **가드에서는 호출자 디렉터리,
+# compose 에서는 REPO_ROOT** 기준으로 풀린다 — 가드가 원격 컨텍스트를 보고 통과시켜도 compose 는
+# 다른(또는 없는) config 를 읽고 로컬 러너 데몬으로 떨어진다. 엔드포인트 일치 검사조차 양쪽이
+# 같은 문자열을 받으므로 이 어긋남을 잡지 못한다(문자열은 같고 의미가 다르다).
+for _v in DOCKER_CONFIG DOCKER_CERT_PATH; do
+	eval "_cur=\${$_v:-}"
+	if [ -n "$_cur" ]; then
+		case "$_cur" in
+			/*) ;;
+			*) _abs="$(cd "$_cur" 2>/dev/null && pwd)" || die "$_v=$_cur 를 절대경로로 풀 수 없다(디렉터리가 아니거나 접근 불가)"
+			   eval "$_v=\$_abs"; export "${_v?}" ;;
+		esac
+	fi
+done
+unset _v _cur _abs
+
+# 🔴 **배열로 담는다 — `$(...)` 를 인용 없이 전개하면 값의 공백에서 쪼개진다.**
+# `DOCKER_CONFIG=/Users/First Last/.docker` 같은 정상 값이 세 인자로 갈라져 `env` 가
+# `Last/.docker` 를 실행할 명령으로 오인한다. 이 저장소에서 **같은 단어분리 결함이 세 번째**다
+# (`REDIRECT_HOSTS` 의 `source`, `smoke` 의 `env $(printf ...)`, 그리고 여기).
+docker_endpoint_env=()
+for _v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION; do
+	eval "_cur=\${$_v:-}"
+	[ -n "$_cur" ] && docker_endpoint_env+=("$_v=$_cur")
+done
+unset _v _cur
 
 # 🔴 **열거에 기대지 않고 실제로 대조한다.** 위 목록은 이미 두 번 불완전했다
 # (`DOCKER_CONFIG` 를 빠뜨려 지적받았다) — 앞으로도 새 변수가 생기면 또 빠질 것이다.
@@ -141,8 +157,7 @@ current_docker_endpoint() {
 }
 
 run_compose() {
-	# shellcheck disable=SC2046
-	env -i $(docker_endpoint_env) \
+	env -i "${docker_endpoint_env[@]}" \
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 		HOME="${HOME:-/root}" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
@@ -209,8 +224,17 @@ case "$cmd" in
 			# 막을 수는 없다 — 진짜 강제는 러너에서 실행 가능한 워크플로를 배포 전용으로 한정하는
 			# 것이고(#115 P3-7/P3-9), 근본 해결은 시크릿을 파일에서 읽는 것이다(#320).
 			# `ACK_SHARED_DOCKER_DAEMON=1` 은 그 사실을 아는 상태에서의 **명시적 수용**을 뜻한다.
-			runner_c="$(docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}' 2>/dev/null | grep -iE 'runner|actions-runner' || true)"
-			runner_i="$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -iE 'runner' || true)"
+			# 🔴 **읽지 못하면 없는 것이 아니라 모르는 것이다.** `2>/dev/null | grep ... || true` 는
+			# 데몬 일시 장애·권한 정책으로 조회가 **실패**한 경우까지 "인벤토리가 비었다"로 바꿔
+			# 가드를 통과시킨다. 그 사이 데몬이 회복되면 러너가 있는 데몬에 프로덕션이 뜬다.
+			# 보안 판정은 fail-closed 여야 하므로 조회 실패와 결과 없음을 구분한다.
+			# (`grep` 의 exit 1 은 "일치 없음"이라 실패가 아니다 — docker 쪽 exit 만 본다.)
+			ps_out="$(docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}' 2>&1)" \
+				|| die "러너 존재 여부를 판정할 수 없다(docker ps -a 실패): ${ps_out}. 조회 실패를 '러너 없음'으로 읽으면 러너와 같은 데몬에 프로덕션 시크릿을 올릴 수 있으므로 중단한다"
+			img_out="$(docker images --format '{{.Repository}}:{{.Tag}}' 2>&1)" \
+				|| die "러너 존재 여부를 판정할 수 없다(docker images 실패): ${img_out}. 위와 같은 이유로 중단한다"
+			runner_c="$(printf '%s' "$ps_out" | grep -iE 'runner|actions-runner' || true)"
+			runner_i="$(printf '%s' "$img_out" | grep -iE 'runner' || true)"
 			runners="$(printf '%s\n%s' "$runner_c" "$runner_i" | grep -v '^$' || true)"
 			if [ -n "$runners" ]; then
 				printf '\033[31m발견된 러너 흔적(컨테이너·이미지):\033[0m\n%s\n' "$runners" >&2
@@ -223,7 +247,7 @@ case "$cmd" in
 		# 🔴 가드가 본 데몬과 compose 가 쓸 데몬이 같은지 **실제로 확인**한다. 다르면 가드가
 		# 검사한 곳이 아닌 데가 배포 대상이므로, 러너 판정이 통째로 무의미해진다.
 		guard_endpoint="$(current_docker_endpoint)"
-		deploy_endpoint="$(env -i $(docker_endpoint_env) \
+		deploy_endpoint="$(env -i "${docker_endpoint_env[@]}" \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 			HOME="${HOME:-/root}" \
 			sh -c 'docker context inspect --format "{{.Endpoints.docker.Host}}" 2>/dev/null || printf "%s" "${DOCKER_HOST:-unix:///var/run/docker.sock}"')"

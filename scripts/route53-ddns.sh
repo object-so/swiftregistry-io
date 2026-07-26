@@ -65,7 +65,13 @@ fi
 # 그러면 호스트의 IPv6 주소를 돌려준다 — 아래 `is_ipv4` 검증이 실패해 스크립트가 중단되므로,
 # IPv4 연결이 멀쩡한데도 타이머가 **A 레코드를 영영 갱신하지 못한다**. A 레코드는 정의상
 # IPv4 이므로 조회도 IPv4 로 해야 한다(AAAA 를 다루게 되면 별도 경로로 분리할 것).
-fetch_ip() { curl -4 -sS --max-time 10 "$1" 2>/dev/null | tr -d '[:space:]'; }
+# 🔴 **프록시를 반드시 우회한다.** 이 스크립트가 묻는 것은 "인터넷에서 보이는 **이 호스트**의
+# 주소"인데, `HTTPS_PROXY`/`http_proxy` 가 설정돼 있으면 두 조회가 **같은 프록시를 통과해 프록시의
+# egress 주소로 나란히 일치**한다. 두 소스가 일치한다는 것이 이 스크립트의 유일한 신뢰 근거이므로
+# 검증을 통과하고, 그 무관한 IP 로 **세 서비스 호스트의 A 레코드를 전부 UPSERT** 해 서비스를
+# 통째로 내린다. 교차검증이 오히려 오류를 확증해 주는 구조다.
+# `--noproxy '*'` 는 no-proxy 목록을 전체로 지정해 모든 호스트에 프록시를 쓰지 않게 한다.
+fetch_ip() { curl -4 -sS --noproxy '*' --max-time 10 "$1" 2>/dev/null | tr -d '[:space:]'; }
 
 ip_a="$(fetch_ip https://api.ipify.org || true)"
 ip_b="$(fetch_ip https://ifconfig.me/ip || true)"
