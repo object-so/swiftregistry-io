@@ -57,7 +57,15 @@ x-logging: &default-logging
 services:
   # ── 리버스 프록시 + 자동 TLS ────────────────────────────────────────────────
   caddy:
-    image: caddy:2-alpine
+    # 🔴 **외부 이미지는 전부 다이제스트로 핀한다.** `2-alpine`·`16-alpine` 같은 태그도 계속
+    # 움직인다 — 같은 커밋을 다시 배포해도 **다른 바이너리와 다른 Alpine 베이스**가 뜨므로
+    # 재현 불가능하고, 무엇이 돌고 있었는지 되짚을 식별자도 없다. 공급망 제품에서 이건 그 자체로
+    # 결함이다. 태그를 함께 남기는 것은 사람이 읽기 위한 것이고, 실제 선택은 다이제스트가 한다.
+    #
+    # 갱신은 **PR 로** 한다: `docker manifest inspect -v <tag>` 로 새 다이제스트를 확인해 이 줄을
+    # 바꾸면 diff 에 남고 리뷰·롤백이 가능해진다 — 그것이 핀의 목적이다.
+    # (`deploy-prod.sh pull` 은 여기 적힌 다이제스트를 그대로 받는다. 자동 상향은 일어나지 않는다.)
+    image: caddy:2-alpine@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a423a
     ports:
       - "80:80"
       - "443:443"
@@ -116,7 +124,7 @@ services:
 
   # ── 데이터 계층 (외부 노출 없음) ─────────────────────────────────────────────
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:7a396fd264a2067788b6551122b50f162bf6136312c7fc9d74381cb92c648382
     environment:
       POSTGRES_USER: "${POSTGRES_USER:?}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}"
@@ -132,7 +140,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:9702d01c1f10c3ea9f48211b4362e44f154ff02d063e6f7268eba804059f53bf
     command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
     volumes:
       - redisdata:/data
