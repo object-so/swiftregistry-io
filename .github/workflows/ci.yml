@@ -236,14 +236,24 @@ jobs:
             if [ "$rc" -eq 0 ]; then
               break
             fi
-            if [ "$rc" -eq 70 ] && printf '%s' "$out" | grep -q 'rule timed out' \
-               && [ "$attempt" -lt "$max_attempts" ]; then
+
+            # 타임아웃 서명 여부를 먼저 확정한다. exit 70은 타임아웃 말고 다른 원인으로도
+            # 날 수 있으므로, 서명 없이 70만 보고 "타임아웃"이라 단정하면 안 된다.
+            timed_out=0
+            if [ "$rc" -eq 70 ] && printf '%s' "$out" | grep -q 'rule timed out'; then
+              timed_out=1
+            fi
+
+            if [ "$timed_out" -eq 1 ] && [ "$attempt" -lt "$max_attempts" ]; then
               echo "::warning::swiftformat rule 타임아웃(시도 ${attempt}/${max_attempts}) — 러너 경합으로 추정, 재시도한다 (#313)"
               attempt=$((attempt + 1))
               sleep 5
               continue
             fi
-            if [ "$rc" -eq 70 ]; then
+
+            # 이 안내는 **타임아웃이 확인됐고 재시도까지 소진했을 때만** 낸다. 서명 없는
+            # exit 70(첫 시도 포함)에까지 "3회 연속 타임아웃"을 붙이면 원인을 오도한다.
+            if [ "$timed_out" -eq 1 ]; then
               echo "::error::swiftformat이 ${max_attempts}회 연속 rule 타임아웃 — 일시적 경합이 아니라 실제 지연 악화일 수 있다. #313 재조사 필요"
             fi
             exit "$rc"
