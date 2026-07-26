@@ -81,8 +81,12 @@ services:
       # `scripts/deploy-prod.sh` 가 `REDIRECT_HOSTS` 에서 **파생**해 넘긴다(손으로 맞추는 두 번째
       # 변수가 아니다). 래퍼 없이 compose 를 직접 부르면 여기서 즉시 실패한다.
       REDIRECT_HOSTS_HTTP: "${REDIRECT_HOSTS_HTTP:?REDIRECT_HOSTS_HTTP 는 scripts/deploy-prod.sh 가 파생한다 - compose 를 직접 부르지 말고 래퍼를 쓸 것}"
-      # 최초 검증은 staging CA로 돌려 실패해도 운영 한도를 태우지 않는다.
-      # 성공 확인 후 이 값을 비우고 재기동하면 정식 인증서를 받는다.
+      # 최초 검증은 staging CA 로 돌려 실패해도 운영 한도를 태우지 않는다.
+      # 성공 확인 후 **정식 CA URL 로 값을 바꿔** 재기동한다.
+      #   검증: ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
+      #   정식: ACME_CA=https://acme-v02.api.letsencrypt.org/directory
+      # 🔴 **비우지 말 것** — 바로 아래 `:?` 가 빈 값에서 즉시 실패한다(그리고 통과하더라도
+      # Caddy 가 `acme_ca` 인자 0개로 파싱에 실패해 기동하지 못한다).
       # 🔴 `${ACME_CA:-}` 로 두면 env 파일에서 **키를 빼도** 컨테이너는 빈 값을 받고,
       # Caddy 는 `acme_ca` 인자 0개로 파싱에 실패해 기동하지 못한다(80/443 전면 장애).
       # `:?` 는 unset·빈 값 **양쪽** 모두에서 compose 단계에서 즉시 실패하므로,
