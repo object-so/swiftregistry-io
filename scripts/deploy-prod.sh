@@ -45,7 +45,15 @@ esac
 die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
 log() { printf '\033[1m%s\033[0m\n' "$1"; }
 
-[ -f "$REPO_ROOT/$COMPOSE_FILE" ] || die "$COMPOSE_FILE 을 찾을 수 없다 (REPO_ROOT=$REPO_ROOT)"
+# 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
+# `docker compose -f` 는 절대경로를 받는데, 여기서 무조건 `REPO_ROOT` 를 앞에 붙이면
+# `/repo//tmp/prod.yml` 같은 없는 경로가 되어 compose 가 돌기도 전에 죽는다.
+# (`PROD_ENV_FILE` 은 같은 이유로 이미 절대/상대를 구분하는데 이쪽만 빠져 있었다.)
+case "$COMPOSE_FILE" in
+	/*) ;;
+	*) COMPOSE_FILE="$REPO_ROOT/$COMPOSE_FILE" ;;
+esac
+[ -f "$COMPOSE_FILE" ] || die "$COMPOSE_FILE 을 찾을 수 없다 (REPO_ROOT=$REPO_ROOT)"
 [ -f "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 없다. .env.prod.example 을 복사해 채울 것"
 
 # 권한 확인 — 시크릿 파일이 느슨하면 배포를 막는다.
@@ -71,7 +79,13 @@ fi
 # `caddy validate` 는 CA 에 접속하지 않으므로, **배포는 성공한 것처럼 뜨고 인증서 발급만 조용히
 # 실패**한다(스모크가 TLS 에서야 잡는다). RFC 2606 예약 도메인과 형식 오류를 여기서 거부한다.
 acme_email="$(sed -n 's/^ACME_EMAIL=//p' "$PROD_ENV_FILE" | tail -1 | tr -d '"'"'"'"')"
-case "$acme_email" in
+# 🔴 **도메인은 대소문자를 구분하지 않는다.** 아래 패턴 매칭은 구분하므로 `ops@EXAMPLE.COM` 이
+# 예약 도메인 분기를 그대로 지나 `*@*.*` 로 떨어져 **통과**한다 — 같은 예약 도메인인데 표기만
+# 다른 것이고, 통과하면 이 가드가 막으려던 실패 모드(배포는 성공한 것처럼 뜨고 발급만 조용히
+# 실패)가 그대로 일어난다. 로컬 파트는 대소문자를 구분할 수 있으므로(RFC 5321) **비교용 사본만**
+# 소문자화하고 원본은 메시지·설정에 그대로 쓴다.
+acme_email_lc="$(printf '%s' "$acme_email" | tr '[:upper:]' '[:lower:]')"
+case "$acme_email_lc" in
 	*@example.com | *@example.org | *@example.net | *@*.example | *@localhost | *@*.test | *@*.invalid)
 		die "ACME_EMAIL=$acme_email 은 예약 도메인이라 Let's Encrypt 가 계정 등록을 거부한다(RFC 2606). 실제 수신 가능한 주소로 바꿀 것 — 인증서 만료 알림이 여기로 간다"
 		;;

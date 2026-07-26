@@ -117,7 +117,12 @@ root_code="$(status_of "https://${PUBLIC_HOST}/")"
 root_loc="$(curl "${curl_opts[@]}" -o /dev/null -w '%{redirect_url}' "https://${PUBLIC_HOST}/" 2>/dev/null || echo "")"
 if [ "$root_code" = "307" ] || [ "$root_code" = "308" ] || [ "$root_code" = "302" ]; then
 	case "$root_loc" in
-		"https://${PUBLIC_HOST}/${LOCALE}" | "https://${PUBLIC_HOST}/${LOCALE}/"*)
+		# 🔴 **하위 경로를 받으면 안 된다.** 이 검사는 "루트가 `/{locale}` 로 정규화되는가"인데
+		# `/${LOCALE}/`* 를 허용하면 `/ko/dashboard`·`/ko/error` 로 튕겨도 "정규화 성공"으로
+		# 보고한다 — 홈페이지가 더는 홈페이지가 아닌데 검사는 초록이다. 정확히 `/{locale}` 과
+		# 후행 슬래시 형태만 받는다. (별칭 리다이렉트 검사는 `{uri}` 를 보존하므로 하위 경로가
+		# 정상이다 — 그쪽과 규칙이 다른 이유다.)
+		"https://${PUBLIC_HOST}/${LOCALE}" | "https://${PUBLIC_HOST}/${LOCALE}/")
 			ok "루트 → /${LOCALE} 정규화 ($root_code → $root_loc)"
 			;;
 		*)
