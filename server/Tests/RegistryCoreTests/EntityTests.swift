@@ -279,6 +279,64 @@ struct EntityTests {
         #expect(bySecret.authReference == .serverSecretID("secret-123"))
     }
 
+    @Test("JFrog base URL은 대괄호 호스트가 IPv6로 파싱되지 않으면 거부한다(zone-id SSRF 우회 차단)")
+    func jfrogRejectsScopedAndMalformedIPv6Literals() throws {
+        let orgID = UUID()
+        func make(_ url: String) throws -> JFrogIntegration {
+            try JFrogIntegration(organizationID: orgID, name: "v6", baseURL: url,
+                                 repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // zone identifier가 붙으면 `parseIPv6`가 실패해 DNS 이름으로 오인되던 경로. URL에서는 `%`가
+        // `%25`로 인코딩되므로 두 표기 모두 링크로컬로 판정돼야 한다.
+        for host in ["[fe80::1%25eth0]", "[fe80::1%eth0]", "[::1%25lo0]", "[fc00::1%25eth0]"] {
+            #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://\(host)/artifactory") }
+        }
+        // 대괄호 authority는 RFC 3986상 IPv6 리터럴뿐이다 — 파싱되지 않으면 호스트명으로 통과시키지 않는다.
+        for host in ["[not-an-ip]", "[acme.jfrog.io]", "[%25eth0]", "[]"] {
+            #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://\(host)/artifactory") }
+        }
+        // 비-리터럴 호스트의 퍼센트 인코딩은 호스트 난독화 벡터라 거부한다(`%31%32%37...` → 127.x).
+        #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://%31%32%37.0.0.1/artifactory") }
+        // 공인 IPv6 리터럴은 zone-id 없이 그대로 허용된다.
+        #expect(throws: Never.self) { _ = try make("https://[2001:4860:4860::8888]/artifactory") }
+    }
+
+    @Test("JFrog base URL은 포트를 검증한다(비숫자·범위 초과·빈 포트 거부)")
+    func jfrogValidatesPort() throws {
+        let orgID = UUID()
+        func make(_ url: String) throws -> JFrogIntegration {
+            try JFrogIntegration(organizationID: orgID, name: "port", baseURL: url,
+                                 repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
+        }
+        // 이전에는 첫 콜론 이후를 통째로 버려 사용 불가 엔드포인트가 그대로 저장됐다.
+        for authority in ["acme.jfrog.io:abc", "acme.jfrog.io:99999", "acme.jfrog.io:", "acme.jfrog.io:0",
+                          "acme.jfrog.io:8443x", "acme.jfrog.io:-1", "[2001:db8::1]:abc", "[2001:db8::1]:70000"] {
+            #expect(throws: JFrogIntegrationError.invalidPort) { _ = try make("https://\(authority)/artifactory") }
+        }
+        // 유효 포트는 통과하고 정규화 후에도 보존된다.
+        let withPort = try make("https://acme.jfrog.io:8443/artifactory/")
+        #expect(withPort.baseURL == "https://acme.jfrog.io:8443/artifactory")
+        #expect(throws: Never.self) { _ = try make("https://[2001:4860:4860::8888]:65535/artifactory") }
+    }
+
+    @Test("JFrog 인증 참조 식별자가 비어 있으면 거부한다")
+    func jfrogRejectsEmptyAuthReference() throws {
+        let orgID = UUID()
+        func make(_ reference: JFrogAuthReference) throws -> JFrogIntegration {
+            try JFrogIntegration(organizationID: orgID, name: "auth", baseURL: "https://acme.jfrog.io/x",
+                                 repositoryKey: "k", storeType: .virtual, authReference: reference)
+        }
+        // 자격증명을 해석할 수 없는 행이 영속되는 것을 막는다(세 종류 전부).
+        for reference in [JFrogAuthReference.environmentVariable(""), .keychainReference(""), .serverSecretID(""),
+                          .environmentVariable("   "), .keychainReference("\t\n")] {
+            #expect(throws: JFrogIntegrationError.emptyAuthReference) { _ = try make(reference) }
+        }
+        // 주변 공백은 제거하고 저장한다.
+        let trimmed = try make(.environmentVariable("  JFROG_TOKEN  "))
+        #expect(trimmed.authReferenceValue == "JFROG_TOKEN")
+        #expect(trimmed.authReference == .environmentVariable("JFROG_TOKEN"))
+    }
+
     @Test("스키마 이름이 안정적이다")
     func schemaNamesStable() {
         #expect(Organization.schema == "organizations")

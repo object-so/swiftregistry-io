@@ -47,8 +47,9 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     public init() {}
 
     /// JFrog 연결을 생성한다. base URL은 **HTTPS만**, **사설/루프백/링크로컬 IP 리터럴과 localhost류
-    /// 호스트명은 거부**한다(SSRF 방어 — 클라우드 메타데이터 엔드포인트 169.254.169.254 포함). repo key는
-    /// Artifactory 저장소 키 형식만 허용한다.
+    /// 호스트명은 거부**한다(SSRF 방어 — 클라우드 메타데이터 엔드포인트 169.254.169.254 포함). 포트가
+    /// 있으면 1~65535 십진수여야 하고, repo key는 Artifactory 저장소 키 형식만 허용한다. 인증 참조
+    /// 식별자는 비어 있을 수 없다.
     /// - Throws: 검증 실패 시 ``JFrogIntegrationError``.
     public init(
         id: UUID? = nil,
@@ -61,17 +62,19 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     ) throws {
         let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedKey = repositoryKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (kind, authValue) = Self.encode(authReference)
+        let trimmedAuthValue = authValue.trimmingCharacters(in: .whitespacesAndNewlines)
         try Self.validateBaseURL(trimmedURL)
         try Self.validateRepositoryKey(trimmedKey)
+        try Self.validateAuthReferenceValue(trimmedAuthValue)
         self.id = id
         self.$organization.id = organizationID
         self.name = name
         self.baseURL = Self.normalizeBaseURL(trimmedURL)
         self.repositoryKey = trimmedKey
         self.storeType = storeType
-        let (kind, value) = Self.encode(authReference)
         self.authReferenceKind = kind
-        self.authReferenceValue = value
+        self.authReferenceValue = trimmedAuthValue
     }
 
     /// 디코딩된 인증 참조. 저장된 kind가 알 수 없으면 nil(마이그레이션 불일치 등 방어적 처리).
@@ -109,6 +112,18 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         let hostPort = authority
         let host = Self.extractHost(from: hostPort)
         guard !host.isEmpty else { throw JFrogIntegrationError.invalidBaseURLForm }
+        try Self.validatePort(in: hostPort)
+        if hostPort.hasPrefix("[") {
+            // RFC 3986상 대괄호 authority는 IPv6 리터럴뿐이다. zone-id를 제거해도 IPv6로 파싱되지
+            // 않으면 호스트명으로 통과시키지 않는다 — 통과시키면 `[fe80::1%25eth0]`처럼 파서만
+            // 실패시켜 `fe80::/10` 차단을 우회할 수 있다.
+            guard Self.parseIPv6(Self.strippingZoneID(host).lowercased()) != nil else {
+                throw JFrogIntegrationError.invalidBaseURLForm
+            }
+        } else if host.contains("%") {
+            // 비-리터럴 호스트의 퍼센트 인코딩은 IP 리터럴을 감추는 난독화 벡터다(`%31%32%37...` → 127.x).
+            throw JFrogIntegrationError.invalidBaseURLForm
+        }
         guard Self.isPublicHost(host) else { throw JFrogIntegrationError.privateOrLoopbackHost }
     }
 
@@ -124,6 +139,34 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         return String(authority)
     }
 
+    /// authority의 포트를 검증한다. 콜론이 없으면 통과, 있으면 **1~65535 십진수**여야 한다. 검증 없이
+    /// 무시하면 `acme.jfrog.io:abc`·`:99999` 같은 사용 불가 엔드포인트가 그대로 저장돼, 도메인 모델이
+    /// 검증했다고 약속한 값에 대해 이후 설정 생성·연결 테스트 경로가 실패한다.
+    static func validatePort(in authority: Substring) throws {
+        let portPart: Substring
+        if authority.hasPrefix("[") {
+            guard let close = authority.firstIndex(of: "]") else { throw JFrogIntegrationError.invalidBaseURLForm }
+            let afterBracket = authority[authority.index(after: close)...]
+            if afterBracket.isEmpty { return }
+            guard afterBracket.hasPrefix(":") else { throw JFrogIntegrationError.invalidBaseURLForm }
+            portPart = afterBracket.dropFirst()
+        } else {
+            guard let colon = authority.firstIndex(of: ":") else { return }
+            portPart = authority[authority.index(after: colon)...]
+        }
+        guard !portPart.isEmpty, portPart.count <= 5,
+            portPart.allSatisfy({ $0.isASCII && $0.isNumber }),
+            let port = Int(portPart), (1...65535).contains(port)
+        else { throw JFrogIntegrationError.invalidPort }
+    }
+
+    /// IPv6 zone identifier(`fe80::1%eth0`, URL에서는 `%`가 `%25`로 인코딩됨)를 제거한다. zone-id는
+    /// 스코프 주소(링크로컬 등) 전용이므로 제거 후 판정해야 `fe80::/10` 차단이 우회되지 않는다.
+    static func strippingZoneID(_ host: String) -> String {
+        guard let percent = host.firstIndex(of: "%") else { return host }
+        return String(host[..<percent])
+    }
+
     /// host가 사설/루프백/링크로컬/예약 IP 리터럴이거나 `localhost`류가 아니면 true.
     /// DNS 이름(예: `mycompany.jfrog.io`)은 리터럴이 아니므로 통과시킨다 — 실제 해석 시점(#81 test
     /// connection의 아웃바운드 호출)의 DNS 리바인딩 방어는 이 정적 검증의 범위 밖이며 별도 과제다.
@@ -135,7 +178,7 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if let v4 = parseIPv4(lower) {
             return !isPrivateOrReservedIPv4(v4)
         }
-        if let v6 = parseIPv6(lower) {
+        if let v6 = parseIPv6(strippingZoneID(lower)) {
             if let mapped = ipv4MappedAddress(v6) {
                 return !isPrivateOrReservedIPv4(mapped)
             }
@@ -238,6 +281,16 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         }
     }
 
+    // MARK: - 인증 참조 검증
+
+    /// 인증 참조 식별자 검증. 값 자체(토큰)가 아니라 "어디서 찾을지"만 담으므로 형식은 강제하지 않되,
+    /// 비어 있으면 자격증명을 해석할 수 없는 행이 영속돼 이후 CLI/API/연결 테스트 경로가 전부 실패한다.
+    static func validateAuthReferenceValue(_ value: String) throws {
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw JFrogIntegrationError.emptyAuthReference
+        }
+    }
+
     // MARK: - 정규화
 
     /// 후행 슬래시를 제거해 정규형으로 저장한다(비교·생성기 입력 안정화).
@@ -313,6 +366,12 @@ public struct CreateJFrogIntegration: AsyncMigration {
                 ADD CONSTRAINT jfrog_auth_reference_kind_known
                 CHECK (auth_reference_kind IN ('environmentVariable', 'keychainReference', 'serverSecretID'))
                 """).run()
+            // 인증 참조 식별자가 비면 자격증명을 해석할 수 없는 행이 된다 — raw SQL 경로 백스톱.
+            try await sql.raw("""
+                ALTER TABLE jfrog_integrations
+                ADD CONSTRAINT jfrog_auth_reference_value_present
+                CHECK (length(btrim(auth_reference_value)) > 0)
+                """).run()
         }
     }
 
@@ -339,8 +398,10 @@ public struct JFrogIntegrationMiddleware: AsyncModelMiddleware {
     private static func revalidate(_ model: JFrogIntegration) throws {
         model.baseURL = model.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         model.repositoryKey = model.repositoryKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.authReferenceValue = model.authReferenceValue.trimmingCharacters(in: .whitespacesAndNewlines)
         try JFrogIntegration.validateBaseURL(model.baseURL)
         try JFrogIntegration.validateRepositoryKey(model.repositoryKey)
+        try JFrogIntegration.validateAuthReferenceValue(model.authReferenceValue)
         model.baseURL = JFrogIntegration.normalizeBaseURL(model.baseURL)
     }
 }
@@ -353,8 +414,10 @@ public enum JFrogIntegrationError: Error, Equatable, Sendable, CustomStringConve
     case credentialsNotAllowed
     case unexpectedComponent
     case privateOrLoopbackHost
+    case invalidPort
     case emptyRepositoryKey
     case invalidRepositoryKeyForm
+    case emptyAuthReference
 
     public var description: String {
         switch self {
@@ -370,10 +433,14 @@ public enum JFrogIntegrationError: Error, Equatable, Sendable, CustomStringConve
             return "JFrog 저장소 base URL에 query/fragment를 포함할 수 없습니다(토큰 누출 방지)."
         case .privateOrLoopbackHost:
             return "JFrog 저장소 base URL은 사설/루프백/링크로컬 호스트를 가리킬 수 없습니다(SSRF 방어)."
+        case .invalidPort:
+            return "JFrog 저장소 base URL의 포트가 유효하지 않습니다(1~65535 십진수만 허용)."
         case .emptyRepositoryKey:
             return "JFrog 저장소 키가 비어 있습니다."
         case .invalidRepositoryKeyForm:
             return "JFrog 저장소 키 형식이 유효하지 않습니다(영숫자로 시작, 영숫자/-/_/. 만 허용, 최대 64자)."
+        case .emptyAuthReference:
+            return "JFrog 인증 참조 식별자가 비어 있습니다(환경변수 이름/keychain 키/시크릿 ID 필요)."
         }
     }
 }
