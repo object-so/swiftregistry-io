@@ -1,8 +1,15 @@
 # syntax=docker/dockerfile:1
 # RegistryAPI(swiftregistry) + RegistryWorker 멀티스테이지 Swift 빌드.
 # build.context 는 저장소 루트(docker-compose의 build.context: .).
-# 런타임은 신뢰성 우선으로 swift:6.1(Swift 런타임 libs 포함)을 사용한다.
-# 이미지 슬림화(정적 stdlib + 최소 베이스 이미지)는 Phase 14 하드닝에서 진행한다.
+#
+# 런타임은 `swift:6.1-slim`(Swift 런타임 libs만, 컴파일러·SDK 제외)을 쓴다. 빌드에 쓰는
+# `swift:6.1`은 컴파일러 전체를 담아 4.48GB이고, 런타임에는 그중 아무것도 필요하지 않다.
+# 두 바이너리를 slim 위에서 직접 실행해 **누락 공유 라이브러리 0 + `--help` 정상 동작**을
+# 실측 확인한 뒤 전환했다(#123).
+#
+# 정적 stdlib(`--static-swift-stdlib`) + distroless 조합은 더 줄일 수 있으나, 공유 런타임을
+# 잃고 Foundation 정적 링크의 알려진 제약을 떠안는다 — slim만으로 목표를 달성하므로 하지 않는다.
+# 바이너리 자체의 심볼 strip도 보류한다(크래시 심볼화를 잃는 대가가 이득보다 크다).
 
 FROM swift:6.1 AS build
 WORKDIR /build
@@ -21,8 +28,9 @@ RUN swift build -c release --product swiftregistry \
  && BIN="$(swift build -c release --show-bin-path)" \
  && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/
 
-FROM swift:6.1 AS runtime
-# curl: 컨테이너 healthcheck(/readyz)용. (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
+FROM swift:6.1-slim AS runtime
+# curl: 컨테이너 healthcheck(/readyz)용 — slim에는 포함돼 있지 않다.
+# (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /usr/sbin/nologin app
