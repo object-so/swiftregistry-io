@@ -9,10 +9,17 @@
 {
 	email {$ACME_EMAIL}
 
-	# 기본은 정식 CA. 최초 구성 검증 때는 ACME_CA에 staging 디렉터리를 넣어 한 번 돌리고,
-	# 전 과정이 확인되면 값을 비워 재기동해 정식 인증서를 받는다. Let's Encrypt는 **주당 동일
-	# SAN 5회** 한도가 있어 staging 없이 시도하다 실패하면 재시도 예산을 태운다.
-	#   ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
+	# 최초 구성 검증은 staging 디렉터리로 한 번 돌리고, 전 과정이 확인되면 **정식 CA URL로
+	# 값을 바꿔** 재기동한다. Let's Encrypt는 **주당 동일 SAN 5회** 한도가 있어 staging 없이
+	# 시도하다 실패하면 재시도 예산을 태운다.
+	#   검증:   ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
+	#   정식:   ACME_CA=https://acme-v02.api.letsencrypt.org/directory
+	#
+	# 🔴 **`ACME_CA=` 로 값을 비우지 말 것.** Caddy 의 `{$VAR:default}` 는 변수가 **unset**일
+	# 때만 기본값을 쓴다 — "설정됐지만 빈 값"은 빈 문자열이 그대로 치환되어 `acme_ca` 가 인자
+	# 0개가 되고 **Caddyfile 파싱이 실패해 Caddy 가 아예 기동하지 못한다**(전면 장애).
+	# compose env 파일에 `ACME_CA=` 를 적는 것은 unset 이 아니라 빈 값이다.
+	# `scripts/deploy-prod.sh up` 이 `up` 전에 `caddy validate` 로 이 부류를 먼저 걸러낸다.
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 }
 
@@ -93,5 +100,10 @@
 {$REDIRECT_HOSTS} {
 	import security_headers
 	import access_log
-	redir https://{$PUBLIC_HOST}{uri} permanent
+	# 🔴 `permanent` 축약은 **308**이다(301이 아니다). AGENTS.md의 Hostnames 규약이
+	# **301-redirect**를 명시하므로 상태 코드를 직접 지정한다.
+	# 이걸 308로 두면 `scripts/smoke-prod.sh`가 301을 요구해 **정상 배포에서 스모크가 실패**한다 —
+	# 같은 PR 안에서 생산자(이 파일)와 검증자(스모크)가 서로 다른 값을 가정했던 결함이었다.
+	# 값을 바꿀 때는 AGENTS.md·Caddyfile·smoke 세 곳을 함께 고칠 것.
+	redir https://{$PUBLIC_HOST}{uri} 301
 }

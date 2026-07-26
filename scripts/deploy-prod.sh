@@ -12,9 +12,10 @@
 # 이 스크립트는 `env -i`로 환경을 비운 뒤 프로덕션 파일만 로드해 그 경로를 원천 차단한다.
 #
 # 사용:
-#   sudo ./scripts/deploy-prod.sh up          # 빌드 + 기동
+#   sudo ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
 #   sudo ./scripts/deploy-prod.sh up --no-build
-#   sudo ./scripts/deploy-prod.sh config      # 렌더된 설정 확인(기동 안 함)
+#   sudo ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
+#   sudo ./scripts/deploy-prod.sh config      # 렌더된 설정 확인(시크릿은 마스킹됨)
 #   sudo ./scripts/deploy-prod.sh logs -f caddy
 #   sudo ./scripts/deploy-prod.sh down
 #
@@ -40,13 +41,19 @@ case "$perm" in
 	*) die "$PROD_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다: sudo chmod 600 $PROD_ENV_FILE" ;;
 esac
 
+# 🔴 권한만으로는 부족하다. 0600이어도 **소유자가 배포·러너 계정이면** 그 계정이 DB·MinIO·토큰
+# pepper·JWT·세션 시크릿을 전부 읽고 고칠 수 있다 — "러너는 읽을 수 없다"는 이 파일의 주장이
+# 거짓이 된다. 소유자가 root(uid 0)인지까지 확인한다.
+owner_uid="$(stat -c '%u' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%u' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
+[ "$owner_uid" = "0" ] || die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다. root(0) 여야 한다: sudo chown root:root $PROD_ENV_FILE"
+
 # 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
 if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
 	die "$PROD_ENV_FILE 에 값이 비어 있는 시크릿이 있다. 전부 생성해 채울 것"
 fi
 
 cmd="${1:-}"
-[ -n "$cmd" ] || die "명령이 필요하다: up | down | config | logs | ps | pull"
+[ -n "$cmd" ] || die "명령이 필요하다: up | smoke | down | config | logs | ps | pull"
 shift || true
 
 # 🔴 핵심: `env -i` 로 환경을 완전히 비우고 시작한다. 이렇게 하면 `.envrc`/셸이 export한
@@ -89,6 +96,21 @@ case "$cmd" in
 				rest="$rest $a"
 			fi
 		done
+		# 🔴 **기동 전에 Caddyfile 을 검증한다.** `up` 이 끝난 뒤 reload 에서야 실패를 발견하면
+		# 이미 스택을 건드린 상태이고, 최초 배포라면 Caddy 가 기동조차 못 해 80/443 이 통째로
+		# 죽는다. `run --rm --no-deps` 는 포트를 발행하지 않으므로 이미 돌고 있는 스택과
+		# 충돌하지 않고, compose 서비스 정의를 그대로 써서 **실제 배포와 동일한 env·마운트**로
+		# 검증한다.
+		#
+		# 이 검사가 실제로 잡아낸 사례: `ACME_CA=` 로 값을 비우면(정식 인증서 전환 절차로
+		# 문서에 적혀 있었다) Caddy 의 `{$VAR:default}` 가 기본값을 쓰지 않고 빈 문자열을
+		# 치환해 `acme_ca` 인자가 0개가 되어 파싱이 실패한다 — staging 단계는 통과하고
+		# **정식 전환 시점에만** 터지는 종류의 결함이다.
+		log "Caddyfile 사전 검증"
+		run_compose run --rm --no-deps caddy \
+			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
+			|| die "Caddyfile 검증 실패 — 스택을 건드리지 않고 중단했다. 위 에러와 $PROD_ENV_FILE 의 Caddy 관련 값(ACME_CA 를 빈 값으로 두지 않았는지)을 확인할 것"
+
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
 		# shellcheck disable=SC2086
@@ -97,30 +119,57 @@ case "$cmd" in
 		# 🔴 Caddyfile 은 bind mount 라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
 		# Caddy 는 파일을 감시하지 않는다 — 즉 라우팅·TLS·보안 헤더 수정이 **조용히 누락**된다.
 		# 무중단 reload 로 확실히 반영한다(방금 재생성된 경우엔 같은 설정이라 no-op).
+		#
+		# 🔴 실패를 **삼키지 않는다.** reload 가 새 설정을 거부하면 Caddy 는 옛 설정으로 계속
+		# 돌고 `up --wait` 은 그 상태를 healthy 로 관측한다 — `|| log` 로 넘기면 배포가
+		# "성공"으로 보고되면서 실제로는 의도한 설정이 적용되지 않은 채 서비스된다.
 		log "Caddy 설정 리로드(bind-mount 변경 반영)"
 		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
-			|| log "⚠️  caddy reload 실패 — 설정 변경이 반영되지 않았을 수 있다. 로그를 확인할 것"
+			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 
-		log "기동 완료. 스모크 테스트를 실행할 것: ./scripts/smoke-prod.sh"
+		log "기동 완료. 스모크 테스트: sudo $0 smoke"
+		;;
+	smoke)
+		# 🔴 스모크를 여기서 돌린다. `env -i` 가 프로덕션 값을 compose 자식 프로세스에만 가두므로,
+		# 셸에서 맨손으로 `./scripts/smoke-prod.sh` 를 부르면 호스트명을 **하나도 받지 못하고**
+		# 기본 프로덕션 호스트로 폴백한다 — 스테이징이나 커스텀 호스트 배포에서 엉뚱한 대상을
+		# 검사하게 된다. 환경 파일에서 호스트 관련 값만 뽑아 명시적으로 넘긴다.
+		[ -x "$REPO_ROOT/scripts/smoke-prod.sh" ] || die "scripts/smoke-prod.sh 를 실행할 수 없다"
+		host_env="$(grep -E '^(PUBLIC_HOST|APP_HOST|REGISTRY_HOST|REDIRECT_HOSTS|NEXT_PUBLIC_DEFAULT_LOCALE)=' "$PROD_ENV_FILE" || true)"
+		[ -n "$host_env" ] || die "$PROD_ENV_FILE 에서 호스트명을 찾지 못했다"
+		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
+		# shellcheck disable=SC2046
+		env $(printf '%s ' $host_env) "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
 		;;
 	down)
 		# 🔴 볼륨 삭제 플래그를 **거부**한다. 통과시키면 pgdata/miniodata/caddydata 가 사라져
 		# 각각 DB 손실·아티팩트 손실·인증서 재발급(ACME 주당 5회 한도 소모)을 뜻한다.
 		# 주석으로 "지우지 않는다"고 적어두고 인자를 그대로 넘기면 약속이 지켜지지 않는다.
+		# 🔴 값 형태까지 전부 거부한다. 정확 문자열 비교(`-v`/`--volumes`)만 하면 Docker 가
+		# 동등하게 받는 `--volumes=true` 형태가 그대로 통과해 볼륨이 삭제된다.
 		for a in "$@"; do
 			case "$a" in
-				-v | --volumes)
-					die "이 래퍼는 볼륨 삭제를 허용하지 않는다($a). 정말 필요하면 각 볼륨을 개별로, 백업 후 직접 지울 것"
+				-v | -v=* | --volumes | --volumes=*)
+					die "이 래퍼는 볼륨 삭제를 허용하지 않는다($a). 정말 필요하면 백업 후 각 볼륨을 개별로 직접 지울 것"
 					;;
 			esac
 		done
 		log "프로덕션 스택 중지 (볼륨은 보존)"
 		run_compose down "$@"
 		;;
-	config | logs | ps | pull)
+	config)
+		# 🔴 `docker compose config` 는 보간된 environment 를 **전부** 출력한다 —
+		# `POSTGRES_PASSWORD`·MinIO/S3 자격증명·`TOKEN_HASH_PEPPER`·JWT·세션 시크릿이 모두 찍힌다.
+		# 운영자 점검용으로 광고하면서 시크릿을 stdout(그리고 스크롤백·CI 로그)에 흘리면 안 되므로
+		# 시크릿류 키의 값을 마스킹한다. 원본이 필요하면 환경 파일을 직접 볼 것.
+		run_compose config | sed -E \
+			-e 's/^([[:space:]]*)(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET):.*/\1\2: "***REDACTED***"/' \
+			-e 's#(postgres://[^:]+:)[^@]+@#\1***REDACTED***@#g'
+		;;
+	logs | ps | pull)
 		run_compose "$cmd" "$@"
 		;;
 	*)
-		die "알 수 없는 명령: $cmd (up | down | config | logs | ps | pull)"
+		die "알 수 없는 명령: $cmd (up | smoke | down | config | logs | ps | pull)"
 		;;
 esac

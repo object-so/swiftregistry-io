@@ -19,6 +19,27 @@ REDIRECT_HOSTS="${REDIRECT_HOSTS:-www.${PUBLIC_HOST} swiftregistry.net www.swift
 MIN_CERT_DAYS="${MIN_CERT_DAYS:-30}"
 CURL_TIMEOUT="${CURL_TIMEOUT:-15}"
 
+# 🔴 `openssl s_client` 에는 범용 연결 타임아웃 옵션이 없다(`-timeout` 은 DTLS 전용). 443 이
+# 블랙홀이면 커널 connect 타임아웃(대개 2분 이상)까지 그대로 매달려, 배포 직후 방화벽 설정이
+# 틀렸을 때 스모크가 **끝나지 않는다**. 외부 `timeout` 으로 감싼다.
+#   - Linux: coreutils `timeout`
+#   - macOS: coreutils 설치 시 `gtimeout`
+# 둘 다 없으면 한 번만 경고하고 타임아웃 없이 진행한다(검사 자체를 건너뛰지는 않는다).
+TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
+timeout_warned=0
+with_timeout() {
+	if [ -n "$TIMEOUT_BIN" ]; then
+		"$TIMEOUT_BIN" "$@"
+	else
+		if [ "$timeout_warned" -eq 0 ]; then
+			printf '  \033[33m!\033[0m timeout/gtimeout 없음 — TLS 검사에 타임아웃을 걸 수 없다(macOS: brew install coreutils)\n'
+			timeout_warned=1
+		fi
+		shift # 초 인자를 버린다
+		"$@"
+	fi
+}
+
 pass=0
 fail=0
 
@@ -56,8 +77,19 @@ expect_status "https://${REGISTRY_HOST}/readyz"    200 "레지스트리 readyz(D
 
 head_ "1-b. 로케일 정규화 리다이렉트"
 root_code="$(status_of "https://${PUBLIC_HOST}/")"
+# 🔴 **Location 을 실제로 확인한다.** 상태 코드만 3xx 인지 보고 "→ /${LOCALE} 정규화"라고
+# 보고하면, 기본 로케일이 `en` 으로 배포됐는데 미들웨어가 여전히 `/ko` 로 보내는(또는 아예 다른
+# 호스트로 튕기는) 상태에서도 통과한다 — 검사 이름이 검사 내용과 어긋나는 거짓 안심이다.
+root_loc="$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time "$CURL_TIMEOUT" "https://${PUBLIC_HOST}/" 2>/dev/null || echo "")"
 if [ "$root_code" = "307" ] || [ "$root_code" = "308" ] || [ "$root_code" = "302" ]; then
-	ok "루트 → /${LOCALE} 정규화 ($root_code)"
+	case "$root_loc" in
+		"https://${PUBLIC_HOST}/${LOCALE}" | "https://${PUBLIC_HOST}/${LOCALE}/"*)
+			ok "루트 → /${LOCALE} 정규화 ($root_code → $root_loc)"
+			;;
+		*)
+			bad "루트 리다이렉트 대상이 /${LOCALE} 가 아니다 — $root_code → ${root_loc:-없음} (NEXT_PUBLIC_DEFAULT_LOCALE 와 web 빌드의 기본 로케일이 어긋났는지 확인할 것)"
+			;;
+	esac
 elif [ "$root_code" = "200" ]; then
 	ok "루트가 직접 200 (미들웨어 정규화 없음 — 구성에 따라 정상)"
 else
@@ -108,10 +140,10 @@ expect_status "https://${APP_HOST}/api/auth/me" 401 "미인증 /api/auth/me"
 
 head_ "5. TLS 인증서 잔여 기간"
 for h in "$PUBLIC_HOST" "$APP_HOST" "$REGISTRY_HOST"; do
-	end="$(echo | openssl s_client -servername "$h" -connect "${h}:443" 2>/dev/null \
+	end="$(echo | with_timeout "$CURL_TIMEOUT" openssl s_client -servername "$h" -connect "${h}:443" 2>/dev/null \
 		| openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || echo "")"
 	if [ -z "$end" ]; then
-		bad "$h — 인증서를 읽지 못했다"
+		bad "$h — 인증서를 읽지 못했다(${CURL_TIMEOUT}s 타임아웃 또는 핸드셰이크 실패)"
 		continue
 	fi
 	# macOS(BSD date)와 GNU date 양쪽을 지원한다.

@@ -142,10 +142,35 @@ services:
         mc mb --ignore-existing "local/$$S3_BUCKET_ARTIFACTS"
         mc mb --ignore-existing "local/$$S3_BUCKET_STATIC"
 
+        # 🔴 아티팩트 버킷에 **버저닝**을 켠다. `DeleteObject`를 주지 않는 것만으로는 불변이
+        # 되지 않는다 — `PutObject`로 **같은 키에 다시 쓰면** 그게 곧 바꿔치기이고, 버저닝이
+        # 없으면 원본 바이트가 그 자리에서 사라진다. 버저닝을 켜면 덮어쓰기가 새 버전을 만들 뿐
+        # 이전 버전이 남고, 아래 정책은 `DeleteObjectVersion`/`PutBucketVersioning`을 주지
+        # 않으므로 자격증명 보유자가 흔적을 지울 수 없다 → 복구·감사 가능.
+        mc version enable "local/$$S3_BUCKET_ARTIFACTS"
+
         # API 전용 정책: **아티팩트 버킷에만**, 그리고 **삭제 권한 없이**.
-        # 아티팩트는 도메인상 불변이므로(ImmutableModelMiddleware<Artifact>(allowDelete: false))
-        # DeleteObject를 주지 않는 것이 앱의 보증과 스토리지 권한을 일치시킨다 — API가 뚫려도
-        # 이미 발행된 아티팩트를 지우거나 바꿔치기할 수 없다. static 버킷도 접근 대상이 아니다.
+        #
+        # 🔴 이 정책이 실제로 보장하는 것과 보장하지 않는 것을 정확히 적는다(과대 주장 금지):
+        #
+        # 보장한다 — 객체·버전 삭제 불가(`DeleteObject`/`DeleteObjectVersion` 없음),
+        #   버킷 설정 변경 불가(버저닝 끄기 불가), static 버킷 접근 불가.
+        #
+        # 보장하지 **않는다** — 같은 키에 대한 `PutObject` 재기록. S3/IAM에는 "이미 있으면
+        #   쓰기 금지"를 표현할 방법이 없다(그건 클라이언트의 `If-None-Match: *` 조건부 PUT
+        #   영역이고, `S3ArtifactStore.put`은 현재 무조건 `putObject`다 → 후속 이슈).
+        #
+        # 재기록이 **치환 성공으로 이어지지 않는 이유**는 이 정책이 아니라 도메인 설계다:
+        #   스토리지 키가 콘텐츠 주소(`.../source-archive-<sha256hex>.zip`,
+        #   `PublishController.storageKey`)이고 정본 checksum은 S3가 아니라 **Postgres**에
+        #   있으므로(`SourceArchiveDescriptor.checksum`), 바이트를 바꿔도 키에 박힌 해시와
+        #   DB의 해시는 그대로다 → 검증하는 SwiftPM 클라이언트는 불일치를 반드시 잡는다.
+        #   남는 실질 위험은 ①다운로드 불능(DoS) ②검증하지 않는 소비자에게 나쁜 바이트 전달이며,
+        #   ③원본 소실은 위 버저닝이 막는다.
+        #
+        # 더 강한 보증(root 자격증명까지 유출된 경우 대비)이 필요하면 버킷을 `mc mb --with-lock`
+        # 으로 새로 만들고 `mc retention set --default GOVERNANCE <N>d`를 건다 — 보존 기간은
+        # 운영 정책 결정이라 여기서 임의로 정하지 않는다.
         cat > /tmp/api-policy.json <<'POLICY'
         {
           "Version": "2012-10-17",

@@ -91,13 +91,27 @@ for entry in $DDNS_ZONES; do
 	for fqdn in $records; do
 		IFS="$old_ifs"
 		[ -n "$fqdn" ] || continue
-		existing="$(aws route53 list-resource-record-sets \
+		# 🔴 **조회 실패와 "레코드 없음"을 구분한다.** `|| echo "None"` 으로 뭉개면 throttling·
+		# 자격증명 만료·네트워크 오류가 전부 "레코드가 없다"로 읽혀, 실제로는 이미 올바른 IP를
+		# 가리키는 레코드에 불필요한 UPSERT를 쏘거나(변경 API 호출 낭비 + 잘못된 "갱신했다" 로그),
+		# 더 나쁘게는 조회가 안 되는 상태에서 **모든 FQDN을 갱신 대상으로 착각**한다.
+		# 종료 코드를 별도로 잡아 실패면 그 영역을 건너뛴다.
+		if existing="$(aws route53 list-resource-record-sets \
 			--hosted-zone-id "$zone" \
 			--query "ResourceRecordSets[?Name=='${fqdn}.' && Type=='A'].ResourceRecords[0].Value | [0]" \
-			--output text 2>/dev/null || echo "None")"
+			--output text 2>&1)"; then
+			:
+		else
+			log "  ERROR: $fqdn 레코드 조회 실패 — 갱신하지 않는다(응답: ${existing})"
+			failed=1
+			IFS=','
+			continue
+		fi
 		if [ "$existing" = "$current" ]; then
 			log "  $fqdn — 변경 없음"
 		else
+			# `None` 은 aws CLI 가 "매칭 레코드 없음"에 대해 내는 정상 응답이다(위에서 조회 성공을
+			# 이미 확인했으므로 여기서는 진짜 부재를 뜻한다) — 최초 생성 경로다.
 			log "  $fqdn — ${existing} → ${current} (갱신 대상)"
 			changes="${changes}{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"${fqdn}\",\"Type\":\"A\",\"TTL\":${TTL},\"ResourceRecords\":[{\"Value\":\"${current}\"}]}},"
 		fi
