@@ -43,7 +43,12 @@ DRY_RUN="${DRY_RUN:-}"
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1"; }
 
 # 공인 IP 조회. 단일 제공자에 의존하면 그쪽 장애가 곧 잘못된 갱신이 되므로 2곳을 대조한다.
-fetch_ip() { curl -sS --max-time 10 "$1" 2>/dev/null | tr -d '[:space:]'; }
+#
+# 🔴 `-4` 로 **IPv4 를 강제**한다. 듀얼스택 호스트에서는 두 제공자 모두 IPv6 로 도달할 수 있고
+# 그러면 호스트의 IPv6 주소를 돌려준다 — 아래 `is_ipv4` 검증이 실패해 스크립트가 중단되므로,
+# IPv4 연결이 멀쩡한데도 타이머가 **A 레코드를 영영 갱신하지 못한다**. A 레코드는 정의상
+# IPv4 이므로 조회도 IPv4 로 해야 한다(AAAA 를 다루게 되면 별도 경로로 분리할 것).
+fetch_ip() { curl -4 -sS --max-time 10 "$1" 2>/dev/null | tr -d '[:space:]'; }
 
 ip_a="$(fetch_ip https://api.ipify.org || true)"
 ip_b="$(fetch_ip https://ifconfig.me/ip || true)"

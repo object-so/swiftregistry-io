@@ -19,6 +19,23 @@ REDIRECT_HOSTS="${REDIRECT_HOSTS:-www.${PUBLIC_HOST} swiftregistry.net www.swift
 MIN_CERT_DAYS="${MIN_CERT_DAYS:-30}"
 CURL_TIMEOUT="${CURL_TIMEOUT:-15}"
 
+# 🔴 **staging CA 로 배포하면 모든 HTTP 검사가 TLS 에서 먼저 죽는다.** `.env.prod.example` 이
+# 안내하는 staging-우선 절차를 따르면 Caddy 는 Let's Encrypt **staging** 인증서를 서빙하는데,
+# curl 은 기본 신뢰 저장소를 쓰므로 60(cert verify failed)으로 실패한다 — TLS 항목만이 아니라
+# 200/301/401 검사가 전부 무의미해져 staging 단계의 스모크가 아무것도 검증하지 못한다.
+#
+# `ALLOW_STAGING_CERT=1` 이면 검증을 우회한다. `deploy-prod.sh smoke` 가 환경 파일의 `ACME_CA`
+# 에서 staging 여부를 읽어 자동으로 켠다.
+#
+# 🔴 그런데 우회를 켜는 순간 **"정식 CA 로 전환했는데 실패해서 아직 staging 인증서를 서빙 중"**
+# 인 상태도 조용히 통과한다. 그래서 아래 5번에서 **발급자(issuer)를 직접 확인**해,
+# 이 플래그 없이 staging 인증서를 만나면 실패시키고, 플래그가 있으면 명시적으로 보고한다.
+ALLOW_STAGING_CERT="${ALLOW_STAGING_CERT:-}"
+curl_opts=(-sS --max-time "$CURL_TIMEOUT")
+if [ -n "$ALLOW_STAGING_CERT" ]; then
+	curl_opts+=(-k)
+fi
+
 # 🔴 `openssl s_client` 에는 범용 연결 타임아웃 옵션이 없다(`-timeout` 은 DTLS 전용). 443 이
 # 블랙홀이면 커널 connect 타임아웃(대개 2분 이상)까지 그대로 매달려, 배포 직후 방화벽 설정이
 # 틀렸을 때 스모크가 **끝나지 않는다**. 외부 `timeout` 으로 감싼다.
@@ -49,7 +66,7 @@ head_() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 
 # HTTP 상태 코드만 뽑는다. 리다이렉트는 따라가지 않는다(301 자체를 검증해야 하므로).
 status_of() {
-	curl -sS -o /dev/null -w '%{http_code}' --max-time "$CURL_TIMEOUT" "$1" 2>/dev/null || echo "000"
+	curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || echo "000"
 }
 
 expect_status() {
@@ -80,7 +97,7 @@ root_code="$(status_of "https://${PUBLIC_HOST}/")"
 # 🔴 **Location 을 실제로 확인한다.** 상태 코드만 3xx 인지 보고 "→ /${LOCALE} 정규화"라고
 # 보고하면, 기본 로케일이 `en` 으로 배포됐는데 미들웨어가 여전히 `/ko` 로 보내는(또는 아예 다른
 # 호스트로 튕기는) 상태에서도 통과한다 — 검사 이름이 검사 내용과 어긋나는 거짓 안심이다.
-root_loc="$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time "$CURL_TIMEOUT" "https://${PUBLIC_HOST}/" 2>/dev/null || echo "")"
+root_loc="$(curl "${curl_opts[@]}" -o /dev/null -w '%{redirect_url}' "https://${PUBLIC_HOST}/" 2>/dev/null || echo "")"
 if [ "$root_code" = "307" ] || [ "$root_code" = "308" ] || [ "$root_code" = "302" ]; then
 	case "$root_loc" in
 		"https://${PUBLIC_HOST}/${LOCALE}" | "https://${PUBLIC_HOST}/${LOCALE}/"*)
@@ -99,7 +116,7 @@ fi
 head_ "2. 리다이렉트가 정본 호스트로 301 하는가"
 for h in $REDIRECT_HOSTS; do
 	code="$(status_of "https://${h}/")"
-	loc="$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time "$CURL_TIMEOUT" "https://${h}/" 2>/dev/null || echo "")"
+	loc="$(curl "${curl_opts[@]}" -o /dev/null -w '%{redirect_url}' "https://${h}/" 2>/dev/null || echo "")"
 	if [ "$code" = "301" ] && [ "${loc#https://${PUBLIC_HOST}}" != "$loc" ]; then
 		ok "$h → $loc"
 	else
@@ -114,7 +131,7 @@ head_ "3. 호스트 분리가 동작하는가"
 # 거짓 보안 경보가 뜬다. 여기서는 307과 Location의 호스트를 검증한다.
 dash_path="/${LOCALE}/dashboard"
 dash_code="$(status_of "https://${PUBLIC_HOST}${dash_path}")"
-dash_loc="$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time "$CURL_TIMEOUT" "https://${PUBLIC_HOST}${dash_path}" 2>/dev/null || echo "")"
+dash_loc="$(curl "${curl_opts[@]}" -o /dev/null -w '%{redirect_url}' "https://${PUBLIC_HOST}${dash_path}" 2>/dev/null || echo "")"
 case "$dash_code" in
 	307 | 308 | 302)
 		if [ "${dash_loc#https://${APP_HOST}}" != "$dash_loc" ]; then
@@ -138,14 +155,38 @@ head_ "4. 인증이 필요한 API 가 실제로 401 을 주는가"
 # 200이면 인증이 통째로 빠진 것이고, 000이면 프록시가 죽은 것이다.
 expect_status "https://${APP_HOST}/api/auth/me" 401 "미인증 /api/auth/me"
 
-head_ "5. TLS 인증서 잔여 기간"
+head_ "5. TLS 인증서 — 발급자 + 잔여 기간"
 for h in "$PUBLIC_HOST" "$APP_HOST" "$REGISTRY_HOST"; do
-	end="$(echo | with_timeout "$CURL_TIMEOUT" openssl s_client -servername "$h" -connect "${h}:443" 2>/dev/null \
-		| openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || echo "")"
+	# 인증서를 한 번만 받아 발급자와 만료일을 함께 본다(핸드셰이크 2회 방지).
+	pem="$(echo | with_timeout "$CURL_TIMEOUT" openssl s_client -servername "$h" -connect "${h}:443" 2>/dev/null || echo "")"
+	end="$(printf '%s' "$pem" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || echo "")"
+	issuer="$(printf '%s' "$pem" | openssl x509 -noout -issuer 2>/dev/null || echo "")"
 	if [ -z "$end" ]; then
 		bad "$h — 인증서를 읽지 못했다(${CURL_TIMEOUT}s 타임아웃 또는 핸드셰이크 실패)"
 		continue
 	fi
+
+	# 🔴 **발급자를 확인한다.** staging 인증서를 허용하려고 `-k` 를 켠 상태에서는, 정식 CA 로
+	# 전환했는데 발급이 실패해 **여전히 staging 인증서를 서빙 중**인 상태가 조용히 통과한다.
+	# 브라우저 사용자에게는 경고 화면이 뜨는데 스모크는 green 인, 최악의 조합이다.
+	# Let's Encrypt staging 의 발급자에는 "STAGING"/"Fake" 문자열이 들어간다.
+	case "$issuer" in
+		*STAGING* | *staging* | *Fake* | *FAKE*)
+			if [ -n "$ALLOW_STAGING_CERT" ]; then
+				ok "$h — staging 인증서 (ALLOW_STAGING_CERT 로 의도적 허용, 브라우저는 신뢰하지 않는다)"
+			else
+				bad "🔴 $h — **staging 인증서를 서빙 중이다**. 정식 CA 로 전환했다면 발급이 실패한 것이다(logs caddy 확인). 검증 단계라면 ALLOW_STAGING_CERT=1 로 실행할 것"
+			fi
+			;;
+		"")
+			bad "$h — 발급자를 읽지 못했다"
+			;;
+		*)
+			if [ -n "$ALLOW_STAGING_CERT" ]; then
+				ok "$h — 정식 인증서 (ALLOW_STAGING_CERT 가 켜져 있으나 불필요하다 — 끄고 다시 돌릴 것)"
+			fi
+			;;
+	esac
 	# macOS(BSD date)와 GNU date 양쪽을 지원한다.
 	if end_ts="$(date -d "$end" +%s 2>/dev/null)"; then :
 	elif end_ts="$(date -j -f '%b %d %T %Y %Z' "$end" +%s 2>/dev/null)"; then :

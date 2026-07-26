@@ -154,6 +154,19 @@ case "$cmd" in
 			smoke_env+=("${k}=${v}")
 		done
 		[ "${#smoke_env[@]}" -gt 0 ] || die "$PROD_ENV_FILE 에서 호스트명을 찾지 못했다"
+
+		# 🔴 staging CA 로 배포한 상태면 인증서를 브라우저·curl 이 신뢰하지 않으므로, 스모크의
+		# 모든 HTTP 검사가 TLS 에서 먼저 죽는다. 환경 파일의 `ACME_CA` 로 판별해 자동으로
+		# 허용 플래그를 켠다 — 운영자가 매번 기억해야 하는 것을 줄인다. 정식 CA 면 켜지 않으므로,
+		# 정식 전환 후 발급이 실패해 staging 인증서가 남아 있으면 스모크가 그것을 잡아낸다.
+		acme_ca="$(sed -n 's/^ACME_CA=//p' "$PROD_ENV_FILE" | tail -1)"
+		case "$acme_ca" in
+			*staging*)
+				log "⚠️  staging CA 배포 감지 — 인증서 검증을 우회한다(ALLOW_STAGING_CERT=1). 정식 전환 후에는 이 경고가 사라져야 한다"
+				smoke_env+=("ALLOW_STAGING_CERT=1")
+				;;
+		esac
+
 		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
 		env "${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
 		;;
@@ -182,7 +195,19 @@ case "$cmd" in
 			-e 's/^([[:space:]]*)(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET):.*/\1\2: "***REDACTED***"/' \
 			-e 's#(postgres://[^:]+:)[^@]+@#\1***REDACTED***@#g'
 		;;
-	logs | ps | pull)
+	pull)
+		# 🔴 `docker compose pull` 을 그대로 넘기면 **빌드 전용 이미지까지 레지스트리에서
+		# 받으려 한다.** `migrate`·`api`·`worker`·`web` 은 이 저장소에서 빌드하는
+		# `swiftregistry-*:prod` 태그라 어떤 레지스트리에도 없고, 조회가 실패하면서 명령 전체가
+		# 죽어 실제로 필요한 베이스 이미지 갱신까지 막힌다.
+		# 인자를 직접 준 경우엔 운영자 의도를 존중해 그대로 넘긴다.
+		if [ "$#" -gt 0 ]; then
+			run_compose pull "$@"
+		else
+			run_compose pull caddy postgres redis minio minio-init
+		fi
+		;;
+	logs | ps)
 		run_compose "$cmd" "$@"
 		;;
 	*)

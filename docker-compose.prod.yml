@@ -70,6 +70,16 @@ services:
         condition: service_healthy
       web:
         condition: service_healthy
+    # 🔴 healthcheck 가 없으면 `up --wait` 이 caddy 를 "시작됨"까지만 보고 반환한다. 그런데
+    # `deploy-prod.sh up` 은 그 직후 `caddy reload` 를 돌리고 **실패 시 배포를 중단**하므로,
+    # admin API 가 아직 리스닝하기 전이면 설정 거부가 아니라 "아직 안 떴음" 때문에 배포가 죽는
+    # 경합이 생긴다. admin API 는 ACME 진행과 무관하게 즉시 뜨므로 인증서 발급을 기다리지는
+    # 않는다 — 그건 스모크의 몫이다.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:2019/config/ >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     logging: *default-logging
     restart: unless-stopped
 
@@ -327,11 +337,19 @@ services:
       NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
       ALLOW_SINGLE_HOST_DEV: ""
       API_INTERNAL_URL: http://api:8080
+      # 앱 로직이 쓰는 값이 아니라 **healthcheck 가 Host 헤더로 실어 보내기 위한** 값이다.
+      # 앱 동작은 위 빌드 args 의 NEXT_PUBLIC_APP_BASE_URL 로 굳으므로, 호스트명을 바꿀 때
+      # 양쪽을 함께 고치지 않으면 healthcheck 만 조용히 실패한다.
+      APP_HOST: "${APP_HOST:?}"
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/api/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      # 🔴 **`Host` 헤더를 반드시 실어야 한다.** `web/next.config.ts` 의 `/api/*` rewrite 는
+      # `has: [{ type: "host", value: APP_HOST }]` 로 게이팅돼 있어(설정 실수 시 fail-open 방지,
+      # #222 Codex 지적) 기본 `Host: 127.0.0.1:3000` 으로 찌르면 프록시를 타지 못하고 Next.js
+      # 404 를 받는다 → healthcheck 영구 실패 → `up --wait` 가 끝나지 않아 **배포가 멈춘다**.
+      test: ["CMD-SHELL", "node -e \"require('http').get({host:'127.0.0.1',port:3000,path:'/api/healthz',headers:{Host:process.env.APP_HOST}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
       interval: 10s
       timeout: 5s
       retries: 20
