@@ -21,8 +21,8 @@
 # ────────────────────────────────────────────────────────────────────────────────
 # 🔴 **시크릿 노출 경계 — 과대 주장 금지**
 #
-# `deploy-prod.sh`가 env 파일의 root:root 0600을 강제하지만, **그것이 보호하는 것은 "파일을
-# 읽는 것"뿐이다.** 컨테이너가 뜨는 순간 `TOKEN_HASH_PEPPER`·DB 비밀번호·S3 자격증명·JWT/세션
+# `deploy-prod.sh`가 env 파일의 **0600 권한과 소유자(root 또는 실행 사용자)** 를 강제하지만,
+# **그것이 보호하는 것은 "제3의 계정이 파일을 읽는 것"뿐이다.** 컨테이너가 뜨는 순간 `TOKEN_HASH_PEPPER`·DB 비밀번호·S3 자격증명·JWT/세션
 # 시크릿은 컨테이너 environment에 실리고, **Docker 소켓에 접근할 수 있는 누구나**
 # `docker inspect` / `docker exec env` 로 평문을 읽을 수 있다. `docker` 그룹 소속이면 충분하다.
 #
@@ -62,10 +62,16 @@ services:
     # 재현 불가능하고, 무엇이 돌고 있었는지 되짚을 식별자도 없다. 공급망 제품에서 이건 그 자체로
     # 결함이다. 태그를 함께 남기는 것은 사람이 읽기 위한 것이고, 실제 선택은 다이제스트가 한다.
     #
-    # 갱신은 **PR 로** 한다: `docker manifest inspect -v <tag>` 로 새 다이제스트를 확인해 이 줄을
-    # 바꾸면 diff 에 남고 리뷰·롤백이 가능해진다 — 그것이 핀의 목적이다.
+    # 갱신은 **PR 로** 한다: `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:` 로 새
+    # 다이제스트를 확인해 이 줄을 바꾸면 diff 에 남고 리뷰·롤백이 가능해진다 — 그것이 핀의 목적이다.
+    #
+    # 🔴 **`docker manifest inspect -v` 를 쓰지 말 것.** 멀티아치 태그에서 그 출력은 매니페스트
+    # **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
+    # 고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
+    # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
+    # 를 쓴다.
     # (`deploy-prod.sh pull` 은 여기 적힌 다이제스트를 그대로 받는다. 자동 상향은 일어나지 않는다.)
-    image: caddy:2-alpine@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a423a
+    image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
     ports:
       - "80:80"
       - "443:443"
@@ -124,7 +130,7 @@ services:
 
   # ── 데이터 계층 (외부 노출 없음) ─────────────────────────────────────────────
   postgres:
-    image: postgres:16-alpine@sha256:7a396fd264a2067788b6551122b50f162bf6136312c7fc9d74381cb92c648382
+    image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
     environment:
       POSTGRES_USER: "${POSTGRES_USER:?}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}"
@@ -140,7 +146,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine@sha256:9702d01c1f10c3ea9f48211b4362e44f154ff02d063e6f7268eba804059f53bf
+    image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
     command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
     volumes:
       - redisdata:/data
@@ -160,9 +166,15 @@ services:
     # `latest` 로 두면 `deploy-prod.sh pull` 한 번에 리뷰되지 않은 릴리스로 갈아타면서, 프로덕션
     # 아티팩트 스토어와 그 부트스트랩 동작이 **저장소 diff 없이** 바뀐다. 롤백할 식별자도 남지
     # 않는다(어느 버전이 돌고 있었는지 기록이 없다). 태그는 옮겨 다니지만 다이제스트는 불변이다.
-    # 갱신: `docker manifest inspect -v minio/minio:latest` 로 새 다이제스트를 확인하고 이 줄을
-    # 바꾼 뒤 **PR 로 리뷰**한다 — 그것이 이 핀의 목적이다.
-    image: minio/minio@sha256:9966a92a734f9411e32f4f41d7d9d826fcdc0f68c4e20b70295bd4e7c11f8a2f
+    # 갱신: `docker buildx imagetools inspect minio/minio:latest` 의 최상위 `Digest:` 로 새
+    # 다이제스트를 확인하고 이 줄을 바꾼 뒤 **PR 로 리뷰**한다 — 그것이 이 핀의 목적이다.
+    #
+    # 🔴 **`docker manifest inspect -v` 를 쓰지 말 것.** 멀티아치 태그에서 그 출력은 매니페스트
+    # **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
+    # 고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
+    # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
+    # 를 쓴다.
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     command: ["server", "/data", "--console-address", ":9001"]
     # 🔴 루트 자격증명은 **부트스트랩 전용**이며 앱에 주지 않는다. 이 값을 그대로 API에 주면
     # API 컨테이너가 뚫렸을 때 MinIO **슈퍼유저**를 넘겨주는 셈이라, 불변이어야 할 패키지
@@ -180,7 +192,7 @@ services:
     # 위와 같은 이유. `mc` 는 부트스트랩에서 **정책과 서비스 계정을 만드는** 클라이언트라,
     # 버전이 바뀌면 명령 문법·기본 동작이 달라져 정책이 조용히 안 붙을 수 있다.
     # (이 이미지에 `sed`·`awk`·`grep` 이 없다는 전제로 엔트리포인트를 짰다 — 그 전제도 버전에 묶인다.)
-    image: minio/mc@sha256:37d109dddbbb2c95873f5fc81ac93f37023264770fc580a7564148892087b1b7
+    image: minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
     depends_on:
       minio:
         condition: service_started

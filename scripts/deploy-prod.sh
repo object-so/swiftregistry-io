@@ -11,16 +11,23 @@
 #
 # 이 스크립트는 `env -i`로 환경을 비운 뒤 프로덕션 파일만 로드해 그 경로를 원천 차단한다.
 #
-# 사용:
-#   sudo ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
-#   sudo ./scripts/deploy-prod.sh up --no-build
-#   sudo ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
-#   sudo ./scripts/deploy-prod.sh config      # 렌더된 설정 확인(시크릿은 마스킹됨)
-#   sudo ./scripts/deploy-prod.sh logs -f caddy
-#   sudo ./scripts/deploy-prod.sh down
+# 사용 (환경 파일이 ~/.config/swiftregistry/prod.env 인 권장 구성 — **sudo 없이**):
+#   ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
+#   ./scripts/deploy-prod.sh up --no-build
+#   ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
+#   ./scripts/deploy-prod.sh config      # 렌더된 설정 확인(시크릿은 마스킹됨)
+#   ./scripts/deploy-prod.sh logs -f caddy
+#   ./scripts/deploy-prod.sh down
 #
-# 환경 파일 기본 경로는 /etc/swiftregistry/prod.env 이며 PROD_ENV_FILE 로 바꿀 수 있다.
-# 그 파일은 root:root 0600 이어야 한다.
+# 환경 파일은 다음 순서로 찾으며 PROD_ENV_FILE 로 직접 지정할 수도 있다:
+#   1) ~/.config/swiftregistry/prod.env   ← 이게 있으면 **sudo 없이** 배포된다(권장)
+#   2) /etc/swiftregistry/prod.env        ← root 소유. 이 경로를 쓸 때만 `sudo` 를 붙인다
+# 어느 쪽이든 **0600(또는 0400)** 이어야 하고 소유자는 **root 또는 실행 사용자**여야 한다.
+#
+# 🔴 **1) 을 쓰면서 `sudo` 를 붙이지 말 것.** `sudo` 는 보통 `HOME` 을 `/root` 로 바꾸므로 이
+# 스크립트가 `~/.config/...` 를 못 찾아 조용히 2) 로 폴백한다(엉뚱한 파일로 배포된다).
+# `sudo -E` 등으로 `HOME` 이 보존되면 이번엔 소유자 검사가 막는다 — 실행자가 root(0)인데 파일은
+# 일반 사용자 소유이기 때문이다. 어느 쪽이든 **의도한 파일로 배포되지 않는다.**
 #
 # 🔴 다만 이것이 막는 것은 **파일 읽기**까지다. 컨테이너가 뜨면 시크릿은 컨테이너 environment 에
 # 실리고 Docker 소켓 접근 권한이 있는 누구나 `docker inspect` 로 평문을 본다 —
@@ -29,7 +36,78 @@
 
 set -euo pipefail
 
-PROD_ENV_FILE="${PROD_ENV_FILE:-/etc/swiftregistry/prod.env}"
+# 🔴 **`die`·`log` 는 첫 호출보다 위에 정의한다.** 아래 경로 선택이 이미 `die` 를 부르는데
+# 정의가 그 아래에 있으면 bash 가 동명 외부 명령을 찾다 실패해 **exit 127** 로 죽는다 —
+# 내 오류 메시지는 나오지 않고, `bash -n` 도 이걸 잡지 못한다(문법은 유효하다).
+die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
+log() { printf '\033[1m%s\033[0m\n' "$1"; }
+
+# 🔴 **`HOME` 이 없을 때 `/root` 로 추정하면 안 된다.** 정리된 환경(systemd 유닛·cron·
+# `env -i` 호출)에서 비-root 계정이 실행하면 ①존재하지도 않고 탐색도 못 하는 `/root/...` 를
+# 보게 되어 아래 조상 검사가 엉뚱한 이유로 중단되고, ②자식 프로세스에 넘기는 `HOME` 도 틀려
+# `~/.docker/config.json` 같은 것을 놓친다. **계정에서 직접 구한다.**
+_home="${HOME:-}"
+if [ -z "$_home" ]; then
+	_home="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+fi
+if [ -z "$_home" ]; then
+	# macOS 에는 getent 가 없다.
+	_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)"
+fi
+# 홈은 **두 곳**에서 필요하다:
+#   ① `~/.config/swiftregistry/prod.env` 의 존재 판정
+#   ② docker CLI 가 읽는 `~/.docker/config.json` — 레지스트리 자격증명과 컨텍스트
+# 확정하지 못했는데 `/root` 로 때우면 ①은 엉뚱한 경로를 판정하고 ②는 **조용히 자격증명을 놓친다**
+# (프라이빗 레지스트리 pull 이 인증 없이 나가 실패한다). `PROD_ENV_FILE` 을 명시해도 ②는 그대로
+# 남으므로, 명시 여부와 무관하게 여기서 멈춘다 — 이 환경은 `HOME` 을 직접 주면 해결된다.
+[ -n "$_home" ] || die "홈 디렉터리를 확정할 수 없다(HOME 미설정이고 getent·dscl 도 실패). /root 로 대체하지 않는다 — docker 가 ~/.docker/config.json 을 읽어야 하고, 남의 홈을 가리키면 자격증명을 조용히 놓친다. HOME 을 명시적으로 설정해 실행할 것 (예: HOME=/home/deploy ./scripts/deploy-prod.sh up)"
+
+_user_env="$_home/.config/swiftregistry/prod.env"
+_user_dir="$_home/.config/swiftregistry"
+if [ -n "${PROD_ENV_FILE:-}" ]; then
+	: # 명시 지정 존중 (홈은 위에서 이미 확정했다 — docker 가 필요로 하기 때문이다)
+elif [ -e "$_user_env" ] || [ -L "$_user_env" ]; then
+	# 🔴 `-r` 이 아니라 `-e`(+ `-L`) 다. 파일이 **있는데 못 읽는** 경우(실수로 root 소유로
+	# 설치했거나 ACL 이 바뀐 경우)나 **끊어진 심볼릭 링크**여도 여기서 선택하고, 못 읽으면
+	# 아래에서 이유를 밝히며 멈춘다. `-r` 이면 그런 상황에서 조용히 2) 로 폴백하는데, 그러면
+	# **의도한 파일이 아니라 오래된 `/etc/...` 로 배포**되면서 아무 경고도 나오지 않는다.
+	PROD_ENV_FILE="$_user_env"
+else
+	# 🔴 **판정 불가는 "없음"이 아니다.** 경로 위 디렉터리에 탐색(x) 권한이 없으면 파일이 있어도
+	# `-e` 가 false 를 돌려준다 — 그대로 폴백하면 조용히 다른 환경으로 배포된다. 모르면 멈춘다.
+	#
+	# 🔴 **검사는 위에서 아래로 해야 한다.** `test` 는 ENOENT(정말 없음)와 EACCES(권한 때문에
+	# 못 봄)를 구별해 주지 않는다 — 둘 다 그냥 false 다. 부모가 탐색 가능하다는 것을 **먼저**
+	# 증명해 두어야 그 아래에서 나온 false 를 "정말 없음"으로 확정할 수 있다.
+	#
+	# 반대로 아래에서 위로 훑으면 상위가 막혔을 때 하위 검사가 전부 false 를 돌려주므로,
+	# 어떤 술어를 쓰든(`-d`·`-e`·`-L`) 같은 구멍이 남는다. 심볼릭 링크가 도달 불가 대상을
+	# 가리키는 경우가 그 예다.
+	# 배열 대신 문자열로 순회한다 — `set -u` 에서 빈 배열 전개는 bash 4.4 미만(macOS 기본 3.2)
+	# 에서 unbound variable 로 죽는다. `&&` 체인 대신 `if` 를 쓰는 것은 errexit 안전을 위해서다.
+	_rest="${_user_dir#/}"
+	_p=""
+	while [ -n "$_rest" ]; do
+		_seg="${_rest%%/*}"
+		_p="$_p/$_seg"
+		case "$_rest" in
+			*/*) _rest="${_rest#*/}" ;;
+			*) _rest="" ;;
+		esac
+		if [ ! -e "$_p" ] && [ ! -L "$_p" ]; then
+			# 부모가 탐색 가능함을 이미 확인한 뒤이므로, 이 false 는 "정말 없음"으로 확정된다.
+			break
+		fi
+		if [ -L "$_p" ] && [ ! -e "$_p" ]; then
+			# 링크인데 대상을 stat 할 수 없다 — 끊어진 링크인지 도달 불가인지 구별할 수 없다.
+			die "$_p 는 심볼릭 링크인데 대상을 확인할 수 없다(끊어졌거나 도달 불가). $_user_env 의 존재를 판정할 수 없어 중단한다 — 폴백하면 의도하지 않은 환경으로 배포된다"
+		fi
+		if [ ! -x "$_p" ]; then
+			die "$_p 를 탐색할 수 없어 $_user_env 의 존재를 판정할 수 없다. 폴백하면 의도하지 않은 환경으로 배포될 수 있으므로 중단한다: chmod u+x $_p"
+		fi
+	done
+	PROD_ENV_FILE=/etc/swiftregistry/prod.env
+fi
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -42,9 +120,6 @@ case "$PROD_ENV_FILE" in
 	*) PROD_ENV_FILE="$(cd "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd)/$(basename "$PROD_ENV_FILE")" || true ;;
 esac
 
-die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
-log() { printf '\033[1m%s\033[0m\n' "$1"; }
-
 # 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
 # `docker compose -f` 는 절대경로를 받는데, 여기서 무조건 `REPO_ROOT` 를 앞에 붙이면
 # `/repo//tmp/prod.yml` 같은 없는 경로가 되어 compose 가 돌기도 전에 죽는다.
@@ -54,20 +129,43 @@ case "$COMPOSE_FILE" in
 	*) COMPOSE_FILE="$REPO_ROOT/$COMPOSE_FILE" ;;
 esac
 [ -f "$COMPOSE_FILE" ] || die "$COMPOSE_FILE 을 찾을 수 없다 (REPO_ROOT=$REPO_ROOT)"
-[ -f "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 없다. .env.prod.example 을 복사해 채울 것"
+[ -f "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 없거나 일반 파일이 아니다(끊어진 심볼릭 링크 포함). .env.prod.example 을 복사해 채울 것 — 다른 경로로 폴백하지 않는다"
+[ -r "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 있는데 읽을 수 없다(권한·소유자 확인). 다른 파일로 폴백하지 않는다 — 의도하지 않은 환경으로 배포되는 것을 막기 위해서다"
 
 # 권한 확인 — 시크릿 파일이 느슨하면 배포를 막는다.
 perm="$(stat -c '%a' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%Lp' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
 case "$perm" in
 	600 | 400) ;;
-	*) die "$PROD_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다: sudo chmod 600 $PROD_ENV_FILE" ;;
+	*) die "$PROD_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다: chmod 600 $PROD_ENV_FILE (root 소유 파일이면 sudo 를 붙일 것)" ;;
 esac
 
-# 🔴 권한만으로는 부족하다. 0600이어도 **소유자가 배포·러너 계정이면** 그 계정이 DB·MinIO·토큰
-# pepper·JWT·세션 시크릿을 전부 읽고 고칠 수 있다 — "러너는 읽을 수 없다"는 이 파일의 주장이
-# 거짓이 된다. 소유자가 root(uid 0)인지까지 확인한다.
+# 소유자는 **root 또는 이 스크립트를 실행하는 사용자**여야 한다. 제3의 계정 소유면 그 계정이
+# 시크릿을 읽고 고칠 수 있으므로 거부한다.
+#
+# 🔴 **이전 판은 root 소유만 허용했는데, 그 검사는 실제로 아무것도 지키지 못했다.**
+# 배포 사용자는 `docker` 그룹에 속해야 compose 를 돌릴 수 있고, **docker 그룹은 root 등가**다 —
+# `docker run -v /:/host` 한 줄로 root 소유 0600 파일을 그대로 읽는다. 즉 "root 소유라서 배포
+# 계정이 못 읽는다"는 전제가 성립하지 않았고, 남는 것은 **매 배포마다 sudo 를 요구하는 불편뿐**
+# 이었다("변경 시마다 배포"를 자동화할 수 없게 만든다).
+#
+# 실제 노출은 파일 소유권이 아니라 **컨테이너 environment 평문**이다(위 헤더 참고). 그것을 닫는
+# 것은 `*_FILE` 시크릿 규약이며 별도 이슈로 추적한다 — 소유권 검사로는 못 닫는다.
 owner_uid="$(stat -c '%u' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%u' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
-[ "$owner_uid" = "0" ] || die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다. root(0) 여야 한다: sudo chown root:root $PROD_ENV_FILE"
+me_uid="$(id -u)"
+# 후속 명령 안내에 붙일 접두사 — root 소유 env 를 쓰는 구성에서만 sudo 가 필요하다.
+_sudo_hint=""
+[ "$owner_uid" = "0" ] && _sudo_hint="sudo "
+case "$owner_uid" in
+	0 | "$me_uid") ;;
+	\?) die "$PROD_ENV_FILE 소유자를 확인할 수 없다" ;;
+	*)
+		# sudo 로 실행하면서 사용자 소유 파일을 가리킨 흔한 오용을 먼저 짚어준다.
+		if [ -n "${SUDO_UID:-}" ] && [ "$owner_uid" = "$SUDO_UID" ]; then
+			die "$PROD_ENV_FILE 는 당신($SUDO_UID) 소유인데 이 스크립트를 sudo(root)로 실행했다. **sudo 없이** 실행할 것 — 이 파일 경로는 sudo 가 필요 없다"
+		fi
+		die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다 — root(0) 도 실행 사용자($me_uid) 도 아니다. 제3의 계정이 시크릿을 읽을 수 있다: chown $me_uid $PROD_ENV_FILE"
+		;;
+esac
 
 # 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
 if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
@@ -148,6 +246,14 @@ cmd="${1:-}"
 [ -n "$cmd" ] || die "명령이 필요하다: up | smoke | down | config | logs | ps | pull"
 shift || true
 
+# 🔴 **direnv 를 쓰는 저장소에서 특히 중요하다.** `direnv allow` 를 하면 `.envrc` 가
+# `DATABASE_URL`·`S3_ENDPOINT`·`COMPOSE_PROJECT_NAME` 같은 **개발값을 셸에 export** 하고,
+# compose 의 값 우선순위는 **셸 env > `--env-file`** 이라 그 개발값이 프로덕션 값을 조용히
+# 덮어쓴다. (실제로 이 저장소에서 그 함정에 걸린 적이 있다 — 래퍼를 거치지 않고 `docker compose`
+# 를 직접 부르면 그렇게 된다.) 아래 `env -i` 가 그 경로를 막는다.
+# 검증: 셸에 `POSTGRES_PASSWORD`·`COMPOSE_PROJECT_NAME` 을 오염시킨 뒤 `config` 를 렌더해
+# 오염값이 나타나지 않음을 확인했다.
+#
 # 🔴 핵심: `env -i` 로 환경을 완전히 비우고 시작한다. 이렇게 하면 `.envrc`/셸이 export한
 # 개발값(`S3_ACCESS_KEY_ID`, `TOKEN_HASH_PEPPER`, `COMPOSE_PROJECT_NAME` 등)이 끼어들 여지가
 # 없고, compose는 `--env-file`만 보게 된다.
@@ -224,7 +330,7 @@ current_docker_endpoint() {
 run_compose() {
 	env -i "${docker_endpoint_env[@]}" \
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
-		HOME="${HOME:-/root}" \
+		HOME="$_home" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
@@ -321,7 +427,7 @@ case "$cmd" in
 		[ -n "$guard_id" ] || die "러너 가드가 Docker 데몬에 연결하지 못했다($guard_endpoint). 데몬 상태를 확인할 것"
 		if ! deploy_id="$(env -i "${docker_endpoint_env[@]}" \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
-			HOME="${HOME:-/root}" \
+			HOME="$_home" \
 			sh -c 'docker info --format "{{.ID}}"' 2>&1)"; then
 			die "배포 환경(env -i)에서 Docker 데몬에 연결할 수 없다: ${deploy_id}. 데몬에 **닿기 위해** 필요한 변수가 래퍼를 통과하지 못한 것이다(ssh:// 엔드포인트의 SSH_AUTH_SOCK, TLS 인증서 경로 등). 가드는 통과했으므로 이 상태로 진행하면 가드가 검사하지 않은 곳에 배포된다"
 		fi
@@ -350,7 +456,8 @@ case "$cmd" in
 				printf '\n  \033[33m!\033[0m \033[1mDB 인증 실패로 보인다 — POSTGRES_PASSWORD 를 바꾼 적이 있나?\033[0m\n' >&2
 				printf '    postgres 이미지는 이 값을 pgdata 초기화 시 **1회만** 쓴다. 이미 초기화된 볼륨에서는\n' >&2
 				printf '    파일만 바꿔도 DB 안의 역할 비밀번호는 그대로다. 회전은 **DB 를 먼저** 바꿔야 한다:\n' >&2
-				printf '      1) sudo %s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
+				# 🔴 형식 문자열은 작은따옴표라 변수가 확장되지 않는다 — 반드시 인자로 넘긴다.
+				printf '      1) %s%s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$_sudo_hint" "$0" "'" "'" >&2
 				printf '      2) 그다음 %s 의 값을 <new> 로 바꾸고 다시 up\n' "$PROD_ENV_FILE" >&2
 				printf '    (자세한 절차는 .env.prod.example 의 POSTGRES_PASSWORD 주석)\n\n' >&2
 			fi
@@ -368,7 +475,9 @@ case "$cmd" in
 		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 
-		log "기동 완료. 스모크 테스트: sudo $0 smoke"
+		# 🔴 안내 문구의 `sudo` 유무는 **어느 env 파일을 썼는지**에 달렸다. root 소유 파일
+		# (`/etc/...`)을 썼다면 다음 명령도 sudo 가 필요하고, 사용자 소유면 붙이면 오히려 깨진다.
+		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;
 	smoke)
 		# 🔴 스모크를 여기서 돌린다. `env -i` 가 프로덕션 값을 compose 자식 프로세스에만 가두므로,
@@ -430,7 +539,7 @@ case "$cmd" in
 		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
 		env -i \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-			HOME="${HOME:-/root}" \
+			HOME="$_home" \
 			"${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
 		;;
 	down)

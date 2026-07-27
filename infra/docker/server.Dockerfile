@@ -12,8 +12,15 @@
 # 바이너리 자체의 심볼 strip도 보류한다(크래시 심볼화를 잃는 대가가 이득보다 크다).
 
 # 🔴 베이스도 다이제스트로 핀한다 — `swift:6.1` 태그는 패치 릴리스마다 움직여서 같은 커밋의
-# 빌드가 재현되지 않는다. 갱신은 `docker manifest inspect -v swift:6.1` 로 확인해 PR 로.
-FROM swift:6.1@sha256:5471bba901ff5083cd664b0d2d7cad4738643dfc5bb166f9f90c8e0ac2dbb84a AS build
+# 빌드가 재현되지 않는다. 갱신은 `docker buildx imagetools inspect swift:6.1` 의 최상위
+# `Digest:` 로 확인해 PR 로.
+#
+# 🔴 **`docker manifest inspect -v` 를 쓰지 말 것.** 멀티아치 태그에서 그 출력은 매니페스트
+# **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
+# 고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
+# 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
+# 를 쓴다.
+FROM swift:6.1@sha256:e1cdaf7ddc9de37d8561da7a260535236694fca8c1b67d3129d47d8b180a9394 AS build
 WORKDIR /build
 
 # 의존성 매니페스트 먼저 복사 → 소스만 바뀔 때 resolve 레이어 캐시 재사용.
@@ -32,7 +39,7 @@ RUN swift build -c release --product swiftregistry \
 
 # 🔴 런타임은 **slim**이다(main 의 #123: 4.87GB → 806MB). 다이제스트 핀을 얹을 때 이 최적화를
 # 되돌리지 않도록 주의할 것 — 태그만 보고 `swift:6.1` 로 되돌리면 이미지가 6배가 된다.
-FROM swift:6.1-slim@sha256:df880a73b81aeab7c4ffc5e0fbfaccfaff04b15a0dcd0d79d88d4e69067a43be AS runtime
+FROM swift:6.1-slim@sha256:8db18ceac0597e9f9ca1cfb111b9a2613e6a2c0001f5af2c002d149718635c9e AS runtime
 # curl: 컨테이너 healthcheck(/readyz)용 — slim에는 포함돼 있지 않다.
 # (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
