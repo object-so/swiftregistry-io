@@ -12,7 +12,14 @@
 # 바이너리 자체의 심볼 strip도 보류한다(크래시 심볼화를 잃는 대가가 이득보다 크다).
 
 # 🔴 베이스도 다이제스트로 핀한다 — `swift:6.1` 태그는 패치 릴리스마다 움직여서 같은 커밋의
-# 빌드가 재현되지 않는다. 갱신은 `docker manifest inspect -v swift:6.1` 로 확인해 PR 로.
+# 빌드가 재현되지 않는다. 갱신은 `docker buildx imagetools inspect swift:6.1` 의 최상위
+# `Digest:` 로 확인해 PR 로.
+#
+# 🔴 **`docker manifest inspect -v` 를 쓰지 말 것.** 멀티아치 태그에서 그 출력은 매니페스트
+# **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
+# 고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
+# 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
+# 를 쓴다.
 FROM swift:6.1@sha256:e1cdaf7ddc9de37d8561da7a260535236694fca8c1b67d3129d47d8b180a9394 AS build
 WORKDIR /build
 

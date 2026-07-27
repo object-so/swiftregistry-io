@@ -3,6 +3,9 @@
 # packageManager(pnpm@9.15.4)는 corepack이 자동 사용한다.
 
 # 🔴 베이스도 다이제스트로 핀한다(위 server.Dockerfile 과 같은 이유).
+# 갱신도 같은 방법이다 — `docker buildx imagetools inspect node:20-slim` 의 최상위 `Digest:`.
+# `docker manifest inspect -v` 는 플랫폼별 descriptor 를 보여줘 한 아키텍처에 고정된 다이제스트를
+# 집게 만든다(이 저장소에서 실제로 그렇게 배포가 깨졌다).
 FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS build
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
