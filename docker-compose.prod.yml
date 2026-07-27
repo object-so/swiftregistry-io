@@ -66,10 +66,10 @@ services:
     # 다이제스트를 확인해 이 줄을 바꾸면 diff 에 남고 리뷰·롤백이 가능해진다 — 그것이 핀의 목적이다.
     #
     # 🔴 **`docker manifest inspect -v` 를 쓰지 말 것.** 멀티아치 태그에서 그 출력은 매니페스트
-    **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
-    고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
-    깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
-    를 쓴다.
+    # **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
+    # 고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
+    # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
+    # 를 쓴다.
     # (`deploy-prod.sh pull` 은 여기 적힌 다이제스트를 그대로 받는다. 자동 상향은 일어나지 않는다.)
     image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
     ports:
@@ -170,10 +170,10 @@ services:
     # 다이제스트를 확인하고 이 줄을 바꾼 뒤 **PR 로 리뷰**한다 — 그것이 이 핀의 목적이다.
     #
     # 🔴 **`docker manifest inspect -v` 를 쓰지 말 것.** 멀티아치 태그에서 그 출력은 매니페스트
-    **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
-    고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
-    깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
-    를 쓴다.
+    # **리스트**라, 거기 들어 있는 플랫폼별 descriptor 의 다이제스트를 집으면 **한 아키텍처에
+    # 고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
+    # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
+    # 를 쓴다.
     image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     command: ["server", "/data", "--console-address", ":9001"]
     # 🔴 루트 자격증명은 **부트스트랩 전용**이며 앱에 주지 않는다. 이 값을 그대로 API에 주면
