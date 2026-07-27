@@ -36,14 +36,26 @@
 
 set -euo pipefail
 
+# 🔴 **`die`·`log` 는 첫 호출보다 위에 정의한다.** 아래 경로 선택이 이미 `die` 를 부르는데
+# 정의가 그 아래에 있으면 bash 가 동명 외부 명령을 찾다 실패해 **exit 127** 로 죽는다 —
+# 내 오류 메시지는 나오지 않고, `bash -n` 도 이걸 잡지 못한다(문법은 유효하다).
+die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
+log() { printf '\033[1m%s\033[0m\n' "$1"; }
+
+_user_env="${HOME:-/root}/.config/swiftregistry/prod.env"
+_user_dir="${HOME:-/root}/.config/swiftregistry"
 if [ -n "${PROD_ENV_FILE:-}" ]; then
 	: # 명시 지정 존중
-elif [ -e "${HOME:-/root}/.config/swiftregistry/prod.env" ]; then
-	# 🔴 `-r` 이 아니라 `-e` 다. 파일이 **있는데 못 읽는** 경우(실수로 root 소유로 설치했거나 ACL
-	# 이 바뀐 경우) `-r` 이면 조용히 2) 로 폴백하는데, 그러면 **의도한 파일이 아니라 오래된
-	# `/etc/...` 로 배포**되면서 아무 경고도 나오지 않는다. 존재하면 그것을 쓰고, 못 읽으면
-	# 아래에서 이유를 밝히며 멈춘다.
-	PROD_ENV_FILE="${HOME:-/root}/.config/swiftregistry/prod.env"
+elif [ -e "$_user_env" ] || [ -L "$_user_env" ]; then
+	# 🔴 `-r` 이 아니라 `-e`(+ `-L`) 다. 파일이 **있는데 못 읽는** 경우(실수로 root 소유로
+	# 설치했거나 ACL 이 바뀐 경우)나 **끊어진 심볼릭 링크**여도 여기서 선택하고, 못 읽으면
+	# 아래에서 이유를 밝히며 멈춘다. `-r` 이면 그런 상황에서 조용히 2) 로 폴백하는데, 그러면
+	# **의도한 파일이 아니라 오래된 `/etc/...` 로 배포**되면서 아무 경고도 나오지 않는다.
+	PROD_ENV_FILE="$_user_env"
+elif [ -d "$_user_dir" ] && [ ! -x "$_user_dir" ]; then
+	# 🔴 **판정 불가는 "없음"이 아니다.** 디렉터리에 탐색(x) 권한이 없으면 `-e` 가 파일이 있어도
+	# false 를 돌려준다 — 그대로 폴백하면 역시 조용히 다른 환경으로 배포된다. 모르면 멈춘다.
+	die "$_user_dir 를 탐색할 수 없어 $_user_env 의 존재를 판정할 수 없다. 폴백하면 의도하지 않은 환경으로 배포될 수 있으므로 중단한다: chmod u+x $_user_dir"
 else
 	PROD_ENV_FILE=/etc/swiftregistry/prod.env
 fi
@@ -59,9 +71,6 @@ case "$PROD_ENV_FILE" in
 	*) PROD_ENV_FILE="$(cd "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd)/$(basename "$PROD_ENV_FILE")" || true ;;
 esac
 
-die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
-log() { printf '\033[1m%s\033[0m\n' "$1"; }
-
 # 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
 # `docker compose -f` 는 절대경로를 받는데, 여기서 무조건 `REPO_ROOT` 를 앞에 붙이면
 # `/repo//tmp/prod.yml` 같은 없는 경로가 되어 compose 가 돌기도 전에 죽는다.
@@ -71,7 +80,7 @@ case "$COMPOSE_FILE" in
 	*) COMPOSE_FILE="$REPO_ROOT/$COMPOSE_FILE" ;;
 esac
 [ -f "$COMPOSE_FILE" ] || die "$COMPOSE_FILE 을 찾을 수 없다 (REPO_ROOT=$REPO_ROOT)"
-[ -f "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 없다. .env.prod.example 을 복사해 채울 것"
+[ -f "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 없거나 일반 파일이 아니다(끊어진 심볼릭 링크 포함). .env.prod.example 을 복사해 채울 것 — 다른 경로로 폴백하지 않는다"
 [ -r "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 있는데 읽을 수 없다(권한·소유자 확인). 다른 파일로 폴백하지 않는다 — 의도하지 않은 환경으로 배포되는 것을 막기 위해서다"
 
 # 권한 확인 — 시크릿 파일이 느슨하면 배포를 막는다.
@@ -94,6 +103,9 @@ esac
 # 것은 `*_FILE` 시크릿 규약이며 별도 이슈로 추적한다 — 소유권 검사로는 못 닫는다.
 owner_uid="$(stat -c '%u' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%u' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
 me_uid="$(id -u)"
+# 후속 명령 안내에 붙일 접두사 — root 소유 env 를 쓰는 구성에서만 sudo 가 필요하다.
+_sudo_hint=""
+[ "$owner_uid" = "0" ] && _sudo_hint="sudo "
 case "$owner_uid" in
 	0 | "$me_uid") ;;
 	\?) die "$PROD_ENV_FILE 소유자를 확인할 수 없다" ;;
@@ -395,7 +407,7 @@ case "$cmd" in
 				printf '\n  \033[33m!\033[0m \033[1mDB 인증 실패로 보인다 — POSTGRES_PASSWORD 를 바꾼 적이 있나?\033[0m\n' >&2
 				printf '    postgres 이미지는 이 값을 pgdata 초기화 시 **1회만** 쓴다. 이미 초기화된 볼륨에서는\n' >&2
 				printf '    파일만 바꿔도 DB 안의 역할 비밀번호는 그대로다. 회전은 **DB 를 먼저** 바꿔야 한다:\n' >&2
-				printf '      1) %s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
+				printf '      1) ${_sudo_hint}%s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
 				printf '      2) 그다음 %s 의 값을 <new> 로 바꾸고 다시 up\n' "$PROD_ENV_FILE" >&2
 				printf '    (자세한 절차는 .env.prod.example 의 POSTGRES_PASSWORD 주석)\n\n' >&2
 			fi
@@ -413,7 +425,9 @@ case "$cmd" in
 		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 
-		log "기동 완료. 스모크 테스트: $0 smoke"
+		# 🔴 안내 문구의 `sudo` 유무는 **어느 env 파일을 썼는지**에 달렸다. root 소유 파일
+		# (`/etc/...`)을 썼다면 다음 명령도 sudo 가 필요하고, 사용자 소유면 붙이면 오히려 깨진다.
+		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;
 	smoke)
 		# 🔴 스모크를 여기서 돌린다. `env -i` 가 프로덕션 값을 compose 자식 프로세스에만 가두므로,
