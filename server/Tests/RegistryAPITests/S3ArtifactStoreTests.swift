@@ -80,4 +80,45 @@ final class S3ArtifactStoreTests: XCTestCase {
             // expected
         }
     }
+    /// #318 — 조건부 PUT(write-once)이 **다른 바이트 덮어쓰기를 막고**, 같은 키 재업로드는
+    /// **멱등 성공**으로 흡수하는지 실제 MinIO 로 확인한다.
+    ///
+    /// 둘을 한 테스트에서 보는 이유: 하나만 보면 반대쪽이 깨져도 통과한다. 덮어쓰기만 보면
+    /// "전부 거부"로도 통과하고(부분 발행 복구 불가), 멱등만 보면 "조건 없음"으로도 통과한다.
+    func testConditionalPutIsWriteOnceButIdempotent() async throws {
+        let config = try loadConfig()
+        let client = AWSClient(credentialProvider: .static(accessKeyId: config.accessKey, secretAccessKey: config.secretKey))
+        do {
+            try await runConditionalPut(client: client, config: config)
+        } catch {
+            try? await client.shutdown()
+            throw error
+        }
+        try await client.shutdown()
+    }
+
+    private func runConditionalPut(client: AWSClient, config: Config) async throws {
+        let s3 = S3(client: client, region: Region(rawValue: config.region), endpoint: config.endpoint)
+        do { _ = try await s3.createBucket(.init(bucket: config.bucket)) } catch { /* 이미 존재 */ }
+
+        let store = S3ArtifactStore(s3: s3, bucket: config.bucket, logger: Logger(label: "test.s3"))
+        let key = "test/cond-put-\(UUID().uuidString).bin"
+        let original: [UInt8] = Array("original-bytes".utf8)
+        let different: [UInt8] = Array("DIFFERENT-BYTES".utf8)
+
+        // 1) 최초 저장
+        try await store.put(storageKey: key, bytes: original, contentType: "application/octet-stream")
+        var stored = try await collect(store.open(storageKey: key, range: nil))
+        XCTAssertEqual(stored, original)
+
+        // 2) 같은 키 재업로드 → **throw 하지 않는다**(멱등 성공). 부분 발행 재시도가 계속 가능해야 한다.
+        try await store.put(storageKey: key, bytes: original, contentType: "application/octet-stream")
+
+        // 3) 🔴 다른 바이트로 덮어쓰기 시도. 판정은 "throw 여부"가 아니라 **저장된 바이트**로 한다 —
+        //    조건부 PUT 이 빠져도 throw 는 안 나므로, throw 로 보면 결함을 놓친다.
+        try await store.put(storageKey: key, bytes: different, contentType: "application/octet-stream")
+        stored = try await collect(store.open(storageKey: key, range: nil))
+        XCTAssertEqual(stored, original, "조건부 PUT 이 빠지면 여기서 DIFFERENT-BYTES 가 나온다")
+    }
+
 }

@@ -46,21 +46,38 @@ struct S3ArtifactStore: ArtifactStore {
         return ArtifactObject(stream: ArtifactByteStream(output.body), byteCount: byteCount)
     }
 
-    /// 아티팩트 바이트를 저장한다. 콘텐츠 주소 키라 같은 키는 같은 바이트 → 멱등·불변(타입 doc 참고).
+    /// 아티팩트 바이트를 **조건부**로 저장한다(write-once). `If-None-Match: *` 로 **키가 없을 때만** 쓴다 —
+    /// 같은 키에 다른 바이트를 덮어쓰는 경로를 스토리지 수준에서 없앤다(#318, 타입 doc 참고).
+    ///
+    /// 🔴 **조건 실패(412)는 성공으로 흡수한다.** 키가 콘텐츠 주소이므로 `이미 있다 ⟹ 바이트가 같다` 이고,
+    /// 오류로 올리면 부분 발행(업로드 성공 → DB 영속 실패) 후 재시도가 **영구히 막힌다.**
     /// Soto 오류는 로깅하고 클라이언트에는 일반 storageUnavailable(500)만 노출한다(원 오류·요청 컨텍스트 비노출).
     func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {
         let request = S3.PutObjectRequest(
             body: .init(buffer: ByteBuffer(bytes: bytes)),
             bucket: bucket,
             contentType: contentType,
+            ifNoneMatch: "*",
             key: storageKey
         )
         do {
             _ = try await s3.putObject(request)
+        } catch where Self.isPreconditionFailed(error) {
+            // 같은 키 = 같은 바이트다. 재전송/부분 발행 재시도이므로 성공으로 본다.
+            logger.notice("S3 putObject 조건 실패 — 같은 키가 이미 있어 멱등 처리 (key=\(storageKey))")
         } catch {
             logger.error("S3 putObject 실패 (bucket=\(bucket) key=\(storageKey)): \(String(reflecting: error))")
             throw ArtifactStoreError.storageUnavailable
         }
+    }
+
+    /// 조건부 PUT 의 사전조건 실패(412) 판정. `isNotFound` 와 동형으로 **타입화된 코드와 raw responseCode
+    /// 양쪽**을 본다 — S3 호환 구현(MinIO 등)이 타입화된 코드를 주지 않을 수 있기 때문이다.
+    static func isPreconditionFailed(_ error: any Error) -> Bool {
+        if let s3 = error as? S3ErrorType, s3.errorCode == "PreconditionFailed" { return true }
+        if let raw = error as? AWSRawError, raw.context.responseCode == .preconditionFailed { return true }
+        if let response = error as? AWSResponseError, response.context?.responseCode == .preconditionFailed { return true }
+        return false
     }
 
     /// readyz 준비 점검용 probe key(항상 부재 기대). object-level HEAD라 bucket-level `headBucket`보다 적은
