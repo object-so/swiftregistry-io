@@ -303,6 +303,17 @@ services:
         #
         # `while` 을 파이프가 아니라 **파일 리다이렉트**로 돌린다. 파이프는 서브셸을 만들어
         # 루프 안에서 세운 실패 플래그가 밖으로 전달되지 않는다.
+        # 현재 키도 같은 알파벳이어야 위 비교가 성립한다. 프로덕션 env 검증은
+        # `S3_ACCESS_KEY_ID` 를 16진수로 제한하지 않으므로 여기서 직접 막는다 —
+        # 통과시키면 "현재 키는 건너뛴다" 조건이 어긋나 **현재 자격증명을 끊는다.**
+        case "$$S3_ACCESS_KEY_ID" in
+          *[!A-Za-z0-9_-]*)
+            echo "🔴 S3_ACCESS_KEY_ID 에 영숫자·'_'·'-' 이외의 문자가 있다."
+            echo "   이 스크립트는 JSON 이스케이프를 디코드할 수 없어 옛 자격증명 폐기를 보증하지 못한다."
+            echo "   해당 문자를 뺀 값으로 재생성할 것(예: openssl rand -hex 20)."
+            exit 1
+            ;;
+        esac
         mc admin user list local --json > /tmp/users.json
         revoke_failed=0
         while IFS= read -r line; do
@@ -315,11 +326,27 @@ services:
           pol=$${line#*'"policyName":"'};  pol=$${pol%%'"'*}
           st=$${line#*'"userStatus":"'};   st=$${st%%'"'*}
           [ -n "$$user" ] || continue
+          # 🔴 **JSON 이스케이프를 셸 부분문자열로는 못 푼다.** 값에 `\\` 나 `"` 가 있으면
+          # 위 추출은 **인코딩된 표현**을 돌려준다(실제 `a\\b` → JSON 에서는 `a\\\\b`).
+          # 그러면 현재 키를 옛 키로 오분류하거나, 옛 키를 잘못된 이름으로 disable 하게 된다.
+          # 이 이미지에는 JSON 디코더가 없으므로 **이스케이프가 나올 수 없는 알파벳만 신뢰**하고,
+          # 벗어나면 조용히 넘어가지 않고 폐기 실패로 표시한다(fail closed).
+          case "$$user" in
+            *[!A-Za-z0-9_-]*)
+              echo "  🔴 이전 계정의 access key 에 예상 밖 문자가 있어 안전하게 식별할 수 없다"
+              echo "     (JSON 이스케이프를 셸로 디코드할 수 없다. MinIO 콘솔에서 직접 폐기할 것)"
+              revoke_failed=1
+              continue
+              ;;
+          esac
           [ "$$pol" = "swiftregistry-api" ] || continue
           [ "$$user" != "$$S3_ACCESS_KEY_ID" ] || continue
           [ "$$st" = "enabled" ] || continue
           # access key 는 자격증명 식별자다 — 로그에 전체를 남기지 않는다.
-          echo "⚠️  이전 API 서비스 계정 발견 — 비활성화한다 (앞 4자: $$(printf '%s' "$$user" | cut -c1-4)...)"
+          # 🔴 `cut` 은 이 이미지에 **없다**(sh·cat·sleep·tr·printf·mc 뿐). `printf` 의 정밀도
+          # 지정자 `%.4s` 로 자른다 — 없는 명령을 쓰면 `not found` 와 함께 접두사가 빈 문자열이
+          # 되어, 하필 **실제로 폐기가 일어나는 순간에** 진단이 쓸모없어진다.
+          echo "⚠️  이전 API 서비스 계정 발견 — 비활성화한다 (앞 4자: $$(printf '%.4s' "$$user")...)"
           mc admin user disable local "$$user" || { echo "  🔴 비활성화 실패"; revoke_failed=1; }
         done < /tmp/users.json
         if [ "$$revoke_failed" -ne 0 ]; then
