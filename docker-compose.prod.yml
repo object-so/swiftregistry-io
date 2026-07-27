@@ -229,8 +229,8 @@ services:
         # 셋을 각각 거부 목록으로 관리하면 하나를 빠뜨린다(실제로 그렇게 두 라운드를 썼다).
         # 셋 모두를 만족하는 **허용 목록**으로 좁힌다 — `openssl rand -hex` 출력이 여기 들어간다.
         case "$$S3_ACCESS_KEY_ID" in
-          *[!A-Za-z0-9_-]*)
-            echo "🔴 S3_ACCESS_KEY_ID 에 영숫자·'_'·'-' 이외의 문자가 있다."
+          *[!A-Za-z0-9_+-]*)
+            echo "🔴 S3_ACCESS_KEY_ID 에 영숫자·'_'·'-'·'+' 이외의 문자가 있다."
             echo "   이유는 셋이다: JSON 추출(\" \\ < > &) · SigV4 스코프(/) · MinIO 예약문자(= ,)."
             echo "   MinIO 에는 아직 아무 자격증명도 만들지 않았다 — 다시 생성할 것:"
             echo "     openssl rand -hex 32"
@@ -292,6 +292,32 @@ services:
         # mc 버전에 따라 policy 하위 명령이 다르다(create/attach vs add/set) — 둘 다 시도한다.
         mc admin policy create local swiftregistry-api /tmp/api-policy.json 2>/dev/null \
           || mc admin policy add local swiftregistry-api /tmp/api-policy.json
+        # 🔴 **기존 계정도 변경 전에 선검사한다.** 폐기 루프는 아래 유저 생성 뒤에 돌기 때문에,
+        # 거기서 처음 문제를 발견하면 이미 **새 자격증명을 만들어 쓰기 정책까지 붙인 상태**다.
+        # 그 시점의 실패는 옛 키와 새 키를 **둘 다 살려둔 채** 끝나고, `api` 는
+        # `minio-init: service_completed_successfully` 에 의존하므로 **스택이 기동조차 못 한다.**
+        # 아무것도 바꾸기 전에 목록을 훑어 같은 기준으로 막는다.
+        mc admin user list local --json > /tmp/pre.json
+        while IFS= read -r line; do
+          case "$$line" in *'"accessKey":"'*) ;; *) continue ;; esac
+          case "$$line" in *'"policyName":"'*) ;; *) continue ;; esac
+          case "$$line" in *'"userStatus":"'*) ;; *) continue ;; esac
+          u=$${line#*'"accessKey":"'};  u=$${u%%'"'*}
+          pl=$${line#*'"policyName":"'}; pl=$${pl%%'"'*}
+          stt=$${line#*'"userStatus":"'}; stt=$${stt%%'"'*}
+          [ "$$pl" = "swiftregistry-api" ] || continue
+          [ "$$stt" = "enabled" ] || continue
+          case "$$u" in
+            *[!A-Za-z0-9_+-]*)
+              echo "🔴 기존 API 계정의 access key 에 처리할 수 없는 문자가 있다 (앞 4자: $$(printf '%.4s' "$$u")...)."
+              echo "   이 상태로 진행하면 새 자격증명을 만든 뒤 폐기에 실패해 **옛 키와 새 키가 둘 다 살아남고**,"
+              echo "   api 가 minio-init 완료에 의존하므로 스택이 기동하지 못한다. 아직 아무것도 바꾸지 않았다."
+              echo "   그 계정을 먼저 정리할 것: mc admin user remove <alias> '<정확한 access key>'"
+              exit 1
+              ;;
+          esac
+        done < /tmp/pre.json
+
         # 🔴 **access key 는 그대로 두고 secret 만 회전하는 경우를 처리한다.** 그 사용자가 이미
         # 있으면 `mc admin user add` 는 실패하는데, `|| true` 로 삼키면 **MinIO 에는 옛 시크릿이
         # 그대로 남고** api 는 새 시크릿으로 인증을 시도해 전부 403 이 된다. 실패도, 로그도 없다.
@@ -354,7 +380,7 @@ services:
           # 이 이미지에는 JSON 디코더가 없으므로 **이스케이프가 나올 수 없는 알파벳만 신뢰**하고,
           # 벗어나면 조용히 넘어가지 않고 폐기 실패로 표시한다(fail closed).
           case "$$user" in
-            *[!A-Za-z0-9_-]*)
+            *[!A-Za-z0-9_+-]*)
               echo "  🔴 이전 계정의 access key 에 예상 밖 문자가 있어 안전하게 식별할 수 없다"
               echo "     (JSON 이스케이프를 셸로 디코드할 수 없다. MinIO 콘솔에서 직접 폐기할 것)"
               revoke_failed=1
