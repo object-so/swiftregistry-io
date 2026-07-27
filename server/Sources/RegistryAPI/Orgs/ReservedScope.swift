@@ -27,6 +27,11 @@ enum ReservedScope {
         "readyz",
     ]
 
+    /// RFC 9457 `type` URI. **클라이언트가 문자열 매칭 없이 이 사유를 구별**할 수 있게 한다 —
+    /// 대시보드가 상태 코드만 보고 "일시적 서버 오류"로 뭉개면, 사용자는 절대 통과할 수 없는
+    /// 입력을 계속 재시도하게 된다(#322 리뷰 지적).
+    static let problemType = "https://swiftregistry.io/problems/reserved-scope"
+
     /// 클레임하려는 스코프가 라우트와 충돌하는지 판정한다.
     ///
     /// 판정은 **정규형**(`Scope.value`)으로 한다. 스코프는 대소문자를 무시하므로 `API` 도 같은

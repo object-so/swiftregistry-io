@@ -7,6 +7,7 @@ import { CodeBlock } from "./CodeBlock";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
+import { PROBLEM_TYPE_RESERVED_SCOPE, isProblemType } from "@/lib/api/problem-types";
 
 export interface NewOrgLabels {
   orgName: string;
@@ -20,6 +21,7 @@ export interface NewOrgLabels {
   errSlug: string;
   errSlugLen: string;
   errConflict: string;
+  errReservedScope: string;
   errServer: string;
   successTitle: string;
   successBody: string;
@@ -84,6 +86,13 @@ export function NewOrgForm({
       }
       // 409(slug/scope 충돌)만 구체적으로 안내하고, 그 외(5xx 등)는 일반 서버 오류로 뭉친다 —
       // 로그인 폼과 동일하게 실제 장애를 사용자 입력 오류로 오인하지 않도록 구분한다(#222 패턴).
+      // 🔴 예약 scope 는 **상태 코드가 아니라 RFC 9457 `type` 으로 구별한다.** 상태만 보고
+      // "일시적 오류"로 뭉개면 사용자는 **절대 통과할 수 없는 입력을 계속 재시도**하게 된다
+      // (#322 리뷰 지적). 그리고 이건 폼 전체가 아니라 **slug 필드**의 문제이므로 거기 붙인다.
+      if (err instanceof ApiError && isProblemType(err.body, PROBLEM_TYPE_RESERVED_SCOPE)) {
+        setErrors({ slug: labels.errReservedScope });
+        return;
+      }
       const message =
         err instanceof ApiError && err.status === 409 ? labels.errConflict : labels.errServer;
       setErrors({ form: message });

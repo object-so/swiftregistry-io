@@ -100,4 +100,14 @@ struct ReservedScopeRouteTests {
         #expect(try Scope("healthz").value == "healthz")
     }
 
+    @Test("발행 경로도 예약 스코프를 막는다 — 대소문자 우회 포함")
+    func publishPathRejectsReservedScope() throws {
+        // 🔴 라우터는 대소문자를 구분하므로 `PUT /API/pkg/1.0.0` 은 정적 `/api` 분기를 타지 않고
+        // `:scope` 로 들어온다. 정규화 뒤에는 같은 이름이므로, 조직 생성 경로만 막으면
+        // **201 을 주면서 Location 은 404 로 라우팅되는** 패키지가 남는다(#322 리뷰 지적).
+        for variant in ["api", "API", "Api"] {
+            #expect(ReservedScope.isReserved(try Scope(variant)), "\(variant) 가 통과하면 발행으로 우회된다")
+        }
+    }
+
 }

@@ -37,7 +37,11 @@
     "terminalLabel": "Terminal — one-command setup",
     "terminalDone": "Resolved dependencies from registry",
     "examplesLabel": "Example public packages",
-    "examples": ["apple.swift-log", "vapor.vapor", "pointfreeco.swift-composable-architecture"],
+    "examples": [
+      "apple.swift-log",
+      "vapor.vapor",
+      "pointfreeco.swift-composable-architecture"
+    ],
     "problemEy": "The problem",
     "problemTitle": "At scale, Git-based SwiftPM dependencies are slow, mutable, and hard to audit",
     "p1t": "Slow resolution",
@@ -174,12 +178,30 @@
     "title": "Registry HTTP API",
     "sub": "The registry implements the SwiftPM registry standard (SE-0292). These are the endpoints SwiftPM and your tools call.",
     "sections": [
-      { "title": "GET /{scope}/{name}", "body": "List a package's releases. (SE-0292 §4.1)" },
-      { "title": "GET /{scope}/{name}/{version}", "body": "Fetch metadata for a specific release. (§4.2)" },
-      { "title": "GET /{scope}/{name}/{version}/Package.swift", "body": "Fetch the package manifest. (§4.3)" },
-      { "title": "GET /{scope}/{name}/{version}.zip", "body": "Download the immutable source archive (Content-Type: application/zip). (§4.4)" },
-      { "title": "GET /identifiers?url={repository-url}", "body": "Look up package identifiers for a source-control URL. (§4.5)" },
-      { "title": "PUT /{scope}/{name}/{version}", "body": "Publish a release by uploading a multipart/form-data body with a source-archive part. Requires a token. (SE-0391)" }
+      {
+        "title": "GET /{scope}/{name}",
+        "body": "List a package's releases. (SE-0292 §4.1)"
+      },
+      {
+        "title": "GET /{scope}/{name}/{version}",
+        "body": "Fetch metadata for a specific release. (§4.2)"
+      },
+      {
+        "title": "GET /{scope}/{name}/{version}/Package.swift",
+        "body": "Fetch the package manifest. (§4.3)"
+      },
+      {
+        "title": "GET /{scope}/{name}/{version}.zip",
+        "body": "Download the immutable source archive (Content-Type: application/zip). (§4.4)"
+      },
+      {
+        "title": "GET /identifiers?url={repository-url}",
+        "body": "Look up package identifiers for a source-control URL. (§4.5)"
+      },
+      {
+        "title": "PUT /{scope}/{name}/{version}",
+        "body": "Publish a release by uploading a multipart/form-data body with a source-archive part. Requires a token. (SE-0391)"
+      }
     ],
     "note": "Responses follow the SE-0292 media types; errors are generally problem+json (RFC 7807). Authenticate direct API calls with an Authorization: Bearer token."
   },
@@ -430,7 +452,8 @@
       "successBody": "You can now publish packages under this scope.",
       "publishHint": "Publish your first package with the CLI:",
       "cancel": "Cancel",
-      "noScopeBody": "No scope was claimed. Claim a scope later to publish packages under that name."
+      "noScopeBody": "No scope was claimed. Claim a scope later to publish packages under that name.",
+      "errReservedScope": "That scope is reserved. It collides with a registry route, so package lookups would not resolve — choose another slug."
     },
     "metrics": {
       "uptime90": "Uptime (90d)",
@@ -650,13 +673,41 @@
     "prodSub": "From private hosting to supply-chain security, manage every stage of package delivery in one place.",
     "prodLearn": "Learn more",
     "modules": [
-      { "title": "Private Swift registry", "desc": "Host private packages in org-scoped namespaces with access control.", "shot": "registry · packages list" },
-      { "title": "Public registry cache", "desc": "Cache public Swift packages as immutable artifacts to accelerate resolves.", "shot": "cache · hit rate 87%" },
-      { "title": "CI acceleration", "desc": "Replace Git clones with artifact downloads to cut resolve time.", "shot": "21.4h saved / mo" },
-      { "title": "Supply-chain security", "desc": "Package signing, checksum verification, secret scanning, and audit logs.", "shot": "signing · audit trail" },
-      { "title": "Binary artifact hosting", "desc": "Distribute XCFrameworks and binary targets reliably.", "shot": "binaryTarget · xcframework" },
-      { "title": "GitHub import & migration", "desc": "Detect repos, register packages, and open migration PRs automatically.", "shot": "import · migration PR bot" },
-      { "title": "Team & enterprise admin", "desc": "Manage large orgs with SSO, RBAC, SCIM, and IP allowlists.", "shot": "sso · rbac · scim" }
+      {
+        "title": "Private Swift registry",
+        "desc": "Host private packages in org-scoped namespaces with access control.",
+        "shot": "registry · packages list"
+      },
+      {
+        "title": "Public registry cache",
+        "desc": "Cache public Swift packages as immutable artifacts to accelerate resolves.",
+        "shot": "cache · hit rate 87%"
+      },
+      {
+        "title": "CI acceleration",
+        "desc": "Replace Git clones with artifact downloads to cut resolve time.",
+        "shot": "21.4h saved / mo"
+      },
+      {
+        "title": "Supply-chain security",
+        "desc": "Package signing, checksum verification, secret scanning, and audit logs.",
+        "shot": "signing · audit trail"
+      },
+      {
+        "title": "Binary artifact hosting",
+        "desc": "Distribute XCFrameworks and binary targets reliably.",
+        "shot": "binaryTarget · xcframework"
+      },
+      {
+        "title": "GitHub import & migration",
+        "desc": "Detect repos, register packages, and open migration PRs automatically.",
+        "shot": "import · migration PR bot"
+      },
+      {
+        "title": "Team & enterprise admin",
+        "desc": "Manage large orgs with SSO, RBAC, SCIM, and IP allowlists.",
+        "shot": "sso · rbac · scim"
+      }
     ]
   },
   "useCases": {
@@ -666,11 +717,41 @@
     "ucFlow": "Workflow",
     "ucImpact": "Impact",
     "cases": [
-      { "title": "Large iOS app with many packages", "plan": "Team", "pain": "Cloning dozens of Git deps is slow to resolve.", "flow": "Switch all deps to registry IDs.", "impact": "60% faster resolves." },
-      { "title": "Mobile platform team with internal modules", "plan": "Business", "pain": "Internal module versioning and delivery is fragmented.", "flow": "Publish and sign modules in a private scope.", "impact": "Consistent versions + audit trail." },
-      { "title": "SDK company distributing private packages", "plan": "Business", "pain": "Hard to deliver SDKs to customers securely.", "flow": "Distribute private packages with token-based access.", "impact": "Per-customer access + usage tracking." },
-      { "title": "Regulated enterprise needing auditability", "plan": "Enterprise", "pain": "Lacks package change history and governance.", "flow": "Enforce immutable releases, signing, audit logs.", "impact": "Compliance + full traceability." },
-      { "title": "CI team reducing resolve time", "plan": "Team", "pain": "CI spends too long cloning dependencies.", "flow": "Download cached artifacts with a CI token.", "impact": "21h+ CI time saved monthly." }
+      {
+        "title": "Large iOS app with many packages",
+        "plan": "Team",
+        "pain": "Cloning dozens of Git deps is slow to resolve.",
+        "flow": "Switch all deps to registry IDs.",
+        "impact": "60% faster resolves."
+      },
+      {
+        "title": "Mobile platform team with internal modules",
+        "plan": "Business",
+        "pain": "Internal module versioning and delivery is fragmented.",
+        "flow": "Publish and sign modules in a private scope.",
+        "impact": "Consistent versions + audit trail."
+      },
+      {
+        "title": "SDK company distributing private packages",
+        "plan": "Business",
+        "pain": "Hard to deliver SDKs to customers securely.",
+        "flow": "Distribute private packages with token-based access.",
+        "impact": "Per-customer access + usage tracking."
+      },
+      {
+        "title": "Regulated enterprise needing auditability",
+        "plan": "Enterprise",
+        "pain": "Lacks package change history and governance.",
+        "flow": "Enforce immutable releases, signing, audit logs.",
+        "impact": "Compliance + full traceability."
+      },
+      {
+        "title": "CI team reducing resolve time",
+        "plan": "Team",
+        "pain": "CI spends too long cloning dependencies.",
+        "flow": "Download cached artifacts with a CI token.",
+        "impact": "21h+ CI time saved monthly."
+      }
     ]
   },
   "trust": {
@@ -681,18 +762,44 @@
     "contactSub": "We provide detailed materials and review support for enterprise security teams.",
     "contactCta": "Contact sales",
     "items": [
-      { "title": "Immutable releases", "desc": "Published versions are immutable and cannot be overwritten." },
-      { "title": "Checksum verification", "desc": "Every artifact is verified with SHA-256." },
-      { "title": "Token-based access control", "desc": "Fine-grained control with scoped, expiring tokens." },
-      { "title": "Package signing", "desc": "Publish-time signing and enforcement — on the roadmap." },
-      { "title": "Audit logs", "desc": "Every publish, token, and permission change is logged." },
-      { "title": "Infrastructure security", "desc": "Isolated object storage on hardened cloud infrastructure." }
+      {
+        "title": "Immutable releases",
+        "desc": "Published versions are immutable and cannot be overwritten."
+      },
+      {
+        "title": "Checksum verification",
+        "desc": "Every artifact is verified with SHA-256."
+      },
+      {
+        "title": "Token-based access control",
+        "desc": "Fine-grained control with scoped, expiring tokens."
+      },
+      {
+        "title": "Package signing",
+        "desc": "Publish-time signing and enforcement — on the roadmap."
+      },
+      {
+        "title": "Audit logs",
+        "desc": "Every publish, token, and permission change is logged."
+      },
+      {
+        "title": "Infrastructure security",
+        "desc": "Isolated object storage on hardened cloud infrastructure."
+      }
     ],
     "badges": [
-      { "label": "SOC 2 Type II" },
-      { "label": "ISO 27001" },
-      { "label": "GDPR" },
-      { "label": "Responsible disclosure" }
+      {
+        "label": "SOC 2 Type II"
+      },
+      {
+        "label": "ISO 27001"
+      },
+      {
+        "label": "GDPR"
+      },
+      {
+        "label": "Responsible disclosure"
+      }
     ]
   },
   "contactSales": {
@@ -724,26 +831,153 @@
     "depNo": "Not included",
     "depCta": "Contact sales",
     "cols": [
-      { "label": "Cloud" },
-      { "label": "Enterprise Cloud" },
-      { "label": "EC PrivateLink" },
-      { "label": "Enterprise Server" },
-      { "label": "Air-gapped" }
+      {
+        "label": "Cloud"
+      },
+      {
+        "label": "Enterprise Cloud"
+      },
+      {
+        "label": "EC PrivateLink"
+      },
+      {
+        "label": "Enterprise Server"
+      },
+      {
+        "label": "Air-gapped"
+      }
     ],
     "rows": [
-      { "label": "Managed by", "cells": ["Swift Registry", "Swift Registry", "Swift Registry", "Customer", "Customer"] },
-      { "label": "Network model", "cells": ["Public", "Isolated", "PrivateLink", "Internal", "Air-gapped"] },
-      { "label": "Data location", "cells": ["Multi-tenant", "Dedicated", "Dedicated", "Your network", "Your network"] },
-      { "label": "Dedicated database", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "Dedicated artifact storage", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "Private endpoint", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "JFrog integration", "cells": ["no", "no", "yes", "yes", "yes"] },
-      { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "SIEM export", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "Offline install", "cells": ["no", "no", "no", "yes", "yes"] },
-      { "label": "Customer-managed keys", "cells": ["no", "no", "yes", "yes", "yes"] },
-      { "label": "Best for", "cells": ["Small teams", "Regulated", "Secure net", "Large org", "Isolated"] },
-      { "label": "Starting price", "cells": ["$0", "Contact", "Contact", "Contact", "Contact"] }
+      {
+        "label": "Managed by",
+        "cells": [
+          "Swift Registry",
+          "Swift Registry",
+          "Swift Registry",
+          "Customer",
+          "Customer"
+        ]
+      },
+      {
+        "label": "Network model",
+        "cells": [
+          "Public",
+          "Isolated",
+          "PrivateLink",
+          "Internal",
+          "Air-gapped"
+        ]
+      },
+      {
+        "label": "Data location",
+        "cells": [
+          "Multi-tenant",
+          "Dedicated",
+          "Dedicated",
+          "Your network",
+          "Your network"
+        ]
+      },
+      {
+        "label": "Dedicated database",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "Dedicated artifact storage",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "Private endpoint",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "JFrog integration",
+        "cells": [
+          "no",
+          "no",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "SSO / SCIM",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "SIEM export",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "Offline install",
+        "cells": [
+          "no",
+          "no",
+          "no",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "Customer-managed keys",
+        "cells": [
+          "no",
+          "no",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "Best for",
+        "cells": [
+          "Small teams",
+          "Regulated",
+          "Secure net",
+          "Large org",
+          "Isolated"
+        ]
+      },
+      {
+        "label": "Starting price",
+        "cells": [
+          "$0",
+          "Contact",
+          "Contact",
+          "Contact",
+          "Contact"
+        ]
+      }
     ]
   },
   "jfrog": {
@@ -751,9 +985,18 @@
     "jfSub": "Swift Registry complements JFrog rather than replacing it. It generates registries.json for your JFrog Swift virtual repo and mirrors.json for internal mirrors.",
     "jfRoadmapNote": "JFrog Artifactory integration is on the roadmap for Enterprise deployments — not yet generally available.",
     "jfDiagram": [
-      { "label": "Xcode / CI", "int": true },
-      { "label": "Setup Assistant", "int": true },
-      { "label": "JFrog Swift virtual repo", "int": true }
+      {
+        "label": "Xcode / CI",
+        "int": true
+      },
+      {
+        "label": "Setup Assistant",
+        "int": true
+      },
+      {
+        "label": "JFrog Swift virtual repo",
+        "int": true
+      }
     ],
     "jfInternalLabel": "Internal",
     "jfLegend": "The lock icon marks nodes inside your internal network.",
