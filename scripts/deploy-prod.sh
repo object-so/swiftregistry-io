@@ -11,18 +11,23 @@
 #
 # 이 스크립트는 `env -i`로 환경을 비운 뒤 프로덕션 파일만 로드해 그 경로를 원천 차단한다.
 #
-# 사용:
-#   sudo ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
-#   sudo ./scripts/deploy-prod.sh up --no-build
-#   sudo ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
-#   sudo ./scripts/deploy-prod.sh config      # 렌더된 설정 확인(시크릿은 마스킹됨)
-#   sudo ./scripts/deploy-prod.sh logs -f caddy
-#   sudo ./scripts/deploy-prod.sh down
+# 사용 (환경 파일이 ~/.config/swiftregistry/prod.env 인 권장 구성 — **sudo 없이**):
+#   ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
+#   ./scripts/deploy-prod.sh up --no-build
+#   ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
+#   ./scripts/deploy-prod.sh config      # 렌더된 설정 확인(시크릿은 마스킹됨)
+#   ./scripts/deploy-prod.sh logs -f caddy
+#   ./scripts/deploy-prod.sh down
 #
 # 환경 파일은 다음 순서로 찾으며 PROD_ENV_FILE 로 직접 지정할 수도 있다:
 #   1) ~/.config/swiftregistry/prod.env   ← 이게 있으면 **sudo 없이** 배포된다(권장)
-#   2) /etc/swiftregistry/prod.env        ← root 소유. 읽으려면 sudo 가 필요하다
+#   2) /etc/swiftregistry/prod.env        ← root 소유. 이 경로를 쓸 때만 `sudo` 를 붙인다
 # 어느 쪽이든 **0600(또는 0400)** 이어야 하고 소유자는 **root 또는 실행 사용자**여야 한다.
+#
+# 🔴 **1) 을 쓰면서 `sudo` 를 붙이지 말 것.** `sudo` 는 보통 `HOME` 을 `/root` 로 바꾸므로 이
+# 스크립트가 `~/.config/...` 를 못 찾아 조용히 2) 로 폴백한다(엉뚱한 파일로 배포된다).
+# `sudo -E` 등으로 `HOME` 이 보존되면 이번엔 소유자 검사가 막는다 — 실행자가 root(0)인데 파일은
+# 일반 사용자 소유이기 때문이다. 어느 쪽이든 **의도한 파일로 배포되지 않는다.**
 #
 # 🔴 다만 이것이 막는 것은 **파일 읽기**까지다. 컨테이너가 뜨면 시크릿은 컨테이너 environment 에
 # 실리고 Docker 소켓 접근 권한이 있는 누구나 `docker inspect` 로 평문을 본다 —
@@ -87,7 +92,13 @@ me_uid="$(id -u)"
 case "$owner_uid" in
 	0 | "$me_uid") ;;
 	\?) die "$PROD_ENV_FILE 소유자를 확인할 수 없다" ;;
-	*) die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다 — root(0) 도 실행 사용자($me_uid) 도 아니다. 제3의 계정이 시크릿을 읽을 수 있다: chown $me_uid $PROD_ENV_FILE" ;;
+	*)
+		# sudo 로 실행하면서 사용자 소유 파일을 가리킨 흔한 오용을 먼저 짚어준다.
+		if [ -n "${SUDO_UID:-}" ] && [ "$owner_uid" = "$SUDO_UID" ]; then
+			die "$PROD_ENV_FILE 는 당신($SUDO_UID) 소유인데 이 스크립트를 sudo(root)로 실행했다. **sudo 없이** 실행할 것 — 이 파일 경로는 sudo 가 필요 없다"
+		fi
+		die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다 — root(0) 도 실행 사용자($me_uid) 도 아니다. 제3의 계정이 시크릿을 읽을 수 있다: chown $me_uid $PROD_ENV_FILE"
+		;;
 esac
 
 # 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
