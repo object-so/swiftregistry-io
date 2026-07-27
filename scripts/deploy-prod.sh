@@ -38,7 +38,11 @@ set -euo pipefail
 
 if [ -n "${PROD_ENV_FILE:-}" ]; then
 	: # 명시 지정 존중
-elif [ -r "${HOME:-/root}/.config/swiftregistry/prod.env" ]; then
+elif [ -e "${HOME:-/root}/.config/swiftregistry/prod.env" ]; then
+	# 🔴 `-r` 이 아니라 `-e` 다. 파일이 **있는데 못 읽는** 경우(실수로 root 소유로 설치했거나 ACL
+	# 이 바뀐 경우) `-r` 이면 조용히 2) 로 폴백하는데, 그러면 **의도한 파일이 아니라 오래된
+	# `/etc/...` 로 배포**되면서 아무 경고도 나오지 않는다. 존재하면 그것을 쓰고, 못 읽으면
+	# 아래에서 이유를 밝히며 멈춘다.
 	PROD_ENV_FILE="${HOME:-/root}/.config/swiftregistry/prod.env"
 else
 	PROD_ENV_FILE=/etc/swiftregistry/prod.env
@@ -68,6 +72,7 @@ case "$COMPOSE_FILE" in
 esac
 [ -f "$COMPOSE_FILE" ] || die "$COMPOSE_FILE 을 찾을 수 없다 (REPO_ROOT=$REPO_ROOT)"
 [ -f "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 없다. .env.prod.example 을 복사해 채울 것"
+[ -r "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 있는데 읽을 수 없다(권한·소유자 확인). 다른 파일로 폴백하지 않는다 — 의도하지 않은 환경으로 배포되는 것을 막기 위해서다"
 
 # 권한 확인 — 시크릿 파일이 느슨하면 배포를 막는다.
 perm="$(stat -c '%a' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%Lp' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
@@ -390,7 +395,7 @@ case "$cmd" in
 				printf '\n  \033[33m!\033[0m \033[1mDB 인증 실패로 보인다 — POSTGRES_PASSWORD 를 바꾼 적이 있나?\033[0m\n' >&2
 				printf '    postgres 이미지는 이 값을 pgdata 초기화 시 **1회만** 쓴다. 이미 초기화된 볼륨에서는\n' >&2
 				printf '    파일만 바꿔도 DB 안의 역할 비밀번호는 그대로다. 회전은 **DB 를 먼저** 바꿔야 한다:\n' >&2
-				printf '      1) sudo %s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
+				printf '      1) %s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
 				printf '      2) 그다음 %s 의 값을 <new> 로 바꾸고 다시 up\n' "$PROD_ENV_FILE" >&2
 				printf '    (자세한 절차는 .env.prod.example 의 POSTGRES_PASSWORD 주석)\n\n' >&2
 			fi
@@ -408,7 +413,7 @@ case "$cmd" in
 		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 
-		log "기동 완료. 스모크 테스트: sudo $0 smoke"
+		log "기동 완료. 스모크 테스트: $0 smoke"
 		;;
 	smoke)
 		# 🔴 스모크를 여기서 돌린다. `env -i` 가 프로덕션 값을 compose 자식 프로세스에만 가두므로,
