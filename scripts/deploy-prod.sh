@@ -73,7 +73,7 @@ esac
 perm="$(stat -c '%a' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%Lp' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
 case "$perm" in
 	600 | 400) ;;
-	*) die "$PROD_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다: sudo chmod 600 $PROD_ENV_FILE" ;;
+	*) die "$PROD_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다: chmod 600 $PROD_ENV_FILE (root 소유 파일이면 sudo 를 붙일 것)" ;;
 esac
 
 # 소유자는 **root 또는 이 스크립트를 실행하는 사용자**여야 한다. 제3의 계정 소유면 그 계정이
