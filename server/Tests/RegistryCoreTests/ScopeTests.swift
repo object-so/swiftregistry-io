@@ -37,4 +37,29 @@ struct ScopeTests {
         #expect(String(data: data, encoding: .utf8) == "\"apple-swift\"")
         #expect(try JSONDecoder().decode(Scope.self, from: data) == scope)
     }
+    @Test("루트 라우트와 겹치는 예약 스코프를 거부한다")
+    func rejectsReservedScopes() throws {
+        // 구문은 전부 유효하다 — 막는 이유가 문법이 아니라 **도달 가능성**임을 드러낸다.
+        for reserved in Scope.reservedNames {
+            #expect(throws: ScopeError.reserved(reserved)) { try Scope(reserved) }
+        }
+    }
+
+    @Test("예약어는 대소문자를 바꿔도 거부한다")
+    func rejectsReservedScopesCaseInsensitively() throws {
+        // 스코프는 대소문자를 무시하므로 `API` 도 같은 라우트와 충돌한다. 정규형으로 판정하지
+        // 않으면 대문자 표기가 검사를 우회해 **같은 결함이 그대로 남는다.**
+        #expect(throws: ScopeError.reserved("api")) { try Scope("API") }
+        #expect(throws: ScopeError.reserved("healthz")) { try Scope("HealthZ") }
+    }
+
+    @Test("예약어를 포함하되 같지는 않은 이름은 허용한다")
+    func allowsNamesContainingReservedWords() throws {
+        // 과잉 차단 대조군. 라우터 충돌은 **세그먼트 전체가 일치**할 때만 일어나므로
+        // `api-tools` 는 막을 이유가 없다.
+        #expect(try Scope("api-tools").value == "api-tools")
+        #expect(try Scope("myapi").value == "myapi")
+        #expect(try Scope("logins").value == "logins")
+    }
+
 }
