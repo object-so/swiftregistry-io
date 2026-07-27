@@ -134,7 +134,7 @@ enum PublishAuthConfigurationError: Error, CustomStringConvertible {
 func configurePublishAuth(_ app: Application) throws {
     try configurePublishAuth(
         app,
-        pepper: Environment.get("TOKEN_HASH_PEPPER").flatMap { $0.isEmpty ? nil : $0 },
+        pepper: try secretEnv("TOKEN_HASH_PEPPER"),
         envToken: Environment.get("PUBLISH_TOKEN").flatMap { $0.isEmpty ? nil : $0 }
     )
 }

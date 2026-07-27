@@ -49,7 +49,12 @@ enum S3Settings {
         let regionName = nonEmptyEnv("S3_REGION") ?? nonEmptyEnv("AWS_REGION") ?? nonEmptyEnv("AWS_DEFAULT_REGION") ?? "us-east-1"
         let region = Region(rawValue: regionName)
 
-        let credentialProvider = try resolveCredentialProvider(accessKey: nonEmptyEnv("S3_ACCESS_KEY_ID"), secretKey: nonEmptyEnv("S3_SECRET_ACCESS_KEY"))
+        // 자격증명은 `*_FILE` 규약을 지원한다(#320) — 컨테이너 env 평문 노출을 줄인다.
+        // 키 ID 와 시크릿은 **쌍**이므로 한쪽만 파일로 받으면 혼란스럽다. 둘 다 지원한다.
+        let credentialProvider = try resolveCredentialProvider(
+            accessKey: try secretEnv("S3_ACCESS_KEY_ID"),
+            secretKey: try secretEnv("S3_SECRET_ACCESS_KEY")
+        )
         var options: AWSServiceConfig.Options = []
         if Environment.get("S3_FORCE_PATH_STYLE") == "false" { options.insert(.s3ForceVirtualHost) }
 
