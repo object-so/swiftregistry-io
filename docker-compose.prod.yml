@@ -213,29 +213,6 @@ services:
           i=$$((i+1)); [ $$i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
           echo "minio 준비 대기 중... ($$i)"; sleep 2
         done
-        # 🔴 **MinIO 를 건드리기 전에** access key 알파벳을 검증한다.
-        # 이 검사가 뒤에 있으면, 유효하지 않은 키로 이미 유저를 만들고 쓰기 정책까지 붙인 다음에야
-        # 중단한다 — 회전 중이었다면 **새 키(무효)와 옛 키가 둘 다 살아 있는 상태**로 남고, env 를
-        # 고친 뒤에는 그 무효 계정이 "파싱 불가한 이전 계정"이 되어 이후 배포가 사람 손 없이는
-        # 복구되지 않는다. 아무것도 바꾸기 전에 멈추는 것이 유일하게 되돌릴 수 있는 지점이다.
-        #
-        # (알파벳을 제한하는 이유는 아래 폐기 루프가 JSON 을 셸 부분문자열로 파싱하기 때문이다.
-        #  이 이미지에는 JSON 디코더가 없어 이스케이프를 풀 수 없다.)
-        # 🔴 **거부 목록이지 허용 목록이 아니다.** 파싱을 깨뜨리는 것은 JSON 이 **이스케이프하는**
-        # 문자뿐이다 — `"`·`\` 와, Go 인코더가 기본으로 HTML 이스케이프하는 `<`·`>`·`&`(`\u003c` 등).
-        # `+`·`/`·`=` 는 JSON 에 그대로 실리므로 안전하고, 문서가 권하는 `openssl rand -base64 32`
-        # 가 바로 그 문자들을 만든다. 허용 목록으로 좁히면 **문서대로 만든 자격증명이 거부**되어
-        # 새 배포와 회전이 통째로 막힌다(회전 중이라면 옛 키가 살아남는다).
-        case "$$S3_ACCESS_KEY_ID" in
-          *'"'*|*'\'*|*'<'*|*'>'*|*'&'*)
-            echo "🔴 S3_ACCESS_KEY_ID 에 JSON 이 이스케이프하는 문자(\" \\ < > &)가 있다."
-            echo "   이 스크립트에는 JSON 디코더가 없어 옛 자격증명 폐기를 보증하지 못한다."
-            echo "   MinIO 에는 아직 아무 자격증명도 만들지 않았다 — 그 문자를 뺀 값으로 재생성할 것:"
-            echo "     openssl rand -hex 32"
-            echo "   (base64 는 쓰지 말 것 — `=` 패딩이 붙는데 MinIO 가 access key 예약문자로 거부한다.)"
-            exit 1
-            ;;
-        esac
         mc mb --ignore-existing "local/$$S3_BUCKET_ARTIFACTS"
         mc mb --ignore-existing "local/$$S3_BUCKET_STATIC"
 
@@ -347,26 +324,23 @@ services:
           # 있다는 이유로 아래 fail-closed 가 걸리면, **이후 모든 배포가 영원히 실패**한다
           # (사람이 MinIO 에서 그 감사 기록을 지워야만 풀린다). 위험이 없는 상태다 — 건너뛴다.
           [ "$$st" = "enabled" ] || continue
-          # 🔴 **JSON 이스케이프를 셸 부분문자열로는 못 푼다.** 값에 `\\` 나 `"` 가 있으면
-          # 위 추출은 **인코딩된 표현**을 돌려준다(실제 `a\\b` → JSON 에서는 `a\\\\b`).
-          # 그러면 현재 키를 옛 키로 오분류하거나, 옛 키를 잘못된 이름으로 disable 하게 된다.
-          # 이 이미지에는 JSON 디코더가 없으므로 **이스케이프가 나올 수 없는 알파벳만 신뢰**하고,
-          # 벗어나면 조용히 넘어가지 않고 폐기 실패로 표시한다(fail closed).
-          case "$$user" in
-            *'"'*|*'\\'*|*'<'*|*'>'*|*'&'*)
-              echo "  🔴 이전 계정의 access key 에 JSON 이스케이프 문자가 있어 안전하게 식별할 수 없다"
-              echo "     (JSON 이스케이프를 셸로 디코드할 수 없다. MinIO 콘솔에서 직접 폐기할 것)"
-              revoke_failed=1
-              continue
-              ;;
-          esac
           [ "$$user" != "$$S3_ACCESS_KEY_ID" ] || continue
           # access key 는 자격증명 식별자다 — 로그에 전체를 남기지 않는다.
           # 🔴 `cut` 은 이 이미지에 **없다**(sh·cat·sleep·tr·printf·mc 뿐). `printf` 의 정밀도
           # 지정자 `%.4s` 로 자른다 — 없는 명령을 쓰면 `not found` 와 함께 접두사가 빈 문자열이
           # 되어, 하필 **실제로 폐기가 일어나는 순간에** 진단이 쓸모없어진다.
           echo "⚠️  이전 API 서비스 계정 발견 — 비활성화한다 (앞 4자: $$(printf '%.4s' "$$user")...)"
-          mc admin user disable local "$$user" || { echo "  🔴 비활성화 실패"; revoke_failed=1; }
+          # 실패를 삼키지 않는다. 여기서 실패하는 대표적 원인 두 가지를 함께 알린다:
+          #   ① 관리 API 일시 오류·권한 문제
+          #   ② access key 에 `"` 나 `\` 가 있어 위 JSON 부분문자열 추출이 망가진 경우
+          #      (이 이미지에는 JSON 디코더가 없다. MinIO 는 그 문자들을 허용하므로 존재는 가능하다.)
+          # 어느 쪽이든 **폐기를 보증하지 못한 것**이므로 배포를 성공으로 끝내지 않는다. 그리고
+          # 망가진 이름은 실재하는 사용자와 일치하지 않으므로 **현재 자격증명이 잘못 끊길 일은 없다.**
+          mc admin user disable local "$$user" \
+            || { revoke_failed=1
+                 echo "  🔴 비활성화 실패 — 관리 API 오류이거나, access key 에 \" · \\ 가 있어 JSON 추출이 망가진 경우다."
+                 echo "     후자라면 이 계정이 남아 있는 한 이후 배포가 계속 막힌다. MinIO 콘솔이나"
+                 echo "     mc 로 그 계정을 직접 폐기할 것: mc admin user remove <alias> '<정확한 access key>'"; }
         done < /tmp/users.json
         if [ "$$revoke_failed" -ne 0 ]; then
           echo "🔴 이전 API 자격증명을 무효화하지 못했다 — 옛 키가 아직 아티팩트 버킷에 쓸 수 있다."
