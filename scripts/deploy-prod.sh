@@ -42,10 +42,27 @@ set -euo pipefail
 die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
 log() { printf '\033[1m%s\033[0m\n' "$1"; }
 
-_user_env="${HOME:-/root}/.config/swiftregistry/prod.env"
-_user_dir="${HOME:-/root}/.config/swiftregistry"
+# 🔴 **`HOME` 이 없을 때 `/root` 로 추정하면 안 된다.** 정리된 환경(systemd 유닛·cron·
+# `env -i` 호출)에서 비-root 계정이 실행하면 ①존재하지도 않고 탐색도 못 하는 `/root/...` 를
+# 보게 되어 아래 조상 검사가 엉뚱한 이유로 중단되고, ②자식 프로세스에 넘기는 `HOME` 도 틀려
+# `~/.docker/config.json` 같은 것을 놓친다. **계정에서 직접 구한다.**
+_home="${HOME:-}"
+if [ -z "$_home" ]; then
+	_home="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+fi
+if [ -z "$_home" ]; then
+	# macOS 에는 getent 가 없다.
+	_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)"
+fi
+
+_user_env="$_home/.config/swiftregistry/prod.env"
+_user_dir="$_home/.config/swiftregistry"
 if [ -n "${PROD_ENV_FILE:-}" ]; then
-	: # 명시 지정 존중
+	: # 명시 지정 존중 — 홈을 못 구해도 여기서는 필요 없다
+elif [ -z "$_home" ]; then
+	# 홈을 확정하지 못했다. `/etc` 로 폴백하면 사용자 파일이 멀쩡히 있어도 **그것을 못 본 채**
+	# 다른 환경으로 배포된다 — 조상 검사와 같은 이유로 여기서도 멈춘다.
+	die "HOME 이 비어 있고 실행 계정($(id -un 2>/dev/null || id -u))의 홈 디렉터리도 확인할 수 없다(getent·dscl 모두 실패). ~/.config/swiftregistry/prod.env 의 존재를 판정할 수 없어 중단한다 — 쓸 파일을 PROD_ENV_FILE 로 명시하면 이 판정을 건너뛴다"
 elif [ -e "$_user_env" ] || [ -L "$_user_env" ]; then
 	# 🔴 `-r` 이 아니라 `-e`(+ `-L`) 다. 파일이 **있는데 못 읽는** 경우(실수로 root 소유로
 	# 설치했거나 ACL 이 바뀐 경우)나 **끊어진 심볼릭 링크**여도 여기서 선택하고, 못 읽으면
@@ -310,7 +327,7 @@ current_docker_endpoint() {
 run_compose() {
 	env -i "${docker_endpoint_env[@]}" \
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
-		HOME="${HOME:-/root}" \
+		HOME="${_home:-/root}" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
@@ -407,7 +424,7 @@ case "$cmd" in
 		[ -n "$guard_id" ] || die "러너 가드가 Docker 데몬에 연결하지 못했다($guard_endpoint). 데몬 상태를 확인할 것"
 		if ! deploy_id="$(env -i "${docker_endpoint_env[@]}" \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
-			HOME="${HOME:-/root}" \
+			HOME="${_home:-/root}" \
 			sh -c 'docker info --format "{{.ID}}"' 2>&1)"; then
 			die "배포 환경(env -i)에서 Docker 데몬에 연결할 수 없다: ${deploy_id}. 데몬에 **닿기 위해** 필요한 변수가 래퍼를 통과하지 못한 것이다(ssh:// 엔드포인트의 SSH_AUTH_SOCK, TLS 인증서 경로 등). 가드는 통과했으므로 이 상태로 진행하면 가드가 검사하지 않은 곳에 배포된다"
 		fi
@@ -519,7 +536,7 @@ case "$cmd" in
 		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
 		env -i \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-			HOME="${HOME:-/root}" \
+			HOME="${_home:-/root}" \
 			"${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
 		;;
 	down)
