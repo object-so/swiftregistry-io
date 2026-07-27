@@ -52,6 +52,7 @@ export default async function NewOrgPage({
             errSlug: c.errSlug,
             errSlugLen: c.errSlugLen,
             errConflict: c.errConflict,
+            errReservedScope: c.errReservedScope,
             errServer: c.errServer,
             successTitle: c.successTitle,
             successBody: c.successBody,

@@ -36,6 +36,7 @@ const orgLabels = {
   errSlug: "잘못된 슬러그",
   errSlugLen: "너무 김",
   errConflict: "이미 사용 중",
+  errReservedScope: "예약된 scope",
   errServer: "서버 오류",
   successTitle: "생성됨",
   successBody: "완료",
@@ -116,6 +117,24 @@ describe("NewOrgForm", () => {
       });
       fill("Acme", "acme");
       await waitFor(() => expect(screen.getByText("이미 사용 중")).toBeInTheDocument());
+    });
+
+    it("예약 scope 문제 유형이면 slug 필드에 전용 안내를 붙인다", async () => {
+      // 🔴 상태 코드가 아니라 RFC 9457 `type` 으로 구별해야 한다. 상태만 보고 "일시적 오류"로
+      // 뭉개면 사용자는 **절대 통과할 수 없는 입력을 계속 재시도**하게 된다(#322 리뷰 지적).
+      postOrgs.mockResolvedValue({
+        error: {
+          type: "https://swiftregistry.io/problems/reserved-scope",
+          title: "Unprocessable Entity",
+          status: 422,
+          detail: "예약된 scope입니다",
+        },
+        response: new Response(null, { status: 422 }),
+      });
+      fill("API Org", "api");
+      await waitFor(() => expect(screen.getByText("예약된 scope")).toBeInTheDocument());
+      // 대조: 일반 서버 오류로 뭉개지지 않았는가 — 이게 이 수정의 핵심이다.
+      expect(screen.queryByText("서버 오류")).not.toBeInTheDocument();
     });
 
     it("5xx면 일반 서버 오류를 보인다", async () => {

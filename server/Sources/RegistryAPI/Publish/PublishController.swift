@@ -149,6 +149,20 @@ struct PublishController: RouteCollection {
         } catch let error as SemanticVersionError {
             throw RegistryAbort(.badRequest(detail: error.description, instance: req.url.path))
         }
+        // 🔴 **예약 스코프는 여기서 막는다 — 오브젝트 스토어 쓰기보다 앞이다.**
+        // 라우터는 대소문자를 구분하므로 `PUT /API/pkg/1.0.0` 은 정적 `/api` 분기를 타지 않고
+        // `:scope` 로 들어온다. 그대로 두면 정규화된 `api` 로 **201 을 주면서 Location 은 404 로
+        // 라우팅되는** 패키지와 아티팩트가 남는다(#322 리뷰 지적). 조직 생성 경로만 막아서는
+        // 부족하고, **스코프를 만드는 모든 경로**에서 막아야 한다.
+        guard !ReservedScope.isReserved(scope) else {
+            var problem = RegistryProblem.badRequest(
+                detail: "예약된 scope입니다: '\(scope.value)' 는 레지스트리 루트 경로와 겹쳐 조회가 라우팅되지 않습니다.",
+                instance: req.url.path
+            )
+            problem.type = ReservedScope.problemType
+            throw RegistryAbort(problem)
+        }
+
         // 경로 버전은 **precedence 정규형**이어야 한다. build 메타데이터(예: `1.0.0+ios`)는 precedence에서
         // 무시되어 `1.0.0`으로 저장·Location되므로(요청 경로와 불일치 → 모호) 거부한다. Release도 정규형만
         // 저장하므로(유니크/해석 일관성) 이 거부가 경로↔저장 동치를 보장한다.

@@ -17,8 +17,14 @@ struct FluentOrgStore: OrgManaging {
         // Sendable한 String 값만 캡처하고(클로저 동시성), 트랜잭션 내부에서 Scope를 재구성한다.
         let scopeValueToClaim: String?
         if claimScope {
-            do { scopeValueToClaim = try Scope(organization.slug).value }
+            let scope: Scope
+            do { scope = try Scope(organization.slug) }
             catch { throw OrgStoreError.invalidSlug }
+            // 🔴 구문은 유효하지만 **이 서버의 루트 라우트와 겹치는** 이름은 여기서 막는다(#322).
+            // `invalidSlug` 로 뭉개면 "slug 형식이 올바르지 않다"고만 안내되어, 사용자는 형식을
+            // 아무리 고쳐도 통과하지 못하면서 이유를 알 수 없다 — 전용 오류로 구분한다.
+            guard !ReservedScope.isReserved(scope) else { throw OrgStoreError.reservedScope }
+            scopeValueToClaim = scope.value
         } else {
             scopeValueToClaim = nil
         }

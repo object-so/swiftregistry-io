@@ -595,4 +595,31 @@ final class FluentOrgStoreTests: XCTestCase {
             try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
         }
     }
+    /// #322 — 예약 스코프는 `invalidSlug` 가 아니라 **전용 오류**로 거부되어야 한다.
+    ///
+    /// `invalidSlug` 로 뭉개면 "slug 형식이 올바르지 않다"고만 안내되어, 사용자는 형식을 아무리
+    /// 고쳐도 통과하지 못하면서 이유를 알 수 없다. 그리고 **DB 를 건드리기 전에** 거부해야 한다 —
+    /// 조직만 만들어지고 스코프는 못 잡는 어중간한 상태가 남으면 안 된다.
+    func testClaimingReservedScopeFailsWithDedicatedErrorAndCreatesNothing() async throws {
+        try await withDB { app in
+            let db = app.db
+            let store = FluentOrgStore(database: db)
+            let userID = try await self.seedUser(app, "reserved-scope@example.com")
+
+            let before = try await Organization.query(on: db).count()
+            do {
+                _ = try await store.createOrg(name: "API Org", slug: "api", ownerUserID: userID, claimScope: true)
+                XCTFail("예약 스코프 'api' 클레임이 성공했다")
+            } catch let error as OrgStoreError {
+                XCTAssertEqual(error, .reservedScope, "invalidSlug 로 뭉개면 사용자가 이유를 알 수 없다")
+            }
+            let after = try await Organization.query(on: db).count()
+            XCTAssertEqual(after, before, "거부됐는데 조직이 만들어졌다 — DB 를 건드리기 전에 막아야 한다")
+
+            // 대조군: 예약어가 아니면 같은 경로가 정상 동작한다(과잉 차단이 아님).
+            let ok = try await store.createOrg(name: "Api Tools", slug: "api-tools", ownerUserID: userID, claimScope: true)
+            XCTAssertEqual(ok.claimedScope, "api-tools")
+        }
+    }
+
 }

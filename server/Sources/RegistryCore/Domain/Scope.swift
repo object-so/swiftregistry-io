@@ -9,6 +9,11 @@ public struct Scope: Hashable, Sendable, Codable, Comparable, CustomStringConver
 
     /// 임의 표기를 검증·정규화해 스코프를 만든다.
     /// - Throws: 규칙 위반 시 ``ScopeError/invalid(_:)``.
+    ///
+    /// 🔴 **이 타입은 SE-0292 프로토콜 구문만 본다.** 특정 서버의 라우트 사정(예약어)은 여기 넣지
+    /// 않는다 — `RegistriesConfiguration`·`MirrorMapFile` 등이 **다른 레지스트리의 설정**을 파싱할
+    /// 때도 이 타입을 쓰므로, 우리 라우트 때문에 남의 유효한 스코프가 거부되면 안 된다.
+    /// 이 서버의 예약 규칙은 스코프를 **클레임하는 지점**(`ReservedScope`)에서만 강제한다.
     public init(_ raw: String) throws {
         // ASCII 검증을 **소문자화 이전**에 수행한다. 유니코드 케이스 폴딩은 비-ASCII 문자를
         // ASCII로 매핑할 수 있어(예: Kelvin 기호 `K`(U+212A) → `k`), 소문자화 후 검증하면

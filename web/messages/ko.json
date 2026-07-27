@@ -37,7 +37,11 @@
     "terminalLabel": "터미널 — 명령 한 줄로 설정",
     "terminalDone": "레지스트리에서 의존성을 해석했습니다",
     "examplesLabel": "공개 패키지 예시",
-    "examples": ["apple.swift-log", "vapor.vapor", "pointfreeco.swift-composable-architecture"],
+    "examples": [
+      "apple.swift-log",
+      "vapor.vapor",
+      "pointfreeco.swift-composable-architecture"
+    ],
     "problemEy": "문제",
     "problemTitle": "대규모에서 Git 기반 SwiftPM 의존성은 느리고, 가변적이며, 감사하기 어렵습니다",
     "p1t": "느린 해석",
@@ -174,12 +178,30 @@
     "title": "레지스트리 HTTP API",
     "sub": "레지스트리는 SwiftPM 레지스트리 표준(SE-0292)을 구현합니다. SwiftPM과 도구가 호출하는 엔드포인트입니다.",
     "sections": [
-      { "title": "GET /{scope}/{name}", "body": "패키지의 릴리스 목록. (SE-0292 §4.1)" },
-      { "title": "GET /{scope}/{name}/{version}", "body": "특정 릴리스의 메타데이터. (§4.2)" },
-      { "title": "GET /{scope}/{name}/{version}/Package.swift", "body": "패키지 매니페스트. (§4.3)" },
-      { "title": "GET /{scope}/{name}/{version}.zip", "body": "불변 소스 아카이브 다운로드(Content-Type: application/zip). (§4.4)" },
-      { "title": "GET /identifiers?url={repository-url}", "body": "소스 컨트롤 URL로 패키지 식별자 역조회. (§4.5)" },
-      { "title": "PUT /{scope}/{name}/{version}", "body": "multipart/form-data 본문에 source-archive 파트를 담아 릴리스를 게시. 토큰 필요. (SE-0391)" }
+      {
+        "title": "GET /{scope}/{name}",
+        "body": "패키지의 릴리스 목록. (SE-0292 §4.1)"
+      },
+      {
+        "title": "GET /{scope}/{name}/{version}",
+        "body": "특정 릴리스의 메타데이터. (§4.2)"
+      },
+      {
+        "title": "GET /{scope}/{name}/{version}/Package.swift",
+        "body": "패키지 매니페스트. (§4.3)"
+      },
+      {
+        "title": "GET /{scope}/{name}/{version}.zip",
+        "body": "불변 소스 아카이브 다운로드(Content-Type: application/zip). (§4.4)"
+      },
+      {
+        "title": "GET /identifiers?url={repository-url}",
+        "body": "소스 컨트롤 URL로 패키지 식별자 역조회. (§4.5)"
+      },
+      {
+        "title": "PUT /{scope}/{name}/{version}",
+        "body": "multipart/form-data 본문에 source-archive 파트를 담아 릴리스를 게시. 토큰 필요. (SE-0391)"
+      }
     ],
     "note": "응답은 SE-0292 미디어 타입을 따르고, 오류는 대체로 problem+json(RFC 7807)입니다. API를 직접 호출할 때는 Authorization: Bearer 토큰으로 인증하세요."
   },
@@ -430,7 +452,8 @@
       "successBody": "이제 이 scope로 패키지를 발행할 수 있습니다.",
       "publishHint": "CLI로 첫 패키지를 발행하세요:",
       "cancel": "취소",
-      "noScopeBody": "scope를 점유하지 않았습니다. 나중에 scope를 점유하면 그 이름으로 패키지를 발행할 수 있습니다."
+      "noScopeBody": "scope를 점유하지 않았습니다. 나중에 scope를 점유하면 그 이름으로 패키지를 발행할 수 있습니다.",
+      "errReservedScope": "예약된 scope입니다. 레지스트리 경로와 겹쳐 패키지 조회가 되지 않으니 다른 슬러그를 쓰세요."
     },
     "metrics": {
       "uptime90": "가동률 (90일)",
@@ -650,13 +673,41 @@
     "prodSub": "비공개 호스팅부터 공급망 보안까지, 패키지 전달의 모든 단계를 한 곳에서 관리합니다.",
     "prodLearn": "자세히",
     "modules": [
-      { "title": "비공개 Swift 레지스트리", "desc": "조직 전용 스코프에 비공개 패키지를 호스팅하고 접근을 제어합니다.", "shot": "registry · packages list" },
-      { "title": "공개 레지스트리 캐시", "desc": "공개 Swift 패키지를 불변 아티팩트로 캐싱해 resolve를 가속합니다.", "shot": "cache · hit rate 87%" },
-      { "title": "CI 가속", "desc": "Git clone을 아티팩트 다운로드로 대체해 의존성 해석 시간을 단축합니다.", "shot": "21.4h saved / mo" },
-      { "title": "공급망 보안", "desc": "패키지 서명, 체크섬 검증, 시크릿 스캔, 감사 로그를 제공합니다.", "shot": "signing · audit trail" },
-      { "title": "바이너리 아티팩트 호스팅", "desc": "XCFramework와 바이너리 타깃을 안정적으로 배포합니다.", "shot": "binaryTarget · xcframework" },
-      { "title": "GitHub 가져오기 및 마이그레이션", "desc": "저장소를 감지해 패키지를 등록하고 마이그레이션 PR을 자동 생성합니다.", "shot": "import · migration PR bot" },
-      { "title": "팀 및 엔터프라이즈 관리", "desc": "SSO, RBAC, SCIM, IP 허용 목록으로 대규모 조직을 관리합니다.", "shot": "sso · rbac · scim" }
+      {
+        "title": "비공개 Swift 레지스트리",
+        "desc": "조직 전용 스코프에 비공개 패키지를 호스팅하고 접근을 제어합니다.",
+        "shot": "registry · packages list"
+      },
+      {
+        "title": "공개 레지스트리 캐시",
+        "desc": "공개 Swift 패키지를 불변 아티팩트로 캐싱해 resolve를 가속합니다.",
+        "shot": "cache · hit rate 87%"
+      },
+      {
+        "title": "CI 가속",
+        "desc": "Git clone을 아티팩트 다운로드로 대체해 의존성 해석 시간을 단축합니다.",
+        "shot": "21.4h saved / mo"
+      },
+      {
+        "title": "공급망 보안",
+        "desc": "패키지 서명, 체크섬 검증, 시크릿 스캔, 감사 로그를 제공합니다.",
+        "shot": "signing · audit trail"
+      },
+      {
+        "title": "바이너리 아티팩트 호스팅",
+        "desc": "XCFramework와 바이너리 타깃을 안정적으로 배포합니다.",
+        "shot": "binaryTarget · xcframework"
+      },
+      {
+        "title": "GitHub 가져오기 및 마이그레이션",
+        "desc": "저장소를 감지해 패키지를 등록하고 마이그레이션 PR을 자동 생성합니다.",
+        "shot": "import · migration PR bot"
+      },
+      {
+        "title": "팀 및 엔터프라이즈 관리",
+        "desc": "SSO, RBAC, SCIM, IP 허용 목록으로 대규모 조직을 관리합니다.",
+        "shot": "sso · rbac · scim"
+      }
     ]
   },
   "useCases": {
@@ -666,11 +717,41 @@
     "ucFlow": "워크플로",
     "ucImpact": "비즈니스 효과",
     "cases": [
-      { "title": "Swift 패키지가 많은 대형 iOS 앱", "plan": "Team", "pain": "수십 개 Git 의존성의 clone resolve가 느립니다.", "flow": "모든 의존성을 레지스트리 ID로 전환합니다.", "impact": "resolve 시간 60% 단축." },
-      { "title": "내부 모듈을 관리하는 모바일 플랫폼 팀", "plan": "Business", "pain": "내부 모듈 버전 관리와 배포가 파편화되어 있습니다.", "flow": "비공개 스코프에 모듈을 게시하고 서명합니다.", "impact": "일관된 버전과 감사 추적 확보." },
-      { "title": "비공개 패키지를 배포하는 SDK 회사", "plan": "Business", "pain": "고객에게 SDK를 안전하게 전달하기 어렵습니다.", "flow": "토큰 기반 접근 제어로 비공개 패키지를 배포합니다.", "impact": "고객별 접근 제어 및 사용량 추적." },
-      { "title": "감사 가능성이 필요한 규제 기업", "plan": "Enterprise", "pain": "패키지 변경 이력과 거버넌스가 부족합니다.", "flow": "불변 릴리스, 서명 강제, 감사 로그를 적용합니다.", "impact": "규정 준수와 완전한 추적성." },
-      { "title": "resolve 시간을 줄이려는 CI 팀", "plan": "Team", "pain": "CI 파이프라인이 의존성 clone에 많은 시간을 씁니다.", "flow": "CI 토큰으로 캐시된 아티팩트를 다운로드합니다.", "impact": "월 21시간 이상 CI 시간 절약." }
+      {
+        "title": "Swift 패키지가 많은 대형 iOS 앱",
+        "plan": "Team",
+        "pain": "수십 개 Git 의존성의 clone resolve가 느립니다.",
+        "flow": "모든 의존성을 레지스트리 ID로 전환합니다.",
+        "impact": "resolve 시간 60% 단축."
+      },
+      {
+        "title": "내부 모듈을 관리하는 모바일 플랫폼 팀",
+        "plan": "Business",
+        "pain": "내부 모듈 버전 관리와 배포가 파편화되어 있습니다.",
+        "flow": "비공개 스코프에 모듈을 게시하고 서명합니다.",
+        "impact": "일관된 버전과 감사 추적 확보."
+      },
+      {
+        "title": "비공개 패키지를 배포하는 SDK 회사",
+        "plan": "Business",
+        "pain": "고객에게 SDK를 안전하게 전달하기 어렵습니다.",
+        "flow": "토큰 기반 접근 제어로 비공개 패키지를 배포합니다.",
+        "impact": "고객별 접근 제어 및 사용량 추적."
+      },
+      {
+        "title": "감사 가능성이 필요한 규제 기업",
+        "plan": "Enterprise",
+        "pain": "패키지 변경 이력과 거버넌스가 부족합니다.",
+        "flow": "불변 릴리스, 서명 강제, 감사 로그를 적용합니다.",
+        "impact": "규정 준수와 완전한 추적성."
+      },
+      {
+        "title": "resolve 시간을 줄이려는 CI 팀",
+        "plan": "Team",
+        "pain": "CI 파이프라인이 의존성 clone에 많은 시간을 씁니다.",
+        "flow": "CI 토큰으로 캐시된 아티팩트를 다운로드합니다.",
+        "impact": "월 21시간 이상 CI 시간 절약."
+      }
     ]
   },
   "trust": {
@@ -681,18 +762,44 @@
     "contactSub": "엔터프라이즈 보안 팀을 위한 상세 자료와 검토 지원을 제공합니다.",
     "contactCta": "영업팀 문의",
     "items": [
-      { "title": "불변 릴리스", "desc": "발행된 버전은 불변이며 덮어쓸 수 없습니다." },
-      { "title": "체크섬 검증", "desc": "모든 아티팩트는 SHA-256으로 검증됩니다." },
-      { "title": "토큰 기반 접근 제어", "desc": "범위와 만료가 지정된 토큰으로 세밀하게 제어합니다." },
-      { "title": "패키지 서명", "desc": "발행 시 서명·강제는 로드맵입니다." },
-      { "title": "감사 로그", "desc": "모든 게시, 토큰, 권한 변경이 기록됩니다." },
-      { "title": "인프라 보안", "desc": "격리된 객체 저장소와 강화된 클라우드 인프라." }
+      {
+        "title": "불변 릴리스",
+        "desc": "발행된 버전은 불변이며 덮어쓸 수 없습니다."
+      },
+      {
+        "title": "체크섬 검증",
+        "desc": "모든 아티팩트는 SHA-256으로 검증됩니다."
+      },
+      {
+        "title": "토큰 기반 접근 제어",
+        "desc": "범위와 만료가 지정된 토큰으로 세밀하게 제어합니다."
+      },
+      {
+        "title": "패키지 서명",
+        "desc": "발행 시 서명·강제는 로드맵입니다."
+      },
+      {
+        "title": "감사 로그",
+        "desc": "모든 게시, 토큰, 권한 변경이 기록됩니다."
+      },
+      {
+        "title": "인프라 보안",
+        "desc": "격리된 객체 저장소와 강화된 클라우드 인프라."
+      }
     ],
     "badges": [
-      { "label": "SOC 2 Type II" },
-      { "label": "ISO 27001" },
-      { "label": "GDPR" },
-      { "label": "책임 있는 공개" }
+      {
+        "label": "SOC 2 Type II"
+      },
+      {
+        "label": "ISO 27001"
+      },
+      {
+        "label": "GDPR"
+      },
+      {
+        "label": "책임 있는 공개"
+      }
     ]
   },
   "contactSales": {
@@ -724,26 +831,153 @@
     "depNo": "미포함",
     "depCta": "영업팀에 문의하기",
     "cols": [
-      { "label": "Cloud" },
-      { "label": "Enterprise Cloud" },
-      { "label": "EC PrivateLink" },
-      { "label": "Enterprise Server" },
-      { "label": "Air-gapped" }
+      {
+        "label": "Cloud"
+      },
+      {
+        "label": "Enterprise Cloud"
+      },
+      {
+        "label": "EC PrivateLink"
+      },
+      {
+        "label": "Enterprise Server"
+      },
+      {
+        "label": "Air-gapped"
+      }
     ],
     "rows": [
-      { "label": "관리 주체", "cells": ["Swift Registry", "Swift Registry", "Swift Registry", "고객", "고객"] },
-      { "label": "네트워크 모델", "cells": ["공용", "격리 테넌트", "PrivateLink", "내부망", "에어갭"] },
-      { "label": "데이터 위치", "cells": ["멀티테넌트", "전용 리전", "전용 리전", "고객 네트워크", "고객 네트워크"] },
-      { "label": "전용 데이터베이스", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "전용 아티팩트 저장소", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "프라이빗 엔드포인트", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "JFrog 연동", "cells": ["no", "no", "yes", "yes", "yes"] },
-      { "label": "SSO / SCIM", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "SIEM 내보내기", "cells": ["no", "yes", "yes", "yes", "yes"] },
-      { "label": "오프라인 설치", "cells": ["no", "no", "no", "yes", "yes"] },
-      { "label": "고객 관리형 키", "cells": ["no", "no", "yes", "yes", "yes"] },
-      { "label": "적합 대상", "cells": ["소규모 팀", "규제 기업", "보안망", "대기업", "격리 환경"] },
-      { "label": "시작 가격", "cells": ["$0", "문의", "문의", "문의", "문의"] }
+      {
+        "label": "관리 주체",
+        "cells": [
+          "Swift Registry",
+          "Swift Registry",
+          "Swift Registry",
+          "고객",
+          "고객"
+        ]
+      },
+      {
+        "label": "네트워크 모델",
+        "cells": [
+          "공용",
+          "격리 테넌트",
+          "PrivateLink",
+          "내부망",
+          "에어갭"
+        ]
+      },
+      {
+        "label": "데이터 위치",
+        "cells": [
+          "멀티테넌트",
+          "전용 리전",
+          "전용 리전",
+          "고객 네트워크",
+          "고객 네트워크"
+        ]
+      },
+      {
+        "label": "전용 데이터베이스",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "전용 아티팩트 저장소",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "프라이빗 엔드포인트",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "JFrog 연동",
+        "cells": [
+          "no",
+          "no",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "SSO / SCIM",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "SIEM 내보내기",
+        "cells": [
+          "no",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "오프라인 설치",
+        "cells": [
+          "no",
+          "no",
+          "no",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "고객 관리형 키",
+        "cells": [
+          "no",
+          "no",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "label": "적합 대상",
+        "cells": [
+          "소규모 팀",
+          "규제 기업",
+          "보안망",
+          "대기업",
+          "격리 환경"
+        ]
+      },
+      {
+        "label": "시작 가격",
+        "cells": [
+          "$0",
+          "문의",
+          "문의",
+          "문의",
+          "문의"
+        ]
+      }
     ]
   },
   "jfrog": {
@@ -751,9 +985,18 @@
     "jfSub": "Swift Registry는 JFrog를 대체하지 않고 보완합니다. JFrog Swift 가상 저장소를 향한 registries.json과 내부 미러를 향한 mirrors.json을 생성합니다.",
     "jfRoadmapNote": "JFrog Artifactory 통합은 Enterprise 배포 로드맵에 있는 기능으로, 아직 정식 제공되지 않습니다.",
     "jfDiagram": [
-      { "label": "Xcode / CI", "int": true },
-      { "label": "Setup Assistant", "int": true },
-      { "label": "JFrog Swift 가상 저장소", "int": true }
+      {
+        "label": "Xcode / CI",
+        "int": true
+      },
+      {
+        "label": "Setup Assistant",
+        "int": true
+      },
+      {
+        "label": "JFrog Swift 가상 저장소",
+        "int": true
+      }
     ],
     "jfInternalLabel": "내부",
     "jfLegend": "잠금 아이콘은 내부 네트워크 안의 노드를 나타냅니다.",
