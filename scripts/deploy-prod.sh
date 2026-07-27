@@ -19,8 +19,10 @@
 #   sudo ./scripts/deploy-prod.sh logs -f caddy
 #   sudo ./scripts/deploy-prod.sh down
 #
-# 환경 파일 기본 경로는 /etc/swiftregistry/prod.env 이며 PROD_ENV_FILE 로 바꿀 수 있다.
-# 그 파일은 root:root 0600 이어야 한다.
+# 환경 파일은 다음 순서로 찾으며 PROD_ENV_FILE 로 직접 지정할 수도 있다:
+#   1) ~/.config/swiftregistry/prod.env   ← 이게 있으면 **sudo 없이** 배포된다(권장)
+#   2) /etc/swiftregistry/prod.env        ← root 소유. 읽으려면 sudo 가 필요하다
+# 어느 쪽이든 **0600(또는 0400)** 이어야 하고 소유자는 **root 또는 실행 사용자**여야 한다.
 #
 # 🔴 다만 이것이 막는 것은 **파일 읽기**까지다. 컨테이너가 뜨면 시크릿은 컨테이너 environment 에
 # 실리고 Docker 소켓 접근 권한이 있는 누구나 `docker inspect` 로 평문을 본다 —
@@ -29,7 +31,13 @@
 
 set -euo pipefail
 
-PROD_ENV_FILE="${PROD_ENV_FILE:-/etc/swiftregistry/prod.env}"
+if [ -n "${PROD_ENV_FILE:-}" ]; then
+	: # 명시 지정 존중
+elif [ -r "${HOME:-/root}/.config/swiftregistry/prod.env" ]; then
+	PROD_ENV_FILE="${HOME:-/root}/.config/swiftregistry/prod.env"
+else
+	PROD_ENV_FILE=/etc/swiftregistry/prod.env
+fi
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -63,11 +71,24 @@ case "$perm" in
 	*) die "$PROD_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다: sudo chmod 600 $PROD_ENV_FILE" ;;
 esac
 
-# 🔴 권한만으로는 부족하다. 0600이어도 **소유자가 배포·러너 계정이면** 그 계정이 DB·MinIO·토큰
-# pepper·JWT·세션 시크릿을 전부 읽고 고칠 수 있다 — "러너는 읽을 수 없다"는 이 파일의 주장이
-# 거짓이 된다. 소유자가 root(uid 0)인지까지 확인한다.
+# 소유자는 **root 또는 이 스크립트를 실행하는 사용자**여야 한다. 제3의 계정 소유면 그 계정이
+# 시크릿을 읽고 고칠 수 있으므로 거부한다.
+#
+# 🔴 **이전 판은 root 소유만 허용했는데, 그 검사는 실제로 아무것도 지키지 못했다.**
+# 배포 사용자는 `docker` 그룹에 속해야 compose 를 돌릴 수 있고, **docker 그룹은 root 등가**다 —
+# `docker run -v /:/host` 한 줄로 root 소유 0600 파일을 그대로 읽는다. 즉 "root 소유라서 배포
+# 계정이 못 읽는다"는 전제가 성립하지 않았고, 남는 것은 **매 배포마다 sudo 를 요구하는 불편뿐**
+# 이었다("변경 시마다 배포"를 자동화할 수 없게 만든다).
+#
+# 실제 노출은 파일 소유권이 아니라 **컨테이너 environment 평문**이다(위 헤더 참고). 그것을 닫는
+# 것은 `*_FILE` 시크릿 규약이며 별도 이슈로 추적한다 — 소유권 검사로는 못 닫는다.
 owner_uid="$(stat -c '%u' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%u' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
-[ "$owner_uid" = "0" ] || die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다. root(0) 여야 한다: sudo chown root:root $PROD_ENV_FILE"
+me_uid="$(id -u)"
+case "$owner_uid" in
+	0 | "$me_uid") ;;
+	\?) die "$PROD_ENV_FILE 소유자를 확인할 수 없다" ;;
+	*) die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다 — root(0) 도 실행 사용자($me_uid) 도 아니다. 제3의 계정이 시크릿을 읽을 수 있다: chown $me_uid $PROD_ENV_FILE" ;;
+esac
 
 # 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
 if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
@@ -148,6 +169,14 @@ cmd="${1:-}"
 [ -n "$cmd" ] || die "명령이 필요하다: up | smoke | down | config | logs | ps | pull"
 shift || true
 
+# 🔴 **direnv 를 쓰는 저장소에서 특히 중요하다.** `direnv allow` 를 하면 `.envrc` 가
+# `DATABASE_URL`·`S3_ENDPOINT`·`COMPOSE_PROJECT_NAME` 같은 **개발값을 셸에 export** 하고,
+# compose 의 값 우선순위는 **셸 env > `--env-file`** 이라 그 개발값이 프로덕션 값을 조용히
+# 덮어쓴다. (실제로 이 저장소에서 그 함정에 걸린 적이 있다 — 래퍼를 거치지 않고 `docker compose`
+# 를 직접 부르면 그렇게 된다.) 아래 `env -i` 가 그 경로를 막는다.
+# 검증: 셸에 `POSTGRES_PASSWORD`·`COMPOSE_PROJECT_NAME` 을 오염시킨 뒤 `config` 를 렌더해
+# 오염값이 나타나지 않음을 확인했다.
+#
 # 🔴 핵심: `env -i` 로 환경을 완전히 비우고 시작한다. 이렇게 하면 `.envrc`/셸이 export한
 # 개발값(`S3_ACCESS_KEY_ID`, `TOKEN_HASH_PEPPER`, `COMPOSE_PROJECT_NAME` 등)이 끼어들 여지가
 # 없고, compose는 `--env-file`만 보게 된다.

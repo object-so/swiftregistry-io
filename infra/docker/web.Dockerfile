@@ -3,7 +3,7 @@
 # packageManager(pnpm@9.15.4)는 corepack이 자동 사용한다.
 
 # 🔴 베이스도 다이제스트로 핀한다(위 server.Dockerfile 과 같은 이유).
-FROM node:20-slim@sha256:3d0f05455dea2c82e2f76e7e2543964c30f6b7d673fc1a83286736d44fe4c41c AS build
+FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS build
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /app
@@ -36,7 +36,7 @@ ENV ALLOW_SINGLE_HOST_DEV=$ALLOW_SINGLE_HOST_DEV
 RUN test -n "$API_INTERNAL_URL" || { echo "ERROR: API_INTERNAL_URL build arg가 필요합니다 — next.config.ts의 rewrites()가 빌드 시점에 이 값을 읽습니다(docker-compose.yml build.args 참고)." >&2; exit 1; }
 RUN pnpm run build
 
-FROM node:20-slim@sha256:3d0f05455dea2c82e2f76e7e2543964c30f6b7d673fc1a83286736d44fe4c41c AS runtime
+FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS runtime
 ENV NODE_ENV=production
 # standalone server.js 는 이 두 env로 바인딩한다. 컨테이너 외부 노출을 위해 0.0.0.0.
 ENV PORT=3000
