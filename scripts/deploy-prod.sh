@@ -52,11 +52,19 @@ elif [ -e "$_user_env" ] || [ -L "$_user_env" ]; then
 	# 아래에서 이유를 밝히며 멈춘다. `-r` 이면 그런 상황에서 조용히 2) 로 폴백하는데, 그러면
 	# **의도한 파일이 아니라 오래된 `/etc/...` 로 배포**되면서 아무 경고도 나오지 않는다.
 	PROD_ENV_FILE="$_user_env"
-elif [ -d "$_user_dir" ] && [ ! -x "$_user_dir" ]; then
-	# 🔴 **판정 불가는 "없음"이 아니다.** 디렉터리에 탐색(x) 권한이 없으면 `-e` 가 파일이 있어도
-	# false 를 돌려준다 — 그대로 폴백하면 역시 조용히 다른 환경으로 배포된다. 모르면 멈춘다.
-	die "$_user_dir 를 탐색할 수 없어 $_user_env 의 존재를 판정할 수 없다. 폴백하면 의도하지 않은 환경으로 배포될 수 있으므로 중단한다: chmod u+x $_user_dir"
 else
+	# 🔴 **판정 불가는 "없음"이 아니다.** 경로 위 디렉터리에 탐색(x) 권한이 없으면 파일이 있어도
+	# `-e` 가 false 를 돌려준다 — 그대로 폴백하면 조용히 다른 환경으로 배포된다. 모르면 멈춘다.
+	#
+	# 바로 위 디렉터리만 보면 부족하다. 조상이 막혀 있으면 `$_user_dir` 자체에 `-d` 가 false 라
+	# 검사를 그냥 통과해 버린다(예: `~/.config` 에 x 가 없는 경우). **루트까지 거슬러 올라간다.**
+	_p="$_user_dir"
+	while [ "$_p" != "/" ] && [ "$_p" != "." ] && [ -n "$_p" ]; do
+		if [ -d "$_p" ] && [ ! -x "$_p" ]; then
+			die "$_p 를 탐색할 수 없어 $_user_env 의 존재를 판정할 수 없다. 폴백하면 의도하지 않은 환경으로 배포될 수 있으므로 중단한다: chmod u+x $_p"
+		fi
+		_p="$(dirname "$_p")"
+	done
 	PROD_ENV_FILE=/etc/swiftregistry/prod.env
 fi
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
@@ -407,7 +415,8 @@ case "$cmd" in
 				printf '\n  \033[33m!\033[0m \033[1mDB 인증 실패로 보인다 — POSTGRES_PASSWORD 를 바꾼 적이 있나?\033[0m\n' >&2
 				printf '    postgres 이미지는 이 값을 pgdata 초기화 시 **1회만** 쓴다. 이미 초기화된 볼륨에서는\n' >&2
 				printf '    파일만 바꿔도 DB 안의 역할 비밀번호는 그대로다. 회전은 **DB 를 먼저** 바꿔야 한다:\n' >&2
-				printf '      1) ${_sudo_hint}%s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
+				# 🔴 형식 문자열은 작은따옴표라 변수가 확장되지 않는다 — 반드시 인자로 넘긴다.
+				printf '      1) %s%s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$_sudo_hint" "$0" "'" "'" >&2
 				printf '      2) 그다음 %s 의 값을 <new> 로 바꾸고 다시 up\n' "$PROD_ENV_FILE" >&2
 				printf '    (자세한 절차는 .env.prod.example 의 POSTGRES_PASSWORD 주석)\n\n' >&2
 			fi
