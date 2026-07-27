@@ -213,6 +213,64 @@ services:
           i=$$((i+1)); [ $$i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
           echo "minio 준비 대기 중... ($$i)"; sleep 2
         done
+        # 🔴 **MinIO 를 건드리기 전에** access key 알파벳을 검증한다. 뒤에 두면 유효하지 않은 키로
+        # 이미 유저를 만들고 쓰기 정책까지 붙인 다음에야 중단해서, 회전 중이라면 **새 키(무효)와 옛
+        # 키가 둘 다 살아 있는** 상태로 남는다. 아무것도 바꾸기 전이 유일하게 되돌릴 수 있는 지점이다.
+        #
+        # 🔴 **제약은 셋이고, 각각 다른 계층에서 온다.** 하나만 확인하고 "괜찮다"고 판단하면 안 된다.
+        #   ① 이 스크립트  — `"` `\`(및 Go 가 HTML 이스케이프하는 `<` `>` `&`)가 있으면 아래 JSON
+        #      부분문자열 추출이 인코딩된 표현을 돌려준다. 이 이미지에는 JSON 디코더가 없다.
+        #      **옛 키가 현재 키와 같은 문자열로 뭉개질 수 있어** 폐기가 조용히 건너뛰어진다.
+        #   ② SigV4(Soto) — `/` 는 `Credential=<key>/<date>/<region>/s3/aws4_request` 의 스코프를
+        #      한 칸 밀어 서명이 거부된다. **MinIO 는 유저를 만들어 주므로 minio-init 은 성공을
+        #      보고하고, 그 뒤 API 가 S3 인증에 계속 실패한다** — 가장 찾기 어려운 형태다.
+        #   ③ MinIO      — `=` 와 `,` 는 access key 예약문자라 `mc admin user add` 가 거부한다.
+        #
+        # 셋을 각각 거부 목록으로 관리하면 하나를 빠뜨린다(실제로 그렇게 두 라운드를 썼다).
+        # 셋 모두를 만족하는 **허용 목록**으로 좁힌다 — `openssl rand -hex` 출력이 여기 들어간다.
+        # 🔴 **허용 목록이 아니라 "제약을 실제로 위반하는 문자"만 거부한다.** 허용 목록으로 좁히면
+        # `.`·`@` 처럼 세 제약 어디에도 걸리지 않는 기존 키까지 막아 배포·회전이 불가능해진다.
+        # 선행 `-` 는 네 번째 제약이다 — `mc` 는 alias 뒤의 인자도 옵션으로 해석하므로
+        # `mc admin user disable local "--json"` 이 사용자가 아니라 플래그가 된다.
+        case "$$S3_ACCESS_KEY_ID" in
+          -*)
+            echo "🔴 S3_ACCESS_KEY_ID 가 '-' 로 시작한다. mc 가 이를 옵션으로 해석해 폐기 명령이 어긋난다."
+            echo "   MinIO 에는 아직 아무것도 만들지 않았다 — 다시 생성할 것: openssl rand -hex 32"
+            exit 1
+            ;;
+          *[\"\\\<\>\&/=,]*)
+            echo "🔴 S3_ACCESS_KEY_ID 에 쓸 수 없는 문자가 있다."
+            echo "   제약 셋: JSON 추출(\" \\ < > &) · SigV4 스코프(/) · MinIO 예약문자(= ,)."
+            echo "   MinIO 에는 아직 아무것도 만들지 않았다 — 다시 생성할 것: openssl rand -hex 32"
+            exit 1
+            ;;
+        esac
+        # 🔴 **기존 계정도 변경 전에 선검사한다.** 폐기 루프는 유저 생성 뒤에 돌기 때문에,
+        # 거기서 처음 문제를 발견하면 이미 **새 자격증명을 만들어 쓰기 정책까지 붙인 상태**다.
+        # 그 시점의 실패는 옛 키와 새 키를 **둘 다 살려둔 채** 끝나고, `api` 는
+        # `minio-init: service_completed_successfully` 에 의존하므로 **스택이 기동조차 못 한다.**
+        # 아무것도 바꾸기 전에(버킷 생성·정책 생성보다도 앞에서) 목록을 훑어 같은 기준으로 막는다.
+        mc admin user list local --json > /tmp/pre.json
+        while IFS= read -r line; do
+          case "$$line" in *'"accessKey":"'*) ;; *) continue ;; esac
+          case "$$line" in *'"policyName":"'*) ;; *) continue ;; esac
+          case "$$line" in *'"userStatus":"'*) ;; *) continue ;; esac
+          u=$${line#*'"accessKey":"'};  u=$${u%%'"'*}
+          pl=$${line#*'"policyName":"'}; pl=$${pl%%'"'*}
+          stt=$${line#*'"userStatus":"'}; stt=$${stt%%'"'*}
+          [ "$$pl" = "swiftregistry-api" ] || continue
+          [ "$$stt" = "enabled" ] || continue
+          case "$$u" in
+            -*|*[\"\\\<\>\&/=,]*)
+              echo "🔴 기존 API 계정의 access key 에 처리할 수 없는 문자가 있다 (앞 4자: $$(printf '%.4s' "$$u")...)."
+              echo "   이 상태로 진행하면 새 자격증명을 만든 뒤 폐기에 실패해 **옛 키와 새 키가 둘 다 살아남고**,"
+              echo "   api 가 minio-init 완료에 의존하므로 스택이 기동하지 못한다. 아직 아무것도 바꾸지 않았다."
+              echo "   그 계정을 먼저 정리할 것: mc admin user remove <alias> '<정확한 access key>'"
+              exit 1
+              ;;
+          esac
+        done < /tmp/pre.json
+
         mc mb --ignore-existing "local/$$S3_BUCKET_ARTIFACTS"
         mc mb --ignore-existing "local/$$S3_BUCKET_STATIC"
 
@@ -268,6 +326,7 @@ services:
         # mc 버전에 따라 policy 하위 명령이 다르다(create/attach vs add/set) — 둘 다 시도한다.
         mc admin policy create local swiftregistry-api /tmp/api-policy.json 2>/dev/null \
           || mc admin policy add local swiftregistry-api /tmp/api-policy.json
+
         # 🔴 **access key 는 그대로 두고 secret 만 회전하는 경우를 처리한다.** 그 사용자가 이미
         # 있으면 `mc admin user add` 는 실패하는데, `|| true` 로 삼키면 **MinIO 에는 옛 시크릿이
         # 그대로 남고** api 는 새 시크릿으로 인증을 시도해 전부 403 이 된다. 실패도, 로그도 없다.
@@ -287,8 +346,14 @@ services:
         # 그대로 `swiftregistry-api` 정책을 유지**한다 — 즉 회전을 했는데 옛 자격증명이 계속
         # 아티팩트 버킷에 쓸 수 있다. 회전의 목적 자체가 무산된다.
         #
-        # `mc admin user list` 출력은 `<상태> <accessKey> <정책>` 3필드라 sh 의 `read` 로
-        # 파싱된다(이 이미지에는 grep·awk·sed 가 없다). 삭제가 아니라 **disable** 을 쓴다 —
+        # 🔴 **`mc admin user list` 의 사람용 출력을 파싱하면 안 된다 — access key 를 잘라서 낸다.**
+        # 실측: 표 형식의 2번째 필드는 길이 20 에 `...` 로 끝나는 **잘린 문자열**이다. 그래서
+        #   ① `disable` 이 "specified user does not exist" 로 실패하고(그 이름의 유저는 없다),
+        #   ② 더 나쁘게, 잘린 문자열은 현재 키와 **절대 같지 않으므로** 아래 "현재 키는 건너뛴다"
+        #      조건이 무력화되어 **방금 만든 현재 자격증명을 비활성화 대상으로 삼는다.**
+        # 즉 잘림 덕분에 실패한 것이고, 잘리지 않았다면 성공해서 프로덕션 S3 접근을 끊었을 것이다.
+        # `--json` 은 온전한 값을 준다. 이 이미지에는 jq·grep·awk·sed 가 없으므로 POSIX 셸의
+        # 파라미터 확장으로만 파싱한다. 삭제가 아니라 **disable** 을 쓴다 —
         # 접근은 즉시 끊기면서 기록이 남고, `S3_ACCESS_KEY_ID` 를 오타로 준 경우에도 되돌릴 수 있다.
         # 🔴 **실패를 삼키지 않는다.** `|| echo` 로 넘기면 관리 API 일시 오류나 권한 문제로
         # 비활성화가 실패해도 `minio-init` 이 성공으로 끝나고, **옛 자격증명이 살아 있는 채로
@@ -297,16 +362,51 @@ services:
         #
         # `while` 을 파이프가 아니라 **파일 리다이렉트**로 돌린다. 파이프는 서브셸을 만들어
         # 루프 안에서 세운 실패 플래그가 밖으로 전달되지 않는다.
-        mc admin user list local > /tmp/users.txt
+        mc admin user list local --json > /tmp/users.json
         revoke_failed=0
-        while read -r st user pol rest; do
+        while IFS= read -r line; do
+          # 세 키가 모두 있는 줄만 다룬다. 없는 키에 `$${x#*pat}` 를 쓰면 원본이 그대로
+          # 남아 엉뚱한 값으로 비교하게 된다 — 실패가 조용해지는 전형적인 경로다.
+          case "$$line" in *'"accessKey":"'*) ;; *) continue ;; esac
+          case "$$line" in *'"policyName":"'*) ;; *) continue ;; esac
+          case "$$line" in *'"userStatus":"'*) ;; *) continue ;; esac
+          user=$${line#*'"accessKey":"'};  user=$${user%%'"'*}
+          pol=$${line#*'"policyName":"'};  pol=$${pol%%'"'*}
+          st=$${line#*'"userStatus":"'};   st=$${st%%'"'*}
           [ -n "$$user" ] || continue
+          # 🔴 **정책 필터를 문자 검증보다 먼저 건다.** 이 MinIO 에 이 서비스와 무관한 유저가
+          # 있고 그 access key 에 `@` 같은 문자가 있으면, 순서가 반대일 때 폐기 대상도 아닌
+          # 계정 때문에 **모든 배포가 실패**한다. fail-closed 는 이 루프의 대상, 즉
+          # `swiftregistry-api` 정책을 단 계정에만 적용한다.
           [ "$$pol" = "swiftregistry-api" ] || continue
-          [ "$$user" != "$$S3_ACCESS_KEY_ID" ] || continue
+          # 🔴 **이미 비활성화된 계정은 먼저 걸러낸다.** 폐기가 끝난 계정인데 그 키에 특이 문자가
+          # 있다는 이유로 아래 fail-closed 가 걸리면, **이후 모든 배포가 영원히 실패**한다
+          # (사람이 MinIO 에서 그 감사 기록을 지워야만 풀린다). 위험이 없는 상태다 — 건너뛴다.
           [ "$$st" = "enabled" ] || continue
-          echo "⚠️  이전 API 서비스 계정 발견 — 비활성화한다: $$user"
-          mc admin user disable local "$$user" || { echo "  🔴 비활성화 실패: $$user"; revoke_failed=1; }
-        done < /tmp/users.txt
+          # 🔴 **JSON 이스케이프를 셸 부분문자열로는 못 푼다.** 값에 `\\` 나 `"` 가 있으면
+          # 위 추출은 **인코딩된 표현**을 돌려준다(실제 `a\\b` → JSON 에서는 `a\\\\b`).
+          # 그러면 현재 키를 옛 키로 오분류하거나, 옛 키를 잘못된 이름으로 disable 하게 된다.
+          # 이 이미지에는 JSON 디코더가 없으므로 **이스케이프가 나올 수 없는 알파벳만 신뢰**하고,
+          # 벗어나면 조용히 넘어가지 않고 폐기 실패로 표시한다(fail closed).
+          # 🔴 **현재 키는 문자 검사보다 먼저 건너뛴다.** 현재 키는 앞단 가드를 이미 통과했으므로
+          # 여기서 다시 볼 이유가 없고, 순서가 반대면 **정상 배포가 자기 키에 걸려 실패한다**
+          # (`user.name@example-1` 같은 유효한 키에서 실제로 그랬다).
+          [ "$$user" != "$$S3_ACCESS_KEY_ID" ] || continue
+          case "$$user" in
+            -*|*[\"\\\<\>\&/=,]*)
+              echo "  🔴 이전 계정의 access key 에 예상 밖 문자가 있어 안전하게 식별할 수 없다"
+              echo "     (JSON 이스케이프를 셸로 디코드할 수 없다. MinIO 콘솔에서 직접 폐기할 것)"
+              revoke_failed=1
+              continue
+              ;;
+          esac
+          # access key 는 자격증명 식별자다 — 로그에 전체를 남기지 않는다.
+          # 🔴 `cut` 은 이 이미지에 **없다**(sh·cat·sleep·tr·printf·mc 뿐). `printf` 의 정밀도
+          # 지정자 `%.4s` 로 자른다 — 없는 명령을 쓰면 `not found` 와 함께 접두사가 빈 문자열이
+          # 되어, 하필 **실제로 폐기가 일어나는 순간에** 진단이 쓸모없어진다.
+          echo "⚠️  이전 API 서비스 계정 발견 — 비활성화한다 (앞 4자: $$(printf '%.4s' "$$user")...)"
+          mc admin user disable local "$$user" || { echo "  🔴 비활성화 실패"; revoke_failed=1; }
+        done < /tmp/users.json
         if [ "$$revoke_failed" -ne 0 ]; then
           echo "🔴 이전 API 자격증명을 무효화하지 못했다 — 옛 키가 아직 아티팩트 버킷에 쓸 수 있다."
           echo "   배포를 성공으로 보고하지 않는다. MinIO 상태를 확인하고 다시 실행할 것."
