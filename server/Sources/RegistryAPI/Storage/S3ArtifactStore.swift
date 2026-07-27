@@ -60,18 +60,66 @@ struct S3ArtifactStore: ArtifactStore {
             ifNoneMatch: "*",
             key: storageKey
         )
-        do {
-            _ = try await s3.putObject(request)
-        } catch where Self.isPreconditionFailed(error) {
-            // 🔴 **흡수하기 전에 정말 같은 바이트인지 확인한다.** "이미 있다 ⟹ 같은 바이트"는
-            // 이 앱이 그 키를 썼을 때만 참이고, 선점된 객체(자격증명 유출·잘못된 수동 복원)를
-            // 그대로 성공 처리하면 201 을 주면서 다운로드는 남의 바이트를 서빙한다(#318 리뷰).
-            try await verifyExistingMatches(storageKey: storageKey, expected: bytes)
-            logger.notice("S3 putObject 조건 실패 — 같은 바이트가 이미 있어 멱등 처리 (key=\(storageKey))")
-        } catch {
-            logger.error("S3 putObject 실패 (bucket=\(bucket) key=\(storageKey)): \(String(reflecting: error))")
-            throw ArtifactStoreError.storageUnavailable
+        // 🔴 **409 ConditionalRequestConflict 는 재시도해야 한다.** 조건부 쓰기가 겹치면 S3 는 412 가
+        // 아니라 이 코드를 주고 재시도를 요구한다. 재시도하면 성공하거나 412 가 되어 아래 기존 객체
+        // 검증 경로로 간다. 재시도하지 않으면 **같은 아카이브의 동시 발행이 500 으로 떨어진다.**
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                _ = try await s3.putObject(request)
+                return
+            } catch where Self.isConditionalConflict(error) && attempt < Self.maxConditionalPutAttempts {
+                logger.notice("S3 putObject 조건부 쓰기 충돌 — 재시도 \(attempt)/\(Self.maxConditionalPutAttempts) (key=\(storageKey))")
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 50_000_000)
+                continue
+            } catch where Self.isPreconditionFailed(error) {
+                // 🔴 **흡수하기 전에 정말 같은 바이트인지 확인한다.** "이미 있다 ⟹ 같은 바이트"는
+                // 이 앱이 그 키를 썼을 때만 참이고, 선점된 객체(자격증명 유출·잘못된 수동 복원)를
+                // 그대로 성공 처리하면 201 을 주면서 다운로드는 남의 바이트를 서빙한다(#318 리뷰).
+                try await verifyExistingMatches(storageKey: storageKey, expected: bytes)
+                logger.notice("S3 putObject 조건 실패 — 같은 바이트가 이미 있어 멱등 처리 (key=\(storageKey))")
+                return
+            } catch {
+                logger.error("S3 putObject 실패 (bucket=\(bucket) key=\(storageKey)): \(String(reflecting: error))")
+                throw ArtifactStoreError.storageUnavailable
+            }
         }
+    }
+
+    /// 조건부 PUT 충돌 재시도 횟수(첫 시도 포함). 겹침은 드물고 짧게 끝나므로 작게 잡는다 —
+    /// 소진하면 일반 실패(500)로 떨어져 발행자가 다시 시도한다.
+    static let maxConditionalPutAttempts = 3
+
+    /// Soto 오류에서 **판정에 필요한 두 값**만 뽑는다. Soto 의 오류 타입은 이니셜라이저가 internal
+    /// 이라 테스트에서 만들 수 없으므로, 판정 규칙은 아래처럼 값만 받는 함수로 분리해 고정한다.
+    static func errorSignature(_ error: any Error) -> (code: String, status: HTTPResponseStatus?) {
+        if let s3 = error as? S3ErrorType { return (s3.errorCode, nil) }
+        if let raw = error as? AWSRawError { return (raw.context.message, raw.context.responseCode) }
+        if let response = error as? AWSResponseError { return (response.errorCode, response.context?.responseCode) }
+        return ("", nil)
+    }
+
+    /// 조건부 PUT 의 사전조건 실패(412). 타입화된 코드와 raw 상태 코드 **양쪽**을 본다 —
+    /// S3 호환 구현(MinIO 등)이 타입화된 코드를 주지 않을 수 있기 때문이다.
+    static func isPreconditionFailed(code: String, status: HTTPResponseStatus?) -> Bool {
+        code == "PreconditionFailed" || status == .preconditionFailed
+    }
+    static func isPreconditionFailed(_ error: any Error) -> Bool {
+        let s = errorSignature(error)
+        return isPreconditionFailed(code: s.code, status: s.status)
+    }
+
+    /// 조건부 쓰기 충돌(409 `ConditionalRequestConflict`) — S3 는 재시도를 요구한다.
+    ///
+    /// 🔴 **bare 409 로 매칭하지 않는다.** 409 에는 `OperationAborted` 등 다른 의미도 있어서,
+    /// 그것까지 재시도로 삼키면 무관한 충돌을 되풀이한다. **코드 문자열**로 좁힌다.
+    static func isConditionalConflict(code: String, status: HTTPResponseStatus?) -> Bool {
+        code.contains("ConditionalRequestConflict")
+    }
+    static func isConditionalConflict(_ error: any Error) -> Bool {
+        let s = errorSignature(error)
+        return isConditionalConflict(code: s.code, status: s.status)
     }
 
     /// 412 흡수 전 확인 — 이미 있는 객체가 **넘어온 바이트와 정확히 같은지** 스트리밍 비교한다.
@@ -107,14 +155,6 @@ struct S3ArtifactStore: ArtifactStore {
         }
     }
 
-    /// 조건부 PUT 의 사전조건 실패(412) 판정. `isNotFound` 와 동형으로 **타입화된 코드와 raw responseCode
-    /// 양쪽**을 본다 — S3 호환 구현(MinIO 등)이 타입화된 코드를 주지 않을 수 있기 때문이다.
-    static func isPreconditionFailed(_ error: any Error) -> Bool {
-        if let s3 = error as? S3ErrorType, s3.errorCode == "PreconditionFailed" { return true }
-        if let raw = error as? AWSRawError, raw.context.responseCode == .preconditionFailed { return true }
-        if let response = error as? AWSResponseError, response.context?.responseCode == .preconditionFailed { return true }
-        return false
-    }
 
     /// readyz 준비 점검용 probe key(항상 부재 기대). object-level HEAD라 bucket-level `headBucket`보다 적은
     /// 권한으로 충분하다(GetObject+ListBucket이면 부재 키가 404로 와서 도달성·자격증명을 검증).
