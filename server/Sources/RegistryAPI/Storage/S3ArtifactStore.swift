@@ -63,11 +63,47 @@ struct S3ArtifactStore: ArtifactStore {
         do {
             _ = try await s3.putObject(request)
         } catch where Self.isPreconditionFailed(error) {
-            // 같은 키 = 같은 바이트다. 재전송/부분 발행 재시도이므로 성공으로 본다.
-            logger.notice("S3 putObject 조건 실패 — 같은 키가 이미 있어 멱등 처리 (key=\(storageKey))")
+            // 🔴 **흡수하기 전에 정말 같은 바이트인지 확인한다.** "이미 있다 ⟹ 같은 바이트"는
+            // 이 앱이 그 키를 썼을 때만 참이고, 선점된 객체(자격증명 유출·잘못된 수동 복원)를
+            // 그대로 성공 처리하면 201 을 주면서 다운로드는 남의 바이트를 서빙한다(#318 리뷰).
+            try await verifyExistingMatches(storageKey: storageKey, expected: bytes)
+            logger.notice("S3 putObject 조건 실패 — 같은 바이트가 이미 있어 멱등 처리 (key=\(storageKey))")
         } catch {
             logger.error("S3 putObject 실패 (bucket=\(bucket) key=\(storageKey)): \(String(reflecting: error))")
             throw ArtifactStoreError.storageUnavailable
+        }
+    }
+
+    /// 412 흡수 전 확인 — 이미 있는 객체가 **넘어온 바이트와 정확히 같은지** 스트리밍 비교한다.
+    ///
+    /// 길이를 먼저 보고 다르면 본문을 끝까지 읽지 않는다. 이 경로는 재시도/선점에서만 타므로
+    /// 정상 발행의 비용에 영향이 없다.
+    private func verifyExistingMatches(storageKey: String, expected: [UInt8]) async throws {
+        let existing: ArtifactObject
+        do {
+            existing = try await open(storageKey: storageKey, range: nil)
+        } catch {
+            // 412 를 받았는데 읽을 수 없다 = 판정 불가. 흡수하지 않는다(fail closed).
+            logger.error("조건 실패 후 기존 객체 확인 불가 (key=\(storageKey)): \(String(reflecting: error))")
+            throw ArtifactStoreError.storageUnavailable
+        }
+        guard existing.byteCount == Int64(expected.count) else {
+            logger.error("같은 키에 다른 크기의 객체가 있다 (key=\(storageKey) 기존=\(existing.byteCount) 신규=\(expected.count))")
+            throw ArtifactStoreError.objectContentMismatch
+        }
+        var index = 0
+        for try await buffer in existing.stream {
+            for byte in buffer.readableBytesView {
+                guard index < expected.count, byte == expected[index] else {
+                    logger.error("같은 키에 다른 바이트의 객체가 있다 (key=\(storageKey) offset=\(index))")
+                    throw ArtifactStoreError.objectContentMismatch
+                }
+                index += 1
+            }
+        }
+        guard index == expected.count else {
+            logger.error("기존 객체가 선언된 길이보다 짧다 (key=\(storageKey) 읽음=\(index) 기대=\(expected.count))")
+            throw ArtifactStoreError.objectContentMismatch
         }
     }
 

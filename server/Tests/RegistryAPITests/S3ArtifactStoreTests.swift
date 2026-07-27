@@ -97,6 +97,51 @@ final class S3ArtifactStoreTests: XCTestCase {
         try await client.shutdown()
     }
 
+    /// #318 리뷰 — 키가 **다른 바이트로 선점**돼 있으면 412 를 흡수하지 말고 발행을 실패시켜야 한다.
+    ///
+    /// "이미 있다 ⟹ 같은 바이트"는 **이 앱이 그 키를 썼을 때만** 참이다. 자격증명 유출·잘못된
+    /// 수동 복원으로 선점되면, 그대로 성공 처리했을 때 201 을 주면서 다운로드는 남의 바이트를
+    /// 서빙한다. 그 상황을 raw putObject 로 재현한다.
+    func testConditionalPutRejectsPreseededDifferentBytes() async throws {
+        let config = try loadConfig()
+        let client = AWSClient(credentialProvider: .static(accessKeyId: config.accessKey, secretAccessKey: config.secretKey))
+        do {
+            try await runPreseededMismatch(client: client, config: config)
+        } catch {
+            try? await client.shutdown()
+            throw error
+        }
+        try await client.shutdown()
+    }
+
+    private func runPreseededMismatch(client: AWSClient, config: Config) async throws {
+        let s3 = S3(client: client, region: Region(rawValue: config.region), endpoint: config.endpoint)
+        do { _ = try await s3.createBucket(.init(bucket: config.bucket)) } catch { /* 이미 존재 */ }
+
+        let store = S3ArtifactStore(s3: s3, bucket: config.bucket, logger: Logger(label: "test.s3"))
+        let key = "test/preseed-\(UUID().uuidString).bin"
+        let attacker: [UInt8] = Array("attacker-planted-bytes".utf8)
+        let publishing: [UInt8] = Array("legitimate-archive".utf8)
+
+        // 스토어를 우회해 **다른 바이트로 키를 선점**한다(유출된 자격증명 시뮬레이션).
+        _ = try await s3.putObject(.init(body: .init(buffer: ByteBuffer(bytes: attacker)),
+                                         bucket: config.bucket, key: key))
+
+        // 발행이 같은 키에 쓰려 하면 412 가 나는데, 바이트가 다르므로 **흡수하면 안 된다.**
+        do {
+            try await store.put(storageKey: key, bytes: publishing, contentType: "application/octet-stream")
+            XCTFail("선점된 다른 바이트를 멱등 성공으로 흡수했다 — 201 을 주면서 남의 바이트를 서빙하게 된다")
+        } catch let error as ArtifactStoreError {
+            XCTAssertEqual(error, .objectContentMismatch)
+        }
+
+        // 대조군: **같은 바이트** 선점이면 흡수해야 한다(부분 발행 재시도가 계속 가능해야 한다).
+        let key2 = "test/preseed-same-\(UUID().uuidString).bin"
+        _ = try await s3.putObject(.init(body: .init(buffer: ByteBuffer(bytes: publishing)),
+                                         bucket: config.bucket, key: key2))
+        try await store.put(storageKey: key2, bytes: publishing, contentType: "application/octet-stream")
+    }
+
     private func runConditionalPut(client: AWSClient, config: Config) async throws {
         let s3 = S3(client: client, region: Region(rawValue: config.region), endpoint: config.endpoint)
         do { _ = try await s3.createBucket(.init(bucket: config.bucket)) } catch { /* 이미 존재 */ }
@@ -114,9 +159,15 @@ final class S3ArtifactStoreTests: XCTestCase {
         // 2) 같은 키 재업로드 → **throw 하지 않는다**(멱등 성공). 부분 발행 재시도가 계속 가능해야 한다.
         try await store.put(storageKey: key, bytes: original, contentType: "application/octet-stream")
 
-        // 3) 🔴 다른 바이트로 덮어쓰기 시도. 판정은 "throw 여부"가 아니라 **저장된 바이트**로 한다 —
-        //    조건부 PUT 이 빠져도 throw 는 안 나므로, throw 로 보면 결함을 놓친다.
-        try await store.put(storageKey: key, bytes: different, contentType: "application/octet-stream")
+        // 3) 🔴 다른 바이트로 덮어쓰기 시도 → **거부**되어야 하고, 저장된 바이트도 그대로여야 한다.
+        //    두 가지를 모두 본다: throw 만 보면 "쓰고 나서 throw" 를 놓치고,
+        //    바이트만 보면 "조용히 무시" 를 통과시킨다.
+        do {
+            try await store.put(storageKey: key, bytes: different, contentType: "application/octet-stream")
+            XCTFail("같은 키에 다른 바이트를 쓰는 것이 허용됐다")
+        } catch let error as ArtifactStoreError {
+            XCTAssertEqual(error, .objectContentMismatch)
+        }
         stored = try await collect(store.open(storageKey: key, range: nil))
         XCTAssertEqual(stored, original, "조건부 PUT 이 빠지면 여기서 DIFFERENT-BYTES 가 나온다")
     }

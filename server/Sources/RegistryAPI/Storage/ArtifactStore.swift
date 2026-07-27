@@ -24,9 +24,15 @@ public protocol ArtifactStore: Sendable {
     /// 흡수하면 **재시도는 그대로 통과하면서 다른 바이트 덮어쓰기만 막힌다.** 부분 발행(업로드 성공 → DB
     /// 영속 실패) 후 재시도도 계속 가능해야 하므로 이 구분이 필수다.
     ///
+    /// 🔴 **단, "이미 있다 ⟹ 같은 바이트"는 이 앱이 그 키를 썼을 때만 참이다.** 자격증명 유출이나
+    /// 잘못된 수동 복원으로 다른 바이트가 선점돼 있으면 그대로 흡수해선 안 된다 — 201 을 주면서
+    /// 다운로드는 남의 바이트를 서빙하게 된다. 구현은 **흡수 전에 기존 객체가 같은 바이트인지
+    /// 확인**하고, 다르면 ``ArtifactStoreError/objectContentMismatch`` 로 발행을 실패시킨다.
+    ///
     /// 발행 경로는 **검증을 통과한** 바이트만 넘긴다.
-    /// - Throws: 스토리지 실패 시 ``ArtifactStoreError/storageUnavailable``(원 오류는 로깅, 클라이언트 비노출).
-    ///   조건 실패(412)는 **throw 하지 않는다**(위 참고).
+    /// - Throws: 스토리지 실패 시 ``ArtifactStoreError/storageUnavailable``, 같은 키에 다른 바이트가
+    ///   있으면 ``ArtifactStoreError/objectContentMismatch``. 조건 실패(412) 자체는 기존 바이트가
+    ///   동일할 때 **throw 하지 않는다**(위 참고).
     func put(storageKey: String, bytes: [UInt8], contentType: String) async throws
 
     /// 스토리지 준비 상태 점검(`/readyz`). 자격증명·엔드포인트·리전이 잘못됐으면 throw 한다. 기본 구현은
@@ -110,4 +116,8 @@ public enum ArtifactStoreError: Error, Sendable, Equatable {
     case objectNotFound
     /// 스토리지가 응답하지 않음/구성 오류 등(메시지는 로깅용 — 클라이언트 비노출).
     case storageUnavailable
+    /// 같은 키에 **다른 바이트**가 이미 있다. 콘텐츠 주소 키이므로 정상 경로에서는 일어날 수 없고,
+    /// 자격증명 유출·잘못된 수동 복원 등으로 선점된 경우다. 발행을 **실패시켜야** 한다 —
+    /// 그대로 두면 201 을 주면서 다운로드는 남의 바이트를 서빙한다(#318 리뷰).
+    case objectContentMismatch
 }
