@@ -230,8 +230,9 @@ services:
           *'"'*|*'\'*|*'<'*|*'>'*|*'&'*)
             echo "🔴 S3_ACCESS_KEY_ID 에 JSON 이 이스케이프하는 문자(\" \\ < > &)가 있다."
             echo "   이 스크립트에는 JSON 디코더가 없어 옛 자격증명 폐기를 보증하지 못한다."
-            echo "   MinIO 에는 아직 아무 자격증명도 만들지 않았다 — 그 문자를 뺀 값으로 재생성할 것"
-            echo "   (예: openssl rand -base64 32  또는  openssl rand -hex 32)."
+            echo "   MinIO 에는 아직 아무 자격증명도 만들지 않았다 — 그 문자를 뺀 값으로 재생성할 것:"
+            echo "     openssl rand -hex 32"
+            echo "   (base64 는 쓰지 말 것 — `=` 패딩이 붙는데 MinIO 가 access key 예약문자로 거부한다.)"
             exit 1
             ;;
         esac
