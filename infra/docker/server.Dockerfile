@@ -11,7 +11,9 @@
 # 잃고 Foundation 정적 링크의 알려진 제약을 떠안는다 — slim만으로 목표를 달성하므로 하지 않는다.
 # 바이너리 자체의 심볼 strip도 보류한다(크래시 심볼화를 잃는 대가가 이득보다 크다).
 
-FROM swift:6.1 AS build
+# 🔴 베이스도 다이제스트로 핀한다 — `swift:6.1` 태그는 패치 릴리스마다 움직여서 같은 커밋의
+# 빌드가 재현되지 않는다. 갱신은 `docker manifest inspect -v swift:6.1` 로 확인해 PR 로.
+FROM swift:6.1@sha256:5471bba901ff5083cd664b0d2d7cad4738643dfc5bb166f9f90c8e0ac2dbb84a AS build
 WORKDIR /build
 
 # 의존성 매니페스트 먼저 복사 → 소스만 바뀔 때 resolve 레이어 캐시 재사용.
@@ -28,7 +30,9 @@ RUN swift build -c release --product swiftregistry \
  && BIN="$(swift build -c release --show-bin-path)" \
  && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/
 
-FROM swift:6.1-slim AS runtime
+# 🔴 런타임은 **slim**이다(main 의 #123: 4.87GB → 806MB). 다이제스트 핀을 얹을 때 이 최적화를
+# 되돌리지 않도록 주의할 것 — 태그만 보고 `swift:6.1` 로 되돌리면 이미지가 6배가 된다.
+FROM swift:6.1-slim@sha256:df880a73b81aeab7c4ffc5e0fbfaccfaff04b15a0dcd0d79d88d4e69067a43be AS runtime
 # curl: 컨테이너 healthcheck(/readyz)용 — slim에는 포함돼 있지 않다.
 # (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
 RUN apt-get update && apt-get install -y --no-install-recommends curl \

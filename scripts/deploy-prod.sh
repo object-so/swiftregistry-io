@@ -1,0 +1,487 @@
+#!/usr/bin/env bash
+# Swift Registry — 온프레미스 프로덕션 배포 래퍼 (#115).
+#
+# 🔴 **왜 compose를 직접 부르지 않고 이 래퍼를 쓰는가**
+#
+# docker compose의 값 우선순위는 **셸 환경변수 > `--env-file` > `.env`** 다.
+# direnv가 활성화된 체크아웃에서 `.envrc`가 개발용 `.env`를 이미 export해 두었다면,
+# 두 템플릿이 공유하는 이름(`S3_ACCESS_KEY_ID`, `TOKEN_HASH_PEPPER` 등)이 `--env-file`을
+# **조용히 무시하고 개발값 그대로** 쓰인다. 공개 배포에 `minioadmin` /
+# `change-me-dev-only`가 실리는 사고다.
+#
+# 이 스크립트는 `env -i`로 환경을 비운 뒤 프로덕션 파일만 로드해 그 경로를 원천 차단한다.
+#
+# 사용:
+#   sudo ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
+#   sudo ./scripts/deploy-prod.sh up --no-build
+#   sudo ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
+#   sudo ./scripts/deploy-prod.sh config      # 렌더된 설정 확인(시크릿은 마스킹됨)
+#   sudo ./scripts/deploy-prod.sh logs -f caddy
+#   sudo ./scripts/deploy-prod.sh down
+#
+# 환경 파일 기본 경로는 /etc/swiftregistry/prod.env 이며 PROD_ENV_FILE 로 바꿀 수 있다.
+# 그 파일은 root:root 0600 이어야 한다.
+#
+# 🔴 다만 이것이 막는 것은 **파일 읽기**까지다. 컨테이너가 뜨면 시크릿은 컨테이너 environment 에
+# 실리고 Docker 소켓 접근 권한이 있는 누구나 `docker inspect` 로 평문을 본다 —
+# **"러너 사용자는 시크릿을 읽을 수 없다"는 진술은 스택이 떠 있는 동안 거짓이다.**
+# 상세와 배포 토폴로지 요건은 docker-compose.prod.yml 헤더 참고.
+
+set -euo pipefail
+
+PROD_ENV_FILE="${PROD_ENV_FILE:-/etc/swiftregistry/prod.env}"
+COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# 🔴 **상대 경로를 즉시 절대 경로로 고정한다.** 아래 존재·권한·소유자 검사는 **호출자의 현재
+# 디렉터리** 기준으로 풀리는데, `run_compose` 는 `REPO_ROOT` 로 이동한 뒤 같은 문자열을
+# `--env-file` 에 넘긴다 — 상대 경로면 **검사한 파일과 compose 가 읽는 파일이 서로 다르다.**
+# 검사를 통과한 안전한 파일 대신 엉뚱한(혹은 없는) 파일로 배포되는 경로다.
+case "$PROD_ENV_FILE" in
+	/*) ;;
+	*) PROD_ENV_FILE="$(cd "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd)/$(basename "$PROD_ENV_FILE")" || true ;;
+esac
+
+die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
+log() { printf '\033[1m%s\033[0m\n' "$1"; }
+
+# 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
+# `docker compose -f` 는 절대경로를 받는데, 여기서 무조건 `REPO_ROOT` 를 앞에 붙이면
+# `/repo//tmp/prod.yml` 같은 없는 경로가 되어 compose 가 돌기도 전에 죽는다.
+# (`PROD_ENV_FILE` 은 같은 이유로 이미 절대/상대를 구분하는데 이쪽만 빠져 있었다.)
+case "$COMPOSE_FILE" in
+	/*) ;;
+	*) COMPOSE_FILE="$REPO_ROOT/$COMPOSE_FILE" ;;
+esac
+[ -f "$COMPOSE_FILE" ] || die "$COMPOSE_FILE 을 찾을 수 없다 (REPO_ROOT=$REPO_ROOT)"
+[ -f "$PROD_ENV_FILE" ] || die "$PROD_ENV_FILE 이 없다. .env.prod.example 을 복사해 채울 것"
+
+# 권한 확인 — 시크릿 파일이 느슨하면 배포를 막는다.
+perm="$(stat -c '%a' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%Lp' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
+case "$perm" in
+	600 | 400) ;;
+	*) die "$PROD_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다: sudo chmod 600 $PROD_ENV_FILE" ;;
+esac
+
+# 🔴 권한만으로는 부족하다. 0600이어도 **소유자가 배포·러너 계정이면** 그 계정이 DB·MinIO·토큰
+# pepper·JWT·세션 시크릿을 전부 읽고 고칠 수 있다 — "러너는 읽을 수 없다"는 이 파일의 주장이
+# 거짓이 된다. 소유자가 root(uid 0)인지까지 확인한다.
+owner_uid="$(stat -c '%u' "$PROD_ENV_FILE" 2>/dev/null || stat -f '%u' "$PROD_ENV_FILE" 2>/dev/null || echo "?")"
+[ "$owner_uid" = "0" ] || die "$PROD_ENV_FILE 소유자 uid가 $owner_uid 다. root(0) 여야 한다: sudo chown root:root $PROD_ENV_FILE"
+
+# 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
+if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
+	die "$PROD_ENV_FILE 에 값이 비어 있는 시크릿이 있다. 전부 생성해 채울 것"
+fi
+
+# 🔴 **빈 값만 막아서는 부족하다.** 템플릿 기본값 중에는 *채워져 있는데 런타임에 실패하는* 것이
+# 있다 — `ACME_EMAIL=ops@example.com` 이 그렇다. `${VAR:?}` 는 비어 있지 않으니 통과하고
+# `caddy validate` 는 CA 에 접속하지 않으므로, **배포는 성공한 것처럼 뜨고 인증서 발급만 조용히
+# 실패**한다(스모크가 TLS 에서야 잡는다). RFC 2606 예약 도메인과 형식 오류를 여기서 거부한다.
+# 🔴 **env 파일 값은 compose 와 **같은 규칙**으로 읽어야 한다.** 원시 `sed` 결과를 그대로 쓰면
+# `MINIO_ROOT_USER=root # bootstrap` 과 `S3_ACCESS_KEY_ID=root` 가 **다른 값으로 보인다** —
+# compose 는 인라인 주석을 떼어 두 컨테이너에 **같은 자격증명**을 주는데 검사만 통과한다.
+# 규칙: 값이 따옴표로 시작하면 닫는 따옴표까지가 값이고(그 안의 `#` 는 리터럴), 아니면
+# **공백 뒤의 `#`** 부터가 주석이다. 앞뒤 공백은 버린다.
+env_value() {
+	_ev_raw="$(sed -n "s/^$1=//p" "$PROD_ENV_FILE" | tail -1)"
+	case "$_ev_raw" in
+		\"*) _ev_raw="${_ev_raw#\"}"; _ev_raw="${_ev_raw%%\"*}" ;;
+		\'*) _ev_raw="${_ev_raw#\'}"; _ev_raw="${_ev_raw%%\'*}" ;;
+		*)   _ev_raw="$(printf '%s' "$_ev_raw" | sed 's/[[:space:]][[:space:]]*#.*$//')" ;;
+	esac
+	printf '%s' "$_ev_raw" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+# 🔴 **MinIO 루트 자격증명과 API 자격증명이 같으면 안 된다.** 같으면 api 컨테이너가 **루트로**
+# 인증하므로 `minio-init` 이 붙인 제한 정책(아티팩트 버킷 전용·삭제 불가)이 통째로 무의미해진다 —
+# 컨테이너가 뚫렸을 때 불변이어야 할 아티팩트를 지우고 static 버킷까지 열 수 있다.
+# `.env.prod.example` 이 이걸 경고하지만 **경고는 강제가 아니다.** 비어 있지 않은지만 보던 검사에
+# 동일성 검사를 더한다.
+_mru="$(env_value MINIO_ROOT_USER)"
+_mrp="$(env_value MINIO_ROOT_PASSWORD)"
+_sak="$(env_value S3_ACCESS_KEY_ID)"
+_ssk="$(env_value S3_SECRET_ACCESS_KEY)"
+[ "$_mru" != "$_sak" ] || die "MINIO_ROOT_USER 와 S3_ACCESS_KEY_ID 가 같다. api 가 MinIO 루트로 인증하게 되어 minio-init 의 제한 정책이 무의미해진다 — 아티팩트 삭제·교체와 static 버킷 접근이 열린다. 서로 다른 값으로 생성할 것"
+[ "$_mrp" != "$_ssk" ] || die "MINIO_ROOT_PASSWORD 와 S3_SECRET_ACCESS_KEY 가 같다(위와 같은 이유). 서로 다른 값으로 생성할 것"
+unset _mru _mrp _sak _ssk
+
+acme_email="$(env_value ACME_EMAIL)"
+# 🔴 **도메인은 대소문자를 구분하지 않는다.** 아래 패턴 매칭은 구분하므로 `ops@EXAMPLE.COM` 이
+# 예약 도메인 분기를 그대로 지나 `*@*.*` 로 떨어져 **통과**한다 — 같은 예약 도메인인데 표기만
+# 다른 것이고, 통과하면 이 가드가 막으려던 실패 모드(배포는 성공한 것처럼 뜨고 발급만 조용히
+# 실패)가 그대로 일어난다. 로컬 파트는 대소문자를 구분할 수 있으므로(RFC 5321) **비교용 사본만**
+# 소문자화하고 원본은 메시지·설정에 그대로 쓴다.
+acme_email_lc="$(printf '%s' "$acme_email" | tr '[:upper:]' '[:lower:]')"
+case "$acme_email_lc" in
+	*@example.com | *@*.example.com \
+	| *@example.org | *@*.example.org \
+	| *@example.net | *@*.example.net \
+	| *@*.example \
+	| *@localhost | *@*.localhost | *@*.test | *@*.invalid)
+		die "ACME_EMAIL=$acme_email 은 예약 도메인이라 Let's Encrypt 가 계정 등록을 거부한다(RFC 2606). 실제 수신 가능한 주소로 바꿀 것 — 인증서 만료 알림이 여기로 간다"
+		;;
+esac
+# 🔴 **`*@*.*` 는 형식 검사가 아니다.** `foo@@swiftregistry.io`·`foo bar@swiftregistry.io` 처럼
+# 명백히 잘못된 주소도 "@ 뒤에 점이 있다"는 조건만 만족하면 통과한다. 통과하면 이 가드가 막으려던
+# 실패 모드(배포는 성공한 것처럼 뜨고 **발급만 조용히 실패**)가 그대로 일어난다.
+# 완전한 RFC 5322 검증은 하지 않는다(정규식으로 될 일이 아니고 여기 목적도 아니다). 대신
+# **ACME 계정 등록을 확실히 깨뜨리는 형태**를 거부한다: `@` 개수, 빈 로컬/도메인 파트, 공백·제어
+# 문자, 점으로 시작·끝나는 도메인, 연속된 점, TLD 없음.
+# 위 예약 도메인 목록에 `*@*.localhost` 를 추가한 것도 같은 이유다 — `ops@foo.localhost` 는
+# 서브도메인이라 `*@localhost` 에 걸리지 않고 빠져나갔다.
+case "$acme_email_lc" in
+	*[!a-z0-9._%+-@]* ) die "ACME_EMAIL 에 이메일에 쓸 수 없는 문자가 있다(공백 포함?): '${acme_email}'" ;;
+esac
+acme_local="${acme_email_lc%@*}"
+acme_domain="${acme_email_lc##*@}"
+[ "$(printf '%s' "$acme_email_lc" | tr -cd '@' | wc -c | tr -d ' ')" = "1" ] \
+	|| die "ACME_EMAIL 의 '@' 가 정확히 1개가 아니다: '${acme_email}'"
+[ -n "$acme_local" ] || die "ACME_EMAIL 의 로컬 파트가 비었다: '${acme_email}'"
+case "$acme_domain" in
+	"" | .* | *. | *..* ) die "ACME_EMAIL 의 도메인이 잘못됐다: '${acme_email}'" ;;
+	*.* ) ;;
+	* ) die "ACME_EMAIL 도메인에 TLD 가 없다: '${acme_email}'" ;;
+esac
+
+cmd="${1:-}"
+[ -n "$cmd" ] || die "명령이 필요하다: up | smoke | down | config | logs | ps | pull"
+shift || true
+
+# 🔴 핵심: `env -i` 로 환경을 완전히 비우고 시작한다. 이렇게 하면 `.envrc`/셸이 export한
+# 개발값(`S3_ACCESS_KEY_ID`, `TOKEN_HASH_PEPPER`, `COMPOSE_PROJECT_NAME` 등)이 끼어들 여지가
+# 없고, compose는 `--env-file`만 보게 된다.
+#
+# 값을 셸로 `source` 하지 **않는다**. env 파일은 셸 스크립트가 아니라 compose의 env 파일
+# 문법이며, `REDIRECT_HOSTS=a b c`처럼 공백이 든 값을 sourcing하면 `b: command not found`로
+# 깨진다. `env -i`가 이미 환경을 비웠으므로 `--env-file` 하나로 충분하다.
+#
+# PATH에 docker 실제 경로를 포함시킨다(Docker Desktop 등은 /usr/local/bin 밖일 수 있다).
+DOCKER_BIN="$(command -v docker)" || die "docker 를 찾을 수 없다"
+DOCKER_DIR="$(dirname "$DOCKER_BIN")"
+
+# 🔴 `REDIRECT_HOSTS_HTTP` 를 **파생**시킨다. Caddyfile 이 별칭의 http 진입에서도 곧바로 301
+# 하려면 사이트 주소마다 `http://` 스킴이 필요한데, `{$REDIRECT_HOSTS}` 는 한 덩어리로 치환돼
+# 각 호스트에 접두사를 붙일 수 없다. 사람이 맞춰야 하는 두 번째 변수를 만들면 그 동기화 누락이
+# 곧 "일부 별칭만 리다이렉트되는" 조용한 결함이 되므로, **한 곳에서 계산**한다.
+# compose 의 값 우선순위는 셸 환경 > `--env-file` 이라 `env -i` 로 넘긴 이 값이 그대로 쓰인다.
+redirect_hosts_raw="$(env_value REDIRECT_HOSTS)"
+REDIRECT_HOSTS_HTTP=""
+for _h in $redirect_hosts_raw; do
+	REDIRECT_HOSTS_HTTP="${REDIRECT_HOSTS_HTTP}${REDIRECT_HOSTS_HTTP:+ }http://${_h}"
+done
+[ -n "$REDIRECT_HOSTS_HTTP" ] || die "$PROD_ENV_FILE 의 REDIRECT_HOSTS 가 비어 있다"
+
+# 🔴 **데몬 선택 변수는 `env -i` 를 통과시킨다.** 러너 가드는 주변 환경에서 돌아
+# `DOCKER_HOST`/`DOCKER_CONTEXT` 를 반영하는데, `env -i` 가 그것을 버리면 **가드가 검사한 데몬과
+# 실제로 배포되는 데몬이 달라진다** — 운영자가 깨끗한 원격 데몬을 가리켜 가드를 통과시켰는데
+# 스택은 기본(로컬) 데몬에 뜨고, 그 로컬 데몬이 바로 가드가 막으려던 러너 호스트일 수 있다.
+# 그러면 프로덕션 시크릿이 평문으로 **정확히 피하려던 곳**에 올라간다.
+#
+# 이 변수들은 앱 설정이 아니라 **엔드포인트 선택**이므로 통과시켜도 `env -i` 의 목적
+# (direnv 개발값 차단)을 해치지 않는다. 설정돼 있을 때만 넘긴다.
+# 🔴 **디렉터리를 가리키는 변수는 여기서 절대화한다.** `run_compose` 는 `cd "$REPO_ROOT"` 를
+# 한 뒤 docker 를 부르므로, 상대경로 `DOCKER_CONFIG=./dc` 는 **가드에서는 호출자 디렉터리,
+# compose 에서는 REPO_ROOT** 기준으로 풀린다 — 가드가 원격 컨텍스트를 보고 통과시켜도 compose 는
+# 다른(또는 없는) config 를 읽고 로컬 러너 데몬으로 떨어진다. 엔드포인트 일치 검사조차 양쪽이
+# 같은 문자열을 받으므로 이 어긋남을 잡지 못한다(문자열은 같고 의미가 다르다).
+for _v in DOCKER_CONFIG DOCKER_CERT_PATH; do
+	eval "_cur=\${$_v:-}"
+	if [ -n "$_cur" ]; then
+		case "$_cur" in
+			/*) ;;
+			*) _abs="$(cd "$_cur" 2>/dev/null && pwd)" || die "$_v=$_cur 를 절대경로로 풀 수 없다(디렉터리가 아니거나 접근 불가)"
+			   eval "$_v=\$_abs"; export "${_v?}" ;;
+		esac
+	fi
+done
+unset _v _cur _abs
+
+# 🔴 **배열로 담는다 — `$(...)` 를 인용 없이 전개하면 값의 공백에서 쪼개진다.**
+# `DOCKER_CONFIG=/Users/First Last/.docker` 같은 정상 값이 세 인자로 갈라져 `env` 가
+# `Last/.docker` 를 실행할 명령으로 오인한다. 이 저장소에서 **같은 단어분리 결함이 세 번째**다
+# (`REDIRECT_HOSTS` 의 `source`, `smoke` 의 `env $(printf ...)`, 그리고 여기).
+# `SSH_AUTH_SOCK` 은 **선택 변수가 아니라 접근 변수**다 — `ssh://` 엔드포인트에서 키가 agent 에만
+# 있으면 이게 없이는 데몬에 붙지 못한다. 그런데 엔드포인트 **일치 검사는 이걸 못 잡는다**:
+# 양쪽이 같은 `ssh://...` 문자열로 해석되므로 비교는 통과하고, 실제 연결만 실패한다.
+# → 아래 `verify_endpoint_reachable()` 가 **문자열이 아니라 연결로** 검증한다.
+docker_endpoint_env=()
+for _v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION SSH_AUTH_SOCK; do
+	eval "_cur=\${$_v:-}"
+	[ -n "$_cur" ] && docker_endpoint_env+=("$_v=$_cur")
+done
+unset _v _cur
+
+# 🔴 **열거에 기대지 않고 실제로 대조한다.** 위 목록은 이미 두 번 불완전했다
+# (`DOCKER_CONFIG` 를 빠뜨려 지적받았다) — 앞으로도 새 변수가 생기면 또 빠질 것이다.
+# 그래서 **가드가 본 엔드포인트와 compose 가 쓸 엔드포인트를 실제로 비교**한다. 이 검사는
+# 내가 어떤 변수를 잊었든 불일치를 잡아낸다.
+current_docker_endpoint() {
+	docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null \
+		|| printf '%s' "${DOCKER_HOST:-unix:///var/run/docker.sock}"
+}
+
+run_compose() {
+	env -i "${docker_endpoint_env[@]}" \
+		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
+		HOME="${HOME:-/root}" \
+		PROD_ENV_FILE="$PROD_ENV_FILE" \
+		COMPOSE_FILE="$COMPOSE_FILE" \
+		REPO_ROOT="$REPO_ROOT" \
+		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
+		sh -euc '
+			cd "$REPO_ROOT"
+			exec docker compose --env-file "$PROD_ENV_FILE" -f "$COMPOSE_FILE" "$@"
+		' sh "$@"
+}
+
+case "$cmd" in
+	up)
+		# 🔴 **기본이 재빌드다.** 이미지가 이미 있으면 compose 의 `up` 은 소스가 바뀌어도 그대로
+		# 재사용한다 — pull 후 배포했는데 **성공 로그를 내면서 이전 릴리스를 계속 서빙**하는,
+		# 가장 알아채기 어려운 종류의 실패다. 명시적으로 건너뛰려면 `--no-build` 를 준다.
+		build_flag="--build"
+		rest=""
+		for a in "$@"; do
+			if [ "$a" = "--no-build" ]; then
+				build_flag=""
+				log "⚠️  --no-build: 기존 이미지를 그대로 쓴다(소스 변경이 반영되지 않는다)"
+			else
+				rest="$rest $a"
+			fi
+		done
+		# 🔴 **기동 전에 Caddyfile 을 검증한다.** `up` 이 끝난 뒤 reload 에서야 실패를 발견하면
+		# 이미 스택을 건드린 상태이고, 최초 배포라면 Caddy 가 기동조차 못 해 80/443 이 통째로
+		# 죽는다. `run --rm --no-deps` 는 포트를 발행하지 않으므로 이미 돌고 있는 스택과
+		# 충돌하지 않고, compose 서비스 정의를 그대로 써서 **실제 배포와 동일한 env·마운트**로
+		# 검증한다.
+		#
+		# 이 검사가 실제로 잡아낸 사례: `ACME_CA=` 로 값을 비우면(정식 인증서 전환 절차로
+		# 문서에 적혀 있었다) Caddy 의 `{$VAR:default}` 가 기본값을 쓰지 않고 빈 문자열을
+		# 치환해 `acme_ca` 인자가 0개가 되어 파싱이 실패한다 — staging 단계는 통과하고
+		# **정식 전환 시점에만** 터지는 종류의 결함이다.
+		# 🔴 **같은 Docker 데몬에 GitHub Actions 러너가 있으면 기동을 막는다.**
+		#
+		# 컨테이너가 뜨면 시크릿은 컨테이너 environment 에 실리고, 데몬 접근 권한이 있는 누구나
+		# `docker inspect` 로 평문을 읽는다(compose 로는 막을 수 없다 — 헤더 주석 참고).
+		# 같은 데몬에서 임의 PR 의 CI 잡이 돌면 그 잡이 프로덕션 시크릿을 통째로 가져간다.
+		#
+		# 직전 라운드에서 이것을 "배포 토폴로지 요건" 으로 **문서화만** 했는데, 문서는 강제가
+		# 아니다. 여기서 실제로 검사해 운영자가 배포 시점에 마주하게 만든다.
+		#
+		# 해제 조건: 러너에서 실행 가능한 워크플로를 **배포 전용으로 한정**했다면
+		# `ACK_SHARED_DOCKER_DAEMON=1` 로 명시 확인한다. 이 변수는 `run_compose` 의 `env -i` 를
+		# 타지 않으므로 스택에 새어 들어가지 않는다.
+		# 🔴 **정확히 `1` 만 수용한다.** `[ -z ... ]` 로 "비어 있지 않으면 통과" 하면
+		# `ACK_SHARED_DOCKER_DAEMON=0` 이나 `false` 도 **명시적 수용으로 읽혀** 러너 탐지를
+		# 통째로 건너뛴다 — 거부하려고 쓴 값이 승인으로 동작하는, 최악의 방향 오류다.
+		if [ "${ACK_SHARED_DOCKER_DAEMON:-}" != "1" ]; then
+			# 🔴 컨테이너만 보면 **시점 검사**에 그친다. `infra/docker/runner-start.sh` 는 러너를
+			# `docker stop` → `docker rm -f` → `docker run` 으로 재생성하므로, 그 창에 배포하면
+			# 컨테이너가 없어 통과하고 **직후 러너가 뜨는 순간 위험해진다** — 배포 시점의 우연한
+			# 타이밍이 보안 경계를 정하게 된다.
+			#
+			# 그래서 **컨테이너(정지분 포함) + 이미지**를 함께 본다. 이미지는 컨테이너 재생성
+			# 창에도 남아 있으므로 "이 호스트는 러너를 돌리는 호스트다"라는 사실을 안정적으로
+			# 드러낸다. 러너를 완전히 걷어냈다면 이미지도 지웠을 것이다(`docker rmi`).
+			#
+			# ⚠️ 이것은 **탐지이지 강제가 아니다.** 배포 후에 러너를 새로 만드는 것을 이 스크립트가
+			# 막을 수는 없다 — 진짜 강제는 러너에서 실행 가능한 워크플로를 배포 전용으로 한정하는
+			# 것이고(#115 P3-7/P3-9), 근본 해결은 시크릿을 파일에서 읽는 것이다(#320).
+			# `ACK_SHARED_DOCKER_DAEMON=1` 은 그 사실을 아는 상태에서의 **명시적 수용**을 뜻한다.
+			# 🔴 **읽지 못하면 없는 것이 아니라 모르는 것이다.** `2>/dev/null | grep ... || true` 는
+			# 데몬 일시 장애·권한 정책으로 조회가 **실패**한 경우까지 "인벤토리가 비었다"로 바꿔
+			# 가드를 통과시킨다. 그 사이 데몬이 회복되면 러너가 있는 데몬에 프로덕션이 뜬다.
+			# 보안 판정은 fail-closed 여야 하므로 조회 실패와 결과 없음을 구분한다.
+			# (`grep` 의 exit 1 은 "일치 없음"이라 실패가 아니다 — docker 쪽 exit 만 본다.)
+			ps_out="$(docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}' 2>&1)" \
+				|| die "러너 존재 여부를 판정할 수 없다(docker ps -a 실패): ${ps_out}. 조회 실패를 '러너 없음'으로 읽으면 러너와 같은 데몬에 프로덕션 시크릿을 올릴 수 있으므로 중단한다"
+			img_out="$(docker images --format '{{.Repository}}:{{.Tag}}' 2>&1)" \
+				|| die "러너 존재 여부를 판정할 수 없다(docker images 실패): ${img_out}. 위와 같은 이유로 중단한다"
+			runner_c="$(printf '%s' "$ps_out" | grep -iE 'runner|actions-runner' || true)"
+			runner_i="$(printf '%s' "$img_out" | grep -iE 'runner' || true)"
+			runners="$(printf '%s\n%s' "$runner_c" "$runner_i" | grep -v '^$' || true)"
+			if [ -n "$runners" ]; then
+				printf '\033[31m발견된 러너 흔적(컨테이너·이미지):\033[0m\n%s\n' "$runners" >&2
+				die "이 Docker 데몬은 GitHub Actions 러너를 돌리는(또는 돌린 적 있는) 호스트다. 이 데몬에서 도는 어떤 잡이든 \`docker inspect\` 로 프로덕션 시크릿(TOKEN_HASH_PEPPER·DB·S3·JWT·세션)을 읽을 수 있고, 러너 컨테이너가 지금 없어도 재생성되면 그 즉시 위험해진다. 러너에서 실행 가능한 워크플로를 배포 전용으로 한정했다면 ACK_SHARED_DOCKER_DAEMON=1 을 주고 다시 실행할 것(이건 탐지이지 강제가 아니다 — 근거는 이 스크립트 주석 참고)"
+			fi
+		else
+			log "⚠️  ACK_SHARED_DOCKER_DAEMON: 공유 데몬 위험을 명시 수용했다(러너 워크플로가 배포 전용인지 확인할 것)"
+		fi
+
+		# 🔴 가드가 본 데몬과 compose 가 쓸 데몬이 같은지 **실제로 확인**한다. 다르면 가드가
+		# 검사한 곳이 아닌 데가 배포 대상이므로, 러너 판정이 통째로 무의미해진다.
+		# 🔴 **문자열이 아니라 데몬 ID 로, 해석이 아니라 실제 연결로 확인한다.**
+		# 엔드포인트 URL 을 비교하면 두 부류를 놓친다: ①양쪽이 같은 `ssh://` 문자열로 해석되지만
+		# `SSH_AUTH_SOCK` 이 없어 배포 쪽만 연결에 실패하는 경우 ②상대경로가 서로 다른 절대경로로
+		# 풀려 같은 문자열이 다른 대상을 가리키는 경우. **연결해서 데몬 ID 를 받아 비교**하면
+		# 내가 어떤 변수를 열거하지 못했든 불일치와 도달 불가가 모두 드러난다.
+		guard_endpoint="$(current_docker_endpoint)"
+		guard_id="$(docker info --format '{{.ID}}' 2>/dev/null || true)"
+		[ -n "$guard_id" ] || die "러너 가드가 Docker 데몬에 연결하지 못했다($guard_endpoint). 데몬 상태를 확인할 것"
+		if ! deploy_id="$(env -i "${docker_endpoint_env[@]}" \
+			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
+			HOME="${HOME:-/root}" \
+			sh -c 'docker info --format "{{.ID}}"' 2>&1)"; then
+			die "배포 환경(env -i)에서 Docker 데몬에 연결할 수 없다: ${deploy_id}. 데몬에 **닿기 위해** 필요한 변수가 래퍼를 통과하지 못한 것이다(ssh:// 엔드포인트의 SSH_AUTH_SOCK, TLS 인증서 경로 등). 가드는 통과했으므로 이 상태로 진행하면 가드가 검사하지 않은 곳에 배포된다"
+		fi
+		if [ "$guard_id" != "$deploy_id" ]; then
+			die "러너 가드와 배포가 서로 다른 Docker 데몬을 본다 — 가드=[$guard_id @ $guard_endpoint] 배포=[$deploy_id]. 엔드포인트 변수(DOCKER_HOST·DOCKER_CONTEXT·DOCKER_CONFIG 등)가 래퍼를 통과하지 못했거나 다르게 해석된 것이다. 가드 판정이 무의미해지므로 중단한다"
+		fi
+		log "Docker 데몬 일치 확인: $guard_endpoint (ID 대조 완료)"
+
+		log "Caddyfile 사전 검증"
+		run_compose run --rm --no-deps caddy \
+			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
+			|| die "Caddyfile 검증 실패 — 스택을 건드리지 않고 중단했다. 위 에러와 $PROD_ENV_FILE 의 Caddy 관련 값(ACME_CA 를 빈 값으로 두지 않았는지)을 확인할 것"
+
+		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
+		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
+		# shellcheck disable=SC2086
+		# 🔴 **`up` 이 실패하면 비밀번호 회전 함정을 먼저 짚어준다.** postgres 이미지는
+		# `POSTGRES_PASSWORD` 를 pgdata 초기화 시 1회만 쓰므로, 이미 초기화된 볼륨에서 이 값만
+		# 바꾸면 DB 안의 역할은 그대로인데 migrate·api 는 새 값으로 붙으려 한다. `pg_isready` 는
+		# 비밀번호를 보지 않아 **healthcheck 는 초록인데 앱만 인증 실패**로 죽는 — 원인을 찾기
+		# 가장 어려운 형태다. 볼륨이 이미 있을 때만 안내한다(최초 배포에는 해당 없는 이야기다).
+		if ! run_compose up -d --wait $build_flag $rest; then
+			if run_compose ps -q postgres >/dev/null 2>&1 \
+				&& run_compose logs --no-color --tail 200 postgres api migrate 2>/dev/null \
+				   | grep -qiE 'password authentication failed|FATAL:.*authenticat'; then
+				printf '\n  \033[33m!\033[0m \033[1mDB 인증 실패로 보인다 — POSTGRES_PASSWORD 를 바꾼 적이 있나?\033[0m\n' >&2
+				printf '    postgres 이미지는 이 값을 pgdata 초기화 시 **1회만** 쓴다. 이미 초기화된 볼륨에서는\n' >&2
+				printf '    파일만 바꿔도 DB 안의 역할 비밀번호는 그대로다. 회전은 **DB 를 먼저** 바꿔야 한다:\n' >&2
+				printf '      1) sudo %s exec postgres psql -U <user> -c "ALTER ROLE \\"<user>\\" WITH PASSWORD %s<new>%s"\n' "$0" "'" "'" >&2
+				printf '      2) 그다음 %s 의 값을 <new> 로 바꾸고 다시 up\n' "$PROD_ENV_FILE" >&2
+				printf '    (자세한 절차는 .env.prod.example 의 POSTGRES_PASSWORD 주석)\n\n' >&2
+			fi
+			die "스택 기동에 실패했다. 위 로그를 확인할 것"
+		fi
+
+		# 🔴 Caddyfile 은 bind mount 라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
+		# Caddy 는 파일을 감시하지 않는다 — 즉 라우팅·TLS·보안 헤더 수정이 **조용히 누락**된다.
+		# 무중단 reload 로 확실히 반영한다(방금 재생성된 경우엔 같은 설정이라 no-op).
+		#
+		# 🔴 실패를 **삼키지 않는다.** reload 가 새 설정을 거부하면 Caddy 는 옛 설정으로 계속
+		# 돌고 `up --wait` 은 그 상태를 healthy 로 관측한다 — `|| log` 로 넘기면 배포가
+		# "성공"으로 보고되면서 실제로는 의도한 설정이 적용되지 않은 채 서비스된다.
+		log "Caddy 설정 리로드(bind-mount 변경 반영)"
+		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
+			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
+
+		log "기동 완료. 스모크 테스트: sudo $0 smoke"
+		;;
+	smoke)
+		# 🔴 스모크를 여기서 돌린다. `env -i` 가 프로덕션 값을 compose 자식 프로세스에만 가두므로,
+		# 셸에서 맨손으로 `./scripts/smoke-prod.sh` 를 부르면 호스트명을 **하나도 받지 못하고**
+		# 기본 프로덕션 호스트로 폴백한다 — 스테이징이나 커스텀 호스트 배포에서 엉뚱한 대상을
+		# 검사하게 된다. 환경 파일에서 호스트 관련 값만 뽑아 명시적으로 넘긴다.
+		#
+		# 🔴 값을 **셸 워드 스플리팅으로 조립하지 않는다.** `REDIRECT_HOSTS` 는 공백 구분
+		# 목록이라(`"www.x.io x.net www.x.net"`) 인용 없이 펼치면 `env` 가 두 번째 호스트를
+		# 실행할 명령으로 오인하고(`env: can't execute 'x.net'`) 나머지 변수는 스크립트에
+		# 아예 전달되지 않는다. 이 스크립트가 env 파일을 `source` 하지 않는 이유와 정확히
+		# 같은 함정이므로, 키별로 값을 그대로 떼어내 배열로 넘긴다.
+		[ -x "$REPO_ROOT/scripts/smoke-prod.sh" ] || die "scripts/smoke-prod.sh 를 실행할 수 없다"
+		smoke_env=()
+		for k in PUBLIC_HOST APP_HOST REGISTRY_HOST REDIRECT_HOSTS NEXT_PUBLIC_DEFAULT_LOCALE; do
+			# compose 와 **같은 규칙**으로 읽는다. 원시 `sed` 로 읽으면
+			# `PUBLIC_HOST=prod.example # canonical` 이 주석째로 스모크에 전달되고,
+			# 따옴표 뒤에 주석이 붙은 형태도 벗겨지지 않는다.
+			# (`env_value` 를 만들어 5곳에 적용하면서 이 6번째를 빠뜨렸다.)
+			v="$(env_value "$k")"
+			[ -n "$v" ] || continue
+			smoke_env+=("${k}=${v}")
+		done
+		[ "${#smoke_env[@]}" -gt 0 ] || die "$PROD_ENV_FILE 에서 호스트명을 찾지 못했다"
+
+		# 🔴 staging CA 로 배포한 상태면 인증서를 브라우저·curl 이 신뢰하지 않으므로, 스모크의
+		# 모든 HTTP 검사가 TLS 에서 먼저 죽는다. 환경 파일의 `ACME_CA` 로 판별해 자동으로
+		# 허용 플래그를 켠다 — 운영자가 매번 기억해야 하는 것을 줄인다. 정식 CA 면 켜지 않으므로,
+		# 정식 전환 후 발급이 실패해 staging 인증서가 남아 있으면 스모크가 그것을 잡아낸다.
+		acme_ca="$(env_value ACME_CA)"
+		case "$acme_ca" in
+			*staging*)
+				log "⚠️  staging CA 배포 감지 — 인증서 검증을 우회한다(ALLOW_STAGING_CERT=1). 정식 전환 후에는 이 경고가 사라져야 한다"
+				smoke_env+=("ALLOW_STAGING_CERT=1")
+				;;
+			*)
+				# 🔴 **명시적으로 비운다.** 아래 `env -i` 가 이미 상속을 끊지만, 이 한 줄이 의도를
+				# 코드로 남긴다 — 정식 CA 배포에서는 어떤 경로로도 우회가 켜지면 안 된다.
+				smoke_env+=("ALLOW_STAGING_CERT=")
+				;;
+		esac
+
+		# 🔴 **`env -i` 로 호출자 환경을 끊는다.** 이 래퍼의 존재 이유가 `env -i` 격리인데
+		# 스모크 경로만 그것을 하지 않으면, 운영자 셸에 남은 값이 그대로 새어 들어간다.
+		#
+		# 구체적 사고: staging 통과 후 셸에 `ALLOW_STAGING_CERT=1` 이 export 된 채로 정식 CA 로
+		# 전환하면, 그 값이 상속되어 `curl -k` 가 켜지고 **여전히 staging 인증서를 서빙 중인 상태를
+		# "의도적 허용" 으로 통과**시킨다 — 정확히 그 상황을 잡으라고 넣은 발급자 검사가 무력화된다.
+		# `PUBLIC_HOST`·`MIN_CERT_DAYS`·`CURL_TIMEOUT` 등 다른 값도 같은 방식으로 샌다.
+		#
+		# smoke-prod.sh 는 curl·openssl·timeout·date·sed 를 쓰므로 PATH 와 HOME 만 남긴다.
+		# 🔴 `env -i` 의 고정 PATH 는 Homebrew 접두사(`/opt/homebrew/bin`)를 포함하지 않는다.
+		# macOS 에서 `gtimeout` 이 거기 있으므로, **격리 이전에** 절대경로로 찾아 명시적으로
+		# 넘긴다 — 그러지 않으면 스모크가 탐지에 실패해 `openssl s_client` 무제한 대기 폴백으로
+		# 떨어지고, 타임아웃 방어가 조용히 사라진다. PATH 를 넓히는 대신 필요한 것만 전달한다.
+		tmo="$(command -v timeout || command -v gtimeout || true)"
+		[ -n "$tmo" ] && smoke_env+=("TIMEOUT_BIN=$tmo")
+
+		log "스모크 테스트 실행(환경 파일의 호스트명 사용)"
+		env -i \
+			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+			HOME="${HOME:-/root}" \
+			"${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
+		;;
+	down)
+		# 🔴 볼륨 삭제 플래그를 **거부**한다. 통과시키면 pgdata/miniodata/caddydata 가 사라져
+		# 각각 DB 손실·아티팩트 손실·인증서 재발급(ACME 주당 5회 한도 소모)을 뜻한다.
+		# 주석으로 "지우지 않는다"고 적어두고 인자를 그대로 넘기면 약속이 지켜지지 않는다.
+		# 🔴 값 형태까지 전부 거부한다. 정확 문자열 비교(`-v`/`--volumes`)만 하면 Docker 가
+		# 동등하게 받는 `--volumes=true` 형태가 그대로 통과해 볼륨이 삭제된다.
+		for a in "$@"; do
+			case "$a" in
+				-v | -v=* | --volumes | --volumes=*)
+					die "이 래퍼는 볼륨 삭제를 허용하지 않는다($a). 정말 필요하면 백업 후 각 볼륨을 개별로 직접 지울 것"
+					;;
+			esac
+		done
+		log "프로덕션 스택 중지 (볼륨은 보존)"
+		run_compose down "$@"
+		;;
+	config)
+		# 🔴 `docker compose config` 는 보간된 environment 를 **전부** 출력한다 —
+		# `POSTGRES_PASSWORD`·MinIO/S3 자격증명·`TOKEN_HASH_PEPPER`·JWT·세션 시크릿이 모두 찍힌다.
+		# 운영자 점검용으로 광고하면서 시크릿을 stdout(그리고 스크롤백·CI 로그)에 흘리면 안 되므로
+		# 시크릿류 키의 값을 마스킹한다. 원본이 필요하면 환경 파일을 직접 볼 것.
+		run_compose config | sed -E \
+			-e 's/^([[:space:]]*)(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET):.*/\1\2: "***REDACTED***"/' \
+			-e 's#(postgres://[^:]+:)[^@]+@#\1***REDACTED***@#g'
+		;;
+	pull)
+		# 🔴 `docker compose pull` 을 그대로 넘기면 **빌드 전용 이미지까지 레지스트리에서
+		# 받으려 한다.** `migrate`·`api`·`worker`·`web` 은 이 저장소에서 빌드하는
+		# `swiftregistry-*:prod` 태그라 어떤 레지스트리에도 없고, 조회가 실패하면서 명령 전체가
+		# 죽어 실제로 필요한 베이스 이미지 갱신까지 막힌다.
+		# 인자를 직접 준 경우엔 운영자 의도를 존중해 그대로 넘긴다.
+		if [ "$#" -gt 0 ]; then
+			run_compose pull "$@"
+		else
+			run_compose pull caddy postgres redis minio minio-init
+		fi
+		;;
+	exec)
+		# 🔴 **문서가 부르는 명령은 실제로 있어야 한다.** `.env.prod.example` 의 비밀번호 회전
+		# 절차가 `deploy-prod.sh exec postgres psql ...` 을 지시하는데 이 분기가 없어
+		# "unknown command" 로 죽었다 — 안내를 구현하면서 **안내가 가리키는 명령**을 빠뜨렸다.
+		# `-T` 는 붙이지 않는다(회전 절차는 대화형 psql 도 쓸 수 있어야 한다).
+		[ "$#" -gt 0 ] || die "exec 에 서비스명과 명령이 필요하다 (예: exec postgres psql -U <user>)"
+		run_compose exec "$@"
+		;;
+	logs | ps)
+		run_compose "$cmd" "$@"
+		;;
+	*)
+		die "알 수 없는 명령: $cmd (up | smoke | down | config | logs | ps | pull)"
+		;;
+esac
