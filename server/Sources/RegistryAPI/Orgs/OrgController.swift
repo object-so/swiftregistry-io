@@ -387,6 +387,12 @@ struct OrgController: RouteCollection {
             return .conflict(detail: "이미 사용 중인 slug입니다.", instance: instance)
         case .scopeTaken:
             return .conflict(detail: "이미 점유된 scope입니다.", instance: instance)
+        case .reservedScope:
+            // 구문은 멀쩡하므로 사용자는 이유를 짐작할 수 없다 — 무엇이 문제인지 명시한다.
+            return .unprocessableEntity(
+                detail: "예약된 scope입니다: 레지스트리 루트 경로와 겹쳐 패키지 요청이 라우팅되지 않습니다. 다른 slug를 쓰세요.",
+                instance: instance
+            )
         case .notFound:
             return .notFound(detail: "조직을 찾을 수 없습니다.", instance: instance)
         case .memberNotFound:

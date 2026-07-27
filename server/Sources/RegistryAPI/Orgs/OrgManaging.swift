@@ -126,6 +126,7 @@ public enum OrgStoreError: Error, Sendable, Equatable {
     case invalidSlug        // 422  Organization.init
     case slugTaken          // 409  organizations.slug UNIQUE
     case scopeTaken         // 409  scopes.name UNIQUE(claim)
+    case reservedScope      // 422  루트 라우트와 겹쳐 도달 불가(#322) — invalidSlug 와 구분한다
     case notFound           // 404  caller가 멤버 아님/owner 아님/미지 org(oracle 없음)
     case memberNotFound     // 404  대상 사용자가 멤버 아님/미지 사용자
     case alreadyMember      // 409  이미 멤버 추가
