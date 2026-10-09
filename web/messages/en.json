@@ -414,7 +414,8 @@
       "mirrors": "Mirrors",
       "audit": "Audit log",
       "tokens": "Tokens",
-      "billing": "Billing"
+      "billing": "Billing",
+      "jfrog": "JFrog"
     },
     "logout": "Log out",
     "logoutError": "Logout failed. Please try again.",
@@ -1010,5 +1011,64 @@
     "jfCmdTitle": "Setup command",
     "jfCmdNote": "Illustrative only — this JFrog-backed setup flow is planned and not yet available.",
     "jfCta": "Configure JFrog-backed registry"
+  },
+  "jfrogIntegration": {
+    "title": "JFrog integration",
+    "sub": "Manage your organization’s JFrog Swift repositories and SwiftPM configuration.",
+    "organization": "Organization",
+    "noOrg": "Create or join an organization first.",
+    "list": "Integrations",
+    "empty": "No JFrog integrations registered.",
+    "loading": "Loading…",
+    "create": "Create integration",
+    "created": "JFrog integration created.",
+    "remove": "Delete",
+    "ownerOnly": "Only organization owners can create, delete, and test connections.",
+    "fields": {
+      "name": "Name",
+      "baseURL": "Swift repository base URL",
+      "repositoryKey": "Repository key",
+      "storeType": "Repository type",
+      "kind": "Authentication reference type",
+      "identifier": "Authentication reference name"
+    },
+    "storeTypes": {
+      "virtual": "Virtual",
+      "remote": "Remote",
+      "local": "Local"
+    },
+    "authKinds": {
+      "environmentVariable": "Environment variable",
+      "keychainReference": "Keychain item"
+    },
+    "referenceHint": "Enter the name of the environment variable or keychain item containing the token, rather than its value.",
+    "token": "Test token (optional)",
+    "tokenHint": "Used only for this test request; the input is cleared afterward. Leave blank to test reachability without authentication.",
+    "test": "Test connection",
+    "results": {
+      "ok": "Connection successful",
+      "unauthorized": "Authentication failed",
+      "unreachable": "Unreachable",
+      "blocked": "Blocked by security policy",
+      "unexpected": "Unexpected response"
+    },
+    "sync": "Sync status",
+    "syncAction": "Sync",
+    "syncHint": "Coming in a later phase. Actual synchronization is currently unavailable.",
+    "syncStates": {
+      "idle": "Idle",
+      "queued": "Queued",
+      "running": "Running",
+      "stub-complete": "Placeholder complete"
+    },
+    "config": "Generated configuration preview",
+    "errors": {
+      "required": "Fill in all required fields.",
+      "https": "The base URL must start with https://.",
+      "conflict": "This integration name is already in use. Choose another name.",
+      "invalid": "Invalid configuration. Check the URL and authentication reference.",
+      "notFound": "Integration not found or you do not have permission for this operation.",
+      "server": "Request failed. Please try again later."
+    }
   }
 }

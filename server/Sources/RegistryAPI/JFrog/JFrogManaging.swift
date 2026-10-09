@@ -22,6 +22,10 @@ struct JFrogSummary: Sendable, Equatable {
     let createdAt: Date?
     let updatedAt: Date?
 
+    func connection() throws -> JFrogConfigGenerator.Connection {
+        try .init(baseURL: baseURL, authReference: JFrogAuthReferenceDTO(kind: authReferenceKind, identifier: authReferenceValue).reference())
+    }
+
     init(_ model: JFrogIntegration) throws {
         id = try model.requireID(); organizationID = model.$organization.id
         name = model.name; baseURL = model.baseURL; repositoryKey = model.repositoryKey

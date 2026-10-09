@@ -414,7 +414,8 @@
       "mirrors": "ミラー",
       "audit": "監査ログ",
       "tokens": "トークン",
-      "billing": "請求"
+      "billing": "請求",
+      "jfrog": "JFrog"
     },
     "logout": "ログアウト",
     "logoutError": "ログアウトに失敗しました。もう一度お試しください。",
@@ -1010,5 +1011,64 @@
     "jfCmdTitle": "設定コマンド",
     "jfCmdNote": "例示のみ — JFrog バックエンドのセットアップフローは計画中で、まだ提供されていません。",
     "jfCta": "JFrogバックエンドを構成"
+  },
+  "jfrogIntegration": {
+    "title": "JFrog連携",
+    "sub": "組織のJFrog Swiftリポジトリ接続とSwiftPM設定を管理します。",
+    "organization": "組織",
+    "noOrg": "先に組織を作成するか参加してください。",
+    "list": "連携一覧",
+    "empty": "JFrog連携は登録されていません。",
+    "loading": "読み込み中…",
+    "create": "連携を作成",
+    "created": "JFrog連携を作成しました。",
+    "remove": "削除",
+    "ownerOnly": "作成・削除・接続テストは組織のオーナーのみ行えます。",
+    "fields": {
+      "name": "名前",
+      "baseURL": "Swiftリポジトリのbase URL",
+      "repositoryKey": "リポジトリキー",
+      "storeType": "リポジトリの種類",
+      "kind": "認証参照の種類",
+      "identifier": "認証参照の名前"
+    },
+    "storeTypes": {
+      "virtual": "仮想 (virtual)",
+      "remote": "リモート (remote)",
+      "local": "ローカル (local)"
+    },
+    "authKinds": {
+      "environmentVariable": "環境変数",
+      "keychainReference": "Keychain項目"
+    },
+    "referenceHint": "トークンの値ではなく、トークンが入った環境変数またはkeychain項目の名前を入力してください。",
+    "token": "テスト用トークン（任意）",
+    "tokenHint": "このテストリクエストにのみ使用し、終了後に入力欄を空にします。空欄の場合は認証なしで到達可能性を確認します。",
+    "test": "接続テスト",
+    "results": {
+      "ok": "接続成功",
+      "unauthorized": "認証失敗",
+      "unreachable": "接続できません",
+      "blocked": "セキュリティポリシーによりブロック",
+      "unexpected": "予期しない応答"
+    },
+    "sync": "同期状態",
+    "syncAction": "同期",
+    "syncHint": "後続フェーズで完成予定です。現在、実際の同期は利用できません。",
+    "syncStates": {
+      "idle": "待機",
+      "queued": "予約済み",
+      "running": "実行中",
+      "stub-complete": "プレースホルダー完了"
+    },
+    "config": "生成された設定のプレビュー",
+    "errors": {
+      "required": "必須項目をすべて入力してください。",
+      "https": "base URLはhttps://で始まる必要があります。",
+      "conflict": "この連携名は使用されています。別の名前を入力してください。",
+      "invalid": "設定が無効です。URLと認証参照を確認してください。",
+      "notFound": "連携が見つからないか、この操作の権限がありません。",
+      "server": "リクエストに失敗しました。後ほど再試行してください。"
+    }
   }
 }

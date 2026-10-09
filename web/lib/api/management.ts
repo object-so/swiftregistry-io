@@ -385,6 +385,27 @@ export interface paths {
         patch: operations["jfrogUpdate"];
         trace?: never;
     };
+    "/api/orgs/{id}/integrations/jfrog/{integrationId}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 저장된 연결로 생성한 registries.json과 인증 참조 안내. 토큰 값과 미러 매핑은 포함하지 않는다. 비인가·다른 조직은 404. */
+        get: operations["jfrogConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/integrations/jfrog/{integrationId}/test-connection": {
         parameters: {
             query?: never;
@@ -482,6 +503,12 @@ export interface components {
             createdAt?: string | null;
             /** Format: date-time */
             updatedAt?: string | null;
+        };
+        JFrogConfig: {
+            /** @description registries.json 텍스트. 토큰 값을 포함하지 않는다. */
+            registries: string;
+            /** @description 토큰이 든 환경변수나 keychain 항목 이름의 안내. */
+            credentialHint: string;
         };
         JFrogConnectionRequest: {
             /** @description 선택적 일회성 토큰. 미제공 시 인증 없이 도달 가능성만 점검. 저장·로그하지 않는다. */
@@ -1655,6 +1682,33 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    jfrogConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogConfig"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     jfrogTestConnection: {

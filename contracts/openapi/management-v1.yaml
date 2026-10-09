@@ -685,6 +685,28 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/integrations/jfrog/{integrationId}/config:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - name: integrationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [organizations]
+      operationId: jfrogConfig
+      security: [{ cookieAuth: [] }]
+      description: "조직 멤버 전용. 저장된 연결로 생성한 registries.json과 인증 참조 안내. 토큰 값과 미러 매핑은 포함하지 않는다. 비인가·다른 조직은 404."
+      responses:
+        "200":
+          description: 성공.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JFrogConfig" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/orgs/{id}/integrations/jfrog/{integrationId}/test-connection:
     parameters:
       - $ref: "#/components/parameters/OrgID"
@@ -859,6 +881,13 @@ components:
         authReference: { $ref: "#/components/schemas/JFrogStoredAuthReference" }
         createdAt: { type: [string, "null"], format: date-time }
         updatedAt: { type: [string, "null"], format: date-time }
+    JFrogConfig:
+      type: object
+      additionalProperties: false
+      required: [registries, credentialHint]
+      properties:
+        registries: { type: string, description: registries.json 텍스트. 토큰 값을 포함하지 않는다. }
+        credentialHint: { type: string, description: 토큰이 든 환경변수나 keychain 항목 이름의 안내. }
     JFrogConnectionRequest:
       type: object
       properties:
