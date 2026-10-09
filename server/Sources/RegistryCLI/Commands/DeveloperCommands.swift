@@ -20,6 +20,9 @@ struct Doctor: AsyncParsableCommand {
     var checkConnection = false
     @ArgumentParser.Option(name: .customLong("token-env"), help: "연결 점검 토큰을 읽을 환경변수 이름.")
     var tokenEnv: String?
+    @ArgumentParser.Option(name: .customLong("token-host"),
+                           help: "토큰을 보낼 호스트(--token-env와 함께 필수). 이 호스트와 일치하는 레지스트리에만 토큰을 싣는다.")
+    var tokenHost: String?
 
     func run() async throws {
         try await execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
@@ -31,12 +34,18 @@ struct Doctor: AsyncParsableCommand {
         var report = RegistryDoctor.diagnose(path: path, fileSystem: fileSystem, io: io)
         var token: String?
         if checkConnection, !report.jfrogURLs.isEmpty, let tokenEnv {
+            // registries.json은 내려받은 저장소가 정할 수 있다 — 거기 적힌 URL 전부에 토큰을 보내면 토큰이 유출된다.
+            // 그래서 토큰을 받을 호스트를 사용자가 명령행에서 직접 지정하게 한다.
+            guard let tokenHost, !tokenHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ValidationError("--token-env에는 --token-host가 필요합니다(토큰을 보낼 호스트를 직접 지정하세요).")
+            }
             guard let value = environment[tokenEnv], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ValidationError("토큰 환경변수가 비어 있습니다.")
             }
             token = value
         }
-        report = await RegistryDoctor.checkConnections(report: report, enabled: checkConnection, token: token, request: request)
+        report = await RegistryDoctor.checkConnections(report: report, enabled: checkConnection, token: token,
+                                                             tokenHost: tokenHost, request: request)
         for item in report.items {
             output("[\(item.severity.rawValue)] \(item.title)")
             if let detail = item.detail { output("       \(detail)") }

@@ -41,12 +41,16 @@ public struct RegistryBackend: Equatable, Sendable {
 
 extension RegistryDoctor {
     /// 명시적 opt-in에서만 주입된 요청을 실행한다. 오류 원문과 토큰은 리포트에 포함하지 않는다.
-    public static func checkConnections(report: DiagnosticReport, enabled: Bool, token: String?,
+    /// 토큰은 호스트가 `tokenHost`와 일치하는 URL에만 싣는다 — 설정 파일의 URL은 신뢰하지 않는다(나머지는 인증 없이 점검).
+    public static func checkConnections(report: DiagnosticReport, enabled: Bool, token: String?, tokenHost: String?,
                                         request: (String, String?) async throws -> Int) async -> DiagnosticReport {
         guard enabled else { return report }
         var items = report.items
+        let trustedHost = tokenHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for url in Set(report.jfrogURLs).sorted() {
             let status: JFrogAuthResult.Status
+            let host = URLComponents(string: url)?.host?.lowercased()
+            let token = (host != nil && host == trustedHost) ? token : nil
             let unsafeToken = token?.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F } ?? false
             if unsafeToken || (try? JFrogIntegration.validateBaseURL(url)) == nil {
                 status = .blocked

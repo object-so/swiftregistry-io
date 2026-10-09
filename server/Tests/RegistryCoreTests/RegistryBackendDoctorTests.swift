@@ -29,14 +29,14 @@ struct RegistryBackendDoctorTests {
         let report = DiagnosticReport(items: [], jfrogURLs: [url])
         let secret = "doctor-secret-never-output"
         var calls = 0
-        let skipped = await RegistryDoctor.checkConnections(report: report, enabled: false, token: secret) { _, _ in
+        let skipped = await RegistryDoctor.checkConnections(report: report, enabled: false, token: secret, tokenHost: "example.com") { _, _ in
             calls += 1
             return 200
         }
         #expect(calls == 0)
         #expect(skipped == report)
         for (code, expected) in [(200, "ok"), (401, "unauthorized"), (403, "unauthorized"), (302, "unexpected")] {
-            let checked = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret) { endpoint, token in
+            let checked = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: "example.com") { endpoint, token in
                 #expect(endpoint == url)
                 #expect(token == secret)
                 calls += 1
@@ -47,13 +47,20 @@ struct RegistryBackendDoctorTests {
             #expect(checked.hasError == (code != 200))
         }
         #expect(calls == 4)
-        let unreachable = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret) { _, _ in
+        // 지정한 호스트가 아니면 토큰을 싣지 않는다(설정 파일의 URL은 신뢰하지 않는다).
+        for host in ["other.example.com", nil] as [String?] {
+            _ = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: host) { _, token in
+                #expect(token == nil)
+                return 401
+            }
+        }
+        let unreachable = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: "example.com") { _, _ in
             throw NSError(domain: secret, code: 1)
         }
         #expect(unreachable.items.last?.title.contains("unreachable") == true)
         #expect(!String(describing: unreachable).contains(secret))
         for (endpoint, token) in [("https://localhost/artifactory/api/swift/key", secret), (url, "bad\n" + secret)] {
-            let blocked = await RegistryDoctor.checkConnections(report: .init(items: [], jfrogURLs: [endpoint]), enabled: true, token: token) { _, _ in
+            let blocked = await RegistryDoctor.checkConnections(report: .init(items: [], jfrogURLs: [endpoint]), enabled: true, token: token, tokenHost: "example.com") { _, _ in
                 Issue.record("차단된 요청이 실행됨")
                 return 200
             }
