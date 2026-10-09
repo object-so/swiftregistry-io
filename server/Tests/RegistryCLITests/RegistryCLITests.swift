@@ -20,8 +20,9 @@ final class RegistryCLITests: XCTestCase {
         process.standardOutput = pipe
         process.standardError = pipe
         try process.run()
-        process.waitUntilExit()
+        // 종료를 기다리기 전에 먼저 읽는다 — 순서가 반대면 자식이 파이프 쓰기에서 막혀 서로 기다린다.
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
 
         for sub in ["setup", "doctor", "analyze", "resolve-test"] {
             XCTAssertTrue(output.contains(sub), "swiftregistry --help는 '\(sub)' 하위 명령을 나열해야 한다.\n--- help ---\n\(output)")

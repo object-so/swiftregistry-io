@@ -1,0 +1,153 @@
+import XCTest
+import Foundation
+import ArgumentParser
+import RegistryCore
+@testable import RegistryCLI
+
+final class JFrogCommandTests: XCTestCase {
+    let baseURL = "https://acme.jfrog.io/artifactory/api/swift/swift-virtual"
+    let secret = "jfrog-secret-never-output"
+
+    func project() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sr-jfrog-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("// swift-tools-version:6.0\n".utf8).write(to: root.appendingPathComponent("Package.swift"))
+        return root
+    }
+
+    func generate(_ root: URL, extra: [String] = []) throws -> String {
+        let command = try JFrogGenerateConfig.parse(["--url", baseURL, "--path", root.path] + extra)
+        var output = ""
+        try command.execute(io: FileManagerFileSafetyIO(), output: { output += $0 + "\n" })
+        XCTAssertFalse(output.contains(secret))
+        return output
+    }
+
+    func testJFrogGenerateSnapshotAndDryRun() throws {
+        let root = try project()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent(".swiftpm/configuration")
+        _ = try generate(root, extra: ["--dry-run", "--mirror", "https://github.com/acme/pkg=https://mirror.example.com/pkg"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        _ = try generate(root)
+        let file = dir.appendingPathComponent("registries.json")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary,
+            ["version": 1, "registries": ["[default]": ["url": baseURL]],
+             "authentication": ["acme.jfrog.io": ["type": "token"]]] as NSDictionary)
+        XCTAssertFalse(text.contains(secret))
+        XCTAssertFalse(text.contains("SWIFTREGISTRY_TOKEN"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mirrors.json").path))
+        let before = try Data(contentsOf: file)
+        _ = try generate(root, extra: ["--scope", "newscope", "--dry-run"])
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.contains("bak") }.count, 0)
+        _ = try generate(root)
+        XCTAssertEqual(try Data(contentsOf: file), before)
+    }
+
+    func testJFrogMergeBackupAndMirror() throws {
+        let root = try project()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent(".swiftpm/configuration")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("registries.json")
+        let existing = Data(#"{"version":1,"future":{"keep":true},"registries":{"other":{"url":"https://other.example.com"}}}"#.utf8)
+        try existing.write(to: file)
+        _ = try generate(root, extra: ["--scope", "acme", "--scope", "second", "--mirror", "https://github.com/acme/pkg=https://mirror.example.com/pkg"])
+        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        XCTAssertNotNil(config["future"])
+        let registries = config["registries"] as! [String: Any]
+        XCTAssertNotNil(registries["other"])
+        XCTAssertNotNil(registries["acme"])
+        XCTAssertNotNil(registries["second"])
+        let backups = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.contains("bak") }
+        XCTAssertEqual(backups.count, 1)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(try XCTUnwrap(backups.first))), existing)
+        let mirrors = try MirrorsConfiguration.parse(Data(contentsOf: dir.appendingPathComponent("mirrors.json")))
+        XCTAssertEqual(mirrors.mappings.count, 1)
+        XCTAssertEqual(mirrors.mappings.first?.mirror, "https://mirror.example.com/pkg")
+    }
+
+    func testJFrogAuthBranchesAndSecrets() async throws {
+        for (code, expected) in [(200, "ok"), (401, "unauthorized"), (302, "unexpected"), (-1, "unreachable")] {
+            let command = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
+            var lines: [String] = []
+            do {
+                try await command.execute(environment: ["TEST_TOKEN": secret], request: { url, token in
+                    XCTAssertEqual(url, self.baseURL)
+                    XCTAssertEqual(token, self.secret)
+                    if code == -1 { throw URLError(.timedOut) }
+                    return code
+                }, output: { lines.append($0) })
+                XCTAssertEqual(expected, "ok")
+            } catch {
+                XCTAssertNotEqual(expected, "ok")
+                XCTAssertEqual((error as? ExitCode)?.rawValue, 1)
+                XCTAssertFalse(String(describing: error).contains(secret))
+            }
+            XCTAssertEqual(lines, [expected])
+            XCTAssertFalse(lines.joined().contains(secret))
+        }
+        let noToken = try JFrogTestAuth.parse(["--url", baseURL])
+        try await noToken.execute(environment: ["TEST_TOKEN": secret], request: { _, token in
+            XCTAssertNil(token); return 204
+        }, output: { XCTAssertEqual($0, "ok") })
+    }
+
+    func testJFrogRejectsURLAndEmptyTokenWithoutRequest() async throws {
+        for url in ["http://example.com", "https://\(secret)@example.com", "https://127.0.0.1", "https://10.0.0.1", "https://example.com?token=\(secret)"] {
+            let command = try JFrogTestAuth.parse(["--url", url])
+            var output = ""
+            do {
+                try await command.execute(environment: [:], request: { _, _ in XCTFail("request forbidden"); return 200 }, output: { output += $0 })
+                XCTFail("invalid URL accepted")
+            } catch { XCTAssertEqual((error as? ExitCode)?.rawValue, 1) }
+            XCTAssertEqual(output, "blocked")
+            let root = try project()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let generate = try JFrogGenerateConfig.parse(["--url", url, "--path", root.path])
+            XCTAssertThrowsError(try generate.execute(io: FileManagerFileSafetyIO(), output: { XCTAssertFalse($0.contains(self.secret)) }))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".swiftpm").path))
+        }
+        for value in [nil, "", "  ", "secret\r\nheader"] as [String?] {
+            let command = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
+            do {
+                try await command.execute(environment: value.map { ["TEST_TOKEN": $0] } ?? [:],
+                    request: { _, _ in XCTFail("request forbidden"); return 200 }, output: { XCTAssertEqual($0, "blocked") })
+                XCTFail("empty/unsafe token accepted")
+            } catch { XCTAssertFalse(String(describing: error).contains(secret)) }
+        }
+    }
+
+    func testJFrogCLIOutputAndErrorDoNotExposeToken() throws {
+        #if os(macOS)
+        let products = try XCTUnwrap(Bundle.allBundles.first { $0.bundlePath.hasSuffix(".xctest") }).bundleURL.deletingLastPathComponent()
+        #else
+        let products = Bundle.main.bundleURL
+        #endif
+        for token in [secret, ""] {
+            let process = Process()
+            process.executableURL = products.appendingPathComponent("swiftregistry")
+            process.arguments = ["jfrog", "test-auth", "--url", "https://127.0.0.1", "--token-env", "TEST_TOKEN"]
+            process.environment = ProcessInfo.processInfo.environment.merging(["TEST_TOKEN": token]) { _, new in new }
+            let stdout = Pipe(), stderr = Pipe()
+            process.standardOutput = stdout
+            process.standardError = stderr
+            try process.run()
+            let out = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            XCTAssertNotEqual(process.terminationStatus, 0)
+            XCTAssertFalse(out.contains(secret))
+            XCTAssertFalse(err.contains(secret))
+            if !token.isEmpty { XCTAssertEqual(out, "blocked\n") }
+        }
+    }
+
+    func testJFrogSync() throws {
+        var lines: [String] = []
+        try JFrogSync.parse([]).execute(output: { lines.append($0) })
+        XCTAssertEqual(lines, ["stub-complete", "실제 동기화는 후속 페이즈로 이월되었습니다."])
+    }
+}
