@@ -33,6 +33,44 @@ struct RegistryDoctorTests {
         return stub
     }
 
+    @Test("네이티브 doctor의 기존 항목·종료 판정을 유지하고 백엔드를 추가한다")
+    func nativeBackendReport() throws {
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: nil, url: "https://acme.jfrog.io/registry")
+        try config.setAuthentication(host: "acme.jfrog.io")
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.jfrogURLs.isEmpty)
+        #expect(!report.hasError)
+        #expect(!report.hasWarning)
+        #expect(report.items.contains { $0.title == "기본 레지스트리" && $0.detail == "https://acme.jfrog.io" })
+        #expect(report.items.contains { $0.detail?.contains("네이티브 Swift Registry") == true })
+    }
+
+    @Test("JFrog 백엔드·인증·fallback 진단")
+    func jfrogBackendReport() throws {
+        let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: "acme", url: url)
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        var report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.jfrogURLs == [url])
+        #expect(report.items.contains { $0.detail?.contains("이름으로 추정") == true })
+        #expect(report.items.contains { $0.title.contains("인증이 선언되지") })
+        #expect(report.items.contains { $0.title.contains("fallback") })
+        #expect(!report.hasError)
+        try config.setAuthentication(host: "packages.example.com")
+        stub.store[packageConfig] = String(decoding: try config.serialized(), as: UTF8.self)
+        let mirrorsPath = "/pkg/.swiftpm/configuration/mirrors.json"
+        stub.store[mirrorsPath] = #"{"version":1,"object":[{"original":"https://github.com/acme/pkg","mirror":"https://internal.example.com/pkg"}]}"#
+        report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!report.hasWarning)
+        stub.store[mirrorsPath] = #"{"version":1,"object":[{"original":"https://internal.example.com/pkg","mirror":"git@github.com:acme/pkg.git"}]}"#
+        report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.title.contains("공개 소스 호스트") })
+        #expect(!report.hasError)
+    }
+
     @Test("존재하지 않는 경로는 오류로 진단한다(핵심 Acceptance)")
     func diagnosesBadPath() {
         let report = RegistryDoctor.diagnose(path: "/nope", fileSystem: StubFS(), io: StubFS())

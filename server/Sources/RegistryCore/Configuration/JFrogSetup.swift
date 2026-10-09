@@ -28,7 +28,8 @@ public enum JFrogSetup {
         // (더 나빠지지 않는다). 그 판정은 SwiftPM 자신에게 맡긴다.
         if registriesSnapshot != nil {
             var items: [DiagnosticItem] = []
-            RegistryDoctor.diagnoseConfiguration(at: path("registries.json"), prefix: "", io: io, into: &items)
+            var jfrogURLs: [String] = []   // 진단이 함께 모으는 값 — 여기서는 쓰지 않는다
+            RegistryDoctor.diagnoseConfiguration(at: path("registries.json"), prefix: "", io: io, into: &items, jfrogURLs: &jfrogURLs)
             guard !items.contains(where: { $0.severity == .error }) else { throw ConfigurationError.notAnObject }
         }
         let registries = try JFrogConfigGenerator.registries(for: connection, scopes: scopes, into: current)

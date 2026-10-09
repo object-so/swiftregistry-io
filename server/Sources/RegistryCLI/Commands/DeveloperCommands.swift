@@ -7,7 +7,7 @@ import RegistryCore
 
 /// `swiftregistry doctor` — 레지스트리 구성·경로의 건강 상태를 진단한다(#61). 잘못된 경로, 누락·손상된 registries.json,
 /// 레지스트리/scope 미설정, 인증 선언 여부를 보고한다(자격증명 값 미노출). 오류가 있으면 종료 코드 1.
-struct Doctor: ParsableCommand {
+struct Doctor: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "doctor",
         abstract: "레지스트리 구성·경로의 건강 상태를 진단한다."
@@ -16,16 +16,32 @@ struct Doctor: ParsableCommand {
     @ArgumentParser.Option(name: [.customLong("path")], help: "진단할 프로젝트 경로(기본: 현재 디렉터리).")
     var path: String = FileManager.default.currentDirectoryPath
 
-    func run() throws {
-        let report = RegistryDoctor.diagnose(
-            path: path, fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO())
+    @Flag(name: .customLong("check-connection"), help: "JFrog 연결·인증을 네트워크 요청으로 점검한다.")
+    var checkConnection = false
+    @ArgumentParser.Option(name: .customLong("token-env"), help: "연결 점검 토큰을 읽을 환경변수 이름.")
+    var tokenEnv: String?
+
+    func run() async throws {
+        try await execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
+                          environment: ProcessInfo.processInfo.environment, request: JFrogTestAuth.request, output: { print($0) })
+    }
+
+    func execute(fileSystem: ProjectFileSystem, io: FileSafetyIO, environment: [String: String],
+                 request: (String, String?) async throws -> Int, output: (String) -> Void) async throws {
+        var report = RegistryDoctor.diagnose(path: path, fileSystem: fileSystem, io: io)
+        var token: String?
+        if checkConnection, !report.jfrogURLs.isEmpty, let tokenEnv {
+            guard let value = environment[tokenEnv], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ValidationError("토큰 환경변수가 비어 있습니다.")
+            }
+            token = value
+        }
+        report = await RegistryDoctor.checkConnections(report: report, enabled: checkConnection, token: token, request: request)
         for item in report.items {
-            print("[\(item.severity.rawValue)] \(item.title)")
-            if let detail = item.detail { print("       \(detail)") }
+            output("[\(item.severity.rawValue)] \(item.title)")
+            if let detail = item.detail { output("       \(detail)") }
         }
-        if report.hasError {
-            throw ExitCode.failure   // 오류 항목이 있으면 비-제로 종료(CI 게이트로 사용 가능)
-        }
+        if report.hasError { throw ExitCode.failure }
     }
 }
 

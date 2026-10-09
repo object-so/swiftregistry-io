@@ -27,7 +27,11 @@ public struct DiagnosticItem: Equatable, Sendable {
 /// 진단 결과 묶음. 종료 코드는 ``hasError``로 정한다(오류 있으면 실패).
 public struct DiagnosticReport: Equatable, Sendable {
     public let items: [DiagnosticItem]
-    public init(items: [DiagnosticItem]) { self.items = items }
+    public let jfrogURLs: [String]
+    public init(items: [DiagnosticItem], jfrogURLs: [String] = []) {
+        self.items = items
+        self.jfrogURLs = jfrogURLs
+    }
 
     /// 오류 항목이 하나라도 있으면 true(CLI 종료 코드 1).
     public var hasError: Bool { items.contains { $0.severity == .error } }
@@ -41,6 +45,7 @@ public enum RegistryDoctor {
     /// 인증 선언 여부를 항목으로 보고한다(자격증명 값 미노출).
     public static func diagnose(path: String, fileSystem: ProjectFileSystem, io: FileSafetyIO) -> DiagnosticReport {
         var items: [DiagnosticItem] = []
+        var jfrogURLs: [String] = []
 
         // 1) 프로젝트 경로/종류.
         let detection: ProjectDetection
@@ -74,16 +79,16 @@ public enum RegistryDoctor {
         }
         for location in locations {
             let prefix = locations.count > 1 ? "[\(location.label)] " : ""
-            diagnoseConfiguration(at: location.path, prefix: prefix, io: io, into: &items)
+            diagnoseConfiguration(at: location.path, prefix: prefix, io: io, into: &items, jfrogURLs: &jfrogURLs)
         }
-        return DiagnosticReport(items: items)
+        return DiagnosticReport(items: items, jfrogURLs: jfrogURLs)
     }
 
     /// 한 registries.json 위치의 존재·파싱·스키마·레지스트리 URL·인증을 진단해 ``items``에 추가한다. CI 게이트로서
     /// `setup`/모델이 **거부하는** 설정(스키마 오류·무효 URL·무효 scope 키)은 경고가 아니라 **오류**로 올린다 — 깨진
     /// 설정이 exit 0으로 통과하지 않도록. URL은 ``ConfigurationError/redact(_:)``로 가려 출력(토큰 누출 차단).
     /// ``JFrogSetup``도 병합 전에 기존 파일을 이 진단으로 점검한다(같은 «SwiftPM 이 읽을 수 있는가» 기준을 두 벌 두지 않는다).
-    static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem]) {
+    static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem], jfrogURLs: inout [String]) {
         // 존재하지만 못 읽으면(권한·디렉터리 등) "없음"이 아니라 오류로 본다.
         guard let text = io.readIfExists(configurationPath) else {
             if io.exists(configurationPath) {
@@ -228,11 +233,37 @@ public enum RegistryDoctor {
                     continue
                 }
                 if let validated = try? RegistriesConfiguration.validateRegistryURL(rawURL) {
+                    let backend = RegistryBackend.identify(validated)
+                    // 기존 레지스트리 항목은 그대로 유지하고 백엔드 정보를 별도 항목으로 추가한다.
+                    let authKey = authenticationKey(for: validated)
+                    let declared = authKey.map { key in authentication.keys.contains { $0.caseInsensitiveCompare(key) == .orderedSame } } ?? false
                     items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label)", detail: ConfigurationError.redact(validated)))
+                    items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label) 백엔드",
+                        detail: backend.description + " — " + (declared ? "인증 선언됨" : "인증 선언 누락")))
+                    if backend.kind == .jfrog { jfrogURLs.append(validated) }
                     if let key = authenticationKey(for: validated) { validAuthKeys.append(key) }
                 } else {
                     items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label) URL이 유효하지 않습니다",
                                                 detail: "\(ConfigurationError.redact(rawURL)) — 절대 https origin이어야 합니다(setup이 거부하는 값입니다)."))
+                }
+            }
+        }
+
+        let mirrorsPath = (configurationPath as NSString).deletingLastPathComponent + "/mirrors.json"
+        let mirrorsReport = MirrorSetup.doctor(path: mirrorsPath, io: io)
+        let usesJFrog = registries.values.contains { value in
+            value["url"]?.stringValue.map { RegistryBackend.identify($0).kind == .jfrog } ?? false
+        }
+        if usesJFrog, mirrorsReport.status == .missing {
+            items.append(DiagnosticItem(severity: .warning, title: "\(prefix)외부 호스트 fallback이 남아 있을 수 있습니다",
+                detail: "JFrog 레지스트리가 설정되었으나 mirrors.json이 없습니다 — 원격 저장소 접근 여부를 확인하세요."))
+        }
+        if let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) {
+            for (index, mapping) in mirrors.mappings.enumerated() {
+                let host = URLComponents(string: mapping.mirror)?.host ?? (try? RepositoryURL(mapping.mirror))?.host
+                if let host, PublicSourceHosts.standard.contains(host) {
+                    items.append(DiagnosticItem(severity: .warning, title: "\(prefix)미러 대상이 공개 소스 호스트를 가리킵니다",
+                        detail: "매핑 #\(index + 1) — 외부 호스트 fallback 여부를 확인하세요."))
                 }
             }
         }

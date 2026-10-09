@@ -23,6 +23,29 @@ final class JFrogCommandTests: XCTestCase {
         return output
     }
 
+    func testDoctorConnectionOptInAndTokenOutput() async throws {
+        let root = try project()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try generate(root)
+        for enabled in [false, true] {
+            let args = ["--path", root.path, "--token-env", "DOCTOR_TOKEN"] + (enabled ? ["--check-connection"] : [])
+            let command = try Doctor.parse(args)
+            var calls = 0
+            var output = ""
+            try await command.execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
+                environment: enabled ? ["DOCTOR_TOKEN": secret] : [:], request: { url, token in
+                    calls += 1
+                    XCTAssertEqual(url, self.baseURL)
+                    XCTAssertEqual(token, self.secret)
+                    return 200
+                }, output: { output += $0 + "\n" })
+            XCTAssertEqual(calls, enabled ? 1 : 0)
+            XCTAssertEqual(output.contains("연결·인증 점검: ok"), enabled)
+            XCTAssertFalse(output.contains(secret))
+            XCTAssertTrue(output.contains("JFrog"))
+        }
+    }
+
     func testJFrogGenerateSnapshotAndDryRun() throws {
         let root = try project()
         defer { try? FileManager.default.removeItem(at: root) }
