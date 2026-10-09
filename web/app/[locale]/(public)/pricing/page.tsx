@@ -3,8 +3,6 @@ import { getDictionary } from "@/lib/i18n";
 import { appHref } from "@/lib/urls";
 import { Card } from "@/components/Card";
 
-const REPO_URL = "https://github.com/jaemyeong/swiftregistry-io";
-
 export async function generateMetadata({
   params,
 }: {
@@ -39,9 +37,9 @@ export default async function PricingPage({
       </div>
 
       <div className="mt-12 grid gap-4 lg:grid-cols-3">
-        {t.pricing.plans.map((plan, index) => {
-          // 첫 플랜(Cloud)만 지금 가입 가능 — CTA를 app 가입으로, 나머지는 저장소 문의로.
-          const available = index === 0;
+        {t.pricing.plans.map((plan) => {
+          // 지금 가입 가능한 플랜(Cloud)만 메시지에 cta가 있다 — 나머지는 CTA를 그리지 않는다
+          // (저장소가 비공개라 문의 링크가 방문자에게 404였다).
           return (
             <Card key={plan.name} className="flex flex-col">
               <h2 className="text-md font-bold tracking-snug text-ink">
@@ -58,16 +56,14 @@ export default async function PricingPage({
               <p className="mt-2 text-sm leading-relaxed text-ink-2">
                 {plan.desc}
               </p>
-              <a
-                href={available ? appHref(`/${locale}/signup`) : `${REPO_URL}/issues`}
-                className={
-                  available
-                    ? "mt-5 inline-flex justify-center rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
-                    : "mt-5 inline-flex justify-center rounded-lg border border-line px-4 py-2.5 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
-                }
-              >
-                {plan.cta}
-              </a>
+              {plan.cta ? (
+                <a
+                  href={appHref(`/${locale}/signup`)}
+                  className="mt-5 inline-flex justify-center rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+                >
+                  {plan.cta}
+                </a>
+              ) : null}
               <ul className="mt-5 flex flex-col gap-2.5 text-sm text-ink-2">
                 {plan.features.map((feature) => (
                   <li key={feature} className="flex items-start gap-2">

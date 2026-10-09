@@ -7,8 +7,6 @@ import { getSessionUser } from "@/lib/auth/session";
 import { Card } from "@/components/Card";
 import { MetricCard } from "@/components/MetricCard";
 
-const REPO_ISSUES = "https://github.com/jaemyeong/swiftregistry-io/issues";
-
 export async function generateMetadata({
   params,
 }: {
@@ -38,17 +36,9 @@ export default async function BillingPage({
       </h1>
       <p className="mt-2 text-sm text-ink-2">{t.billing.sub}</p>
 
-      <Card className="mt-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-ink-2">{t.billing.plan}</p>
-          <p className="mt-1 text-lg font-bold text-ink">{t.billing.cloudFree}</p>
-        </div>
-        <a
-          href={REPO_ISSUES}
-          className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
-        >
-          {t.billing.upgrade}
-        </a>
+      <Card className="mt-6">
+        <p className="text-xs font-medium text-ink-2">{t.billing.plan}</p>
+        <p className="mt-1 text-lg font-bold text-ink">{t.billing.cloudFree}</p>
       </Card>
 
       <p className="mt-4 rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2">

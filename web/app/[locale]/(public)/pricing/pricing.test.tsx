@@ -29,5 +29,7 @@ describe("PricingPage", () => {
         .getByRole("link", { name: t.pricing.plans[0].cta })
         .getAttribute("href"),
     ).toContain("signup");
+    // 가입할 수 없는 플랜에는 CTA가 없고, 비공개 저장소로 가는 링크도 없다.
+    expect(screen.getAllByRole("link")).toHaveLength(1);
   });
 });

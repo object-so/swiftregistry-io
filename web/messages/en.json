@@ -110,8 +110,7 @@
           "SSO & fine-grained permissions",
           "SLA & dedicated support",
           "Compliance reporting"
-        ],
-        "cta": "Contact us"
+        ]
       },
       {
         "name": "Enterprise Server",
@@ -123,8 +122,7 @@
           "JFrog Artifactory integration (roadmap)",
           "Mirroring (roadmap)",
           "Dedicated support"
-        ],
-        "cta": "Contact us"
+        ]
       }
     ]
   },
@@ -347,7 +345,6 @@
   },
   "status": {
     "title": "System Status",
-    "subscribe": "Subscribe to updates",
     "monitoringPending": "Real-time monitoring is not yet connected. Status and uptime data will appear here once the monitoring backend ships.",
     "pastIncidents": "Past incidents",
     "noIncidents": "No incidents reported."
@@ -485,7 +482,6 @@
     "plan": "Plan",
     "cloudFree": "Cloud (public beta)",
     "usage": "Usage",
-    "upgrade": "Contact sales",
     "placeholder": "Billing is coming soon — it's free during the public beta.",
     "viewStatus": "View system status"
   },
