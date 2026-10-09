@@ -42,6 +42,14 @@ jobs:
       mcp: ${{ steps.filter.outputs.mcp }}
       runner: ${{ steps.filter.outputs.runner }}
     steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        run: |
+          docker run --rm -v "$RUNNER_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r alpine:3 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
         id: filter
@@ -346,6 +354,14 @@ jobs:
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, X64]
     steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        run: |
+          docker run --rm -v "$RUNNER_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r alpine:3 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
       - name: Detect mcp package
         id: detect
@@ -381,6 +397,14 @@ jobs:
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, X64]
     steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        run: |
+          docker run --rm -v "$RUNNER_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r alpine:3 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
       - name: Build server image
         if: ${{ needs.changes.outputs.server == 'true' }}
