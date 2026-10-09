@@ -24,7 +24,7 @@ jobs:
     # 있어 대안이 없고, 이 저장소가 신뢰된 단일 관리자만 PR을 여는 개인 레포라 위험도가
     # 낮다고 판단해 당장은 수용한다 — 진짜 해법(릴리스 전용 격리 러너)은 #293 후속 항목.
     if: github.ref_type == 'tag'
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - uses: actions/checkout@v7
         with:
