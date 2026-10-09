@@ -86,7 +86,7 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
 
     /// base URL 정책 검증. 모든 저장 경로에서 공유한다(init + 미들웨어). 선행/후행 공백이 스킴 검사를
     /// 우회하지 못하도록 **내부에서 trim** 후 검사한다.
-    static func validateBaseURL(_ url: String) throws {
+    public static func validateBaseURL(_ url: String) throws {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw JFrogIntegrationError.emptyBaseURL }
         guard !trimmed.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }) else {
@@ -229,7 +229,7 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         return true
     }
 
-    static func isPublicHost(_ host: String) -> Bool {
+    public static func isPublicHost(_ host: String) -> Bool {
         let lower = normalizeHostForPolicy(host)
         if lower == "localhost" || lower.hasSuffix(".localhost") || lower.hasSuffix(".local") {
             return false

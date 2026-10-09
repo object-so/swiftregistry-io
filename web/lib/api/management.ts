@@ -341,10 +341,152 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/integrations/jfrog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. */
+        get: operations["jfrogList"];
+        put?: never;
+        /** @description owner 전용. */
+        post: operations["jfrogCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/integrations/jfrog/{integrationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. */
+        get: operations["jfrogGet"];
+        put?: never;
+        post?: never;
+        /** @description owner 전용. */
+        delete: operations["jfrogDelete"];
+        options?: never;
+        head?: never;
+        /** @description owner 전용. */
+        patch: operations["jfrogUpdate"];
+        trace?: never;
+    };
+    "/api/orgs/{id}/integrations/jfrog/{integrationId}/test-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description owner 전용. 저장된 인증 참조를 해석하지 않는다. token은 이 요청에만 사용하고 저장·로그하지 않는다. DNS 전체 주소를 검증하고 검증한 IP로 연결하며 원래 SNI·Host 유지. 리다이렉트 금지, 연결 5초·전체 10초, HEAD로 응답 본문을 읽지 않는다. */
+        post: operations["jfrogTestConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/integrations/jfrog/{integrationId}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 실제 동기화 로직은 후속 페이즈로 이월한 placeholder. POST는 idle → queued → running → stub-complete, 상태를 저장하지 않으며 GET은 항상 idle. */
+        get: operations["jfrogSyncStatus"];
+        put?: never;
+        /** @description owner 전용. 실제 동기화 로직은 후속 페이즈로 이월한 placeholder. POST는 idle → queued → running → stub-complete, 상태를 저장하지 않으며 GET은 항상 idle. */
+        post: operations["jfrogSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description 클라이언트에서 토큰을 찾는 참조 이름만 저장한다. serverSecretID는 서버 저장소 미구현으로 422 거부한다. */
+        JFrogAuthReference: {
+            /** @enum {string} */
+            kind: "environmentVariable" | "keychainReference";
+            identifier: string;
+        };
+        JFrogCreateRequest: {
+            name: string;
+            /**
+             * Format: uri
+             * @description HTTPS 공개 호스트. 자격증명·query·fragment 불가.
+             */
+            baseURL: string;
+            repositoryKey: string;
+            /** @enum {string} */
+            storeType: "virtual" | "remote" | "local";
+            authReference: components["schemas"]["JFrogAuthReference"];
+        };
+        /** @description 제공한 필드만 수정한다. 인증 참조는 종류와 식별자를 함께 바꾼다. */
+        JFrogPatchRequest: {
+            name?: string;
+            /** Format: uri */
+            baseURL?: string;
+            repositoryKey?: string;
+            /** @enum {string} */
+            storeType?: "virtual" | "remote" | "local";
+            authReference?: components["schemas"]["JFrogAuthReference"];
+        };
+        JFrogIntegration: components["schemas"]["JFrogCreateRequest"] & {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** Format: date-time */
+            updatedAt?: string | null;
+        };
+        JFrogConnectionRequest: {
+            /** @description 선택적 일회성 토큰. 미제공 시 인증 없이 도달 가능성만 점검. 저장·로그하지 않는다. */
+            token?: string;
+        };
+        JFrogConnectionResult: {
+            reachable: boolean;
+            authenticated: boolean | null;
+            /** @enum {string} */
+            status: "ok" | "unauthorized" | "unreachable" | "blocked" | "unexpected";
+            /** @description 고정된 설명. 토큰·업스트림 본문·내부 오류 미포함. */
+            detail: string;
+        };
+        /** @description 실제 동기화 로직은 후속 페이즈로 이월한 placeholder. 비영속 상태이며 GET은 idle, POST는 stub-complete. */
+        JFrogSyncResult: {
+            /** @enum {string} */
+            state: "idle" | "queued" | "running" | "stub-complete";
+        };
         /** @description RFC 9457 problem+json. 시크릿/내부 정보를 담지 않는다. */
         Problem: {
             /** @default about:blank */
@@ -1335,6 +1477,261 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    jfrogList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogIntegration"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    jfrogCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JFrogCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 성공. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogIntegration"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 같은 조직 내 통합 이름 중복. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    jfrogGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogIntegration"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    jfrogDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    jfrogUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JFrogPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogIntegration"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 같은 조직 내 통합 이름 중복. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    jfrogTestConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JFrogConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogConnectionResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    jfrogSyncStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogSyncResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    jfrogSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                integrationId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Content-Type application/json을 요구한다. 본문은 사용하지 않는다. */
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description 성공. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JFrogSyncResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
         };
     };
 }
