@@ -83,13 +83,17 @@ jobs:
   lint:
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
     runs-on: [self-hosted, Linux, X64]
+    # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
+    # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
+    # 이미지에서 돌린다 — 러너마다 호스트 환경이 달라도 결과가 같다.
+    container: python:3.12-slim
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
       - name: Install PyYAML
-        run: python -m pip install --quiet pyyaml
+        run: python -m pip install --quiet --root-user-action=ignore pyyaml
       - name: Validate YAML files
         run: |
           # dotglob: .github/ · .serena/ 등 dot-디렉터리 내부 YAML도 포함(.git/ 와 Helm 템플릿 제외).
@@ -274,6 +278,16 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
     runs-on: [self-hosted, Linux, X64]
+    # Playwright의 `install --with-deps`는 시스템 라이브러리를 root로 설치하는데 조직 러너에서는
+    # 권한이 없어 실패한다(#332). 러너에 설치하는 대신 브라우저와 의존 라이브러리가 들어 있는 공식
+    # 이미지에서 돌린다. 태그는 web/pnpm-lock.yaml의 @playwright/test 버전과 맞춘다 — 어긋나도
+    # 컨테이너 안에서는 root라 `e2e:install`이 맞는 브라우저를 내려받으므로 느려질 뿐 깨지지 않는다.
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --ipc=host
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - name: Detect web package
