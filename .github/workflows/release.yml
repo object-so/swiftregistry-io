@@ -33,7 +33,9 @@ jobs:
         # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
         # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
         run: |
-          docker run --rm -v "$RUNNER_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
             alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
             chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
