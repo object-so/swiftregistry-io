@@ -145,7 +145,7 @@
   Dependabot PR의 CI는 실패하고(fail-closed) self-hosted로 되돌리지 않는다.
   **의존성 선언·잠금 파일이 바뀐 실행도 작성자와 무관하게 호스팅 러너로 보낸다**(S-2처럼 사람이나 에이전트가 직접
   버전을 올리는 PR 포함): `changes` job의 `deps` 필터(`Package.swift`·`Package.resolved`·`package.json`·
-  `pnpm-lock.yaml` 등)가 참이면 의존성 코드를 실행하는 job(`server`·`web`·`mcp`·`docker-build`)이 `ubuntu-latest`에서 돈다.
+  `pnpm-lock.yaml`, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**` 등)가 참이면 의존성 코드를 실행하는 job(`server`·`web`·`mcp`·`docker-build`)이 `ubuntu-latest`에서 돈다.
   남는 위험: 의존성이 머지된 뒤 그 파일을 건드리지 않는 이후의 실행은 self-hosted에서 그 코드를 실행한다.
   그 방어는 머지 게이트다. F11에서 `mcp` 패키지가 생겨도 이 조건이 유지되어야 한다.
 - 모든 job의 `if:`에서 `&& github.event.pull_request.user.login != 'dependabot[bot]'`를 뺀다.
