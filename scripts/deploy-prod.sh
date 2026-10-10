@@ -514,16 +514,36 @@ case "$cmd" in
 		# 서로를 보지 못한다. `/tmp` 같은 공용 디렉터리에 두면 아무 계정이나 미리 만들어 배포를 막을 수
 		# 있다. Docker 네트워크는 같은 이름으로 두 번 만들 수 없고(원자적), 만들 수 있는 것은 이
 		# 데몬에 접근할 수 있는 계정뿐이다 — 배포할 수 있는 계정과 정확히 같은 집합이다.
+		#
+		# 🔴 **잠금은 이름이 아니라 ID 로 쥔다.** 아무 컨테이너도 붙지 않은 네트워크는 `docker network prune`
+		# 이 지울 수 있다. 그 사이 다른 배포가 같은 이름을 다시 만들면, 이름으로 지우는 종료 처리가
+		# **남의 잠금**을 지운다. 만든 네트워크의 ID 를 기억해 두고, 스택을 건드리기 직전과 정리 직전에
+		# «내 잠금이 아직 그대로인지» 확인하며(`deploy_lock_held`), 종료할 때도 그 ID 만 지운다.
 		DEPLOY_LOCK="swiftregistry-prod-deploy-lock"
-		docker network create "$DEPLOY_LOCK" >/dev/null 2>&1 \
+		DEPLOY_LOCK_ID="$(docker network create "$DEPLOY_LOCK" 2>/dev/null)" \
 			|| die "다른 배포가 진행 중이다(Docker 네트워크 $DEPLOY_LOCK 이 있다). 진행 중인 배포가 없는데 남아 있다면 \`docker network rm $DEPLOY_LOCK\` 으로 지우고 다시 실행할 것"
-		trap 'docker network rm "$DEPLOY_LOCK" >/dev/null 2>&1 || true' EXIT
+		[ -n "$DEPLOY_LOCK_ID" ] || die "배포 잠금의 ID 를 얻지 못했다"
+		trap 'docker network rm "$DEPLOY_LOCK_ID" >/dev/null 2>&1 || true' EXIT
+		deploy_lock_held() {
+			[ "$(docker network inspect --format '{{.Id}}' "$DEPLOY_LOCK" 2>/dev/null || true)" = "$DEPLOY_LOCK_ID" ] \
+				|| die "배포 잠금이 사라졌거나 다른 배포의 것으로 바뀌었다(실행 중에 \`docker network prune\` 이 돌았을 수 있다). 다른 배포와 겹쳤을 수 있으므로 중단한다 — 상태를 확인하고 다시 실행할 것"
+		}
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
 			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
 		# 🔴 **이 스크립트와 Docker 데몬이 같은 파일 시스템을 보는지 왕복으로 확인한다.** 소켓이 `unix://`
 		# 여도, 이 스크립트가 호스트 소켓을 마운트한 컨테이너 안에서 돌면 bind mount 는 **호스트 쪽**
 		# 경로에 생긴다. 여기서 만든 표식을 `secrets-init` 이 보지 못하면 다른 파일 시스템이다.
 		: > "$SECRETS_DIR/.staging/.here" || die "시크릿 준비 디렉터리에 쓸 수 없다: $SECRETS_DIR/.staging"
+		# SELinux 가 켜진 호스트(RHEL·Fedora 계열)에서는 라벨이 없는 호스트 경로를 컨테이너가 읽지 못한다.
+		# compose 의 파일 시크릿에는 `:z` 를 붙일 수 없으므로, 이 전용 디렉터리에 컨테이너용 라벨을 붙인다.
+		# SELinux 가 없거나 꺼져 있으면 아무것도 하지 않는다.
+		selinux_label() {
+			if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+				chcon -R -t container_file_t "$SECRETS_DIR" \
+					|| die "SELinux 라벨을 붙일 수 없다: $SECRETS_DIR (컨테이너가 시크릿 파일을 읽지 못한다)"
+			fi
+		}
+		selinux_label
 		run_compose run --rm --no-deps secrets-init \
 			|| die "시크릿 파일 생성 실패 — 스택을 건드리지 않고 중단했다. $PROD_ENV_FILE 에 필요한 값이 모두 있는지 확인할 것"
 
@@ -565,6 +585,7 @@ case "$cmd" in
 		SECRET_FILE_TOKEN_HASH_PEPPER="$(secret_publish token_hash_pepper)" || exit 1
 		SECRET_FILE_DATABASE_URL="$(secret_publish database_url)" || exit 1
 		rm -rf "$SECRETS_DIR/.staging"
+		selinux_label
 		# 🔴 **시크릿이 바뀐 배포는 전체 스택이어야 한다.** `up --no-deps api` 처럼 일부만 올리면 api 는
 		# 새 S3 키로 뜨는데 그 키를 MinIO 에 만드는 `minio-init` 은 돌지 않아, 멀쩡하던 api 를 인증
 		# 실패하는 것으로 바꿔 놓는다.
@@ -578,6 +599,7 @@ case "$cmd" in
 		fi
 		unset _sd_uid
 
+		deploy_lock_held
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
 		# shellcheck disable=SC2086
@@ -622,6 +644,7 @@ case "$cmd" in
 		# 그 파일을 지우면 그 컨테이너는 다음 재시작에서 마운트할 원본을 잃는다.
 		# 🔴 **이 스크립트가 만든 이름만 지운다**(`<7개 이름>.<16자 지문>`). `SECRETS_DIR` 을 다른 파일이
 		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
+		deploy_lock_held
 		if [ -z "${rest# }" ]; then
 			# 전체 배포가 성공했다 — 이 개정판 조합을 «배포된 것»으로 기록한다(부분 배포 판정의 기준).
 			( umask 077 && printf '%s\n' "$_now" > "$SECRETS_DIR/.deployed" ) || die "배포 기록을 쓸 수 없다: $SECRETS_DIR/.deployed"
