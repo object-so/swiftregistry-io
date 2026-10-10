@@ -24,8 +24,20 @@ jobs:
     # 있어 대안이 없고, 이 저장소가 신뢰된 단일 관리자만 PR을 여는 개인 레포라 위험도가
     # 낮다고 판단해 당장은 수용한다 — 진짜 해법(릴리스 전용 격리 러너)은 #293 후속 항목.
     if: github.ref_type == 'tag'
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
     steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
+        run: |
+          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # 태그 커밋이 main에 포함됐는지 확인하려면 전체 히스토리가 필요하다.
