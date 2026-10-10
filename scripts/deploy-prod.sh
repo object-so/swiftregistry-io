@@ -493,6 +493,12 @@ case "$cmd" in
 		#   2) 파일마다 내용 지문을 구해 `<이름>.<지문>` 으로 옮긴다(이미 있으면 그대로 쓴다).
 		#   3) 그 경로를 compose 에 넘긴다 — 경로가 바뀐 시크릿을 쓰는 서비스만 다시 만들어진다.
 		#   4) `up` 이 성공한 뒤에 쓰이지 않는 옛 개정판을 지운다.
+		# 🔴 **배포는 한 번에 하나만.** 두 `up` 이 겹치면 서로의 준비 디렉터리를 지우고 다시 만들어,
+		# 한쪽이 다른 쪽의 자격증명을 공개하거나 섞인 조합으로 MinIO 사용자를 만들고 폐기할 수 있다.
+		# `mkdir` 는 원자적이라 잠금으로 쓴다. 비정상 종료로 남았으면 직접 지우고 다시 실행한다.
+		mkdir "$SECRETS_DIR/.lock" 2>/dev/null \
+			|| die "다른 배포가 진행 중이다($SECRETS_DIR/.lock 이 있다). 진행 중인 배포가 없는데 남아 있다면 rmdir 로 지우고 다시 실행할 것"
+		trap 'rmdir "$SECRETS_DIR/.lock" 2>/dev/null || true' EXIT
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
 			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
 		run_compose run --rm --no-deps secrets-init \
@@ -571,18 +577,29 @@ case "$cmd" in
 		# 🔴 안내 문구의 `sudo` 유무는 **어느 env 파일을 썼는지**에 달렸다. root 소유 파일
 		# (`/etc/...`)을 썼다면 다음 명령도 sudo 가 필요하고, 사용자 소유면 붙이면 오히려 깨진다.
 		# 기동에 성공했으므로 더 쓰이지 않는 옛 시크릿 개정판을 지운다(실패했다면 위에서 이미 멈췄고,
-		# 떠 있는 컨테이너가 보는 옛 파일은 그대로 남아 있다). `.rev_key` 는 `*.*` 에 걸리지 않는다
-		# (이름이 점으로 시작하는 파일은 glob 에서 빠진다).
-		for _f in "$SECRETS_DIR"/*.*; do
-			[ -f "$_f" ] || continue
-			case "$_f" in
-				"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
-					| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
-					| "$SECRET_FILE_DATABASE_URL") ;;
-				*) rm -f "$_f" ;;
-			esac
-		done
-		unset _f
+		# 떠 있는 컨테이너가 보는 옛 파일은 그대로 남아 있다).
+		#
+		# 🔴 **전체 스택을 올린 경우에만 지운다.** `up api` 처럼 서비스를 골랐거나 `--no-recreate` 같은
+		# 인자를 넘겼으면 다시 만들어지지 않은 컨테이너가 옛 개정판을 계속 보고 있을 수 있다 —
+		# 그 파일을 지우면 그 컨테이너는 다음 재시작에서 마운트할 원본을 잃는다.
+		# 🔴 **이 스크립트가 만든 이름만 지운다**(`<7개 이름>.<16자 지문>`). `SECRETS_DIR` 을 다른 파일이
+		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
+		if [ -z "${rest# }" ]; then
+			for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
+				for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
+					[ -f "$_f" ] || continue
+					case "$_f" in
+						"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
+							| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
+							| "$SECRET_FILE_DATABASE_URL") ;;
+						*) rm -f "$_f" ;;
+					esac
+				done
+			done
+		else
+			log "옛 시크릿 개정판은 지우지 않았다(부분 배포 — 다시 만들어지지 않은 컨테이너가 쓰고 있을 수 있다)"
+		fi
+		unset _f _n
 
 		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;
