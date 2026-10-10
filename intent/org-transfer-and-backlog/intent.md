@@ -44,7 +44,8 @@
 - [ ] 프로덕션 백업이 매일 돌고, 복구를 한 번 실제로 해 봤다 — S3 객체 목록, 복구 실증 기록
 - [ ] 2026-10-09 기준 열린 이슈 75건과 PR 10건이 모두 닫혔거나, 닫히지 않은 것은 «사용자 조치 대기» 목록에
       이유와 함께 적혀 있다. 트래킹 이슈 #1만 예외로 계속 열어 두고 본문을 갱신한다 —
-      `gh issue list`, `gh pr list`, 원장 `waiting`
+      `gh issue list --state open --limit 1000`, `gh pr list --state open --limit 1000`(기본 한도 30건으로는 전수가
+      아니다), 원장 `waiting`
 - [ ] 로컬·원격에 머지된 작업 브랜치와 쓸모없는 stash가 남아 있지 않다 — `git branch -vv`, `git stash list`
 
 ## 비목표
