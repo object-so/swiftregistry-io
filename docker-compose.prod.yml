@@ -137,9 +137,9 @@ services:
       POSTGRES_USER: "${POSTGRES_USER:?}"
       # 공식 이미지의 `*_FILE` 규약 — 비밀번호를 environment 에 싣지 않는다(#320).
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
-      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
-      SECRETS_REV: "${SECRETS_REV_POSTGRES:-}"
+      # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
+      # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
+      SECRETS_REV: "${SECRET_FILE_POSTGRES_PASSWORD:-}"
       POSTGRES_DB: "${POSTGRES_DB:?}"
     secrets:
       - postgres_password
@@ -203,9 +203,9 @@ services:
       - minio
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
-      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
-      SECRETS_REV: "${SECRETS_REV_MINIO:-}"
+      # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
+      # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
+      SECRETS_REV: "${SECRET_FILE_MINIO_ROOT_USER:-}:${SECRET_FILE_MINIO_ROOT_PASSWORD:-}"
     # 🔴 루트 자격증명은 **부트스트랩 전용**이며 앱에 주지 않는다. 이 값을 그대로 API에 주면
     # API 컨테이너가 뚫렸을 때 MinIO **슈퍼유저**를 넘겨주는 셈이라, 불변이어야 할 패키지
     # 아티팩트를 삭제·교체할 수 있고 무관한 static 버킷까지 열린다.
@@ -232,9 +232,9 @@ services:
       - s3_access_key_id
       - s3_secret_access_key
     environment:
-      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
-      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
-      SECRETS_REV: "${SECRETS_REV_MINIO_INIT:-}"
+      # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
+      # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
+      SECRETS_REV: "${SECRET_FILE_MINIO_ROOT_USER:-}:${SECRET_FILE_MINIO_ROOT_PASSWORD:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}"
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
       S3_BUCKET_STATIC: ${S3_BUCKET_STATIC:-swiftregistry-web}
     entrypoint:
@@ -486,19 +486,19 @@ services:
       S_TOKEN_HASH_PEPPER: "${TOKEN_HASH_PEPPER:?TOKEN_HASH_PEPPER 필요 — 운영 필수, 분실 시 전 토큰 무효}"
       S_DATABASE_URL: postgres://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
     volumes:
-      - "${SECRETS_DIR:?SECRETS_DIR 필요 — deploy-prod.sh 가 넘긴다}:/out"
+      - "${SECRETS_DIR:?SECRETS_DIR 필요 — deploy-prod.sh 가 넘긴다}/.staging:/out"
     entrypoint:
       - /bin/sh
       - -euc
       - |
-        # 임시 파일에 쓰고 mv 로 바꿔 끼운다 — 쓰다 만 파일을 다른 컨테이너가 읽지 않게 한다.
+        # 🔴 **준비 디렉터리(`.staging`)에만 쓴다.** 떠 있는 컨테이너가 마운트한 파일은 건드리지 않는다.
+        # 래퍼가 여기 쓴 파일을 내용 지문이 붙은 이름으로 옮겨 «새 개정판»으로 공개한다.
         # 🔴 파일은 0444 다: 서버 이미지는 비root(`app`)로 돌므로 소유자 전용이면 읽지 못한다.
         # 호스트에서의 보호는 **디렉터리(0700)** 가 맡는다 — 컨테이너에는 파일만 마운트된다.
         put() {
           [ -n "$$2" ] || { echo "🔴 $$1 값이 비어 있다"; exit 1; }
-          printf '%s' "$$2" > "/out/.$$1.tmp"
-          chmod 0444 "/out/.$$1.tmp"
-          mv -f "/out/.$$1.tmp" "/out/$$1"
+          printf '%s' "$$2" > "/out/$$1"
+          chmod 0444 "/out/$$1"
         }
         put postgres_password "$$S_POSTGRES_PASSWORD"
         put minio_root_user "$$S_MINIO_ROOT_USER"
@@ -507,7 +507,7 @@ services:
         put s3_secret_access_key "$$S_S3_SECRET_ACCESS_KEY"
         put token_hash_pepper "$$S_TOKEN_HASH_PEPPER"
         put database_url "$$S_DATABASE_URL"
-        echo "시크릿 파일 7개를 갱신했다"
+        echo "시크릿 파일 7개를 준비했다"
     logging: *default-logging
     restart: "no"
 
@@ -526,9 +526,9 @@ services:
     environment:
       SWIFTREGISTRY_ENV: production
       DATABASE_URL_FILE: /run/secrets/database_url
-      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
-      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
-      SECRETS_REV: "${SECRETS_REV_SERVER:-}"
+      # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
+      # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
+      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}"
       S3_ENDPOINT: http://minio:9000
       S3_FORCE_PATH_STYLE: "true"
       S3_REGION: ${S3_REGION:-ap-northeast-2}
@@ -558,9 +558,9 @@ services:
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: "8080"
       DATABASE_URL_FILE: /run/secrets/database_url
-      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
-      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
-      SECRETS_REV: "${SECRETS_REV_SERVER:-}"
+      # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
+      # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
+      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}"
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_FORCE_PATH_STYLE: "true"
@@ -610,9 +610,9 @@ services:
     environment:
       SWIFTREGISTRY_ENV: production
       DATABASE_URL_FILE: /run/secrets/database_url
-      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
-      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
-      SECRETS_REV: "${SECRETS_REV_WORKER:-}"
+      # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
+      # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
+      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}"
       REDIS_URL: redis://redis:6379
     secrets:
       - database_url
@@ -671,23 +671,31 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
-# 시크릿 파일(#320). `deploy-prod.sh` 가 `SECRETS_DIR`(환경 파일 옆의 `secrets/`, 0700)을 넘기고,
-# 기동 전에 `secrets-init` 으로 내용을 채운다. 컨테이너에는 `/run/secrets/<이름>` 으로 읽기 전용 마운트된다.
+# 시크릿 파일(#320). 컨테이너에는 `/run/secrets/<이름>` 으로 읽기 전용 마운트된다.
+#
+# 🔴 **경로에 내용의 개정판이 들어 있다**(`<SECRETS_DIR>/<이름>.<지문>`). `deploy-prod.sh` 가 값이 바뀔 때마다
+# **새 파일**을 만들고 그 경로를 `SECRET_FILE_*` 로 넘긴다. 그래서
+#   · 떠 있는 컨테이너가 보는 파일은 바뀌지 않는다 — 배포가 중간에 실패해도, 그 사이 컨테이너가
+#     재시작해도 옛 값으로 계속 돈다(반쯤 적용된 회전이 생기지 않는다).
+#   · 경로가 바뀐 시크릿을 쓰는 서비스만 다시 만들어진다 — 무관한 회전이 데이터 저장소를 재시작시키지 않는다.
+#     (각 서비스의 `SECRETS_REV` 가 자기가 읽는 파일의 경로를 담는다. 경로 변경만으로는 재생성되지 않는다.)
+# 기본값 `/nonexistent/…` 은 `logs`·`ps` 같은 명령이 파일 없이도 compose 를 읽을 수 있게 하려는 것이다.
+# `up` 은 래퍼가 항상 실제 경로를 넘긴다.
 secrets:
   postgres_password:
-    file: "${SECRETS_DIR:?}/postgres_password"
+    file: "${SECRET_FILE_POSTGRES_PASSWORD:-/nonexistent/postgres_password}"
   minio_root_user:
-    file: "${SECRETS_DIR:?}/minio_root_user"
+    file: "${SECRET_FILE_MINIO_ROOT_USER:-/nonexistent/minio_root_user}"
   minio_root_password:
-    file: "${SECRETS_DIR:?}/minio_root_password"
+    file: "${SECRET_FILE_MINIO_ROOT_PASSWORD:-/nonexistent/minio_root_password}"
   s3_access_key_id:
-    file: "${SECRETS_DIR:?}/s3_access_key_id"
+    file: "${SECRET_FILE_S3_ACCESS_KEY_ID:-/nonexistent/s3_access_key_id}"
   s3_secret_access_key:
-    file: "${SECRETS_DIR:?}/s3_secret_access_key"
+    file: "${SECRET_FILE_S3_SECRET_ACCESS_KEY:-/nonexistent/s3_secret_access_key}"
   token_hash_pepper:
-    file: "${SECRETS_DIR:?}/token_hash_pepper"
+    file: "${SECRET_FILE_TOKEN_HASH_PEPPER:-/nonexistent/token_hash_pepper}"
   database_url:
-    file: "${SECRETS_DIR:?}/database_url"
+    file: "${SECRET_FILE_DATABASE_URL:-/nonexistent/database_url}"
 
 volumes:
   pgdata:

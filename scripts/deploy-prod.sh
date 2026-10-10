@@ -343,11 +343,13 @@ run_compose() {
 		HOME="$_home" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
 		SECRETS_DIR="$SECRETS_DIR" \
-		SECRETS_REV_POSTGRES="${SECRETS_REV_POSTGRES:-}" \
-		SECRETS_REV_MINIO="${SECRETS_REV_MINIO:-}" \
-		SECRETS_REV_MINIO_INIT="${SECRETS_REV_MINIO_INIT:-}" \
-		SECRETS_REV_SERVER="${SECRETS_REV_SERVER:-}" \
-		SECRETS_REV_WORKER="${SECRETS_REV_WORKER:-}" \
+		SECRET_FILE_POSTGRES_PASSWORD="${SECRET_FILE_POSTGRES_PASSWORD:-}" \
+		SECRET_FILE_MINIO_ROOT_USER="${SECRET_FILE_MINIO_ROOT_USER:-}" \
+		SECRET_FILE_MINIO_ROOT_PASSWORD="${SECRET_FILE_MINIO_ROOT_PASSWORD:-}" \
+		SECRET_FILE_S3_ACCESS_KEY_ID="${SECRET_FILE_S3_ACCESS_KEY_ID:-}" \
+		SECRET_FILE_S3_SECRET_ACCESS_KEY="${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}" \
+		SECRET_FILE_TOKEN_HASH_PEPPER="${SECRET_FILE_TOKEN_HASH_PEPPER:-}" \
+		SECRET_FILE_DATABASE_URL="${SECRET_FILE_DATABASE_URL:-}" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
 		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
@@ -483,19 +485,23 @@ case "$cmd" in
 			0 | "$(id -u)") ;;
 			*) die "시크릿 디렉터리 소유자(uid=${_sd_uid:-알 수 없음})가 root 도 실행 사용자도 아니다: $SECRETS_DIR" ;;
 		esac
+		# 🔴 **시크릿 파일은 «개정판»으로 공개한다 — 제자리에서 덮어쓰지 않는다.** 떠 있는 컨테이너는
+		# 호스트 파일을 bind mount 로 보고 있어서, 같은 경로를 덮어쓰면 **배포가 실패하거나 빌드가
+		# 도는 동안 재시작한 컨테이너가 새 값을 읽는다** — minio-init 은 아직 안 돌았는데 api 만 새
+		# S3 키로 뜨는 식의 반쯤 적용된 회전이 된다. 그래서:
+		#   1) `secrets-init` 은 준비 디렉터리(`.staging`)에만 쓴다.
+		#   2) 파일마다 내용 지문을 구해 `<이름>.<지문>` 으로 옮긴다(이미 있으면 그대로 쓴다).
+		#   3) 그 경로를 compose 에 넘긴다 — 경로가 바뀐 시크릿을 쓰는 서비스만 다시 만들어진다.
+		#   4) `up` 이 성공한 뒤에 쓰이지 않는 옛 개정판을 지운다.
+		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
+			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
 		run_compose run --rm --no-deps secrets-init \
 			|| die "시크릿 파일 생성 실패 — 스택을 건드리지 않고 중단했다. $PROD_ENV_FILE 에 필요한 값이 모두 있는지 확인할 것"
 
-		# 🔴 **시크릿이 바뀌면 컨테이너가 다시 만들어져야 한다.** 파일 내용은 컨테이너 설정이 아니라서,
-		# 값만 바꾸고 `up` 하면 compose 는 «바뀐 것이 없다»고 보고 옛 값을 읽은 프로세스를 그대로 둔다 —
-		# 회전했다고 믿는데 적용되지 않은 상태다. 시크릿 파일 전체의 지문을 environment 에 실어
-		# 값이 바뀌면 설정이 달라지게 한다. 읽지 못하면 빈 지문으로 넘어가지 않고 멈춘다.
-		#
-		# 🔴 **지문은 `docker inspect` 로 보인다 — 맨 해시면 대입 검증기가 된다.** 다른 값을 아는 사람이
-		# 약한 시크릿 하나를 오프라인으로 추측해 맞는지 확인할 수 있다. 그래서 **호스트에만 있는 무작위
-		# 키**(`.rev_key`, 0600. 장기 실행 컨테이너에는 마운트하지 않는다 — 수 초간 도는 `secrets-init` 만
-		# 디렉터리를 본다)를 앞에 섞는다. 키를 모르면 지문으로는
-		# 아무것도 검증할 수 없다. 키를 지우면 새로 만들어지고 컨테이너가 한 번 다시 만들어질 뿐이다.
+		# 🔴 **지문은 경로에 들어가 `docker inspect` 로 보인다 — 맨 해시면 대입 검증기가 된다.** 다른 값을
+		# 아는 사람이 약한 시크릿 하나를 오프라인으로 추측해 맞는지 확인할 수 있다. 그래서 **호스트에만
+		# 있는 무작위 키**(`.rev_key`, 0600. 어떤 컨테이너에도 마운트하지 않는다)를 섞어 계산한다.
+		# 키를 지우면 새로 만들어지고 모든 서비스가 한 번 다시 만들어질 뿐이다.
 		_rk="$SECRETS_DIR/.rev_key"
 		if [ ! -s "$_rk" ]; then
 			( umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$_rk" ) \
@@ -503,27 +509,30 @@ case "$cmd" in
 		fi
 		chmod 0600 "$_rk" || die "지문 키 권한을 0600 으로 바꿀 수 없다: $_rk"
 		[ "$(wc -c < "$_rk" | tr -d ' ')" -ge 64 ] || die "지문 키가 손상됐다(64자 미만): $_rk — 지우고 다시 실행할 것"
-		for _f in database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper; do
-			[ -r "$SECRETS_DIR/$_f" ] || die "시크릿 파일을 읽을 수 없다: $SECRETS_DIR/$_f"
-		done
-		# 🔴 **서비스마다 따로 계산한다.** 지문 하나를 모든 서비스에 실으면 pepper 하나를 회전해도
-		# postgres·minio 까지 재시작되어 DB 연결과 아티팩트 트래픽이 끊긴다. 각 서비스가 실제로
-		# 읽는 파일만 넣는다(docker-compose.prod.yml 의 `secrets:` 목록과 같아야 한다).
-		# 🔴 **파일을 그냥 이어 붙여 해시하지 않는다.** `ab`+`c` 와 `a`+`bc` 가 같은 지문이 되어, 인접한
-		# 두 값을 함께 회전했는데 «바뀐 것이 없다»로 읽힐 수 있다. 파일마다 따로 해시한 줄을 모아
-		# 다시 해시한다(각 줄은 길이가 고정이라 경계가 섞이지 않는다).
 		_sha() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }
-		secrets_rev() {
-			_out="$(cd "$SECRETS_DIR" && for _x in .rev_key "$@"; do _sha < "$_x" || exit 1; echo; done | _sha)"
-			[ "${#_out}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
-			printf '%s' "$_out"
+		# 키와 내용을 **따로** 해시한 두 줄을 다시 해시한다 — 이어 붙이면 경계가 섞인다.
+		secret_publish() {
+			_src="$SECRETS_DIR/.staging/$1"
+			[ -s "$_src" ] || die "시크릿 파일이 준비되지 않았다: $1"
+			_fp="$( { _sha < "$_rk" && _sha < "$_src"; } | _sha)"
+			[ "${#_fp}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
+			_dst="$SECRETS_DIR/$1.$(printf '%.16s' "$_fp")"
+			if [ -e "$_dst" ]; then
+				rm -f "$_src"
+			else
+				mv "$_src" "$_dst" || die "시크릿 개정판을 공개할 수 없다: $1"
+			fi
+			printf '%s' "$_dst"
 		}
-		SECRETS_REV_POSTGRES="$(secrets_rev postgres_password)" || exit 1
-		SECRETS_REV_MINIO="$(secrets_rev minio_root_user minio_root_password)" || exit 1
-		SECRETS_REV_MINIO_INIT="$(secrets_rev minio_root_user minio_root_password s3_access_key_id s3_secret_access_key)" || exit 1
-		SECRETS_REV_SERVER="$(secrets_rev database_url s3_access_key_id s3_secret_access_key token_hash_pepper)" || exit 1
-		SECRETS_REV_WORKER="$(secrets_rev database_url)" || exit 1
-		unset _f _sd_uid _rk _out _x
+		SECRET_FILE_POSTGRES_PASSWORD="$(secret_publish postgres_password)" || exit 1
+		SECRET_FILE_MINIO_ROOT_USER="$(secret_publish minio_root_user)" || exit 1
+		SECRET_FILE_MINIO_ROOT_PASSWORD="$(secret_publish minio_root_password)" || exit 1
+		SECRET_FILE_S3_ACCESS_KEY_ID="$(secret_publish s3_access_key_id)" || exit 1
+		SECRET_FILE_S3_SECRET_ACCESS_KEY="$(secret_publish s3_secret_access_key)" || exit 1
+		SECRET_FILE_TOKEN_HASH_PEPPER="$(secret_publish token_hash_pepper)" || exit 1
+		SECRET_FILE_DATABASE_URL="$(secret_publish database_url)" || exit 1
+		rmdir "$SECRETS_DIR/.staging" 2>/dev/null || true
+		unset _sd_uid
 
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
@@ -561,6 +570,20 @@ case "$cmd" in
 
 		# 🔴 안내 문구의 `sudo` 유무는 **어느 env 파일을 썼는지**에 달렸다. root 소유 파일
 		# (`/etc/...`)을 썼다면 다음 명령도 sudo 가 필요하고, 사용자 소유면 붙이면 오히려 깨진다.
+		# 기동에 성공했으므로 더 쓰이지 않는 옛 시크릿 개정판을 지운다(실패했다면 위에서 이미 멈췄고,
+		# 떠 있는 컨테이너가 보는 옛 파일은 그대로 남아 있다). `.rev_key` 는 `*.*` 에 걸리지 않는다
+		# (이름이 점으로 시작하는 파일은 glob 에서 빠진다).
+		for _f in "$SECRETS_DIR"/*.*; do
+			[ -f "$_f" ] || continue
+			case "$_f" in
+				"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
+					| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
+					| "$SECRET_FILE_DATABASE_URL") ;;
+				*) rm -f "$_f" ;;
+			esac
+		done
+		unset _f
+
 		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;
 	smoke)
