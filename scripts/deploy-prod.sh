@@ -120,6 +120,30 @@ case "$PROD_ENV_FILE" in
 	*) PROD_ENV_FILE="$(cd "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd)/$(basename "$PROD_ENV_FILE")" || true ;;
 esac
 
+# 시크릿 파일 디렉터리(#320). 환경 파일 **옆**에 둔다 — 같은 소유자·같은 보호 경계다.
+# compose 는 여기의 파일을 컨테이너에 `/run/secrets/*` 로 읽기 전용 마운트하고, `up` 이 기동 전에
+# `secrets-init` 으로 환경 파일의 값을 이 파일들로 옮긴다(docker-compose.prod.yml 참고).
+# 🔴 **위치를 바꿀 수 없다**(호출자의 `SECRETS_DIR` 은 무시한다). 이 스크립트는 그 디렉터리의 권한을
+# 0700 으로 바꾸고 안의 파일을 지우므로, 임의의 경로(`/tmp`, `/`)를 받으면 그 디렉터리를 망가뜨린다.
+# 항상 환경 파일 옆의 전용 하위 디렉터리 `secrets` 만 쓴다.
+# 🔴 **심볼릭 링크를 푼 실제 경로로 정한다.** 문자열로만 보면 `/tmp/prod -> <저장소>/.prod` 같은 링크를
+# 거쳐 저장소 안에 쓰게 되는 경우를 아래의 «저장소 안» 검사가 놓친다.
+_env_dir="$(cd -P "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd -P)" \
+	|| die "환경 파일의 디렉터리를 확인할 수 없다: $PROD_ENV_FILE"
+SECRETS_DIR="$_env_dir/secrets"
+_repo_real="$(cd -P "$REPO_ROOT" && pwd -P)"
+unset _env_dir
+case "$SECRETS_DIR" in
+	/*) ;;
+	*) die "시크릿 디렉터리 경로를 정할 수 없다: $PROD_ENV_FILE" ;;
+esac
+# 🔴 **환경 파일이 저장소 안에 있으면 시크릿 파일도 저장소 안에 생긴다.** 그 디렉터리는 `.gitignore` 에도
+# `.dockerignore` 에도 없으므로 `up --build` 의 빌드 컨텍스트에 평문이 들어가고 `git status` 에 커밋
+# 후보로 뜬다. 환경 파일은 저장소 밖(`~/.config/swiftregistry/` 또는 `/etc/swiftregistry/`)에 둔다.
+case "$SECRETS_DIR/" in
+	"$_repo_real"/*) die "환경 파일이 저장소 안에 있다($PROD_ENV_FILE). 시크릿 파일이 빌드 컨텍스트와 작업 트리에 노출되므로 저장소 밖으로 옮길 것" ;;
+esac
+
 # 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
 # `docker compose -f` 는 절대경로를 받는데, 여기서 무조건 `REPO_ROOT` 를 앞에 붙이면
 # `/repo//tmp/prod.yml` 같은 없는 경로가 되어 compose 가 돌기도 전에 죽는다.
@@ -168,7 +192,7 @@ case "$owner_uid" in
 esac
 
 # 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
-if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
+if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER)=$' "$PROD_ENV_FILE"; then
 	die "$PROD_ENV_FILE 에 값이 비어 있는 시크릿이 있다. 전부 생성해 채울 것"
 fi
 
@@ -332,6 +356,14 @@ run_compose() {
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 		HOME="$_home" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
+		SECRETS_DIR="$SECRETS_DIR" \
+		SECRET_FILE_POSTGRES_PASSWORD="${SECRET_FILE_POSTGRES_PASSWORD:-}" \
+		SECRET_FILE_MINIO_ROOT_USER="${SECRET_FILE_MINIO_ROOT_USER:-}" \
+		SECRET_FILE_MINIO_ROOT_PASSWORD="${SECRET_FILE_MINIO_ROOT_PASSWORD:-}" \
+		SECRET_FILE_S3_ACCESS_KEY_ID="${SECRET_FILE_S3_ACCESS_KEY_ID:-}" \
+		SECRET_FILE_S3_SECRET_ACCESS_KEY="${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}" \
+		SECRET_FILE_TOKEN_HASH_PEPPER="${SECRET_FILE_TOKEN_HASH_PEPPER:-}" \
+		SECRET_FILE_DATABASE_URL="${SECRET_FILE_DATABASE_URL:-}" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
 		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
@@ -382,8 +414,8 @@ case "$cmd" in
 		# `ACK_SHARED_DOCKER_DAEMON=0` 이나 `false` 도 **명시적 수용으로 읽혀** 러너 탐지를
 		# 통째로 건너뛴다 — 거부하려고 쓴 값이 승인으로 동작하는, 최악의 방향 오류다.
 		if [ "${ACK_SHARED_DOCKER_DAEMON:-}" != "1" ]; then
-			# 🔴 컨테이너만 보면 **시점 검사**에 그친다. `infra/docker/runner-start.sh` 는 러너를
-			# `docker stop` → `docker rm -f` → `docker run` 으로 재생성하므로, 그 창에 배포하면
+			# 🔴 컨테이너만 보면 **시점 검사**에 그친다. 컨테이너형 러너는 보통
+			# `docker stop` → `docker rm -f` → `docker run` 으로 재생성되므로, 그 창에 배포하면
 			# 컨테이너가 없어 통과하고 **직후 러너가 뜨는 순간 위험해진다** — 배포 시점의 우연한
 			# 타이밍이 보안 경계를 정하게 된다.
 			#
@@ -441,6 +473,134 @@ case "$cmd" in
 			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
 			|| die "Caddyfile 검증 실패 — 스택을 건드리지 않고 중단했다. 위 에러와 $PROD_ENV_FILE 의 Caddy 관련 값(ACME_CA 를 빈 값으로 두지 않았는지)을 확인할 것"
 
+		# 🔴 **시크릿 파일을 기동 전에 갱신한다**(#320). 장기 실행 컨테이너는 environment 가 아니라
+		# 이 파일들에서 시크릿을 읽는다. 환경 파일의 값을 바꿨으면 여기서 파일이 따라 바뀐다.
+		# 디렉터리는 0700 으로 만든다 — 파일 자체는 컨테이너의 비root 사용자가 읽도록 0444 이므로
+		# 호스트에서의 보호는 이 디렉터리 권한이 맡는다.
+		# 🔴 **원격 Docker 데몬에서는 이 방식이 성립하지 않는다.** bind mount 는 **데몬 쪽** 경로에
+		# 만들어지는데, 아래에서 디렉터리를 만들고 지문을 계산하는 것은 **이 스크립트가 도는 쪽**이다.
+		# 원격이면 `secrets-init` 은 저쪽에 쓰고 여기서는 파일을 못 찾거나, 우연히 같은 경로에 있는
+		# 엉뚱한 파일로 지문을 낸다. 지원하는 척하지 않고 막는다 — 배포 호스트에서 직접 실행할 것.
+		# 🔴 **userns-remap 이 켜진 데몬은 지원하지 않는다.** 그 데몬에서는 컨테이너의 root 가 호스트의
+		# 다른 UID 로 바뀌어, 배포 사용자 소유의 0700 디렉터리에 `secrets-init` 이 들어가지 못한다.
+		# 디렉터리를 그 UID 에 열어 주는 것은 호스트마다 다른 설정이라 여기서 추측하지 않는다 —
+		# 모호하게 실패하는 대신 이유를 말하고 멈춘다.
+		case "$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)" in
+			*userns*) die "이 Docker 데몬은 userns-remap 을 쓴다. 시크릿 파일 준비 단계(#320)가 그 구성을 지원하지 않는다 — 운영 문서를 보고 remap 대상 UID 에 시크릿 디렉터리 접근을 준 뒤 이 검사를 조정할 것" ;;
+		esac
+		_ep="$(current_docker_endpoint)"
+		case "$_ep" in
+			unix://*) ;;
+			*) die "원격 Docker 데몬($_ep)으로는 배포할 수 없다. 시크릿 파일을 데몬과 같은 호스트에 만들어야 한다(#320) — 배포 호스트에 접속해 거기서 이 스크립트를 실행할 것" ;;
+		esac
+		unset _ep
+		log "시크릿 파일 갱신 ($SECRETS_DIR)"
+		# 🔴 **만드는 순간부터 0700 이어야 한다**(만든 뒤 chmod 하면 그 사이에 열려 있다).
+		# 심볼릭 링크면 거부한다 — 링크가 가리키는 엉뚱한 곳에 시크릿을 쓰게 된다.
+		[ ! -L "$SECRETS_DIR" ] || die "시크릿 디렉터리가 심볼릭 링크다: $SECRETS_DIR"
+		( umask 077 && mkdir -p "$SECRETS_DIR" ) || die "시크릿 디렉터리를 만들 수 없다: $SECRETS_DIR"
+		chmod 0700 "$SECRETS_DIR" || die "시크릿 디렉터리 권한을 0700 으로 바꿀 수 없다: $SECRETS_DIR"
+		# 이미 있던 디렉터리라면 소유자를 확인한다 — 다른 계정 소유면 그 계정이 권한을 되돌릴 수 있다.
+		_sd_uid="$(stat -c '%u' "$SECRETS_DIR" 2>/dev/null || stat -f '%u' "$SECRETS_DIR" 2>/dev/null || true)"
+		case "$_sd_uid" in
+			0 | "$(id -u)") ;;
+			*) die "시크릿 디렉터리 소유자(uid=${_sd_uid:-알 수 없음})가 root 도 실행 사용자도 아니다: $SECRETS_DIR" ;;
+		esac
+		# 🔴 **시크릿 파일은 «개정판»으로 공개한다 — 제자리에서 덮어쓰지 않는다.** 떠 있는 컨테이너는
+		# 호스트 파일을 bind mount 로 보고 있어서, 같은 경로를 덮어쓰면 **배포가 실패하거나 빌드가
+		# 도는 동안 재시작한 컨테이너가 새 값을 읽는다** — minio-init 은 아직 안 돌았는데 api 만 새
+		# S3 키로 뜨는 식의 반쯤 적용된 회전이 된다. 그래서:
+		#   1) `secrets-init` 은 준비 디렉터리(`.staging`)에만 쓴다.
+		#   2) 파일마다 내용 지문을 구해 `<이름>.<지문>` 으로 옮긴다(이미 있으면 그대로 쓴다).
+		#   3) 그 경로를 compose 에 넘긴다 — 경로가 바뀐 시크릿을 쓰는 서비스만 다시 만들어진다.
+		#   4) `up` 이 성공한 뒤에 쓰이지 않는 옛 개정판을 지운다.
+		# 🔴 **배포는 한 번에 하나만.** 두 `up` 이 겹치면 서로의 준비 디렉터리를 지우고 다시 만들어,
+		# 한쪽이 다른 쪽의 자격증명을 공개하거나 섞인 조합으로 MinIO 사용자를 만들고 폐기할 수 있다.
+		# 🔴 **잠금은 스택 단위이고, Docker 데몬 안의 «실행 중인 컨테이너»다.** compose 프로젝트 이름이
+		# 고정이라(`swiftregistry-prod`) 환경 파일이 달라도 같은 컨테이너·볼륨을 건드린다 — 환경 파일 옆에
+		# 두면 서로를 보지 못한다. `/tmp` 같은 공용 디렉터리에 두면 아무 계정이나 미리 만들어 배포를
+		# 막을 수 있다. 컨테이너 이름은 데몬 안에서 유일하고(원자적), 만들 수 있는 것은 이 데몬에 접근할
+		# 수 있는 계정뿐이다 — 배포할 수 있는 계정과 정확히 같은 집합이다.
+		# 네트워크나 정지된 컨테이너는 `docker … prune` 이 지울 수 있지만 **실행 중인 컨테이너는 지우지
+		# 않는다.** 그래서 잠금을 쥔 동안 잠들어 있는 컨테이너를 띄워 둔다. 이미지는 이 스택이 이미 쓰는
+		# postgres 이미지를 compose 설정에서 읽어 쓴다(새 이미지를 끌어오지 않는다). 네트워크는 주지 않는다.
+		# 비정상 종료로 남아도 6시간 뒤 스스로 끝나 사라진다(`--rm`).
+		DEPLOY_LOCK="swiftregistry-prod-deploy-lock"
+		_lock_image="$(run_compose config --images 2>/dev/null | grep -m1 '^postgres' || true)"
+		[ -n "$_lock_image" ] || die "배포 잠금에 쓸 이미지를 compose 설정에서 찾지 못했다"
+		DEPLOY_LOCK_ID="$(docker run -d --rm --name "$DEPLOY_LOCK" --network none --entrypoint sleep "$_lock_image" 21600 2>/dev/null)" \
+			|| die "다른 배포가 진행 중이다(컨테이너 $DEPLOY_LOCK 이 있다). 진행 중인 배포가 없는데 남아 있다면 \`docker rm -f $DEPLOY_LOCK\` 으로 지우고 다시 실행할 것"
+		[ -n "$DEPLOY_LOCK_ID" ] || die "배포 잠금의 ID 를 얻지 못했다"
+		trap 'docker rm -f "$DEPLOY_LOCK_ID" >/dev/null 2>&1 || true' EXIT
+		unset _lock_image
+		# 스택을 건드리기 직전과 정리 직전에 «내 잠금이 아직 살아 있는지» 한 번 더 본다(누가 직접 지운 경우).
+		deploy_lock_held() {
+			[ "$(docker inspect --format '{{.Id}} {{.State.Running}}' "$DEPLOY_LOCK" 2>/dev/null || true)" = "$DEPLOY_LOCK_ID true" ] \
+				|| die "배포 잠금이 사라졌거나 다른 배포의 것으로 바뀌었다. 다른 배포와 겹쳤을 수 있으므로 중단한다 — 상태를 확인하고 다시 실행할 것"
+		}
+		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
+			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
+		# 🔴 **이 스크립트와 Docker 데몬이 같은 파일 시스템을 보는지 왕복으로 확인한다.** 소켓이 `unix://`
+		# 여도, 이 스크립트가 호스트 소켓을 마운트한 컨테이너 안에서 돌면 bind mount 는 **호스트 쪽**
+		# 경로에 생긴다. 여기서 만든 표식을 `secrets-init` 이 보지 못하면 다른 파일 시스템이다.
+		: > "$SECRETS_DIR/.staging/.here" || die "시크릿 준비 디렉터리에 쓸 수 없다: $SECRETS_DIR/.staging"
+		run_compose run --rm --no-deps secrets-init \
+			|| die "시크릿 파일 생성 실패 — 스택을 건드리지 않고 중단했다. $PROD_ENV_FILE 에 필요한 값이 모두 있는지 확인할 것"
+
+		# 🔴 **지문은 경로에 들어가 `docker inspect` 로 보인다 — 맨 해시면 대입 검증기가 된다.** 다른 값을
+		# 아는 사람이 약한 시크릿 하나를 오프라인으로 추측해 맞는지 확인할 수 있다. 그래서 **호스트에만
+		# 있는 무작위 키**(`.rev_key`, 0600. 어떤 컨테이너에도 마운트하지 않는다)를 섞어 계산한다.
+		# 키를 지우면 새로 만들어지고 모든 서비스가 한 번 다시 만들어질 뿐이다.
+		_rk="$SECRETS_DIR/.rev_key"
+		if [ ! -s "$_rk" ]; then
+			( umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$_rk" ) \
+				|| die "지문 키를 만들 수 없다: $_rk"
+		fi
+		chmod 0600 "$_rk" || die "지문 키 권한을 0600 으로 바꿀 수 없다: $_rk"
+		[ "$(wc -c < "$_rk" | tr -d ' ')" -ge 64 ] || die "지문 키가 손상됐다(64자 미만): $_rk — 지우고 다시 실행할 것"
+		_sha() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }
+		# 키와 내용을 **따로** 해시한 두 줄을 다시 해시한다 — 이어 붙이면 경계가 섞인다.
+		secret_publish() {
+			_src="$SECRETS_DIR/.staging/$1"
+			[ -s "$_src" ] || die "시크릿 파일이 준비되지 않았다: $1"
+			_fp="$( { _sha < "$_rk" && _sha < "$_src"; } | _sha)"
+			[ "${#_fp}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
+			_dst="$SECRETS_DIR/$1.$(printf '%.16s' "$_fp")"
+			# 🔴 **이미 있는 개정판도 방금 만든 파일로 바꿔 끼운다**(이름 바꾸기 한 번, 원자적).
+			#   · 이름이 있다고 내용이 맞는 것은 아니다 — 잘렸거나 다른 내용으로 바뀐 파일을 그대로 쓰면
+			#     모든 소비자가 망가진 값으로 뜨고, 다시 배포해도 고쳐지지 않는다.
+			#   · 방금 만든 파일만이 이번 실행에서 올바른 권한과 SELinux 라벨(`:z` 마운트)을 받았다.
+			#     옛 파일을 재사용하면 라벨이 틀린 채로 남을 수 있다.
+			# 떠 있는 컨테이너는 옛 inode 를 계속 보므로 영향이 없고, 내용이 같으면 경로도 같아
+			# 다시 만들어지지도 않는다.
+			if [ -e "$_dst" ] && ! cmp -s "$_src" "$_dst"; then
+				echo "  ! 시크릿 개정판 $1 의 내용이 지문과 달라 다시 썼다" >&2
+			fi
+			mv -f "$_src" "$_dst" || die "시크릿 개정판을 공개할 수 없다: $1"
+			printf '%s' "$_dst"
+		}
+		SECRET_FILE_POSTGRES_PASSWORD="$(secret_publish postgres_password)" || exit 1
+		SECRET_FILE_MINIO_ROOT_USER="$(secret_publish minio_root_user)" || exit 1
+		SECRET_FILE_MINIO_ROOT_PASSWORD="$(secret_publish minio_root_password)" || exit 1
+		SECRET_FILE_S3_ACCESS_KEY_ID="$(secret_publish s3_access_key_id)" || exit 1
+		SECRET_FILE_S3_SECRET_ACCESS_KEY="$(secret_publish s3_secret_access_key)" || exit 1
+		SECRET_FILE_TOKEN_HASH_PEPPER="$(secret_publish token_hash_pepper)" || exit 1
+		SECRET_FILE_DATABASE_URL="$(secret_publish database_url)" || exit 1
+		rm -rf "$SECRETS_DIR/.staging"
+		# 🔴 **시크릿이 바뀐 배포는 전체 스택이어야 한다.** `up --no-deps api` 처럼 일부만 올리면 api 는
+		# 새 S3 키로 뜨는데 그 키를 MinIO 에 만드는 `minio-init` 은 돌지 않아, 멀쩡하던 api 를 인증
+		# 실패하는 것으로 바꿔 놓는다.
+		# «바뀌었다»의 기준은 **마지막으로 성공한 전체 배포**다(`.deployed` 에 그때의 개정판 경로를 적어
+		# 둔다). 방금 파일을 새로 만들었는지로 판단하면, 거부당한 뒤 같은 명령을 다시 실행했을 때
+		# 개정판이 이미 있어서 통과해 버린다.
+		_now="$(printf '%s\n' "$SECRET_FILE_POSTGRES_PASSWORD" "$SECRET_FILE_MINIO_ROOT_USER" "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
+			"$SECRET_FILE_S3_ACCESS_KEY_ID" "$SECRET_FILE_S3_SECRET_ACCESS_KEY" "$SECRET_FILE_TOKEN_HASH_PEPPER" "$SECRET_FILE_DATABASE_URL")"
+		if [ -n "${rest# }" ] && [ "$(cat "$SECRETS_DIR/.deployed" 2>/dev/null || true)" != "$_now" ]; then
+			die "시크릿이 마지막 전체 배포와 다른데 부분 배포를 요청했다(추가 인자:${rest}). 바뀐 값을 만드는 서비스와 쓰는 서비스가 함께 올라가야 하므로, 인자 없이 \`$0 up\` 으로 전체를 배포할 것"
+		fi
+		unset _sd_uid
+
+		deploy_lock_held
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
 		# shellcheck disable=SC2086
@@ -477,6 +637,34 @@ case "$cmd" in
 
 		# 🔴 안내 문구의 `sudo` 유무는 **어느 env 파일을 썼는지**에 달렸다. root 소유 파일
 		# (`/etc/...`)을 썼다면 다음 명령도 sudo 가 필요하고, 사용자 소유면 붙이면 오히려 깨진다.
+		# 기동에 성공했으므로 더 쓰이지 않는 옛 시크릿 개정판을 지운다(실패했다면 위에서 이미 멈췄고,
+		# 떠 있는 컨테이너가 보는 옛 파일은 그대로 남아 있다).
+		#
+		# 🔴 **전체 스택을 올린 경우에만 지운다.** `up api` 처럼 서비스를 골랐거나 `--no-recreate` 같은
+		# 인자를 넘겼으면 다시 만들어지지 않은 컨테이너가 옛 개정판을 계속 보고 있을 수 있다 —
+		# 그 파일을 지우면 그 컨테이너는 다음 재시작에서 마운트할 원본을 잃는다.
+		# 🔴 **이 스크립트가 만든 이름만 지운다**(`<7개 이름>.<16자 지문>`). `SECRETS_DIR` 을 다른 파일이
+		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
+		deploy_lock_held
+		if [ -z "${rest# }" ]; then
+			# 전체 배포가 성공했다 — 이 개정판 조합을 «배포된 것»으로 기록한다(부분 배포 판정의 기준).
+			( umask 077 && printf '%s\n' "$_now" > "$SECRETS_DIR/.deployed" ) || die "배포 기록을 쓸 수 없다: $SECRETS_DIR/.deployed"
+			for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
+				for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
+					[ -f "$_f" ] || continue
+					case "$_f" in
+						"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
+							| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
+							| "$SECRET_FILE_DATABASE_URL") ;;
+						*) rm -f "$_f" ;;
+					esac
+				done
+			done
+		else
+			log "옛 시크릿 개정판은 지우지 않았다(부분 배포 — 다시 만들어지지 않은 컨테이너가 쓰고 있을 수 있다)"
+		fi
+		unset _f _n _now
+
 		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;
 	smoke)
@@ -564,7 +752,7 @@ case "$cmd" in
 		# 운영자 점검용으로 광고하면서 시크릿을 stdout(그리고 스크롤백·CI 로그)에 흘리면 안 되므로
 		# 시크릿류 키의 값을 마스킹한다. 원본이 필요하면 환경 파일을 직접 볼 것.
 		run_compose config | sed -E \
-			-e 's/^([[:space:]]*)(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET):.*/\1\2: "***REDACTED***"/' \
+			-e 's/^([[:space:]]*)(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET|S_[A-Z0-9_]+):.*/\1\2: "***REDACTED***"/' \
 			-e 's#(postgres://[^:]+:)[^@]+@#\1***REDACTED***@#g'
 		;;
 	pull)
