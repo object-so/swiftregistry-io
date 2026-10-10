@@ -96,6 +96,9 @@ jobs:
               - '**/pnpm-lock.yaml'
               - '**/pnpm-workspace.yaml'
               - '**/.npmrc'
+              # 고정한 컨테이너 이미지·action을 바꾸는 변경도 새 코드를 끌어와 실행한다.
+              - '.github/workflows/**'
+              - 'infra/docker/**'
             server:
               - 'server/**'
               - 'infra/docker/server.Dockerfile'
@@ -361,7 +364,7 @@ jobs:
         with:
           node-version: 20
           # 호스팅 러너(리뷰 전 의존성 코드가 도는 곳)에서는 캐시를 쓰지도 남기지도 않는다.
-          cache: ${{ runner.environment == 'github-hosted' && '' || 'pnpm' }}
+          cache: ${{ runner.environment != 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install, lint, build, test
         if: steps.detect.outputs.exists == 'true'
@@ -431,7 +434,7 @@ jobs:
         with:
           node-version: 20
           # 호스팅 러너(리뷰 전 의존성 코드가 도는 곳)에서는 캐시를 쓰지도 남기지도 않는다.
-          cache: ${{ runner.environment == 'github-hosted' && '' || 'pnpm' }}
+          cache: ${{ runner.environment != 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: mcp/pnpm-lock.yaml
       - name: Install, lint, build, test
         if: steps.detect.outputs.exists == 'true'
