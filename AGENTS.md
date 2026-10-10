@@ -493,11 +493,14 @@ Semantic Versioning. 페이즈 빌드 동안에는 1.0 이전(`0.x`)입니다. �
 # CHANGELOG.md를 갱신하고(Keep a Changelog) 브랜치에서 커밋 → PR → 머지한 뒤, main에서 태그를 만들어 푸시한다.
 # GitHub Release는 릴리스 워크플로(.github/workflows/release.yml)가 태그 push를 받아 만든다.
 git switch main && git pull --ff-only
-# 🔴 태그를 푸시하기 전에 **이 커밋의 main CI 가 성공했는지** 확인한다. 릴리스 워크플로는 SemVer·main 포함 여부·
-#    changelog 만 검사하므로, CI 가 진행 중이거나 실패한 커밋에도 릴리스를 만들어 버린다. success 가 아니면 멈춘다.
-#    출력만 보고 넘어가지 않도록 **비교해서 멈춘다**(실행이 없으면 null, 진행 중이면 빈 값, 실패면 failure 가 나온다).
-ci="$(gh run list --branch main --workflow CI --commit "$(git rev-parse HEAD)" --json conclusion --jq '.[0].conclusion')"
-[ "$ci" = "success" ] || { echo "main CI 가 success 가 아니다: '${ci}' — 태그를 만들지 않는다"; exit 1; }
+# 🔴 태그를 푸시하기 전에 **이 커밋에 이름이 `ci-success` 인 체크가 있고 성공했는지** 확인한다. 릴리스 워크플로는
+#    SemVer·main 포함 여부·changelog 만 검사하므로, CI 가 진행 중이거나 실패한 커밋에도 릴리스를 만들어 버린다.
+#    워크플로 실행 전체의 결론이 아니라 그 이름의 체크를 본다 — 이 체크가 지워지거나 건너뛰어진 실행도
+#    전체 결론은 success 일 수 있다. 체크가 없거나, 하나라도 success 가 아니면 멈춘다.
+sha="$(git rev-parse HEAD)"
+ci="$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?check_name=ci-success&per_page=100" \
+  --jq '[.check_runs[].conclusion] | if length > 0 and all(. == "success") then "ok" else "no: \(.)" end')"
+[ "$ci" = "ok" ] || { echo "ci-success 가 이 커밋에서 성공하지 않았다: ${ci} — 태그를 만들지 않는다"; exit 1; }
 git tag v0.X.0 && git push origin v0.X.0
 # 프리릴리스는 SemVer 프리릴리스 표기(v0.X.0-rc.1 등)를 쓰면 워크플로가 prerelease로 표시한다.
 ```
