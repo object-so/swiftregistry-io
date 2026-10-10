@@ -509,24 +509,27 @@ case "$cmd" in
 		#   4) `up` 이 성공한 뒤에 쓰이지 않는 옛 개정판을 지운다.
 		# 🔴 **배포는 한 번에 하나만.** 두 `up` 이 겹치면 서로의 준비 디렉터리를 지우고 다시 만들어,
 		# 한쪽이 다른 쪽의 자격증명을 공개하거나 섞인 조합으로 MinIO 사용자를 만들고 폐기할 수 있다.
-		# 🔴 **잠금은 스택 단위이고, Docker 데몬 안에 둔다.** compose 프로젝트 이름이 고정이라
-		# (`swiftregistry-prod`) 환경 파일이 달라도 같은 컨테이너·볼륨을 건드린다 — 환경 파일 옆에 두면
-		# 서로를 보지 못한다. `/tmp` 같은 공용 디렉터리에 두면 아무 계정이나 미리 만들어 배포를 막을 수
-		# 있다. Docker 네트워크는 같은 이름으로 두 번 만들 수 없고(원자적), 만들 수 있는 것은 이
-		# 데몬에 접근할 수 있는 계정뿐이다 — 배포할 수 있는 계정과 정확히 같은 집합이다.
-		#
-		# 🔴 **잠금은 이름이 아니라 ID 로 쥔다.** 아무 컨테이너도 붙지 않은 네트워크는 `docker network prune`
-		# 이 지울 수 있다. 그 사이 다른 배포가 같은 이름을 다시 만들면, 이름으로 지우는 종료 처리가
-		# **남의 잠금**을 지운다. 만든 네트워크의 ID 를 기억해 두고, 스택을 건드리기 직전과 정리 직전에
-		# «내 잠금이 아직 그대로인지» 확인하며(`deploy_lock_held`), 종료할 때도 그 ID 만 지운다.
+		# 🔴 **잠금은 스택 단위이고, Docker 데몬 안의 «실행 중인 컨테이너»다.** compose 프로젝트 이름이
+		# 고정이라(`swiftregistry-prod`) 환경 파일이 달라도 같은 컨테이너·볼륨을 건드린다 — 환경 파일 옆에
+		# 두면 서로를 보지 못한다. `/tmp` 같은 공용 디렉터리에 두면 아무 계정이나 미리 만들어 배포를
+		# 막을 수 있다. 컨테이너 이름은 데몬 안에서 유일하고(원자적), 만들 수 있는 것은 이 데몬에 접근할
+		# 수 있는 계정뿐이다 — 배포할 수 있는 계정과 정확히 같은 집합이다.
+		# 네트워크나 정지된 컨테이너는 `docker … prune` 이 지울 수 있지만 **실행 중인 컨테이너는 지우지
+		# 않는다.** 그래서 잠금을 쥔 동안 잠들어 있는 컨테이너를 띄워 둔다. 이미지는 이 스택이 이미 쓰는
+		# postgres 이미지를 compose 설정에서 읽어 쓴다(새 이미지를 끌어오지 않는다). 네트워크는 주지 않는다.
+		# 비정상 종료로 남아도 6시간 뒤 스스로 끝나 사라진다(`--rm`).
 		DEPLOY_LOCK="swiftregistry-prod-deploy-lock"
-		DEPLOY_LOCK_ID="$(docker network create "$DEPLOY_LOCK" 2>/dev/null)" \
-			|| die "다른 배포가 진행 중이다(Docker 네트워크 $DEPLOY_LOCK 이 있다). 진행 중인 배포가 없는데 남아 있다면 \`docker network rm $DEPLOY_LOCK\` 으로 지우고 다시 실행할 것"
+		_lock_image="$(run_compose config --images 2>/dev/null | grep -m1 '^postgres' || true)"
+		[ -n "$_lock_image" ] || die "배포 잠금에 쓸 이미지를 compose 설정에서 찾지 못했다"
+		DEPLOY_LOCK_ID="$(docker run -d --rm --name "$DEPLOY_LOCK" --network none --entrypoint sleep "$_lock_image" 21600 2>/dev/null)" \
+			|| die "다른 배포가 진행 중이다(컨테이너 $DEPLOY_LOCK 이 있다). 진행 중인 배포가 없는데 남아 있다면 \`docker rm -f $DEPLOY_LOCK\` 으로 지우고 다시 실행할 것"
 		[ -n "$DEPLOY_LOCK_ID" ] || die "배포 잠금의 ID 를 얻지 못했다"
-		trap 'docker network rm "$DEPLOY_LOCK_ID" >/dev/null 2>&1 || true' EXIT
+		trap 'docker rm -f "$DEPLOY_LOCK_ID" >/dev/null 2>&1 || true' EXIT
+		unset _lock_image
+		# 스택을 건드리기 직전과 정리 직전에 «내 잠금이 아직 살아 있는지» 한 번 더 본다(누가 직접 지운 경우).
 		deploy_lock_held() {
-			[ "$(docker network inspect --format '{{.Id}}' "$DEPLOY_LOCK" 2>/dev/null || true)" = "$DEPLOY_LOCK_ID" ] \
-				|| die "배포 잠금이 사라졌거나 다른 배포의 것으로 바뀌었다(실행 중에 \`docker network prune\` 이 돌았을 수 있다). 다른 배포와 겹쳤을 수 있으므로 중단한다 — 상태를 확인하고 다시 실행할 것"
+			[ "$(docker inspect --format '{{.Id}} {{.State.Running}}' "$DEPLOY_LOCK" 2>/dev/null || true)" = "$DEPLOY_LOCK_ID true" ] \
+				|| die "배포 잠금이 사라졌거나 다른 배포의 것으로 바뀌었다. 다른 배포와 겹쳤을 수 있으므로 중단한다 — 상태를 확인하고 다시 실행할 것"
 		}
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
 			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
