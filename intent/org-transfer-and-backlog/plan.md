@@ -127,8 +127,9 @@ gh api repos/object-so/swiftregistry-io/actions/runners --jq '.runners | length'
 gh api repos/object-so/swiftregistry-io/actions/runs/<run>/jobs --jq '.jobs[] | "\(.name)\t\(.conclusion)\t\(.runner_name)"'
 
 # 보안 경고 (런타임 범위의 치명·높음 = 0)
-gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=100' \
-  --jq '[.[] | select(.dependency.scope=="runtime") | select(.security_advisory.severity=="critical" or .security_advisory.severity=="high")] | length'
+# 경고가 100건을 넘어도 빠지지 않게 모든 페이지를 받아 합친다. gh의 --slurp는 --jq와 함께 쓸 수 없으므로 jq로 넘긴다.
+gh api --paginate --slurp 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=100' \
+  | jq '[.[][] | select(.dependency.scope=="runtime") | select(.security_advisory.severity=="critical" or .security_advisory.severity=="high")] | length'
 
 # 프로덕션 (호스트에서)
 ./scripts/deploy-prod.sh up && ./scripts/deploy-prod.sh smoke   # smoke는 래퍼로 실행한다(프로덕션 환경 파일의 호스트·로케일·CA 설정을 읽는다)
@@ -181,7 +182,7 @@ gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=1
 
 목표가 끝날 때 아래가 남아 있으면 원장 `waiting`과 해당 이슈에 적혀 있어야 합니다.
 
-- 법무 문구(#237의 `legal`)
+- 법무 문구(#237의 `legal`) — #237과 그 상위 이슈 #223이 열린 채 남는다
 - TossPayments 테스트 키와 가격 정책(#106, #107, #283, #235의 `checkout`)
 - 메일 발송 자격 증명(#235의 실제 발송, #289의 초대 메일)
 - Claude Design 프로젝트 로그인(#223, 필요한 경우)
@@ -236,7 +237,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, fork 가드가 유지됨을 diff로 확인, #312 닫기
 - [ ] C-3 옛 러너 자산 삭제 PR 머지 — #308, #310, #292 닫기
 - [ ] C-4 소유자 문자열·웹 링크 PR 머지
-- [ ] C-5 #313 판정 — 조직 러너의 `swiftformat --lint` 5회 결과를 적고 닫거나 유지
+- [ ] C-5 #313 판정 — 조직 러너의 `swiftformat --lint` 5회 결과를 적는다. 5회 모두 통과하면 닫는다. 한 번이라도 exit 70이면 이 항목은 미완료로 두고 원인을 고친 뒤(재시도 조건·비활성 규칙·실행 환경) 다시 5회를 본다 — 통과할 때까지 #313을 «대기»가 아니라 진행 중인 작업으로 다룬다
 
 ### S 보안과 배포
 
@@ -254,7 +255,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [ ] G-3 `CHANGELOG.md` 백필 PR 머지
 - [ ] G-4 트래킹 이슈 #1 본문 갱신(페이즈 진행 순서 백업 → 8 → 9 → 10 → 11 → 14 → 15 → 웹 백로그 → 12를 적는다), #225 닫기
 - [ ] G-5 로컬 브랜치 18개와 stash 삭제, `.gitattributes` 변경 폐기 — `git branch -vv`에 `gone` 0건
-- [ ] G-6 이전·복구 묶음(T, C, S, G) 종료 — v0.9.0 프리릴리스(릴리스 job이 GitHub 호스팅 러너에서 success인지 `runner_name`으로 확인)
+- [ ] G-6 이전·복구 묶음(T, C, S, G) 종료 — v0.9.0 프리릴리스. `main`에서 태그를 만들어 푸시하고(`gh release create`로 직접 만들지 않는다) 릴리스 워크플로가 릴리스를 만들게 한다. 릴리스 job이 GitHub 호스팅 러너에서 success인지 `runner_name`으로 확인한다
 
 ### B 백업과 런북
 
@@ -322,7 +323,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 
 ### W 웹 백로그
 
-- [ ] W-1 #235 온보딩 4개 화면과 메일 발송 추상화
+- [ ] W-1 #235 온보딩 4개 화면과 메일 발송 추상화. 시작 전에 `checkout` 화면을 #235의 하위 이슈로 따로 만든다(«이슈 하나가 PR 하나»). W-1의 PR은 4개 화면을 다루고, #235는 하위 이슈가 닫힌 뒤에 닫는다
 - [ ] W-2 #237 `releaseDetail`, `incidentDetail`, error·empty 대조
 - [ ] W-3 #233 설계 문서 → 패키지 관리 API → 화면
 - [ ] W-4 #289 설계 문서 → API → 화면
@@ -339,7 +340,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [ ] F12-6 #106 결제 세션(테스트 키와 가격 정책이 있을 때)
 - [ ] F12-7 #107 웹훅 수신(테스트 키가 있을 때)
 - [ ] F12-8 #283 결제 실데이터 연동(테스트 키가 있을 때)
-- [ ] F12-9 #235의 `checkout` 화면, #235 닫기, 이어서 #319와 #223 닫기(테스트 키가 있을 때)
+- [ ] F12-9 `checkout` 하위 이슈의 화면 PR 머지, 그 하위 이슈와 #235 닫기, 이어서 #319와 #223 닫기(테스트 키가 있을 때)
 - [ ] F12-10 에픽 #104와 마일스톤 13 닫기(F12-6~F12-9가 모두 끝났을 때만. 결제 입력이 없어 남았으면 닫지 않고 «사용자 조치 대기»로 둔다. 이 경우 묶음 종료의 프리릴리스도 하지 않는다)
 
 ### Z 마무리

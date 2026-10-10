@@ -296,6 +296,9 @@ flowchart TD
   미완료 항목**을 고릅니다. 계획의 순서는 페이즈 번호순이 아닐 수 있습니다(현재 계획
   `intent/org-transfer-and-backlog/plan.md`는 CI 복구 → 보안 갱신 → 백업 → 8 → 9 → 10 → 11 → 14 → 15 → 웹
   백로그 → 12 순입니다). 어디까지 했는지는 트래킹 이슈의 «현재 상태»와 머지된 PR로 판정합니다.
+  **«사용자 조치 대기»로 기록된 항목은 건너뜁니다**: 계획의 대기 목록이나 트래킹 이슈에 «무엇이 필요한지»와 함께
+  적혀 있는 항목은 미완료여도 막힌 것으로 보고, 그다음의 실행할 수 있는 항목을 고릅니다. 대기 항목은 필요한 입력이
+  왔는지만 확인하고, 왔으면 그 항목으로 돌아갑니다.
 - 고정된 **트래킹 이슈**와 **현재 마일스톤**(번호가 가장 낮은 열린 `phase:*`)을 읽습니다. 막히지
   않은 다음 task 이슈를 고릅니다. 코멘트를 달아 자신에게 할당하거나 in-progress 로 표시합니다.
   `blocked-by` 링크를 존중하세요.
@@ -980,9 +983,14 @@ Dependabot(github-actions)이 갱신 PR을 열지만, 워크플로의 컨테이�
 Semantic Versioning. 페이즈 빌드 동안에는 1.0 이전(`0.x`)입니다. 의미 있는 경계(대략 페이즈
 종료 또는 출시 가능한 증분)에서 태깅합니다:
 ```bash
-# update CHANGELOG.md (Keep a Changelog), commit on a branch, PR, merge, then:
-gh release create v0.X.0 --target main --title "v0.X.0 — <phase>" --notes-file <notes>
+# CHANGELOG.md를 갱신하고(Keep a Changelog) 브랜치에서 커밋 → PR → 머지한 뒤, main에서 태그를 만들어 푸시한다.
+# GitHub Release는 릴리스 워크플로(.github/workflows/release.yml)가 태그 push를 받아 만든다.
+git switch main && git pull --ff-only
+git tag v0.X.0 && git push origin v0.X.0
+# 프리릴리스는 SemVer 프리릴리스 표기(v0.X.0-rc.1 등)를 쓰면 워크플로가 prerelease로 표시한다.
 ```
+`gh release create`로 직접 만들지 않습니다 — 그러면 릴리스 워크플로의 검증(SemVer, 태그가 `main`에 포함되는지,
+changelog 절 추출)을 건너뜁니다.
 `CHANGELOG.md`(Unreleased → versioned)를 정본으로 유지하세요. 릴리스 노트는 여기와 병합된 PR
 제목에서 파생됩니다.
 
