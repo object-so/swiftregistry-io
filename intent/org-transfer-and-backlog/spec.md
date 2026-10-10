@@ -143,8 +143,9 @@
   디렉터리(`.git` 포함)·action 캐시·도구 캐시를 공유하므로, 거기에 남긴 것을 이후의 호스트 job이 실행할 수 있고
   러너는 ephemeral이 아니며 다른 프로젝트와 공유한다. 그래서 C-2는 `runs-on:`을 식으로 바꾼다:
   `changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «PR 작성자가 `dependabot[bot]`이거나
-  `deps`가 참이면 `ubuntu-latest`, 아니면 `pr-ci` self-hosted», `ci-success`는 «PR 작성자가 `dependabot[bot]`이면
-  `ubuntu-latest`, 아니면 `pr-ci` self-hosted». 머지 전에 `ci.yml`을 파싱해 job마다 이 식인지 확인하고, 머지 뒤 첫 Dependabot PR의 실행에서 `runner_name`이 호스팅 러너인지 확인한다.
+  `deps`가 참이면 `ubuntu-latest`, 아니면 `pr-ci` self-hosted», `ci-success`도 같은 식(Dependabot이거나 `deps`가 참이면
+  `ubuntu-latest`)을 쓴다 — 워크플로를 바꾸는 PR은 이 job의 단계도 바꿀 수 있기 때문이다. C-2는 `ci-success`를 작성자만
+  보는 식으로 머지했으므로(2026-10-10), **C-3이 `ci-success`의 식을 나머지와 맞춘다**. 머지 전에 `ci.yml`을 파싱해 job마다 이 식인지 확인하고, 머지 뒤 첫 Dependabot PR의 실행에서 `runner_name`이 호스팅 러너인지 확인한다.
   비용: 비공개 저장소라 Actions 사용 시간이 과금된다(2026-07에 한도가 소진된 적이 있다). 한도가 소진되면
   Dependabot PR의 CI는 실패하고(fail-closed) self-hosted로 되돌리지 않는다.
   **의존성 선언·잠금 파일이 바뀐 실행도 작성자와 무관하게 호스팅 러너로 보낸다**(S-2처럼 사람이나 에이전트가 직접
@@ -291,10 +292,11 @@ control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전�
 
 `.github/workflows/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `agent-skills/**`, `.serena/project.yml`, `.envrc`,
 `.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `scripts/deploy-*.sh`,
-`docker-compose.prod.yml`, `infra/caddy/**`, `docs/operations/pipeline-tiers.md`(G-2에서 만드는 배포 티어 계약 — 에이전트가 어디에 무엇을 배포하는지 정한다),
+`docker-compose.prod.yml`, `infra/caddy/**`, `docs/operations/**`(G-2의 배포 티어 계약 `pipeline-tiers.md`와 B-3의 온프렘 운영 런북 — 에이전트가 프로덕션에 무엇을
+어떻게 배포·복구하는지 정한다),
 **`intent/**`**(계획 문서는 에이전트의 머지·배포·이슈 닫기·승인 범위를
 정한다 — 2026-10-10 추가). 이 계획에서 해당하는 PR: C-1, C-1b, C-2, C-2b, C-3, S-5, G-0, G-1, G-2, B-2(배포
-스크립트를 건드리는 경우), Phase 11의 `agent-skills/**` PR(#103), Phase 14의 CI PR(#123), 그리고 `intent/`를 고치는
+스크립트를 건드리는 경우), B-3(운영 런북), Phase 11의 `agent-skills/**` PR(#103), Phase 14의 CI PR(#123), 그리고 `intent/`를 고치는
 모든 PR(설계 문서 PR, 진행 표시 PR, Z-3).
 
 ## 8. 백업과 Phase 13 축소 (#111~#117, D11)
