@@ -19,3 +19,5 @@ graphify-out
 # 노출될 수 있다. `.gitignore` 의 민감 패턴과 맞춘다(바꿀 때 함께 바꾼다).
 **/*.pem
 **/*.key
+**/*.p12
+**/*.pkcs8.der
