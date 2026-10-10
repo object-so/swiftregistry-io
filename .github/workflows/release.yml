@@ -38,7 +38,7 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
             alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
             chown -R "$(id -u):$(id -g)" /w /t /r
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # 태그 커밋이 main에 포함됐는지 확인하려면 전체 히스토리가 필요하다.
 
@@ -95,7 +95,7 @@ jobs:
           echo "notes_file=$notes_file" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
