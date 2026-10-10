@@ -19,22 +19,30 @@ permissions:
 # GitHub-hosted 러너가 계정 빌링/스펜딩 리밋으로 막혀(2026-07-16, #293) self-hosted로
 # 전환했다. 2026-10 저장소를 object-so 조직으로 옮기면서(#302) 개인 장비의 ARM64 러너를
 # 없애고 조직 수준 X64 러너 전체(`[self-hosted, Linux, X64]`)에 배정한다. ARM64 라벨은
-# CI를 돌릴 수 없는 러너와 일치하므로 쓰지 않는다. self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니므로, fork
-# PR뿐 아니라 **Dependabot PR도 신뢰 안 된 코드로 취급**해 실행하지 않는다(Codex 지적,
-# PR #294 — Dependabot npm PR은 head.repo.full_name이 이 저장소와 같아 fork 판정만으론
-# 못 거른다; --ignore-scripts를 걸어도 build/test 스텝 자체가 악성 패키지 코드를 실행할
-# 수 있음). 모든 job의 `if:`에
-# `github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')`
+# CI를 돌릴 수 없는 러너와 일치하므로 쓰지 않는다.
+#
+# self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니다. 그래서 **fork PR은
+# 실행하지 않는다**: 모든 job의 `if:`에
+# `github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`
 # 가드를 건다(push 이벤트는 영향 없음 — job `if:`는 workflow-level env를 못 읽으므로
-# 인라인). **결과**: Dependabot PR은 ci-success가 자동 실패해 required check 미충족
-# → 자동 머지 불가, 사람이 직접 검토 후 수동 조치가 필요하다(GitHub-hosted 복구 전까지).
+# 인라인). fork PR은 하위 job이 전부 skip되고 ci-success가 명시적으로 실패한다.
+#
+# **Dependabot PR은 실행한다**(2026-10-09 소유자 결정, #312). 이전에는 Dependabot PR도
+# 신뢰 안 된 코드로 보아 막았으나(PR #294), 그러면 보안 갱신이 CI 검증 없이 머지되거나
+# 아예 머지되지 못한다. **받아들인 위험**: 리뷰 전의 의존성 코드가 이 러너에서 실행된다.
+# Dependabot이 일으킨 pull_request 실행 자체는 시크릿을 받지 못하고 토큰이 읽기 전용이지만,
+# 그것이 이 위험을 없애지는 않는다 — 러너가 ephemeral이 아니고 릴리스 워크플로(쓰기
+# 토큰)와 프로덕션 호스트의 Docker 데몬이 같은 러너 집합을 공유하므로, 러너에 남은 코드는
+# 이후의 다른 job에 영향을 줄 수 있다. 완화는 action SHA 고정과 머지 게이트뿐이며, 근본
+# 해법(격리된 ephemeral 러너, 릴리스 전용 러너)은 두지 않기로 했다(#311). 되돌리려면
+# 이 가드를 되살리거나 `runs-on` 라벨에서 프로덕션 호스트를 뺀다.
 
 jobs:
   # 변경 영역 감지. server/web/mcp 잡은 해당 영역(또는 이 워크플로 자체)이 바뀐 PR에서만 실행해
   # 불필요한 풀빌드를 피한다. 안 바뀐 잡은 skip 되고 ci-success가 skip을 통과로 집계하므로
   # required check는 항상 만족된다.
   changes:
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, Linux, X64]
     outputs:
       server: ${{ steps.filter.outputs.server }}
@@ -93,7 +101,7 @@ jobs:
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, Linux, X64]
     # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
     # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
@@ -129,7 +137,7 @@ jobs:
   # Package.swift 가 아직 없으면 build를 건너뛴다(잡 성공).
   server:
     needs: changes
-    if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
+    if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64]
     # MinIO 서비스 이미지를 GHCR 비공개 패키지에서 받으려면 packages: read 가 필요하다.
     permissions:
@@ -280,7 +288,7 @@ jobs:
   # web(Next.js). web/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   web:
     needs: changes
-    if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
+    if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64]
     # Playwright의 `install --with-deps`는 시스템 라이브러리를 root로 설치하는데 조직 러너에서는
     # 권한이 없어 실패한다(#332). 러너에 설치하는 대신 브라우저와 의존 라이브러리가 들어 있는 공식
@@ -352,7 +360,7 @@ jobs:
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
   mcp:
     needs: changes
-    if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
+    if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64]
     steps:
       - name: 작업 디렉터리 소유권 복구
@@ -399,7 +407,7 @@ jobs:
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
   docker-build:
     needs: changes
-    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
+    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64]
     steps:
       - name: 작업 디렉터리 소유권 복구
@@ -438,18 +446,15 @@ jobs:
     needs: [changes, lint, server, web, mcp, docker-build]
     if: always()
     steps:
-      - name: fork/Dependabot PR 명시적 차단(Codex 지적 — self-hosted 러너 보호)
-        # fork PR·Dependabot PR은 changes/lint/server/web/mcp/docker-build가 전부
-        # job-level 가드로 skip되는데, 이 job의 집계 로직은 skip을 success와 동일
-        # 취급한다 — 그대로 두면 검증 없이 required check가 통과해 머지까지 가능해진다
-        # (원래 의도는 신뢰 안 된 코드를 self-hosted에서 실행하지 않는 것이었지 검증을
-        # 생략하는 게 아니다). 처음엔 fork 조건만 걸었다가 Dependabot PR(같은 저장소
-        # 브랜치라 fork 판정을 통과)이 이 구멍으로 그대로 새는 걸 Codex가 재지적해
-        # (§3-규율 2와 동형의 실수) dependabot 조건도 함께 걸었다. 여기서 명시적으로
-        # 실패시켜 fail-open을 fail-closed로 바꾼다.
-        if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]') }}
+      - name: fork PR 명시적 차단(self-hosted 러너 보호)
+        # fork PR은 changes/lint/server/web/mcp/docker-build가 전부 job-level 가드로
+        # skip되는데, 이 job의 집계 로직은 skip을 success와 동일 취급한다 — 그대로 두면
+        # 검증 없이 ci-success가 통과해 머지까지 가능해진다. 여기서 명시적으로 실패시켜
+        # fail-open을 fail-closed로 바꾼다. Dependabot PR은 같은 저장소 브랜치이고
+        # 하위 job이 실제로 실행되므로 이 차단의 대상이 아니다(#312).
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
-          echo "::error::fork 또는 Dependabot PR은 self-hosted 러너에서 코드를 실행하지 않는다(하위 job 전부 skip) — 검증 없이 머지 가능한 상태를 막기 위해 ci-success를 명시적으로 실패시킨다."
+          echo "::error::fork PR은 self-hosted 러너에서 코드를 실행하지 않는다(하위 job 전부 skip) — 검증 없이 머지 가능한 상태를 막기 위해 ci-success를 명시적으로 실패시킨다."
           exit 1
       - name: Aggregate job results
         run: |
