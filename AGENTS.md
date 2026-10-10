@@ -952,7 +952,8 @@ self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
 
 저장소는 `object-so/swiftregistry-io`에 있고, CI는 조직 수준 self-hosted 러너에서 돈다.
 
-- **CI(`ci.yml`)의 모든 job은 `runs-on: [self-hosted, Linux, X64, pr-ci]`다.** `pr-ci` 라벨은
+- **CI(`ci.yml`)의 job은 Dependabot PR이 아니면 `[self-hosted, Linux, X64, pr-ci]` 러너에서 돈다**(Dependabot PR은
+  아래 항목대로 `ubuntu-latest`. `runs-on:`은 둘을 고르는 식이며 고정 라벨로 되돌리지 않는다). `pr-ci` 라벨은
   프로덕션 호스트가 아닌 러너에만 붙인다. PR이 올린 코드와 의존성 코드가 프로덕션 호스트의 Docker
   데몬에 닿지 않게 하려는 것이다(2026-10-10 소유자 결정). `pr-ci`를 빼고 `[self-hosted, Linux, X64]`만
   쓰면 프로덕션 호스트에도 배정되므로 그렇게 고치지 않는다. 프로덕션 호스트에 `pr-ci` 라벨을 붙이지도 않는다.
