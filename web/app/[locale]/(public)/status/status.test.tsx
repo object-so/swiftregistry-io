@@ -25,5 +25,7 @@ describe("StatusPage", () => {
     // 대기 상태 메시지로 통일된다.
     expect(screen.queryByText(/%$/)).not.toBeInTheDocument();
     expect(screen.getByText(t.status.monitoringPending)).toBeInTheDocument();
+    // 비공개 저장소로 가는 링크를 두지 않는다(방문자에게 404).
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

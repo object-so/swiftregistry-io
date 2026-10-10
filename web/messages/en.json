@@ -347,7 +347,6 @@
   },
   "status": {
     "title": "System Status",
-    "subscribe": "Subscribe to updates",
     "monitoringPending": "Real-time monitoring is not yet connected. Status and uptime data will appear here once the monitoring backend ships.",
     "pastIncidents": "Past incidents",
     "noIncidents": "No incidents reported."

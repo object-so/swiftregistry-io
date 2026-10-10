@@ -18,8 +18,19 @@ permissions:
 
 # GitHub-hosted 러너가 계정 빌링/스펜딩 리밋으로 막혀(2026-07-16, #293) self-hosted로
 # 전환했다. 2026-10 저장소를 object-so 조직으로 옮기면서(#302) 개인 장비의 ARM64 러너를
-# 없애고 조직 수준 X64 러너 전체(`[self-hosted, Linux, X64]`)에 배정한다. ARM64 라벨은
-# CI를 돌릴 수 없는 러너와 일치하므로 쓰지 않는다.
+# 없애고 조직 수준 X64 러너에 배정한다. ARM64 라벨은 CI를 돌릴 수 없는 러너와 일치하므로
+# 쓰지 않는다.
+#
+# **CI는 `pr-ci` 라벨이 붙은 러너에서만 돈다**(`[self-hosted, Linux, X64, pr-ci]`). 이 라벨은
+# 프로덕션 호스트가 아닌 러너에만 붙인다. PR이 올린 코드와 의존성 코드가 프로덕션 호스트의
+# Docker 데몬에 닿지 않게 하려는 것이다(2026-10-10 소유자 결정). 라벨 없이
+# `[self-hosted, Linux, X64]`만 쓰면 프로덕션 호스트에도 배정되므로 그렇게 고치지 않는다.
+# 릴리스 워크플로는 GitHub 호스팅 러너에서 돈다(release.yml).
+#
+# **이 라벨은 약속이지 강제가 아니다.** pull_request 실행은 PR head의 워크플로 파일을 쓰므로,
+# 같은 저장소의 PR이 `runs-on`을 고치면 다른 러너에 배정될 수 있다. 그런 변경은 머지 게이트의
+# 리뷰에서 막는다(워크플로는 control-plane). 강제하려면 프로덕션 호스트의 러너를 이 저장소가 쓸 수
+# 없는 러너 그룹으로 옮겨야 하며, 그것은 조직 설정이라 소유자가 정한다.
 #
 # self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니다. 그래서 **fork PR은
 # 실행하지 않는다**: 모든 job의 `if:`에
@@ -29,13 +40,12 @@ permissions:
 #
 # **Dependabot PR은 실행한다**(2026-10-09 소유자 결정, #312). 이전에는 Dependabot PR도
 # 신뢰 안 된 코드로 보아 막았으나(PR #294), 그러면 보안 갱신이 CI 검증 없이 머지되거나
-# 아예 머지되지 못한다. **받아들인 위험**: 리뷰 전의 의존성 코드가 이 러너에서 실행된다.
-# Dependabot이 일으킨 pull_request 실행 자체는 시크릿을 받지 못하고 토큰이 읽기 전용이지만,
-# 그것이 이 위험을 없애지는 않는다 — 러너가 ephemeral이 아니고 릴리스 워크플로(쓰기
-# 토큰)와 프로덕션 호스트의 Docker 데몬이 같은 러너 집합을 공유하므로, 러너에 남은 코드는
-# 이후의 다른 job에 영향을 줄 수 있다. 완화는 action SHA 고정과 머지 게이트뿐이며, 근본
-# 해법(격리된 ephemeral 러너, 릴리스 전용 러너)은 두지 않기로 했다(#311). 되돌리려면
-# 이 가드를 되살리거나 `runs-on` 라벨에서 프로덕션 호스트를 뺀다.
+# 아예 머지되지 못한다. 이 결정의 전제는 위의 `pr-ci` 분리다 — Dependabot이 올린 의존성
+# 코드는 프로덕션 호스트가 아닌 러너에서만 실행되고, 릴리스는 그 러너들을 쓰지 않는다.
+# **남는 위험**: 리뷰 전의 의존성 코드가 CI 러너에서 실행되고, 그 러너들은 ephemeral이 아니라
+# 이후의 다른 CI job에 영향을 줄 수 있다. Dependabot이 일으킨 실행의 토큰이 읽기 전용이고
+# 시크릿을 받지 못한다는 점은 이 위험을 줄일 뿐 없애지 않는다. 완화는 action·이미지 고정과
+# 머지 게이트다. 되돌리려면 이 가드를 되살린다.
 
 jobs:
   # 변경 영역 감지. server/web/mcp 잡은 해당 영역(또는 이 워크플로 자체)이 바뀐 PR에서만 실행해
@@ -43,7 +53,7 @@ jobs:
   # required check는 항상 만족된다.
   changes:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     outputs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
@@ -62,8 +72,8 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
             alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
             chown -R "$(id -u):$(id -g)" /w /t /r
-      - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: filter
         with:
           # ci.yml 변경 시 패키지 잡을 강제로 실행해 워크플로 변경 자체가 머지 전에 검증되게 한다.
@@ -102,16 +112,16 @@ jobs:
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
     # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
     # 이미지에서 돌린다 — 러너마다 호스트 환경이 달라도 결과가 같다.
-    container: python:3.12-slim
+    container: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install PyYAML
         run: python -m pip install --quiet --root-user-action=ignore pyyaml
       - name: Validate YAML files
@@ -138,30 +148,36 @@ jobs:
   server:
     needs: changes
     if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     # MinIO 서비스 이미지를 GHCR 비공개 패키지에서 받으려면 packages: read 가 필요하다.
     permissions:
       contents: read
       packages: read
-    container: swift:6.1
+    container: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
     # DB 통합 테스트(10개 파일 — append-only 감사 불변성 등 이 제품 핵심 보안 보증 포함)가
     # 여태 postgres 부재로 XCTSkip이었다(#268). job이 container 모드라 service는 서비스명으로
     # 접근한다(host 포트 매핑 불필요 — 같은 Docker network).
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
           POSTGRES_USER: swiftregistry
           POSTGRES_PASSWORD: swiftregistry
           POSTGRES_DB: swiftregistry
+        # CI 러너 가운데 느린 장비에서는 여러 job이 동시에 돌 때 initdb가 1분 가까이 걸린다. 초기화 중의
+        # 실패는 세지 않도록 start-period를 주고 재시도 횟수를 넉넉히 둔다(#340에서 실제로 unhealthy로 실패).
         options: >-
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
-          --health-retries 10
+          --health-start-period 90s
+          --health-retries 24
       # S3 통합 테스트용 MinIO. 프로덕션(docker-compose.prod.yml)이 고정한 것과 같은 이미지다.
       # 상류가 배포를 중단해(dl.min.io 410 Gone, Docker Hub·quay.io pull 불가 — 2026-10-09 확인)
       # 프로덕션 호스트에 남아 있던 이미지를 GHCR로 미러했다(#332). 다이제스트로 고정한다.
+      # 아래 다이제스트는 미러에 올라간 플랫폼 매니페스트의 값이라 상류에서 고정했던
+      # `sha256:14cea493…`와 다르다. 같은 이미지라는 근거: 호스트에서 본 이미지 ID가 상류 참조와
+      # 미러 참조에서 동일하다(`sha256:14cea493d9a3…8936e`, amd64).
       minio:
         image: ghcr.io/object-so/swiftregistry-io/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2
         credentials:
@@ -180,10 +196,10 @@ jobs:
       S3_SECRET_ACCESS_KEY: minioadmin
       S3_BUCKET_ARTIFACTS: swiftregistry-artifacts
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Cache Swift .build
         if: ${{ hashFiles('server/Package.swift') != '' }}
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: server/.build
           # Package.resolved + 소스 해시로 키. 소스만 바뀌면 restore-keys로 의존성 컴파일 결과를 복원해 증분 빌드.
@@ -289,19 +305,19 @@ jobs:
   web:
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     # Playwright의 `install --with-deps`는 시스템 라이브러리를 root로 설치하는데 조직 러너에서는
     # 권한이 없어 실패한다(#332). 러너에 설치하는 대신 브라우저와 의존 라이브러리가 들어 있는 공식
     # 이미지에서 돌린다. 태그는 web/pnpm-lock.yaml의 @playwright/test 버전과 맞춘다 — 어긋나도
     # 컨테이너 안에서는 root라 `e2e:install`이 맞는 브라우저를 내려받으므로 느려질 뿐 깨지지 않는다.
     container:
-      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      image: mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48
       options: --ipc=host
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Detect web package
         id: detect
         run: |
@@ -311,11 +327,11 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "web/package.json 없음 → skip."
           fi
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
         if: steps.detect.outputs.exists == 'true'
         with:
           version: 9
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: steps.detect.outputs.exists == 'true'
         with:
           node-version: 20
@@ -361,7 +377,7 @@ jobs:
   mcp:
     needs: changes
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     steps:
       - name: 작업 디렉터리 소유권 복구
         # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
@@ -375,7 +391,7 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
             alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
             chown -R "$(id -u):$(id -g)" /w /t /r
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Detect mcp package
         id: detect
         run: |
@@ -385,11 +401,11 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "mcp/package.json 없음 → skip."
           fi
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
         if: steps.detect.outputs.exists == 'true'
         with:
           version: 9
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: steps.detect.outputs.exists == 'true'
         with:
           node-version: 20
@@ -408,7 +424,7 @@ jobs:
   docker-build:
     needs: changes
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     steps:
       - name: 작업 디렉터리 소유권 복구
         # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
@@ -422,7 +438,7 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
             alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
             chown -R "$(id -u):$(id -g)" /w /t /r
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build server image
         if: ${{ needs.changes.outputs.server == 'true' }}
         run: docker build -f infra/docker/server.Dockerfile -t swiftregistry-server:ci-verify .
@@ -438,11 +454,17 @@ jobs:
         # 검증한 이미지가 실제로는 로그인/로그아웃 프록시가 빠진 상태일 수 있었다(#222 Codex
         # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
         run: docker build -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t swiftregistry-web:ci-verify .
+      - name: 검증용 이미지 정리
+        # 검증이 끝난 `*:ci-verify` 태그를 지운다(러너 디스크 누적 방지, #310). 프로덕션
+        # 이미지는 `*:prod` 태그라 겹치지 않는다. 빌드 캐시는 프로덕션 빌드와 공유하므로
+        # 비우지 않는다(`docker builder prune` 금지).
+        if: always()
+        run: docker image rm swiftregistry-server:ci-verify swiftregistry-web:ci-verify swiftregistry-runner:ci-verify 2>/dev/null || true
 
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     needs: [changes, lint, server, web, mcp, docker-build]
     if: always()
     steps:
