@@ -18,8 +18,16 @@ permissions:
 
 # GitHub-hosted 러너가 계정 빌링/스펜딩 리밋으로 막혀(2026-07-16, #293) self-hosted로
 # 전환했다. 2026-10 저장소를 object-so 조직으로 옮기면서(#302) 개인 장비의 ARM64 러너를
-# 없애고 조직 수준 X64 러너 전체(`[self-hosted, Linux, X64]`)에 배정한다. ARM64 라벨은
-# CI를 돌릴 수 없는 러너와 일치하므로 쓰지 않는다. self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니므로, fork
+# 없애고 조직 수준 X64 러너에 배정한다. ARM64 라벨은 CI를 돌릴 수 없는 러너와 일치하므로
+# 쓰지 않는다.
+#
+# **CI는 `pr-ci` 라벨이 붙은 러너에서만 돈다**(`[self-hosted, Linux, X64, pr-ci]`). 이 라벨은
+# 프로덕션 호스트가 아닌 러너에만 붙인다. PR이 올린 코드와 의존성 코드가 프로덕션 호스트의
+# Docker 데몬에 닿지 않게 하려는 것이다(2026-10-10 소유자 결정). 라벨 없이
+# `[self-hosted, Linux, X64]`만 쓰면 프로덕션 호스트에도 배정되므로 그렇게 고치지 않는다.
+# 릴리스 워크플로는 반대로 PR 코드가 돌지 않는 러너에서 돈다(release.yml).
+#
+# self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니므로, fork
 # PR뿐 아니라 **Dependabot PR도 신뢰 안 된 코드로 취급**해 실행하지 않는다(Codex 지적,
 # PR #294 — Dependabot npm PR은 head.repo.full_name이 이 저장소와 같아 fork 판정만으론
 # 못 거른다; --ignore-scripts를 걸어도 build/test 스텝 자체가 악성 패키지 코드를 실행할
@@ -35,7 +43,7 @@ jobs:
   # required check는 항상 만족된다.
   changes:
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     outputs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
@@ -94,7 +102,7 @@ jobs:
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
     # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
     # 이미지에서 돌린다 — 러너마다 호스트 환경이 달라도 결과가 같다.
@@ -130,7 +138,7 @@ jobs:
   server:
     needs: changes
     if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     # MinIO 서비스 이미지를 GHCR 비공개 패키지에서 받으려면 packages: read 가 필요하다.
     permissions:
       contents: read
@@ -284,7 +292,7 @@ jobs:
   web:
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     # Playwright의 `install --with-deps`는 시스템 라이브러리를 root로 설치하는데 조직 러너에서는
     # 권한이 없어 실패한다(#332). 러너에 설치하는 대신 브라우저와 의존 라이브러리가 들어 있는 공식
     # 이미지에서 돌린다. 태그는 web/pnpm-lock.yaml의 @playwright/test 버전과 맞춘다 — 어긋나도
@@ -356,7 +364,7 @@ jobs:
   mcp:
     needs: changes
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     steps:
       - name: 작업 디렉터리 소유권 복구
         # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
@@ -403,7 +411,7 @@ jobs:
   docker-build:
     needs: changes
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     steps:
       - name: 작업 디렉터리 소유권 복구
         # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
@@ -443,7 +451,7 @@ jobs:
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     needs: [changes, lint, server, web, mcp, docker-build]
     if: always()
     steps:
