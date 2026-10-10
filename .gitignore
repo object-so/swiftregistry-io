@@ -84,6 +84,8 @@ graphify-out/
 .claude/
 .cursor/
 .agents/
+.agent/
+.opencode/
 .github/copilot-instructions.md
 
 # ───────────────────────── IDE ─────────────────────────
