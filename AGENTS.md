@@ -210,12 +210,30 @@ gh api "repos/{owner}/{repo}/collaborators/{login}/permission" --jq .permission
   | `.serena/project.yml` | `read_only`·`excluded_tools` 로 **편집 도구 자체를 바꾼다** |
   | `.envrc` | 셸 진입 시 실행되는 코드 |
   | `.github/CODEOWNERS` · `.github/dependabot.yml` · **`.github/PULL_REQUEST_TEMPLATE.md`** | 리뷰·의존성 자동화 경계. **템플릿은 §4 가 "이대로 쓰라"고 요구하는 문서라, 바꾸면 이후 모든 PR 의 서술이 바뀐다** |
-  | `infra/docker/runner-*.sh` · `infra/docker/runner.Dockerfile` | CI 러너의 실행 환경·권한 |
   | `scripts/deploy-*.sh` · `docker-compose.prod.yml` · `infra/caddy/**` | 프로덕션 배포 경로 |
 
   경로는 **실제 저장소와 대조해 유지하세요** — `CODEOWNERS` 는 루트가 아니라 `.github/` 아래에
   있습니다. 목록에 없는 파일이 에이전트 동작·권한·실행 환경을 바꾼다면 그것도 control-plane이며,
   발견 즉시 이 표에 추가합니다.
+
+  🔴 **가장 위험한 control-plane 은 diff 에 잡히지 않습니다.** 위 표는 전부 저장소 안의 경로라
+  PR·게이트·리뷰가 걸립니다. 그러나 **저장소 밖의 에이전트 control-plane 파일**은 diff 에
+  나타나지 않아 위 규칙이 **아예 닿지 않습니다**. 지침 문서만이 아니라, 에이전트의 동작·권한·실행
+  환경을 바꾸는 저장소 밖의 파일 전부가 여기에 해당합니다: 전역 지침(`~/.claude/CLAUDE.md` 등 홈
+  디렉터리의 전역 CLAUDE.md), 전역 설정(`~/.claude/settings.json` — 권한 허용 목록·환경 변수·훅
+  등록), 전역 훅 스크립트, 전역 스킬·플러그인·MCP 서버 설정, 그리고 다른 에이전트 도구의 같은
+  역할을 하는 홈 디렉터리 설정. 고치면 이 저장소만이 아니라 **모든 프로젝트의 에이전트 동작**이
+  바뀌는데, 걸리는 게이트는 0 입니다. 위 목록에 없더라도 판정 기준은 표와 같습니다(저장소 밖에
+  있고 에이전트의 동작·권한·실행 환경을 바꾸는가).
+  그래서 이것만 규칙의 모양이 다릅니다: "자율 머지 금지"가 아니라 **"쓰지 않는다"** 입니다.
+
+  **교정을 어디에 남기는가는 스코프로 갈립니다.** 이 프로젝트에 한정되면 규칙성 교정은 AGENTS.md
+  PR, 그 외는 트래킹 이슈 코멘트에 남깁니다. 도구·워크플로·작업 방식처럼 프로젝트를 넘어 유효하면
+  트래킹 이슈에 **승격 제안**을 남기고 전역 파일은 사용자가 직접 고칩니다. 🔴 **로컬 메모리도
+  리포트도 정본이 아닙니다** — 교정은 이후 세션의 에이전트 행동을 바꾸는 지속 상태인데, 로컬
+  메모리는 저장소 디렉터리 **밖**이라 진행 원장보다도 휘발성이 크고(새 체크아웃·다른 머신에서 그냥
+  없습니다) 리포트는 읽히고 흘러갑니다. [§9 의 캐시/정본 구분](#9-진행-원장의-agent_state-블록--기계-판독-상태의-캐시)이
+  그대로 적용됩니다.
 
   코드 PR 에 이 파일을 **섞지 마세요** — 섞는 순간 그 PR 전체가 사람 승인 대기가 되어 자율
   머지가 막힙니다. 지침·워크플로 변경은 **별도 PR** 로 분리합니다.
@@ -929,21 +947,42 @@ skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift
 `main` 브랜치 보호: `ci-success` 요구, PR 필수, 필수 승인 수 = 0(완전 자율 하에 에이전트가
 self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
 
-### 러너: self-hosted (2026-07-17부터, #293)
+### 러너: 조직 수준 self-hosted X64 (2026-10-09부터, #302)
 
-GitHub-hosted 러너가 계정 빌링/스펜딩 리밋 소진으로 CI를 돌릴 수 없게 되어(2026-07-16),
-모든 job의 `runs-on`을 이 저장소 전용 self-hosted 러너(`[self-hosted, Linux, ARM64]`)로
-전환했다. 구성은 `infra/docker/runner.Dockerfile`(GitHub 공식 러너 tarball만 사용, 체크섬
-검증)·`runner-entrypoint.sh`(단기 등록 토큰만 사용)·`runner-start.sh`(로컬 `gh api`로
-등록 토큰 발급 후 컨테이너 기동)를 참고. `container:`/`services:`가 Linux 러너에서만
-동작해 macOS 네이티브 대신 Linux 컨테이너로 감쌌고, 호스트 Docker 소켓을 마운트해 job
-컨테이너(`docker build`, `container: swift:6.1` 등)를 띄운다.
+저장소는 `object-so/swiftregistry-io`에 있고, CI는 조직 수준 self-hosted 러너에서 돈다.
 
-**주의 — 이 프로젝트는 일반적인 조직×가시성 러너 라우팅 규칙의 명시적 예외다.**
-`object-so` 조직 소속이 아닌 개인 계정(`jaemyeong`) 저장소는 통상 GitHub-hosted가
-기본값이지만, 이 저장소는 빌링 차단으로 인해 **당분간 self-hosted를 강제**한다(빌링
-정상화되면 `runs-on: ubuntu-latest`로 되돌릴 수 있음). CI는 이제 이 Mac이 켜져 있고
-러너 컨테이너가 떠 있을 때만 동작한다(꺼지면 job이 큐잉).
+- **CI(`ci.yml`)의 job은 기본적으로 `[self-hosted, Linux, X64, pr-ci]` 러너에서 돈다.** 예외가 셋 있고 아래 항목에
+  적혀 있다: 항상 호스팅 러너에서 도는 `changes`·`ci-success`, Dependabot PR의 모든 job, 그리고 작성자와 무관하게 의존성·이미지·워크플로 파일이 바뀐 실행의 의존성 실행
+  job은 `ubuntu-latest`에서 돈다( `runs-on:`은 둘을 고르는 식이며 고정 라벨로 되돌리지 않는다). `pr-ci` 라벨은
+  프로덕션 호스트가 아닌 러너에만 붙인다. PR이 올린 코드와 의존성 코드가 프로덕션 호스트의 Docker
+  데몬에 닿지 않게 하려는 것이다(2026-10-10 소유자 결정). `pr-ci`를 빼고 `[self-hosted, Linux, X64]`만
+  쓰면 프로덕션 호스트에도 배정되므로 그렇게 고치지 않는다. 프로덕션 호스트에 `pr-ci` 라벨을 붙이지도 않는다.
+- **릴리스(`release.yml`)는 GitHub 호스팅 러너(`ubuntu-latest`)에서 돈다.** 쓰기 토큰을 쓰는 job을 PR CI
+  러너에서도, 프로덕션 호스트에서도 돌리지 않는다. self-hosted 라벨로 되돌리지 않는다.
+- **`pr-ci` 라벨은 약속이지 강제가 아니다.** pull_request 실행은 PR head의 워크플로 파일을 쓰므로 PR이
+  `runs-on`을 고치면 다른 러너에 배정될 수 있다. `runs-on`을 바꾸는 PR은 그 이유를 본문에 적고, 리뷰에서
+  프로덕션 호스트로 가는 변경이 아닌지 확인한다. 강제하려면 러너 그룹 설정이 필요하다(조직 설정, 소유자 결정).
+- 이 라벨에 맞는 러너는 여러 대이고 호스트 환경(CPU 세대, 설치된 패키지, root 권한)이 서로 다르다. 그래서
+  **job이 호스트 환경에 기대지 않게 한다**: `server`는 `swift:6.1`, `lint`는 `python:3.12-slim`, `web`은
+  Playwright 공식 이미지, `mcp`는 `node:20-slim`에서 돈다. 러너에 패키지를 설치해 문제를 풀지 않는다.
+- **fork PR은 실행하지 않고, Dependabot PR은 GitHub 호스팅 러너에서 실행한다**(#312). fork PR은 하위 job이
+  전부 skip되고 `ci-success`가 명시적으로 실패한다. Dependabot PR은 모든 job의 `runs-on:` 식이 PR 작성자를 보고
+  `ubuntu-latest`로 보낸다. 리뷰 전의 의존성 코드를 self-hosted 러너에서 돌리지 않는다 — **컨테이너 job도 격리
+  경계가 아니다**(작업 디렉터리의 `.git`, `_actions`, 도구 캐시를 러너와 공유하므로 이후의 호스트 job이 오염된
+  것을 실행할 수 있다). job을 추가할 때 같은 `runs-on:` 식을 쓰고, 이 식을 고정 라벨로 되돌리지 않는다.
+  **의존성 선언·잠금 파일, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**`가 바뀐 실행도
+  작성자와 무관하게 호스팅 러너로 간다**(`changes` job의 `deps` 필터). 그 판정을 내리는 `changes` job과 결과를 모으는
+  `ci-success` job은 **항상** `ubuntu-latest`에서 돈다(분류가 실패해 `deps`가 비어도 self-hosted로 떨어지지 않게
+  하려는 것이므로, 이 두 job을 식이나 self-hosted 라벨로 되돌리지 않는다).
+  의존성 선언 파일을 새 위치에 두면 그 필터에 더한다.
+- 러너는 job 사이에 격리된 ephemeral 환경이 아니다. PR CI 러너들끼리는 여전히 그 위험을 공유한다(#311).
+- 이전 구성(2026-07-17~2026-10-09): 개인 장비에서 컨테이너로 띄운 저장소 전용 ARM64 러너.
+  GitHub-hosted 러너가 계정 빌링 한도로 막혀(#293) 도입했고, 조직 이전과 함께 폐기했다.
+
+워크플로가 실행하는 외부 코드는 **변하지 않는 값으로 고정한다**: 서드파티 action은 커밋 SHA로
+(뒤에 `# v7` 같은 버전 주석), 컨테이너 이미지는 `@sha256:` 다이제스트로. action의 SHA는
+Dependabot(github-actions)이 갱신 PR을 열지만, 워크플로의 컨테이너 이미지 다이제스트는 갱신해
+주지 않으므로 사람이 올린다. 태그만 적은 action이나 이미지를 새로 추가하지 않는다.
 
 ---
 

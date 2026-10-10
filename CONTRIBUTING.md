@@ -7,7 +7,7 @@
 ## 개발 환경 설정
 
 ```bash
-git clone https://github.com/jaemyeong/swiftregistry-io.git
+git clone https://github.com/object-so/swiftregistry-io.git
 cd swiftregistry-io
 cp .env.example .env          # fill values
 direnv allow                  # loads .env via .envrc
