@@ -261,25 +261,25 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 ### C CI 복구
 
 - [x] C-1 라벨 전환 PR 머지 — `server`·`web` job이 X64 러너에서 success, Codex 자동 리뷰 도착 확인
-- [ ] C-2b action SHA·이미지 다이제스트 고정과 `ci-verify` 이미지 정리 PR 머지
-- [ ] C-1b CI를 프로덕션 호스트가 아닌 러너에 배정하는 PR 머지 — (1) 실행 결과에서 CI 각 job의 `runner_name`이 프로덕션 호스트가 아님, (2) `release.yml`을 파싱해 릴리스 job의 `runs-on`이 self-hosted 라벨이 아니라 `ubuntu-latest`임, (3) `ci.yml`의 모든 job이 `pr-ci` 라벨을 가짐을 확인. 릴리스 job의 실제 실행은 G-6에서 확인
-- [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, `runs-on:`이 spec §4.3대로이고 `deps`를 읽는 job이 모두 `needs: changes`를 선언함을 파싱으로 확인(`changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «Dependabot PR이거나 `deps`가 참이면 `ubuntu-latest`»인 식, `ci-success`는 C-2 시점에는 «Dependabot PR이면 `ubuntu-latest`»인 식이고 C-3에서 `ubuntu-latest`로 고정한다. 고정 self-hosted 라벨인 job이 없어야 한다. 머지 뒤 첫 Dependabot 실행의 `runner_name`으로 다시 확인), fork 가드가 유지됨을 diff로 확인, #312 닫기
-- [ ] C-3 옛 러너 자산 삭제 PR 머지(`ci-success`의 `runs-on:`을 `ubuntu-latest`로 고정하는 변경 포함) — #308, #310, #292 닫기
-- [ ] C-4 소유자 문자열·웹 링크 PR 머지
+- [x] C-2b action SHA·이미지 다이제스트 고정과 `ci-verify` 이미지 정리 PR 머지
+- [x] C-1b CI를 프로덕션 호스트가 아닌 러너에 배정하는 PR 머지 — (1) 실행 결과에서 CI 각 job의 `runner_name`이 프로덕션 호스트가 아님, (2) `release.yml`을 파싱해 릴리스 job의 `runs-on`이 self-hosted 라벨이 아니라 `ubuntu-latest`임, (3) `ci.yml`의 모든 job이 `pr-ci` 라벨을 가짐을 확인. 릴리스 job의 실제 실행은 G-6에서 확인
+- [x] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, `runs-on:`이 spec §4.3대로이고 `deps`를 읽는 job이 모두 `needs: changes`를 선언함을 파싱으로 확인(`changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «Dependabot PR이거나 `deps`가 참이면 `ubuntu-latest`»인 식, `ci-success`는 C-2 시점에는 «Dependabot PR이면 `ubuntu-latest`»인 식이고 C-3에서 `ubuntu-latest`로 고정한다. 고정 self-hosted 라벨인 job이 없어야 한다. 머지 뒤 첫 Dependabot 실행의 `runner_name`으로 다시 확인), fork 가드가 유지됨을 diff로 확인, #312 닫기
+- [x] C-3 옛 러너 자산 삭제 PR 머지(`ci-success`의 `runs-on:`을 `ubuntu-latest`로 고정하는 변경 포함) — #308, #310, #292 닫기
+- [x] C-4 소유자 문자열·웹 링크 PR 머지
 - [ ] C-5 #313 판정 — 조직 러너의 `swiftformat --lint` 5회 결과를 적는다. 서로 다른 실행 5회가 아직 모이지 않았으면(워크플로·의존성을 바꾸는 PR은 호스팅 러너에서 돌아 세지 않는다) 이 항목을 «자료 수집 중»으로 두고 **뒤의 항목을 먼저 진행한다**. `server/**`를 건드리는 PR이 조직 러너에서 5회 돌면 돌아와 판정한다(늦어도 F8이 끝날 때). exit 70이 나와 원인을 고친 뒤의 재확인도 같은 «자료 수집 중» 상태로 둔다 — 고친 뒤의 5회를 모으려고 확인용 PR을 따로 만들지 않고, 이어지는 작업 PR의 실행으로 센다. 5회 모두 통과하면 닫는다. 한 번이라도 exit 70이면 이 항목은 미완료로 두고 원인을 고친 뒤(재시도 조건·비활성 규칙·실행 환경) 다시 5회를 본다 — 통과할 때까지 #313을 «대기»가 아니라 진행 중인 작업으로 다룬다
 
 ### S 보안과 배포
 
-- [ ] S-1 열려 있는 Dependabot PR을 게이트 통과 후 머지, 대체된 PR은 사유를 적고 닫는다. 검증은 CI 결과로 한다(Dependabot 브랜치를 작업 장비에 체크아웃해 빌드·테스트하지 않는다). 테스트가 깨져 직접 고쳐야 하면 수정은 소스만 편집하고 실행 검증은 CI나 자격 증명이 없는 컨테이너에서 한다
-- [ ] S-2 잔여 경고 PR 머지 — 런타임 치명·높음 0건(예외는 사유 기록), #317 닫기
-- [ ] S-3 프로덕션 재배포 — 호스트 커밋이 `main` 최신, 스모크 전부 통과, 세 호스트 응답 확인
-- [ ] S-4 시크릿 파일 서버 측 PR 머지
+- [x] S-1 열려 있는 Dependabot PR을 게이트 통과 후 머지, 대체된 PR은 사유를 적고 닫는다. 검증은 CI 결과로 한다(Dependabot 브랜치를 작업 장비에 체크아웃해 빌드·테스트하지 않는다). 테스트가 깨져 직접 고쳐야 하면 수정은 소스만 편집하고 실행 검증은 CI나 자격 증명이 없는 컨테이너에서 한다
+- [x] S-2 잔여 경고 PR 머지 — 런타임 치명·높음 0건(예외는 사유 기록), #317 닫기
+- [x] S-3 프로덕션 재배포 — 호스트 커밋이 `main` 최신, 스모크 전부 통과, 세 호스트 응답 확인
+- [x] S-4 시크릿 파일 서버 측 PR 머지
 - [ ] S-5 시크릿 파일 배포 측 PR 머지(프로덕션 compose의 MinIO·`mc` 이미지를 GHCR 미러로 바꾸는 변경 포함), 재배포, `docker inspect`에 시크릿 평문 0건, 실행 중인 MinIO 컨테이너의 이미지가 미러 다이제스트임을 확인 — #320 닫기
 
 ### G 지침과 정리
 
-- [ ] G-0 계획 문서 PR 머지
-- [ ] G-1 PR #327 지적 반영 후 머지
+- [x] G-0 계획 문서 PR 머지
+- [x] G-1 PR #327 지적 반영 후 머지
 - [ ] G-2 `AGENTS.md` 교체 PR 머지(작업 선택 규칙을 «가장 낮은 번호의 페이즈»에서 «이 계획의 체크리스트 순서»로 바꾼다) — #309, #311, #302 닫기
 - [ ] G-3 `CHANGELOG.md` 백필 PR 머지
 - [ ] G-4 트래킹 이슈 #1 본문 갱신(페이즈 진행 순서 백업 → 8 → 9 → 10 → 11 → 14 → 15 → 웹 백로그 → 12를 적는다), #225 닫기
