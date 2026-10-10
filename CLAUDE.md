@@ -20,8 +20,8 @@ GitHub 트래킹 이슈(`type:epic`, "Roadmap & Tracking")와 현재 페이즈 �
   «중단 시 재개»). 옛 `.agents/`는 읽기 전용 기록입니다.
 
 ## 이 저장소에서 사용 가능한 도구
-- **Serena** — 심볼 기반 코드 도구이며 지원 언어는 `swift`, `typescript`입니다
-  (`.serena/project.yml`). 코드가 생긴 뒤에는 grep보다 `find_symbol` /
+- **Serena** — 심볼 기반 코드 도구이며 지원 언어는 `swift`, `typescript`, `cpp`, `bash`입니다
+  (`.serena/project.yml`의 `language_servers`). 코드가 생긴 뒤에는 grep보다 `find_symbol` /
   `find_referencing_symbols`를 우선 사용하세요.
 - **CodeGraph** — 소스가 존재한 뒤 `codegraph init -i`를 실행하고, 구조적 질의
   (callers/callees/impact)에 사용하세요. 재인덱싱은 자동이 아니므로 staleness 배너에

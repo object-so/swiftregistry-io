@@ -44,7 +44,17 @@
 배포 호스트에서, 저장소 체크아웃 안에서 실행합니다. `docker compose`를 직접 부르지 않습니다.
 
 ```bash
+# 1) 되돌릴 지점을 **체크아웃을 옮기기 전에** 적어 둔다. 옮긴 뒤에 적으면 그것은 이미 새 커밋이다.
+PREV="$(git rev-parse HEAD)"; echo "직전 배포: $PREV"
+
+# 2) 작업 트리가 깨끗한지 확인한다. 진단하다 남긴 수정이나 추적되지 않는 파일이 있으면 그것까지 이미지에
+#    들어가, 기록한 커밋·확인한 CI 와 실제로 배포되는 코드가 달라진다. 출력이 있으면 멈추고 원인을 본다.
+test -z "$(git status --porcelain)" || { git status --short; echo "작업 트리가 깨끗하지 않다 — 배포하지 않는다"; exit 1; }
+
+# 3) 배포할 커밋으로 옮긴다.
 git fetch origin && git merge --ff-only origin/main     # 태그를 배포할 때는: git fetch --tags origin && git checkout --detach <태그>
+
+# 4) 배포하고 확인한다.
 ./scripts/deploy-prod.sh up                              # 시크릿 파일 준비 → 빌드 → 기동(헬스체크 대기) → Caddy 리로드
 ./scripts/deploy-prod.sh smoke                           # 실패 0 이어야 한다
 ```
@@ -60,11 +70,12 @@ git fetch origin && git merge --ff-only origin/main     # 태그를 배포할 �
 `up`이나 `smoke`가 실패하면 직전에 배포되어 있던 커밋으로 되돌립니다. 볼륨은 건드리지 않습니다.
 
 ```bash
-git checkout --detach <직전 커밋>
+git checkout --detach "$PREV"        # 배포 절차 1)에서 적어 둔 값
 ./scripts/deploy-prod.sh up && ./scripts/deploy-prod.sh smoke
 ```
 
-- 배포하기 전에 호스트의 현재 커밋(`git log -1`)을 적어 둡니다. 그것이 되돌릴 지점입니다.
+- 되돌릴 지점은 배포 절차의 1)에서, 체크아웃을 옮기기 **전에** 적어 둔 커밋입니다. 셸을 닫아 변수를 잃었을 때를
+  대비해 그 값을 배포 기록(PR이나 이슈)에도 남깁니다.
 - `docker compose down -v`, 볼륨 삭제, `docker image prune`·`docker builder prune`은 쓰지 않습니다. MinIO 이미지는
   상류에서 다시 받을 수 없으므로 호스트의 이미지를 지우면 복구가 어려워집니다.
 - 데이터베이스 스키마가 바뀐 릴리스를 되돌릴 때는 코드만 되돌려서는 안 될 수 있습니다. 그런 릴리스는 PR에 되돌리는

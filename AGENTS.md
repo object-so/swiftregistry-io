@@ -68,7 +68,8 @@ scripts/    dev-up, dev-down, seed, backup/restore, generate-openapi, release
 `ap-northeast-2`) · `gh` (로그인됨, `repo`, `workflow` 포함 스코프) · `direnv` · `swiftly`.
 
 - **direnv**: `cp .env.example .env` → 값 채우기 → `direnv allow`. `.envrc`가 이를 로드합니다.
-- **Serena** (`.serena/project.yml`): languages = `swift`, `typescript`. 코드가 생긴 뒤에는
+- **Serena** (`.serena/project.yml`): `language_servers` = `swift`, `typescript`, `cpp`, `bash`(옛 키 이름은
+  `languages` — 더 쓰지 않습니다). 코드가 생긴 뒤에는
   무작정 grep 하지 말고 Serena의 심볼 도구(`find_symbol`, `find_referencing_symbols`, …)로
   코드를 탐색/편집하세요.
 - **CodeGraph** (`.codegraph/`): Swift/TS 소스가 생기면 `codegraph init -i`를 한 번 실행하고,
@@ -356,10 +357,11 @@ flowchart TD
 4. Codex가 읽은 커밋이 현재 head이고, 그 커밋에 대한 지적이 0건(요약 행이 Completed이고 👍 또는
    «Didn't find any major issues» 코멘트의 Reviewed commit이 head와 같음).
 
-Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 경우**가 있습니다. 그때는 리뷰를 한 번 다시 요청하고,
-그래도 없으면 «직전 커밋의 리뷰가 실제로 있었고 + 마지막 push 뒤 15분 동안 새 지적이 없음»으로 4번을 충족한
-것으로 봅니다(한정된 예외 — 무한히 기다리지 않습니다). Codex가 사용량 한도에 닿았으면 Claude 적대적 리뷰로
-대체하고 그 사실을 PR에 적습니다.
+Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 경우**가 있습니다. 그때는 리뷰를 한 번 다시 요청합니다.
+그래도 15분 안에 판정이 없으면 **«조용했다»는 이유로 머지하지 않습니다** — 새 head를 아무도 읽지 않은 채 머지하게
+됩니다. 대신 **정확히 현재 head에 대한 대체 리뷰**(Claude 적대적 리뷰, `object-harness:pr-gate`의 폴백 절차)를 하고,
+그 리뷰가 본 커밋 SHA와 지적 0건이라는 결과를 PR에 적은 뒤에 4번을 충족한 것으로 봅니다. Codex가 사용량 한도에
+닿았을 때도 같은 대체 리뷰를 씁니다. 무한히 기다리지도, 리뷰 없이 머지하지도 않습니다.
 
 - 판정 절차, 폴링, 명령 형식의 세부는 `object-harness:pr-gate` 스킬을 따릅니다.
 - 머지는 한 줄로 따로 실행합니다: `gh pr merge <번호> --merge --delete-branch`.
@@ -403,7 +405,11 @@ Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 �
    gh pr list --state open --limit 1000
    gh issue list --state open --limit 1000
    ```
-5. 다른 세션이 연 PR·브랜치는 건드리지 않습니다. 원장의 `open_prs`에 있는 것만 이어받습니다.
+5. **열린 작업 PR은 GitHub을 기준으로 이어받습니다.** 원장의 `open_prs`는 캐시일 뿐이라, PR을 연 직후 세션이
+   끝났거나 원장이 사라졌으면 거기에 없을 수 있습니다. 진행 중인 계획의 항목에 해당하는 열린 PR은 원장에 없어도
+   이어받습니다(방치하거나 같은 작업의 PR을 새로 만들지 않습니다).
+   다만 **다른 세션이 지금 그 PR을 작업 중일 수 있으면 건드리지 않습니다**: 최근 30분 안에 그 PR에 커밋·코멘트·
+   스레드 처리가 있었거나 트래킹 이슈에 «진행 중»으로 적혀 있으면 먼저 확인하고, 판단이 서지 않으면 소유자에게 묻습니다.
 6. `/goal`이 설정되어 있는지 확인합니다. 설정되어 있지 않으면 구현을 시작하지 않고 소유자에게 알립니다.
 
 ## CI (GitHub Actions)
