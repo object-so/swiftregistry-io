@@ -38,12 +38,12 @@ flowchart TD
 | PR | 내용 | 닫는 이슈 | 선행 | control-plane |
 |---|---|---|---|---|
 | C-1 | `ci.yml`·`release.yml`의 `runs-on`을 X64로 | — | T | 예 |
-| C-2 | Dependabot 가드 해제(fork 가드는 유지) | #312 | C-1 | 예 |
-| C-2b | 서드파티 action SHA 고정, `ci-verify` 이미지 정리 | — | C-2 | 예 |
-| C-3 | 옛 러너 자산 삭제, `runner` 필터·빌드 스텝 제거 | #308, #310, #292 | C-2b | 예 |
+| C-2b | 서드파티 action SHA 고정, 컨테이너 이미지 다이제스트 고정, `ci-verify` 이미지 정리 | — | C-1 | 예 |
+| C-2 | Dependabot 가드 해제(fork 가드는 유지) | #312 | C-2b | 예 |
+| C-3 | 옛 러너 자산 삭제, `runner` 필터·빌드 스텝 제거 | #308, #310, #292 | C-2 | 예 |
 | C-4 | 소유자 문자열 수정, 웹의 저장소 링크 3곳 제거 | — | C-1 | 아니오 |
 | G-0 | `intent/org-transfer-and-backlog/` 문서, `.gitignore`에 `.agent/`·`.opencode/` | — | C-1 | 예 |
-| S-1 | Dependabot PR 8건 갱신·게이트·머지(#282 #296 #297 #298 #299 #300 #328 #330), #301 닫기 | — | C-2b | 아니오 |
+| S-1 | 열려 있는 Dependabot PR을 갱신·게이트·머지한다. 목록은 실행 시점에 다시 조회한다(전송 뒤 Dependabot이 PR을 다시 만들어 번호가 바뀌었다). 대체된 PR은 사유를 적고 닫는다 | — | C-2 | 아니오 |
 | S-2 | 잔여 런타임 보안 경고(`next` 최신 16.3.x, `pnpm.overrides`) | #317 | S-1 | 아니오 |
 | S-4 | 시크릿 `*_FILE` 서버 측(기존 브랜치) | — | C-1 | 아니오 |
 | S-5 | 시크릿 `*_FILE` compose·배포 스크립트·문서, 미사용 시크릿 주입 제거 | #320 | S-4, S-3 | 예 |
@@ -100,10 +100,10 @@ swiftformat --lint server
 # 웹
 (cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm build && pnpm test && pnpm exec playwright test)
 
-# MCP — 패키지가 생긴 뒤(F11)에만 실행한다. 그 전에는 건너뛴다.
-[ -f mcp/package.json ] && (cd mcp && pnpm install --frozen-lockfile && pnpm build && pnpm test)
+# MCP — 패키지가 생긴 뒤(F11)에만 실행한다. 그 전에는 성공(종료 코드 0)으로 건너뛴다.
+if [ -f mcp/package.json ]; then (cd mcp && pnpm install --frozen-lockfile && pnpm build && pnpm test); fi
 
-# 워크플로·compose YAML (그 파일의 파서로)
+# 워크플로·compose YAML (그 파일의 파서로). PyYAML이 필요하다: python3 -m pip install pyyaml
 python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" \
   .github/workflows/ci.yml .github/workflows/release.yml docker-compose.prod.yml
 
@@ -160,6 +160,7 @@ gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=1
 | 로컬 브랜치 18개·stash 삭제, `.gitattributes` 변경 폐기, 이슈 닫기 | 일괄 승인(D18) |
 | S3 버킷·IAM 주체 생성과 새 시크릿 추가(B-2) | **실행 직전에 따로 승인받는다** |
 | 러너 호스트의 패키지 설치(필요한 경우) | **그때 묻는다** |
+| DNS 레코드를 바꾸는 주기 작업의 설치(B-3에서 공인 주소가 고정이 아닐 때의 `route53-ddns.sh` 타이머) | **설치 직전에 따로 승인받는다** |
 | 계획에 없는 설정 변경·삭제·클라우드 리소스 | **그때 묻는다** |
 
 묶음 종료 항목(G-6과 각 묶음의 «에픽·마일스톤 닫기»)은 `CHANGELOG.md` 갱신, 프리릴리스, 프로덕션 재배포까지 포함합니다.
@@ -187,7 +188,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 | 2026-10-09 | 조직 러너는 root가 아니고 호스트 환경이 서로 다르다. `setup-python` 바이너리가 sachiel의 CPU에서 실행되지 않고, Playwright의 `--with-deps` 설치가 root 권한이 없어 실패한다 | `lint`·`web` job을 공식 컨테이너에서 돌린다. 호스트 job은 시작할 때 작업 디렉터리 소유권을 복구한다 |
 | 2026-10-09 | MinIO가 공개 배포를 중단했다(dl.min.io 410 Gone, Docker Hub·quay.io pull 불가). 프로덕션은 호스트에 이미지가 남아 있어 정상이다 | 소유자 결정으로 고정 이미지를 GHCR에 미러했다. CI는 미러를 서비스 컨테이너로 쓴다. 프로덕션 compose를 미러로 바꾸는 일은 S-5에서 검토한다. MinIO의 보안 갱신 중단에 따른 저장소 교체 여부는 별도 결정 |
 | 2026-10-09 | GitHub Actions 서비스 컨테이너가 `command` 키를 지원한다(워크플로의 옛 주석과 다름) | MinIO를 job 컨테이너 안의 프로세스가 아니라 서비스 컨테이너로 띄운다 |
-| 2026-10-10 | C-1이 CI 과정에서 크게 바뀌어 로컬에 미리 쌓은 C-2b·C-3 브랜치를 폐기했다 | C-2 머지 뒤 새로 만든다. C-2b에는 컨테이너 이미지 고정을 더한다 |
+| 2026-10-10 | C-1이 CI 과정에서 크게 바뀌어 로컬에 미리 쌓은 C-2b·C-3 브랜치를 폐기했다 | `main`에서 새로 만든다. C-2b에는 컨테이너 이미지 고정을 더하고 C-2보다 먼저 머지한다 |
 
 ## 체크리스트
 
@@ -209,15 +210,15 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 ### C CI 복구
 
 - [x] C-1 라벨 전환 PR 머지 — `server`·`web` job이 X64 러너에서 success, Codex 자동 리뷰 도착 확인
-- [ ] C-2 Dependabot 가드 해제 PR 머지 — fork 가드가 유지됨을 diff로 확인, #312 닫기
-- [ ] C-2b action SHA 고정과 `ci-verify` 이미지 정리 PR 머지
+- [ ] C-2b action SHA·이미지 다이제스트 고정과 `ci-verify` 이미지 정리 PR 머지
+- [ ] C-2 Dependabot 가드 해제 PR 머지(C-2b 뒤) — fork 가드가 유지됨을 diff로 확인, #312 닫기
 - [ ] C-3 옛 러너 자산 삭제 PR 머지 — #308, #310, #292 닫기
 - [ ] C-4 소유자 문자열·웹 링크 PR 머지
 - [ ] C-5 #313 판정 — 조직 러너의 `swiftformat --lint` 5회 결과를 적고 닫거나 유지
 
 ### S 보안과 배포
 
-- [ ] S-1 Dependabot PR 8건을 게이트 통과 후 머지, #301은 사유를 적고 닫는다
+- [ ] S-1 열려 있는 Dependabot PR을 게이트 통과 후 머지, 대체된 PR은 사유를 적고 닫는다
 - [ ] S-2 잔여 경고 PR 머지 — 런타임 치명·높음 0건(예외는 사유 기록), #317 닫기
 - [ ] S-3 프로덕션 재배포 — 호스트 커밋이 `main` 최신, 스모크 전부 통과, 세 호스트 응답 확인
 - [ ] S-4 시크릿 파일 서버 측 PR 머지
@@ -227,9 +228,9 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 
 - [ ] G-0 계획 문서 PR 머지
 - [ ] G-1 PR #327 지적 반영 후 머지
-- [ ] G-2 `AGENTS.md` 교체 PR 머지 — #309, #311, #302 닫기
+- [ ] G-2 `AGENTS.md` 교체 PR 머지(작업 선택 규칙을 «가장 낮은 번호의 페이즈»에서 «이 계획의 체크리스트 순서»로 바꾼다) — #309, #311, #302 닫기
 - [ ] G-3 `CHANGELOG.md` 백필 PR 머지
-- [ ] G-4 트래킹 이슈 #1 본문 갱신, #225 닫기
+- [ ] G-4 트래킹 이슈 #1 본문 갱신(페이즈 진행 순서 백업 → 8 → 9 → 10 → 11 → 14 → 15 → 웹 백로그 → 12를 적는다), #225 닫기
 - [ ] G-5 로컬 브랜치 18개와 stash 삭제, `.gitattributes` 변경 폐기 — `git branch -vv`에 `gone` 0건
 - [ ] G-6 이전·복구 묶음(T, C, S, G) 종료 — v0.9.0 프리릴리스
 
@@ -237,7 +238,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 
 - [x] B-1 #112, #113, #114, #115를 사유와 함께 닫고 #116, #117 본문과 마일스톤 14를 다시 쓴다
 - [ ] B-2 백업 PR 머지, S3 버킷·IAM 생성, 타이머 가동, 복구 실증(빈 데이터베이스에 복원해 행 수 대조 + 빈 저장소에 MinIO 객체를 복원해 객체 수와 표본 체크섬 대조) — #116 닫기
-- [ ] B-3 런북 PR 머지, 공인 주소 고정 여부 확인 — #117, #111, 마일스톤 14 닫기
+- [ ] B-3 런북 PR 머지, 공인 주소 고정 여부 확인(고정이 아니면 DDNS 타이머 설치 전에 소유자 승인) — #117, #111, 마일스톤 14 닫기
 
 ### F8 JFrog
 
