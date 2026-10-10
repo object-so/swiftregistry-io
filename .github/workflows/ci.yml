@@ -45,7 +45,8 @@ permissions:
 # **남는 위험**: 리뷰 전의 의존성 코드가 CI 러너에서 실행되고, 그 러너들은 ephemeral이 아니라
 # 이후의 다른 CI job에 영향을 줄 수 있다. Dependabot이 일으킨 실행의 토큰이 읽기 전용이고
 # 시크릿을 받지 못한다는 점은 이 위험을 줄일 뿐 없애지 않는다. 완화는 action·이미지 고정과
-# 머지 게이트다. 되돌리려면 이 가드를 되살린다.
+# 머지 게이트, 그리고 의존성 코드를 실행하는 job(web·mcp·server)을 컨테이너에서만 돌리는 것이다
+# (컨테이너에는 Docker 소켓이 없다). 되돌리려면 이 가드를 되살린다.
 
 jobs:
   # 변경 영역 감지. server/web/mcp 잡은 해당 영역(또는 이 워크플로 자체)이 바뀐 PR에서만 실행해
@@ -378,19 +379,16 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64, pr-ci]
+    # 이 job은 의존성 코드를 실행한다(install의 스크립트뿐 아니라 lint·build·test도). 러너 사용자는 호스트의
+    # Docker를 쓸 수 있고 러너는 다른 프로젝트와 공유하므로, 호스트에서 직접 돌리지 않고 컨테이너에서 돌린다.
+    # 컨테이너에는 Docker 소켓도 호스트의 다른 경로도 없다. **의존성 코드를 실행하는 job은 컨테이너에서만
+    # 돈다**(web·mcp·server). 호스트에서 도는 job(changes, docker-build, ci-success)은 의존성 코드를 직접
+    # 실행하지 않는다 — docker-build의 설치는 이미지 빌드 안에서 일어난다.
+    container: node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: 작업 디렉터리 소유권 복구
-        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
-        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
-        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
-        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
-        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
-        run: |
-          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
-          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
-          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
-            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
-            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Detect mcp package
         id: detect
