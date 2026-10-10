@@ -929,21 +929,20 @@ skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift
 `main` 브랜치 보호: `ci-success` 요구, PR 필수, 필수 승인 수 = 0(완전 자율 하에 에이전트가
 self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
 
-### 러너: self-hosted (2026-07-17부터, #293)
+### 러너: 조직 수준 self-hosted X64 (2026-10-09부터, #302)
 
-GitHub-hosted 러너가 계정 빌링/스펜딩 리밋 소진으로 CI를 돌릴 수 없게 되어(2026-07-16),
-모든 job의 `runs-on`을 이 저장소 전용 self-hosted 러너(`[self-hosted, Linux, ARM64]`)로
-전환했다. 구성은 `infra/docker/runner.Dockerfile`(GitHub 공식 러너 tarball만 사용, 체크섬
-검증)·`runner-entrypoint.sh`(단기 등록 토큰만 사용)·`runner-start.sh`(로컬 `gh api`로
-등록 토큰 발급 후 컨테이너 기동)를 참고. `container:`/`services:`가 Linux 러너에서만
-동작해 macOS 네이티브 대신 Linux 컨테이너로 감쌌고, 호스트 Docker 소켓을 마운트해 job
-컨테이너(`docker build`, `container: swift:6.1` 등)를 띄운다.
+저장소는 `object-so/swiftregistry-io`에 있고, 모든 job은 조직 수준 self-hosted 러너에
+`runs-on: [self-hosted, Linux, X64]`로 배정된다. 이 라벨에 맞는 러너는 여러 대이고 호스트
+환경(CPU 세대, 설치된 패키지, root 권한)이 서로 다르다. 그래서 **job이 호스트 환경에 기대지
+않게 한다**: `server`는 `container: swift:6.1`, `lint`는 `python:3.12-slim`, `web`은
+Playwright 공식 이미지에서 돈다. 러너에 패키지를 설치해 문제를 풀지 않는다.
 
-**주의 — 이 프로젝트는 일반적인 조직×가시성 러너 라우팅 규칙의 명시적 예외다.**
-`object-so` 조직 소속이 아닌 개인 계정(`jaemyeong`) 저장소는 통상 GitHub-hosted가
-기본값이지만, 이 저장소는 빌링 차단으로 인해 **당분간 self-hosted를 강제**한다(빌링
-정상화되면 `runs-on: ubuntu-latest`로 되돌릴 수 있음). CI는 이제 이 Mac이 켜져 있고
-러너 컨테이너가 떠 있을 때만 동작한다(꺼지면 job이 큐잉).
+- 이 저장소에 등록된 저장소 수준 러너는 없다. 개인 장비의 러너는 쓰지 않으며 새로 만들지 않는다.
+- `ARM64` 라벨은 쓰지 않는다. 그 라벨에 맞는 조직 러너는 CI를 돌릴 수 없다.
+- 러너는 job 사이에 격리된 ephemeral 환경이 아니고, PR CI와 릴리스가 같은 러너 집합을
+  공유하며, 그 가운데 프로덕션 호스트가 있다. 소유자가 받아들인 위험이다(#311).
+- 이전 구성(2026-07-17~2026-10-09): 개인 장비에서 컨테이너로 띄운 저장소 전용 ARM64 러너.
+  GitHub-hosted 러너가 계정 빌링 한도로 막혀(#293) 도입했고, 조직 이전과 함께 폐기했다.
 
 ---
 
