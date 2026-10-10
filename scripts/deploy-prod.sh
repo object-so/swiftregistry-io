@@ -123,11 +123,13 @@ esac
 # 시크릿 파일 디렉터리(#320). 환경 파일 **옆**에 둔다 — 같은 소유자·같은 보호 경계다.
 # compose 는 여기의 파일을 컨테이너에 `/run/secrets/*` 로 읽기 전용 마운트하고, `up` 이 기동 전에
 # `secrets-init` 으로 환경 파일의 값을 이 파일들로 옮긴다(docker-compose.prod.yml 참고).
-# 절대 경로여야 한다 — compose 는 상대 경로를 compose 파일 기준으로 풀어 저장소 안에 쓰게 된다.
-SECRETS_DIR="${SECRETS_DIR:-$(dirname "$PROD_ENV_FILE")/secrets}"
+# 🔴 **위치를 바꿀 수 없다**(호출자의 `SECRETS_DIR` 은 무시한다). 이 스크립트는 그 디렉터리의 권한을
+# 0700 으로 바꾸고 안의 파일을 지우므로, 임의의 경로(`/tmp`, `/`)를 받으면 그 디렉터리를 망가뜨린다.
+# 항상 환경 파일 옆의 전용 하위 디렉터리 `secrets` 만 쓴다.
+SECRETS_DIR="$(dirname "$PROD_ENV_FILE")/secrets"
 case "$SECRETS_DIR" in
 	/*) ;;
-	*) die "SECRETS_DIR 은 절대 경로여야 한다: $SECRETS_DIR" ;;
+	*) die "시크릿 디렉터리 경로를 정할 수 없다(환경 파일 경로가 절대 경로가 아니다): $PROD_ENV_FILE" ;;
 esac
 
 # 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
@@ -496,9 +498,13 @@ case "$cmd" in
 		# 🔴 **배포는 한 번에 하나만.** 두 `up` 이 겹치면 서로의 준비 디렉터리를 지우고 다시 만들어,
 		# 한쪽이 다른 쪽의 자격증명을 공개하거나 섞인 조합으로 MinIO 사용자를 만들고 폐기할 수 있다.
 		# `mkdir` 는 원자적이라 잠금으로 쓴다. 비정상 종료로 남았으면 직접 지우고 다시 실행한다.
-		mkdir "$SECRETS_DIR/.lock" 2>/dev/null \
-			|| die "다른 배포가 진행 중이다($SECRETS_DIR/.lock 이 있다). 진행 중인 배포가 없는데 남아 있다면 rmdir 로 지우고 다시 실행할 것"
-		trap 'rmdir "$SECRETS_DIR/.lock" 2>/dev/null || true' EXIT
+		# 🔴 **잠금은 스택 단위다.** compose 프로젝트 이름이 고정이라(`swiftregistry-prod`) 환경 파일이
+		# 달라도 같은 컨테이너·볼륨을 건드린다 — 환경 파일 옆에 잠금을 두면 서로를 보지 못한다.
+		# 이 호스트의 Docker 데몬 하나에 프로젝트 하나이므로 호스트 고정 경로를 쓴다.
+		DEPLOY_LOCK="/tmp/swiftregistry-prod.deploy.lock"
+		mkdir "$DEPLOY_LOCK" 2>/dev/null \
+			|| die "다른 배포가 진행 중이다($DEPLOY_LOCK 이 있다). 진행 중인 배포가 없는데 남아 있다면 rmdir 로 지우고 다시 실행할 것"
+		trap 'rmdir "$DEPLOY_LOCK" 2>/dev/null || true' EXIT
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
 			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
 		run_compose run --rm --no-deps secrets-init \
