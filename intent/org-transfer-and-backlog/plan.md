@@ -9,12 +9,12 @@
 flowchart TD
     P0[P0 준비<br/>푸시 없음] --> T[T 전송<br/>소유자 실행]
     T --> C1[C-1 러너 라벨 전환<br/>전송 뒤 첫 푸시]
-    C1 --> C2[C-2 Dependabot 가드 해제]
-    C2 --> C2b[C-2b action 고정·이미지 정리]
-    C2b --> C3[C-3 옛 러너 자산 삭제]
+    C1 --> C2b[C-2b action·이미지 고정]
+    C2b --> C2[C-2 Dependabot 가드 해제]
+    C2 --> C3[C-3 옛 러너 자산 삭제]
     C1 --> G0[G-0 계획 문서 PR]
     C1 --> C4[C-4 소유자 문자열·웹 링크]
-    C2b --> S1[S-1 Dependabot PR 8건]
+    C2 --> S1[S-1 Dependabot PR]
     S1 --> S2[S-2 잔여 보안 경고]
     S2 --> S3[S-3 프로덕션 재배포]
     C1 --> S4[S-4 시크릿 파일 서버 측]
@@ -42,7 +42,7 @@ flowchart TD
 | C-2b | 서드파티 action SHA 고정, `ci-verify` 이미지 정리 | — | C-2 | 예 |
 | C-3 | 옛 러너 자산 삭제, `runner` 필터·빌드 스텝 제거 | #308, #310, #292 | C-2b | 예 |
 | C-4 | 소유자 문자열 수정, 웹의 저장소 링크 3곳 제거 | — | C-1 | 아니오 |
-| G-0 | `intent/org-transfer-and-backlog/` 문서, `.gitignore`에 `.agent/`·`.opencode/` | — | C-1 | 아니오 |
+| G-0 | `intent/org-transfer-and-backlog/` 문서, `.gitignore`에 `.agent/`·`.opencode/` | — | C-1 | 예 |
 | S-1 | Dependabot PR 8건 갱신·게이트·머지(#282 #296 #297 #298 #299 #300 #328 #330), #301 닫기 | — | C-2b | 아니오 |
 | S-2 | 잔여 런타임 보안 경고(`next` 최신 16.3.x, `pnpm.overrides`) | #317 | S-1 | 아니오 |
 | S-4 | 시크릿 `*_FILE` 서버 측(기존 브랜치) | — | C-1 | 아니오 |
@@ -53,7 +53,12 @@ flowchart TD
 | B-2 | 백업·복구 스크립트와 타이머 | #116 | S-5 | 배포 스크립트를 건드리면 예 |
 | B-3 | 온프렘 운영 런북 | #117, #111 | B-2 | 아니오 |
 
-`ci.yml`을 건드리는 C-1 → C-2 → C-2b → C-3은 충돌을 피하려고 한 줄로 냅니다.
+`ci.yml`을 건드리는 C-1 → C-2b → C-2 → C-3은 충돌을 피하려고 한 줄로 냅니다. C-2b(고정)를 C-2(Dependabot
+가드 해제)보다 먼저 머지합니다 — Dependabot PR이 CI를 돌리기 전에 서드파티 action이 고정되어 있어야 합니다.
+
+`intent/**`는 control-plane입니다. 이 문서들이 에이전트의 머지·배포·이슈 닫기·승인 범위를 정하기 때문입니다.
+`intent/`를 고치는 PR(G-0, 설계 문서 PR, Z-2)은 코드 PR과 섞지 않고, G-2에서 `AGENTS.md`의 control-plane
+표에 `intent/**`를 추가합니다.
 
 ### 기능
 
@@ -70,8 +75,10 @@ flowchart TD
 | W | #235 → #237 → #233(설계 → API → 화면) → #289(설계 → API → 화면) → #319 → #223 | — |
 | F12 | 이슈 본문 재작성 → #105 → #108 → #109 → #110 → #106 → #107 → #283 → `checkout`(#235) | 에픽 #104, 마일스톤 13 닫기 |
 
-화면 수가 많은 이슈(#233, #289)는 설계 문서 하나, API PR, 화면 PR로 나눕니다. 리뷰가 수렴하지 않아 더 나눠야
-하면 나누기 전에 소유자에게 묻습니다.
+화면 수가 많은 이슈(#233, #289)는 설계 문서 하나, API PR, 화면 PR로 나눕니다. «이슈 하나가 PR 하나»를
+지키기 위해 **나누기 전에 하위 이슈(설계, API, 화면)를 먼저 만들고** 각 하위 이슈에 수용 기준을 적습니다.
+원래 이슈는 하위 이슈가 모두 닫힌 뒤에 닫습니다. 리뷰가 수렴하지 않아 더 나눠야 하면 나누기 전에 소유자에게
+묻습니다.
 
 ## 순서의 이유
 
@@ -84,15 +91,17 @@ flowchart TD
 ## 검증 명령
 
 ```bash
+# 모든 명령은 저장소 루트에서 실행한다. 디렉터리를 옮기는 명령은 괄호(서브셸)로 묶어 루트로 돌아온다.
+
 # 서버
-cd server && swift build && swift test
+(cd server && swift build && swift test)
 swiftformat --lint server
 
 # 웹
-cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm build && pnpm test && pnpm exec playwright test
+(cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm build && pnpm test && pnpm exec playwright test)
 
-# MCP
-cd mcp && pnpm install --frozen-lockfile && pnpm build && pnpm test
+# MCP — 패키지가 생긴 뒤(F11)에만 실행한다. 그 전에는 건너뛴다.
+[ -f mcp/package.json ] && (cd mcp && pnpm install --frozen-lockfile && pnpm build && pnpm test)
 
 # 워크플로·compose YAML (그 파일의 파서로)
 python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" \
@@ -132,7 +141,8 @@ gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=1
 - 저장소 밖의 에이전트 설정·지침 파일(`~/.claude/**`)을 고치는 일.
 - 프로덕션 볼륨 삭제, `docker compose down -v`, `docker builder prune`, 릴리스가 붙은 태그 삭제.
 - 가격·플랜 구성·법무 문구를 에이전트가 정하는 일.
-- `intent/` 문서나 `.agent/`를 G-0 이외의 브랜치(특히 PR #327 브랜치)에 커밋하는 일.
+- `intent/` 문서를 코드 PR이나 PR #327 브랜치에 섞어 커밋하는 일. `intent/`는 전용 PR로만 고친다:
+  G-0(최초 추가), 설계 문서 PR(spec §9.3의 `design/<영역>.md`), Z-2(완료 표시). `.agent/`는 어디에도 커밋하지 않는다.
 - 다른 세션이 연 PR·브랜치를 건드리는 일.
 
 ## 소유자 게이트
@@ -144,6 +154,7 @@ gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=1
 | T-2 전송 실행 | **소유자가 직접 실행한다** |
 | T-4·T-5 저장소 설정 쓰기와 러너 등록 해제 | 일괄 승인(D18) |
 | 게이트를 통과한 PR의 머지(control-plane PR, Dependabot PR 포함) | 자율(D15). 게이트 조건은 그대로 지킨다 |
+| G-1(PR #327)의 머지 | **게이트 통과 뒤 소유자 승인을 받아 머지한다**(D10, spec §6.1). D15의 일괄 자율 머지보다 이 PR에 대한 구체적 지시를 우선한다 |
 | 프로덕션 재배포(S-3, S-5, 묶음 종료 시) | 자율(D17). 스모크 실패 시 되돌리고 보고 |
 | 릴리스 태그와 GitHub Release(묶음 종료 시) | 자율 프리릴리스(D19) |
 | 로컬 브랜치 18개·stash 삭제, `.gitattributes` 변경 폐기, 이슈 닫기 | 일괄 승인(D18) |
@@ -161,10 +172,14 @@ gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=1
 - TossPayments 테스트 키와 가격 정책(#106, #107, #283, #235의 `checkout`)
 - 메일 발송 자격 증명(#235의 실제 발송, #289의 초대 메일)
 - Claude Design 프로젝트 로그인(#223, 필요한 경우)
+- 결제 입력이 없어 `checkout`이 끝나지 않은 경우의 #235, #319, #223 닫기
 
 ## 실행 중 드러난 사실 (spec과 다른 점)
 
-spec은 고치지 않고 여기에 기록합니다. 판정은 이 기록을 따릅니다.
+**정본 규칙**: 결정(spec §1)과 설계는 spec이 정본이고 소유자만 바꿉니다. 실측으로 얻은 **사실**은 다릅니다 —
+spec의 사실 서술이 실행 중 실측과 어긋나면 실측이 맞습니다. 그런 경우 아래 표에 날짜와 측정 방법을 적고,
+spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(spec의 결정이나 설계를 바꾸는 것이 아닙니다).
+어긋난 사실이 결정의 전제였다면 소유자에게 알리고, 결정을 바꿀지는 소유자가 정합니다.
 
 | 날짜 | 사실 | 영향 |
 |---|---|---|
@@ -221,7 +236,7 @@ spec은 고치지 않고 여기에 기록합니다. 판정은 이 기록을 따�
 ### B 백업과 런북
 
 - [x] B-1 #112, #113, #114, #115를 사유와 함께 닫고 #116, #117 본문과 마일스톤 14를 다시 쓴다
-- [ ] B-2 백업 PR 머지, S3 버킷·IAM 생성, 타이머 가동, 복구 실증 — #116 닫기
+- [ ] B-2 백업 PR 머지, S3 버킷·IAM 생성, 타이머 가동, 복구 실증(빈 데이터베이스에 복원해 행 수 대조 + 빈 저장소에 MinIO 객체를 복원해 객체 수와 표본 체크섬 대조) — #116 닫기
 - [ ] B-3 런북 PR 머지, 공인 주소 고정 여부 확인 — #117, #111, 마일스톤 14 닫기
 
 ### F8 JFrog
@@ -288,8 +303,8 @@ spec은 고치지 않고 여기에 기록합니다. 판정은 이 기록을 따�
 - [ ] W-2 #237 `releaseDetail`, `incidentDetail`, error·empty 대조
 - [ ] W-3 #233 설계 문서 → 패키지 관리 API → 화면
 - [ ] W-4 #289 설계 문서 → API → 화면
-- [ ] W-5 #319 대조표 갱신 후 닫기
-- [ ] W-6 #223 디자인 대조 결과를 적고 닫기
+- [ ] W-5 #319 대조표 갱신(닫기는 `checkout`까지 끝난 F12-9 뒤. 결제 입력이 없으면 «사용자 조치 대기»로 남긴다)
+- [ ] W-6 #223 디자인 대조 결과를 적는다(닫기는 하위 이슈 #235가 닫히는 F12-9 뒤. 그 전에는 열어 둔다)
 
 ### F12 결제
 
@@ -301,7 +316,7 @@ spec은 고치지 않고 여기에 기록합니다. 판정은 이 기록을 따�
 - [ ] F12-6 #106 결제 세션(테스트 키와 가격 정책이 있을 때)
 - [ ] F12-7 #107 웹훅 수신(테스트 키가 있을 때)
 - [ ] F12-8 #283 결제 실데이터 연동(테스트 키가 있을 때)
-- [ ] F12-9 #235의 `checkout` 화면, #235 닫기(테스트 키가 있을 때)
+- [ ] F12-9 #235의 `checkout` 화면, #235 닫기, 이어서 #319와 #223 닫기(테스트 키가 있을 때)
 - [ ] F12-10 에픽 #104와 마일스톤 13 닫기
 
 ### Z 마무리
