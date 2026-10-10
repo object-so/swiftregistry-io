@@ -51,6 +51,9 @@
 3. **머지**: `gh pr merge <번호> --merge --delete-branch`. 게이트는 `object-harness:pr-gate` 판정
    (체크 실패 0·진행 0, 미해결 스레드 0, Codex가 읽은 커밋이 현재 head, 지적 0건).
    브랜치 보호가 없으므로 이 판정이 유일한 방어선이다. `--admin` 우회를 쓰지 않는다.
+   **G-2가 머지되기 전에는 `AGENTS.md`의 현재 게이트 서술도 유효하다**: Codex가 현재 head에 묶인 판정을 남기지
+   않는 경우에는 그 문서의 규칙(직전 리뷰 + 안정화 대기)으로 판정한다. 두 서술이 어긋나 보이면 이 예외를 적용하고
+   무한히 기다리지 않는다. G-2가 게이트 문단을 하나로 고친 뒤에는 그 문단만 따른다.
 4. **CodeRabbit·Copilot 등 다른 봇의 리뷰는 게이트 조건이 아니다.**
 5. **설정을 바꾸는 `gh api` 쓰기, 러너 변경, 클라우드 리소스 생성, 배포, 태그는 소유자 승인 범위 안에서만 한다.**
    읽기는 자율이다.
@@ -145,7 +148,9 @@
   Dependabot PR의 CI는 실패하고(fail-closed) self-hosted로 되돌리지 않는다.
   **의존성 선언·잠금 파일이 바뀐 실행도 작성자와 무관하게 호스팅 러너로 보낸다**(S-2처럼 사람이나 에이전트가 직접
   버전을 올리는 PR 포함): `changes` job의 `deps` 필터(`Package.swift`·`Package.resolved`·`package.json`·
-  `pnpm-lock.yaml`, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**` 등)가 참이면 의존성 코드를 실행하는 job(`server`·`web`·`mcp`·`docker-build`)이 `ubuntu-latest`에서 돈다.
+  `pnpm-lock.yaml`, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**` 등)가 참이면 `lint`와 의존성 코드를 실행하는 job(`server`·`web`·`mcp`·`docker-build`)이 `ubuntu-latest`에서 돈다.
+  이 판정을 내리는 `changes` job은 **항상** `ubuntu-latest`에서 돈다 — 판정 전에 PR이 바꾼 action을 self-hosted에서
+  실행하지 않기 위해서다.
   남는 위험: 의존성이 머지된 뒤 그 파일을 건드리지 않는 이후의 실행은 self-hosted에서 그 코드를 실행한다.
   그 방어는 머지 게이트다. F11에서 `mcp` 패키지가 생겨도 이 조건이 유지되어야 한다.
 - 모든 job의 `if:`에서 `&& github.event.pull_request.user.login != 'dependabot[bot]'`를 뺀다.
@@ -382,7 +387,7 @@ control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전�
 
 ## 10. 정리 (G 묶음)
 
-- **CHANGELOG**: `v0.8.0..main` 범위의 머지 전부를 `[Unreleased]`에 Keep a Changelog 형식으로 채운다(2026-10-09 기준 55건이었고, 그 뒤 이 계획의 C·G PR이 더해진다. G-3을 실행하는 시점에 범위를 다시 조회한다). 근거는 머지된 PR 제목.
+- **CHANGELOG**: **가장 최근 릴리스 태그 이후**(`<최신 태그>..main`. 다른 묶음이 먼저 릴리스하지 않았다면 `v0.8.0..main`)의 머지 전부를 `[Unreleased]`에 Keep a Changelog 형식으로 채운다(2026-10-09 기준 `v0.8.0` 이후 55건이었고, 그 뒤 이 계획의 C·G PR이 더해진다. G-3을 실행하는 시점에 최신 태그와 범위를 다시 조회한다. 이미 릴리스된 변경을 `[Unreleased]`에 다시 넣지 않는다). 근거는 머지된 PR 제목.
 - **트래킹 이슈 #1**: 본문의 «현재 상태»를 사실에 맞게 다시 쓰고, 재개 절차를 새 작업 방식으로 바꾼다. #1은 닫지 않는다.
 - **#225**: PR #284가 2026-07-16에 머지되었으므로 근거를 적고 닫는다.
 - **로컬 브랜치**: `main`에 병합되었고 원격에서 삭제된 18개를 지운다. 삭제 전에 각 브랜치가 `origin/main`의
