@@ -259,13 +259,17 @@ control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전�
 - 작업 선택 규칙: «가장 낮은 번호의 열린 페이즈»가 아니라 **진행 중인 계획(`intent/<슬러그>/plan.md`)의 체크리스트
   순서**를 따른다. 이 계획의 순서는 번호순이 아니므로(D12), 옛 규칙을 남기면 새 세션이 순서를 어긴다. 같은 순서를
   트래킹 이슈 #1에도 적는다.
-- 저장소 위치 `object-so/swiftregistry-io`, CI는 조직 X64 러너, **`main`에 서버 측 브랜치 보호가 없다**는 사실.
+- 저장소 위치 `object-so/swiftregistry-io`, **`main`에 서버 측 브랜치 보호가 없다**는 사실. 러너 배치는 D21과 §4.3대로
+  적는다: CI는 `pr-ci` 라벨의 프로덕션이 아닌 러너에서만 돌고, Dependabot PR은 GitHub 호스팅 러너에서 돌며, 릴리스는
+  GitHub 호스팅 러너에서 돈다. «조직 X64 러너 풀 전체(프로덕션 호스트 포함)를 CI와 릴리스가 함께 쓴다»는 서술(철회된 D4)이
+  남아 있으면 지운다.
 - 다른 봇(CodeRabbit 등) 리뷰는 게이트 조건이 아니다.
 - 저장소를 공개로 바꾸거나 협업자를 추가하기 전에 fork PR 워크플로 설정을 재확인한다(#311 1번).
 - 배포: 온프렘 호스트에서 `scripts/deploy-prod.sh`. 티어 계약은 `docs/operations/pipeline-tiers.md`.
 
 **유지하는 것**: Product, Monorepo layout, Toolchain, 신원 분리가 없다는 절과 승인 증거 표, control-plane 표
-(러너 행은 삭제), 시크릿·저장소 설정·클라우드 변경의 승인 규칙, CI·Releases·Design·Conventions 절.
+(러너 행은 삭제), 시크릿·저장소 설정·클라우드 변경의 승인 규칙, Releases·Design·Conventions 절. CI 절은 그대로 두지 않고 위의
+러너 배치에 맞는지 대조해 어긋나는 문장을 고친다.
 
 **함께 고치는 것**: `CLAUDE.md`의 요약(크론·원장 서술), `.gitignore`(`.agent/`, `.opencode/` 추가),
 `.serena/project.yml`(Serena 스키마 이전분 커밋 — 언어 목록 보존, `activation_command`는 빈 값 확인),
