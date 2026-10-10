@@ -33,7 +33,7 @@
 
 - [ ] 저장소가 `object-so/swiftregistry-io`에 있다 — `gh repo view --json nameWithOwner`
 - [ ] CI가 개인 Mac 없이 돈다. 개인 Mac이 꺼져 있어도 `ci-success`가 성공한다 — 의존성 파일을 건드리지 않는
-      보통의 PR에서 각 job의 `runner_name`이 sachiel·tabris 중 하나이고(**프로덕션 호스트 lilith가 아니다**, spec의
+      보통의 PR에서 러너 배치를 정하는 `changes` job(항상 GitHub 호스팅 러너)을 뺀 각 job의 `runner_name`이 sachiel·tabris 중 하나이고(**프로덕션 호스트 lilith가 아니다**, spec의
       D21) `server` job이 skip이 아니라 success. Dependabot PR과 의존성 선언·잠금 파일이 바뀐 실행은 의존성 코드를
       실행하는 job이 GitHub 호스팅 러너에서 돈다(spec §4.3 — 이 경우 sachiel·tabris가 아닌 것이 맞다). 릴리스 job은
       self-hosted 러너가 아니라 GitHub 호스팅 러너에서 돈다

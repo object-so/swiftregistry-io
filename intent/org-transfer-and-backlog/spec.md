@@ -49,7 +49,7 @@
    C-1이 `main`에 들어가기 전에는 다른 브랜치를 푸시하지 않는다.
 2. **PR 하나에 검증 가능한 변화 하나.** control-plane 파일(§7)을 건드리는 변경은 코드 PR과 섞지 않는다.
 3. **머지**: `gh pr merge <번호> --merge --delete-branch`. 게이트는 `object-harness:pr-gate` 판정
-   (체크 실패 0·진행 0, 미해결 스레드 0, Codex가 읽은 커밋이 현재 head, 지적 0건).
+   (체크 실패 0·진행 0, Codex가 남긴 미해결 스레드 0, Codex가 읽은 커밋이 현재 head, 지적 0건. 게이트 조건이 아닌 봇의 스레드는 세지 않는다).
    브랜치 보호가 없으므로 이 판정이 유일한 방어선이다. `--admin` 우회를 쓰지 않는다.
    **G-2가 머지되기 전에는 `AGENTS.md`의 현재 게이트 서술도 유효하다**: Codex가 현재 head에 묶인 판정을 남기지
    않는 경우에는 그 문서의 규칙(직전 리뷰 + 안정화 대기)으로 판정한다. 두 서술이 어긋나 보이면 이 예외를 적용하고
@@ -261,7 +261,7 @@ control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전�
 조건 자체**는 본문에 남기고, 폴링·재요청 같은 절차의 세부만 스킬로 넘긴다.
 
 - 작업 흐름: `object-harness:research-plan` → `sdlc`(`intent/<슬러그>/`) → `autopilot` → `/goal`.
-- 머지 게이트 조건을 한 문단으로 적는다: 체크 실패 0·진행 0, 미해결 리뷰 스레드 0, Codex가 읽은 커밋이 현재 head,
+- 머지 게이트 조건을 한 문단으로 적는다: 체크 실패 0·진행 0, Codex가 남긴 미해결 리뷰 스레드 0(다른 봇의 스레드는 세지 않는다), Codex가 읽은 커밋이 현재 head,
   지적 0건. 판정 절차와 명령 형식은 `object-harness:pr-gate`를 따른다. 머지 방식은 `--merge` 고정.
 - 원장은 `.agent/progress.md`(git-ignored). 옛 `.agents/`는 읽기 전용 기록으로 남긴다.
 - 작업 선택 규칙: «가장 낮은 번호의 열린 페이즈»가 아니라 **진행 중인 계획(`intent/<슬러그>/plan.md`)의 체크리스트
@@ -293,7 +293,7 @@ control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전�
 `docker-compose.prod.yml`, `infra/caddy/**`, **`intent/**`**(계획 문서는 에이전트의 머지·배포·이슈 닫기·승인 범위를
 정한다 — 2026-10-10 추가). 이 계획에서 해당하는 PR: C-1, C-1b, C-2, C-2b, C-3, S-5, G-0, G-1, G-2, B-2(배포
 스크립트를 건드리는 경우), Phase 11의 `agent-skills/**` PR(#103), Phase 14의 CI PR(#123), 그리고 `intent/`를 고치는
-모든 PR(설계 문서 PR, 진행 표시 PR, Z-2).
+모든 PR(설계 문서 PR, 진행 표시 PR, Z-3).
 
 ## 8. 백업과 Phase 13 축소 (#111~#117, D11)
 
