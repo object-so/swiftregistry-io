@@ -499,9 +499,10 @@ jobs:
           exit 1
       - name: 검증 job이 없는 Dependabot PR 차단
         # Dependabot은 server·web·mcp 밖의 것(Terraform 등)도 올린다. 그런 PR은 하위 job이 전부
-        # skip되어 아무 검증 없이 ci-success가 통과한다 — 검증하는 job이 하나도 돌지 않았으면 실패시킨다.
+        # skip되어 아무 검증 없이 ci-success가 통과한다 — 검증하는 job이 하나도 돌지 않았으면(전부 skip) 실패시킨다.
+        # 돌았는데 실패한 경우는 아래 집계가 잡는다(여기서 «검증 job 없음»으로 잘못 알리지 않는다).
         # 그 영역의 검증 job을 추가하면 이 조건에 더한다.
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.server.result != 'success' && needs.web.result != 'success' && needs.mcp.result != 'success' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.server.result == 'skipped' && needs.web.result == 'skipped' && needs.mcp.result == 'skipped' }}
         run: |
           echo "::error::이 Dependabot PR의 변경을 검증하는 job이 없다(server·web·mcp 모두 실행되지 않음). 사람이 검토한다."
           exit 1

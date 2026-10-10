@@ -951,8 +951,8 @@ self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
 
 저장소는 `object-so/swiftregistry-io`에 있고, CI는 조직 수준 self-hosted 러너에서 돈다.
 
-- **CI(`ci.yml`)의 job은 기본적으로 `[self-hosted, Linux, X64, pr-ci]` 러너에서 돈다.** 예외가 둘 있고 아래 항목에
-  적혀 있다: Dependabot PR의 모든 job, 그리고 작성자와 무관하게 의존성·이미지·워크플로 파일이 바뀐 실행의 의존성 실행
+- **CI(`ci.yml`)의 job은 기본적으로 `[self-hosted, Linux, X64, pr-ci]` 러너에서 돈다.** 예외가 셋 있고 아래 항목에
+  적혀 있다: 항상 호스팅 러너에서 도는 `changes`·`ci-success`, Dependabot PR의 모든 job, 그리고 작성자와 무관하게 의존성·이미지·워크플로 파일이 바뀐 실행의 의존성 실행
   job은 `ubuntu-latest`에서 돈다( `runs-on:`은 둘을 고르는 식이며 고정 라벨로 되돌리지 않는다). `pr-ci` 라벨은
   프로덕션 호스트가 아닌 러너에만 붙인다. PR이 올린 코드와 의존성 코드가 프로덕션 호스트의 Docker
   데몬에 닿지 않게 하려는 것이다(2026-10-10 소유자 결정). `pr-ci`를 빼고 `[self-hosted, Linux, X64]`만
@@ -971,8 +971,9 @@ self-merge), 머지 커밋만 강제, head 브랜치 자동 삭제.
   경계가 아니다**(작업 디렉터리의 `.git`, `_actions`, 도구 캐시를 러너와 공유하므로 이후의 호스트 job이 오염된
   것을 실행할 수 있다). job을 추가할 때 같은 `runs-on:` 식을 쓰고, 이 식을 고정 라벨로 되돌리지 않는다.
   **의존성 선언·잠금 파일, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**`가 바뀐 실행도
-  작성자와 무관하게 호스팅 러너로 간다**(`changes` job의 `deps` 필터). 그 판정을 내리는 `changes` job은 항상
-  `ubuntu-latest`에서 돈다.
+  작성자와 무관하게 호스팅 러너로 간다**(`changes` job의 `deps` 필터). 그 판정을 내리는 `changes` job과 결과를 모으는
+  `ci-success` job은 **항상** `ubuntu-latest`에서 돈다(분류가 실패해 `deps`가 비어도 self-hosted로 떨어지지 않게
+  하려는 것이므로, 이 두 job을 식이나 self-hosted 라벨로 되돌리지 않는다).
   의존성 선언 파일을 새 위치에 두면 그 필터에 더한다.
 - 러너는 job 사이에 격리된 ephemeral 환경이 아니다. PR CI 러너들끼리는 여전히 그 위험을 공유한다(#311).
 - 이전 구성(2026-07-17~2026-10-09): 개인 장비에서 컨테이너로 띄운 저장소 전용 ARM64 러너.
