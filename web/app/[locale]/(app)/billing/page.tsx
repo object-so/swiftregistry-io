@@ -4,10 +4,9 @@ import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { mockMetrics } from "@/lib/api/mock";
 import { getSessionUser } from "@/lib/auth/session";
+import { publicHref } from "@/lib/urls";
 import { Card } from "@/components/Card";
 import { MetricCard } from "@/components/MetricCard";
-
-const REPO_ISSUES = "https://github.com/jaemyeong/swiftregistry-io/issues";
 
 export async function generateMetadata({
   params,
@@ -43,8 +42,11 @@ export default async function BillingPage({
           <p className="text-xs font-medium text-ink-2">{t.billing.plan}</p>
           <p className="mt-1 text-lg font-bold text-ink">{t.billing.cloudFree}</p>
         </div>
+        {/* 영업 문의 페이지로 보낸다(예전의 저장소 이슈 링크는 비공개 저장소라 404였다). 이 화면은 app
+            호스트에서 렌더되므로 공개 호스트의 절대 URL로 만든다 — 상대경로면 app 오리진에서 공개
+            마케팅 페이지를 서빙하게 된다. */}
         <a
-          href={REPO_ISSUES}
+          href={publicHref(`/${locale}/contact-sales`)}
           className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
         >
           {t.billing.upgrade}
