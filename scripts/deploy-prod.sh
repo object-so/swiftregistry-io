@@ -131,6 +131,12 @@ case "$SECRETS_DIR" in
 	/*) ;;
 	*) die "시크릿 디렉터리 경로를 정할 수 없다(환경 파일 경로가 절대 경로가 아니다): $PROD_ENV_FILE" ;;
 esac
+# 🔴 **환경 파일이 저장소 안에 있으면 시크릿 파일도 저장소 안에 생긴다.** 그 디렉터리는 `.gitignore` 에도
+# `.dockerignore` 에도 없으므로 `up --build` 의 빌드 컨텍스트에 평문이 들어가고 `git status` 에 커밋
+# 후보로 뜬다. 환경 파일은 저장소 밖(`~/.config/swiftregistry/` 또는 `/etc/swiftregistry/`)에 둔다.
+case "$SECRETS_DIR/" in
+	"$REPO_ROOT"/*) die "환경 파일이 저장소 안에 있다($PROD_ENV_FILE). 시크릿 파일이 빌드 컨텍스트와 작업 트리에 노출되므로 저장소 밖으로 옮길 것" ;;
+esac
 
 # 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
 # `docker compose -f` 는 절대경로를 받는데, 여기서 무조건 `REPO_ROOT` 를 앞에 붙이면
@@ -507,6 +513,10 @@ case "$cmd" in
 		trap 'rmdir "$DEPLOY_LOCK" 2>/dev/null || true' EXIT
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
 			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
+		# 🔴 **이 스크립트와 Docker 데몬이 같은 파일 시스템을 보는지 왕복으로 확인한다.** 소켓이 `unix://`
+		# 여도, 이 스크립트가 호스트 소켓을 마운트한 컨테이너 안에서 돌면 bind mount 는 **호스트 쪽**
+		# 경로에 생긴다. 여기서 만든 표식을 `secrets-init` 이 보지 못하면 다른 파일 시스템이다.
+		: > "$SECRETS_DIR/.staging/.here" || die "시크릿 준비 디렉터리에 쓸 수 없다: $SECRETS_DIR/.staging"
 		run_compose run --rm --no-deps secrets-init \
 			|| die "시크릿 파일 생성 실패 — 스택을 건드리지 않고 중단했다. $PROD_ENV_FILE 에 필요한 값이 모두 있는지 확인할 것"
 
@@ -529,10 +539,14 @@ case "$cmd" in
 			_fp="$( { _sha < "$_rk" && _sha < "$_src"; } | _sha)"
 			[ "${#_fp}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
 			_dst="$SECRETS_DIR/$1.$(printf '%.16s' "$_fp")"
-			if [ -e "$_dst" ]; then
+			# 🔴 **이름이 있다고 내용이 맞는 것은 아니다.** 잘렸거나 다른 내용으로 바뀐 파일을 그대로 쓰면
+			# 모든 소비자가 망가진 값으로 뜨고, 다시 배포해도 같은 분기를 타서 고쳐지지 않는다.
+			# 내용이 같을 때만 재사용하고, 다르면 방금 만든 올바른 파일로 바꿔 끼운다.
+			if [ -f "$_dst" ] && cmp -s "$_src" "$_dst"; then
 				rm -f "$_src"
 			else
-				mv "$_src" "$_dst" || die "시크릿 개정판을 공개할 수 없다: $1"
+				[ ! -e "$_dst" ] || echo "  ! 시크릿 개정판 $1 의 내용이 지문과 달라 다시 썼다" >&2
+				mv -f "$_src" "$_dst" || die "시크릿 개정판을 공개할 수 없다: $1"
 			fi
 			printf '%s' "$_dst"
 		}
@@ -543,7 +557,18 @@ case "$cmd" in
 		SECRET_FILE_S3_SECRET_ACCESS_KEY="$(secret_publish s3_secret_access_key)" || exit 1
 		SECRET_FILE_TOKEN_HASH_PEPPER="$(secret_publish token_hash_pepper)" || exit 1
 		SECRET_FILE_DATABASE_URL="$(secret_publish database_url)" || exit 1
-		rmdir "$SECRETS_DIR/.staging" 2>/dev/null || true
+		rm -rf "$SECRETS_DIR/.staging"
+		# 🔴 **시크릿이 바뀐 배포는 전체 스택이어야 한다.** `up --no-deps api` 처럼 일부만 올리면 api 는
+		# 새 S3 키로 뜨는데 그 키를 MinIO 에 만드는 `minio-init` 은 돌지 않아, 멀쩡하던 api 를 인증
+		# 실패하는 것으로 바꿔 놓는다.
+		# «바뀌었다»의 기준은 **마지막으로 성공한 전체 배포**다(`.deployed` 에 그때의 개정판 경로를 적어
+		# 둔다). 방금 파일을 새로 만들었는지로 판단하면, 거부당한 뒤 같은 명령을 다시 실행했을 때
+		# 개정판이 이미 있어서 통과해 버린다.
+		_now="$(printf '%s\n' "$SECRET_FILE_POSTGRES_PASSWORD" "$SECRET_FILE_MINIO_ROOT_USER" "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
+			"$SECRET_FILE_S3_ACCESS_KEY_ID" "$SECRET_FILE_S3_SECRET_ACCESS_KEY" "$SECRET_FILE_TOKEN_HASH_PEPPER" "$SECRET_FILE_DATABASE_URL")"
+		if [ -n "${rest# }" ] && [ "$(cat "$SECRETS_DIR/.deployed" 2>/dev/null || true)" != "$_now" ]; then
+			die "시크릿이 마지막 전체 배포와 다른데 부분 배포를 요청했다(추가 인자:${rest}). 바뀐 값을 만드는 서비스와 쓰는 서비스가 함께 올라가야 하므로, 인자 없이 \`$0 up\` 으로 전체를 배포할 것"
+		fi
 		unset _sd_uid
 
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
@@ -591,6 +616,8 @@ case "$cmd" in
 		# 🔴 **이 스크립트가 만든 이름만 지운다**(`<7개 이름>.<16자 지문>`). `SECRETS_DIR` 을 다른 파일이
 		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
 		if [ -z "${rest# }" ]; then
+			# 전체 배포가 성공했다 — 이 개정판 조합을 «배포된 것»으로 기록한다(부분 배포 판정의 기준).
+			( umask 077 && printf '%s\n' "$_now" > "$SECRETS_DIR/.deployed" ) || die "배포 기록을 쓸 수 없다: $SECRETS_DIR/.deployed"
 			for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
 				for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
 					[ -f "$_f" ] || continue
@@ -605,7 +632,7 @@ case "$cmd" in
 		else
 			log "옛 시크릿 개정판은 지우지 않았다(부분 배포 — 다시 만들어지지 않은 컨테이너가 쓰고 있을 수 있다)"
 		fi
-		unset _f _n
+		unset _f _n _now
 
 		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;
