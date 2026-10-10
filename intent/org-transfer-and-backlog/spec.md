@@ -135,11 +135,16 @@
   머지 전에 `main`의 `ci.yml`을 파싱해 모든 job의 `runs-on`에 `pr-ci`가 있고 `release.yml`이 self-hosted 라벨을 쓰지
   않음을 확인한다. 조건이 깨져 있으면 C-2를 머지하지 않는다. Dependabot의 코드가 프로덕션 호스트의 Docker 데몬에
   닿는 경로를 남긴 채로 가드를 풀지 않는다.
-- **선행 조건 2 — 의존성 코드를 실행하는 job은 컨테이너에서만 돈다.** install의 스크립트뿐 아니라 lint·build·test도
-  의존성 코드를 실행한다. CI 러너의 사용자는 호스트의 Docker를 쓸 수 있고 러너는 다른 프로젝트와 공유하므로, 그런
-  job(`server`, `web`, `mcp`)을 호스트에서 직접 돌리지 않는다. C-2는 `mcp` job을 컨테이너로 옮기는 변경을 함께 담고,
-  머지 전에 `ci.yml`을 파싱해 «`container:`가 없는 job에 패키지 설치·빌드·테스트 단계가 없다»를 확인한다. 컨테이너에는
-  Docker 소켓이나 호스트 경로를 마운트하지 않는다. F11에서 `mcp` 패키지가 생겨도 이 조건이 유지되어야 한다.
+- **선행 조건 2 — Dependabot PR은 GitHub 호스팅 러너에서 돈다**(소유자 결정 2026-10-10). 리뷰 전의 의존성 코드는
+  install의 스크립트뿐 아니라 lint·build·test에서도 실행된다. 컨테이너 job은 격리 경계가 아니다: 러너의 작업
+  디렉터리(`.git` 포함)·action 캐시·도구 캐시를 공유하므로, 거기에 남긴 것을 이후의 호스트 job이 실행할 수 있고
+  러너는 ephemeral이 아니며 다른 프로젝트와 공유한다. 그래서 C-2는 모든 job의 `runs-on:`을 «PR 작성자가
+  `dependabot[bot]`이면 `ubuntu-latest`, 아니면 `pr-ci` self-hosted»인 식으로 바꾼다. 머지 전에 `ci.yml`을 파싱해
+  모든 job이 그 식을 쓰는지 확인하고, 머지 뒤 첫 Dependabot PR의 실행에서 `runner_name`이 호스팅 러너인지 확인한다.
+  비용: 비공개 저장소라 Actions 사용 시간이 과금된다(2026-07에 한도가 소진된 적이 있다). 한도가 소진되면
+  Dependabot PR의 CI는 실패하고(fail-closed) self-hosted로 되돌리지 않는다.
+  남는 위험: 머지된 뒤의 `main` 실행과 사람이 직접 의존성을 올리는 PR은 self-hosted에서 그 코드를 실행한다.
+  그 방어는 머지 게이트다. F11에서 `mcp` 패키지가 생겨도 이 조건이 유지되어야 한다.
 - 모든 job의 `if:`에서 `&& github.event.pull_request.user.login != 'dependabot[bot]'`를 뺀다.
 - `ci-success`의 명시적 차단 스텝 조건에서 `|| github.event.pull_request.user.login == 'dependabot[bot]'`를 뺀다.
 - **fork 가드는 유지한다**(`head.repo.full_name == github.repository`). fork PR은 계속 실행하지 않고
