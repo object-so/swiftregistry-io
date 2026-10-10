@@ -49,7 +49,7 @@
    C-1이 `main`에 들어가기 전에는 다른 브랜치를 푸시하지 않는다.
 2. **PR 하나에 검증 가능한 변화 하나.** control-plane 파일(§7)을 건드리는 변경은 코드 PR과 섞지 않는다.
 3. **머지**: `gh pr merge <번호> --merge --delete-branch`. 게이트는 `object-harness:pr-gate` 판정
-   (체크 실패 0·진행 0, Codex가 남긴 미해결 스레드 0, Codex가 읽은 커밋이 현재 head, 지적 0건. 게이트 조건이 아닌 봇의 스레드는 세지 않는다).
+   (**`ci-success` 체크가 존재하고 success**, 체크 실패 0·진행 0, Codex가 남긴 미해결 스레드 0, Codex가 읽은 커밋이 현재 head, 지적 0건. 게이트 조건이 아닌 봇의 스레드는 세지 않는다).
    브랜치 보호가 없으므로 이 판정이 유일한 방어선이다. `--admin` 우회를 쓰지 않는다.
    **G-2가 머지되기 전에는 `AGENTS.md`의 현재 게이트 서술도 유효하다**: Codex가 현재 head에 묶인 판정을 남기지
    않는 경우에는 그 문서의 규칙(직전 리뷰 + 안정화 대기)으로 판정한다. 두 서술이 어긋나 보이면 이 예외를 적용하고
@@ -154,6 +154,11 @@
   `pnpm-lock.yaml`, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**` 등)가 참이면 `lint`와 의존성 코드를 실행하는 job(`server`·`web`·`mcp`·`docker-build`)이 `ubuntu-latest`에서 돈다.
   이 판정을 내리는 `changes` job은 **항상** `ubuntu-latest`에서 돈다 — 판정 전에 PR이 바꾼 action을 self-hosted에서
   실행하지 않기 위해서다.
+  **이 배치는 같은 저장소의 PR 작성자를 신뢰한다는 전제 위에 있다**: `pull_request` 실행은 PR 쪽 워크플로를 쓰므로,
+  `ci.yml`을 고치는 PR은 `deps` 필터나 `runs-on:` 식 자체를 바꿀 수 있다. 워크플로 안에서는 이것을 막을 수 없다(막으려면
+  브랜치 보호와 PR이 바꿀 수 없는 곳의 분류기, 또는 ephemeral 러너가 필요하다 — 이 계획의 범위 밖이고 #311에 남긴다).
+  그래서 `ci.yml`을 고치는 PR은 control-plane PR로서 리뷰에서 `runs-on:`과 `deps` 필터가 약해지지 않았는지 반드시 본다.
+  쓰기 권한이 있는 협업자는 소유자 한 명이고 fork PR은 실행하지 않는다. Dependabot의 action 갱신은 버전 참조만 바꾼다.
   남는 위험: 의존성이 머지된 뒤 그 파일을 건드리지 않는 이후의 실행은 self-hosted에서 그 코드를 실행한다.
   그 방어는 머지 게이트다. F11에서 `mcp` 패키지가 생겨도 이 조건이 유지되어야 한다.
 - 모든 job의 `if:`에서 `&& github.event.pull_request.user.login != 'dependabot[bot]'`를 뺀다.
@@ -264,7 +269,7 @@ control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전�
 조건 자체**는 본문에 남기고, 폴링·재요청 같은 절차의 세부만 스킬로 넘긴다.
 
 - 작업 흐름: `object-harness:research-plan` → `sdlc`(`intent/<슬러그>/`) → `autopilot` → `/goal`.
-- 머지 게이트 조건을 한 문단으로 적는다: 체크 실패 0·진행 0, Codex가 남긴 미해결 리뷰 스레드 0(다른 봇의 스레드는 세지 않는다), Codex가 읽은 커밋이 현재 head,
+- 머지 게이트 조건을 한 문단으로 적는다: **`ci-success` 체크가 존재하고 success**(브랜치 보호가 없으므로, 이 체크를 지우거나 이름을 바꾸거나 건너뛰게 만든 PR이 «실패 0·진행 0»으로 통과하지 못하게 한다), 체크 실패 0·진행 0, Codex가 남긴 미해결 리뷰 스레드 0(다른 봇의 스레드는 세지 않는다), Codex가 읽은 커밋이 현재 head,
   지적 0건. 판정 절차와 명령 형식은 `object-harness:pr-gate`를 따른다. 머지 방식은 `--merge` 고정.
 - 원장은 `.agent/progress.md`(git-ignored). 옛 `.agents/`는 읽기 전용 기록으로 남긴다.
 - 작업 선택 규칙: «가장 낮은 번호의 열린 페이즈»가 아니라 **진행 중인 계획(`intent/<슬러그>/plan.md`)의 체크리스트
