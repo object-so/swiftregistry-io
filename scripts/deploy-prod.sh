@@ -178,7 +178,7 @@ case "$owner_uid" in
 esac
 
 # 템플릿 자리표시자가 남아 있으면 배포를 막는다 — 빈 시크릿으로 뜨는 것보다 낫다.
-if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET)=$' "$PROD_ENV_FILE"; then
+if grep -Eq '^(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER)=$' "$PROD_ENV_FILE"; then
 	die "$PROD_ENV_FILE 에 값이 비어 있는 시크릿이 있다. 전부 생성해 채울 것"
 fi
 
@@ -343,6 +343,7 @@ run_compose() {
 		HOME="$_home" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
 		SECRETS_DIR="$SECRETS_DIR" \
+		SECRETS_REV="${SECRETS_REV:-}" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
 		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
@@ -457,10 +458,34 @@ case "$cmd" in
 		# 디렉터리는 0700 으로 만든다 — 파일 자체는 컨테이너의 비root 사용자가 읽도록 0444 이므로
 		# 호스트에서의 보호는 이 디렉터리 권한이 맡는다.
 		log "시크릿 파일 갱신 ($SECRETS_DIR)"
-		mkdir -p "$SECRETS_DIR" || die "시크릿 디렉터리를 만들 수 없다: $SECRETS_DIR"
+		# 🔴 **만드는 순간부터 0700 이어야 한다**(만든 뒤 chmod 하면 그 사이에 열려 있다).
+		# 심볼릭 링크면 거부한다 — 링크가 가리키는 엉뚱한 곳에 시크릿을 쓰게 된다.
+		[ ! -L "$SECRETS_DIR" ] || die "시크릿 디렉터리가 심볼릭 링크다: $SECRETS_DIR"
+		( umask 077 && mkdir -p "$SECRETS_DIR" ) || die "시크릿 디렉터리를 만들 수 없다: $SECRETS_DIR"
 		chmod 0700 "$SECRETS_DIR" || die "시크릿 디렉터리 권한을 0700 으로 바꿀 수 없다: $SECRETS_DIR"
+		# 이미 있던 디렉터리라면 소유자를 확인한다 — 다른 계정 소유면 그 계정이 권한을 되돌릴 수 있다.
+		_sd_uid="$(stat -c '%u' "$SECRETS_DIR" 2>/dev/null || stat -f '%u' "$SECRETS_DIR" 2>/dev/null || true)"
+		case "$_sd_uid" in
+			0 | "$(id -u)") ;;
+			*) die "시크릿 디렉터리 소유자(uid=${_sd_uid:-알 수 없음})가 root 도 실행 사용자도 아니다: $SECRETS_DIR" ;;
+		esac
 		run_compose run --rm --no-deps secrets-init \
 			|| die "시크릿 파일 생성 실패 — 스택을 건드리지 않고 중단했다. $PROD_ENV_FILE 에 필요한 값이 모두 있는지 확인할 것"
+
+		# 🔴 **시크릿이 바뀌면 컨테이너가 다시 만들어져야 한다.** 파일 내용은 컨테이너 설정이 아니라서,
+		# 값만 바꾸고 `up` 하면 compose 는 «바뀐 것이 없다»고 보고 옛 값을 읽은 프로세스를 그대로 둔다 —
+		# 회전했다고 믿는데 적용되지 않은 상태다. 시크릿 파일 전체의 지문을 environment 에 실어
+		# 값이 바뀌면 설정이 달라지게 한다. 지문은 7개 파일을 이어 붙인 SHA-256 이라 되돌릴 수 없다.
+		# 읽지 못하면 빈 지문으로 넘어가지 않고 멈춘다.
+		_rev=""
+		for _f in database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper; do
+			[ -r "$SECRETS_DIR/$_f" ] || die "시크릿 파일을 읽을 수 없다: $SECRETS_DIR/$_f"
+		done
+		_rev="$(cd "$SECRETS_DIR" && cat database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper \
+			| { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
+		[ "${#_rev}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
+		SECRETS_REV="$_rev"
+		unset _rev _f _sd_uid
 
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
