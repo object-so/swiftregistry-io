@@ -483,6 +483,9 @@ Semantic Versioning. 페이즈 빌드 동안에는 1.0 이전(`0.x`)입니다. �
 # CHANGELOG.md를 갱신하고(Keep a Changelog) 브랜치에서 커밋 → PR → 머지한 뒤, main에서 태그를 만들어 푸시한다.
 # GitHub Release는 릴리스 워크플로(.github/workflows/release.yml)가 태그 push를 받아 만든다.
 git switch main && git pull --ff-only
+# 🔴 태그를 푸시하기 전에 **이 커밋의 main CI 가 성공했는지** 확인한다. 릴리스 워크플로는 SemVer·main 포함 여부·
+#    changelog 만 검사하므로, CI 가 진행 중이거나 실패한 커밋에도 릴리스를 만들어 버린다. success 가 아니면 멈춘다.
+gh run list --branch main --workflow CI --commit "$(git rev-parse HEAD)" --json conclusion --jq '.[0].conclusion'   # → success
 git tag v0.X.0 && git push origin v0.X.0
 # 프리릴리스는 SemVer 프리릴리스 표기(v0.X.0-rc.1 등)를 쓰면 워크플로가 prerelease로 표시한다.
 ```
