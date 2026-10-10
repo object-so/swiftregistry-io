@@ -334,7 +334,7 @@ jobs:
     # 이미지에서 돌린다. 태그는 web/pnpm-lock.yaml의 @playwright/test 버전과 맞춘다 — 어긋나도
     # 컨테이너 안에서는 root라 `e2e:install`이 맞는 브라우저를 내려받으므로 느려질 뿐 깨지지 않는다.
     container:
-      image: mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48
+      image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
       options: --ipc=host
     defaults:
       run:
