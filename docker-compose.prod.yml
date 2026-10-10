@@ -137,8 +137,9 @@ services:
       POSTGRES_USER: "${POSTGRES_USER:?}"
       # 공식 이미지의 `*_FILE` 규약 — 비밀번호를 environment 에 싣지 않는다(#320).
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      # 시크릿 파일의 지문(호스트에만 있는 키를 섞은 SHA-256). 시크릿이 바뀌면 이 값이 달라져 컨테이너가 다시 만들어진다.
-      SECRETS_REV: "${SECRETS_REV:-}"
+      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
+      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
+      SECRETS_REV: "${SECRETS_REV_POSTGRES:-}"
       POSTGRES_DB: "${POSTGRES_DB:?}"
     secrets:
       - postgres_password
@@ -182,10 +183,11 @@ services:
     # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
     # 를 쓴다.
     #
-    # 🔴 MinIO 는 공개 배포를 중단했다(Docker Hub·quay 에서 더는 받을 수 없다). 조직의 GHCR 미러를
-    # **상류와 같은 다이제스트**로 참조한다. 이 호스트에는 그 다이제스트가 이미 있어 pull 없이 뜬다.
-    # 새 호스트에서는 GHCR 인증이 필요하다(비공개 패키지).
-    image: ghcr.io/object-so/swiftregistry-io/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    # 🔴 MinIO 는 공개 배포를 중단했다(Docker Hub·quay 에서 더는 받을 수 없다). 이 참조는 **호스트에
+    # 이미 있는 이미지**로만 뜬다 — 새 호스트에서는 받을 수 없다. 조직의 GHCR 미러
+    # (`ghcr.io/object-so/swiftregistry-io/minio`)로 바꾸는 일은 별도 PR 로 한다: 미러에 게시된
+    # 다이제스트는 상류와 다르고(단일 플랫폼 매니페스트), 호스트가 그것을 받으려면 GHCR 인증이 필요하다.
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     # 🔴 루트 자격증명을 environment 가 아니라 **파일에서** 읽는다(#320). 이 이미지의 진입점 스크립트에는
     # `*_FILE` 처리가 없다(인자를 `minio` 로 넘겨 exec 할 뿐이다). 그래서 여기서 읽어 넘긴다.
     # 셸 안에서 export 한 값은 `docker inspect` 의 Config.Env 에 나타나지 않는다.
@@ -201,8 +203,9 @@ services:
       - minio
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      # 시크릿 파일의 지문(호스트에만 있는 키를 섞은 SHA-256). 시크릿이 바뀌면 이 값이 달라져 컨테이너가 다시 만들어진다.
-      SECRETS_REV: "${SECRETS_REV:-}"
+      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
+      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
+      SECRETS_REV: "${SECRETS_REV_MINIO:-}"
     # 🔴 루트 자격증명은 **부트스트랩 전용**이며 앱에 주지 않는다. 이 값을 그대로 API에 주면
     # API 컨테이너가 뚫렸을 때 MinIO **슈퍼유저**를 넘겨주는 셈이라, 불변이어야 할 패키지
     # 아티팩트를 삭제·교체할 수 있고 무관한 static 버킷까지 열린다.
@@ -219,7 +222,7 @@ services:
     # 위와 같은 이유. `mc` 는 부트스트랩에서 **정책과 서비스 계정을 만드는** 클라이언트라,
     # 버전이 바뀌면 명령 문법·기본 동작이 달라져 정책이 조용히 안 붙을 수 있다.
     # (이 이미지에 `sed`·`awk`·`grep` 이 없다는 전제로 엔트리포인트를 짰다 — 그 전제도 버전에 묶인다.)
-    image: ghcr.io/object-so/swiftregistry-io/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+    image: minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
     depends_on:
       minio:
         condition: service_started
@@ -229,8 +232,9 @@ services:
       - s3_access_key_id
       - s3_secret_access_key
     environment:
-      # 시크릿 파일의 지문(호스트에만 있는 키를 섞은 SHA-256). 시크릿이 바뀌면 이 값이 달라져 컨테이너가 다시 만들어진다.
-      SECRETS_REV: "${SECRETS_REV:-}"
+      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
+      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
+      SECRETS_REV: "${SECRETS_REV_MINIO_INIT:-}"
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
       S3_BUCKET_STATIC: ${S3_BUCKET_STATIC:-swiftregistry-web}
     entrypoint:
@@ -522,8 +526,9 @@ services:
     environment:
       SWIFTREGISTRY_ENV: production
       DATABASE_URL_FILE: /run/secrets/database_url
-      # 시크릿 파일의 지문(호스트에만 있는 키를 섞은 SHA-256). 시크릿이 바뀌면 이 값이 달라져 컨테이너가 다시 만들어진다.
-      SECRETS_REV: "${SECRETS_REV:-}"
+      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
+      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
+      SECRETS_REV: "${SECRETS_REV_SERVER:-}"
       S3_ENDPOINT: http://minio:9000
       S3_FORCE_PATH_STYLE: "true"
       S3_REGION: ${S3_REGION:-ap-northeast-2}
@@ -553,8 +558,9 @@ services:
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: "8080"
       DATABASE_URL_FILE: /run/secrets/database_url
-      # 시크릿 파일의 지문(호스트에만 있는 키를 섞은 SHA-256). 시크릿이 바뀌면 이 값이 달라져 컨테이너가 다시 만들어진다.
-      SECRETS_REV: "${SECRETS_REV:-}"
+      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
+      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
+      SECRETS_REV: "${SECRETS_REV_SERVER:-}"
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_FORCE_PATH_STYLE: "true"
@@ -604,8 +610,9 @@ services:
     environment:
       SWIFTREGISTRY_ENV: production
       DATABASE_URL_FILE: /run/secrets/database_url
-      # 시크릿 파일의 지문(호스트에만 있는 키를 섞은 SHA-256). 시크릿이 바뀌면 이 값이 달라져 컨테이너가 다시 만들어진다.
-      SECRETS_REV: "${SECRETS_REV:-}"
+      # 이 서비스가 읽는 시크릿 파일들의 지문(호스트에만 있는 키를 섞은 SHA-256). 그 값이 바뀔 때만 이 컨테이너가
+      # 다시 만들어진다 — 무관한 시크릿의 회전이 데이터 저장소를 재시작시키지 않는다.
+      SECRETS_REV: "${SECRETS_REV_WORKER:-}"
       REDIS_URL: redis://redis:6379
     secrets:
       - database_url

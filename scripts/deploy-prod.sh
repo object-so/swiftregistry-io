@@ -343,7 +343,11 @@ run_compose() {
 		HOME="$_home" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
 		SECRETS_DIR="$SECRETS_DIR" \
-		SECRETS_REV="${SECRETS_REV:-}" \
+		SECRETS_REV_POSTGRES="${SECRETS_REV_POSTGRES:-}" \
+		SECRETS_REV_MINIO="${SECRETS_REV_MINIO:-}" \
+		SECRETS_REV_MINIO_INIT="${SECRETS_REV_MINIO_INIT:-}" \
+		SECRETS_REV_SERVER="${SECRETS_REV_SERVER:-}" \
+		SECRETS_REV_WORKER="${SECRETS_REV_WORKER:-}" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
 		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
@@ -499,15 +503,23 @@ case "$cmd" in
 		fi
 		chmod 0600 "$_rk" || die "지문 키 권한을 0600 으로 바꿀 수 없다: $_rk"
 		[ "$(wc -c < "$_rk" | tr -d ' ')" -ge 64 ] || die "지문 키가 손상됐다(64자 미만): $_rk — 지우고 다시 실행할 것"
-		_rev=""
 		for _f in database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper; do
 			[ -r "$SECRETS_DIR/$_f" ] || die "시크릿 파일을 읽을 수 없다: $SECRETS_DIR/$_f"
 		done
-		_rev="$(cd "$SECRETS_DIR" && cat .rev_key database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper \
-			| { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
-		[ "${#_rev}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
-		SECRETS_REV="$_rev"
-		unset _rev _f _sd_uid _rk
+		# 🔴 **서비스마다 따로 계산한다.** 지문 하나를 모든 서비스에 실으면 pepper 하나를 회전해도
+		# postgres·minio 까지 재시작되어 DB 연결과 아티팩트 트래픽이 끊긴다. 각 서비스가 실제로
+		# 읽는 파일만 넣는다(docker-compose.prod.yml 의 `secrets:` 목록과 같아야 한다).
+		secrets_rev() {
+			_out="$(cd "$SECRETS_DIR" && cat .rev_key "$@" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
+			[ "${#_out}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
+			printf '%s' "$_out"
+		}
+		SECRETS_REV_POSTGRES="$(secrets_rev postgres_password)" || exit 1
+		SECRETS_REV_MINIO="$(secrets_rev minio_root_user minio_root_password)" || exit 1
+		SECRETS_REV_MINIO_INIT="$(secrets_rev minio_root_user minio_root_password s3_access_key_id s3_secret_access_key)" || exit 1
+		SECRETS_REV_SERVER="$(secrets_rev database_url s3_access_key_id s3_secret_access_key token_hash_pepper)" || exit 1
+		SECRETS_REV_WORKER="$(secrets_rev database_url)" || exit 1
+		unset _f _sd_uid _rk _out
 
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
