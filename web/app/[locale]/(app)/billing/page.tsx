@@ -36,9 +36,18 @@ export default async function BillingPage({
       </h1>
       <p className="mt-2 text-sm text-ink-2">{t.billing.sub}</p>
 
-      <Card className="mt-6">
-        <p className="text-xs font-medium text-ink-2">{t.billing.plan}</p>
-        <p className="mt-1 text-lg font-bold text-ink">{t.billing.cloudFree}</p>
+      <Card className="mt-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-ink-2">{t.billing.plan}</p>
+          <p className="mt-1 text-lg font-bold text-ink">{t.billing.cloudFree}</p>
+        </div>
+        {/* 영업 문의 페이지로 보낸다. 예전의 저장소 이슈 링크는 비공개 저장소라 404였다. */}
+        <Link
+          href={`/${locale}/contact-sales`}
+          className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+        >
+          {t.billing.upgrade}
+        </Link>
       </Card>
 
       <p className="mt-4 rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2">

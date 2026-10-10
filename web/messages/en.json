@@ -110,7 +110,8 @@
           "SSO & fine-grained permissions",
           "SLA & dedicated support",
           "Compliance reporting"
-        ]
+        ],
+        "cta": "Contact us"
       },
       {
         "name": "Enterprise Server",
@@ -122,7 +123,8 @@
           "JFrog Artifactory integration (roadmap)",
           "Mirroring (roadmap)",
           "Dedicated support"
-        ]
+        ],
+        "cta": "Contact us"
       }
     ]
   },
@@ -482,6 +484,7 @@
     "plan": "Plan",
     "cloudFree": "Cloud (public beta)",
     "usage": "Usage",
+    "upgrade": "Contact sales",
     "placeholder": "Billing is coming soon — it's free during the public beta.",
     "viewStatus": "View system status"
   },
