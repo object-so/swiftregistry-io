@@ -290,6 +290,17 @@ flowchart TD
 ```
 
 ### 1. Pick up work
+- 🔴 **진행 중인 계획이 있으면 그 계획의 체크리스트 순서가 먼저입니다.** `intent/<슬러그>/plan.md`가 있고 그
+  체크리스트에 끝나지 않은 항목이 있으면, 아래의 «번호가 가장 낮은 열린 페이즈» 규칙 대신 **체크리스트의 첫
+  미완료 항목**을 고릅니다. 계획의 순서는 페이즈 번호순이 아닐 수 있습니다(현재 계획
+  `intent/org-transfer-and-backlog/plan.md`는 CI 복구 → 보안 갱신 → 백업 → 8 → 9 → 10 → 11 → 14 → 15 → 웹
+  백로그 → 12 순입니다). 어디까지 했는지는 트래킹 이슈의 «현재 상태»와 머지된 PR로 판정합니다.
+  **«사용자 조치 대기»로 기록된 항목과, 계획이 스스로 미뤄도 된다고 적은 항목(«자료 수집 중», «진행 중인 묶음의
+  종료 대기»처럼 계획의 그 항목에 명시된 상태)은 건너뜁니다**: 계획의 대기 목록이나 트래킹 이슈에 «무엇이 필요한지»와 함께
+  적혀 있는 항목은 미완료여도 막힌 것으로 보고, 그다음의 실행할 수 있는 항목을 고릅니다. 대기 항목은 필요한 입력이
+  왔는지만 확인하고, 왔으면 그 항목으로 돌아갑니다. **남은 미완료 항목이 전부 대기 항목이면 그 계획은 끝난 것으로
+  봅니다**(계획의 마무리 항목이 체크되어 있거나 트래킹 이슈에 «계획 종료, 대기 항목만 남음»이 적혀 있는 경우). 이때는
+  아래의 일반 규칙(트래킹 이슈와 현재 마일스톤)으로 돌아가 다음 작업을 고릅니다.
 - 고정된 **트래킹 이슈**와 **현재 마일스톤**(번호가 가장 낮은 열린 `phase:*`)을 읽습니다. 막히지
   않은 다음 task 이슈를 고릅니다. 코멘트를 달아 자신에게 할당하거나 in-progress 로 표시합니다.
   `blocked-by` 링크를 존중하세요.
@@ -380,6 +391,10 @@ flowchart TD
   **GitHub Release**를 만듭니다([Releases](#releases) 참고).
 
 ### 8. 정기 폴러 (2-Cron) — 세션 간 자율 유지
+
+> **임시 안내(2026-10-10)**: `intent/org-transfer-and-backlog/plan.md`가 진행 중인 동안에는 이 절의 Cron(RETRY·PR_GATE)과
+> `.agents/` 원장을 **쓰지 않습니다**. `object-harness`의 `autopilot`(워치독)·`pr-gate`와 `.agent/progress.md`를 씁니다.
+> 이 절은 그 계획의 G-2에서 새 작업 방식으로 교체됩니다.
 
 턴이 끊기는 경우(rate limit·컨텍스트 한도·세션 종료)를 대비해, 자율 루프 진입 시 두 개의
 Cron을 자기 프로비저닝합니다(재사용 워크플로 문서 §6 기반, 이 프로젝트에서 실제 운용 중):
@@ -991,9 +1006,14 @@ Dependabot(github-actions)이 갱신 PR을 열지만, 워크플로의 컨테이�
 Semantic Versioning. 페이즈 빌드 동안에는 1.0 이전(`0.x`)입니다. 의미 있는 경계(대략 페이즈
 종료 또는 출시 가능한 증분)에서 태깅합니다:
 ```bash
-# update CHANGELOG.md (Keep a Changelog), commit on a branch, PR, merge, then:
-gh release create v0.X.0 --target main --title "v0.X.0 — <phase>" --notes-file <notes>
+# CHANGELOG.md를 갱신하고(Keep a Changelog) 브랜치에서 커밋 → PR → 머지한 뒤, main에서 태그를 만들어 푸시한다.
+# GitHub Release는 릴리스 워크플로(.github/workflows/release.yml)가 태그 push를 받아 만든다.
+git switch main && git pull --ff-only
+git tag v0.X.0 && git push origin v0.X.0
+# 프리릴리스는 SemVer 프리릴리스 표기(v0.X.0-rc.1 등)를 쓰면 워크플로가 prerelease로 표시한다.
 ```
+`gh release create`로 직접 만들지 않습니다 — 그러면 릴리스 워크플로의 검증(SemVer, 태그가 `main`에 포함되는지,
+changelog 절 추출)을 건너뜁니다.
 `CHANGELOG.md`(Unreleased → versioned)를 정본으로 유지하세요. 릴리스 노트는 여기와 병합된 PR
 제목에서 파생됩니다.
 
