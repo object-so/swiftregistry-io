@@ -133,8 +133,11 @@ services:
     image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
     environment:
       POSTGRES_USER: "${POSTGRES_USER:?}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}"
+      # 공식 이미지의 `*_FILE` 규약 — 비밀번호를 environment 에 싣지 않는다(#320).
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       POSTGRES_DB: "${POSTGRES_DB:?}"
+    secrets:
+      - postgres_password
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -174,14 +177,31 @@ services:
     # 고정**된다. 이 저장소는 실제로 그렇게 arm64 다이제스트를 박아 amd64 호스트에서 배포가
     # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
     # 를 쓴다.
-    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    #
+    # 🔴 MinIO 는 공개 배포를 중단했다(Docker Hub·quay 에서 더는 받을 수 없다). 조직의 GHCR 미러를
+    # **상류와 같은 다이제스트**로 참조한다. 이 호스트에는 그 다이제스트가 이미 있어 pull 없이 뜬다.
+    # 새 호스트에서는 GHCR 인증이 필요하다(비공개 패키지).
+    image: ghcr.io/object-so/swiftregistry-io/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    # 🔴 루트 자격증명을 environment 가 아니라 **파일에서** 읽는다(#320). 이 이미지의 진입점 스크립트에는
+    # `*_FILE` 처리가 없다(인자를 `minio` 로 넘겨 exec 할 뿐이다). 그래서 여기서 읽어 넘긴다.
+    # 셸 안에서 export 한 값은 `docker inspect` 의 Config.Env 에 나타나지 않는다.
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        MINIO_ROOT_USER="$$(cat /run/secrets/minio_root_user)"
+        MINIO_ROOT_PASSWORD="$$(cat /run/secrets/minio_root_password)"
+        [ -n "$$MINIO_ROOT_USER" ] && [ -n "$$MINIO_ROOT_PASSWORD" ] || { echo "MinIO 루트 자격증명 파일이 비어 있다"; exit 1; }
+        export MINIO_ROOT_USER MINIO_ROOT_PASSWORD
+        exec minio "$$@"
+      - minio
     command: ["server", "/data", "--console-address", ":9001"]
     # 🔴 루트 자격증명은 **부트스트랩 전용**이며 앱에 주지 않는다. 이 값을 그대로 API에 주면
     # API 컨테이너가 뚫렸을 때 MinIO **슈퍼유저**를 넘겨주는 셈이라, 불변이어야 할 패키지
     # 아티팩트를 삭제·교체할 수 있고 무관한 static 버킷까지 열린다.
-    environment:
-      MINIO_ROOT_USER: "${MINIO_ROOT_USER:?MINIO_ROOT_USER 필요 — 부트스트랩 전용, API 자격증명과 달라야 한다}"
-      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD 필요 — 부트스트랩 전용}"
+    secrets:
+      - minio_root_user
+      - minio_root_password
     volumes:
       - miniodata:/data
     logging: *default-logging
@@ -192,15 +212,16 @@ services:
     # 위와 같은 이유. `mc` 는 부트스트랩에서 **정책과 서비스 계정을 만드는** 클라이언트라,
     # 버전이 바뀌면 명령 문법·기본 동작이 달라져 정책이 조용히 안 붙을 수 있다.
     # (이 이미지에 `sed`·`awk`·`grep` 이 없다는 전제로 엔트리포인트를 짰다 — 그 전제도 버전에 묶인다.)
-    image: minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+    image: ghcr.io/object-so/swiftregistry-io/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
     depends_on:
       minio:
         condition: service_started
+    secrets:
+      - minio_root_user
+      - minio_root_password
+      - s3_access_key_id
+      - s3_secret_access_key
     environment:
-      MINIO_ROOT_USER: "${MINIO_ROOT_USER:?}"
-      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?}"
-      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
-      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
       S3_BUCKET_STATIC: ${S3_BUCKET_STATIC:-swiftregistry-web}
     entrypoint:
@@ -208,6 +229,14 @@ services:
       - -c
       - |
         set -e
+        # 🔴 자격증명은 environment 가 아니라 파일에서 읽는다(#320). 아래 스크립트는 변수 이름을
+        # 그대로 쓰므로 여기서 한 번만 채운다. 비어 있으면 아무것도 건드리기 전에 멈춘다.
+        MINIO_ROOT_USER="$$(cat /run/secrets/minio_root_user)"
+        MINIO_ROOT_PASSWORD="$$(cat /run/secrets/minio_root_password)"
+        S3_ACCESS_KEY_ID="$$(cat /run/secrets/s3_access_key_id)"
+        S3_SECRET_ACCESS_KEY="$$(cat /run/secrets/s3_secret_access_key)"
+        [ -n "$$MINIO_ROOT_USER" ] && [ -n "$$MINIO_ROOT_PASSWORD" ] && [ -n "$$S3_ACCESS_KEY_ID" ] && [ -n "$$S3_SECRET_ACCESS_KEY" ] \
+          || { echo "🔴 시크릿 파일이 비어 있다 — MinIO 에는 아직 아무것도 하지 않았다"; exit 1; }
         i=0
         until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do
           i=$$((i+1)); [ $$i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
@@ -417,6 +446,58 @@ services:
     logging: *default-logging
     restart: "no"
 
+  # ── 시크릿 파일 생성(도구 서비스) ───────────────────────────────────────────
+  # 🔴 **`up` 으로는 뜨지 않는다**(`profiles: tools`). `deploy-prod.sh` 가 기동 전에
+  # `run --rm --no-deps secrets-init` 으로 한 번 돌려, 환경 파일의 값을 `${SECRETS_DIR}` 의 파일로
+  # 옮긴다. 이후 장기 실행 컨테이너는 그 파일을 `/run/secrets/*` 로 읽기 전용 마운트해서 쓴다.
+  #
+  # 왜 호스트 스크립트가 직접 쓰지 않는가: 그러려면 dotenv 파서를 하나 더 만들어야 하고, 그 파서가
+  # compose 의 보간(따옴표·이스케이프·기본값)과 한 글자라도 다르게 읽으면 **다른 비밀번호로 기동**한다.
+  # compose 가 읽은 값을 compose 가 넘겨주게 하면 해석이 한 군데다.
+  #
+  # 이 컨테이너의 environment 에는 시크릿이 실린다 — 수 초간 존재하고 `--rm` 으로 사라진다.
+  # 상시 떠 있는 컨테이너의 `docker inspect` 에서 평문을 없애는 것이 목적이다(#320). Docker 소켓을
+  # 쥔 사용자가 컨테이너 안의 파일을 읽는 것까지는 막지 못한다 — 그 경계는 배포 토폴로지다(헤더 참고).
+  secrets-init:
+    profiles: ["tools"]
+    # 이미 쓰고 있는 이미지를 재사용한다(sh·printf·chmod·mv 만 필요하다).
+    image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+    user: "0:0"
+    network_mode: none
+    environment:
+      S_POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}"
+      S_MINIO_ROOT_USER: "${MINIO_ROOT_USER:?MINIO_ROOT_USER 필요 — 부트스트랩 전용, API 자격증명과 달라야 한다}"
+      S_MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD 필요 — 부트스트랩 전용}"
+      S_S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
+      S_S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
+      S_TOKEN_HASH_PEPPER: "${TOKEN_HASH_PEPPER:?TOKEN_HASH_PEPPER 필요 — 운영 필수, 분실 시 전 토큰 무효}"
+      S_DATABASE_URL: postgres://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+    volumes:
+      - "${SECRETS_DIR:?SECRETS_DIR 필요 — deploy-prod.sh 가 넘긴다}:/out"
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        # 임시 파일에 쓰고 mv 로 바꿔 끼운다 — 쓰다 만 파일을 다른 컨테이너가 읽지 않게 한다.
+        # 🔴 파일은 0444 다: 서버 이미지는 비root(`app`)로 돌므로 소유자 전용이면 읽지 못한다.
+        # 호스트에서의 보호는 **디렉터리(0700)** 가 맡는다 — 컨테이너에는 파일만 마운트된다.
+        put() {
+          [ -n "$$2" ] || { echo "🔴 $$1 값이 비어 있다"; exit 1; }
+          printf '%s' "$$2" > "/out/.$$1.tmp"
+          chmod 0444 "/out/.$$1.tmp"
+          mv -f "/out/.$$1.tmp" "/out/$$1"
+        }
+        put postgres_password "$$S_POSTGRES_PASSWORD"
+        put minio_root_user "$$S_MINIO_ROOT_USER"
+        put minio_root_password "$$S_MINIO_ROOT_PASSWORD"
+        put s3_access_key_id "$$S_S3_ACCESS_KEY_ID"
+        put s3_secret_access_key "$$S_S3_SECRET_ACCESS_KEY"
+        put token_hash_pepper "$$S_TOKEN_HASH_PEPPER"
+        put database_url "$$S_DATABASE_URL"
+        echo "시크릿 파일 7개를 갱신했다"
+    logging: *default-logging
+    restart: "no"
+
   # ── 애플리케이션 ────────────────────────────────────────────────────────────
   migrate:
     image: swiftregistry-server:prod
@@ -431,16 +512,19 @@ services:
     # 영원히 충족되지 않아 스택 전체가 뜨지 않는다.
     environment:
       SWIFTREGISTRY_ENV: production
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL_FILE: /run/secrets/database_url
       S3_ENDPOINT: http://minio:9000
       S3_FORCE_PATH_STYLE: "true"
       S3_REGION: ${S3_REGION:-ap-northeast-2}
-      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
-      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
+      S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id
+      S3_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_access_key
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
-      TOKEN_HASH_PEPPER: "${TOKEN_HASH_PEPPER:?}"
-      JWT_SIGNING_SECRET: "${JWT_SIGNING_SECRET:?}"
-      SESSION_SECRET: "${SESSION_SECRET:?}"
+      TOKEN_HASH_PEPPER_FILE: /run/secrets/token_hash_pepper
+    secrets: &server-secrets
+      - database_url
+      - s3_access_key_id
+      - s3_secret_access_key
+      - token_hash_pepper
     depends_on:
       postgres:
         condition: service_healthy
@@ -457,19 +541,17 @@ services:
       SWIFTREGISTRY_ENV: production
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: "8080"
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL_FILE: /run/secrets/database_url
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_FORCE_PATH_STYLE: "true"
       S3_REGION: ${S3_REGION:-ap-northeast-2}
-      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?}"
-      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?}"
+      S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id
+      S3_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_access_key
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
       # 🔴 운영 필수. 미설정이면 DB 토큰 인증과 세션이 통째로 막힌다(SessionGuard가 이 값으로
       # 세션 쿠키도 해시한다). 분실·교체 시 발급된 전 토큰이 무효가 되므로 생성 즉시 백업할 것.
-      TOKEN_HASH_PEPPER: "${TOKEN_HASH_PEPPER:?TOKEN_HASH_PEPPER 필요 — 운영 필수, 분실 시 전 토큰 무효}"
-      JWT_SIGNING_SECRET: "${JWT_SIGNING_SECRET:?}"
-      SESSION_SECRET: "${SESSION_SECRET:?}"
+      TOKEN_HASH_PEPPER_FILE: /run/secrets/token_hash_pepper
       # 공개 오리진을 명시한다. 미설정 시 X-Forwarded-Proto에서 파생되는데, 프록시 구성이 바뀌면
       # releases/Location URL이 틀어져 SwiftPM 클라이언트의 후속 요청이 깨진다.
       REGISTRY_BASE_URL: https://${REGISTRY_HOST}
@@ -482,6 +564,7 @@ services:
       # 값이 있으면 그 토큰만으로 인증 없이 발행이 가능해진다.
       PUBLISH_TOKEN: ""
       PUBLISH_MAX_ARCHIVE_BYTES: ${PUBLISH_MAX_ARCHIVE_BYTES:-}
+    secrets: *server-secrets
     depends_on:
       postgres:
         condition: service_healthy
@@ -507,8 +590,10 @@ services:
     entrypoint: ["/app/RegistryWorker"]
     environment:
       SWIFTREGISTRY_ENV: production
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL_FILE: /run/secrets/database_url
       REDIS_URL: redis://redis:6379
+    secrets:
+      - database_url
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -563,6 +648,24 @@ services:
       retries: 20
     logging: *default-logging
     restart: unless-stopped
+
+# 시크릿 파일(#320). `deploy-prod.sh` 가 `SECRETS_DIR`(환경 파일 옆의 `secrets/`, 0700)을 넘기고,
+# 기동 전에 `secrets-init` 으로 내용을 채운다. 컨테이너에는 `/run/secrets/<이름>` 으로 읽기 전용 마운트된다.
+secrets:
+  postgres_password:
+    file: "${SECRETS_DIR:?}/postgres_password"
+  minio_root_user:
+    file: "${SECRETS_DIR:?}/minio_root_user"
+  minio_root_password:
+    file: "${SECRETS_DIR:?}/minio_root_password"
+  s3_access_key_id:
+    file: "${SECRETS_DIR:?}/s3_access_key_id"
+  s3_secret_access_key:
+    file: "${SECRETS_DIR:?}/s3_secret_access_key"
+  token_hash_pepper:
+    file: "${SECRETS_DIR:?}/token_hash_pepper"
+  database_url:
+    file: "${SECRETS_DIR:?}/database_url"
 
 volumes:
   pgdata:

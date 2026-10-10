@@ -120,6 +120,16 @@ case "$PROD_ENV_FILE" in
 	*) PROD_ENV_FILE="$(cd "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd)/$(basename "$PROD_ENV_FILE")" || true ;;
 esac
 
+# 시크릿 파일 디렉터리(#320). 환경 파일 **옆**에 둔다 — 같은 소유자·같은 보호 경계다.
+# compose 는 여기의 파일을 컨테이너에 `/run/secrets/*` 로 읽기 전용 마운트하고, `up` 이 기동 전에
+# `secrets-init` 으로 환경 파일의 값을 이 파일들로 옮긴다(docker-compose.prod.yml 참고).
+# 절대 경로여야 한다 — compose 는 상대 경로를 compose 파일 기준으로 풀어 저장소 안에 쓰게 된다.
+SECRETS_DIR="${SECRETS_DIR:-$(dirname "$PROD_ENV_FILE")/secrets}"
+case "$SECRETS_DIR" in
+	/*) ;;
+	*) die "SECRETS_DIR 은 절대 경로여야 한다: $SECRETS_DIR" ;;
+esac
+
 # 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
 # `docker compose -f` 는 절대경로를 받는데, 여기서 무조건 `REPO_ROOT` 를 앞에 붙이면
 # `/repo//tmp/prod.yml` 같은 없는 경로가 되어 compose 가 돌기도 전에 죽는다.
@@ -332,6 +342,7 @@ run_compose() {
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 		HOME="$_home" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
+		SECRETS_DIR="$SECRETS_DIR" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
 		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
@@ -382,8 +393,8 @@ case "$cmd" in
 		# `ACK_SHARED_DOCKER_DAEMON=0` 이나 `false` 도 **명시적 수용으로 읽혀** 러너 탐지를
 		# 통째로 건너뛴다 — 거부하려고 쓴 값이 승인으로 동작하는, 최악의 방향 오류다.
 		if [ "${ACK_SHARED_DOCKER_DAEMON:-}" != "1" ]; then
-			# 🔴 컨테이너만 보면 **시점 검사**에 그친다. `infra/docker/runner-start.sh` 는 러너를
-			# `docker stop` → `docker rm -f` → `docker run` 으로 재생성하므로, 그 창에 배포하면
+			# 🔴 컨테이너만 보면 **시점 검사**에 그친다. 컨테이너형 러너는 보통
+			# `docker stop` → `docker rm -f` → `docker run` 으로 재생성되므로, 그 창에 배포하면
 			# 컨테이너가 없어 통과하고 **직후 러너가 뜨는 순간 위험해진다** — 배포 시점의 우연한
 			# 타이밍이 보안 경계를 정하게 된다.
 			#
@@ -440,6 +451,16 @@ case "$cmd" in
 		run_compose run --rm --no-deps caddy \
 			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
 			|| die "Caddyfile 검증 실패 — 스택을 건드리지 않고 중단했다. 위 에러와 $PROD_ENV_FILE 의 Caddy 관련 값(ACME_CA 를 빈 값으로 두지 않았는지)을 확인할 것"
+
+		# 🔴 **시크릿 파일을 기동 전에 갱신한다**(#320). 장기 실행 컨테이너는 environment 가 아니라
+		# 이 파일들에서 시크릿을 읽는다. 환경 파일의 값을 바꿨으면 여기서 파일이 따라 바뀐다.
+		# 디렉터리는 0700 으로 만든다 — 파일 자체는 컨테이너의 비root 사용자가 읽도록 0444 이므로
+		# 호스트에서의 보호는 이 디렉터리 권한이 맡는다.
+		log "시크릿 파일 갱신 ($SECRETS_DIR)"
+		mkdir -p "$SECRETS_DIR" || die "시크릿 디렉터리를 만들 수 없다: $SECRETS_DIR"
+		chmod 0700 "$SECRETS_DIR" || die "시크릿 디렉터리 권한을 0700 으로 바꿀 수 없다: $SECRETS_DIR"
+		run_compose run --rm --no-deps secrets-init \
+			|| die "시크릿 파일 생성 실패 — 스택을 건드리지 않고 중단했다. $PROD_ENV_FILE 에 필요한 값이 모두 있는지 확인할 것"
 
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
@@ -564,7 +585,7 @@ case "$cmd" in
 		# 운영자 점검용으로 광고하면서 시크릿을 stdout(그리고 스크롤백·CI 로그)에 흘리면 안 되므로
 		# 시크릿류 키의 값을 마스킹한다. 원본이 필요하면 환경 파일을 직접 볼 것.
 		run_compose config | sed -E \
-			-e 's/^([[:space:]]*)(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET):.*/\1\2: "***REDACTED***"/' \
+			-e 's/^([[:space:]]*)(POSTGRES_PASSWORD|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|TOKEN_HASH_PEPPER|JWT_SIGNING_SECRET|SESSION_SECRET|S_[A-Z0-9_]+):.*/\1\2: "***REDACTED***"/' \
 			-e 's#(postgres://[^:]+:)[^@]+@#\1***REDACTED***@#g'
 		;;
 	pull)
