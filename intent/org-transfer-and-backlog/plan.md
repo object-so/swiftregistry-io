@@ -203,6 +203,7 @@ gh api --paginate --slurp 'repos/object-so/swiftregistry-io/dependabot/alerts?st
 목표가 끝날 때 아래가 남아 있으면 원장 `waiting`과 해당 이슈에 적혀 있어야 합니다.
 
 - PR #327의 머지 승인(G-1) — 게이트를 통과했는데 승인이 없으면 #327이 열린 채 남고, 그 위에 서는 G-2~G-6(#309·#311·#302, 이전·복구 묶음의 프리릴리스)도 함께 대기한다. 그동안 B 이후의 항목은 진행하고, 릴리스 번호는 «승인 지점» 절의 규칙대로 발생 순서로 매긴다
+- 메일 발송 자격 증명(#235) — 없으면 비밀번호 재설정·이메일 인증 흐름을 프로덕션에서 «준비 중»으로 닫아 두고 #235와 상위 #223이 열린 채 남는다
 - 법무 문구(#237의 `legal` 하위 이슈) — 그 하위 이슈, #237, 상위 이슈 #223이 열린 채 남는다
 - TossPayments 테스트 키와 가격 정책(#106, #107, #283, #235의 `checkout`)
 - 메일 발송 자격 증명(#235의 실제 발송, #289의 초대 메일)
@@ -255,7 +256,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [x] C-1 라벨 전환 PR 머지 — `server`·`web` job이 X64 러너에서 success, Codex 자동 리뷰 도착 확인
 - [ ] C-2b action SHA·이미지 다이제스트 고정과 `ci-verify` 이미지 정리 PR 머지
 - [ ] C-1b CI를 프로덕션 호스트가 아닌 러너에 배정하는 PR 머지 — (1) 실행 결과에서 CI 각 job의 `runner_name`이 프로덕션 호스트가 아님, (2) `release.yml`을 파싱해 릴리스 job의 `runs-on`이 self-hosted 라벨이 아니라 `ubuntu-latest`임, (3) `ci.yml`의 모든 job이 `pr-ci` 라벨을 가짐을 확인. 릴리스 job의 실제 실행은 G-6에서 확인
-- [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, `runs-on:`이 spec §4.3대로임을 파싱으로 확인(`changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «Dependabot PR이거나 `deps`가 참이면 `ubuntu-latest`»인 식, `ci-success`는 C-2 시점에는 «Dependabot PR이면 `ubuntu-latest`»인 식이고 C-3에서 나머지와 같은 식으로 맞춘다. 고정 self-hosted 라벨인 job이 없어야 한다. 머지 뒤 첫 Dependabot 실행의 `runner_name`으로 다시 확인), fork 가드가 유지됨을 diff로 확인, #312 닫기
+- [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, `runs-on:`이 spec §4.3대로이고 `deps`를 읽는 job이 모두 `needs: changes`를 선언함을 파싱으로 확인(`changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «Dependabot PR이거나 `deps`가 참이면 `ubuntu-latest`»인 식, `ci-success`는 C-2 시점에는 «Dependabot PR이면 `ubuntu-latest`»인 식이고 C-3에서 나머지와 같은 식으로 맞춘다. 고정 self-hosted 라벨인 job이 없어야 한다. 머지 뒤 첫 Dependabot 실행의 `runner_name`으로 다시 확인), fork 가드가 유지됨을 diff로 확인, #312 닫기
 - [ ] C-3 옛 러너 자산 삭제 PR 머지(`ci-success`의 `runs-on:`을 «Dependabot이거나 `deps`가 참이면 `ubuntu-latest`»인 식으로 맞추는 변경 포함) — #308, #310, #292 닫기
 - [ ] C-4 소유자 문자열·웹 링크 PR 머지
 - [ ] C-5 #313 판정 — 조직 러너의 `swiftformat --lint` 5회 결과를 적는다. 5회 모두 통과하면 닫는다. 한 번이라도 exit 70이면 이 항목은 미완료로 두고 원인을 고친 뒤(재시도 조건·비활성 규칙·실행 환경) 다시 5회를 본다 — 통과할 때까지 #313을 «대기»가 아니라 진행 중인 작업으로 다룬다
@@ -276,7 +277,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [ ] G-3 `CHANGELOG.md` 백필 PR 머지
 - [ ] G-4 트래킹 이슈 #1 본문 갱신(페이즈 진행 순서 백업 → 8 → 9 → 10 → 11 → 14 → 15 → 웹 백로그 → 12를 적는다), #225 닫기
 - [ ] G-5 로컬 브랜치 18개와 stash 삭제, `.gitattributes` 변경 폐기, 머지된 원격 브랜치 삭제 — `git fetch --prune` 뒤 `git branch -vv`에 `gone` 0건, `git branch -r --merged origin/main`에 `origin/main`·`origin/HEAD` 말고 남은 것이 없다(열린 PR의 브랜치와 Dependabot 브랜치는 대상이 아니다). 같은 확인을 Z-1에서 한 번 더 한다
-- [ ] G-6 이전·복구 묶음(T, C, S, G) 종료 — G-1 승인이 늦어 다른 묶음이 진행 중일 때 풀렸다면, 그 묶음이 자기 종료 지점에 닿을 때까지 기다렸다가 그 묶음의 릴리스와 합쳐서 한 번만 릴리스한다(묶음 중간의 `main`을 릴리스·배포하지 않는다). 프리릴리스(번호는 «승인 지점» 절의 규칙대로 그 시점의 다음 minor. 다른 묶음이 먼저 릴리스하지 않았다면 v0.9.0). `main`에서 태그를 만들어 푸시하고(`gh release create`로 직접 만들지 않는다) 릴리스 워크플로가 릴리스를 만들게 한다. 릴리스 job이 GitHub 호스팅 러너에서 success인지 `runner_name`으로 확인한다
+- [ ] G-6 이전·복구 묶음(T, C, S, G) 종료 — G-1 승인이 늦어 다른 묶음이 진행 중일 때 풀렸다면, 그 묶음이 자기 종료 지점에 닿을 때까지 기다렸다가 그 묶음의 릴리스와 합쳐서 한 번만 릴리스한다(묶음 중간의 `main`을 릴리스·배포하지 않는다). 이 경우 G-6은 «진행 중인 묶음의 종료 대기»로 보고 건너뛰어 그 묶음의 남은 항목을 먼저 진행한다(G-2~G-5는 묶음 중간이어도 바로 한다). 프리릴리스(번호는 «승인 지점» 절의 규칙대로 그 시점의 다음 minor. 다른 묶음이 먼저 릴리스하지 않았다면 v0.9.0). `main`에서 태그를 만들어 푸시하고(`gh release create`로 직접 만들지 않는다) 릴리스 워크플로가 릴리스를 만들게 한다. 릴리스 job이 GitHub 호스팅 러너에서 success인지 `runner_name`으로 확인한다
 
 ### B 백업과 런북
 
