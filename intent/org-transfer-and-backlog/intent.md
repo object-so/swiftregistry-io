@@ -33,7 +33,8 @@
 
 - [ ] 저장소가 `object-so/swiftregistry-io`에 있다 — `gh repo view --json nameWithOwner`
 - [ ] CI가 조직 러너에서 돈다. 개인 Mac이 꺼져 있어도 `ci-success`가 성공한다 — 각 job의 `runner_name`이
-      lilith·sachiel·tabris 중 하나이고 `server` job이 skip이 아니라 success
+      sachiel·tabris 중 하나이고(**프로덕션 호스트 lilith가 아니다**, spec의 D21) `server` job이 skip이 아니라
+      success. 릴리스 job은 self-hosted 러너가 아니라 GitHub 호스팅 러너에서 돈다
 - [ ] 이 저장소에 등록된 저장소 수준 러너가 0대다 — `gh api repos/object-so/swiftregistry-io/actions/runners`
 - [ ] 런타임 의존성의 치명·높음 등급 Dependabot 경고가 0건이다(패치 버전이 아직 없는 경고는 해당 여부를
       실측해 사유와 함께 예외로 기록한다) — `dependabot/alerts?state=open`
@@ -72,7 +73,7 @@
 |---|---|
 | 전송으로 브랜치 보호가 사라져 실패한 CI도 머지된다 | 게이트 훅과 `pr-gate` 판정이 막는다. 되돌리려면 재전송하거나 요금제를 올린다 |
 | 전송 뒤 조직 기본값(워크플로 토큰 `write`, PR 승인 허용)이 저장소에 적용된다 | 전송 직후 저장소 설정을 `read`/불허로 되돌린다 |
-| CI가 프로덕션 호스트(lilith)의 Docker 데몬에서 돌고, Dependabot PR의 코드도 실행된다(소유자 결정) | `runs-on` 라벨에서 lilith를 빼거나 가드를 되살리는 한 줄 변경으로 되돌린다 |
+| 리뷰 전의 Dependabot PR 코드가 CI 러너(sachiel·tabris)에서 실행되고, 그 러너들은 ephemeral이 아니다(소유자 결정 D6). 2026-10-10부터 CI는 프로덕션 호스트에서 돌지 않는다(D21) | Dependabot 가드를 되살리는 변경으로 되돌린다. `pr-ci` 라벨은 약속이지 강제가 아니므로, `runs-on`을 바꾸는 PR은 리뷰에서 프로덕션 호스트로 가지 않는지 본다 |
 | 의존성 갱신이 프로덕션을 깨뜨린다 | 호스트 체크아웃을 이전 커밋으로 되돌리고 재배포한다. 볼륨은 건드리지 않는다 |
 | 옛 러너 등록 해제 | 컨테이너·이미지·상태 디렉터리가 이미 없어 잃는 것이 없다 |
 | 로컬 브랜치·stash 삭제 | 삭제 전에 `main` 병합 여부와 PR 머지 head를 대조한다. 미병합 브랜치는 지우지 않는다 |

@@ -40,7 +40,7 @@ flowchart TD
 |---|---|---|---|---|
 | C-1 | `ci.yml`·`release.yml`의 `runs-on`을 X64로 | — | T | 예 |
 | C-2b | 서드파티 action SHA 고정, 컨테이너 이미지 다이제스트 고정, `ci-verify` 이미지 정리 | — | C-1 | 예 |
-| C-1b | CI를 `pr-ci` 라벨의 러너로, 릴리스를 PR 코드가 돌지 않는 러너로(D21) | — | C-2b | 예 |
+| C-1b | CI를 `pr-ci` 라벨의 러너로, 릴리스를 GitHub 호스팅 러너로(D21) | — | C-2b | 예 |
 | C-2 | Dependabot 가드 해제(fork 가드는 유지) | #312 | C-1b | 예 |
 | C-3 | 옛 러너 자산 삭제, `runner` 필터·빌드 스텝 제거 | #308, #310, #292 | C-2 | 예 |
 | C-4 | 소유자 문자열 수정, 웹의 저장소 링크 3곳 제거 | — | C-1 | 아니오 |
@@ -232,7 +232,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 
 - [x] C-1 라벨 전환 PR 머지 — `server`·`web` job이 X64 러너에서 success, Codex 자동 리뷰 도착 확인
 - [ ] C-2b action SHA·이미지 다이제스트 고정과 `ci-verify` 이미지 정리 PR 머지
-- [ ] C-1b CI를 프로덕션 호스트가 아닌 러너에 배정하는 PR 머지 — 각 job의 `runner_name`이 프로덕션 호스트가 아님을 확인
+- [ ] C-1b CI를 프로덕션 호스트가 아닌 러너에 배정하는 PR 머지 — (1) 실행 결과에서 CI 각 job의 `runner_name`이 프로덕션 호스트가 아님, (2) `release.yml`을 파싱해 릴리스 job의 `runs-on`이 self-hosted 라벨이 아니라 `ubuntu-latest`임, (3) `ci.yml`의 모든 job이 `pr-ci` 라벨을 가짐을 확인. 릴리스 job의 실제 실행은 G-6에서 확인
 - [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — fork 가드가 유지됨을 diff로 확인, #312 닫기
 - [ ] C-3 옛 러너 자산 삭제 PR 머지 — #308, #310, #292 닫기
 - [ ] C-4 소유자 문자열·웹 링크 PR 머지
@@ -254,7 +254,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [ ] G-3 `CHANGELOG.md` 백필 PR 머지
 - [ ] G-4 트래킹 이슈 #1 본문 갱신(페이즈 진행 순서 백업 → 8 → 9 → 10 → 11 → 14 → 15 → 웹 백로그 → 12를 적는다), #225 닫기
 - [ ] G-5 로컬 브랜치 18개와 stash 삭제, `.gitattributes` 변경 폐기 — `git branch -vv`에 `gone` 0건
-- [ ] G-6 이전·복구 묶음(T, C, S, G) 종료 — v0.9.0 프리릴리스
+- [ ] G-6 이전·복구 묶음(T, C, S, G) 종료 — v0.9.0 프리릴리스(릴리스 job이 GitHub 호스팅 러너에서 success인지 `runner_name`으로 확인)
 
 ### B 백업과 런북
 
