@@ -475,17 +475,28 @@ case "$cmd" in
 		# 🔴 **시크릿이 바뀌면 컨테이너가 다시 만들어져야 한다.** 파일 내용은 컨테이너 설정이 아니라서,
 		# 값만 바꾸고 `up` 하면 compose 는 «바뀐 것이 없다»고 보고 옛 값을 읽은 프로세스를 그대로 둔다 —
 		# 회전했다고 믿는데 적용되지 않은 상태다. 시크릿 파일 전체의 지문을 environment 에 실어
-		# 값이 바뀌면 설정이 달라지게 한다. 지문은 7개 파일을 이어 붙인 SHA-256 이라 되돌릴 수 없다.
-		# 읽지 못하면 빈 지문으로 넘어가지 않고 멈춘다.
+		# 값이 바뀌면 설정이 달라지게 한다. 읽지 못하면 빈 지문으로 넘어가지 않고 멈춘다.
+		#
+		# 🔴 **지문은 `docker inspect` 로 보인다 — 맨 해시면 대입 검증기가 된다.** 다른 값을 아는 사람이
+		# 약한 시크릿 하나를 오프라인으로 추측해 맞는지 확인할 수 있다. 그래서 **호스트에만 있는 무작위
+		# 키**(`.rev_key`, 0600, 어떤 컨테이너에도 마운트하지 않는다)를 앞에 섞는다. 키를 모르면 지문으로는
+		# 아무것도 검증할 수 없다. 키를 지우면 새로 만들어지고 컨테이너가 한 번 다시 만들어질 뿐이다.
+		_rk="$SECRETS_DIR/.rev_key"
+		if [ ! -s "$_rk" ]; then
+			( umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$_rk" ) \
+				|| die "지문 키를 만들 수 없다: $_rk"
+		fi
+		chmod 0600 "$_rk" || die "지문 키 권한을 0600 으로 바꿀 수 없다: $_rk"
+		[ "$(wc -c < "$_rk" | tr -d ' ')" -ge 64 ] || die "지문 키가 손상됐다(64자 미만): $_rk — 지우고 다시 실행할 것"
 		_rev=""
 		for _f in database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper; do
 			[ -r "$SECRETS_DIR/$_f" ] || die "시크릿 파일을 읽을 수 없다: $SECRETS_DIR/$_f"
 		done
-		_rev="$(cd "$SECRETS_DIR" && cat database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper \
+		_rev="$(cd "$SECRETS_DIR" && cat .rev_key database_url minio_root_password minio_root_user postgres_password s3_access_key_id s3_secret_access_key token_hash_pepper \
 			| { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
 		[ "${#_rev}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
 		SECRETS_REV="$_rev"
-		unset _rev _f _sd_uid
+		unset _rev _f _sd_uid _rk
 
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
