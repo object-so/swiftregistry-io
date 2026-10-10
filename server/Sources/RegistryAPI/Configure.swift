@@ -15,7 +15,8 @@ public func configure(_ app: Application) async throws {
     }
 
     // PostgreSQL (Fluent).
-    if let dbURL = Environment.get("DATABASE_URL"), !dbURL.isEmpty {
+    // `DATABASE_URL` 은 userinfo 에 비밀번호를 포함하므로 `*_FILE` 규약을 지원한다(#320).
+    if let dbURL = try secretEnv("DATABASE_URL") {
         let sqlConfig = try SQLPostgresConfiguration(url: dbURL)
         app.databases.use(.postgres(configuration: sqlConfig), as: .psql)
     } else {
