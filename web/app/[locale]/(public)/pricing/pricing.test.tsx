@@ -29,5 +29,14 @@ describe("PricingPage", () => {
         .getByRole("link", { name: t.pricing.plans[0].cta })
         .getAttribute("href"),
     ).toContain("signup");
+    // 나머지 플랜의 CTA는 영업 문의 페이지로 간다 — 비공개 저장소로 가는 링크는 없다.
+    const links = screen.getAllByRole("link");
+    expect(links).toHaveLength(t.pricing.plans.length);
+    for (const link of links.slice(1)) {
+      expect(link.getAttribute("href")).toBe(`/${locale}/contact-sales`);
+    }
+    for (const link of links) {
+      expect(link.getAttribute("href")).not.toContain("github.com");
+    }
   });
 });

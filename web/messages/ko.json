@@ -347,7 +347,6 @@
   },
   "status": {
     "title": "시스템 상태",
-    "subscribe": "업데이트 구독",
     "monitoringPending": "실시간 모니터링이 아직 연동되지 않았습니다. 모니터링 백엔드가 출시되면 상태·가동률 정보가 여기 표시됩니다.",
     "pastIncidents": "과거 인시던트",
     "noIncidents": "보고된 인시던트가 없습니다."

@@ -24,18 +24,9 @@ export default async function StatusPage({
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-16 sm:py-20">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-3xl font-extrabold tracking-tight text-ink">
-          {t.status.title}
-        </h1>
-        {/* 전용 구독 플로우 전까지 업데이트가 실제 게시되는 저장소 릴리스로 보낸다(무동작 href="#" 대신). */}
-        <a
-          href="https://github.com/jaemyeong/swiftregistry-io/releases"
-          className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
-        >
-          {t.status.subscribe}
-        </a>
-      </div>
+      <h1 className="text-3xl font-extrabold tracking-tight text-ink">
+        {t.status.title}
+      </h1>
 
       {/* 실시간 모니터링(전체 상태·컴포넌트별 상태·가동률)은 백엔드(#222) 전까지 연동되지
           않았다. 가짜 "정상 작동" 배너·컴포넌트 배지를 보여주면 아래 과거 인시던트
