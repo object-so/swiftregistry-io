@@ -12,3 +12,14 @@ export function appHref(path: string): string {
   const p = path.startsWith("/") ? path : `/${path}`;
   return `${APP_BASE}${p}`;
 }
+
+const PUBLIC_BASE = (process.env.NEXT_PUBLIC_PUBLIC_BASE_URL ?? "").replace(/\/+$/, "");
+
+/// 공개 사이트(public 호스트) 절대 URL — `appHref`의 반대 방향. app 호스트의 화면(billing 등)에서
+/// 공개 마케팅 페이지(contact-sales 등)로 갈 때 쓴다. 상대경로로 두면 app 오리진에서 공개 페이지를
+/// 서빙하게 되어 호스트 분리가 깨진다. `NEXT_PUBLIC_PUBLIC_BASE_URL` 미설정 시 상대경로로 폴백
+/// (단일 호스트 로컬 개발).
+export function publicHref(path: string): string {
+  const p = path.startsWith("/") ? path : `/${path}`;
+  return `${PUBLIC_BASE}${p}`;
+}
