@@ -260,8 +260,8 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [x] C-1 라벨 전환 PR 머지 — `server`·`web` job이 X64 러너에서 success, Codex 자동 리뷰 도착 확인
 - [ ] C-2b action SHA·이미지 다이제스트 고정과 `ci-verify` 이미지 정리 PR 머지
 - [ ] C-1b CI를 프로덕션 호스트가 아닌 러너에 배정하는 PR 머지 — (1) 실행 결과에서 CI 각 job의 `runner_name`이 프로덕션 호스트가 아님, (2) `release.yml`을 파싱해 릴리스 job의 `runs-on`이 self-hosted 라벨이 아니라 `ubuntu-latest`임, (3) `ci.yml`의 모든 job이 `pr-ci` 라벨을 가짐을 확인. 릴리스 job의 실제 실행은 G-6에서 확인
-- [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, `runs-on:`이 spec §4.3대로이고 `deps`를 읽는 job이 모두 `needs: changes`를 선언함을 파싱으로 확인(`changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «Dependabot PR이거나 `deps`가 참이면 `ubuntu-latest`»인 식, `ci-success`는 C-2 시점에는 «Dependabot PR이면 `ubuntu-latest`»인 식이고 C-3에서 나머지와 같은 식으로 맞춘다. 고정 self-hosted 라벨인 job이 없어야 한다. 머지 뒤 첫 Dependabot 실행의 `runner_name`으로 다시 확인), fork 가드가 유지됨을 diff로 확인, #312 닫기
-- [ ] C-3 옛 러너 자산 삭제 PR 머지(`ci-success`의 `runs-on:`을 «Dependabot이거나 `deps`가 참이면 `ubuntu-latest`»인 식으로 맞추는 변경 포함) — #308, #310, #292 닫기
+- [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, `runs-on:`이 spec §4.3대로이고 `deps`를 읽는 job이 모두 `needs: changes`를 선언함을 파싱으로 확인(`changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «Dependabot PR이거나 `deps`가 참이면 `ubuntu-latest`»인 식, `ci-success`는 C-2 시점에는 «Dependabot PR이면 `ubuntu-latest`»인 식이고 C-3에서 `ubuntu-latest`로 고정한다. 고정 self-hosted 라벨인 job이 없어야 한다. 머지 뒤 첫 Dependabot 실행의 `runner_name`으로 다시 확인), fork 가드가 유지됨을 diff로 확인, #312 닫기
+- [ ] C-3 옛 러너 자산 삭제 PR 머지(`ci-success`의 `runs-on:`을 `ubuntu-latest`로 고정하는 변경 포함) — #308, #310, #292 닫기
 - [ ] C-4 소유자 문자열·웹 링크 PR 머지
 - [ ] C-5 #313 판정 — 조직 러너의 `swiftformat --lint` 5회 결과를 적는다. 서로 다른 실행 5회가 아직 모이지 않았으면(워크플로·의존성을 바꾸는 PR은 호스팅 러너에서 돌아 세지 않는다) 이 항목을 «자료 수집 중»으로 두고 **뒤의 항목을 먼저 진행한다**. `server/**`를 건드리는 PR이 조직 러너에서 5회 돌면 돌아와 판정한다(늦어도 F8이 끝날 때). 5회 모두 통과하면 닫는다. 한 번이라도 exit 70이면 이 항목은 미완료로 두고 원인을 고친 뒤(재시도 조건·비활성 규칙·실행 환경) 다시 5회를 본다 — 통과할 때까지 #313을 «대기»가 아니라 진행 중인 작업으로 다룬다
 

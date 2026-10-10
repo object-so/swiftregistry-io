@@ -144,9 +144,9 @@
   러너는 ephemeral이 아니며 다른 프로젝트와 공유한다. 그래서 C-2는 `runs-on:`을 식으로 바꾼다:
   `changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «PR 작성자가 `dependabot[bot]`이거나
   `deps`가 참이면 `ubuntu-latest`, 아니면 `pr-ci` self-hosted», `lint`를 포함해 `deps`를 읽는 job은 모두 `needs: changes`를 선언한다(`needs` 문맥은 직접 의존하는 job의 출력만 담는다).
-  `ci-success`도 같은 식(Dependabot이거나 `deps`가 참이면
-  `ubuntu-latest`)을 쓴다 — 워크플로를 바꾸는 PR은 이 job의 단계도 바꿀 수 있기 때문이다. C-2는 `ci-success`를 작성자만
-  보는 식으로 머지했으므로(2026-10-10), **C-3이 `ci-success`의 식을 나머지와 맞춘다**. 머지 전에 `ci.yml`을 파싱해 job마다 이 식인지 확인하고, 머지 뒤 첫 Dependabot PR의 실행에서 `runner_name`이 호스팅 러너인지 확인한다.
+  `ci-success`는 `changes`처럼 **항상** `ubuntu-latest`에서 돈다 — 워크플로를 바꾸는 PR은 이 job의 단계도 바꿀 수 있고,
+  분류 job이 실패해 `deps`가 비면 식이 self-hosted를 고르기 때문이다. C-2는 `ci-success`를 작성자만 보는 식으로
+  머지했으므로(2026-10-10), **C-3이 `ci-success`를 `ubuntu-latest`로 고정한다**. 머지 전에 `ci.yml`을 파싱해 job마다 이 식인지 확인하고, 머지 뒤 첫 Dependabot PR의 실행에서 `runner_name`이 호스팅 러너인지 확인한다.
   비용: 비공개 저장소라 Actions 사용 시간이 과금된다(2026-07에 한도가 소진된 적이 있다). 한도가 소진되면
   Dependabot PR의 CI는 실패하고(fail-closed) self-hosted로 되돌리지 않는다.
   **의존성 선언·잠금 파일이 바뀐 실행도 작성자와 무관하게 호스팅 러너로 보낸다**(S-2처럼 사람이나 에이전트가 직접
