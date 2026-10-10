@@ -495,7 +495,9 @@ Semantic Versioning. 페이즈 빌드 동안에는 1.0 이전(`0.x`)입니다. �
 git switch main && git pull --ff-only
 # 🔴 태그를 푸시하기 전에 **이 커밋의 main CI 가 성공했는지** 확인한다. 릴리스 워크플로는 SemVer·main 포함 여부·
 #    changelog 만 검사하므로, CI 가 진행 중이거나 실패한 커밋에도 릴리스를 만들어 버린다. success 가 아니면 멈춘다.
-gh run list --branch main --workflow CI --commit "$(git rev-parse HEAD)" --json conclusion --jq '.[0].conclusion'   # → success
+#    출력만 보고 넘어가지 않도록 **비교해서 멈춘다**(실행이 없으면 null, 진행 중이면 빈 값, 실패면 failure 가 나온다).
+ci="$(gh run list --branch main --workflow CI --commit "$(git rev-parse HEAD)" --json conclusion --jq '.[0].conclusion')"
+[ "$ci" = "success" ] || { echo "main CI 가 success 가 아니다: '${ci}' — 태그를 만들지 않는다"; exit 1; }
 git tag v0.X.0 && git push origin v0.X.0
 # 프리릴리스는 SemVer 프리릴리스 표기(v0.X.0-rc.1 등)를 쓰면 워크플로가 prerelease로 표시한다.
 ```
