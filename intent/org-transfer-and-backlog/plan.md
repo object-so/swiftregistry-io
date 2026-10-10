@@ -88,7 +88,10 @@ flowchart TD
 - C-1 뒤의 C-4·G-0·G-1·S-4는 `ci.yml` 줄과 서로 기대지 않습니다.
 - 보안(S-1 → S-2 → S-3)이 기능보다 먼저입니다(D8). 재배포는 S-2 뒤 한 번, S-5 뒤 한 번입니다.
 - G-2는 C-3(러너 절 삭제의 근거), C-4(주소 변경), G-1(같은 문단을 고치는 PR) 뒤에 냅니다.
-- 백업(B)이 기능 묶음보다 먼저입니다(D12).
+- 백업(B)이 기능 묶음보다 먼저입니다(D12). 다만 **B 묶음 안의 사람 입력 대기는 F8을 막지 않습니다**(spec §2의 9번).
+  S3·IAM 생성 승인, 시크릿 보관 방법 결정, DDNS 타이머 승인이 늦어지면, 실행할 수 있는 부분(스크립트·런북 PR,
+  로컬 복구 실증)을 끝내고 남은 것을 «사용자 조치 대기»에 적은 뒤 F8로 넘어갑니다. B의 체크 항목과 이슈는
+  입력이 올 때까지 열어 둡니다.
 
 ## 검증 명령
 
@@ -102,7 +105,7 @@ flowchart TD
 if command -v swiftformat >/dev/null; then swiftformat --lint server; else echo "swiftformat 없음 → CI에서 검사"; fi
 
 # 웹
-(cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm build && pnpm test && pnpm exec playwright test)
+(cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm build && pnpm test && pnpm exec playwright install chromium && pnpm exec playwright test)
 
 # MCP — 패키지가 생긴 뒤(F11)에만 실행한다. 그 전에는 성공(종료 코드 0)으로 건너뛴다.
 if [ -f mcp/package.json ]; then (cd mcp && pnpm install --frozen-lockfile && pnpm build && pnpm test); fi
@@ -128,7 +131,7 @@ gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=1
   --jq '[.[] | select(.dependency.scope=="runtime") | select(.security_advisory.severity=="critical" or .security_advisory.severity=="high")] | length'
 
 # 프로덕션 (호스트에서)
-./scripts/deploy-prod.sh up && ./scripts/smoke-prod.sh
+./scripts/deploy-prod.sh up && ./scripts/deploy-prod.sh smoke   # smoke는 래퍼로 실행한다(프로덕션 환경 파일의 호스트·로케일·CA 설정을 읽는다)
 ```
 
 게이트 판정과 머지는 `object-harness:pr-gate`를 따릅니다. 머지 명령은 `gh pr merge <번호> --merge --delete-branch`
@@ -183,7 +186,9 @@ gh api 'repos/object-so/swiftregistry-io/dependabot/alerts?state=open&per_page=1
 - 메일 발송 자격 증명(#235의 실제 발송, #289의 초대 메일)
 - Claude Design 프로젝트 로그인(#223, 필요한 경우)
 - 결제 입력이 없어 `checkout`이 끝나지 않은 경우의 #235, #319, #223 닫기, 그리고 에픽 #104와 마일스톤 13 닫기
-- 프로덕션 시크릿의 호스트 밖 보관 방법 결정(B-2)
+- 프로덕션 시크릿의 호스트 밖 보관 방법 결정(B-2) — #116이 열린 채 남는다
+- S3 버킷·IAM 생성 승인(B-2) — #116이 열린 채 남는다
+- DDNS 타이머 설치 승인(B-3, 공인 주소가 고정이 아닐 때) — #117, #111, 마일스톤 14가 열린 채 남는다
 
 ## 실행 중 드러난 사실 (spec과 다른 점)
 
@@ -341,3 +346,4 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 
 - [ ] Z-1 열린 이슈·PR을 전수 조회해, #1을 뺀 나머지 가운데 닫히지 않은 것이 모두 «사용자 조치 대기» 목록에 있는지 대조한다
 - [ ] Z-2 `intent.md`에 완료 표시와 실제 결과를 적는 PR을 머지한다
+- [ ] Z-3 Z-2 머지 뒤 마지막 재배포와 스모크 — 호스트 커밋이 `main` 최신과 같다(성공 조건의 대조가 이 시점에 성립한다)
