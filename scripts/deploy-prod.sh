@@ -126,16 +126,22 @@ esac
 # 🔴 **위치를 바꿀 수 없다**(호출자의 `SECRETS_DIR` 은 무시한다). 이 스크립트는 그 디렉터리의 권한을
 # 0700 으로 바꾸고 안의 파일을 지우므로, 임의의 경로(`/tmp`, `/`)를 받으면 그 디렉터리를 망가뜨린다.
 # 항상 환경 파일 옆의 전용 하위 디렉터리 `secrets` 만 쓴다.
-SECRETS_DIR="$(dirname "$PROD_ENV_FILE")/secrets"
+# 🔴 **심볼릭 링크를 푼 실제 경로로 정한다.** 문자열로만 보면 `/tmp/prod -> <저장소>/.prod` 같은 링크를
+# 거쳐 저장소 안에 쓰게 되는 경우를 아래의 «저장소 안» 검사가 놓친다.
+_env_dir="$(cd -P "$(dirname "$PROD_ENV_FILE")" 2>/dev/null && pwd -P)" \
+	|| die "환경 파일의 디렉터리를 확인할 수 없다: $PROD_ENV_FILE"
+SECRETS_DIR="$_env_dir/secrets"
+_repo_real="$(cd -P "$REPO_ROOT" && pwd -P)"
+unset _env_dir
 case "$SECRETS_DIR" in
 	/*) ;;
-	*) die "시크릿 디렉터리 경로를 정할 수 없다(환경 파일 경로가 절대 경로가 아니다): $PROD_ENV_FILE" ;;
+	*) die "시크릿 디렉터리 경로를 정할 수 없다: $PROD_ENV_FILE" ;;
 esac
 # 🔴 **환경 파일이 저장소 안에 있으면 시크릿 파일도 저장소 안에 생긴다.** 그 디렉터리는 `.gitignore` 에도
 # `.dockerignore` 에도 없으므로 `up --build` 의 빌드 컨텍스트에 평문이 들어가고 `git status` 에 커밋
 # 후보로 뜬다. 환경 파일은 저장소 밖(`~/.config/swiftregistry/` 또는 `/etc/swiftregistry/`)에 둔다.
 case "$SECRETS_DIR/" in
-	"$REPO_ROOT"/*) die "환경 파일이 저장소 안에 있다($PROD_ENV_FILE). 시크릿 파일이 빌드 컨텍스트와 작업 트리에 노출되므로 저장소 밖으로 옮길 것" ;;
+	"$_repo_real"/*) die "환경 파일이 저장소 안에 있다($PROD_ENV_FILE). 시크릿 파일이 빌드 컨텍스트와 작업 트리에 노출되므로 저장소 밖으로 옮길 것" ;;
 esac
 
 # 🔴 **절대경로 오버라이드를 존중한다.** `COMPOSE_FILE` 은 오버라이드용으로 노출돼 있고
@@ -503,14 +509,15 @@ case "$cmd" in
 		#   4) `up` 이 성공한 뒤에 쓰이지 않는 옛 개정판을 지운다.
 		# 🔴 **배포는 한 번에 하나만.** 두 `up` 이 겹치면 서로의 준비 디렉터리를 지우고 다시 만들어,
 		# 한쪽이 다른 쪽의 자격증명을 공개하거나 섞인 조합으로 MinIO 사용자를 만들고 폐기할 수 있다.
-		# `mkdir` 는 원자적이라 잠금으로 쓴다. 비정상 종료로 남았으면 직접 지우고 다시 실행한다.
-		# 🔴 **잠금은 스택 단위다.** compose 프로젝트 이름이 고정이라(`swiftregistry-prod`) 환경 파일이
-		# 달라도 같은 컨테이너·볼륨을 건드린다 — 환경 파일 옆에 잠금을 두면 서로를 보지 못한다.
-		# 이 호스트의 Docker 데몬 하나에 프로젝트 하나이므로 호스트 고정 경로를 쓴다.
-		DEPLOY_LOCK="/tmp/swiftregistry-prod.deploy.lock"
-		mkdir "$DEPLOY_LOCK" 2>/dev/null \
-			|| die "다른 배포가 진행 중이다($DEPLOY_LOCK 이 있다). 진행 중인 배포가 없는데 남아 있다면 rmdir 로 지우고 다시 실행할 것"
-		trap 'rmdir "$DEPLOY_LOCK" 2>/dev/null || true' EXIT
+		# 🔴 **잠금은 스택 단위이고, Docker 데몬 안에 둔다.** compose 프로젝트 이름이 고정이라
+		# (`swiftregistry-prod`) 환경 파일이 달라도 같은 컨테이너·볼륨을 건드린다 — 환경 파일 옆에 두면
+		# 서로를 보지 못한다. `/tmp` 같은 공용 디렉터리에 두면 아무 계정이나 미리 만들어 배포를 막을 수
+		# 있다. Docker 네트워크는 같은 이름으로 두 번 만들 수 없고(원자적), 만들 수 있는 것은 이
+		# 데몬에 접근할 수 있는 계정뿐이다 — 배포할 수 있는 계정과 정확히 같은 집합이다.
+		DEPLOY_LOCK="swiftregistry-prod-deploy-lock"
+		docker network create "$DEPLOY_LOCK" >/dev/null 2>&1 \
+			|| die "다른 배포가 진행 중이다(Docker 네트워크 $DEPLOY_LOCK 이 있다). 진행 중인 배포가 없는데 남아 있다면 \`docker network rm $DEPLOY_LOCK\` 으로 지우고 다시 실행할 것"
+		trap 'docker network rm "$DEPLOY_LOCK" >/dev/null 2>&1 || true' EXIT
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
 			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
 		# 🔴 **이 스크립트와 Docker 데몬이 같은 파일 시스템을 보는지 왕복으로 확인한다.** 소켓이 `unix://`
