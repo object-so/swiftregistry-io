@@ -509,8 +509,12 @@ case "$cmd" in
 		# 🔴 **서비스마다 따로 계산한다.** 지문 하나를 모든 서비스에 실으면 pepper 하나를 회전해도
 		# postgres·minio 까지 재시작되어 DB 연결과 아티팩트 트래픽이 끊긴다. 각 서비스가 실제로
 		# 읽는 파일만 넣는다(docker-compose.prod.yml 의 `secrets:` 목록과 같아야 한다).
+		# 🔴 **파일을 그냥 이어 붙여 해시하지 않는다.** `ab`+`c` 와 `a`+`bc` 가 같은 지문이 되어, 인접한
+		# 두 값을 함께 회전했는데 «바뀐 것이 없다»로 읽힐 수 있다. 파일마다 따로 해시한 줄을 모아
+		# 다시 해시한다(각 줄은 길이가 고정이라 경계가 섞이지 않는다).
+		_sha() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }
 		secrets_rev() {
-			_out="$(cd "$SECRETS_DIR" && cat .rev_key "$@" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
+			_out="$(cd "$SECRETS_DIR" && for _x in .rev_key "$@"; do _sha < "$_x" || exit 1; echo; done | _sha)"
 			[ "${#_out}" -eq 64 ] || die "시크릿 지문을 계산하지 못했다(sha256sum·shasum 이 없다)"
 			printf '%s' "$_out"
 		}
@@ -519,7 +523,7 @@ case "$cmd" in
 		SECRETS_REV_MINIO_INIT="$(secrets_rev minio_root_user minio_root_password s3_access_key_id s3_secret_access_key)" || exit 1
 		SECRETS_REV_SERVER="$(secrets_rev database_url s3_access_key_id s3_secret_access_key token_hash_pepper)" || exit 1
 		SECRETS_REV_WORKER="$(secrets_rev database_url)" || exit 1
-		unset _f _sd_uid _rk _out
+		unset _f _sd_uid _rk _out _x
 
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
 		# --wait 로 healthcheck 통과까지 기다린다 — "떴다"가 아니라 "준비됐다"를 확인한다.
