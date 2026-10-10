@@ -56,8 +56,13 @@ PREV="$(git rev-parse HEAD)"; echo "직전 배포: $PREV"
 #     빌드 컨텍스트에서 뺀다 — 호스트의 체크아웃 안에 그런 파일을 두지 않는 것이 원칙이다.)
 test -z "$(git status --porcelain)" || { git status --short; echo "작업 트리가 깨끗하지 않다 — 배포하지 않는다"; exit 1; }
 
-# 3) 배포할 커밋으로 옮긴다.
-git fetch origin && git merge --ff-only origin/main     # 태그를 배포할 때는: git fetch --tags origin && git checkout --detach <태그>
+# 3) 배포할 커밋으로 옮기고, **옮겨진 곳이 의도한 커밋인지 확인한다.** `git merge --ff-only`는 지금 체크아웃이
+#    `origin/main`보다 앞서 있으면(머지되지 않은 브랜치를 보고 있었다면) «이미 최신»이라며 그대로 둔다 —
+#    그 상태로 배포하면 머지되지 않은 코드가 나간다. 그래서 대상 커밋을 직접 체크아웃하고 대조한다.
+git fetch --tags origin
+TARGET="$(git rev-parse origin/main)"                    # 태그를 배포할 때는: TARGET="$(git rev-parse '<태그>^{commit}')"
+git checkout --detach "$TARGET"
+test "$(git rev-parse HEAD)" = "$TARGET" || { echo "HEAD 가 배포 대상과 다르다"; exit 1; }
 
 # 4) 배포하고 확인한다.
 ./scripts/deploy-prod.sh up                              # 시크릿 파일 준비 → 빌드 → 기동(헬스체크 대기) → Caddy 리로드
@@ -83,6 +88,12 @@ git checkout --detach "$PREV"        # 배포 절차 1)에서 적어 둔 값
   대비해 그 값을 배포 기록(PR이나 이슈)에도 남깁니다.
 - `docker compose down -v`, 볼륨 삭제, `docker image prune`·`docker builder prune`은 쓰지 않습니다. MinIO 이미지는
   상류에서 다시 받을 수 없으므로 호스트의 이미지를 지우면 복구가 어려워집니다.
+- **시크릿 값을 바꾸는 배포는 코드 배포와 섞지 않습니다.** 환경 파일의 시크릿을 바꿨다면 코드는 그대로 둔 채 그것만
+  배포하고 스모크까지 확인한 뒤에 다음 코드 배포를 합니다. `up`이 성공하면 스크립트는 새 시크릿 조합을 «배포된 것»으로
+  기록하고 이전 개정판 파일을 지우므로, **코드를 되돌려도 시크릿은 새 값 그대로**입니다. 시크릿을 바꾼 배포의 스모크가
+  실패했다면 코드가 아니라 환경 파일의 값을 이전 값으로 되돌리고 다시 `up`·`smoke` 합니다. 이전 값은 소유자가
+  호스트 밖에 보관한 것에서 가져옵니다(에이전트는 시크릿 값을 읽거나 옮기지 않으므로 이 복구는 소유자가 합니다).
+  그래서 시크릿을 바꾸기 전에 이전 값이 보관되어 있는지 먼저 확인합니다.
 - 데이터베이스 스키마가 바뀐 릴리스를 되돌릴 때는 코드만 되돌려서는 안 될 수 있습니다. 그런 릴리스는 PR에 되돌리는
   방법을 적어 둡니다.
 - 되돌린 뒤에는 무슨 일이 있었는지 해당 PR이나 이슈에 기록합니다.
