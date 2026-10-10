@@ -9,13 +9,15 @@ GitHub 트래킹 이슈(`type:epic`, "Roadmap & Tracking")와 현재 페이즈 �
   자율적으로 구축합니다. 영속 상태는 채팅이 아니라 **GitHub Issues / Milestones / PRs /
   Releases**에 둡니다.
 - **GitHub Flow** + **Conventional Commits** + **머지 커밋** PR. 모든 PR에는 자동으로
-  **Codex** 적대적 리뷰가 달립니다(폴링 → 반영 → 머지). **CodeRabbit은 무시합니다.** CI
-  `ci-success`는 반드시 통과해야 합니다. **완전 자율**: 수동 승인을 기다리지 않고 머지·릴리스합니다.
-- **진행 원장** — 세션 포인터는 `.agents/progress.md`(git-ignored)에 기록·갱신합니다. 새 세션
-  재개 시 AGENTS.md·트래킹 이슈(현재 상태 섹션)와 함께 **가장 먼저** 읽으세요(AGENTS.md
-  "중단 시 재개" 0단계). Codex clean 판정은 formal review가 아니라 **PR 이슈 코멘트**
-  ("Didn't find any major issues" + Reviewed commit==head)로 올 수 있으니 코멘트 채널을
-  `--paginate`로 반드시 확인하세요.
+  **Codex** 리뷰가 달립니다. 머지 게이트(`ci-success` 성공, Codex가 현재 head를 읽고 지적 0건,
+  Codex 미해결 스레드 0)는 AGENTS.md §6에 있고, 판정 절차는 `object-harness:pr-gate`를 따릅니다.
+  **CodeRabbit 등 다른 봇은 게이트 조건이 아닙니다.** `main`에는 서버 측 브랜치 보호가 없으므로
+  이 게이트가 유일한 방어선입니다.
+- **작업 방식** — `object-harness`의 `research-plan` → `sdlc`(`intent/<슬러그>/`) → `autopilot` →
+  `/goal`. 진행 중인 계획이 있으면 그 `plan.md`의 체크리스트 순서가 페이즈 번호보다 먼저입니다.
+- **진행 원장** — 세션 포인터는 `.agent/progress.md`(git-ignored)에 기록·갱신합니다. 새 세션은
+  AGENTS.md, 진행 중인 계획, 원장, 트래킹 이슈(현재 상태)를 이 순서로 읽습니다(AGENTS.md
+  «중단 시 재개»). 옛 `.agents/`는 읽기 전용 기록입니다.
 
 ## 이 저장소에서 사용 가능한 도구
 - **Serena** — 심볼 기반 코드 도구이며 지원 언어는 `swift`, `typescript`입니다
