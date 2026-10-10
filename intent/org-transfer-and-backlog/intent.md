@@ -40,7 +40,8 @@
 - [ ] 이 저장소에 등록된 저장소 수준 러너가 0대다 — `gh api repos/object-so/swiftregistry-io/actions/runners`
 - [ ] 런타임 의존성의 치명·높음 등급 Dependabot 경고가 0건이다(패치 버전이 아직 없는 경고는 해당 여부를
       실측해 사유와 함께 예외로 기록한다) — `dependabot/alerts?state=open`
-- [ ] 프로덕션이 `main`의 최신 커밋으로 배포되어 있고 스모크가 전부 통과한다 — 호스트의 `git log -1`,
+- [ ] 프로덕션이 가장 최근 릴리스 태그로 배포되어 있고, 그 태그 이후 `main`의 변경이 `intent/`·문서뿐이며(마지막 완료
+      기록 PR), 스모크가 전부 통과한다 — 호스트의 `git log -1`, `git diff --stat <태그>..main`,
       `./scripts/deploy-prod.sh smoke`
 - [ ] `AGENTS.md`가 현재 작업 방식과 저장소 위치·러너·브랜치 보호 상태를 사실대로 서술한다 — 문서 대조
 - [ ] 프로덕션 백업이 매일 돌고, 복구를 한 번 실제로 해 봤다 — S3 객체 목록, 복구 실증 기록

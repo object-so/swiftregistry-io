@@ -392,6 +392,10 @@ flowchart TD
 
 ### 8. 정기 폴러 (2-Cron) — 세션 간 자율 유지
 
+> **임시 안내(2026-10-10)**: `intent/org-transfer-and-backlog/plan.md`가 진행 중인 동안에는 이 절의 Cron(RETRY·PR_GATE)과
+> `.agents/` 원장을 **쓰지 않습니다**. `object-harness`의 `autopilot`(워치독)·`pr-gate`와 `.agent/progress.md`를 씁니다.
+> 이 절은 그 계획의 G-2에서 새 작업 방식으로 교체됩니다.
+
 턴이 끊기는 경우(rate limit·컨텍스트 한도·세션 종료)를 대비해, 자율 루프 진입 시 두 개의
 Cron을 자기 프로비저닝합니다(재사용 워크플로 문서 §6 기반, 이 프로젝트에서 실제 운용 중):
 
