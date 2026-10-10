@@ -292,12 +292,12 @@ control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전�
 ## 7. control-plane 파일 (소유자 승인 범위 안에서만 머지)
 
 `.github/workflows/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `agent-skills/**`, `.serena/project.yml`, `.envrc`,
-`.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `scripts/deploy-*.sh`,
+`.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, 프로덕션에서 실행되는 스크립트
+(`scripts/deploy-*.sh`, `scripts/smoke-prod.sh`, `scripts/route53-ddns.sh`, B-2가 만드는 백업·복구 스크립트와 타이머 유닛),
 `docker-compose.prod.yml`, `infra/caddy/**`, `docs/operations/**`(G-2의 배포 티어 계약 `pipeline-tiers.md`와 B-3의 온프렘 운영 런북 — 에이전트가 프로덕션에 무엇을
 어떻게 배포·복구하는지 정한다),
 **`intent/**`**(계획 문서는 에이전트의 머지·배포·이슈 닫기·승인 범위를
-정한다 — 2026-10-10 추가). 이 계획에서 해당하는 PR: C-1, C-1b, C-2, C-2b, C-3, S-5, G-0, G-1, G-2, B-2(배포
-스크립트를 건드리는 경우), B-3(운영 런북), Phase 11의 `agent-skills/**` PR(#103), Phase 14의 CI PR(#123), 그리고 `intent/`를 고치는
+정한다 — 2026-10-10 추가). 이 계획에서 해당하는 PR: C-1, C-1b, C-2, C-2b, C-3, S-5, G-0, G-1, G-2, B-2, B-3(운영 런북), Phase 11의 `agent-skills/**` PR(#103), Phase 14의 CI PR(#123), 그리고 `intent/`를 고치는
 모든 PR(설계 문서 PR, 진행 표시 PR, Z-3).
 
 ## 8. 백업과 Phase 13 축소 (#111~#117, D11)
