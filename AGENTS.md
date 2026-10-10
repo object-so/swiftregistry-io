@@ -210,7 +210,6 @@ gh api "repos/{owner}/{repo}/collaborators/{login}/permission" --jq .permission
   | `.serena/project.yml` | `read_only`·`excluded_tools` 로 **편집 도구 자체를 바꾼다** |
   | `.envrc` | 셸 진입 시 실행되는 코드 |
   | `.github/CODEOWNERS` · `.github/dependabot.yml` · **`.github/PULL_REQUEST_TEMPLATE.md`** | 리뷰·의존성 자동화 경계. **템플릿은 §4 가 "이대로 쓰라"고 요구하는 문서라, 바꾸면 이후 모든 PR 의 서술이 바뀐다** |
-  | `infra/docker/runner-*.sh` · `infra/docker/runner.Dockerfile` | CI 러너의 실행 환경·권한 |
   | `scripts/deploy-*.sh` · `docker-compose.prod.yml` · `infra/caddy/**` | 프로덕션 배포 경로 |
 
   경로는 **실제 저장소와 대조해 유지하세요** — `CODEOWNERS` 는 루트가 아니라 `.github/` 아래에

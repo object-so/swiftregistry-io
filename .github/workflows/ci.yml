@@ -51,8 +51,8 @@ permissions:
 # **의존성 선언·잠금 파일이 바뀐 실행도 같다**(작성자와 무관, push 포함): `changes` job의 `deps`
 # 필터가 참이면 의존성 코드를 실행하는 job(server·web·mcp·docker-build)이 `ubuntu-latest`로 간다.
 # `changes`는 이 판정을 내리는 job이라 항상 `ubuntu-latest`에서 돈다(판정 전에 PR이 바꾼 action을
-# self-hosted에서 실행하지 않기 위해서다). `lint`도 같은 식을 쓴다. `ci-success`는 action도 의존성
-# 코드도 실행하지 않으므로 작성자만 본다.
+# self-hosted에서 실행하지 않기 위해서다). `lint`도 같은 식을 쓴다. `ci-success`도 같은 식을 쓴다(워크플로를
+# 바꾸는 PR은 이 job의 단계도 바꿀 수 있다).
 # **남는 위험**: 의존성이 `main`에 머지된 뒤, 그 파일을 건드리지 않는 이후의 실행은 self-hosted에서
 # 그 의존성 코드를 실행한다 — 그 시점의 방어는 머지 게이트(CI·리뷰)다. 의존성 코드를 실행하는 job을
 # 새로 추가할 때 server job의 `runs-on:` 식을 그대로 쓴다.
@@ -70,7 +70,6 @@ jobs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
       mcp: ${{ steps.filter.outputs.mcp }}
-      runner: ${{ steps.filter.outputs.runner }}
       deps: ${{ steps.filter.outputs.deps }}
     steps:
       - name: 작업 디렉터리 소유권 복구
@@ -128,15 +127,6 @@ jobs:
               - 'mcp/**'
               - 'pnpm-workspace.yaml'
               - '.npmrc'
-              - '.github/workflows/ci.yml'
-            # self-hosted 러너 이미지(#293) — 안 바뀐 잡은 skip되고 ci-success가 skip을
-            # 통과로 집계하므로, 없으면 러너 Dockerfile이 깨져도 머지될 수 있다(Codex 지적,
-            # PR #294).
-            runner:
-              - 'infra/docker/runner.Dockerfile'
-              - 'infra/docker/runner-entrypoint.sh'
-              - 'infra/docker/runner-start.sh'
-              - '.dockerignore'
               - '.github/workflows/ci.yml'
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
@@ -453,7 +443,7 @@ jobs:
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
   docker-build:
     needs: changes
-    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]') || needs.changes.outputs.deps == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","pr-ci"]') }}
     steps:
       - name: 작업 디렉터리 소유권 복구
@@ -472,9 +462,6 @@ jobs:
       - name: Build server image
         if: ${{ needs.changes.outputs.server == 'true' }}
         run: docker build -f infra/docker/server.Dockerfile -t swiftregistry-server:ci-verify .
-      - name: Build self-hosted 러너 이미지
-        if: ${{ needs.changes.outputs.runner == 'true' }}
-        run: docker build -f infra/docker/runner.Dockerfile -t swiftregistry-runner:ci-verify .
       - name: Build web image
         if: ${{ needs.changes.outputs.web == 'true' }}
         # API_INTERNAL_URL은 필수 build arg다(web.Dockerfile이 비어있으면 빌드를 실패시킨다,
@@ -489,12 +476,12 @@ jobs:
         # 이미지는 `*:prod` 태그라 겹치지 않는다. 빌드 캐시는 프로덕션 빌드와 공유하므로
         # 비우지 않는다(`docker builder prune` 금지).
         if: always()
-        run: docker image rm swiftregistry-server:ci-verify swiftregistry-web:ci-verify swiftregistry-runner:ci-verify 2>/dev/null || true
+        run: docker image rm swiftregistry-server:ci-verify swiftregistry-web:ci-verify 2>/dev/null || true
 
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","pr-ci"]') }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]') || needs.changes.outputs.deps == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","pr-ci"]') }}
     needs: [changes, lint, server, web, mcp, docker-build]
     if: always()
     steps:
