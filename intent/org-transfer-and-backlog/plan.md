@@ -233,7 +233,7 @@ spec의 해당 자리에 «정정» 표시를 달아 이 표를 가리킵니다(
 - [x] C-1 라벨 전환 PR 머지 — `server`·`web` job이 X64 러너에서 success, Codex 자동 리뷰 도착 확인
 - [ ] C-2b action SHA·이미지 다이제스트 고정과 `ci-verify` 이미지 정리 PR 머지
 - [ ] C-1b CI를 프로덕션 호스트가 아닌 러너에 배정하는 PR 머지 — (1) 실행 결과에서 CI 각 job의 `runner_name`이 프로덕션 호스트가 아님, (2) `release.yml`을 파싱해 릴리스 job의 `runs-on`이 self-hosted 라벨이 아니라 `ubuntu-latest`임, (3) `ci.yml`의 모든 job이 `pr-ci` 라벨을 가짐을 확인. 릴리스 job의 실제 실행은 G-6에서 확인
-- [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — fork 가드가 유지됨을 diff로 확인, #312 닫기
+- [ ] C-2 Dependabot 가드 해제 PR 머지(C-1b 뒤) — 머지 전에 `main`의 CI job이 모두 `pr-ci` 라벨이고 릴리스가 self-hosted가 아님을 파싱으로 확인, fork 가드가 유지됨을 diff로 확인, #312 닫기
 - [ ] C-3 옛 러너 자산 삭제 PR 머지 — #308, #310, #292 닫기
 - [ ] C-4 소유자 문자열·웹 링크 PR 머지
 - [ ] C-5 #313 판정 — 조직 러너의 `swiftformat --lint` 5회 결과를 적고 닫거나 유지

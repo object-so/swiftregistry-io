@@ -130,6 +130,11 @@
 
 ### 4.3 PR C-2 — Dependabot 가드 해제 (D6)
 
+- **선행 조건(D21)**: 이 가드는 CI가 프로덕션 호스트에서 돌지 않게 된 뒤에만 푼다. C-2는 C-2b(action·이미지 고정)와
+  C-1b(CI를 `pr-ci` 라벨의 프로덕션이 아닌 러너로, 릴리스를 GitHub 호스팅 러너로)가 `main`에 머지된 뒤에 머지한다.
+  머지 전에 `main`의 `ci.yml`을 파싱해 모든 job의 `runs-on`에 `pr-ci`가 있고 `release.yml`이 self-hosted 라벨을 쓰지
+  않음을 확인한다. 조건이 깨져 있으면 C-2를 머지하지 않는다. Dependabot의 코드가 프로덕션 호스트의 Docker 데몬에
+  닿는 경로를 남긴 채로 가드를 풀지 않는다.
 - 모든 job의 `if:`에서 `&& github.event.pull_request.user.login != 'dependabot[bot]'`를 뺀다.
 - `ci-success`의 명시적 차단 스텝 조건에서 `|| github.event.pull_request.user.login == 'dependabot[bot]'`를 뺀다.
 - **fork 가드는 유지한다**(`head.repo.full_name == github.repository`). fork PR은 계속 실행하지 않고
