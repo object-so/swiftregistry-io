@@ -18,7 +18,17 @@ updates:
     groups:
       # react와 react-dom은 버전이 정확히 같아야 한다(다르면 렌더 단계에서 "Incompatible React versions"로 전부
       # 실패한다, #331). 타입 패키지와 함께 한 PR로 묶어 올린다.
+      # web/package.json도 두 런타임 패키지를 캐럿 없이 같은 버전으로 고정한다.
       react:
+        applies-to: version-updates
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+      # 그룹은 기본적으로 버전 갱신에만 적용된다. 보안 갱신도 한쪽만 올라오지 않게 같은 묶음을 따로 둔다.
+      react-security:
+        applies-to: security-updates
         patterns:
           - "react"
           - "react-dom"
