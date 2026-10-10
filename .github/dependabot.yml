@@ -15,6 +15,15 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    groups:
+      # react와 react-dom은 버전이 정확히 같아야 한다(다르면 렌더 단계에서 "Incompatible React versions"로 전부
+      # 실패한다, #331). 타입 패키지와 함께 한 PR로 묶어 올린다.
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
     ignore:
       # @types/node 는 런타임 Node major(20 — web.Dockerfile node:20-slim / CI node-version:20)에 고정한다.
       # major(21+)를 받으면 상위 Node 전용 API가 tsc를 통과해 Node 20 이미지에서 런타임에 깨질 수 있으므로
