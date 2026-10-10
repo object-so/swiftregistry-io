@@ -486,7 +486,10 @@ services:
       S_TOKEN_HASH_PEPPER: "${TOKEN_HASH_PEPPER:?TOKEN_HASH_PEPPER 필요 — 운영 필수, 분실 시 전 토큰 무효}"
       S_DATABASE_URL: postgres://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
     volumes:
-      - "${SECRETS_DIR:?SECRETS_DIR 필요 — deploy-prod.sh 가 넘긴다}/.staging:/out"
+      # `:z` — SELinux 가 켜진 호스트에서 이 디렉터리와 여기서 만든 파일에 **컨테이너들이 함께 읽을 수 있는**
+      # 라벨을 붙인다(파일 시크릿에는 라벨 옵션을 줄 수 없으므로, 만들어지는 자리에서 붙인다. 래퍼가 파일을
+      # 옮겨도 라벨은 따라간다). SELinux 가 없으면 아무 효과가 없다.
+      - "${SECRETS_DIR:?SECRETS_DIR 필요 — deploy-prod.sh 가 넘긴다}/.staging:/out:z"
     entrypoint:
       - /bin/sh
       - -euc

@@ -481,6 +481,13 @@ case "$cmd" in
 		# 만들어지는데, 아래에서 디렉터리를 만들고 지문을 계산하는 것은 **이 스크립트가 도는 쪽**이다.
 		# 원격이면 `secrets-init` 은 저쪽에 쓰고 여기서는 파일을 못 찾거나, 우연히 같은 경로에 있는
 		# 엉뚱한 파일로 지문을 낸다. 지원하는 척하지 않고 막는다 — 배포 호스트에서 직접 실행할 것.
+		# 🔴 **userns-remap 이 켜진 데몬은 지원하지 않는다.** 그 데몬에서는 컨테이너의 root 가 호스트의
+		# 다른 UID 로 바뀌어, 배포 사용자 소유의 0700 디렉터리에 `secrets-init` 이 들어가지 못한다.
+		# 디렉터리를 그 UID 에 열어 주는 것은 호스트마다 다른 설정이라 여기서 추측하지 않는다 —
+		# 모호하게 실패하는 대신 이유를 말하고 멈춘다.
+		case "$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)" in
+			*userns*) die "이 Docker 데몬은 userns-remap 을 쓴다. 시크릿 파일 준비 단계(#320)가 그 구성을 지원하지 않는다 — 운영 문서를 보고 remap 대상 UID 에 시크릿 디렉터리 접근을 준 뒤 이 검사를 조정할 것" ;;
+		esac
 		_ep="$(current_docker_endpoint)"
 		case "$_ep" in
 			unix://*) ;;
@@ -537,16 +544,6 @@ case "$cmd" in
 		# 여도, 이 스크립트가 호스트 소켓을 마운트한 컨테이너 안에서 돌면 bind mount 는 **호스트 쪽**
 		# 경로에 생긴다. 여기서 만든 표식을 `secrets-init` 이 보지 못하면 다른 파일 시스템이다.
 		: > "$SECRETS_DIR/.staging/.here" || die "시크릿 준비 디렉터리에 쓸 수 없다: $SECRETS_DIR/.staging"
-		# SELinux 가 켜진 호스트(RHEL·Fedora 계열)에서는 라벨이 없는 호스트 경로를 컨테이너가 읽지 못한다.
-		# compose 의 파일 시크릿에는 `:z` 를 붙일 수 없으므로, 이 전용 디렉터리에 컨테이너용 라벨을 붙인다.
-		# SELinux 가 없거나 꺼져 있으면 아무것도 하지 않는다.
-		selinux_label() {
-			if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
-				chcon -R -t container_file_t "$SECRETS_DIR" \
-					|| die "SELinux 라벨을 붙일 수 없다: $SECRETS_DIR (컨테이너가 시크릿 파일을 읽지 못한다)"
-			fi
-		}
-		selinux_label
 		run_compose run --rm --no-deps secrets-init \
 			|| die "시크릿 파일 생성 실패 — 스택을 건드리지 않고 중단했다. $PROD_ENV_FILE 에 필요한 값이 모두 있는지 확인할 것"
 
@@ -588,7 +585,6 @@ case "$cmd" in
 		SECRET_FILE_TOKEN_HASH_PEPPER="$(secret_publish token_hash_pepper)" || exit 1
 		SECRET_FILE_DATABASE_URL="$(secret_publish database_url)" || exit 1
 		rm -rf "$SECRETS_DIR/.staging"
-		selinux_label
 		# 🔴 **시크릿이 바뀐 배포는 전체 스택이어야 한다.** `up --no-deps api` 처럼 일부만 올리면 api 는
 		# 새 S3 키로 뜨는데 그 키를 MinIO 에 만드는 `minio-init` 은 돌지 않아, 멀쩡하던 api 를 인증
 		# 실패하는 것으로 바꿔 놓는다.
