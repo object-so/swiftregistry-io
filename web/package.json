@@ -32,7 +32,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "6",
-    "jsdom": "29",
+    "jsdom": "30",
     "openapi-typescript": "7",
     "tailwindcss": "^4.3.2",
     "typescript": "^5.7.0",
