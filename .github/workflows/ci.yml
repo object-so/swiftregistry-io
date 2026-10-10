@@ -17,7 +17,9 @@ permissions:
   pull-requests: read
 
 # GitHub-hosted 러너가 계정 빌링/스펜딩 리밋으로 막혀(2026-07-16, #293) self-hosted로
-# 전환했다. self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니므로, fork
+# 전환했다. 2026-10 저장소를 object-so 조직으로 옮기면서(#302) 개인 장비의 ARM64 러너를
+# 없애고 조직 수준 X64 러너 전체(`[self-hosted, Linux, X64]`)에 배정한다. ARM64 라벨은
+# CI를 돌릴 수 없는 러너와 일치하므로 쓰지 않는다. self-hosted 러너는 job 사이 완전 격리된 ephemeral 환경이 아니므로, fork
 # PR뿐 아니라 **Dependabot PR도 신뢰 안 된 코드로 취급**해 실행하지 않는다(Codex 지적,
 # PR #294 — Dependabot npm PR은 head.repo.full_name이 이 저장소와 같아 fork 판정만으론
 # 못 거른다; --ignore-scripts를 걸어도 build/test 스텝 자체가 악성 패키지 코드를 실행할
@@ -33,13 +35,25 @@ jobs:
   # required check는 항상 만족된다.
   changes:
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
     outputs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
       mcp: ${{ steps.filter.outputs.mcp }}
       runner: ${{ steps.filter.outputs.runner }}
     steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
+        run: |
+          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
         id: filter
@@ -80,14 +94,18 @@ jobs:
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
+    # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
+    # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
+    # 이미지에서 돌린다 — 러너마다 호스트 환경이 달라도 결과가 같다.
+    container: python:3.12-slim
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
       - name: Install PyYAML
-        run: python -m pip install --quiet pyyaml
+        run: python -m pip install --quiet --root-user-action=ignore pyyaml
       - name: Validate YAML files
         run: |
           # dotglob: .github/ · .serena/ 등 dot-디렉터리 내부 YAML도 포함(.git/ 와 Helm 템플릿 제외).
@@ -112,7 +130,11 @@ jobs:
   server:
     needs: changes
     if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
+    # MinIO 서비스 이미지를 GHCR 비공개 패키지에서 받으려면 packages: read 가 필요하다.
+    permissions:
+      contents: read
+      packages: read
     container: swift:6.1
     # DB 통합 테스트(10개 파일 — append-only 감사 불변성 등 이 제품 핵심 보안 보증 포함)가
     # 여태 postgres 부재로 XCTSkip이었다(#268). job이 container 모드라 service는 서비스명으로
@@ -129,11 +151,23 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # S3 통합 테스트용 MinIO. 프로덕션(docker-compose.prod.yml)이 고정한 것과 같은 이미지다.
+      # 상류가 배포를 중단해(dl.min.io 410 Gone, Docker Hub·quay.io pull 불가 — 2026-10-09 확인)
+      # 프로덕션 호스트에 남아 있던 이미지를 GHCR로 미러했다(#332). 다이제스트로 고정한다.
+      minio:
+        image: ghcr.io/object-so/swiftregistry-io/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+        command: server /data
     env:
       RUN_DB_INTEGRATION_TESTS: "1"
       DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
       RUN_S3_INTEGRATION_TESTS: "1"
-      S3_ENDPOINT: http://localhost:9000
+      S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY_ID: minioadmin
       S3_SECRET_ACCESS_KEY: minioadmin
       S3_BUCKET_ARTIFACTS: swiftregistry-artifacts
@@ -153,50 +187,26 @@ jobs:
           restore-keys: |
             swift6-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/Package.resolved') }}-
             swift6-${{ runner.os }}-${{ runner.arch }}-
-      # MinIO는 service container로 못 쓴다 — 표준 minio/minio 이미지의 CMD가 인자 없는 `minio`뿐이라
-      # `server /data`를 넘겨야 하는데 GitHub Actions service container는 command override를 지원하지
-      # 않는다(#268). bitnami/minio 등 대안 이미지도 Docker Hub에서 이미 제거됨(실증 확인). 대신 이
-      # job 컨테이너(swift:6.1) 안에서 정적 바이너리를 직접 백그라운드로 띄운다 — docker-compose.yml의
-      # minio-init 서비스와 동일한 mc alias/mb 패턴으로 버킷을 멱등 생성한다.
-      - name: MinIO 기동(S3 통합 테스트용, 컨테이너 내 프로세스)
-        # latest URL은 미고정+미검증이라 상류가 깨지거나 변조되면 필수 게이트가 그대로 실행한다
-        # (Codex 지적, PR #275) — 특정 릴리스로 핀 고정하고 다운로드 직후 sha256을 검증한다.
-        # self-hosted 러너가 ARM64라(#293) amd64 바이너리만 두면 exec format error가 날 수
-        # 있어(Codex 지적, PR #294 — Docker Desktop 에뮬레이션 없는 환경 대비) uname -m으로
-        # 아키텍처별 URL/체크섬을 선택한다. 버전/체크섬 갱신:
-        # dl.min.io/{server/minio,client/mc}/release/linux-{amd64,arm64}/{minio,mc}.sha256sum
-        env:
-          MINIO_VERSION: RELEASE.2025-09-07T16-13-09Z
-          MINIO_SHA256_AMD64: 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f
-          MINIO_SHA256_ARM64: 5c83cd2cf151717ba0243f73e1c7802ff36e272b67144bdd7f1f7d684fd6f03d
-          MC_VERSION: RELEASE.2025-08-13T08-35-41Z
-          MC_SHA256_AMD64: 01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891
-          MC_SHA256_ARM64: 14c8c9616cfce4636add161304353244e8de383b2e2752c0e9dad01d4c27c12c
+      - name: MinIO 준비 대기와 버킷 생성
+        # MinIO는 서비스 컨테이너로 뜬다(위 services.minio). 여기서는 준비를 기다리고 테스트용 버킷을
+        # 만든다. mc 바이너리도 상류에서 내려가 받을 수 없으므로 curl의 SigV4 서명으로 버킷을 만든다.
         run: |
           apt-get update -qq && apt-get install -y -qq curl
-          case "$(uname -m)" in
-            aarch64|arm64) ARCH=arm64; MINIO_SHA256="$MINIO_SHA256_ARM64"; MC_SHA256="$MC_SHA256_ARM64" ;;
-            *) ARCH=amd64; MINIO_SHA256="$MINIO_SHA256_AMD64"; MC_SHA256="$MC_SHA256_AMD64" ;;
-          esac
-          curl -sSL "https://dl.min.io/server/minio/release/linux-${ARCH}/archive/minio.${MINIO_VERSION}" -o /usr/local/bin/minio
-          curl -sSL "https://dl.min.io/client/mc/release/linux-${ARCH}/archive/mc.${MC_VERSION}" -o /usr/local/bin/mc
-          echo "${MINIO_SHA256}  /usr/local/bin/minio" | sha256sum -c -
-          echo "${MC_SHA256}  /usr/local/bin/mc" | sha256sum -c -
-          chmod +x /usr/local/bin/minio /usr/local/bin/mc
-          mkdir -p /tmp/minio-data
-          MINIO_ROOT_USER="$S3_ACCESS_KEY_ID" MINIO_ROOT_PASSWORD="$S3_SECRET_ACCESS_KEY" \
-            nohup /usr/local/bin/minio server /tmp/minio-data --address :9000 > /tmp/minio.log 2>&1 &
           i=0
           until curl -sf "$S3_ENDPOINT/minio/health/live" >/dev/null 2>&1; do
-            i=$((i+1)); [ "$i" -gt 30 ] && { echo "MinIO 준비 대기 시간 초과"; cat /tmp/minio.log; exit 1; }
+            i=$((i+1)); [ "$i" -gt 60 ] && { echo "MinIO 준비 대기 시간 초과"; exit 1; }
             sleep 1
           done
-          mc alias set local "$S3_ENDPOINT" "$S3_ACCESS_KEY_ID" "$S3_SECRET_ACCESS_KEY"
-          mc mb --ignore-existing "local/$S3_BUCKET_ARTIFACTS"
+          # 200(생성) 또는 409(이미 있음)만 성공으로 본다.
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X PUT \
+            --aws-sigv4 "aws:amz:us-east-1:s3" --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" \
+            "$S3_ENDPOINT/$S3_BUCKET_ARTIFACTS")"
+          echo "bucket create: HTTP $code"
+          [ "$code" = "200" ] || [ "$code" = "409" ]
       - name: swiftformat --lint(스타일 게이트, #271)
         # nicklockwood/SwiftFormat 릴리스의 Linux 정적 바이너리를 특정 버전으로 핀 고정하고
         # 다운로드 직후 sha256을 검증한다 — MinIO/mc(위 스텝)와 동일한 패턴(PR #275 교훈).
-        # self-hosted 러너가 ARM64라(#293) uname -m으로 amd64/arm64 자산을 구분한다(Codex
+        # 러너가 ARM64일 수 있어(#293 당시 ARM64, 현재 조직 러너는 X64) uname -m으로 amd64/arm64 자산을 구분한다(Codex
         # 지적, PR #294). .swiftformat(루트)이 codebase 기존 스타일에 맞춰져 있어 이 스텝은
         # diff 0을 기대한다.
         env:
@@ -271,7 +281,17 @@ jobs:
   web:
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
+    # Playwright의 `install --with-deps`는 시스템 라이브러리를 root로 설치하는데 조직 러너에서는
+    # 권한이 없어 실패한다(#332). 러너에 설치하는 대신 브라우저와 의존 라이브러리가 들어 있는 공식
+    # 이미지에서 돌린다. 태그는 web/pnpm-lock.yaml의 @playwright/test 버전과 맞춘다 — 어긋나도
+    # 컨테이너 안에서는 root라 `e2e:install`이 맞는 브라우저를 내려받으므로 느려질 뿐 깨지지 않는다.
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --ipc=host
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - name: Detect web package
@@ -316,6 +336,11 @@ jobs:
           # 계약(contracts/openapi)과 커밋된 생성 타입(web/lib/api)이 어긋나면 실패 —
           # 계약만 바꾸고 재생성(gen:api)을 잊는 PR을 막는다.
           pnpm --dir web run --if-present gen:api
+          # 컨테이너 job에서는 작업 디렉터리의 소유자가 컨테이너 사용자와 달라 git이 저장소로 인정하지
+          # 않는다. 그러면 `git diff a b`가 저장소 비교가 아니라 두 파일을 서로 비교한다(#332).
+          # 저장소로 인식되는지 먼저 확인해, 인식되지 않으면 엉뚱한 diff 대신 여기서 멈춘다.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git rev-parse --is-inside-work-tree
           git diff --exit-code -- web/lib/api/management.ts web/lib/api/registry.ts
       - name: E2E 수용 테스트 (Playwright)
         if: steps.detect.outputs.exists == 'true'
@@ -328,8 +353,20 @@ jobs:
   mcp:
     needs: changes
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
     steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
+        run: |
+          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
       - name: Detect mcp package
         id: detect
@@ -363,8 +400,20 @@ jobs:
   docker-build:
     needs: changes
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.runner == 'true') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
     steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
+        run: |
+          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
       - uses: actions/checkout@v7
       - name: Build server image
         if: ${{ needs.changes.outputs.server == 'true' }}
@@ -385,7 +434,7 @@ jobs:
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64]
     needs: [changes, lint, server, web, mcp, docker-build]
     if: always()
     steps:
