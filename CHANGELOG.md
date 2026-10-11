@@ -7,6 +7,40 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-10-12
+
+`v0.9.0` 이후 `main`에 머지된 변경입니다. JFrog Artifactory 연동(Phase 8)과 호스트 밖 백업·운영 런북을 담습니다.
+근거는 머지된 PR의 제목과 본문입니다.
+
+### Added
+- **JFrog 설정 생성기** (#358, #80): 저장된 연결에서 `registries.json`·`mirrors.json`을 만듭니다. 기존 구성의 다른 scope·
+  매핑·미지 키는 보존하고 JFrog 항목만 갱신합니다. 출력에 토큰은 없습니다.
+- **JFrog 통합 API** (#359, #81): `/api/orgs/{id}/integrations/jfrog`의 생성·조회·수정·삭제, 연결 점검(`test-connection`),
+  동기화 자리(`sync`). 연결 점검은 이름이
+  가리키는 주소를 전부 검증하고 검증한 주소에만 연결합니다. 판정은 2xx(도달), 401(인증 실패), 403(권한 없음)을 구분합니다.
+- **CLI `swiftregistry jfrog`** (#362, #82): `generate-config`(설정 파일을 백업하고 병합, 실패하면 되돌림. `--mirror`,
+  `--xcode`), `test-auth`(종료 코드 0·1·2), `sync`(자리만 둔 명령).
+- **`doctor`의 JFrog 식별** (#364, #83): 레지스트리 URL로 JFrog 백엔드를 식별하고, `--check-connection`으로 연결을
+  점검합니다. 토큰은 `--token-env`와 `--token-host`(호스트[:포트])를 함께 줬을 때 호스트와 포트가 일치하는 레지스트리에만
+  보냅니다. `mirrors.json`이 깨졌거나 매핑이 비어 있으면 보고합니다.
+- **대시보드 JFrog 통합 화면** (#365, #84): `/dashboard/integrations/jfrog` — 폼, 연결 점검, 생성된 설정 미리보기
+  (`GET …/integrations/jfrog/{integrationId}/config`), 동기화 자리 섹션. ko·en·ja.
+- **호스트 밖 백업** (#360, #116): `scripts/backup-prod.sh`(PostgreSQL 덤프와 아티팩트를 S3로), `scripts/restore-drill.sh`
+  (빈 환경에 복원해 대조), systemd 타이머, 버킷·IAM·감시(최신 성공 백업이 오래되면 알림)를 만드는 CloudFormation 템플릿.
+- **운영 런북과 DDNS** (#363, #117): `docs/operations/runbook.md`, Route 53 레코드를 갱신하는 타이머 유닛과 그 전용
+  IAM 사용자 템플릿(지정한 이름의 A 레코드 갱신만 허용).
+
+### Changed
+- **`doctor`가 한 디렉터리의 Xcode 워크스페이스·프로젝트를 전부 진단합니다** (#364). 이전에는 첫 번째 하나만 보았습니다.
+  산출물 열거는 `analyze`·`mirror check`와 같은 규칙을 씁니다.
+- **워크스페이스 멤버 해석** (#364): 프로젝트 참조를 감싸는 그룹 기준으로 해석하고, Xcode가 쓰는 형태가 아닌
+  워크스페이스데이터는 해석하지 않습니다(그 경우 어떤 프로젝트도 검사에서 제외하지 않습니다). `analyze`·`mirror check`에도
+  적용됩니다.
+- **공개 소스 호스트 판정** (#364): 끝에 점이 붙은 호스트 표기(`github.com.`)를 같은 호스트로 봅니다.
+
+### Fixed
+- **아티팩트가 0개일 때 백업이 실패하던 문제**와 버전이 켜진 버킷에서 필요한 읽기 권한 누락 (#361).
+
 ## [0.9.0] - 2026-10-11
 
 `v0.8.0` 이후 `main`에 머지된 변경입니다. 저장소를 조직으로 옮긴 뒤의 복구(CI, 보안 갱신, 시크릿 전달 방식,
@@ -329,7 +363,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/object-so/swiftregistry-io/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/object-so/swiftregistry-io/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/object-so/swiftregistry-io/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/object-so/swiftregistry-io/compare/v0.6.0...v0.7.0
