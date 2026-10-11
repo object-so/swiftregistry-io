@@ -28,8 +28,9 @@ let package = Package(
         // swift-crypto: 소스 아카이브 SHA-256 체크섬(RegistryCore, 순수). Vapor 경유로 이미 그래프에 있다.
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
         // swift-certificates: X.509 인증서 파싱·체인 검증(RegistryCore 의 서명 도메인, 순수 Swift — Linux 에서도 같다).
-        // Vapor 경유로 이미 그래프에 있다(잠금 파일의 버전을 그대로 쓴다).
-        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.19.1"),
+        // 최소 1.21.0: 이 검증기가 서명의 신뢰 경계이므로 RFC5280 이름 제약의 수정(1.19.4 의 directoryName 제약을
+        // 닫힌 쪽으로 처리, 1.21.0 의 `/0` IP 제약)이 들어간 버전부터 쓴다.
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.21.0"),
     ],
     targets: [
         // 시스템 zlib(<zlib.h>)을 Swift로 노출하는 얇은 C 셈. ZIP deflate(method 8) 엔트리의 raw-inflate에
