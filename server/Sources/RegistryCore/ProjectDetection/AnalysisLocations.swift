@@ -45,13 +45,18 @@ public func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSy
 /// 그룹 중첩을 무시하고 전부 부모 기준으로 풀면 `Sub` 그룹 안의 `App.xcodeproj` 를 루트의 독립 `App.xcodeproj` 로
 /// 오인해, 독립 프로젝트가 «멤버»로 제외되어 검사에서 빠진다. 위치 종류를 모르는 참조는 건너뛴다(제외하지 않는 쪽이 안전).
 /// 워크스페이스데이터를 읽지 못하면 nil — 호출부가 fail-closed(멤버십 불명 = 제외/면제하지 않음)로 판단한다.
-/// ponytail: 태그를 정규식으로 훑는다(Group·FileRef 의 여닫음과 location 만 본다). 주석·CDATA 안의 태그까지 구분해야
-/// 하면 XML 파서로 업그레이드.
+/// 🔴 이 결과는 «검사에서 **제외**할 프로젝트»를 정하므로, 해석이 Xcode 와 어긋나면 독립 프로젝트가 검사에서 빠진다
+/// (저장소 내용은 신뢰할 수 없는 입력이다). 그래서 **허용 목록**으로 읽는다: Xcode 가 쓰는 형태(XML 선언, Workspace·Group·
+/// FileRef 태그, 큰따옴표 속성, 공백)만으로 이뤄진 문서만 해석하고, 그 밖의 것(주석·CDATA·엔티티·작은따옴표·다른 태그·
+/// 짝이 맞지 않는 Group)이 하나라도 있으면 nil 을 돌려준다 — 멤버십을 모르는 것으로 보고 아무것도 제외하지 않는다.
+/// ponytail: XML 파서를 쓰지 않는다(Linux 는 FoundationXML·libxml2 의존이 생긴다). 손으로 고친 워크스페이스데이터까지
+/// 해석해야 하면 그때 파서로 바꾼다 — 지금은 못 읽으면 더 많이 검사할 뿐이다.
 public enum XcodeWorkspaceMembers {
     public static func projectLocations(workspacePath: String, io: FileSafetyIO) -> [String]? {
         let dataPath = (workspacePath as NSString).appendingPathComponent("contents.xcworkspacedata")
         guard let xml = io.readIfExists(dataPath),
-              let tags = try? NSRegularExpression(pattern: #"<(/?)(Group|FileRef)\b([^>]*?)(/?)>"#),
+              let tags = try? NSRegularExpression(
+                  pattern: #"<(/?)(Workspace|Group|FileRef)((?:\s+[A-Za-z]+\s*=\s*"[^"<>&]*")*)\s*(/?)>"#),
               let locationPattern = try? NSRegularExpression(pattern: #"location\s*=\s*"([^"]*)""#) else { return nil }
         let parent = (workspacePath as NSString).deletingLastPathComponent
         // 참조 하나를 감싸는 그룹 디렉터리(`base`) 기준으로 푼다. 풀 수 없으면 nil.
@@ -68,19 +73,29 @@ public enum XcodeWorkspaceMembers {
             default: return nil
             }
         }
+        // 허용한 태그와 XML 선언을 지우고 남는 것이 공백뿐이어야 한다.
+        let whole = NSRange(xml.startIndex..., in: xml)
+        var rest = tags.stringByReplacingMatches(in: xml, range: whole, withTemplate: "")
+        if let declaration = rest.range(of: #"^\s*<\?xml[^<>]*\?>"#, options: .regularExpression) { rest.removeSubrange(declaration) }
+        guard rest.allSatisfy(\.isWhitespace) else { return nil }
         var groups: [String?] = []   // 열린 Group 의 디렉터리(풀지 못한 그룹은 nil — 그 안의 group: 참조도 풀지 않는다).
         var projects: [String] = []
         for match in tags.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)) {
             func text(_ index: Int) -> String { Range(match.range(at: index), in: xml).map { String(xml[$0]) } ?? "" }
             let base = groups.isEmpty ? parent : groups[groups.count - 1]
             if !text(1).isEmpty {
-                if text(2) == "Group", !groups.isEmpty { groups.removeLast() }
+                if text(2) == "Group" {
+                    guard !groups.isEmpty else { return nil }
+                    groups.removeLast()
+                }
+            } else if text(2) == "Workspace" {
+                continue
             } else if text(2) == "Group" {
                 if text(4).isEmpty { groups.append(resolve(text(3), base: base)) }
             } else if let location = resolve(text(3), base: base), location.hasSuffix(".xcodeproj") {
                 projects.append(location)
             }
         }
-        return projects
+        return groups.isEmpty ? projects : nil
     }
 }

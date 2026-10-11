@@ -163,6 +163,19 @@ struct RegistryDoctorTests {
         #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/App.xcworkspace", io: stub)
             == ["/app/Sub/App.xcodeproj", "/app/Other/Lib.xcodeproj", "/app/Root.xcodeproj", "/abs/Abs.xcodeproj"])
         #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/Missing.xcworkspace", io: stub) == nil)
+        // Xcode 가 쓰는 형태가 아닌 것이 섞이면 해석하지 않는다(nil = 아무것도 제외하지 않음).
+        func members(_ body: String) -> [String]? {
+            stub.store["/app/X.xcworkspace/contents.xcworkspacedata"] = "<Workspace version = \"1.0\">\(body)</Workspace>"
+            return XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/X.xcworkspace", io: stub)
+        }
+        #expect(members(#"<FileRef location = "group:A.xcodeproj"></FileRef>"#) == ["/app/A.xcodeproj"])
+        #expect(members(#"<!-- <FileRef location = "group:A.xcodeproj"/> -->"#) == nil)
+        #expect(members(#"<![CDATA[<FileRef location = "group:A.xcodeproj"/>]]>"#) == nil)
+        #expect(members(#"<FileRef location = 'group:A.xcodeproj'/>"#) == nil)
+        #expect(members(#"<FileRef location = "group:A&amp;B.xcodeproj"/>"#) == nil)
+        #expect(members(#"<Other><FileRef location = "group:A.xcodeproj"/></Other>"#) == nil)
+        #expect(members(#"<Group location = "group:Sub"><FileRef location = "group:A.xcodeproj"/>"#) == nil)
+        #expect(members(#"</Group><FileRef location = "group:A.xcodeproj"/>"#) == nil)
     }
 
     @Test("JFrog 백엔드·인증·fallback 진단")
