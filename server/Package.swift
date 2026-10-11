@@ -27,6 +27,9 @@ let package = Package(
         .package(url: "https://github.com/soto-project/soto.git", from: "7.0.0"),
         // swift-crypto: 소스 아카이브 SHA-256 체크섬(RegistryCore, 순수). Vapor 경유로 이미 그래프에 있다.
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
+        // swift-certificates: X.509 인증서 파싱·체인 검증(RegistryCore 의 서명 도메인, 순수 Swift — Linux 에서도 같다).
+        // Vapor 경유로 이미 그래프에 있다(잠금 파일의 버전을 그대로 쓴다).
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.19.1"),
     ],
     targets: [
         // 시스템 zlib(<zlib.h>)을 Swift로 노출하는 얇은 C 셈. ZIP deflate(method 8) 엔트리의 raw-inflate에
@@ -43,6 +46,7 @@ let package = Package(
                 .product(name: "FluentKit", package: "fluent-kit"),
                 .product(name: "SQLKit", package: "sql-kit"),
                 .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "X509", package: "swift-certificates"),
             ]
         ),
         // Vapor API 모듈: configure / routes / migrations.
