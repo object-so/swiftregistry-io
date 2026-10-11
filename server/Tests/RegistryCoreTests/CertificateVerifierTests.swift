@@ -9,7 +9,7 @@ import X509
 struct CertificateVerifierTests {
     private let time = Date(timeIntervalSince1970: 1_700_000_000)
 
-    private func chain() throws -> (root: Certificate, intermediate: Certificate, leaf: Certificate) {
+    private func chain(leafCodeSigning: Bool = true) throws -> (root: Certificate, intermediate: Certificate, leaf: Certificate) {
         let rootKey = P256.Signing.PrivateKey()
         let intermediateKey = P256.Signing.PrivateKey()
         let leafKey = P256.Signing.PrivateKey()
@@ -18,12 +18,14 @@ struct CertificateVerifierTests {
         let leafName = try DistinguishedName { CommonName("테스트 서명자") }
         func certificate(key: P256.Signing.PrivateKey, issuerKey: P256.Signing.PrivateKey,
                          subject: DistinguishedName, issuer: DistinguishedName, ca: Bool) throws -> Certificate {
-            try Certificate(version: .v3, serialNumber: .init(), publicKey: .init(key.publicKey),
+            let codeSigning = leafCodeSigning
+            return try Certificate(version: .v3, serialNumber: .init(), publicKey: .init(key.publicKey),
                             notValidBefore: time.addingTimeInterval(-100), notValidAfter: time.addingTimeInterval(100),
                             issuer: issuer, subject: subject, signatureAlgorithm: .ecdsaWithSHA256,
                             extensions: Certificate.Extensions {
                                 Critical(ca ? BasicConstraints.isCertificateAuthority(maxPathLength: nil) : BasicConstraints.notCertificateAuthority)
                                 KeyUsage(digitalSignature: !ca, keyCertSign: ca)
+                                if !ca, codeSigning { try ExtendedKeyUsage([.codeSigning]) }
                             }, issuerPrivateKey: .init(issuerKey))
         }
         return try (certificate(key: rootKey, issuerKey: rootKey, subject: rootName, issuer: rootName, ca: true),
@@ -41,7 +43,7 @@ struct CertificateVerifierTests {
     ])
     func validity(offset: Double, interval: Double, expected: CertificateVerificationResult.Decision) async throws {
         let chain = try chain()
-        let signer = try SigningCertificate(certificate: chain.leaf, status: .active, kind: .publisherSignature)
+        let signer = try SigningCertificate(certificate: chain.leaf, kind: .publisherSignature) { _ in .active }
         let root = try TrustRoot(name: "루트", pemEncoded: chain.root.serializeAsPEM().pemString)
         let result = await CertificateVerifier().verify(signer, trustRoots: [root], intermediates: [chain.intermediate],
                                                        validationTime: time.addingTimeInterval(offset), expiryWarningInterval: interval)
@@ -55,7 +57,7 @@ struct CertificateVerifierTests {
     func rejectedStatus(status: SigningCertificateStatus) async throws {
         let chain = try chain()
         let root = try TrustRoot(name: "루트", pemEncoded: chain.root.serializeAsPEM().pemString)
-        let signer = try SigningCertificate(certificate: chain.leaf, status: status, kind: .registryAttestation)
+        let signer = try SigningCertificate(certificate: chain.leaf, kind: .registryAttestation) { _ in status }
         for roots in [[root], []] {
             let result = await CertificateVerifier().verify(signer, trustRoots: roots, intermediates: [chain.intermediate],
                                                            validationTime: time, expiryWarningInterval: 0)
@@ -69,7 +71,7 @@ struct CertificateVerifierTests {
         let chain = try chain()
         let root = try TrustRoot(name: "루트", pemEncoded: chain.root.serializeAsPEM().pemString)
         let other = try TrustRoot(name: "다른 루트", pemEncoded: self.chain().root.serializeAsPEM().pemString)
-        let signer = try SigningCertificate(certificate: chain.leaf, status: .active, kind: .publisherSignature)
+        let signer = try SigningCertificate(certificate: chain.leaf, kind: .publisherSignature) { _ in .active }
         for (roots, intermediates) in [([other], [chain.intermediate]), ([root], []), ([], [chain.intermediate])] {
             let result = await CertificateVerifier().verify(signer, trustRoots: roots, intermediates: intermediates,
                                                            validationTime: time, expiryWarningInterval: 1000)
@@ -82,8 +84,8 @@ struct CertificateVerifierTests {
         let chain = try chain()
         var serializer = DER.Serializer()
         try serializer.serialize(chain.leaf)
-        let pem = try SigningCertificate(pemEncoded: chain.leaf.serializeAsPEM().pemString, status: .active, kind: kind)
-        let der = try SigningCertificate(derEncoded: serializer.serializedBytes, status: .active, kind: kind)
+        let pem = try SigningCertificate(pemEncoded: chain.leaf.serializeAsPEM().pemString, kind: kind) { _ in .active }
+        let der = try SigningCertificate(derEncoded: serializer.serializedBytes, kind: kind) { _ in .active }
         #expect(pem == der)
         #expect(pem.kind == kind)
         #expect(pem.subject == String(describing: chain.leaf.subject))
@@ -113,7 +115,48 @@ struct CertificateVerifierTests {
     @Test("빈 신뢰 루트 이름과 손상된 인증서를 거부한다")
     func invalidModels() throws {
         #expect(throws: SigningValidationError.emptyTrustRootName) { try TrustRoot(name: " \n\t", pemEncoded: "") }
-        #expect(throws: (any Error).self) { try SigningCertificate(pemEncoded: "invalid", status: .active, kind: .publisherSignature) }
-        #expect(throws: (any Error).self) { try SigningCertificate(derEncoded: [], status: .active, kind: .publisherSignature) }
+        #expect(throws: (any Error).self) { try SigningCertificate(pemEncoded: "invalid", kind: .publisherSignature) { _ in .active } }
+        #expect(throws: (any Error).self) { try SigningCertificate(derEncoded: [], kind: .publisherSignature) { _ in .active } }
+    }
+
+    @Test("코드 서명 용도가 아닌 인증서와 CA 인증서는 체인이 유효해도 서명자로 받지 않는다")
+    func rejectsNonCodeSigningSigners() async throws {
+        let plain = try chain(leafCodeSigning: false)
+        let root = try TrustRoot(name: "루트", pemEncoded: plain.root.serializeAsPEM().pemString)
+        for (certificate, intermediates) in [(plain.leaf, [plain.intermediate]), (plain.intermediate, [])] {
+            let signer = try SigningCertificate(certificate: certificate, kind: .publisherSignature) { _ in .active }
+            let result = await CertificateVerifier().verify(signer, trustRoots: [root], intermediates: intermediates,
+                                                           validationTime: time, expiryWarningInterval: 0)
+            #expect(result.decision == .notCodeSigningCertificate)
+            #expect(!result.isAccepted)
+        }
+    }
+
+    @Test("저장 상태는 공개키 지문으로 조회한다 — 같은 키의 다른 인증서도 같은 키로 찾는다")
+    func statusIsLookedUpByPublicKey() throws {
+        let chain = try chain()
+        var asked: [String] = []
+        let signer = try SigningCertificate(certificate: chain.leaf, kind: .publisherSignature) { key in
+            asked.append(key)
+            return .revoked
+        }
+        #expect(asked == [CertificateVerifier.publicKeyFingerprint(chain.leaf)])
+        #expect(signer.publicKeyFingerprint == asked[0])
+        #expect(signer.publicKeyFingerprint != signer.fingerprint)
+        #expect(Checksum.isSHA256Hex(signer.publicKeyFingerprint))
+        #expect(signer.status == .revoked)
+        // 조회가 실패하면 상태를 모르는 채로 만들어지지 않는다.
+        struct LookupFailed: Error {}
+        #expect(throws: LookupFailed.self) {
+            try SigningCertificate(certificate: chain.leaf, kind: .publisherSignature) { _ in throw LookupFailed() }
+        }
+    }
+
+    @Test("CA 가 아닌 인증서는 신뢰 루트로 등록할 수 없다")
+    func trustRootMustBeCA() throws {
+        let chain = try chain()
+        #expect(throws: SigningValidationError.trustRootIsNotCertificateAuthority) {
+            try TrustRoot(name: "리프", pemEncoded: chain.leaf.serializeAsPEM().pemString)
+        }
     }
 }
