@@ -143,14 +143,14 @@ export interface paths {
                         "source-archive": string;
                         /**
                          * Format: binary
-                         * @description CMS 분리 서명. 최대 64 KiB.
+                         * @description CMS 분리 서명. 최대 16 KiB.
                          */
                         "source-archive-signature"?: string;
                         /** Format: binary */
                         metadata?: string;
                         /**
                          * Format: binary
-                         * @description 메타데이터 파트의 CMS 분리 서명. 최대 64 KiB.
+                         * @description 메타데이터 파트의 CMS 분리 서명. 최대 16 KiB.
                          */
                         "metadata-signature"?: string;
                     };

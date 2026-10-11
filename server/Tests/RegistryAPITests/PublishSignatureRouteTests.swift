@@ -12,7 +12,9 @@ final class PublishSignatureRouteTests: XCTestCase {
     actor Store: PublishStore {
         let material: PublishSigningMaterial
         private(set) var inputs: [PublishInput] = []
-        init(_ chain: PackageSignatureTestCertificates) { material = .init(trustRoots: [chain.root], keyStatuses: [:]) }
+        init(_ chain: PackageSignatureTestCertificates, extraRoots: [TrustRoot] = []) {
+            material = .init(trustRoots: [chain.root] + extraRoots, keyStatuses: [:])
+        }
         func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
             guard identity.organizationID == PublishSignatureRouteTests.org else { throw PublishStoreError.scopeForbidden }
         }
@@ -45,10 +47,11 @@ final class PublishSignatureRouteTests: XCTestCase {
         func deleteTrustRoot(org: UUID, caller: UUID, id: UUID) async throws -> SigningTrustRootResponse { throw SigningStoreError.notFound }
     }
 
-    private func withApp(_ body: (Application, Store, InMemoryArtifactStore, PackageSignatureTestCertificates, CapturingAuditLog) async throws -> Void) async throws {
+    private func withApp(extraRoots: [TrustRoot] = [],
+                         _ body: (Application, Store, InMemoryArtifactStore, PackageSignatureTestCertificates, CapturingAuditLog) async throws -> Void) async throws {
         let app = try await Application.make(.testing)
         let chain = try PackageSignatureTestCertificates(intermediate: true)
-        let store = Store(chain)
+        let store = Store(chain, extraRoots: extraRoots)
         let artifacts = InMemoryArtifactStore()
         let audit = CapturingAuditLog()
         do {
@@ -71,7 +74,8 @@ final class PublishSignatureRouteTests: XCTestCase {
     }
 
     private func encode(_ req: inout XCTHTTPRequest, format: String? = nil, signature: [UInt8]? = nil,
-                        metadata: [UInt8]? = nil, metadataSignature: [UInt8]? = nil, base64: Bool = false) {
+                        metadata: [UInt8]? = nil, metadataSignature: [UInt8]? = nil, base64: Bool = false,
+                        quotedPrintableMetadata: String? = nil) {
         req.headers.bearerAuthorization = .init(token: "test")
         req.headers.contentType = .init(type: "multipart", subType: "form-data", parameters: ["boundary": "signature-test"])
         if let format { req.headers.replaceOrAdd(name: "X-Swift-Package-Signature-Format", value: format) }
@@ -86,6 +90,10 @@ final class PublishSignatureRouteTests: XCTestCase {
         part("source-archive", Self.archive)
         if let signature { part("source-archive-signature", signature, encoded: base64) }
         if let metadata { part("metadata", metadata) }
+        if let quotedPrintableMetadata {
+            buffer.writeString("--signature-test\r\nContent-Disposition: form-data; name=\"metadata\"\r\n")
+            buffer.writeString("Content-Transfer-Encoding: quoted-printable\r\n\r\n\(quotedPrintableMetadata)\r\n")
+        }
         if let metadataSignature { part("metadata-signature", metadataSignature, encoded: base64) }
         buffer.writeString("--signature-test--\r\n")
         req.body = buffer
@@ -152,7 +160,7 @@ final class PublishSignatureRouteTests: XCTestCase {
                 ("cms-1.0.0", try chain.sign([1, 2, 3]), nil, nil, .unprocessableEntity),
                 ("cms-1.0.0", good, nil, try chain.sign([1]), .unprocessableEntity),
                 ("cms-1.0.0", good, [1], try chain.sign([2]), .unprocessableEntity),
-                ("cms-1.0.0", Array(repeating: 0, count: 65_537), nil, nil, .payloadTooLarge),
+                ("cms-1.0.0", Array(repeating: 0, count: PublishController.maxSignatureBytes + 1), nil, nil, .payloadTooLarge),
             ]
             for (format, signature, metadata, metadataSignature, expected) in cases {
                 try await app.test(.PUT, "acme/tool/2.0.0", beforeRequest: { req in
@@ -167,6 +175,43 @@ final class PublishSignatureRouteTests: XCTestCase {
             XCTAssertEqual(records.count, cases.count)
             XCTAssertTrue(records.allSatisfy { $0.subject == "acme/tool@2.0.0" && !$0.detail!.contains("BEGIN CERTIFICATE") })
             XCTAssertTrue(records.contains { $0.detail?.contains("signature=invalidSignature;signer=\(chain.signer.fingerprint)") == true })
+        }
+    }
+
+    func testQuotedPrintableDecoding() {
+        XCTAssertEqual(PublishController.decodeQuotedPrintable(Array("a=3Db=\r\nc=\nd=7b".utf8)), Array("a=bcd{".utf8))
+        XCTAssertEqual(PublishController.decodeQuotedPrintable(Array("plain".utf8)), Array("plain".utf8))
+        // 형식이 틀리면(16진수가 아님, 끝에서 잘림) 거부한다.
+        XCTAssertNil(PublishController.decodeQuotedPrintable(Array("a=ZZ".utf8)))
+        XCTAssertNil(PublishController.decodeQuotedPrintable(Array("a=3".utf8)))
+    }
+
+    /// 메타데이터가 quoted-printable 로 와도(레지스트리 명세의 예시) 디코드한 바이트에 대해 서명을 검증한다.
+    func testQuotedPrintableMetadataSignature() async throws {
+        try await withApp { app, store, _, chain, _ in
+            let metadata = Array(#"{"description":"a=b"}"#.utf8)
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive),
+                            metadataSignature: try chain.sign(metadata), quotedPrintableMetadata: #"{"description":"a=3Db"}"#)
+            }) { res async in XCTAssertEqual(res.status, .created) }
+            let stored = await store.last
+            XCTAssertNotNil(stored?.signature?.metadata)
+        }
+    }
+
+    /// 두 서명의 서명자가 다르면 거부한다 — 저장하는 서명자 정보는 하나다.
+    func testMetadataSignatureMustShareTheArchiveSigner() async throws {
+        let other = try PackageSignatureTestCertificates()
+        try await withApp(extraRoots: [other.root]) { app, store, _, chain, audit in
+            let metadata = Array("{}".utf8)
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive), metadata: metadata,
+                            metadataSignature: try other.sign(metadata))
+            }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
+            let count = await store.count
+            XCTAssertEqual(count, 0)
+            let records = await audit.records
+            XCTAssertTrue(records.contains { $0.detail?.contains("signature=signerMismatch") == true })
         }
     }
 }
