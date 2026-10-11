@@ -64,6 +64,8 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
     case writeFailed(String)
     /// plan 이후 다른 라이터가 파일을 바꿨다(CAS 불일치) — 그 변경을 잃지 않도록 덮어쓰지 않고 중단.
     case concurrentModification(String)
+    /// 여러 파일을 함께 적용하다 실패했고, 이미 쓴 파일 중 **되돌리지 못한 것**이 있다(경로 목록).
+    case partiallyApplied([String])
 
     public var description: String {
         switch self {
@@ -79,6 +81,8 @@ public enum FileSafetyError: Error, Equatable, CustomStringConvertible {
             return "파일을 원자적으로 쓰지 못했습니다: '\(path)'."
         case .concurrentModification(let path):
             return "다른 프로세스가 파일을 변경했습니다(동시 수정 — 다시 시도하세요): '\(path)'."
+        case .partiallyApplied(let paths):
+            return "일부 파일만 적용된 채 되돌리지 못했습니다(직접 확인이 필요합니다): \(paths.map { "'\($0)'" }.joined(separator: ", "))."
         }
     }
 }
@@ -105,6 +109,9 @@ public protocol FileSafetyIO: Sendable {
     /// `path`에 대한 **배타 락**을 잡고 `body`를 실행한다(update의 CAS+백업+쓰기를 직렬화 — 두 setup 라이터가
     /// CAS 통과 후 서로의 변경을 덮어쓰는 race 차단). 락은 `body` 동안만 유지된다.
     func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T
+    /// 파일을 지운다. 여러 파일을 함께 적용하다 실패했을 때 **이번 실행이 새로 만든 파일**을 되돌리는 데만 쓴다
+    /// (``FileSafety/applyAll(_:io:)``).
+    func remove(_ path: String) throws
 }
 
 extension FileSafetyIO {
@@ -116,6 +123,8 @@ extension FileSafetyIO {
     /// 기본 구현: `exists`로 근사한다(파일/디렉터리 구분이 없는 인메모리 IO용). 실제 파일 IO는 정규 파일만 참으로
     /// override한다(디렉터리 제외).
     public func isFile(_ path: String) -> Bool { exists(path) }
+    /// 기본 구현: 지원하지 않는다(되돌리기가 «되돌리지 못했다»고 보고하게 된다). 실제 파일 IO 가 override 한다.
+    public func remove(_ path: String) throws { throw FileSafetyError.writeFailed(path) }
 }
 
 /// `FileManager` 기반 실제 파일 I/O.
@@ -172,6 +181,11 @@ public struct FileManagerFileSafetyIO: FileSafetyIO {
         }
         try FileManager.default.copyItem(atPath: source, toPath: destination)
     }
+    public func remove(_ path: String) throws {
+        do { try FileManager.default.removeItem(atPath: path) }
+        catch { throw FileSafetyError.writeFailed(path) }
+    }
+
     public func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T {
         // 별도 잠금 파일(`<path>.lock`)에 advisory `flock(LOCK_EX)`을 걸어 다른 FileSafety 라이터를 직렬화한다 —
         // CAS 통과 후 backup/rename 사이에 끼어드는 동시 라이터 race를 차단한다. 잠금 파일은 0바이트로 남겨둔다
@@ -246,6 +260,39 @@ public enum FileSafety {
                 try io.copy(from: plan.path, to: backup)   // 원본을 (충돌하지 않는) 백업으로 보존
                 try io.writeAtomically(plan.newContents, to: plan.path, exclusive: false)
             }
+        }
+    }
+
+    /// 여러 계획을 **함께** 적용한다: 하나라도 실패하면 이미 적용한 것을 되돌린 뒤 그 오류를 던진다. 서로 짝을 이루는
+    /// 설정 파일(예: registries.json 과 mirrors.json)이 한쪽만 바뀐 채 남지 않게 한다. 두 파일을 한 번에 바꾸는 원자적
+    /// 연산은 없으므로 «되돌리기»로 보장한다:
+    ///  - 새로 만든 파일은 지운다(그 사이 다른 내용으로 바뀌었으면 건드리지 않는다).
+    ///  - 고친 파일은 계획이 본 원래 내용으로 다시 쓴다(그 사이 다른 내용으로 바뀌었으면 건드리지 않는다). 백업 파일은 남는다.
+    /// 되돌리기까지 실패하면 ``FileSafetyError/partiallyApplied(_:)``로 **남은 경로를 알린다** — 조용히 반쯤 적용된
+    /// 상태로 끝나지 않는다.
+    public static func applyAll(_ plans: [FileWritePlan], io: FileSafetyIO) throws {
+        var applied: [FileWritePlan] = []
+        do {
+            for plan in plans {
+                try apply(plan, io: io)
+                applied.append(plan)
+            }
+        } catch {
+            var stuck: [String] = []
+            for plan in applied.reversed() {
+                // 우리가 쓴 내용 그대로일 때만 되돌린다 — 그 뒤 다른 라이터가 고쳤다면 그 편집을 지우지 않는다.
+                guard plan.action != .unchanged else { continue }
+                guard io.readIfExists(plan.path) == plan.newContents else { stuck.append(plan.path); continue }
+                do {
+                    switch plan.action {
+                    case .create: try io.remove(plan.path)
+                    case .update: try io.writeAtomically(plan.expectedExisting ?? "", to: plan.path, exclusive: false)
+                    case .unchanged: break
+                    }
+                } catch { stuck.append(plan.path) }
+            }
+            if !stuck.isEmpty { throw FileSafetyError.partiallyApplied(stuck.sorted()) }
+            throw error
         }
     }
 

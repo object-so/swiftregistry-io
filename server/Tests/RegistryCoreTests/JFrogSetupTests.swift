@@ -18,7 +18,16 @@ final class JFrogSetupTests: XCTestCase {
         func exists(_ path: String) -> Bool { store[path] != nil }
         func isFile(_ path: String) -> Bool { store[path] != nil }
         func isSymlink(_ path: String) -> Bool { false }
-        func writeAtomically(_ contents: String, to path: String, exclusive: Bool) throws { store[path] = contents }
+        var failWritesTo: Set<String> = []
+        var failRemoves = false
+        func writeAtomically(_ contents: String, to path: String, exclusive: Bool) throws {
+            if failWritesTo.contains(path) { throw FileSafetyError.writeFailed(path) }
+            store[path] = contents
+        }
+        func remove(_ path: String) throws {
+            if failRemoves { throw FileSafetyError.writeFailed(path) }
+            store[path] = nil
+        }
         func copy(from source: String, to destination: String) throws { store[destination] = store[source] }
         func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T { try body() }
     }
@@ -91,5 +100,53 @@ final class JFrogSetupTests: XCTestCase {
         let removed = StubIO([registriesPath: original])
         removed.afterBytesRead = { $0.store[self.registriesPath] = nil }
         XCTAssertThrowsError(try plan(removed))
+    }
+
+    // MARK: - 두 파일을 함께 적용
+
+    private var mirrorsPath: String { directory + "/mirrors.json" }
+    private func bothPlans(_ io: StubIO) throws -> [FileWritePlan] {
+        let connection = try JFrogConfigGenerator.Connection(
+            baseURL: "https://acme.jfrog.io/artifactory/api/swift/swift-virtual", authReference: .environmentVariable("T"))
+        return try JFrogSetup.plan(connection: connection, scopes: ["acme"],
+                                   mirrors: [.init(original: "https://github.com/acme/pkg", mirror: "https://mirror.example.com/pkg")],
+                                   configurationDirectory: directory, now: epoch, io: io)
+    }
+
+    func testApplyAllRollsBackUpdateWhenSecondFails() throws {
+        let original = #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#
+        let io = StubIO([registriesPath: original])
+        let plans = try bothPlans(io)
+        XCTAssertEqual(plans.map(\.action), [.update, .create])
+        io.failWritesTo = [mirrorsPath]
+        XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io)) { XCTAssertEqual($0 as? FileSafetyError, .writeFailed(self.mirrorsPath)) }
+        XCTAssertEqual(io.store[registriesPath], original, "첫 파일은 원래 내용으로 돌아와야 한다")
+        XCTAssertNil(io.store[mirrorsPath])
+    }
+
+    func testApplyAllRemovesCreatedFileWhenSecondFails() throws {
+        let io = StubIO()
+        let plans = try bothPlans(io)
+        XCTAssertEqual(plans.map(\.action), [.create, .create])
+        io.failWritesTo = [mirrorsPath]
+        XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io))
+        XCTAssertNil(io.store[registriesPath], "이번 실행이 만든 파일은 지워져야 한다")
+    }
+
+    func testApplyAllReportsWhatCouldNotBeRolledBack() throws {
+        let io = StubIO()
+        let plans = try bothPlans(io)
+        io.failWritesTo = [mirrorsPath]
+        io.failRemoves = true
+        XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io)) {
+            XCTAssertEqual($0 as? FileSafetyError, .partiallyApplied([self.registriesPath]))
+        }
+    }
+
+    func testApplyAllAppliesBothOnSuccess() throws {
+        let io = StubIO()
+        try FileSafety.applyAll(try bothPlans(io), io: io)
+        XCTAssertNotNil(io.store[registriesPath])
+        XCTAssertNotNil(io.store[mirrorsPath])
     }
 }

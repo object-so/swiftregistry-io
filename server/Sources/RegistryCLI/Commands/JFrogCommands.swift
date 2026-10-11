@@ -36,12 +36,20 @@ struct JFrogGenerateConfig: ParsableCommand {
                 output("  - action: \(plan.action)")
                 if let backup = plan.backupPath { output("  - 백업: \(backup)") }
                 if !plan.diff.isEmpty { output("  변경 미리보기(\((plan.path as NSString).lastPathComponent)):\n\(plan.diff)") }
-                if !options.dryRun { try FileSafety.apply(plan, io: io); output("완료: \(plan.path)") }
+            }
+            if !options.dryRun {
+                // 두 파일을 **함께** 적용한다 — 둘째가 실패하면 첫째를 되돌린다. 하나씩 적용하며 «완료»를 찍으면,
+                // 둘째에서 실패했을 때 설정이 반쯤 바뀐 채 오류로 끝난다.
+                try FileSafety.applyAll(plans, io: io)
+                for plan in plans { output("완료: \(plan.path)") }
             }
             if options.dryRun { output("[dry-run] 디스크를 변경하지 않았습니다.") }
             output(JFrogConfigGenerator.credentialHint(for: connection))
         } catch let error as ValidationError {
             throw error   // --mirror 형식 오류 등 이미 구체적인 메시지는 그대로 전달한다.
+        } catch FileSafetyError.partiallyApplied(let paths) {
+            // 되돌리지 못한 파일이 있으면 어느 파일인지 알려야 한다(경로는 시크릿이 아니다).
+            throw ValidationError(FileSafetyError.partiallyApplied(paths).description)
         } catch {
             throw ValidationError("JFrog 설정을 안전하게 생성하지 못했습니다(프로젝트·URL·매핑·설정 파일을 확인하세요).")
         }
