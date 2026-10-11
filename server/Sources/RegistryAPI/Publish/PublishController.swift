@@ -159,7 +159,7 @@ struct PublishController: RouteCollection {
             }
             _ = try await verify(metadataSignature, data: metadata)
         }
-        return PublishSignature(format: formats[0], archive: Data(archiveSignature), metadata: metadataSignature.map(Data.init), signer: signer)
+        return PublishSignature(format: formats[0], archive: Data(archiveSignature), metadata: metadataSignature.map { Data($0) }, signer: signer)
     }
 
     // MARK: - Helpers
