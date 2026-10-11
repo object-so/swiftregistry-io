@@ -13,6 +13,8 @@ struct JFrogGenerateConfig: ParsableCommand {
     @OptionGroup var options: SetupOptions
     @ArgumentParser.Option(name: .customLong("mirror"), help: "원본=미러 매핑(반복 가능).")
     var mirrors: [String] = []
+    @ArgumentParser.Flag(name: .customLong("xcode"), help: "Xcode 프로젝트로 취급해 xcshareddata의 설정에 쓴다(Package.swift가 함께 있어도).")
+    var xcode: Bool = false
 
     func run() throws { try execute(io: FileManagerFileSafetyIO(), output: { print($0) }) }
 
@@ -24,7 +26,9 @@ struct JFrogGenerateConfig: ParsableCommand {
                 guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty else { throw ValidationError("--mirror는 원본=미러 형식이어야 합니다.") }
                 return .init(original: String(pair[0]), mirror: String(pair[1]))
             }
-            let path = try MirrorRunner.mirrorsPath(for: options.path, xcode: false, io: io)
+            // 설정 디렉터리는 mirror 명령과 같은 규칙으로 정한다. 패키지와 Xcode 프로젝트가 함께 있는 루트에서는
+            // 기본이 패키지(`.swiftpm/configuration`)이고, Xcode 가 읽는 위치에 쓰려면 `--xcode` 를 준다.
+            let path = try MirrorRunner.mirrorsPath(for: options.path, xcode: xcode, io: io)
             let plans = try JFrogSetup.plan(connection: connection, scopes: options.scopes, mirrors: mappings,
                 configurationDirectory: (path as NSString).deletingLastPathComponent, now: Date(), io: io)
             output(options.dryRun ? "[dry-run] 적용하지 않고 계획만 출력합니다." : "JFrog SwiftPM 설정을 구성합니다.")
@@ -45,7 +49,14 @@ struct JFrogGenerateConfig: ParsableCommand {
 }
 
 struct JFrogTestAuth: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "test-auth", abstract: "JFrog 도달 가능성과 토큰 인증을 점검한다.")
+    static let configuration = CommandConfiguration(commandName: "test-auth", abstract: "JFrog 도달 가능성과 토큰 인증을 점검한다.",
+        discussion: """
+        종료 코드: 0 = 도달 가능(토큰을 주지 않았을 때), 1 = 실패(차단·연결 불가·토큰 거부 등),         2 = 도달 가능하고 토큰이 거부되지 않았지만 **토큰이 유효한지는 확인하지 못함**.
+        이 점검은 토큰의 거부(401)만 확정할 수 있다. 엔드포인트가 익명 접근을 허용하거나 Authorization 을 무시하면         틀린 토큰에도 2xx 가 오므로, 2xx 를 «토큰이 통했다»로 보고하지 않는다.
+        """)
+
+    /// 도달은 가능하지만 준 토큰의 유효성을 확인하지 못했을 때의 종료 코드(성공 0·실패 1과 구별).
+    static let inconclusive = ExitCode(2)
     @ArgumentParser.Option(name: .customLong("url"), help: "JFrog Swift 저장소 base URL(절대 https).")
     var url: String
     @ArgumentParser.Option(name: .customLong("token-env"), help: "토큰을 읽을 환경변수 이름(생략하면 인증 없이 점검).")
@@ -74,6 +85,11 @@ struct JFrogTestAuth: AsyncParsableCommand {
         let result = await check(connection.baseURL, token)
         output(result.status.rawValue)
         if result.status != .ok { throw ExitCode.failure }
+        // 토큰을 줬는데 «통했다»는 증거가 없으면 성공으로 끝내지 않는다 — 스크립트가 0 을 «토큰 유효»로 읽는다.
+        if token != nil, result.authenticated != true {
+            output("토큰은 거부되지 않았지만 유효한지는 확인하지 못했습니다(이 엔드포인트의 응답만으로는 구별할 수 없습니다).")
+            throw Self.inconclusive
+        }
     }
 }
 

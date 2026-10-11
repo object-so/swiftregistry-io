@@ -79,19 +79,27 @@ final class JFrogCommandTests: XCTestCase {
                     XCTAssertEqual(token, self.secret)
                     return JFrogAuthResult.classify(statusCode: code == -1 ? nil : code, hasToken: token != nil)
                 }, output: { lines.append($0) })
-                XCTAssertEqual(expected, "ok")
+                XCTFail("토큰을 준 점검은 0 으로 끝나지 않는다(유효성을 확인할 수 없다)")
             } catch {
-                XCTAssertNotEqual(expected, "ok")
-                XCTAssertEqual((error as? ExitCode)?.rawValue, 1)
+                // 2xx 는 «토큰이 거부되지 않음»일 뿐이다 — 성공(0)도 실패(1)도 아닌 2 로 끝난다.
+                XCTAssertEqual((error as? ExitCode)?.rawValue, expected == "ok" ? 2 : 1)
                 XCTAssertFalse(String(describing: error).contains(secret))
             }
-            XCTAssertEqual(lines, [expected])
+            XCTAssertEqual(lines.first, expected)
+            XCTAssertEqual(lines.count, expected == "ok" ? 2 : 1)
             XCTAssertFalse(lines.joined().contains(secret))
         }
         let noToken = try JFrogTestAuth.parse(["--url", baseURL])
         try await noToken.execute(environment: ["TEST_TOKEN": secret], check: { _, token in
             XCTAssertNil(token); return JFrogAuthResult.classify(statusCode: 204, hasToken: false)
         }, output: { XCTAssertEqual($0, "ok") })
+        // 점검이 토큰의 유효성을 확인해 준 경우에만 토큰을 준 실행이 0 으로 끝난다.
+        let verified = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
+        var verifiedLines: [String] = []
+        try await verified.execute(environment: ["TEST_TOKEN": secret],
+                                   check: { _, _ in JFrogAuthResult(status: .ok, authenticated: true) },
+                                   output: { verifiedLines.append($0) })
+        XCTAssertEqual(verifiedLines, ["ok"])
         // 점검이 «차단»(사설 주소로 해석되는 이름 등)을 돌려주면 그대로 보고하고 실패로 끝난다.
         let blocked = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
         var blockedLines: [String] = []
@@ -159,5 +167,19 @@ final class JFrogCommandTests: XCTestCase {
         var lines: [String] = []
         try JFrogSync.parse([]).execute(output: { lines.append($0) })
         XCTAssertEqual(lines, ["stub-complete", "실제 동기화는 후속 페이즈로 이월되었습니다."])
+    }
+
+    func testJFrogGenerateWritesXcodeLocationInMixedRoot() throws {
+        // 패키지와 Xcode workspace 가 함께 있는 루트: 기본은 패키지 위치, `--xcode` 는 Xcode 가 읽는 위치.
+        let root = try project()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("App.xcworkspace"), withIntermediateDirectories: true)
+        let packageConfig = root.appendingPathComponent(".swiftpm/configuration/registries.json").path
+        let xcodeConfig = root.appendingPathComponent("App.xcworkspace/xcshareddata/swiftpm/configuration/registries.json").path
+        _ = try generate(root, extra: ["--xcode"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: xcodeConfig))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: packageConfig))
+        _ = try generate(root)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: packageConfig))
     }
 }
