@@ -240,8 +240,12 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if let v6 = parseIPv6(strippingZoneID(lower)) {
             // IPv4를 내장·별칭하는 범위는 임베디드 주소부터 판정한다 — 공인 IPv6처럼 보이지만
             // 실제로는 사설 IPv4를 가리킬 수 있다.
-            // 임베디드 주소가 있으면 판정은 그 IPv4 가 한다(공인 IPv4 의 mapped·NAT64·6to4 표기는 정당하다).
-            if let embedded = embeddedIPv4(v6) { return !isPrivateOrReservedIPv4(embedded) }
+            if let embedded = embeddedIPv4(v6), isPrivateOrReservedIPv4(embedded) { return false }
+            // 공인 IPv4 를 담았다고 전부 공개인 것은 아니다. 실제로 그 IPv4 로 연결되는 표기는 두 가지뿐이다:
+            // IPv4-mapped(`::ffff:a.b.c.d`)와 well-known NAT64(`64:ff9b::a.b.c.d`). 그 밖에 마지막 32비트가 우연히
+            // 공인 IPv4 처럼 읽히는 주소(`::dead:beef:8.8.8.8`, 폐지된 `::a.b.c.d` 등)는 예약 공간의 IPv6 일 뿐이므로
+            // 아래 허용 목록(글로벌 유니캐스트)이 판정한다. 6to4(`2002::/16`)는 글로벌 유니캐스트 안에 있다.
+            if isIPv4MappedOrWellKnownNAT64(v6) { return true }
             return !isPrivateOrReservedIPv6(v6)
         }
         return true
@@ -349,6 +353,13 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
             return bytes(groups[6], groups[7])
         }
         return nil
+    }
+
+    /// `::ffff:a.b.c.d`(IPv4-mapped) 또는 `64:ff9b::a.b.c.d`(well-known NAT64, /96)인가.
+    static func isIPv4MappedOrWellKnownNAT64(_ groups: [UInt16]) -> Bool {
+        guard groups.count == 8 else { return false }
+        if groups[0...4].allSatisfy({ $0 == 0 }), groups[5] == 0xFFFF { return true }
+        return groups[0] == 0x0064 && groups[1] == 0xFF9B && groups[2...5].allSatisfy { $0 == 0 }
     }
 
     static func isPrivateOrReservedIPv6(_ groups: [UInt16]) -> Bool {

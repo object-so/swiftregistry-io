@@ -251,4 +251,16 @@ final class JFrogRouteTests: XCTestCase {
         XCTAssertEqual(combining.count, 1)
         XCTAssertThrowsError(try input(combining).model(org: UUID()))
     }
+
+    func testPatchRejectsExplicitNulls() throws {
+        let decoder = JSONDecoder()
+        // 생략한 필드는 «바꾸지 않음».
+        let partial = try decoder.decode(JFrogPatch.self, from: Data(#"{"name":"renamed"}"#.utf8))
+        XCTAssertEqual(partial.name, "renamed")
+        XCTAssertNil(partial.baseURL)
+        // null 은 생략과 다르다 — 계약 위반이므로 디코딩에서 거부한다.
+        for body in [#"{"baseURL":null}"#, #"{"authReference":null}"#, #"{"name":null,"repositoryKey":"k"}"#, #"{"storeType":null}"#] {
+            XCTAssertThrowsError(try decoder.decode(JFrogPatch.self, from: Data(body.utf8)), body)
+        }
+    }
 }
