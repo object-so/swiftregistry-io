@@ -15,6 +15,7 @@ struct JFrogAuthReferenceDTO: Content, Equatable {
 }
 
 struct JFrogInput: Content {
+    static let maxNameLength = 100
     let name: String
     let baseURL: String
     let repositoryKey: String
@@ -24,7 +25,9 @@ struct JFrogInput: Content {
     /// - Parameter stored: 수정 요청이 인증 참조를 바꾸지 않을 때 넘기는 **이미 저장된 참조**. API 로는 만들 수 없는
     ///   종류(`serverSecretID`)가 저장돼 있어도, 다른 필드만 고치는 요청이 그 종류 때문에 거부되지 않게 한다.
     func model(org: UUID, keeping stored: JFrogAuthReference? = nil) throws -> JFrogIntegration {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        // 이름은 (organization_id, name) 유일 인덱스에 들어간다. 길이를 제한하지 않으면 인덱스 항목 한도를 넘는
+        // 값이 DB 오류(유일 위반이 아닌)로 실패해 500 이 된다.
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= Self.maxNameLength,
               !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
             throw JFrogStoreError.invalidInput
         }

@@ -101,6 +101,7 @@ final class JFrogRouteTests: XCTestCase {
                 XCTAssertEqual(response.organizationID, Self.org)
                 XCTAssertEqual(response.authReference, Self.input.authReference)
                 XCTAssertFalse(res.body.string.contains("\"token\""))
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             })
             try await app.test(.GET, Self.root, beforeRequest: Self.session, afterResponse: { res async throws in
                 XCTAssertEqual(res.status, .ok); XCTAssertEqual(try res.content.decode([JFrogResponse].self).count, 1)
@@ -236,5 +237,14 @@ final class JFrogRouteTests: XCTestCase {
         let set = JFrogPatch(name: nil, baseURL: nil, repositoryKey: nil, storeType: nil,
                              authReference: .init(kind: "serverSecretID", identifier: "sec-2"))
         XCTAssertThrowsError(try set.merging(stored).model(org: org))
+    }
+
+    func testNameLengthIsBounded() throws {
+        func input(_ name: String) -> JFrogInput {
+            JFrogInput(name: name, baseURL: "https://acme.jfrog.io/artifactory/api/swift/k", repositoryKey: "k",
+                       storeType: .virtual, authReference: .init(kind: "environmentVariable", identifier: "T"))
+        }
+        XCTAssertNoThrow(try input(String(repeating: "n", count: JFrogInput.maxNameLength)).model(org: UUID()))
+        XCTAssertThrowsError(try input(String(repeating: "n", count: JFrogInput.maxNameLength + 1)).model(org: UUID()))
     }
 }

@@ -113,6 +113,9 @@ struct JFrogController: RouteCollection {
     private static func response<T: Content>(_ value: T, status: HTTPResponseStatus = .ok) throws -> Response {
         let response = Response(status: status)
         try response.content.encode(value)
+        // 세션으로 인증한 조직 데이터(엔드포인트 주소·저장소 이름·인증 참조 이름)다 — 로그아웃 뒤의 브라우저 캐시나
+        // 세션 쿠키로 구분하지 않는 중간 캐시에 남지 않게 한다(다른 조직 엔드포인트와 같은 정책).
+        response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
     }
     private static func audit(_ req: Request, org: UUID, action: String, id: UUID) async {

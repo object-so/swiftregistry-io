@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import RegistryCore
 import Foundation
 
@@ -32,7 +33,9 @@ struct FluentJFrogStore: JFrogManaging {
     func update(org: UUID, caller: UUID, id: UUID, input: JFrogPatch) async throws -> JFrogSummary {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, ownerOnly: true)
-            let model = try await Self.find(tx, org: org, id: id)
+            // 읽고 합쳐서 쓰는 수정이므로 행을 먼저 잠근다. 잠그지 않으면 서로 다른 필드를 고치는 두 요청이 같은
+            // 옛 값을 읽고, 나중에 쓰는 쪽이 먼저 쓴 쪽의 변경을 옛 값으로 되돌린다.
+            let model = try await Self.find(tx, org: org, id: id, lock: true)
             // 인증 참조를 바꾸지 않는 요청은 저장된 참조를 그대로 둔다(API 가 받지 않는 종류여도).
             let replacement = try input.merging(model).model(org: org, keeping: input.authReference == nil ? model.authReference : nil)
             model.name = replacement.name; model.baseURL = replacement.baseURL
@@ -56,7 +59,13 @@ struct FluentJFrogStore: JFrogManaging {
         guard try await query.first() != nil else { throw JFrogStoreError.notFound }
     }
 
-    private static func find(_ tx: any Database, org: UUID, id: UUID) async throws -> JFrogIntegration {
+    private static func find(_ tx: any Database, org: UUID, id: UUID, lock: Bool = false) async throws -> JFrogIntegration {
+        if lock, let sql = tx as? any SQLDatabase {
+            try await sql.raw("""
+                SELECT id FROM \(ident: JFrogIntegration.schema)
+                WHERE id = \(bind: id) AND organization_id = \(bind: org) FOR UPDATE
+                """).run()
+        }
         guard let model = try await JFrogIntegration.query(on: tx).filter(\.$id == id)
             .filter(\.$organization.$id == org).first() else { throw JFrogStoreError.notFound }
         return model

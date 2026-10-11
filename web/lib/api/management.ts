@@ -432,10 +432,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 클라이언트에서 토큰을 찾는 참조 이름만 저장한다. serverSecretID는 서버 저장소 미구현으로 422 거부한다. */
+        /** @description 요청에 쓰는 형태. 클라이언트에서 토큰을 찾는 참조 이름만 저장한다. serverSecretID는 서버 저장소 미구현으로 422 거부한다. */
         JFrogAuthReference: {
             /** @enum {string} */
             kind: "environmentVariable" | "keychainReference";
+            identifier: string;
+        };
+        /** @description 응답에 쓰는 형태. API로는 만들 수 없는 serverSecretID가 다른 경로(가져오기 등)로 저장돼 있으면 그대로 돌려준다. 그런 통합도 인증 참조를 건드리지 않는 수정은 받는다. */
+        JFrogStoredAuthReference: {
+            /** @enum {string} */
+            kind: "environmentVariable" | "keychainReference" | "serverSecretID";
             identifier: string;
         };
         JFrogCreateRequest: {
@@ -460,11 +466,18 @@ export interface components {
             storeType?: "virtual" | "remote" | "local";
             authReference?: components["schemas"]["JFrogAuthReference"];
         };
-        JFrogIntegration: components["schemas"]["JFrogCreateRequest"] & {
+        JFrogIntegration: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             organizationID: string;
+            name: string;
+            /** Format: uri */
+            baseURL: string;
+            repositoryKey: string;
+            /** @enum {string} */
+            storeType: "virtual" | "remote" | "local";
+            authReference: components["schemas"]["JFrogStoredAuthReference"];
             /** Format: date-time */
             createdAt?: string | null;
             /** Format: date-time */
@@ -476,7 +489,7 @@ export interface components {
         };
         JFrogConnectionResult: {
             reachable: boolean;
-            /** @description 토큰이 통했는지. true는 «토큰을 붙인 요청은 통하고 토큰 없는 같은 요청은 거부됨»을 확인한 경우뿐이다. false는 토큰을 붙인 요청이 거부된 경우. null은 토큰을 보내지 않았거나, 엔드포인트가 익명 요청도 받아들여 토큰의 효과를 확인할 수 없는 경우다. */
+            /** @description false는 토큰을 붙인 요청이 거부된 경우(401·403)다. 그 밖에는 null이다 — 2xx 응답만으로는 토큰이 통했다고 확정할 수 없으므로(익명 접근 허용, 헤더 무시 등) 이 점검은 true를 돌려주지 않는다. */
             authenticated: boolean | null;
             /** @enum {string} */
             status: "ok" | "unauthorized" | "unreachable" | "blocked" | "unexpected";

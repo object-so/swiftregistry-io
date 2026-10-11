@@ -70,14 +70,11 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             guard addresses.allSatisfy(Self.isPublicAddress) else { return .init(status: .blocked) }
             let status = try await attempt(baseURL, host, addresses, token, deadline)
             switch status {
-            case 200..<300:
-                guard token != nil else { return .init(status: .ok) }
-                // 🔴 2xx 만으로는 «토큰이 통했다»고 말할 수 없다. 익명 접근을 허용하거나 틀린 Authorization 을
-                // 무시하는 엔드포인트는 어떤 토큰에도 2xx 를 준다. 같은 요청을 **토큰 없이** 한 번 더 보내,
-                // 그때 거부되는 경우에만 토큰이 차이를 만들었다고 본다. 익명으로도 통하거나 판단할 수 없으면
-                // `authenticated` 를 비워 둔다(null) — 확인하지 못한 것을 성공으로 보고하지 않는다.
-                let anonymous = try? await attempt(baseURL, host, addresses, nil, deadline)
-                return .init(status: .ok, authenticated: anonymous == 401 || anonymous == 403 ? true : nil)
+            // 🔴 2xx 로는 «토큰이 통했다»고 말하지 않는다(`authenticated` 는 null). 익명 접근을 허용하는 엔드포인트,
+            // Authorization 을 무시하는 엔드포인트, 아무 Bearer 값에나 2xx 를 주는 게이트웨이를 이 요청만으로는
+            // 구별할 수 없다. 신원이 있어야만 성공하는 JFrog 호출로 확인하려면 저장소의 경로 구조를 가정해야 하는데,
+            // 이 점검이 아는 것은 검증된 base URL 하나뿐이다. 그래서 확정할 수 있는 한 방향 — **거부됨** — 만 보고한다.
+            case 200..<300: return .init(status: .ok)
             case 401, 403: return .init(status: .unauthorized, authenticated: token == nil ? nil : false)
             default: return .init(status: .unexpected)
             }

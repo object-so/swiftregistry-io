@@ -8,15 +8,13 @@ final class JFrogConnectionProbeTests: XCTestCase {
                 XCTAssertEqual(url, "https://acme.jfrog.io/swift")
                 XCTAssertEqual(host, "acme.jfrog.io")
                 XCTAssertEqual(address, "8.8.8.8")
-                // 2xx 뒤에는 같은 요청을 토큰 없이 한 번 더 보낸다 — 이 엔드포인트는 익명을 거부한다.
-                guard let token else { return 401 }
                 XCTAssertEqual(token, "one-shot")
                 return code
             })
             let result = await probe.probe(baseURL: "https://acme.jfrog.io/swift", token: "one-shot")
             XCTAssertTrue(result.reachable)
             XCTAssertEqual(result.status, code < 300 ? .ok : (code == 401 || code == 403 ? .unauthorized : .unexpected))
-            XCTAssertEqual(result.authenticated, code < 300 ? true : (code == 401 || code == 403 ? false : nil))
+            XCTAssertEqual(result.authenticated, code == 401 || code == 403 ? false : nil)
         }
         let probe = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8"] }, request: { _, _, _, token, _ in
             XCTAssertNil(token); return 200
@@ -25,21 +23,17 @@ final class JFrogConnectionProbeTests: XCTestCase {
         XCTAssertNil(result.authenticated)
     }
 
-    func testAuthenticationIsNotClaimedWhenAnonymousAlsoSucceeds() async {
-        // 익명 접근을 허용하거나 Authorization 을 무시하는 엔드포인트: 어떤 토큰에도 2xx 다.
-        let open = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8"] }, request: { _, _, _, _, _ in 200 })
-        let result = await open.probe(baseURL: "https://acme.jfrog.io", token: "wrong-token")
-        XCTAssertEqual(result.status, .ok)
-        XCTAssertNil(result.authenticated, "익명으로도 통하면 토큰이 통했다고 말하지 않는다")
-        // 익명 재확인 자체가 실패해도 성공으로 단정하지 않는다.
-        enum Failure: Error { case test }
-        let flaky = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8"] }, request: { _, _, _, token, _ in
-            if token == nil { throw Failure.test }
-            return 200
+    func testSuccessNeverClaimsAuthentication() async {
+        // 2xx 는 토큰이 통했다는 증거가 아니다(익명 허용·헤더 무시·아무 Bearer 나 받는 게이트웨이). 거부만 확정한다.
+        let calls = Tried()
+        let probe = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8"] }, request: { _, _, address, _, _ in
+            await calls.add(address); return 200
         })
-        let unknown = await flaky.probe(baseURL: "https://acme.jfrog.io", token: "t")
-        XCTAssertEqual(unknown.status, .ok)
-        XCTAssertNil(unknown.authenticated)
+        let result = await probe.probe(baseURL: "https://acme.jfrog.io", token: "any-token")
+        XCTAssertEqual(result.status, .ok)
+        XCTAssertNil(result.authenticated)
+        let count = await calls.values.count
+        XCTAssertEqual(count, 1, "토큰을 추가 요청으로 다시 내보내지 않는다")
     }
 
     func testFallsBackToNextValidatedAddress() async {

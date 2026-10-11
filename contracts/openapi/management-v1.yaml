@@ -815,15 +815,24 @@ components:
     JFrogAuthReference:
       type: object
       required: [kind, identifier]
-      description: 클라이언트에서 토큰을 찾는 참조 이름만 저장한다. serverSecretID는 서버 저장소 미구현으로 422 거부한다.
+      description: 요청에 쓰는 형태. 클라이언트에서 토큰을 찾는 참조 이름만 저장한다. serverSecretID는 서버 저장소 미구현으로 422 거부한다.
       properties:
         kind: { type: string, enum: [environmentVariable, keychainReference] }
+        identifier: { type: string, minLength: 1 }
+    JFrogStoredAuthReference:
+      type: object
+      required: [kind, identifier]
+      description: >-
+        응답에 쓰는 형태. API로는 만들 수 없는 serverSecretID가 다른 경로(가져오기 등)로 저장돼 있으면 그대로 돌려준다.
+        그런 통합도 인증 참조를 건드리지 않는 수정은 받는다.
+      properties:
+        kind: { type: string, enum: [environmentVariable, keychainReference, serverSecretID] }
         identifier: { type: string, minLength: 1 }
     JFrogCreateRequest:
       type: object
       required: [name, baseURL, repositoryKey, storeType, authReference]
       properties:
-        name: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1, maxLength: 100 }
         baseURL: { type: string, format: uri, description: HTTPS 공개 호스트. 자격증명·query·fragment 불가. }
         repositoryKey: { type: string, minLength: 1 }
         storeType: { type: string, enum: [virtual, remote, local] }
@@ -832,21 +841,24 @@ components:
       type: object
       description: 제공한 필드만 수정한다. 인증 참조는 종류와 식별자를 함께 바꾼다.
       properties:
-        name: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1, maxLength: 100 }
         baseURL: { type: string, format: uri }
         repositoryKey: { type: string, minLength: 1 }
         storeType: { type: string, enum: [virtual, remote, local] }
         authReference: { $ref: "#/components/schemas/JFrogAuthReference" }
     JFrogIntegration:
-      allOf:
-        - $ref: "#/components/schemas/JFrogCreateRequest"
-        - type: object
-          required: [id, organizationID]
-          properties:
-            id: { type: string, format: uuid }
-            organizationID: { type: string, format: uuid }
-            createdAt: { type: [string, "null"], format: date-time }
-            updatedAt: { type: [string, "null"], format: date-time }
+      type: object
+      required: [id, organizationID, name, baseURL, repositoryKey, storeType, authReference]
+      properties:
+        id: { type: string, format: uuid }
+        organizationID: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        baseURL: { type: string, format: uri }
+        repositoryKey: { type: string, minLength: 1 }
+        storeType: { type: string, enum: [virtual, remote, local] }
+        authReference: { $ref: "#/components/schemas/JFrogStoredAuthReference" }
+        createdAt: { type: [string, "null"], format: date-time }
+        updatedAt: { type: [string, "null"], format: date-time }
     JFrogConnectionRequest:
       type: object
       properties:
@@ -859,9 +871,8 @@ components:
         authenticated:
           type: [boolean, "null"]
           description: >-
-            토큰이 통했는지. true는 «토큰을 붙인 요청은 통하고 토큰 없는 같은 요청은 거부됨»을 확인한 경우뿐이다.
-            false는 토큰을 붙인 요청이 거부된 경우. null은 토큰을 보내지 않았거나, 엔드포인트가 익명 요청도
-            받아들여 토큰의 효과를 확인할 수 없는 경우다.
+            false는 토큰을 붙인 요청이 거부된 경우(401·403)다. 그 밖에는 null이다 — 2xx 응답만으로는 토큰이
+            통했다고 확정할 수 없으므로(익명 접근 허용, 헤더 무시 등) 이 점검은 true를 돌려주지 않는다.
         status: { type: string, enum: [ok, unauthorized, unreachable, blocked, unexpected] }
         detail: { type: string, description: 고정된 설명. 토큰·업스트림 본문·내부 오류 미포함. }
     JFrogSyncResult:
