@@ -5,6 +5,8 @@ import X509
 public enum SigningValidationError: Error, Equatable, Sendable {
     case invalidFingerprint
     case emptyTrustRootName
+    /// PEM 묶음에 인증서가 없거나 너무 많다.
+    case invalidCertificateBundle
     /// 신뢰 루트로 등록하려는 인증서가 CA 가 아니다(basicConstraints).
     case trustRootIsNotCertificateAuthority
 }

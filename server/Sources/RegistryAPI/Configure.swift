@@ -94,6 +94,7 @@ public func configure(_ app: Application) async throws {
     // 미러 프로필 스토어(요청 DB 바인딩 FluentMirrorStore) 팩토리 등록 — MirrorController용(#74).
     configureMirrorStore(app)
     configureJFrogStore(app)
+    configureSigningStore(app)
 
     // 오류 렌더러(최외곽): 라우터 미스(404/405)를 포함한 모든 오류를 application/problem+json으로.
     RegistryRouting.installProblemRenderer(app)

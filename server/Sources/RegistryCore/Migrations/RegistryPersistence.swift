@@ -32,6 +32,8 @@ public enum RegistryPersistence {
             AddAuditEventOrgCreatedIndex(),
             // Phase 8 #79: JFrog 연동(organization FK만 있는 독립 테이블 — 순서 무관, 끝에 append).
             CreateJFrogIntegration(),
+            CreateSigningCertificate(),
+            CreateSigningTrustRoot(),
         ]
     }
 }

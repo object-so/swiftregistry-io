@@ -1,0 +1,146 @@
+import Fluent
+import Foundation
+import RegistryCore
+
+struct FluentSigningStore: SigningManaging {
+    let database: any Database
+    var validation = SigningValidation()
+
+    func requireAccess(org: UUID, caller: UUID, write: Bool) async throws {
+        try await database.transaction { tx in try await Self.authorize(tx, org: org, caller: caller, write: write) }
+    }
+
+    func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> (response: SigningCertificateResponse, replaced: Bool) {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            let (certificates, roots) = try await Self.material(tx, org: org)
+            let (signer, result) = try await validation.verify(pem: input.pem, kind: input.kind,
+                                                               material: .init(certificates: certificates, roots: roots))
+            if let existing = certificates.first(where: { $0.fingerprint == signer.fingerprint }) {
+                // 같은 서명자: 묶음(중간 인증서)만 바꾼다. 종류를 바꾸거나 같은 묶음을 다시 올리는 것은 충돌이다.
+                guard existing.kind == input.kind, existing.pem != input.pem else { throw SigningStoreError.conflict }
+                existing.pem = input.pem
+                try await existing.update(on: tx)
+                return (try SigningCertificateResponse(existing, signer: signer, result: result), true)
+            }
+            guard certificates.count < validation.maxCertificatesPerOrganization else { throw SigningStoreError.limitExceeded }
+            let model = SigningCertificateRecord(organizationID: org, signer: signer, pem: input.pem)
+            do { try await model.create(on: tx) }
+            catch {
+                if FluentTokenStore.isUniqueViolation(error) { throw SigningStoreError.conflict }
+                throw error
+            }
+            return (try SigningCertificateResponse(model, signer: signer, result: result), false)
+        }
+    }
+
+    func certificates(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateResponse] {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller)
+            let (certificates, roots) = try await Self.material(tx, org: org)
+            let selected = certificates.filter { id == nil || $0.id == id }
+            if id != nil, selected.isEmpty { throw SigningStoreError.notFound }
+            // 키별 상태와 신뢰 루트는 요청 한 번에 한 번만 만든다(행마다 전체를 다시 훑지 않는다).
+            let material = try SigningValidation.Material(certificates: certificates, roots: roots)
+            var responses: [SigningCertificateResponse] = []
+            for model in selected {
+                let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, material: material)
+                responses.append(try SigningCertificateResponse(model, signer: signer, result: result))
+            }
+            return responses
+        }
+    }
+
+    func updateCertificate(org: UUID, caller: UUID, id: UUID, status: String) async throws -> SigningCertificateResponse {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            guard SigningCertificateStatus(rawValue: status) != nil else { throw SigningStoreError.invalidInput }
+            let (certificates, roots) = try await Self.material(tx, org: org)
+            guard let model = certificates.first(where: { $0.id == id }) else { throw SigningStoreError.notFound }
+            // 상태는 키 단위다: 같은 키의 모든 행을 함께 바꾼다. 한 행만 바꾸면 다른 행에 남은 제한이 조회에서 계속
+            // 이기므로 `active` 로 되돌릴 수 없고, 어느 행이 제한을 쥐고 있는지도 알 수 없다.
+            for sibling in certificates where sibling.publicKeyFingerprint == model.publicKeyFingerprint {
+                sibling.status = status
+                try await sibling.update(on: tx)
+            }
+            let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind,
+                                                               material: .init(certificates: certificates, roots: roots))
+            return try SigningCertificateResponse(model, signer: signer, result: result)
+        }
+    }
+
+    func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            let model = try SigningTrustRootRecord(organizationID: org, root: input.root())
+            guard try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == org).count()
+                < validation.maxTrustRootsPerOrganization else { throw SigningStoreError.limitExceeded }
+            do { try await model.create(on: tx) }
+            catch {
+                if FluentTokenStore.isUniqueViolation(error) { throw SigningStoreError.conflict }
+                throw error
+            }
+            return try SigningTrustRootResponse(model)
+        }
+    }
+
+    func trustRoots(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningTrustRootResponse] {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller)
+            let query = SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == org).sort(\.$name)
+            if let id { query.filter(\.$id == id) }
+            let roots = try await query.all()
+            if id != nil, roots.isEmpty { throw SigningStoreError.notFound }
+            return try roots.map(SigningTrustRootResponse.init)
+        }
+    }
+
+    func deleteTrustRoot(org: UUID, caller: UUID, id: UUID) async throws -> SigningTrustRootResponse {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            guard let model = try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == org)
+                .filter(\.$id == id).first() else { throw SigningStoreError.notFound }
+            let response = try SigningTrustRootResponse(model)
+            try await model.delete(on: tx)
+            return response
+        }
+    }
+
+    func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse {
+        try await database.transaction { tx in
+            // 권한 확인이 먼저다. 좌표를 먼저 해석하면 멤버가 아닌 호출자에게 404 대신 422 가 나가, 조직의 존재와
+            // 입력 형식에 대한 응답이 권한 없이 갈린다.
+            try await Self.authorize(tx, org: org, caller: caller)
+            let identifier: PackageIdentifier
+            let releaseVersion: SemanticVersion
+            do {
+                identifier = try PackageIdentifier(scope: Scope(scope), name: PackageName(name))
+                releaseVersion = try SemanticVersion(version)
+            } catch { throw SigningStoreError.invalidInput }
+            guard let scope = try await PackageScope.query(on: tx).filter(\.$organization.$id == org)
+                .filter(\.$name == identifier.scope.value).first(),
+                let package = try await RegistryCore.Package.query(on: tx).filter(\.$scope.$id == scope.requireID())
+                .filter(\.$name == identifier.name.value).first(),
+                try await Release.query(on: tx).filter(\.$package.$id == package.requireID())
+                .filter(\.$version == releaseVersion.precedenceDescription).first() != nil else { throw SigningStoreError.notFound }
+            return ReleaseSignatureResponse()
+        }
+    }
+
+    private static func material(_ tx: any Database, org: UUID) async throws -> ([SigningCertificateRecord], [SigningTrustRootRecord]) {
+        let certificates = try await SigningCertificateRecord.query(on: tx).filter(\.$organization.$id == org).sort(\.$createdAt).all()
+        let roots = try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == org).sort(\.$name).all()
+        return (certificates, roots)
+    }
+
+    private static func authorize(_ tx: any Database, org: UUID, caller: UUID, write: Bool = false) async throws {
+        if write {
+            // owner 집합 잠금은 인증서 업로드·키 상태·루트 변경도 서로 직렬화한다.
+            do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: caller) }
+            catch OrgStoreError.notFound { throw SigningStoreError.notFound }
+        } else {
+            guard try await Membership.query(on: tx).filter(\.$organization.$id == org)
+                .filter(\.$user.$id == caller).first() != nil else { throw SigningStoreError.notFound }
+        }
+    }
+}
