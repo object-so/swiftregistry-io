@@ -24,8 +24,9 @@ struct CertificateVerifierTests {
                             issuer: issuer, subject: subject, signatureAlgorithm: .ecdsaWithSHA256,
                             extensions: Certificate.Extensions {
                                 Critical(ca ? BasicConstraints.isCertificateAuthority(maxPathLength: nil) : BasicConstraints.notCertificateAuthority)
-                                KeyUsage(digitalSignature: !ca, keyCertSign: ca)
-                                if !ca, codeSigning { try ExtendedKeyUsage([.codeSigning]) }
+                                // 실제 인증서처럼 keyUsage·extendedKeyUsage 를 critical 로 둔다.
+                                Critical(KeyUsage(digitalSignature: !ca, keyCertSign: ca))
+                                if !ca, codeSigning { try Critical(ExtendedKeyUsage([.codeSigning])) }
                             }, issuerPrivateKey: .init(issuerKey))
         }
         return try (certificate(key: rootKey, issuerKey: rootKey, subject: rootName, issuer: rootName, ca: true),

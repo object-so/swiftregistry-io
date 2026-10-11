@@ -21,6 +21,31 @@ public struct CertificateVerificationResult: Equatable, Sendable {
     }
 }
 
+/// `RFC5280Policy` 는 extendedKeyUsage 를 «처리하는 확장»으로 선언하지 않는다. 그래서 이 확장이 critical 인 인증서(실제
+/// 코드 서명 인증서의 일반적인 형태)는 «처리되지 않은 critical 확장»으로 체인 검증에서 거부된다. keyUsage 는 선언만 하고
+/// 값을 보지 않는다(라이브러리의 주석). 이 정책이 두 확장을 처리한다고 선언하고, 선언한 만큼 체인 전체에서 실제로 확인한다.
+private struct CodeSigningChainPolicy: VerifierPolicy {
+    let verifyingCriticalExtensions: [ASN1ObjectIdentifier] = [.X509ExtensionID.keyUsage, .X509ExtensionID.extendedKeyUsage]
+
+    mutating func chainMeetsPolicyRequirements(chain: UnverifiedCertificateChain) async -> PolicyEvaluationResult {
+        for (index, certificate) in chain.enumerated() {
+            do {
+                // 용도를 제한한 인증서(리프·발급자 모두)는 코드 서명을 허용해야 한다.
+                if let usages = try certificate.extensions.extendedKeyUsage, !usages.contains(.codeSigning), !usages.contains(.any) {
+                    return .failsToMeetPolicy(PolicyFailureReason("extendedKeyUsage"))
+                }
+                // 발급자는 인증서에 서명할 수 있어야 하고, 리프는 서명할 수 있어야 한다.
+                if let keyUsage = try certificate.extensions.keyUsage, !(index == 0 ? keyUsage.digitalSignature : keyUsage.keyCertSign) {
+                    return .failsToMeetPolicy(PolicyFailureReason("keyUsage"))
+                }
+            } catch {
+                return .failsToMeetPolicy(PolicyFailureReason("extensions"))
+            }
+        }
+        return .meetsPolicy
+    }
+}
+
 /// 외부 I/O 없이 주어진 신뢰 앵커·시각·저장 상태만 검증한다.
 public struct CertificateVerifier: Sendable {
     public init() {}
@@ -106,6 +131,7 @@ public struct CertificateVerifier: Sendable {
         if validationTime > signer.notAfter { return .init(.expired, title: "서명 인증서가 만료되었습니다") }
         var verifier = X509.Verifier(rootCertificates: CertificateStore(trustRoots.map(\.certificate))) {
             RFC5280Policy(validationTime: validationTime)
+            CodeSigningChainPolicy()
         }
         guard case .validCertificate = await verifier.validate(leaf: signer.certificate, intermediates: CertificateStore(intermediates)) else {
             // 원본 정책 실패 문구는 외부 인증서의 내용을 포함할 수 있어 전달하지 않는다.
