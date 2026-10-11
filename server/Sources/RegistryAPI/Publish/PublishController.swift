@@ -266,7 +266,9 @@ struct PublishController: RouteCollection {
             if required { throw RegistryAbort(.unprocessableEntity(detail: "multipart/form-data 본문에 '\(name)' 파트가 필요합니다.", instance: path)) }
             return nil
         }
-        if let limit, part.body.readableBytes > limit * 2 {
+        // 인코딩된 크기의 사전 검사. 가장 크게 불어나는 인코딩은 quoted-printable(바이트마다 `=XX` 3배 + 76자마다
+        // 소프트 줄바꿈)이므로 4배까지 받는다. 디코드한 크기의 상한은 아래에서 따로 본다.
+        if let limit, part.body.readableBytes > limit * 4 {
             throw RegistryAbort(.payloadTooLarge(detail: "서명 파트의 크기 상한을 초과했습니다.", instance: path))
         }
         let bytes = try decodePart(part, name: name, path: path)
@@ -307,8 +309,9 @@ struct PublishController: RouteCollection {
     /// (`X-Swift-Package-Signature`) — 16 KiB 는 base64 로 약 22 KiB 라 SwiftNIO 의 헤더 필드 기본 상한(80 KiB)과
     /// 일반적인 프록시의 응답 헤더 한도 안에 든다. P-256 서명과 인증서 몇 장의 CMS 는 보통 수 KiB 다.
     static let maxSignatureBytes = 16384
-    /// 멀티파트 본문에서 아카이브를 뺀 나머지의 여유: 서명 두 개(base64 로 실려도 되게 각 2배) + 메타데이터·경계·헤더.
-    static let multipartOverheadAllowance = maxSignatureBytes * 4 + 262_144
+    /// 멀티파트 본문에서 아카이브를 뺀 나머지의 여유: 서명 두 개(가장 크게 불어나는 quoted-printable 로 실려도 되게
+    /// 각 4배) + 메타데이터·경계·헤더.
+    static let multipartOverheadAllowance = maxSignatureBytes * 8 + 262_144
 
     /// 본문 수집 상한. 아카이브 상한이 `Int.max` 근처로 설정돼 있어도 넘치지 않게 한다(넘치면 라우트 등록에서 프로세스가 멈춘다).
     static func collectedBodyLimit(maxArchiveBytes: Int) -> Int {

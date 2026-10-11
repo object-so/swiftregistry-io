@@ -178,6 +178,43 @@ final class PublishSignatureRouteTests: XCTestCase {
         }
     }
 
+    /// 서명이 quoted-printable 로 와도(바이트마다 `=XX`) 디코드한 크기가 상한 안이면 받는다.
+    func testQuotedPrintableSignatureWithinDecodedLimit() async throws {
+        try await withApp { app, store, _, chain, _ in
+            let signature = try chain.sign(Self.archive)
+            let encoded = signature.map { String(format: "=%02X", $0) }.joined()
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                req.headers.bearerAuthorization = .init(token: "test")
+                req.headers.contentType = .init(type: "multipart", subType: "form-data", parameters: ["boundary": "qp"])
+                req.headers.replaceOrAdd(name: "X-Swift-Package-Signature-Format", value: "cms-1.0.0")
+                var buffer = ByteBuffer()
+                buffer.writeString("--qp\r\nContent-Disposition: form-data; name=\"source-archive\"\r\n\r\n")
+                buffer.writeBytes(Self.archive)
+                buffer.writeString("\r\n--qp\r\nContent-Disposition: form-data; name=\"source-archive-signature\"\r\n")
+                buffer.writeString("Content-Transfer-Encoding: quoted-printable\r\n\r\n\(encoded)\r\n--qp--\r\n")
+                req.body = buffer
+            }) { res async in XCTAssertEqual(res.status, .created) }
+            let stored = await store.last
+            XCTAssertEqual(stored?.signature.map { Array($0.archive) }, signature)
+            // 경계: 디코드하면 12 KiB(상한 안)인 서명은 인코딩된 크기가 36 KiB 여도 크기로 거부하지 않는다 — 내용이
+            // 유효한 CMS 가 아니므로 422 다(413 이 아니다). 디코드한 크기가 상한을 넘으면 413.
+            for (count, expected) in [(12288, HTTPResponseStatus.unprocessableEntity), (PublishController.maxSignatureBytes + 1, .payloadTooLarge)] {
+                let body = String(repeating: "=00", count: count)
+                try await app.test(.PUT, "acme/tool/2.0.0", beforeRequest: { req in
+                    req.headers.bearerAuthorization = .init(token: "test")
+                    req.headers.contentType = .init(type: "multipart", subType: "form-data", parameters: ["boundary": "qp"])
+                    req.headers.replaceOrAdd(name: "X-Swift-Package-Signature-Format", value: "cms-1.0.0")
+                    var buffer = ByteBuffer()
+                    buffer.writeString("--qp\r\nContent-Disposition: form-data; name=\"source-archive\"\r\n\r\n")
+                    buffer.writeBytes(Self.archive)
+                    buffer.writeString("\r\n--qp\r\nContent-Disposition: form-data; name=\"source-archive-signature\"\r\n")
+                    buffer.writeString("Content-Transfer-Encoding: quoted-printable\r\n\r\n\(body)\r\n--qp--\r\n")
+                    req.body = buffer
+                }) { res async in XCTAssertEqual(res.status, expected, "decoded \(count) bytes") }
+            }
+        }
+    }
+
     func testCollectedBodyLimitDoesNotOverflow() {
         XCTAssertEqual(PublishController.collectedBodyLimit(maxArchiveBytes: 100), 100 + PublishController.multipartOverheadAllowance)
         XCTAssertEqual(PublishController.collectedBodyLimit(maxArchiveBytes: Int.max), Int.max)
