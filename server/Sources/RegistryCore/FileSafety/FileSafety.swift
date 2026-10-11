@@ -280,15 +280,21 @@ public enum FileSafety {
         } catch {
             var stuck: [String] = []
             for plan in applied.reversed() {
-                // 우리가 쓴 내용 그대로일 때만 되돌린다 — 그 뒤 다른 라이터가 고쳤다면 그 편집을 지우지 않는다.
                 guard plan.action != .unchanged else { continue }
-                guard io.readIfExists(plan.path) == plan.newContents else { stuck.append(plan.path); continue }
+                // 🔴 «아직 우리가 쓴 내용인가»의 확인과 되돌리는 쓰기를 **같은 파일 잠금 안에서** 한다(적용할 때와 같은
+                // 잠금). 잠금 밖에서 확인하면, 확인과 쓰기 사이에 다른 라이터가 끼어들어 커밋한 내용을 되돌리기가
+                // 지우거나 덮어쓴다. 우리가 쓴 내용이 아니거나 그 사이 심볼릭 링크로 바뀌었으면 건드리지 않고 남긴다.
                 do {
-                    switch plan.action {
-                    case .create: try io.remove(plan.path)
-                    case .update: try io.writeAtomically(plan.expectedExisting ?? "", to: plan.path, exclusive: false)
-                    case .unchanged: break
+                    let reverted = try io.withExclusiveLock(plan.path) { () -> Bool in
+                        guard !io.isSymlink(plan.path), io.readIfExists(plan.path) == plan.newContents else { return false }
+                        switch plan.action {
+                        case .create: try io.remove(plan.path)
+                        case .update: try io.writeAtomically(plan.expectedExisting ?? "", to: plan.path, exclusive: false)
+                        case .unchanged: break
+                        }
+                        return true
                     }
+                    if !reverted { stuck.append(plan.path) }
                 } catch { stuck.append(plan.path) }
             }
             if !stuck.isEmpty { throw FileSafetyError.partiallyApplied(stuck.sorted()) }

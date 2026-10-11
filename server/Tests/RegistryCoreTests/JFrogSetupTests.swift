@@ -22,14 +22,26 @@ final class JFrogSetupTests: XCTestCase {
         var failRemoves = false
         func writeAtomically(_ contents: String, to path: String, exclusive: Bool) throws {
             if failWritesTo.contains(path) { throw FileSafetyError.writeFailed(path) }
+            noteMutation(path)
             store[path] = contents
         }
         func remove(_ path: String) throws {
             if failRemoves { throw FileSafetyError.writeFailed(path) }
+            noteMutation(path)
             store[path] = nil
         }
         func copy(from source: String, to destination: String) throws { store[destination] = store[source] }
-        func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T { try body() }
+        /// 잠금을 잡은 경로의 기록과, 잠금 **밖**에서 일어난 되돌리기 쓰기·삭제(있으면 안 된다).
+        var locked: [String] = []
+        private var holding: Set<String> = []
+        var unlockedRollbackWrites: [String] = []
+        var trackUnlocked = false
+        func withExclusiveLock<T>(_ path: String, _ body: () throws -> T) throws -> T {
+            locked.append(path); holding.insert(path)
+            defer { holding.remove(path) }
+            return try body()
+        }
+        func noteMutation(_ path: String) { if trackUnlocked, !holding.contains(path) { unlockedRollbackWrites.append(path) } }
     }
 
     private let directory = "/project/.swiftpm/configuration"
@@ -148,5 +160,38 @@ final class JFrogSetupTests: XCTestCase {
         try FileSafety.applyAll(try bothPlans(io), io: io)
         XCTAssertNotNil(io.store[registriesPath])
         XCTAssertNotNil(io.store[mirrorsPath])
+    }
+
+    func testRollbackRunsUnderTheFileLock() throws {
+        // 되돌리기의 확인과 쓰기·삭제는 그 파일의 잠금 안에서 일어나야 한다(확인과 쓰기 사이에 다른 라이터가 끼어들지 못하게).
+        for seed in [[registriesPath: #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#], [:]] {
+            let io = StubIO(seed)
+            let plans = try bothPlans(io)
+            io.failWritesTo = [mirrorsPath]
+            io.locked = []
+            XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io))
+            XCTAssertEqual(io.locked.last, registriesPath, "되돌리기가 잠금을 잡지 않았다")
+        }
+        // 되돌리는 변경이 잠금 밖에서 일어나지 않는다(적용 단계의 create 는 배타적 생성이라 잠금이 없다 — 되돌리기만 본다).
+        let io = StubIO()
+        let plans = try bothPlans(io)
+        io.failWritesTo = [mirrorsPath]
+        try FileSafety.apply(plans[0], io: io)
+        io.trackUnlocked = true
+        XCTAssertThrowsError(try FileSafety.applyAll([plans[1]], io: io))
+        XCTAssertEqual(io.unlockedRollbackWrites, [])
+    }
+
+    func testRollbackLeavesFileChangedByAnotherWriter() throws {
+        // 우리가 쓴 뒤 다른 라이터가 고친 파일은 되돌리지 않고, 되돌리지 못한 것으로 보고한다.
+        let io = StubIO()
+        let plans = try bothPlans(io)
+        io.failWritesTo = [mirrorsPath]
+        let other = #"{"version":1,"registries":{"theirs":{"url":"https://theirs.example.com"}}}"#
+        // 첫 파일이 쓰인 직후(둘째가 실패하기 전)에 다른 라이터가 첫 파일을 바꾼다.
+        try FileSafety.apply(plans[0], io: io)
+        io.store[registriesPath] = other
+        XCTAssertThrowsError(try FileSafety.applyAll([plans[1]], io: io))
+        XCTAssertEqual(io.store[registriesPath], other)
     }
 }
