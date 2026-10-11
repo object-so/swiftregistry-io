@@ -123,13 +123,30 @@ struct SigningValidation: Sendable {
     var now: @Sendable () -> Date = { Date() }
     var expiryWarningInterval: TimeInterval = 30 * 24 * 60 * 60
 
+    /// 조직당 상한. 목록은 행마다 체인 검증을 하므로 개수가 곧 요청 한 번의 비용이다.
+    /// ponytail: 페이지네이션 없이 상한으로 막는다 — 상한을 올려야 하면 그때 목록을 나눈다.
+    var maxCertificatesPerOrganization = 200
+    var maxTrustRootsPerOrganization = 50
+
     static func keyStatus(_ statuses: [String]) -> SigningCertificateStatus {
         if statuses.contains("blocked") { return .blocked }
         if statuses.contains("revoked") { return .revoked }
         return .active
     }
 
-    func verify(pem: String, kind: String, certificates: [SigningCertificateRecord], roots: [SigningTrustRootRecord]) async throws -> (SigningCertificate, CertificateVerificationResult) {
+    /// 요청 한 번에 한 번만 만드는 검증 재료: 키별 상태와 해석해 둔 신뢰 루트. 행마다 전체 목록을 다시 훑거나 루트를
+    /// 다시 해석하지 않는다.
+    struct Material: Sendable {
+        let keyStatuses: [String: SigningCertificateStatus]
+        let anchors: [TrustRoot]
+
+        init(certificates: [SigningCertificateRecord], roots: [SigningTrustRootRecord]) throws {
+            keyStatuses = Dictionary(grouping: certificates, by: \.publicKeyFingerprint).mapValues { SigningValidation.keyStatus($0.map(\.status)) }
+            anchors = try roots.map { try TrustRoot(name: $0.name, derEncoded: Array($0.der)) }
+        }
+    }
+
+    func verify(pem: String, kind: String, material: Material) async throws -> (SigningCertificate, CertificateVerificationResult) {
         guard pem.utf8.count <= Self.maxCertificateBytes, let kind = SignatureKind(rawValue: kind) else {
             throw SigningStoreError.invalidInput
         }
@@ -137,20 +154,18 @@ struct SigningValidation: Sendable {
         let bundle: (signer: SigningCertificate, intermediates: [SigningCertificate.Intermediate])
         do {
             let parsed = try CertificateVerifier.certificates(pemBundle: pem)
-            bundle = try (SigningCertificate(certificate: parsed[0], kind: kind) { key in
-                Self.keyStatus(certificates.filter { $0.publicKeyFingerprint == key }.map(\.status))
-            }, Array(parsed.dropFirst()))
+            bundle = try (SigningCertificate(certificate: parsed[0], kind: kind) { key in material.keyStatuses[key] ?? .active },
+                          Array(parsed.dropFirst()))
         } catch { throw SigningStoreError.invalidInput }
         let (signer, intermediates) = bundle
-        let anchors = try roots.map { try TrustRoot(name: $0.name, derEncoded: Array($0.der)) }
         let time = now()
         // 폐기 판정이 용도 검사를 가리지 않도록 업로드의 코드 서명 용도를 먼저 Core 에서 검사한다.
         let active = try SigningCertificate(certificate: signer.certificate, kind: kind) { _ in .active }
-        let result = await CertificateVerifier().verify(active, trustRoots: anchors, intermediates: intermediates,
+        let result = await CertificateVerifier().verify(active, trustRoots: material.anchors, intermediates: intermediates,
                                                         validationTime: time, expiryWarningInterval: expiryWarningInterval)
         guard result.decision != .notCodeSigningCertificate else { throw SigningStoreError.invalidInput }
         if signer.status == .active { return (signer, result) }
-        return await (signer, CertificateVerifier().verify(signer, trustRoots: anchors, intermediates: intermediates,
+        return await (signer, CertificateVerifier().verify(signer, trustRoots: material.anchors, intermediates: intermediates,
                                                           validationTime: time, expiryWarningInterval: expiryWarningInterval))
     }
 }

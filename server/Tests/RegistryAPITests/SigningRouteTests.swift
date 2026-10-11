@@ -17,18 +17,20 @@ final class SigningRouteTests: XCTestCase {
         func authorize(_ org: UUID, _ caller: UUID, write: Bool = false) throws {
             guard org == SigningRouteTests.org, caller == MirrorRouteTests.actorUserID, !write || owner else { throw SigningStoreError.notFound }
         }
+        func requireAccess(org: UUID, caller: UUID, write: Bool) async throws { try authorize(org, caller, write: write) }
         func response(_ model: SigningCertificateRecord) async throws -> SigningCertificateResponse {
-            let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, certificates: records, roots: roots)
+            let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, material: .init(certificates: records, roots: roots))
             return try SigningCertificateResponse(model, signer: signer, result: result)
         }
         func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> (response: SigningCertificateResponse, replaced: Bool) {
             try authorize(org, caller, write: true)
-            let (signer, _) = try await validation.verify(pem: input.pem, kind: input.kind, certificates: records, roots: roots)
+            let (signer, _) = try await validation.verify(pem: input.pem, kind: input.kind, material: .init(certificates: records, roots: roots))
             if let existing = records.first(where: { $0.fingerprint == signer.fingerprint }) {
                 guard existing.kind == input.kind, existing.pem != input.pem else { throw SigningStoreError.conflict }
                 existing.pem = input.pem
                 return (try await response(existing), true)
             }
+            guard records.count < validation.maxCertificatesPerOrganization else { throw SigningStoreError.limitExceeded }
             let model = SigningCertificateRecord(organizationID: org, signer: signer, pem: input.pem)
             model.id = UUID(); records.append(model)
             return (try await response(model), false)
@@ -220,6 +222,32 @@ final class SigningRouteTests: XCTestCase {
                 Self.session(&req); try req.content.encode(SigningTrustRootInput(name: "루트", pem: chain.root.pemEncoded, der: nil))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
             _ = try await self.upload(app, pem: bundled.withIntermediate, expected: "valid")
+        }
+    }
+
+    /// 권한 확인이 입력 해석보다 먼저다: owner 가 아니면 본문이 깨져 있어도 404, owner 면 400·422.
+    func testAuthorizationPrecedesInputValidation() async throws {
+        for (owner, expected) in [(false, HTTPResponseStatus.notFound), (true, .badRequest)] {
+            try await withApp(store: Store(owner: owner)) { app, _ in
+                for (method, path) in [(HTTPMethod.POST, "/certificates"), (.POST, "/trust-roots"), (.PATCH, "/certificates/\(UUID())")] {
+                    try await app.test(method, Self.root + path, beforeRequest: { req in
+                        Self.session(&req); req.body = ByteBuffer(string: "{ not json")
+                    }, afterResponse: { res async in XCTAssertEqual(res.status, expected, "\(method) \(path) owner=\(owner)") })
+                }
+            }
+        }
+    }
+
+    /// 조직당 인증서 수에는 상한이 있다(목록 한 번의 검증 비용을 묶는다).
+    func testCertificateLimitPerOrganization() async throws {
+        let chain = try SigningTestCertificates.chain()
+        var validation = SigningValidation(now: { SigningTestCertificates.time })
+        validation.maxCertificatesPerOrganization = 1
+        try await withApp(store: Store(validation: validation)) { app, _ in
+            _ = try await self.upload(app, pem: chain.first)
+            try await app.test(.POST, Self.root + "/certificates", beforeRequest: { req in
+                Self.session(&req); try req.content.encode(SigningCertificateInput(pem: chain.bundled.leafOnly, kind: "publisherSignature"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
         }
     }
 

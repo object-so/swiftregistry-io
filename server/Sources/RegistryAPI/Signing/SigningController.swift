@@ -17,7 +17,7 @@ struct SigningController: RouteCollection {
     }
 
     func createCertificate(_ req: Request) async throws -> Response {
-        try await perform(req) { store, org, caller in
+        try await perform(req, write: true) { store, org, caller in
             let (result, replaced) = try await store.createCertificate(org: org, caller: caller, input: Self.decode(SigningCertificateInput.self, req))
             await Self.audit(req, org: org, action: replaced ? "signing.certificate.bundle_replaced" : "signing.certificate.created",
                              fingerprint: result.fingerprint)
@@ -37,7 +37,7 @@ struct SigningController: RouteCollection {
         }
     }
     func updateCertificate(_ req: Request) async throws -> Response {
-        try await perform(req) { store, org, caller in
+        try await perform(req, write: true) { store, org, caller in
             let input = try Self.decode(SigningCertificatePatch.self, req, maxBytes: 1024)
             let result = try await store.updateCertificate(org: org, caller: caller, id: OrgController.uuidParam(req, "certificateId"), status: input.status)
             // 감사 기록은 불변이다 — 어떤 상태로 바뀌었는지를 남기지 않으면 이력을 재구성할 수 없다.
@@ -46,7 +46,7 @@ struct SigningController: RouteCollection {
         }
     }
     func createTrustRoot(_ req: Request) async throws -> Response {
-        try await perform(req) { store, org, caller in
+        try await perform(req, write: true) { store, org, caller in
             let result = try await store.createTrustRoot(org: org, caller: caller, input: Self.decode(SigningTrustRootInput.self, req))
             await Self.audit(req, org: org, action: "signing.trust_root.created", fingerprint: result.fingerprint, detail: result.name)
             return try Self.response(result, status: .created)
@@ -65,7 +65,7 @@ struct SigningController: RouteCollection {
         }
     }
     func deleteTrustRoot(_ req: Request) async throws -> Response {
-        try await perform(req) { store, org, caller in
+        try await perform(req, write: true) { store, org, caller in
             let result = try await store.deleteTrustRoot(org: org, caller: caller, id: OrgController.uuidParam(req, "trustRootId"))
             await Self.audit(req, org: org, action: "signing.trust_root.deleted", fingerprint: result.fingerprint, detail: result.name)
             return Response(status: .noContent)
@@ -79,17 +79,24 @@ struct SigningController: RouteCollection {
         }
     }
 
-    private func perform(_ req: Request, _ operation: (any SigningManaging, UUID, UUID) async throws -> Response) async throws -> Response {
+    /// - Parameter write: owner 전용 작업이면 true. `operation` 은 본문·하위 경로 값을 해석하므로, 그 전에 권한을 확인한다 —
+    ///   권한 없는 호출자에게는 입력이 맞든 틀리든 404 가 나간다.
+    private func perform(_ req: Request, write: Bool = false,
+                         _ operation: (any SigningManaging, UUID, UUID) async throws -> Response) async throws -> Response {
         let actor = try OrgController.actor(req)
         let org = try OrgController.uuidParam(req, "id")
         guard let store = req.application.signingStoreFactory?(req) else { throw RegistryAbort(.internalServerError(instance: req.url.path)) }
-        do { return try await operation(store, org, actor.userID) }
+        do {
+            try await store.requireAccess(org: org, caller: actor.userID, write: write)
+            return try await operation(store, org, actor.userID)
+        }
         catch let error as SigningStoreError {
             let problem: RegistryProblem
             switch error {
             case .notFound: problem = .notFound(detail: "서명 리소스를 찾을 수 없습니다.", instance: req.url.path)
             case .conflict: problem = .conflict(detail: "이미 등록된 인증서 또는 신뢰 루트입니다.", instance: req.url.path)
             case .invalidInput: problem = .unprocessableEntity(detail: "서명 인증서 또는 신뢰 루트 입력이 유효하지 않습니다.", instance: req.url.path)
+            case .limitExceeded: problem = .unprocessableEntity(detail: "조직에 등록할 수 있는 인증서 또는 신뢰 루트의 수를 넘었습니다.", instance: req.url.path)
             }
             throw RegistryAbort(problem)
         }

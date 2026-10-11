@@ -788,7 +788,7 @@ paths:
       tags: [organizations]
       operationId: signingCertificateCreate
       security: [{ cookieAuth: [] }]
-      description: "owner 전용. `pem` 은 인증서 하나이거나 묶음이다(첫 인증서가 서명자, 나머지는 중간 인증서 — 최대 8개). PEM 해석 실패·코드 서명 용도 아님은 422. 체인 실패·만료는 메타데이터로 저장한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      description: "owner 전용. `pem` 은 인증서 하나이거나 묶음이다(첫 인증서가 서명자, 나머지는 중간 인증서 — 최대 8개). PEM 해석 실패·코드 서명 용도 아님·조직당 상한(인증서 200개) 초과는 422. 권한 확인이 입력 검증보다 먼저다. 체인 실패·만료는 메타데이터로 저장한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
       requestBody:
         required: true
         content:
@@ -887,7 +887,7 @@ paths:
       tags: [organizations]
       operationId: signingTrustRootCreate
       security: [{ cookieAuth: [] }]
-      description: "owner 전용. CA 인증서만 등록한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      description: "owner 전용. CA 인증서만 등록한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. 조직당 상한(신뢰 루트 50개) 초과는 422. 권한 확인이 입력 검증보다 먼저다."
       requestBody:
         required: true
         content:
@@ -1064,12 +1064,14 @@ components:
           properties:
             name: { type: string, minLength: 1, maxLength: 100, description: "공백만인 이름·제어문자·줄 구분자 거부. 앞뒤 공백 제거." }
             pem: { type: string, minLength: 1, maxLength: 65536, description: "UTF-8 65536바이트 이내 PEM CA 인증서." }
+            der: false   # 함께 줄 수 없다(생성된 타입에서 `der?: never`).
         - type: object
           additionalProperties: false
           required: [name, der]
           properties:
             name: { type: string, minLength: 1, maxLength: 100, description: "공백만인 이름·제어문자·줄 구분자 거부. 앞뒤 공백 제거." }
             der: { type: string, format: byte, minLength: 1, maxLength: 65536, description: "base64 DER CA 인증서." }
+            pem: false   # 함께 줄 수 없다(생성된 타입에서 `pem?: never`).
     SigningDiagnostic:
       type: object
       required: [severity, title]

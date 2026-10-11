@@ -6,11 +6,16 @@ struct FluentSigningStore: SigningManaging {
     let database: any Database
     var validation = SigningValidation()
 
+    func requireAccess(org: UUID, caller: UUID, write: Bool) async throws {
+        try await database.transaction { tx in try await Self.authorize(tx, org: org, caller: caller, write: write) }
+    }
+
     func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> (response: SigningCertificateResponse, replaced: Bool) {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, write: true)
             let (certificates, roots) = try await Self.material(tx, org: org)
-            let (signer, result) = try await validation.verify(pem: input.pem, kind: input.kind, certificates: certificates, roots: roots)
+            let (signer, result) = try await validation.verify(pem: input.pem, kind: input.kind,
+                                                               material: .init(certificates: certificates, roots: roots))
             if let existing = certificates.first(where: { $0.fingerprint == signer.fingerprint }) {
                 // 같은 서명자: 묶음(중간 인증서)만 바꾼다. 종류를 바꾸거나 같은 묶음을 다시 올리는 것은 충돌이다.
                 guard existing.kind == input.kind, existing.pem != input.pem else { throw SigningStoreError.conflict }
@@ -18,6 +23,7 @@ struct FluentSigningStore: SigningManaging {
                 try await existing.update(on: tx)
                 return (try SigningCertificateResponse(existing, signer: signer, result: result), true)
             }
+            guard certificates.count < validation.maxCertificatesPerOrganization else { throw SigningStoreError.limitExceeded }
             let model = SigningCertificateRecord(organizationID: org, signer: signer, pem: input.pem)
             do { try await model.create(on: tx) }
             catch {
@@ -34,9 +40,11 @@ struct FluentSigningStore: SigningManaging {
             let (certificates, roots) = try await Self.material(tx, org: org)
             let selected = certificates.filter { id == nil || $0.id == id }
             if id != nil, selected.isEmpty { throw SigningStoreError.notFound }
+            // 키별 상태와 신뢰 루트는 요청 한 번에 한 번만 만든다(행마다 전체를 다시 훑지 않는다).
+            let material = try SigningValidation.Material(certificates: certificates, roots: roots)
             var responses: [SigningCertificateResponse] = []
             for model in selected {
-                let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, certificates: certificates, roots: roots)
+                let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, material: material)
                 responses.append(try SigningCertificateResponse(model, signer: signer, result: result))
             }
             return responses
@@ -55,7 +63,8 @@ struct FluentSigningStore: SigningManaging {
                 sibling.status = status
                 try await sibling.update(on: tx)
             }
-            let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, certificates: certificates, roots: roots)
+            let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind,
+                                                               material: .init(certificates: certificates, roots: roots))
             return try SigningCertificateResponse(model, signer: signer, result: result)
         }
     }
@@ -64,6 +73,8 @@ struct FluentSigningStore: SigningManaging {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, write: true)
             let model = try SigningTrustRootRecord(organizationID: org, root: input.root())
+            guard try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == org).count()
+                < validation.maxTrustRootsPerOrganization else { throw SigningStoreError.limitExceeded }
             do { try await model.create(on: tx) }
             catch {
                 if FluentTokenStore.isUniqueViolation(error) { throw SigningStoreError.conflict }

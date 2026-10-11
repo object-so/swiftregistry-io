@@ -2,6 +2,10 @@ import Foundation
 
 /// 스토어는 조직 멤버십과 owner 쓰기를 강제한다. 비인가·다른 조직 리소스는 404.
 protocol SigningManaging: Sendable {
+    /// 요청 본문·경로 값을 해석하기 **전에** 부르는 권한 확인. 멤버가 아니거나(쓰기라면 owner 가 아니거나) 다른 조직이면
+    /// notFound — 입력이 틀렸다는 응답(400·422)이 권한 없는 호출자에게 먼저 나가지 않게 한다. 각 작업은 자기 트랜잭션
+    /// 안에서 권한을 다시 확인한다(이 호출과 작업 사이에 권한이 바뀔 수 있다).
+    func requireAccess(org: UUID, caller: UUID, write: Bool) async throws
     /// 같은 서명자(같은 인증서 지문)를 다른 묶음으로 다시 올리면 저장된 묶음을 바꾼다(`replaced == true`) — 처음에 리프만
     /// 올린 서명자에 중간 인증서를 보탤 수 있어야 한다. 묶음까지 같으면 conflict.
     func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> (response: SigningCertificateResponse, replaced: Bool)
@@ -14,4 +18,4 @@ protocol SigningManaging: Sendable {
     func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse
 }
 
-enum SigningStoreError: Error, Sendable, Equatable { case notFound, conflict, invalidInput }
+enum SigningStoreError: Error, Sendable, Equatable { case notFound, conflict, invalidInput, limitExceeded }
