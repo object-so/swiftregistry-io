@@ -1,0 +1,223 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Swift Registry 온프레미스 프로덕션의 호스트 밖 백업(#116): 백업 버킷, 백업 전용 IAM 사용자,
+  그리고 «최근 성공 표지가 낡았는지»를 AWS 안에서 감시해 메일로 알리는 일정·함수·주제.
+
+# 배포(서울 리전):
+#   aws cloudformation deploy --region ap-northeast-2 --stack-name swiftregistry-backup \
+#     --template-file infra/aws/backup/template.yml --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides BucketName=<전역에서 유일한 이름> AlertEmail=<알림을 받을 주소>
+# 액세스 키는 이 템플릿이 만들지 않는다(스택 출력·이벤트에 시크릿이 남지 않게). 스택을 만든 뒤
+# `aws iam create-access-key` 로 따로 발급해 호스트의 설정 파일에만 둔다.
+
+Parameters:
+  BucketName:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+  AlertEmail:
+    Type: String
+    Description: 백업이 낡았을 때 알림을 받을 메일 주소. 구독 확인 메일의 링크를 눌러야 알림이 온다.
+  MaxAgeHours:
+    Type: Number
+    Default: 26
+    MinValue: 1
+    Description: 성공 표지가 이 시간보다 오래되면 실패로 알린다(백업은 하루 한 번이므로 26시간).
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    # 스택을 지워도 백업은 남긴다.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      VersioningConfiguration: { Status: Enabled }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          # DB 덤프는 매일 새로 쌓이므로 30일 뒤 지운다.
+          # 아티팩트 사본(`artifacts/`)에는 만료를 걸지 않는다 — 불변 원본의 유일한 호스트 밖 사본이다.
+          - Id: expire-db-dumps
+            Status: Enabled
+            Prefix: db/
+            ExpirationInDays: 30
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+          # 성공 표지는 매일 덮어쓴다. 옛 버전을 쌓아 두지 않는다.
+          - Id: expire-old-markers
+            Status: Enabled
+            Prefix: last-success.json
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+          - Id: abort-incomplete-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+      Tags:
+        - { Key: Project, Value: swiftregistry-io }
+        - { Key: Environment, Value: prod }
+        - { Key: Purpose, Value: backup }
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # 백업 스크립트가 쓰는 주체. 이 버킷에만 닿고, **지울 수 없다**(호스트가 침해돼도 기존 백업을 없애지 못한다).
+  # 읽기는 복구 실증(scripts/restore-drill.sh)에 필요하다.
+  BackupUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: swiftregistry-backup
+      Tags:
+        - { Key: Project, Value: swiftregistry-io }
+        - { Key: Environment, Value: prod }
+      Policies:
+        - PolicyName: backup-bucket-write-read
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"]
+                Resource: !GetAtt Bucket.Arn
+              - Effect: Allow
+                Action: ["s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+                Resource: !Sub "${Bucket.Arn}/*"
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: swiftregistry-backup-alerts
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+      Tags:
+        - { Key: Project, Value: swiftregistry-io }
+        - { Key: Environment, Value: prod }
+
+  MonitorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: swiftregistry-backup-monitor
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: read-marker-and-alert
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${Bucket.Arn}/last-success.json"
+              # 표지가 아예 없을 때 404 와 403 을 구별하려면 목록 권한이 필요하다.
+              - Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt Bucket.Arn
+              - Effect: Allow
+                Action: "sns:Publish"
+                Resource: !Ref AlertTopic
+      Tags:
+        - { Key: Project, Value: swiftregistry-io }
+        - { Key: Environment, Value: prod }
+
+  MonitorFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: swiftregistry-backup-monitor
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 30
+      Role: !GetAtt MonitorRole.Arn
+      Environment:
+        Variables:
+          BUCKET: !Ref Bucket
+          TOPIC: !Ref AlertTopic
+          MAX_AGE_HOURS: !Ref MaxAgeHours
+      Tags:
+        - { Key: Project, Value: swiftregistry-io }
+        - { Key: Environment, Value: prod }
+      Code:
+        ZipFile: |
+          """성공 표지(last-success.json)가 낡았으면 메일로 알린다.
+
+          표지는 백업의 모든 단계가 끝난 뒤에만 갱신되므로, 어느 단계에서 멈췄든 «표지가 낡음» 하나로 드러난다.
+          호스트가 죽어도 이 함수는 AWS 안에서 계속 돈다.
+          시험: 이벤트에 {"max_age_hours": 0} 을 주면 지금의 표지도 낡은 것으로 보아 알림을 보낸다.
+          """
+          import datetime
+          import os
+
+          import boto3
+          from botocore.exceptions import ClientError
+
+          KEY = "last-success.json"
+
+
+          def handler(event, _context):
+              bucket, topic = os.environ["BUCKET"], os.environ["TOPIC"]
+              limit = float((event or {}).get("max_age_hours", os.environ["MAX_AGE_HOURS"]))
+              now = datetime.datetime.now(datetime.timezone.utc)
+              try:
+                  modified = boto3.client("s3").head_object(Bucket=bucket, Key=KEY)["LastModified"]
+              except ClientError as error:
+                  code = error.response["Error"]["Code"]
+                  reason = "성공 표지가 없습니다(백업이 한 번도 끝나지 않았습니다)." if code in ("404", "NoSuchKey") \
+                      else f"성공 표지를 읽지 못했습니다({code})."
+                  return alert(topic, reason)
+              age = (now - modified).total_seconds() / 3600
+              if age > limit:
+                  return alert(topic, f"마지막으로 성공한 백업이 {age:.1f}시간 전입니다(기준 {limit:g}시간). 표지 시각: {modified.isoformat()}")
+              return {"ok": True, "age_hours": round(age, 1)}
+
+
+          def alert(topic, reason):
+              boto3.client("sns").publish(
+                  TopicArn=topic,
+                  Subject="[swiftregistry] 프로덕션 백업이 멈췄습니다",
+                  Message=reason + "\n\n호스트에서 `systemctl --user status swiftregistry-backup` 과 "
+                  "`journalctl --user -u swiftregistry-backup` 을 확인하세요. 절차는 docs/operations/backup.md 에 있습니다.",
+              )
+              return {"ok": False, "reason": reason}
+
+  MonitorSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: swiftregistry-backup-monitor
+      Description: 백업 성공 표지의 나이를 6시간마다 확인한다
+      ScheduleExpression: rate(6 hours)
+      Targets:
+        - { Arn: !GetAtt MonitorFunction.Arn, Id: monitor }
+
+  MonitorInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MonitorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt MonitorSchedule.Arn
+
+Outputs:
+  BucketName: { Value: !Ref Bucket }
+  BackupUserName: { Value: !Ref BackupUser }
+  MonitorFunctionName: { Value: !Ref MonitorFunction }
+  AlertTopicArn: { Value: !Ref AlertTopic }

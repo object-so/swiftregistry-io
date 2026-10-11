@@ -74,10 +74,6 @@ fmt: ## Auto-format code
 openapi: ## Generate the OpenAPI spec into contracts/openapi
 	@if [ -x scripts/generate-openapi.sh ]; then scripts/generate-openapi.sh; else echo "→ scripts/generate-openapi.sh not present yet (Phase 2)."; fi
 
-.PHONY: backup
-backup: ## Back up PostgreSQL to S3
-	@if [ -x scripts/backup-postgres.sh ]; then scripts/backup-postgres.sh; else echo "→ scripts/backup-postgres.sh not present yet (Phase 13)."; fi
-
 .PHONY: clean
 clean: ## Remove build artifacts
 	@rm -rf server/.build web/.next web/out mcp/dist 2>/dev/null || true
