@@ -95,3 +95,20 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
 - 절대 URL(`releases[v].url`, Link)은 라우트가 소유하는 base에서 구성한다. `REGISTRY_BASE_URL`은 startup에
   **절대 http(s) origin**으로 검증(userinfo/경로/query/fragment 거부, 포트 범위, 운영은 https 강제).
   미설정 시 운영은 **fail-closed**(스푸핑 가능한 Host로 절대 URL 미구성), 개발/테스트는 검증된 Host로 파생.
+
+## 패키지 서명(SE-0391)
+
+- `PUT /{scope}/{name}/{version}`은 `X-Swift-Package-Signature-Format: cms-1.0.0`과
+  `source-archive-signature`를 함께 받는다. 각 서명 파트의 디코딩된 상한은 64 KiB다.
+- 서명은 단일 ECDSA P-256 CMS 분리 서명이다. 조직의 신뢰 루트·키 상태와 코드 서명 체인을 검증한다.
+  잘못된 형식·짝 누락·서명 불일치·신뢰 실패·폐기·차단·만료·용도 위반은 422, 크기 초과는 413이다.
+  헤더와 서명 파트가 모두 없는 미서명 발행은 기존대로 허용한다.
+- `metadata-signature`에는 `metadata` 파트가 필요하며 그 데이터(CTE 디코딩 후)를 같은 방식으로 검증한다.
+  서명은 릴리스와 같은 트랜잭션에서 불변 레코드로 저장한다.
+- `GET /{scope}/{name}/{version}`의 서명된 `source-archive` 리소스에만
+  `signing: {signatureBase64Encoded, signatureFormat}`을 추가한다. 미서명 리소스는 키를 생략한다.
+- 아카이브 다운로드 200/206은 `X-Swift-Package-Signature-Format`과
+  `X-Swift-Package-Signature`(base64)를 제공한다. 206의 서명도 전체 아카이브 대상이다.
+  기존 ETag·캐시·Range·Digest 동작은 유지한다.
+- 관리 API의 릴리스 서명 조회는 서명 형식과 검증 당시 서명자 인증서 지문·공개키 지문·subject를 반환한다.
+  `registryAttestation.present`는 계속 false다. 허용 서명자 정책은 별도 작업이다.

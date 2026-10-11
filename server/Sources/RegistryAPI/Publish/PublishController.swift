@@ -13,9 +13,11 @@ struct PublishController: RouteCollection {
     /// 아카이브 검증 한도(`PUBLISH_MAX_*` 환경변수로 구성, 미설정 시 기본값). HTTP 본문 수집 상한과 구조
     /// 검증(파일 수·비압축 크기·압축비)에 함께 쓰인다.
     let limits: ArchiveLimits
+    let signingValidation: SigningValidation
 
-    init(limits: ArchiveLimits = .resolved { Environment.get($0) }) {
+    init(limits: ArchiveLimits = .resolved { Environment.get($0) }, signingValidation: SigningValidation = .init()) {
         self.limits = limits
+        self.signingValidation = signingValidation
     }
 
     func boot(routes: any RoutesBuilder) throws {
@@ -52,7 +54,10 @@ struct PublishController: RouteCollection {
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
-        let archiveBytes = try Self.sourceArchiveBytes(req)
+        let parts = try Self.multipartParts(req)
+        let archiveBytes = try Self.partBytes(parts, name: "source-archive", path: path, required: true)!
+        let signature = try await verifySignature(req, parts: parts, archive: archiveBytes, coordinates: coordinates,
+                                                  identity: identity, store: publishStore)
 
         // 구조 검증(무압축해제) + 매니페스트 추출 — deflate는 실 zlib으로 inflate-verify한다.
         let validated: ValidatedArchive
@@ -98,7 +103,8 @@ struct PublishController: RouteCollection {
                 storageKey: storageKey,
                 manifests: manifests,
                 // 신규 패키지의 공개 범위(기존 패키지 재발행 시 영속 계층이 무시). 미지정/미지의 값 → private(fail-safe).
-                visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility"))
+                visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility")),
+                signature: signature
             ))
         } catch let error as PublishStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -119,6 +125,41 @@ struct PublishController: RouteCollection {
         let response = Response(status: .created)
         response.headers.replaceOrAdd(name: .location, value: location)
         return response
+    }
+
+    private func verifySignature(_ req: Request, parts: [(headers: [(String, String)], body: ByteBuffer)], archive: [UInt8],
+                                 coordinates: PublishCoordinates, identity: PublishIdentity, store: any PublishStore) async throws -> PublishSignature? {
+        let path = req.url.path
+        let formats = req.headers["X-Swift-Package-Signature-Format"]
+        let archiveSignature = try Self.partBytes(parts, name: "source-archive-signature", path: path, limit: 65_536)
+        let metadataSignature = try Self.partBytes(parts, name: "metadata-signature", path: path, limit: 65_536)
+        guard !formats.isEmpty || archiveSignature != nil || metadataSignature != nil else { return nil }
+        req.storage[PublishSignatureAuditKey.self] = "signature=invalid"
+        guard formats.count == 1, formats[0] == "cms-1.0.0", let archiveSignature, !archiveSignature.isEmpty else {
+            throw RegistryAbort(.unprocessableEntity(detail: "서명 형식 헤더와 소스 아카이브 서명이 함께 필요합니다(cms-1.0.0).", instance: path))
+        }
+        let material: PublishSigningMaterial
+        do { material = try await store.signingMaterial(coordinates, identity: identity) }
+        catch let error as PublishStoreError { throw RegistryAbort(Self.problem(for: error, instance: path)) }
+        let time = signingValidation.now()
+        func verify(_ bytes: [UInt8], data: [UInt8]) async throws -> SigningCertificate {
+            let result = try await PackageSignatureVerifier().verify(format: formats[0], signatureBytes: bytes, dataBytes: data,
+                trustRoots: material.trustRoots, statusOf: { material.keyStatuses[$0] ?? .active },
+                validationTime: time, expiryWarningInterval: signingValidation.expiryWarningInterval)
+            req.storage[PublishSignatureAuditKey.self] = "signature=\(result.decision.rawValue)" + (result.signer.map { ";signer=\($0.fingerprint)" } ?? "")
+            guard result.isAccepted, let signer = result.signer else {
+                throw RegistryAbort(.unprocessableEntity(detail: result.diagnostic.title, instance: path))
+            }
+            return signer
+        }
+        let signer = try await verify(archiveSignature, data: archive)
+        if let metadataSignature {
+            guard !metadataSignature.isEmpty, let metadata = try Self.partBytes(parts, name: "metadata", path: path) else {
+                throw RegistryAbort(.unprocessableEntity(detail: "메타데이터 서명에는 메타데이터 파트가 필요합니다.", instance: path))
+            }
+            _ = try await verify(metadataSignature, data: metadata)
+        }
+        return PublishSignature(format: formats[0], archive: Data(archiveSignature), metadata: metadataSignature.map(Data.init), signer: signer)
     }
 
     // MARK: - Helpers
@@ -179,7 +220,7 @@ struct PublishController: RouteCollection {
     /// 디코딩과 달리 **filename 메타데이터를 요구하지 않으며**(SE-0391 예시는 filename을 생략한다),
     /// `Content-Transfer-Encoding: base64`(SE-0391 예시가 사용)면 디코드한다. 비-multipart → 415,
     /// `source-archive` 파트 부재 → 422, 지원하지 않는 CTE → 422.
-    static func sourceArchiveBytes(_ req: Request) throws -> [UInt8] {
+    private static func multipartParts(_ req: Request) throws -> [(headers: [(String, String)], body: ByteBuffer)] {
         let path = req.url.path
         guard let contentType = req.headers.contentType,
               contentType.type == "multipart", contentType.subType == "form-data",
@@ -203,10 +244,32 @@ struct PublishController: RouteCollection {
             throw RegistryAbort(.unprocessableEntity(detail: "multipart 본문을 파싱할 수 없습니다.", instance: path))
         }
 
-        guard let part = accumulator.parts.first(where: { Self.partName($0.headers) == "source-archive" }) else {
-            throw RegistryAbort(.unprocessableEntity(
-                detail: "multipart/form-data 본문에 'source-archive' 파트가 필요합니다.", instance: path))
+        return accumulator.parts
+    }
+
+    static func sourceArchiveBytes(_ req: Request) throws -> [UInt8] {
+        try partBytes(multipartParts(req), name: "source-archive", path: req.url.path, required: true)!
+    }
+
+    private static func partBytes(_ parts: [(headers: [(String, String)], body: ByteBuffer)], name: String,
+                                  path: String, required: Bool = false, limit: Int? = nil) throws -> [UInt8]? {
+        let matches = parts.filter { partName($0.headers) == name }
+        guard name == "source-archive" || matches.count <= 1 else { throw RegistryAbort(.unprocessableEntity(detail: "multipart 파트가 중복되었습니다.", instance: path)) }
+        guard let part = matches.first else {
+            if required { throw RegistryAbort(.unprocessableEntity(detail: "multipart/form-data 본문에 '\(name)' 파트가 필요합니다.", instance: path)) }
+            return nil
         }
+        if let limit, part.body.readableBytes > limit * 2 {
+            throw RegistryAbort(.payloadTooLarge(detail: "서명 파트의 크기 상한을 초과했습니다.", instance: path))
+        }
+        let bytes = try decodePart(part, name: name, path: path)
+        if let limit, bytes.count > limit {
+            throw RegistryAbort(.payloadTooLarge(detail: "서명 파트의 크기 상한을 초과했습니다.", instance: path))
+        }
+        return bytes
+    }
+
+    private static func decodePart(_ part: (headers: [(String, String)], body: ByteBuffer), name: String, path: String) throws -> [UInt8] {
         let raw = Array(part.body.readableBytesView)
 
         // Content-Transfer-Encoding 처리(SE-0391 예시는 base64). 미지정/binary/7bit/8bit는 원시, base64는 디코드,
@@ -218,7 +281,7 @@ struct PublishController: RouteCollection {
             guard let ascii = String(bytes: raw, encoding: .ascii),
                   let decoded = Data(base64Encoded: ascii, options: .ignoreUnknownCharacters) else {
                 throw RegistryAbort(.unprocessableEntity(
-                    detail: "source-archive의 base64 인코딩이 유효하지 않습니다.", instance: path))
+                    detail: "\(name)의 base64 인코딩이 유효하지 않습니다.", instance: path))
             }
             return Array(decoded)
         case .some(let encoding):

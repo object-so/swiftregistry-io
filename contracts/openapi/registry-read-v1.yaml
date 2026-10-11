@@ -109,6 +109,10 @@ paths:
           required: false
           description: '신규 패키지의 공개 범위. 인식 값은 `public`|`private`, **그 외 값(미지정 포함)은 거부하지 않고 `private`로 강등**(fail-safe — bogus 값도 201). 기존 패키지 재발행 시 무시됨(영속 계층이 결정).'
           schema: { type: string, example: "public" }
+        - name: X-Swift-Package-Signature-Format
+          in: header
+          schema: { type: string, enum: [cms-1.0.0] }
+          description: 서명 업로드 시 필수. 소스 아카이브 서명 파트와 함께 제공한다.
       requestBody:
         required: true
         description: >
@@ -121,6 +125,9 @@ paths:
               required: [source-archive]
               properties:
                 source-archive: { type: string, format: binary }
+                source-archive-signature: { type: string, format: binary, description: CMS 분리 서명. 최대 64 KiB. }
+                metadata: { type: string, format: binary }
+                metadata-signature: { type: string, format: binary, description: 메타데이터 파트의 CMS 분리 서명. 최대 64 KiB. }
       responses:
         "201":
           description: 발행 완료. 라우트가 협상 그룹에 등록되어 다른 registry 성공 응답과 동일하게 Content-Version을 단다.
@@ -223,6 +230,8 @@ paths:
         "200":
           description: 아카이브 전체(application/zip).
           headers:
+            X-Swift-Package-Signature-Format: { schema: { type: string, enum: [cms-1.0.0] }, description: 서명된 릴리스의 200/206에만 제공. }
+            X-Swift-Package-Signature: { schema: { type: string, format: byte }, description: 전체 아카이브의 CMS 분리 서명(base64). }
             Content-Version: { $ref: "#/components/headers/ContentVersion" }
             Digest:
               description: '`sha-256=<base64>` — resources[].checksum(hex)과 동일 바이트.'
@@ -238,6 +247,8 @@ paths:
         "206":
           description: 부분 콘텐츠(Range).
           headers:
+            X-Swift-Package-Signature-Format: { schema: { type: string, enum: [cms-1.0.0] }, description: 서명된 릴리스의 200/206에만 제공. }
+            X-Swift-Package-Signature: { schema: { type: string, format: byte }, description: 전체 아카이브의 CMS 분리 서명(base64). }
             Content-Range: { schema: { type: string, example: "bytes 0-1023/2048" } }
           content:
             application/zip:
@@ -387,6 +398,12 @@ components:
               name: { type: string, example: "source-archive" }
               type: { type: string, example: "application/zip" }
               checksum: { type: string, description: "소문자 SHA-256 hex(64자)." }
+              signing:
+                type: object
+                required: [signatureBase64Encoded, signatureFormat]
+                properties:
+                  signatureBase64Encoded: { type: string, format: byte }
+                  signatureFormat: { type: string, enum: [cms-1.0.0] }
         metadata: { type: object }
         publishedAt: { type: string, format: date-time }
     Identifiers:

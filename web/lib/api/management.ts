@@ -548,7 +548,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 조직 멤버 전용. scope·이름·버전의 형식이 틀리면 422. 서명 수용은 후속 작업. 현재 publish는 서명을 저장하지 않아 두 present 필드는 false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        /** @description 조직 멤버 전용. scope·이름·버전의 형식이 틀리면 422. 검증 후 저장된 발행자 서명과 서명자 정보를 반환한다. 레지스트리 증명은 present false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
         get: operations["releaseSignatureGet"];
         put?: never;
         post?: never;
@@ -642,7 +642,7 @@ export interface components {
             /** Format: date-time */
             createdAt?: string | null;
         };
-        /** @description 서명 수용은 후속 작업. 현재 두 필드는 present false. */
+        /** @description 발행자 서명은 검증 후 저장된 정보를 반환한다. 레지스트리 증명은 present false. */
         ReleaseSignature: {
             publisherSignature: components["schemas"]["ReleaseSignaturePresence"];
             registryAttestation: components["schemas"]["ReleaseSignaturePresence"];
@@ -650,6 +650,9 @@ export interface components {
         ReleaseSignaturePresence: {
             present: boolean;
             format?: string | null;
+            signerFingerprint?: string;
+            signerPublicKeyFingerprint?: string;
+            signerSubject?: string;
         };
         /** @description 요청에 쓰는 형태. 클라이언트에서 토큰을 찾는 참조 이름만 저장한다. serverSecretID는 서버 저장소 미구현으로 422 거부한다. */
         JFrogAuthReference: {

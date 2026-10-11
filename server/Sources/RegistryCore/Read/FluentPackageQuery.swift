@@ -62,8 +62,9 @@ public struct FluentPackageQuery: PackageQuery {
             .filter(\.$release.$id == releaseRow.requireID())
             .filter(\.$kind == .sourceArchive)
             .first() {
+            let signature = try await ReleaseSignatureRecord.query(on: database).filter(\.$release.$id == releaseRow.requireID()).first()
             let size = Int64(archive.byteSize)
-            resources.append(ReleaseResource(name: "source-archive", type: "application/zip", checksum: archive.checksum, byteSize: size))
+            resources.append(ReleaseResource(name: "source-archive", type: "application/zip", checksum: archive.checksum, byteSize: size, signing: signature?.signing))
             digest = ArtifactDigest(sha256Hex: archive.checksum, byteSize: size)
         }
 
@@ -117,7 +118,8 @@ public struct FluentPackageQuery: PackageQuery {
             .first() else {
             throw RegistryReadError.artifactNotFound
         }
-        return SourceArchiveDescriptor(storageKey: archive.storageKey, checksum: archive.checksum, byteSize: Int64(archive.byteSize))
+        let signature = try await ReleaseSignatureRecord.query(on: database).filter(\.$release.$id == release.requireID()).first()
+        return SourceArchiveDescriptor(storageKey: archive.storageKey, checksum: archive.checksum, byteSize: Int64(archive.byteSize), signing: signature?.signing)
     }
 
     // MARK: findIdentifiers (reverse lookup)

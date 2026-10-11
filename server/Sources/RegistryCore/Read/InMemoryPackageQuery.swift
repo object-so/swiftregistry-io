@@ -43,15 +43,17 @@ public struct InMemoryPackageQuery: PackageQuery {
         public let sourceArchive: ArtifactDigest?
         /// source_archive 객체 스토리지 키(있으면 §4.4 다운로드 가능; 없으면 `.artifactNotFound`).
         public let sourceArchiveStorageKey: String?
+        public let signing: ResourceSigning?
         public let manifests: [ManifestDocFixture]
 
         public init(version: String, isYanked: Bool, createdAt: Date, sourceArchive: ArtifactDigest?,
-                    sourceArchiveStorageKey: String? = nil, manifests: [ManifestDocFixture]) {
+                    sourceArchiveStorageKey: String? = nil, manifests: [ManifestDocFixture], signing: ResourceSigning? = nil) {
             self.version = version
             self.isYanked = isYanked
             self.createdAt = createdAt
             self.sourceArchive = sourceArchive
             self.sourceArchiveStorageKey = sourceArchiveStorageKey
+            self.signing = signing
             self.manifests = manifests
         }
     }
@@ -100,7 +102,7 @@ public struct InMemoryPackageQuery: PackageQuery {
         let fixture = try release(in: package, version: version)
         var resources: [ReleaseResource] = []
         if let digest = fixture.sourceArchive {
-            resources.append(ReleaseResource(name: "source-archive", type: "application/zip", checksum: digest.sha256Hex, byteSize: digest.byteSize))
+            resources.append(ReleaseResource(name: "source-archive", type: "application/zip", checksum: digest.sha256Hex, byteSize: digest.byteSize, signing: fixture.signing))
         }
         return ReleaseDetail(
             id: PackageIdentifier(scope: scope, name: name),
@@ -141,7 +143,7 @@ public struct InMemoryPackageQuery: PackageQuery {
         guard let digest = fixture.sourceArchive, let storageKey = fixture.sourceArchiveStorageKey else {
             throw RegistryReadError.artifactNotFound
         }
-        return SourceArchiveDescriptor(storageKey: storageKey, checksum: digest.sha256Hex, byteSize: digest.byteSize)
+        return SourceArchiveDescriptor(storageKey: storageKey, checksum: digest.sha256Hex, byteSize: digest.byteSize, signing: fixture.signing)
     }
 
     public func findIdentifiers(url: String, authorization: ReadAuthorization) async throws -> IdentifiersResult {

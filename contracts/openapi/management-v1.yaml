@@ -979,7 +979,7 @@ paths:
       tags: [organizations]
       operationId: releaseSignatureGet
       security: [{ cookieAuth: [] }]
-      description: "조직 멤버 전용. scope·이름·버전의 형식이 틀리면 422. 서명 수용은 후속 작업. 현재 publish는 서명을 저장하지 않아 두 present 필드는 false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      description: "조직 멤버 전용. scope·이름·버전의 형식이 틀리면 422. 검증 후 저장된 발행자 서명과 서명자 정보를 반환한다. 레지스트리 증명은 present false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
       responses:
         "200":
           description: 성공.
@@ -1113,7 +1113,7 @@ components:
     ReleaseSignature:
       type: object
       required: [publisherSignature, registryAttestation]
-      description: 서명 수용은 후속 작업. 현재 두 필드는 present false.
+      description: 발행자 서명은 검증 후 저장된 정보를 반환한다. 레지스트리 증명은 present false.
       properties:
         publisherSignature: { $ref: "#/components/schemas/ReleaseSignaturePresence" }
         registryAttestation: { $ref: "#/components/schemas/ReleaseSignaturePresence" }
@@ -1123,6 +1123,9 @@ components:
       properties:
         present: { type: boolean }
         format: { type: string, nullable: true }
+        signerFingerprint: { type: string, pattern: "^[0-9a-f]{64}$" }
+        signerPublicKeyFingerprint: { type: string, pattern: "^[0-9a-f]{64}$" }
+        signerSubject: { type: string }
     JFrogAuthReference:
       type: object
       required: [kind, identifier]

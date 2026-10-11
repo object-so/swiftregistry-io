@@ -11,6 +11,8 @@ import RegistryCore
 /// (400/406/415)는 감사하지 않는다 — 이는 **인증 도달 이전의 프로토콜 오류**라 토큰 검사 자체가 일어나지 않으며,
 /// 5xx를 제외하는 것과 같은 이유로 보안 이벤트가 아니다(익명 프로브가 감사를 오염시키는 것도 방지). 보안 관련
 /// 실패(401 인증·403 scope·409 중복·검증 4xx)는 모두 협상 이후 단계라 빠짐없이 감사된다.
+struct PublishSignatureAuditKey: StorageKey { typealias Value = String }
+
 struct PublishAuditMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         do {
@@ -34,7 +36,7 @@ struct PublishAuditMiddleware: AsyncMiddleware {
         let record = AuditRecord(
             action: action,
             subject: Self.subject(request),
-            detail: "http=\(status)",
+            detail: "http=\(status)" + (request.storage[PublishSignatureAuditKey.self].map { ";" + $0 } ?? ""),
             organizationID: identity?.organizationID,
             organizationLabel: identity?.organizationLabel,
             actorUserID: identity?.userID,

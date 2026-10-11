@@ -33,6 +33,15 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         if existing != nil { throw PublishStoreError.duplicateVersion }
     }
 
+    func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial {
+        let scope = try await Self.authorize(coordinates, identity: identity, on: database)
+        guard let org = scope?.$organization.id ?? identity.organizationID else { throw PublishStoreError.organizationRequired }
+        let certificates = try await SigningCertificateRecord.query(on: database).filter(\.$organization.$id == org).all()
+        let roots = try await SigningTrustRootRecord.query(on: database).filter(\.$organization.$id == org).all()
+        let material = try SigningValidation.Material(certificates: certificates, roots: roots)
+        return PublishSigningMaterial(trustRoots: material.anchors, keyStatuses: material.keyStatuses)
+    }
+
     func publish(_ input: PublishInput) async throws {
         // 새 scope/package를 동시에 만든 경쟁은 패자의 트랜잭션을 UNIQUE 위반으로 poisoned시킨다(Postgres가
         // 강제 rollback). 전체 트랜잭션을 **유한 횟수** 재시도한다 — 재시도 시 경쟁 row가 이미 존재해
@@ -105,6 +114,10 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
+            if let signature = input.signature {
+                try await ReleaseSignatureRecord(releaseID: releaseID, format: signature.format,
+                    archiveSignature: signature.archive, metadataSignature: signature.metadata, signer: signature.signer).create(on: tx)
+            }
 
             // 4. Artifact(불변, throwing init이 SHA-256/크기/키 재검증).
             let artifact = try Artifact(releaseID: releaseID, kind: .sourceArchive,
@@ -142,7 +155,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 actorID: actorLabel == nil ? nil : identity.userID,
                 actorLabel: actorLabel,
                 action: "package.publish",
-                subject: "\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)"
+                subject: "\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)",
+                detail: input.signature.map { "signature=\($0.format);signer=\($0.signer.fingerprint)" }
             )
             try await audit.create(on: tx)
         }
