@@ -132,9 +132,15 @@ EOT
 
 # ── 2) 객체 복원 ─────────────────────────────────────────────────────────────
 log "객체 복원"
-mc_sh '. /run/backup.env; mc mb --quiet tmp/artifacts >/dev/null; mc mirror --quiet "dst/$BACKUP_S3_BUCKET/artifacts" tmp/artifacts >/dev/null' \
-	|| die "객체 복원 실패"
-n_backup="$(mc_sh '. /run/backup.env; mc ls --recursive "dst/$BACKUP_S3_BUCKET/artifacts"' | wc -l | tr -d ' ')"
+mc_sh 'mc mb --quiet tmp/artifacts >/dev/null' || die "임시 버킷을 만들 수 없다"
+# 목록을 먼저 센다. 아티팩트가 아직 하나도 없으면 백업에 `artifacts/` 자체가 없고, 없는 경로를 복사하려 하면
+# `mc mirror` 가 «없는 객체»로 실패한다(프로덕션 첫 실증에서 실측) — 빈 백업은 실패가 아니다.
+# 목록 조회의 실패(권한·네트워크)는 «0개»와 구별해 실패로 처리한다.
+mc_sh '. /run/backup.env; mc ls --recursive "dst/$BACKUP_S3_BUCKET/artifacts/"' > "$work/backup.ls" || die "백업의 객체 목록을 읽을 수 없다"
+n_backup="$(wc -l < "$work/backup.ls" | tr -d ' ')"
+if [ "$n_backup" -gt 0 ]; then
+	mc_sh '. /run/backup.env; mc mirror --quiet "dst/$BACKUP_S3_BUCKET/artifacts" tmp/artifacts >/dev/null' || die "객체 복원 실패"
+fi
 n_restored="$(mc_sh 'mc ls --recursive tmp/artifacts' | wc -l | tr -d ' ')"
 log "객체 수: 백업 $n_backup · 복원 $n_restored"
 [ "$n_backup" = "$n_restored" ] || die "복원한 객체 수가 백업과 다르다"
