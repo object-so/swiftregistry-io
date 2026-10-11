@@ -13,8 +13,9 @@ final class JFrogConnectionProbeTests: XCTestCase {
             })
             let result = await probe.probe(baseURL: "https://acme.jfrog.io/swift", token: "one-shot")
             XCTAssertTrue(result.reachable)
-            XCTAssertEqual(result.status, code < 300 ? .ok : (code == 401 || code == 403 ? .unauthorized : .unexpected))
-            XCTAssertEqual(result.authenticated, code == 401 || code == 403 ? false : nil)
+            XCTAssertEqual(result.status, code < 300 ? .ok : (code == 401 ? .unauthorized : (code == 403 ? .forbidden : .unexpected)))
+            // 인증 실패를 확정하는 것은 401 뿐이다. 403 은 올바른 토큰의 권한 부족일 수 있다.
+            XCTAssertEqual(result.authenticated, code == 401 ? false : nil)
         }
         let probe = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8"] }, request: { _, _, _, token, _ in
             XCTAssertNil(token); return 200
@@ -70,7 +71,7 @@ final class JFrogConnectionProbeTests: XCTestCase {
 
     func testAnyPrivateOrReservedAddressBlocksBeforeHTTP() async {
         for address in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.1", "0.0.0.0", "224.0.0.1", "::1", "fc00::1", "fe80::1", "::ffff:10.0.0.1", "some-host",
-                        "192.0.2.10", "198.51.100.7", "203.0.113.9", "192.88.99.1", "198.18.0.1", "100.64.0.1",
+                        "192.0.0.5", "192.0.2.10", "198.51.100.7", "203.0.113.9", "192.88.99.1", "198.18.0.1", "100.64.0.1",
                         "2001:db8::1", "3fff::1", "2001::1", "2001:2::1", "100::1", "4000::1", "5f00::1", "8000::1"] {
             let probe = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8", address] }, request: { _, _, _, _, _ in
                 XCTFail("blocked addresses must never reach transport"); return 200

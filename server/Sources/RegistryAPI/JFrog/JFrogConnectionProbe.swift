@@ -15,7 +15,7 @@ protocol JFrogConnectionProbing: Sendable {
 
 /// 고정된 메시지만 직렬화한다. 업스트림 본문·오류·토큰을 응답이나 로그에 넣지 않는다.
 struct JFrogProbeResult: Content, Equatable {
-    enum Status: String, Codable, Sendable { case ok, unauthorized, unreachable, blocked, unexpected }
+    enum Status: String, Codable, Sendable { case ok, unauthorized, forbidden, unreachable, blocked, unexpected }
     let reachable: Bool
     let authenticated: Bool?
     let status: Status
@@ -23,6 +23,7 @@ struct JFrogProbeResult: Content, Equatable {
         switch status {
         case .ok: return "JFrog 엔드포인트가 정상 응답했습니다."
         case .unauthorized: return "JFrog 엔드포인트가 인증을 거부했습니다."
+        case .forbidden: return "JFrog 엔드포인트가 요청을 거부했습니다(권한이 부족하거나 이 경로를 허용하지 않을 수 있습니다)."
         case .unreachable: return "JFrog 엔드포인트에 연결할 수 없습니다."
         case .blocked: return "JFrog 엔드포인트가 아웃바운드 주소 정책으로 차단되었습니다."
         case .unexpected: return "JFrog 엔드포인트가 예상하지 못한 HTTP 상태를 돌려주었습니다."
@@ -32,7 +33,7 @@ struct JFrogProbeResult: Content, Equatable {
     enum CodingKeys: String, CodingKey { case reachable, authenticated, status, detail }
     init(status: Status, authenticated: Bool? = nil) {
         self.status = status; self.authenticated = authenticated
-        reachable = status == .ok || status == .unauthorized || status == .unexpected
+        reachable = status == .ok || status == .unauthorized || status == .forbidden || status == .unexpected
     }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,7 +76,10 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             // 구별할 수 없다. 신원이 있어야만 성공하는 JFrog 호출로 확인하려면 저장소의 경로 구조를 가정해야 하는데,
             // 이 점검이 아는 것은 검증된 base URL 하나뿐이다. 그래서 확정할 수 있는 한 방향 — **거부됨** — 만 보고한다.
             case 200..<300: return .init(status: .ok)
-            case 401, 403: return .init(status: .unauthorized, authenticated: token == nil ? nil : false)
+            // 401 은 «자격증명이 없거나 틀렸다»는 뜻이다. 403 은 다르다 — 올바른 토큰이 이 경로나 HEAD 에 대한
+            // 권한만 없어도 403 이 온다. 403 을 인증 실패로 보고하면 멀쩡한 자격증명을 틀렸다고 알리게 된다.
+            case 401: return .init(status: .unauthorized, authenticated: token == nil ? nil : false)
+            case 403: return .init(status: .forbidden)
             default: return .init(status: .unexpected)
             }
         } catch { return .init(status: .unreachable) }

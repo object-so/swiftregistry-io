@@ -489,10 +489,13 @@ export interface components {
         };
         JFrogConnectionResult: {
             reachable: boolean;
-            /** @description false는 토큰을 붙인 요청이 거부된 경우(401·403)다. 그 밖에는 null이다 — 2xx 응답만으로는 토큰이 통했다고 확정할 수 없으므로(익명 접근 허용, 헤더 무시 등) 이 점검은 true를 돌려주지 않는다. */
+            /** @description false는 토큰을 붙인 요청이 401로 거부된 경우다. 그 밖에는 null이다 — 2xx 응답만으로는 토큰이 통했다고 확정할 수 없으므로(익명 접근 허용, 헤더 무시 등) 이 점검은 true를 돌려주지 않는다. */
             authenticated: boolean | null;
-            /** @enum {string} */
-            status: "ok" | "unauthorized" | "unreachable" | "blocked" | "unexpected";
+            /**
+             * @description unauthorized는 401(자격증명이 없거나 거부됨), forbidden은 403(요청이 거부됨 — 자격증명이 틀렸다는 뜻은 아니다. 권한 부족일 수 있다).
+             * @enum {string}
+             */
+            status: "ok" | "unauthorized" | "forbidden" | "unreachable" | "blocked" | "unexpected";
             /** @description 고정된 설명. 토큰·업스트림 본문·내부 오류 미포함. */
             detail: string;
         };

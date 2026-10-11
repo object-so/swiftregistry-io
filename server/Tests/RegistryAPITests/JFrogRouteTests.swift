@@ -169,7 +169,7 @@ final class JFrogRouteTests: XCTestCase {
 
     func testProbeBranchesAndTokenNeverLeaks() async throws {
         let secret = "unique-one-shot-test-token"
-        for status in [JFrogProbeResult.Status.ok, .unauthorized, .unreachable, .blocked, .unexpected] {
+        for status in [JFrogProbeResult.Status.ok, .unauthorized, .forbidden, .unreachable, .blocked, .unexpected] {
             let store = Store(); let probe = Probe(status)
             try await withApp(store: store, probe: probe) { app, audit, logs in
                 try await app.test(.POST, Self.item + "/test-connection", beforeRequest: { req in

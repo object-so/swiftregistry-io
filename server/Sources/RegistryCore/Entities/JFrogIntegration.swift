@@ -276,7 +276,9 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if a == 169, b == 254 { return true }  // 169.254.0.0/16 link-local(클라우드 메타데이터 포함)
         if a == 172, (16...31).contains(b) { return true }  // 172.16.0.0/12
         if a == 192, b == 168 { return true }  // 192.168.0.0/16
-        if a == 192, b == 0 { return true }  // 192.0.0.0/24 IETF 프로토콜 할당, 192.0.2.0/24 문서용(TEST-NET-1)
+        // 192.0.0.0/24 IETF 프로토콜 할당, 192.0.2.0/24 문서용(TEST-NET-1). `192.0.0.0/16` 전체가 아니다 —
+        // 그 안의 다른 /24 는 일반 공인 주소다.
+        if a == 192, b == 0, octets[2] == 0 || octets[2] == 2 { return true }
         if a == 192, b == 88, octets[2] == 99 { return true }  // 192.88.99.0/24 6to4 릴레이 애니캐스트(폐지)
         if a == 198, b == 51, octets[2] == 100 { return true }  // 198.51.100.0/24 문서용(TEST-NET-2)
         if a == 203, b == 0, octets[2] == 113 { return true }  // 203.0.113.0/24 문서용(TEST-NET-3)

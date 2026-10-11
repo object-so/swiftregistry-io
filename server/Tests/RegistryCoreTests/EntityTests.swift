@@ -346,6 +346,8 @@ struct EntityTests {
         #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://[::ffff:127.0.0.1]/artifactory") }
         #expect(throws: Never.self) { _ = try make("https://[::ffff:8.8.8.8]/artifactory") }
         #expect(throws: Never.self) { _ = try make("https://[64:ff9b::8.8.8.8]/artifactory") }
+        // 192.0.0.0/24 와 192.0.2.0/24 만 특수 용도다 — 같은 /16 의 다른 주소는 일반 공인 주소.
+        #expect(throws: Never.self) { _ = try make("https://192.0.8.1/artifactory") }
         #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://[64:ff9b::10.0.0.1]/artifactory") }
         #expect(throws: Never.self) { _ = try make("https://[2606:4700:4700:0:0:0:8.8.8.8]/artifactory") }
         // 글로벌 유니캐스트(2000::/3) 밖의 IPv6 는 예약 공간이다 — 열거되지 않은 대역도 공개로 보지 않는다.
