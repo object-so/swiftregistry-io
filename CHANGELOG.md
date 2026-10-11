@@ -7,7 +7,10 @@
 
 ## [Unreleased]
 
-`v0.8.0` 이후 `main`에 머지된 변경입니다(PR 74건). 근거는 머지된 PR의 제목과 본문입니다.
+## [0.9.0] - 2026-10-11
+
+`v0.8.0` 이후 `main`에 머지된 변경입니다. 저장소를 조직으로 옮긴 뒤의 복구(CI, 보안 갱신, 시크릿 전달 방식,
+작업 지침)와 그 전에 머지된 공개 웹·대시보드 작업을 담습니다. 근거는 머지된 PR의 제목과 본문입니다.
 
 ### Added
 - **공개 웹 — 마케팅 페이지** (#231): 제품(#241), 유스케이스(#242), 보안·신뢰(#243), 문의(#244), 배포 모델 비교(#245),
@@ -38,6 +41,7 @@
   `swiftformat --lint`(#290)와 규칙 시간 초과 시의 제한적 재시도(#316).
 - **서버 런타임 이미지**를 `swift:6.1-slim`으로 바꿨습니다(#314, 4.87GB → 806MB).
 - **작업 지침**: `AGENTS.md`를 현재 작업 방식으로 교체했습니다(#353). 그 전의 갱신은 #295, #321, #327.
+- **변경 기록**: `v0.8.0` 이후 비어 있던 이 문서를 채웠습니다(#355).
 - **의존성**: next 16.4.0(#333), react·react-dom 19.3.0을 같은 버전으로 고정(#342), Playwright 1.63.0과 CI 브라우저
   이미지(#349), vitest(#263, #328), tailwindcss(#300, #347), `@vitejs/plugin-react`(#335), testing-library(#344, #348),
   `actions/setup-node`(#282), `pnpm/action-setup`(#343).
@@ -325,7 +329,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/object-so/swiftregistry-io/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/object-so/swiftregistry-io/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/object-so/swiftregistry-io/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/object-so/swiftregistry-io/compare/v0.5.0...v0.6.0
