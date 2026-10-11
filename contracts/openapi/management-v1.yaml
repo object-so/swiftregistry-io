@@ -781,6 +781,210 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/signing/certificates:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+    post:
+      tags: [organizations]
+      operationId: signingCertificateCreate
+      security: [{ cookieAuth: [] }]
+      description: "owner 전용. `pem` 은 인증서 하나이거나 묶음이다(첫 인증서가 서명자, 나머지는 중간 인증서 — 최대 8개). PEM 해석 실패·코드 서명 용도 아님은 422. 체인 실패·만료는 메타데이터로 저장한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SigningCertificateInput" }
+      responses:
+        "201":
+          description: 성공.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SigningCertificate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "413":
+          description: 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB).
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "409":
+          description: 조직 안의 이름 또는 인증서 지문 중복.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+    get:
+      tags: [organizations]
+      operationId: signingCertificateList
+      security: [{ cookieAuth: [] }]
+      description: "조직 멤버 전용. 현재 신뢰 루트와 키 상태로 재검증한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      responses:
+        "200":
+          description: 성공.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/SigningCertificate" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/signing/certificates/{certificateId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - name: certificateId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [organizations]
+      operationId: signingCertificateGet
+      security: [{ cookieAuth: [] }]
+      description: "조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      responses:
+        "200":
+          description: 성공.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SigningCertificate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [organizations]
+      operationId: signingCertificateUpdate
+      security: [{ cookieAuth: [] }]
+      description: "owner 전용. 폐기·차단은 같은 공개키의 모든 인증서에 적용하고 차단이 우선한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SigningCertificatePatch" }
+      responses:
+        "200":
+          description: 성공.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SigningCertificate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "413":
+          description: 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB).
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+
+  /api/orgs/{id}/signing/trust-roots:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+    post:
+      tags: [organizations]
+      operationId: signingTrustRootCreate
+      security: [{ cookieAuth: [] }]
+      description: "owner 전용. CA 인증서만 등록한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SigningTrustRootInput" }
+      responses:
+        "201":
+          description: 성공.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SigningTrustRoot" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "413":
+          description: 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB).
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "409":
+          description: 조직 안의 이름 또는 인증서 지문 중복.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+    get:
+      tags: [organizations]
+      operationId: signingTrustRootList
+      security: [{ cookieAuth: [] }]
+      description: "조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      responses:
+        "200":
+          description: 성공.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/SigningTrustRoot" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/signing/trust-roots/{trustRootId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - name: trustRootId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [organizations]
+      operationId: signingTrustRootGet
+      security: [{ cookieAuth: [] }]
+      description: "조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      responses:
+        "200":
+          description: 성공.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SigningTrustRoot" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [organizations]
+      operationId: signingTrustRootDelete
+      security: [{ cookieAuth: [] }]
+      description: "owner 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      responses:
+        "204":
+          description: 성공.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/signature:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - name: scope
+        in: path
+        required: true
+        schema: { type: string }
+      - name: name
+        in: path
+        required: true
+        schema: { type: string }
+      - name: version
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [organizations]
+      operationId: releaseSignatureGet
+      security: [{ cookieAuth: [] }]
+      description: "조직 멤버 전용. 서명 수용은 후속 작업. 현재 publish는 서명을 저장하지 않아 두 present 필드는 false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      responses:
+        "200":
+          description: 성공.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSignature" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -834,6 +1038,80 @@ components:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   schemas:
+    SigningCertificateInput:
+      type: object
+      required: [pem, kind]
+      properties:
+        pem: { type: string, minLength: 1, maxLength: 65536, description: "UTF-8 65536바이트 이내 PEM 인증서." }
+        kind: { type: string, enum: [publisherSignature, registryAttestation] }
+    SigningCertificatePatch:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [active, revoked, blocked] }
+    SigningTrustRootInput:
+      type: object
+      required: [name]
+      oneOf:
+        - required: [pem]
+          not: { required: [der] }
+        - required: [der]
+          not: { required: [pem] }
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: "공백만인 이름·제어문자 거부. 앞뒤 공백 제거." }
+        pem: { type: string, minLength: 1, maxLength: 65536, description: "UTF-8 65536바이트 이내 PEM CA 인증서." }
+        der: { type: string, format: byte, minLength: 1, maxLength: 65536, description: "base64 DER CA 인증서." }
+    SigningDiagnostic:
+      type: object
+      required: [severity, title]
+      properties:
+        severity: { type: string, enum: [OK, 경고, 오류] }
+        title: { type: string }
+        detail: { type: string, nullable: true }
+    SigningCertificate:
+      type: object
+      required: [id, organizationID, fingerprint, publicKeyFingerprint, subject, issuer, notBefore, notAfter, status, kind, pem, decision, diagnostic]
+      properties:
+        id: { type: string, format: uuid }
+        organizationID: { type: string, format: uuid }
+        fingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
+        publicKeyFingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
+        subject: { type: string }
+        issuer: { type: string }
+        notBefore: { type: string, format: date-time }
+        notAfter: { type: string, format: date-time }
+        status: { type: string, enum: [active, revoked, blocked], description: "키 단위 유효 상태. blocked가 revoked보다 우선." }
+        kind: { type: string, enum: [publisherSignature, registryAttestation] }
+        pem: { type: string }
+        createdAt: { type: string, format: date-time, nullable: true }
+        decision: { type: string, enum: [valid, expiringSoon, expired, notYetValid, revoked, blocked, invalidChain, notCodeSigningCertificate, invalidExpiryWarningInterval, invalidValidationTime] }
+        diagnostic: { $ref: "#/components/schemas/SigningDiagnostic" }
+    SigningTrustRoot:
+      type: object
+      required: [id, organizationID, name, fingerprint, der, subject, notBefore, notAfter]
+      properties:
+        id: { type: string, format: uuid }
+        organizationID: { type: string, format: uuid }
+        name: { type: string }
+        fingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
+        der: { type: string, format: byte, description: "CLI trust install이 사용하는 base64 DER." }
+        subject: { type: string }
+        notBefore: { type: string, format: date-time }
+        notAfter: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time, nullable: true }
+    ReleaseSignature:
+      type: object
+      required: [publisherSignature, registryAttestation]
+      description: 서명 수용은 후속 작업. 현재 두 필드는 present false.
+      properties:
+        publisherSignature: { $ref: "#/components/schemas/ReleaseSignaturePresence" }
+        registryAttestation: { $ref: "#/components/schemas/ReleaseSignaturePresence" }
+    ReleaseSignaturePresence:
+      type: object
+      required: [present]
+      properties:
+        present: { type: boolean }
+        format: { type: string, nullable: true }
     JFrogAuthReference:
       type: object
       required: [kind, identifier]

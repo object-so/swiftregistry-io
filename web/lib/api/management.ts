@@ -449,10 +449,202 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/signing/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 현재 신뢰 루트와 키 상태로 재검증한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        get: operations["signingCertificateList"];
+        put?: never;
+        /** @description owner 전용. `pem` 은 인증서 하나이거나 묶음이다(첫 인증서가 서명자, 나머지는 중간 인증서 — 최대 8개). PEM 해석 실패·코드 서명 용도 아님은 422. 체인 실패·만료는 메타데이터로 저장한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        post: operations["signingCertificateCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/signing/certificates/{certificateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                certificateId: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        get: operations["signingCertificateGet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description owner 전용. 폐기·차단은 같은 공개키의 모든 인증서에 적용하고 차단이 우선한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        patch: operations["signingCertificateUpdate"];
+        trace?: never;
+    };
+    "/api/orgs/{id}/signing/trust-roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        get: operations["signingTrustRootList"];
+        put?: never;
+        /** @description owner 전용. CA 인증서만 등록한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        post: operations["signingTrustRootCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/signing/trust-roots/{trustRootId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                trustRootId: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        get: operations["signingTrustRootGet"];
+        put?: never;
+        post?: never;
+        /** @description owner 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        delete: operations["signingTrustRootDelete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/signature": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 서명 수용은 후속 작업. 현재 publish는 서명을 저장하지 않아 두 present 필드는 false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        get: operations["releaseSignatureGet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SigningCertificateInput: {
+            /** @description UTF-8 65536바이트 이내 PEM 인증서. */
+            pem: string;
+            /** @enum {string} */
+            kind: "publisherSignature" | "registryAttestation";
+        };
+        SigningCertificatePatch: {
+            /** @enum {string} */
+            status: "active" | "revoked" | "blocked";
+        };
+        SigningTrustRootInput: {
+            /** @description 공백만인 이름·제어문자 거부. 앞뒤 공백 제거. */
+            name: string;
+            /** @description UTF-8 65536바이트 이내 PEM CA 인증서. */
+            pem?: string;
+            /**
+             * Format: byte
+             * @description base64 DER CA 인증서.
+             */
+            der?: string;
+        } & (unknown | unknown);
+        SigningDiagnostic: {
+            /** @enum {string} */
+            severity: "OK" | "경고" | "오류";
+            title: string;
+            detail?: string | null;
+        };
+        SigningCertificate: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            fingerprint: string;
+            publicKeyFingerprint: string;
+            subject: string;
+            issuer: string;
+            /** Format: date-time */
+            notBefore: string;
+            /** Format: date-time */
+            notAfter: string;
+            /**
+             * @description 키 단위 유효 상태. blocked가 revoked보다 우선.
+             * @enum {string}
+             */
+            status: "active" | "revoked" | "blocked";
+            /** @enum {string} */
+            kind: "publisherSignature" | "registryAttestation";
+            pem: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** @enum {string} */
+            decision: "valid" | "expiringSoon" | "expired" | "notYetValid" | "revoked" | "blocked" | "invalidChain" | "notCodeSigningCertificate" | "invalidExpiryWarningInterval" | "invalidValidationTime";
+            diagnostic: components["schemas"]["SigningDiagnostic"];
+        };
+        SigningTrustRoot: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            name: string;
+            fingerprint: string;
+            /**
+             * Format: byte
+             * @description CLI trust install이 사용하는 base64 DER.
+             */
+            der: string;
+            subject: string;
+            /** Format: date-time */
+            notBefore: string;
+            /** Format: date-time */
+            notAfter: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+        };
+        /** @description 서명 수용은 후속 작업. 현재 두 필드는 present false. */
+        ReleaseSignature: {
+            publisherSignature: components["schemas"]["ReleaseSignaturePresence"];
+            registryAttestation: components["schemas"]["ReleaseSignaturePresence"];
+        };
+        ReleaseSignaturePresence: {
+            present: boolean;
+            format?: string | null;
+        };
         /** @description 요청에 쓰는 형태. 클라이언트에서 토큰을 찾는 참조 이름만 저장한다. serverSecretID는 서버 저장소 미구현으로 422 거부한다. */
         JFrogAuthReference: {
             /** @enum {string} */
@@ -1803,6 +1995,308 @@ export interface operations {
             404: components["responses"]["NotFound"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    signingCertificateList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificate"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    signingCertificateCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigningCertificateInput"];
+            };
+        };
+        responses: {
+            /** @description 성공. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 조직 안의 이름 또는 인증서 지문 중복. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    signingCertificateGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                certificateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    signingCertificateUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                certificateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigningCertificatePatch"];
+            };
+        };
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    signingTrustRootList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningTrustRoot"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    signingTrustRootCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigningTrustRootInput"];
+            };
+        };
+        responses: {
+            /** @description 성공. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningTrustRoot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 조직 안의 이름 또는 인증서 지문 중복. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    signingTrustRootGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                trustRootId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningTrustRoot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    signingTrustRootDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                trustRootId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    releaseSignatureGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSignature"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
 }

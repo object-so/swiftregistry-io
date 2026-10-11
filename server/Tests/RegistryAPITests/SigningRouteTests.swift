@@ -1,0 +1,300 @@
+import XCTVapor
+import RegistryCore
+@testable import RegistryAPI
+
+final class SigningRouteTests: XCTestCase {
+    static let org = UUID()
+    static var root: String { "api/orgs/\(org)/signing" }
+
+    actor Store: SigningManaging {
+        var records: [SigningCertificateRecord] = []
+        var roots: [SigningTrustRootRecord] = []
+        let owner: Bool
+        let validation: SigningValidation
+        init(owner: Bool = true, validation: SigningValidation = .init(now: { SigningTestCertificates.time })) {
+            self.owner = owner; self.validation = validation
+        }
+        func authorize(_ org: UUID, _ caller: UUID, write: Bool = false) throws {
+            guard org == SigningRouteTests.org, caller == MirrorRouteTests.actorUserID, !write || owner else { throw SigningStoreError.notFound }
+        }
+        func response(_ model: SigningCertificateRecord) async throws -> SigningCertificateResponse {
+            let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, certificates: records, roots: roots)
+            return try SigningCertificateResponse(model, signer: signer, result: result)
+        }
+        func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateResponse {
+            try authorize(org, caller, write: true)
+            let (signer, _) = try await validation.verify(pem: input.pem, kind: input.kind, certificates: records, roots: roots)
+            guard !records.contains(where: { $0.fingerprint == signer.fingerprint }) else { throw SigningStoreError.conflict }
+            let model = SigningCertificateRecord(organizationID: org, signer: signer, pem: input.pem)
+            model.id = UUID(); records.append(model)
+            return try await response(model)
+        }
+        func certificates(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateResponse] {
+            try authorize(org, caller)
+            let selected = records.filter { id == nil || $0.id == id }
+            if id != nil, selected.isEmpty { throw SigningStoreError.notFound }
+            var values: [SigningCertificateResponse] = []
+            for model in selected { values.append(try await response(model)) }
+            return values
+        }
+        func updateCertificate(org: UUID, caller: UUID, id: UUID, status: String) async throws -> SigningCertificateResponse {
+            try authorize(org, caller, write: true)
+            guard SigningCertificateStatus(rawValue: status) != nil else { throw SigningStoreError.invalidInput }
+            guard let model = records.first(where: { $0.id == id }) else { throw SigningStoreError.notFound }
+            model.status = status
+            return try await response(model)
+        }
+        func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse {
+            try authorize(org, caller, write: true)
+            let root = try input.root()
+            guard !roots.contains(where: { $0.name == root.name || $0.fingerprint == root.fingerprint }) else { throw SigningStoreError.conflict }
+            let model = SigningTrustRootRecord(organizationID: org, root: root); model.id = UUID(); roots.append(model)
+            return try SigningTrustRootResponse(model)
+        }
+        func trustRoots(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningTrustRootResponse] {
+            try authorize(org, caller)
+            let selected = roots.filter { id == nil || $0.id == id }
+            if id != nil, selected.isEmpty { throw SigningStoreError.notFound }
+            return try selected.map(SigningTrustRootResponse.init)
+        }
+        func deleteTrustRoot(org: UUID, caller: UUID, id: UUID) async throws -> SigningTrustRootResponse {
+            try authorize(org, caller, write: true)
+            guard let model = roots.first(where: { $0.id == id }) else { throw SigningStoreError.notFound }
+            roots.removeAll { $0.id == id }
+            return try SigningTrustRootResponse(model)
+        }
+        func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse {
+            try authorize(org, caller)
+            guard scope == "acme", name == "lib", version == "1.0.0" else { throw SigningStoreError.notFound }
+            return ReleaseSignatureResponse()
+        }
+    }
+
+    private func withApp(store: Store = Store(), authenticated: Bool = true,
+                         _ body: (Application, CapturingAuditLog) async throws -> Void) async throws {
+        let app = try await Application.make(.testing)
+        let audit = CapturingAuditLog()
+        RegistryRouting.installProblemRenderer(app)
+        app.tokenHasher = MirrorRouteTests.testHasher()
+        app.sessionStoreFactory = { _ in MirrorRouteTests.StubSession(actor: authenticated ? MirrorRouteTests.actor() : nil) }
+        app.signingStoreFactory = { _ in store }; app.auditLogFactory = { _ in audit }
+        do {
+            try app.register(collection: SigningController())
+            try await body(app, audit)
+        } catch { try? await app.asyncShutdown(); throw error }
+        try await app.asyncShutdown()
+    }
+    static func session(_ req: inout XCTHTTPRequest) {
+        req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+        req.headers.contentType = .json
+    }
+    @discardableResult
+    private func upload(_ app: Application, pem: String, expected: String = "invalidChain") async throws -> UUID {
+        var id: UUID?
+        try await app.test(.POST, Self.root + "/certificates", beforeRequest: { req in
+            Self.session(&req); try req.content.encode(SigningCertificateInput(pem: pem, kind: "publisherSignature"))
+        }, afterResponse: { res async throws in
+            XCTAssertEqual(res.status, .created)
+            let result = try res.content.decode(SigningCertificateResponse.self)
+            id = result.id; XCTAssertEqual(result.decision, expected)
+            XCTAssertEqual(result.pem, pem); XCTAssertEqual(result.organizationID, Self.org)
+            XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+        })
+        return try XCTUnwrap(id)
+    }
+    private func patch(_ app: Application, id: UUID, status: String, expected: String) async throws {
+        try await app.test(.PATCH, Self.root + "/certificates/\(id)", beforeRequest: { req in
+            Self.session(&req); try req.content.encode(SigningCertificatePatch(status: status))
+        }, afterResponse: { res async throws in
+            XCTAssertEqual(res.status, .ok)
+            XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).decision, expected)
+        })
+    }
+
+    func testCertificateRoundTripAndKeyStatus() async throws {
+        let chain = try SigningTestCertificates.chain()
+        try await withApp { app, audit in
+            let first = try await self.upload(app, pem: chain.first)
+            try await app.test(.GET, Self.root + "/certificates", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(try res.content.decode([SigningCertificateResponse].self).map(\.id), [first])
+            })
+            try await app.test(.GET, Self.root + "/certificates/\(first)", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok); XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).id, first)
+            })
+            try await self.patch(app, id: first, status: "revoked", expected: "revoked")
+            let second = try await self.upload(app, pem: chain.second, expected: "revoked")
+            try await self.patch(app, id: second, status: "blocked", expected: "blocked")
+            try await app.test(.GET, Self.root + "/certificates/\(first)", beforeRequest: Self.session, afterResponse: { res async throws in
+                let result = try res.content.decode(SigningCertificateResponse.self)
+                XCTAssertEqual(result.status, "blocked"); XCTAssertEqual(result.decision, "blocked")
+            })
+            let events = await audit.all()
+            XCTAssertEqual(events.map(\.action), ["signing.certificate.created", "signing.certificate.status_changed", "signing.certificate.created", "signing.certificate.status_changed"])
+            XCTAssertFalse(String(describing: events).contains("BEGIN CERTIFICATE"))
+        }
+    }
+
+    func testTrustRootChangesDecisionAndDERroundTrip() async throws {
+        let chain = try SigningTestCertificates.chain()
+        try await withApp { app, audit in
+            let id = try await self.upload(app, pem: chain.first)
+            var createdRootID: UUID?
+            try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
+                Self.session(&req); try req.content.encode(SigningTrustRootInput(name: "루트", pem: chain.root.pemEncoded, der: nil))
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .created)
+                let result = try res.content.decode(SigningTrustRootResponse.self); createdRootID = result.id
+                XCTAssertEqual(Data(base64Encoded: result.der), Data(chain.root.derEncoded))
+                XCTAssertEqual(result.fingerprint, chain.root.fingerprint)
+            })
+            let rootID = try XCTUnwrap(createdRootID)
+            for path in [Self.root + "/trust-roots", Self.root + "/trust-roots/\(rootID)"] {
+                try await app.test(.GET, path, beforeRequest: Self.session, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    let result = path.hasSuffix(rootID.uuidString) ? try res.content.decode(SigningTrustRootResponse.self) : try res.content.decode([SigningTrustRootResponse].self)[0]
+                    XCTAssertEqual(Data(base64Encoded: result.der), Data(chain.root.derEncoded))
+                })
+            }
+            try await app.test(.GET, Self.root + "/certificates/\(id)", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).decision, "valid")
+            })
+            try await app.test(.DELETE, Self.root + "/trust-roots/\(rootID)", beforeRequest: Self.session, afterResponse: { res async in
+                XCTAssertEqual(res.status, .noContent)
+            })
+            try await app.test(.GET, Self.root + "/certificates/\(id)", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).decision, "invalidChain")
+            })
+            try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
+                Self.session(&req); try req.content.encode(SigningTrustRootInput(name: "DER 루트", pem: nil, der: Data(chain.root.derEncoded).base64EncodedString()))
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .created)
+                XCTAssertEqual(Data(base64Encoded: try res.content.decode(SigningTrustRootResponse.self).der), Data(chain.root.derEncoded))
+            })
+            let actions = await audit.all().map(\.action)
+            XCTAssertEqual(actions, ["signing.certificate.created", "signing.trust_root.created", "signing.trust_root.deleted", "signing.trust_root.created"])
+        }
+    }
+
+    /// 중간 CA 를 거친 서명자는 중간 인증서를 묶음으로 함께 올려야 신뢰 루트까지 닿는다.
+    func testIntermediateBundleReachesTrustRoot() async throws {
+        let chain = try SigningTestCertificates.chain()
+        let bundled = chain.bundled
+        try await withApp { app, _ in
+            try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
+                Self.session(&req); try req.content.encode(SigningTrustRootInput(name: "루트", pem: chain.root.pemEncoded, der: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+            // 중간 인증서 없이 올리면 체인이 닿지 않는다.
+            _ = try await self.upload(app, pem: bundled.leafOnly, expected: "invalidChain")
+        }
+        try await withApp { app, _ in
+            try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
+                Self.session(&req); try req.content.encode(SigningTrustRootInput(name: "루트", pem: chain.root.pemEncoded, der: nil))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+            _ = try await self.upload(app, pem: bundled.withIntermediate, expected: "valid")
+        }
+    }
+
+    func testInvalidInputsAndDuplicates() async throws {
+        let chain = try SigningTestCertificates.chain()
+        let nonSigner = try SigningTestCertificates.chain(codeSigning: false)
+        try await withApp { app, _ in
+            for input in [SigningCertificateInput(pem: "invalid", kind: "publisherSignature"),
+                          .init(pem: nonSigner.first, kind: "publisherSignature"),
+                          .init(pem: chain.first, kind: "unknown"),
+                          .init(pem: String(repeating: "x", count: 65_537), kind: "publisherSignature")] {
+                try await app.test(.POST, Self.root + "/certificates", beforeRequest: { req in
+                    Self.session(&req); try req.content.encode(input)
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .unprocessableEntity)
+                    XCTAssertEqual(res.headers.contentType?.description, "application/problem+json")
+                })
+            }
+            for input in [SigningTrustRootInput(name: "리프", pem: chain.first, der: nil),
+                          .init(name: "루트", pem: chain.root.pemEncoded, der: "YQ=="),
+                          .init(name: "루트", pem: nil, der: nil), .init(name: "루트", pem: nil, der: "invalid"),
+                          .init(name: " ", pem: chain.root.pemEncoded, der: nil),
+                          .init(name: String(repeating: "a", count: 101), pem: chain.root.pemEncoded, der: nil),
+                          .init(name: "bad\nname", pem: chain.root.pemEncoded, der: nil)] {
+                try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
+                    Self.session(&req); try req.content.encode(input)
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+            }
+            let id = try await self.upload(app, pem: chain.first)
+            try await app.test(.POST, Self.root + "/certificates", beforeRequest: { req in
+                Self.session(&req); try req.content.encode(SigningCertificateInput(pem: chain.first, kind: "registryAttestation"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .conflict) })
+            try await app.test(.PATCH, Self.root + "/certificates/\(id)", beforeRequest: { req in
+                Self.session(&req); try req.content.encode(SigningCertificatePatch(status: "unknown"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+        }
+    }
+
+    func testAllRoutesRequireSessionAndHideUnauthorizedResources() async throws {
+        let chain = try SigningTestCertificates.chain()
+        let cert = Self.root + "/certificates"; let roots = Self.root + "/trust-roots"
+        let release = "api/orgs/\(Self.org)/packages/acme/lib/releases/1.0.0/signature"
+        let routes: [(HTTPMethod, String)] = [(.POST, cert), (.GET, cert), (.GET, cert + "/\(UUID())"), (.PATCH, cert + "/\(UUID())"),
+                                             (.POST, roots), (.GET, roots), (.GET, roots + "/\(UUID())"), (.DELETE, roots + "/\(UUID())"), (.GET, release)]
+        for authenticated in [false, true] {
+            try await withApp(store: Store(owner: false), authenticated: authenticated) { app, _ in
+                for (method, path) in routes {
+                    try await app.test(method, path, beforeRequest: { req in
+                        Self.session(&req)
+                        if method == .POST, path == cert { try req.content.encode(SigningCertificateInput(pem: chain.first, kind: "publisherSignature")) }
+                        if method == .POST, path == roots { try req.content.encode(SigningTrustRootInput(name: "루트", pem: chain.root.pemEncoded, der: nil)) }
+                        if method == .PATCH { try req.content.encode(SigningCertificatePatch(status: "revoked")) }
+                    }, afterResponse: { res async in
+                        let expected: HTTPResponseStatus = !authenticated ? .unauthorized : method == .GET && [cert, roots, release].contains(path) ? .ok : .notFound
+                        XCTAssertEqual(res.status, expected, "\(method) \(path)")
+                    })
+                    if authenticated {
+                        try await app.test(method, path.replacingOccurrences(of: Self.org.uuidString, with: UUID().uuidString), beforeRequest: { req in
+                            Self.session(&req)
+                            if method == .POST, path == cert { try req.content.encode(SigningCertificateInput(pem: chain.first, kind: "publisherSignature")) }
+                            if method == .POST, path == roots { try req.content.encode(SigningTrustRootInput(name: "루트", pem: chain.root.pemEncoded, der: nil)) }
+                            if method == .PATCH { try req.content.encode(SigningCertificatePatch(status: "revoked")) }
+                        }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+                    }
+                }
+            }
+        }
+    }
+
+    func testReleaseSignatureFieldsAndUnknownRelease() async throws {
+        try await withApp { app, _ in
+            let path = "api/orgs/\(Self.org)/packages/acme/lib/releases/1.0.0/signature"
+            try await app.test(.GET, path, beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let result = try res.content.decode(ReleaseSignatureResponse.self)
+                XCTAssertFalse(result.publisherSignature.present); XCTAssertFalse(result.registryAttestation.present)
+                XCTAssertNil(result.publisherSignature.format); XCTAssertNil(result.registryAttestation.format)
+            })
+            try await app.test(.GET, path.replacingOccurrences(of: "1.0.0", with: "2.0.0"), beforeRequest: Self.session, afterResponse: { res async in
+                XCTAssertEqual(res.status, .notFound)
+            })
+        }
+    }
+
+    func testInjectedClockAndExpiryThreshold() async throws {
+        let chain = try SigningTestCertificates.chain()
+        for (offset, interval, expected) in [(91.0 * 86400, 30.0 * 86400, "expired"), (0.0, 91.0 * 86400, "expiringSoon")] {
+            let store = Store(validation: .init(now: { SigningTestCertificates.time.addingTimeInterval(offset) }, expiryWarningInterval: interval))
+            _ = try await store.createTrustRoot(org: Self.org, caller: MirrorRouteTests.actorUserID, input: .init(name: "루트", pem: chain.root.pemEncoded, der: nil))
+            try await withApp(store: store) { app, _ in _ = try await self.upload(app, pem: chain.first, expected: expected) }
+        }
+    }
+
+    func testBodyLimitsAndJSONRequirement() async throws {
+        try await withApp { app, _ in
+            for (method, path, size) in [(HTTPMethod.POST, Self.root + "/certificates", 131_073), (.POST, Self.root + "/trust-roots", 131_073), (.PATCH, Self.root + "/certificates/\(UUID())", 1025)] {
+                try await app.test(method, path, beforeRequest: { req in
+                    Self.session(&req); req.body = ByteBuffer(string: String(repeating: "x", count: size))
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .payloadTooLarge) })
+            }
+            try await app.test(.POST, Self.root + "/certificates", beforeRequest: { req in
+                Self.session(&req); req.headers.contentType = .plainText; req.body = ByteBuffer(string: "{}")
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unsupportedMediaType) })
+        }
+    }
+}

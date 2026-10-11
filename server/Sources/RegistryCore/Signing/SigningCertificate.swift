@@ -24,6 +24,9 @@ public enum SigningCertificateStatus: String, Equatable, Sendable {
 ///    적용된다(거부하는 쪽으로 넓다).
 ///  - 상태를 인자로 받으면 조회를 잊은 호출자가 `.active` 를 넘겨도 타입이 막지 못한다.
 public struct SigningCertificate: Equatable, Sendable {
+    /// 중간 인증서의 타입. API 계층이 X509 를 직접 import 하지 않고 이 이름으로 가리킨다.
+    public typealias Intermediate = Certificate
+
     public let certificate: Certificate
     /// 인증서 DER 의 SHA-256(소문자 hex). 표시·식별용이다 — 폐기·차단의 조회 키로 쓰지 않는다.
     public let fingerprint: String

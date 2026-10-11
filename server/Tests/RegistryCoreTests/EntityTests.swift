@@ -465,7 +465,7 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 20)
+        #expect(names.count == 22)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
         #expect(index("CreateOrganization") < index("CreateMembership"))
@@ -487,6 +487,9 @@ struct EntityTests {
         #expect(index("CreatePackage") < index("AddPackageVisibility"))
         // tokens.scopes CHECK 확장은 CreateToken이 만든 제약을 drop+재정의하므로 그 뒤에 와야 한다.
         #expect(index("CreateToken") < index("WidenTokenScopeCheck"))
+        // 서명 테이블(#87)은 organizations 를 FK 참조하므로 CreateOrganization 뒤에 온다.
+        #expect(index("CreateOrganization") < index("CreateSigningCertificate"))
+        #expect(index("CreateOrganization") < index("CreateSigningTrustRoot"))
         // sessions는 users를 FK 참조하므로 CreateUser 뒤에 온다.
         #expect(index("CreateUser") < index("CreateSession"))
         // JFrog 연동(Phase 8 #79)은 organizations를 FK 참조하므로 CreateOrganization 뒤에 온다.

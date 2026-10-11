@@ -88,6 +88,15 @@ public struct CertificateVerifier: Sendable {
         return bits ?? Array(subjectPublicKeyInfo)
     }
 
+    /// PEM 묶음을 인증서 목록으로 읽는다. 관례대로 **첫 인증서가 서명자**이고 나머지는 중간 인증서다 — 실제 코드 서명
+    /// 인증서는 대개 중간 CA 를 거쳐 발급되므로, 중간 인증서를 함께 받지 못하면 신뢰 루트까지 닿지 못한다.
+    /// - Throws: 인증서가 하나도 없거나 `maxCount` 를 넘거나(검증 비용의 상한) 해석할 수 없으면 던진다.
+    public static func certificates(pemBundle: String, maxCount: Int = 8) throws -> [Certificate] {
+        let documents = try PEMDocument.parseMultiple(pemString: pemBundle)
+        guard !documents.isEmpty, documents.count <= maxCount else { throw SigningValidationError.invalidCertificateBundle }
+        return try documents.map { try Certificate(pemDocument: $0) }
+    }
+
     public static func normalizeFingerprint(_ input: String) throws -> String {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
