@@ -259,9 +259,10 @@ struct EntityTests {
             _ = try JFrogIntegration(organizationID: orgID, name: "pubip", baseURL: "https://8.8.8.8/x",
                                       repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
         }
-        // 같은 특수 범위라도 임베디드 IPv4가 공인이면 통과 — 과잉 거부 방지.
-        for host in ["[::ffff:8.8.8.8]", "[2002:0808:0808::]", "[64:ff9b::808:808]",
-                     "[::8.8.8.8]", "[::ffff:0:8.8.8.8]"] {
+        // 공인 IPv4 로 실제 연결되는 표기(mapped·well-known NAT64)와 6to4 는 통과 — 과잉 거부 방지.
+        // 폐지된 IPv4-compatible(`::a.b.c.d`)과 SIIT(`::ffff:0:a.b.c.d`)는 글로벌 주소가 아니므로 통과시키지 않는다
+        // (아래 zone-id 테스트의 거부 목록에서 확인한다).
+        for host in ["[::ffff:8.8.8.8]", "[2002:0808:0808::]", "[64:ff9b::808:808]"] {
             #expect(throws: Never.self) {
                 _ = try JFrogIntegration(organizationID: orgID, name: "pubv6", baseURL: "https://\(host)/x",
                                           repositoryKey: "k", storeType: .virtual, authReference: .environmentVariable("T"))
@@ -331,7 +332,11 @@ struct EntityTests {
             #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://\(host)/artifactory") }
         }
         // 압축 표기가 실제로 그룹을 줄이는 정상 입력은 계속 통과한다.
-        #expect(throws: Never.self) { _ = try make("https://[2001:db8::1]/artifactory") }
+        #expect(throws: Never.self) { _ = try make("https://[2606:4700:4700::1111]/artifactory") }
+        // 문서용·프로토콜 할당 같은 특수 용도 대역은 공개 엔드포인트가 아니다(사내망에서 라우팅될 수 있다).
+        for host in ["[2001:db8::1]", "[3fff::1]", "[2001::1]", "[100::1]", "192.0.2.10", "198.51.100.7", "203.0.113.9", "192.88.99.1"] {
+            #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://\(host)/artifactory") }
+        }
         // 임베디드 IPv4는 **마지막 32비트**에만 올 수 있다(RFC 4291 §2.2 form 3). 중간에 오면
         // 점 표기가 2그룹으로 확장돼 총 8그룹을 채우며 통과해 버린다.
         for host in ["[127.0.0.1:1:2:3:4:5:6]", "[::ffff:127.0.0.1:1]", "[127.0.0.1::]"] {
@@ -340,7 +345,17 @@ struct EntityTests {
         // 마지막에 오는 정상 임베디드 IPv4는 계속 인식된다(사설 대역이므로 SSRF로 거부).
         #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://[::ffff:127.0.0.1]/artifactory") }
         #expect(throws: Never.self) { _ = try make("https://[::ffff:8.8.8.8]/artifactory") }
-        #expect(throws: Never.self) { _ = try make("https://[1:2:3:4:5:6:8.8.8.8]/artifactory") }
+        #expect(throws: Never.self) { _ = try make("https://[64:ff9b::8.8.8.8]/artifactory") }
+        // 192.0.0.0/24 와 192.0.2.0/24 만 특수 용도다 — 같은 /16 의 다른 주소는 일반 공인 주소.
+        #expect(throws: Never.self) { _ = try make("https://192.0.8.1/artifactory") }
+        #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://[64:ff9b::10.0.0.1]/artifactory") }
+        #expect(throws: Never.self) { _ = try make("https://[2606:4700:4700:0:0:0:8.8.8.8]/artifactory") }
+        // 글로벌 유니캐스트(2000::/3) 밖의 IPv6 는 예약 공간이다 — 열거되지 않은 대역도 공개로 보지 않는다.
+        // 마지막 32비트가 공인 IPv4 처럼 읽혀도 mapped·NAT64 표기가 아니면 예약 공간의 IPv6 다.
+        for host in ["[1:2:3:4:5:6:8.8.8.8]", "[4000::1]", "[5f00::1]", "[8000::1]", "[e000::1]",
+                     "[::dead:beef:8.8.8.8]", "[::8.8.8.8]", "[::ffff:0:8.8.8.8]", "[64:ff9b:1::8.8.8.8]"] {
+            #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://\(host)/artifactory") }
+        }
     }
 
     @Test("JFrog base URL은 후행 루트 점(FQDN 표기)을 정규화한 뒤 판정한다")

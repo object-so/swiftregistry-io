@@ -250,7 +250,8 @@ struct FluentOrgStore: OrgManaging {
     ///
     /// caller 자기 행만 먼저 잠근 뒤 owner 집합을 잠그면 서로 상대 행을 보유한 두 owner가 교착하므로, owner 집합을
     /// 일관 순서로 한 번에 잠그고 caller 멤버십을 그 잠긴 집합에서 도출한다(별도 caller-행 잠금 없음).
-    private static func authorizeOwnerLocked(_ tx: any Database, org: UUID, caller: UUID) async throws -> Int {
+    /// 조직에 속한 다른 리소스의 owner 전용 쓰기(예: JFrog 통합)도 같은 잠금으로 인가한다.
+    static func authorizeOwnerLocked(_ tx: any Database, org: UUID, caller: UUID) async throws -> Int {
         let sql = tx as! any SQLDatabase
         struct OwnerRow: Decodable { let user_id: UUID }
         let rows = try await sql.raw("""

@@ -86,7 +86,7 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
 
     /// base URL 정책 검증. 모든 저장 경로에서 공유한다(init + 미들웨어). 선행/후행 공백이 스킴 검사를
     /// 우회하지 못하도록 **내부에서 trim** 후 검사한다.
-    static func validateBaseURL(_ url: String) throws {
+    public static func validateBaseURL(_ url: String) throws {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw JFrogIntegrationError.emptyBaseURL }
         guard !trimmed.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }) else {
@@ -229,7 +229,7 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         return true
     }
 
-    static func isPublicHost(_ host: String) -> Bool {
+    public static func isPublicHost(_ host: String) -> Bool {
         let lower = normalizeHostForPolicy(host)
         if lower == "localhost" || lower.hasSuffix(".localhost") || lower.hasSuffix(".local") {
             return false
@@ -241,6 +241,11 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
             // IPv4를 내장·별칭하는 범위는 임베디드 주소부터 판정한다 — 공인 IPv6처럼 보이지만
             // 실제로는 사설 IPv4를 가리킬 수 있다.
             if let embedded = embeddedIPv4(v6), isPrivateOrReservedIPv4(embedded) { return false }
+            // 공인 IPv4 를 담았다고 전부 공개인 것은 아니다. 실제로 그 IPv4 로 연결되는 표기는 두 가지뿐이다:
+            // IPv4-mapped(`::ffff:a.b.c.d`)와 well-known NAT64(`64:ff9b::a.b.c.d`). 그 밖에 마지막 32비트가 우연히
+            // 공인 IPv4 처럼 읽히는 주소(`::dead:beef:8.8.8.8`, 폐지된 `::a.b.c.d` 등)는 예약 공간의 IPv6 일 뿐이므로
+            // 아래 허용 목록(글로벌 유니캐스트)이 판정한다. 6to4(`2002::/16`)는 글로벌 유니캐스트 안에 있다.
+            if isIPv4MappedOrWellKnownNAT64(v6) { return true }
             return !isPrivateOrReservedIPv6(v6)
         }
         return true
@@ -271,7 +276,12 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if a == 169, b == 254 { return true }  // 169.254.0.0/16 link-local(클라우드 메타데이터 포함)
         if a == 172, (16...31).contains(b) { return true }  // 172.16.0.0/12
         if a == 192, b == 168 { return true }  // 192.168.0.0/16
-        if a == 192, b == 0 { return true }  // 192.0.0.0/24 IETF 프로토콜 할당
+        // 192.0.0.0/24 IETF 프로토콜 할당, 192.0.2.0/24 문서용(TEST-NET-1). `192.0.0.0/16` 전체가 아니다 —
+        // 그 안의 다른 /24 는 일반 공인 주소다.
+        if a == 192, b == 0, octets[2] == 0 || octets[2] == 2 { return true }
+        if a == 192, b == 88, octets[2] == 99 { return true }  // 192.88.99.0/24 6to4 릴레이 애니캐스트(폐지)
+        if a == 198, b == 51, octets[2] == 100 { return true }  // 198.51.100.0/24 문서용(TEST-NET-2)
+        if a == 203, b == 0, octets[2] == 113 { return true }  // 203.0.113.0/24 문서용(TEST-NET-3)
         if a == 100, (64...127).contains(b) { return true }  // 100.64.0.0/10 CGNAT
         if a == 198, (18...19).contains(b) { return true }  // 198.18.0.0/15 벤치마크
         if a >= 224 { return true }  // 224.0.0.0/4 멀티캐스트 + 240.0.0.0/4 예약 + 255.255.255.255
@@ -347,7 +357,19 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         return nil
     }
 
+    /// `::ffff:a.b.c.d`(IPv4-mapped) 또는 `64:ff9b::a.b.c.d`(well-known NAT64, /96)인가.
+    static func isIPv4MappedOrWellKnownNAT64(_ groups: [UInt16]) -> Bool {
+        guard groups.count == 8 else { return false }
+        if groups[0...4].allSatisfy({ $0 == 0 }), groups[5] == 0xFFFF { return true }
+        return groups[0] == 0x0064 && groups[1] == 0xFF9B && groups[2...5].allSatisfy { $0 == 0 }
+    }
+
     static func isPrivateOrReservedIPv6(_ groups: [UInt16]) -> Bool {
+        // 🔴 **허용 목록이다.** 전 세계에서 라우팅되는 IPv6 는 글로벌 유니캐스트 `2000::/3` 뿐이고, 나머지 공간
+        // (`4000::/3`·`5f00::/8` 등)은 IANA 예약이다. 예약 대역을 하나씩 열거해 막으면 빠진 대역이 «공개»로 통과하고,
+        // 그런 주소를 사내에서 라우팅하는 망에서는 SSRF 경로가 된다. 아래 개별 규칙은 `2000::/3` **안의** 특수 용도와,
+        // 읽는 사람을 위한 설명이다(밖의 대역은 이 한 줄이 이미 막는다).
+        if (groups[0] & 0xE000) != 0x2000 { return true }
         if groups.allSatisfy({ $0 == 0 }) { return true }  // :: (미지정)
         if groups[0...6].allSatisfy({ $0 == 0 }) && groups[7] == 1 { return true }  // ::1 loopback
         if (groups[0] & 0xFE00) == 0xFC00 { return true }  // fc00::/7 unique local
@@ -360,6 +382,11 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         // ⚠️ 사업자 고유 NSP(network-specific prefix)는 알 수 없어 정적 검증 범위 밖이다 — #81의 몫.
         if groups[0] == 0x0064, groups[1] == 0xFF9B, groups[2] == 0x0001 { return true }
         if (groups[0] & 0xFF00) == 0xFF00 { return true }  // ff00::/8 멀티캐스트
+        if groups[0] == 0x2001, groups[1] == 0x0DB8 { return true }  // 2001:db8::/32 문서용
+        if groups[0] == 0x3FFF, (groups[1] & 0xF000) == 0 { return true }  // 3fff::/20 문서용(RFC 9637)
+        // 2001::/23 IETF 프로토콜 할당(TEREDO·벤치마크·ORCHID 등). 공개 레지스트리 엔드포인트가 쓸 주소가 아니다.
+        if groups[0] == 0x2001, (groups[1] & 0xFE00) == 0 { return true }
+        if groups[0] == 0x0100, groups[1...3].allSatisfy({ $0 == 0 }) { return true }  // 100::/64 폐기 전용
         return false
     }
 
