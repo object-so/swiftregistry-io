@@ -240,7 +240,8 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if let v6 = parseIPv6(strippingZoneID(lower)) {
             // IPv4를 내장·별칭하는 범위는 임베디드 주소부터 판정한다 — 공인 IPv6처럼 보이지만
             // 실제로는 사설 IPv4를 가리킬 수 있다.
-            if let embedded = embeddedIPv4(v6), isPrivateOrReservedIPv4(embedded) { return false }
+            // 임베디드 주소가 있으면 판정은 그 IPv4 가 한다(공인 IPv4 의 mapped·NAT64·6to4 표기는 정당하다).
+            if let embedded = embeddedIPv4(v6) { return !isPrivateOrReservedIPv4(embedded) }
             return !isPrivateOrReservedIPv6(v6)
         }
         return true
@@ -351,6 +352,11 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
     }
 
     static func isPrivateOrReservedIPv6(_ groups: [UInt16]) -> Bool {
+        // 🔴 **허용 목록이다.** 전 세계에서 라우팅되는 IPv6 는 글로벌 유니캐스트 `2000::/3` 뿐이고, 나머지 공간
+        // (`4000::/3`·`5f00::/8` 등)은 IANA 예약이다. 예약 대역을 하나씩 열거해 막으면 빠진 대역이 «공개»로 통과하고,
+        // 그런 주소를 사내에서 라우팅하는 망에서는 SSRF 경로가 된다. 아래 개별 규칙은 `2000::/3` **안의** 특수 용도와,
+        // 읽는 사람을 위한 설명이다(밖의 대역은 이 한 줄이 이미 막는다).
+        if (groups[0] & 0xE000) != 0x2000 { return true }
         if groups.allSatisfy({ $0 == 0 }) { return true }  // :: (미지정)
         if groups[0...6].allSatisfy({ $0 == 0 }) && groups[7] == 1 { return true }  // ::1 loopback
         if (groups[0] & 0xFE00) == 0xFC00 { return true }  // fc00::/7 unique local

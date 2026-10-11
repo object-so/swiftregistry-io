@@ -8,7 +8,7 @@ struct FluentJFrogStore: JFrogManaging {
 
     func create(org: UUID, caller: UUID, input: JFrogInput) async throws -> JFrogSummary {
         try await database.transaction { tx in
-            try await Self.authorize(tx, org: org, caller: caller, ownerOnly: true)
+            try await Self.authorizeOwnerWrite(tx, org: org, caller: caller)
             let model = try input.model(org: org)
             try await Self.save(model, on: tx, creating: true)
             return try JFrogSummary(model)
@@ -32,7 +32,7 @@ struct FluentJFrogStore: JFrogManaging {
 
     func update(org: UUID, caller: UUID, id: UUID, input: JFrogPatch) async throws -> JFrogSummary {
         try await database.transaction { tx in
-            try await Self.authorize(tx, org: org, caller: caller, ownerOnly: true)
+            try await Self.authorizeOwnerWrite(tx, org: org, caller: caller)
             // 읽고 합쳐서 쓰는 수정이므로 행을 먼저 잠근다. 잠그지 않으면 서로 다른 필드를 고치는 두 요청이 같은
             // 옛 값을 읽고, 나중에 쓰는 쪽이 먼저 쓴 쪽의 변경을 옛 값으로 되돌린다.
             let model = try await Self.find(tx, org: org, id: id, lock: true)
@@ -48,9 +48,17 @@ struct FluentJFrogStore: JFrogManaging {
 
     func delete(org: UUID, caller: UUID, id: UUID) async throws {
         try await database.transaction { tx in
-            try await Self.authorize(tx, org: org, caller: caller, ownerOnly: true)
+            try await Self.authorizeOwnerWrite(tx, org: org, caller: caller)
             try await Self.find(tx, org: org, id: id).delete(on: tx)
         }
+    }
+
+    /// owner 전용 **쓰기**의 인가. 멤버십을 읽기만 하면, 그 직후 다른 owner 가 caller 를 강등·제거해도 이 요청은
+    /// 이미 통과한 판정으로 통합을 바꾼다. 조직 저장소와 같은 방식으로 owner 행을 잠가, 강등·제거가 이 트랜잭션이
+    /// 끝난 뒤에야 진행되게 한다. owner 가 아니면(비-멤버·다른 조직 포함) notFound.
+    private static func authorizeOwnerWrite(_ tx: any Database, org: UUID, caller: UUID) async throws {
+        do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: caller) }
+        catch OrgStoreError.notFound { throw JFrogStoreError.notFound }
     }
 
     private static func authorize(_ tx: any Database, org: UUID, caller: UUID, ownerOnly: Bool) async throws {

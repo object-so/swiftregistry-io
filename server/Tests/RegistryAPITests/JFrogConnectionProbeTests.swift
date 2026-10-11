@@ -71,7 +71,7 @@ final class JFrogConnectionProbeTests: XCTestCase {
     func testAnyPrivateOrReservedAddressBlocksBeforeHTTP() async {
         for address in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.1", "0.0.0.0", "224.0.0.1", "::1", "fc00::1", "fe80::1", "::ffff:10.0.0.1", "some-host",
                         "192.0.2.10", "198.51.100.7", "203.0.113.9", "192.88.99.1", "198.18.0.1", "100.64.0.1",
-                        "2001:db8::1", "3fff::1", "2001::1", "2001:2::1", "100::1"] {
+                        "2001:db8::1", "3fff::1", "2001::1", "2001:2::1", "100::1", "4000::1", "5f00::1", "8000::1"] {
             let probe = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8", address] }, request: { _, _, _, _, _ in
                 XCTFail("blocked addresses must never reach transport"); return 200
             })

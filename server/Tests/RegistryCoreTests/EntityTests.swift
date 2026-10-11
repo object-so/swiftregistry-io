@@ -344,7 +344,11 @@ struct EntityTests {
         // 마지막에 오는 정상 임베디드 IPv4는 계속 인식된다(사설 대역이므로 SSRF로 거부).
         #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://[::ffff:127.0.0.1]/artifactory") }
         #expect(throws: Never.self) { _ = try make("https://[::ffff:8.8.8.8]/artifactory") }
-        #expect(throws: Never.self) { _ = try make("https://[1:2:3:4:5:6:8.8.8.8]/artifactory") }
+        #expect(throws: Never.self) { _ = try make("https://[2606:4700:4700:0:0:0:8.8.8.8]/artifactory") }
+        // 글로벌 유니캐스트(2000::/3) 밖의 IPv6 는 예약 공간이다 — 열거되지 않은 대역도 공개로 보지 않는다.
+        for host in ["[1:2:3:4:5:6:8.8.8.8]", "[4000::1]", "[5f00::1]", "[8000::1]", "[e000::1]"] {
+            #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://\(host)/artifactory") }
+        }
     }
 
     @Test("JFrog base URL은 후행 루트 점(FQDN 표기)을 정규화한 뒤 판정한다")
