@@ -75,6 +75,11 @@ struct RegistryDoctorTests {
         // 파일이 없는 것은 오류가 아니다(fallback 경고만).
         stub.store[mirrorsPath] = nil
         #expect(!RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub).hasError)
+        // 매핑이 빈 mirrors.json 은 없는 것과 같다 — fallback 경고가 남아야 한다.
+        stub.store[mirrorsPath] = #"{"version":1,"object":[]}"#
+        let empty = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!empty.hasError)
+        #expect(empty.items.contains { $0.severity == .warning && $0.title.contains("fallback") })
     }
 
     @Test("JFrog 백엔드·인증·fallback 진단")

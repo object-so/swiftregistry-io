@@ -73,9 +73,18 @@ struct RegistryBackendDoctorTests {
                 #expect(token == nil)
                 return classify(401, token)
             }
+            // 요청 자체는 토큰 없이 나가고 «도달 가능»으로 판정되지만, 준 토큰이 어디에도 실리지 않았으므로 전체는 오류다 —
+            // 호스트를 잘못 적은 채 성공으로 끝나지 않는다.
             #expect(anonymous.items.last?.severity == .ok)
-            #expect(!anonymous.hasError)
+            #expect(anonymous.hasError)
+            #expect(anonymous.items.contains { $0.severity == .error && $0.title.contains("토큰을 보낼 레지스트리가 없습니다") })
+            #expect(!String(describing: anonymous).contains(secret))
         }
+        // 토큰을 주지 않은 점검에서는 그 오류가 없다.
+        let tokenless = await RegistryDoctor.checkConnections(report: report, enabled: true, token: nil, tokenHost: nil) { _, token in
+            classify(401, token)
+        }
+        #expect(!tokenless.hasError)
         let unreachable = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: "example.com") { _, token in
             classify(nil, token)
         }

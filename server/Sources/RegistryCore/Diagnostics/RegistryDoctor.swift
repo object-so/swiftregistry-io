@@ -262,9 +262,11 @@ public enum RegistryDoctor {
             items.append(DiagnosticItem(severity: .error, title: "\(prefix)mirrors.json에 문제가 있습니다(\(mirrorsReport.status.rawValue))",
                 detail: mirrorsReport.issues.isEmpty ? mirrorsPath : mirrorsReport.issues.joined(separator: " / ")))
         }
-        if usesJFrog, mirrorsReport.status == .missing {
+        // 매핑이 하나도 없는 mirrors.json 은 없는 것과 같다 — 원격 호스트로 직접 나갈 여지가 똑같이 남는다.
+        let noMappings = mirrorsReport.status == .missing || (mirrorsReport.status == .ok && mirrorsReport.mappingCount == 0)
+        if usesJFrog, noMappings {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)외부 호스트 fallback이 남아 있을 수 있습니다",
-                detail: "JFrog 레지스트리가 설정되었으나 mirrors.json이 없습니다 — 원격 저장소 접근 여부를 확인하세요."))
+                detail: "JFrog 레지스트리가 설정되었으나 mirrors.json이 없거나 매핑이 비어 있습니다 — 원격 저장소 접근 여부를 확인하세요."))
         }
         if let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) {
             for (index, mapping) in mirrors.mappings.enumerated() {

@@ -58,6 +58,13 @@ extension RegistryDoctor {
         guard enabled else { return report }
         var items = report.items
         let trustedHost = tokenHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // 토큰을 줬는데 그 토큰을 받을 레지스트리가 하나도 없으면(호스트 오타 등) 모든 요청이 토큰 없이 나간다. 그러면
+        // 401·403 이 «도달 가능»으로 통과해, 점검하라고 준 토큰은 한 번도 시험되지 않은 채 성공으로 끝난다.
+        let hosts = Set(report.jfrogURLs.compactMap { URLComponents(string: $0)?.host?.lowercased() })
+        if token != nil, !report.jfrogURLs.isEmpty, trustedHost.map({ !hosts.contains($0) }) ?? true {
+            items.append(DiagnosticItem(severity: .error, title: "JFrog 연결·인증 점검: 토큰을 보낼 레지스트리가 없습니다",
+                detail: "--token-host 와 호스트가 일치하는 JFrog 레지스트리가 없어 토큰을 점검하지 못했습니다 — 호스트 이름을 확인하세요."))
+        }
         for url in Set(report.jfrogURLs).sorted() {
             let result: JFrogAuthResult
             let host = URLComponents(string: url)?.host?.lowercased()
