@@ -106,11 +106,23 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
         let loop = app.eventLoopGroup.next()
         return Self(resolve: { host, deadline in
             let promise = loop.makePromise(of: [String].self)
-            let timeout = loop.scheduleTask(deadline: deadline) { promise.fail(HTTPClientError.deadlineExceeded) }
+            // 🔴 promise 는 한 번만 완료할 수 있다(두 번 완료하면 프로세스가 죽는다). 마감이 먼저 와서 실패로 완료한 뒤
+            // 느린 `getaddrinfo` 가 끝나 다시 완료하지 않도록, 먼저 온 쪽만 완료하게 한다.
+            // 두 콜백(마감 타이머, 조회 완료)은 모두 `loop` 위에서 돈다 — 같은 스레드라 잠금 없이 표시 하나로 충분하다.
+            let settled = Settled()
+            let claim: @Sendable () -> Bool = {
+                loop.preconditionInEventLoop()
+                if settled.done { return false }
+                settled.done = true
+                return true
+            }
+            let timeout = loop.scheduleTask(deadline: deadline) {
+                if claim() { promise.fail(HTTPClientError.deadlineExceeded) }
+            }
             // shortcut: getaddrinfo는 취소 불가(응답 deadline은 강제), 워커 고갈이 관찰되면 취소 가능한 DNS resolver로 교체.
             pool.runIfActive(eventLoop: loop) { try resolveBlocking(host) }.whenComplete { result in
-                promise.completeWith(result)
                 timeout.cancel()
+                if claim() { promise.completeWith(result) }
             }
             return try await promise.futureResult.get()
         }, request: { url, host, address, token, deadline in
@@ -135,6 +147,9 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
         })
     }
 
+    /// ``live(_:)`` 의 DNS 조회에서 «먼저 온 쪽만 완료» 표시. 한 이벤트 루프 위에서만 읽고 쓴다.
+    private final class Settled: @unchecked Sendable { var done = false }
+
     private static func resolveBlocking(_ host: String) throws -> [String] {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
@@ -154,7 +169,10 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             guard getnameinfo(info.ai_addr, info.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 else {
                 throw HTTPClientError.invalidURL
             }
-            addresses.append(String(cString: buffer))
+            // 소켓 종류를 지정하지 않은 조회는 주소 하나를 STREAM·DGRAM·RAW 로 여러 번 돌려줄 수 있다. 같은 주소를
+            // 거듭 시도하면 닿지 않는 주소 하나가 마감 시간을 다 써 버려 다음 주소에 도달하지 못한다 — 한 번만 남긴다.
+            let address = String(cString: buffer)
+            if !addresses.contains(address) { addresses.append(address) }
             cursor = info.ai_next
         }
         return addresses

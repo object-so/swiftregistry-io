@@ -27,7 +27,10 @@ struct JFrogInput: Content {
     func model(org: UUID, keeping stored: JFrogAuthReference? = nil) throws -> JFrogIntegration {
         // 이름은 (organization_id, name) 유일 인덱스에 들어간다. 길이를 제한하지 않으면 인덱스 항목 한도를 넘는
         // 값이 DB 오류(유일 위반이 아닌)로 실패해 500 이 된다.
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= Self.maxNameLength,
+        // 길이는 **유니코드 스칼라** 단위로 센다(계약의 maxLength 와 같은 단위). `String.count` 는 사용자가 보는
+        // 글자 단위라, 결합 문자를 수천 개 붙인 이름이 «1글자»로 통과한다.
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              name.unicodeScalars.count <= Self.maxNameLength,
               !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
             throw JFrogStoreError.invalidInput
         }

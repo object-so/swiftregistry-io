@@ -246,5 +246,9 @@ final class JFrogRouteTests: XCTestCase {
         }
         XCTAssertNoThrow(try input(String(repeating: "n", count: JFrogInput.maxNameLength)).model(org: UUID()))
         XCTAssertThrowsError(try input(String(repeating: "n", count: JFrogInput.maxNameLength + 1)).model(org: UUID()))
+        // 결합 문자를 붙인 이름은 글자 수로는 1이지만 저장되는 크기는 그렇지 않다 — 스칼라 수로 거부한다.
+        let combining = "n" + String(repeating: "\u{0301}", count: JFrogInput.maxNameLength)
+        XCTAssertEqual(combining.count, 1)
+        XCTAssertThrowsError(try input(combining).model(org: UUID()))
     }
 }
