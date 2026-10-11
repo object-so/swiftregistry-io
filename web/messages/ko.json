@@ -1042,6 +1042,11 @@
       "keychainReference": "Keychain 항목",
       "serverSecretID": "서버 시크릿"
     },
+    "credentialHints": {
+      "environmentVariable": "토큰은 환경변수 {name}에 두고 `swift package-registry login`에 전달하세요.",
+      "keychainReference": "토큰은 keychain 항목 {name}에 두세요.",
+      "serverSecretID": "토큰은 서버 시크릿 {name}(으)로 관리됩니다. 클라이언트 설정에는 넣지 않습니다."
+    },
     "referenceHint": "토큰 값이 아니라 토큰이 든 환경변수나 keychain 항목의 이름을 넣으세요.",
     "token": "점검용 토큰 (선택)",
     "tokenHint": "이 점검 요청에만 사용하며 점검 후 입력란을 비웁니다. 비워 두면 인증 없이 도달 가능성을 점검합니다.",

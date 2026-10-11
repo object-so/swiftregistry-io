@@ -195,7 +195,8 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
     <section aria-label={t.config} className="space-y-2 border-t border-line pt-4">
       <h4 className="text-sm font-semibold text-ink">{t.config}</h4>
       {config && <><CodeBlock code={config.registries} language="registries.json" copyLabel={copyLabels.copy} copiedLabel={copyLabels.copied} failedLabel={copyLabels.failed} regionLabel={copyLabels.region} />
-        <p className="break-all text-xs text-ink-2">{config.credentialHint}</p></>}
+        {/* API 의 credentialHint 는 한국어 고정 문구라, 화면 언어의 문구에 참조 이름만 넣어 보여 준다. */}
+        <p className="break-all text-xs text-ink-2">{t.credentialHints[item.authReference.kind].replace("{name}", () => item.authReference.identifier)}</p></>}
     </section>
   </Card>;
 }

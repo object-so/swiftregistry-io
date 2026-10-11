@@ -1042,6 +1042,11 @@
       "keychainReference": "Keychain item",
       "serverSecretID": "Server secret"
     },
+    "credentialHints": {
+      "environmentVariable": "Keep the token in the environment variable {name} and pass it to `swift package-registry login`.",
+      "keychainReference": "Keep the token in the keychain item {name}.",
+      "serverSecretID": "The token is managed as the server secret {name}. Do not put it in client configuration."
+    },
     "referenceHint": "Enter the name of the environment variable or keychain item containing the token, rather than its value.",
     "token": "Test token (optional)",
     "tokenHint": "Used only for this test request; the input is cleared afterward. Leave blank to test reachability without authentication.",

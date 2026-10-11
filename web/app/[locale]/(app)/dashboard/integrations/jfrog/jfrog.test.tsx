@@ -48,7 +48,9 @@ describe("JFrog dashboard", () => {
     render(await JFrogPage({ params: Promise.resolve({ locale }) }));
     expect(screen.getByRole("heading", { level: 1, name: dictionary.jfrogIntegration.title })).toBeInTheDocument();
     expect(await screen.findByText(preview.registries)).toBeInTheDocument();
-    expect(screen.getByText(preview.credentialHint)).toBeInTheDocument();
+    // 안내 문구는 API 의 (한국어 고정) 문자열이 아니라 화면 언어의 문구로 만든다.
+    expect(screen.getByText(dictionary.jfrogIntegration.credentialHints.environmentVariable.replace("{name}", "JFROG_TOKEN"))).toBeInTheDocument();
+    expect(screen.queryByText(preview.credentialHint)).not.toBeInTheDocument();
     expect(await screen.findByText(dictionary.jfrogIntegration.syncStates.idle)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: dictionary.jfrogIntegration.syncAction })).toBeDisabled();
     expect(screen.getByRole("button", { name: dictionary.codeBlock.copy })).toBeEnabled();

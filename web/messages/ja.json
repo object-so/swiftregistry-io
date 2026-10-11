@@ -1042,6 +1042,11 @@
       "keychainReference": "Keychain項目",
       "serverSecretID": "サーバーシークレット"
     },
+    "credentialHints": {
+      "environmentVariable": "トークンは環境変数 {name} に置き、`swift package-registry login` に渡してください。",
+      "keychainReference": "トークンは keychain 項目 {name} に置いてください。",
+      "serverSecretID": "トークンはサーバーシークレット {name} として管理されます。クライアント設定には入れません。"
+    },
     "referenceHint": "トークンの値ではなく、トークンが入った環境変数またはkeychain項目の名前を入力してください。",
     "token": "テスト用トークン（任意）",
     "tokenHint": "このテストリクエストにのみ使用し、終了後に入力欄を空にします。空欄の場合は認証なしで到達可能性を確認します。",
