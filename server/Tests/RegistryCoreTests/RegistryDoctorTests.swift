@@ -180,6 +180,13 @@ struct RegistryDoctorTests {
         #expect(members(#"<Other><FileRef location = "group:A.xcodeproj"/></Other>"#) == nil)
         #expect(members(#"<Group location = "group:Sub"><FileRef location = "group:A.xcodeproj"/>"#) == nil)
         #expect(members(#"</Group><FileRef location = "group:A.xcodeproj"/>"#) == nil)
+        // 루트(Workspace) 밖의 참조, 루트가 둘인 문서, 루트가 없는 문서는 해석하지 않는다.
+        #expect(members(#"</Workspace><FileRef location = "group:A.xcodeproj"/><Workspace>"#) == nil)
+        #expect(members(#"</Workspace><Workspace><FileRef location = "group:A.xcodeproj"/>"#) == nil)
+        stub.store["/app/X.xcworkspace/contents.xcworkspacedata"] = #"<Workspace version = "1.0"></Workspace><FileRef location = "group:A.xcodeproj"/>"#
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/X.xcworkspace", io: stub) == nil)
+        stub.store["/app/X.xcworkspace/contents.xcworkspacedata"] = #"<FileRef location = "group:A.xcodeproj"/>"#
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/X.xcworkspace", io: stub) == nil)
     }
 
     @Test("JFrog 백엔드·인증·fallback 진단")

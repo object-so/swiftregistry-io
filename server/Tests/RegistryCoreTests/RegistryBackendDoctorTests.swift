@@ -128,6 +128,16 @@ struct RegistryBackendDoctorTests {
         #expect(withPath.urls.isEmpty && withPath.error)
     }
 
+    @Test("JFrog 레지스트리가 하나도 없는데 토큰을 주면 오류다 — 토큰이 시험되지 않은 채 성공으로 끝나지 않는다")
+    func tokenWithoutJFrogTargetIsError() async {
+        let checked = await RegistryDoctor.checkConnections(report: .init(items: [], jfrogURLs: []), enabled: true, token: "tok",
+                                                             tokenHost: "packages.example.com") { _, _ in JFrogAuthResult(status: .ok, authenticated: true) }
+        #expect(checked.hasError)
+        let tokenless = await RegistryDoctor.checkConnections(report: .init(items: [], jfrogURLs: []), enabled: true, token: nil,
+                                                               tokenHost: nil) { _, _ in JFrogAuthResult(status: .ok, authenticated: true) }
+        #expect(!tokenless.hasError)
+    }
+
     private actor Sent {
         var urls: Set<String> = []
         func add(_ url: String) { urls.insert(url) }

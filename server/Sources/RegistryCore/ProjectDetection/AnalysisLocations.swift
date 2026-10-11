@@ -78,24 +78,37 @@ public enum XcodeWorkspaceMembers {
         var rest = tags.stringByReplacingMatches(in: xml, range: whole, withTemplate: "")
         if let declaration = rest.range(of: #"^\s*<\?xml[^<>]*\?>"#, options: .regularExpression) { rest.removeSubrange(declaration) }
         guard rest.allSatisfy(\.isWhitespace) else { return nil }
+        var root = Root.before
         var groups: [String?] = []   // 열린 Group 의 디렉터리(풀지 못한 그룹은 nil — 그 안의 group: 참조도 풀지 않는다).
         var projects: [String] = []
         for match in tags.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)) {
             func text(_ index: Int) -> String { Range(match.range(at: index), in: xml).map { String(xml[$0]) } ?? "" }
             let base = groups.isEmpty ? parent : groups[groups.count - 1]
+            // 루트는 Workspace 하나뿐이고, 다른 태그는 전부 그 안에 있어야 한다(루트 밖의 참조를 멤버로 읽지 않는다).
+            if text(2) == "Workspace" {
+                if text(1).isEmpty, root == .before {
+                    root = text(4).isEmpty ? .inside : .after
+                } else if !text(1).isEmpty, root == .inside, groups.isEmpty {
+                    root = .after
+                } else {
+                    return nil
+                }
+                continue
+            }
+            guard root == .inside else { return nil }
             if !text(1).isEmpty {
                 if text(2) == "Group" {
                     guard !groups.isEmpty else { return nil }
                     groups.removeLast()
                 }
-            } else if text(2) == "Workspace" {
-                continue
             } else if text(2) == "Group" {
                 if text(4).isEmpty { groups.append(resolve(text(3), base: base)) }
             } else if let location = resolve(text(3), base: base), location.hasSuffix(".xcodeproj") {
                 projects.append(location)
             }
         }
-        return groups.isEmpty ? projects : nil
+        return root == .after ? projects : nil
     }
+
+    private enum Root { case before, inside, after }
 }

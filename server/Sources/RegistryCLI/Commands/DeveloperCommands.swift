@@ -34,7 +34,9 @@ struct Doctor: AsyncParsableCommand {
                  check: (String, String?) async -> JFrogAuthResult, output: (String) -> Void) async throws {
         var report = RegistryDoctor.diagnose(path: path, fileSystem: fileSystem, io: io)
         var token: String?
-        if checkConnection, !report.jfrogURLs.isEmpty, let tokenEnv {
+        // 토큰 옵션은 JFrog 레지스트리가 있는지와 무관하게 먼저 검증한다 — 대상이 없다고 건너뛰면, 점검하라고 준 토큰이
+        // 한 번도 시험되지 않은 채 성공으로 끝난다(대상이 없으면 `checkConnections` 가 오류로 보고한다).
+        if checkConnection, let tokenEnv {
             // registries.json은 내려받은 저장소가 정할 수 있다 — 거기 적힌 URL 전부에 토큰을 보내면 토큰이 유출된다.
             // 그래서 토큰을 받을 호스트를 사용자가 명령행에서 직접 지정하게 한다.
             guard let tokenHost, !tokenHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
