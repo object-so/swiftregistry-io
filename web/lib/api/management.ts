@@ -548,7 +548,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 조직 멤버 전용. 서명 수용은 후속 작업. 현재 publish는 서명을 저장하지 않아 두 present 필드는 false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        /** @description 조직 멤버 전용. scope·이름·버전의 형식이 틀리면 422. 서명 수용은 후속 작업. 현재 publish는 서명을 저장하지 않아 두 present 필드는 false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
         get: operations["releaseSignatureGet"];
         put?: never;
         post?: never;
@@ -2043,7 +2043,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 성공. */
+            /** @description 이미 등록된 서명자(같은 인증서 지문)의 묶음을 바꿨다 — 리프만 올린 서명자에 중간 인증서를 보탤 때. 같은 묶음을 다시 올리거나 종류가 다르면 409. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificate"];
+                };
+            };
+            /** @description 새 서명자를 등록했다. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -2301,6 +2310,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
         };
     };
 }
