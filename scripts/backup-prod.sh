@@ -48,23 +48,11 @@ for k in BACKUP_S3_BUCKET BACKUP_S3_ENDPOINT BACKUP_ACCESS_KEY_ID BACKUP_SECRET_
 	grep -q "^$k=." "$BACKUP_ENV_FILE" || die "$BACKUP_ENV_FILE 에 $k 가 없다"
 done
 
-# ── 한 번에 하나만 ───────────────────────────────────────────────────────────
-# 타이머 실행과 손으로 돌린 실행이 겹치면, 먼저 시작해 늦게 끝난 쪽이 성공 표지를 **더 오래된 덤프**로 되돌린다.
-# 그러면 기본 복구가 옛 덤프를 고르고 감시는 그것을 최신으로 본다. 설정 파일 옆의 잠금 디렉터리로 막는다
-# (`mkdir` 는 원자적이다). 비정상 종료로 남은 잠금은, 적힌 PID 의 프로세스가 없으면 치우고 다시 잡는다.
-LOCK="$BACKUP_ENV_FILE.lock"
-take_lock() { mkdir "$LOCK" 2>/dev/null && printf '%s\n' "$$" > "$LOCK/pid"; }
-if ! take_lock; then
-	_pid="$(cat "$LOCK/pid" 2>/dev/null || true)"
-	case "$_pid" in '' | *[!0-9]*) _pid="" ;; esac
-	if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-		die "다른 백업이 실행 중이다(PID $_pid). 끝난 뒤 다시 실행할 것"
-	fi
-	rm -rf "$LOCK"
-	take_lock || die "백업 잠금을 잡을 수 없다: $LOCK"
-fi
-work=""
-cleanup() { [ -z "$work" ] || rm -rf "$work"; rm -rf "$LOCK"; }
+work="" ; lock_id=""
+cleanup() {
+	[ -z "$work" ] || rm -rf "$work"
+	[ -z "$lock_id" ] || docker rm -f "$lock_id" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 # ── Docker 와 스택이 준비될 때까지 기다린다 ─────────────────────────────────
@@ -72,12 +60,24 @@ trap cleanup EXIT
 # 실행은 하루 뒤다. 기본 10분까지 기다린다.
 WAIT="${BACKUP_WAIT_SECONDS:-600}"
 case "$WAIT" in '' | *[!0-9]*) die "BACKUP_WAIT_SECONDS 는 0 이상의 정수여야 한다: $WAIT" ;; esac
-running() {
-	[ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" 2>/dev/null)" ]
+# «실행 중»만으로는 부족하다 — 컨테이너가 떠 있어도 PostgreSQL 이나 MinIO 가 아직 초기화 중일 수 있다.
+#   · postgres: 컨테이너 안의 `pg_isready` 가 접속을 받는다고 답해야 한다.
+#   · api: 상태 검사(healthcheck)가 healthy 여야 한다. api 의 준비 상태는 DB 와 저장소(S3)에 닿는지를 포함하므로
+#     MinIO 가 요청을 받을 수 있다는 뜻이기도 하다. 상태 검사가 정의되지 않은 컨테이너는 실행 중이면 통과시킨다.
+#   · minio: 실행 중이어야 한다.
+one() { docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" 2>/dev/null | head -1; }
+ready() {
+	_pg="$(one postgres)"; _api="$(one api)"; _mn="$(one minio)"
+	[ -n "$_pg" ] && [ -n "$_api" ] && [ -n "$_mn" ] || return 1
+	docker exec "$_pg" sh -c 'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1 || return 1
+	case "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$_api" 2>/dev/null)" in
+		healthy | none) ;;
+		*) return 1 ;;
+	esac
 }
 _waited=0
-until running postgres && running api && running minio; do
-	[ "$_waited" -lt "$WAIT" ] || die "스택이 준비되지 않았다(${WAIT}초 대기). postgres·api·minio 컨테이너가 실행 중인지 확인할 것"
+until ready; do
+	[ "$_waited" -lt "$WAIT" ] || die "스택이 준비되지 않았다(${WAIT}초 대기). postgres 가 접속을 받는지, api 가 healthy 인지, minio 가 실행 중인지 확인할 것"
 	[ "$_waited" -gt 0 ] || log "스택이 준비되기를 기다린다(최대 ${WAIT}초)"
 	sleep 5
 	_waited=$((_waited + 5))
@@ -108,6 +108,17 @@ bucket="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$
 # mc 이미지는 스택이 이미 쓰는 것을 쓴다(새 이미지를 끌어오지 않는다).
 mc_image="${BACKUP_MC_IMAGE:-$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=minio-init" --format '{{.Image}}' | head -1)}"
 [ -n "$mc_image" ] || die "mc 이미지를 찾지 못했다(minio-init 컨테이너가 없다). BACKUP_MC_IMAGE 로 지정할 것"
+
+# ── 한 번에 하나만 ───────────────────────────────────────────────────────────
+# 타이머 실행과 손으로 돌린 실행이 겹치면, 먼저 시작해 늦게 끝난 쪽이 성공 표지를 **더 오래된 덤프**로 되돌린다.
+# 그러면 기본 복구가 옛 덤프를 고르고 감시는 그것을 최신으로 본다.
+# 잠금은 배포 스크립트와 같은 방식 — Docker 데몬 안의 **이름 붙은 실행 중 컨테이너**다. 같은 이름의 컨테이너는
+# 하나만 만들 수 있고(원자적이며, 만드는 것과 소유를 기록하는 것이 한 동작이다), 끝날 때 ID 로 지운다.
+# 비정상 종료로 남아도 3시간 뒤 스스로 끝나 사라진다(`--rm`) — 타이머의 실행 제한(2시간)보다 길다.
+LOCK="${PROJECT}-backup-lock"
+lock_id="$(docker run -d --rm --name "$LOCK" --network none --entrypoint /bin/sh "$mc_image" -c 'sleep 10800' 2>/dev/null)" \
+	|| { lock_id=""; die "다른 백업이 실행 중이다(컨테이너 $LOCK 이 있다). 실행 중인 백업이 없는데 남아 있다면 \`docker rm -f $LOCK\` 으로 지우고 다시 실행할 것"; }
+[ -n "$lock_id" ] || die "백업 잠금의 ID 를 얻지 못했다"
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 work="$(mktemp -d)"
