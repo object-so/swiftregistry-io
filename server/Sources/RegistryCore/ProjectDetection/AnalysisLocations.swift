@@ -40,23 +40,47 @@ public func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSy
     return xcodeLocations(artifacts)
 }
 
-/// 워크스페이스 `contents.xcworkspacedata`의 FileRef에서 참조된 `.xcodeproj` 위치를 추출한다. 반환 경로는
-/// `group:`/`container:` 상대 참조를 워크스페이스 **부모 디렉터리** 기준으로 해석한 것(`absolute:`는 그대로).
+/// 워크스페이스 `contents.xcworkspacedata`의 FileRef에서 참조된 `.xcodeproj` 위치를 추출한다. `group:` 참조는 **감싸는
+/// Group 의 위치** 기준으로, `container:` 는 워크스페이스 부모 디렉터리 기준으로 해석한다(`absolute:` 는 그대로).
+/// 그룹 중첩을 무시하고 전부 부모 기준으로 풀면 `Sub` 그룹 안의 `App.xcodeproj` 를 루트의 독립 `App.xcodeproj` 로
+/// 오인해, 독립 프로젝트가 «멤버»로 제외되어 검사에서 빠진다. 위치 종류를 모르는 참조는 건너뛴다(제외하지 않는 쪽이 안전).
 /// 워크스페이스데이터를 읽지 못하면 nil — 호출부가 fail-closed(멤버십 불명 = 제외/면제하지 않음)로 판단한다.
-/// ponytail: 텍스트 정규식 추출 — group 중첩 상대경로가 부모 기준 해석과 어긋나면 "못 읽는 멤버"로 fail-closed된다.
-/// 정밀 해석이 필요해지면 XML 파서로 업그레이드.
+/// ponytail: 태그를 정규식으로 훑는다(Group·FileRef 의 여닫음과 location 만 본다). 주석·CDATA 안의 태그까지 구분해야
+/// 하면 XML 파서로 업그레이드.
 public enum XcodeWorkspaceMembers {
     public static func projectLocations(workspacePath: String, io: FileSafetyIO) -> [String]? {
         let dataPath = (workspacePath as NSString).appendingPathComponent("contents.xcworkspacedata")
         guard let xml = io.readIfExists(dataPath),
-              let regex = try? NSRegularExpression(pattern: #"location\s*=\s*"([^"]*)""#) else { return nil }
+              let tags = try? NSRegularExpression(pattern: #"<(/?)(Group|FileRef)\b([^>]*?)(/?)>"#),
+              let locationPattern = try? NSRegularExpression(pattern: #"location\s*=\s*"([^"]*)""#) else { return nil }
         let parent = (workspacePath as NSString).deletingLastPathComponent
-        return regex.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)).compactMap { match in
-            guard let range = Range(match.range(at: 1), in: xml) else { return nil }
-            var location = String(xml[range])
-            if let colon = location.firstIndex(of: ":") { location = String(location[location.index(after: colon)...]) }
-            guard !location.isEmpty, location.hasSuffix(".xcodeproj") else { return nil }
-            return location.hasPrefix("/") ? location : (parent as NSString).appendingPathComponent(location)
+        // 참조 하나를 감싸는 그룹 디렉터리(`base`) 기준으로 푼다. 풀 수 없으면 nil.
+        func resolve(_ attributes: String, base: String?) -> String? {
+            guard let match = locationPattern.firstMatch(in: attributes, range: NSRange(attributes.startIndex..., in: attributes)),
+                  let range = Range(match.range(at: 1), in: attributes),
+                  let colon = attributes[range].firstIndex(of: ":") else { return nil }
+            let kind = attributes[range][..<colon]
+            let path = String(attributes[range][attributes.index(after: colon)...])
+            switch kind {
+            case "absolute": return path
+            case "container": return (parent as NSString).appendingPathComponent(path)
+            case "group": return base.map { path.isEmpty ? $0 : ($0 as NSString).appendingPathComponent(path) }
+            default: return nil
+            }
         }
+        var groups: [String?] = []   // 열린 Group 의 디렉터리(풀지 못한 그룹은 nil — 그 안의 group: 참조도 풀지 않는다).
+        var projects: [String] = []
+        for match in tags.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)) {
+            func text(_ index: Int) -> String { Range(match.range(at: index), in: xml).map { String(xml[$0]) } ?? "" }
+            let base = groups.isEmpty ? parent : groups[groups.count - 1]
+            if !text(1).isEmpty {
+                if text(2) == "Group", !groups.isEmpty { groups.removeLast() }
+            } else if text(2) == "Group" {
+                if text(4).isEmpty { groups.append(resolve(text(3), base: base)) }
+            } else if let location = resolve(text(3), base: base), location.hasSuffix(".xcodeproj") {
+                projects.append(location)
+            }
+        }
+        return projects
     }
 }

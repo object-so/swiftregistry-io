@@ -20,7 +20,9 @@ public struct RegistryBackend: Equatable, Sendable {
         var key: String?
         if parts.count >= 5 {
             for index in 0...(parts.count - 5) {
-                if parts[index + 1] == "artifactory", parts[index + 2] == "api", parts[index + 3] == "swift",
+                // `%61rtifactory` 는 `artifactory` 와 같은 경로다 — 고정 조각은 디코딩해 비교한다(키는 원문 그대로 둔다).
+                func decoded(_ offset: Int) -> String { String(parts[index + offset]).removingPercentEncoding ?? String(parts[index + offset]) }
+                if decoded(1) == "artifactory", decoded(2) == "api", decoded(3) == "swift",
                    !parts[index + 4].isEmpty, parts.dropFirst(index + 5).allSatisfy({ $0.isEmpty }) {
                     key = String(parts[index + 4])
                     break

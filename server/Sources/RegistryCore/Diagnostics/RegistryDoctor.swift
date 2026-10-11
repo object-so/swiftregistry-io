@@ -87,6 +87,25 @@ public enum RegistryDoctor {
         return DiagnosticReport(items: items, jfrogURLs: jfrogURLs)
     }
 
+    /// mirrors.json 자체의 진단: SwiftPM 이 거부하는 형태면 오류, 미러 대상이 공개 소스 호스트면 경고.
+    static func diagnoseMirrorsFile(besideConfiguration configurationPath: String, prefix: String, io: FileSafetyIO,
+                                    into items: inout [DiagnosticItem]) {
+        let mirrorsPath = (configurationPath as NSString).deletingLastPathComponent + "/mirrors.json"
+        let report = MirrorSetup.doctor(path: mirrorsPath, io: io)
+        // 조용히 넘기면 미러가 적용되지 않아 원격 호스트로 직접 나가는데도 doctor 는 초록으로 끝난다.
+        if !report.isHealthy {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)mirrors.json에 문제가 있습니다(\(report.status.rawValue))",
+                detail: report.issues.isEmpty ? mirrorsPath : report.issues.joined(separator: " / ")))
+        }
+        guard let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) else { return }
+        for (index, mapping) in mirrors.mappings.enumerated() {
+            let host = URLComponents(string: mapping.mirror)?.host ?? (try? RepositoryURL(mapping.mirror))?.host
+            if let host, PublicSourceHosts.standard.contains(host) {
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)미러 대상이 공개 소스 호스트를 가리킵니다",
+                    detail: "매핑 #\(index + 1) — 외부 호스트 fallback 여부를 확인하세요."))
+            }
+        }
+    }
     /// 한 registries.json 위치의 존재·파싱·스키마·레지스트리 URL·인증을 진단해 ``items``에 추가한다. CI 게이트로서
     /// `setup`/모델이 **거부하는** 설정(스키마 오류·무효 URL·무효 scope 키)은 경고가 아니라 **오류**로 올린다 — 깨진
     /// 설정이 exit 0으로 통과하지 않도록. URL은 ``ConfigurationError/redact(_:)``로 가려 출력(토큰 누출 차단).
@@ -95,6 +114,9 @@ public enum RegistryDoctor {
     ///   갱신하는 호출자(``JFrogSetup``)는 보지 않는다 — 읽지도 고치지도 않을 파일의 문제로 그 작업을 막지 않는다.
     static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem],
                                       jfrogURLs: inout [String], includeMirrors: Bool = true) {
+        // mirrors.json 자체의 진단(SwiftPM 이 거부하는 형태·공개 호스트 대상)은 registries.json 과 독립이다. 이 함수가
+        // 어디서 끝나든(registries.json 이 없거나 깨졌어도) 실행되게 `defer` 로 건다.
+        defer { if includeMirrors { diagnoseMirrorsFile(besideConfiguration: configurationPath, prefix: prefix, io: io, into: &items) } }
         // 존재하지만 못 읽으면(권한·디렉터리 등) "없음"이 아니라 오류로 본다.
         guard let text = io.readIfExists(configurationPath) else {
             if io.exists(configurationPath) {
@@ -265,12 +287,6 @@ public enum RegistryDoctor {
             let usesJFrog = registries.values.contains { value in
                 value["url"]?.stringValue.map { RegistryBackend.identify($0).kind == .jfrog } ?? false
             }
-            // mirrors.json 이 있는데 SwiftPM 이 거부하는 형태면(읽기 불가·JSON 오류·매핑 문제) 오류로 올린다. 조용히 넘기면
-            // 미러가 적용되지 않아 원격 호스트로 직접 나가는데도 doctor 는 초록으로 끝난다.
-            if !mirrorsReport.isHealthy {
-                items.append(DiagnosticItem(severity: .error, title: "\(prefix)mirrors.json에 문제가 있습니다(\(mirrorsReport.status.rawValue))",
-                    detail: mirrorsReport.issues.isEmpty ? mirrorsPath : mirrorsReport.issues.joined(separator: " / ")))
-            }
             // 매핑이 하나도 없는 mirrors.json 은 없는 것과 같다 — 원격 호스트로 직접 나갈 여지가 똑같이 남는다.
             let noMappings = mirrorsReport.status == .missing || (mirrorsReport.status == .ok && mirrorsReport.mappingCount == 0)
             if usesJFrog, noMappings {
@@ -281,15 +297,6 @@ public enum RegistryDoctor {
                 // 보지 않으므로 «fallback 없음»이라고 말하지 않고, 그것을 판정하는 명령으로 안내한다.
                 items.append(DiagnosticItem(severity: .ok, title: "\(prefix)mirrors.json 매핑 \(mirrorsReport.mappingCount)개",
                     detail: "해석된 의존성이 전부 미러로 덮이는지는 이 진단이 확인하지 않습니다 — `swiftregistry mirror check`로 확인하세요."))
-            }
-            if let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) {
-                for (index, mapping) in mirrors.mappings.enumerated() {
-                    let host = URLComponents(string: mapping.mirror)?.host ?? (try? RepositoryURL(mapping.mirror))?.host
-                    if let host, PublicSourceHosts.standard.contains(host) {
-                        items.append(DiagnosticItem(severity: .warning, title: "\(prefix)미러 대상이 공개 소스 호스트를 가리킵니다",
-                            detail: "매핑 #\(index + 1) — 외부 호스트 fallback 여부를 확인하세요."))
-                    }
-                }
             }
         }
 

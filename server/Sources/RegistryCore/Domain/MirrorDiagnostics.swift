@@ -22,7 +22,9 @@ public struct PublicSourceHosts: Sendable, Equatable {
 
     /// host가 공개 소스 호스트인가 — 정확 일치 또는 등록 host의 **서브도메인**(`.<host>` suffix).
     public func contains(_ host: String) -> Bool {
-        let h = host.lowercased()
+        // `github.com.`(절대 DNS 표기)은 같은 호스트다 — 끝의 루트 점을 떼고 비교한다.
+        var h = host.lowercased()
+        while h.hasSuffix(".") { h.removeLast() }
         return hosts.contains(h) || hosts.contains(where: { h.hasSuffix("." + $0) })
     }
 }

@@ -120,6 +120,51 @@ struct RegistryDoctorTests {
         #expect(RegistryDoctor.diagnose(path: "/app", fileSystem: stub, io: stub).hasError)
     }
 
+    @Test("registries.json 이 없어도 깨진 mirrors.json 은 오류로 보고한다")
+    func brokenMirrorsReportedWithoutRegistries() {
+        let stub = packageStub()
+        stub.store["/pkg/.swiftpm/configuration/mirrors.json"] = "{ not json"
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.title.contains("mirrors.json에 문제") })
+    }
+
+    @Test("JFrog 식별은 퍼센트 인코딩된 고정 경로 조각을 같은 경로로 본다")
+    func identifiesPercentEncodedJFrogPath() {
+        #expect(RegistryBackend.identify("https://example.com/%61rtifactory/api/swift/repo").kind == .jfrog)
+        #expect(RegistryBackend.identify("https://example.com/artifactory/api/sw%69ft/repo").kind == .jfrog)
+        #expect(RegistryBackend.identify("https://example.com/other/api/swift/repo").kind == .native)
+    }
+
+    @Test("공개 호스트 판정은 끝의 루트 점을 같은 호스트로 본다")
+    func publicHostIgnoresTrailingDot() {
+        #expect(PublicSourceHosts.standard.contains("github.com."))
+        #expect(PublicSourceHosts.standard.contains("Git.GitHub.com."))
+        #expect(!PublicSourceHosts.standard.contains("example.com."))
+    }
+
+    @Test("워크스페이스 멤버는 감싸는 그룹 기준으로 해석한다 — 중첩 그룹의 프로젝트를 루트의 같은 이름과 혼동하지 않는다")
+    func workspaceMembersFollowGroupNesting() {
+        let stub = StubFS()
+        stub.store["/app/App.xcworkspace/contents.xcworkspacedata"] = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Workspace version = "1.0">
+           <Group location = "group:Sub" name = "Sub">
+              <FileRef location = "group:App.xcodeproj"></FileRef>
+              <Group location = "container:Other">
+                 <FileRef location = "group:Lib.xcodeproj"/>
+              </Group>
+           </Group>
+           <FileRef location = "group:Root.xcodeproj"></FileRef>
+           <FileRef location = "absolute:/abs/Abs.xcodeproj"></FileRef>
+           <FileRef location = "group:README.md"></FileRef>
+        </Workspace>
+        """
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/App.xcworkspace", io: stub)
+            == ["/app/Sub/App.xcodeproj", "/app/Other/Lib.xcodeproj", "/app/Root.xcodeproj", "/abs/Abs.xcodeproj"])
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/Missing.xcworkspace", io: stub) == nil)
+    }
+
     @Test("JFrog 백엔드·인증·fallback 진단")
     func jfrogBackendReport() throws {
         let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"
