@@ -20,7 +20,12 @@ public enum JFrogSetup {
         // 기존 파일이 SwiftPM 이 읽지 못하는 형태면 병합하지 않는다. 병합은 알 수 없는 키를 보존하므로, 그런 파일에
         // 항목을 더해 «완료»라고 해도 SwiftPM 은 여전히 그 파일을 읽지 못한다(mirrors.json 의 사전 점검과 같은 이유).
         // 판정은 `doctor` 가 쓰는 진단을 그대로 쓴다 — 버전의 숫자 표기(1, 1.0), 항목별 필드(`supportsAvailability`,
-        // `loginAPIPath`, `security` 등)까지 SwiftPM 의 디코딩 기준을 한곳에서 관리한다.
+        // `loginAPIPath`, `security` 의 타입 등)의 기준을 한곳에서 관리한다.
+        // 🔴 보증의 범위: «doctor 가 **오류**로 판정하는 파일은 병합하지 않는다». SwiftPM 의 로드 가능성 전체를 다시
+        // 구현한 것은 아니다 — `security` 의 enum 값(`onUnsigned` 등)과 override 의 깊은 구조는 SwiftPM 버전마다 다른
+        // 스키마라 doctor 가 의도적으로 판정하지 않는다(``RegistryDoctor`` 의 securitySchemaError 주석). 병합은 건드리지
+        // 않은 내용을 그대로 보존하므로, 그런 값 때문에 이미 읽히지 않던 파일은 병합 뒤에도 같은 이유로 읽히지 않는다
+        // (더 나빠지지 않는다). 그 판정은 SwiftPM 자신에게 맡긴다.
         if registriesSnapshot != nil {
             var items: [DiagnosticItem] = []
             RegistryDoctor.diagnoseConfiguration(at: path("registries.json"), prefix: "", io: io, into: &items)
