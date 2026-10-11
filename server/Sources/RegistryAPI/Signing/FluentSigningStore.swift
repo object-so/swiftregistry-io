@@ -96,14 +96,16 @@ struct FluentSigningStore: SigningManaging {
     }
 
     func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse {
-        let identifier: PackageIdentifier
-        let releaseVersion: SemanticVersion
-        do {
-            identifier = try PackageIdentifier(scope: Scope(scope), name: PackageName(name))
-            releaseVersion = try SemanticVersion(version)
-        } catch { throw SigningStoreError.invalidInput }
-        return try await database.transaction { tx in
+        try await database.transaction { tx in
+            // 권한 확인이 먼저다. 좌표를 먼저 해석하면 멤버가 아닌 호출자에게 404 대신 422 가 나가, 조직의 존재와
+            // 입력 형식에 대한 응답이 권한 없이 갈린다.
             try await Self.authorize(tx, org: org, caller: caller)
+            let identifier: PackageIdentifier
+            let releaseVersion: SemanticVersion
+            do {
+                identifier = try PackageIdentifier(scope: Scope(scope), name: PackageName(name))
+                releaseVersion = try SemanticVersion(version)
+            } catch { throw SigningStoreError.invalidInput }
             guard let scope = try await PackageScope.query(on: tx).filter(\.$organization.$id == org)
                 .filter(\.$name == identifier.scope.value).first(),
                 let package = try await RegistryCore.Package.query(on: tx).filter(\.$scope.$id == scope.requireID())

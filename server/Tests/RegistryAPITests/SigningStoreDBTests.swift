@@ -137,6 +137,13 @@ final class SigningStoreDBTests: XCTestCase {
             await XCTAssertThrowsErrorAsync(try await store.releaseSignature(org: org, caller: UUID(), scope: "signing", name: "lib", version: "1.0.0")) { error in
                 XCTAssertEqual(error as? SigningStoreError, .notFound)
             }
+            // 권한이 먼저다: 멤버가 아니면 좌표가 틀려도 404, 멤버면 422.
+            await XCTAssertThrowsErrorAsync(try await store.releaseSignature(org: org, caller: UUID(), scope: "signing", name: "lib", version: "not-a-version")) { error in
+                XCTAssertEqual(error as? SigningStoreError, .notFound)
+            }
+            await XCTAssertThrowsErrorAsync(try await store.releaseSignature(org: org, caller: member, scope: "signing", name: "lib", version: "not-a-version")) { error in
+                XCTAssertEqual(error as? SigningStoreError, .invalidInput)
+            }
         }
     }
 }
