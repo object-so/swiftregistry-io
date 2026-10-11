@@ -114,9 +114,13 @@ mc_image="${BACKUP_MC_IMAGE:-$(docker ps -a --filter "label=com.docker.compose.p
 # 그러면 기본 복구가 옛 덤프를 고르고 감시는 그것을 최신으로 본다.
 # 잠금은 배포 스크립트와 같은 방식 — Docker 데몬 안의 **이름 붙은 실행 중 컨테이너**다. 같은 이름의 컨테이너는
 # 하나만 만들 수 있고(원자적이며, 만드는 것과 소유를 기록하는 것이 한 동작이다), 끝날 때 ID 로 지운다.
-# 비정상 종료로 남아도 3시간 뒤 스스로 끝나 사라진다(`--rm`) — 타이머의 실행 제한(2시간)보다 길다.
+# 🔴 잠금 컨테이너는 **스스로 끝나지 않는다.** 정해진 시간 뒤에 끝나게 하면, 그보다 오래 걸리는 백업(큰 버킷, 느린
+# 회선) 도중에 이름이 풀려 다른 실행이 끼어든다. 정상 종료와 신호(SIGTERM 포함 — 타이머의 실행 제한이 보내는
+# 신호다)에서는 아래 trap 이 지운다. 스크립트가 강제 종료(SIGKILL)돼 남은 경우에는 다음 실행이 «다른 백업이 실행
+# 중»으로 실패하고, 성공 표지가 갱신되지 않아 감시가 알린다 — 조용히 겹치는 것보다 시끄럽게 멈추는 쪽을 택했다.
+# 호스트가 재부팅되면 컨테이너는 사라진다(재시작 정책이 없다).
 LOCK="${PROJECT}-backup-lock"
-lock_id="$(docker run -d --rm --name "$LOCK" --network none --entrypoint /bin/sh "$mc_image" -c 'sleep 10800' 2>/dev/null)" \
+lock_id="$(docker run -d --rm --name "$LOCK" --network none --entrypoint /bin/sh "$mc_image" -c 'while :; do sleep 3600; done' 2>/dev/null)" \
 	|| { lock_id=""; die "다른 백업이 실행 중이다(컨테이너 $LOCK 이 있다). 실행 중인 백업이 없는데 남아 있다면 \`docker rm -f $LOCK\` 으로 지우고 다시 실행할 것"; }
 [ -n "$lock_id" ] || die "백업 잠금의 ID 를 얻지 못했다"
 
