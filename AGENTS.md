@@ -408,8 +408,19 @@ Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 �
 | MCP(`mcp/`, 패키지가 있을 때) | `pnpm --dir mcp install --frozen-lockfile --ignore-scripts` → `pnpm --dir mcp run build` → `pnpm --dir mcp run --if-present test` |
 | 전체 | `make build`, `make test`, `make lint` |
 
-- CI의 서버 job은 Linux(`swift:6.1`)에서 돕니다. macOS에서만 되는 API를 쓰지 않습니다. DB·MinIO가 필요한 서버
-  테스트는 로컬 스택(`make dev`)이 떠 있어야 하고, 없으면 그 테스트는 건너뛰어집니다 — 건너뛴 수를 보고에 적습니다.
+- CI의 서버 job은 Linux(`swift:6.1`)에서 돕니다. macOS에서만 되는 API를 쓰지 않습니다.
+- 🔴 **위의 `swift test`만으로는 DB·S3 통합 테스트가 돌지 않습니다.** 그 테스트들은 환경 변수로 켜야 하고, 꺼져
+  있으면 스택이 떠 있어도 건너뜁니다(`XCTSkip`). CI는 켜고 돌리므로, 저장소·DB 계층을 고쳤다면 로컬에서도 켭니다:
+  ```bash
+  make dev      # 로컬 스택(postgres, redis, minio)
+  RUN_DB_INTEGRATION_TESTS=1 DATABASE_URL=postgres://swiftregistry:swiftregistry@127.0.0.1:5432/swiftregistry \
+  RUN_S3_INTEGRATION_TESTS=1 S3_ENDPOINT=http://127.0.0.1:9000 S3_ACCESS_KEY_ID=minioadmin \
+  S3_SECRET_ACCESS_KEY=minioadmin S3_BUCKET_ARTIFACTS=swiftregistry-artifacts \
+    swift test --package-path server
+  ```
+  값은 로컬 개발 스택의 기본값(`.env.example`)입니다. **이 테스트는 가리킨 DB와 버킷에 실제로 씁니다** — 로컬 개발
+  스택 말고 다른 곳(특히 프로덕션)을 가리킨 채로 돌리지 않습니다. 통합 테스트를 켜지 않고 돌렸다면 보고에
+  «통합 테스트 미실행»과 건너뛴 수를 적습니다.
 - 🔴 **의존성 버전이나 잠금 파일이 바뀐 브랜치에서는 위의 웹·MCP 명령을 자격 증명이 있는 장비에서 직접 돌리지
   않습니다**(install뿐 아니라 lint·build·test도 의존성 코드를 실행합니다). CI 결과로 검증하거나, 자격 증명이 없는
   일회용 컨테이너에서만 돌립니다.
@@ -521,6 +532,8 @@ git switch main && git pull --ff-only
 git fetch origin
 sha="$(git rev-parse HEAD)"
 [ "$sha" = "$(git rev-parse origin/main)" ] || { echo "HEAD 가 origin/main 과 다르다 — 태그를 만들지 않는다"; exit 1; }
+#      (이미 있는 태그나 과거 커밋을 **배포**하려고 확인하는 경우에는 (가)를 건너뛰고, sha 에 배포할 커밋을
+#       넣어 (나)만 실행한다 — docs/operations/pipeline-tiers.md 의 규칙 4.)
 # (나) 그 커밋의 **main push 실행**에 이름이 `ci-success` 인 잡이 있고 성공했다. 같은 커밋에 대한 PR 실행의
 #      체크는 인정하지 않는다. 실행 전체의 결론이 아니라 그 이름의 잡을 본다 — 이 잡이 지워지거나 건너뛰어진
 #      실행도 전체 결론은 success 일 수 있다. 실행이 없거나, 잡이 없거나, success 가 아니면 멈춘다.
