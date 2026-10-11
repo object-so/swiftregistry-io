@@ -96,6 +96,30 @@ struct RegistryDoctorTests {
         #expect(items.contains { $0.title.contains("인증이 선언되지") })
     }
 
+    @Test("한 디렉터리의 Xcode 산출물을 전부 진단한다(첫 번째 하나만 보지 않는다)")
+    func diagnosesEveryXcodeArtifact() throws {
+        let jfrog = "https://packages.example.com/artifactory/api/swift/swift-virtual"
+        func config(_ url: String) throws -> String {
+            var config = RegistriesConfiguration()
+            try config.setRegistry(scope: nil, url: url)
+            return String(decoding: try config.serialized(), as: UTF8.self)
+        }
+        let first = "/app/A.xcworkspace/xcshareddata/swiftpm/configuration/registries.json"
+        let second = "/app/B.xcworkspace/xcshareddata/swiftpm/configuration/registries.json"
+        let stub = StubFS(dirs: ["/app", "/app/A.xcworkspace", "/app/B.xcworkspace"],
+                          listing: ["/app": ["A.xcworkspace", "B.xcworkspace"]])
+        stub.store[first] = try config("https://registry.example.com")
+        stub.store[second] = try config(jfrog)
+        let report = RegistryDoctor.diagnose(path: "/app", fileSystem: stub, io: stub)
+        // 둘째 워크스페이스의 JFrog 레지스트리가 리포트(와 연결 점검 대상)에 들어온다.
+        #expect(report.jfrogURLs == [jfrog])
+        #expect(report.items.contains { $0.title.hasPrefix("[Xcode(A.xcworkspace)]") })
+        #expect(report.items.contains { $0.title.hasPrefix("[Xcode(B.xcworkspace)]") })
+        // 둘째의 설정이 깨져 있으면 오류로 드러난다.
+        stub.store[second] = "{ not json"
+        #expect(RegistryDoctor.diagnose(path: "/app", fileSystem: stub, io: stub).hasError)
+    }
+
     @Test("JFrog 백엔드·인증·fallback 진단")
     func jfrogBackendReport() throws {
         let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"

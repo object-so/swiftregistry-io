@@ -71,11 +71,14 @@ public enum RegistryDoctor {
         //    않는다(여러 위치면 [SwiftPM]/[Xcode] 접두로 구분). 위치별로 존재·파싱·스키마·URL·인증을 검사한다.
         // mixed root 탐색은 입력 `path`가 아니라 탐지된 `root`로 한다 — `--path Package.swift`(파일 직접 지정)처럼
         // path가 산출물 파일이면 findXcodeArtifact가 sibling workspace를 못 찾기 때문(root는 항상 디렉터리).
-        var locations: [(label: String, path: String)] = [("SwiftPM", configurationPath(for: detection))]
-        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
-            locations.append(("Xcode", configurationPath(for: xcode)))
-        } else if detection.kind != .swiftPackage {
-            locations = [("Xcode", configurationPath(for: detection))]
+        // 🔴 Xcode 산출물은 **전부** 진단한다(`analyze`·`mirror check` 와 같은 열거). 첫 번째 하나만 보면 같은 디렉터리의
+        // 다른 워크스페이스·프로젝트의 깨진 설정이나 JFrog 레지스트리가 리포트와 연결 점검에서 빠진다. 워크스페이스가
+        // 멤버로 참조하는 프로젝트는 제외한다(설정은 워크스페이스가 소유한다).
+        let locations: [(label: String, path: String)]
+        if let resolved = try? resolvedAnalysisLocations(at: path, fileSystem: fileSystem, io: io), !resolved.isEmpty {
+            locations = resolved.map { ($0.label, configurationPath(for: $0.detection)) }
+        } else {
+            locations = [(detection.kind == .swiftPackage ? "SwiftPM" : "Xcode", configurationPath(for: detection))]
         }
         for location in locations {
             let prefix = locations.count > 1 ? "[\(location.label)] " : ""
