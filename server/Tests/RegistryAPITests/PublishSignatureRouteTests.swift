@@ -178,6 +178,12 @@ final class PublishSignatureRouteTests: XCTestCase {
         }
     }
 
+    func testCollectedBodyLimitDoesNotOverflow() {
+        XCTAssertEqual(PublishController.collectedBodyLimit(maxArchiveBytes: 100), 100 + PublishController.multipartOverheadAllowance)
+        XCTAssertEqual(PublishController.collectedBodyLimit(maxArchiveBytes: Int.max), Int.max)
+        XCTAssertEqual(PublishController.collectedBodyLimit(maxArchiveBytes: Int.max - 1), Int.max)
+    }
+
     func testQuotedPrintableDecoding() {
         XCTAssertEqual(PublishController.decodeQuotedPrintable(Array("a=3Db=\r\nc=\nd=7b".utf8)), Array("a=bcd{".utf8))
         XCTAssertEqual(PublishController.decodeQuotedPrintable(Array("plain".utf8)), Array("plain".utf8))
@@ -207,6 +213,11 @@ final class PublishSignatureRouteTests: XCTestCase {
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
                 self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive), metadata: metadata,
                             metadataSignature: try other.sign(metadata))
+            }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
+            // 같은 키로 다시 발급받은 **다른 인증서**도 거부한다 — 저장하는 지문·subject 는 아카이브 쪽 인증서의 것이다.
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive), metadata: metadata,
+                            metadataSignature: try chain.signWithReissuedCertificate(metadata))
             }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
             let count = await store.count
             XCTAssertEqual(count, 0)

@@ -29,7 +29,7 @@ struct PublishController: RouteCollection {
             .on(.PUT, ":scope", ":name", ":version",
                 // 본문 상한 = 아카이브 상한 + 멀티파트의 나머지(서명 두 개·메타데이터·경계·헤더)의 여유. 여유가 없으면 상한에
                 // 가까운 아카이브는 미서명으로만 publish 할 수 있다. 아카이브 자체의 상한은 디코드한 뒤 ArchiveValidator 가 본다.
-                body: .collect(maxSize: ByteCount(integerLiteral: limits.maxArchiveBytes + Self.multipartOverheadAllowance)), use: publish)
+                body: .collect(maxSize: ByteCount(integerLiteral: Self.collectedBodyLimit(maxArchiveBytes: limits.maxArchiveBytes))), use: publish)
     }
 
     func publish(_ req: Request) async throws -> Response {
@@ -159,9 +159,9 @@ struct PublishController: RouteCollection {
             guard !metadataSignature.isEmpty, let metadata = try Self.partBytes(parts, name: "metadata", path: path) else {
                 throw RegistryAbort(.unprocessableEntity(detail: "메타데이터 서명에는 메타데이터 파트가 필요합니다.", instance: path))
             }
-            // 두 서명은 같은 서명자의 것이어야 한다. 저장하는 서명자 정보는 하나이므로, 다른 서명자의 메타데이터 서명을
-            // 받으면 그 서명이 아카이브 서명자의 것으로 기록된다.
-            guard try await verify(metadataSignature, data: metadata).publicKeyFingerprint == signer.publicKeyFingerprint else {
+            // 두 서명은 **같은 인증서**의 것이어야 한다. 저장하는 서명자 정보(지문·subject)는 하나이므로, 같은 키로 다시
+            // 발급받은 다른 인증서의 메타데이터 서명을 받아도 그 서명이 아카이브 쪽 인증서의 것으로 기록된다.
+            guard try await verify(metadataSignature, data: metadata).fingerprint == signer.fingerprint else {
                 req.storage[PublishSignatureAuditKey.self] = "signature=signerMismatch;signer=\(signer.fingerprint)"
                 throw RegistryAbort(.unprocessableEntity(detail: "소스 아카이브 서명과 메타데이터 서명의 서명자가 다릅니다.", instance: path))
             }
@@ -309,6 +309,12 @@ struct PublishController: RouteCollection {
     static let maxSignatureBytes = 16384
     /// 멀티파트 본문에서 아카이브를 뺀 나머지의 여유: 서명 두 개(base64 로 실려도 되게 각 2배) + 메타데이터·경계·헤더.
     static let multipartOverheadAllowance = maxSignatureBytes * 4 + 262_144
+
+    /// 본문 수집 상한. 아카이브 상한이 `Int.max` 근처로 설정돼 있어도 넘치지 않게 한다(넘치면 라우트 등록에서 프로세스가 멈춘다).
+    static func collectedBodyLimit(maxArchiveBytes: Int) -> Int {
+        let (sum, overflow) = maxArchiveBytes.addingReportingOverflow(multipartOverheadAllowance)
+        return overflow ? Int.max : sum
+    }
 
     /// RFC 2045 quoted-printable 디코드: `=XX` 는 한 바이트, 줄 끝의 `=`(소프트 줄바꿈)는 없앤다. 형식이 틀리면 nil.
     static func decodeQuotedPrintable(_ bytes: [UInt8]) -> [UInt8]? {
