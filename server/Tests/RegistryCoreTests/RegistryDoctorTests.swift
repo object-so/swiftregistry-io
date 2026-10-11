@@ -82,6 +82,20 @@ struct RegistryDoctorTests {
         #expect(empty.items.contains { $0.severity == .warning && $0.title.contains("fallback") })
     }
 
+    @Test("미러 진단을 끈 호출도 registries.json 의 나머지 진단(인증 요약)은 그대로 낸다")
+    func registriesDiagnosisContinuesWithoutMirrors() throws {
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: nil, url: "https://packages.example.com/artifactory/api/swift/swift-virtual")
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        stub.store["/pkg/.swiftpm/configuration/mirrors.json"] = "{ not json"
+        var items: [DiagnosticItem] = []
+        var urls: [String] = []
+        RegistryDoctor.diagnoseConfiguration(at: packageConfig, prefix: "", io: stub, into: &items, jfrogURLs: &urls, includeMirrors: false)
+        // 깨진 mirrors.json 은 보지 않지만, 인증이 선언되지 않았다는 진단은 빠지지 않는다.
+        #expect(!items.contains { $0.title.contains("mirrors.json") })
+        #expect(items.contains { $0.title.contains("인증이 선언되지") })
+    }
+
     @Test("JFrog 백엔드·인증·fallback 진단")
     func jfrogBackendReport() throws {
         let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"

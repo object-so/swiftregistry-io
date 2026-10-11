@@ -254,35 +254,38 @@ public enum RegistryDoctor {
             }
         }
 
-        guard includeMirrors else { return }
-        let mirrorsPath = (configurationPath as NSString).deletingLastPathComponent + "/mirrors.json"
-        let mirrorsReport = MirrorSetup.doctor(path: mirrorsPath, io: io)
-        let usesJFrog = registries.values.contains { value in
-            value["url"]?.stringValue.map { RegistryBackend.identify($0).kind == .jfrog } ?? false
-        }
-        // mirrors.json 이 있는데 SwiftPM 이 거부하는 형태면(읽기 불가·JSON 오류·매핑 문제) 오류로 올린다. 조용히 넘기면
-        // 미러가 적용되지 않아 원격 호스트로 직접 나가는데도 doctor 는 초록으로 끝난다.
-        if !mirrorsReport.isHealthy {
-            items.append(DiagnosticItem(severity: .error, title: "\(prefix)mirrors.json에 문제가 있습니다(\(mirrorsReport.status.rawValue))",
-                detail: mirrorsReport.issues.isEmpty ? mirrorsPath : mirrorsReport.issues.joined(separator: " / ")))
-        }
-        // 매핑이 하나도 없는 mirrors.json 은 없는 것과 같다 — 원격 호스트로 직접 나갈 여지가 똑같이 남는다.
-        let noMappings = mirrorsReport.status == .missing || (mirrorsReport.status == .ok && mirrorsReport.mappingCount == 0)
-        if usesJFrog, noMappings {
-            items.append(DiagnosticItem(severity: .warning, title: "\(prefix)외부 호스트 fallback이 남아 있을 수 있습니다",
-                detail: "JFrog 레지스트리가 설정되었으나 mirrors.json이 없거나 매핑이 비어 있습니다 — 원격 저장소 접근 여부를 확인하세요."))
-        } else if usesJFrog, mirrorsReport.status == .ok {
-            // 매핑이 있다는 것은 «하나 이상 있다»는 뜻일 뿐, 의존성 전체를 덮는다는 뜻이 아니다. doctor 는 의존성 그래프를
-            // 보지 않으므로 «fallback 없음»이라고 말하지 않고, 그것을 판정하는 명령으로 안내한다.
-            items.append(DiagnosticItem(severity: .ok, title: "\(prefix)mirrors.json 매핑 \(mirrorsReport.mappingCount)개",
-                detail: "해석된 의존성이 전부 미러로 덮이는지는 이 진단이 확인하지 않습니다 — `swiftregistry mirror check`로 확인하세요."))
-        }
-        if let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) {
-            for (index, mapping) in mirrors.mappings.enumerated() {
-                let host = URLComponents(string: mapping.mirror)?.host ?? (try? RepositoryURL(mapping.mirror))?.host
-                if let host, PublicSourceHosts.standard.contains(host) {
-                    items.append(DiagnosticItem(severity: .warning, title: "\(prefix)미러 대상이 공개 소스 호스트를 가리킵니다",
-                        detail: "매핑 #\(index + 1) — 외부 호스트 fallback 여부를 확인하세요."))
+        // 미러 진단은 `includeMirrors` 일 때만 한다. **여기서 함수를 끝내지 않는다** — 아래의 인증 진단(⑤)은 미러와
+        // 무관하게 registries.json 의 진단이므로 호출자가 누구든 계속되어야 한다.
+        if includeMirrors {
+            let mirrorsPath = (configurationPath as NSString).deletingLastPathComponent + "/mirrors.json"
+            let mirrorsReport = MirrorSetup.doctor(path: mirrorsPath, io: io)
+            let usesJFrog = registries.values.contains { value in
+                value["url"]?.stringValue.map { RegistryBackend.identify($0).kind == .jfrog } ?? false
+            }
+            // mirrors.json 이 있는데 SwiftPM 이 거부하는 형태면(읽기 불가·JSON 오류·매핑 문제) 오류로 올린다. 조용히 넘기면
+            // 미러가 적용되지 않아 원격 호스트로 직접 나가는데도 doctor 는 초록으로 끝난다.
+            if !mirrorsReport.isHealthy {
+                items.append(DiagnosticItem(severity: .error, title: "\(prefix)mirrors.json에 문제가 있습니다(\(mirrorsReport.status.rawValue))",
+                    detail: mirrorsReport.issues.isEmpty ? mirrorsPath : mirrorsReport.issues.joined(separator: " / ")))
+            }
+            // 매핑이 하나도 없는 mirrors.json 은 없는 것과 같다 — 원격 호스트로 직접 나갈 여지가 똑같이 남는다.
+            let noMappings = mirrorsReport.status == .missing || (mirrorsReport.status == .ok && mirrorsReport.mappingCount == 0)
+            if usesJFrog, noMappings {
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)외부 호스트 fallback이 남아 있을 수 있습니다",
+                    detail: "JFrog 레지스트리가 설정되었으나 mirrors.json이 없거나 매핑이 비어 있습니다 — 원격 저장소 접근 여부를 확인하세요."))
+            } else if usesJFrog, mirrorsReport.status == .ok {
+                // 매핑이 있다는 것은 «하나 이상 있다»는 뜻일 뿐, 의존성 전체를 덮는다는 뜻이 아니다. doctor 는 의존성 그래프를
+                // 보지 않으므로 «fallback 없음»이라고 말하지 않고, 그것을 판정하는 명령으로 안내한다.
+                items.append(DiagnosticItem(severity: .ok, title: "\(prefix)mirrors.json 매핑 \(mirrorsReport.mappingCount)개",
+                    detail: "해석된 의존성이 전부 미러로 덮이는지는 이 진단이 확인하지 않습니다 — `swiftregistry mirror check`로 확인하세요."))
+            }
+            if let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) {
+                for (index, mapping) in mirrors.mappings.enumerated() {
+                    let host = URLComponents(string: mapping.mirror)?.host ?? (try? RepositoryURL(mapping.mirror))?.host
+                    if let host, PublicSourceHosts.standard.contains(host) {
+                        items.append(DiagnosticItem(severity: .warning, title: "\(prefix)미러 대상이 공개 소스 호스트를 가리킵니다",
+                            detail: "매핑 #\(index + 1) — 외부 호스트 fallback 여부를 확인하세요."))
+                    }
                 }
             }
         }
