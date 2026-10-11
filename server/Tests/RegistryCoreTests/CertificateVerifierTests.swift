@@ -100,6 +100,12 @@ struct CertificateVerifierTests {
         #expect(root.notAfter == chain.root.notValidAfter)
         #expect(root.fingerprint == (try CertificateVerifier.fingerprint(chain.root)))
         #expect(try Certificate(pemEncoded: root.pemEncoded) == chain.root)
+        // DER(SwiftPM 이 받는 형식)로도 만들 수 있고, 같은 인증서면 같은 값이다.
+        var rootSerializer = DER.Serializer()
+        try rootSerializer.serialize(chain.root)
+        #expect(root.derEncoded == rootSerializer.serializedBytes)
+        #expect(try TrustRoot(name: "루트", derEncoded: root.derEncoded) == root)
+        #expect(throws: SigningValidationError.emptyTrustRootName) { try TrustRoot(name: " ", derEncoded: root.derEncoded) }
     }
 
     @Test("지문 대문자·바이트 콜론·앞뒤 공백을 정규화한다")
