@@ -13,12 +13,29 @@ public enum JFrogConfigGenerator {
         public let baseURL: String
         public let authReference: JFrogAuthReference
 
-        /// - Throws: base URL이 연결 모델의 정책(HTTPS·자격증명 금지·사설 호스트 거부)을 어기면 ``JFrogIntegrationError``.
+        /// - Throws: base URL이 연결 모델의 정책(HTTPS·자격증명 금지·사설 호스트 거부)을 어기거나 인증 참조의
+        ///   이름이 비어 있으면 ``JFrogIntegrationError``.
         public init(baseURL: String, authReference: JFrogAuthReference) throws {
             let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             try JFrogIntegration.validateBaseURL(trimmed)
             self.baseURL = JFrogIntegration.normalizeBaseURL(trimmed)
-            self.authReference = authReference
+            self.authReference = try Self.normalized(authReference)
+        }
+
+        /// 저장 경로(``JFrogIntegration``의 init)와 같은 불변식을 직접 생성 경로에도 적용한다: 이름을 trim하고,
+        /// 비어 있으면 거부한다. 그러지 않으면 찾을 수 없는 자격증명을 가리키는 연결이 만들어지고
+        /// ``JFrogConfigGenerator/credentialHint(for:)``가 이름 없는 안내를 낸다.
+        private static func normalized(_ reference: JFrogAuthReference) throws -> JFrogAuthReference {
+            func name(_ raw: String) throws -> String {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                try JFrogIntegration.validateAuthReferenceValue(trimmed)
+                return trimmed
+            }
+            switch reference {
+            case .environmentVariable(let raw): return .environmentVariable(try name(raw))
+            case .keychainReference(let raw): return .keychainReference(try name(raw))
+            case .serverSecretID(let raw): return .serverSecretID(try name(raw))
+            }
         }
 
         /// 저장된 연결에서 만든다. 인증 참조 종류를 해석할 수 없으면 ``JFrogIntegrationError/emptyAuthReference``.
@@ -51,10 +68,11 @@ public enum JFrogConfigGenerator {
         } else {
             for scope in scopes { try config.setRegistry(scope: scope, url: connection.baseURL) }
         }
-        guard let host = URL(string: connection.baseURL)?.host else {
-            throw ConfigurationError.invalidRegistryURL(connection.baseURL)
-        }
-        try config.setAuthentication(host: host)
+        // 인증 키는 SwiftPM이 조회하는 키(소문자 host + URL에 명시된 포트)와 같아야 한다. host만 쓰면
+        // `https://acme.jfrog.io:8443/...`의 토큰 선언이 `acme.jfrog.io` 아래에 적혀 조회되지 않는다.
+        let authKey = SwiftPMRegistryAuth.authKey(fromRegistry: connection.baseURL)
+        guard !authKey.isEmpty else { throw ConfigurationError.invalidRegistryURL(connection.baseURL) }
+        try config.setAuthentication(host: authKey)
         return config
     }
 

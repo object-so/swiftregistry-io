@@ -83,6 +83,30 @@ struct JFrogConfigGeneratorTests {
         #expect(try JFrogConfigGenerator.credentialHint(for: connection(.serverSecretID("sec-1"))).contains("sec-1"))
     }
 
+    @Test("URL에 포트가 명시되면 인증 키에도 포트가 들어간다(SwiftPM 조회 키와 일치)")
+    func authenticationKeyKeepsExplicitPort() throws {
+        let url = "https://Acme.jfrog.io:8443/artifactory/api/swift/swift-virtual"
+        let connection = try JFrogConfigGenerator.Connection(baseURL: url, authReference: .environmentVariable("T"))
+        let config = try JFrogConfigGenerator.registries(for: connection)
+        let key = SwiftPMRegistryAuth.authKey(fromRegistry: url)
+        #expect(key == "acme.jfrog.io:8443")
+        #expect(config.hasAuthentication(host: key))
+        #expect(!config.hasAuthentication(host: "acme.jfrog.io"))
+    }
+
+    @Test("인증 참조의 이름이 비었거나 공백뿐이면 거부하고, 앞뒤 공백은 정리한다")
+    func rejectsEmptyAuthReference() throws {
+        for reference in [JFrogAuthReference.environmentVariable(""), .keychainReference("   "),
+                          .serverSecretID("\n\t")] {
+            #expect(throws: JFrogIntegrationError.emptyAuthReference) {
+                _ = try JFrogConfigGenerator.Connection(baseURL: Self.baseURL, authReference: reference)
+            }
+        }
+        let trimmed = try JFrogConfigGenerator.Connection(baseURL: Self.baseURL,
+                                                          authReference: .environmentVariable("  JFROG_TOKEN "))
+        #expect(trimmed.authReference == .environmentVariable("JFROG_TOKEN"))
+    }
+
     @Test("자격증명이 든 URL·HTTP·사설 호스트는 연결 단계에서 거부한다")
     func rejectsUnsafeBaseURL() {
         for url in ["https://user:pw@acme.jfrog.io/artifactory/api/swift/k",
