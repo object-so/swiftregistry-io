@@ -51,8 +51,12 @@ struct JFrogGenerateConfig: ParsableCommand {
 struct JFrogTestAuth: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "test-auth", abstract: "JFrog 도달 가능성과 토큰 인증을 점검한다.",
         discussion: """
-        종료 코드: 0 = 도달 가능(토큰을 주지 않았을 때), 1 = 실패(차단·연결 불가·토큰 거부 등),         2 = 도달 가능하고 토큰이 거부되지 않았지만 **토큰이 유효한지는 확인하지 못함**.
-        이 점검은 토큰의 거부(401)만 확정할 수 있다. 엔드포인트가 익명 접근을 허용하거나 Authorization 을 무시하면         틀린 토큰에도 2xx 가 오므로, 2xx 를 «토큰이 통했다»로 보고하지 않는다.
+        토큰 없이(--token-env 생략): 0 = 도달 가능(엔드포인트가 HTTP 로 응답함 — 비공개 저장소의 401·403 포함), \
+        1 = 차단되었거나 연결할 수 없음.
+        토큰과 함께: 0 = 토큰의 유효성까지 확인됨, 1 = 실패(차단·연결 불가·토큰 거부·2xx 가 아닌 응답), \
+        2 = 2xx 이고 토큰이 거부되지 않았지만 **토큰이 유효한지는 확인하지 못함**.
+        이 점검은 토큰의 거부(401)만 확정할 수 있다. 엔드포인트가 익명 접근을 허용하거나 Authorization 을 무시하면 \
+        틀린 토큰에도 2xx 가 오므로, 2xx 를 «토큰이 통했다»로 보고하지 않는다.
         """)
 
     /// 도달은 가능하지만 준 토큰의 유효성을 확인하지 못했을 때의 종료 코드(성공 0·실패 1과 구별).
@@ -84,9 +88,17 @@ struct JFrogTestAuth: AsyncParsableCommand {
         }
         let result = await check(connection.baseURL, token)
         output(result.status.rawValue)
+        guard token != nil else {
+            // 토큰 없는 점검이 묻는 것은 «도달할 수 있는가»다. 비공개 저장소는 익명 요청에 401·403 으로 답하는데,
+            // 그것은 엔드포인트가 살아 있다는 뜻이다. HTTP 응답을 받았으면 성공이고, 차단·연결 불가만 실패다.
+            switch result.status {
+            case .ok, .unauthorized, .forbidden, .unexpected: return
+            case .blocked, .unreachable: throw ExitCode.failure
+            }
+        }
         if result.status != .ok { throw ExitCode.failure }
         // 토큰을 줬는데 «통했다»는 증거가 없으면 성공으로 끝내지 않는다 — 스크립트가 0 을 «토큰 유효»로 읽는다.
-        if token != nil, result.authenticated != true {
+        if result.authenticated != true {
             output("토큰은 거부되지 않았지만 유효한지는 확인하지 못했습니다(이 엔드포인트의 응답만으로는 구별할 수 없습니다).")
             throw Self.inconclusive
         }

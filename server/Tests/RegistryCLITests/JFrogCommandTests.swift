@@ -93,6 +93,21 @@ final class JFrogCommandTests: XCTestCase {
         try await noToken.execute(environment: ["TEST_TOKEN": secret], check: { _, token in
             XCTAssertNil(token); return JFrogAuthResult.classify(statusCode: 204, hasToken: false)
         }, output: { XCTAssertEqual($0, "ok") })
+        // 토큰 없는 점검: HTTP 응답을 받았으면(비공개 저장소의 401·403 포함) 도달 가능 — 0 으로 끝난다.
+        for (code, expected, succeeds) in [(401, "unauthorized", true), (403, "forbidden", true), (500, "unexpected", true),
+                                           (-1, "unreachable", false)] {
+            var lines: [String] = []
+            do {
+                try await noToken.execute(environment: [:], check: { _, _ in
+                    JFrogAuthResult.classify(statusCode: code == -1 ? nil : code, hasToken: false)
+                }, output: { lines.append($0) })
+                XCTAssertTrue(succeeds, expected)
+            } catch {
+                XCTAssertFalse(succeeds, expected)
+                XCTAssertEqual((error as? ExitCode)?.rawValue, 1)
+            }
+            XCTAssertEqual(lines, [expected])
+        }
         // 점검이 토큰의 유효성을 확인해 준 경우에만 토큰을 준 실행이 0 으로 끝난다.
         let verified = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
         var verifiedLines: [String] = []
