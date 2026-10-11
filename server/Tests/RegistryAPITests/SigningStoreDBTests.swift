@@ -39,7 +39,7 @@ final class SigningStoreDBTests: XCTestCase {
             let chain = try SigningTestCertificates.chain()
             let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
             let input = SigningCertificateInput(pem: chain.first, kind: "publisherSignature")
-            let first = try await store.createCertificate(org: org, caller: owner, input: input)
+            let first = try await store.createCertificate(org: org, caller: owner, input: input).response
             let listed = try await store.certificates(org: org, caller: member, id: nil)
             XCTAssertEqual(listed.map(\.id), [first.id])
             await XCTAssertThrowsErrorAsync(try await store.createCertificate(org: org, caller: owner, input: input)) { error in
@@ -91,9 +91,9 @@ final class SigningStoreDBTests: XCTestCase {
         try await withDB { app, org, other, owner, _ in
             let chain = try SigningTestCertificates.chain()
             let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
-            let first = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature"))
+            let first = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature")).response
             _ = try await store.updateCertificate(org: org, caller: owner, id: first.id, status: "revoked")
-            let second = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.second, kind: "registryAttestation"))
+            let second = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.second, kind: "registryAttestation")).response
             XCTAssertNotEqual(first.fingerprint, second.fingerprint)
             XCTAssertEqual(first.publicKeyFingerprint, second.publicKeyFingerprint)
             XCTAssertEqual(second.decision, "revoked")
@@ -101,7 +101,7 @@ final class SigningStoreDBTests: XCTestCase {
             let values = try await store.certificates(org: org, caller: owner, id: nil)
             XCTAssertEqual(values.map(\.status), ["blocked", "blocked"])
             XCTAssertEqual(values.map(\.decision), ["blocked", "blocked"])
-            let isolated = try await store.createCertificate(org: other, caller: owner, input: .init(pem: chain.second, kind: "publisherSignature"))
+            let isolated = try await store.createCertificate(org: other, caller: owner, input: .init(pem: chain.second, kind: "publisherSignature")).response
             XCTAssertEqual(isolated.status, "active"); XCTAssertEqual(isolated.decision, "invalidChain")
         }
     }
@@ -110,7 +110,7 @@ final class SigningStoreDBTests: XCTestCase {
         try await withDB { app, org, _, owner, _ in
             let chain = try SigningTestCertificates.chain()
             let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
-            let signer = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature"))
+            let signer = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature")).response
             let root = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "루트", pem: chain.root.pemEncoded, der: nil))
             let sql = app.db as! any SQLDatabase
             for column in ["fingerprint", "public_key_fingerprint"] {

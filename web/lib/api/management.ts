@@ -572,17 +572,21 @@ export interface components {
             /** @enum {string} */
             status: "active" | "revoked" | "blocked";
         };
+        /** @description 인증서는 PEM 또는 base64 DER 중 **하나만** 준다(둘 다 주거나 둘 다 없으면 422). */
         SigningTrustRootInput: {
-            /** @description 공백만인 이름·제어문자 거부. 앞뒤 공백 제거. */
+            /** @description 공백만인 이름·제어문자·줄 구분자 거부. 앞뒤 공백 제거. */
             name: string;
             /** @description UTF-8 65536바이트 이내 PEM CA 인증서. */
-            pem?: string;
+            pem: string;
+        } | {
+            /** @description 공백만인 이름·제어문자·줄 구분자 거부. 앞뒤 공백 제거. */
+            name: string;
             /**
              * Format: byte
              * @description base64 DER CA 인증서.
              */
-            der?: string;
-        } & (unknown | unknown);
+            der: string;
+        };
         SigningDiagnostic: {
             /** @enum {string} */
             severity: "OK" | "경고" | "오류";

@@ -6,18 +6,25 @@ struct FluentSigningStore: SigningManaging {
     let database: any Database
     var validation = SigningValidation()
 
-    func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateResponse {
+    func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> (response: SigningCertificateResponse, replaced: Bool) {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, write: true)
             let (certificates, roots) = try await Self.material(tx, org: org)
             let (signer, result) = try await validation.verify(pem: input.pem, kind: input.kind, certificates: certificates, roots: roots)
+            if let existing = certificates.first(where: { $0.fingerprint == signer.fingerprint }) {
+                // 같은 서명자: 묶음(중간 인증서)만 바꾼다. 종류를 바꾸거나 같은 묶음을 다시 올리는 것은 충돌이다.
+                guard existing.kind == input.kind, existing.pem != input.pem else { throw SigningStoreError.conflict }
+                existing.pem = input.pem
+                try await existing.update(on: tx)
+                return (try SigningCertificateResponse(existing, signer: signer, result: result), true)
+            }
             let model = SigningCertificateRecord(organizationID: org, signer: signer, pem: input.pem)
             do { try await model.create(on: tx) }
             catch {
                 if FluentTokenStore.isUniqueViolation(error) { throw SigningStoreError.conflict }
                 throw error
             }
-            return try SigningCertificateResponse(model, signer: signer, result: result)
+            return (try SigningCertificateResponse(model, signer: signer, result: result), false)
         }
     }
 
@@ -42,8 +49,12 @@ struct FluentSigningStore: SigningManaging {
             guard SigningCertificateStatus(rawValue: status) != nil else { throw SigningStoreError.invalidInput }
             let (certificates, roots) = try await Self.material(tx, org: org)
             guard let model = certificates.first(where: { $0.id == id }) else { throw SigningStoreError.notFound }
-            model.status = status
-            try await model.update(on: tx)
+            // 상태는 키 단위다: 같은 키의 모든 행을 함께 바꾼다. 한 행만 바꾸면 다른 행에 남은 제한이 조회에서 계속
+            // 이기므로 `active` 로 되돌릴 수 없고, 어느 행이 제한을 쥐고 있는지도 알 수 없다.
+            for sibling in certificates where sibling.publicKeyFingerprint == model.publicKeyFingerprint {
+                sibling.status = status
+                try await sibling.update(on: tx)
+            }
             let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, certificates: certificates, roots: roots)
             return try SigningCertificateResponse(model, signer: signer, result: result)
         }

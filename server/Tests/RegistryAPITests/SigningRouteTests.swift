@@ -21,13 +21,17 @@ final class SigningRouteTests: XCTestCase {
             let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, certificates: records, roots: roots)
             return try SigningCertificateResponse(model, signer: signer, result: result)
         }
-        func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateResponse {
+        func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> (response: SigningCertificateResponse, replaced: Bool) {
             try authorize(org, caller, write: true)
             let (signer, _) = try await validation.verify(pem: input.pem, kind: input.kind, certificates: records, roots: roots)
-            guard !records.contains(where: { $0.fingerprint == signer.fingerprint }) else { throw SigningStoreError.conflict }
+            if let existing = records.first(where: { $0.fingerprint == signer.fingerprint }) {
+                guard existing.kind == input.kind, existing.pem != input.pem else { throw SigningStoreError.conflict }
+                existing.pem = input.pem
+                return (try await response(existing), true)
+            }
             let model = SigningCertificateRecord(organizationID: org, signer: signer, pem: input.pem)
             model.id = UUID(); records.append(model)
-            return try await response(model)
+            return (try await response(model), false)
         }
         func certificates(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateResponse] {
             try authorize(org, caller)
@@ -41,7 +45,7 @@ final class SigningRouteTests: XCTestCase {
             try authorize(org, caller, write: true)
             guard SigningCertificateStatus(rawValue: status) != nil else { throw SigningStoreError.invalidInput }
             guard let model = records.first(where: { $0.id == id }) else { throw SigningStoreError.notFound }
-            model.status = status
+            for sibling in records where sibling.publicKeyFingerprint == model.publicKeyFingerprint { sibling.status = status }
             return try await response(model)
         }
         func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse {
@@ -129,8 +133,16 @@ final class SigningRouteTests: XCTestCase {
                 let result = try res.content.decode(SigningCertificateResponse.self)
                 XCTAssertEqual(result.status, "blocked"); XCTAssertEqual(result.decision, "blocked")
             })
+            // 상태는 키 단위로 바뀐다: 한 행을 active 로 되돌리면 같은 키의 다른 행도 함께 풀린다.
+            try await self.patch(app, id: first, status: "active", expected: "invalidChain")
+            try await app.test(.GET, Self.root + "/certificates/\(second)", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).status, "active")
+            })
             let events = await audit.all()
-            XCTAssertEqual(events.map(\.action), ["signing.certificate.created", "signing.certificate.status_changed", "signing.certificate.created", "signing.certificate.status_changed"])
+            XCTAssertEqual(events.map(\.action), ["signing.certificate.created", "signing.certificate.status_changed", "signing.certificate.created",
+                                                   "signing.certificate.status_changed", "signing.certificate.status_changed"])
+            // 감사 기록에 바뀐 상태가 남는다.
+            XCTAssertEqual(events.map(\.detail), [nil, "revoked", nil, "blocked", "active"])
             XCTAssertFalse(String(describing: events).contains("BEGIN CERTIFICATE"))
         }
     }
@@ -180,12 +192,28 @@ final class SigningRouteTests: XCTestCase {
     func testIntermediateBundleReachesTrustRoot() async throws {
         let chain = try SigningTestCertificates.chain()
         let bundled = chain.bundled
-        try await withApp { app, _ in
+        try await withApp { app, audit in
             try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
                 Self.session(&req); try req.content.encode(SigningTrustRootInput(name: "루트", pem: chain.root.pemEncoded, der: nil))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
             // 중간 인증서 없이 올리면 체인이 닿지 않는다.
-            _ = try await self.upload(app, pem: bundled.leafOnly, expected: "invalidChain")
+            let id = try await self.upload(app, pem: bundled.leafOnly, expected: "invalidChain")
+            // 같은 서명자를 중간 인증서와 함께 다시 올리면 저장된 묶음이 바뀐다(새 행이 아니다).
+            for expected in [HTTPResponseStatus.ok, .conflict] {
+                try await app.test(.POST, Self.root + "/certificates", beforeRequest: { req in
+                    Self.session(&req); try req.content.encode(SigningCertificateInput(pem: bundled.withIntermediate, kind: "publisherSignature"))
+                }, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, expected)
+                    guard expected == .ok else { return }
+                    let result = try res.content.decode(SigningCertificateResponse.self)
+                    XCTAssertEqual(result.id, id); XCTAssertEqual(result.decision, "valid"); XCTAssertEqual(result.pem, bundled.withIntermediate)
+                })
+            }
+            try await app.test(.GET, Self.root + "/certificates", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(try res.content.decode([SigningCertificateResponse].self).count, 1)
+            })
+            let actions = await audit.all().map(\.action)
+            XCTAssertEqual(actions, ["signing.trust_root.created", "signing.certificate.created", "signing.certificate.bundle_replaced"])
         }
         try await withApp { app, _ in
             try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
@@ -215,7 +243,10 @@ final class SigningRouteTests: XCTestCase {
                           .init(name: "루트", pem: nil, der: nil), .init(name: "루트", pem: nil, der: "invalid"),
                           .init(name: " ", pem: chain.root.pemEncoded, der: nil),
                           .init(name: String(repeating: "a", count: 101), pem: chain.root.pemEncoded, der: nil),
-                          .init(name: "bad\nname", pem: chain.root.pemEncoded, der: nil)] {
+                          .init(name: "bad\nname", pem: chain.root.pemEncoded, der: nil),
+                          // C0 밖의 줄 구분자도 거부한다(감사 기록에 줄을 주입하지 못하게).
+                          .init(name: "bad\u{2028}name", pem: chain.root.pemEncoded, der: nil),
+                          .init(name: "bad\u{0085}name", pem: chain.root.pemEncoded, der: nil)] {
                 try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in
                     Self.session(&req); try req.content.encode(input)
                 }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })

@@ -18,9 +18,10 @@ struct SigningController: RouteCollection {
 
     func createCertificate(_ req: Request) async throws -> Response {
         try await perform(req) { store, org, caller in
-            let result = try await store.createCertificate(org: org, caller: caller, input: Self.decode(SigningCertificateInput.self, req))
-            await Self.audit(req, org: org, action: "signing.certificate.created", fingerprint: result.fingerprint)
-            return try Self.response(result, status: .created)
+            let (result, replaced) = try await store.createCertificate(org: org, caller: caller, input: Self.decode(SigningCertificateInput.self, req))
+            await Self.audit(req, org: org, action: replaced ? "signing.certificate.bundle_replaced" : "signing.certificate.created",
+                             fingerprint: result.fingerprint)
+            return try Self.response(result, status: replaced ? .ok : .created)
         }
     }
     func listCertificates(_ req: Request) async throws -> Response {
@@ -39,14 +40,15 @@ struct SigningController: RouteCollection {
         try await perform(req) { store, org, caller in
             let input = try Self.decode(SigningCertificatePatch.self, req, maxBytes: 1024)
             let result = try await store.updateCertificate(org: org, caller: caller, id: OrgController.uuidParam(req, "certificateId"), status: input.status)
-            await Self.audit(req, org: org, action: "signing.certificate.status_changed", fingerprint: result.fingerprint)
+            // 감사 기록은 불변이다 — 어떤 상태로 바뀌었는지를 남기지 않으면 이력을 재구성할 수 없다.
+            await Self.audit(req, org: org, action: "signing.certificate.status_changed", fingerprint: result.fingerprint, detail: result.status)
             return try Self.response(result)
         }
     }
     func createTrustRoot(_ req: Request) async throws -> Response {
         try await perform(req) { store, org, caller in
             let result = try await store.createTrustRoot(org: org, caller: caller, input: Self.decode(SigningTrustRootInput.self, req))
-            await Self.audit(req, org: org, action: "signing.trust_root.created", fingerprint: result.fingerprint, name: result.name)
+            await Self.audit(req, org: org, action: "signing.trust_root.created", fingerprint: result.fingerprint, detail: result.name)
             return try Self.response(result, status: .created)
         }
     }
@@ -65,7 +67,7 @@ struct SigningController: RouteCollection {
     func deleteTrustRoot(_ req: Request) async throws -> Response {
         try await perform(req) { store, org, caller in
             let result = try await store.deleteTrustRoot(org: org, caller: caller, id: OrgController.uuidParam(req, "trustRootId"))
-            await Self.audit(req, org: org, action: "signing.trust_root.deleted", fingerprint: result.fingerprint, name: result.name)
+            await Self.audit(req, org: org, action: "signing.trust_root.deleted", fingerprint: result.fingerprint, detail: result.name)
             return Response(status: .noContent)
         }
     }
@@ -108,9 +110,9 @@ struct SigningController: RouteCollection {
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
     }
-    private static func audit(_ req: Request, org: UUID, action: String, fingerprint: String, name: String? = nil) async {
+    private static func audit(_ req: Request, org: UUID, action: String, fingerprint: String, detail: String? = nil) async {
         guard let actor = try? OrgController.actor(req) else { return }
-        await req.audit(action: action, subject: fingerprint, detail: name,
+        await req.audit(action: action, subject: fingerprint, detail: detail,
                         organizationID: org, organizationLabel: OrgController.orgLabel(actor, org),
                         actorUserID: actor.userID, actorLabel: actor.email)
     }

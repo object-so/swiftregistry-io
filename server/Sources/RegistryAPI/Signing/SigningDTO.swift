@@ -29,8 +29,10 @@ struct SigningTrustRootInput: Content {
     }
 
     func root() throws -> TrustRoot {
+        // 이름은 감사 기록의 detail 로 들어간다 — C0·DEL 뿐 아니라 U+0085·U+2028·U+2029 같은 줄 구분자도 막는다
+        // (토큰 이름과 같은 기준).
         guard name.unicodeScalars.count <= 100,
-              !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }),
+              name.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil,
               (pem == nil) != (der == nil) else { throw SigningStoreError.invalidInput }
         do {
             if let pem {
