@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Swift Registry — 온프레미스 프로덕션 백업 (#116).
+#
+# PostgreSQL 논리 덤프와 MinIO 아티팩트 버킷을 **호스트 밖의 S3 버킷**으로 보낸다.
+# 하루 한 번 systemd 사용자 타이머가 부른다(infra/systemd/). 손으로 불러도 된다.
+#
+# 사용:
+#   ./scripts/backup-prod.sh            # 백업 한 번
+#
+# 설정 파일(BACKUP_ENV_FILE, 기본 ~/.config/swiftregistry/backup.env — **0600, 저장소 밖**):
+#   BACKUP_S3_BUCKET=...                # 백업을 받을 버킷
+#   BACKUP_S3_ENDPOINT=https://s3.ap-northeast-2.amazonaws.com
+#   BACKUP_ACCESS_KEY_ID=...            # 그 버킷에 쓰기만 하는 전용 자격증명
+#   BACKUP_SECRET_ACCESS_KEY=...
+# `KEY=VALUE` 만 적는다(따옴표·공백·주석 없이). 이 파일은 컨테이너의 `sh` 가 그대로 읽는다.
+#
+# 🔴 **순서가 일관성을 만든다: 덤프를 먼저 뜨고, 객체를 그 뒤에 복사한다.** 발행 경로는 객체를 먼저
+# 쓰고 DB 행을 나중에 커밋한다. 그래서 덤프에 있는 행이 가리키는 객체는 덤프 시점에 이미 저장소에
+# 있고, 그 뒤에 도는 복사가 그것을 가져간다. 순서를 뒤집으면 덤프가 백업에 없는 객체를 가리킬 수 있다.
+# 덤프보다 객체가 많은 것은 해가 없다(참조되지 않는 객체). 아티팩트는 불변이라 복사 도중 바뀌지 않는다.
+#
+# 🔴 **시크릿은 이 스크립트의 변수·인자·환경에 싣지 않는다.** MinIO 자격증명은 api 컨테이너가 쓰는
+# 시크릿 파일을 그대로 읽기 전용으로 마운트하고, S3 자격증명은 설정 파일을 읽기 전용으로 마운트한다.
+# 컨테이너 안에서는 셸 내장 명령(`printf`)으로 `mc` 의 표준 입력에 넣는다 — 프로세스 인자에 남지 않는다.
+#
+# 🔴 **조용히 실패하지 않는다.** 어느 단계든 실패하면 0 이 아닌 코드로 끝나고, 성공 표지
+# (`last-success.json`)는 **모든 단계가 끝난 뒤에만** 쓴다. 호스트 밖 감시는 이 표지의 나이를 본다.
+
+set -euo pipefail
+
+die() { printf '\033[31mERROR\033[0m %s\n' "$1" >&2; exit 1; }
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1"; }
+
+PROJECT="${BACKUP_COMPOSE_PROJECT:-swiftregistry-prod}"
+BACKUP_ENV_FILE="${BACKUP_ENV_FILE:-${HOME:?HOME 이 없다}/.config/swiftregistry/backup.env}"
+
+[ -f "$BACKUP_ENV_FILE" ] || die "백업 설정 파일이 없다: $BACKUP_ENV_FILE"
+perm="$(stat -c '%a' "$BACKUP_ENV_FILE" 2>/dev/null || stat -f '%Lp' "$BACKUP_ENV_FILE" 2>/dev/null || echo "?")"
+case "$perm" in
+	600 | 400) ;;
+	*) die "$BACKUP_ENV_FILE 권한이 $perm 이다. 0600 이어야 한다" ;;
+esac
+# 컨테이너의 sh 가 이 파일을 실행(source)하므로, 대입문이 아닌 줄이 있으면 거부한다.
+if grep -Evq '^[A-Z_][A-Z0-9_]*=[A-Za-z0-9._:/+=-]*$' "$BACKUP_ENV_FILE"; then
+	die "$BACKUP_ENV_FILE 에 KEY=VALUE 가 아닌 줄이 있다(따옴표·공백·주석·빈 줄 없이 적을 것)"
+fi
+for k in BACKUP_S3_BUCKET BACKUP_S3_ENDPOINT BACKUP_ACCESS_KEY_ID BACKUP_SECRET_ACCESS_KEY; do
+	grep -q "^$k=." "$BACKUP_ENV_FILE" || die "$BACKUP_ENV_FILE 에 $k 가 없다"
+done
+
+container() {
+	_c="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1")"
+	[ -n "$_c" ] || die "실행 중인 $1 컨테이너가 없다(프로젝트 $PROJECT)"
+	[ "$(printf '%s\n' "$_c" | wc -l | tr -d ' ')" = 1 ] || die "$1 컨테이너가 둘 이상이다"
+	printf '%s' "$_c"
+}
+pg="$(container postgres)"
+api="$(container api)"
+minio="$(container minio)"
+
+# api 컨테이너가 쓰는 시크릿 파일의 호스트 경로와, 스택의 네트워크·이미지를 실행 중인 컨테이너에서 읽는다.
+secret_source() {
+	_p="$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"/run/secrets/$1\"}}{{.Source}}{{end}}{{end}}" "$api")"
+	[ -n "$_p" ] || die "api 컨테이너에 /run/secrets/$1 마운트가 없다"
+	printf '%s' "$_p"
+}
+key_id_file="$(secret_source s3_access_key_id)"
+secret_key_file="$(secret_source s3_secret_access_key)"
+network="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$minio" | awk '{print $1}')"
+[ -n "$network" ] || die "minio 컨테이너의 네트워크를 찾지 못했다"
+bucket="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$api" | sed -n 's/^S3_BUCKET_ARTIFACTS=//p')"
+[ -n "$bucket" ] || die "api 컨테이너에서 아티팩트 버킷 이름을 찾지 못했다"
+# mc 이미지는 스택이 이미 쓰는 것을 쓴다(새 이미지를 끌어오지 않는다).
+mc_image="${BACKUP_MC_IMAGE:-$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=minio-init" --format '{{.Image}}' | head -1)}"
+[ -n "$mc_image" ] || die "mc 이미지를 찾지 못했다(minio-init 컨테이너가 없다). BACKUP_MC_IMAGE 로 지정할 것"
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+chmod 0700 "$work"
+
+# ── 1) 덤프 ──────────────────────────────────────────────────────────────────
+# 컨테이너 안에서 로컬 소켓으로 접속한다(비밀번호가 필요 없다). 사용자·DB 이름은 컨테이너 환경에서 읽는다.
+log "PostgreSQL 덤프"
+docker exec "$pg" sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$work/db.dump" \
+	|| die "pg_dump 실패"
+dump_bytes="$(wc -c < "$work/db.dump" | tr -d ' ')"
+[ "$dump_bytes" -gt 0 ] || die "덤프 크기가 0 이다"
+# 읽을 수 있는 덤프인지 확인한다(잘린 파일은 여기서 걸린다).
+docker exec -i "$pg" pg_restore --list < "$work/db.dump" > "$work/db.list" || die "덤프를 읽을 수 없다(pg_restore --list 실패)"
+grep -q 'TABLE DATA' "$work/db.list" || die "덤프에 테이블 데이터가 없다"
+chmod 0444 "$work/db.dump"
+
+# ── 2) 업로드와 복사 ─────────────────────────────────────────────────────────
+log "S3 로 업로드(덤프 ${dump_bytes} bytes, 아티팩트 버킷 ${bucket})"
+docker run --rm -i --network "$network" --entrypoint /bin/sh \
+	-e STAMP="$stamp" -e DUMP_BYTES="$dump_bytes" -e SRC_BUCKET="$bucket" \
+	-v "$BACKUP_ENV_FILE:/run/backup.env:ro" \
+	-v "$key_id_file:/run/src_key_id:ro" \
+	-v "$secret_key_file:/run/src_secret_key:ro" \
+	-v "$work/db.dump:/run/db.dump:ro" \
+	"$mc_image" -euc '
+		. /run/backup.env
+		export MC_CONFIG_DIR=/tmp/mc
+		printf "%s\n%s\n" "$(cat /run/src_key_id)" "$(cat /run/src_secret_key)" \
+			| mc alias set src http://minio:9000 >/dev/null
+		printf "%s\n%s\n" "$BACKUP_ACCESS_KEY_ID" "$BACKUP_SECRET_ACCESS_KEY" \
+			| mc alias set dst "$BACKUP_S3_ENDPOINT" >/dev/null
+		dst="dst/$BACKUP_S3_BUCKET"
+		mc cp --quiet /run/db.dump "$dst/db/$STAMP.dump"
+		# 지우지 않는 복사다(--remove 없음). 원본에서 사라진 객체가 있어도 백업에서는 남는다.
+		mc mirror --quiet "src/$SRC_BUCKET" "$dst/artifacts"
+		# 복사 뒤에 원본에만 있는 객체가 남았는지 확인한다. `mc diff` 는 차이마다 한 줄을 내고,
+		# 백업에만 있는 것(이전 실행이 복사한 것)은 `>` 로 시작한다 — 그 밖의 줄은 빠진 객체다.
+		missing=0
+		mc diff "src/$SRC_BUCKET" "$dst/artifacts" > /tmp/diff
+		while IFS= read -r line; do
+			case "$line" in ">"*) ;; *) missing=$((missing + 1)); printf "빠진 객체: %s\n" "$line" >&2 ;; esac
+		done < /tmp/diff
+		[ "$missing" -eq 0 ] || { echo "🔴 복사 뒤에도 백업에 없는 객체가 $missing 개 있다" >&2; exit 1; }
+		# 모든 단계가 끝났다 — 성공 표지를 쓴다.
+		printf "{\"finished\":\"%s\",\"dump\":\"db/%s.dump\",\"dump_bytes\":%s}\n" "$STAMP" "$STAMP" "$DUMP_BYTES" \
+			| mc pipe --quiet "$dst/last-success.json"
+	' || die "업로드 또는 복사 실패 — 성공 표지를 쓰지 않았다"
+
+log "백업 완료: db/$stamp.dump"
