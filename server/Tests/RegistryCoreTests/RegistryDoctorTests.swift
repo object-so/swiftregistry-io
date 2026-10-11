@@ -33,6 +33,188 @@ struct RegistryDoctorTests {
         return stub
     }
 
+    @Test("네이티브 doctor의 기존 항목·종료 판정을 유지하고 백엔드를 추가한다")
+    func nativeBackendReport() throws {
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: nil, url: "https://acme.jfrog.io/registry")
+        try config.setAuthentication(host: "acme.jfrog.io")
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.jfrogURLs.isEmpty)
+        #expect(!report.hasError)
+        #expect(!report.hasWarning)
+        #expect(report.items.contains { $0.title == "기본 레지스트리" && $0.detail == "https://acme.jfrog.io" })
+        #expect(report.items.contains { $0.detail?.contains("네이티브 Swift Registry") == true })
+    }
+
+    @Test("대소문자만 다른 인증 키는 «선언됨»으로 보고하지 않는다(SwiftPM 은 소문자 키로 정확히 조회한다)")
+    func authenticationKeyCaseIsNotDeclared() throws {
+        let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"
+        let contents = #"{"version":1,"registries":{"[default]":{"url":"\#(url)"}},"authentication":{"PACKAGES.EXAMPLE.COM":{"type":"token"}}}"#
+        let stub = packageStub(config: contents)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.title.hasSuffix("백엔드") && $0.detail?.contains("인증 선언 누락") == true })
+        #expect(!report.items.contains { $0.detail?.contains("인증 선언됨") == true })
+        // 같은 리포트의 인증 요약과 어긋나지 않는다.
+        #expect(report.items.contains { $0.title.contains("인증이 선언되지") })
+    }
+
+    @Test("mirrors.json 이 있는데 SwiftPM 이 거부하는 형태면 오류로 보고한다")
+    func unhealthyMirrorsFileIsAnError() throws {
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: nil, url: "https://packages.example.com/artifactory/api/swift/swift-virtual")
+        try config.setAuthentication(host: "packages.example.com")
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        let mirrorsPath = "/pkg/.swiftpm/configuration/mirrors.json"
+        for broken in ["{ not json", #"{"version":1,"object":"nope"}"#] {
+            stub.store[mirrorsPath] = broken
+            let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+            #expect(report.hasError, "\(broken)")
+            #expect(report.items.contains { $0.severity == .error && $0.title.contains("mirrors.json") })
+        }
+        // 파일이 없는 것은 오류가 아니다(fallback 경고만).
+        stub.store[mirrorsPath] = nil
+        #expect(!RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub).hasError)
+        // 매핑이 빈 mirrors.json 은 없는 것과 같다 — fallback 경고가 남아야 한다.
+        stub.store[mirrorsPath] = #"{"version":1,"object":[]}"#
+        let empty = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!empty.hasError)
+        #expect(empty.items.contains { $0.severity == .warning && $0.title.contains("fallback") })
+    }
+
+    @Test("미러 진단을 끈 호출도 registries.json 의 나머지 진단(인증 요약)은 그대로 낸다")
+    func registriesDiagnosisContinuesWithoutMirrors() throws {
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: nil, url: "https://packages.example.com/artifactory/api/swift/swift-virtual")
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        stub.store["/pkg/.swiftpm/configuration/mirrors.json"] = "{ not json"
+        var items: [DiagnosticItem] = []
+        var urls: [String] = []
+        RegistryDoctor.diagnoseConfiguration(at: packageConfig, prefix: "", io: stub, into: &items, jfrogURLs: &urls, includeMirrors: false)
+        // 깨진 mirrors.json 은 보지 않지만, 인증이 선언되지 않았다는 진단은 빠지지 않는다.
+        #expect(!items.contains { $0.title.contains("mirrors.json") })
+        #expect(items.contains { $0.title.contains("인증이 선언되지") })
+    }
+
+    @Test("한 디렉터리의 Xcode 산출물을 전부 진단한다(첫 번째 하나만 보지 않는다)")
+    func diagnosesEveryXcodeArtifact() throws {
+        let jfrog = "https://packages.example.com/artifactory/api/swift/swift-virtual"
+        func config(_ url: String) throws -> String {
+            var config = RegistriesConfiguration()
+            try config.setRegistry(scope: nil, url: url)
+            return String(decoding: try config.serialized(), as: UTF8.self)
+        }
+        let first = "/app/A.xcworkspace/xcshareddata/swiftpm/configuration/registries.json"
+        let second = "/app/B.xcworkspace/xcshareddata/swiftpm/configuration/registries.json"
+        let stub = StubFS(dirs: ["/app", "/app/A.xcworkspace", "/app/B.xcworkspace"],
+                          listing: ["/app": ["A.xcworkspace", "B.xcworkspace"]])
+        stub.store[first] = try config("https://registry.example.com")
+        stub.store[second] = try config(jfrog)
+        let report = RegistryDoctor.diagnose(path: "/app", fileSystem: stub, io: stub)
+        // 둘째 워크스페이스의 JFrog 레지스트리가 리포트(와 연결 점검 대상)에 들어온다.
+        #expect(report.jfrogURLs == [jfrog])
+        #expect(report.items.contains { $0.title.hasPrefix("[Xcode(A.xcworkspace)]") })
+        #expect(report.items.contains { $0.title.hasPrefix("[Xcode(B.xcworkspace)]") })
+        // 둘째의 설정이 깨져 있으면 오류로 드러난다.
+        stub.store[second] = "{ not json"
+        #expect(RegistryDoctor.diagnose(path: "/app", fileSystem: stub, io: stub).hasError)
+    }
+
+    @Test("registries.json 이 없어도 깨진 mirrors.json 은 오류로 보고한다")
+    func brokenMirrorsReportedWithoutRegistries() {
+        let stub = packageStub()
+        stub.store["/pkg/.swiftpm/configuration/mirrors.json"] = "{ not json"
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.hasError)
+        #expect(report.items.contains { $0.title.contains("mirrors.json에 문제") })
+    }
+
+    @Test("JFrog 식별은 퍼센트 인코딩된 고정 경로 조각을 같은 경로로 본다")
+    func identifiesPercentEncodedJFrogPath() {
+        #expect(RegistryBackend.identify("https://example.com/%61rtifactory/api/swift/repo").kind == .jfrog)
+        #expect(RegistryBackend.identify("https://example.com/artifactory/api/sw%69ft/repo").kind == .jfrog)
+        #expect(RegistryBackend.identify("https://example.com/other/api/swift/repo").kind == .native)
+    }
+
+    @Test("공개 호스트 판정은 끝의 루트 점을 같은 호스트로 본다")
+    func publicHostIgnoresTrailingDot() {
+        #expect(PublicSourceHosts.standard.contains("github.com."))
+        #expect(PublicSourceHosts.standard.contains("Git.GitHub.com."))
+        #expect(!PublicSourceHosts.standard.contains("example.com."))
+        // 끝에 점을 붙여 설정한 호스트도 같은 정규화로 저장된다.
+        let configured = PublicSourceHosts(hosts: ["GitHub.Example.com."])
+        #expect(configured.contains("github.example.com."))
+        #expect(configured.contains("git.github.example.com"))
+    }
+
+    @Test("워크스페이스 멤버는 감싸는 그룹 기준으로 해석한다 — 중첩 그룹의 프로젝트를 루트의 같은 이름과 혼동하지 않는다")
+    func workspaceMembersFollowGroupNesting() {
+        let stub = StubFS()
+        stub.store["/app/App.xcworkspace/contents.xcworkspacedata"] = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Workspace version = "1.0">
+           <Group location = "group:Sub" name = "Sub">
+              <FileRef location = "group:App.xcodeproj"></FileRef>
+              <Group location = "container:Other">
+                 <FileRef location = "group:Lib.xcodeproj"/>
+              </Group>
+           </Group>
+           <FileRef location = "group:Root.xcodeproj"></FileRef>
+           <FileRef location = "absolute:/abs/Abs.xcodeproj"></FileRef>
+           <FileRef location = "group:README.md"></FileRef>
+        </Workspace>
+        """
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/App.xcworkspace", io: stub)
+            == ["/app/Sub/App.xcodeproj", "/app/Other/Lib.xcodeproj", "/app/Root.xcodeproj", "/abs/Abs.xcodeproj"])
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/Missing.xcworkspace", io: stub) == nil)
+        // Xcode 가 쓰는 형태가 아닌 것이 섞이면 해석하지 않는다(nil = 아무것도 제외하지 않음).
+        func members(_ body: String) -> [String]? {
+            stub.store["/app/X.xcworkspace/contents.xcworkspacedata"] = "<Workspace version = \"1.0\">\(body)</Workspace>"
+            return XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/X.xcworkspace", io: stub)
+        }
+        #expect(members(#"<FileRef location = "group:A.xcodeproj"></FileRef>"#) == ["/app/A.xcodeproj"])
+        #expect(members(#"<!-- <FileRef location = "group:A.xcodeproj"/> -->"#) == nil)
+        #expect(members(#"<![CDATA[<FileRef location = "group:A.xcodeproj"/>]]>"#) == nil)
+        #expect(members(#"<FileRef location = 'group:A.xcodeproj'/>"#) == nil)
+        #expect(members(#"<FileRef location = "group:A&amp;B.xcodeproj"/>"#) == nil)
+        #expect(members(#"<Other><FileRef location = "group:A.xcodeproj"/></Other>"#) == nil)
+        #expect(members(#"<Group location = "group:Sub"><FileRef location = "group:A.xcodeproj"/>"#) == nil)
+        #expect(members(#"</Group><FileRef location = "group:A.xcodeproj"/>"#) == nil)
+        // 루트(Workspace) 밖의 참조, 루트가 둘인 문서, 루트가 없는 문서는 해석하지 않는다.
+        #expect(members(#"</Workspace><FileRef location = "group:A.xcodeproj"/><Workspace>"#) == nil)
+        #expect(members(#"</Workspace><Workspace><FileRef location = "group:A.xcodeproj"/>"#) == nil)
+        stub.store["/app/X.xcworkspace/contents.xcworkspacedata"] = #"<Workspace version = "1.0"></Workspace><FileRef location = "group:A.xcodeproj"/>"#
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/X.xcworkspace", io: stub) == nil)
+        stub.store["/app/X.xcworkspace/contents.xcworkspacedata"] = #"<FileRef location = "group:A.xcodeproj"/>"#
+        #expect(XcodeWorkspaceMembers.projectLocations(workspacePath: "/app/X.xcworkspace", io: stub) == nil)
+    }
+
+    @Test("JFrog 백엔드·인증·fallback 진단")
+    func jfrogBackendReport() throws {
+        let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: "acme", url: url)
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        var report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.jfrogURLs == [url])
+        #expect(report.items.contains { $0.detail?.contains("이름으로 추정") == true })
+        #expect(report.items.contains { $0.title.contains("인증이 선언되지") })
+        #expect(report.items.contains { $0.title.contains("fallback") })
+        #expect(!report.hasError)
+        try config.setAuthentication(host: "packages.example.com")
+        stub.store[packageConfig] = String(decoding: try config.serialized(), as: UTF8.self)
+        let mirrorsPath = "/pkg/.swiftpm/configuration/mirrors.json"
+        stub.store[mirrorsPath] = #"{"version":1,"object":[{"original":"https://github.com/acme/pkg","mirror":"https://internal.example.com/pkg"}]}"#
+        report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(!report.hasWarning)
+        // 매핑이 있어도 «의존성 전체를 덮는다»고 말하지 않고, 그것을 판정하는 명령으로 안내한다.
+        #expect(report.items.contains { $0.title.contains("mirrors.json 매핑 1개") && $0.detail?.contains("mirror check") == true })
+        stub.store[mirrorsPath] = #"{"version":1,"object":[{"original":"https://internal.example.com/pkg","mirror":"git@github.com:acme/pkg.git"}]}"#
+        report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.title.contains("공개 소스 호스트") })
+        #expect(!report.hasError)
+    }
+
     @Test("존재하지 않는 경로는 오류로 진단한다(핵심 Acceptance)")
     func diagnosesBadPath() {
         let report = RegistryDoctor.diagnose(path: "/nope", fileSystem: StubFS(), io: StubFS())

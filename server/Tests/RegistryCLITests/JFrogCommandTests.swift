@@ -23,6 +23,59 @@ final class JFrogCommandTests: XCTestCase {
         return output
     }
 
+    func testDoctorConnectionOptInAndTokenOutput() async throws {
+        let root = try project()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try generate(root)
+        for enabled in [false, true] {
+            let args = ["--path", root.path, "--token-env", "DOCTOR_TOKEN", "--token-host", "ACME.jfrog.io"]
+                + (enabled ? ["--check-connection"] : [])
+            let command = try Doctor.parse(args)
+            var calls = 0
+            var output = ""
+            try await command.execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
+                environment: enabled ? ["DOCTOR_TOKEN": secret] : [:], check: { url, token in
+                    calls += 1
+                    XCTAssertEqual(url, self.baseURL)
+                    XCTAssertEqual(token, self.secret)
+                    return JFrogAuthResult.classify(statusCode: 200, hasToken: token != nil)
+                }, output: { output += $0 + "\n" })
+            XCTAssertEqual(calls, enabled ? 1 : 0)
+            XCTAssertEqual(output.contains("연결·인증 점검: ok"), enabled)
+            // 2xx 는 토큰이 통했다는 증거가 아니다 — 정상이 아니라 경고로 보고하고, 종료는 성공(오류 없음)이다.
+            XCTAssertEqual(output.contains("[경고] JFrog 연결·인증 점검: ok"), enabled)
+            XCTAssertFalse(output.contains(secret))
+            XCTAssertTrue(output.contains("JFrog"))
+        }
+    }
+
+    /// 설정 파일의 URL은 신뢰하지 않는다 — 지정한 호스트가 아니면 토큰 없이 점검하고, 호스트 지정이 없으면 거부한다.
+    func testDoctorNeverSendsTokenToUnconfirmedHost() async throws {
+        let root = try project()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try generate(root)
+        let other = try Doctor.parse(["--path", root.path, "--check-connection", "--token-env", "DOCTOR_TOKEN",
+                                      "--token-host", "other.example.com"])
+        var sent: [String?] = []
+        var output = ""
+        try? await other.execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
+            environment: ["DOCTOR_TOKEN": secret],
+            check: { _, token in sent.append(token); return JFrogAuthResult.classify(statusCode: 401, hasToken: token != nil) },
+            output: { output += $0 + "\n" })
+        XCTAssertEqual(sent, [nil])
+        XCTAssertFalse(output.contains(secret))
+
+        let missing = try Doctor.parse(["--path", root.path, "--check-connection", "--token-env", "DOCTOR_TOKEN"])
+        var calls = 0
+        do {
+            try await missing.execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
+                environment: ["DOCTOR_TOKEN": secret],
+                check: { _, _ in calls += 1; return JFrogAuthResult(status: .ok, authenticated: nil) }, output: { _ in })
+            XCTFail("--token-host 없이 통과하면 안 된다")
+        } catch {}
+        XCTAssertEqual(calls, 0)
+    }
+
     func testJFrogGenerateSnapshotAndDryRun() throws {
         let root = try project()
         defer { try? FileManager.default.removeItem(at: root) }

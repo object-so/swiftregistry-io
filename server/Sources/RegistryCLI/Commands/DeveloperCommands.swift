@@ -1,13 +1,14 @@
 import ArgumentParser
 import Dispatch
 import Foundation
+import RegistryAPI
 import RegistryCore
 
 /// 개발자 CLI 명령(doctor/analyze/resolve-test) — 루트 `swiftregistry`가 하위 명령으로 나열한다(`--help`).
 
 /// `swiftregistry doctor` — 레지스트리 구성·경로의 건강 상태를 진단한다(#61). 잘못된 경로, 누락·손상된 registries.json,
 /// 레지스트리/scope 미설정, 인증 선언 여부를 보고한다(자격증명 값 미노출). 오류가 있으면 종료 코드 1.
-struct Doctor: ParsableCommand {
+struct Doctor: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "doctor",
         abstract: "레지스트리 구성·경로의 건강 상태를 진단한다."
@@ -16,76 +17,43 @@ struct Doctor: ParsableCommand {
     @ArgumentParser.Option(name: [.customLong("path")], help: "진단할 프로젝트 경로(기본: 현재 디렉터리).")
     var path: String = FileManager.default.currentDirectoryPath
 
-    func run() throws {
-        let report = RegistryDoctor.diagnose(
-            path: path, fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO())
+    @Flag(name: .customLong("check-connection"), help: "JFrog 연결·인증을 네트워크 요청으로 점검한다.")
+    var checkConnection = false
+    @ArgumentParser.Option(name: .customLong("token-env"), help: "연결 점검 토큰을 읽을 환경변수 이름.")
+    var tokenEnv: String?
+    @ArgumentParser.Option(name: .customLong("token-host"),
+                           help: "토큰을 보낼 호스트[:포트](--token-env와 함께 필수, 포트 생략 시 443). 호스트와 포트가 모두 일치하는 레지스트리에만 토큰을 싣는다.")
+    var tokenHost: String?
+
+    func run() async throws {
+        try await execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
+                          environment: ProcessInfo.processInfo.environment, check: JFrogConnectionCheck.run, output: { print($0) })
+    }
+
+    func execute(fileSystem: ProjectFileSystem, io: FileSafetyIO, environment: [String: String],
+                 check: (String, String?) async -> JFrogAuthResult, output: (String) -> Void) async throws {
+        var report = RegistryDoctor.diagnose(path: path, fileSystem: fileSystem, io: io)
+        var token: String?
+        // 토큰 옵션은 JFrog 레지스트리가 있는지와 무관하게 먼저 검증한다 — 대상이 없다고 건너뛰면, 점검하라고 준 토큰이
+        // 한 번도 시험되지 않은 채 성공으로 끝난다(대상이 없으면 `checkConnections` 가 오류로 보고한다).
+        if checkConnection, let tokenEnv {
+            // registries.json은 내려받은 저장소가 정할 수 있다 — 거기 적힌 URL 전부에 토큰을 보내면 토큰이 유출된다.
+            // 그래서 토큰을 받을 호스트를 사용자가 명령행에서 직접 지정하게 한다.
+            guard let tokenHost, !tokenHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ValidationError("--token-env에는 --token-host가 필요합니다(토큰을 보낼 호스트를 직접 지정하세요).")
+            }
+            guard let value = environment[tokenEnv], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ValidationError("토큰 환경변수가 비어 있습니다.")
+            }
+            token = value
+        }
+        report = await RegistryDoctor.checkConnections(report: report, enabled: checkConnection, token: token,
+                                                             tokenHost: tokenHost, check: check)
         for item in report.items {
-            print("[\(item.severity.rawValue)] \(item.title)")
-            if let detail = item.detail { print("       \(detail)") }
+            output("[\(item.severity.rawValue)] \(item.title)")
+            if let detail = item.detail { output("       \(detail)") }
         }
-        if report.hasError {
-            throw ExitCode.failure   // 오류 항목이 있으면 비-제로 종료(CI 게이트로 사용 가능)
-        }
-    }
-}
-
-/// 프로젝트 경로의 분석 대상 위치(들)를 탐지한다 — mixed root(Package.swift + Xcode 산출물)면 SwiftPM·Xcode 둘 다.
-/// Package.resolved가 `root/.swiftpm`과 Xcode `xcshareddata/swiftpm` 양쪽에 있을 수 있어 어느 쪽도 놓치지 않는다
-/// (#62 F2). `analyze`(충돌 분석)와 `mirror check`(no-github-required 진단, #76)가 공유한다.
-func resolvedAnalysisLocations(at path: String, fileSystem: ProjectFileSystem,
-                               io: FileSafetyIO) throws -> [(label: String, detection: ProjectDetection)] {
-    let detection = try ProjectDetector.detect(at: path, fileSystem: fileSystem)
-    // Xcode 산출물은 **전수 열거**한다 — 첫 매치 하나만 보면 같은 root의 두 번째 워크스페이스/프로젝트 그래프가
-    // 분석·게이트에서 빠진다(#76 리뷰 R3-2). 산출물이 하나면 기존 라벨("Xcode")을 유지하고, 여럿이면 이름을 붙여
-    // 어느 산출물이 실패했는지 출력에서 구분한다.
-    func xcodeLocations(_ artifacts: [ProjectDetection]) -> [(label: String, detection: ProjectDetection)] {
-        if artifacts.count == 1 { return [("Xcode", artifacts[0])] }
-        return artifacts.map { ("Xcode(\((($0.primaryPath ?? $0.root) as NSString).lastPathComponent))", $0) }
-    }
-    // 워크스페이스가 멤버로 참조하는 프로젝트는 제외한다 — 표준 래퍼 레이아웃(App.xcworkspace + App.xcodeproj)에서
-    // lockfile은 워크스페이스가 소유하므로 멤버 프로젝트에 별도 lockfile을 요구하면 영구 false-fail이 된다(#76 리뷰
-    // R4-1). 비교는 **정규화한 전체 경로**로 한다 — 이름만 비교하면 중첩 멤버(`Sub/App.xcodeproj`)와 이름만 같은
-    // 루트의 독립 프로젝트를 혼동해 독립 그래프가 검사에서 빠진다(R5-2). 멤버십을 읽지 못하면(워크스페이스데이터
-    // 부재 등) 제외하지 않는다 — 더 많이 검사하는 방향이 안전.
-    func excludingWorkspaceMembers(_ artifacts: [ProjectDetection]) -> [ProjectDetection] {
-        func normalize(_ path: String) -> String { URL(fileURLWithPath: path).standardized.path }
-        let memberPaths = Set(artifacts.filter { $0.kind == .xcodeWorkspace }.flatMap { workspace -> [String] in
-            guard let wsPath = workspace.primaryPath,
-                  let members = XcodeWorkspaceMembers.projectLocations(workspacePath: wsPath, io: io) else { return [] }
-            return members.map(normalize)
-        })
-        guard !memberPaths.isEmpty else { return artifacts }
-        return artifacts.filter {
-            $0.kind != .xcodeProjectOnly || !memberPaths.contains(normalize($0.primaryPath ?? $0.root))
-        }
-    }
-    if detection.kind == .swiftPackage {
-        return [("SwiftPM", detection)]
-            + xcodeLocations(excludingWorkspaceMembers(ProjectDetector.findXcodeArtifacts(at: detection.root, fileSystem: fileSystem)))
-    }
-    let artifacts = excludingWorkspaceMembers(ProjectDetector.findXcodeArtifacts(at: path, fileSystem: fileSystem))
-    guard !artifacts.isEmpty else { return [("Xcode", detection)] }   // .unknown 등 — 기존 fail-closed 경로 유지.
-    return xcodeLocations(artifacts)
-}
-
-/// 워크스페이스 `contents.xcworkspacedata`의 FileRef에서 참조된 `.xcodeproj` 위치를 추출한다. 반환 경로는
-/// `group:`/`container:` 상대 참조를 워크스페이스 **부모 디렉터리** 기준으로 해석한 것(`absolute:`는 그대로).
-/// 워크스페이스데이터를 읽지 못하면 nil — 호출부가 fail-closed(멤버십 불명 = 제외/면제하지 않음)로 판단한다.
-/// ponytail: 텍스트 정규식 추출 — group 중첩 상대경로가 부모 기준 해석과 어긋나면 "못 읽는 멤버"로 fail-closed된다.
-/// 정밀 해석이 필요해지면 XML 파서로 업그레이드.
-enum XcodeWorkspaceMembers {
-    static func projectLocations(workspacePath: String, io: FileSafetyIO) -> [String]? {
-        let dataPath = (workspacePath as NSString).appendingPathComponent("contents.xcworkspacedata")
-        guard let xml = io.readIfExists(dataPath),
-              let regex = try? NSRegularExpression(pattern: #"location\s*=\s*"([^"]*)""#) else { return nil }
-        let parent = (workspacePath as NSString).deletingLastPathComponent
-        return regex.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)).compactMap { match in
-            guard let range = Range(match.range(at: 1), in: xml) else { return nil }
-            var location = String(xml[range])
-            if let colon = location.firstIndex(of: ":") { location = String(location[location.index(after: colon)...]) }
-            guard !location.isEmpty, location.hasSuffix(".xcodeproj") else { return nil }
-            return location.hasPrefix("/") ? location : (parent as NSString).appendingPathComponent(location)
-        }
+        if report.hasError { throw ExitCode.failure }
     }
 }
 

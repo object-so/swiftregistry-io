@@ -27,7 +27,11 @@ public struct DiagnosticItem: Equatable, Sendable {
 /// 진단 결과 묶음. 종료 코드는 ``hasError``로 정한다(오류 있으면 실패).
 public struct DiagnosticReport: Equatable, Sendable {
     public let items: [DiagnosticItem]
-    public init(items: [DiagnosticItem]) { self.items = items }
+    public let jfrogURLs: [String]
+    public init(items: [DiagnosticItem], jfrogURLs: [String] = []) {
+        self.items = items
+        self.jfrogURLs = jfrogURLs
+    }
 
     /// 오류 항목이 하나라도 있으면 true(CLI 종료 코드 1).
     public var hasError: Bool { items.contains { $0.severity == .error } }
@@ -41,6 +45,7 @@ public enum RegistryDoctor {
     /// 인증 선언 여부를 항목으로 보고한다(자격증명 값 미노출).
     public static func diagnose(path: String, fileSystem: ProjectFileSystem, io: FileSafetyIO) -> DiagnosticReport {
         var items: [DiagnosticItem] = []
+        var jfrogURLs: [String] = []
 
         // 1) 프로젝트 경로/종류.
         let detection: ProjectDetection
@@ -66,24 +71,52 @@ public enum RegistryDoctor {
         //    않는다(여러 위치면 [SwiftPM]/[Xcode] 접두로 구분). 위치별로 존재·파싱·스키마·URL·인증을 검사한다.
         // mixed root 탐색은 입력 `path`가 아니라 탐지된 `root`로 한다 — `--path Package.swift`(파일 직접 지정)처럼
         // path가 산출물 파일이면 findXcodeArtifact가 sibling workspace를 못 찾기 때문(root는 항상 디렉터리).
-        var locations: [(label: String, path: String)] = [("SwiftPM", configurationPath(for: detection))]
-        if detection.kind == .swiftPackage, let xcode = ProjectDetector.findXcodeArtifact(at: detection.root, fileSystem: fileSystem) {
-            locations.append(("Xcode", configurationPath(for: xcode)))
-        } else if detection.kind != .swiftPackage {
-            locations = [("Xcode", configurationPath(for: detection))]
+        // 🔴 Xcode 산출물은 **전부** 진단한다(`analyze`·`mirror check` 와 같은 열거). 첫 번째 하나만 보면 같은 디렉터리의
+        // 다른 워크스페이스·프로젝트의 깨진 설정이나 JFrog 레지스트리가 리포트와 연결 점검에서 빠진다. 워크스페이스가
+        // 멤버로 참조하는 프로젝트는 제외한다(설정은 워크스페이스가 소유한다).
+        let locations: [(label: String, path: String)]
+        if let resolved = try? resolvedAnalysisLocations(at: path, fileSystem: fileSystem, io: io), !resolved.isEmpty {
+            locations = resolved.map { ($0.label, configurationPath(for: $0.detection)) }
+        } else {
+            locations = [(detection.kind == .swiftPackage ? "SwiftPM" : "Xcode", configurationPath(for: detection))]
         }
         for location in locations {
             let prefix = locations.count > 1 ? "[\(location.label)] " : ""
-            diagnoseConfiguration(at: location.path, prefix: prefix, io: io, into: &items)
+            diagnoseConfiguration(at: location.path, prefix: prefix, io: io, into: &items, jfrogURLs: &jfrogURLs)
         }
-        return DiagnosticReport(items: items)
+        return DiagnosticReport(items: items, jfrogURLs: jfrogURLs)
     }
 
+    /// mirrors.json 자체의 진단: SwiftPM 이 거부하는 형태면 오류, 미러 대상이 공개 소스 호스트면 경고.
+    static func diagnoseMirrorsFile(besideConfiguration configurationPath: String, prefix: String, io: FileSafetyIO,
+                                    into items: inout [DiagnosticItem]) {
+        let mirrorsPath = (configurationPath as NSString).deletingLastPathComponent + "/mirrors.json"
+        let report = MirrorSetup.doctor(path: mirrorsPath, io: io)
+        // 조용히 넘기면 미러가 적용되지 않아 원격 호스트로 직접 나가는데도 doctor 는 초록으로 끝난다.
+        if !report.isHealthy {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)mirrors.json에 문제가 있습니다(\(report.status.rawValue))",
+                detail: report.issues.isEmpty ? mirrorsPath : report.issues.joined(separator: " / ")))
+        }
+        guard let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) else { return }
+        for (index, mapping) in mirrors.mappings.enumerated() {
+            let host = URLComponents(string: mapping.mirror)?.host ?? (try? RepositoryURL(mapping.mirror))?.host
+            if let host, PublicSourceHosts.standard.contains(host) {
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)미러 대상이 공개 소스 호스트를 가리킵니다",
+                    detail: "매핑 #\(index + 1) — 외부 호스트 fallback 여부를 확인하세요."))
+            }
+        }
+    }
     /// 한 registries.json 위치의 존재·파싱·스키마·레지스트리 URL·인증을 진단해 ``items``에 추가한다. CI 게이트로서
     /// `setup`/모델이 **거부하는** 설정(스키마 오류·무효 URL·무효 scope 키)은 경고가 아니라 **오류**로 올린다 — 깨진
     /// 설정이 exit 0으로 통과하지 않도록. URL은 ``ConfigurationError/redact(_:)``로 가려 출력(토큰 누출 차단).
     /// ``JFrogSetup``도 병합 전에 기존 파일을 이 진단으로 점검한다(같은 «SwiftPM 이 읽을 수 있는가» 기준을 두 벌 두지 않는다).
-    static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem]) {
+    /// - Parameter includeMirrors: 같은 디렉터리의 `mirrors.json` 까지 진단할지. `doctor` 는 본다. registries.json 만
+    ///   갱신하는 호출자(``JFrogSetup``)는 보지 않는다 — 읽지도 고치지도 않을 파일의 문제로 그 작업을 막지 않는다.
+    static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem],
+                                      jfrogURLs: inout [String], includeMirrors: Bool = true) {
+        // mirrors.json 자체의 진단(SwiftPM 이 거부하는 형태·공개 호스트 대상)은 registries.json 과 독립이다. 이 함수가
+        // 어디서 끝나든(registries.json 이 없거나 깨졌어도) 실행되게 `defer` 로 건다.
+        defer { if includeMirrors { diagnoseMirrorsFile(besideConfiguration: configurationPath, prefix: prefix, io: io, into: &items) } }
         // 존재하지만 못 읽으면(권한·디렉터리 등) "없음"이 아니라 오류로 본다.
         guard let text = io.readIfExists(configurationPath) else {
             if io.exists(configurationPath) {
@@ -228,12 +261,42 @@ public enum RegistryDoctor {
                     continue
                 }
                 if let validated = try? RegistriesConfiguration.validateRegistryURL(rawURL) {
+                    let backend = RegistryBackend.identify(validated)
+                    // 기존 레지스트리 항목은 그대로 유지하고 백엔드 정보를 별도 항목으로 추가한다.
+                    let authKey = authenticationKey(for: validated)
+                    // SwiftPM 은 정규화한(소문자) 키로 **정확히** 조회한다. 대소문자만 다른 키(`PACKAGES.EXAMPLE.COM`)는
+                    // SwiftPM 이 찾지 못하므로 «선언됨»으로 보고하지 않는다(아래 인증 요약과 같은 기준).
+                    let declared = authKey.map { authentication[$0] != nil } ?? false
                     items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label)", detail: ConfigurationError.redact(validated)))
+                    items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label) 백엔드",
+                        detail: backend.description + " — " + (declared ? "인증 선언됨" : "인증 선언 누락")))
+                    if backend.kind == .jfrog { jfrogURLs.append(validated) }
                     if let key = authenticationKey(for: validated) { validAuthKeys.append(key) }
                 } else {
                     items.append(DiagnosticItem(severity: .error, title: "\(prefix)\(label) URL이 유효하지 않습니다",
                                                 detail: "\(ConfigurationError.redact(rawURL)) — 절대 https origin이어야 합니다(setup이 거부하는 값입니다)."))
                 }
+            }
+        }
+
+        // 미러 진단은 `includeMirrors` 일 때만 한다. **여기서 함수를 끝내지 않는다** — 아래의 인증 진단(⑤)은 미러와
+        // 무관하게 registries.json 의 진단이므로 호출자가 누구든 계속되어야 한다.
+        if includeMirrors {
+            let mirrorsPath = (configurationPath as NSString).deletingLastPathComponent + "/mirrors.json"
+            let mirrorsReport = MirrorSetup.doctor(path: mirrorsPath, io: io)
+            let usesJFrog = registries.values.contains { value in
+                value["url"]?.stringValue.map { RegistryBackend.identify($0).kind == .jfrog } ?? false
+            }
+            // 매핑이 하나도 없는 mirrors.json 은 없는 것과 같다 — 원격 호스트로 직접 나갈 여지가 똑같이 남는다.
+            let noMappings = mirrorsReport.status == .missing || (mirrorsReport.status == .ok && mirrorsReport.mappingCount == 0)
+            if usesJFrog, noMappings {
+                items.append(DiagnosticItem(severity: .warning, title: "\(prefix)외부 호스트 fallback이 남아 있을 수 있습니다",
+                    detail: "JFrog 레지스트리가 설정되었으나 mirrors.json이 없거나 매핑이 비어 있습니다 — 원격 저장소 접근 여부를 확인하세요."))
+            } else if usesJFrog, mirrorsReport.status == .ok {
+                // 매핑이 있다는 것은 «하나 이상 있다»는 뜻일 뿐, 의존성 전체를 덮는다는 뜻이 아니다. doctor 는 의존성 그래프를
+                // 보지 않으므로 «fallback 없음»이라고 말하지 않고, 그것을 판정하는 명령으로 안내한다.
+                items.append(DiagnosticItem(severity: .ok, title: "\(prefix)mirrors.json 매핑 \(mirrorsReport.mappingCount)개",
+                    detail: "해석된 의존성이 전부 미러로 덮이는지는 이 진단이 확인하지 않습니다 — `swiftregistry mirror check`로 확인하세요."))
             }
         }
 
