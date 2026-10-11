@@ -19,7 +19,13 @@ public enum JFrogSetup {
         let current = try registriesSnapshot.map(RegistriesConfiguration.parse) ?? RegistriesConfiguration()
         // 기존 파일이 SwiftPM 이 읽지 못하는 형태면 병합하지 않는다. 병합은 알 수 없는 키를 보존하므로, 그런 파일에
         // 항목을 더해 «완료»라고 해도 SwiftPM 은 여전히 그 파일을 읽지 못한다(mirrors.json 의 사전 점검과 같은 이유).
-        if registriesSnapshot != nil { try requireLoadableBySwiftPM(current) }
+        // 판정은 `doctor` 가 쓰는 진단을 그대로 쓴다 — 버전의 숫자 표기(1, 1.0), 항목별 필드(`supportsAvailability`,
+        // `loginAPIPath`, `security` 등)까지 SwiftPM 의 디코딩 기준을 한곳에서 관리한다.
+        if registriesSnapshot != nil {
+            var items: [DiagnosticItem] = []
+            RegistryDoctor.diagnoseConfiguration(at: path("registries.json"), prefix: "", io: io, into: &items)
+            guard !items.contains(where: { $0.severity == .error }) else { throw ConfigurationError.notAnObject }
+        }
         let registries = try JFrogConfigGenerator.registries(for: connection, scopes: scopes, into: current)
         files.append(("registries.json", registriesSnapshot, try registries.serialized()))
 
@@ -47,27 +53,6 @@ public enum JFrogSetup {
             }
             guard seen == merged else { throw FileSafetyError.concurrentModification(plan.path) }
             return plan
-        }
-    }
-
-    /// SwiftPM 이 `registries.json` 을 읽을 때 요구하는 형태: `version` 은 1, `registries` 는 항목마다 문자열 `url` 을 가진
-    /// 객체, `authentication`(있으면)은 항목마다 `type` 이 `basic` 또는 `token` 인 객체.
-    static func requireLoadableBySwiftPM(_ configuration: RegistriesConfiguration) throws {
-        let root = configuration.root
-        guard root["version"] == .int(RegistriesConfiguration.currentVersion) else { throw ConfigurationError.notAnObject }
-        if let registries = root["registries"] {
-            guard let entries = registries.objectValue else { throw ConfigurationError.notAnObject }
-            for entry in entries.values {
-                guard case .string? = entry.objectValue?["url"] else { throw ConfigurationError.notAnObject }
-            }
-        }
-        if let authentication = root["authentication"] {
-            guard let entries = authentication.objectValue else { throw ConfigurationError.malformedAuthentication }
-            for entry in entries.values {
-                guard case .string(let type)? = entry.objectValue?["type"], ["basic", "token"].contains(type) else {
-                    throw ConfigurationError.malformedAuthentication
-                }
-            }
         }
     }
 }

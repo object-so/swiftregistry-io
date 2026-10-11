@@ -42,6 +42,12 @@ final class JFrogSetupTests: XCTestCase {
         XCTAssertTrue(plans[0].newContents.contains("acme.jfrog.io"))
     }
 
+    func testAcceptsVersionWrittenAsFloat() throws {
+        // SwiftPM 은 1.0 도 버전 1 로 읽는다 — 표기가 다르다고 멀쩡한 설정을 거부하지 않는다.
+        let io = StubIO([registriesPath: #"{"version":1.0,"registries":{"other":{"url":"https://other.example.com"}}}"#])
+        XCTAssertEqual(try plan(io).map(\.action), [.update])
+    }
+
     func testCreatesWhenMissing() throws {
         XCTAssertEqual(try plan(StubIO()).map(\.action), [.create])
     }
@@ -56,6 +62,8 @@ final class JFrogSetupTests: XCTestCase {
             #"{"version":1,"registries":[],"authentication":{}}"#,
             #"{"version":1,"registries":{},"authentication":{"h.example.com":{"type":"magic"}}}"#,
             #"{"version":1,"registries":{},"authentication":{"h.example.com":{}}}"#,
+            #"{"version":1,"registries":{"other":{"url":"https://other.example.com","supportsAvailability":"yes"}}}"#,
+            #"{"version":1,"registries":{},"authentication":{"h.example.com":{"type":"token","loginAPIPath":7}}}"#,
         ] {
             let io = StubIO([registriesPath: contents])
             XCTAssertThrowsError(try plan(io), contents)
