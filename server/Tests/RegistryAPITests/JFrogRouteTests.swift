@@ -222,4 +222,19 @@ final class JFrogRouteTests: XCTestCase {
             let records = await audit.all(); XCTAssertEqual(records.map(\.action), ["jfrog.sync-requested"])
         }
     }
+
+    func testPatchKeepsStoredReferenceKindTheAPICannotCreate() throws {
+        let org = UUID()
+        let stored = try JFrogIntegration(organizationID: org, name: "n", baseURL: "https://acme.jfrog.io/artifactory/api/swift/k",
+                                          repositoryKey: "k", storeType: .virtual, authReference: .serverSecretID("sec-1"))
+        // 인증 참조를 건드리지 않는 수정: 저장된 종류(serverSecretID)가 그대로 남는다.
+        let rename = JFrogPatch(name: "renamed", baseURL: nil, repositoryKey: nil, storeType: nil, authReference: nil)
+        let kept = try rename.merging(stored).model(org: org, keeping: stored.authReference)
+        XCTAssertEqual(kept.name, "renamed")
+        XCTAssertEqual(kept.authReference, .serverSecretID("sec-1"))
+        // API 로 그 종류를 새로 지정하는 것은 여전히 거부한다.
+        let set = JFrogPatch(name: nil, baseURL: nil, repositoryKey: nil, storeType: nil,
+                             authReference: .init(kind: "serverSecretID", identifier: "sec-2"))
+        XCTAssertThrowsError(try set.merging(stored).model(org: org))
+    }
 }

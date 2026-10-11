@@ -271,7 +271,10 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         if a == 169, b == 254 { return true }  // 169.254.0.0/16 link-local(클라우드 메타데이터 포함)
         if a == 172, (16...31).contains(b) { return true }  // 172.16.0.0/12
         if a == 192, b == 168 { return true }  // 192.168.0.0/16
-        if a == 192, b == 0 { return true }  // 192.0.0.0/24 IETF 프로토콜 할당
+        if a == 192, b == 0 { return true }  // 192.0.0.0/24 IETF 프로토콜 할당, 192.0.2.0/24 문서용(TEST-NET-1)
+        if a == 192, b == 88, octets[2] == 99 { return true }  // 192.88.99.0/24 6to4 릴레이 애니캐스트(폐지)
+        if a == 198, b == 51, octets[2] == 100 { return true }  // 198.51.100.0/24 문서용(TEST-NET-2)
+        if a == 203, b == 0, octets[2] == 113 { return true }  // 203.0.113.0/24 문서용(TEST-NET-3)
         if a == 100, (64...127).contains(b) { return true }  // 100.64.0.0/10 CGNAT
         if a == 198, (18...19).contains(b) { return true }  // 198.18.0.0/15 벤치마크
         if a >= 224 { return true }  // 224.0.0.0/4 멀티캐스트 + 240.0.0.0/4 예약 + 255.255.255.255
@@ -360,6 +363,11 @@ public final class JFrogIntegration: Model, @unchecked Sendable {
         // ⚠️ 사업자 고유 NSP(network-specific prefix)는 알 수 없어 정적 검증 범위 밖이다 — #81의 몫.
         if groups[0] == 0x0064, groups[1] == 0xFF9B, groups[2] == 0x0001 { return true }
         if (groups[0] & 0xFF00) == 0xFF00 { return true }  // ff00::/8 멀티캐스트
+        if groups[0] == 0x2001, groups[1] == 0x0DB8 { return true }  // 2001:db8::/32 문서용
+        if groups[0] == 0x3FFF, (groups[1] & 0xF000) == 0 { return true }  // 3fff::/20 문서용(RFC 9637)
+        // 2001::/23 IETF 프로토콜 할당(TEREDO·벤치마크·ORCHID 등). 공개 레지스트리 엔드포인트가 쓸 주소가 아니다.
+        if groups[0] == 0x2001, (groups[1] & 0xFE00) == 0 { return true }
+        if groups[0] == 0x0100, groups[1...3].allSatisfy({ $0 == 0 }) { return true }  // 100::/64 폐기 전용
         return false
     }
 

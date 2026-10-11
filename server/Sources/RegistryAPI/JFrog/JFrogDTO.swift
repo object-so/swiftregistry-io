@@ -21,14 +21,17 @@ struct JFrogInput: Content {
     let storeType: JFrogStoreType
     let authReference: JFrogAuthReferenceDTO
 
-    func model(org: UUID) throws -> JFrogIntegration {
+    /// - Parameter stored: 수정 요청이 인증 참조를 바꾸지 않을 때 넘기는 **이미 저장된 참조**. API 로는 만들 수 없는
+    ///   종류(`serverSecretID`)가 저장돼 있어도, 다른 필드만 고치는 요청이 그 종류 때문에 거부되지 않게 한다.
+    func model(org: UUID, keeping stored: JFrogAuthReference? = nil) throws -> JFrogIntegration {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
             throw JFrogStoreError.invalidInput
         }
         do {
             return try JFrogIntegration(organizationID: org, name: name, baseURL: baseURL,
-                                       repositoryKey: repositoryKey, storeType: storeType, authReference: authReference.reference())
+                                       repositoryKey: repositoryKey, storeType: storeType,
+                                       authReference: stored ?? authReference.reference())
         } catch { throw JFrogStoreError.invalidInput }
     }
 }

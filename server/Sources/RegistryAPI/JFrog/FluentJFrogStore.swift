@@ -33,7 +33,8 @@ struct FluentJFrogStore: JFrogManaging {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, ownerOnly: true)
             let model = try await Self.find(tx, org: org, id: id)
-            let replacement = try input.merging(model).model(org: org)
+            // 인증 참조를 바꾸지 않는 요청은 저장된 참조를 그대로 둔다(API 가 받지 않는 종류여도).
+            let replacement = try input.merging(model).model(org: org, keeping: input.authReference == nil ? model.authReference : nil)
             model.name = replacement.name; model.baseURL = replacement.baseURL
             model.repositoryKey = replacement.repositoryKey; model.storeType = replacement.storeType
             model.authReferenceKind = replacement.authReferenceKind; model.authReferenceValue = replacement.authReferenceValue

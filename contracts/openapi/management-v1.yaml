@@ -727,8 +727,8 @@ paths:
       security: [{ cookieAuth: [] }]
       description: "owner 전용. 실제 동기화 로직은 후속 페이즈로 이월한 placeholder. POST는 idle → queued → running → stub-complete, 상태를 저장하지 않으며 GET은 항상 idle."
       requestBody:
-        required: false
-        description: Content-Type application/json을 요구한다. 본문은 사용하지 않는다.
+        required: true
+        description: Content-Type application/json을 요구한다(없으면 415). 본문의 내용은 사용하지 않으므로 빈 객체 `{}`를 보낸다.
         content:
           application/json:
             schema: { type: object }
@@ -856,7 +856,12 @@ components:
       required: [reachable, authenticated, status, detail]
       properties:
         reachable: { type: boolean }
-        authenticated: { type: [boolean, "null"] }
+        authenticated:
+          type: [boolean, "null"]
+          description: >-
+            토큰이 통했는지. true는 «토큰을 붙인 요청은 통하고 토큰 없는 같은 요청은 거부됨»을 확인한 경우뿐이다.
+            false는 토큰을 붙인 요청이 거부된 경우. null은 토큰을 보내지 않았거나, 엔드포인트가 익명 요청도
+            받아들여 토큰의 효과를 확인할 수 없는 경우다.
         status: { type: string, enum: [ok, unauthorized, unreachable, blocked, unexpected] }
         detail: { type: string, description: 고정된 설명. 토큰·업스트림 본문·내부 오류 미포함. }
     JFrogSyncResult:

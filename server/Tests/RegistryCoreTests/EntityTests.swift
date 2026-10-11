@@ -331,7 +331,11 @@ struct EntityTests {
             #expect(throws: JFrogIntegrationError.invalidBaseURLForm) { _ = try make("https://\(host)/artifactory") }
         }
         // 압축 표기가 실제로 그룹을 줄이는 정상 입력은 계속 통과한다.
-        #expect(throws: Never.self) { _ = try make("https://[2001:db8::1]/artifactory") }
+        #expect(throws: Never.self) { _ = try make("https://[2606:4700:4700::1111]/artifactory") }
+        // 문서용·프로토콜 할당 같은 특수 용도 대역은 공개 엔드포인트가 아니다(사내망에서 라우팅될 수 있다).
+        for host in ["[2001:db8::1]", "[3fff::1]", "[2001::1]", "[100::1]", "192.0.2.10", "198.51.100.7", "203.0.113.9", "192.88.99.1"] {
+            #expect(throws: JFrogIntegrationError.privateOrLoopbackHost) { _ = try make("https://\(host)/artifactory") }
+        }
         // 임베디드 IPv4는 **마지막 32비트**에만 올 수 있다(RFC 4291 §2.2 form 3). 중간에 오면
         // 점 표기가 2그룹으로 확장돼 총 8그룹을 채우며 통과해 버린다.
         for host in ["[127.0.0.1:1:2:3:4:5:6]", "[::ffff:127.0.0.1:1]", "[127.0.0.1::]"] {

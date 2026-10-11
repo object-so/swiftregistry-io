@@ -476,6 +476,7 @@ export interface components {
         };
         JFrogConnectionResult: {
             reachable: boolean;
+            /** @description 토큰이 통했는지. true는 «토큰을 붙인 요청은 통하고 토큰 없는 같은 요청은 거부됨»을 확인한 경우뿐이다. false는 토큰을 붙인 요청이 거부된 경우. null은 토큰을 보내지 않았거나, 엔드포인트가 익명 요청도 받아들여 토큰의 효과를 확인할 수 없는 경우다. */
             authenticated: boolean | null;
             /** @enum {string} */
             status: "ok" | "unauthorized" | "unreachable" | "blocked" | "unexpected";
@@ -1711,8 +1712,8 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Content-Type application/json을 요구한다. 본문은 사용하지 않는다. */
-        requestBody?: {
+        /** @description Content-Type application/json을 요구한다(없으면 415). 본문의 내용은 사용하지 않으므로 빈 객체 `{}`를 보낸다. */
+        requestBody: {
             content: {
                 "application/json": Record<string, never>;
             };

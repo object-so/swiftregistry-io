@@ -68,13 +68,34 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             let addresses = try await resolve(host, deadline)
             guard !addresses.isEmpty else { return .init(status: .unreachable) }
             guard addresses.allSatisfy(Self.isPublicAddress) else { return .init(status: .blocked) }
-            let status = try await request(baseURL, host, addresses[0], token, deadline)
+            let status = try await attempt(baseURL, host, addresses, token, deadline)
             switch status {
-            case 200..<300: return .init(status: .ok, authenticated: token == nil ? nil : true)
+            case 200..<300:
+                guard token != nil else { return .init(status: .ok) }
+                // 🔴 2xx 만으로는 «토큰이 통했다»고 말할 수 없다. 익명 접근을 허용하거나 틀린 Authorization 을
+                // 무시하는 엔드포인트는 어떤 토큰에도 2xx 를 준다. 같은 요청을 **토큰 없이** 한 번 더 보내,
+                // 그때 거부되는 경우에만 토큰이 차이를 만들었다고 본다. 익명으로도 통하거나 판단할 수 없으면
+                // `authenticated` 를 비워 둔다(null) — 확인하지 못한 것을 성공으로 보고하지 않는다.
+                let anonymous = try? await attempt(baseURL, host, addresses, nil, deadline)
+                return .init(status: .ok, authenticated: anonymous == 401 || anonymous == 403 ? true : nil)
             case 401, 403: return .init(status: .unauthorized, authenticated: token == nil ? nil : false)
             default: return .init(status: .unexpected)
             }
         } catch { return .init(status: .unreachable) }
+    }
+
+    /// 검증을 통과한 주소를 차례로 시도해 처음 응답한 상태 코드를 돌려준다. 여러 주소(A·AAAA)를 가진 호스트에서
+    /// 첫 주소 하나가 닿지 않는다고 전체를 «연결 불가»로 보지 않기 위해서다. 모든 시도는 같은 마감 시각을 쓴다.
+    /// 어느 주소도 응답하지 않으면 마지막 오류를 던진다. 주소는 호출 전에 이미 **전부** 공개 주소로 확인됐다.
+    private func attempt(_ baseURL: String, _ host: String, _ addresses: [String], _ token: String?,
+                         _ deadline: NIODeadline) async throws -> UInt {
+        var last: any Error = HTTPClientError.deadlineExceeded
+        for address in addresses {
+            guard NIODeadline.now() < deadline else { break }
+            do { return try await request(baseURL, host, address, token, deadline) }
+            catch { last = error }
+        }
+        throw last
     }
 
     static func isPublicAddress(_ address: String) -> Bool {
