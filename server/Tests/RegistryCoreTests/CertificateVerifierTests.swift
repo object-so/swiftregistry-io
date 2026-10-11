@@ -158,6 +158,38 @@ struct CertificateVerifierTests {
         #expect(result.decision == .notCodeSigningCertificate)
     }
 
+    @Test("keyUsage 에 digitalSignature 가 없으면 코드 서명 용도가 있어도 서명자로 받지 않는다")
+    func rejectsKeyUsageWithoutDigitalSignature() async throws {
+        let key = P256.Signing.PrivateKey()
+        let name = try DistinguishedName { CommonName("암호화 전용") }
+        let certificate = try Certificate(
+            version: .v3, serialNumber: .init(), publicKey: .init(key.publicKey),
+            notValidBefore: time.addingTimeInterval(-100), notValidAfter: time.addingTimeInterval(100),
+            issuer: name, subject: name, signatureAlgorithm: .ecdsaWithSHA256,
+            extensions: Certificate.Extensions {
+                Critical(BasicConstraints.notCertificateAuthority)
+                KeyUsage(keyEncipherment: true)
+                try ExtendedKeyUsage([.codeSigning])
+            }, issuerPrivateKey: .init(key))
+        let signer = try SigningCertificate(certificate: certificate, kind: .publisherSignature) { _ in .active }
+        let result = await CertificateVerifier().verify(signer, trustRoots: [], intermediates: [],
+                                                       validationTime: time, expiryWarningInterval: 0)
+        #expect(result.decision == .notCodeSigningCertificate)
+    }
+
+    @Test("키 지문은 키를 감싼 알고리즘 식별자와 무관하다 — 같은 키 비트열이면 같은 값")
+    func keyMaterialIgnoresAlgorithmIdentifier() {
+        // SEQUENCE { SEQUENCE { OID }, BIT STRING 00 AA BB } — OID 만 rsaEncryption(…1.1.1) / id-RSASSA-PSS(…1.1.10).
+        func spki(lastOIDByte: UInt8) -> [UInt8] {
+            [0x30, 0x12, 0x30, 0x0B, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, lastOIDByte, 0x03, 0x03, 0x00, 0xAA, 0xBB]
+        }
+        let plain = CertificateVerifier.keyMaterial(subjectPublicKeyInfo: spki(lastOIDByte: 0x01)[...])
+        #expect(plain == [0xAA, 0xBB])
+        #expect(CertificateVerifier.keyMaterial(subjectPublicKeyInfo: spki(lastOIDByte: 0x0A)[...]) == plain)
+        // 구조를 읽지 못하면 입력 전체를 쓴다(같은 입력은 같은 값).
+        #expect(CertificateVerifier.keyMaterial(subjectPublicKeyInfo: [0xFF][...]) == [0xFF])
+    }
+
     @Test("저장 상태는 공개키 지문으로 조회한다 — 같은 키의 다른 인증서도 같은 키로 찾는다")
     func statusIsLookedUpByPublicKey() throws {
         let chain = try chain()

@@ -35,9 +35,32 @@ public struct CertificateVerifier: Sendable {
         SHA256.hash(data: derEncoded).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// SubjectPublicKeyInfo 의 SHA-256. 인증서의 서명 부분과 무관하다(``SigningCertificate`` 의 설명 참고).
+    /// 공개키 자체의 SHA-256. 인증서의 서명 부분과 무관하고(``SigningCertificate`` 의 설명 참고), **키를 감싼 표기와도
+    /// 무관해야 한다** — SubjectPublicKeyInfo 전체를 해시하면 알고리즘 식별자(예: 같은 RSA 키의 `rsaEncryption` 과
+    /// `id-RSASSA-PSS`)만 바꿔 다시 발급받은 인증서가 다른 키로 보여 키 단위의 폐기·차단을 피한다.
     public static func publicKeyFingerprint(_ certificate: Certificate) -> String {
-        SHA256.hash(data: certificate.publicKey.subjectPublicKeyInfoBytes).map { String(format: "%02x", $0) }.joined()
+        let key = certificate.publicKey
+        // 타원곡선 키는 같은 점을 정규(비압축) 표현으로 맞춘다. 그 밖의 키는 SPKI 의 키 비트열만 쓴다.
+        let material: [UInt8] = if let ec = P256.Signing.PublicKey(key) {
+            Array(ec.x963Representation)
+        } else if let ec = P384.Signing.PublicKey(key) {
+            Array(ec.x963Representation)
+        } else if let ec = P521.Signing.PublicKey(key) {
+            Array(ec.x963Representation)
+        } else {
+            keyMaterial(subjectPublicKeyInfo: key.subjectPublicKeyInfoBytes)
+        }
+        return fingerprint(derEncoded: material)
+    }
+
+    /// SubjectPublicKeyInfo 에서 알고리즘 식별자를 뺀 키 비트열(RSA 는 `(n, e)`). 구조를 읽지 못하면 전체를 그대로 쓴다
+    /// (그래도 같은 입력은 같은 값이다).
+    static func keyMaterial(subjectPublicKeyInfo: ArraySlice<UInt8>) -> [UInt8] {
+        let bits = try? DER.sequence(DER.parse(subjectPublicKeyInfo), identifier: .sequence) { nodes -> [UInt8] in
+            _ = nodes.next()   // AlgorithmIdentifier
+            return try Array(ASN1BitString(derEncoded: &nodes).bytes)
+        }
+        return bits ?? Array(subjectPublicKeyInfo)
     }
 
     public static func normalizeFingerprint(_ input: String) throws -> String {
@@ -72,7 +95,9 @@ public struct CertificateVerifier: Sendable {
         do {
             let extensions = signer.certificate.extensions
             let isCA: Bool = if case .isCertificateAuthority = try extensions.basicConstraints { true } else { false }
-            suitable = try !isCA && extensions.extendedKeyUsage?.contains(.codeSigning) == true
+            // keyUsage 가 있으면 발급자가 용도를 제한한 것이다 — 서명(digitalSignature)이 빠져 있으면 받지 않는다.
+            let maySign = try extensions.keyUsage?.digitalSignature ?? true
+            suitable = try !isCA && maySign && extensions.extendedKeyUsage?.contains(.codeSigning) == true
         } catch {
             suitable = false
         }
