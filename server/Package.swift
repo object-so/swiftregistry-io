@@ -103,7 +103,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RegistryCLITests",
-            dependencies: ["RegistryCore"]
+            dependencies: ["RegistryCore", "RegistryCLI"]
         ),
     ]
 )

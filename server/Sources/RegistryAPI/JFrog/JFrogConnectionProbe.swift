@@ -15,7 +15,7 @@ protocol JFrogConnectionProbing: Sendable {
 
 /// 고정된 메시지만 직렬화한다. 업스트림 본문·오류·토큰을 응답이나 로그에 넣지 않는다.
 struct JFrogProbeResult: Content, Equatable {
-    enum Status: String, Codable, Sendable { case ok, unauthorized, forbidden, unreachable, blocked, unexpected }
+    typealias Status = JFrogAuthResult.Status
     let reachable: Bool
     let authenticated: Bool?
     let status: Status
@@ -69,19 +69,10 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             let addresses = try await resolve(host, deadline)
             guard !addresses.isEmpty else { return .init(status: .unreachable) }
             guard addresses.allSatisfy(Self.isPublicAddress) else { return .init(status: .blocked) }
+            // 상태 코드의 분류는 CLI `jfrog test-auth` 와 같은 규칙(``JFrogAuthResult/classify(statusCode:hasToken:)``)을 쓴다.
             let status = try await attempt(baseURL, host, addresses, token, deadline)
-            switch status {
-            // 🔴 2xx 로는 «토큰이 통했다»고 말하지 않는다(`authenticated` 는 null). 익명 접근을 허용하는 엔드포인트,
-            // Authorization 을 무시하는 엔드포인트, 아무 Bearer 값에나 2xx 를 주는 게이트웨이를 이 요청만으로는
-            // 구별할 수 없다. 신원이 있어야만 성공하는 JFrog 호출로 확인하려면 저장소의 경로 구조를 가정해야 하는데,
-            // 이 점검이 아는 것은 검증된 base URL 하나뿐이다. 그래서 확정할 수 있는 한 방향 — **거부됨** — 만 보고한다.
-            case 200..<300: return .init(status: .ok)
-            // 401 은 «자격증명이 없거나 틀렸다»는 뜻이다. 403 은 다르다 — 올바른 토큰이 이 경로나 HEAD 에 대한
-            // 권한만 없어도 403 이 온다. 403 을 인증 실패로 보고하면 멀쩡한 자격증명을 틀렸다고 알리게 된다.
-            case 401: return .init(status: .unauthorized, authenticated: token == nil ? nil : false)
-            case 403: return .init(status: .forbidden)
-            default: return .init(status: .unexpected)
-            }
+            let result = JFrogAuthResult.classify(statusCode: Int(status), hasToken: token != nil)
+            return .init(status: result.status, authenticated: result.authenticated)
         } catch { return .init(status: .unreachable) }
     }
 
@@ -106,9 +97,12 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
     }
 
     static func live(_ app: Application) -> Self {
-        let pool = app.threadPool
-        let loop = app.eventLoopGroup.next()
-        return Self(resolve: { host, deadline in
+        live(pool: app.threadPool, loop: app.eventLoopGroup.next())
+    }
+
+    /// 실제 DNS·HTTP 를 쓰는 점검. 서버(``live(_:)``)와 CLI(``JFrogConnectionCheck``)가 같은 것을 쓴다.
+    static func live(pool: NIOThreadPool, loop: any EventLoop) -> Self {
+        Self(resolve: { host, deadline in
             let promise = loop.makePromise(of: [String].self)
             // 🔴 promise 는 한 번만 완료할 수 있다(두 번 완료하면 프로세스가 죽는다). 마감이 먼저 와서 실패로 완료한 뒤
             // 느린 `getaddrinfo` 가 끝나 다시 완료하지 않도록, 먼저 온 쪽만 완료하게 한다.
@@ -180,5 +174,16 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             cursor = info.ai_next
         }
         return addresses
+    }
+}
+
+/// CLI `swiftregistry jfrog test-auth` 가 쓰는 진입점. 서버의 연결 점검과 **같은 구현**이다 — 호스트 이름을 해석한
+/// 주소를 전부 검사하고(사설·루프백·예약 대역이 하나라도 있으면 요청 전에 차단), 검사한 주소에 연결을 고정한다.
+/// CLI 가 URL 문자열만 검사하고 따로 접속하면, 사설 주소로 해석되는 이름에 토큰을 보내게 된다.
+public enum JFrogConnectionCheck {
+    public static func run(baseURL: String, token: String?) async -> JFrogAuthResult {
+        let probe = JFrogConnectionProbe.live(pool: .singleton, loop: MultiThreadedEventLoopGroup.singleton.any())
+        let result = await probe.probe(baseURL: baseURL, token: token)
+        return JFrogAuthResult(status: result.status, authenticated: result.authenticated)
     }
 }
