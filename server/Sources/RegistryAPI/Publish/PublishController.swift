@@ -281,8 +281,10 @@ struct PublishController: RouteCollection {
     private static func decodePart(_ part: (headers: [(String, String)], body: ByteBuffer), name: String, path: String) throws -> [UInt8] {
         let raw = Array(part.body.readableBytesView)
 
-        // Content-Transfer-Encoding 처리. 미지정/binary/7bit/8bit는 원시, base64 와 quoted-printable(레지스트리 명세의
-        // 서명된 publish 예시가 메타데이터에 쓴다)은 디코드, 그 외는 명시적으로 거부한다(잘못 해석한 바이트를 저장·서빙하지 않도록).
+        // Content-Transfer-Encoding 처리. 미지정/binary/7bit/8bit는 원시, base64 는 디코드. quoted-printable 은 **아카이브가
+        // 아닌 파트**(메타데이터·서명 — 레지스트리 명세의 서명된 publish 예시가 메타데이터에 쓴다)에서만 디코드한다:
+        // 아카이브는 계약대로 422 다(3배로 불어난 본문을 받을 상한 여유도 두지 않는다). 그 외는 명시적으로 거부한다
+        // (잘못 해석한 바이트를 저장·서빙하지 않도록).
         switch Self.headerValue(part.headers, "content-transfer-encoding")?.lowercased() {
         case nil, "", "binary", "7bit", "8bit":
             return raw
@@ -293,7 +295,7 @@ struct PublishController: RouteCollection {
                     detail: "\(name)의 base64 인코딩이 유효하지 않습니다.", instance: path))
             }
             return Array(decoded)
-        case "quoted-printable":
+        case "quoted-printable" where name != "source-archive":
             guard let decoded = Self.decodeQuotedPrintable(raw) else {
                 throw RegistryAbort(.unprocessableEntity(
                     detail: "\(name)의 quoted-printable 인코딩이 유효하지 않습니다.", instance: path))

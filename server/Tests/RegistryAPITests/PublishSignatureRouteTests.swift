@@ -215,6 +215,22 @@ final class PublishSignatureRouteTests: XCTestCase {
         }
     }
 
+    /// quoted-printable 은 메타데이터·서명 파트에서만 받는다. 아카이브는 계약대로 422.
+    func testQuotedPrintableArchiveIsRejected() async throws {
+        try await withApp { app, store, _, _, _ in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                req.headers.bearerAuthorization = .init(token: "test")
+                req.headers.contentType = .init(type: "multipart", subType: "form-data", parameters: ["boundary": "qp"])
+                var buffer = ByteBuffer()
+                buffer.writeString("--qp\r\nContent-Disposition: form-data; name=\"source-archive\"\r\n")
+                buffer.writeString("Content-Transfer-Encoding: quoted-printable\r\n\r\n=50=4B\r\n--qp--\r\n")
+                req.body = buffer
+            }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
+            let count = await store.count
+            XCTAssertEqual(count, 0)
+        }
+    }
+
     func testCollectedBodyLimitDoesNotOverflow() {
         XCTAssertEqual(PublishController.collectedBodyLimit(maxArchiveBytes: 100), 100 + PublishController.multipartOverheadAllowance)
         XCTAssertEqual(PublishController.collectedBodyLimit(maxArchiveBytes: Int.max), Int.max)
