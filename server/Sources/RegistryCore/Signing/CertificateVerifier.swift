@@ -28,7 +28,11 @@ public struct CertificateVerifier: Sendable {
     public static func fingerprint(_ certificate: Certificate) throws -> String {
         var serializer = DER.Serializer()
         try serializer.serialize(certificate)
-        return SHA256.hash(data: serializer.serializedBytes).map { String(format: "%02x", $0) }.joined()
+        return fingerprint(derEncoded: serializer.serializedBytes)
+    }
+
+    static func fingerprint(derEncoded: [UInt8]) -> String {
+        SHA256.hash(data: derEncoded).map { String(format: "%02x", $0) }.joined()
     }
 
     /// SubjectPublicKeyInfo 의 SHA-256. 인증서의 서명 부분과 무관하다(``SigningCertificate`` 의 설명 참고).
@@ -63,10 +67,16 @@ public struct CertificateVerifier: Sendable {
         }
         // 서명자는 코드 서명 용도의 최종 인증서여야 한다. 신뢰 루트에 닿는다는 것만으로는 부족하다 — 같은 CA 가 발급한
         // TLS 서버 인증서나 하위 CA 인증서가 패키지 서명자로 통과하면 안 된다. 확장을 읽지 못해도 거부한다.
-        let isCA: Bool = if case .isCertificateAuthority = try? signer.certificate.extensions.basicConstraints { true } else { false }
-        guard !isCA, (try? signer.certificate.extensions.extendedKeyUsage)?.contains(.codeSigning) == true else {
-            return .init(.notCodeSigningCertificate, title: "코드 서명 용도의 인증서가 아닙니다")
+        // `try?` 로 읽으면 손상된 basicConstraints 가 «없음»과 같아져 CA 검사를 통과한다 — 두 확장 모두 읽기 실패는 거부다.
+        let suitable: Bool
+        do {
+            let extensions = signer.certificate.extensions
+            let isCA: Bool = if case .isCertificateAuthority = try extensions.basicConstraints { true } else { false }
+            suitable = try !isCA && extensions.extendedKeyUsage?.contains(.codeSigning) == true
+        } catch {
+            suitable = false
         }
+        guard suitable else { return .init(.notCodeSigningCertificate, title: "코드 서명 용도의 인증서가 아닙니다") }
         if validationTime < signer.notBefore { return .init(.notYetValid, title: "서명 인증서가 아직 유효하지 않습니다") }
         if validationTime > signer.notAfter { return .init(.expired, title: "서명 인증서가 만료되었습니다") }
         var verifier = X509.Verifier(rootCertificates: CertificateStore(trustRoots.map(\.certificate))) {

@@ -31,6 +31,9 @@ let package = Package(
         // 최소 1.21.0: 이 검증기가 서명의 신뢰 경계이므로 RFC5280 이름 제약의 수정(1.19.4 의 directoryName 제약을
         // 닫힌 쪽으로 처리, 1.21.0 의 `/0` IP 제약)이 들어간 버전부터 쓴다.
         .package(url: "https://github.com/apple/swift-certificates.git", from: "1.21.0"),
+        // swift-asn1: DER 직렬화(지문 계산). swift-certificates 경유로 이미 그래프에 있지만, RegistryCore 가 직접
+        // import 하므로 직접 선언한다(전이 의존성에 기대지 않는다).
+        .package(url: "https://github.com/apple/swift-asn1.git", from: "1.1.0"),
     ],
     targets: [
         // 시스템 zlib(<zlib.h>)을 Swift로 노출하는 얇은 C 셈. ZIP deflate(method 8) 엔트리의 raw-inflate에
@@ -48,6 +51,7 @@ let package = Package(
                 .product(name: "SQLKit", package: "sql-kit"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "X509", package: "swift-certificates"),
+                .product(name: "SwiftASN1", package: "swift-asn1"),
             ]
         ),
         // Vapor API 모듈: configure / routes / migrations.

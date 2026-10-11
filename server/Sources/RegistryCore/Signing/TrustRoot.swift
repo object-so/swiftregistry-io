@@ -34,9 +34,9 @@ public struct TrustRoot: Equatable, Sendable {
         try serializer.serialize(certificate)
         self.name = name
         self.certificate = certificate
-        self.fingerprint = try CertificateVerifier.fingerprint(certificate)
-        self.pemEncoded = try certificate.serializeAsPEM().pemString
         self.derEncoded = serializer.serializedBytes
+        self.fingerprint = CertificateVerifier.fingerprint(derEncoded: derEncoded)
+        self.pemEncoded = try certificate.serializeAsPEM().pemString
     }
 
     public init(name: String, pemEncoded: String) throws {

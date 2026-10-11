@@ -138,6 +138,26 @@ struct CertificateVerifierTests {
         }
     }
 
+    @Test("basicConstraints 를 읽을 수 없는 인증서는 코드 서명 용도가 있어도 서명자로 받지 않는다")
+    func rejectsUnreadableBasicConstraints() async throws {
+        let key = P256.Signing.PrivateKey()
+        let name = try DistinguishedName { CommonName("손상된 확장") }
+        let certificate = try Certificate(
+            version: .v3, serialNumber: .init(), publicKey: .init(key.publicKey),
+            notValidBefore: time.addingTimeInterval(-100), notValidAfter: time.addingTimeInterval(100),
+            issuer: name, subject: name, signatureAlgorithm: .ecdsaWithSHA256,
+            extensions: Certificate.Extensions {
+                // basicConstraints(2.5.29.19)의 값이 DER 이 아니다 — 읽으면 던진다.
+                try Certificate.Extensions([Certificate.Extension(oid: [2, 5, 29, 19], critical: true, value: [0xFF][...])])
+                try ExtendedKeyUsage([.codeSigning])
+            }, issuerPrivateKey: .init(key))
+        #expect(throws: (any Error).self) { try certificate.extensions.basicConstraints }
+        let signer = try SigningCertificate(certificate: certificate, kind: .publisherSignature) { _ in .active }
+        let result = await CertificateVerifier().verify(signer, trustRoots: [], intermediates: [],
+                                                       validationTime: time, expiryWarningInterval: 0)
+        #expect(result.decision == .notCodeSigningCertificate)
+    }
+
     @Test("저장 상태는 공개키 지문으로 조회한다 — 같은 키의 다른 인증서도 같은 키로 찾는다")
     func statusIsLookedUpByPublicKey() throws {
         let chain = try chain()
