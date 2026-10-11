@@ -414,7 +414,8 @@
       "mirrors": "미러",
       "audit": "감사 로그",
       "tokens": "토큰",
-      "billing": "결제"
+      "billing": "결제",
+      "jfrog": "JFrog"
     },
     "logout": "로그아웃",
     "logoutError": "로그아웃에 실패했습니다. 다시 시도해 주세요.",
@@ -1010,5 +1011,72 @@
     "jfCmdTitle": "설정 명령",
     "jfCmdNote": "예시용입니다 — JFrog 기반 설정 흐름은 계획 단계이며 아직 제공되지 않습니다.",
     "jfCta": "JFrog 기반 레지스트리 구성"
+  },
+  "jfrogIntegration": {
+    "title": "JFrog 통합",
+    "sub": "조직의 JFrog Swift 저장소 연결과 SwiftPM 설정을 관리합니다.",
+    "organization": "조직",
+    "noOrg": "먼저 조직을 생성하거나 조직에 참여하세요.",
+    "list": "통합 목록",
+    "empty": "등록된 JFrog 통합이 없습니다.",
+    "loading": "불러오는 중…",
+    "create": "통합 생성",
+    "created": "JFrog 통합을 생성했습니다.",
+    "remove": "삭제",
+    "ownerOnly": "생성·삭제·연결 점검은 조직 소유자만 할 수 있습니다.",
+    "fields": {
+      "name": "이름",
+      "baseURL": "Swift 저장소 base URL",
+      "repositoryKey": "저장소 키",
+      "storeType": "저장소 유형",
+      "kind": "인증 참조 종류",
+      "identifier": "인증 참조 이름"
+    },
+    "storeTypes": {
+      "virtual": "가상 (virtual)",
+      "remote": "원격 (remote)",
+      "local": "로컬 (local)"
+    },
+    "authKinds": {
+      "environmentVariable": "환경변수",
+      "keychainReference": "Keychain 항목",
+      "serverSecretID": "서버 시크릿"
+    },
+    "credentialHints": {
+      "environmentVariable": "토큰은 환경변수 {name}에 두고 `swift package-registry login`에 전달하세요.",
+      "keychainReference": "토큰은 keychain 항목 {name}에 두세요.",
+      "serverSecretID": "토큰은 서버 시크릿 {name}(으)로 관리됩니다. 클라이언트 설정에는 넣지 않습니다."
+    },
+    "referenceHint": "토큰 값이 아니라 토큰이 든 환경변수나 keychain 항목의 이름을 넣으세요.",
+    "token": "점검용 토큰 (선택)",
+    "tokenHint": "이 점검 요청에만 사용하며 점검 후 입력란을 비웁니다. 비워 두면 인증 없이 도달 가능성을 점검합니다.",
+    "test": "연결 점검",
+    "results": {
+      "ok": "도달 가능",
+      "unauthorized": "토큰이 거부됨(401)",
+      "unreachable": "연결할 수 없음",
+      "blocked": "보안 정책으로 차단됨",
+      "unexpected": "예상하지 못한 응답",
+      "okUnverified": "도달 가능 — 토큰은 거부되지 않았지만 유효한지는 확인하지 못했습니다",
+      "forbidden": "요청이 거부됨(403) — 권한이 부족할 수 있습니다"
+    },
+    "sync": "동기화 상태",
+    "syncAction": "동기화",
+    "syncHint": "후속 페이즈에서 완성됩니다. 현재 실제 동기화는 제공하지 않습니다.",
+    "syncStates": {
+      "idle": "대기",
+      "queued": "예약됨",
+      "running": "진행 중",
+      "stub-complete": "자리표시자 완료"
+    },
+    "config": "생성된 설정 미리보기",
+    "errors": {
+      "required": "필수 값을 모두 입력하세요.",
+      "https": "base URL은 https://로 시작해야 합니다.",
+      "conflict": "이미 사용 중인 통합 이름입니다. 다른 이름을 입력하세요.",
+      "invalid": "설정이 유효하지 않습니다. URL과 인증 참조를 확인하세요.",
+      "notFound": "통합을 찾을 수 없거나 이 작업에 대한 권한이 없습니다.",
+      "server": "요청에 실패했습니다. 잠시 후 다시 시도하세요."
+    }
   }
 }

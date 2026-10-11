@@ -26,6 +26,7 @@ final class JFrogRouteTests: XCTestCase {
         }
         func list(org: UUID, caller: UUID) async throws -> [JFrogSummary] { [try summary(org: org)] }
         func get(org: UUID, caller: UUID, id: UUID, ownerOnly: Bool) async throws -> JFrogSummary {
+            guard org == JFrogRouteTests.org, id == integrationID else { throw JFrogStoreError.notFound }
             ownerChecks.append(ownerOnly)
             return try summary(org: org, id: id)
         }
@@ -125,7 +126,7 @@ final class JFrogRouteTests: XCTestCase {
 
     func testAllRoutesRequireSessionAndMapNotFound() async throws {
         for (method, path) in [(HTTPMethod.POST, Self.root), (.GET, Self.root), (.GET, Self.item), (.PATCH, Self.item), (.DELETE, Self.item),
-                               (.POST, Self.item + "/test-connection"), (.POST, Self.item + "/sync"), (.GET, Self.item + "/sync")] {
+                               (.POST, Self.item + "/test-connection"), (.POST, Self.item + "/sync"), (.GET, Self.item + "/sync"), (.GET, Self.item + "/config")] {
             for authenticated in [false, true] {
                 try await withApp(store: Store(error: .notFound), authenticated: authenticated) { app, _, _ in
                     try await app.test(method, path, beforeRequest: { req in
@@ -137,6 +138,37 @@ final class JFrogRouteTests: XCTestCase {
                         XCTAssertEqual(res.headers.contentType?.description, "application/problem+json")
                     })
                 }
+            }
+        }
+    }
+
+    func testConfigUsesStoredConnectionWithoutToken() async throws {
+        let store = Store()
+        try await withApp(store: store) { app, _, _ in
+            try await app.test(.GET, Self.item + "/config", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let body = try res.content.decode([String: String].self)
+                XCTAssertEqual(Set(body.keys), ["registries", "credentialHint"])
+                let connection = try JFrogConfigGenerator.Connection(baseURL: Self.input.baseURL, authReference: Self.input.authReference.reference())
+                XCTAssertEqual(body["registries"], String(decoding: try JFrogConfigGenerator.registries(for: connection).serialized(), as: UTF8.self))
+                XCTAssertEqual(body["credentialHint"], JFrogConfigGenerator.credentialHint(for: connection))
+                let json = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(body["registries"]).utf8)) as? [String: Any]
+                XCTAssertEqual((json?["registries"] as? [String: Any])?["[default]"] as? [String: String], ["url": Self.input.baseURL])
+                XCTAssertFalse(res.body.string.contains("\"token\":"))
+                XCTAssertNil(body["mirrors"])
+            })
+            let checks = await store.checks()
+            XCTAssertEqual(checks, [false])
+        }
+    }
+
+    func testConfigOtherOrganizationAndMissingIntegrationReturnNotFound() async throws {
+        for path in ["api/orgs/\(UUID())/integrations/jfrog/\(Self.integrationID)/config", Self.root + "/\(UUID())/config"] {
+            try await withApp { app, _, _ in
+                try await app.test(.GET, path, beforeRequest: Self.session, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .notFound)
+                    XCTAssertEqual(res.headers.contentType?.description, "application/problem+json")
+                })
             }
         }
     }

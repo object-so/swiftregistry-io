@@ -102,3 +102,8 @@ struct JFrogResponse: Content {
 
 struct JFrogProbeRequest: Content { let token: String? }
 struct JFrogSyncResponse: Content { let state: JFrogSyncState }
+
+struct JFrogConfigResponse: Content {
+    let registries: String
+    let credentialHint: String
+}

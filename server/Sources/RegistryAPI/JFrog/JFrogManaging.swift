@@ -22,6 +22,19 @@ struct JFrogSummary: Sendable, Equatable {
     let createdAt: Date?
     let updatedAt: Date?
 
+    /// 저장된 통합으로 생성기 입력을 만든다. API 로는 만들 수 없는 종류(`serverSecretID`)가 저장돼 있어도 조회·미리보기는
+    /// 되어야 하므로, 요청용 변환(``JFrogAuthReferenceDTO/reference()``)이 아니라 저장된 세 종류를 모두 받는다.
+    func connection() throws -> JFrogConfigGenerator.Connection {
+        let reference: JFrogAuthReference
+        switch authReferenceKind {
+        case "environmentVariable": reference = .environmentVariable(authReferenceValue)
+        case "keychainReference": reference = .keychainReference(authReferenceValue)
+        case "serverSecretID": reference = .serverSecretID(authReferenceValue)
+        default: throw JFrogStoreError.invalidInput
+        }
+        return try .init(baseURL: baseURL, authReference: reference)
+    }
+
     init(_ model: JFrogIntegration) throws {
         id = try model.requireID(); organizationID = model.$organization.id
         name = model.name; baseURL = model.baseURL; repositoryKey = model.repositoryKey

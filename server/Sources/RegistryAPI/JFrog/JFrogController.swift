@@ -7,6 +7,7 @@ struct JFrogController: RouteCollection {
         root.post(use: create)
         root.get(use: list)
         root.get(":integrationId", use: get)
+        root.get(":integrationId", "config", use: config)
         root.patch(":integrationId", use: update)
         root.delete(":integrationId", use: remove)
         root.post(":integrationId", "test-connection", use: testConnection)
@@ -33,6 +34,17 @@ struct JFrogController: RouteCollection {
     func get(_ req: Request) async throws -> Response {
         try await perform(req) { store, org, caller in
             try await Self.response(JFrogResponse(store.get(org: org, caller: caller, id: Self.id(req), ownerOnly: false)))
+        }
+    }
+
+    func config(_ req: Request) async throws -> Response {
+        try await perform(req) { store, org, caller in
+            let integration = try await store.get(org: org, caller: caller, id: Self.id(req), ownerOnly: false)
+            let connection = try integration.connection()
+            return try Self.response(JFrogConfigResponse(
+                registries: String(decoding: try JFrogConfigGenerator.registries(for: connection).serialized(), as: UTF8.self),
+                credentialHint: JFrogConfigGenerator.credentialHint(for: connection)
+            ))
         }
     }
 
