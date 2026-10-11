@@ -65,6 +65,31 @@ TLS 인증서는 Caddy가 자동으로 발급하고 갱신합니다. 사람이 �
 - 자격증명: `~/.config/swiftregistry/ddns-credentials`(0600, AWS 자격증명 파일 형식). 유닛이 이 파일만 읽게 합니다.
 - 호스트 이름을 추가하거나 빼면 세 곳을 함께 고칩니다: `ddns.env`, IAM 사용자의 허용 이름(스택 매개변수), 프로덕션 환경 파일.
 
+### 설치와 갱신
+
+새 호스트에 처음 설치할 때와, 스크립트나 유닛이 바뀌어 갱신할 때 같은 순서입니다. 호스트의 저장소 체크아웃 안에서
+실행합니다. `<커밋>`은 설치할 `main`의 커밋입니다 — 체크아웃 자체는 옮기지 않고 그 커밋에서 파일만 꺼냅니다.
+
+```bash
+git fetch origin
+mkdir -p ~/.local/share/swiftregistry ~/.config/systemd/user
+git show <커밋>:scripts/route53-ddns.sh > ~/.local/share/swiftregistry/route53-ddns.sh
+chmod 755 ~/.local/share/swiftregistry/route53-ddns.sh
+git show <커밋>:infra/systemd/swiftregistry-ddns.service > ~/.config/systemd/user/swiftregistry-ddns.service
+git show <커밋>:infra/systemd/swiftregistry-ddns.timer > ~/.config/systemd/user/swiftregistry-ddns.timer
+systemctl --user daemon-reload
+systemctl --user enable --now swiftregistry-ddns.timer
+```
+
+- **linger**: `loginctl show-user "$USER" -p Linger`가 `Linger=yes`여야 로그인하지 않아도 타이머가 돕니다.
+  아니면 `sudo loginctl enable-linger "$USER"`로 켭니다.
+- **처음 설치할 때만**: 위 «호스트의 배치»의 두 파일(`ddns.env`, `ddns-credentials`)을 먼저 만듭니다. 자격증명은
+  `infra/aws/ddns/template.yml`로 만든 전용 사용자의 액세스 키이고, 파일 권한은 0600입니다.
+- 설치한 뒤 한 번 직접 돌려 봅니다: `systemctl --user start swiftregistry-ddns.service`, 그리고 아래 «확인».
+
+백업 타이머(`swiftregistry-backup`)도 같은 방식으로 설치합니다 — 스크립트 두 개(`backup-prod.sh`, `restore-drill.sh`)와
+유닛 두 개를 같은 자리에 꺼내고 `swiftregistry-backup.timer`를 켭니다.
+
 ### 확인
 
 - 타이머가 걸려 있는지: `systemctl --user list-timers swiftregistry-ddns.timer`에 다음 실행 시각이 보여야 합니다.
