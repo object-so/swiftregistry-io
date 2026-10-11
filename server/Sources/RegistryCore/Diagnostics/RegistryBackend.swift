@@ -33,13 +33,15 @@ public struct RegistryBackend: Equatable, Sendable {
     }
 
     /// 출력용 주소: 스킴과 호스트만 남긴다. 레지스트리 URL 의 경로에는 자격증명이 실릴 수 있어, 기존 진단이
-    /// ``ConfigurationError/redact(_:)`` 로 가리는 것을 여기서 다시 드러내지 않는다. JFrog 는 식별에 쓴 저장소 키만 따로 보여 준다.
+    /// ``ConfigurationError/redact(_:)`` 로 가리는 것을 여기서 다시 드러내지 않는다. **저장소 키도 경로의 일부**이므로 출력하지
+    /// 않는다(`…/api/swift/<값>` 자리에 토큰을 넣은 URL 도 형식상 유효하다). 보여 주는 것은 키의 접미사에서 추정한 레이아웃
+    /// (`virtual`·`remote`·`local` 중 하나 — 고정된 세 낱말)뿐이다.
     public var displayOrigin: String { ConfigurationError.redact(baseURL) }
 
     public var description: String {
         guard kind == .jfrog else { return "네이티브 Swift Registry — " + displayOrigin }
         let layout = layoutHint.map { "\($0)(이름으로 추정)" } ?? "알 수 없음"
-        return "JFrog — \(displayOrigin) — 저장소 키: \(repositoryKey ?? "") — 레이아웃: \(layout)"
+        return "JFrog — \(displayOrigin) — 레이아웃: \(layout)"
     }
 }
 

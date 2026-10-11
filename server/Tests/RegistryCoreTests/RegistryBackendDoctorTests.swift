@@ -29,7 +29,11 @@ struct RegistryBackendDoctorTests {
         let prefixed = RegistryBackend.identify("https://example.com/t0ken-in-path/artifactory/api/swift/swift-virtual")
         #expect(prefixed.kind == .jfrog)
         #expect(!prefixed.description.contains("t0ken-in-path"))
-        #expect(prefixed.description.contains("swift-virtual"))
+        // 저장소 키도 경로의 일부다 — 출력하지 않고, 접미사에서 추정한 레이아웃 낱말만 보여 준다.
+        #expect(prefixed.description == "JFrog — https://example.com — 레이아웃: virtual(이름으로 추정)")
+        let keyAsSecret = RegistryBackend.identify("https://example.com/artifactory/api/swift/s3cr3t-t0ken-value")
+        #expect(keyAsSecret.kind == .jfrog)
+        #expect(!keyAsSecret.description.contains("s3cr3t"))
     }
 
     @Test func optInAndStatuses() async {
