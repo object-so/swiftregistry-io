@@ -29,7 +29,9 @@ public enum JFrogSetup {
         if registriesSnapshot != nil {
             var items: [DiagnosticItem] = []
             var jfrogURLs: [String] = []   // 진단이 함께 모으는 값 — 여기서는 쓰지 않는다
-            RegistryDoctor.diagnoseConfiguration(at: path("registries.json"), prefix: "", io: io, into: &items, jfrogURLs: &jfrogURLs)
+            // mirrors.json 은 여기서 보지 않는다 — 미러를 함께 다룰 때는 아래에서 따로 점검한다.
+            RegistryDoctor.diagnoseConfiguration(at: path("registries.json"), prefix: "", io: io, into: &items,
+                                                 jfrogURLs: &jfrogURLs, includeMirrors: false)
             guard !items.contains(where: { $0.severity == .error }) else { throw ConfigurationError.notAnObject }
         }
         let registries = try JFrogConfigGenerator.registries(for: connection, scopes: scopes, into: current)

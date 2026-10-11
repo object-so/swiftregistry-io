@@ -100,6 +100,8 @@ struct RegistryDoctorTests {
         stub.store[mirrorsPath] = #"{"version":1,"object":[{"original":"https://github.com/acme/pkg","mirror":"https://internal.example.com/pkg"}]}"#
         report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
         #expect(!report.hasWarning)
+        // 매핑이 있어도 «의존성 전체를 덮는다»고 말하지 않고, 그것을 판정하는 명령으로 안내한다.
+        #expect(report.items.contains { $0.title.contains("mirrors.json 매핑 1개") && $0.detail?.contains("mirror check") == true })
         stub.store[mirrorsPath] = #"{"version":1,"object":[{"original":"https://internal.example.com/pkg","mirror":"git@github.com:acme/pkg.git"}]}"#
         report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
         #expect(report.items.contains { $0.title.contains("공개 소스 호스트") })

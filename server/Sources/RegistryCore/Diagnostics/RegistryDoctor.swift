@@ -88,7 +88,10 @@ public enum RegistryDoctor {
     /// `setup`/모델이 **거부하는** 설정(스키마 오류·무효 URL·무효 scope 키)은 경고가 아니라 **오류**로 올린다 — 깨진
     /// 설정이 exit 0으로 통과하지 않도록. URL은 ``ConfigurationError/redact(_:)``로 가려 출력(토큰 누출 차단).
     /// ``JFrogSetup``도 병합 전에 기존 파일을 이 진단으로 점검한다(같은 «SwiftPM 이 읽을 수 있는가» 기준을 두 벌 두지 않는다).
-    static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem], jfrogURLs: inout [String]) {
+    /// - Parameter includeMirrors: 같은 디렉터리의 `mirrors.json` 까지 진단할지. `doctor` 는 본다. registries.json 만
+    ///   갱신하는 호출자(``JFrogSetup``)는 보지 않는다 — 읽지도 고치지도 않을 파일의 문제로 그 작업을 막지 않는다.
+    static func diagnoseConfiguration(at configurationPath: String, prefix: String, io: FileSafetyIO, into items: inout [DiagnosticItem],
+                                      jfrogURLs: inout [String], includeMirrors: Bool = true) {
         // 존재하지만 못 읽으면(권한·디렉터리 등) "없음"이 아니라 오류로 본다.
         guard let text = io.readIfExists(configurationPath) else {
             if io.exists(configurationPath) {
@@ -251,6 +254,7 @@ public enum RegistryDoctor {
             }
         }
 
+        guard includeMirrors else { return }
         let mirrorsPath = (configurationPath as NSString).deletingLastPathComponent + "/mirrors.json"
         let mirrorsReport = MirrorSetup.doctor(path: mirrorsPath, io: io)
         let usesJFrog = registries.values.contains { value in
@@ -267,6 +271,11 @@ public enum RegistryDoctor {
         if usesJFrog, noMappings {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)외부 호스트 fallback이 남아 있을 수 있습니다",
                 detail: "JFrog 레지스트리가 설정되었으나 mirrors.json이 없거나 매핑이 비어 있습니다 — 원격 저장소 접근 여부를 확인하세요."))
+        } else if usesJFrog, mirrorsReport.status == .ok {
+            // 매핑이 있다는 것은 «하나 이상 있다»는 뜻일 뿐, 의존성 전체를 덮는다는 뜻이 아니다. doctor 는 의존성 그래프를
+            // 보지 않으므로 «fallback 없음»이라고 말하지 않고, 그것을 판정하는 명령으로 안내한다.
+            items.append(DiagnosticItem(severity: .ok, title: "\(prefix)mirrors.json 매핑 \(mirrorsReport.mappingCount)개",
+                detail: "해석된 의존성이 전부 미러로 덮이는지는 이 진단이 확인하지 않습니다 — `swiftregistry mirror check`로 확인하세요."))
         }
         if let text = io.readIfExists(mirrorsPath), let mirrors = try? MirrorsConfiguration.parse(Data(text.utf8)) {
             for (index, mapping) in mirrors.mappings.enumerated() {

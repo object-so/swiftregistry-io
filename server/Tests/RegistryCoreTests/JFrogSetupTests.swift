@@ -69,6 +69,15 @@ final class JFrogSetupTests: XCTestCase {
         XCTAssertEqual(try plan(io).map(\.action), [.update])
     }
 
+    func testRegistryOnlyUpdateIgnoresBrokenMirrorsFile() throws {
+        // registries.json 만 갱신하는 작업은, 읽지도 고치지도 않을 mirrors.json 이 깨져 있어도 막히지 않는다.
+        let io = StubIO([registriesPath: #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#,
+                         directory + "/mirrors.json": "{ not json"])
+        XCTAssertEqual(try plan(io).map(\.action), [.update])
+        // 미러를 함께 다룰 때는 깨진 mirrors.json 을 거부한다.
+        XCTAssertThrowsError(try bothPlans(io))
+    }
+
     func testCreatesWhenMissing() throws {
         XCTAssertEqual(try plan(StubIO()).map(\.action), [.create])
     }
