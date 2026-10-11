@@ -236,7 +236,9 @@ public enum RegistryDoctor {
                     let backend = RegistryBackend.identify(validated)
                     // 기존 레지스트리 항목은 그대로 유지하고 백엔드 정보를 별도 항목으로 추가한다.
                     let authKey = authenticationKey(for: validated)
-                    let declared = authKey.map { key in authentication.keys.contains { $0.caseInsensitiveCompare(key) == .orderedSame } } ?? false
+                    // SwiftPM 은 정규화한(소문자) 키로 **정확히** 조회한다. 대소문자만 다른 키(`PACKAGES.EXAMPLE.COM`)는
+                    // SwiftPM 이 찾지 못하므로 «선언됨»으로 보고하지 않는다(아래 인증 요약과 같은 기준).
+                    let declared = authKey.map { authentication[$0] != nil } ?? false
                     items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label)", detail: ConfigurationError.redact(validated)))
                     items.append(DiagnosticItem(severity: .ok, title: "\(prefix)\(label) 백엔드",
                         detail: backend.description + " — " + (declared ? "인증 선언됨" : "인증 선언 누락")))
@@ -253,6 +255,12 @@ public enum RegistryDoctor {
         let mirrorsReport = MirrorSetup.doctor(path: mirrorsPath, io: io)
         let usesJFrog = registries.values.contains { value in
             value["url"]?.stringValue.map { RegistryBackend.identify($0).kind == .jfrog } ?? false
+        }
+        // mirrors.json 이 있는데 SwiftPM 이 거부하는 형태면(읽기 불가·JSON 오류·매핑 문제) 오류로 올린다. 조용히 넘기면
+        // 미러가 적용되지 않아 원격 호스트로 직접 나가는데도 doctor 는 초록으로 끝난다.
+        if !mirrorsReport.isHealthy {
+            items.append(DiagnosticItem(severity: .error, title: "\(prefix)mirrors.json에 문제가 있습니다(\(mirrorsReport.status.rawValue))",
+                detail: mirrorsReport.issues.isEmpty ? mirrorsPath : mirrorsReport.issues.joined(separator: " / ")))
         }
         if usesJFrog, mirrorsReport.status == .missing {
             items.append(DiagnosticItem(severity: .warning, title: "\(prefix)외부 호스트 fallback이 남아 있을 수 있습니다",

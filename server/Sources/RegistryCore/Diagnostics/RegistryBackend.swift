@@ -32,10 +32,14 @@ public struct RegistryBackend: Equatable, Sendable {
                     baseURL: components.string ?? "(유효하지 않은 URL)")
     }
 
+    /// 출력용 주소: 스킴과 호스트만 남긴다. 레지스트리 URL 의 경로에는 자격증명이 실릴 수 있어, 기존 진단이
+    /// ``ConfigurationError/redact(_:)`` 로 가리는 것을 여기서 다시 드러내지 않는다. JFrog 는 식별에 쓴 저장소 키만 따로 보여 준다.
+    public var displayOrigin: String { ConfigurationError.redact(baseURL) }
+
     public var description: String {
-        guard kind == .jfrog else { return "네이티브 Swift Registry — " + baseURL }
+        guard kind == .jfrog else { return "네이티브 Swift Registry — " + displayOrigin }
         let layout = layoutHint.map { "\($0)(이름으로 추정)" } ?? "알 수 없음"
-        return "JFrog — \(baseURL) — 저장소 키: \(repositoryKey ?? "") — 레이아웃: \(layout)"
+        return "JFrog — \(displayOrigin) — 저장소 키: \(repositoryKey ?? "") — 레이아웃: \(layout)"
     }
 }
 
@@ -80,7 +84,7 @@ extension RegistryDoctor {
                 if token == nil { note = " — 토큰 없이 점검(엔드포인트는 응답함)" }
             }
             items.append(DiagnosticItem(severity: severity,
-                title: "JFrog 연결·인증 점검: \(result.status.rawValue)\(note)", detail: RegistryBackend.identify(url).baseURL))
+                title: "JFrog 연결·인증 점검: \(result.status.rawValue)\(note)", detail: RegistryBackend.identify(url).displayOrigin))
         }
         return DiagnosticReport(items: items, jfrogURLs: report.jfrogURLs)
     }

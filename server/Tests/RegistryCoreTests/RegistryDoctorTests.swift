@@ -47,6 +47,36 @@ struct RegistryDoctorTests {
         #expect(report.items.contains { $0.detail?.contains("네이티브 Swift Registry") == true })
     }
 
+    @Test("대소문자만 다른 인증 키는 «선언됨»으로 보고하지 않는다(SwiftPM 은 소문자 키로 정확히 조회한다)")
+    func authenticationKeyCaseIsNotDeclared() throws {
+        let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"
+        let contents = #"{"version":1,"registries":{"[default]":{"url":"\#(url)"}},"authentication":{"PACKAGES.EXAMPLE.COM":{"type":"token"}}}"#
+        let stub = packageStub(config: contents)
+        let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+        #expect(report.items.contains { $0.title.hasSuffix("백엔드") && $0.detail?.contains("인증 선언 누락") == true })
+        #expect(!report.items.contains { $0.detail?.contains("인증 선언됨") == true })
+        // 같은 리포트의 인증 요약과 어긋나지 않는다.
+        #expect(report.items.contains { $0.title.contains("인증이 선언되지") })
+    }
+
+    @Test("mirrors.json 이 있는데 SwiftPM 이 거부하는 형태면 오류로 보고한다")
+    func unhealthyMirrorsFileIsAnError() throws {
+        var config = RegistriesConfiguration()
+        try config.setRegistry(scope: nil, url: "https://packages.example.com/artifactory/api/swift/swift-virtual")
+        try config.setAuthentication(host: "packages.example.com")
+        let stub = packageStub(config: String(decoding: try config.serialized(), as: UTF8.self))
+        let mirrorsPath = "/pkg/.swiftpm/configuration/mirrors.json"
+        for broken in ["{ not json", #"{"version":1,"object":"nope"}"#] {
+            stub.store[mirrorsPath] = broken
+            let report = RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub)
+            #expect(report.hasError, "\(broken)")
+            #expect(report.items.contains { $0.severity == .error && $0.title.contains("mirrors.json") })
+        }
+        // 파일이 없는 것은 오류가 아니다(fallback 경고만).
+        stub.store[mirrorsPath] = nil
+        #expect(!RegistryDoctor.diagnose(path: "/pkg", fileSystem: stub, io: stub).hasError)
+    }
+
     @Test("JFrog 백엔드·인증·fallback 진단")
     func jfrogBackendReport() throws {
         let url = "https://packages.example.com/artifactory/api/swift/swift-virtual"

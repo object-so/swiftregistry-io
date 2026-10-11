@@ -22,6 +22,14 @@ struct RegistryBackendDoctorTests {
         let safe = RegistryBackend.identify("https://user:secret@example.com/artifactory/api/swift/key?token=secret#secret")
         #expect(safe.baseURL == "https://example.com/artifactory/api/swift/key")
         #expect(!safe.description.contains("secret"))
+        // 출력에는 스킴과 호스트만 나간다 — 경로에는 자격증명이 실릴 수 있다(기존 진단이 가리는 것을 다시 드러내지 않는다).
+        let native = RegistryBackend.identify("https://registry.example.com/t0ken-in-path/registry")
+        #expect(native.kind == .native)
+        #expect(native.description == "네이티브 Swift Registry — https://registry.example.com")
+        let prefixed = RegistryBackend.identify("https://example.com/t0ken-in-path/artifactory/api/swift/swift-virtual")
+        #expect(prefixed.kind == .jfrog)
+        #expect(!prefixed.description.contains("t0ken-in-path"))
+        #expect(prefixed.description.contains("swift-virtual"))
     }
 
     @Test func optInAndStatuses() async {
