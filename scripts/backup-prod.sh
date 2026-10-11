@@ -48,6 +48,41 @@ for k in BACKUP_S3_BUCKET BACKUP_S3_ENDPOINT BACKUP_ACCESS_KEY_ID BACKUP_SECRET_
 	grep -q "^$k=." "$BACKUP_ENV_FILE" || die "$BACKUP_ENV_FILE 에 $k 가 없다"
 done
 
+# ── 한 번에 하나만 ───────────────────────────────────────────────────────────
+# 타이머 실행과 손으로 돌린 실행이 겹치면, 먼저 시작해 늦게 끝난 쪽이 성공 표지를 **더 오래된 덤프**로 되돌린다.
+# 그러면 기본 복구가 옛 덤프를 고르고 감시는 그것을 최신으로 본다. 설정 파일 옆의 잠금 디렉터리로 막는다
+# (`mkdir` 는 원자적이다). 비정상 종료로 남은 잠금은, 적힌 PID 의 프로세스가 없으면 치우고 다시 잡는다.
+LOCK="$BACKUP_ENV_FILE.lock"
+take_lock() { mkdir "$LOCK" 2>/dev/null && printf '%s\n' "$$" > "$LOCK/pid"; }
+if ! take_lock; then
+	_pid="$(cat "$LOCK/pid" 2>/dev/null || true)"
+	case "$_pid" in '' | *[!0-9]*) _pid="" ;; esac
+	if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+		die "다른 백업이 실행 중이다(PID $_pid). 끝난 뒤 다시 실행할 것"
+	fi
+	rm -rf "$LOCK"
+	take_lock || die "백업 잠금을 잡을 수 없다: $LOCK"
+fi
+work=""
+cleanup() { [ -z "$work" ] || rm -rf "$work"; rm -rf "$LOCK"; }
+trap cleanup EXIT
+
+# ── Docker 와 스택이 준비될 때까지 기다린다 ─────────────────────────────────
+# 부팅 직후에 타이머가 놓친 실행을 바로 돌리면 Docker 나 컨테이너가 아직 없을 수 있다. 바로 실패하면 다음
+# 실행은 하루 뒤다. 기본 10분까지 기다린다.
+WAIT="${BACKUP_WAIT_SECONDS:-600}"
+case "$WAIT" in '' | *[!0-9]*) die "BACKUP_WAIT_SECONDS 는 0 이상의 정수여야 한다: $WAIT" ;; esac
+running() {
+	[ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" 2>/dev/null)" ]
+}
+_waited=0
+until running postgres && running api && running minio; do
+	[ "$_waited" -lt "$WAIT" ] || die "스택이 준비되지 않았다(${WAIT}초 대기). postgres·api·minio 컨테이너가 실행 중인지 확인할 것"
+	[ "$_waited" -gt 0 ] || log "스택이 준비되기를 기다린다(최대 ${WAIT}초)"
+	sleep 5
+	_waited=$((_waited + 5))
+done
+
 container() {
 	_c="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1")"
 	[ -n "$_c" ] || die "실행 중인 $1 컨테이너가 없다(프로젝트 $PROJECT)"
@@ -76,7 +111,6 @@ mc_image="${BACKUP_MC_IMAGE:-$(docker ps -a --filter "label=com.docker.compose.p
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 chmod 0700 "$work"
 
 # ── 1) 덤프 ──────────────────────────────────────────────────────────────────

@@ -30,7 +30,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      BucketName: !Ref BucketName
+      BucketName: { Ref: BucketName }
       VersioningConfiguration: { Status: Enabled }
       BucketEncryption:
         ServerSideEncryptionConfiguration:
@@ -67,7 +67,7 @@ Resources:
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
-      Bucket: !Ref Bucket
+      Bucket: { Ref: Bucket }
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -75,10 +75,13 @@ Resources:
             Effect: Deny
             Principal: "*"
             Action: "s3:*"
-            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Resource: [{ "Fn::GetAtt": [Bucket, Arn] }, { "Fn::Sub": "${Bucket.Arn}/*" }]
             Condition: { Bool: { "aws:SecureTransport": "false" } }
 
-  # 백업 스크립트가 쓰는 주체. 이 버킷에만 닿고, **지울 수 없다**(호스트가 침해돼도 기존 백업을 없애지 못한다).
+  # 백업 스크립트가 쓰는 주체. 이 버킷에만 닿고, **지울 수 없다**(객체도, 객체의 이전 버전도).
+  # 🔴 **덮어쓸 수는 있다** — S3 의 쓰기 권한은 «새로 쓰기»와 «덮어쓰기»를 구분하지 않는다. 그래서 버킷의
+  # 버전 관리가 방어선이다: 호스트가 침해돼 이 자격증명으로 객체를 덮어써도 이전 버전이 남고, 이 주체는
+  # 버전을 지우거나 수명 주기·버전 관리 설정을 바꿀 수 없다. 복구할 때 현재 버전이 의심스러우면 이전 버전을 본다.
   # 읽기는 복구 실증(scripts/restore-drill.sh)에 필요하다.
   BackupUser:
     Type: AWS::IAM::User
@@ -94,17 +97,17 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"]
-                Resource: !GetAtt Bucket.Arn
+                Resource: { "Fn::GetAtt": [Bucket, Arn] }
               - Effect: Allow
                 Action: ["s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
-                Resource: !Sub "${Bucket.Arn}/*"
+                Resource: { "Fn::Sub": "${Bucket.Arn}/*" }
 
   AlertTopic:
     Type: AWS::SNS::Topic
     Properties:
       TopicName: swiftregistry-backup-alerts
       Subscription:
-        - { Protocol: email, Endpoint: !Ref AlertEmail }
+        - { Protocol: email, Endpoint: { Ref: AlertEmail } }
       Tags:
         - { Key: Project, Value: swiftregistry-io }
         - { Key: Environment, Value: prod }
@@ -128,14 +131,16 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: "s3:GetObject"
-                Resource: !Sub "${Bucket.Arn}/last-success.json"
+                Resource:
+                  - { "Fn::Sub": "${Bucket.Arn}/last-success.json" }
+                  - { "Fn::Sub": "${Bucket.Arn}/db/*" }
               # 표지가 아예 없을 때 404 와 403 을 구별하려면 목록 권한이 필요하다.
               - Effect: Allow
                 Action: "s3:ListBucket"
-                Resource: !GetAtt Bucket.Arn
+                Resource: { "Fn::GetAtt": [Bucket, Arn] }
               - Effect: Allow
                 Action: "sns:Publish"
-                Resource: !Ref AlertTopic
+                Resource: { Ref: AlertTopic }
       Tags:
         - { Key: Project, Value: swiftregistry-io }
         - { Key: Environment, Value: prod }
@@ -147,25 +152,30 @@ Resources:
       Runtime: python3.13
       Handler: index.handler
       Timeout: 30
-      Role: !GetAtt MonitorRole.Arn
+      Role: { "Fn::GetAtt": [MonitorRole, Arn] }
       Environment:
         Variables:
-          BUCKET: !Ref Bucket
-          TOPIC: !Ref AlertTopic
-          MAX_AGE_HOURS: !Ref MaxAgeHours
+          BUCKET: { Ref: Bucket }
+          TOPIC: { Ref: AlertTopic }
+          MAX_AGE_HOURS: { Ref: MaxAgeHours }
       Tags:
         - { Key: Project, Value: swiftregistry-io }
         - { Key: Environment, Value: prod }
       Code:
         ZipFile: |
-          """성공 표지(last-success.json)가 낡았으면 메일로 알린다.
+          """마지막으로 성공한 백업이 낡았으면 메일로 알린다.
 
-          표지는 백업의 모든 단계가 끝난 뒤에만 갱신되므로, 어느 단계에서 멈췄든 «표지가 낡음» 하나로 드러난다.
-          호스트가 죽어도 이 함수는 AWS 안에서 계속 돈다.
-          시험: 이벤트에 {"max_age_hours": 0} 을 주면 지금의 표지도 낡은 것으로 보아 알림을 보낸다.
+          표지(last-success.json)는 백업의 모든 단계가 끝난 뒤에만 쓰인다. 표지의 수정 시각은 믿지 않는다 —
+          표지가 **가리키는 덤프**가 실제로 있고 비어 있지 않은지 확인하고, 그 덤프가 올라온 시각으로 나이를 잰다.
+          (표지만 새로 쓰이고 덤프가 옛것이면 낡은 것으로 본다.)
+          읽지 못하거나 형식이 틀리면 «정상»이 아니라 알림이다. 이 함수 자체가 실패하는 경우는 경보(MonitorErrors)가 알린다.
+          시험: 이벤트에 {"max_age_hours": 0} 을 주면 지금의 백업도 낡은 것으로 보아 알림을 보낸다.
+          이벤트로는 기준을 **조일 수만** 있다(늘리는 값은 무시한다).
           """
           import datetime
+          import json
           import os
+          import re
 
           import boto3
           from botocore.exceptions import ClientError
@@ -175,19 +185,31 @@ Resources:
 
           def handler(event, _context):
               bucket, topic = os.environ["BUCKET"], os.environ["TOPIC"]
-              limit = float((event or {}).get("max_age_hours", os.environ["MAX_AGE_HOURS"]))
-              now = datetime.datetime.now(datetime.timezone.utc)
+              configured = float(os.environ["MAX_AGE_HOURS"])
               try:
-                  modified = boto3.client("s3").head_object(Bucket=bucket, Key=KEY)["LastModified"]
+                  limit = min(configured, float((event or {}).get("max_age_hours", configured)))
+              except (TypeError, ValueError):
+                  limit = configured
+              s3 = boto3.client("s3")
+              try:
+                  marker = json.loads(s3.get_object(Bucket=bucket, Key=KEY)["Body"].read(4096))
+                  dump = marker["dump"]
+                  if not re.fullmatch(r"db/[A-Za-z0-9._-]+\.dump", dump):
+                      raise ValueError("dump")
+                  head = s3.head_object(Bucket=bucket, Key=dump)
               except ClientError as error:
                   code = error.response["Error"]["Code"]
-                  reason = "성공 표지가 없습니다(백업이 한 번도 끝나지 않았습니다)." if code in ("404", "NoSuchKey") \
-                      else f"성공 표지를 읽지 못했습니다({code})."
-                  return alert(topic, reason)
-              age = (now - modified).total_seconds() / 3600
+                  if code in ("404", "NoSuchKey"):
+                      return alert(topic, "성공 표지 또는 표지가 가리키는 덤프가 없습니다.")
+                  return alert(topic, f"백업 상태를 읽지 못했습니다({code}).")
+              except (ValueError, KeyError, TypeError):
+                  return alert(topic, "성공 표지의 형식이 올바르지 않습니다.")
+              if head["ContentLength"] <= 0:
+                  return alert(topic, f"표지가 가리키는 덤프가 비어 있습니다({dump}).")
+              age = (datetime.datetime.now(datetime.timezone.utc) - head["LastModified"]).total_seconds() / 3600
               if age > limit:
-                  return alert(topic, f"마지막으로 성공한 백업이 {age:.1f}시간 전입니다(기준 {limit:g}시간). 표지 시각: {modified.isoformat()}")
-              return {"ok": True, "age_hours": round(age, 1)}
+                  return alert(topic, f"마지막으로 성공한 백업이 {age:.1f}시간 전입니다(기준 {limit:g}시간). 덤프: {dump}")
+              return {"ok": True, "age_hours": round(age, 1), "dump": dump}
 
 
           def alert(topic, reason):
@@ -206,18 +228,37 @@ Resources:
       Description: 백업 성공 표지의 나이를 6시간마다 확인한다
       ScheduleExpression: rate(6 hours)
       Targets:
-        - { Arn: !GetAtt MonitorFunction.Arn, Id: monitor }
+        - { Arn: { "Fn::GetAtt": [MonitorFunction, Arn] }, Id: monitor }
+
+  # 감시 함수가 스스로 실패하면(권한·코드 오류, 알림 전송 실패) 아무도 모른 채 감시가 꺼진 것과 같다.
+  # 함수의 오류 지표에 경보를 걸어 같은 주제로 알린다.
+  MonitorErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: swiftregistry-backup-monitor-errors
+      AlarmDescription: 백업 감시 함수가 실패했다 — 백업이 멈춰도 알림이 오지 않는 상태일 수 있다
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: { Ref: MonitorFunction } }
+      Statistic: Sum
+      Period: 21600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [{ Ref: AlertTopic }]
 
   MonitorInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
-      FunctionName: !Ref MonitorFunction
+      FunctionName: { Ref: MonitorFunction }
       Action: lambda:InvokeFunction
       Principal: events.amazonaws.com
-      SourceArn: !GetAtt MonitorSchedule.Arn
+      SourceArn: { "Fn::GetAtt": [MonitorSchedule, Arn] }
 
 Outputs:
-  BucketName: { Value: !Ref Bucket }
-  BackupUserName: { Value: !Ref BackupUser }
-  MonitorFunctionName: { Value: !Ref MonitorFunction }
-  AlertTopicArn: { Value: !Ref AlertTopic }
+  BucketName: { Value: { Ref: Bucket } }
+  BackupUserName: { Value: { Ref: BackupUser } }
+  MonitorFunctionName: { Value: { Ref: MonitorFunction } }
+  AlertTopicArn: { Value: { Ref: AlertTopic } }

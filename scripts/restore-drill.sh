@@ -28,6 +28,8 @@ log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1"; }
 PROJECT="${BACKUP_COMPOSE_PROJECT:-swiftregistry-prod}"
 BACKUP_ENV_FILE="${BACKUP_ENV_FILE:-${HOME:?HOME 이 없다}/.config/swiftregistry/backup.env}"
 LIMIT="${DRILL_CHECKSUM_LIMIT:-200}"
+# 숫자가 아니거나 음수면 내용 대조가 통째로 건너뛰어져, 손상된 백업이 «통과»로 보고된다.
+case "$LIMIT" in '' | *[!0-9]*) printf 'ERROR DRILL_CHECKSUM_LIMIT 는 0 이상의 정수여야 한다(0 은 전부): %s\n' "$LIMIT" >&2; exit 1 ;; esac
 dump_key="${1:-}"
 
 [ -f "$BACKUP_ENV_FILE" ] || die "백업 설정 파일이 없다: $BACKUP_ENV_FILE"
@@ -67,6 +69,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 도우미 컨테이너는 스크립트가 끝날 때까지 살아 있어야 한다(큰 백업의 복원이나 전수 대조는 한 시간을 넘길 수
+# 있다) — 스스로 끝나지 않게 두고, 정리는 위의 trap 이 한다.
 # 임시 저장소의 자격증명은 이 실행에서만 쓰는 무작위 값이다. 컨테이너는 격리된 네트워크에만 붙고 포트를 열지 않는다.
 tmp_key="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 tmp_secret="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -75,7 +79,7 @@ c_pg="$(docker run -d --network "$id" --network-alias pg -e POSTGRES_HOST_AUTH_M
 c_minio="$(docker run -d --network "$id" --network-alias store -e MINIO_ROOT_USER="$tmp_key" -e MINIO_ROOT_PASSWORD="$tmp_secret" "$minio_image" server /data)" \
 	|| die "임시 저장소를 띄울 수 없다"
 c_mc="$(docker run -d --network "$id" --entrypoint /bin/sh -e MC_CONFIG_DIR=/tmp/mc -e TMP_KEY="$tmp_key" -e TMP_SECRET="$tmp_secret" \
-	-v "$BACKUP_ENV_FILE:/run/backup.env:ro" "$mc_image" -c 'sleep 3600')" || die "mc 컨테이너를 띄울 수 없다"
+	-v "$BACKUP_ENV_FILE:/run/backup.env:ro" "$mc_image" -c 'while :; do sleep 3600; done')" || die "mc 컨테이너를 띄울 수 없다"
 # 백업 저장소가 다른 Docker 네트워크에 있을 때(로컬 검증)만 쓴다.
 [ -z "${DRILL_EXTRA_NETWORK:-}" ] || docker network connect "$DRILL_EXTRA_NETWORK" "$c_mc" || die "네트워크 연결 실패: $DRILL_EXTRA_NETWORK"
 
