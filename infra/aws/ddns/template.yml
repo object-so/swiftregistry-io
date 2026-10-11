@@ -13,9 +13,18 @@ Description: >-
 
 Parameters:
   PrimaryZoneId: { Type: String, AllowedPattern: "^Z[A-Z0-9]+$" }
-  PrimaryRecords: { Type: CommaDelimitedList }
+  # 🔴 이름은 **소문자, 끝의 점 없이**. IAM 조건은 Route 53 이 정규화한 이름과 비교하므로, 대문자나 끝의 점이 든 이름
+  # (조회 결과를 그대로 복사한 경우)은 스택은 만들어지지만 실제 UPSERT 가 전부 거부된다 — 그리고 설치 확인은 읽기만
+  # 하므로 그 사실이 드러나지 않는다. 형식이 틀리면 스택을 만들 때 거부한다(패턴은 목록의 이름마다 적용된다).
+  PrimaryRecords:
+    Type: CommaDelimitedList
+    AllowedPattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    ConstraintDescription: 레코드 이름은 소문자, 끝의 점 없이 적는다(예 app.example.com)
   SecondaryZoneId: { Type: String, AllowedPattern: "^Z[A-Z0-9]+$" }
-  SecondaryRecords: { Type: CommaDelimitedList }
+  SecondaryRecords:
+    Type: CommaDelimitedList
+    AllowedPattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    ConstraintDescription: 레코드 이름은 소문자, 끝의 점 없이 적는다(예 app.example.com)
 
 Resources:
   # 🔴 이 자격증명은 인터넷에 노출된 호스트에 상주한다. 그래서 «영역 전체를 바꿀 수 있는 권한»을 주지 않는다.

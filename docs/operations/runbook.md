@@ -105,7 +105,7 @@ systemctl --user enable --now swiftregistry-ddns.timer
       ~/.local/share/swiftregistry/route53-ddns.sh )
   ```
 
-  `systemctl --user set-environment DRY_RUN=1`처럼 사용자 관리자에 값을 넣지 않습니다. 예약 실행은 `DRY_RUN`을 지우고
-  돌지만, 남겨 둔 값은 다른 유닛에도 전해집니다.
+  `systemctl --user set-environment DRY_RUN=1`처럼 사용자 관리자에 값을 넣지 않습니다. 예약 실행은 환경을 비우고 필요한
+  값만 넘겨 돌기 때문에 영향이 없지만, 남겨 둔 값은 다른 유닛에 전해집니다.
 
 DDNS가 실패하는 동안에는 따로 알림이 오지 않습니다. 주소가 실제로 바뀐 뒤에 실패하면 서비스가 끊기는 것으로 드러납니다.
