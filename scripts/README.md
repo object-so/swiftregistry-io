@@ -14,11 +14,11 @@
 | `dev-down.sh` | 로컬 스택 중지 | `make dev-down` | Phase 0 |
 | `seed.sh` | 데모 데이터 시드 (org · scopes · packages · releases) | `make seed` | Phase 1 |
 | `generate-openapi.sh` | 백엔드에서 OpenAPI 스펙 생성 → `contracts/openapi` | `make openapi` | Phase 2 |
-| `backup-postgres.sh` | PostgreSQL을 S3로 백업 | `make backup` | Phase 13 |
-| `restore-postgres.sh` | S3 백업에서 PostgreSQL 복구 | — | Phase 13 |
+| `backup-prod.sh` | 프로덕션의 PostgreSQL 덤프와 아티팩트를 S3로 백업 (`docs/operations/backup.md`) | — | Phase 13 |
+| `restore-drill.sh` | S3 백업을 임시 컨테이너에 복원해 온전한지 확인 | — | Phase 13 |
 | `release.sh` | 릴리스 보조 (CHANGELOG → 태그/GitHub Release) | — | Phase 13 전후 |
 
-현재 루트 `Makefile`은 `dev`/`dev-down`/`seed`/`openapi`/`backup`을 위 스크립트(또는 `docker-compose.yml`)가 있을 때만 실행하도록 self-guard 되어 있어, 초기 페이즈에도 저장소가 동작합니다.
+현재 루트 `Makefile`은 `dev`/`dev-down`/`seed`/`openapi`를 위 스크립트(또는 `docker-compose.yml`)가 있을 때만 실행하도록 self-guard 되어 있어, 초기 페이즈에도 저장소가 동작합니다.
 
 ## 실행 메모
 
@@ -27,9 +27,8 @@ make help         # 사용 가능한 모든 작업 보기
 make dev          # dev-up.sh / docker-compose.yml (있으면) 기동
 make seed         # scripts/seed.sh (있으면) 실행
 make openapi      # scripts/generate-openapi.sh (있으면) 실행
-make backup       # scripts/backup-postgres.sh (있으면) 실행
 ```
 
 - 스크립트는 루트 `.env`(direnv로 로드)의 환경변수를 사용합니다(`DATABASE_URL`, `S3_*`, `AWS_REGION`/`AWS_PROFILE` 등).
-- 백업/복구는 `S3_BUCKET_ARTIFACTS`와 AWS 자격증명을 사용하며, `infra/enterprise/backup-restore`의 절차와 연계됩니다.
+- 프로덕션 백업과 복구 실증은 `make` 타깃이 아닙니다. 배포 호스트에서 스크립트를 직접 실행하며, 절차는 `docs/operations/backup.md`에 있습니다.
 - 새 스크립트를 추가할 때는 실행 권한을 부여하고(`chmod +x`), 대응하는 `make` 타깃의 가드 조건과 맞춥니다. 시크릿은 스크립트에 하드코딩하지 않습니다.

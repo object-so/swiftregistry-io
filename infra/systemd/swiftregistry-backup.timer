@@ -1,0 +1,14 @@
+# 하루 한 번(#116). 사용자 타이머이므로 로그인하지 않아도 돌려면 그 사용자에 linger 가 켜져 있어야 한다
+# (`loginctl show-user "$USER" -p Linger`).
+[Unit]
+Description=Daily Swift Registry production backup
+
+[Timer]
+# 19:30 UTC = 한국 시간 04:30.
+OnCalendar=*-*-* 19:30:00 UTC
+RandomizedDelaySec=10min
+# 호스트가 꺼져 있어 놓친 실행은 켜진 뒤 한 번 실행한다.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
