@@ -6,6 +6,11 @@ public struct JFrogAuthResult: Sendable, Equatable {
     /// 토큰이 **거부됐는지**만 확정한다: 401이면 false, 그 밖에는 nil.
     public let authenticated: Bool?
 
+    public init(status: Status, authenticated: Bool?) {
+        self.status = status
+        self.authenticated = authenticated
+    }
+
     public static func classify(statusCode: Int?, hasToken: Bool) -> Self {
         guard let statusCode else { return Self(status: .unreachable, authenticated: nil) }
         switch statusCode {

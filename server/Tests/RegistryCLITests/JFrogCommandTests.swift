@@ -70,15 +70,14 @@ final class JFrogCommandTests: XCTestCase {
     }
 
     func testJFrogAuthBranchesAndSecrets() async throws {
-        for (code, expected) in [(200, "ok"), (401, "unauthorized"), (302, "unexpected"), (-1, "unreachable")] {
+        for (code, expected) in [(200, "ok"), (401, "unauthorized"), (403, "forbidden"), (302, "unexpected"), (-1, "unreachable")] {
             let command = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
             var lines: [String] = []
             do {
-                try await command.execute(environment: ["TEST_TOKEN": secret], request: { url, token in
+                try await command.execute(environment: ["TEST_TOKEN": secret], check: { url, token in
                     XCTAssertEqual(url, self.baseURL)
                     XCTAssertEqual(token, self.secret)
-                    if code == -1 { throw URLError(.timedOut) }
-                    return code
+                    return JFrogAuthResult.classify(statusCode: code == -1 ? nil : code, hasToken: token != nil)
                 }, output: { lines.append($0) })
                 XCTAssertEqual(expected, "ok")
             } catch {
@@ -90,9 +89,19 @@ final class JFrogCommandTests: XCTestCase {
             XCTAssertFalse(lines.joined().contains(secret))
         }
         let noToken = try JFrogTestAuth.parse(["--url", baseURL])
-        try await noToken.execute(environment: ["TEST_TOKEN": secret], request: { _, token in
-            XCTAssertNil(token); return 204
+        try await noToken.execute(environment: ["TEST_TOKEN": secret], check: { _, token in
+            XCTAssertNil(token); return JFrogAuthResult.classify(statusCode: 204, hasToken: false)
         }, output: { XCTAssertEqual($0, "ok") })
+        // 점검이 «차단»(사설 주소로 해석되는 이름 등)을 돌려주면 그대로 보고하고 실패로 끝난다.
+        let blocked = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
+        var blockedLines: [String] = []
+        do {
+            try await blocked.execute(environment: ["TEST_TOKEN": secret],
+                                      check: { _, _ in JFrogAuthResult(status: .blocked, authenticated: nil) },
+                                      output: { blockedLines.append($0) })
+            XCTFail("blocked 가 성공으로 끝났다")
+        } catch { XCTAssertEqual((error as? ExitCode)?.rawValue, 1) }
+        XCTAssertEqual(blockedLines, ["blocked"])
     }
 
     func testJFrogRejectsURLAndEmptyTokenWithoutRequest() async throws {
@@ -100,7 +109,7 @@ final class JFrogCommandTests: XCTestCase {
             let command = try JFrogTestAuth.parse(["--url", url])
             var output = ""
             do {
-                try await command.execute(environment: [:], request: { _, _ in XCTFail("request forbidden"); return 200 }, output: { output += $0 })
+                try await command.execute(environment: [:], check: { _, _ in XCTFail("request forbidden"); return JFrogAuthResult(status: .ok, authenticated: nil) }, output: { output += $0 })
                 XCTFail("invalid URL accepted")
             } catch { XCTAssertEqual((error as? ExitCode)?.rawValue, 1) }
             XCTAssertEqual(output, "blocked")
@@ -114,7 +123,8 @@ final class JFrogCommandTests: XCTestCase {
             let command = try JFrogTestAuth.parse(["--url", baseURL, "--token-env", "TEST_TOKEN"])
             do {
                 try await command.execute(environment: value.map { ["TEST_TOKEN": $0] } ?? [:],
-                    request: { _, _ in XCTFail("request forbidden"); return 200 }, output: { XCTAssertEqual($0, "blocked") })
+                    check: { _, _ in XCTFail("request forbidden"); return JFrogAuthResult(status: .ok, authenticated: nil) },
+                    output: { XCTAssertEqual($0, "blocked") })
                 XCTFail("empty/unsafe token accepted")
             } catch { XCTAssertFalse(String(describing: error).contains(secret)) }
         }

@@ -97,9 +97,12 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
     }
 
     static func live(_ app: Application) -> Self {
-        let pool = app.threadPool
-        let loop = app.eventLoopGroup.next()
-        return Self(resolve: { host, deadline in
+        live(pool: app.threadPool, loop: app.eventLoopGroup.next())
+    }
+
+    /// 실제 DNS·HTTP 를 쓰는 점검. 서버(``live(_:)``)와 CLI(``JFrogConnectionCheck``)가 같은 것을 쓴다.
+    static func live(pool: NIOThreadPool, loop: any EventLoop) -> Self {
+        Self(resolve: { host, deadline in
             let promise = loop.makePromise(of: [String].self)
             // 🔴 promise 는 한 번만 완료할 수 있다(두 번 완료하면 프로세스가 죽는다). 마감이 먼저 와서 실패로 완료한 뒤
             // 느린 `getaddrinfo` 가 끝나 다시 완료하지 않도록, 먼저 온 쪽만 완료하게 한다.
@@ -171,5 +174,16 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             cursor = info.ai_next
         }
         return addresses
+    }
+}
+
+/// CLI `swiftregistry jfrog test-auth` 가 쓰는 진입점. 서버의 연결 점검과 **같은 구현**이다 — 호스트 이름을 해석한
+/// 주소를 전부 검사하고(사설·루프백·예약 대역이 하나라도 있으면 요청 전에 차단), 검사한 주소에 연결을 고정한다.
+/// CLI 가 URL 문자열만 검사하고 따로 접속하면, 사설 주소로 해석되는 이름에 토큰을 보내게 된다.
+public enum JFrogConnectionCheck {
+    public static func run(baseURL: String, token: String?) async -> JFrogAuthResult {
+        let probe = JFrogConnectionProbe.live(pool: .singleton, loop: MultiThreadedEventLoopGroup.singleton.any())
+        let result = await probe.probe(baseURL: baseURL, token: token)
+        return JFrogAuthResult(status: result.status, authenticated: result.authenticated)
     }
 }

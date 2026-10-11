@@ -1,9 +1,7 @@
 import ArgumentParser
 import Foundation
+import RegistryAPI
 import RegistryCore
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 struct JFrogCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "jfrog", abstract: "JFrog 연결을 점검하고 SwiftPM 설정을 생성한다.",
@@ -54,10 +52,11 @@ struct JFrogTestAuth: AsyncParsableCommand {
     var tokenEnv: String?
 
     func run() async throws {
-        try await execute(environment: ProcessInfo.processInfo.environment, request: Self.request, output: { print($0) })
+        try await execute(environment: ProcessInfo.processInfo.environment, check: JFrogConnectionCheck.run, output: { print($0) })
     }
 
-    func execute(environment: [String: String], request: (String, String?) async throws -> Int,
+    /// - Parameter check: 실제 점검(주입 가능 — 테스트는 네트워크를 쓰지 않는다). 운영에서는 서버의 연결 점검과 같은 구현이다.
+    func execute(environment: [String: String], check: (String, String?) async -> JFrogAuthResult,
                  output: (String) -> Void) async throws {
         let token: String?
         if let tokenEnv {
@@ -72,34 +71,9 @@ struct JFrogTestAuth: AsyncParsableCommand {
         if let token, token.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
             output("blocked"); throw ExitCode.failure
         }
-        let statusCode = try? await request(connection.baseURL, token)
-        let result = JFrogAuthResult.classify(statusCode: statusCode, hasToken: token != nil)
+        let result = await check(connection.baseURL, token)
         output(result.status.rawValue)
         if result.status != .ok { throw ExitCode.failure }
-    }
-
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
-    }
-
-    static func request(_ url: String, _ token: String?) async throws -> Int {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 10
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        guard let endpoint = URL(string: url) else { throw URLError(.badURL) }
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "HEAD"
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        let (_, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return response.statusCode
     }
 }
 
