@@ -398,6 +398,8 @@ Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 �
 
 고친 영역의 명령을 **실제로 실행하고** 결과를 보고에 붙입니다. 실행하지 못한 검증을 통과했다고 적지 않습니다.
 모든 명령은 저장소 루트에서 실행합니다. CI(`.github/workflows/ci.yml`)가 같은 것을 돌립니다.
+`make build`·`make test`·`make lint`는 편의용이며 **검증으로 쓰지 않습니다** — 잠금 파일이 어긋나면 일반 설치로
+넘어가고 `swiftformat`이 없으면 건너뛰어, 실패해야 할 때 성공으로 끝납니다.
 
 | 영역 | 명령 |
 |---|---|
@@ -406,20 +408,22 @@ Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 �
 | 웹 E2E | `pnpm --dir web run e2e` (브라우저는 `pnpm --dir web run e2e:install`) |
 | OpenAPI 계약을 바꿨을 때 | `pnpm --dir web run gen:api` 뒤 `git diff --exit-code -- web/lib/api/` (생성 타입과 어긋나면 실패) |
 | MCP(`mcp/`, 패키지가 있을 때) | `pnpm --dir mcp install --frozen-lockfile --ignore-scripts` → `pnpm --dir mcp run build` → `pnpm --dir mcp run --if-present test` |
-| 전체 | `make build`, `make test`, `make lint` |
 
 - CI의 서버 job은 Linux(`swift:6.1`)에서 돕니다. macOS에서만 되는 API를 쓰지 않습니다.
 - 🔴 **위의 `swift test`만으로는 DB·S3 통합 테스트가 돌지 않습니다.** 그 테스트들은 환경 변수로 켜야 하고, 꺼져
   있으면 스택이 떠 있어도 건너뜁니다(`XCTSkip`). CI는 켜고 돌리므로, 저장소·DB 계층을 고쳤다면 로컬에서도 켭니다:
   ```bash
-  make dev      # 로컬 스택(postgres, redis, minio)
+  docker compose up -d postgres minio minio-init   # 인프라 서비스만. `make dev` 로 API·worker·web 까지 띄우지 않는다
   RUN_DB_INTEGRATION_TESTS=1 DATABASE_URL=postgres://swiftregistry:swiftregistry@127.0.0.1:5432/swiftregistry \
   RUN_S3_INTEGRATION_TESTS=1 S3_ENDPOINT=http://127.0.0.1:9000 S3_ACCESS_KEY_ID=minioadmin \
   S3_SECRET_ACCESS_KEY=minioadmin S3_BUCKET_ARTIFACTS=swiftregistry-artifacts \
     swift test --package-path server
   ```
-  값은 로컬 개발 스택의 기본값(`.env.example`)입니다. **이 테스트는 가리킨 DB와 버킷에 실제로 씁니다** — 로컬 개발
-  스택 말고 다른 곳(특히 프로덕션)을 가리킨 채로 돌리지 않습니다. 통합 테스트를 켜지 않고 돌렸다면 보고에
+  값은 로컬 개발 스택의 기본값(`.env.example`)입니다. 🔴 **이 테스트는 가리킨 DB를 지우고 다시 만듭니다**(스키마를
+  통째로 드롭하는 테스트와 마이그레이션을 되돌리는 테스트가 있습니다). 그 DB에 든 로컬 데이터는 사라지고, 같은 DB에
+  붙어 도는 API·worker가 있으면 서로 충돌해 테스트도 불안정해집니다. 그래서 앱 서비스는 띄우지 않고 인프라만 띄우며,
+  지키고 싶은 로컬 데이터가 있으면 `DATABASE_URL`의 DB 이름을 테스트 전용으로 바꿉니다. 로컬 개발 스택 말고 다른
+  곳(특히 프로덕션)을 가리킨 채로는 절대 돌리지 않습니다. 통합 테스트를 켜지 않고 돌렸다면 보고에
   «통합 테스트 미실행»과 건너뛴 수를 적습니다.
 - 🔴 **의존성 버전이나 잠금 파일이 바뀐 브랜치에서는 위의 웹·MCP 명령을 자격 증명이 있는 장비에서 직접 돌리지
   않습니다**(install뿐 아니라 lint·build·test도 의존성 코드를 실행합니다). CI 결과로 검증하거나, 자격 증명이 없는
@@ -427,6 +431,11 @@ Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 �
 
 ### If interrupted — 중단 시 재개
 새 세션은 다음 순서로 상태를 복원합니다.
+
+🔴 **일시 중지를 먼저 확인합니다.** 소유자가 작업을 멈추라고 했으면, 다시 시작하라는 명시적인 지시가 있기 전에는
+새 작업 착수, push, 머지, 릴리스, 배포를 하지 않습니다(읽기와 보고만 합니다). 다음 중 하나라도 해당하면 중지 상태입니다:
+원장 `.agent/progress.md`의 `paused`가 `true`, 또는 트래킹 이슈 #1의 본문·코멘트에 중지가 적혀 있고 그 **뒤에** 재개
+지시가 없음. 둘이 어긋나면(원장은 사라졌을 수 있습니다) 중지 쪽을 따르고 소유자에게 확인합니다.
 
 1. 이 문서와 `CLAUDE.md`를 읽습니다.
 2. 진행 중인 계획이 있으면 `intent/<슬러그>/plan.md`의 체크리스트와 «사용자 조치 대기» 절을 읽습니다.
