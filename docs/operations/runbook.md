@@ -97,11 +97,15 @@ systemctl --user enable --now swiftregistry-ddns.timer
 - 타이머가 걸려 있는지: `systemctl --user list-timers swiftregistry-ddns.timer`에 다음 실행 시각이 보여야 합니다.
 - 지난 실행: `journalctl --user -u swiftregistry-ddns`. 주소가 그대로면 «모든 영역이 이미 최신»이 남습니다.
   **영역이 전부 나오는지** 봅니다(영역마다 «영역 …» 줄이 하나씩 있어야 합니다).
-- 바꾸지 않고 비교만 하려면 유닛이 아니라 **스크립트를 직접** 한 번 실행합니다(유닛과 같은 설정을 읽게 합니다):
+- 바꾸지 않고 비교만 하려면 유닛이 아니라 **스크립트를 직접** 한 번 실행합니다. 유닛과 **같은 비운 환경**으로 돌립니다 —
+  셸에 다른 AWS 자격증명이 올라와 있으면 AWS CLI가 그것을 파일보다 먼저 쓰기 때문에, 그대로 실행하면 관리자 신원으로
+  «정상»이 나오고 타이머가 쓰는 전용 자격증명의 문제(만료, 권한)는 가려집니다.
 
   ```bash
   ( set -a; . ~/.config/swiftregistry/ddns.env; set +a
-    DRY_RUN=1 AWS_SHARED_CREDENTIALS_FILE=~/.config/swiftregistry/ddns-credentials AWS_CONFIG_FILE=/dev/null \
+    env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="$HOME" \
+      AWS_SHARED_CREDENTIALS_FILE="$HOME/.config/swiftregistry/ddns-credentials" AWS_CONFIG_FILE=/dev/null \
+      AWS_EC2_METADATA_DISABLED=true DDNS_ZONES="$DDNS_ZONES" TTL="${TTL:-}" DRY_RUN=1 \
       ~/.local/share/swiftregistry/route53-ddns.sh )
   ```
 
