@@ -1,0 +1,11 @@
+# 5분마다(#117). 주소가 바뀌지 않았으면 스크립트는 아무것도 하지 않는다.
+# 사용자 타이머이므로 로그인하지 않아도 돌려면 그 사용자에 linger 가 켜져 있어야 한다.
+[Unit]
+Description=Run Swift Registry DDNS every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

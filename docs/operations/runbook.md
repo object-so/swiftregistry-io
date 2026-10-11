@@ -1,0 +1,120 @@
+# 온프레미스 운영 런북
+
+프로덕션은 온프레미스 호스트 한 대의 Docker Compose 스택입니다. 이 문서는 운영에서 하는 일을 한곳에 모으고,
+자세한 규칙은 각 문서로 안내합니다. 명령의 세부는 각 스크립트의 머리말에 있습니다.
+시크릿 값, 호스트 주소, 내부 경로는 이 문서와 이슈·PR에 적지 않습니다.
+
+| 하려는 일 | 어디를 보나 |
+|---|---|
+| 배포, 되돌리기 | [`pipeline-tiers.md`](./pipeline-tiers.md) |
+| 백업, 복구 실증, 복구 | [`backup.md`](./backup.md) |
+| 인증서 확인 | 이 문서의 «인증서» |
+| 공인 주소가 바뀌었을 때 | 이 문서의 «공인 주소와 DNS» |
+
+## 배포
+
+`scripts/deploy-prod.sh`의 `up`으로 올리고 `smoke`로 확인합니다. `docker compose`를 직접 부르지 않습니다.
+
+1. 되돌릴 지점(지금 서비스 중인 커밋)을 배포 기록에 먼저 적습니다.
+2. 배포할 커밋을 깨끗한 체크아웃으로 가져오고, 그 커밋의 `main` CI에서 `ci-success`가 성공했는지 확인합니다.
+3. `up`이 0으로 끝나면 `smoke`를 실행합니다. `smoke`가 실패 0으로 끝나야 배포가 끝난 것입니다.
+
+`smoke`는 호스트 밖에서 보는 것과 같은 경로로 세 호스트(공개 사이트, 앱, 레지스트리)의 응답, 리다이렉트, 호스트 분리,
+인증 경계, 인증서를 확인합니다. 규칙의 전문과 그 이유는 `pipeline-tiers.md`의 «배포 규칙»에 있습니다.
+
+## 되돌리기
+
+`up`이나 `smoke`가 실패하면 적어 둔 커밋으로 되돌려 다시 `up`·`smoke` 합니다. **볼륨은 건드리지 않습니다.**
+시크릿을 바꾼 배포와 데이터베이스 스키마가 바뀐 릴리스는 코드만 되돌려서는 안 될 수 있습니다 —
+`pipeline-tiers.md`의 «되돌리기»를 먼저 읽습니다.
+
+## 백업과 복구
+
+하루 한 번 PostgreSQL 덤프와 아티팩트가 호스트 밖(S3)으로 나갑니다. 백업이 멈추면 메일로 알림이 옵니다.
+
+- 백업이 도는지: `systemctl --user list-timers swiftregistry-backup.timer`, 지난 실행은 `journalctl --user -u swiftregistry-backup`
+- 백업이 온전한지: `restore-drill.sh`(프로덕션과 분리된 임시 컨테이너에 복원해 확인합니다. 프로덕션에는 쓰지 않습니다)
+- 실제 복구의 순서와, 백업에 들어 있지 않은 시크릿의 보관: `backup.md`
+
+## 인증서
+
+TLS 인증서는 Caddy가 자동으로 발급하고 갱신합니다. 사람이 갱신할 일은 없고, 확인만 합니다.
+
+- **만료일과 발급자**: `deploy-prod.sh smoke`가 호스트마다 인증서에 호스트 이름이 들어 있는지와 남은 날수를 출력합니다.
+  남은 날수가 기준(기본 30일)보다 적으면 실패합니다.
+- **발급·갱신 기록**: `deploy-prod.sh logs caddy`에서 발급과 갱신의 성공·실패를 봅니다.
+- 인증서와 계정 키는 Caddy의 데이터 볼륨에 있습니다. 이 볼륨을 지우면 다시 발급받아야 하고, 발급 횟수 한도(주당 5회)에
+  걸릴 수 있습니다. `deploy-prod.sh down`은 볼륨 삭제 플래그를 거부합니다.
+- 갱신이 실패하는 흔한 원인은 DNS가 이 호스트를 가리키지 않는 것입니다(다음 절).
+
+## 공인 주소와 DNS
+
+이 호스트의 공인 주소는 **고정이 아닙니다**(2026-10-11 소유자 확인). 주소가 바뀌면 호스트 이름들의 A 레코드가 옛 주소를
+가리켜 서비스가 끊기고 인증서 갱신도 실패합니다. 그래서 5분마다 현재 주소와 DNS를 비교해, **다를 때만** 레코드를 고칩니다.
+
+- 스크립트: `scripts/route53-ddns.sh`. 두 곳에서 공인 주소를 조회해 서로 같을 때만 믿고, 영역별로 레코드를 비교합니다.
+- 유닛: `infra/systemd/swiftregistry-ddns.{service,timer}`(systemd 사용자 타이머).
+- 권한: 전용 IAM 사용자(`infra/aws/ddns/template.yml`). 정해진 이름의 **A 레코드를 UPSERT**하는 것만 할 수 있습니다.
+  다른 이름, 다른 유형(MX·TXT 등), 삭제는 거부됩니다 — 이 자격증명이 인터넷에 노출된 호스트에 있기 때문입니다.
+
+### 호스트의 배치
+
+- 스크립트 사본: `~/.local/share/swiftregistry/route53-ddns.sh`(백업 스크립트와 같은 디렉터리, 같은 이유).
+- 영역과 레코드 목록: `~/.config/swiftregistry/ddns.env`(시크릿이 아닙니다). `DDNS_ZONES="…"`처럼 값 전체를 큰따옴표로
+  감쌉니다 — 영역 사이가 공백이라, 따옴표가 없으면 셸에서 읽을 때 첫 영역만 처리됩니다(오류 없이).
+- 자격증명: `~/.config/swiftregistry/ddns-credentials`(0600, AWS 자격증명 파일 형식). 유닛이 이 파일만 읽게 합니다.
+- 호스트 이름을 추가하거나 빼면 세 곳을 함께 고칩니다: `ddns.env`, IAM 사용자의 허용 이름(스택 매개변수), 프로덕션 환경 파일.
+
+### 설치와 갱신
+
+🔴 **새 호스트에 처음 설치할 때는 먼저 소유자의 승인을 받습니다.** 이 타이머는 프로덕션의 DNS 레코드를 쓰는 작업입니다.
+이 문서는 절차를 적은 것이지 설치의 승인이 아닙니다 — 2026-10-11의 승인은 그때의 호스트에 설치하는 일에 대한 것이었습니다.
+에이전트는 승인 없이 아래 명령으로 타이머를 새로 켜지 않습니다. 이미 설치된 호스트에서 스크립트·유닛을 같은 동작의 새
+판으로 갱신하는 일은 해당 변경의 PR이 승인된 범위 안에서 합니다.
+
+새 호스트에 처음 설치할 때와, 스크립트나 유닛이 바뀌어 갱신할 때 같은 순서입니다. 호스트의 저장소 체크아웃 안에서
+실행합니다. `<커밋>`은 설치할 `main`의 커밋입니다 — 체크아웃 자체는 옮기지 않고 그 커밋에서 파일만 꺼냅니다.
+
+```bash
+git fetch origin
+mkdir -p ~/.local/share/swiftregistry ~/.config/systemd/user
+git show <커밋>:scripts/route53-ddns.sh > ~/.local/share/swiftregistry/route53-ddns.sh
+chmod 755 ~/.local/share/swiftregistry/route53-ddns.sh
+git show <커밋>:infra/systemd/swiftregistry-ddns.service > ~/.config/systemd/user/swiftregistry-ddns.service
+git show <커밋>:infra/systemd/swiftregistry-ddns.timer > ~/.config/systemd/user/swiftregistry-ddns.timer
+systemctl --user daemon-reload
+systemctl --user enable --now swiftregistry-ddns.timer
+```
+
+- **linger**: `loginctl show-user "$USER" -p Linger`가 `Linger=yes`여야 로그인하지 않아도 타이머가 돕니다.
+  아니면 `sudo loginctl enable-linger "$USER"`로 켭니다.
+- **처음 설치할 때만**: 위 «호스트의 배치»의 두 파일(`ddns.env`, `ddns-credentials`)을 먼저 만듭니다. 자격증명은
+  `infra/aws/ddns/template.yml`로 만든 전용 사용자의 액세스 키입니다. 만든 뒤 **반드시**
+  `chmod 600 ~/.config/swiftregistry/ddns-credentials`를 실행합니다 — 파일을 그냥 만들면 보통 다른 계정도 읽을 수 있는
+  권한이 됩니다. 유닛은 이 파일의 소유자가 실행 사용자가 아니거나 권한이 0600(또는 0400)이 아니면 실행을 거부합니다.
+- 설치한 뒤 한 번 직접 돌려 봅니다: `systemctl --user start swiftregistry-ddns.service`, 그리고 아래 «확인».
+
+백업 타이머(`swiftregistry-backup`)도 같은 방식으로 설치합니다 — 스크립트 두 개(`backup-prod.sh`, `restore-drill.sh`)와
+유닛 두 개를 같은 자리에 꺼내고 `swiftregistry-backup.timer`를 켭니다.
+
+### 확인
+
+- 타이머가 걸려 있는지: `systemctl --user list-timers swiftregistry-ddns.timer`에 다음 실행 시각이 보여야 합니다.
+- 지난 실행: `journalctl --user -u swiftregistry-ddns`. 주소가 그대로면 «모든 영역이 이미 최신»이 남습니다.
+  **영역이 전부 나오는지** 봅니다(영역마다 «영역 …» 줄이 하나씩 있어야 합니다).
+- 바꾸지 않고 비교만 하려면 유닛이 아니라 **스크립트를 직접** 한 번 실행합니다. 유닛과 **같은 비운 환경**으로 돌립니다 —
+  셸에 다른 AWS 자격증명이 올라와 있으면 AWS CLI가 그것을 파일보다 먼저 쓰기 때문에, 그대로 실행하면 관리자 신원으로
+  «정상»이 나오고 타이머가 쓰는 전용 자격증명의 문제(만료, 권한)는 가려집니다.
+
+  ```bash
+  ( set -a; . ~/.config/swiftregistry/ddns.env; set +a
+    env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="$HOME" \
+      AWS_SHARED_CREDENTIALS_FILE="$HOME/.config/swiftregistry/ddns-credentials" AWS_CONFIG_FILE=/dev/null \
+      AWS_EC2_METADATA_DISABLED=true DDNS_ZONES="$DDNS_ZONES" TTL="${TTL:-}" DRY_RUN=1 \
+      ~/.local/share/swiftregistry/route53-ddns.sh )
+  ```
+
+  `systemctl --user set-environment DRY_RUN=1`처럼 사용자 관리자에 값을 넣지 않습니다. 예약 실행은 환경을 비우고 필요한
+  값만 넘겨 돌기 때문에 영향이 없지만, 남겨 둔 값은 다른 유닛에 전해집니다.
+
+DDNS가 실패하는 동안에는 따로 알림이 오지 않습니다. 주소가 실제로 바뀐 뒤에 실패하면 서비스가 끊기는 것으로 드러납니다.

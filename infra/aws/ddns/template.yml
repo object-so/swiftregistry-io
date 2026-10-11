@@ -1,0 +1,69 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Swift Registry 온프레미스 프로덕션의 DDNS(#117): 호스트의 공인 주소가 바뀌었을 때 A 레코드를 고치는
+  스크립트(scripts/route53-ddns.sh)가 쓰는 전용 IAM 사용자. 정해진 레코드의 A 값만 바꿀 수 있다.
+
+# 배포:
+#   aws cloudformation deploy --region ap-northeast-2 --stack-name swiftregistry-ddns \
+#     --template-file infra/aws/ddns/template.yml --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides PrimaryZoneId=<영역 ID> PrimaryRecords=<이름,이름,...> \
+#                           SecondaryZoneId=<영역 ID> SecondaryRecords=<이름,이름,...>
+# 레코드 이름은 소문자, 끝의 점 없이 적는다(IAM 조건이 정규화된 이름과 비교한다).
+# 액세스 키는 이 템플릿이 만들지 않는다. 스택을 만든 뒤 따로 발급해 호스트의 자격증명 파일에만 둔다.
+
+Parameters:
+  PrimaryZoneId: { Type: String, AllowedPattern: "^Z[A-Z0-9]+$" }
+  # 🔴 이름은 **소문자, 끝의 점 없이**. IAM 조건은 Route 53 이 정규화한 이름과 비교하므로, 대문자나 끝의 점이 든 이름
+  # (조회 결과를 그대로 복사한 경우)은 스택은 만들어지지만 실제 UPSERT 가 전부 거부된다 — 그리고 설치 확인은 읽기만
+  # 하므로 그 사실이 드러나지 않는다. 형식이 틀리면 스택을 만들 때 거부한다(패턴은 목록의 이름마다 적용된다).
+  PrimaryRecords:
+    Type: CommaDelimitedList
+    AllowedPattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    ConstraintDescription: 레코드 이름은 소문자, 끝의 점 없이 적는다(예 app.example.com)
+  SecondaryZoneId: { Type: String, AllowedPattern: "^Z[A-Z0-9]+$" }
+  SecondaryRecords:
+    Type: CommaDelimitedList
+    AllowedPattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    ConstraintDescription: 레코드 이름은 소문자, 끝의 점 없이 적는다(예 app.example.com)
+
+Resources:
+  # 🔴 이 자격증명은 인터넷에 노출된 호스트에 상주한다. 그래서 «영역 전체를 바꿀 수 있는 권한»을 주지 않는다.
+  # 바꿀 수 있는 것은 아래에 나열한 이름의 **A 레코드**뿐이고, 동작도 UPSERT 뿐이다(삭제·다른 유형·다른 이름은 거부).
+  # 호스트가 침해돼도 메일(MX)·검증(TXT)·다른 서브도메인 레코드는 건드리지 못한다.
+  # 읽기(ListResourceRecordSets)는 스크립트가 갱신 전에 현재 값을 조회하는 데 필요하다.
+  DdnsUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: swiftregistry-ddns
+      Tags:
+        - { Key: Project, Value: swiftregistry-io }
+        - { Key: Environment, Value: prod }
+      Policies:
+        - PolicyName: upsert-listed-a-records
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "route53:ChangeResourceRecordSets"
+                Resource: { "Fn::Sub": "arn:aws:route53:::hostedzone/${PrimaryZoneId}" }
+                Condition:
+                  "ForAllValues:StringEquals":
+                    "route53:ChangeResourceRecordSetsNormalizedRecordNames": { Ref: PrimaryRecords }
+                    "route53:ChangeResourceRecordSetsRecordTypes": ["A"]
+                    "route53:ChangeResourceRecordSetsActions": ["UPSERT"]
+              - Effect: Allow
+                Action: "route53:ChangeResourceRecordSets"
+                Resource: { "Fn::Sub": "arn:aws:route53:::hostedzone/${SecondaryZoneId}" }
+                Condition:
+                  "ForAllValues:StringEquals":
+                    "route53:ChangeResourceRecordSetsNormalizedRecordNames": { Ref: SecondaryRecords }
+                    "route53:ChangeResourceRecordSetsRecordTypes": ["A"]
+                    "route53:ChangeResourceRecordSetsActions": ["UPSERT"]
+              - Effect: Allow
+                Action: "route53:ListResourceRecordSets"
+                Resource:
+                  - { "Fn::Sub": "arn:aws:route53:::hostedzone/${PrimaryZoneId}" }
+                  - { "Fn::Sub": "arn:aws:route53:::hostedzone/${SecondaryZoneId}" }
+
+Outputs:
+  DdnsUserName: { Value: { Ref: DdnsUser } }
