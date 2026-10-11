@@ -16,7 +16,8 @@ type ProbeStatus = components["schemas"]["JFrogConnectionResult"]["status"];
 type Labels = Dictionary["jfrogIntegration"];
 type CopyLabels = Dictionary["codeBlock"];
 const inputClass = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent";
-const statusBadge: Record<ProbeStatus, BadgeStatus> = { ok: "success", unauthorized: "error", unreachable: "warning", blocked: "error", unexpected: "warning" };
+const statusBadge: Record<ProbeStatus, BadgeStatus> = { ok: "success", unauthorized: "error", forbidden: "warning", unreachable: "warning", blocked: "error", unexpected: "warning" };
+type Probe = { status: ProbeStatus; unverified: boolean };
 
 // 오류 본문/예외를 상태에 넣지 않는다 — 일회성 토큰을 반사하는 응답도 화면에 남기지 않는다.
 function errorMessage(status: number, labels: Labels, locale: string): string {
@@ -123,7 +124,7 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
 }) {
   const [config, setConfig] = useState<components["schemas"]["JFrogConfig"] | null>(null);
   const [sync, setSync] = useState<components["schemas"]["JFrogSyncResult"]["state"] | null>(null);
-  const [status, setStatus] = useState<ProbeStatus | null>(null);
+  const [probe, setProbe] = useState<Probe | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
@@ -145,15 +146,17 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
   }, [item.id, item.organizationID, locale, t]);
 
   async function testConnection(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setPending(true); setError(""); setStatus(null);
+    event.preventDefault(); setPending(true); setError(""); setProbe(null);
     try {
       // 토큰은 비제어 입력에서 요청에만 전달하고 전송 직후에도 비운다.
+      const withToken = Boolean(tokenInput.current?.value);
       const request = createManagementClient(locale).POST("/api/orgs/{id}/integrations/jfrog/{integrationId}/test-connection", {
-        params: { path }, body: tokenInput.current?.value ? { token: tokenInput.current.value } : {},
+        params: { path }, body: withToken ? { token: tokenInput.current!.value } : {},
       });
       if (tokenInput.current) tokenInput.current.value = "";
       const { data, response } = await request;
-      if (response.ok && data) setStatus(data.status);
+      // 2xx 는 «토큰이 거부되지 않음»일 뿐이다. 토큰을 보냈는데 서버가 유효성을 확인해 주지 않았으면 성공으로 보이지 않게 한다.
+      if (response.ok && data) setProbe({ status: data.status, unverified: withToken && data.status === "ok" && data.authenticated !== true });
       else setError(errorMessage(response.status, t, locale));
     } catch { setError(t.errors.server); }
     finally { if (tokenInput.current) tokenInput.current.value = ""; setPending(false); }
@@ -180,7 +183,9 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
         <p id={`token-hint-${item.id}`} className="mt-1 text-xs text-ink-3">{t.tokenHint}</p></div>
       <Button type="submit" disabled={!owner || pending}>{t.test}</Button>
     </form>
-    <div aria-live="polite">{status && <Badge status={statusBadge[status]}>{t.results[status]}</Badge>}</div>
+    <div aria-live="polite">{probe && (probe.unverified
+      ? <Badge status="warning">{t.results.okUnverified}</Badge>
+      : <Badge status={statusBadge[probe.status]}>{t.results[probe.status]}</Badge>)}</div>
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
     <section aria-label={t.sync} className="space-y-2 border-t border-line pt-4">
       <h4 className="text-sm font-semibold text-ink">{t.sync}</h4>

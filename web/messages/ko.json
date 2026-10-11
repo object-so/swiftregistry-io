@@ -1039,18 +1039,21 @@
     },
     "authKinds": {
       "environmentVariable": "환경변수",
-      "keychainReference": "Keychain 항목"
+      "keychainReference": "Keychain 항목",
+      "serverSecretID": "서버 시크릿"
     },
     "referenceHint": "토큰 값이 아니라 토큰이 든 환경변수나 keychain 항목의 이름을 넣으세요.",
     "token": "점검용 토큰 (선택)",
     "tokenHint": "이 점검 요청에만 사용하며 점검 후 입력란을 비웁니다. 비워 두면 인증 없이 도달 가능성을 점검합니다.",
     "test": "연결 점검",
     "results": {
-      "ok": "연결 성공",
-      "unauthorized": "인증 실패",
+      "ok": "도달 가능",
+      "unauthorized": "토큰이 거부됨(401)",
       "unreachable": "연결할 수 없음",
       "blocked": "보안 정책으로 차단됨",
-      "unexpected": "예상하지 못한 응답"
+      "unexpected": "예상하지 못한 응답",
+      "okUnverified": "도달 가능 — 토큰은 거부되지 않았지만 유효한지는 확인하지 못했습니다",
+      "forbidden": "요청이 거부됨(403) — 권한이 부족할 수 있습니다"
     },
     "sync": "동기화 상태",
     "syncAction": "동기화",

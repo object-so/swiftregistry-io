@@ -1039,18 +1039,21 @@
     },
     "authKinds": {
       "environmentVariable": "Environment variable",
-      "keychainReference": "Keychain item"
+      "keychainReference": "Keychain item",
+      "serverSecretID": "Server secret"
     },
     "referenceHint": "Enter the name of the environment variable or keychain item containing the token, rather than its value.",
     "token": "Test token (optional)",
     "tokenHint": "Used only for this test request; the input is cleared afterward. Leave blank to test reachability without authentication.",
     "test": "Test connection",
     "results": {
-      "ok": "Connection successful",
-      "unauthorized": "Authentication failed",
+      "ok": "Reachable",
+      "unauthorized": "Token rejected (401)",
       "unreachable": "Unreachable",
       "blocked": "Blocked by security policy",
-      "unexpected": "Unexpected response"
+      "unexpected": "Unexpected response",
+      "okUnverified": "Reachable — the token was not rejected, but its validity could not be confirmed",
+      "forbidden": "Request refused (403) — the token may lack permission"
     },
     "sync": "Sync status",
     "syncAction": "Sync",

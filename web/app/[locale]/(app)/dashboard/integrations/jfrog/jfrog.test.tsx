@@ -94,9 +94,10 @@ describe("JFrog dashboard", () => {
     expect(document.body.textContent).not.toContain("private raw error");
   });
 
-  it.each(["ok", "unauthorized", "unreachable", "blocked", "unexpected"] as const)("%s 점검 결과와 토큰 비노출", async (status) => {
+  it.each(["ok", "unauthorized", "forbidden", "unreachable", "blocked", "unexpected"] as const)("%s 점검 결과와 토큰 비노출", async (status) => {
     await mount(); const secret = "one-shot-secret";
-    post.mockResolvedValue(result({ status, detail: secret, reachable: true, authenticated: null }));
+    // 토큰을 보낸 «ok» 가 그대로 성공으로 보이려면 서버가 유효성을 확인해 줘야 한다(authenticated: true).
+    post.mockResolvedValue(result({ status, detail: secret, reachable: true, authenticated: status === "ok" ? true : null }));
     const input = screen.getByLabelText(t.token);
     expect(input).toHaveAttribute("type", "password"); expect(input).toHaveAttribute("autocomplete", "off");
     fireEvent.change(input, { target: { value: secret } }); fireEvent.click(screen.getByRole("button", { name: t.test }));
@@ -112,6 +113,14 @@ describe("JFrog dashboard", () => {
     fireEvent.change(screen.getByLabelText(t.token), { target: { value: secret } });
     fireEvent.click(screen.getByRole("button", { name: t.test }));
     await screen.findByRole("alert"); expect(screen.getByLabelText(t.token)).toHaveValue(""); expect(document.body.innerHTML).not.toContain(secret);
+  });
+
+  it("토큰을 보냈는데 유효성이 확인되지 않은 2xx 는 성공으로 표시하지 않는다", async () => {
+    await mount(); post.mockResolvedValue(result({ status: "ok", reachable: true, authenticated: null }));
+    fireEvent.change(screen.getByLabelText(t.token), { target: { value: "some-token" } });
+    fireEvent.click(screen.getByRole("button", { name: t.test }));
+    expect(await screen.findByText(t.results.okUnverified)).toBeInTheDocument();
+    expect(screen.queryByText(t.results.ok)).not.toBeInTheDocument();
   });
 
   it("토큰이 없으면 빈 본문으로 점검한다", async () => {

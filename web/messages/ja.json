@@ -1039,18 +1039,21 @@
     },
     "authKinds": {
       "environmentVariable": "環境変数",
-      "keychainReference": "Keychain項目"
+      "keychainReference": "Keychain項目",
+      "serverSecretID": "サーバーシークレット"
     },
     "referenceHint": "トークンの値ではなく、トークンが入った環境変数またはkeychain項目の名前を入力してください。",
     "token": "テスト用トークン（任意）",
     "tokenHint": "このテストリクエストにのみ使用し、終了後に入力欄を空にします。空欄の場合は認証なしで到達可能性を確認します。",
     "test": "接続テスト",
     "results": {
-      "ok": "接続成功",
-      "unauthorized": "認証失敗",
+      "ok": "到達可能",
+      "unauthorized": "トークンが拒否されました(401)",
       "unreachable": "接続できません",
       "blocked": "セキュリティポリシーによりブロック",
-      "unexpected": "予期しない応答"
+      "unexpected": "予期しない応答",
+      "okUnverified": "到達可能 — トークンは拒否されませんでしたが、有効かどうかは確認できませんでした",
+      "forbidden": "リクエストが拒否されました(403) — 権限が不足している可能性があります"
     },
     "sync": "同期状態",
     "syncAction": "同期",
