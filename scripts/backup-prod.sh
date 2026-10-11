@@ -61,39 +61,39 @@ trap cleanup EXIT
 WAIT="${BACKUP_WAIT_SECONDS:-600}"
 case "$WAIT" in '' | *[!0-9]*) die "BACKUP_WAIT_SECONDS 는 0 이상의 정수여야 한다: $WAIT" ;; esac
 # «실행 중»만으로는 부족하다 — 컨테이너가 떠 있어도 PostgreSQL 이나 MinIO 가 아직 초기화 중일 수 있다.
+# 백업에 필요한 두 서비스를 **직접** 확인한다:
 #   · postgres: 컨테이너 안의 `pg_isready` 가 접속을 받는다고 답해야 한다.
-#   · api: 상태 검사(healthcheck)가 healthy 여야 한다. api 의 준비 상태는 DB 와 저장소(S3)에 닿는지를 포함하므로
-#     MinIO 가 요청을 받을 수 있다는 뜻이기도 하다. 상태 검사가 정의되지 않은 컨테이너는 실행 중이면 통과시킨다.
-#   · minio: 실행 중이어야 한다.
+#   · minio: 컨테이너 안에서 준비 상태 엔드포인트가 성공해야 한다.
+# 🔴 api 의 상태(healthy)는 보지 않는다. api 의 준비 상태는 Redis 등 백업과 무관한 것에도 달려 있어서, 앱이
+# 장애 중일 때 — 백업이 가장 필요한 때 — 멀쩡한 DB 와 저장소의 백업까지 막게 된다. api 컨테이너는 설정(시크릿
+# 파일의 위치, 버킷 이름)을 읽는 데만 쓰므로 **멈춰 있어도 된다**(있기만 하면 된다).
 one() { docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" 2>/dev/null | head -1; }
 ready() {
-	_pg="$(one postgres)"; _api="$(one api)"; _mn="$(one minio)"
-	[ -n "$_pg" ] && [ -n "$_api" ] && [ -n "$_mn" ] || return 1
+	_pg="$(one postgres)"; _mn="$(one minio)"
+	[ -n "$_pg" ] && [ -n "$_mn" ] || return 1
 	docker exec "$_pg" sh -c 'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1 || return 1
-	case "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$_api" 2>/dev/null)" in
-		healthy | none) ;;
-		*) return 1 ;;
-	esac
+	docker exec "$_mn" curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:9000/minio/health/ready >/dev/null 2>&1 || return 1
 }
 _waited=0
 until ready; do
-	[ "$_waited" -lt "$WAIT" ] || die "스택이 준비되지 않았다(${WAIT}초 대기). postgres 가 접속을 받는지, api 가 healthy 인지, minio 가 실행 중인지 확인할 것"
+	[ "$_waited" -lt "$WAIT" ] || die "스택이 준비되지 않았다(${WAIT}초 대기). postgres 가 접속을 받는지, minio 가 요청을 받는지 확인할 것"
 	[ "$_waited" -gt 0 ] || log "스택이 준비되기를 기다린다(최대 ${WAIT}초)"
 	sleep 5
 	_waited=$((_waited + 5))
 done
 
+# $2 가 `-a` 면 멈춘 컨테이너도 찾는다.
 container() {
-	_c="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1")"
-	[ -n "$_c" ] || die "실행 중인 $1 컨테이너가 없다(프로젝트 $PROJECT)"
+	_c="$(docker ps -q ${2:+"$2"} --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1")"
+	[ -n "$_c" ] || die "$1 컨테이너가 없다(프로젝트 $PROJECT)"
 	[ "$(printf '%s\n' "$_c" | wc -l | tr -d ' ')" = 1 ] || die "$1 컨테이너가 둘 이상이다"
 	printf '%s' "$_c"
 }
 pg="$(container postgres)"
-api="$(container api)"
+api="$(container api -a)"
 minio="$(container minio)"
 
-# api 컨테이너가 쓰는 시크릿 파일의 호스트 경로와, 스택의 네트워크·이미지를 실행 중인 컨테이너에서 읽는다.
+# api 컨테이너가 쓰는 시크릿 파일의 호스트 경로와, 스택의 네트워크·이미지를 컨테이너에서 읽는다.
 secret_source() {
 	_p="$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"/run/secrets/$1\"}}{{.Source}}{{end}}{{end}}" "$api")"
 	[ -n "$_p" ] || die "api 컨테이너에 /run/secrets/$1 마운트가 없다"
