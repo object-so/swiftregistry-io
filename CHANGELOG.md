@@ -15,10 +15,11 @@
 ### Added
 - **JFrog 설정 생성기** (#358, #80): 저장된 연결에서 `registries.json`·`mirrors.json`을 만듭니다. 기존 구성의 다른 scope·
   매핑·미지 키는 보존하고 JFrog 항목만 갱신합니다. 출력에 토큰은 없습니다.
-- **JFrog 통합 API** (#359, #81): `/api/orgs/{id}/integrations/jfrog`의 생성·조회·삭제와 연결 점검. 연결 점검은 이름이
+- **JFrog 통합 API** (#359, #81): `/api/orgs/{id}/integrations/jfrog`의 생성·조회·수정·삭제, 연결 점검(`test-connection`),
+  동기화 자리(`sync`). 연결 점검은 이름이
   가리키는 주소를 전부 검증하고 검증한 주소에만 연결합니다. 판정은 2xx(도달), 401(인증 실패), 403(권한 없음)을 구분합니다.
-- **CLI `swiftregistry jfrog`** (#362, #82): `setup`(설정 파일을 백업하고 병합, 실패하면 되돌림), `test-auth`(종료 코드
-  0·1·2), `--xcode` 위치 지원.
+- **CLI `swiftregistry jfrog`** (#362, #82): `generate-config`(설정 파일을 백업하고 병합, 실패하면 되돌림. `--mirror`,
+  `--xcode`), `test-auth`(종료 코드 0·1·2), `sync`(자리만 둔 명령).
 - **`doctor`의 JFrog 식별** (#364, #83): 레지스트리 URL로 JFrog 백엔드를 식별하고, `--check-connection`으로 연결을
   점검합니다. 토큰은 `--token-env`와 `--token-host`(호스트[:포트])를 함께 줬을 때 호스트와 포트가 일치하는 레지스트리에만
   보냅니다. `mirrors.json`이 깨졌거나 매핑이 비어 있으면 보고합니다.
