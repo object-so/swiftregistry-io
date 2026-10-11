@@ -1,0 +1,17 @@
+# Swift Registry DDNS(#117) — systemd **사용자** 유닛. 설치 위치: ~/.config/systemd/user/
+# 스크립트는 저장소 체크아웃이 아니라 ~/.local/share/swiftregistry/ 의 사본을 실행한다(백업 유닛과 같은 이유).
+[Unit]
+Description=Swift Registry DDNS (point A records at the host's current public address)
+
+[Service]
+Type=oneshot
+# 영역과 레코드 목록(시크릿이 아니다). 🔴 값 전체를 **큰따옴표로 감싼다**:
+#   DDNS_ZONES="<영역 ID>=<이름>,<이름> <영역 ID>=<이름>,..."
+# 영역 사이가 공백이라, 따옴표가 없으면 이 파일을 셸에서 읽어 시험할 때 둘째 영역부터가 다른 변수의 대입으로
+# 읽혀 **첫 영역만 처리된다**(오류 없이). 따옴표를 쓰면 systemd 와 셸이 같은 값을 본다.
+EnvironmentFile=%h/.config/swiftregistry/ddns.env
+# 자격증명은 환경이 아니라 0600 파일에서 읽는다. 사용자의 다른 AWS 설정·프로필이 섞이지 않게 설정 파일은 비운다.
+Environment=AWS_SHARED_CREDENTIALS_FILE=%h/.config/swiftregistry/ddns-credentials
+Environment=AWS_CONFIG_FILE=/dev/null
+ExecStart=%h/.local/share/swiftregistry/route53-ddns.sh
+TimeoutStartSec=2min

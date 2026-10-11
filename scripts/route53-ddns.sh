@@ -8,49 +8,18 @@
 #   DRY_RUN=1 ./scripts/route53-ddns.sh       # 조회·비교만
 #
 # 🔴 **이 스크립트는 스스로 반복하지 않는다 — 스케줄러를 반드시 함께 설치해야 한다.**
-# 아래는 유닛 **두 개**다. `.service` 만 넣으면 한 번 돌고 끝나며(이전 판의 예시가 그랬다),
-# IP 가 바뀌어도 레코드가 갱신되지 않는다 — "DDNS 를 설정했다"고 믿는 상태로 서비스가 죽는다.
-#
-#   /etc/systemd/system/swiftregistry-ddns.service
-#     [Unit]
-#     Description=Route53 DDNS for swiftregistry
-#     After=network-online.target
-#     Wants=network-online.target
-#     [Service]
-#     Type=oneshot
-#     EnvironmentFile=/etc/swiftregistry/ddns.env
-#     ExecStart=/opt/swiftregistry/scripts/route53-ddns.sh
-#
-#   /etc/systemd/system/swiftregistry-ddns.timer
-#     [Unit]
-#     Description=Run Route53 DDNS every 5 minutes
-#     [Timer]
-#     OnBootSec=2min
-#     OnUnitActiveSec=5min
-#     Unit=swiftregistry-ddns.service
-#     [Install]
-#     WantedBy=timers.target
-#
-#   설치·확인:
-#     sudo systemctl daemon-reload
-#     sudo systemctl enable --now swiftregistry-ddns.timer
-#     systemctl list-timers swiftregistry-ddns.timer   # ← NEXT/LEFT 가 보여야 실제로 걸린 것이다
-#     journalctl -u swiftregistry-ddns.service -n 20
+# 유닛은 **두 개**다(`.service` 와 `.timer`). `.service` 만 넣으면 한 번 돌고 끝나며, IP 가 바뀌어도
+# 레코드가 갱신되지 않는다 — "DDNS 를 설정했다"고 믿는 상태로 서비스가 죽는다.
+# 유닛 파일은 infra/systemd/swiftregistry-ddns.{service,timer}(사용자 유닛, sudo 불필요)이고,
+# 설치·확인 절차는 docs/operations/runbook.md 에 있다. 설치한 뒤에는
+# `systemctl --user list-timers swiftregistry-ddns.timer` 에 NEXT/LEFT 가 보여야 실제로 걸린 것이다.
 #
 # 필요한 IAM 권한은 **두 가지**다 — 해당 영역의 `ChangeResourceRecordSets` **와**
 # `ListResourceRecordSets`. 이 스크립트는 갱신 전에 반드시 현재 값을 조회하므로,
 # "변경 권한만 주면 된다"고 읽고 읽기 권한을 빼면 **모든 조회가 거부되어 레코드가 전부
 # 건너뛰어지고 타이머가 DNS 를 한 번도 갱신하지 못한 채 실패**한다.
 # 광범위한 route53:* 는 주지 말 것 — 이 자격증명은 인터넷에 노출된 호스트에 상주한다.
-#   {
-#     "Version": "2012-10-17",
-#     "Statement": [
-#       { "Effect": "Allow", "Action": "route53:ChangeResourceRecordSets",
-#         "Resource": "arn:aws:route53:::hostedzone/ZONEID" },
-#       { "Effect": "Allow", "Action": ["route53:ListResourceRecordSets","route53:GetChange"],
-#         "Resource": "*" }
-#     ]
-#   }
+# 전용 IAM 사용자의 정의는 infra/aws/ddns/template.yml 에 있다: 정해진 이름의 A 레코드를 UPSERT 하는 것만 허용한다.
 
 set -euo pipefail
 
