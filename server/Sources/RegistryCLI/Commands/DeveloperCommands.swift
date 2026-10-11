@@ -1,6 +1,7 @@
 import ArgumentParser
 import Dispatch
 import Foundation
+import RegistryAPI
 import RegistryCore
 
 /// 개발자 CLI 명령(doctor/analyze/resolve-test) — 루트 `swiftregistry`가 하위 명령으로 나열한다(`--help`).
@@ -26,11 +27,11 @@ struct Doctor: AsyncParsableCommand {
 
     func run() async throws {
         try await execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
-                          environment: ProcessInfo.processInfo.environment, request: JFrogTestAuth.request, output: { print($0) })
+                          environment: ProcessInfo.processInfo.environment, check: JFrogConnectionCheck.run, output: { print($0) })
     }
 
     func execute(fileSystem: ProjectFileSystem, io: FileSafetyIO, environment: [String: String],
-                 request: (String, String?) async throws -> Int, output: (String) -> Void) async throws {
+                 check: (String, String?) async -> JFrogAuthResult, output: (String) -> Void) async throws {
         var report = RegistryDoctor.diagnose(path: path, fileSystem: fileSystem, io: io)
         var token: String?
         if checkConnection, !report.jfrogURLs.isEmpty, let tokenEnv {
@@ -45,7 +46,7 @@ struct Doctor: AsyncParsableCommand {
             token = value
         }
         report = await RegistryDoctor.checkConnections(report: report, enabled: checkConnection, token: token,
-                                                             tokenHost: tokenHost, request: request)
+                                                             tokenHost: tokenHost, check: check)
         for item in report.items {
             output("[\(item.severity.rawValue)] \(item.title)")
             if let detail = item.detail { output("       \(detail)") }

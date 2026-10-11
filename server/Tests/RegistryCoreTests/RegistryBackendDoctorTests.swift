@@ -29,42 +29,58 @@ struct RegistryBackendDoctorTests {
         let report = DiagnosticReport(items: [], jfrogURLs: [url])
         let secret = "doctor-secret-never-output"
         var calls = 0
-        let skipped = await RegistryDoctor.checkConnections(report: report, enabled: false, token: secret, tokenHost: "example.com") { _, _ in
+        func classify(_ code: Int?, _ token: String?) -> JFrogAuthResult {
+            JFrogAuthResult.classify(statusCode: code, hasToken: token != nil)
+        }
+        let skipped = await RegistryDoctor.checkConnections(report: report, enabled: false, token: secret, tokenHost: "example.com") { _, token in
             calls += 1
-            return 200
+            return classify(200, token)
         }
         #expect(calls == 0)
         #expect(skipped == report)
-        for (code, expected) in [(200, "ok"), (401, "unauthorized"), (403, "unauthorized"), (302, "unexpected")] {
+        // 토큰을 실은 점검: 2xx 는 경고(토큰의 유효성 미확인), 401·403·그 밖은 오류.
+        for (code, expected, severity) in [(200, "ok", DiagnosticSeverity.warning), (401, "unauthorized", .error),
+                                           (403, "forbidden", .error), (302, "unexpected", .error)] {
             let checked = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: "example.com") { endpoint, token in
                 #expect(endpoint == url)
                 #expect(token == secret)
                 calls += 1
-                return code
+                return classify(code, token)
             }
             #expect(checked.items.last?.title.contains(expected) == true)
+            #expect(checked.items.last?.severity == severity)
             #expect(!String(describing: checked).contains(secret))
-            #expect(checked.hasError == (code != 200))
+            #expect(checked.hasError == (severity == .error))
         }
         #expect(calls == 4)
-        // 지정한 호스트가 아니면 토큰을 싣지 않는다(설정 파일의 URL은 신뢰하지 않는다).
-        for host in ["other.example.com", nil] as [String?] {
-            _ = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: host) { _, token in
-                #expect(token == nil)
-                return 401
-            }
+        // 점검이 토큰의 유효성까지 확인해 준 경우에만 정상이다.
+        let verified = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: "example.com") { _, _ in
+            JFrogAuthResult(status: .ok, authenticated: true)
         }
-        let unreachable = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: "example.com") { _, _ in
-            throw NSError(domain: secret, code: 1)
+        #expect(verified.items.last?.severity == .ok)
+        // 지정한 호스트가 아니면 토큰을 싣지 않는다(설정 파일의 URL은 신뢰하지 않는다). 토큰 없는 점검에서 401 은
+        // «도달 가능»이므로 오류가 아니다.
+        for host in ["other.example.com", nil] as [String?] {
+            let anonymous = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: host) { _, token in
+                #expect(token == nil)
+                return classify(401, token)
+            }
+            #expect(anonymous.items.last?.severity == .ok)
+            #expect(!anonymous.hasError)
+        }
+        let unreachable = await RegistryDoctor.checkConnections(report: report, enabled: true, token: secret, tokenHost: "example.com") { _, token in
+            classify(nil, token)
         }
         #expect(unreachable.items.last?.title.contains("unreachable") == true)
+        #expect(unreachable.hasError)
         #expect(!String(describing: unreachable).contains(secret))
         for (endpoint, token) in [("https://localhost/artifactory/api/swift/key", secret), (url, "bad\n" + secret)] {
             let blocked = await RegistryDoctor.checkConnections(report: .init(items: [], jfrogURLs: [endpoint]), enabled: true, token: token, tokenHost: "example.com") { _, _ in
                 Issue.record("차단된 요청이 실행됨")
-                return 200
+                return JFrogAuthResult(status: .ok, authenticated: nil)
             }
             #expect(blocked.items.last?.title.contains("blocked") == true)
+            #expect(blocked.hasError)
             #expect(!String(describing: blocked).contains(secret))
         }
     }

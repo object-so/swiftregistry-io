@@ -34,14 +34,16 @@ final class JFrogCommandTests: XCTestCase {
             var calls = 0
             var output = ""
             try await command.execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
-                environment: enabled ? ["DOCTOR_TOKEN": secret] : [:], request: { url, token in
+                environment: enabled ? ["DOCTOR_TOKEN": secret] : [:], check: { url, token in
                     calls += 1
                     XCTAssertEqual(url, self.baseURL)
                     XCTAssertEqual(token, self.secret)
-                    return 200
+                    return JFrogAuthResult.classify(statusCode: 200, hasToken: token != nil)
                 }, output: { output += $0 + "\n" })
             XCTAssertEqual(calls, enabled ? 1 : 0)
             XCTAssertEqual(output.contains("연결·인증 점검: ok"), enabled)
+            // 2xx 는 토큰이 통했다는 증거가 아니다 — 정상이 아니라 경고로 보고하고, 종료는 성공(오류 없음)이다.
+            XCTAssertEqual(output.contains("[경고] JFrog 연결·인증 점검: ok"), enabled)
             XCTAssertFalse(output.contains(secret))
             XCTAssertTrue(output.contains("JFrog"))
         }
@@ -57,7 +59,8 @@ final class JFrogCommandTests: XCTestCase {
         var sent: [String?] = []
         var output = ""
         try? await other.execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
-            environment: ["DOCTOR_TOKEN": secret], request: { _, token in sent.append(token); return 401 },
+            environment: ["DOCTOR_TOKEN": secret],
+            check: { _, token in sent.append(token); return JFrogAuthResult.classify(statusCode: 401, hasToken: token != nil) },
             output: { output += $0 + "\n" })
         XCTAssertEqual(sent, [nil])
         XCTAssertFalse(output.contains(secret))
@@ -66,7 +69,8 @@ final class JFrogCommandTests: XCTestCase {
         var calls = 0
         do {
             try await missing.execute(fileSystem: FileManagerProjectFileSystem(), io: FileManagerFileSafetyIO(),
-                environment: ["DOCTOR_TOKEN": secret], request: { _, _ in calls += 1; return 200 }, output: { _ in })
+                environment: ["DOCTOR_TOKEN": secret],
+                check: { _, _ in calls += 1; return JFrogAuthResult(status: .ok, authenticated: nil) }, output: { _ in })
             XCTFail("--token-host 없이 통과하면 안 된다")
         } catch {}
         XCTAssertEqual(calls, 0)

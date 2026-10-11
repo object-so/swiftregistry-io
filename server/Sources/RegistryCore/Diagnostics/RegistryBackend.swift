@@ -40,26 +40,47 @@ public struct RegistryBackend: Equatable, Sendable {
 }
 
 extension RegistryDoctor {
-    /// 명시적 opt-in에서만 주입된 요청을 실행한다. 오류 원문과 토큰은 리포트에 포함하지 않는다.
+    /// 명시적 opt-in에서만 주입된 점검을 실행한다. 오류 원문과 토큰은 리포트에 포함하지 않는다.
     /// 토큰은 호스트가 `tokenHost`와 일치하는 URL에만 싣는다 — 설정 파일의 URL은 신뢰하지 않는다(나머지는 인증 없이 점검).
+    ///
+    /// 판정은 `jfrog test-auth` 와 같다(``JFrogAuthResult``):
+    ///  - 차단·연결 불가는 오류.
+    ///  - 토큰 없이 점검한 URL 은 HTTP 응답을 받았으면 정상이다(비공개 저장소의 401·403 은 «도달 가능»이라는 뜻).
+    ///  - 토큰을 실은 URL 은 2xx 가 아니면 오류. 2xx 여도 토큰의 유효성이 확인되지 않았으면 **경고**다 —
+    ///    2xx 는 «토큰이 거부되지 않음»일 뿐이므로 «인증 정상»으로 보고하지 않는다.
+    /// - Parameter check: 실제 점검(주입 가능). 운영에서는 서버의 연결 점검과 같은 구현(주소 검증 + 연결 고정)이다.
     public static func checkConnections(report: DiagnosticReport, enabled: Bool, token: String?, tokenHost: String?,
-                                        request: (String, String?) async throws -> Int) async -> DiagnosticReport {
+                                        check: (String, String?) async -> JFrogAuthResult) async -> DiagnosticReport {
         guard enabled else { return report }
         var items = report.items
         let trustedHost = tokenHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for url in Set(report.jfrogURLs).sorted() {
-            let status: JFrogAuthResult.Status
+            let result: JFrogAuthResult
             let host = URLComponents(string: url)?.host?.lowercased()
             let token = (host != nil && host == trustedHost) ? token : nil
             let unsafeToken = token?.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F } ?? false
             if unsafeToken || (try? JFrogIntegration.validateBaseURL(url)) == nil {
-                status = .blocked
+                result = JFrogAuthResult(status: .blocked, authenticated: nil)
             } else {
-                let code = try? await request(url, token)
-                status = JFrogAuthResult.classify(statusCode: code, hasToken: token != nil).status
+                result = await check(url, token)
             }
-            items.append(DiagnosticItem(severity: status == .ok ? .ok : .error,
-                title: "JFrog 연결·인증 점검: \(status.rawValue)", detail: RegistryBackend.identify(url).baseURL))
+            let severity: DiagnosticSeverity
+            var note = ""
+            switch result.status {
+            case .blocked, .unreachable:
+                severity = .error
+            case .ok where token != nil && result.authenticated != true:
+                severity = .warning
+                note = " — 토큰은 거부되지 않았지만 유효한지는 확인하지 못했습니다"
+            case .ok:
+                severity = .ok
+            case .unauthorized, .forbidden, .unexpected:
+                // 토큰 없이 점검했다면 HTTP 응답 자체가 «도달 가능»의 증거다. 토큰을 실었다면 실패다.
+                severity = token == nil ? .ok : .error
+                if token == nil { note = " — 토큰 없이 점검(엔드포인트는 응답함)" }
+            }
+            items.append(DiagnosticItem(severity: severity,
+                title: "JFrog 연결·인증 점검: \(result.status.rawValue)\(note)", detail: RegistryBackend.identify(url).baseURL))
         }
         return DiagnosticReport(items: items, jfrogURLs: report.jfrogURLs)
     }
