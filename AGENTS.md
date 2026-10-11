@@ -391,8 +391,28 @@ Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 �
   원장은 캐시이고 정본은 GitHub(이슈·PR·머지 기록)와 `intent/`의 문서입니다. 어긋나면 GitHub과 문서를 믿고 원장을
   고칩니다. 시크릿 값, 호스트 주소, 내부 경로는 원장에도 적지 않습니다.
 - 옛 `.agents/` 디렉터리는 2026-10-09 이전 방식의 기록입니다. 읽기만 하고 갱신하지 않습니다.
-- 플러그인이 없는 환경(Codex 위임 작업자 등)에서는 이 문서의 §1~§7과 금지 사항만으로 작업합니다. 위임받은
-  작업자는 git 쓰기 명령(브랜치 생성·커밋·푸시)을 실행하지 않고, 파일을 고치는 것까지만 합니다.
+- 플러그인이 없는 환경(Codex 위임 작업자 등)에서는 이 문서의 §1~§7, 아래 «검증 명령», 금지 사항만으로 작업합니다.
+  위임받은 작업자는 git 쓰기 명령(브랜치 생성·커밋·푸시)을 실행하지 않고, 파일을 고치는 것까지만 합니다.
+
+#### 검증 명령
+
+고친 영역의 명령을 **실제로 실행하고** 결과를 보고에 붙입니다. 실행하지 못한 검증을 통과했다고 적지 않습니다.
+모든 명령은 저장소 루트에서 실행합니다. CI(`.github/workflows/ci.yml`)가 같은 것을 돌립니다.
+
+| 영역 | 명령 |
+|---|---|
+| 서버(`server/`) | `swift build --package-path server --build-tests` → `swift test --package-path server` → `swiftformat --lint server` |
+| 웹(`web/`) | `pnpm --dir web install --frozen-lockfile --ignore-scripts` → `pnpm --dir web run lint` → `pnpm --dir web run test` → `pnpm --dir web run build` |
+| 웹 E2E | `pnpm --dir web run e2e` (브라우저는 `pnpm --dir web run e2e:install`) |
+| OpenAPI 계약을 바꿨을 때 | `pnpm --dir web run gen:api` 뒤 `git diff --exit-code -- web/lib/api/` (생성 타입과 어긋나면 실패) |
+| MCP(`mcp/`, 패키지가 있을 때) | `pnpm --dir mcp install --frozen-lockfile --ignore-scripts` → `pnpm --dir mcp run build` → `pnpm --dir mcp run --if-present test` |
+| 전체 | `make build`, `make test`, `make lint` |
+
+- CI의 서버 job은 Linux(`swift:6.1`)에서 돕니다. macOS에서만 되는 API를 쓰지 않습니다. DB·MinIO가 필요한 서버
+  테스트는 로컬 스택(`make dev`)이 떠 있어야 하고, 없으면 그 테스트는 건너뛰어집니다 — 건너뛴 수를 보고에 적습니다.
+- 🔴 **의존성 버전이나 잠금 파일이 바뀐 브랜치에서는 위의 웹·MCP 명령을 자격 증명이 있는 장비에서 직접 돌리지
+  않습니다**(install뿐 아니라 lint·build·test도 의존성 코드를 실행합니다). CI 결과로 검증하거나, 자격 증명이 없는
+  일회용 컨테이너에서만 돌립니다.
 
 ### If interrupted — 중단 시 재개
 새 세션은 다음 순서로 상태를 복원합니다.
@@ -412,6 +432,7 @@ Codex가 수정 푸시 뒤 **현재 head에 묶인 판정을 남기지 않는 �
    (이 저장소의 `.serena/project.yml`은 도구가 키 순서를 바꿔 다시 쓰는 일이 있습니다. 파싱 결과가 같으면 되돌려도 됩니다.)
 5. 트래킹 이슈 #1의 «현재 상태»와 열린 PR을 조회해 원장과 대조합니다. 어긋나면 GitHub을 믿습니다.
    ```bash
+   gh issue view 1 --comments           # 트래킹 이슈의 본문(«현재 상태»)과 코멘트 — 목록 조회로는 내용이 나오지 않는다
    gh pr list --state open --limit 1000
    gh issue list --state open --limit 1000
    ```
@@ -493,14 +514,20 @@ Semantic Versioning. 페이즈 빌드 동안에는 1.0 이전(`0.x`)입니다. �
 # CHANGELOG.md를 갱신하고(Keep a Changelog) 브랜치에서 커밋 → PR → 머지한 뒤, main에서 태그를 만들어 푸시한다.
 # GitHub Release는 릴리스 워크플로(.github/workflows/release.yml)가 태그 push를 받아 만든다.
 git switch main && git pull --ff-only
-# 🔴 태그를 푸시하기 전에 **이 커밋에 이름이 `ci-success` 인 체크가 있고 성공했는지** 확인한다. 릴리스 워크플로는
-#    SemVer·main 포함 여부·changelog 만 검사하므로, CI 가 진행 중이거나 실패한 커밋에도 릴리스를 만들어 버린다.
-#    워크플로 실행 전체의 결론이 아니라 그 이름의 체크를 본다 — 이 체크가 지워지거나 건너뛰어진 실행도
-#    전체 결론은 success 일 수 있다. 체크가 없거나, 하나라도 success 가 아니면 멈춘다.
+# 🔴 태그를 푸시하기 전에 두 가지를 확인한다. 릴리스 워크플로는 SemVer·main 포함 여부·changelog 만 검사하므로,
+#    확인 없이 태그를 푸시하면 CI 가 진행 중이거나 실패한 커밋에도 릴리스가 만들어지거나, 잘못된 태그가 남는다.
+# (가) 태그할 커밋이 정확히 origin/main 이다. 로컬 main 이 머지되지 않은 커밋을 가리키고 있으면
+#      `git pull --ff-only` 는 그대로 두고 넘어간다.
+git fetch origin
 sha="$(git rev-parse HEAD)"
-ci="$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?check_name=ci-success&per_page=100" \
-  --jq '[.check_runs[].conclusion] | if length > 0 and all(. == "success") then "ok" else "no: \(.)" end')"
-[ "$ci" = "ok" ] || { echo "ci-success 가 이 커밋에서 성공하지 않았다: ${ci} — 태그를 만들지 않는다"; exit 1; }
+[ "$sha" = "$(git rev-parse origin/main)" ] || { echo "HEAD 가 origin/main 과 다르다 — 태그를 만들지 않는다"; exit 1; }
+# (나) 그 커밋의 **main push 실행**에 이름이 `ci-success` 인 잡이 있고 성공했다. 같은 커밋에 대한 PR 실행의
+#      체크는 인정하지 않는다. 실행 전체의 결론이 아니라 그 이름의 잡을 본다 — 이 잡이 지워지거나 건너뛰어진
+#      실행도 전체 결론은 success 일 수 있다. 실행이 없거나, 잡이 없거나, success 가 아니면 멈춘다.
+run="$(gh run list --branch main --event push --workflow CI --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+[ -n "$run" ] || { echo "이 커밋의 main push CI 실행이 없다 — 태그를 만들지 않는다"; exit 1; }
+ci="$(gh run view "$run" --json jobs --jq '[.jobs[] | select(.name == "ci-success") | .conclusion] | if length == 1 and .[0] == "success" then "ok" else "no: \(.)" end')"
+[ "$ci" = "ok" ] || { echo "ci-success 가 main push 실행에서 성공하지 않았다: ${ci} — 태그를 만들지 않는다"; exit 1; }
 git tag v0.X.0 && git push origin v0.X.0
 # 프리릴리스는 SemVer 프리릴리스 표기(v0.X.0-rc.1 등)를 쓰면 워크플로가 prerelease로 표시한다.
 ```
