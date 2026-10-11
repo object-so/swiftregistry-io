@@ -141,6 +141,10 @@ struct RegistryDoctorTests {
         #expect(PublicSourceHosts.standard.contains("github.com."))
         #expect(PublicSourceHosts.standard.contains("Git.GitHub.com."))
         #expect(!PublicSourceHosts.standard.contains("example.com."))
+        // 끝에 점을 붙여 설정한 호스트도 같은 정규화로 저장된다.
+        let configured = PublicSourceHosts(hosts: ["GitHub.Example.com."])
+        #expect(configured.contains("github.example.com."))
+        #expect(configured.contains("git.github.example.com"))
     }
 
     @Test("워크스페이스 멤버는 감싸는 그룹 기준으로 해석한다 — 중첩 그룹의 프로젝트를 루트의 같은 이름과 혼동하지 않는다")

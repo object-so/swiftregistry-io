@@ -105,4 +105,31 @@ struct RegistryBackendDoctorTests {
             #expect(!String(describing: blocked).contains(secret))
         }
     }
+
+    @Test("토큰 동의는 호스트와 포트에 묶인다 — 같은 이름의 다른 포트로는 토큰을 보내지 않는다")
+    func tokenBoundToHostAndPort() async {
+        let standard = "https://packages.example.com/artifactory/api/swift/a"
+        let alternate = "https://packages.example.com:8443/artifactory/api/swift/b"
+        let report = DiagnosticReport(items: [], jfrogURLs: [standard, alternate])
+        func tokenized(_ tokenHost: String) async -> (urls: Set<String>, error: Bool) {
+            let sent = Sent()
+            let checked = await RegistryDoctor.checkConnections(report: report, enabled: true, token: "tok", tokenHost: tokenHost) { url, token in
+                if token != nil { await sent.add(url) }
+                return JFrogAuthResult(status: .ok, authenticated: true)
+            }
+            return (await sent.urls, checked.items.contains { $0.title.contains("토큰을 보낼 레지스트리가 없습니다") })
+        }
+        #expect(await tokenized("packages.example.com").urls == [standard])
+        #expect(await tokenized("Packages.Example.com:443").urls == [standard])
+        #expect(await tokenized("packages.example.com:8443").urls == [alternate])
+        let wrongPort = await tokenized("packages.example.com:9000")
+        #expect(wrongPort.urls.isEmpty && wrongPort.error)
+        let withPath = await tokenized("packages.example.com/artifactory")
+        #expect(withPath.urls.isEmpty && withPath.error)
+    }
+
+    private actor Sent {
+        var urls: Set<String> = []
+        func add(_ url: String) { urls.insert(url) }
+    }
 }

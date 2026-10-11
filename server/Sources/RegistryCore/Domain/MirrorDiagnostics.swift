@@ -17,14 +17,19 @@ public struct PublicSourceHosts: Sendable, Equatable {
     ])
 
     public init(hosts: Set<String>) {
-        self.hosts = Set(hosts.map { $0.lowercased() })
+        self.hosts = Set(hosts.map(Self.normalize))
+    }
+
+    /// 저장할 때와 조회할 때 같은 정규화를 쓴다(소문자 + 끝의 루트 점 제거) — 한쪽만 하면 설정한 값 자신도 찾지 못한다.
+    private static func normalize(_ host: String) -> String {
+        var h = host.lowercased()
+        while h.hasSuffix(".") { h.removeLast() }
+        return h
     }
 
     /// host가 공개 소스 호스트인가 — 정확 일치 또는 등록 host의 **서브도메인**(`.<host>` suffix).
     public func contains(_ host: String) -> Bool {
-        // `github.com.`(절대 DNS 표기)은 같은 호스트다 — 끝의 루트 점을 떼고 비교한다.
-        var h = host.lowercased()
-        while h.hasSuffix(".") { h.removeLast() }
+        let h = Self.normalize(host)
         return hosts.contains(h) || hosts.contains(where: { h.hasSuffix("." + $0) })
     }
 }

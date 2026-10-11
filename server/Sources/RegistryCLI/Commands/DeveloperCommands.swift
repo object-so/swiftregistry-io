@@ -22,7 +22,7 @@ struct Doctor: AsyncParsableCommand {
     @ArgumentParser.Option(name: .customLong("token-env"), help: "연결 점검 토큰을 읽을 환경변수 이름.")
     var tokenEnv: String?
     @ArgumentParser.Option(name: .customLong("token-host"),
-                           help: "토큰을 보낼 호스트(--token-env와 함께 필수). 이 호스트와 일치하는 레지스트리에만 토큰을 싣는다.")
+                           help: "토큰을 보낼 호스트[:포트](--token-env와 함께 필수, 포트 생략 시 443). 호스트와 포트가 모두 일치하는 레지스트리에만 토큰을 싣는다.")
     var tokenHost: String?
 
     func run() async throws {
