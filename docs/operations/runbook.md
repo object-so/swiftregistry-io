@@ -84,7 +84,9 @@ systemctl --user enable --now swiftregistry-ddns.timer
 - **linger**: `loginctl show-user "$USER" -p Linger`가 `Linger=yes`여야 로그인하지 않아도 타이머가 돕니다.
   아니면 `sudo loginctl enable-linger "$USER"`로 켭니다.
 - **처음 설치할 때만**: 위 «호스트의 배치»의 두 파일(`ddns.env`, `ddns-credentials`)을 먼저 만듭니다. 자격증명은
-  `infra/aws/ddns/template.yml`로 만든 전용 사용자의 액세스 키이고, 파일 권한은 0600입니다.
+  `infra/aws/ddns/template.yml`로 만든 전용 사용자의 액세스 키입니다. 만든 뒤 **반드시**
+  `chmod 600 ~/.config/swiftregistry/ddns-credentials`를 실행합니다 — 파일을 그냥 만들면 보통 다른 계정도 읽을 수 있는
+  권한이 됩니다. 유닛은 이 파일의 소유자가 실행 사용자가 아니거나 권한이 0600(또는 0400)이 아니면 실행을 거부합니다.
 - 설치한 뒤 한 번 직접 돌려 봅니다: `systemctl --user start swiftregistry-ddns.service`, 그리고 아래 «확인».
 
 백업 타이머(`swiftregistry-backup`)도 같은 방식으로 설치합니다 — 스크립트 두 개(`backup-prod.sh`, `restore-drill.sh`)와
@@ -95,6 +97,15 @@ systemctl --user enable --now swiftregistry-ddns.timer
 - 타이머가 걸려 있는지: `systemctl --user list-timers swiftregistry-ddns.timer`에 다음 실행 시각이 보여야 합니다.
 - 지난 실행: `journalctl --user -u swiftregistry-ddns`. 주소가 그대로면 «모든 영역이 이미 최신»이 남습니다.
   **영역이 전부 나오는지** 봅니다(영역마다 «영역 …» 줄이 하나씩 있어야 합니다).
-- 바꾸지 않고 비교만 하려면 `DRY_RUN=1`로 실행합니다.
+- 바꾸지 않고 비교만 하려면 유닛이 아니라 **스크립트를 직접** 한 번 실행합니다(유닛과 같은 설정을 읽게 합니다):
+
+  ```bash
+  ( set -a; . ~/.config/swiftregistry/ddns.env; set +a
+    DRY_RUN=1 AWS_SHARED_CREDENTIALS_FILE=~/.config/swiftregistry/ddns-credentials AWS_CONFIG_FILE=/dev/null \
+      ~/.local/share/swiftregistry/route53-ddns.sh )
+  ```
+
+  `systemctl --user set-environment DRY_RUN=1`처럼 사용자 관리자에 값을 넣지 않습니다. 예약 실행은 `DRY_RUN`을 지우고
+  돌지만, 남겨 둔 값은 다른 유닛에도 전해집니다.
 
 DDNS가 실패하는 동안에는 따로 알림이 오지 않습니다. 주소가 실제로 바뀐 뒤에 실패하면 서비스가 끊기는 것으로 드러납니다.

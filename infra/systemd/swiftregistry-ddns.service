@@ -19,5 +19,11 @@ Environment=AWS_CONFIG_FILE=/dev/null
 UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
 UnsetEnvironment=AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI
 Environment=AWS_EC2_METADATA_DISABLED=true
+# 🔴 예약 실행은 **항상 실제 반영**이다. 사용자 관리자에 `DRY_RUN=1` 이 남아 있으면(시험하다가 넣은 값) 이 유닛이 그것을
+# 물려받아, 주소가 바뀌어도 매번 «비교만» 하고 성공으로 끝난다 — 유닛은 정상으로 보이는데 DNS 는 옛 주소다.
+UnsetEnvironment=DRY_RUN
+# 🔴 자격증명 파일이 느슨한 권한이면 **실행하지 않는다**. 이 키는 DNS 를 쓸 수 있는 장기 키다. 파일을 그냥 만들면 보통
+# 0644 가 되어 호스트의 다른 계정이 읽을 수 있다. 소유자가 실행 사용자이고 권한이 0600(또는 0400)일 때만 진행한다.
+ExecStartPre=/bin/sh -c 'f="$1"; [ -f "$f" ] && [ "$(stat -c %%u "$f")" = "$(id -u)" ] && case "$(stat -c %%a "$f")" in 600|400) ;; *) false ;; esac || { echo "ddns-credentials 의 소유자·권한이 안전하지 않다(실행 사용자 소유의 0600 이어야 한다): $f" >&2; exit 1; }' sh %h/.config/swiftregistry/ddns-credentials
 ExecStart=%h/.local/share/swiftregistry/route53-ddns.sh
 TimeoutStartSec=2min
