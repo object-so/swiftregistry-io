@@ -1223,7 +1223,7 @@
       "xcodecloud.authNotGuaranteed": "Xcode Cloud では、非公開レジストリの認証は保証されません。Apple はその手段を文書化しておらず、スクリプトが作成したファイル（~/.netrc を含む）が後続のステップまで残ることも約束していません。このスクリプトの認証ステップは文書化されていない動作に依存するため、実際のワークフローで依存関係の解決ができるかを先に確認してください。",
       "xcodecloud.secrets": "{secret} は Xcode Cloud ワークフローの環境変数として登録し、Secret に指定してください。",
       "xcodecloud.executable": "スクリプトに実行権限を付けてください（`chmod +x`）。`ci_scripts` ディレクトリは Xcode プロジェクトまたはワークスペースと同じ場所に置く必要があります。",
-      "xcodecloud.cli": "swiftregistry CLI は Xcode Cloud にないため、このスクリプト内で先にインストールするか `ci_scripts` に含めてください。",
+      "xcodecloud.cli": "swiftregistry CLI は Xcode Cloud にないため、このスクリプト内で先にインストールするか `ci_scripts` に含めてください。スクリプトは swiftregistry を名前で呼び出すため、`ci_scripts` に入れた場合は、そのディレクトリを PATH に追加する行をスクリプトの先頭に入れてください。",
       "xcodecloud.resolved": "Xcode Cloud はコミットされた Package.resolved から依存関係を取得します。公開ホストの検査はそのファイルを診断するため、必ずコミットしてください。",
       "xcodecloud.trigger": "プルリクエストのビルドでシークレットが使われないよう、ワークフローの開始条件を信頼するブランチに制限してください。"
     },

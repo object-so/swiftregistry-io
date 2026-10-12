@@ -23,7 +23,7 @@ flowchart TD
     Check -->|공개 호스트 의존 있음| Fail["실패(종료 코드 1)"]
 ```
 
-Xcode Cloud 는 의존성을 스스로 해석하므로 «의존성 해석» 단계가 스크립트에 없습니다([Xcode Cloud](#xcode-cloud) 참고).
+Xcode Cloud 의 스크립트에는 «의존성 해석» 단계가 없습니다. Xcode Cloud 는 새로 해석하지 않고 **커밋된 `Package.resolved`** 대로 뒤의 빌드 단계에서 의존성을 받으며, 공개 호스트 검사도 그 파일을 진단합니다([Xcode Cloud](#xcode-cloud) 참고).
 
 ## 생성기 사용법
 
@@ -91,7 +91,7 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 
 ## 플랫폼별 안내
 
-모든 플랫폼에 공통인 준비물은 **Swift 도구 체인과 `swiftregistry` CLI 가 있는 러너**입니다(netrc 방식은 `jq` 도 씁니다). 생성물은 끝날 때 `~/.netrc` 를 지우므로 일회용 러너를 쓰십시오.
+모든 플랫폼에 공통인 준비물은 **Swift 도구 체인과 `swiftregistry` CLI 가 있는 러너**입니다(netrc 방식은 `jq` 도 씁니다). 생성물은 기존 `~/.netrc` 를 대체하고 끝날 때 지우므로 일회용 러너를 쓰십시오. Xcode Cloud 만 예외로, 뒤의 빌드 단계가 의존성을 받을 수 있도록 `~/.netrc` 를 지우지 않습니다(빌드 환경이 사라질 때까지 남습니다).
 
 직접 운영하는 러너를 쓰는 플랫폼(GHES, GitLab CI, Jenkins)의 생성물은 `swift-registry` 라벨이 붙은 러너만 고릅니다. 스크립트가 POSIX sh 를 쓰므로 이 라벨은 Unix·macOS 러너에만 붙이십시오.
 
@@ -137,8 +137,8 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 - **비공개 레지스트리의 인증은 보장되지 않습니다.** Apple 은 Xcode Cloud 에서 비공개 레지스트리의 자격 증명을 넣는 수단을 문서화하지 않았고, 스크립트가 만든 파일이 뒤 단계까지 남는다고 약속하지 않습니다([Writing custom build scripts](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts)). 생성물의 인증 단계는 문서화되지 않은 동작에 기대므로, 실제 워크플로에서 의존성이 받아지는지 먼저 확인하십시오.
 - Xcode Cloud 는 자동 해석을 하지 않고 **커밋된 `Package.resolved`** 로 의존성을 받습니다([Making dependencies available to Xcode Cloud](https://developer.apple.com/documentation/xcode/making-dependencies-available-to-xcode-cloud)). 공개 호스트 검사는 그 파일을 진단하므로 반드시 커밋하십시오.
 - 서명 주체 검사(`--verify-signatures`)는 쓸 수 없습니다. 의존성 해석 명령에 옵션을 줄 수 없기 때문이며, 생성기가 그 조합을 거부합니다.
-- `swiftregistry` CLI 는 Xcode Cloud 에 없습니다. 스크립트 안에서 먼저 설치하거나 `ci_scripts` 에 포함하십시오.
+- `swiftregistry` CLI 는 Xcode Cloud 에 없습니다. 스크립트 안에서 먼저 설치하거나 `ci_scripts` 에 포함하십시오. 생성물은 `swiftregistry` 를 이름으로 부르므로, `ci_scripts` 에 넣었다면 그 디렉터리를 `PATH` 에 더하는 줄을 스크립트 앞에 넣어야 합니다(셸은 현재 디렉터리나 `ci_scripts` 에서 명령을 찾지 않습니다).
 
 ## 확인하지 않은 것
 
-생성물은 형식(YAML·Ruby·셸 문법)과 스크립트의 동작(스텁 명령으로 실행)까지 검증했습니다. 각 플랫폼의 실제 러너에서 돌려 본 것은 아니므로, 처음 적용할 때는 작은 저장소에서 먼저 확인하십시오.
+저장소의 테스트는 생성물의 본문을 스냅샷과 글자 단위로 비교합니다. 형식(YAML·Groovy·Ruby·셸 문법)을 파서로 검사하거나 스크립트를 실행하는 테스트는 없고, 각 플랫폼의 실제 러너에서 돌려 본 것도 아닙니다. 처음 적용할 때는 작은 저장소에서 먼저 확인하십시오.

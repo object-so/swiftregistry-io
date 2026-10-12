@@ -1223,7 +1223,7 @@
       "xcodecloud.authNotGuaranteed": "Authentication to a private registry is not guaranteed on Xcode Cloud. Apple does not document a way to do it and does not promise that files created by a script (including ~/.netrc) persist into later steps. The authentication step of this script relies on undocumented behavior, so first confirm that dependency resolution works in your actual workflow.",
       "xcodecloud.secrets": "Register {secret} as an environment variable of the Xcode Cloud workflow and mark it as Secret.",
       "xcodecloud.executable": "Make the script executable (`chmod +x`). The `ci_scripts` directory must be next to the Xcode project or workspace.",
-      "xcodecloud.cli": "The swiftregistry CLI is not available on Xcode Cloud; install it first inside this script or include it in `ci_scripts`.",
+      "xcodecloud.cli": "The swiftregistry CLI is not available on Xcode Cloud; install it first inside this script or include it in `ci_scripts`. The script calls swiftregistry by name, so if you put it in `ci_scripts`, add a line at the top of the script that adds that directory to PATH.",
       "xcodecloud.resolved": "Xcode Cloud fetches dependencies from the committed Package.resolved. The public-host check diagnoses that file, so be sure to commit it.",
       "xcodecloud.trigger": "Restrict the workflow's start conditions to trusted branches so that pull request builds do not use the secrets."
     },
