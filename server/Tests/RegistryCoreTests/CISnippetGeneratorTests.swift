@@ -60,7 +60,7 @@ struct CISnippetGeneratorTests {
                                                            verificationEnabled: platform != .xcodeCloud))
             : try CISnippetInput(platform: platform, authMode: auth, registryURL: "https://registry.example.com")
         let snippets = try CISnippetGenerator.generate(request)
-        #expect(snippets.count == (platform == .xcodeCloud ? 2 : 1))
+        #expect(snippets.count == 1)
         for (index, snippet) in snippets.enumerated() {
             let suffix = index == 0 ? "" : "-\(index + 1)"
             let name = "\(platform.rawValue)-\(auth.rawValue)\(suffix).\(snippet.format.rawValue)"
@@ -84,17 +84,17 @@ struct CISnippetGeneratorTests {
         }
     }
 
-    /// Xcode Cloud: 검사는 플랫폼이 의존성을 해석한 뒤의 훅에서 돌고, 스크립트는 프로젝트 옆의 `ci_scripts` 에 놓인다.
+    /// Xcode Cloud: 스크립트 하나가 프로젝트 옆의 `ci_scripts` 에 놓이고, 인증이 보장되지 않음을 먼저 알린다.
     @Test
-    func xcodeCloudSplitsHooks() throws {
+    func xcodeCloudSingleScript() throws {
         let request = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
                                          registryURL: "https://registry.example.com", packagePath: "Apps/iOS")
         let snippets = try CISnippetGenerator.generate(request)
-        #expect(snippets.map(\.fileName) == ["Apps/iOS/ci_scripts/ci_post_clone.sh", "Apps/iOS/ci_scripts/ci_pre_xcodebuild.sh"])
-        #expect(!snippets[0].body.contains("mirror check"))
+        #expect(snippets.map(\.fileName) == ["Apps/iOS/ci_scripts/ci_post_clone.sh"])
         #expect(snippets[0].body.contains("swiftregistry login"))
-        #expect(snippets[1].body.contains("swiftregistry mirror check --deny-public-host"))
-        #expect(!snippets[1].body.contains("SWIFTPM_REGISTRY_TOKEN"))
+        #expect(snippets[0].body.contains("swiftregistry mirror check --deny-public-host"))
+        #expect(!snippets[0].body.contains(" resolve"))
+        #expect(snippets[0].caveats.contains { $0.contains("인증은 보장되지 않습니다") })
     }
 
     @Test

@@ -9,8 +9,6 @@ extension CISnippetGenerator {
         var globalConfiguration = false
         /// 의존성 해석을 스크립트가 직접 한다. 플랫폼이 뒤에서 해석하면 끈다.
         var resolves = true
-        /// 레지스트리 설정 진단과 공개 호스트 검사를 이 스크립트에서 한다. 해석이 끝난 뒤의 다른 훅이 하면 끈다.
-        var checks = true
         /// 끝날 때 자격 증명을 지운다. 플랫폼이 뒤에서 자격 증명을 써야 하면 끈다.
         var removesCredentials = true
         /// netrc 시크릿이 Base64 한 줄로 들어온다(공백이 든 값을 가릴 수 없는 플랫폼).
@@ -79,12 +77,9 @@ extension CISnippetGenerator {
             ]
         }
         if options.resolves { lines.append(resolveCommand(input)) }
-        if options.checks { lines += checkCommands }
+        lines += ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
         return lines
     }
-
-    /// 해석이 끝난 의존성을 진단한다. 해석보다 먼저 돌면 실제로 빌드되는 그래프를 보지 못한다.
-    static let checkCommands = ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
 
     /// 직접 운영하는 러너·에이전트를 고르는 라벨. 스크립트가 POSIX sh 와 Swift 도구 체인을 쓰므로, 라벨 없이
     /// «아무 러너»를 고르면 Windows 나 도구가 없는 호스트에 배정될 수 있다. 맞는 호스트에만 이 라벨을 붙인다.
@@ -201,34 +196,28 @@ extension CISnippetGenerator {
         ]))
     }
 
-    /// Xcode Cloud 는 `ci_post_clone` 뒤에 스스로 의존성을 해석하고, 그 뒤에 `ci_pre_xcodebuild` 를 부른다. 그래서
-    /// 인증은 앞의 훅에서, 진단과 공개 호스트 검사는 뒤의 훅에서 한다 — 앞에서 검사하면 해석 전의 낡은 잠금 파일을 본다.
-    static func xcodeCloud(_ input: CISnippetInput) -> [CISnippet] {
+    /// Xcode Cloud 는 스크립트 하나(`ci_post_clone.sh`)로 낸다. Apple 문서의 두 사실에 맞춘 것이다:
+    /// - Xcode Cloud 는 자동 해석을 하지 않고 **커밋된 `Package.resolved`** 로 의존성을 받는다. 그래서 공개 호스트 검사는
+    ///   복제 직후에 그 파일을 진단하면 실제로 빌드되는 그래프를 본다.
+    /// - 한 스크립트가 만든 파일은 다른 스크립트에서 쓸 수 없고 삭제된다고 적혀 있다. 비공개 레지스트리의 자격 증명을
+    ///   넣는 공식 수단은 문서에 없다. 인증 단계는 문서화되지 않은 동작에 기대므로 그 사실을 첫 주의 사항으로 알린다.
+    static func xcodeCloud(_ input: CISnippetInput) -> CISnippet {
         let assignments = variables(input).flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
-        let start = "\"$CI_PRIMARY_REPOSITORY_PATH\""
         // 설정은 사용자 수준에 쓰고, 해석은 하지 않으며, 자격 증명을 지우지 않는다(빌드 환경은 빌드마다 새로 만들어진다).
-        let authenticate = script(input, ScriptOptions(startDirectory: start, globalConfiguration: true, resolves: false,
-                                                       checks: false, removesCredentials: false))
-        var check = ["set -eu", "cd \(start)"]
-        if input.packagePath != nil { check.append("cd \"$PACKAGE_PATH\"") }
-        check += checkCommands
+        let body = script(input, ScriptOptions(startDirectory: "\"$CI_PRIMARY_REPOSITORY_PATH\"", globalConfiguration: true,
+                                               resolves: false, removesCredentials: false))
         // `ci_scripts` 는 Xcode 프로젝트·워크스페이스 옆에 있어야 Xcode Cloud 가 찾는다.
         let directory = (input.packagePath.map { $0 + "/" } ?? "") + "ci_scripts/"
         let secret = secretName(input)
         let notes = caveats(input, platform: [
+            "Xcode Cloud 에서 비공개 레지스트리의 인증은 보장되지 않습니다. Apple 은 그 수단을 문서화하지 않았고, 스크립트가 만든 파일(~/.netrc 포함)이 뒤 단계까지 남는다고 약속하지 않습니다. 이 스크립트의 인증 단계는 문서화되지 않은 동작에 기대므로, 실제 워크플로에서 의존성 해석이 되는지 먼저 확인하세요.",
             "\(secret) 는 Xcode Cloud 워크플로의 환경 변수로 등록하고 Secret 으로 표시하세요.",
-            "두 스크립트에 실행 권한을 주세요(`chmod +x`). `ci_scripts` 디렉터리는 Xcode 프로젝트나 워크스페이스와 같은 위치에 있어야 합니다.",
-            "swiftregistry CLI 는 Xcode Cloud 에 없으므로 `ci_post_clone.sh` 보다 먼저 설치하거나 저장소에 포함하세요.",
-            "의존성 해석은 두 스크립트 사이에 Xcode Cloud 가 합니다. 공개 호스트 검사는 그 뒤(`ci_pre_xcodebuild.sh`)에 돕니다.",
+            "스크립트에 실행 권한을 주세요(`chmod +x`). `ci_scripts` 디렉터리는 Xcode 프로젝트나 워크스페이스와 같은 위치에 있어야 합니다.",
+            "swiftregistry CLI 는 Xcode Cloud 에 없으므로 이 스크립트 안에서 먼저 설치하거나 `ci_scripts` 에 포함하세요.",
+            "Xcode Cloud 는 커밋된 Package.resolved 로 의존성을 받습니다. 공개 호스트 검사는 그 파일을 진단하므로 반드시 커밋하세요.",
             "풀 리퀘스트 빌드에서 시크릿을 쓰지 않게 워크플로의 시작 조건을 신뢰하는 브랜치로 제한하세요.",
         ], removesCredentials: false)
-        let packagePath = variables(input).filter { $0.name == "PACKAGE_PATH" }
-            .flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
-        return [
-            CISnippet(fileName: directory + "ci_post_clone.sh", format: .sh,
-                      body: (["#!/bin/sh"] + assignments + authenticate).joined(separator: "\n") + "\n", caveats: notes),
-            CISnippet(fileName: directory + "ci_pre_xcodebuild.sh", format: .sh,
-                      body: (["#!/bin/sh"] + packagePath + check).joined(separator: "\n") + "\n", caveats: notes),
-        ]
+        return CISnippet(fileName: directory + "ci_post_clone.sh", format: .sh,
+                         body: (["#!/bin/sh"] + assignments + body).joined(separator: "\n") + "\n", caveats: notes)
     }
 }

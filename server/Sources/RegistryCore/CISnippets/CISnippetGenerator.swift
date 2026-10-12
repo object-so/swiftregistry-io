@@ -6,7 +6,7 @@ public enum CISnippetGenerator {
     /// 배포 브랜치를 제한할 수 있는 환경 시크릿을 쓰게 한다.
     public static let environmentName = "swift-registry"
 
-    /// 플랫폼의 설정 파일들. 대부분 하나이고, 단계가 훅으로 나뉘는 플랫폼(Xcode Cloud)은 여러 개다.
+    /// 플랫폼의 설정 파일들. 지금은 모든 플랫폼이 하나를 내지만, 호출자는 목록으로 받는다.
     public static func generate(_ input: CISnippetInput) throws -> [CISnippet] {
         switch input.platform {
         case .gitHubActions: return [gitHubActions(input, selfHosted: false)]
@@ -21,7 +21,7 @@ public enum CISnippetGenerator {
             guard !input.signing.verificationEnabled else {
                 throw CISnippetError.invalidInput("Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다(서명 검증 옵션을 끄세요)")
             }
-            return xcodeCloud(input)
+            return [xcodeCloud(input)]
         }
     }
 
