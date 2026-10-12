@@ -59,24 +59,42 @@ struct CISnippetGeneratorTests {
                                                            // Xcode Cloud 는 서명 주체 검사를 강제할 수 없어 그 입력을 거부한다.
                                                            verificationEnabled: platform != .xcodeCloud))
             : try CISnippetInput(platform: platform, authMode: auth, registryURL: "https://registry.example.com")
-        let snippet = try CISnippetGenerator.generate(request)
-        let name = "\(platform.rawValue)-\(auth.rawValue).\(snippet.format.rawValue)"
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/ci/\(name)")
-        if ProcessInfo.processInfo.environment["UPDATE_CI_SNIPPET_FIXTURES"] == "1" {
-            try FileManager.default.createDirectory(at: fixture.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try snippet.body.write(to: fixture, atomically: true, encoding: .utf8)
+        let snippets = try CISnippetGenerator.generate(request)
+        #expect(snippets.count == (platform == .xcodeCloud ? 2 : 1))
+        for (index, snippet) in snippets.enumerated() {
+            let suffix = index == 0 ? "" : "-\(index + 1)"
+            let name = "\(platform.rawValue)-\(auth.rawValue)\(suffix).\(snippet.format.rawValue)"
+            let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/ci/\(name)")
+            if ProcessInfo.processInfo.environment["UPDATE_CI_SNIPPET_FIXTURES"] == "1" {
+                try FileManager.default.createDirectory(at: fixture.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try snippet.body.write(to: fixture, atomically: true, encoding: .utf8)
+            }
+            #expect(try String(contentsOf: fixture, encoding: .utf8) == snippet.body, "\(name)")
+            #expect(!snippet.body.contains("--disable-signature-validation"))
+            #expect(!snippet.caveats.isEmpty)
         }
-        #expect(try String(contentsOf: fixture, encoding: .utf8) == snippet.body, "\(name)")
 
         // 완료 기준의 세 요소: 시크릿 참조, 서명 경로, 공개 호스트 검사. 시크릿 값이 들어갈 자리는 없다.
+        let body = snippets.map(\.body).joined(separator: "\n")
         let secret = auth == .registryToken ? "SWIFTPM_REGISTRY_TOKEN" : "SWIFTPM_NETRC_DATA"
-        #expect(snippet.body.contains(secret))
-        #expect(snippet.body.contains("swiftregistry mirror check --deny-public-host"))
+        #expect(body.contains(secret))
+        #expect(body.contains("swiftregistry mirror check --deny-public-host"))
         if auth == .registryToken {
-            #expect(snippet.body.contains("certs/signer.der") && snippet.body.contains("certs/signer.key"))
+            #expect(body.contains("certs/signer.der") && body.contains("certs/signer.key"))
         }
-        #expect(!snippet.body.contains("--disable-signature-validation"))
-        #expect(!snippet.caveats.isEmpty)
+    }
+
+    /// Xcode Cloud: 검사는 플랫폼이 의존성을 해석한 뒤의 훅에서 돌고, 스크립트는 프로젝트 옆의 `ci_scripts` 에 놓인다.
+    @Test
+    func xcodeCloudSplitsHooks() throws {
+        let request = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
+                                         registryURL: "https://registry.example.com", packagePath: "Apps/iOS")
+        let snippets = try CISnippetGenerator.generate(request)
+        #expect(snippets.map(\.fileName) == ["Apps/iOS/ci_scripts/ci_post_clone.sh", "Apps/iOS/ci_scripts/ci_pre_xcodebuild.sh"])
+        #expect(!snippets[0].body.contains("mirror check"))
+        #expect(snippets[0].body.contains("swiftregistry login"))
+        #expect(snippets[1].body.contains("swiftregistry mirror check --deny-public-host"))
+        #expect(!snippets[1].body.contains("SWIFTPM_REGISTRY_TOKEN"))
     }
 
     @Test
@@ -92,8 +110,8 @@ struct CISnippetGeneratorTests {
         let signing = try CISigningOptions(certificatePath: "./certs/signing.der", keyPath: "/run/signing-key.der",
                                            verificationEnabled: true)
         let request = try input(auth, scope: "Acme", tenant: "My-Org", signing: signing)
-        let result = try CISnippetGenerator.generate(request)
-        #expect(result == (try CISnippetGenerator.generate(request)))
+        let result = try #require(try CISnippetGenerator.generate(request).first)
+        #expect([result] == (try CISnippetGenerator.generate(request)))
         #expect(result.fileName == ".github/workflows/swift-registry.yml")
         #expect(result.format == .yaml)
         #expect(!result.caveats.isEmpty)
@@ -135,7 +153,7 @@ struct CISnippetGeneratorTests {
 
     @Test
     func defaultScopeAndVerificationOff() throws {
-        let result = try CISnippetGenerator.generate(input(.netrcData))
+        let result = try #require(try CISnippetGenerator.generate(input(.netrcData)).first)
         #expect(result.body.contains("swift package-registry set \"$REGISTRY_URL\""))
         #expect(!result.body.contains("--scope"))
         #expect(!result.body.contains("SIGNING_KEY_PATH"))
@@ -153,7 +171,7 @@ struct CISnippetGeneratorTests {
     func packagePath() throws {
         let request = try CISnippetInput(platform: .gitHubActions, authMode: .registryToken,
                                          registryURL: "https://registry.example.com", packagePath: "server")
-        let body = try CISnippetGenerator.generate(request).body
+        let body = try #require(try CISnippetGenerator.generate(request).first).body
         #expect(body.contains("    defaults:\n      run:\n        working-directory: 'server'\n    env:\n"))
         for path in ["/etc", "../outside", "a/../../b", "-x", "a b", "a'b", "$(id)", ""] {
             #expect(throws: CISnippetError.self) {

@@ -9,6 +9,8 @@ extension CISnippetGenerator {
         var globalConfiguration = false
         /// 의존성 해석을 스크립트가 직접 한다. 플랫폼이 뒤에서 해석하면 끈다.
         var resolves = true
+        /// 레지스트리 설정 진단과 공개 호스트 검사를 이 스크립트에서 한다. 해석이 끝난 뒤의 다른 훅이 하면 끈다.
+        var checks = true
         /// 끝날 때 자격 증명을 지운다. 플랫폼이 뒤에서 자격 증명을 써야 하면 끈다.
         var removesCredentials = true
         /// netrc 시크릿이 Base64 한 줄로 들어온다(공백이 든 값을 가릴 수 없는 플랫폼).
@@ -77,9 +79,15 @@ extension CISnippetGenerator {
             ]
         }
         if options.resolves { lines.append(resolveCommand(input)) }
-        lines += ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
+        if options.checks { lines += checkCommands }
         return lines
     }
+
+    /// 해석이 끝난 의존성을 진단한다. 해석보다 먼저 돌면 실제로 빌드되는 그래프를 보지 못한다.
+    static let checkCommands = ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
+
+    /// Jenkins 에이전트의 라벨. `sh` 단계와 POSIX 명령을 쓰므로 Unix·macOS 에이전트에만 붙인다.
+    public static let jenkinsAgentLabel = "swift-registry"
 
     private static func indented(_ lines: [String], _ width: Int) -> String {
         let pad = String(repeating: " ", count: width)
@@ -93,7 +101,7 @@ extension CISnippetGenerator {
         let secret = secretName(input)
         let text = """
         pipeline {
-            agent any
+            agent { label '\(jenkinsAgentLabel)' }
             options { disableConcurrentBuilds() }
             environment {
         \(indented(environment, 8))
@@ -114,6 +122,7 @@ extension CISnippetGenerator {
         """ + "\n"
         return CISnippet(fileName: "Jenkinsfile", format: .groovy, body: text, caveats: caveats(input, platform: [
             "시크릿은 Jenkins Credentials 의 Secret text 로 등록하세요(ID 는 \(secret)). 폴더·파이프라인 범위로 좁히세요.",
+            "`\(jenkinsAgentLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 에이전트에 붙이세요(스크립트는 POSIX sh 입니다). 다른 라벨을 쓰면 `agent` 줄을 바꾸세요.",
             "`when { branch 'main' }` 은 멀티브랜치 파이프라인에서 동작합니다. 신뢰하지 않는 브랜치·풀 리퀘스트의 Jenkinsfile 이 이 자격 증명을 쓰지 못하게 하세요.",
         ]))
     }
@@ -137,6 +146,7 @@ extension CISnippetGenerator {
         if input.authMode == .netrcData {
             // GitLab 은 공백이 든 값을 가릴 수 없다. netrc 는 공백을 가지므로 Base64 한 줄로 받는다.
             platform.append("GitLab 은 공백이 있는 값을 Masked 로 저장할 수 없습니다. netrc 내용을 Base64 한 줄로 인코딩해 등록하세요(`base64 -w0 < netrc`). 스크립트가 디코드합니다.")
+            platform.append("GitLab 이 가리는 것은 등록한 Base64 문자열뿐입니다. 디코드된 토큰은 로그에서 가려지지 않으므로 스크립트에 토큰을 출력하는 명령을 더하지 마세요. 가능하면 토큰 방식을 쓰세요(토큰 값 자체를 Masked 로 등록할 수 있습니다).")
         }
         return CISnippet(fileName: ".gitlab-ci.yml", format: .yaml, body: text, caveats: caveats(input, platform: platform + [
             "Swift 도구 체인이 있는 이미지나 러너를 `image:`·`tags:` 로 지정하세요.",
@@ -189,19 +199,34 @@ extension CISnippetGenerator {
         ]))
     }
 
-    static func xcodeCloud(_ input: CISnippetInput) -> CISnippet {
+    /// Xcode Cloud 는 `ci_post_clone` 뒤에 스스로 의존성을 해석하고, 그 뒤에 `ci_pre_xcodebuild` 를 부른다. 그래서
+    /// 인증은 앞의 훅에서, 진단과 공개 호스트 검사는 뒤의 훅에서 한다 — 앞에서 검사하면 해석 전의 낡은 잠금 파일을 본다.
+    static func xcodeCloud(_ input: CISnippetInput) -> [CISnippet] {
         let assignments = variables(input).flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
-        // Xcode Cloud 는 이 스크립트 뒤에 스스로 의존성을 해석한다. 그래서 설정은 사용자 수준에 쓰고, 해석은 하지 않으며,
-        // 자격 증명을 지우지 않는다(빌드 환경은 빌드마다 새로 만들어진다).
-        let body = script(input, ScriptOptions(startDirectory: "\"$CI_PRIMARY_REPOSITORY_PATH\"", globalConfiguration: true,
-                                               resolves: false, removesCredentials: false))
-        let text = (["#!/bin/sh"] + assignments + body).joined(separator: "\n") + "\n"
+        let start = "\"$CI_PRIMARY_REPOSITORY_PATH\""
+        // 설정은 사용자 수준에 쓰고, 해석은 하지 않으며, 자격 증명을 지우지 않는다(빌드 환경은 빌드마다 새로 만들어진다).
+        let authenticate = script(input, ScriptOptions(startDirectory: start, globalConfiguration: true, resolves: false,
+                                                       checks: false, removesCredentials: false))
+        var check = ["set -eu", "cd \(start)"]
+        if input.packagePath != nil { check.append("cd \"$PACKAGE_PATH\"") }
+        check += checkCommands
+        // `ci_scripts` 는 Xcode 프로젝트·워크스페이스 옆에 있어야 Xcode Cloud 가 찾는다.
+        let directory = (input.packagePath.map { $0 + "/" } ?? "") + "ci_scripts/"
         let secret = secretName(input)
-        return CISnippet(fileName: "ci_scripts/ci_post_clone.sh", format: .sh, body: text, caveats: caveats(input, platform: [
+        let notes = caveats(input, platform: [
             "\(secret) 는 Xcode Cloud 워크플로의 환경 변수로 등록하고 Secret 으로 표시하세요.",
-            "스크립트에 실행 권한을 주세요(`chmod +x ci_scripts/ci_post_clone.sh`). swiftregistry CLI 는 Xcode Cloud 에 없으므로 이 스크립트보다 먼저 설치하거나 저장소에 포함하세요.",
-            "의존성 해석은 이 스크립트 뒤에 Xcode Cloud 가 합니다. 공개 호스트 검사는 저장소에 커밋된 Package.resolved 를 진단합니다.",
+            "두 스크립트에 실행 권한을 주세요(`chmod +x`). `ci_scripts` 디렉터리는 Xcode 프로젝트나 워크스페이스와 같은 위치에 있어야 합니다.",
+            "swiftregistry CLI 는 Xcode Cloud 에 없으므로 `ci_post_clone.sh` 보다 먼저 설치하거나 저장소에 포함하세요.",
+            "의존성 해석은 두 스크립트 사이에 Xcode Cloud 가 합니다. 공개 호스트 검사는 그 뒤(`ci_pre_xcodebuild.sh`)에 돕니다.",
             "풀 리퀘스트 빌드에서 시크릿을 쓰지 않게 워크플로의 시작 조건을 신뢰하는 브랜치로 제한하세요.",
-        ], removesCredentials: false))
+        ], removesCredentials: false)
+        let packagePath = variables(input).filter { $0.name == "PACKAGE_PATH" }
+            .flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
+        return [
+            CISnippet(fileName: directory + "ci_post_clone.sh", format: .sh,
+                      body: (["#!/bin/sh"] + assignments + authenticate).joined(separator: "\n") + "\n", caveats: notes),
+            CISnippet(fileName: directory + "ci_pre_xcodebuild.sh", format: .sh,
+                      body: (["#!/bin/sh"] + packagePath + check).joined(separator: "\n") + "\n", caveats: notes),
+        ]
     }
 }

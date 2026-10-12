@@ -21,5 +21,3 @@ umask 077
 printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swiftregistry login --registry "$REGISTRY_URL" --token-stdin > /dev/null
 test -f "$SIGNING_CERTIFICATE_PATH" && test -r "$SIGNING_CERTIFICATE_PATH"
 test -f "$SIGNING_KEY_PATH" && test -r "$SIGNING_KEY_PATH"
-swiftregistry doctor
-swiftregistry mirror check --deny-public-host

@@ -1,5 +1,5 @@
 pipeline {
-    agent any
+    agent { label 'swift-registry' }
     options { disableConcurrentBuilds() }
     environment {
         REGISTRY_URL = 'https://registry.example.com:8443/api'

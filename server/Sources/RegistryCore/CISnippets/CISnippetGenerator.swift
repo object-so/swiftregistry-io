@@ -6,14 +6,15 @@ public enum CISnippetGenerator {
     /// 배포 브랜치를 제한할 수 있는 환경 시크릿을 쓰게 한다.
     public static let environmentName = "swift-registry"
 
-    public static func generate(_ input: CISnippetInput) throws -> CISnippet {
+    /// 플랫폼의 설정 파일들. 대부분 하나이고, 단계가 훅으로 나뉘는 플랫폼(Xcode Cloud)은 여러 개다.
+    public static func generate(_ input: CISnippetInput) throws -> [CISnippet] {
         switch input.platform {
-        case .gitHubActions: return gitHubActions(input, selfHosted: false)
-        case .ghes: return gitHubActions(input, selfHosted: true)
-        case .jenkins: return jenkins(input)
-        case .gitLabCI: return gitLabCI(input)
-        case .bitrise: return bitrise(input)
-        case .fastlane: return fastlane(input)
+        case .gitHubActions: return [gitHubActions(input, selfHosted: false)]
+        case .ghes: return [gitHubActions(input, selfHosted: true)]
+        case .jenkins: return [jenkins(input)]
+        case .gitLabCI: return [gitLabCI(input)]
+        case .bitrise: return [bitrise(input)]
+        case .fastlane: return [fastlane(input)]
         case .xcodeCloud:
             // Xcode Cloud 는 의존성을 스스로 해석하고 그 명령에 옵션을 줄 수 없다. 서명 주체 검사를 강제하지 못하는데
             // 켜 달라는 입력을 조용히 받아들이면, 호출자가 거부하려던 서명자 변경이 그대로 통과한다.
