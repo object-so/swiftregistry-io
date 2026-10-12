@@ -35,7 +35,8 @@ public enum CISnippetGenerator {
     }
 
     /// 모든 플랫폼에 공통인 주의 사항 뒤에 입력에 따른 것을 붙인다.
-    static func caveats(_ input: CISnippetInput, platform: [String], removesCredentials: Bool = true) -> [String] {
+    static func caveats(_ input: CISnippetInput, platform: [String], removesCredentials: Bool = true,
+                        canEnforceSigningEntity: Bool = true) -> [String] {
         var caveats = ["Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요(netrc 방식은 jq도 씁니다)."] + platform + [
             removesCredentials
                 ? "일회용 러너를 사용하세요. 기존 ~/.netrc는 대체·제거됩니다."
@@ -52,7 +53,9 @@ public enum CISnippetGenerator {
         if input.signing.certificatePath != nil {
             caveats.append("인증서와 키는 러너에 안전하게 준비하세요. 이 경로는 publish용이며 다운로드 검증의 trust root 설정은 별도로 필요합니다.")
         }
-        if !input.signing.verificationEnabled {
+        if !canEnforceSigningEntity {
+            caveats.append("서명 검증은 SwiftPM 기본 동작을 따릅니다. 이 플랫폼은 의존성을 스스로 해석하므로 서명 주체 변경을 오류로 만드는 옵션을 줄 수 없습니다.")
+        } else if !input.signing.verificationEnabled {
             caveats.append("서명 검증은 SwiftPM 기본 동작을 따릅니다. 서명 주체 변경까지 오류로 보려면 서명 검증 옵션을 켜세요.")
         }
         return caveats
@@ -78,53 +81,26 @@ public enum CISnippetGenerator {
             environment.append("      SIGNING_CERTIFICATE_PATH: '\(certificate)'")
             environment.append("      SIGNING_KEY_PATH: '\(key)'")
         }
-        let authentication: String
-        switch input.authMode {
-        case .registryToken:
-            authentication = """
-                  - name: Authenticate registry
-                    shell: bash
-                    env:
-                      \(registryTokenSecret): ${{ secrets.\(registryTokenSecret) }}
-                    run: |
-                      set +x
-                      test -n "$SWIFTPM_REGISTRY_TOKEN"
-                      umask 077
-                      printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swiftregistry login --registry "$REGISTRY_URL" --token-stdin > /dev/null
-            """
-        case .netrcData:
-            authentication = """
-                  - name: Authenticate registry
-                    shell: bash
-                    env:
-                      \(netrcDataSecret): ${{ secrets.\(netrcDataSecret) }}
-                      REGISTRY_AUTH_HOST: '\(SwiftPMRegistryAuth.authKey(fromRegistry: input.registryURL))'
-                    run: |
-                      set +x
-                      test -n "$SWIFTPM_NETRC_DATA"
-                      umask 077
-                      netrc_file=$(mktemp)
-                      trap 'rm -f "$netrc_file"' EXIT
-                      printf '%s\\n' "$SWIFTPM_NETRC_DATA" > "$netrc_file"
-                      chmod 600 "$netrc_file"
-                      mv -f "$netrc_file" "$HOME/.netrc"
-                      config="$HOME/.swiftpm/configuration/registries.json"
-                      mkdir -p "$(dirname "$config")"
-                      test -f "$config" || printf '%s\\n' '{"authentication":{},"registries":{},"version":1}' > "$config"
-                      jq --arg host "$REGISTRY_AUTH_HOST" '.authentication[$host] = {"type": "token"}' "$config" > "$config.tmp"
-                      mv -f "$config.tmp" "$config"
-            """
+        // 인증과 서명 파일 확인의 명령은 다른 플랫폼의 스크립트와 같은 줄을 쓴다(한쪽만 고쳐 어긋나지 않게).
+        var authenticationEnvironment = ["\(secretName(input)): ${{ secrets.\(secretName(input)) }}"]
+        var authenticationRun = ["set +x", "test -n \"$\(secretName(input))\"", "umask 077"]
+        if input.authMode == .netrcData {
+            authenticationEnvironment.append("REGISTRY_AUTH_HOST: '\(SwiftPMRegistryAuth.authKey(fromRegistry: input.registryURL))'")
+            authenticationRun.append("trap 'rm -f \"${netrc_file:-}\"' EXIT")
         }
-        let signingFiles = input.signing.certificatePath == nil ? "" : """
-              - name: Check signing files
-                shell: bash
-                run: |
-                  test -f "$SIGNING_CERTIFICATE_PATH"
-                  test -r "$SIGNING_CERTIFICATE_PATH"
-                  test -f "$SIGNING_KEY_PATH"
-                  test -r "$SIGNING_KEY_PATH"
-
-        """
+        authenticationRun += authenticationLines(input)
+        let authentication = ([
+            "      - name: Authenticate registry",
+            "        shell: bash",
+            "        env:",
+        ] + authenticationEnvironment.map { "          " + $0 } + ["        run: |"]
+            + authenticationRun.map { "          " + $0 }).joined(separator: "\n")
+        let signingLines = signingCheckLines(input)
+        let signingFiles = signingLines.isEmpty ? "" : ([
+            "      - name: Check signing files",
+            "        shell: bash",
+            "        run: |",
+        ] + signingLines.map { "          " + $0 }).joined(separator: "\n") + "\n"
         let body = """
         name: Swift registry
         on:

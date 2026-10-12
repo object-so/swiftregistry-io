@@ -27,8 +27,8 @@ jobs:
           set +x
           test -n "$SWIFTPM_NETRC_DATA"
           umask 077
+          trap 'rm -f "${netrc_file:-}"' EXIT
           netrc_file=$(mktemp)
-          trap 'rm -f "$netrc_file"' EXIT
           printf '%s\n' "$SWIFTPM_NETRC_DATA" > "$netrc_file"
           chmod 600 "$netrc_file"
           mv -f "$netrc_file" "$HOME/.netrc"

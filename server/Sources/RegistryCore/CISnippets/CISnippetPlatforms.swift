@@ -57,14 +57,28 @@ extension CISnippetGenerator {
 
         lines.append("test -n \"$\(secretName(input))\"")
         lines.append("umask 077")
+        lines += authenticationLines(input, netrcIsBase64: options.netrcIsBase64)
+        lines += signingCheckLines(input)
+        if options.resolves { lines.append(resolveCommand(input)) }
+        lines += ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
+        return lines
+    }
+
+    /// 직접 운영하는 러너·에이전트를 고르는 라벨. 스크립트가 POSIX sh 와 Swift 도구 체인을 쓰므로, 라벨 없이
+    /// «아무 러너»를 고르면 Windows 나 도구가 없는 호스트에 배정될 수 있다. 맞는 호스트에만 이 라벨을 붙인다.
+    public static let runnerLabel = "swift-registry"
+
+    /// 자격 증명을 러너에 놓는 명령들. GitHub Actions 본문과 다른 플랫폼의 스크립트가 같은 줄을 쓴다.
+    static func authenticationLines(_ input: CISnippetInput, netrcIsBase64: Bool = false) -> [String] {
         switch input.authMode {
         case .registryToken:
-            lines.append(
-                "printf '%s' \"$SWIFTPM_REGISTRY_TOKEN\" | swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin > /dev/null")
+            return [
+                "printf '%s' \"$SWIFTPM_REGISTRY_TOKEN\" | swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin > /dev/null",
+            ]
         case .netrcData:
-            lines += [
+            return [
                 "netrc_file=$(mktemp)",
-                options.netrcIsBase64
+                netrcIsBase64
                     ? "printf '%s' \"$SWIFTPM_NETRC_DATA\" | base64 -d > \"$netrc_file\""
                     : "printf '%s\\n' \"$SWIFTPM_NETRC_DATA\" > \"$netrc_file\"",
                 "chmod 600 \"$netrc_file\"",
@@ -76,25 +90,21 @@ extension CISnippetGenerator {
                 "mv -f \"$config.tmp\" \"$config\"",
             ]
         }
-        if input.signing.certificatePath != nil {
-            // 한 줄에 하나씩 쓴다 — `a && b` 에서 a 의 실패는 `set -e` 가 보지 않아 스크립트가 계속 간다.
-            lines += [
-                "test -f \"$SIGNING_CERTIFICATE_PATH\"",
-                "test -r \"$SIGNING_CERTIFICATE_PATH\"",
-                "test -f \"$SIGNING_KEY_PATH\"",
-                "test -r \"$SIGNING_KEY_PATH\"",
-            ]
-        }
-        if options.resolves { lines.append(resolveCommand(input)) }
-        lines += ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
-        return lines
     }
 
-    /// 직접 운영하는 러너·에이전트를 고르는 라벨. 스크립트가 POSIX sh 와 Swift 도구 체인을 쓰므로, 라벨 없이
-    /// «아무 러너»를 고르면 Windows 나 도구가 없는 호스트에 배정될 수 있다. 맞는 호스트에만 이 라벨을 붙인다.
-    public static let runnerLabel = "swift-registry"
+    /// 게시용 서명 파일이 일반 파일이고 읽을 수 있는지 확인한다. 한 줄에 하나씩 쓴다 — `a && b` 에서 a 의 실패는
+    /// `set -e` 가 보지 않아 스크립트가 계속 간다.
+    static func signingCheckLines(_ input: CISnippetInput) -> [String] {
+        guard input.signing.certificatePath != nil else { return [] }
+        return [
+            "test -f \"$SIGNING_CERTIFICATE_PATH\"",
+            "test -r \"$SIGNING_CERTIFICATE_PATH\"",
+            "test -f \"$SIGNING_KEY_PATH\"",
+            "test -r \"$SIGNING_KEY_PATH\"",
+        ]
+    }
 
-    private static func indented(_ lines: [String], _ width: Int) -> String {
+    static func indented(_ lines: [String], _ width: Int) -> String {
         let pad = String(repeating: " ", count: width)
         return lines.map { pad + $0 }.joined(separator: "\n")
     }
@@ -128,6 +138,7 @@ extension CISnippetGenerator {
         return CISnippet(fileName: "Jenkinsfile", format: .groovy, body: text, caveats: caveats(input, platform: [
             "시크릿은 Jenkins Credentials 의 Secret text 로 등록하세요(ID 는 \(secret)). 폴더·파이프라인 범위로 좁히세요.",
             "`\(runnerLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 에이전트에 붙이세요(스크립트는 POSIX sh 입니다). 다른 라벨을 쓰면 `agent` 줄을 바꾸세요.",
+            "`when { branch 'main' }` 은 멀티브랜치 파이프라인에서만 동작합니다. 일반 Pipeline 잡에서는 브랜치 이름이 없어 이 단계가 오류 없이 건너뛰어지고, 검사가 한 번도 돌지 않은 채 빌드가 성공합니다 — 그런 잡에서는 `when` 줄을 지우세요.",
             "`when { branch 'main' }` 은 보안 경계가 아닙니다. Jenkins 는 Jenkinsfile 이 실행되는 사람을 범위 안의 자격 증명을 마음대로 쓸 수 있는 사람으로 봅니다 — 브랜치의 Jenkinsfile 을 고치면 이 조건을 지우고 같은 자격 증명을 꺼낼 수 있습니다. 멀티브랜치·조직 폴더에서는 Branch Source 의 신뢰 정책으로 신뢰하지 않는 풀 리퀘스트·브랜치의 Jenkinsfile 이 실행되지 않게 하거나, 이 단계를 컨트롤러에 정의한 main 전용 파이프라인에 두세요.",
         ]))
     }
@@ -230,7 +241,7 @@ extension CISnippetGenerator {
             "swiftregistry CLI 는 Xcode Cloud 에 없으므로 이 스크립트 안에서 먼저 설치하거나 `ci_scripts` 에 포함하세요.",
             "Xcode Cloud 는 커밋된 Package.resolved 로 의존성을 받습니다. 공개 호스트 검사는 그 파일을 진단하므로 반드시 커밋하세요.",
             "풀 리퀘스트 빌드에서 시크릿을 쓰지 않게 워크플로의 시작 조건을 신뢰하는 브랜치로 제한하세요.",
-        ], removesCredentials: false)
+        ], removesCredentials: false, canEnforceSigningEntity: false)
         return CISnippet(fileName: directory + "ci_post_clone.sh", format: .sh,
                          body: (["#!/bin/sh"] + assignments + body).joined(separator: "\n") + "\n", caveats: notes)
     }
