@@ -129,7 +129,7 @@ swiftregistry doctor --path MyApp.xcworkspace
 swiftregistry signing doctor signer.pem --json     # roots: --trust-root, or the installed trust directory
 swiftregistry trust install root.pem
 swiftregistry analyze --path MyApp.xcworkspace        # registry/Git conflict report
-swiftregistry doctor --deny-public-host github.com --fail-on-registry-miss   # no-GitHub validation
+swiftregistry mirror check --deny-public-host        # no-GitHub validation (exit 1 on any public-host dependency)
 ```
 
 ## Authentication
