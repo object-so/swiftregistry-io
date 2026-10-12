@@ -132,11 +132,11 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
-            // 기존 패키지만 정책 조회가 필요하다. 정책 없는 미서명 발행은 owner 잠금을 생략한다.
-            let initialPolicy = existingPackage ? try await PackageSigningPolicyRecord.query(on: tx)
-                .filter(\.$package.$id == packageID).first() : nil
-            var policy = try initialPolicy?.policy()
-            if input.signature != nil || initialPolicy != nil {
+            // 이 트랜잭션이 만든 패키지에는 정책이 있을 수 없다(커밋 전에는 owner 에게 보이지 않는다). 기존 패키지는
+            // 정책이 **아직 없어 보여도** 잠근다 — 첫 정책을 만드는 쓰기가 커밋 전이면 여기서는 보이지 않는데, 잠그지
+            // 않으면 그 정책이 먼저 커밋된 뒤에도 미서명 릴리스가 저장된다.
+            var policy: AllowedSignerPolicy?
+            if input.signature != nil || existingPackage {
                 // 🔴 서명은 이 트랜잭션 밖에서 검증됐고, 패키지의 서명 정책도 사전 점검에서 한 번 평가됐다. 그 뒤에 owner 가
                 // 키를 폐기·차단하거나 신뢰 루트를 지우거나 정책을 바꿨을 수 있으므로 저장 직전에 다시 확인한다. 서명 관리의 쓰기는 조직의 owner 행을 `FOR UPDATE` 로 잠그므로, 같은 행을
                 // `FOR SHARE` 로 잡으면 그 쓰기와 직렬화된다(publish 끼리는 서로 막지 않는다). 잠그는 **순서도 같아야 한다**
