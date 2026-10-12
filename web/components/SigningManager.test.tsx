@@ -1,0 +1,275 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getDictionary, locales } from "@/lib/i18n";
+import { SigningManager } from "./SigningManager";
+import { ReleaseSignature } from "./ReleaseSignature";
+import type { components } from "@/lib/api/management";
+const { get, post, patch, put, remove } = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  patch: vi.fn(),
+  put: vi.fn(),
+  remove: vi.fn(),
+}));
+vi.mock("@/lib/api/client", () => ({
+  createManagementClient: () => ({ GET: get, POST: post, PATCH: patch, PUT: put, DELETE: remove }),
+}));
+const assign = vi.fn();
+Object.defineProperty(window, "location", { value: { assign }, writable: true });
+const org = { id: "org1", slug: "acme", name: "Acme", role: "owner" as const };
+const cert: components["schemas"]["SigningCertificate"] = {
+  id: "c1",
+  organizationID: org.id,
+  subject: "Acme signing",
+  issuer: "Acme CA",
+  fingerprint: "cert-sha256",
+  publicKeyFingerprint: "key-sha256",
+  notBefore: "2026-01-01",
+  notAfter: "2027-01-01",
+  status: "active",
+  kind: "publisherSignature",
+  pem: "not rendered",
+  decision: "expiringSoon",
+  diagnostic: { severity: "경고", title: "Expires soon" },
+};
+const root = {
+  id: "r1",
+  organizationID: org.id,
+  name: "Acme root",
+  fingerprint: "root-sha256",
+  der: "not rendered",
+  subject: "Root CA",
+  notBefore: "2026-01-01",
+  notAfter: "2027-01-01",
+};
+const result = (data: unknown, status = 200) => ({
+  data: status < 400 ? data : undefined,
+  response: { ok: status < 400, status },
+});
+const t = getDictionary("ko").signingUI;
+beforeEach(() => {
+  vi.clearAllMocks();
+  get.mockImplementation((path: string) =>
+    Promise.resolve(
+      result(path.endsWith("/certificates") ? [cert] : path.endsWith("/trust-roots") ? [root] : { policy: null }),
+    ),
+  );
+  post.mockResolvedValue(result(cert, 201));
+  patch.mockResolvedValue(result(cert));
+  remove.mockResolvedValue(result({ policy: null }));
+  put.mockImplementation((_path, opts) => Promise.resolve(result({ policy: opts.body })));
+});
+async function mount(
+  view: "overview" | "certificates" | "trustRoots" = "certificates",
+  role: "owner" | "member" = "owner",
+  locale = "ko",
+) {
+  render(
+    <SigningManager locale={locale} labels={getDictionary(locale).signingUI} orgs={[{ ...org, role }]} view={view} />,
+  );
+  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+}
+function lookup() {
+  fireEvent.change(screen.getByLabelText(t.scope), { target: { value: "acme" } });
+  fireEvent.change(screen.getByLabelText(t.package), { target: { value: "kit" } });
+  fireEvent.click(screen.getByRole("button", { name: t.load }));
+}
+describe("signing UI", () => {
+  it.each(locales)("%s certificate metadata and server decision", async (locale) => {
+    await mount("certificates", "owner", locale);
+    const l = getDictionary(locale).signingUI;
+    expect(screen.getByText(cert.subject)).toBeInTheDocument();
+    expect(screen.getByText(l.decisions.expiringSoon)).toHaveClass("text-warning");
+    expect(screen.getByText(`${l.fingerprint}: ${cert.fingerprint}`)).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain(cert.pem);
+  });
+  it("summarizes API decisions without computing dates", async () => {
+    await mount("overview");
+    expect(screen.getByText(`${t.expiringSoon}: 1`)).toBeInTheDocument();
+    expect(screen.getByText(`${t.expired}: 0`)).toBeInTheDocument();
+    expect(screen.getByText(`${t.trustRoots}: 1`)).toBeInTheDocument();
+  });
+  it("registers PEM, clears input and preserves server kind", async () => {
+    await mount();
+    fireEvent.change(screen.getByLabelText(t.pem), { target: { value: "public PEM" } });
+    fireEvent.change(screen.getByLabelText(t.kind), { target: { value: "registryAttestation" } });
+    fireEvent.click(screen.getByRole("button", { name: t.create }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/orgs/{id}/signing/certificates", {
+        params: { path: { id: org.id } },
+        body: { pem: "public PEM", kind: "registryAttestation" },
+      }),
+    );
+    expect(screen.getByLabelText(t.pem)).toHaveValue("");
+  });
+  it.each([404, 409, 422, 413, 500])("%i upload failure never echoes private key and allows retry", async (status) => {
+    await mount();
+    post.mockResolvedValue(result({ detail: "PRIVATE KEY secret" }, status));
+    fireEvent.change(screen.getByLabelText(t.pem), { target: { value: "PRIVATE KEY secret" } });
+    fireEvent.click(screen.getByRole("button", { name: t.create }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText(t.pem)).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain("PRIVATE KEY secret");
+    expect(screen.getByRole("button", { name: t.create })).toBeEnabled();
+  });
+  it("network exception is not reflected", async () => {
+    await mount();
+    post.mockRejectedValue(new Error("PRIVATE KEY secret"));
+    fireEvent.change(screen.getByLabelText(t.pem), { target: { value: "PRIVATE KEY secret" } });
+    fireEvent.click(screen.getByRole("button", { name: t.create }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.errors.server);
+    expect(document.body.innerHTML).not.toContain("PRIVATE KEY secret");
+  });
+  it("patches status and reloads all certificates", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${t.statuses.blocked}: `) }));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith("/api/orgs/{id}/signing/certificates/{certificateId}", {
+        params: { path: { id: org.id, certificateId: cert.id } },
+        body: { status: "blocked" },
+      }),
+    );
+    await waitFor(() => expect(get.mock.calls.filter((c) => c[0].endsWith("/certificates"))).toHaveLength(2));
+    // 인증서 화면은 신뢰 루트를 읽지 않는다 — 무관한 조회의 실패가 이 화면을 가리지 않는다.
+    expect(get.mock.calls.filter((c) => c[0].endsWith("/trust-roots"))).toHaveLength(0);
+  });
+  it("members cannot upload or change status", async () => {
+    await mount("certificates", "member");
+    expect(screen.getByRole("button", { name: t.create }).closest("fieldset")).toBeDisabled();
+    expect(screen.getByRole("button", { name: new RegExp(`^${t.statuses.blocked}: `) })).toBeDisabled();
+    expect(screen.getByText(t.ownerOnly)).toBeInTheDocument();
+  });
+  it("trust root register and delete", async () => {
+    await mount("trustRoots");
+    fireEvent.change(screen.getByLabelText(t.name), { target: { value: "New root" } });
+    fireEvent.change(screen.getByLabelText(t.pem), { target: { value: "ROOT PEM" } });
+    fireEvent.click(screen.getByRole("button", { name: t.create }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/orgs/{id}/signing/trust-roots", {
+        params: { path: { id: org.id } },
+        body: { name: "New root", pem: "ROOT PEM" },
+      }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: `${t.remove}: ${root.name}` })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: `${t.remove}: ${root.name}` }));
+    await waitFor(() =>
+      expect(remove).toHaveBeenCalledWith("/api/orgs/{id}/signing/trust-roots/{trustRootId}", {
+        params: { path: { id: org.id, trustRootId: root.id } },
+      }),
+    );
+  });
+  it("policy selects publicKeyFingerprint, saves and deletes", async () => {
+    await mount("overview");
+    lookup();
+    await screen.findByText(t.noPolicy);
+    fireEvent.click(screen.getByLabelText(`${cert.subject} · ${cert.publicKeyFingerprint}`));
+    fireEvent.click(screen.getByLabelText(t.requireSignature));
+    fireEvent.change(screen.getByLabelText(t.enforcement), { target: { value: "reject" } });
+    fireEvent.click(screen.getByRole("button", { name: t.save }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/api/orgs/{id}/packages/{scope}/{name}/signing-policy", {
+        params: { path: { id: org.id, scope: "acme", name: "kit" } },
+        body: { requireSignature: true, enforcement: "reject", allowedSigners: [cert.publicKeyFingerprint] },
+      }),
+    );
+    await screen.findByText(t.saved);
+    // 저장 뒤에 값을 고치면 «저장됨» 표시는 사라진다.
+    fireEvent.change(screen.getByLabelText(t.enforcement), { target: { value: "warn" } });
+    expect(screen.queryByText(t.saved)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t.remove }));
+    await screen.findByText(t.noPolicy);
+  });
+  it("404 is inaccessible, not an empty policy", async () => {
+    await mount("overview");
+    get.mockResolvedValue(result({}, 404));
+    lookup();
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.errors.notFound);
+    expect(screen.queryByText(t.noPolicy)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.save })).not.toBeInTheDocument();
+  });
+  it("release distinguishes publisher signature from unavailable attestation", async () => {
+    get.mockResolvedValue(
+      result({
+        publisherSignature: { present: true, signerSubject: cert.subject, signerFingerprint: cert.fingerprint },
+        registryAttestation: { present: false },
+      }),
+    );
+    render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);
+    expect(await screen.findByText(t.present)).toBeInTheDocument();
+    expect(screen.getByText(t.unavailable)).toBeInTheDocument();
+    expect(screen.getByText(cert.subject)).toBeInTheDocument();
+  });
+  it("release 404 does not claim unsigned", async () => {
+    get.mockResolvedValue(result({}, 404));
+    render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);
+    await screen.findByRole("alert");
+    expect(screen.queryByText(t.absent)).not.toBeInTheDocument();
+  });
+});
+
+it("organization switch discards stale response and PEM", async () => {
+  let finish: (value: unknown) => void = () => {};
+  get.mockImplementation((path: string, opts) =>
+    opts.params.path.id === org.id
+      ? new Promise((resolve) => {
+          if (path.endsWith("/certificates")) finish = resolve;
+          else resolve(result([]));
+        })
+      : Promise.resolve(result([])),
+  );
+  render(
+    <SigningManager locale="ko" labels={t} orgs={[org, { ...org, id: "org2", name: "Other" }]} view="certificates" />,
+  );
+  fireEvent.change(screen.getByLabelText(t.organization), { target: { value: "org2" } });
+  await screen.findByText(t.empty);
+  finish(result([cert]));
+  await waitFor(() => expect(screen.queryByText(cert.subject)).not.toBeInTheDocument());
+});
+it("empty and no-organization states", async () => {
+  render(<SigningManager locale="ko" labels={t} orgs={[]} view="overview" />);
+  expect(screen.getByText(t.noOrg)).toBeInTheDocument();
+  expect(get).not.toHaveBeenCalled();
+});
+it("member can read policy but cannot modify it", async () => {
+  await mount("overview", "member");
+  lookup();
+  await screen.findByText(t.noPolicy);
+  expect(screen.getByRole("button", { name: t.save }).closest("fieldset")).toBeDisabled();
+});
+it("unsigned release is distinct from unavailable attestation", async () => {
+  get.mockResolvedValue(result({ publisherSignature: { present: false }, registryAttestation: { present: false } }));
+  render(
+    <ReleaseSignature
+      locale="ja"
+      org={org.id}
+      scope="acme"
+      name="kit"
+      version="1.0.0"
+      labels={getDictionary("ja").signingUI}
+    />,
+  );
+  expect(await screen.findByText(getDictionary("ja").signingUI.absent)).toBeInTheDocument();
+  expect(screen.getByText(getDictionary("ja").signingUI.unavailable)).toBeInTheDocument();
+});
+it("restores the last selected organization when the URL carries none", async () => {
+  sessionStorage.setItem("signing.org", "org2");
+  get.mockImplementation(() => Promise.resolve(result([])));
+  const orgs = [org, { ...org, id: "org2", name: "Other" }];
+  render(<SigningManager locale="ko" labels={getDictionary("ko").signingUI} orgs={orgs} view="certificates" />);
+  await waitFor(() => expect(screen.getByLabelText(getDictionary("ko").signingUI.organization)).toHaveValue("org2"));
+  // 주소의 조직이 저장된 값보다 먼저다.
+  cleanup();
+  render(
+    <SigningManager
+      locale="ko"
+      labels={getDictionary("ko").signingUI}
+      orgs={orgs}
+      view="certificates"
+      initialOrg="org1"
+    />,
+  );
+  expect(screen.getByLabelText(getDictionary("ko").signingUI.organization)).toHaveValue("org1");
+  // 주소로 정해진 조직도 저장된다 — 이어지는 조직 없는 진입이 옛 값으로 돌아가지 않게.
+  await waitFor(() => expect(sessionStorage.getItem("signing.org")).toBe("org1"));
+  sessionStorage.clear();
+});

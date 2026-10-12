@@ -30,7 +30,7 @@ function hasSessionCookie(req) {
   return cookieHeader
     .split(";")
     .map((part) => part.trim())
-    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}`);
+    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}` || part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`);
 }
 
 function sendJson(res, status, body, headers = {}) {
@@ -72,7 +72,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     sendJson(res, 200, ME, {
-      "Set-Cookie": `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}; Path=/; HttpOnly; SameSite=Lax`,
+      "Set-Cookie": `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}${body.email === "signing@example.com" ? "-signing" : ""}; Path=/; HttpOnly; SameSite=Lax`,
     });
     return;
   }
@@ -95,10 +95,10 @@ const server = createServer(async (req, res) => {
   }
 
   if (method === "GET" && url === "/api/orgs") {
-    // 목록은 항상 빈 배열 — 이 mock은 상태를 유지하지 않는다(멀티 워커/파일 간 공유 프로세스라
-    // 인메모리 상태를 쓰면 테스트 간 오염 위험, #222). "조직 생성" 성공 자체는 POST로 검증한다.
+    // 서명 테스트용 세션만 고정 조직을 반환한다. 다른 테스트는 빈 목록을 유지한다.
     if (hasSessionCookie(req)) {
-      sendJson(res, 200, []);
+      sendJson(res, 200, (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`)
+        ? [{ id: ME.memberships[0].organizationID, name: "Acme", slug: "acme", role: "owner" }] : []);
     } else {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
     }
