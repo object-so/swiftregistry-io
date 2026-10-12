@@ -582,6 +582,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/integrations/snippets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description CI·통합 스니펫 생성. 저장하지 않는 순수 변환이며 로그인한 사용자면 호출할 수 있다. 요청에 시크릿을 담을 필드가 없고, 응답의 본문은 플랫폼의 시크릿 저장소를 가리키는 참조(`SWIFTPM_REGISTRY_TOKEN`·`SWIFTPM_NETRC_DATA`)만 쓴다. 응답은 private, no-store. */
+        post: operations["integrationSnippetGenerate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -706,6 +723,38 @@ export interface components {
             /** @enum {string} */
             kind: "environmentVariable" | "keychainReference" | "serverSecretID";
             identifier: string;
+        };
+        IntegrationSnippetRequest: {
+            /** @enum {string} */
+            platform: "gitHubActions" | "ghes" | "jenkins" | "gitLabCI" | "bitrise" | "fastlane" | "xcodeCloud";
+            /** @enum {string} */
+            authMode: "registryToken" | "netrcData";
+            /** @description https 레지스트리 URL. 자격 증명·쿼리·프래그먼트가 든 URL 은 거부한다. */
+            registryURL: string;
+            /** @description 패키지 스코프(선택). */
+            scope?: string;
+            /** @description 조직 slug(선택, 메타데이터). */
+            tenant?: string;
+            /** @description 저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다. */
+            packagePath?: string;
+            /** @description 저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 packagePath 를 쓴다. */
+            xcodeProjectPath?: string;
+            signing?: {
+                /** @description 게시용 서명 인증서 경로. keyPath 와 함께 지정한다. */
+                certificatePath?: string;
+                keyPath?: string;
+                /** @description 내려받은 패키지의 서명 주체 변경까지 오류로 본다. 기본 false(SwiftPM 기본 검증은 유지된다). */
+                verificationEnabled?: boolean;
+            };
+        };
+        IntegrationSnippetResponse: {
+            snippets: {
+                fileName: string;
+                /** @enum {string} */
+                format: "yaml" | "groovy" | "sh" | "ruby";
+                body: string;
+                caveats: string[];
+            }[];
         };
         JFrogCreateRequest: {
             name: string;
@@ -2458,6 +2507,44 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    integrationSnippetGenerate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationSnippetRequest"];
+            };
+        };
+        responses: {
+            /** @description 생성된 스니펫. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationSnippetResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description 본문 크기 상한 4 KiB 초과. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
         };
     };

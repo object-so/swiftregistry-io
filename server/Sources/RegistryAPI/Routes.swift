@@ -101,6 +101,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: MirrorController())
     try app.register(collection: JFrogController())
     try app.register(collection: SigningController())
+    try app.register(collection: SnippetController())
 
     // SE-0378 `POST /login` — stock `swift package-registry login`이 자격증명을 검증하는 레지스트리
     // 프로토콜 엔드포인트(#224). SE-0292 read/publish 전용 규약(Content-Version 등)을 요구하지 않으므로

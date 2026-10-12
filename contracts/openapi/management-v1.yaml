@@ -32,6 +32,8 @@ tags:
     description: 조직·멤버십 관리(세션 인증, owner 전용 변경)
   - name: tokens
     description: API 토큰 발급·조회·폐기(Bearer 인증, org:admin)
+  - name: integrations
+    description: CI·통합 스니펫 생성(세션 인증, 저장하지 않는 변환)
 
 paths:
   # ---------------------------------------------------------------- Auth (#46)
@@ -1055,6 +1057,34 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/UnprocessableEntity" }
 
+  /api/integrations/snippets:
+    post:
+      tags: [integrations]
+      operationId: integrationSnippetGenerate
+      security: [{ cookieAuth: [] }]
+      description: "CI·통합 스니펫 생성. 저장하지 않는 순수 변환이며 로그인한 사용자면 호출할 수 있다. 요청에 시크릿을 담을 필드가 없고, 응답의 본문은 플랫폼의 시크릿 저장소를 가리키는 참조(`SWIFTPM_REGISTRY_TOKEN`·`SWIFTPM_NETRC_DATA`)만 쓴다. 응답은 private, no-store."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IntegrationSnippetRequest" }
+      responses:
+        "200":
+          description: 생성된 스니펫.
+          headers:
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IntegrationSnippetResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413":
+          description: 본문 크기 상한 4 KiB 초과.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -1238,6 +1268,37 @@ components:
       properties:
         kind: { type: string, enum: [environmentVariable, keychainReference, serverSecretID] }
         identifier: { type: string, minLength: 1 }
+    IntegrationSnippetRequest:
+      type: object
+      required: [platform, authMode, registryURL]
+      properties:
+        platform: { type: string, enum: [gitHubActions, ghes, jenkins, gitLabCI, bitrise, fastlane, xcodeCloud] }
+        authMode: { type: string, enum: [registryToken, netrcData] }
+        registryURL: { type: string, description: "https 레지스트리 URL. 자격 증명·쿼리·프래그먼트가 든 URL 은 거부한다." }
+        scope: { type: string, description: "패키지 스코프(선택)." }
+        tenant: { type: string, description: "조직 slug(선택, 메타데이터)." }
+        packagePath: { type: string, description: "저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다." }
+        xcodeProjectPath: { type: string, description: "저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 packagePath 를 쓴다." }
+        signing:
+          type: object
+          properties:
+            certificatePath: { type: string, description: "게시용 서명 인증서 경로. keyPath 와 함께 지정한다." }
+            keyPath: { type: string }
+            verificationEnabled: { type: boolean, description: "내려받은 패키지의 서명 주체 변경까지 오류로 본다. 기본 false(SwiftPM 기본 검증은 유지된다)." }
+    IntegrationSnippetResponse:
+      type: object
+      required: [snippets]
+      properties:
+        snippets:
+          type: array
+          items:
+            type: object
+            required: [fileName, format, body, caveats]
+            properties:
+              fileName: { type: string }
+              format: { type: string, enum: [yaml, groovy, sh, ruby] }
+              body: { type: string }
+              caveats: { type: array, items: { type: string } }
     JFrogCreateRequest:
       type: object
       required: [name, baseURL, repositoryKey, storeType, authReference]
