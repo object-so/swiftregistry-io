@@ -109,10 +109,11 @@ enum SafeWriter {
     /// 디렉터리가 없고 만들지도 않으면 nil 이다.
     private static func openParent(root: String, relativePath: String, create: Bool) throws -> Int32? {
         if create { _ = mkdir(root, 0o755) }
-        var directory = open(root, O_RDONLY | O_DIRECTORY)
+        // 출력 디렉터리 자체가 심볼릭 링크여도 따라가지 않는다(그 앞의 경로 요소는 사용자가 준 위치라 그대로 따른다).
+        var directory = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard directory >= 0 else {
             if !create, errno == ENOENT { return nil }
-            throw Failure(message: "출력 디렉터리를 열 수 없습니다.")
+            throw Failure(message: "출력 디렉터리를 열 수 없습니다(없거나, 디렉터리가 아니거나, 심볼릭 링크입니다).")
         }
         for component in relativePath.split(separator: "/").dropLast() {
             let name = String(component)
@@ -144,25 +145,39 @@ enum SafeWriter {
         return fstatat(directory, fileName(relativePath), &info, AT_SYMLINK_NOFOLLOW) == 0
     }
 
-    /// 파일을 새로 만든다(`O_EXCL`). `replacing` 이면 그 자리의 항목(링크면 링크 자체)을 먼저 지운다.
+    /// 같은 디렉터리의 임시 파일에 전부 쓰고 권한까지 맞춘 뒤에 제자리에 놓는다 — 쓰다가 실패해도 기존 파일은 그대로다.
+    /// `replacing` 이면 이름을 바꿔 덮고(`renameat`: 그 자리의 항목이 링크면 링크 자체가 바뀐다), 아니면 없을 때만
+    /// 놓는다(`linkat`: 이미 있으면 실패한다).
     static func write(_ data: Data, root: String, relativePath: String, mode: mode_t, replacing: Bool) throws {
         guard let directory = try openParent(root: root, relativePath: relativePath, create: true) else {
             throw Failure(message: "출력 디렉터리를 열 수 없습니다.")
         }
         defer { close(directory) }
         let name = fileName(relativePath)
-        if replacing, unlinkat(directory, name, 0) != 0, errno != ENOENT {
-            throw Failure(message: "기존 항목을 지울 수 없습니다: \(relativePath)")
-        }
-        let file = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)
-        guard file >= 0 else { throw Failure(message: "파일을 만들 수 없습니다(이미 있거나 권한이 없습니다): \(relativePath)") }
-        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        let temporary = ".\(name).\(UUID().uuidString).tmp"
+        let file = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)
+        guard file >= 0 else { throw Failure(message: "파일을 만들 수 없습니다: \(relativePath)") }
+        var placed = false
+        defer { if !placed { unlinkat(directory, temporary, 0) } }
         do {
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
             try handle.write(contentsOf: data)
+            // umask 와 무관하게 요청한 권한으로 맞춘다(실행 스크립트).
+            guard fchmod(file, mode) == 0 else { throw Failure(message: "권한을 설정할 수 없습니다: \(relativePath)") }
+        } catch let error as Failure {
+            throw error
         } catch {
             throw Failure(message: "파일을 쓸 수 없습니다: \(relativePath)")
         }
-        // umask 와 무관하게 요청한 권한으로 맞춘다(실행 스크립트).
-        guard fchmod(file, mode) == 0 else { throw Failure(message: "권한을 설정할 수 없습니다: \(relativePath)") }
+        if replacing {
+            guard renameat(directory, temporary, directory, name) == 0 else {
+                throw Failure(message: "기존 파일을 바꿀 수 없습니다: \(relativePath)")
+            }
+            placed = true
+        } else {
+            guard linkat(directory, temporary, directory, name, 0) == 0 else {
+                throw Failure(message: "파일을 만들 수 없습니다(이미 있거나 권한이 없습니다): \(relativePath)")
+            }
+        }
     }
 }

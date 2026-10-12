@@ -69,6 +69,27 @@ final class CICommandTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: scripts, withDestinationURL: elsewhere)
         XCTAssertThrowsError(try run(arguments + ["--force"])) { XCTAssertEqual($0 as? ExitCode, .failure) }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), [])
+
+        // 출력 디렉터리 자체가 링크여도 따라가지 않는다.
+        let linkedRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createSymbolicLink(at: linkedRoot, withDestinationURL: elsewhere)
+        defer { try? FileManager.default.removeItem(at: linkedRoot) }
+        XCTAssertThrowsError(try run(["--platform", "jenkins", "--registry-url", "https://registry.example.com",
+                                      "-o", linkedRoot.path, "--force"]))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), [])
+    }
+
+    /// 쓰기는 임시 파일을 거치므로 끝난 뒤에 임시 파일이 남지 않고, 덮어쓴 파일은 온전한 새 내용이다.
+    func testReplacementLeavesNoTemporaryFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let arguments = ["--platform", "jenkins", "--registry-url", "https://registry.example.com", "-o", root.path]
+        _ = try run(arguments)
+        let expected = try String(contentsOf: root.appendingPathComponent("Jenkinsfile"), encoding: .utf8)
+        try Data("old".utf8).write(to: root.appendingPathComponent("Jenkinsfile"))
+        _ = try run(arguments + ["--force"])
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("Jenkinsfile"), encoding: .utf8), expected)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["Jenkinsfile"])
     }
 
     func testInvalidInputFailsWithoutEchoingIt() throws {
