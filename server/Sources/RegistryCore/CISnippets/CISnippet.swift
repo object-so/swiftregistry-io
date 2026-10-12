@@ -17,13 +17,11 @@ public struct CISigningOptions: Equatable, Sendable {
     public init(certificatePath: String? = nil, keyPath: String? = nil,
                 verificationEnabled: Bool = false) throws {
         for path in [certificatePath, keyPath].compactMap({ $0 }) {
-            guard !path.isEmpty, path.allSatisfy({
-                $0.isASCII && ($0.isLetter || $0.isNumber || "/._-".contains($0))
-            }) else { throw CISnippetError.invalidInput("서명 파일 경로") }
+            guard CISnippetInput.isSafePath(path) else { throw CISnippetError.invalidInput("서명 파일 경로") }
         }
-        guard (certificatePath == nil) == (keyPath == nil),
-              !verificationEnabled || certificatePath != nil else {
-            throw CISnippetError.invalidInput("서명 검증에는 인증서와 키 경로가 모두 필요합니다")
+        // 인증서와 키는 게시용 한 쌍이다. 내려받은 패키지의 서명 검증은 이 파일을 쓰지 않으므로 따로 켤 수 있다.
+        guard (certificatePath == nil) == (keyPath == nil) else {
+            throw CISnippetError.invalidInput("서명 인증서와 키 경로는 함께 지정해야 합니다")
         }
         self.certificatePath = certificatePath
         self.keyPath = keyPath
@@ -39,9 +37,27 @@ public struct CISnippetInput: Equatable, Sendable {
     public let registryURL: String
     public let scope: Scope?
     public let tenant: String?
+    /// 저장소 루트를 기준으로 한 Swift 패키지의 위치. nil 이면 루트다.
+    public let packagePath: String?
+
+    /// 생성물의 YAML·셸에 들어갈 경로의 허용 목록. 구조 문자와 옵션처럼 읽히는 선행 `-` 를 받지 않는다.
+    static func isSafePath(_ path: String) -> Bool {
+        !path.isEmpty && !path.hasPrefix("-") && path.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || "/._-".contains($0))
+        }
+    }
 
     public init(platform: CIPlatform, authMode: CIAuthMode, registryURL: String,
-                scope: String? = nil, tenant: String? = nil, signing: CISigningOptions? = nil) throws {
+                scope: String? = nil, tenant: String? = nil, packagePath: String? = nil,
+                signing: CISigningOptions? = nil) throws {
+        if let packagePath {
+            // 체크아웃 밖을 가리킬 수 없게 상대 경로만 받는다.
+            guard Self.isSafePath(packagePath), !packagePath.hasPrefix("/"),
+                  !packagePath.split(separator: "/").contains("..") else {
+                throw CISnippetError.invalidInput("패키지 경로")
+            }
+        }
+        self.packagePath = packagePath
         // 구성 파일의 URL 정책은 그대로 재사용하고, 텍스트 임베딩에 필요한 문자 집합만 좁힌다.
         let url = try RegistriesConfiguration.validateRegistryURL(registryURL)
         guard registryURL.allSatisfy({

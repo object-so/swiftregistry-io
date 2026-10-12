@@ -22,6 +22,10 @@ public enum CISnippetGenerator {
             ? "swift package --enable-signature-validation --resolver-signing-entity-checking strict resolve"
             : "swift package resolve"
         var environment = ["      REGISTRY_URL: '\(input.registryURL)'"]
+        // 패키지가 저장소 루트에 없으면 모든 단계를 그 디렉터리에서 돌린다(검증된 상대 경로만 들어온다).
+        let workingDirectory = input.packagePath.map {
+            "    defaults:\n      run:\n        working-directory: '\($0)'\n"
+        } ?? ""
         if let scope = input.scope {
             environment.append("      REGISTRY_SCOPE: '\(scope.value)'")
         }
@@ -44,7 +48,7 @@ public enum CISnippetGenerator {
                       set +x
                       test -n "$SWIFTPM_REGISTRY_TOKEN"
                       umask 077
-                      printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swift package-registry login "$REGISTRY_URL" --token-file /dev/stdin --no-confirm > /dev/null 2>&1
+                      printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swiftregistry login --registry "$REGISTRY_URL" --token-stdin > /dev/null
             """
         case .netrcData:
             authentication = """
@@ -52,6 +56,7 @@ public enum CISnippetGenerator {
                     shell: bash
                     env:
                       \(netrcDataSecret): ${{ secrets.\(netrcDataSecret) }}
+                      REGISTRY_AUTH_HOST: '\(SwiftPMRegistryAuth.authKey(fromRegistry: input.registryURL))'
                     run: |
                       set +x
                       test -n "$SWIFTPM_NETRC_DATA"
@@ -61,6 +66,11 @@ public enum CISnippetGenerator {
                       printf '%s\\n' "$SWIFTPM_NETRC_DATA" > "$netrc_file"
                       chmod 600 "$netrc_file"
                       mv -f "$netrc_file" "$HOME/.netrc"
+                      config="$HOME/.swiftpm/configuration/registries.json"
+                      mkdir -p "$(dirname "$config")"
+                      test -f "$config" || printf '%s\\n' '{"authentication":{},"registries":{},"version":1}' > "$config"
+                      jq --arg host "$REGISTRY_AUTH_HOST" '.authentication[$host] = {"type": "token"}' "$config" > "$config.tmp"
+                      mv -f "$config.tmp" "$config"
             """
         }
         let signingFiles = input.signing.certificatePath == nil ? "" : """
@@ -82,7 +92,7 @@ public enum CISnippetGenerator {
         jobs:
           registry:
             runs-on: ubuntu-latest
-            env:
+        \(workingDirectory)    env:
         \(environment.joined(separator: "\n"))
             steps:
               - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -109,11 +119,14 @@ public enum CISnippetGenerator {
                 run: rm -f "$HOME/.netrc"
         """ + "\n"
         var caveats = [
-            "SwiftPM의 login --token-file 옵션을 지원하는 Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요.",
+            "Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요(netrc 방식은 jq도 씁니다).",
             "인증 정보는 플랫폼 secret store에만 등록하세요. 일회용 러너를 사용하며 기존 ~/.netrc는 대체·제거됩니다.",
             "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다.",
             "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰고, 신뢰하지 않는 브랜치·풀 리퀘스트에서 이 워크플로가 돌지 않게 하세요(기본 트리거는 수동 실행과 main 푸시입니다)."
         ]
+        if input.authMode == .netrcData {
+            caveats.append("netrc 방식은 토큰 인증을 선언합니다. SWIFTPM_NETRC_DATA 는 `machine <호스트> login token password <토큰>` 형식이어야 합니다.")
+        }
         if input.tenant != nil {
             caveats.append("조직 slug는 메타데이터입니다. registry URL에는 해당 테넌트의 실제 엔드포인트를 지정하세요.")
         }

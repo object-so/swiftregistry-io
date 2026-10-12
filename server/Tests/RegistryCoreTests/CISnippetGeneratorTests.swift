@@ -37,7 +37,8 @@ struct CISnippetGeneratorTests {
 
     @Test
     func contradictorySigning() {
-        #expect(throws: CISnippetError.self) { try CISigningOptions(verificationEnabled: true) }
+        // 내려받은 패키지의 서명 검증은 게시용 인증서·키 없이도 켤 수 있다.
+        #expect(throws: Never.self) { try CISigningOptions(verificationEnabled: true) }
         #expect(throws: CISnippetError.self) { try CISigningOptions(certificatePath: "cert.der") }
         #expect(throws: CISnippetError.self) { try CISigningOptions(keyPath: "key.der") }
         #expect(throws: CISnippetError.self) { try CISigningOptions(certificatePath: "", keyPath: "key.der") }
@@ -79,10 +80,13 @@ struct CISnippetGeneratorTests {
         #expect(!body.contains("--token \""))
         #expect(!body.contains("set -x"))
         if auth == .registryToken {
-            #expect(body.contains("--token-file /dev/stdin --no-confirm"))
+            #expect(body.contains("| swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin > /dev/null"))
             #expect(!body.contains("secrets.SWIFTPM_NETRC_DATA"))
         } else {
             #expect(body.contains("chmod 600 \"$netrc_file\""))
+            // netrc 만으로는 SwiftPM 이 토큰 인증을 고르지 않는다 — registries.json 에 선언한다.
+            #expect(body.contains("          REGISTRY_AUTH_HOST: 'registry.example.com'\n"))
+            #expect(body.contains("jq --arg host \"$REGISTRY_AUTH_HOST\" '.authentication[$host] = {\"type\": \"token\"}'"))
             #expect(!body.contains("secrets.SWIFTPM_REGISTRY_TOKEN"))
         }
         // 사용자 입력은 env의 따옴표로 감싼 scalar에 한 번만 배치한다.
@@ -106,5 +110,19 @@ struct CISnippetGeneratorTests {
         #expect(result.body.contains("          swift package resolve\n"))
         #expect(result.body.contains("  push:\n    branches: [main]\n"))
         #expect(result.caveats.contains { $0.contains("자격 증명을 읽을 수 있습니다") })
+    }
+
+    @Test
+    func packagePath() throws {
+        let request = try CISnippetInput(platform: .gitHubActions, authMode: .registryToken,
+                                         registryURL: "https://registry.example.com", packagePath: "server")
+        let body = try CISnippetGenerator.generate(request).body
+        #expect(body.contains("    defaults:\n      run:\n        working-directory: 'server'\n    env:\n"))
+        for path in ["/etc", "../outside", "a/../../b", "-x", "a b", "a'b", "$(id)", ""] {
+            #expect(throws: CISnippetError.self) {
+                try CISnippetInput(platform: .gitHubActions, authMode: .registryToken,
+                                   registryURL: "https://registry.example.com", packagePath: path)
+            }
+        }
     }
 }
