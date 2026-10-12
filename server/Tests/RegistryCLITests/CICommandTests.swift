@@ -74,9 +74,15 @@ final class CICommandTests: XCTestCase {
         let linkedRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createSymbolicLink(at: linkedRoot, withDestinationURL: elsewhere)
         defer { try? FileManager.default.removeItem(at: linkedRoot) }
-        XCTAssertThrowsError(try run(["--platform", "jenkins", "--registry-url", "https://registry.example.com",
-                                      "-o", linkedRoot.path, "--force"]))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), [])
+        // 끝에 `/` 나 `/.` 를 붙여도 마찬가지다(그렇게 쓰면 링크가 경로의 중간 요소로 취급된다).
+        for suffix in ["", "/", "//", "/.", "/./"] {
+            XCTAssertThrowsError(try run(["--platform", "jenkins", "--registry-url", "https://registry.example.com",
+                                          "-o", linkedRoot.path + suffix, "--force"]), suffix)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), [], suffix)
+        }
+        // 링크가 아닌 디렉터리는 끝에 `/` 가 있어도 그대로 쓴다.
+        _ = try run(["--platform", "jenkins", "--registry-url", "https://registry.example.com", "-o", elsewhere.path + "/"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), ["Jenkinsfile"])
     }
 
     /// 쓰기는 임시 파일을 거치므로 끝난 뒤에 임시 파일이 남지 않고, 덮어쓴 파일은 온전한 새 내용이다.

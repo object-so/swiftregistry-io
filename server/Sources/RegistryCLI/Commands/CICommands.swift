@@ -107,7 +107,13 @@ enum SafeWriter {
 
     /// `relativePath` 의 마지막 요소가 있는 디렉터리를 연다. `create` 면 없는 디렉터리를 만든다.
     /// 디렉터리가 없고 만들지도 않으면 nil 이다.
-    private static func openParent(root: String, relativePath: String, create: Bool) throws -> Int32? {
+    private static func openParent(root rawRoot: String, relativePath: String, create: Bool) throws -> Int32? {
+        // 끝의 `/` 와 `/.` 를 떼어 낸다 — `link/` 나 `link/.` 로 쓰면 링크가 «중간 요소»가 되어 `O_NOFOLLOW` 를 지나간다.
+        var root = rawRoot
+        while root.count > 1, root.hasSuffix("/") || root.hasSuffix("/.") {
+            root.removeLast(root.hasSuffix("/.") ? 2 : 1)
+        }
+        if root.isEmpty { root = "/" }
         if create { _ = mkdir(root, 0o755) }
         // 출력 디렉터리 자체가 심볼릭 링크여도 따라가지 않는다(그 앞의 경로 요소는 사용자가 준 위치라 그대로 따른다).
         var directory = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
