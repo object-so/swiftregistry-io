@@ -126,7 +126,7 @@ MinIO 콘솔은 `http://localhost:9001`, Mailpit은 `http://localhost:8025`. 정
 ```bash
 swiftregistry setup                       # auto-detect xcworkspace / xcodeproj / Package.swift
 swiftregistry doctor --path MyApp.xcworkspace
-swiftregistry signing doctor signer.pem --trust-root root.pem --json
+swiftregistry signing doctor signer.pem --json     # roots: --trust-root, or the installed trust directory
 swiftregistry trust install root.pem
 swiftregistry analyze --path MyApp.xcworkspace        # registry/Git conflict report
 swiftregistry doctor --deny-public-host github.com --fail-on-registry-miss   # no-GitHub validation

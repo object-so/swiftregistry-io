@@ -37,6 +37,41 @@ final class SigningCommandTests: XCTestCase {
             XCTAssertNotNil(diagnostic["title"])
             XCTAssertNotNil(report["notice"])
         }
+        // 묶음이 아닌 입력: leaf 만 주면 체인이 끊기고, --intermediate 로 중간 인증서를 주면 이어진다.
+        let end = "-----END CERTIFICATE-----"
+        let parts = try fixture.pemBundle.components(separatedBy: end).filter { $0.contains("BEGIN") }.map { $0 + end }
+        XCTAssertEqual(parts.count, 2)
+        let leafOnly = directory.appendingPathComponent("leaf-only.pem")
+        let intermediate = directory.appendingPathComponent("intermediate.pem")
+        try Data(parts[0].utf8).write(to: leafOnly)
+        try Data(parts[1].utf8).write(to: intermediate)
+        do {
+            try await SigningDoctor.parse([leafOnly.path, "--trust-root", root.path]).execute(now: now, output: { _ in })
+            XCTFail("chain without intermediate accepted")
+        } catch { XCTAssertEqual(error as? ExitCode, .failure) }
+        try await SigningDoctor.parse([leafOnly.path, "--intermediate", intermediate.path, "--trust-root", root.path]).execute(now: now, output: { _ in })
+
+        // --trust-root 를 생략하면 `trust install` 이 설치한 디렉터리의 루트를 쓴다.
+        let trusted = directory.appendingPathComponent("trusted")
+        var notice = ""
+        do {
+            try await SigningDoctor.parse([leaf.path, "--trust-directory", trusted.path]).execute(now: now, output: { _ in })
+            XCTFail("accepted without any trust root")
+        } catch { XCTAssertEqual(error as? ExitCode, .failure) }
+        try TrustInstall.parse([root.path, "--directory", trusted.path]).execute(output: { _ in })
+        try await SigningDoctor.parse([leaf.path, "--trust-directory", trusted.path]).execute(now: now, output: { notice += $0 })
+        XCTAssertTrue(notice.contains("플랫폼 기본 신뢰 루트는 포함하지 않습니다"))
+
+        // 인증서가 멀쩡해도 패키지 서명에 못 쓰는 키(P-384)는 거부한다.
+        let p384 = directory.appendingPathComponent("p384.pem")
+        try Data(PackageSignatureTestCertificates.unsupportedKeyPEM().utf8).write(to: p384)
+        var unsupported = ""
+        do {
+            try await SigningDoctor.parse([p384.path, "--trust-root", root.path]).execute(now: now, output: { unsupported += $0 })
+            XCTFail("unsupported key accepted")
+        } catch { XCTAssertEqual(error as? ExitCode, .failure) }
+        XCTAssertTrue(unsupported.contains("unsupportedKey"))
+
         let other = try PackageSignatureTestCertificates()
         try Data(other.root.derEncoded).write(to: root)
         var output = ""
