@@ -26,7 +26,7 @@ pipeline {
                     test -f "$config" || printf '%s\\n' '{"authentication":{},"registries":{},"version":1}' > "$config"
                     jq --arg host "$REGISTRY_AUTH_HOST" '.authentication[$host] = {"type": "token"}' "$config" > "$config.tmp"
                     mv -f "$config.tmp" "$config"
-                    swift package resolve
+                    swift package --netrc resolve
                     swiftregistry doctor
                     swiftregistry mirror check --deny-public-host
                     '''

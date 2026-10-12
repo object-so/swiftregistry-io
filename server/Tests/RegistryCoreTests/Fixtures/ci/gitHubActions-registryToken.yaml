@@ -42,7 +42,7 @@ jobs:
       - name: Resolve with signing verification options
         shell: bash
         run: |
-          swift package --enable-signature-validation --resolver-signing-entity-checking strict resolve
+          swift package --netrc --enable-signature-validation --resolver-signing-entity-checking strict resolve
       - name: Check registry configuration
         shell: bash
         run: swiftregistry doctor

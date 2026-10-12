@@ -14,16 +14,23 @@ public enum CISnippetGenerator {
         case .gitLabCI: return gitLabCI(input)
         case .bitrise: return bitrise(input)
         case .fastlane: return fastlane(input)
-        case .xcodeCloud: return xcodeCloud(input)
+        case .xcodeCloud:
+            // Xcode Cloud 는 의존성을 스스로 해석하고 그 명령에 옵션을 줄 수 없다. 서명 주체 검사를 강제하지 못하는데
+            // 켜 달라는 입력을 조용히 받아들이면, 호출자가 거부하려던 서명자 변경이 그대로 통과한다.
+            guard !input.signing.verificationEnabled else {
+                throw CISnippetError.invalidInput("Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다(서명 검증 옵션을 끄세요)")
+            }
+            return xcodeCloud(input)
         }
     }
 
     /// 검증을 끄는 옵션은 내지 않는다 — SwiftPM 의 기본값(서명 검증 켬)을 스니펫이 낮추면 안 된다.
-    /// 켜 달라는 입력이면 기본값에 더해 서명 주체가 바뀐 것까지 오류로 본다.
+    /// 켜 달라는 입력이면 기본값에 더해 서명 주체가 바뀐 것까지 오류로 본다. `--netrc` 는 macOS 러너의 Keychain 에
+    /// 같은 레지스트리의 옛 자격 증명이 있어도 방금 쓴 netrc 를 쓰게 한다.
     static func resolveCommand(_ input: CISnippetInput) -> String {
         input.signing.verificationEnabled
-            ? "swift package --enable-signature-validation --resolver-signing-entity-checking strict resolve"
-            : "swift package resolve"
+            ? "swift package --netrc --enable-signature-validation --resolver-signing-entity-checking strict resolve"
+            : "swift package --netrc resolve"
     }
 
     /// 모든 플랫폼에 공통인 주의 사항 뒤에 입력에 따른 것을 붙인다.
@@ -36,7 +43,7 @@ public enum CISnippetGenerator {
             "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰세요.",
         ]
         if input.authMode == .netrcData {
-            caveats.append("netrc 방식은 토큰 인증을 선언합니다. SWIFTPM_NETRC_DATA 는 `machine <호스트> login token password <토큰>` 형식이어야 합니다.")
+            caveats.append("netrc 방식은 토큰 인증을 선언합니다. SWIFTPM_NETRC_DATA 의 내용은 `machine <호스트> login token password <토큰>` 형식이어야 합니다.")
         }
         if input.tenant != nil {
             caveats.append("조직 slug는 메타데이터입니다. registry URL에는 해당 테넌트의 실제 엔드포인트를 지정하세요.")

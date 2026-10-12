@@ -40,7 +40,7 @@ jobs:
       - name: Resolve with signing verification options
         shell: bash
         run: |
-          swift package resolve
+          swift package --netrc resolve
       - name: Check registry configuration
         shell: bash
         run: swiftregistry doctor

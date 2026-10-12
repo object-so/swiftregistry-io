@@ -56,7 +56,8 @@ struct CISnippetGeneratorTests {
             ? try CISnippetInput(platform: platform, authMode: auth, registryURL: "https://registry.example.com:8443/api",
                                  scope: "acme", tenant: "my-org", packagePath: "Packages/App",
                                  signing: CISigningOptions(certificatePath: "certs/signer.der", keyPath: "certs/signer.key",
-                                                           verificationEnabled: true))
+                                                           // Xcode Cloud 는 서명 주체 검사를 강제할 수 없어 그 입력을 거부한다.
+                                                           verificationEnabled: platform != .xcodeCloud))
             : try CISnippetInput(platform: platform, authMode: auth, registryURL: "https://registry.example.com")
         let snippet = try CISnippetGenerator.generate(request)
         let name = "\(platform.rawValue)-\(auth.rawValue).\(snippet.format.rawValue)"
@@ -76,6 +77,14 @@ struct CISnippetGeneratorTests {
         }
         #expect(!snippet.body.contains("--disable-signature-validation"))
         #expect(!snippet.caveats.isEmpty)
+    }
+
+    @Test
+    func xcodeCloudRejectsUnenforceableVerification() throws {
+        let request = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
+                                         registryURL: "https://registry.example.com",
+                                         signing: CISigningOptions(verificationEnabled: true))
+        #expect(throws: CISnippetError.self) { try CISnippetGenerator.generate(request) }
     }
 
     @Test(arguments: [CIAuthMode.registryToken, .netrcData])
@@ -132,7 +141,7 @@ struct CISnippetGeneratorTests {
         #expect(!result.body.contains("SIGNING_KEY_PATH"))
         // 스니펫은 SwiftPM 의 기본값(서명 검증 켬)을 낮추지 않는다.
         #expect(!result.body.contains("--disable-signature-validation"))
-        #expect(result.body.contains("          swift package resolve\n"))
+        #expect(result.body.contains("          swift package --netrc resolve\n"))
         // 시크릿을 쓰는 워크플로다: 수동 실행을 두지 않고, 배포 브랜치를 제한할 수 있는 환경을 쓴다.
         #expect(result.body.contains("on:\n  push:\n    branches: [main]\npermissions:"))
         #expect(!result.body.contains("workflow_dispatch"))

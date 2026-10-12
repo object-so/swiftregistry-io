@@ -11,6 +11,8 @@ extension CISnippetGenerator {
         var resolves = true
         /// 끝날 때 자격 증명을 지운다. 플랫폼이 뒤에서 자격 증명을 써야 하면 끈다.
         var removesCredentials = true
+        /// netrc 시크릿이 Base64 한 줄로 들어온다(공백이 든 값을 가릴 수 없는 플랫폼).
+        var netrcIsBase64 = false
     }
 
     /// 본문에 넣을 변수(이름, 값). 값은 입력 검증의 허용 목록을 통과한 문자만 가지므로 작은따옴표로 감싸면 된다.
@@ -56,7 +58,9 @@ extension CISnippetGenerator {
         case .netrcData:
             lines += [
                 "netrc_file=$(mktemp)",
-                "printf '%s\\n' \"$SWIFTPM_NETRC_DATA\" > \"$netrc_file\"",
+                options.netrcIsBase64
+                    ? "printf '%s' \"$SWIFTPM_NETRC_DATA\" | base64 -d > \"$netrc_file\""
+                    : "printf '%s\\n' \"$SWIFTPM_NETRC_DATA\" > \"$netrc_file\"",
                 "chmod 600 \"$netrc_file\"",
                 "mv -f \"$netrc_file\" \"$HOME/.netrc\"",
                 "config=\"$HOME/.swiftpm/configuration/registries.json\"",
@@ -124,11 +128,17 @@ extension CISnippetGenerator {
         \(indented(environment, 4))
           script:
             - |
-        \(indented(script(input), 6))
+        \(indented(script(input, ScriptOptions(netrcIsBase64: true)), 6))
         """ + "\n"
         let secret = secretName(input)
-        return CISnippet(fileName: ".gitlab-ci.yml", format: .yaml, body: text, caveats: caveats(input, platform: [
+        var platform = [
             "\(secret) 는 CI/CD 변수로 등록하고 Protected 와 Masked 를 켜세요. Protected 변수는 보호된 브랜치의 파이프라인에만 전달됩니다.",
+        ]
+        if input.authMode == .netrcData {
+            // GitLab 은 공백이 든 값을 가릴 수 없다. netrc 는 공백을 가지므로 Base64 한 줄로 받는다.
+            platform.append("GitLab 은 공백이 있는 값을 Masked 로 저장할 수 없습니다. netrc 내용을 Base64 한 줄로 인코딩해 등록하세요(`base64 -w0 < netrc`). 스크립트가 디코드합니다.")
+        }
+        return CISnippet(fileName: ".gitlab-ci.yml", format: .yaml, body: text, caveats: caveats(input, platform: platform + [
             "Swift 도구 체인이 있는 이미지나 러너를 `image:`·`tags:` 로 지정하세요.",
         ]))
     }
@@ -144,8 +154,8 @@ extension CISnippetGenerator {
         workflows:
           swift-registry:
             steps:
-              - git-clone@8: {}
-              - script@1:
+              - git-clone@8.5.1: {}
+              - script@1.2.1:
                   title: Swift registry
                   inputs:
                     - content: |
@@ -156,6 +166,7 @@ extension CISnippetGenerator {
         return CISnippet(fileName: "bitrise.yml", format: .yaml, body: text, caveats: caveats(input, platform: [
             "\(secret) 는 Bitrise 의 Secrets 에 등록하고 «Expose for Pull Requests» 를 끄세요.",
             "이 워크플로를 신뢰하는 브랜치의 트리거에만 연결하세요(트리거 맵은 생성하지 않습니다).",
+            "스텝은 정확한 버전으로 고정했습니다(git-clone 8.5.1, script 1.2.1 — 2026-10-12 의 스텝 라이브러리 기준). 올릴 때는 변경 내용을 확인하세요.",
         ]))
     }
 
