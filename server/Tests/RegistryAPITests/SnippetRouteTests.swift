@@ -48,7 +48,8 @@ final class SnippetRouteTests: XCTestCase {
                     XCTAssertEqual(decoded.snippets.map(\.fileName), expected.map(\.fileName))
                     XCTAssertEqual(decoded.snippets.map(\.format), expected.map(\.format.rawValue))
                     XCTAssertEqual(decoded.snippets.map(\.body), expected.map(\.body))
-                    XCTAssertEqual(decoded.snippets.map(\.caveats), expected.map(\.caveats))
+                    XCTAssertEqual(decoded.snippets.map { $0.caveats.map(\.code) }, expected.map { $0.caveats.map(\.code) })
+                    XCTAssertEqual(decoded.snippets.map { $0.caveats.map(\.message) }, expected.map { $0.caveats.map(\.message) })
                 }
             }
         }

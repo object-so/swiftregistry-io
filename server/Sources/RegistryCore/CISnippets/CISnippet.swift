@@ -89,7 +89,21 @@ public struct CISnippet: Equatable, Sendable {
     public let fileName: String
     public let format: Format
     public let body: String
-    public let caveats: [String]
+    public let caveats: [CISnippetCaveat]
+}
+
+/// 생성물과 함께 읽어야 하는 주의 사항. `code` 는 바뀌지 않는 식별자다 — 화면은 이것으로 자기 로케일의 문구를 고르고,
+/// `message` 는 번역이 없을 때 쓰는 한국어 원문이다. `parameters` 는 번역문의 `{이름}` 자리에 넣을 값이다.
+public struct CISnippetCaveat: Equatable, Sendable {
+    public let code: String
+    public let message: String
+    public let parameters: [String: String]
+
+    init(_ code: String, _ message: String, _ parameters: [String: String] = [:]) {
+        self.code = code
+        self.message = message
+        self.parameters = parameters
+    }
 }
 
 public enum CISnippetError: Error, Equatable, Sendable, CustomStringConvertible {

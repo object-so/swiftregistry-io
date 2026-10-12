@@ -31,11 +31,20 @@ struct SnippetController: RouteCollection {
     }
 
     struct SnippetResponse: Content {
+        struct Caveat: Content {
+            /// 바뀌지 않는 식별자. 화면이 자기 로케일의 문구를 고르는 데 쓴다.
+            let code: String
+            /// 번역이 없을 때 쓰는 한국어 원문.
+            let message: String
+            /// 번역문의 `{이름}` 자리에 넣을 값(예: 시크릿 변수 이름).
+            let parameters: [String: String]
+        }
+
         struct Snippet: Content {
             let fileName: String
             let format: String
             let body: String
-            let caveats: [String]
+            let caveats: [Caveat]
         }
 
         let snippets: [Snippet]
@@ -70,7 +79,8 @@ struct SnippetController: RouteCollection {
 
         let response = Response(status: .ok)
         try response.content.encode(SnippetResponse(snippets: snippets.map {
-            .init(fileName: $0.fileName, format: $0.format.rawValue, body: $0.body, caveats: $0.caveats)
+            .init(fileName: $0.fileName, format: $0.format.rawValue, body: $0.body,
+                  caveats: $0.caveats.map { .init(code: $0.code, message: $0.message, parameters: $0.parameters) })
         }))
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response

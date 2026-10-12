@@ -11,8 +11,24 @@ const writeText = vi.fn();
 const body =
   "swiftregistry mirror check --deny-public-host\n$SWIFTPM_REGISTRY_TOKEN\n$SWIFTPM_NETRC_DATA\nswift package --signing-certificate-path cert.pem\n<script>literal</script>\n";
 const snippets = [
-  { fileName: "ci.yml", format: "yaml", body, caveats: ["Authentication is not guaranteed on this platform."] },
-  { fileName: "setup.sh", format: "sh", body: "echo setup", caveats: ["Store credentials in CI secrets."] },
+  {
+    fileName: "ci.yml",
+    format: "yaml",
+    body,
+    caveats: [
+      {
+        code: "gitlab.variables",
+        message: "원문 SWIFTPM_REGISTRY_TOKEN",
+        parameters: { secret: "SWIFTPM_REGISTRY_TOKEN" },
+      },
+    ],
+  },
+  {
+    fileName: "setup.sh",
+    format: "sh",
+    body: "echo setup",
+    caveats: [{ code: "future.unknown", message: "번역이 없는 원문", parameters: {} }],
+  },
 ];
 const t = getDictionary("en").integrationSnippets;
 function mount(locale = "en") {
@@ -82,8 +98,11 @@ describe("integration snippets", () => {
     const preview = screen.getByRole("region", { name: "ci.yml (yaml)" });
     expect(preview.textContent).toBe(body);
     expect(preview.querySelector("script")).toBeNull();
-    expect(screen.getByText(snippets[0].caveats[0])).toBeVisible();
-    expect(screen.getByText(snippets[1].caveats[0])).toBeVisible();
+    // 아는 코드는 그 로케일의 문구에 서버가 준 값을 넣어 보여 주고, 모르는 코드는 서버의 원문을 그대로 보여 준다.
+    const translated = getDictionary(locale).integrationSnippets.caveatMessages["gitlab.variables"];
+    expect(screen.getByText(translated.replace("{secret}", "SWIFTPM_REGISTRY_TOKEN"))).toBeVisible();
+    expect(screen.queryByText("원문 SWIFTPM_REGISTRY_TOKEN")).toBeNull();
+    expect(screen.getByText("번역이 없는 원문")).toBeVisible();
     for (const line of body.split("\n").slice(0, 4)) {
       expect(screen.getByText(line)).toHaveClass("text-accent-ink", "font-semibold");
     }
@@ -102,12 +121,12 @@ describe("integration snippets", () => {
     expect(screen.getByLabelText(t.verification)).toBeDisabled();
     expect(screen.getByLabelText(t.verification)).not.toBeChecked();
     expect(screen.getByText(t.xcodeReason)).toBeVisible();
-    fireEvent.change(screen.getByLabelText(t.fields.xcodeProjectPath), { target: { value: "App.xcodeproj" } });
+    fireEvent.change(screen.getByLabelText(t.fields.xcodeProjectPath), { target: { value: "App" } });
     generate();
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/integrations/snippets", {
         body: expect.objectContaining({
-          xcodeProjectPath: "App.xcodeproj",
+          xcodeProjectPath: "App",
           signing: expect.objectContaining({ verificationEnabled: false }),
         }),
       }),

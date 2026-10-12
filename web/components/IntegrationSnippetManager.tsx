@@ -22,6 +22,17 @@ const platforms: Input["platform"][] = [
 const inputClass =
   "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent";
 
+/// 서버의 원문은 한국어다. 이 로케일에 번역이 있으면 그것을 쓰고 `{이름}` 자리에 서버가 준 값을 넣는다.
+function caveatText(
+  translations: Record<string, string>,
+  caveat: Result["snippets"][number]["caveats"][number],
+): string {
+  const template = translations[caveat.code];
+  return template === undefined
+    ? caveat.message
+    : template.replace(/\{(\w+)\}/g, (whole, name: string) => caveat.parameters[name] ?? whole);
+}
+
 function highlightLine(line: string): string {
   return /swiftregistry\s+mirror\s+check.*--deny-public-host|SWIFTPM_REGISTRY_TOKEN|SWIFTPM_NETRC_DATA|sign|certificate|--key|private[-_ ]?key|KEY[-_]PATH/i.test(
     line,
@@ -202,7 +213,7 @@ export function IntegrationSnippetManager({
                   <ul className="list-disc space-y-3 pl-5">
                     {snippet.caveats.map((caveat, caveatIndex) => (
                       <li key={caveatIndex} className="whitespace-pre-wrap">
-                        {caveat}
+                        {caveatText(t.caveatMessages as Record<string, string>, caveat)}
                       </li>
                     ))}
                   </ul>

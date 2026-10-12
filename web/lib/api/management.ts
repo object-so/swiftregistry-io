@@ -753,7 +753,16 @@ export interface components {
                 /** @enum {string} */
                 format: "yaml" | "groovy" | "sh" | "ruby";
                 body: string;
-                caveats: string[];
+                caveats: {
+                    /** @description 바뀌지 않는 식별자(예: `xcodecloud.authNotGuaranteed`). 화면이 자기 로케일의 문구를 고르는 데 쓴다. */
+                    code: string;
+                    /** @description 번역이 없을 때 쓰는 한국어 원문. */
+                    message: string;
+                    /** @description 번역문의 `{이름}` 자리에 넣을 값(예: 시크릿 변수 이름). */
+                    parameters: {
+                        [key: string]: string;
+                    };
+                }[];
             }[];
         };
         JFrogCreateRequest: {

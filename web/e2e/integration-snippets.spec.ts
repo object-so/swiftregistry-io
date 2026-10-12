@@ -14,7 +14,7 @@ test("authenticated integration snippet preview", async ({ page }) => {
             fileName: "ci.yml",
             format: "yaml",
             body: "swiftregistry mirror check --deny-public-host",
-            caveats: ["Authentication is not guaranteed on this platform."],
+            caveats: [{ code: "xcodecloud.authNotGuaranteed", message: "원문", parameters: {} }],
           },
         ],
       },
@@ -27,5 +27,5 @@ test("authenticated integration snippet preview", async ({ page }) => {
   await page.getByRole("button", { name: "미리보기 생성" }).click();
   await expect(page.getByRole("heading", { name: "ci.yml" })).toBeVisible();
   await expect(page.getByText("swiftregistry mirror check --deny-public-host", { exact: true })).toBeVisible();
-  await expect(page.getByText("Authentication is not guaranteed on this platform.")).toBeVisible();
+  await expect(page.getByText(/^Xcode Cloud 에서 비공개 레지스트리의 인증은 보장되지 않습니다/)).toBeVisible();
 });
