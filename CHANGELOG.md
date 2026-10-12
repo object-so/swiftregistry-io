@@ -7,6 +7,39 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-10-13
+
+`v0.11.0` 이후 `main`에 머지된 변경입니다. CI·CD 통합(Phase 10)을 담습니다. 근거는 머지된 PR의 제목과 본문입니다.
+
+### Added
+- **CI 스니펫 생성기** (#378, #379, #92, #93): 레지스트리 설정·인증·서명 점검·의존성 해석·공개 호스트 검사를 한 번에 하는
+  CI 설정을 만듭니다. GitHub Actions, GitHub Enterprise Server, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud 를
+  지원하고, 인증은 토큰(`SWIFTPM_REGISTRY_TOKEN`)과 netrc(`SWIFTPM_NETRC_DATA`) 가운데 고릅니다. 사용자 값과 시크릿은
+  생성물에 변수 참조로만 나타납니다. 생성물마다 «주의 사항»이 함께 나옵니다.
+- **스니펫 API `POST /api/integrations/snippets`** (#380, #94): 세션 인증. 요청 본문은 4 KiB 까지입니다. 입력이 틀리면
+  422 이고, 어느 입력인지는 problem 의 `type`(`urn:swiftregistry:problem:ci-snippet:<식별자>`)으로 알립니다(#382).
+  주의 사항에는 바뀌지 않는 `code` 와 `parameters` 가 함께 옵니다(#382).
+- **CLI `swiftregistry ci generate`** (#381, #95): 네트워크 없이 같은 생성기를 부릅니다. 본문은 표준 출력, 주의 사항은
+  표준 오류로 냅니다. `-o <디렉터리>` 를 주면 파일로 쓰며, 이미 있는 파일은 `--force` 없이는 덮어쓰지 않고 심볼릭 링크를
+  따라가지 않습니다.
+- **대시보드 스니펫 화면** (#382, #96): `/dashboard/integrations/snippets`. 플랫폼과 옵션을 고르고 미리보기를 파일별로
+  복사합니다. 주의 사항과 입력 오류를 ko·en·ja 로 보여 줍니다.
+- **CI·통합 가이드** (#384, #97): `docs/ci-integration.md`. 서명 주체 검사를 켠 생성물에는 «기록된 서명자와 비교하므로
+  매번 새로 만들어지는 러너에서는 작업 사이의 서명자 변화를 잡지 못한다»는 주의 사항이 더해졌습니다.
+
+### Changed
+- **Xcode Cloud 스니펫의 위치** (#382): Xcode 프로젝트 디렉터리(`xcodeProjectPath`, `--xcode-project-path`)를 생략하면
+  저장소 루트의 `ci_scripts/` 에 놓입니다. 패키지 경로로 대신하지 않습니다.
+- **레지스트리 호스트의 관리 경로 차단** (#380): `infra/caddy/Caddyfile` 이 레지스트리 호스트에서 `/api/integrations` 를
+  차단합니다(관리 API 는 `app` 호스트에서만). 배포 스모크가 이것을 확인합니다.
+- **CI 러너** (#383): CI 의 모든 job 이 self-hosted `pr-ci` 러너에서 돕니다(Dependabot PR 과 의존성이 바뀐 실행 포함).
+  릴리스 워크플로만 GitHub 호스팅 러너에 남습니다. 리뷰 전의 의존성 코드가 공유 러너에서 실행되는 위험을 받아들인
+  결정이며 `AGENTS.md` 에 적혀 있습니다.
+
+### Fixed
+- **README 의 공개 호스트 검사 명령** (#378): 존재하지 않는 `doctor --deny-public-host` 를
+  `mirror check --deny-public-host` 로 고쳤습니다.
+
 ## [0.11.0] - 2026-10-12
 
 `v0.10.0` 이후 `main`에 머지된 변경입니다. 패키지 서명과 인증서 거버넌스(Phase 9)를 담습니다. 근거는 머지된 PR의
@@ -405,7 +438,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/object-so/swiftregistry-io/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/object-so/swiftregistry-io/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/object-so/swiftregistry-io/compare/v0.8.0...v0.9.0
