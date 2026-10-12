@@ -3,7 +3,7 @@ import Vapor
 import RegistryCore
 
 /// 발행(PUT publish) **시도의 실패 결과를 감사**하는 미들웨어. ``AuthGuard`` **바깥**에 둬 인증 실패(401)까지
-/// 관찰한다. 성공(2xx)은 ``FluentPublishStore``가 발행 트랜잭션에서 원자적으로 감사하므로 여기선 기록하지 않는다.
+/// 관찰한다. 성공 발행 자체는 스토어가 원자적으로 감사하며, 정책 경고는 최종 평가 결과로 여기서 기록한다.
 /// 4xx(401/403/409/검증 4xx)만 감사한다 — 5xx 내부 오류는 보안 이벤트가 아니라 별도 로깅 대상이다.
 /// 감사는 best-effort(``AuditLogging/record(_:)``는 비throwing)이며, 토큰/시크릿은 절대 기록하지 않는다.
 ///
@@ -13,10 +13,22 @@ import RegistryCore
 /// 실패(401 인증·403 scope·409 중복·검증 4xx)는 모두 협상 이후 단계라 빠짐없이 감사된다.
 struct PublishSignatureAuditKey: StorageKey { typealias Value = String }
 
+struct PublishSigningPolicyAuditKey: StorageKey {
+    struct Value: Sendable {
+        let reason: SigningPolicyReason
+        let signerFingerprint: String?
+        var detail: String { "reason=\(reason.rawValue)" + (signerFingerprint.map { ";signer=\($0)" } ?? "") }
+    }
+}
+
 struct PublishAuditMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         do {
-            return try await next.respond(to: request)
+            let response = try await next.respond(to: request)
+            if (200..<300).contains(Int(response.status.code)), let warning = request.storage[PublishSigningPolicyAuditKey.self] {
+                await Self.recordPolicy(request, action: "publish.signing_policy.warned", value: warning)
+            }
+            return response
         } catch {
             await Self.recordFailure(request, error)
             throw error
@@ -44,6 +56,26 @@ struct PublishAuditMiddleware: AsyncMiddleware {
             actorLabel: identity?.actorLabel ?? "anonymous",
             ip: AuthGuard.clientIP(request))
         await auditLog.record(record)
+        if status == 403, let rejection = request.storage[PublishSigningPolicyAuditKey.self] {
+            await Self.recordPolicy(request, action: "publish.signing_policy.rejected", value: rejection)
+        }
+    }
+
+    /// 저장 트랜잭션 밖에서 기록하므로 정책 거부의 되돌림에도 감사가 남는다.
+    private static func recordPolicy(_ request: Request, action: String, value: PublishSigningPolicyAuditKey.Value) async {
+        let identity = request.publishIdentity
+        await request.auditLog?.record(AuditRecord(action: action, subject: canonicalSubject(request), detail: value.detail,
+            organizationID: identity?.organizationID, organizationLabel: identity?.organizationLabel,
+            actorUserID: identity?.userID, actorLabel: identity?.actorLabel ?? "anonymous", ip: AuthGuard.clientIP(request)))
+    }
+
+    /// 정책 감사는 좌표 검증을 통과한 발행에만 남으므로, 저장소의 `package.publish` 감사와 같은 정규형으로 적는다
+    /// (대소문자 변형이 주체를 가르지 않게). 해석할 수 없으면 경로 값 그대로다.
+    static func canonicalSubject(_ request: Request) -> String {
+        guard let scope = try? Scope(request.parameters.get("scope") ?? ""),
+              let name = try? PackageName(request.parameters.get("name") ?? ""),
+              let version = try? SemanticVersion(request.parameters.get("version") ?? "") else { return subject(request) }
+        return "\(scope.value)/\(name.value)@\(version.precedenceDescription)"
     }
 
     /// 던져진 오류에서 HTTP 상태를 추출한다(RegistryAbort/AbortError, 그 외는 500).

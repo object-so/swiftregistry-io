@@ -558,10 +558,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/packages/{scope}/{name}/signing-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 멤버 전용. 정책이 없어도 200과 policy null. 없는 패키지·다른 조직·비인가는 404. 응답은 private, no-store. */
+        get: operations["packageSigningPolicyGet"];
+        /** @description 조직 owner 전용 전체 교체(upsert). 권한과 패키지 존재를 본문 해석보다 먼저 확인한다. 본문 최대 16 KiB, 허용 서명자 최대 100개. 공개키 지문은 CertificateVerifier로 정규화·검증한다. 알 수 없는 enforcement·잘못된 지문·개수 상한 초과는 422. 응답은 private, no-store. 감사에는 지문 목록 대신 개수만 기록한다. */
+        put: operations["packageSigningPolicyUpdate"];
+        post?: never;
+        /** @description 조직 owner 전용. 정책 제거(이미 없으면 그대로 성공). 응답은 private, no-store. 없는 패키지·다른 조직·비인가는 404. */
+        delete: operations["packageSigningPolicyDelete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        PackageSigningPolicyInput: {
+            requireSignature: boolean;
+            /** @enum {string} */
+            enforcement: "warn" | "reject";
+            /** @description 등록된 서명 인증서의 `publicKeyFingerprint` 값(키 비트열의 SHA-256 — SubjectPublicKeyInfo 전체의 해시가 아니므로 직접 계산하지 말고 인증서 조회 응답의 값을 쓴다). 대문자·콜론 구분·양끝 공백 입력도 정규화한다. 빈 배열은 서명자를 제한하지 않음. */
+            allowedSigners: string[];
+        };
+        PackageSigningPolicy: {
+            requireSignature: boolean;
+            /** @enum {string} */
+            enforcement: "warn" | "reject";
+            /** @description 정규화된 등록된 서명 인증서의 `publicKeyFingerprint` 값(키 비트열의 SHA-256 — SubjectPublicKeyInfo 전체의 해시가 아니므로 직접 계산하지 말고 인증서 조회 응답의 값을 쓴다). 빈 배열은 서명자를 제한하지 않음. */
+            allowedSigners: string[];
+        };
+        PackageSigningPolicyResponse: {
+            policy: components["schemas"]["PackageSigningPolicy"] | null;
+        };
         SigningCertificateInput: {
             /** @description UTF-8 65536바이트 이내 PEM 인증서. */
             pem: string;
@@ -2311,6 +2352,108 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReleaseSignature"];
                 };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    packageSigningPolicyGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 정책 또는 정책 없음. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageSigningPolicyResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    packageSigningPolicyUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageSigningPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description 교체한 정책. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageSigningPolicyResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 본문 크기 상한 16 KiB 초과. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    packageSigningPolicyDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 정책 없음. */
+            204: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

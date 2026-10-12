@@ -18,6 +18,10 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
     }
 
     func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
+        _ = try await reservedPackage(coordinates, identity: identity)
+    }
+
+    private func reservedPackage(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> Package? {
         // 1. 인가(읽기 전용) — 미소유 scope/조직 부재면 여기서 403(put 이전). publish가 트랜잭션에서 재검사.
         let scope = try await Self.authorize(coordinates, identity: identity, on: database)
         // 2. 중복(읽기 전용) — scope가 이미 있을 때만 package→release 체인을 확인.
@@ -26,12 +30,21 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 .filter(\.$scope.$id == scopeID)
                 .filter(\.$name == coordinates.name.value).first(),
               let packageID = try? package.requireID()
-        else { return }
+        else { return nil }
         let existing = try await Release.query(on: database)
             .filter(\.$package.$id == packageID)
             .filter(\.$version == coordinates.version.precedenceDescription)
             .first()
         if existing != nil { throw PublishStoreError.duplicateVersion }
+        return package
+    }
+
+    func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation {
+        guard let package = try await reservedPackage(coordinates, identity: identity) else { return .allow }
+        let policy = try await PackageSigningPolicyRecord.query(on: database).filter(\.$package.$id == package.requireID()).first()?.policy()
+        let result = AllowedSignerPolicyEvaluator.evaluate(policy, signer: signer)
+        if case let .reject(reason) = result { throw PublishStoreError.signingPolicyRejected(reason) }
+        return result
     }
 
     func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial {
@@ -43,7 +56,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         return PublishSigningMaterial(trustRoots: material.anchors, keyStatuses: material.keyStatuses)
     }
 
-    func publish(_ input: PublishInput) async throws {
+    @discardableResult
+    func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
         // 새 scope/package를 동시에 만든 경쟁은 패자의 트랜잭션을 UNIQUE 위반으로 poisoned시킨다(Postgres가
         // 강제 rollback). 전체 트랜잭션을 **유한 횟수** 재시도한다 — 재시도 시 경쟁 row가 이미 존재해
         // find-or-create가 진행하고, 다른 조직이 scope를 선점했다면 authorize가 scopeForbidden을 던진다.
@@ -52,17 +66,17 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let maxAttempts = 3
         for attempt in 1...maxAttempts {
             do {
-                try await persist(input)
-                return
+                return try await persist(input)
             } catch let error as PublishStoreError {
                 throw error
             } catch {
                 guard Self.isUniqueViolation(error), attempt < maxAttempts else { throw error }
             }
         }
+        throw PublishStoreError.duplicateVersion
     }
 
-    private func persist(_ input: PublishInput) async throws {
+    private func persist(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
         // @Sendable 트랜잭션 클로저가 캡처할 불변 값(모두 Sendable).
         let coordinates = input.coordinates
         let identity = input.identity
@@ -72,7 +86,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let manifests = input.manifests
         let visibility = input.visibility
 
-        try await database.transaction { tx in
+        return try await database.transaction { tx in
             // 1. scope: 인가 후 기존 사용 또는 생성.
             let scope: PackageScope
             if let existing = try await Self.authorize(coordinates, identity: identity, on: tx) {
@@ -89,15 +103,18 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
 
             // 2. find-or-create Package.
             let package: Package
+            let existingPackage: Bool
             if let existing = try await Package.query(on: tx)
                 .filter(\.$scope.$id == scopeID)
                 .filter(\.$name == coordinates.name.value).first() {
                 package = existing
+                existingPackage = true
             } else {
                 // 신규 패키지만 발행 요청의 visibility로 만든다(기존 패키지는 위 분기에서 그대로 보존).
                 let created = Package(scopeID: scopeID, name: coordinates.name, visibility: visibility)
                 try await created.create(on: tx)
                 package = created
+                existingPackage = false
             }
             let packageID = try package.requireID()
 
@@ -115,9 +132,13 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
-            if let signature = input.signature {
-                // 🔴 서명은 이 트랜잭션 밖에서 검증됐다. 그 뒤에 owner 가 키를 폐기·차단하거나 신뢰 루트를 지웠을 수 있으므로
-                // 저장 직전에 다시 확인한다. 서명 관리의 쓰기는 조직의 owner 행을 `FOR UPDATE` 로 잠그므로, 같은 행을
+            // 이 트랜잭션이 만든 패키지에는 정책이 있을 수 없다(커밋 전에는 owner 에게 보이지 않는다). 기존 패키지는
+            // 정책이 **아직 없어 보여도** 잠근다 — 첫 정책을 만드는 쓰기가 커밋 전이면 여기서는 보이지 않는데, 잠그지
+            // 않으면 그 정책이 먼저 커밋된 뒤에도 미서명 릴리스가 저장된다.
+            var policy: AllowedSignerPolicy?
+            if input.signature != nil || existingPackage {
+                // 🔴 서명은 이 트랜잭션 밖에서 검증됐고, 패키지의 서명 정책도 사전 점검에서 한 번 평가됐다. 그 뒤에 owner 가
+                // 키를 폐기·차단하거나 신뢰 루트를 지우거나 정책을 바꿨을 수 있으므로 저장 직전에 다시 확인한다. 서명 관리의 쓰기는 조직의 owner 행을 `FOR UPDATE` 로 잠그므로, 같은 행을
                 // `FOR SHARE` 로 잡으면 그 쓰기와 직렬화된다(publish 끼리는 서로 막지 않는다). 잠그는 **순서도 같아야 한다**
                 // (`ORDER BY user_id`, ``FluentOrgStore/authorizeOwnerLocked``) — owner 가 여럿일 때 순서가 다르면 두
                 // 트랜잭션이 서로의 행을 기다리다 교착으로 하나가 중단된다. 바뀌었으면 저장하지 않고
@@ -131,6 +152,13 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                         FOR SHARE
                         """).run()
                 }
+                // 잠금을 기다리는 동안 정책이 교체·삭제됐을 수 있으므로 잠금 뒤에 다시 읽는다.
+                policy = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == packageID).first()?.policy()
+            }
+            let policyResult = AllowedSignerPolicyEvaluator.evaluate(policy, signer: input.signature?.signer)
+            if case let .reject(reason) = policyResult { throw PublishStoreError.signingPolicyRejected(reason) }
+            if let signature = input.signature {
+                let organizationID = scope.$organization.id
                 let statuses = try await SigningCertificateRecord.query(on: tx).filter(\.$organization.$id == organizationID)
                     .filter(\.$publicKeyFingerprint == signature.signer.publicKeyFingerprint).all().map(\.status)
                 let roots = try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == organizationID).all()
@@ -182,6 +210,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 detail: input.signature.map { "signature=\($0.format);signer=\($0.signer.fingerprint)" }
             )
             try await audit.create(on: tx)
+            return policyResult
         }
     }
 

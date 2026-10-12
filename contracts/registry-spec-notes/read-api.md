@@ -112,3 +112,31 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
   기존 ETag·캐시·Range·Digest 동작은 유지한다.
 - 관리 API의 릴리스 서명 조회는 서명 형식과 검증 당시 서명자 인증서 지문·공개키 지문·subject를 반환한다.
   `registryAttestation.present`는 계속 false다. 허용 서명자 정책은 별도 작업이다.
+
+
+### 패키지별 허용 서명자 정책 (#88)
+
+세션 인증 관리 경로 `/api/orgs/{id}/packages/{scope}/{name}/signing-policy`는 GET(멤버), PUT·DELETE(owner)를 제공한다.
+GET은 정책이 없으면 `200 {"policy":null}`이며, 없는 패키지·다른 조직·권한 없음은 404다. PUT은 전체 교체(upsert),
+DELETE는 204다. 권한과 패키지 존재를 본문 해석보다 먼저 확인한다. PUT 본문은 16 KiB, 허용 서명자는 100개까지다.
+`requireSignature`, `enforcement`(`warn`·`reject`), `allowedSigners`(서명 인증서 응답의 `publicKeyFingerprint` — 키 비트열의
+SHA-256 이며 SubjectPublicKeyInfo 전체의 해시가 아니다)를 받는다.
+지문은 정규화하며 알 수 없는 enforcement·잘못된 지문·개수 상한 초과는 422다. 응답은 `private, no-store`다.
+정책 변경 감사는 `signing.policy.updated`·`signing.policy.deleted`이며, 패키지 좌표와 필수 여부·강제 모드·서명자 수만
+기록한다(지문 목록은 기록하지 않음). 릴리스 서명 상태 응답은 바꾸지 않는다.
+
+정책이 없으면 allow다. 서명 필수인데 미서명이면 `unsigned`, 검증된 서명자의 공개키 지문이 비어 있지 않은 허용 목록에
+없으면 `signerNotAllowed` 위반이다. 빈 목록은 서명자를 제한하지 않는다. 서명 체인·용도·폐기·차단은 선행 검증기가
+거부한다. `reject` 위반은 publish 403이고 detail은 사유만 설명한다. `warn`은 201과 기존 SE-0391 응답 그대로이며,
+`publish.signing_policy.warned` 감사에 사유와 서명자의 인증서 지문(서명된 경우)을 남긴다.
+
+서명 검증 직후 아티팩트 put 전에 인가·중복·정책을 사전 점검한다. 최종 평가는 `FluentPublishStore.persist`의 저장
+트랜잭션 안에서 한다. 서명이 있거나 패키지가 이미 있으면 조직 owner 행을 `ORDER BY user_id FOR SHARE`로 잡고,
+정책은 **잠금 뒤에** 조회하며 서명 키 상태·신뢰 루트도 같은 잠금 아래 재확인한다. 정책 행이 보이지 않는다는 것은
+잠금을 생략할 근거가 아니다 — 첫 정책을 만드는 쓰기가 커밋 전이면 보이지 않는다. 잠금을 생략하는 것은 이
+트랜잭션이 새로 만든 패키지의 미서명 발행뿐이다(커밋 전에는 owner 에게 보이지 않아 정책이 붙을 수 없다).
+최종 reject는 트랜잭션을 되돌려 릴리스·서명·아티팩트 DB 행을 남기지 않는다. 거부 감사
+`publish.signing_policy.rejected`는 기존 실패 감사 미들웨어가 트랜잭션 밖에서 남기므로 되돌림에도 남는다.
+put 뒤 드물게 발생하는 거부의 콘텐츠 주소 객체는 중복 버전 경쟁과 같이 즉시 삭제하지 않고 보존한다. 다른 성공
+발행과 같은 키를 공유할 수 있으므로 콘텐츠 주소 기반 GC(#163)의 대상으로 남긴다. 이 변경은 객체 삭제나 GC를
+새로 구현하지 않는다.

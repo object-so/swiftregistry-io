@@ -61,6 +61,14 @@ struct PublishController: RouteCollection {
         let signature = try await verifySignature(req, parts: parts, archive: archiveBytes, coordinates: coordinates,
                                                   identity: identity, store: publishStore)
 
+        // 서명 검증 직후 인가·중복·정책을 사전 점검한다. 아티팩트 put 전에 대부분의 거부를 끝낸다.
+        do {
+            _ = try await publishStore.checkSigningPolicy(coordinates, identity: identity, signer: signature?.signer)
+        } catch let error as PublishStoreError {
+            Self.recordPolicyRejection(req, error: error, signer: signature?.signer)
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+
         // 구조 검증(무압축해제) + 매니페스트 추출 — deflate는 실 zlib으로 inflate-verify한다.
         let validated: ValidatedArchive
         do {
@@ -78,14 +86,8 @@ struct PublishController: RouteCollection {
         let checksum = SourceArchiveChecksum.sha256Hex(archiveBytes)
         let storageKey = Self.storageKey(coordinates, checksum: checksum)
 
-        // **put 이전** 인가·중복 사전 점검(부수효과 없음) — 미인가(403)/중복(409)이면 아티팩트를 쓰지 않고
-        // 즉시 거부한다. 미인가/중복 발행이 서로 다른 아카이브를 반복 업로드해 미참조 객체를 쌓는 스토리지
-        // 남용을 차단한다. (사전 점검 통과 후 publish 경쟁 조건의 잔여 고아는 콘텐츠 주소라 GC 가능 — #163.)
-        do {
-            try await publishStore.reserve(coordinates, identity: identity)
-        } catch let error as PublishStoreError {
-            throw RegistryAbort(Self.problem(for: error, instance: path))
-        }
+        // 사전 점검 뒤 저장까지의 경쟁 조건은 트랜잭션에서 재검사한다.
+        // put 뒤의 잔여 미참조 객체는 중복 경쟁과 같이 보존하며 콘텐츠 주소 기반 GC(#163)의 대상이다.
 
         // 콘텐츠 주소 키로 immutable put(같은 키 = 같은 바이트 → 멱등). 스토리지 오류는 일반 500.
         do {
@@ -97,7 +99,7 @@ struct PublishController: RouteCollection {
 
         // 영속(한 트랜잭션). 중복 버전 등은 PublishStoreError로 매핑한다.
         do {
-            try await publishStore.publish(PublishInput(
+            let policyResult = try await publishStore.publish(PublishInput(
                 coordinates: coordinates,
                 identity: identity,
                 checksum: checksum,
@@ -108,7 +110,11 @@ struct PublishController: RouteCollection {
                 visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility")),
                 signature: signature
             ))
+            if case let .warn(reason) = policyResult {
+                req.storage[PublishSigningPolicyAuditKey.self] = .init(reason: reason, signerFingerprint: signature?.signer.fingerprint)
+            }
         } catch let error as PublishStoreError {
+            Self.recordPolicyRejection(req, error: error, signer: signature?.signer)
             throw RegistryAbort(Self.problem(for: error, instance: path))
         } catch {
             // 영속 계층의 예기치 못한 오류(전이적 DB 오류 등)는 내부 정보 노출 없이 일관된 500으로 매핑한다
@@ -168,6 +174,12 @@ struct PublishController: RouteCollection {
         }
         return PublishSignature(format: formats[0], archive: Data(archiveSignature), metadata: metadataSignature.map { Data($0) }, signer: signer,
                                 verifiedAgainstRoots: Set(material.trustRoots.map(\.fingerprint)))
+    }
+
+    private static func recordPolicyRejection(_ req: Request, error: PublishStoreError, signer: SigningCertificate?) {
+        if case let .signingPolicyRejected(reason) = error {
+            req.storage[PublishSigningPolicyAuditKey.self] = .init(reason: reason, signerFingerprint: signer?.fingerprint)
+        }
     }
 
     // MARK: - Helpers
@@ -384,6 +396,8 @@ struct PublishController: RouteCollection {
             return .forbidden(detail: "토큰이 조직에 속해 있지 않아 새 패키지를 발행할 수 없습니다.", instance: instance)
         case .scopeForbidden:
             return .forbidden(detail: "이 스코프에 발행할 권한이 없습니다.", instance: instance)
+        case let .signingPolicyRejected(reason):
+            return .forbidden(detail: reason.detail, instance: instance)
         case .signingPolicyChanged:
             return .conflict(detail: "서명을 검증하는 동안 조직의 서명 정책이 바뀌었습니다. 다시 발행하세요.", instance: instance)
         }
