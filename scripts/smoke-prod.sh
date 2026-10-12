@@ -183,6 +183,7 @@ head_ "3. 호스트 분리가 동작하는가"
 # 레지스트리 호스트로도 도달한다 — 세션·CSRF·CORS 정책이 app 호스트를 전제로 설계돼 있으므로
 # 호스트 분리 자체가 방어선이다. Caddyfile 의 `@management path /api/*` → 404 를 검증한다.
 expect_status "https://${REGISTRY_HOST}/api/auth/me" 404 "레지스트리 호스트에서 관리 API 차단"
+expect_status "https://${REGISTRY_HOST}/api/integrations/snippets" 404 "레지스트리 호스트에서 통합 API 차단"
 # 같은 경로가 app 호스트에서는 살아 있어야 한다(아래 4번이 401 로 확인).
 # 🔴 `APP_HOST`가 설정된 정상 배포에서 공개 호스트의 앱 세그먼트 요청은 **404가 아니라 app
 # 호스트로의 307 리다이렉트**다(web/middleware.ts, web/middleware.test.ts가 명시 검증).
