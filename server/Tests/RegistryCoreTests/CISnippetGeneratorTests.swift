@@ -262,4 +262,16 @@ struct CISnippetGeneratorTests {
         let invalid = try #require(section["invalid"] as? [String: String])
         #expect(Set(invalid.keys) == Set(CISnippetError.Field.allCases.map(\.rawValue)))
     }
+
+    /// 서명 주체 검사를 켠 생성물만 «기준 기록이 있어야 변화를 잡는다»고 알린다(끈 생성물은 켜라고 알린다).
+    @Test
+    func signingEntityCaveatFollowsTheOption() throws {
+        func codes(_ enabled: Bool) throws -> [String] {
+            try CISnippetGenerator.generate(CISnippetInput(
+                platform: .jenkins, authMode: .registryToken, registryURL: "https://registry.example.com",
+                signing: CISigningOptions(verificationEnabled: enabled)))[0].caveats.map(\.code)
+        }
+        #expect(try codes(true).contains("signing.entityBaseline") && !codes(true).contains("signing.defaultOnly"))
+        #expect(try codes(false).contains("signing.defaultOnly") && !codes(false).contains("signing.entityBaseline"))
+    }
 }

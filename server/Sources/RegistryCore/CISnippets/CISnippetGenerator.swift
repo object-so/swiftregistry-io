@@ -54,9 +54,11 @@ public enum CISnippetGenerator {
             caveats.append(.init("signing.files", "인증서와 키는 러너에 안전하게 준비하세요. 이 경로는 publish용이며 다운로드 검증의 trust root 설정은 별도로 필요합니다."))
         }
         if !canEnforceSigningEntity {
-            caveats.append(.init("signing.cannotEnforce", "서명 검증은 SwiftPM 기본 동작을 따릅니다. 이 플랫폼은 의존성을 스스로 해석하므로 서명 주체 변경을 오류로 만드는 옵션을 줄 수 없습니다."))
+            caveats.append(.init("signing.cannotEnforce", "서명 검증은 SwiftPM 기본 동작을 따릅니다. 이 플랫폼은 의존성을 받는 명령을 스스로 실행하므로 서명 주체 변경을 오류로 만드는 옵션을 줄 수 없습니다."))
         } else if !input.signing.verificationEnabled {
             caveats.append(.init("signing.defaultOnly", "서명 검증은 SwiftPM 기본 동작을 따릅니다. 서명 주체 변경까지 오류로 보려면 서명 검증 옵션을 켜세요."))
+        } else {
+            caveats.append(.init("signing.entityBaseline", "서명 주체 검사는 이전에 기록된 서명자와 비교합니다(~/.swiftpm/security/signing-entities/). 매번 새로 만들어지는 러너에는 그 기록이 없어, 작업과 작업 사이에 서명자가 바뀐 것은 잡지 못합니다. 그것까지 잡으려면 신뢰하는 기준의 그 디렉터리를 작업 시작 때 복원하세요."))
         }
         return caveats
     }

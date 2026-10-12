@@ -77,7 +77,7 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 서명 관련 입력은 두 가지이고 서로 독립입니다.
 
 - **게시용 서명 파일**(`--signing-certificate`, `--signing-key`): 지정하면 스크립트가 두 파일이 일반 파일이고 읽을 수 있는지 확인합니다. 하나라도 없으면 그 자리에서 실패합니다. 파일 자체는 러너에 안전하게 준비해야 하며 생성기가 다루지 않습니다.
-- **서명 주체 검사**(`--verify-signatures`): SwiftPM 은 기본으로 내려받은 패키지의 서명을 검증합니다. 생성물은 이 기본값을 끄는 옵션을 내지 않습니다. 이 입력을 켜면 `--resolver-signing-entity-checking strict` 가 더해져, 같은 패키지의 서명자가 바뀐 경우까지 오류가 됩니다.
+- **서명 주체 검사**(`--verify-signatures`): SwiftPM 은 기본으로 내려받은 패키지의 서명을 검증합니다. 생성물은 이 기본값을 끄는 옵션을 내지 않습니다. 이 입력을 켜면 `--resolver-signing-entity-checking strict` 가 더해져, 같은 패키지의 서명자가 **이전에 기록된 서명자와 다르면** 오류가 됩니다. SwiftPM 은 처음 본 서명자를 `~/.swiftpm/security/signing-entities/` 에 기록해 두고 다음부터 그것과 비교합니다([Package Registry Usage — Publisher TOFU](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/PackageRegistryUsage.md#publisher-tofu)). 매번 새로 만들어지는 일회용 러너에는 그 기록이 없으므로, 작업과 작업 사이에 서명자가 바뀐 것은 «처음 본 서명자»로 받아들여집니다. 그 변화까지 잡으려면 신뢰하는 기준의 이 디렉터리를 작업 시작 때 복원해야 하며, 생성물은 그 복원을 하지 않습니다.
 
 내려받은 패키지의 서명 검증에 쓰는 신뢰 루트는 별도로 설치합니다(`swiftregistry trust install`). 인증서와 체인은 `swiftregistry signing doctor` 로 미리 점검할 수 있습니다.
 
@@ -91,7 +91,7 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 
 ## 플랫폼별 안내
 
-모든 플랫폼에 공통인 준비물은 **Swift 도구 체인과 `swiftregistry` CLI 가 있는 러너**입니다(netrc 방식은 `jq` 도 씁니다). 생성물은 기존 `~/.netrc` 를 대체하고 끝날 때 지우므로 일회용 러너를 쓰십시오. Xcode Cloud 만 예외로, 뒤의 빌드 단계가 의존성을 받을 수 있도록 `~/.netrc` 를 지우지 않습니다(빌드 환경이 사라질 때까지 남습니다).
+모든 플랫폼에 공통인 준비물은 **Swift 도구 체인과 `swiftregistry` CLI 가 있는 러너**입니다(netrc 방식은 `jq` 도 씁니다). 생성물은 기존 `~/.netrc` 를 대체하고 끝날 때 지우므로 일회용 러너를 쓰십시오. Xcode Cloud 만 예외로, 생성된 스크립트가 `~/.netrc` 를 지우지 않습니다. 그 파일이 뒤의 빌드 단계까지 남는지는 Xcode Cloud 가 정하며 보장되지 않습니다([Xcode Cloud](#xcode-cloud) 참고).
 
 직접 운영하는 러너를 쓰는 플랫폼(GHES, GitLab CI, Jenkins)의 생성물은 `swift-registry` 라벨이 붙은 러너만 고릅니다. 스크립트가 POSIX sh 를 쓰므로 이 라벨은 Unix·macOS 러너에만 붙이십시오.
 
@@ -105,6 +105,7 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 
 - GitHub Actions 와 같은 파일이며 `runs-on` 이 `[self-hosted, swift-registry]` 입니다.
 - 고정한 `actions/checkout` 커밋을 서버에서 쓸 수 있어야 합니다(GitHub Connect 나 조직에 동기화한 액션).
+- 그 커밋은 Node 24 런타임을 쓰므로 **Actions Runner v2.327.1 이상**이 필요합니다(그 커밋의 `action.yml` 과 README). 러너가 더 오래됐으면 체크아웃 단계에서 실패합니다.
 
 ### Jenkins
 
@@ -129,6 +130,7 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 
 - 파일: `fastlane/Fastfile`(lane `swift_registry`)
 - 시크릿: 이 lane 을 부르는 CI 의 시크릿 저장소에서 환경 변수로 넣습니다. `Fastfile` 이나 `.env` 파일에 적지 마십시오.
+- 생성된 lane 에는 브랜치 조건이 없습니다. **신뢰하는 브랜치의 빌드에서만** 이 lane 을 부르고, 시크릿도 그 빌드에만 노출하십시오. 풀 리퀘스트 빌드에 시크릿이 노출되면 `Fastfile` 을 고쳐 읽어 갈 수 있습니다.
 
 ### Xcode Cloud
 
