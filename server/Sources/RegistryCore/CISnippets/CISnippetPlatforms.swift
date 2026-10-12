@@ -242,7 +242,7 @@ extension CISnippetGenerator {
             .init("xcodecloud.authNotGuaranteed", "Xcode Cloud 에서 비공개 레지스트리의 인증은 보장되지 않습니다. Apple 은 그 수단을 문서화하지 않았고, 스크립트가 만든 파일(~/.netrc 포함)이 뒤 단계까지 남는다고 약속하지 않습니다. 이 스크립트의 인증 단계는 문서화되지 않은 동작에 기대므로, 실제 워크플로에서 의존성 해석이 되는지 먼저 확인하세요."),
             .init("xcodecloud.secrets", "\(secret) 는 Xcode Cloud 워크플로의 환경 변수로 등록하고 Secret 으로 표시하세요.", ["secret": secret]),
             .init("xcodecloud.executable", "스크립트에 실행 권한을 주세요(`chmod +x`). `ci_scripts` 디렉터리는 Xcode 프로젝트나 워크스페이스와 같은 위치에 있어야 합니다."),
-            .init("xcodecloud.cli", "swiftregistry CLI 는 Xcode Cloud 에 없으므로 이 스크립트 안에서 먼저 설치하거나 `ci_scripts` 에 포함하세요."),
+            .init("xcodecloud.cli", "swiftregistry CLI 는 Xcode Cloud 에 없으므로 이 스크립트 안에서 먼저 설치하거나 `ci_scripts` 에 포함하세요. 스크립트는 swiftregistry 를 이름으로 부르므로, `ci_scripts` 에 넣었다면 그 디렉터리를 PATH 에 더하는 줄을 스크립트 앞에 넣으세요."),
             .init("xcodecloud.resolved", "Xcode Cloud 는 커밋된 Package.resolved 로 의존성을 받습니다. 공개 호스트 검사는 그 파일을 진단하므로 반드시 커밋하세요."),
             .init("xcodecloud.trigger", "풀 리퀘스트 빌드에서 시크릿을 쓰지 않게 워크플로의 시작 조건을 신뢰하는 브랜치로 제한하세요."),
         ], removesCredentials: false, canEnforceSigningEntity: false)
