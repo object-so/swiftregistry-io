@@ -86,8 +86,9 @@ extension CISnippetGenerator {
     /// 해석이 끝난 의존성을 진단한다. 해석보다 먼저 돌면 실제로 빌드되는 그래프를 보지 못한다.
     static let checkCommands = ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
 
-    /// Jenkins 에이전트의 라벨. `sh` 단계와 POSIX 명령을 쓰므로 Unix·macOS 에이전트에만 붙인다.
-    public static let jenkinsAgentLabel = "swift-registry"
+    /// 직접 운영하는 러너·에이전트를 고르는 라벨. 스크립트가 POSIX sh 와 Swift 도구 체인을 쓰므로, 라벨 없이
+    /// «아무 러너»를 고르면 Windows 나 도구가 없는 호스트에 배정될 수 있다. 맞는 호스트에만 이 라벨을 붙인다.
+    public static let runnerLabel = "swift-registry"
 
     private static func indented(_ lines: [String], _ width: Int) -> String {
         let pad = String(repeating: " ", count: width)
@@ -101,7 +102,7 @@ extension CISnippetGenerator {
         let secret = secretName(input)
         let text = """
         pipeline {
-            agent { label '\(jenkinsAgentLabel)' }
+            agent { label '\(runnerLabel)' }
             options { disableConcurrentBuilds() }
             environment {
         \(indented(environment, 8))
@@ -122,7 +123,7 @@ extension CISnippetGenerator {
         """ + "\n"
         return CISnippet(fileName: "Jenkinsfile", format: .groovy, body: text, caveats: caveats(input, platform: [
             "시크릿은 Jenkins Credentials 의 Secret text 로 등록하세요(ID 는 \(secret)). 폴더·파이프라인 범위로 좁히세요.",
-            "`\(jenkinsAgentLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 에이전트에 붙이세요(스크립트는 POSIX sh 입니다). 다른 라벨을 쓰면 `agent` 줄을 바꾸세요.",
+            "`\(runnerLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 에이전트에 붙이세요(스크립트는 POSIX sh 입니다). 다른 라벨을 쓰면 `agent` 줄을 바꾸세요.",
             "`when { branch 'main' }` 은 멀티브랜치 파이프라인에서 동작합니다. 신뢰하지 않는 브랜치·풀 리퀘스트의 Jenkinsfile 이 이 자격 증명을 쓰지 못하게 하세요.",
         ]))
     }
@@ -133,6 +134,7 @@ extension CISnippetGenerator {
         swift-registry:
           rules:
             - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+          tags: [\(runnerLabel)]
           variables:
         \(indented(environment, 4))
           script:
@@ -149,7 +151,7 @@ extension CISnippetGenerator {
             platform.append("GitLab 이 가리는 것은 등록한 Base64 문자열뿐입니다. 디코드된 토큰은 로그에서 가려지지 않으므로 스크립트에 토큰을 출력하는 명령을 더하지 마세요. 가능하면 토큰 방식을 쓰세요(토큰 값 자체를 Masked 로 등록할 수 있습니다).")
         }
         return CISnippet(fileName: ".gitlab-ci.yml", format: .yaml, body: text, caveats: caveats(input, platform: platform + [
-            "Swift 도구 체인이 있는 이미지나 러너를 `image:`·`tags:` 로 지정하세요.",
+            "`\(runnerLabel)` 태그를 Swift 도구 체인이 있는 Unix·macOS 러너에 붙이세요. 공유 러너의 이미지로 돌리려면 `tags:` 를 지우고 `image:` 를 지정하세요.",
         ]))
     }
 

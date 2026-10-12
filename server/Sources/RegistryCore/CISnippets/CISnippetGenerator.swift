@@ -132,7 +132,7 @@ public enum CISnippetGenerator {
           contents: read
         jobs:
           registry:
-            runs-on: \(selfHosted ? "[self-hosted]" : "ubuntu-latest")
+            runs-on: \(selfHosted ? "[self-hosted, \(runnerLabel)]" : "ubuntu-latest")
             environment: \(environmentName)
         \(workingDirectory)    env:
         \(environment.joined(separator: "\n"))
@@ -165,7 +165,7 @@ public enum CISnippetGenerator {
             "신뢰하지 않는 브랜치·풀 리퀘스트에서 이 워크플로가 돌지 않게 하세요(기본 트리거는 main 푸시뿐입니다).",
         ]
         if selfHosted {
-            platform.append("GitHub Enterprise Server 에서는 고정한 actions/checkout 커밋을 쓸 수 있어야 합니다(GitHub Connect 나 조직에 동기화한 액션). `runs-on` 의 라벨은 조직의 러너에 맞추세요.")
+            platform.append("GitHub Enterprise Server 에서는 고정한 actions/checkout 커밋을 쓸 수 있어야 합니다(GitHub Connect 나 조직에 동기화한 액션). `\(runnerLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 러너에 붙이세요.")
         }
         let caveats = caveats(input, platform: platform)
         return CISnippet(fileName: ".github/workflows/swift-registry.yml", format: .yaml, body: body, caveats: caveats)

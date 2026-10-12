@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   registry:
-    runs-on: [self-hosted]
+    runs-on: [self-hosted, swift-registry]
     environment: swift-registry
     defaults:
       run:

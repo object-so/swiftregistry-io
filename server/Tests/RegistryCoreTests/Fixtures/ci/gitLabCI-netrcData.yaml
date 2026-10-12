@@ -1,6 +1,7 @@
 swift-registry:
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+  tags: [swift-registry]
   variables:
     REGISTRY_URL: 'https://registry.example.com'
     REGISTRY_AUTH_HOST: 'registry.example.com'
