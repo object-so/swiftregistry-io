@@ -72,7 +72,7 @@ final class SigningRouteTests: XCTestCase {
         var policy: AllowedSignerPolicy?
         func policyPackage(org: UUID, caller: UUID, scope: String, name: String, write: Bool = false) throws {
             try authorize(org, caller, write: write)
-            guard scope == "acme", name == "lib" else { throw SigningStoreError.notFound }
+            guard scope.lowercased() == "acme", name.lowercased() == "lib" else { throw SigningStoreError.notFound }
         }
         func signingPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? {
             try policyPackage(org: org, caller: caller, scope: scope, name: name)
@@ -159,7 +159,8 @@ final class SigningRouteTests: XCTestCase {
                     XCTAssertEqual(policy?.requireSignature, true)
                 }
             }
-            try await app.test(.DELETE, Self.policyPath, beforeRequest: Self.session) { res async in
+            // 경로의 대소문자가 달라도 감사 주체는 정규형(`acme/lib`)으로 남는다.
+            try await app.test(.DELETE, Self.policyPath.replacingOccurrences(of: "acme/lib", with: "ACME/Lib"), beforeRequest: Self.session) { res async in
                 XCTAssertEqual(res.status, .noContent)
                 XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             }
@@ -198,6 +199,10 @@ final class SigningRouteTests: XCTestCase {
                     Self.session(&req); req.body = ByteBuffer(string: "invalid json")
                 }) { res async in XCTAssertEqual(res.status, .notFound) }
             }
+            // 상한을 넘는 본문도 owner 가 아니면 413 이 아니라 404 다 — 본문은 권한 확인 뒤에 수집한다.
+            try await app.test(.PUT, Self.policyPath, beforeRequest: { req in
+                Self.session(&req); req.body = ByteBuffer(string: String(repeating: " ", count: 16 * 1024 + 1))
+            }) { res async in XCTAssertEqual(res.status, .notFound) }
             try await app.test(.GET, Self.policyPath, beforeRequest: Self.session) { res async in XCTAssertEqual(res.status, .ok) }
         }
     }
@@ -426,6 +431,24 @@ final class SigningRouteTests: XCTestCase {
             let store = Store(validation: .init(now: { SigningTestCertificates.time.addingTimeInterval(offset) }, expiryWarningInterval: interval))
             _ = try await store.createTrustRoot(org: Self.org, caller: MirrorRouteTests.actorUserID, input: .init(name: "루트", pem: chain.root.pemEncoded, der: nil))
             try await withApp(store: store) { app, _ in _ = try await self.upload(app, pem: chain.first, expected: expected) }
+        }
+    }
+
+    /// 실제 소켓으로 보낸 본문은 스트림으로 들어온다(메모리 테스트는 이미 수집된 본문이라 그 경로를 지나지 않는다).
+    func testStreamedBodyIsCollectedAfterAuthorization() async throws {
+        let oversized = ByteBuffer(string: String(repeating: " ", count: 16 * 1024 + 1))
+        for (owner, expected) in [(true, HTTPResponseStatus.payloadTooLarge), (false, .notFound)] {
+            try await withApp(store: Store(owner: owner)) { app, _ in
+                let live = try app.testable(method: .running(port: 0))
+                try await live.test(.PUT, Self.policyPath, beforeRequest: { req in
+                    Self.session(&req); req.headers.contentType = .json; req.body = oversized
+                }, afterResponse: { res async in XCTAssertEqual(res.status, expected) })
+                guard owner else { return }
+                try await live.test(.PUT, Self.policyPath, beforeRequest: { req in
+                    Self.session(&req)
+                    try req.content.encode(SigningPolicyInput(requireSignature: true, enforcement: "warn", allowedSigners: []))
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            }
         }
     }
 
