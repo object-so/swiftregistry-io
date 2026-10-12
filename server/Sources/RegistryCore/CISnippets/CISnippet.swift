@@ -90,14 +90,11 @@ public struct CISnippet: Equatable, Sendable {
 
 public enum CISnippetError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidInput(String)
-    case notSupportedYet(CIPlatform)
 
     public var description: String {
         switch self {
         case .invalidInput(let field):
             return "CI 스니펫 입력이 유효하지 않습니다: \(field)."
-        case .notSupportedYet(let platform):
-            return "\(platform.rawValue) CI 스니펫은 아직 지원하지 않습니다(#93)."
         }
     }
 }
