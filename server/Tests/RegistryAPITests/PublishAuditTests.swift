@@ -30,7 +30,7 @@ final class PublishAuditTests: XCTestCase {
         func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
             if let reserveError { throw reserveError }
         }
-        func publish(_ input: PublishInput) async throws { if let error { throw error } }
+        func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation { if let error { throw error }; return .allow }
     }
 
     static func publisherIdentity() -> PublishIdentity {

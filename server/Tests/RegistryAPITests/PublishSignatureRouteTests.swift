@@ -10,6 +10,8 @@ final class PublishSignatureRouteTests: XCTestCase {
     private static let org = UUID()
 
     actor Store: PublishStore {
+        var policy: AllowedSignerPolicy?
+        var policyAfterPreflight: AllowedSignerPolicy?
         let material: PublishSigningMaterial
         private(set) var inputs: [PublishInput] = []
         init(_ chain: PackageSignatureTestCertificates, extraRoots: [TrustRoot] = []) {
@@ -22,7 +24,22 @@ final class PublishSignatureRouteTests: XCTestCase {
             try await reserve(coordinates, identity: identity)
             return material
         }
-        func publish(_ input: PublishInput) async throws { inputs.append(input) }
+        func setPolicy(_ policy: AllowedSignerPolicy?, afterPreflight: AllowedSignerPolicy? = nil) {
+            self.policy = policy; policyAfterPreflight = afterPreflight
+        }
+        func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation {
+            try await reserve(coordinates, identity: identity)
+            let result = AllowedSignerPolicyEvaluator.evaluate(policy, signer: signer)
+            if case let .reject(reason) = result { throw PublishStoreError.signingPolicyRejected(reason) }
+            if let policyAfterPreflight { policy = policyAfterPreflight }
+            return result
+        }
+        func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
+            let result = AllowedSignerPolicyEvaluator.evaluate(policy, signer: input.signature?.signer)
+            if case let .reject(reason) = result { throw PublishStoreError.signingPolicyRejected(reason) }
+            inputs.append(input)
+            return result
+        }
         var last: PublishInput? { inputs.last }
         var count: Int { inputs.count }
     }
@@ -32,6 +49,9 @@ final class PublishSignatureRouteTests: XCTestCase {
         func requireAccess(org: UUID, caller: UUID, write: Bool) async throws {
             guard org == PublishSignatureRouteTests.org else { throw SigningStoreError.notFound }
         }
+        func signingPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? { throw SigningStoreError.notFound }
+        func updateSigningPolicy(org: UUID, caller: UUID, scope: String, name: String, input: SigningPolicyInput) async throws -> AllowedSignerPolicy { throw SigningStoreError.notFound }
+        func deleteSigningPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? { throw SigningStoreError.notFound }
         func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse {
             try await requireAccess(org: org, caller: caller, write: false)
             guard let input = await publish.last, input.coordinates.scope.value == scope,
@@ -97,6 +117,72 @@ final class PublishSignatureRouteTests: XCTestCase {
         if let metadataSignature { part("metadata-signature", metadataSignature, encoded: base64) }
         buffer.writeString("--signature-test--\r\n")
         req.body = buffer
+    }
+
+    func testPolicyRejectBeforeArtifactPutAndAudit() async throws {
+        try await withApp { app, store, artifacts, chain, audit in
+            await store.setPolicy(.init(requireSignature: true, allowedSigners: [], enforcement: .reject))
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { self.encode(&$0) }) { res async in
+                XCTAssertEqual(res.status, .forbidden)
+                XCTAssertTrue(res.body.string.contains(SigningPolicyReason.unsigned.detail))
+            }
+            await store.setPolicy(.init(requireSignature: false, allowedSigners: [String(repeating: "a", count: 64)], enforcement: .reject))
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive))
+            }) { res async in XCTAssertEqual(res.status, .forbidden) }
+            let puts = await artifacts.putCount
+            let published = await store.count
+            XCTAssertEqual(puts, 0)
+            XCTAssertEqual(published, 0)
+            let rejections = await audit.records.filter { $0.action == "publish.signing_policy.rejected" }
+            XCTAssertEqual(rejections.count, 2)
+            XCTAssertEqual(rejections[0].detail, "reason=unsigned")
+            XCTAssertEqual(rejections[1].detail, "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)")
+            XCTAssertTrue(rejections.allSatisfy { $0.subject == "acme/tool@1.0.0" })
+        }
+    }
+
+    func testPolicyWarnAndAllowedSignerPublish() async throws {
+        try await withApp { app, store, _, chain, audit in
+            await store.setPolicy(.init(requireSignature: true, allowedSigners: [], enforcement: .warn))
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { self.encode(&$0) }) { res async in XCTAssertEqual(res.status, .created) }
+            await store.setPolicy(.init(requireSignature: false, allowedSigners: [String(repeating: "a", count: 64)], enforcement: .warn))
+            try await app.test(.PUT, "acme/tool/2.0.0", beforeRequest: { req in
+                self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive))
+            }) { res async in XCTAssertEqual(res.status, .created) }
+            await store.setPolicy(.init(requireSignature: true, allowedSigners: [chain.signer.publicKeyFingerprint], enforcement: .reject))
+            try await app.test(.PUT, "acme/tool/3.0.0", beforeRequest: { req in
+                self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive))
+            }) { res async in XCTAssertEqual(res.status, .created) }
+            let records = await audit.records
+            XCTAssertEqual(records.map(\.action), ["publish.signing_policy.warned", "publish.signing_policy.warned"])
+            XCTAssertEqual(records.map(\.detail), ["reason=unsigned", "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)"])
+            let count = await store.count
+            XCTAssertEqual(count, 3)
+        }
+    }
+
+    func testFinalPolicyRejectAuditSurvivesFailedPublish() async throws {
+        try await withApp { app, store, artifacts, _, audit in
+            await store.setPolicy(nil, afterPreflight: .init(requireSignature: true, allowedSigners: [], enforcement: .reject))
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { self.encode(&$0) }) { res async in XCTAssertEqual(res.status, .forbidden) }
+            let puts = await artifacts.putCount
+            let published = await store.count
+            XCTAssertEqual(puts, 1)
+            XCTAssertEqual(published, 0)
+            let records = await audit.records
+            XCTAssertTrue(records.contains { $0.action == "publish.signing_policy.rejected" && $0.detail == "reason=unsigned" })
+        }
+    }
+
+    func testWarningUsesFinalPolicyOnly() async throws {
+        try await withApp { app, store, _, _, audit in
+            await store.setPolicy(.init(requireSignature: true, allowedSigners: [], enforcement: .warn),
+                                  afterPreflight: .init(requireSignature: false, allowedSigners: [], enforcement: .reject))
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { self.encode(&$0) }) { res async in XCTAssertEqual(res.status, .created) }
+            let records = await audit.records
+            XCTAssertTrue(records.isEmpty)
+        }
     }
 
     func testSignedPublishStatusAndReadResponses() async throws {

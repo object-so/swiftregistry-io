@@ -1,4 +1,5 @@
 import Foundation
+import RegistryCore
 
 /// 스토어는 조직 멤버십과 owner 쓰기를 강제한다. 비인가·다른 조직 리소스는 404.
 protocol SigningManaging: Sendable {
@@ -15,6 +16,9 @@ protocol SigningManaging: Sendable {
     func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse
     func trustRoots(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningTrustRootResponse]
     func deleteTrustRoot(org: UUID, caller: UUID, id: UUID) async throws -> SigningTrustRootResponse
+    func signingPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy?
+    func updateSigningPolicy(org: UUID, caller: UUID, scope: String, name: String, input: SigningPolicyInput) async throws -> AllowedSignerPolicy
+    func deleteSigningPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy?
     func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse
 }
 

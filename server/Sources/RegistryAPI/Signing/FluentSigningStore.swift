@@ -106,6 +106,52 @@ struct FluentSigningStore: SigningManaging {
         }
     }
 
+    func signingPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller)
+            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            return try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == package.requireID()).first()?.policy()
+        }
+    }
+
+    func updateSigningPolicy(org: UUID, caller: UUID, scope: String, name: String, input: SigningPolicyInput) async throws -> AllowedSignerPolicy {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            let policy = try input.policy()
+            let packageID = try package.requireID()
+            if let model = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == packageID).first() {
+                try model.replace(with: policy)
+                try await model.update(on: tx)
+            } else {
+                try await PackageSigningPolicyRecord(packageID: packageID, policy: policy).create(on: tx)
+            }
+            return policy
+        }
+    }
+
+    func deleteSigningPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            guard let model = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == package.requireID()).first() else { return nil }
+            let policy = try model.policy()
+            try await model.delete(on: tx)
+            return policy
+        }
+    }
+
+    private static func package(_ tx: any Database, org: UUID, scope: String, name: String) async throws -> RegistryCore.Package {
+        let identifier: PackageIdentifier
+        do { identifier = try PackageIdentifier(scope: Scope(scope), name: PackageName(name)) }
+        catch { throw SigningStoreError.invalidInput }
+        guard let scope = try await PackageScope.query(on: tx).filter(\.$organization.$id == org)
+            .filter(\.$name == identifier.scope.value).first(),
+              let package = try await RegistryCore.Package.query(on: tx).filter(\.$scope.$id == scope.requireID())
+            .filter(\.$name == identifier.name.value).first() else { throw SigningStoreError.notFound }
+        return package
+    }
+
     func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse {
         try await database.transaction { tx in
             // 권한 확인이 먼저다. 좌표를 먼저 해석하면 멤버가 아닌 호출자에게 404 대신 422 가 나가, 조직의 존재와

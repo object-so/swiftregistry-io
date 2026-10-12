@@ -54,6 +54,8 @@ public enum PublishStoreError: Error, Sendable, Equatable {
     case organizationRequired
     /// 이 스코프에 발행할 권한이 없다(다른 조직 소유) → 403.
     case scopeForbidden
+    /// 패키지별 허용 서명자 정책의 reject 위반 → 403.
+    case signingPolicyRejected(SigningPolicyReason)
     /// 서명을 검증한 뒤 저장하기 전에 조직의 서명 정책(키 상태·신뢰 루트)이 바뀌었다 → 409. 다시 발행하면 새 정책으로
     /// 검증한다.
     case signingPolicyChanged
@@ -74,7 +76,11 @@ public protocol PublishStore: Sendable {
 
     func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial
 
-    func publish(_ input: PublishInput) async throws
+    /// 검증된 서명자로 put 전 정책을 점검한다. 저장 트랜잭션에서 다시 평가한다.
+    func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation
+
+    @discardableResult
+    func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation
 }
 
 /// 서명 검증 재료는 인가된 조직에서만 조회한다.
@@ -101,6 +107,11 @@ public struct PublishSignature: Sendable {
 }
 
 extension PublishStore {
+    public func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation {
+        try await reserve(coordinates, identity: identity)
+        return .allow
+    }
+
     /// 미서명 전용 스토어도 기존 발행을 유지한다. 서명을 받으면 빈 신뢰 루트로 안전하게 거부한다.
     public func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial {
         try await reserve(coordinates, identity: identity)

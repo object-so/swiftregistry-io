@@ -69,6 +69,23 @@ final class SigningRouteTests: XCTestCase {
             roots.removeAll { $0.id == id }
             return try SigningTrustRootResponse(model)
         }
+        var policy: AllowedSignerPolicy?
+        func policyPackage(org: UUID, caller: UUID, scope: String, name: String, write: Bool = false) throws {
+            try authorize(org, caller, write: write)
+            guard scope == "acme", name == "lib" else { throw SigningStoreError.notFound }
+        }
+        func signingPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? {
+            try policyPackage(org: org, caller: caller, scope: scope, name: name)
+            return policy
+        }
+        func updateSigningPolicy(org: UUID, caller: UUID, scope: String, name: String, input: SigningPolicyInput) async throws -> AllowedSignerPolicy {
+            try policyPackage(org: org, caller: caller, scope: scope, name: name, write: true)
+            let value = try input.policy(); policy = value; return value
+        }
+        func deleteSigningPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? {
+            try policyPackage(org: org, caller: caller, scope: scope, name: name, write: true)
+            let previous = policy; policy = nil; return previous
+        }
         func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse {
             try authorize(org, caller)
             guard scope == "acme", name == "lib", version == "1.0.0" else { throw SigningStoreError.notFound }
@@ -115,6 +132,74 @@ final class SigningRouteTests: XCTestCase {
             XCTAssertEqual(res.status, .ok)
             XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).decision, expected)
         })
+    }
+
+    private static var policyPath: String { "api/orgs/\(org)/packages/acme/lib/signing-policy" }
+
+    func testSigningPolicyRoundTripAndAudit() async throws {
+        try await withApp { app, audit in
+            try await app.test(.GET, Self.policyPath, beforeRequest: Self.session) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("\"policy\":null"))
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            }
+            let fingerprint = String(repeating: "a", count: 64)
+            for enforcement in ["reject", "warn"] {
+                try await app.test(.PUT, Self.policyPath, beforeRequest: { req in
+                    Self.session(&req)
+                    try req.content.encode(SigningPolicyInput(requireSignature: true, enforcement: enforcement, allowedSigners: [fingerprint.uppercased()]))
+                }) { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    XCTAssertEqual(try res.content.decode(SigningPolicyResponse.self).policy?.allowedSigners, [fingerprint])
+                }
+                try await app.test(.GET, Self.policyPath, beforeRequest: Self.session) { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    let policy = try res.content.decode(SigningPolicyResponse.self).policy
+                    XCTAssertEqual(policy?.enforcement, enforcement)
+                    XCTAssertEqual(policy?.requireSignature, true)
+                }
+            }
+            try await app.test(.DELETE, Self.policyPath, beforeRequest: Self.session) { res async in
+                XCTAssertEqual(res.status, .noContent)
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            }
+            try await app.test(.GET, Self.policyPath, beforeRequest: Self.session) { res async throws in
+                XCTAssertNil(try res.content.decode(SigningPolicyResponse.self).policy)
+            }
+            let records = await audit.all()
+            XCTAssertEqual(records.map(\.action), ["signing.policy.updated", "signing.policy.updated", "signing.policy.deleted"])
+            XCTAssertTrue(records.allSatisfy { $0.subject == "acme/lib" && $0.detail?.contains("allowedSignersCount=1") == true })
+            XCTAssertFalse(String(describing: records).contains(fingerprint))
+        }
+    }
+
+    func testSigningPolicyValidationAndAccessBeforeDecode() async throws {
+        try await withApp { app, _ in
+            for input in [SigningPolicyInput(requireSignature: true, enforcement: "unknown", allowedSigners: []),
+                          .init(requireSignature: false, enforcement: "reject", allowedSigners: ["bad"]),
+                          .init(requireSignature: false, enforcement: "warn", allowedSigners: Array(repeating: String(repeating: "a", count: 64), count: 101))] {
+                try await app.test(.PUT, Self.policyPath, beforeRequest: { req in
+                    Self.session(&req); try req.content.encode(input)
+                }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
+            }
+            for method in [HTTPMethod.GET, .PUT, .DELETE] {
+                for path in [Self.policyPath.replacingOccurrences(of: "acme/lib", with: "acme/missing"),
+                             Self.policyPath.replacingOccurrences(of: Self.org.uuidString, with: UUID().uuidString)] {
+                    try await app.test(method, path, beforeRequest: Self.session) { res async in XCTAssertEqual(res.status, .notFound) }
+                }
+            }
+            try await app.test(.PUT, Self.policyPath, beforeRequest: { req in
+                Self.session(&req); req.body = ByteBuffer(string: String(repeating: " ", count: 16 * 1024 + 1))
+            }) { res async in XCTAssertEqual(res.status, .payloadTooLarge) }
+        }
+        try await withApp(store: Store(owner: false)) { app, _ in
+            for method in [HTTPMethod.PUT, .DELETE] {
+                try await app.test(method, Self.policyPath, beforeRequest: { req in
+                    Self.session(&req); req.body = ByteBuffer(string: "invalid json")
+                }) { res async in XCTAssertEqual(res.status, .notFound) }
+            }
+            try await app.test(.GET, Self.policyPath, beforeRequest: Self.session) { res async in XCTAssertEqual(res.status, .ok) }
+        }
     }
 
     func testCertificateRoundTripAndKeyStatus() async throws {

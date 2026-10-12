@@ -13,6 +13,10 @@ struct SigningController: RouteCollection {
         signing.get("trust-roots", use: listTrustRoots)
         signing.get("trust-roots", ":trustRootId", use: getTrustRoot)
         signing.delete("trust-roots", ":trustRootId", use: deleteTrustRoot)
+        let policy = org.grouped("packages", ":scope", ":name", "signing-policy")
+        policy.get(use: signingPolicy)
+        policy.on(.PUT, body: .collect(maxSize: "16kb"), use: updateSigningPolicy)
+        policy.delete(use: deleteSigningPolicy)
         org.get("packages", ":scope", ":name", "releases", ":version", "signature", use: releaseSignature)
     }
 
@@ -71,6 +75,38 @@ struct SigningController: RouteCollection {
             return Response(status: .noContent)
         }
     }
+    func signingPolicy(_ req: Request) async throws -> Response {
+        try await perform(req) { store, org, caller in
+            try await Self.response(SigningPolicyResponse(store.signingPolicy(org: org, caller: caller,
+                scope: req.parameters.require("scope"), name: req.parameters.require("name"))))
+        }
+    }
+    func updateSigningPolicy(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let scope = try req.parameters.require("scope")
+            let name = try req.parameters.require("name")
+            // 없는 패키지는 본문 해석보다 먼저 404 로 감춘다. 쓰기는 자기 트랜잭션에서 다시 확인한다.
+            _ = try await store.signingPolicy(org: org, caller: caller, scope: scope, name: name)
+            let policy = try await store.updateSigningPolicy(org: org, caller: caller, scope: scope, name: name,
+                input: Self.decode(SigningPolicyInput.self, req, maxBytes: 16 * 1024))
+            await Self.audit(req, org: org, action: "signing.policy.updated", fingerprint: "\(scope)/\(name)",
+                             detail: SigningPolicyInput(policy).auditDetail)
+            return try Self.response(SigningPolicyResponse(policy))
+        }
+    }
+    func deleteSigningPolicy(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let scope = try req.parameters.require("scope")
+            let name = try req.parameters.require("name")
+            let previous = try await store.deleteSigningPolicy(org: org, caller: caller, scope: scope, name: name)
+            await Self.audit(req, org: org, action: "signing.policy.deleted", fingerprint: "\(scope)/\(name)",
+                             detail: previous.map { SigningPolicyInput($0).auditDetail })
+            let response = Response(status: .noContent)
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+            return response
+        }
+    }
+
     func releaseSignature(_ req: Request) async throws -> Response {
         try await perform(req) { store, org, caller in
             try await Self.response(store.releaseSignature(org: org, caller: caller,
@@ -95,8 +131,8 @@ struct SigningController: RouteCollection {
             switch error {
             case .notFound: problem = .notFound(detail: "서명 리소스를 찾을 수 없습니다.", instance: req.url.path)
             case .conflict: problem = .conflict(detail: "이미 등록된 인증서 또는 신뢰 루트입니다.", instance: req.url.path)
-            case .invalidInput: problem = .unprocessableEntity(detail: "서명 인증서 또는 신뢰 루트 입력이 유효하지 않습니다.", instance: req.url.path)
-            case .limitExceeded: problem = .unprocessableEntity(detail: "조직에 등록할 수 있는 인증서 또는 신뢰 루트의 수를 넘었습니다.", instance: req.url.path)
+            case .invalidInput: problem = .unprocessableEntity(detail: "서명 관리 입력이 유효하지 않습니다.", instance: req.url.path)
+            case .limitExceeded: problem = .unprocessableEntity(detail: "서명 관리 항목의 수 상한을 넘었습니다.", instance: req.url.path)
             }
             throw RegistryAbort(problem)
         }
