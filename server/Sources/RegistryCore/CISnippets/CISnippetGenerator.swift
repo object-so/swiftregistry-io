@@ -1,0 +1,124 @@
+/// API·CLI·UI가 공유하는 순수 텍스트 생성기. 파일 쓰기나 비밀 조회는 호출자 책임이다.
+public enum CISnippetGenerator {
+    public static let registryTokenSecret = "SWIFTPM_REGISTRY_TOKEN"
+    public static let netrcDataSecret = "SWIFTPM_NETRC_DATA"
+
+    public static func generate(_ input: CISnippetInput) throws -> CISnippet {
+        switch input.platform {
+        case .gitHubActions:
+            return gitHubActions(input)
+        case .ghes, .jenkins, .gitLabCI, .bitrise, .fastlane, .xcodeCloud:
+            throw CISnippetError.notSupportedYet(input.platform)
+        }
+    }
+
+    private static func gitHubActions(_ input: CISnippetInput) -> CISnippet {
+        let setRegistry = input.scope == nil
+            ? "swift package-registry set \"$REGISTRY_URL\""
+            : "swift package-registry set --scope \"$REGISTRY_SCOPE\" \"$REGISTRY_URL\""
+        let validation = input.signing.verificationEnabled
+            ? "--enable-signature-validation --resolver-signing-entity-checking strict"
+            : "--disable-signature-validation"
+        var environment = ["      REGISTRY_URL: '\(input.registryURL)'"]
+        if let scope = input.scope {
+            environment.append("      REGISTRY_SCOPE: '\(scope.value)'")
+        }
+        if let tenant = input.tenant {
+            environment.append("      REGISTRY_TENANT: '\(tenant)'")
+        }
+        if let certificate = input.signing.certificatePath, let key = input.signing.keyPath {
+            environment.append("      SIGNING_CERTIFICATE_PATH: '\(certificate)'")
+            environment.append("      SIGNING_KEY_PATH: '\(key)'")
+        }
+        let authentication: String
+        switch input.authMode {
+        case .registryToken:
+            authentication = """
+                  - name: Authenticate registry
+                    shell: bash
+                    env:
+                      \(registryTokenSecret): ${{ secrets.\(registryTokenSecret) }}
+                    run: |
+                      set +x
+                      test -n "$SWIFTPM_REGISTRY_TOKEN"
+                      umask 077
+                      printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swift package-registry login "$REGISTRY_URL" --token-file /dev/stdin --no-confirm > /dev/null 2>&1
+            """
+        case .netrcData:
+            authentication = """
+                  - name: Authenticate registry
+                    shell: bash
+                    env:
+                      \(netrcDataSecret): ${{ secrets.\(netrcDataSecret) }}
+                    run: |
+                      set +x
+                      test -n "$SWIFTPM_NETRC_DATA"
+                      umask 077
+                      netrc_file=$(mktemp)
+                      trap 'rm -f "$netrc_file"' EXIT
+                      printf '%s\\n' "$SWIFTPM_NETRC_DATA" > "$netrc_file"
+                      chmod 600 "$netrc_file"
+                      mv -f "$netrc_file" "$HOME/.netrc"
+            """
+        }
+        let signingFiles = input.signing.certificatePath == nil ? "" : """
+              - name: Check signing files
+                shell: bash
+                run: |
+                  test -r "$SIGNING_CERTIFICATE_PATH"
+                  test -r "$SIGNING_KEY_PATH"
+
+        """
+        let body = """
+        name: Swift registry
+        on:
+          workflow_dispatch:
+          push:
+        permissions:
+          contents: read
+        jobs:
+          registry:
+            runs-on: ubuntu-latest
+            env:
+        \(environment.joined(separator: "\n"))
+            steps:
+              - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+                with:
+                  persist-credentials: false
+              - name: Configure registry
+                shell: bash
+                run: |
+                  \(setRegistry)
+        \(authentication)
+        \(signingFiles)      - name: Resolve with signing verification options
+                shell: bash
+                run: |
+                  swift package \(validation) resolve
+              - name: Check registry configuration
+                shell: bash
+                run: swiftregistry doctor
+              - name: Check public host leakage
+                shell: bash
+                run: swiftregistry mirror check --deny-public-host
+              - name: Remove registry credentials
+                if: always()
+                shell: bash
+                run: rm -f "$HOME/.netrc"
+        """ + "\n"
+        var caveats = [
+            "SwiftPM의 login --token-file 옵션을 지원하는 Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요.",
+            "인증 정보는 플랫폼 secret store에만 등록하세요. 일회용 러너를 사용하며 기존 ~/.netrc는 대체·제거됩니다.",
+            "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다."
+        ]
+        if input.tenant != nil {
+            caveats.append("조직 slug는 메타데이터입니다. registry URL에는 해당 테넌트의 실제 엔드포인트를 지정하세요.")
+        }
+        if input.signing.certificatePath != nil {
+            caveats.append("인증서와 키는 러너에 안전하게 준비하세요. 이 경로는 publish용이며 다운로드 검증의 trust root 설정은 별도로 필요합니다.")
+        }
+        if !input.signing.verificationEnabled {
+            caveats.append("서명 검증이 꺼져 있습니다. 레지스트리에서 내려받은 패키지의 서명을 검증하지 않습니다.")
+        }
+        return CISnippet(fileName: ".github/workflows/swift-registry.yml", format: .yaml, body: body, caveats: caveats)
+    }
+}
