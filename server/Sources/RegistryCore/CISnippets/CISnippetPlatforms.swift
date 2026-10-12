@@ -162,7 +162,7 @@ extension CISnippetGenerator {
         ]
         if input.authMode == .netrcData {
             // GitLab 은 공백이 든 값을 가릴 수 없다. netrc 는 공백을 가지므로 Base64 한 줄로 받는다.
-            platform.append("GitLab 은 공백이 있는 값을 Masked 로 저장할 수 없습니다. netrc 내용을 Base64 한 줄로 인코딩해 등록하세요(`base64 -w0 < netrc`). 스크립트가 디코드합니다.")
+            platform.append("GitLab 은 공백이 있는 값을 Masked 로 저장할 수 없습니다. netrc 내용을 Base64 한 줄로 인코딩해 등록하세요(`base64 < netrc | tr -d '\\n'` — GNU 와 macOS 에서 같이 동작합니다). 스크립트가 디코드합니다.")
             platform.append("GitLab 이 가리는 것은 등록한 Base64 문자열뿐입니다. 디코드된 토큰은 로그에서 가려지지 않으므로 스크립트에 토큰을 출력하는 명령을 더하지 마세요. 가능하면 토큰 방식을 쓰세요(토큰 값 자체를 Masked 로 등록할 수 있습니다).")
         }
         return CISnippet(fileName: ".gitlab-ci.yml", format: .yaml, body: text, caveats: caveats(input, platform: platform + [
