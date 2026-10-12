@@ -15,7 +15,7 @@ struct SwiftRegistryCLI: AsyncParsableCommand {
         version: SwiftRegistry.version,
         subcommands: [
             Serve.self, Migrate.self, Seed.self, Login.self, Logout.self,
-            Setup.self, Doctor.self, Analyze.self, ResolveTest.self, MirrorCommand.self, JFrogCommand.self, SigningCommand.self, TrustCommand.self,
+            Setup.self, Doctor.self, Analyze.self, ResolveTest.self, MirrorCommand.self, JFrogCommand.self, SigningCommand.self, TrustCommand.self, CICommand.self,
         ],
         defaultSubcommand: Serve.self
     )
