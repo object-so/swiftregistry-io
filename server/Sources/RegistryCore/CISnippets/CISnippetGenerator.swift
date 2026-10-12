@@ -2,6 +2,9 @@
 public enum CISnippetGenerator {
     public static let registryTokenSecret = "SWIFTPM_REGISTRY_TOKEN"
     public static let netrcDataSecret = "SWIFTPM_NETRC_DATA"
+    /// 시크릿을 둘 GitHub 환경의 이름. 저장소 시크릿은 쓰기 권한자가 아무 브랜치의 워크플로로 읽을 수 있으므로,
+    /// 배포 브랜치를 제한할 수 있는 환경 시크릿을 쓰게 한다.
+    public static let environmentName = "swift-registry"
 
     public static func generate(_ input: CISnippetInput) throws -> CISnippet {
         switch input.platform {
@@ -77,14 +80,13 @@ public enum CISnippetGenerator {
               - name: Check signing files
                 shell: bash
                 run: |
-                  test -r "$SIGNING_CERTIFICATE_PATH"
-                  test -r "$SIGNING_KEY_PATH"
+                  test -f "$SIGNING_CERTIFICATE_PATH" && test -r "$SIGNING_CERTIFICATE_PATH"
+                  test -f "$SIGNING_KEY_PATH" && test -r "$SIGNING_KEY_PATH"
 
         """
         let body = """
         name: Swift registry
         on:
-          workflow_dispatch:
           push:
             branches: [main]
         permissions:
@@ -92,6 +94,7 @@ public enum CISnippetGenerator {
         jobs:
           registry:
             runs-on: ubuntu-latest
+            environment: \(environmentName)
         \(workingDirectory)    env:
         \(environment.joined(separator: "\n"))
             steps:
@@ -120,9 +123,10 @@ public enum CISnippetGenerator {
         """ + "\n"
         var caveats = [
             "Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요(netrc 방식은 jq도 씁니다).",
-            "인증 정보는 플랫폼 secret store에만 등록하세요. 일회용 러너를 사용하며 기존 ~/.netrc는 대체·제거됩니다.",
+            "인증 정보는 저장소 시크릿이 아니라 `swift-registry` 환경의 시크릿으로 등록하고, 그 환경의 배포 브랜치를 main 으로 제한하세요. 저장소 시크릿은 쓰기 권한이 있는 누구나 다른 브랜치의 워크플로로 읽을 수 있습니다.",
+            "일회용 러너를 사용하세요. 기존 ~/.netrc는 대체·제거됩니다.",
             "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다.",
-            "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰고, 신뢰하지 않는 브랜치·풀 리퀘스트에서 이 워크플로가 돌지 않게 하세요(기본 트리거는 수동 실행과 main 푸시입니다)."
+            "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰고, 신뢰하지 않는 브랜치·풀 리퀘스트에서 이 워크플로가 돌지 않게 하세요(기본 트리거는 main 푸시뿐입니다)."
         ]
         if input.authMode == .netrcData {
             caveats.append("netrc 방식은 토큰 인증을 선언합니다. SWIFTPM_NETRC_DATA 는 `machine <호스트> login token password <토큰>` 형식이어야 합니다.")
