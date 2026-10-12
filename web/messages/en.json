@@ -1229,6 +1229,7 @@
     },
     "invalid": {
       "registryURL": "The registry URL is not valid. Check that it is an https address without disallowed characters.",
+      "scope": "The scope is not valid. It must be 1–39 characters, start with a letter or digit, and must not begin or end with a hyphen or contain consecutive hyphens.",
       "tenant": "The organization slug is not valid.",
       "packagePath": "The package path is not valid. Only relative paths inside the repository are allowed.",
       "xcodeProjectPath": "The directory containing the Xcode project is not valid. Only relative paths inside the repository are allowed.",

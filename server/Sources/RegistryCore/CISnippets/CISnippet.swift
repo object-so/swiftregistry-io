@@ -40,7 +40,7 @@ public struct CISnippetInput: Equatable, Sendable {
     /// 저장소 루트를 기준으로 한 Swift 패키지의 위치. nil 이면 루트다.
     public let packagePath: String?
     /// 저장소 루트를 기준으로 한 Xcode 프로젝트·워크스페이스의 디렉터리. Xcode Cloud 만 쓴다 — `ci_scripts` 는 그 옆에
-    /// 있어야 하고, 패키지의 위치와 다를 수 있다. nil 이면 ``packagePath`` 를, 그것도 없으면 루트를 쓴다.
+    /// 있어야 하고, 패키지의 위치와 다를 수 있다. nil 이면 저장소 루트다(``packagePath`` 로 대신하지 않는다).
     public let xcodeProjectPath: String?
 
     /// 생성물의 YAML·셸에 들어갈 경로의 허용 목록. 구조 문자와 옵션처럼 읽히는 선행 `-` 를 받지 않는다.
@@ -78,7 +78,8 @@ public struct CISnippetInput: Equatable, Sendable {
         self.platform = platform
         self.authMode = authMode
         self.registryURL = url
-        self.scope = try scope.map { try Scope($0) }
+        do { self.scope = try scope.map { try Scope($0) } }
+        catch { throw CISnippetError.invalidInput(.scope, "스코프") }
         self.tenant = tenant?.lowercased()
         self.signing = try signing ?? CISigningOptions()
     }
@@ -112,7 +113,7 @@ public struct CISnippetCaveat: Equatable, Sendable {
 public enum CISnippetError: Error, Equatable, Sendable, CustomStringConvertible {
     /// 틀린 입력을 가리키는 바뀌지 않는 식별자. 화면이 자기 로케일의 문구를 고르는 데 쓴다.
     public enum Field: String, CaseIterable, Sendable {
-        case registryURL, tenant, packagePath, xcodeProjectPath, signingPath, signingPair, xcodeSigningEntity
+        case registryURL, scope, tenant, packagePath, xcodeProjectPath, signingPath, signingPair, xcodeSigningEntity
         /// 위에 해당하지 않는 입력 오류.
         case input
     }

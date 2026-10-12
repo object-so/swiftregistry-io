@@ -735,9 +735,9 @@ export interface components {
             scope?: string;
             /** @description 조직 slug(선택, 메타데이터). */
             tenant?: string;
-            /** @description 저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다. */
+            /** @description 저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다. Xcode Cloud 는 쓰지 않는다. */
             packagePath?: string;
-            /** @description 저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 packagePath 를 쓴다. */
+            /** @description 저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 저장소 루트이며 packagePath 로 대신하지 않는다. */
             xcodeProjectPath?: string;
             signing?: {
                 /** @description 게시용 서명 인증서 경로. keyPath 와 함께 지정한다. */

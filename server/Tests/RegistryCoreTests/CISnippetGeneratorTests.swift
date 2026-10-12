@@ -45,6 +45,12 @@ struct CISnippetGeneratorTests {
         #expect(throws: CISnippetError.self) { try CISigningOptions(certificatePath: "cert.der", keyPath: "") }
         #expect(throws: (any Error).self) { try input(scope: "") }
         #expect(throws: CISnippetError.self) { try input(tenant: "") }
+        // 스코프 규칙 위반도 «그 밖의 입력»이 아니라 스코프로 알린다(화면이 그 문구를 고른다).
+        for scope in ["", "bad--scope", "-lead"] {
+            #expect(throws: CISnippetError.invalidInput(.scope, "스코프")) {
+                try CISnippetInput(platform: .jenkins, authMode: .registryToken, registryURL: "https://registry.example.com", scope: scope)
+            }
+        }
     }
 
     /// 플랫폼 × 인증 방식의 출력을 `Fixtures/ci/` 의 파일과 글자 단위로 대조한다. 의도한 변경이면

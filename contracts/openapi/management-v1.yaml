@@ -1277,8 +1277,8 @@ components:
         registryURL: { type: string, description: "https 레지스트리 URL. 자격 증명·쿼리·프래그먼트가 든 URL 은 거부한다." }
         scope: { type: string, description: "패키지 스코프(선택)." }
         tenant: { type: string, description: "조직 slug(선택, 메타데이터)." }
-        packagePath: { type: string, description: "저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다." }
-        xcodeProjectPath: { type: string, description: "저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 packagePath 를 쓴다." }
+        packagePath: { type: string, description: "저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다. Xcode Cloud 는 쓰지 않는다." }
+        xcodeProjectPath: { type: string, description: "저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 저장소 루트이며 packagePath 로 대신하지 않는다." }
         signing:
           type: object
           properties:
