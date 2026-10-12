@@ -269,5 +269,7 @@ it("restores the last selected organization when the URL carries none", async ()
     />,
   );
   expect(screen.getByLabelText(getDictionary("ko").signingUI.organization)).toHaveValue("org1");
+  // 주소로 정해진 조직도 저장된다 — 이어지는 조직 없는 진입이 옛 값으로 돌아가지 않게.
+  await waitFor(() => expect(sessionStorage.getItem("signing.org")).toBe("org1"));
   sessionStorage.clear();
 });

@@ -50,31 +50,32 @@ export function SigningManager({
   view: View;
   initialOrg?: string;
 }) {
-  // 선택한 조직은 URL(?org=)과 탭 저장소에 둔다. 주소에 조직이 없는 진입(사이드바 링크 등)에서 첫 조직으로 조용히
-  // 바뀌면 다른 조직의 서명 자료를 고치게 되므로, 직전에 고른 조직을 먼저 되살린다. 저장소는 마운트 뒤에만 읽는다.
+  // 지금 보는 조직은 항상 URL(?org=)과 탭 저장소에 적혀 있다 — 어떤 경로로 정해졌든(주소, 선택, 복원) 아래의 한
+  // effect 가 맞춘다. 주소에 조직이 없는 진입(사이드바 링크 등)에서 첫 조직으로 조용히 바뀌면 다른 조직의 서명
+  // 자료를 고치게 되므로, 그때는 저장된 조직을 먼저 되살린다. 저장소는 마운트 뒤에만 읽는다.
   const valid = (id?: string | null) => (orgs.some((o) => o.id === id) ? id! : null);
   const [orgID, setOrgID] = useState(valid(initialOrg) ?? (orgs.length === 1 ? orgs[0].id : ""));
-  function selectOrg(id: string) {
-    setOrgID(id);
+  useEffect(() => {
+    if (!orgID) {
+      if (orgs.length === 0) return;
+      let stored: string | null = null;
+      try {
+        stored = sessionStorage.getItem(orgStorageKey);
+      } catch {
+        // 저장소 비활성
+      }
+      setOrgID(valid(stored) ?? orgs[0].id);
+      return;
+    }
     try {
-      sessionStorage.setItem(orgStorageKey, id);
+      sessionStorage.setItem(orgStorageKey, orgID);
     } catch {
       // 저장소 비활성 — 선택은 주소로만 유지된다.
     }
-    window.history.replaceState(null, "", `?org=${encodeURIComponent(id)}`);
-  }
-  useEffect(() => {
-    if (orgID || orgs.length === 0) return;
-    let stored: string | null = null;
-    try {
-      stored = sessionStorage.getItem(orgStorageKey);
-    } catch {
-      // 저장소 비활성
-    }
-    selectOrg(valid(stored) ?? orgs[0].id);
-    // 마운트 때 한 번만 정한다.
+    window.history.replaceState(null, "", `?org=${encodeURIComponent(orgID)}`);
+    // orgs 는 서버가 준 목록이라 렌더 사이에 바뀌지 않는다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [orgID]);
   const org = orgs.find((o) => o.id === orgID);
   if (orgs.length > 0 && !orgID)
     return (
@@ -87,7 +88,7 @@ export function SigningManager({
     <div className="mt-8 space-y-6">
       <label className="block text-sm text-ink-2">
         {t.organization}
-        <select className={inputClass} value={orgID} onChange={(e) => selectOrg(e.target.value)}>
+        <select className={inputClass} value={orgID} onChange={(e) => setOrgID(e.target.value)}>
           {orgs.map((o) => (
             <option key={o.id} value={o.id}>
               {o.name}
