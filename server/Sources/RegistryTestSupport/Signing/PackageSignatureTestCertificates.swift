@@ -14,7 +14,7 @@ public struct PackageSignatureTestCertificates: Sendable {
     private let issuerKey: P256.Signing.PrivateKey
     private let issuerName: DistinguishedName
 
-    public init(intermediate: Bool = false, codeSigning: Bool = true) throws {
+    public init(intermediate: Bool = false, codeSigning: Bool = true, lifetime: TimeInterval = 100) throws {
         let time = Self.time
         let rootKey = P256.Signing.PrivateKey()
         let intermediateKey = P256.Signing.PrivateKey()
@@ -24,7 +24,7 @@ public struct PackageSignatureTestCertificates: Sendable {
         func certificate(key: P256.Signing.PrivateKey, issuerKey: P256.Signing.PrivateKey,
                          subject: DistinguishedName, issuer: DistinguishedName, ca: Bool) throws -> Certificate {
             try Certificate(version: .v3, serialNumber: .init(), publicKey: .init(key.publicKey),
-                            notValidBefore: time.addingTimeInterval(-100), notValidAfter: time.addingTimeInterval(100),
+                            notValidBefore: time.addingTimeInterval(-100), notValidAfter: time.addingTimeInterval(lifetime),
                             issuer: issuer, subject: subject, signatureAlgorithm: .ecdsaWithSHA256,
                             extensions: Certificate.Extensions {
                                 Critical(ca ? BasicConstraints.isCertificateAuthority(maxPathLength: nil) : BasicConstraints.notCertificateAuthority)
@@ -40,6 +40,26 @@ public struct PackageSignatureTestCertificates: Sendable {
         key = leafKey
         issuerKey = intermediate ? intermediateKey : rootKey
         issuerName = intermediate ? intermediateName : rootName
+    }
+
+    /// 패키지 서명에 쓸 수 없는 키(P-384)의 코드 서명 인증서(PEM, 자체 서명).
+    public static func unsupportedKeyPEM() throws -> String {
+        let key = P384.Signing.PrivateKey()
+        let name = try DistinguishedName { CommonName("P-384 서명자") }
+        return try Certificate(version: .v3, serialNumber: .init(), publicKey: .init(key.publicKey),
+                               notValidBefore: time.addingTimeInterval(-100), notValidAfter: time.addingTimeInterval(100),
+                               issuer: name, subject: name, signatureAlgorithm: .ecdsaWithSHA384,
+                               extensions: Certificate.Extensions {
+                                   Critical(BasicConstraints.notCertificateAuthority)
+                                   Critical(KeyUsage(digitalSignature: true))
+                                   try Critical(ExtendedKeyUsage([.codeSigning]))
+                               }, issuerPrivateKey: .init(key)).serializeAsPEM().pemString
+    }
+
+    public var pemBundle: String {
+        get throws {
+            try ([signer.certificate] + intermediates).map { try $0.serializeAsPEM().pemString }.joined(separator: "\n")
+        }
     }
 
     public func sign(_ bytes: [UInt8], detached: Bool = true) throws -> [UInt8] {

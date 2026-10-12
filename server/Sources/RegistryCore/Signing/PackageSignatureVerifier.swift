@@ -19,6 +19,11 @@ public struct PackageSignatureVerificationResult: Sendable {
 public struct PackageSignatureVerifier: Sendable {
     public init() {}
 
+    /// 패키지 서명에 쓸 수 있는 키(ECDSA P-256)인지. 인증서 자체가 유효해도 이 조건을 못 맞추면 publish 가 거부되므로,
+    /// 로컬 진단(`signing doctor`)도 같은 함수를 쓴다.
+    public static func supportsSigningKey(_ certificate: Certificate) -> Bool { P256.Signing.PublicKey(certificate.publicKey) != nil }
+    public static let unsupportedKeyTitle = "ECDSA P-256 서명이 필요합니다"
+
     public func verify(format: String, signatureBytes: [UInt8], dataBytes: [UInt8], trustRoots: [TrustRoot],
                        statusOf: (String) throws -> SigningCertificateStatus,
                        validationTime: Date, expiryWarningInterval: TimeInterval) async throws -> PackageSignatureVerificationResult {
@@ -92,7 +97,7 @@ public struct PackageSignatureVerifier: Sendable {
             return .init(decision: .invalidSignature, signer: signer,
                          diagnostic: DiagnosticItem(severity: .error, title: "패키지 서명을 검증할 수 없습니다"), certificateDecision: nil)
         }
-        guard P256.Signing.PublicKey(certificate.publicKey) != nil else { return rejected(.invalidSignature, "ECDSA P-256 서명이 필요합니다") }
+        guard Self.supportsSigningKey(certificate) else { return rejected(.invalidSignature, Self.unsupportedKeyTitle) }
         let signer = try SigningCertificate(certificate: certificate, kind: .publisherSignature, statusOf: statusOf)
         let result = await CertificateVerifier().verify(signer, trustRoots: trustRoots, intermediates: certificates,
                                                         validationTime: validationTime, expiryWarningInterval: expiryWarningInterval)
