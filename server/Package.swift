@@ -101,7 +101,9 @@ let package = Package(
                 "RegistryCore",
                 "RegistryTestSupport",
                 .product(name: "FluentKit", package: "fluent-kit"),
-            ]
+            ],
+            // 스냅샷 파일은 테스트가 소스 위치에서 직접 읽는다(번들 리소스가 아니다).
+            exclude: ["Fixtures"]
         ),
         .testTarget(
             name: "RegistryAPITests",

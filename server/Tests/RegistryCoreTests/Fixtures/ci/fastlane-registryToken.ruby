@@ -1,0 +1,26 @@
+lane :swift_registry do
+  ENV["REGISTRY_URL"] = 'https://registry.example.com:8443/api'
+  ENV["REGISTRY_SCOPE"] = 'acme'
+  ENV["REGISTRY_TENANT"] = 'my-org'
+  ENV["PACKAGE_PATH"] = 'Packages/App'
+  ENV["SIGNING_CERTIFICATE_PATH"] = 'certs/signer.der'
+  ENV["SIGNING_KEY_PATH"] = 'certs/signer.key'
+  sh(<<~'SCRIPT', log: false)
+    set -eu
+    set +x
+    cd ..
+    cd "$PACKAGE_PATH"
+    trap 'rm -f "$HOME/.netrc"' EXIT
+    swift package-registry set --scope "$REGISTRY_SCOPE" "$REGISTRY_URL"
+    test -n "$SWIFTPM_REGISTRY_TOKEN"
+    umask 077
+    printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swiftregistry login --registry "$REGISTRY_URL" --token-stdin > /dev/null
+    test -f "$SIGNING_CERTIFICATE_PATH"
+    test -r "$SIGNING_CERTIFICATE_PATH"
+    test -f "$SIGNING_KEY_PATH"
+    test -r "$SIGNING_KEY_PATH"
+    swift package --netrc --enable-signature-validation --resolver-signing-entity-checking strict resolve
+    swiftregistry doctor
+    swiftregistry mirror check --deny-public-host
+  SCRIPT
+end
