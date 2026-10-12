@@ -7,6 +7,48 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-10-12
+
+`v0.10.0` 이후 `main`에 머지된 변경입니다. 패키지 서명과 인증서 거버넌스(Phase 9)를 담습니다. 근거는 머지된 PR의
+제목과 본문입니다.
+
+### Added
+- **서명 도메인과 검증기** (#368, #86): `SigningCertificate`·`TrustRoot`·`CertificateVerifier`. 폐기·차단, 유효기간,
+  코드 서명 용도, 신뢰 루트까지의 체인, 만료 임박을 판정합니다. 폐기·차단은 공개키 지문(`publicKeyFingerprint` —
+  키 비트열의 SHA-256)으로 조회합니다.
+- **인증서·신뢰 루트 관리 API** (#370, #87): `/api/orgs/{id}/signing/certificates`(등록·조회·상태 변경),
+  `/api/orgs/{id}/signing/trust-roots`(등록·조회·삭제). 쓰기는 owner 전용이고 조직당 인증서 200개·신뢰 루트 50개까지입니다.
+- **publish 의 서명 수용과 검증** (#371, #88): SE-0391 의 `cms-1.0.0` 서명(ECDSA P-256, SHA-256)을 받아 조직의 신뢰
+  루트로 검증하고 릴리스와 함께 저장합니다. 서명 상태는
+  `GET /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/signature` 로 조회합니다. 서명은 8 KiB 까지입니다.
+- **패키지별 허용 서명자 정책** (#372, #88): `GET`·`PUT`·`DELETE /api/orgs/{id}/packages/{scope}/{name}/signing-policy`.
+  서명 필수 여부(`requireSignature`), 허용 서명자(`allowedSigners` — 인증서 응답의 `publicKeyFingerprint`), 위반 시
+  `warn`(게시하고 감사에 기록) 또는 `reject`(403). 정책이 없는 패키지의 게시는 이전과 같습니다.
+- **CLI `swiftregistry signing doctor`·`trust install`** (#373, #89): `signing doctor` 는 인증서·체인을 서버와 같은
+  검증기로 진단합니다(`--intermediate`, `--trust-root`, `--trust-directory`, `--json`. 거부면 실패 종료, 만료 임박은 경고).
+  `trust install` 은 CA 인증서를 SwiftPM 신뢰 루트 디렉터리에 DER 로 설치합니다(`--directory`).
+- **대시보드 서명 화면** (#374, #90): `/dashboard/signing`(요약, 만료 경고, 패키지 서명 정책),
+  `/dashboard/signing/certificates`, `/dashboard/signing/trust-roots`, 릴리스 서명 상태. ko·en·ja.
+
+### Changed
+- **프로덕션의 MinIO·mc 이미지 출처** (#369): Docker Hub 의 `minio/minio`·`minio/mc` 가 사라져, 이 저장소의 GHCR
+  미러에서 받습니다. 고정한 다이제스트는 **상류와 다릅니다**(미러는 단일 플랫폼 매니페스트라 값이 달라집니다) —
+  같은 이미지임은 레이어 목록의 일치로 확인했습니다(`docker-compose.prod.yml` 의 주석). 배포할 때 MinIO 컨테이너가
+  다시 만들어집니다(데이터 볼륨은 그대로).
+- **발행할 수 있는 버전 문자열의 길이** (#371): 256자까지입니다(다운로드 응답 헤더의 크기를 묶기 위함).
+
+### Security
+- 서명 검증과 릴리스 저장 사이에 서명 키가 폐기·차단되거나 신뢰 루트가 바뀌면 저장하지 않습니다(409). 패키지 서명
+  정책은 저장 트랜잭션 안에서 **다시 평가**합니다 — 바뀐 정책이 그 게시를 거부하면 저장하지 않고(403), 여전히
+  허용하거나 `warn` 이면 저장합니다(정책이 바뀌었다는 사실만으로 중단하지는 않습니다). 저장 트랜잭션은 서명 관리의
+  쓰기와 같은 잠금으로 직렬화됩니다(#371, #372).
+- 서명 관리의 쓰기 경로는 권한을 확인한 뒤에 본문을 읽습니다 — 권한이 없으면 입력과 무관하게 404 입니다(#372).
+
+### Known limitations
+- registry attestation(레지스트리의 증명)은 아직 만들지 않습니다. 화면과 API 는 «제공되지 않음»으로 구분만 합니다.
+- `trust install` 은 로컬 파일만 받습니다(레지스트리에서 신뢰 루트를 가져오지 않습니다).
+- `signing doctor` 는 폐기·차단 상태와 플랫폼 기본 신뢰 루트를 보지 않습니다.
+
 ## [0.10.0] - 2026-10-12
 
 `v0.9.0` 이후 `main`에 머지된 변경입니다. JFrog Artifactory 연동(Phase 8)과 호스트 밖 백업·운영 런북을 담습니다.
@@ -363,7 +405,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/object-so/swiftregistry-io/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/object-so/swiftregistry-io/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/object-so/swiftregistry-io/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/object-so/swiftregistry-io/compare/v0.7.0...v0.8.0
