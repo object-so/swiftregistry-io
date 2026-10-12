@@ -107,6 +107,12 @@ final class CICommandTests: XCTestCase {
         }
         XCTAssertFalse(notes.joined().contains("attacker.example"))
         XCTAssertThrowsError(try CIGenerate.parse(["--platform", "travis", "--registry-url", "https://registry.example.com"]))
+        // 빈 출력 경로(설정되지 않은 변수)는 루트로 해석하지 않고 거부한다.
+        for empty in ["", " "] {
+            XCTAssertThrowsError(try CIGenerate.parse(["--platform", "jenkins", "--registry-url", "https://registry.example.com",
+                                                        "-o", empty]), "[\(empty)]")
+        }
+        XCTAssertThrowsError(try SafeWriter.write(Data(), root: "", relativePath: "Jenkinsfile", mode: 0o644, replacing: true))
         XCTAssertThrowsError(try CIGenerate.parse(["--platform", "jenkins", "--auth", "password", "--registry-url", "https://registry.example.com"]))
     }
 }

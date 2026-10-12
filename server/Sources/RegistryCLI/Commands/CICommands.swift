@@ -50,6 +50,13 @@ struct CIGenerate: ParsableCommand {
     @ArgumentParser.Flag(name: .customLong("force"), help: "이미 있는 파일을 덮어쓴다.")
     var force = false
 
+    func validate() throws {
+        // 빈 값은 «현재 디렉터리»도 «루트»도 아니다 — 설정되지 않은 변수(`-o "$OUT"`)가 파일 시스템 루트를 가리키게 두지 않는다.
+        if let output, output.trimmingCharacters(in: .whitespaces).isEmpty {
+            throw ValidationError("--output 에 빈 값이 왔습니다. 디렉터리를 지정하거나 옵션을 빼세요.")
+        }
+    }
+
     func run() throws {
         try execute(output: { print($0) }, note: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
     }
@@ -113,6 +120,8 @@ enum SafeWriter {
         while root.count > 1, root.hasSuffix("/") || root.hasSuffix("/.") {
             root.removeLast(root.hasSuffix("/.") ? 2 : 1)
         }
+        // 여기서 빈 문자열이 되는 것은 `/.` 같은 루트 표기를 정리한 경우뿐이다(빈 입력은 명령이 먼저 거부한다).
+        guard !root.isEmpty || rawRoot.hasPrefix("/") else { throw Failure(message: "출력 디렉터리가 비어 있습니다.") }
         if root.isEmpty { root = "/" }
         if create { _ = mkdir(root, 0o755) }
         // 출력 디렉터리 자체가 심볼릭 링크여도 따라가지 않는다(그 앞의 경로 요소는 사용자가 준 위치라 그대로 따른다).
