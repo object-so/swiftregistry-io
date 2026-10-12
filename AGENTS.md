@@ -485,9 +485,9 @@ skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift
 
 저장소는 `object-so/swiftregistry-io`에 있고, CI는 조직 수준 self-hosted 러너에서 돈다.
 
-- **CI(`ci.yml`)의 job은 기본적으로 `[self-hosted, Linux, X64, pr-ci]` 러너에서 돈다.** 예외가 셋 있고 아래 항목에
-  적혀 있다: 항상 호스팅 러너에서 도는 `changes`·`ci-success`, Dependabot PR의 모든 job, 그리고 작성자와 무관하게 의존성·이미지·워크플로 파일이 바뀐 실행의 의존성 실행
-  job은 `ubuntu-latest`에서 돈다( `runs-on:`은 둘을 고르는 식이며 고정 라벨로 되돌리지 않는다). `pr-ci` 라벨은
+- **CI(`ci.yml`)의 모든 job은 `[self-hosted, Linux, X64, pr-ci]` 러너에서 돈다**(Dependabot PR, 의존성이 바뀐
+  실행, `changes`·`ci-success` 포함. 2026-10-13 소유자 결정). 예외는 fork PR의 `ci-success` 하나다(가드 없이 도는
+  job이라 fork PR일 때만 `ubuntu-latest`로 보내 거기서 실패시킨다). `pr-ci` 라벨은
   프로덕션 호스트가 아닌 러너에만 붙인다. PR이 올린 코드와 의존성 코드가 프로덕션 호스트의 Docker
   데몬에 닿지 않게 하려는 것이다(2026-10-10 소유자 결정). `pr-ci`를 빼고 `[self-hosted, Linux, X64]`만
   쓰면 프로덕션 호스트에도 배정되므로 그렇게 고치지 않는다. 프로덕션 호스트에 `pr-ci` 라벨을 붙이지도 않는다.
@@ -499,16 +499,13 @@ skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift
 - 이 라벨에 맞는 러너는 여러 대이고 호스트 환경(CPU 세대, 설치된 패키지, root 권한)이 서로 다르다. 그래서
   **job이 호스트 환경에 기대지 않게 한다**: `server`는 `swift:6.1`, `lint`는 `python:3.12-slim`, `web`은
   Playwright 공식 이미지, `mcp`는 `node:20-slim`에서 돈다. 러너에 패키지를 설치해 문제를 풀지 않는다.
-- **fork PR은 실행하지 않고, Dependabot PR은 GitHub 호스팅 러너에서 실행한다**(#312). fork PR은 하위 job이
-  전부 skip되고 `ci-success`가 명시적으로 실패한다. Dependabot PR은 모든 job의 `runs-on:` 식이 PR 작성자를 보고
-  `ubuntu-latest`로 보낸다. 리뷰 전의 의존성 코드를 self-hosted 러너에서 돌리지 않는다 — **컨테이너 job도 격리
-  경계가 아니다**(작업 디렉터리의 `.git`, `_actions`, 도구 캐시를 러너와 공유하므로 이후의 호스트 job이 오염된
-  것을 실행할 수 있다). job을 추가할 때 같은 `runs-on:` 식을 쓰고, 이 식을 고정 라벨로 되돌리지 않는다.
-  **의존성 선언·잠금 파일, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**`가 바뀐 실행도
-  작성자와 무관하게 호스팅 러너로 간다**(`changes` job의 `deps` 필터). 그 판정을 내리는 `changes` job과 결과를 모으는
-  `ci-success` job은 **항상** `ubuntu-latest`에서 돈다(분류가 실패해 `deps`가 비어도 self-hosted로 떨어지지 않게
-  하려는 것이므로, 이 두 job을 식이나 self-hosted 라벨로 되돌리지 않는다).
-  의존성 선언 파일을 새 위치에 두면 그 필터에 더한다.
+- **fork PR은 실행하지 않고, Dependabot PR은 self-hosted 러너에서 실행한다.** fork PR은 하위 job이
+  전부 skip되고 `ci-success`가 명시적으로 실패한다. 2026-10-09~10에는 Dependabot PR, 의존성·이미지·워크플로
+  파일이 바뀐 실행, `changes`·`ci-success` job을 GitHub 호스팅 러너(`ubuntu-latest`)로 보냈으나(#312), 호스팅
+  러너 사용 시간(과금 대상)을 줄이려고 2026-10-13 소유자 결정으로 전부 self-hosted로 되돌렸다. **받아들인 위험**:
+  리뷰 전의 의존성 코드가 공유 러너에서 실행된다 — **컨테이너 job도 격리 경계가 아니다**(작업 디렉터리의
+  `.git`, `_actions`, 도구 캐시를 러너와 공유하므로 이후의 호스트 job이 오염된 것을 실행할 수 있다). 방어는
+  머지 게이트와 `pr-ci` 라벨이다. job을 추가할 때 같은 라벨을 쓰고 `ubuntu-latest`로 되돌리지 않는다.
 - 러너는 job 사이에 격리된 ephemeral 환경이 아니다. PR CI 러너들끼리는 여전히 그 위험을 공유한다(#311).
 - 이전 구성(2026-07-17~2026-10-09): 개인 장비에서 컨테이너로 띄운 저장소 전용 ARM64 러너.
   GitHub-hosted 러너가 계정 빌링 한도로 막혀(#293) 도입했고, 조직 이전과 함께 폐기했다.
