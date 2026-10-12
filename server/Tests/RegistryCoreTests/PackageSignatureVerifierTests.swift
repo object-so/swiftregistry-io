@@ -25,6 +25,20 @@ struct PackageSignatureVerifierTests {
         #expect(try await verify(chain, signature: chain.sign([1, 2, 3], detached: false)).decision == .invalidSignature)
     }
 
+    @Test("CMS 가 선언한 다이제스트가 SHA-256 이 아니면 거부한다 — 진단이 다이제스트를 가리킨다")
+    func rejectsNonSHA256Digests() async throws {
+        let chain = try PackageSignatureTestCertificates()
+        var signature = try chain.sign([1, 2, 3])
+        // SHA-256 의 OID(2.16.840.1.101.3.4.2.1)는 DER 로 06 09 60 86 48 01 65 03 04 02 01 이다. 처음 나오는 것이
+        // SignedData.digestAlgorithms 의 항목이다 — 마지막 바이트를 02(SHA-384)로 바꾼다.
+        let sha256: [UInt8] = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]
+        let start = try #require(signature.indices.first { signature[$0...].starts(with: sha256) })
+        signature[start + sha256.count - 1] = 0x02
+        let result = try await verify(chain, signature: signature)
+        #expect(result.decision == .invalidSignature)
+        #expect(result.diagnostic.title.contains("SHA-256"))
+    }
+
     @Test("키 단위 폐기·차단 상태를 적용한다", arguments: [SigningCertificateStatus.revoked, .blocked])
     func rejectsKeyStatus(status: SigningCertificateStatus) async throws {
         let chain = try PackageSignatureTestCertificates()

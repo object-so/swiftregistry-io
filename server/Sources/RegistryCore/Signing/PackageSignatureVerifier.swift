@@ -47,6 +47,18 @@ public struct PackageSignatureVerifier: Sendable {
             let signers = try children(signerSet)
             guard signers.count == 1 else { return rejected(.invalidSignature, "CMS 서명자는 한 명이어야 합니다") }
             let fields = try children(signers[0])
+            // `cms-1.0.0` 은 SHA-256 이다. 서명 알고리즘(ECDSA-SHA256)만 보면, 내용 다이제스트를 다른 알고리즘으로 선언한
+            // CMS 가 형식에 맞는 것으로 통과한다 — SignedData.digestAlgorithms 의 모든 항목과 SignerInfo.digestAlgorithm 이
+            // SHA-256 이어야 한다.
+            let sha256: ASN1ObjectIdentifier = [2, 16, 840, 1, 101, 3, 4, 2, 1]
+            func isSHA256(_ algorithmIdentifier: ASN1Node) throws -> Bool {
+                guard let oid = try children(algorithmIdentifier).first else { return false }
+                return try ASN1ObjectIdentifier(derEncoded: oid) == sha256
+            }
+            let declaredDigests = try children(signedData[1])
+            guard !declaredDigests.isEmpty, try declaredDigests.allSatisfy(isSHA256), fields.count > 2, try isSHA256(fields[2]) else {
+                return rejected(.invalidSignature, "SHA-256 다이제스트가 필요합니다")
+            }
             let algorithmIndex = fields.count > 3 && fields[3].identifier == ASN1Identifier(tagWithNumber: 0, tagClass: .contextSpecific) ? 4 : 3
             guard fields.count > algorithmIndex,
                   let algorithm = try children(fields[algorithmIndex]).first,
