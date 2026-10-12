@@ -54,6 +54,9 @@ public enum PublishStoreError: Error, Sendable, Equatable {
     case organizationRequired
     /// 이 스코프에 발행할 권한이 없다(다른 조직 소유) → 403.
     case scopeForbidden
+    /// 서명을 검증한 뒤 저장하기 전에 조직의 서명 정책(키 상태·신뢰 루트)이 바뀌었다 → 409. 다시 발행하면 새 정책으로
+    /// 검증한다.
+    case signingPolicyChanged
 }
 
 /// 검증·저장을 마친 발행을 **한 트랜잭션**으로 영속하는 추상화(find-or-create scope→package→release→
@@ -89,8 +92,11 @@ public struct PublishSignature: Sendable {
     public let archive: Data
     public let metadata: Data?
     public let signer: SigningCertificate
-    init(format: String, archive: Data, metadata: Data?, signer: SigningCertificate) {
+    /// 검증에 쓴 신뢰 루트의 지문 집합. 저장하는 트랜잭션이 «검증한 뒤로 정책이 바뀌지 않았는가»를 이것으로 다시 확인한다.
+    public let verifiedAgainstRoots: Set<String>
+    init(format: String, archive: Data, metadata: Data?, signer: SigningCertificate, verifiedAgainstRoots: Set<String>) {
         self.format = format; self.archive = archive; self.metadata = metadata; self.signer = signer
+        self.verifiedAgainstRoots = verifiedAgainstRoots
     }
 }
 

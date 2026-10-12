@@ -1,6 +1,7 @@
 import Fluent
 import Foundation
 import RegistryCore
+import SQLKit
 
 /// ``PublishStore``의 운영 구현(Fluent/Postgres). ``reserve(_:identity:)``는 부수효과 없는 **인가 + 중복**
 /// 사전 점검(put 이전), ``publish(_:)``는 **한 트랜잭션**으로 scope→package→release→artifact+manifests+audit를
@@ -115,6 +116,25 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             }
             let releaseID = try release.requireID()
             if let signature = input.signature {
+                // 🔴 서명은 이 트랜잭션 밖에서 검증됐다. 그 뒤에 owner 가 키를 폐기·차단하거나 신뢰 루트를 지웠을 수 있으므로
+                // 저장 직전에 다시 확인한다. 서명 관리의 쓰기는 조직의 owner 행을 `FOR UPDATE` 로 잠그므로, 같은 행을
+                // `FOR SHARE` 로 잡으면 그 쓰기와 직렬화된다(publish 끼리는 서로 막지 않는다). 바뀌었으면 저장하지 않고
+                // 409 로 돌려보낸다 — 다시 발행하면 새 정책으로 검증한다.
+                let organizationID = scope.$organization.id
+                if let sql = tx as? any SQLDatabase {
+                    try await sql.raw("""
+                        SELECT user_id FROM memberships
+                        WHERE organization_id = \(bind: organizationID) AND role = \(bind: MembershipRole.owner.rawValue)
+                        FOR SHARE
+                        """).run()
+                }
+                let statuses = try await SigningCertificateRecord.query(on: tx).filter(\.$organization.$id == organizationID)
+                    .filter(\.$publicKeyFingerprint == signature.signer.publicKeyFingerprint).all().map(\.status)
+                let roots = try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == organizationID).all()
+                guard SigningValidation.keyStatus(statuses) == .active,
+                      Set(roots.map(\.fingerprint)) == signature.verifiedAgainstRoots else {
+                    throw PublishStoreError.signingPolicyChanged
+                }
                 try await ReleaseSignatureRecord(releaseID: releaseID, format: signature.format,
                     archiveSignature: signature.archive, metadataSignature: signature.metadata, signer: signature.signer).create(on: tx)
             }

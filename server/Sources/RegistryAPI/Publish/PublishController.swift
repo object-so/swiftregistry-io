@@ -166,7 +166,8 @@ struct PublishController: RouteCollection {
                 throw RegistryAbort(.unprocessableEntity(detail: "소스 아카이브 서명과 메타데이터 서명의 서명자가 다릅니다.", instance: path))
             }
         }
-        return PublishSignature(format: formats[0], archive: Data(archiveSignature), metadata: metadataSignature.map { Data($0) }, signer: signer)
+        return PublishSignature(format: formats[0], archive: Data(archiveSignature), metadata: metadataSignature.map { Data($0) }, signer: signer,
+                                verifiedAgainstRoots: Set(material.trustRoots.map(\.fingerprint)))
     }
 
     // MARK: - Helpers
@@ -374,6 +375,8 @@ struct PublishController: RouteCollection {
             return .forbidden(detail: "토큰이 조직에 속해 있지 않아 새 패키지를 발행할 수 없습니다.", instance: instance)
         case .scopeForbidden:
             return .forbidden(detail: "이 스코프에 발행할 권한이 없습니다.", instance: instance)
+        case .signingPolicyChanged:
+            return .conflict(detail: "서명을 검증하는 동안 조직의 서명 정책이 바뀌었습니다. 다시 발행하세요.", instance: instance)
         }
     }
 }
