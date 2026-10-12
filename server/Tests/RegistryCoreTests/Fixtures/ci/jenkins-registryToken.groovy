@@ -1,0 +1,36 @@
+pipeline {
+    agent any
+    options { disableConcurrentBuilds() }
+    environment {
+        REGISTRY_URL = 'https://registry.example.com:8443/api'
+        REGISTRY_SCOPE = 'acme'
+        REGISTRY_TENANT = 'my-org'
+        PACKAGE_PATH = 'Packages/App'
+        SIGNING_CERTIFICATE_PATH = 'certs/signer.der'
+        SIGNING_KEY_PATH = 'certs/signer.key'
+    }
+    stages {
+        stage('Swift registry') {
+            when { branch 'main' }
+            steps {
+                withCredentials([string(credentialsId: 'SWIFTPM_REGISTRY_TOKEN', variable: 'SWIFTPM_REGISTRY_TOKEN')]) {
+                    sh '''#!/bin/sh
+                    set -eu
+                    set +x
+                    cd "$PACKAGE_PATH"
+                    trap 'rm -f "$HOME/.netrc"' EXIT
+                    swift package-registry set --scope "$REGISTRY_SCOPE" "$REGISTRY_URL"
+                    test -n "$SWIFTPM_REGISTRY_TOKEN"
+                    umask 077
+                    printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swiftregistry login --registry "$REGISTRY_URL" --token-stdin > /dev/null
+                    test -f "$SIGNING_CERTIFICATE_PATH" && test -r "$SIGNING_CERTIFICATE_PATH"
+                    test -f "$SIGNING_KEY_PATH" && test -r "$SIGNING_KEY_PATH"
+                    swift package --enable-signature-validation --resolver-signing-entity-checking strict resolve
+                    swiftregistry doctor
+                    swiftregistry mirror check --deny-public-host
+                    '''
+                }
+            }
+        }
+    }
+}

@@ -47,10 +47,35 @@ struct CISnippetGeneratorTests {
         #expect(throws: CISnippetError.self) { try input(tenant: "") }
     }
 
-    @Test(arguments: [CIPlatform.ghes, .jenkins, .gitLabCI, .bitrise, .fastlane, .xcodeCloud])
-    func unsupported(_ platform: CIPlatform) throws {
-        let request = try input(platform: platform)
-        #expect(throws: CISnippetError.notSupportedYet(platform)) { try CISnippetGenerator.generate(request) }
+    /// 플랫폼 × 인증 방식의 출력을 `Fixtures/ci/` 의 파일과 글자 단위로 대조한다. 의도한 변경이면
+    /// `UPDATE_CI_SNIPPET_FIXTURES=1` 로 다시 만든 뒤 diff 를 읽고 커밋한다.
+    @Test(arguments: CIPlatform.allCases, [CIAuthMode.registryToken, .netrcData])
+    func golden(_ platform: CIPlatform, _ auth: CIAuthMode) throws {
+        // 토큰 방식은 모든 선택 입력을 채우고, netrc 방식은 필수 입력만 둔다.
+        let request = auth == .registryToken
+            ? try CISnippetInput(platform: platform, authMode: auth, registryURL: "https://registry.example.com:8443/api",
+                                 scope: "acme", tenant: "my-org", packagePath: "Packages/App",
+                                 signing: CISigningOptions(certificatePath: "certs/signer.der", keyPath: "certs/signer.key",
+                                                           verificationEnabled: true))
+            : try CISnippetInput(platform: platform, authMode: auth, registryURL: "https://registry.example.com")
+        let snippet = try CISnippetGenerator.generate(request)
+        let name = "\(platform.rawValue)-\(auth.rawValue).\(snippet.format.rawValue)"
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/ci/\(name)")
+        if ProcessInfo.processInfo.environment["UPDATE_CI_SNIPPET_FIXTURES"] == "1" {
+            try FileManager.default.createDirectory(at: fixture.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try snippet.body.write(to: fixture, atomically: true, encoding: .utf8)
+        }
+        #expect(try String(contentsOf: fixture, encoding: .utf8) == snippet.body, "\(name)")
+
+        // 완료 기준의 세 요소: 시크릿 참조, 서명 경로, 공개 호스트 검사. 시크릿 값이 들어갈 자리는 없다.
+        let secret = auth == .registryToken ? "SWIFTPM_REGISTRY_TOKEN" : "SWIFTPM_NETRC_DATA"
+        #expect(snippet.body.contains(secret))
+        #expect(snippet.body.contains("swiftregistry mirror check --deny-public-host"))
+        if auth == .registryToken {
+            #expect(snippet.body.contains("certs/signer.der") && snippet.body.contains("certs/signer.key"))
+        }
+        #expect(!snippet.body.contains("--disable-signature-validation"))
+        #expect(!snippet.caveats.isEmpty)
     }
 
     @Test(arguments: [CIAuthMode.registryToken, .netrcData])

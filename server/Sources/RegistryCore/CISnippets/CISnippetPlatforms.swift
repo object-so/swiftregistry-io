@@ -1,0 +1,196 @@
+/// GitHub Actions 밖의 플랫폼. 모두 같은 셸 스크립트(``CISnippetGenerator/script(_:_:)``)를 플랫폼의 문법으로 감싼다 —
+/// 시크릿은 플랫폼의 저장소가 환경 변수로 넣어 주고, 사용자 값은 검증을 거쳐 변수로만 들어간다.
+extension CISnippetGenerator {
+    /// 플랫폼마다 다른 스크립트의 실행 조건.
+    struct ScriptOptions {
+        /// 스크립트가 저장소 루트가 아닌 곳에서 시작하는 플랫폼에서 먼저 옮겨 갈 위치(셸 표현식).
+        var startDirectory: String?
+        /// 레지스트리 설정을 사용자 수준에 쓴다(패키지 디렉터리가 아니라 Xcode 가 읽는 자리).
+        var globalConfiguration = false
+        /// 의존성 해석을 스크립트가 직접 한다. 플랫폼이 뒤에서 해석하면 끈다.
+        var resolves = true
+        /// 끝날 때 자격 증명을 지운다. 플랫폼이 뒤에서 자격 증명을 써야 하면 끈다.
+        var removesCredentials = true
+    }
+
+    /// 본문에 넣을 변수(이름, 값). 값은 입력 검증의 허용 목록을 통과한 문자만 가지므로 작은따옴표로 감싸면 된다.
+    static func variables(_ input: CISnippetInput) -> [(name: String, value: String)] {
+        var result = [(name: "REGISTRY_URL", value: input.registryURL)]
+        if let scope = input.scope { result.append(("REGISTRY_SCOPE", scope.value)) }
+        if let tenant = input.tenant { result.append(("REGISTRY_TENANT", tenant)) }
+        if input.authMode == .netrcData {
+            result.append(("REGISTRY_AUTH_HOST", SwiftPMRegistryAuth.authKey(fromRegistry: input.registryURL)))
+        }
+        if let packagePath = input.packagePath { result.append(("PACKAGE_PATH", packagePath)) }
+        if let certificate = input.signing.certificatePath, let key = input.signing.keyPath {
+            result.append(("SIGNING_CERTIFICATE_PATH", certificate))
+            result.append(("SIGNING_KEY_PATH", key))
+        }
+        return result
+    }
+
+    static func secretName(_ input: CISnippetInput) -> String {
+        input.authMode == .registryToken ? registryTokenSecret : netrcDataSecret
+    }
+
+    /// POSIX sh 스크립트의 줄들. 사용자 값과 시크릿은 변수 참조로만 나타난다.
+    static func script(_ input: CISnippetInput, _ options: ScriptOptions = ScriptOptions()) -> [String] {
+        var lines = ["set -eu", "set +x"]
+        if let start = options.startDirectory { lines.append("cd \(start)") }
+        if input.packagePath != nil { lines.append("cd \"$PACKAGE_PATH\"") }
+        var leftovers: [String] = []
+        if options.removesCredentials { leftovers.append("\"$HOME/.netrc\"") }
+        if input.authMode == .netrcData { leftovers.append("\"${netrc_file:-}\"") }
+        if !leftovers.isEmpty { lines.append("trap 'rm -f \(leftovers.joined(separator: " "))' EXIT") }
+
+        let scope = input.scope == nil ? "" : "--scope \"$REGISTRY_SCOPE\" "
+        let global = options.globalConfiguration ? "--global " : ""
+        lines.append("swift package-registry set \(global)\(scope)\"$REGISTRY_URL\"")
+
+        lines.append("test -n \"$\(secretName(input))\"")
+        lines.append("umask 077")
+        switch input.authMode {
+        case .registryToken:
+            lines.append(
+                "printf '%s' \"$SWIFTPM_REGISTRY_TOKEN\" | swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin > /dev/null")
+        case .netrcData:
+            lines += [
+                "netrc_file=$(mktemp)",
+                "printf '%s\\n' \"$SWIFTPM_NETRC_DATA\" > \"$netrc_file\"",
+                "chmod 600 \"$netrc_file\"",
+                "mv -f \"$netrc_file\" \"$HOME/.netrc\"",
+                "config=\"$HOME/.swiftpm/configuration/registries.json\"",
+                "mkdir -p \"$(dirname \"$config\")\"",
+                "test -f \"$config\" || printf '%s\\n' '{\"authentication\":{},\"registries\":{},\"version\":1}' > \"$config\"",
+                "jq --arg host \"$REGISTRY_AUTH_HOST\" '.authentication[$host] = {\"type\": \"token\"}' \"$config\" > \"$config.tmp\"",
+                "mv -f \"$config.tmp\" \"$config\"",
+            ]
+        }
+        if input.signing.certificatePath != nil {
+            lines += [
+                "test -f \"$SIGNING_CERTIFICATE_PATH\" && test -r \"$SIGNING_CERTIFICATE_PATH\"",
+                "test -f \"$SIGNING_KEY_PATH\" && test -r \"$SIGNING_KEY_PATH\"",
+            ]
+        }
+        if options.resolves { lines.append(resolveCommand(input)) }
+        lines += ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
+        return lines
+    }
+
+    private static func indented(_ lines: [String], _ width: Int) -> String {
+        let pad = String(repeating: " ", count: width)
+        return lines.map { pad + $0 }.joined(separator: "\n")
+    }
+
+    static func jenkins(_ input: CISnippetInput) -> CISnippet {
+        let environment = variables(input).map { "\($0.name) = '\($0.value)'" }
+        // Groovy 의 ''' 문자열은 `$` 를 보간하지 않지만 역슬래시는 해석하므로 두 번 쓴다.
+        let body = script(input).map { $0.replacingOccurrences(of: "\\", with: "\\\\") }
+        let secret = secretName(input)
+        let text = """
+        pipeline {
+            agent any
+            options { disableConcurrentBuilds() }
+            environment {
+        \(indented(environment, 8))
+            }
+            stages {
+                stage('Swift registry') {
+                    when { branch 'main' }
+                    steps {
+                        withCredentials([string(credentialsId: '\(secret)', variable: '\(secret)')]) {
+                            sh '''#!/bin/sh
+        \(indented(body, 20))
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+        """ + "\n"
+        return CISnippet(fileName: "Jenkinsfile", format: .groovy, body: text, caveats: caveats(input, platform: [
+            "시크릿은 Jenkins Credentials 의 Secret text 로 등록하세요(ID 는 \(secret)). 폴더·파이프라인 범위로 좁히세요.",
+            "`when { branch 'main' }` 은 멀티브랜치 파이프라인에서 동작합니다. 신뢰하지 않는 브랜치·풀 리퀘스트의 Jenkinsfile 이 이 자격 증명을 쓰지 못하게 하세요.",
+        ]))
+    }
+
+    static func gitLabCI(_ input: CISnippetInput) -> CISnippet {
+        let environment = variables(input).map { "\($0.name): '\($0.value)'" }
+        let text = """
+        swift-registry:
+          rules:
+            - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+          variables:
+        \(indented(environment, 4))
+          script:
+            - |
+        \(indented(script(input), 6))
+        """ + "\n"
+        let secret = secretName(input)
+        return CISnippet(fileName: ".gitlab-ci.yml", format: .yaml, body: text, caveats: caveats(input, platform: [
+            "\(secret) 는 CI/CD 변수로 등록하고 Protected 와 Masked 를 켜세요. Protected 변수는 보호된 브랜치의 파이프라인에만 전달됩니다.",
+            "Swift 도구 체인이 있는 이미지나 러너를 `image:`·`tags:` 로 지정하세요.",
+        ]))
+    }
+
+    static func bitrise(_ input: CISnippetInput) -> CISnippet {
+        let environment = variables(input).map { "- \($0.name): '\($0.value)'" }
+        let text = """
+        format_version: "13"
+        default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+        app:
+          envs:
+        \(indented(environment, 4))
+        workflows:
+          swift-registry:
+            steps:
+              - git-clone@8: {}
+              - script@1:
+                  title: Swift registry
+                  inputs:
+                    - content: |
+                        #!/bin/sh
+        \(indented(script(input), 16))
+        """ + "\n"
+        let secret = secretName(input)
+        return CISnippet(fileName: "bitrise.yml", format: .yaml, body: text, caveats: caveats(input, platform: [
+            "\(secret) 는 Bitrise 의 Secrets 에 등록하고 «Expose for Pull Requests» 를 끄세요.",
+            "이 워크플로를 신뢰하는 브랜치의 트리거에만 연결하세요(트리거 맵은 생성하지 않습니다).",
+        ]))
+    }
+
+    static func fastlane(_ input: CISnippetInput) -> CISnippet {
+        let environment = variables(input).map { "ENV[\"\($0.name)\"] = '\($0.value)'" }
+        // fastlane 의 sh 는 fastlane 디렉터리에서 돈다. 작은따옴표 heredoc 은 보간도 이스케이프도 하지 않는다.
+        let body = script(input, ScriptOptions(startDirectory: ".."))
+        let text = """
+        lane :swift_registry do
+        \(indented(environment, 2))
+          sh(<<~'SCRIPT', log: false)
+        \(indented(body, 4))
+          SCRIPT
+        end
+        """ + "\n"
+        let secret = secretName(input)
+        return CISnippet(fileName: "fastlane/Fastfile", format: .ruby, body: text, caveats: caveats(input, platform: [
+            "\(secret) 는 이 lane 을 부르는 CI 의 시크릿 저장소에서 환경 변수로 넣으세요. Fastfile 이나 `.env` 파일에 적지 마세요.",
+            "이 lane 을 신뢰하지 않는 브랜치·풀 리퀘스트의 빌드에서 부르지 마세요.",
+        ]))
+    }
+
+    static func xcodeCloud(_ input: CISnippetInput) -> CISnippet {
+        let assignments = variables(input).flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
+        // Xcode Cloud 는 이 스크립트 뒤에 스스로 의존성을 해석한다. 그래서 설정은 사용자 수준에 쓰고, 해석은 하지 않으며,
+        // 자격 증명을 지우지 않는다(빌드 환경은 빌드마다 새로 만들어진다).
+        let body = script(input, ScriptOptions(startDirectory: "\"$CI_PRIMARY_REPOSITORY_PATH\"", globalConfiguration: true,
+                                               resolves: false, removesCredentials: false))
+        let text = (["#!/bin/sh"] + assignments + body).joined(separator: "\n") + "\n"
+        let secret = secretName(input)
+        return CISnippet(fileName: "ci_scripts/ci_post_clone.sh", format: .sh, body: text, caveats: caveats(input, platform: [
+            "\(secret) 는 Xcode Cloud 워크플로의 환경 변수로 등록하고 Secret 으로 표시하세요.",
+            "스크립트에 실행 권한을 주세요(`chmod +x ci_scripts/ci_post_clone.sh`). swiftregistry CLI 는 Xcode Cloud 에 없으므로 이 스크립트보다 먼저 설치하거나 저장소에 포함하세요.",
+            "의존성 해석은 이 스크립트 뒤에 Xcode Cloud 가 합니다. 공개 호스트 검사는 저장소에 커밋된 Package.resolved 를 진단합니다.",
+            "풀 리퀘스트 빌드에서 시크릿을 쓰지 않게 워크플로의 시작 조건을 신뢰하는 브랜치로 제한하세요.",
+        ], removesCredentials: false))
+    }
+}

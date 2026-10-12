@@ -1,0 +1,55 @@
+name: Swift registry
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    environment: swift-registry
+    defaults:
+      run:
+        working-directory: 'Packages/App'
+    env:
+      REGISTRY_URL: 'https://registry.example.com:8443/api'
+      REGISTRY_SCOPE: 'acme'
+      REGISTRY_TENANT: 'my-org'
+      SIGNING_CERTIFICATE_PATH: 'certs/signer.der'
+      SIGNING_KEY_PATH: 'certs/signer.key'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Configure registry
+        shell: bash
+        run: |
+          swift package-registry set --scope "$REGISTRY_SCOPE" "$REGISTRY_URL"
+      - name: Authenticate registry
+        shell: bash
+        env:
+          SWIFTPM_REGISTRY_TOKEN: ${{ secrets.SWIFTPM_REGISTRY_TOKEN }}
+        run: |
+          set +x
+          test -n "$SWIFTPM_REGISTRY_TOKEN"
+          umask 077
+          printf '%s' "$SWIFTPM_REGISTRY_TOKEN" | swiftregistry login --registry "$REGISTRY_URL" --token-stdin > /dev/null
+      - name: Check signing files
+        shell: bash
+        run: |
+          test -f "$SIGNING_CERTIFICATE_PATH" && test -r "$SIGNING_CERTIFICATE_PATH"
+          test -f "$SIGNING_KEY_PATH" && test -r "$SIGNING_KEY_PATH"
+      - name: Resolve with signing verification options
+        shell: bash
+        run: |
+          swift package --enable-signature-validation --resolver-signing-entity-checking strict resolve
+      - name: Check registry configuration
+        shell: bash
+        run: swiftregistry doctor
+      - name: Check public host leakage
+        shell: bash
+        run: swiftregistry mirror check --deny-public-host
+      - name: Remove registry credentials
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.netrc"
