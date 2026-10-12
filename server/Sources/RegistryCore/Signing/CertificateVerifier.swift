@@ -24,7 +24,7 @@ public struct CertificateVerificationResult: Equatable, Sendable {
 /// `RFC5280Policy` 는 extendedKeyUsage 를 «처리하는 확장»으로 선언하지 않는다. 그래서 이 확장이 critical 인 인증서(실제
 /// 코드 서명 인증서의 일반적인 형태)는 «처리되지 않은 critical 확장»으로 체인 검증에서 거부된다. keyUsage 는 선언만 하고
 /// 값을 보지 않는다(라이브러리의 주석). 이 정책이 두 확장을 처리한다고 선언하고, 선언한 만큼 체인 전체에서 실제로 확인한다.
-private struct CodeSigningChainPolicy: VerifierPolicy {
+struct CodeSigningChainPolicy: VerifierPolicy {
     let verifyingCriticalExtensions: [ASN1ObjectIdentifier] = [.X509ExtensionID.keyUsage, .X509ExtensionID.extendedKeyUsage]
 
     mutating func chainMeetsPolicyRequirements(chain: UnverifiedCertificateChain) async -> PolicyEvaluationResult {

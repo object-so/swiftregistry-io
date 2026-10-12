@@ -255,6 +255,11 @@ struct PackageController: RouteCollection {
         // stale 200이 yank를 우회하는 창을 제한한다(메타데이터/매니페스트와 동일; ETag로 향후 조건부 재검증).
         response.headers.replaceOrAdd(name: .eTag, value: "\"\(descriptor.checksum)\"")
         response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=60")
+        if let signing = descriptor.signing {
+            // 부분 응답에서도 서명은 전체 아카이브에 대한 분리 서명이다.
+            response.headers.replaceOrAdd(name: "X-Swift-Package-Signature-Format", value: signing.signatureFormat)
+            response.headers.replaceOrAdd(name: "X-Swift-Package-Signature", value: signing.signatureBase64Encoded)
+        }
 
         if let range {
             // 206: Content-Range + 부분 길이. Digest는 전체 리소스 헤더라 부분 응답에선 생략.

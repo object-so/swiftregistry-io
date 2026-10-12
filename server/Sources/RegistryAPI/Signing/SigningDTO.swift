@@ -106,13 +106,17 @@ struct ReleaseSignatureResponse: Content, Sendable {
     struct Signature: Content, Sendable {
         let present: Bool
         let format: String?
+        var signerFingerprint: String? = nil
+        var signerPublicKeyFingerprint: String? = nil
+        var signerSubject: String? = nil
     }
-    // 서명 수용은 후속 작업. 현재 publish 는 서명을 저장하지 않는다.
+    // 레지스트리 증명은 별도로 제공하지 않는다.
     let publisherSignature: Signature
     let registryAttestation: Signature
 
-    init() {
-        publisherSignature = Signature(present: false, format: nil)
+    init(_ record: ReleaseSignatureRecord? = nil) {
+        publisherSignature = Signature(present: record != nil, format: record?.format, signerFingerprint: record?.signerFingerprint,
+                                       signerPublicKeyFingerprint: record?.signerPublicKeyFingerprint, signerSubject: record?.signerSubject)
         registryAttestation = Signature(present: false, format: nil)
     }
 }

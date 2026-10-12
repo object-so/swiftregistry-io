@@ -94,8 +94,16 @@ public struct ReleaseDetail: Sendable, Equatable {
     }
 }
 
-/// `resources[]` 항목. Artifact(kind/checksum/byteSize)에서 매핑.
-/// 서명(`signing`)은 Phase 2에 부재하여 의도적으로 생략한다 — PR6에서 옵션 필드를 추가해 채운다.
+/// SE-0391 리소스 서명의 전송 표현.
+public struct ResourceSigning: Encodable, Sendable, Equatable {
+    public let signatureBase64Encoded: String
+    public let signatureFormat: String
+    public init(signatureBase64Encoded: String, signatureFormat: String) {
+        self.signatureBase64Encoded = signatureBase64Encoded; self.signatureFormat = signatureFormat
+    }
+}
+
+/// `resources[]` 항목. 서명된 릴리스만 `signing`을 제공한다.
 public struct ReleaseResource: Sendable, Equatable {
     /// 예: "source-archive".
     public let name: String
@@ -106,11 +114,14 @@ public struct ReleaseResource: Sendable, Equatable {
     /// `int64` 컬럼이므로 이식성 위해 Int64.
     public let byteSize: Int64
 
-    public init(name: String, type: String, checksum: String, byteSize: Int64) {
+    public let signing: ResourceSigning?
+
+    public init(name: String, type: String, checksum: String, byteSize: Int64, signing: ResourceSigning? = nil) {
         self.name = name
         self.type = type
         self.checksum = checksum
         self.byteSize = byteSize
+        self.signing = signing
     }
 }
 
@@ -227,10 +238,13 @@ public struct SourceArchiveDescriptor: Sendable, Equatable {
     /// 아카이브 전체 바이트 수(Content-Length on 200).
     public let byteSize: Int64
 
-    public init(storageKey: String, checksum: String, byteSize: Int64) {
+    public let signing: ResourceSigning?
+
+    public init(storageKey: String, checksum: String, byteSize: Int64, signing: ResourceSigning? = nil) {
         self.storageKey = storageKey
         self.checksum = checksum
         self.byteSize = byteSize
+        self.signing = signing
     }
 
     /// `Digest: sha-256=<base64>`의 base64 부분(저장 hex 디코드, 재해시 없음). nil이면 라우트가 Digest 생략.

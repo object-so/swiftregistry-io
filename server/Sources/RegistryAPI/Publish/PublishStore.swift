@@ -1,3 +1,4 @@
+import Foundation
 import RegistryCore
 
 /// 발행 좌표 — 라우트 경로 `{scope}/{name}/{version}`를 검증한 값 타입(정규형).
@@ -29,10 +30,11 @@ public struct PublishInput: Sendable {
     /// **신규** 패키지 생성 시 공개 범위(`X-Swift-Registry-Visibility` 헤더에서 해석). 기존 패키지에 새 버전을
     /// 발행할 때는 영속 계층이 이 값을 무시하고 기존 패키지의 visibility를 보존한다. 기본 ``.private``(fail-safe).
     public let visibility: PackageVisibility
+    public let signature: PublishSignature?
 
     public init(coordinates: PublishCoordinates, identity: PublishIdentity, checksum: String,
                 byteSize: Int, storageKey: String, manifests: ExtractedPackage,
-                visibility: PackageVisibility = .private) {
+                visibility: PackageVisibility = .private, signature: PublishSignature? = nil) {
         self.coordinates = coordinates
         self.identity = identity
         self.checksum = checksum
@@ -40,6 +42,7 @@ public struct PublishInput: Sendable {
         self.storageKey = storageKey
         self.manifests = manifests
         self.visibility = visibility
+        self.signature = signature
     }
 }
 
@@ -51,6 +54,9 @@ public enum PublishStoreError: Error, Sendable, Equatable {
     case organizationRequired
     /// 이 스코프에 발행할 권한이 없다(다른 조직 소유) → 403.
     case scopeForbidden
+    /// 서명을 검증한 뒤 저장하기 전에 조직의 서명 정책(키 상태·신뢰 루트)이 바뀌었다 → 409. 다시 발행하면 새 정책으로
+    /// 검증한다.
+    case signingPolicyChanged
 }
 
 /// 검증·저장을 마친 발행을 **한 트랜잭션**으로 영속하는 추상화(find-or-create scope→package→release→
@@ -66,5 +72,38 @@ public protocol PublishStore: Sendable {
     /// 재검사한다(경쟁 조건 대비).
     func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws
 
+    func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial
+
     func publish(_ input: PublishInput) async throws
+}
+
+/// 서명 검증 재료는 인가된 조직에서만 조회한다.
+public struct PublishSigningMaterial: Sendable {
+    public let trustRoots: [TrustRoot]
+    public let keyStatuses: [String: SigningCertificateStatus]
+    public init(trustRoots: [TrustRoot], keyStatuses: [String: SigningCertificateStatus]) {
+        self.trustRoots = trustRoots; self.keyStatuses = keyStatuses
+    }
+}
+
+/// 검증된 서명만 발행 입력에 담는다.
+public struct PublishSignature: Sendable {
+    public let format: String
+    public let archive: Data
+    public let metadata: Data?
+    public let signer: SigningCertificate
+    /// 검증에 쓴 신뢰 루트의 지문 집합. 저장하는 트랜잭션이 «검증한 뒤로 정책이 바뀌지 않았는가»를 이것으로 다시 확인한다.
+    public let verifiedAgainstRoots: Set<String>
+    init(format: String, archive: Data, metadata: Data?, signer: SigningCertificate, verifiedAgainstRoots: Set<String>) {
+        self.format = format; self.archive = archive; self.metadata = metadata; self.signer = signer
+        self.verifiedAgainstRoots = verifiedAgainstRoots
+    }
+}
+
+extension PublishStore {
+    /// 미서명 전용 스토어도 기존 발행을 유지한다. 서명을 받으면 빈 신뢰 루트로 안전하게 거부한다.
+    public func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial {
+        try await reserve(coordinates, identity: identity)
+        return PublishSigningMaterial(trustRoots: [], keyStatuses: [:])
+    }
 }

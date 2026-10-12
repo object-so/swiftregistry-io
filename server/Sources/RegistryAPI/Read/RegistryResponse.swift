@@ -144,15 +144,18 @@ struct IdentifiersBody: Encodable {
 }
 
 /// `resources[]` 항목(SE-0292: name/type/checksum). `byteSize`는 §4.2 본문 필드가 아니므로 제외하고,
-/// 서명(`signing`)은 Phase 2에 생략한다.
+/// 서명된 리소스에는 SE-0391 `signing` 객체를 포함한다.
 struct ReleaseResourceBody: Encodable {
     let name: String
     let type: String
     let checksum: String
 
+    let signing: ResourceSigning?
+
     init(_ resource: ReleaseResource) {
         self.name = resource.name
         self.type = resource.type
         self.checksum = resource.checksum
+        self.signing = resource.signing
     }
 }

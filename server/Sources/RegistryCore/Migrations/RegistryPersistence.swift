@@ -34,6 +34,7 @@ public enum RegistryPersistence {
             CreateJFrogIntegration(),
             CreateSigningCertificate(),
             CreateSigningTrustRoot(),
+            CreateReleaseSignature(),
         ]
     }
 }

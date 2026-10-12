@@ -13,9 +13,11 @@ struct PublishController: RouteCollection {
     /// 아카이브 검증 한도(`PUBLISH_MAX_*` 환경변수로 구성, 미설정 시 기본값). HTTP 본문 수집 상한과 구조
     /// 검증(파일 수·비압축 크기·압축비)에 함께 쓰인다.
     let limits: ArchiveLimits
+    let signingValidation: SigningValidation
 
-    init(limits: ArchiveLimits = .resolved { Environment.get($0) }) {
+    init(limits: ArchiveLimits = .resolved { Environment.get($0) }, signingValidation: SigningValidation = .init()) {
         self.limits = limits
+        self.signingValidation = signingValidation
     }
 
     func boot(routes: any RoutesBuilder) throws {
@@ -25,7 +27,9 @@ struct PublishController: RouteCollection {
         routes.grouped(PublishAuditMiddleware())
             .grouped(AuthGuard(require: .packagePublish))
             .on(.PUT, ":scope", ":name", ":version",
-                body: .collect(maxSize: ByteCount(integerLiteral: limits.maxArchiveBytes)), use: publish)
+                // 본문 상한 = 아카이브 상한 + 멀티파트의 나머지(서명 두 개·메타데이터·경계·헤더)의 여유. 여유가 없으면 상한에
+                // 가까운 아카이브는 미서명으로만 publish 할 수 있다. 아카이브 자체의 상한은 디코드한 뒤 ArchiveValidator 가 본다.
+                body: .collect(maxSize: ByteCount(integerLiteral: Self.collectedBodyLimit(maxArchiveBytes: limits.maxArchiveBytes))), use: publish)
     }
 
     func publish(_ req: Request) async throws -> Response {
@@ -52,7 +56,10 @@ struct PublishController: RouteCollection {
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
-        let archiveBytes = try Self.sourceArchiveBytes(req)
+        let parts = try Self.multipartParts(req)
+        let archiveBytes = try Self.partBytes(parts, name: "source-archive", path: path, required: true)!
+        let signature = try await verifySignature(req, parts: parts, archive: archiveBytes, coordinates: coordinates,
+                                                  identity: identity, store: publishStore)
 
         // 구조 검증(무압축해제) + 매니페스트 추출 — deflate는 실 zlib으로 inflate-verify한다.
         let validated: ValidatedArchive
@@ -98,7 +105,8 @@ struct PublishController: RouteCollection {
                 storageKey: storageKey,
                 manifests: manifests,
                 // 신규 패키지의 공개 범위(기존 패키지 재발행 시 영속 계층이 무시). 미지정/미지의 값 → private(fail-safe).
-                visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility"))
+                visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility")),
+                signature: signature
             ))
         } catch let error as PublishStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -119,6 +127,47 @@ struct PublishController: RouteCollection {
         let response = Response(status: .created)
         response.headers.replaceOrAdd(name: .location, value: location)
         return response
+    }
+
+    private func verifySignature(_ req: Request, parts: [(headers: [(String, String)], body: ByteBuffer)], archive: [UInt8],
+                                 coordinates: PublishCoordinates, identity: PublishIdentity, store: any PublishStore) async throws -> PublishSignature? {
+        let path = req.url.path
+        let formats = req.headers["X-Swift-Package-Signature-Format"]
+        let archiveSignature = try Self.partBytes(parts, name: "source-archive-signature", path: path, limit: Self.maxSignatureBytes)
+        let metadataSignature = try Self.partBytes(parts, name: "metadata-signature", path: path, limit: Self.maxSignatureBytes)
+        guard !formats.isEmpty || archiveSignature != nil || metadataSignature != nil else { return nil }
+        req.storage[PublishSignatureAuditKey.self] = "signature=invalid"
+        guard formats.count == 1, formats[0] == "cms-1.0.0", let archiveSignature, !archiveSignature.isEmpty else {
+            throw RegistryAbort(.unprocessableEntity(detail: "서명 형식 헤더와 소스 아카이브 서명이 함께 필요합니다(cms-1.0.0).", instance: path))
+        }
+        let material: PublishSigningMaterial
+        do { material = try await store.signingMaterial(coordinates, identity: identity) }
+        catch let error as PublishStoreError { throw RegistryAbort(Self.problem(for: error, instance: path)) }
+        let time = signingValidation.now()
+        func verify(_ bytes: [UInt8], data: [UInt8]) async throws -> SigningCertificate {
+            let result = try await PackageSignatureVerifier().verify(format: formats[0], signatureBytes: bytes, dataBytes: data,
+                trustRoots: material.trustRoots, statusOf: { material.keyStatuses[$0] ?? .active },
+                validationTime: time, expiryWarningInterval: signingValidation.expiryWarningInterval)
+            req.storage[PublishSignatureAuditKey.self] = "signature=\(result.decision.rawValue)" + (result.signer.map { ";signer=\($0.fingerprint)" } ?? "")
+            guard result.isAccepted, let signer = result.signer else {
+                throw RegistryAbort(.unprocessableEntity(detail: result.diagnostic.title, instance: path))
+            }
+            return signer
+        }
+        let signer = try await verify(archiveSignature, data: archive)
+        if let metadataSignature {
+            guard !metadataSignature.isEmpty, let metadata = try Self.partBytes(parts, name: "metadata", path: path) else {
+                throw RegistryAbort(.unprocessableEntity(detail: "메타데이터 서명에는 메타데이터 파트가 필요합니다.", instance: path))
+            }
+            // 두 서명은 **같은 인증서**의 것이어야 한다. 저장하는 서명자 정보(지문·subject)는 하나이므로, 같은 키로 다시
+            // 발급받은 다른 인증서의 메타데이터 서명을 받아도 그 서명이 아카이브 쪽 인증서의 것으로 기록된다.
+            guard try await verify(metadataSignature, data: metadata).fingerprint == signer.fingerprint else {
+                req.storage[PublishSignatureAuditKey.self] = "signature=signerMismatch;signer=\(signer.fingerprint)"
+                throw RegistryAbort(.unprocessableEntity(detail: "소스 아카이브 서명과 메타데이터 서명의 서명자가 다릅니다.", instance: path))
+            }
+        }
+        return PublishSignature(format: formats[0], archive: Data(archiveSignature), metadata: metadataSignature.map { Data($0) }, signer: signer,
+                                verifiedAgainstRoots: Set(material.trustRoots.map(\.fingerprint)))
     }
 
     // MARK: - Helpers
@@ -148,6 +197,12 @@ struct PublishController: RouteCollection {
             throw RegistryAbort(.badRequest(detail: error.description, instance: req.url.path))
         } catch let error as SemanticVersionError {
             throw RegistryAbort(.badRequest(detail: error.description, instance: req.url.path))
+        }
+        // 버전 문자열의 길이 상한. SemVer 문법에는 길이 제한이 없지만, 버전은 다운로드 응답의 `Content-Disposition`
+        // 파일 이름에 그대로 들어간다 — 서명 헤더와 합쳐 HTTP/2 헤더 목록 한도를 넘는 릴리스를 받지 않는다
+        // (``maxSignatureBytes`` 의 예산). scope·이름에는 이미 상한이 있다(39·100).
+        guard rawVersion.utf8.count <= Self.maxVersionLength else {
+            throw RegistryAbort(.badRequest(detail: "버전 문자열이 너무 깁니다(최대 \(Self.maxVersionLength)바이트).", instance: req.url.path))
         }
         // 🔴 **예약 스코프는 여기서 막는다 — 오브젝트 스토어 쓰기보다 앞이다.**
         // 라우터는 대소문자를 구분하므로 `PUT /API/pkg/1.0.0` 은 정적 `/api` 분기를 타지 않고
@@ -179,7 +234,7 @@ struct PublishController: RouteCollection {
     /// 디코딩과 달리 **filename 메타데이터를 요구하지 않으며**(SE-0391 예시는 filename을 생략한다),
     /// `Content-Transfer-Encoding: base64`(SE-0391 예시가 사용)면 디코드한다. 비-multipart → 415,
     /// `source-archive` 파트 부재 → 422, 지원하지 않는 CTE → 422.
-    static func sourceArchiveBytes(_ req: Request) throws -> [UInt8] {
+    private static func multipartParts(_ req: Request) throws -> [(headers: [(String, String)], body: ByteBuffer)] {
         let path = req.url.path
         guard let contentType = req.headers.contentType,
               contentType.type == "multipart", contentType.subType == "form-data",
@@ -203,14 +258,40 @@ struct PublishController: RouteCollection {
             throw RegistryAbort(.unprocessableEntity(detail: "multipart 본문을 파싱할 수 없습니다.", instance: path))
         }
 
-        guard let part = accumulator.parts.first(where: { Self.partName($0.headers) == "source-archive" }) else {
-            throw RegistryAbort(.unprocessableEntity(
-                detail: "multipart/form-data 본문에 'source-archive' 파트가 필요합니다.", instance: path))
+        return accumulator.parts
+    }
+
+    static func sourceArchiveBytes(_ req: Request) throws -> [UInt8] {
+        try partBytes(multipartParts(req), name: "source-archive", path: req.url.path, required: true)!
+    }
+
+    private static func partBytes(_ parts: [(headers: [(String, String)], body: ByteBuffer)], name: String,
+                                  path: String, required: Bool = false, limit: Int? = nil) throws -> [UInt8]? {
+        let matches = parts.filter { partName($0.headers) == name }
+        guard name == "source-archive" || matches.count <= 1 else { throw RegistryAbort(.unprocessableEntity(detail: "multipart 파트가 중복되었습니다.", instance: path)) }
+        guard let part = matches.first else {
+            if required { throw RegistryAbort(.unprocessableEntity(detail: "multipart/form-data 본문에 '\(name)' 파트가 필요합니다.", instance: path)) }
+            return nil
         }
+        // 인코딩된 크기의 사전 검사. 가장 크게 불어나는 인코딩은 quoted-printable(바이트마다 `=XX` 3배 + 76자마다
+        // 소프트 줄바꿈)이므로 4배까지 받는다. 디코드한 크기의 상한은 아래에서 따로 본다.
+        if let limit, part.body.readableBytes > limit * 4 {
+            throw RegistryAbort(.payloadTooLarge(detail: "서명 파트의 크기 상한을 초과했습니다.", instance: path))
+        }
+        let bytes = try decodePart(part, name: name, path: path)
+        if let limit, bytes.count > limit {
+            throw RegistryAbort(.payloadTooLarge(detail: "서명 파트의 크기 상한을 초과했습니다.", instance: path))
+        }
+        return bytes
+    }
+
+    private static func decodePart(_ part: (headers: [(String, String)], body: ByteBuffer), name: String, path: String) throws -> [UInt8] {
         let raw = Array(part.body.readableBytesView)
 
-        // Content-Transfer-Encoding 처리(SE-0391 예시는 base64). 미지정/binary/7bit/8bit는 원시, base64는 디코드,
-        // 그 외(quoted-printable 등)는 명시적으로 거부한다(잘못 해석한 바이트를 저장·서빙하지 않도록).
+        // Content-Transfer-Encoding 처리. 미지정/binary/7bit/8bit는 원시, base64 는 디코드. quoted-printable 은 **아카이브가
+        // 아닌 파트**(메타데이터·서명 — 레지스트리 명세의 서명된 publish 예시가 메타데이터에 쓴다)에서만 디코드한다:
+        // 아카이브는 계약대로 422 다(3배로 불어난 본문을 받을 상한 여유도 두지 않는다). 그 외는 명시적으로 거부한다
+        // (잘못 해석한 바이트를 저장·서빙하지 않도록).
         switch Self.headerValue(part.headers, "content-transfer-encoding")?.lowercased() {
         case nil, "", "binary", "7bit", "8bit":
             return raw
@@ -218,13 +299,59 @@ struct PublishController: RouteCollection {
             guard let ascii = String(bytes: raw, encoding: .ascii),
                   let decoded = Data(base64Encoded: ascii, options: .ignoreUnknownCharacters) else {
                 throw RegistryAbort(.unprocessableEntity(
-                    detail: "source-archive의 base64 인코딩이 유효하지 않습니다.", instance: path))
+                    detail: "\(name)의 base64 인코딩이 유효하지 않습니다.", instance: path))
             }
             return Array(decoded)
+        case "quoted-printable" where name != "source-archive":
+            guard let decoded = Self.decodeQuotedPrintable(raw) else {
+                throw RegistryAbort(.unprocessableEntity(
+                    detail: "\(name)의 quoted-printable 인코딩이 유효하지 않습니다.", instance: path))
+            }
+            return decoded
         case .some(let encoding):
             throw RegistryAbort(.unprocessableEntity(
                 detail: "지원하지 않는 Content-Transfer-Encoding: '\(encoding)'.", instance: path))
         }
+    }
+
+    /// 서명 하나의 상한(디코드한 CMS 바이트). 다운로드 응답은 서명을 base64 로 **헤더 하나**에 싣는다
+    /// (`X-Swift-Package-Signature`). 가장 좁은 한도는 HTTP/2 의 헤더 목록 전체 크기다 — SwiftNIO HTTP/2 의 기본값이
+    /// 16 KiB 다. 8 KiB 는 base64 로 약 10.9 KiB 라, 나머지 응답 헤더를 더해도 그 안에 든다(HTTP/1 의 헤더 필드
+    /// 상한 80 KiB 는 훨씬 넓다). P-256 서명과 인증서 몇 장의 CMS 는 보통 수 KiB 다.
+    static let maxSignatureBytes = 8192
+    /// 발행할 수 있는 버전 문자열의 상한(바이트). 위 예산의 «나머지 헤더»가 유한하도록 파일 이름의 길이를 묶는다.
+    static let maxVersionLength = 256
+    /// 멀티파트 본문에서 아카이브를 뺀 나머지의 여유: 서명 두 개(가장 크게 불어나는 quoted-printable 로 실려도 되게
+    /// 각 4배) + 메타데이터·경계·헤더.
+    static let multipartOverheadAllowance = maxSignatureBytes * 8 + 262_144
+
+    /// 본문 수집 상한. 아카이브 상한이 `Int.max` 근처로 설정돼 있어도 넘치지 않게 한다(넘치면 라우트 등록에서 프로세스가 멈춘다).
+    static func collectedBodyLimit(maxArchiveBytes: Int) -> Int {
+        let (sum, overflow) = maxArchiveBytes.addingReportingOverflow(multipartOverheadAllowance)
+        return overflow ? Int.max : sum
+    }
+
+    /// RFC 2045 quoted-printable 디코드: `=XX` 는 한 바이트, 줄 끝의 `=`(소프트 줄바꿈)는 없앤다. 형식이 틀리면 nil.
+    static func decodeQuotedPrintable(_ bytes: [UInt8]) -> [UInt8]? {
+        func hex(_ byte: UInt8) -> UInt8? {
+            switch byte {
+            case 0x30...0x39: byte - 0x30
+            case 0x41...0x46: byte - 0x41 + 10
+            case 0x61...0x66: byte - 0x61 + 10
+            default: nil
+            }
+        }
+        var output: [UInt8] = []
+        var index = 0
+        while index < bytes.count {
+            guard bytes[index] == 0x3D else { output.append(bytes[index]); index += 1; continue }
+            if index + 1 < bytes.count, bytes[index + 1] == 0x0A { index += 2; continue }
+            if index + 2 < bytes.count, bytes[index + 1] == 0x0D, bytes[index + 2] == 0x0A { index += 3; continue }
+            guard index + 2 < bytes.count, let high = hex(bytes[index + 1]), let low = hex(bytes[index + 2]) else { return nil }
+            output.append(high << 4 | low)
+            index += 3
+        }
+        return output
     }
 
     /// Content-Disposition의 `name` 파라미터(따옴표 제거). 파일명(name이 아님)은 무시한다.
@@ -257,6 +384,8 @@ struct PublishController: RouteCollection {
             return .forbidden(detail: "토큰이 조직에 속해 있지 않아 새 패키지를 발행할 수 없습니다.", instance: instance)
         case .scopeForbidden:
             return .forbidden(detail: "이 스코프에 발행할 권한이 없습니다.", instance: instance)
+        case .signingPolicyChanged:
+            return .conflict(detail: "서명을 검증하는 동안 조직의 서명 정책이 바뀌었습니다. 다시 발행하세요.", instance: instance)
         }
     }
 }

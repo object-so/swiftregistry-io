@@ -121,9 +121,10 @@ struct FluentSigningStore: SigningManaging {
                 .filter(\.$name == identifier.scope.value).first(),
                 let package = try await RegistryCore.Package.query(on: tx).filter(\.$scope.$id == scope.requireID())
                 .filter(\.$name == identifier.name.value).first(),
-                try await Release.query(on: tx).filter(\.$package.$id == package.requireID())
-                .filter(\.$version == releaseVersion.precedenceDescription).first() != nil else { throw SigningStoreError.notFound }
-            return ReleaseSignatureResponse()
+                let release = try await Release.query(on: tx).filter(\.$package.$id == package.requireID())
+                .filter(\.$version == releaseVersion.precedenceDescription).first() else { throw SigningStoreError.notFound }
+            let signature = try await ReleaseSignatureRecord.query(on: tx).filter(\.$release.$id == release.requireID()).first()
+            return ReleaseSignatureResponse(signature)
         }
     }
 

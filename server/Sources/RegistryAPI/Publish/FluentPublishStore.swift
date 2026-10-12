@@ -1,6 +1,7 @@
 import Fluent
 import Foundation
 import RegistryCore
+import SQLKit
 
 /// ``PublishStore``의 운영 구현(Fluent/Postgres). ``reserve(_:identity:)``는 부수효과 없는 **인가 + 중복**
 /// 사전 점검(put 이전), ``publish(_:)``는 **한 트랜잭션**으로 scope→package→release→artifact+manifests+audit를
@@ -31,6 +32,15 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             .filter(\.$version == coordinates.version.precedenceDescription)
             .first()
         if existing != nil { throw PublishStoreError.duplicateVersion }
+    }
+
+    func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial {
+        let scope = try await Self.authorize(coordinates, identity: identity, on: database)
+        guard let org = scope?.$organization.id ?? identity.organizationID else { throw PublishStoreError.organizationRequired }
+        let certificates = try await SigningCertificateRecord.query(on: database).filter(\.$organization.$id == org).all()
+        let roots = try await SigningTrustRootRecord.query(on: database).filter(\.$organization.$id == org).all()
+        let material = try SigningValidation.Material(certificates: certificates, roots: roots)
+        return PublishSigningMaterial(trustRoots: material.anchors, keyStatuses: material.keyStatuses)
     }
 
     func publish(_ input: PublishInput) async throws {
@@ -105,6 +115,32 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
+            if let signature = input.signature {
+                // 🔴 서명은 이 트랜잭션 밖에서 검증됐다. 그 뒤에 owner 가 키를 폐기·차단하거나 신뢰 루트를 지웠을 수 있으므로
+                // 저장 직전에 다시 확인한다. 서명 관리의 쓰기는 조직의 owner 행을 `FOR UPDATE` 로 잠그므로, 같은 행을
+                // `FOR SHARE` 로 잡으면 그 쓰기와 직렬화된다(publish 끼리는 서로 막지 않는다). 잠그는 **순서도 같아야 한다**
+                // (`ORDER BY user_id`, ``FluentOrgStore/authorizeOwnerLocked``) — owner 가 여럿일 때 순서가 다르면 두
+                // 트랜잭션이 서로의 행을 기다리다 교착으로 하나가 중단된다. 바뀌었으면 저장하지 않고
+                // 409 로 돌려보낸다 — 다시 발행하면 새 정책으로 검증한다.
+                let organizationID = scope.$organization.id
+                if let sql = tx as? any SQLDatabase {
+                    try await sql.raw("""
+                        SELECT user_id FROM memberships
+                        WHERE organization_id = \(bind: organizationID) AND role = \(bind: MembershipRole.owner.rawValue)
+                        ORDER BY user_id
+                        FOR SHARE
+                        """).run()
+                }
+                let statuses = try await SigningCertificateRecord.query(on: tx).filter(\.$organization.$id == organizationID)
+                    .filter(\.$publicKeyFingerprint == signature.signer.publicKeyFingerprint).all().map(\.status)
+                let roots = try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == organizationID).all()
+                guard SigningValidation.keyStatus(statuses) == .active,
+                      Set(roots.map(\.fingerprint)) == signature.verifiedAgainstRoots else {
+                    throw PublishStoreError.signingPolicyChanged
+                }
+                try await ReleaseSignatureRecord(releaseID: releaseID, format: signature.format,
+                    archiveSignature: signature.archive, metadataSignature: signature.metadata, signer: signature.signer).create(on: tx)
+            }
 
             // 4. Artifact(불변, throwing init이 SHA-256/크기/키 재검증).
             let artifact = try Artifact(releaseID: releaseID, kind: .sourceArchive,
@@ -142,7 +178,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 actorID: actorLabel == nil ? nil : identity.userID,
                 actorLabel: actorLabel,
                 action: "package.publish",
-                subject: "\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)"
+                subject: "\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)",
+                detail: input.signature.map { "signature=\($0.format);signer=\($0.signer.fingerprint)" }
             )
             try await audit.create(on: tx)
         }

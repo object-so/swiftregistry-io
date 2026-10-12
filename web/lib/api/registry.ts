@@ -122,6 +122,8 @@ export interface paths {
                     Accept?: components["parameters"]["AcceptRegistry"];
                     /** @description 신규 패키지의 공개 범위. 인식 값은 `public`|`private`, **그 외 값(미지정 포함)은 거부하지 않고 `private`로 강등**(fail-safe — bogus 값도 201). 기존 패키지 재발행 시 무시됨(영속 계층이 결정). */
                     "X-Swift-Registry-Visibility"?: string;
+                    /** @description 서명 업로드 시 필수. 소스 아카이브 서명 파트와 함께 제공한다. */
+                    "X-Swift-Package-Signature-Format"?: "cms-1.0.0";
                 };
                 path: {
                     /** @description 대소문자 무시 — 서버가 소문자로 정규화한다. */
@@ -139,6 +141,18 @@ export interface paths {
                     "multipart/form-data": {
                         /** Format: binary */
                         "source-archive": string;
+                        /**
+                         * Format: binary
+                         * @description CMS 분리 서명. 최대 8 KiB.
+                         */
+                        "source-archive-signature"?: string;
+                        /** Format: binary */
+                        metadata?: string;
+                        /**
+                         * Format: binary
+                         * @description 메타데이터 파트의 CMS 분리 서명. 최대 8 KiB.
+                         */
+                        "metadata-signature"?: string;
                     };
                 };
             };
@@ -321,6 +335,10 @@ export interface paths {
                 /** @description 아카이브 전체(application/zip). */
                 200: {
                     headers: {
+                        /** @description 서명된 릴리스의 200/206에만 제공. */
+                        "X-Swift-Package-Signature-Format"?: "cms-1.0.0";
+                        /** @description 전체 아카이브의 CMS 분리 서명(base64). */
+                        "X-Swift-Package-Signature"?: string;
                         "Content-Version": components["headers"]["ContentVersion"];
                         /** @description `sha-256=<base64>` — resources[].checksum(hex)과 동일 바이트. */
                         Digest?: string;
@@ -338,6 +356,10 @@ export interface paths {
                 /** @description 부분 콘텐츠(Range). */
                 206: {
                     headers: {
+                        /** @description 서명된 릴리스의 200/206에만 제공. */
+                        "X-Swift-Package-Signature-Format"?: "cms-1.0.0";
+                        /** @description 전체 아카이브의 CMS 분리 서명(base64). */
+                        "X-Swift-Package-Signature"?: string;
                         "Content-Range"?: string;
                         [name: string]: unknown;
                     };
@@ -477,6 +499,12 @@ export interface components {
                 type?: string;
                 /** @description 소문자 SHA-256 hex(64자). */
                 checksum?: string;
+                signing?: {
+                    /** Format: byte */
+                    signatureBase64Encoded: string;
+                    /** @enum {string} */
+                    signatureFormat: "cms-1.0.0";
+                };
             }[];
             metadata: Record<string, never>;
             /** Format: date-time */

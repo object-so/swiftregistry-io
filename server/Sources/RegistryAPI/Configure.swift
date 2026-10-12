@@ -55,6 +55,7 @@ public func configure(_ app: Application) async throws {
     app.databases.middleware.use(ImmutableModelMiddleware<AuditEvent>(allowDelete: false), on: .psql)
     // 아티팩트 직접 삭제 금지(불변). release/package 삭제 시 DB FK cascade로만 정리된다.
     app.databases.middleware.use(ImmutableModelMiddleware<Artifact>(allowDelete: false), on: .psql)
+    app.databases.middleware.use(ImmutableModelMiddleware<ReleaseSignatureRecord>(), on: .psql)
     // 매니페스트 문서: 저장 경계에서 불변식(파일명 형식·tools-version↔파일명↔본문 일치) 강제 +
     // 발행 후 불변(수정/삭제 금지). cascade는 release 삭제 시 DB가 직접 정리.
     app.databases.middleware.use(ManifestDocumentMiddleware(), on: .psql)

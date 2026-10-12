@@ -86,11 +86,14 @@ let package = Package(
                 .product(name: "Vapor", package: "vapor"),
             ]
         ),
-        // 테스트 전용 공유 지원(결정적 read 픽스처 등). RegistryCore에만 의존(Vapor/Fluent product
-        // 비의존)하여 RegistryCoreTests와 RegistryAPITests가 동일 픽스처/스텁을 재사용한다.
+        // 테스트 전용 공유 지원(read 픽스처·생성 서명). Vapor 비의존으로 두 테스트 타깃이 재사용한다.
         .target(
             name: "RegistryTestSupport",
-            dependencies: ["RegistryCore"]
+            dependencies: [
+                "RegistryCore",
+                .product(name: "X509", package: "swift-certificates"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ]
         ),
         .testTarget(
             name: "RegistryCoreTests",
