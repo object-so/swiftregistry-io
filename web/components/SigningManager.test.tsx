@@ -173,6 +173,9 @@ describe("signing UI", () => {
       }),
     );
     await screen.findByText(t.saved);
+    // 저장 뒤에 값을 고치면 «저장됨» 표시는 사라진다.
+    fireEvent.change(screen.getByLabelText(t.enforcement), { target: { value: "warn" } });
+    expect(screen.queryByText(t.saved)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: t.remove }));
     await screen.findByText(t.noPolicy);
   });

@@ -454,7 +454,12 @@ function PackagePolicy({
           </h3>
           {!policy && <p>{t.noPolicy}</p>}
           {!owner && <p>{t.ownerOnly}</p>}
-          <form key={`${target.scope}/${target.name}/${JSON.stringify(policy)}`} onSubmit={update}>
+          {/* 저장 뒤에 값을 다시 고치면 «저장됨»은 더 이상 사실이 아니다. */}
+          <form
+            key={`${target.scope}/${target.name}/${JSON.stringify(policy)}`}
+            onSubmit={update}
+            onChange={() => setSaved(false)}
+          >
             <fieldset disabled={!owner || pending} className="space-y-4">
               <label className="block">
                 <input type="checkbox" name="required" defaultChecked={policy?.requireSignature ?? false} />{" "}
