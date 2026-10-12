@@ -16,9 +16,11 @@ public enum CISnippetGenerator {
         let setRegistry = input.scope == nil
             ? "swift package-registry set \"$REGISTRY_URL\""
             : "swift package-registry set --scope \"$REGISTRY_SCOPE\" \"$REGISTRY_URL\""
-        let validation = input.signing.verificationEnabled
-            ? "--enable-signature-validation --resolver-signing-entity-checking strict"
-            : "--disable-signature-validation"
+        // 검증을 끄는 옵션은 내지 않는다 — SwiftPM 의 기본값(서명 검증 켬)을 스니펫이 낮추면 안 된다.
+        // 켜 달라는 입력이면 기본값에 더해 서명 주체가 바뀐 것까지 오류로 본다.
+        let resolve = input.signing.verificationEnabled
+            ? "swift package --enable-signature-validation --resolver-signing-entity-checking strict resolve"
+            : "swift package resolve"
         var environment = ["      REGISTRY_URL: '\(input.registryURL)'"]
         if let scope = input.scope {
             environment.append("      REGISTRY_SCOPE: '\(scope.value)'")
@@ -74,6 +76,7 @@ public enum CISnippetGenerator {
         on:
           workflow_dispatch:
           push:
+            branches: [main]
         permissions:
           contents: read
         jobs:
@@ -93,7 +96,7 @@ public enum CISnippetGenerator {
         \(signingFiles)      - name: Resolve with signing verification options
                 shell: bash
                 run: |
-                  swift package \(validation) resolve
+                  \(resolve)
               - name: Check registry configuration
                 shell: bash
                 run: swiftregistry doctor
@@ -108,7 +111,8 @@ public enum CISnippetGenerator {
         var caveats = [
             "SwiftPM의 login --token-file 옵션을 지원하는 Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요.",
             "인증 정보는 플랫폼 secret store에만 등록하세요. 일회용 러너를 사용하며 기존 ~/.netrc는 대체·제거됩니다.",
-            "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다."
+            "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다.",
+            "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰고, 신뢰하지 않는 브랜치·풀 리퀘스트에서 이 워크플로가 돌지 않게 하세요(기본 트리거는 수동 실행과 main 푸시입니다)."
         ]
         if input.tenant != nil {
             caveats.append("조직 slug는 메타데이터입니다. registry URL에는 해당 테넌트의 실제 엔드포인트를 지정하세요.")
@@ -117,7 +121,7 @@ public enum CISnippetGenerator {
             caveats.append("인증서와 키는 러너에 안전하게 준비하세요. 이 경로는 publish용이며 다운로드 검증의 trust root 설정은 별도로 필요합니다.")
         }
         if !input.signing.verificationEnabled {
-            caveats.append("서명 검증이 꺼져 있습니다. 레지스트리에서 내려받은 패키지의 서명을 검증하지 않습니다.")
+            caveats.append("서명 검증은 SwiftPM 기본 동작을 따릅니다. 서명 주체 변경까지 오류로 보려면 서명 검증 옵션을 켜세요.")
         }
         return CISnippet(fileName: ".github/workflows/swift-registry.yml", format: .yaml, body: body, caveats: caveats)
     }

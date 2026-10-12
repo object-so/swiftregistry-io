@@ -101,7 +101,10 @@ struct CISnippetGeneratorTests {
         #expect(result.body.contains("swift package-registry set \"$REGISTRY_URL\""))
         #expect(!result.body.contains("--scope"))
         #expect(!result.body.contains("SIGNING_KEY_PATH"))
-        #expect(result.body.contains("--disable-signature-validation resolve"))
-        #expect(result.caveats.contains { $0.contains("서명 검증이 꺼져") })
+        // 스니펫은 SwiftPM 의 기본값(서명 검증 켬)을 낮추지 않는다.
+        #expect(!result.body.contains("--disable-signature-validation"))
+        #expect(result.body.contains("          swift package resolve\n"))
+        #expect(result.body.contains("  push:\n    branches: [main]\n"))
+        #expect(result.caveats.contains { $0.contains("자격 증명을 읽을 수 있습니다") })
     }
 }
