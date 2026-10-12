@@ -486,7 +486,8 @@ skip → docs/config PR은 CI가 빠르게 끝납니다). `server` 잡은 `swift
 저장소는 `object-so/swiftregistry-io`에 있고, CI는 조직 수준 self-hosted 러너에서 돈다.
 
 - **CI(`ci.yml`)의 모든 job은 `[self-hosted, Linux, X64, pr-ci]` 러너에서 돈다**(Dependabot PR, 의존성이 바뀐
-  실행, `changes`·`ci-success` 포함. 2026-10-13 소유자 결정). `pr-ci` 라벨은
+  실행, `changes`·`ci-success` 포함. 2026-10-13 소유자 결정). 예외는 fork PR의 `ci-success` 하나다(가드 없이 도는
+  job이라 fork PR일 때만 `ubuntu-latest`로 보내 거기서 실패시킨다). `pr-ci` 라벨은
   프로덕션 호스트가 아닌 러너에만 붙인다. PR이 올린 코드와 의존성 코드가 프로덕션 호스트의 Docker
   데몬에 닿지 않게 하려는 것이다(2026-10-10 소유자 결정). `pr-ci`를 빼고 `[self-hosted, Linux, X64]`만
   쓰면 프로덕션 호스트에도 배정되므로 그렇게 고치지 않는다. 프로덕션 호스트에 `pr-ci` 라벨을 붙이지도 않는다.

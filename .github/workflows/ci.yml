@@ -36,7 +36,7 @@ permissions:
 # 실행하지 않는다**: 모든 job의 `if:`에
 # `github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`
 # 가드를 건다(push 이벤트는 영향 없음 — job `if:`는 workflow-level env를 못 읽으므로
-# 인라인). fork PR은 하위 job이 전부 skip되고 ci-success가 명시적으로 실패한다.
+# 인라인). fork PR은 하위 job이 전부 skip되고 ci-success가 명시적으로 실패한다(그 실패는 호스팅 러너에서 낸다).
 #
 # **Dependabot PR과 의존성이 바뀐 실행도 self-hosted에서 돈다**(소유자 결정 2026-10-13). 2026-10-09~10에는
 # 이 둘과 분류·집계 job(`changes`·`ci-success`)을 GitHub 호스팅 러너로 보냈으나(#312), 호스팅 러너 사용
@@ -454,7 +454,9 @@ jobs:
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    # 이 job만 fork 가드 없이 `always()`로 돈다(fork PR을 명시적으로 실패시키려고). 그래서 fork PR일 때는
+    # self-hosted에 배정되지 않도록 GitHub 호스팅 러너로 보낸다. 같은 저장소의 PR과 push는 self-hosted다.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","pr-ci"]') }}
     needs: [changes, lint, server, web, mcp, docker-build]
     if: always()
     steps:
