@@ -418,7 +418,8 @@
       "jfrog": "JFrog",
       "signing": "서명",
       "certificates": "서명 인증서",
-      "trustRoots": "신뢰 루트"
+      "trustRoots": "신뢰 루트",
+      "snippets": "CI 통합 스니펫"
     },
     "logout": "로그아웃",
     "logoutError": "로그아웃에 실패했습니다. 다시 시도해 주세요.",
@@ -1158,6 +1159,39 @@
       "notFound": "항목이 없거나 접근할 수 없습니다.",
       "invalid": "입력 형식이나 크기를 확인하십시오.",
       "conflict": "이미 등록된 항목입니다."
+    }
+  },
+  "integrationSnippets": {
+    "title": "CI 통합 스니펫",
+    "sub": "플랫폼과 옵션을 선택하고 생성된 파일을 미리 본 뒤 복사하세요.",
+    "options": "옵션",
+    "platform": "플랫폼",
+    "authMode": "인증 방식",
+    "secrets": "SWIFTPM_REGISTRY_TOKEN 또는 SWIFTPM_NETRC_DATA를 CI 시크릿 저장소에 등록하세요. 이 화면에는 시크릿 값을 입력하지 마세요.",
+    "signingHint": "서명 인증서와 키 경로를 모두 지정하거나 둘 다 비워 두세요.",
+    "verification": "서명 주체 변경 검사",
+    "xcodeReason": "Xcode Cloud는 서명 주체 변경 검사를 지원하지 않습니다.",
+    "generate": "미리보기 생성",
+    "loading": "생성 중…",
+    "error": "스니펫을 생성하지 못했습니다. 다시 시도하세요.",
+    "preview": "미리보기",
+    "caveats": "주의사항",
+    "platforms": {
+      "gitHubActions": "GitHub Actions",
+      "ghes": "GitHub Enterprise Server",
+      "jenkins": "Jenkins",
+      "gitLabCI": "GitLab CI",
+      "bitrise": "Bitrise",
+      "fastlane": "fastlane",
+      "xcodeCloud": "Xcode Cloud"
+    },
+    "fields": {
+      "registryURL": "레지스트리 URL",
+      "scope": "스코프 (선택)",
+      "packagePath": "패키지 경로 (선택)",
+      "xcodeProjectPath": "Xcode 프로젝트 경로 (선택)",
+      "certificatePath": "서명 인증서 경로 (선택)",
+      "keyPath": "서명 키 경로 (선택)"
     }
   }
 }

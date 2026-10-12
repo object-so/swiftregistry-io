@@ -418,7 +418,8 @@
       "jfrog": "JFrog",
       "signing": "Signing",
       "certificates": "Signing certificates",
-      "trustRoots": "Trust roots"
+      "trustRoots": "Trust roots",
+      "snippets": "CI integration snippets"
     },
     "logout": "Log out",
     "logoutError": "Logout failed. Please try again.",
@@ -1158,6 +1159,39 @@
       "notFound": "Item not found or inaccessible.",
       "invalid": "Check the input format and size.",
       "conflict": "Item already registered."
+    }
+  },
+  "integrationSnippets": {
+    "title": "CI integration snippets",
+    "sub": "Choose a platform and options, preview the generated files, then copy them.",
+    "options": "Options",
+    "platform": "Platform",
+    "authMode": "Authentication method",
+    "secrets": "Register SWIFTPM_REGISTRY_TOKEN or SWIFTPM_NETRC_DATA in your CI secret store. Never paste secret values here.",
+    "signingHint": "Provide both signing certificate and key paths, or leave both empty.",
+    "verification": "Check signing subject changes",
+    "xcodeReason": "Xcode Cloud does not support signing-subject checks.",
+    "generate": "Generate preview",
+    "loading": "Generating…",
+    "error": "Could not generate snippets. Please try again.",
+    "preview": "Preview",
+    "caveats": "Caveats",
+    "platforms": {
+      "gitHubActions": "GitHub Actions",
+      "ghes": "GitHub Enterprise Server",
+      "jenkins": "Jenkins",
+      "gitLabCI": "GitLab CI",
+      "bitrise": "Bitrise",
+      "fastlane": "fastlane",
+      "xcodeCloud": "Xcode Cloud"
+    },
+    "fields": {
+      "registryURL": "Registry URL",
+      "scope": "Scope (optional)",
+      "packagePath": "Package path (optional)",
+      "xcodeProjectPath": "Xcode project path (optional)",
+      "certificatePath": "Signing certificate path (optional)",
+      "keyPath": "Signing key path (optional)"
     }
   }
 }

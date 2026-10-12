@@ -1,0 +1,217 @@
+"use client";
+
+import { useState } from "react";
+import type { Dictionary } from "@/lib/i18n";
+import type { components } from "@/lib/api/management";
+import { createManagementClient } from "@/lib/api/client";
+import { Button } from "./Button";
+import { Card } from "./Card";
+import { CodeBlock } from "./CodeBlock";
+
+type Input = components["schemas"]["IntegrationSnippetRequest"];
+type Result = components["schemas"]["IntegrationSnippetResponse"];
+const platforms: Input["platform"][] = [
+  "gitHubActions",
+  "ghes",
+  "jenkins",
+  "gitLabCI",
+  "bitrise",
+  "fastlane",
+  "xcodeCloud",
+];
+const inputClass =
+  "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent";
+
+function highlightLine(line: string): string {
+  return /swiftregistry\s+mirror\s+check.*--deny-public-host|SWIFTPM_REGISTRY_TOKEN|SWIFTPM_NETRC_DATA|sign|certificate|--key|private[-_ ]?key|KEY[-_]PATH/i.test(
+    line,
+  )
+    ? "bg-accent/10 text-accent-ink font-semibold"
+    : "";
+}
+
+export function IntegrationSnippetManager({
+  locale,
+  labels: t,
+  copyLabels,
+}: {
+  locale: string;
+  labels: Dictionary["integrationSnippets"];
+  copyLabels: Dictionary["codeBlock"];
+}) {
+  const [platform, setPlatform] = useState<Input["platform"]>("gitHubActions");
+  const [authMode, setAuthMode] = useState<Input["authMode"]>("registryToken");
+  const [verificationEnabled, setVerificationEnabled] = useState(false);
+  const [result, setResult] = useState<Result | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function generate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const optional = (name: string) => String(fields.get(name) ?? "") || undefined;
+    const body: Input = {
+      platform,
+      authMode,
+      registryURL: String(fields.get("registryURL") ?? ""),
+      scope: optional("scope"),
+      packagePath: optional("packagePath"),
+      xcodeProjectPath: platform === "xcodeCloud" ? optional("xcodeProjectPath") : undefined,
+      signing: {
+        certificatePath: optional("certificatePath"),
+        keyPath: optional("keyPath"),
+        verificationEnabled,
+      },
+    };
+    setResult(null);
+    setError("");
+    setPending(true);
+    try {
+      const {
+        data,
+        error: problem,
+        response,
+      } = await createManagementClient(locale).POST("/api/integrations/snippets", { body });
+      if (response.status === 401) {
+        window.location.assign(`/${locale}/login`);
+      }
+      if (response.ok && data) {
+        setResult(data);
+      } else {
+        setError(response.status === 422 ? (problem?.detail ?? t.error) : t.error);
+      }
+    } catch {
+      setError(t.error);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="mt-8 space-y-6">
+      <Card>
+        <h2 className="mb-4 text-md font-bold text-ink">{t.options}</h2>
+        <form onSubmit={generate} noValidate onChange={() => setResult(null)}>
+          <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm text-ink-2">
+              {t.platform}
+              <select
+                className={inputClass}
+                value={platform}
+                onChange={(event) => {
+                  const next = event.target.value as Input["platform"];
+                  setPlatform(next);
+                  if (next === "xcodeCloud") {
+                    setVerificationEnabled(false);
+                  }
+                }}
+              >
+                {platforms.map((value) => (
+                  <option key={value} value={value}>
+                    {t.platforms[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm text-ink-2">
+              {t.authMode}
+              <select
+                className={inputClass}
+                value={authMode}
+                aria-describedby="snippet-secrets"
+                onChange={(event) => setAuthMode(event.target.value as Input["authMode"])}
+              >
+                <option value="registryToken">SWIFTPM_REGISTRY_TOKEN</option>
+                <option value="netrcData">SWIFTPM_NETRC_DATA</option>
+              </select>
+            </label>
+            <p id="snippet-secrets" className="text-sm text-ink-2 sm:col-span-2">
+              {t.secrets}
+            </p>
+            {(
+              [
+                "registryURL",
+                "scope",
+                "packagePath",
+                ...(platform === "xcodeCloud" ? ["xcodeProjectPath" as const] : []),
+                "certificatePath",
+                "keyPath",
+              ] as const
+            ).map((field) => (
+              <label key={field} className="block text-sm text-ink-2">
+                {t.fields[field]}
+                <input name={field} className={inputClass} autoComplete="off" />
+              </label>
+            ))}
+            <p className="text-sm text-ink-2 sm:col-span-2">{t.signingHint}</p>
+            <div className="sm:col-span-2">
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input
+                  type="checkbox"
+                  checked={verificationEnabled}
+                  disabled={platform === "xcodeCloud"}
+                  aria-describedby={platform === "xcodeCloud" ? "snippet-xcode-reason" : undefined}
+                  className="accent-accent"
+                  onChange={(event) => setVerificationEnabled(event.target.checked)}
+                />
+                {t.verification}
+              </label>
+              {platform === "xcodeCloud" && (
+                <p id="snippet-xcode-reason" className="mt-2 text-sm text-ink-2">
+                  {t.xcodeReason}
+                </p>
+              )}
+            </div>
+            <Button type="submit" disabled={pending}>
+              {pending ? t.loading : t.generate}
+            </Button>
+          </fieldset>
+        </form>
+        {pending && (
+          <p role="status" className="mt-4 text-sm text-ink-2">
+            {t.loading}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="mt-4 text-sm text-error">
+            {error}
+          </p>
+        )}
+      </Card>
+      {result && (
+        <section aria-label={t.preview} className="space-y-6">
+          <h2 className="text-md font-bold text-ink">{t.preview}</h2>
+          {result.snippets.map((snippet, index) => (
+            <Card key={index}>
+              <h3 className="mb-4 text-md font-bold text-ink">{snippet.fileName}</h3>
+              <div className="grid items-start gap-5 xl:grid-cols-2">
+                <CodeBlock
+                  code={snippet.body}
+                  language={snippet.format}
+                  copyLabel={copyLabels.copy}
+                  copiedLabel={copyLabels.copied}
+                  failedLabel={copyLabels.failed}
+                  regionLabel={snippet.fileName}
+                  lineClassName={highlightLine}
+                />
+                <section
+                  aria-label={`${t.caveats} (${snippet.fileName})`}
+                  className="rounded-lg border border-line bg-surface p-4 text-sm leading-relaxed text-ink"
+                >
+                  <h4 className="mb-3 text-md font-bold">{t.caveats}</h4>
+                  <ul className="list-disc space-y-3 pl-5">
+                    {snippet.caveats.map((caveat, caveatIndex) => (
+                      <li key={caveatIndex} className="whitespace-pre-wrap">
+                        {caveat}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              </div>
+            </Card>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

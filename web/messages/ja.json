@@ -418,7 +418,8 @@
       "jfrog": "JFrog",
       "signing": "署名",
       "certificates": "署名証明書",
-      "trustRoots": "信頼ルート"
+      "trustRoots": "信頼ルート",
+      "snippets": "CI 連携スニペット"
     },
     "logout": "ログアウト",
     "logoutError": "ログアウトに失敗しました。もう一度お試しください。",
@@ -1158,6 +1159,39 @@
       "notFound": "項目がないかアクセスできません。",
       "invalid": "入力形式とサイズを確認してください。",
       "conflict": "登録済みの項目です。"
+    }
+  },
+  "integrationSnippets": {
+    "title": "CI 連携スニペット",
+    "sub": "プラットフォームとオプションを選択し、生成されたファイルを確認してコピーします。",
+    "options": "オプション",
+    "platform": "プラットフォーム",
+    "authMode": "認証方式",
+    "secrets": "SWIFTPM_REGISTRY_TOKEN または SWIFTPM_NETRC_DATA を CI のシークレットストアに登録してください。この画面に秘密の値を入力しないでください。",
+    "signingHint": "署名証明書と鍵のパスを両方指定するか、両方空にしてください。",
+    "verification": "署名主体の変更を検査",
+    "xcodeReason": "Xcode Cloud は署名主体の変更検査をサポートしていません。",
+    "generate": "プレビューを生成",
+    "loading": "生成中…",
+    "error": "スニペットを生成できませんでした。再試行してください。",
+    "preview": "プレビュー",
+    "caveats": "注意事項",
+    "platforms": {
+      "gitHubActions": "GitHub Actions",
+      "ghes": "GitHub Enterprise Server",
+      "jenkins": "Jenkins",
+      "gitLabCI": "GitLab CI",
+      "bitrise": "Bitrise",
+      "fastlane": "fastlane",
+      "xcodeCloud": "Xcode Cloud"
+    },
+    "fields": {
+      "registryURL": "レジストリ URL",
+      "scope": "スコープ（任意）",
+      "packagePath": "パッケージパス（任意）",
+      "xcodeProjectPath": "Xcode プロジェクトパス（任意）",
+      "certificatePath": "署名証明書パス（任意）",
+      "keyPath": "署名鍵パス（任意）"
     }
   }
 }

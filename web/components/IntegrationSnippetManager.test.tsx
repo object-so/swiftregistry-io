@@ -1,0 +1,152 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDictionary, locales } from "@/lib/i18n";
+import { IntegrationSnippetManager } from "./IntegrationSnippetManager";
+
+const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock("@/lib/api/client", () => ({ createManagementClient: () => ({ POST: post }) }));
+const assign = vi.fn();
+Object.defineProperty(window, "location", { value: { assign }, writable: true });
+const writeText = vi.fn();
+const body =
+  "swiftregistry mirror check --deny-public-host\n$SWIFTPM_REGISTRY_TOKEN\n$SWIFTPM_NETRC_DATA\nswift package --signing-certificate-path cert.pem\n<script>literal</script>\n";
+const snippets = [
+  { fileName: "ci.yml", format: "yaml", body, caveats: ["Authentication is not guaranteed on this platform."] },
+  { fileName: "setup.sh", format: "sh", body: "echo setup", caveats: ["Store credentials in CI secrets."] },
+];
+const t = getDictionary("en").integrationSnippets;
+function mount(locale = "en") {
+  const d = getDictionary(locale);
+  render(<IntegrationSnippetManager locale={locale} labels={d.integrationSnippets} copyLabels={d.codeBlock} />);
+}
+function generate() {
+  fireEvent.click(screen.getByRole("button", { name: t.generate }));
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  writeText.mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  post.mockResolvedValue({ data: { snippets }, response: { ok: true, status: 200 } });
+});
+afterEach(cleanup);
+
+describe("integration snippets", () => {
+  it.each(["gitHubActions", "ghes", "jenkins", "gitLabCI", "bitrise", "fastlane", "xcodeCloud"])(
+    "sends selected platform %s and authentication reference",
+    async (platform) => {
+      mount();
+      fireEvent.change(screen.getByLabelText(t.platform), { target: { value: platform } });
+      fireEvent.change(screen.getByLabelText(t.authMode), { target: { value: "netrcData" } });
+      fireEvent.change(screen.getByLabelText(t.fields.registryURL), {
+        target: { value: "https://registry.example.com" },
+      });
+      fireEvent.change(screen.getByLabelText(t.fields.scope), { target: { value: "acme" } });
+      fireEvent.change(screen.getByLabelText(t.fields.packagePath), { target: { value: "Packages/Kit" } });
+      generate();
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith("/api/integrations/snippets", {
+          body: {
+            platform,
+            authMode: "netrcData",
+            registryURL: "https://registry.example.com",
+            scope: "acme",
+            packagePath: "Packages/Kit",
+            xcodeProjectPath: undefined,
+            signing: { certificatePath: undefined, keyPath: undefined, verificationEnabled: false },
+          },
+        }),
+      );
+    },
+  );
+  it("uses registryToken by default and passes invalid input to server validation", async () => {
+    mount();
+    fireEvent.change(screen.getByLabelText(t.fields.registryURL), { target: { value: "invalid URL" } });
+    fireEvent.change(screen.getByLabelText(t.fields.certificatePath), { target: { value: "cert.pem" } });
+    fireEvent.click(screen.getByLabelText(t.verification));
+    generate();
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/integrations/snippets", {
+        body: expect.objectContaining({
+          authMode: "registryToken",
+          registryURL: "invalid URL",
+          signing: { certificatePath: "cert.pem", keyPath: undefined, verificationEnabled: true },
+        }),
+      }),
+    );
+  });
+  it.each(locales)("renders files, literal body, and equally prominent caveats in %s", async (locale) => {
+    mount(locale);
+    fireEvent.click(screen.getByRole("button", { name: getDictionary(locale).integrationSnippets.generate }));
+    expect(await screen.findByRole("heading", { name: "ci.yml" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "setup.sh" })).toBeInTheDocument();
+    const preview = screen.getByRole("region", { name: "ci.yml (yaml)" });
+    expect(preview.textContent).toBe(body);
+    expect(preview.querySelector("script")).toBeNull();
+    expect(screen.getByText(snippets[0].caveats[0])).toBeVisible();
+    expect(screen.getByText(snippets[1].caveats[0])).toBeVisible();
+    for (const line of body.split("\n").slice(0, 4)) {
+      expect(screen.getByText(line)).toHaveClass("text-accent-ink", "font-semibold");
+    }
+  });
+  it("displays server 422 detail", async () => {
+    post.mockResolvedValue({ error: { detail: "Invalid registry URL." }, response: { ok: false, status: 422 } });
+    mount();
+    generate();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid registry URL.");
+  });
+  it("disables and clears subject check for Xcode Cloud and shows only its project field", async () => {
+    mount();
+    expect(screen.queryByLabelText(t.fields.xcodeProjectPath)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(t.verification));
+    fireEvent.change(screen.getByLabelText(t.platform), { target: { value: "xcodeCloud" } });
+    expect(screen.getByLabelText(t.verification)).toBeDisabled();
+    expect(screen.getByLabelText(t.verification)).not.toBeChecked();
+    expect(screen.getByText(t.xcodeReason)).toBeVisible();
+    fireEvent.change(screen.getByLabelText(t.fields.xcodeProjectPath), { target: { value: "App.xcodeproj" } });
+    generate();
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/integrations/snippets", {
+        body: expect.objectContaining({
+          xcodeProjectPath: "App.xcodeproj",
+          signing: expect.objectContaining({ verificationEnabled: false }),
+        }),
+      }),
+    );
+    fireEvent.change(screen.getByLabelText(t.platform), { target: { value: "jenkins" } });
+    expect(screen.getByLabelText(t.verification)).not.toBeDisabled();
+    expect(screen.queryByLabelText(t.fields.xcodeProjectPath)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "ci.yml" })).not.toBeInTheDocument();
+  });
+  it("copies exact server body and reports clipboard failure", async () => {
+    mount();
+    generate();
+    await screen.findByRole("heading", { name: "ci.yml" });
+    fireEvent.click(screen.getAllByRole("button", { name: getDictionary("en").codeBlock.copy })[0]);
+    expect(await screen.findByRole("button", { name: getDictionary("en").codeBlock.copied })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(body);
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    fireEvent.click(screen.getByRole("button", { name: getDictionary("en").codeBlock.copy }));
+    expect(await screen.findByRole("button", { name: getDictionary("en").codeBlock.failed })).toBeInTheDocument();
+  });
+  it("shows pending and network error states", async () => {
+    let reject!: (reason: Error) => void;
+    post.mockReturnValue(
+      new Promise((_resolve, rejectRequest) => {
+        reject = rejectRequest;
+      }),
+    );
+    mount();
+    generate();
+    expect(screen.getByRole("status")).toHaveTextContent(t.loading);
+    expect(screen.getByLabelText(t.platform)).toBeDisabled();
+    reject(new Error("network"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.error);
+    expect(screen.getByLabelText(t.platform)).not.toBeDisabled();
+  });
+  it("redirects expired sessions to locale login", async () => {
+    post.mockResolvedValue({ response: { ok: false, status: 401 } });
+    mount();
+    generate();
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/en/login"));
+  });
+});
