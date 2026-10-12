@@ -198,6 +198,12 @@ struct PublishController: RouteCollection {
         } catch let error as SemanticVersionError {
             throw RegistryAbort(.badRequest(detail: error.description, instance: req.url.path))
         }
+        // 버전 문자열의 길이 상한. SemVer 문법에는 길이 제한이 없지만, 버전은 다운로드 응답의 `Content-Disposition`
+        // 파일 이름에 그대로 들어간다 — 서명 헤더와 합쳐 HTTP/2 헤더 목록 한도를 넘는 릴리스를 받지 않는다
+        // (``maxSignatureBytes`` 의 예산). scope·이름에는 이미 상한이 있다(39·100).
+        guard rawVersion.utf8.count <= Self.maxVersionLength else {
+            throw RegistryAbort(.badRequest(detail: "버전 문자열이 너무 깁니다(최대 \(Self.maxVersionLength)바이트).", instance: req.url.path))
+        }
         // 🔴 **예약 스코프는 여기서 막는다 — 오브젝트 스토어 쓰기보다 앞이다.**
         // 라우터는 대소문자를 구분하므로 `PUT /API/pkg/1.0.0` 은 정적 `/api` 분기를 타지 않고
         // `:scope` 로 들어온다. 그대로 두면 정규화된 `api` 로 **201 을 주면서 Location 은 404 로
@@ -313,6 +319,8 @@ struct PublishController: RouteCollection {
     /// 16 KiB 다. 8 KiB 는 base64 로 약 10.9 KiB 라, 나머지 응답 헤더를 더해도 그 안에 든다(HTTP/1 의 헤더 필드
     /// 상한 80 KiB 는 훨씬 넓다). P-256 서명과 인증서 몇 장의 CMS 는 보통 수 KiB 다.
     static let maxSignatureBytes = 8192
+    /// 발행할 수 있는 버전 문자열의 상한(바이트). 위 예산의 «나머지 헤더»가 유한하도록 파일 이름의 길이를 묶는다.
+    static let maxVersionLength = 256
     /// 멀티파트 본문에서 아카이브를 뺀 나머지의 여유: 서명 두 개(가장 크게 불어나는 quoted-printable 로 실려도 되게
     /// 각 4배) + 메타데이터·경계·헤더.
     static let multipartOverheadAllowance = maxSignatureBytes * 8 + 262_144

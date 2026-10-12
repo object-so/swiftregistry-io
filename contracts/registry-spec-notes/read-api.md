@@ -99,7 +99,7 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
 ## 패키지 서명(SE-0391)
 
 - `PUT /{scope}/{name}/{version}`은 `X-Swift-Package-Signature-Format: cms-1.0.0`과
-  `source-archive-signature`를 함께 받는다. 각 서명 파트의 디코딩된 상한은 8 KiB다. 다운로드 응답이 서명을 base64로 헤더 하나에 싣는데, 가장 좁은 한도인 HTTP/2 헤더 목록 크기(SwiftNIO 기본 16 KiB) 안에 들어야 하기 때문이다. 두 서명의 서명자가 다르면 거부한다. 파트의 `Content-Transfer-Encoding`은 binary·7bit·8bit·base64·quoted-printable을 받는다.
+  `source-archive-signature`를 함께 받는다. 발행할 수 있는 버전 문자열은 256바이트까지다(다운로드 응답의 파일 이름에 들어간다). 각 서명 파트의 디코딩된 상한은 8 KiB다. 다운로드 응답이 서명을 base64로 헤더 하나에 싣는데, 가장 좁은 한도인 HTTP/2 헤더 목록 크기(SwiftNIO 기본 16 KiB) 안에 들어야 하기 때문이다. 두 서명의 서명자가 다르면 거부한다. 파트의 `Content-Transfer-Encoding`은 binary·7bit·8bit·base64·quoted-printable을 받는다.
 - 서명은 단일 ECDSA P-256 CMS 분리 서명이다. 조직의 신뢰 루트·키 상태와 코드 서명 체인을 검증한다.
   잘못된 형식·짝 누락·서명 불일치·신뢰 실패·폐기·차단·만료·용도 위반은 422, 크기 초과는 413이다.
   헤더와 서명 파트가 모두 없는 미서명 발행은 기존대로 허용한다.

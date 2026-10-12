@@ -231,10 +231,25 @@ final class PublishSignatureRouteTests: XCTestCase {
         }
     }
 
-    /// 상한의 서명을 base64 로 실은 헤더가 HTTP/2 헤더 목록의 기본 한도(16 KiB) 안에 든다 — 나머지 헤더의 여유 4 KiB.
-    func testSignatureLimitFitsTheHeaderBudget() {
-        let encoded = (PublishController.maxSignatureBytes + 2) / 3 * 4
-        XCTAssertLessThanOrEqual(encoded + "X-Swift-Package-Signature".utf8.count + 4096, 16384)
+    /// 상한의 서명을 base64 로 실은 헤더와 가장 긴 파일 이름의 `Content-Disposition` 이 HTTP/2 헤더 목록의 기본 한도
+    /// (16 KiB) 안에 든다 — 그 밖의 헤더(ETag·Digest·Cache-Control·Link 등)의 여유 3 KiB.
+    func testSignatureAndFilenameFitTheHeaderBudget() {
+        let signature = "X-Swift-Package-Signature".utf8.count + (PublishController.maxSignatureBytes + 2) / 3 * 4
+        // 파일 이름: scope(39) + 이름(100) + 버전 + 구분자·확장자. HTTP/2 는 헤더마다 32바이트를 더 센다.
+        let filename = "Content-Disposition: attachment; filename=\"\"".utf8.count + 39 + 100 + PublishController.maxVersionLength + 16
+        XCTAssertLessThanOrEqual(signature + filename + 2 * 32 + 3072, 16384)
+    }
+
+    /// 상한을 넘는 버전 문자열은 서명 여부와 무관하게 받지 않는다(400).
+    func testOverlongVersionIsRejected() async throws {
+        try await withApp { app, store, _, _, _ in
+            let version = "1.0.0-" + String(repeating: "a", count: PublishController.maxVersionLength)
+            try await app.test(.PUT, "acme/tool/\(version)", beforeRequest: { self.encode(&$0) }) { res async in
+                XCTAssertEqual(res.status, .badRequest)
+            }
+            let count = await store.count
+            XCTAssertEqual(count, 0)
+        }
     }
 
     func testCollectedBodyLimitDoesNotOverflow() {
