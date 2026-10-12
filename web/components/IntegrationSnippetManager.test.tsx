@@ -107,11 +107,24 @@ describe("integration snippets", () => {
       expect(screen.getByText(line)).toHaveClass("text-accent-ink", "font-semibold");
     }
   });
-  it("displays server 422 detail", async () => {
-    post.mockResolvedValue({ error: { detail: "Invalid registry URL." }, response: { ok: false, status: 422 } });
-    mount();
-    generate();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid registry URL.");
+  it.each(locales)("shows the localized message for the 422 input identifier in %s", async (locale) => {
+    const labels = getDictionary(locale).integrationSnippets;
+    post.mockResolvedValue({
+      error: { type: "urn:swiftregistry:problem:ci-snippet:signingPair", detail: "한국어 원문" },
+      response: { ok: false, status: 422 },
+    });
+    mount(locale);
+    fireEvent.click(screen.getByRole("button", { name: labels.generate }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.invalid.signingPair);
+    cleanup();
+    // 모르는 식별자는 서버의 원문 대신 그 로케일의 일반 문구로 보여 준다.
+    post.mockResolvedValue({
+      error: { type: "about:blank", detail: "한국어 원문" },
+      response: { ok: false, status: 422 },
+    });
+    mount(locale);
+    fireEvent.click(screen.getByRole("button", { name: labels.generate }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.error);
   });
   it("disables and clears subject check for Xcode Cloud and shows only its project field", async () => {
     mount();

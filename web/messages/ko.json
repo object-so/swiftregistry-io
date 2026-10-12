@@ -1226,6 +1226,16 @@
       "xcodecloud.cli": "swiftregistry CLI 는 Xcode Cloud 에 없으므로 이 스크립트 안에서 먼저 설치하거나 `ci_scripts` 에 포함하세요.",
       "xcodecloud.resolved": "Xcode Cloud 는 커밋된 Package.resolved 로 의존성을 받습니다. 공개 호스트 검사는 그 파일을 진단하므로 반드시 커밋하세요.",
       "xcodecloud.trigger": "풀 리퀘스트 빌드에서 시크릿을 쓰지 않게 워크플로의 시작 조건을 신뢰하는 브랜치로 제한하세요."
+    },
+    "invalid": {
+      "registryURL": "레지스트리 URL 이 유효하지 않습니다. https 주소인지, 허용되지 않는 문자가 없는지 확인하세요.",
+      "tenant": "조직 slug 가 유효하지 않습니다.",
+      "packagePath": "패키지 경로가 유효하지 않습니다. 저장소 안의 상대 경로만 쓸 수 있습니다.",
+      "xcodeProjectPath": "Xcode 프로젝트가 있는 디렉터리가 유효하지 않습니다. 저장소 안의 상대 경로만 쓸 수 있습니다.",
+      "signingPath": "서명 파일 경로가 유효하지 않습니다.",
+      "signingPair": "서명 인증서와 키 경로는 함께 지정해야 합니다.",
+      "xcodeSigningEntity": "Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다. 서명 검증 옵션을 끄세요.",
+      "input": "입력이 유효하지 않습니다. 값을 확인하세요."
     }
   }
 }

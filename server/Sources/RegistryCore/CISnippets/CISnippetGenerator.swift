@@ -19,7 +19,7 @@ public enum CISnippetGenerator {
             // Xcode Cloud 는 의존성을 스스로 해석하고 그 명령에 옵션을 줄 수 없다. 서명 주체 검사를 강제하지 못하는데
             // 켜 달라는 입력을 조용히 받아들이면, 호출자가 거부하려던 서명자 변경이 그대로 통과한다.
             guard !input.signing.verificationEnabled else {
-                throw CISnippetError.invalidInput("Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다(서명 검증 옵션을 끄세요)")
+                throw CISnippetError.invalidInput(.xcodeSigningEntity, "Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다(서명 검증 옵션을 끄세요)")
             }
             return [xcodeCloud(input)]
         }

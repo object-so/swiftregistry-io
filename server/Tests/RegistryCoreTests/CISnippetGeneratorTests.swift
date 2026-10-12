@@ -246,5 +246,8 @@ struct CISnippetGeneratorTests {
         }
         // 번역만 있고 생성기가 내지 않는 코드는 지워진 주의 사항의 잔재다.
         #expect(Set(translations.keys) == emitted)
+        // 입력 오류의 식별자도 같다 — 화면이 422 를 이 문구로 보여 준다.
+        let invalid = try #require(section["invalid"] as? [String: String])
+        #expect(Set(invalid.keys) == Set(CISnippetError.Field.allCases.map(\.rawValue)))
     }
 }

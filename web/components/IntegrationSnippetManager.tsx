@@ -89,7 +89,9 @@ export function IntegrationSnippetManager({
       if (response.ok && data) {
         setResult(data);
       } else {
-        setError(response.status === 422 ? (problem?.detail ?? t.error) : t.error);
+        // 422 의 `type` 마지막 마디가 틀린 입력의 식별자다. 모르는 식별자면 일반 문구를 보여 준다.
+        const field = response.status === 422 ? problem?.type?.split(":").pop() : undefined;
+        setError((field && (t.invalid as Record<string, string>)[field]) || t.error);
       }
     } catch {
       setError(t.error);

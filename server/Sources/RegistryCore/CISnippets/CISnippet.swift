@@ -17,11 +17,11 @@ public struct CISigningOptions: Equatable, Sendable {
     public init(certificatePath: String? = nil, keyPath: String? = nil,
                 verificationEnabled: Bool = false) throws {
         for path in [certificatePath, keyPath].compactMap({ $0 }) {
-            guard CISnippetInput.isSafePath(path) else { throw CISnippetError.invalidInput("서명 파일 경로") }
+            guard CISnippetInput.isSafePath(path) else { throw CISnippetError.invalidInput(.signingPath, "서명 파일 경로") }
         }
         // 인증서와 키는 게시용 한 쌍이다. 내려받은 패키지의 서명 검증은 이 파일을 쓰지 않으므로 따로 켤 수 있다.
         guard (certificatePath == nil) == (keyPath == nil) else {
-            throw CISnippetError.invalidInput("서명 인증서와 키 경로는 함께 지정해야 합니다")
+            throw CISnippetError.invalidInput(.signingPair, "서명 인증서와 키 경로는 함께 지정해야 합니다")
         }
         self.certificatePath = certificatePath
         self.keyPath = keyPath
@@ -53,23 +53,26 @@ public struct CISnippetInput: Equatable, Sendable {
     public init(platform: CIPlatform, authMode: CIAuthMode, registryURL: String,
                 scope: String? = nil, tenant: String? = nil, packagePath: String? = nil,
                 xcodeProjectPath: String? = nil, signing: CISigningOptions? = nil) throws {
-        for (path, field) in [(packagePath, "패키지 경로"), (xcodeProjectPath, "Xcode 프로젝트 경로")] {
+        for (path, field, label) in [(packagePath, CISnippetError.Field.packagePath, "패키지 경로"),
+                                     (xcodeProjectPath, .xcodeProjectPath, "Xcode 프로젝트 경로")] {
             guard let path else { continue }
             // 체크아웃 밖을 가리킬 수 없게 상대 경로만 받는다.
             guard Self.isSafePath(path), !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else {
-                throw CISnippetError.invalidInput(field)
+                throw CISnippetError.invalidInput(field, label)
             }
         }
         self.packagePath = packagePath
         self.xcodeProjectPath = xcodeProjectPath
         // 구성 파일의 URL 정책은 그대로 재사용하고, 텍스트 임베딩에 필요한 문자 집합만 좁힌다.
-        let url = try RegistriesConfiguration.validateRegistryURL(registryURL)
+        let url: String
+        do { url = try RegistriesConfiguration.validateRegistryURL(registryURL) }
+        catch { throw CISnippetError.invalidInput(.registryURL, "레지스트리 URL") }
         guard registryURL.allSatisfy({
             $0.isASCII && ($0.isLetter || $0.isNumber || ":/._-[]".contains($0))
-        }) else { throw CISnippetError.invalidInput("레지스트리 URL의 문자") }
+        }) else { throw CISnippetError.invalidInput(.registryURL, "레지스트리 URL의 문자") }
         if let tenant {
             guard IdentifierRules.isValid(tenant, separators: ["-"], maxLength: 63) else {
-                throw CISnippetError.invalidInput("조직 slug")
+                throw CISnippetError.invalidInput(.tenant, "조직 slug")
             }
         }
         self.platform = platform
@@ -107,12 +110,23 @@ public struct CISnippetCaveat: Equatable, Sendable {
 }
 
 public enum CISnippetError: Error, Equatable, Sendable, CustomStringConvertible {
-    case invalidInput(String)
+    /// 틀린 입력을 가리키는 바뀌지 않는 식별자. 화면이 자기 로케일의 문구를 고르는 데 쓴다.
+    public enum Field: String, CaseIterable, Sendable {
+        case registryURL, tenant, packagePath, xcodeProjectPath, signingPath, signingPair, xcodeSigningEntity
+        /// 위에 해당하지 않는 입력 오류.
+        case input
+    }
+
+    case invalidInput(Field, String)
+
+    public var field: Field {
+        switch self { case .invalidInput(let field, _): field }
+    }
 
     public var description: String {
         switch self {
-        case .invalidInput(let field):
-            return "CI 스니펫 입력이 유효하지 않습니다: \(field)."
+        case .invalidInput(_, let label):
+            return "CI 스니펫 입력이 유효하지 않습니다: \(label)."
         }
     }
 }

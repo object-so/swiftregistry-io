@@ -1226,6 +1226,16 @@
       "xcodecloud.cli": "swiftregistry CLI は Xcode Cloud にないため、このスクリプト内で先にインストールするか `ci_scripts` に含めてください。",
       "xcodecloud.resolved": "Xcode Cloud はコミットされた Package.resolved から依存関係を取得します。公開ホストの検査はそのファイルを診断するため、必ずコミットしてください。",
       "xcodecloud.trigger": "プルリクエストのビルドでシークレットが使われないよう、ワークフローの開始条件を信頼するブランチに制限してください。"
+    },
+    "invalid": {
+      "registryURL": "レジストリ URL が無効です。https のアドレスであること、使用できない文字が含まれていないことを確認してください。",
+      "tenant": "組織 slug が無効です。",
+      "packagePath": "パッケージパスが無効です。リポジトリ内の相対パスのみ使用できます。",
+      "xcodeProjectPath": "Xcode プロジェクトのあるディレクトリが無効です。リポジトリ内の相対パスのみ使用できます。",
+      "signingPath": "署名ファイルのパスが無効です。",
+      "signingPair": "署名証明書のパスと鍵のパスは両方指定してください。",
+      "xcodeSigningEntity": "Xcode Cloud では署名主体の検査を強制できません。署名検証オプションを無効にしてください。",
+      "input": "入力が無効です。値を確認してください。"
     }
   }
 }

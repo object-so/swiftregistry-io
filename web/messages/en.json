@@ -1226,6 +1226,16 @@
       "xcodecloud.cli": "The swiftregistry CLI is not available on Xcode Cloud; install it first inside this script or include it in `ci_scripts`.",
       "xcodecloud.resolved": "Xcode Cloud fetches dependencies from the committed Package.resolved. The public-host check diagnoses that file, so be sure to commit it.",
       "xcodecloud.trigger": "Restrict the workflow's start conditions to trusted branches so that pull request builds do not use the secrets."
+    },
+    "invalid": {
+      "registryURL": "The registry URL is not valid. Check that it is an https address without disallowed characters.",
+      "tenant": "The organization slug is not valid.",
+      "packagePath": "The package path is not valid. Only relative paths inside the repository are allowed.",
+      "xcodeProjectPath": "The directory containing the Xcode project is not valid. Only relative paths inside the repository are allowed.",
+      "signingPath": "A signing file path is not valid.",
+      "signingPair": "Provide both the signing certificate path and the key path.",
+      "xcodeSigningEntity": "Signing-subject checks cannot be enforced on Xcode Cloud. Turn the signing verification option off.",
+      "input": "The input is not valid. Check the values."
     }
   }
 }

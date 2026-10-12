@@ -833,7 +833,10 @@ export interface components {
         };
         /** @description RFC 9457 problem+json. 시크릿/내부 정보를 담지 않는다. */
         Problem: {
-            /** @default about:blank */
+            /**
+             * @description 문제 유형 URI. `POST /api/integrations/snippets` 의 422 는 `urn:swiftregistry:problem:ci-snippet:<입력 식별자>` 이며, 화면은 마지막 마디로 로케일별 문구를 고른다.
+             * @default about:blank
+             */
             type: string;
             title: string;
             status: number;
