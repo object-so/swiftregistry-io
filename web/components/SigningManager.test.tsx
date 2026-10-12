@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
 import { SigningManager } from "./SigningManager";
@@ -247,4 +247,24 @@ it("unsigned release is distinct from unavailable attestation", async () => {
   );
   expect(await screen.findByText(getDictionary("ja").signingUI.absent)).toBeInTheDocument();
   expect(screen.getByText(getDictionary("ja").signingUI.unavailable)).toBeInTheDocument();
+});
+it("restores the last selected organization when the URL carries none", async () => {
+  sessionStorage.setItem("signing.org", "org2");
+  get.mockImplementation(() => Promise.resolve(result([])));
+  const orgs = [org, { ...org, id: "org2", name: "Other" }];
+  render(<SigningManager locale="ko" labels={getDictionary("ko").signingUI} orgs={orgs} view="certificates" />);
+  await waitFor(() => expect(screen.getByLabelText(getDictionary("ko").signingUI.organization)).toHaveValue("org2"));
+  // 주소의 조직이 저장된 값보다 먼저다.
+  cleanup();
+  render(
+    <SigningManager
+      locale="ko"
+      labels={getDictionary("ko").signingUI}
+      orgs={orgs}
+      view="certificates"
+      initialOrg="org1"
+    />,
+  );
+  expect(screen.getByLabelText(getDictionary("ko").signingUI.organization)).toHaveValue("org1");
+  sessionStorage.clear();
 });

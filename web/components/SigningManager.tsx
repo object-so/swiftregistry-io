@@ -26,6 +26,7 @@ const severityColor: Record<Certificate["diagnostic"]["severity"], BadgeStatus> 
   경고: "warning",
   오류: "error",
 };
+const orgStorageKey = "signing.org";
 export function signingError(status: number, t: Labels, locale: string) {
   if (status === 401) window.location.assign(`/${locale}/login`);
   return status === 404
@@ -49,13 +50,38 @@ export function SigningManager({
   view: View;
   initialOrg?: string;
 }) {
-  // 선택한 조직은 URL(?org=)에 싣는다 — 새 탭·새로고침에서 첫 조직으로 조용히 바뀌면 다른 조직의 서명 자료를 고치게 된다.
-  const [orgID, setOrgID] = useState(orgs.some((o) => o.id === initialOrg) ? initialOrg! : (orgs[0]?.id ?? ""));
+  // 선택한 조직은 URL(?org=)과 탭 저장소에 둔다. 주소에 조직이 없는 진입(사이드바 링크 등)에서 첫 조직으로 조용히
+  // 바뀌면 다른 조직의 서명 자료를 고치게 되므로, 직전에 고른 조직을 먼저 되살린다. 저장소는 마운트 뒤에만 읽는다.
+  const valid = (id?: string | null) => (orgs.some((o) => o.id === id) ? id! : null);
+  const [orgID, setOrgID] = useState(valid(initialOrg) ?? (orgs.length === 1 ? orgs[0].id : ""));
   function selectOrg(id: string) {
     setOrgID(id);
+    try {
+      sessionStorage.setItem(orgStorageKey, id);
+    } catch {
+      // 저장소 비활성 — 선택은 주소로만 유지된다.
+    }
     window.history.replaceState(null, "", `?org=${encodeURIComponent(id)}`);
   }
+  useEffect(() => {
+    if (orgID || orgs.length === 0) return;
+    let stored: string | null = null;
+    try {
+      stored = sessionStorage.getItem(orgStorageKey);
+    } catch {
+      // 저장소 비활성
+    }
+    selectOrg(valid(stored) ?? orgs[0].id);
+    // 마운트 때 한 번만 정한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const org = orgs.find((o) => o.id === orgID);
+  if (orgs.length > 0 && !orgID)
+    return (
+      <p role="status" className="mt-8 text-ink-2">
+        {t.loading}
+      </p>
+    );
   if (!org) return <p className="mt-8 text-ink-2">{t.noOrg}</p>;
   return (
     <div className="mt-8 space-y-6">
