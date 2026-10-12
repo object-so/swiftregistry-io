@@ -125,9 +125,9 @@ paths:
               required: [source-archive]
               properties:
                 source-archive: { type: string, format: binary }
-                source-archive-signature: { type: string, format: binary, description: CMS 분리 서명. 최대 16 KiB. }
+                source-archive-signature: { type: string, format: binary, description: CMS 분리 서명. 최대 8 KiB. }
                 metadata: { type: string, format: binary }
-                metadata-signature: { type: string, format: binary, description: 메타데이터 파트의 CMS 분리 서명. 최대 16 KiB. }
+                metadata-signature: { type: string, format: binary, description: 메타데이터 파트의 CMS 분리 서명. 최대 8 KiB. }
       responses:
         "201":
           description: 발행 완료. 라우트가 협상 그룹에 등록되어 다른 registry 성공 응답과 동일하게 Content-Version을 단다.

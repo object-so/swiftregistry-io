@@ -41,7 +41,7 @@ public struct CreateReleaseSignature: AsyncMigration {
             .unique(on: "release_id")
             .create()
         if let sql = database as? any SQLDatabase {
-            try await sql.raw("ALTER TABLE release_signatures ADD CONSTRAINT release_signature_valid CHECK (format = 'cms-1.0.0' AND octet_length(archive_signature) BETWEEN 1 AND 16384 AND (metadata_signature IS NULL OR octet_length(metadata_signature) BETWEEN 1 AND 16384) AND signer_fingerprint ~ '^[0-9a-f]{64}$' AND signer_public_key_fingerprint ~ '^[0-9a-f]{64}$')").run()
+            try await sql.raw("ALTER TABLE release_signatures ADD CONSTRAINT release_signature_valid CHECK (format = 'cms-1.0.0' AND octet_length(archive_signature) BETWEEN 1 AND 8192 AND (metadata_signature IS NULL OR octet_length(metadata_signature) BETWEEN 1 AND 8192) AND signer_fingerprint ~ '^[0-9a-f]{64}$' AND signer_public_key_fingerprint ~ '^[0-9a-f]{64}$')").run()
         }
     }
     public func revert(on database: any Database) async throws {

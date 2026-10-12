@@ -309,9 +309,10 @@ struct PublishController: RouteCollection {
     }
 
     /// 서명 하나의 상한(디코드한 CMS 바이트). 다운로드 응답은 서명을 base64 로 **헤더 하나**에 싣는다
-    /// (`X-Swift-Package-Signature`) — 16 KiB 는 base64 로 약 22 KiB 라 SwiftNIO 의 헤더 필드 기본 상한(80 KiB)과
-    /// 일반적인 프록시의 응답 헤더 한도 안에 든다. P-256 서명과 인증서 몇 장의 CMS 는 보통 수 KiB 다.
-    static let maxSignatureBytes = 16384
+    /// (`X-Swift-Package-Signature`). 가장 좁은 한도는 HTTP/2 의 헤더 목록 전체 크기다 — SwiftNIO HTTP/2 의 기본값이
+    /// 16 KiB 다. 8 KiB 는 base64 로 약 10.9 KiB 라, 나머지 응답 헤더를 더해도 그 안에 든다(HTTP/1 의 헤더 필드
+    /// 상한 80 KiB 는 훨씬 넓다). P-256 서명과 인증서 몇 장의 CMS 는 보통 수 KiB 다.
+    static let maxSignatureBytes = 8192
     /// 멀티파트 본문에서 아카이브를 뺀 나머지의 여유: 서명 두 개(가장 크게 불어나는 quoted-printable 로 실려도 되게
     /// 각 4배) + 메타데이터·경계·헤더.
     static let multipartOverheadAllowance = maxSignatureBytes * 8 + 262_144

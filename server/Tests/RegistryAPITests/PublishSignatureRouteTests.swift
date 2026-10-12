@@ -196,9 +196,9 @@ final class PublishSignatureRouteTests: XCTestCase {
             }) { res async in XCTAssertEqual(res.status, .created) }
             let stored = await store.last
             XCTAssertEqual(stored?.signature.map { Array($0.archive) }, signature)
-            // 경계: 디코드하면 12 KiB(상한 안)인 서명은 인코딩된 크기가 36 KiB 여도 크기로 거부하지 않는다 — 내용이
+            // 경계: 디코드하면 6 KiB(상한 안)인 서명은 인코딩된 크기가 18 KiB 여도 크기로 거부하지 않는다 — 내용이
             // 유효한 CMS 가 아니므로 422 다(413 이 아니다). 디코드한 크기가 상한을 넘으면 413.
-            for (count, expected) in [(12288, HTTPResponseStatus.unprocessableEntity), (PublishController.maxSignatureBytes + 1, .payloadTooLarge)] {
+            for (count, expected) in [(6144, HTTPResponseStatus.unprocessableEntity), (PublishController.maxSignatureBytes + 1, .payloadTooLarge)] {
                 let body = String(repeating: "=00", count: count)
                 try await app.test(.PUT, "acme/tool/2.0.0", beforeRequest: { req in
                     req.headers.bearerAuthorization = .init(token: "test")
@@ -229,6 +229,12 @@ final class PublishSignatureRouteTests: XCTestCase {
             let count = await store.count
             XCTAssertEqual(count, 0)
         }
+    }
+
+    /// 상한의 서명을 base64 로 실은 헤더가 HTTP/2 헤더 목록의 기본 한도(16 KiB) 안에 든다 — 나머지 헤더의 여유 4 KiB.
+    func testSignatureLimitFitsTheHeaderBudget() {
+        let encoded = (PublishController.maxSignatureBytes + 2) / 3 * 4
+        XCTAssertLessThanOrEqual(encoded + "X-Swift-Package-Signature".utf8.count + 4096, 16384)
     }
 
     func testCollectedBodyLimitDoesNotOverflow() {
