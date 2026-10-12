@@ -88,9 +88,15 @@ struct CISnippetGeneratorTests {
     @Test
     func xcodeCloudSingleScript() throws {
         let request = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
-                                         registryURL: "https://registry.example.com", packagePath: "Apps/iOS")
+                                         registryURL: "https://registry.example.com", xcodeProjectPath: "Apps/iOS")
         let snippets = try CISnippetGenerator.generate(request)
         #expect(snippets.map(\.fileName) == ["Apps/iOS/ci_scripts/ci_post_clone.sh"])
+        // 프로젝트 디렉터리를 주지 않으면 저장소 루트다 — 패키지 경로가 스크립트의 위치를 바꾸지 않는다.
+        let atRoot = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
+                                        registryURL: "https://registry.example.com", packagePath: "Packages/Kit")
+        #expect(try CISnippetGenerator.generate(atRoot).map(\.fileName) == ["ci_scripts/ci_post_clone.sh"])
+        let rootBody = try CISnippetGenerator.generate(atRoot)[0].body
+        #expect(!rootBody.contains("Packages/Kit") && !rootBody.contains("PACKAGE_PATH"))
         #expect(snippets[0].body.contains("swiftregistry login"))
         #expect(snippets[0].body.contains("swiftregistry mirror check --deny-public-host"))
         #expect(!snippets[0].body.contains(" resolve"))

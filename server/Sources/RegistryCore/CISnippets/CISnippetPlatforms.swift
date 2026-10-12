@@ -15,6 +15,8 @@ extension CISnippetGenerator {
         var netrcIsBase64 = false
         /// 패키지 디렉터리 대신 옮겨 갈 디렉터리의 변수 이름(Xcode 프로젝트 옆에서 도는 플랫폼).
         var directoryVariable: String?
+        /// 패키지 디렉터리로 옮겨 가지 않는다(패키지 경로를 쓰지 않는 플랫폼 — `PACKAGE_PATH` 도 선언되지 않는다).
+        var ignoresPackagePath = false
     }
 
     /// 본문에 넣을 변수(이름, 값). 값은 입력 검증의 허용 목록을 통과한 문자만 가지므로 작은따옴표로 감싸면 된다.
@@ -43,7 +45,7 @@ extension CISnippetGenerator {
         if let start = options.startDirectory { lines.append("cd \(start)") }
         if let variable = options.directoryVariable {
             lines.append("cd \"$\(variable)\"")
-        } else if input.packagePath != nil {
+        } else if input.packagePath != nil, !options.ignoresPackagePath {
             lines.append("cd \"$PACKAGE_PATH\"")
         }
         var leftovers: [String] = []
@@ -223,14 +225,16 @@ extension CISnippetGenerator {
     ///   넣는 공식 수단은 문서에 없다. 인증 단계는 문서화되지 않은 동작에 기대므로 그 사실을 첫 주의 사항으로 알린다.
     static func xcodeCloud(_ input: CISnippetInput) -> CISnippet {
         // `ci_scripts` 는 Xcode 프로젝트·워크스페이스 옆에 있어야 Xcode Cloud 가 찾는다. 검사도 그 디렉터리에서 한다
-        // (커밋된 Package.resolved 가 프로젝트 안에 있다). 패키지의 위치는 여기서 쓰지 않는다.
-        let project = input.xcodeProjectPath ?? input.packagePath
+        // (커밋된 Package.resolved 가 프로젝트 안에 있다). 패키지의 위치는 여기서 쓰지 않는다 — 프로젝트 디렉터리를
+        // 주지 않으면 저장소 루트다(패키지 경로로 대신하면 루트의 프로젝트 옆이 아닌 곳에 스크립트가 놓인다).
+        let project = input.xcodeProjectPath
         let values = variables(input).filter { $0.name != "PACKAGE_PATH" } + (project.map { [("XCODE_PROJECT_PATH", $0)] } ?? [])
         let assignments = values.flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
         // 설정은 사용자 수준에 쓰고, 해석은 하지 않으며, 자격 증명을 지우지 않는다(빌드 환경은 빌드마다 새로 만들어진다).
         var options = ScriptOptions(startDirectory: "\"$CI_PRIMARY_REPOSITORY_PATH\"", globalConfiguration: true,
                                     resolves: false, removesCredentials: false)
         options.directoryVariable = project == nil ? nil : "XCODE_PROJECT_PATH"
+        options.ignoresPackagePath = true
         let body = script(input, options)
         let directory = (project.map { $0 + "/" } ?? "") + "ci_scripts/"
         let secret = secretName(input)

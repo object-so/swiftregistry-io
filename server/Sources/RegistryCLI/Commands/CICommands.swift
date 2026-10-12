@@ -33,10 +33,10 @@ struct CIGenerate: ParsableCommand {
     var scope: String?
     @ArgumentParser.Option(name: .customLong("tenant"), help: "조직 slug(메타데이터).")
     var tenant: String?
-    @ArgumentParser.Option(name: .customLong("package-path"), help: "저장소 루트 기준의 Swift 패키지 상대 경로.")
+    @ArgumentParser.Option(name: .customLong("package-path"), help: "저장소 루트 기준의 Swift 패키지 상대 경로(Xcode Cloud 는 쓰지 않는다).")
     var packagePath: String?
     @ArgumentParser.Option(name: .customLong("xcode-project-path"),
-                           help: "Xcode 프로젝트·워크스페이스의 디렉터리(상대 경로, Xcode Cloud 만 쓴다).")
+                           help: "Xcode 프로젝트·워크스페이스의 디렉터리(상대 경로, Xcode Cloud 만 쓴다. 생략하면 저장소 루트).")
     var xcodeProjectPath: String?
     @ArgumentParser.Option(name: .customLong("signing-certificate"), help: "게시용 서명 인증서 경로(--signing-key 와 함께).")
     var signingCertificate: String?

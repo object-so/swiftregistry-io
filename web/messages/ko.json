@@ -1189,7 +1189,7 @@
       "registryURL": "레지스트리 URL",
       "scope": "스코프 (선택)",
       "packagePath": "패키지 경로 (선택)",
-      "xcodeProjectPath": "Xcode 프로젝트가 있는 디렉터리 (선택)",
+      "xcodeProjectPath": "Xcode 프로젝트가 있는 디렉터리 (비우면 저장소 루트)",
       "certificatePath": "서명 인증서 경로 (선택)",
       "keyPath": "서명 키 경로 (선택)"
     },

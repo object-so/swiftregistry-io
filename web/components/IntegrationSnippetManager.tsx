@@ -66,7 +66,8 @@ export function IntegrationSnippetManager({
       authMode,
       registryURL: String(fields.get("registryURL") ?? ""),
       scope: optional("scope"),
-      packagePath: optional("packagePath"),
+      // Xcode Cloud 의 스크립트는 프로젝트 옆에서 돌고 패키지 경로를 쓰지 않는다.
+      packagePath: platform === "xcodeCloud" ? undefined : optional("packagePath"),
       xcodeProjectPath: platform === "xcodeCloud" ? optional("xcodeProjectPath") : undefined,
       signing: {
         certificatePath: optional("certificatePath"),
@@ -145,8 +146,7 @@ export function IntegrationSnippetManager({
               [
                 "registryURL",
                 "scope",
-                "packagePath",
-                ...(platform === "xcodeCloud" ? ["xcodeProjectPath" as const] : []),
+                platform === "xcodeCloud" ? "xcodeProjectPath" : "packagePath",
                 "certificatePath",
                 "keyPath",
               ] as const

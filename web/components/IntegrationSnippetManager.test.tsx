@@ -57,7 +57,11 @@ describe("integration snippets", () => {
         target: { value: "https://registry.example.com" },
       });
       fireEvent.change(screen.getByLabelText(t.fields.scope), { target: { value: "acme" } });
-      fireEvent.change(screen.getByLabelText(t.fields.packagePath), { target: { value: "Packages/Kit" } });
+      // Xcode Cloud 는 패키지 경로 대신 프로젝트 디렉터리를 받는다(비우면 저장소 루트라 보내지 않는다).
+      const xcode = platform === "xcodeCloud";
+      if (!xcode) {
+        fireEvent.change(screen.getByLabelText(t.fields.packagePath), { target: { value: "Packages/Kit" } });
+      }
       generate();
       await waitFor(() =>
         expect(post).toHaveBeenCalledWith("/api/integrations/snippets", {
@@ -66,7 +70,7 @@ describe("integration snippets", () => {
             authMode: "netrcData",
             registryURL: "https://registry.example.com",
             scope: "acme",
-            packagePath: "Packages/Kit",
+            packagePath: xcode ? undefined : "Packages/Kit",
             xcodeProjectPath: undefined,
             signing: { certificatePath: undefined, keyPath: undefined, verificationEnabled: false },
           },
@@ -134,12 +138,15 @@ describe("integration snippets", () => {
     expect(screen.getByLabelText(t.verification)).toBeDisabled();
     expect(screen.getByLabelText(t.verification)).not.toBeChecked();
     expect(screen.getByText(t.xcodeReason)).toBeVisible();
+    // Xcode Cloud 는 패키지 경로를 쓰지 않으므로 그 입력란을 보여 주지도, 보내지도 않는다.
+    expect(screen.queryByLabelText(t.fields.packagePath)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(t.fields.xcodeProjectPath), { target: { value: "App" } });
     generate();
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/integrations/snippets", {
         body: expect.objectContaining({
           xcodeProjectPath: "App",
+          packagePath: undefined,
           signing: expect.objectContaining({ verificationEnabled: false }),
         }),
       }),
@@ -147,6 +154,7 @@ describe("integration snippets", () => {
     fireEvent.change(screen.getByLabelText(t.platform), { target: { value: "jenkins" } });
     expect(screen.getByLabelText(t.verification)).not.toBeDisabled();
     expect(screen.queryByLabelText(t.fields.xcodeProjectPath)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(t.fields.packagePath)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "ci.yml" })).not.toBeInTheDocument();
   });
   it("copies exact server body and reports clipboard failure", async () => {

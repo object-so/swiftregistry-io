@@ -1189,7 +1189,7 @@
       "registryURL": "レジストリ URL",
       "scope": "スコープ（任意）",
       "packagePath": "パッケージパス（任意）",
-      "xcodeProjectPath": "Xcode プロジェクトのあるディレクトリ（任意）",
+      "xcodeProjectPath": "Xcode プロジェクトのあるディレクトリ（空欄ならリポジトリのルート）",
       "certificatePath": "署名証明書パス（任意）",
       "keyPath": "署名鍵パス（任意）"
     },

@@ -1189,7 +1189,7 @@
       "registryURL": "Registry URL",
       "scope": "Scope (optional)",
       "packagePath": "Package path (optional)",
-      "xcodeProjectPath": "Directory containing the Xcode project (optional)",
+      "xcodeProjectPath": "Directory containing the Xcode project (repository root if empty)",
       "certificatePath": "Signing certificate path (optional)",
       "keyPath": "Signing key path (optional)"
     },
