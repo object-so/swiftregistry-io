@@ -122,7 +122,7 @@ describe("signing UI", () => {
   });
   it("patches status and reloads all certificates", async () => {
     await mount();
-    fireEvent.click(screen.getByRole("button", { name: t.statuses.blocked }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${t.statuses.blocked}: `) }));
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith("/api/orgs/{id}/signing/certificates/{certificateId}", {
         params: { path: { id: org.id, certificateId: cert.id } },
@@ -130,11 +130,13 @@ describe("signing UI", () => {
       }),
     );
     await waitFor(() => expect(get.mock.calls.filter((c) => c[0].endsWith("/certificates"))).toHaveLength(2));
+    // 인증서 화면은 신뢰 루트를 읽지 않는다 — 무관한 조회의 실패가 이 화면을 가리지 않는다.
+    expect(get.mock.calls.filter((c) => c[0].endsWith("/trust-roots"))).toHaveLength(0);
   });
   it("members cannot upload or change status", async () => {
     await mount("certificates", "member");
     expect(screen.getByRole("button", { name: t.create }).closest("fieldset")).toBeDisabled();
-    expect(screen.getByRole("button", { name: t.statuses.blocked })).toBeDisabled();
+    expect(screen.getByRole("button", { name: new RegExp(`^${t.statuses.blocked}: `) })).toBeDisabled();
     expect(screen.getByText(t.ownerOnly)).toBeInTheDocument();
   });
   it("trust root register and delete", async () => {

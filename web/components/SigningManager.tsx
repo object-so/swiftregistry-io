@@ -41,20 +41,27 @@ export function SigningManager({
   labels: t,
   orgs,
   view,
+  initialOrg,
 }: {
   locale: string;
   labels: Labels;
   orgs: OrgMembership[];
   view: View;
+  initialOrg?: string;
 }) {
-  const [orgID, setOrgID] = useState(orgs[0]?.id ?? "");
+  // 선택한 조직은 URL(?org=)에 싣는다 — 새 탭·새로고침에서 첫 조직으로 조용히 바뀌면 다른 조직의 서명 자료를 고치게 된다.
+  const [orgID, setOrgID] = useState(orgs.some((o) => o.id === initialOrg) ? initialOrg! : (orgs[0]?.id ?? ""));
+  function selectOrg(id: string) {
+    setOrgID(id);
+    window.history.replaceState(null, "", `?org=${encodeURIComponent(id)}`);
+  }
   const org = orgs.find((o) => o.id === orgID);
   if (!org) return <p className="mt-8 text-ink-2">{t.noOrg}</p>;
   return (
     <div className="mt-8 space-y-6">
       <label className="block text-sm text-ink-2">
         {t.organization}
-        <select className={inputClass} value={orgID} onChange={(e) => setOrgID(e.target.value)}>
+        <select className={inputClass} value={orgID} onChange={(e) => selectOrg(e.target.value)}>
           {orgs.map((o) => (
             <option key={o.id} value={o.id}>
               {o.name}
@@ -74,20 +81,27 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
   const owner = org.role === "owner";
+  // 화면에 필요한 목록만 읽는다 — 인증서 화면이 신뢰 루트 조회의 실패 때문에 가려지지 않게.
+  async function load(): Promise<number | null> {
+    const client = createManagementClient(locale);
+    const path = { params: { path: { id: org.id } } };
+    const [c, r] = await Promise.all([
+      view === "trustRoots" ? null : client.GET("/api/orgs/{id}/signing/certificates", path),
+      view === "certificates" ? null : client.GET("/api/orgs/{id}/signing/trust-roots", path),
+    ]);
+    const failed = [c, r].find((x) => x && !(x.response.ok && x.data));
+    if (failed) return failed.response.status;
+    setCerts(c?.data ?? []);
+    setRoots(r?.data ?? []);
+    return null;
+  }
   useEffect(() => {
     let active = true;
-    const client = createManagementClient(locale);
-    Promise.all([
-      client.GET("/api/orgs/{id}/signing/certificates", { params: { path: { id: org.id } } }),
-      client.GET("/api/orgs/{id}/signing/trust-roots", { params: { path: { id: org.id } } }),
-    ])
-      .then(([c, r]) => {
+    load()
+      .then((status) => {
         if (!active) return;
-        if (c.response.ok && c.data && r.response.ok && r.data) {
-          setCerts(c.data);
-          setRoots(r.data);
-          setReady(true);
-        } else setError(signingError(!c.response.ok ? c.response.status : r.response.status, t, locale));
+        if (status === null) setReady(true);
+        else setError(signingError(status, t, locale));
       })
       .catch(() => {
         if (active) setError(t.errors.server);
@@ -98,22 +112,15 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
     return () => {
       active = false;
     };
-  }, [org.id, locale, t]);
+    // load 는 아래 의존성으로만 달라진다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [org.id, locale, t, view]);
   async function refresh() {
-    const client = createManagementClient(locale);
-    const [c, r] = await Promise.all([
-      client.GET("/api/orgs/{id}/signing/certificates", { params: { path: { id: org.id } } }),
-      client.GET("/api/orgs/{id}/signing/trust-roots", { params: { path: { id: org.id } } }),
-    ]);
     // 같은 키의 모든 인증서 상태가 바뀌므로 서버에서 목록을 다시 조회한다.
     setCerts([]);
     setRoots([]);
-    if (!c.response.ok || !r.response.ok) {
-      setError(signingError(!c.response.ok ? c.response.status : r.response.status, t, locale));
-      return;
-    }
-    setCerts(c.data ?? []);
-    setRoots(r.data ?? []);
+    const status = await load();
+    if (status !== null) setError(signingError(status, t, locale));
   }
   async function mutate(request: () => Promise<{ response: Response }>) {
     if (!owner || pending) return;
@@ -162,7 +169,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             <Card>
-              <Link href={`/${locale}/dashboard/signing/certificates`}>
+              <Link href={`/${locale}/dashboard/signing/certificates?org=${encodeURIComponent(org.id)}`}>
                 {t.certificates}: {certs.length}
               </Link>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -174,7 +181,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
               </div>
             </Card>
             <Card>
-              <Link href={`/${locale}/dashboard/signing/trust-roots`}>
+              <Link href={`/${locale}/dashboard/signing/trust-roots?org=${encodeURIComponent(org.id)}`}>
                 {t.trustRoots}: {roots.length}
               </Link>
             </Card>
@@ -229,6 +236,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
                     key={status}
                     variant="secondary"
                     disabled={!owner || pending || status === c.status}
+                    aria-label={`${t.statuses[status]}: ${c.subject} (${c.fingerprint.slice(0, 12)})`}
                     onClick={() =>
                       mutate(() =>
                         createManagementClient(locale).PATCH("/api/orgs/{id}/signing/certificates/{certificateId}", {
