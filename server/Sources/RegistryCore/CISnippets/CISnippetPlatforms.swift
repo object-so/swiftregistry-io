@@ -13,6 +13,8 @@ extension CISnippetGenerator {
         var removesCredentials = true
         /// netrc 시크릿이 Base64 한 줄로 들어온다(공백이 든 값을 가릴 수 없는 플랫폼).
         var netrcIsBase64 = false
+        /// 패키지 디렉터리 대신 옮겨 갈 디렉터리의 변수 이름(Xcode 프로젝트 옆에서 도는 플랫폼).
+        var directoryVariable: String?
     }
 
     /// 본문에 넣을 변수(이름, 값). 값은 입력 검증의 허용 목록을 통과한 문자만 가지므로 작은따옴표로 감싸면 된다.
@@ -39,7 +41,11 @@ extension CISnippetGenerator {
     static func script(_ input: CISnippetInput, _ options: ScriptOptions = ScriptOptions()) -> [String] {
         var lines = ["set -eu", "set +x"]
         if let start = options.startDirectory { lines.append("cd \(start)") }
-        if input.packagePath != nil { lines.append("cd \"$PACKAGE_PATH\"") }
+        if let variable = options.directoryVariable {
+            lines.append("cd \"$\(variable)\"")
+        } else if input.packagePath != nil {
+            lines.append("cd \"$PACKAGE_PATH\"")
+        }
         var leftovers: [String] = []
         if options.removesCredentials { leftovers.append("\"$HOME/.netrc\"") }
         if input.authMode == .netrcData { leftovers.append("\"${netrc_file:-}\"") }
@@ -71,9 +77,12 @@ extension CISnippetGenerator {
             ]
         }
         if input.signing.certificatePath != nil {
+            // 한 줄에 하나씩 쓴다 — `a && b` 에서 a 의 실패는 `set -e` 가 보지 않아 스크립트가 계속 간다.
             lines += [
-                "test -f \"$SIGNING_CERTIFICATE_PATH\" && test -r \"$SIGNING_CERTIFICATE_PATH\"",
-                "test -f \"$SIGNING_KEY_PATH\" && test -r \"$SIGNING_KEY_PATH\"",
+                "test -f \"$SIGNING_CERTIFICATE_PATH\"",
+                "test -r \"$SIGNING_CERTIFICATE_PATH\"",
+                "test -f \"$SIGNING_KEY_PATH\"",
+                "test -r \"$SIGNING_KEY_PATH\"",
             ]
         }
         if options.resolves { lines.append(resolveCommand(input)) }
@@ -202,12 +211,17 @@ extension CISnippetGenerator {
     /// - 한 스크립트가 만든 파일은 다른 스크립트에서 쓸 수 없고 삭제된다고 적혀 있다. 비공개 레지스트리의 자격 증명을
     ///   넣는 공식 수단은 문서에 없다. 인증 단계는 문서화되지 않은 동작에 기대므로 그 사실을 첫 주의 사항으로 알린다.
     static func xcodeCloud(_ input: CISnippetInput) -> CISnippet {
-        let assignments = variables(input).flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
+        // `ci_scripts` 는 Xcode 프로젝트·워크스페이스 옆에 있어야 Xcode Cloud 가 찾는다. 검사도 그 디렉터리에서 한다
+        // (커밋된 Package.resolved 가 프로젝트 안에 있다). 패키지의 위치는 여기서 쓰지 않는다.
+        let project = input.xcodeProjectPath ?? input.packagePath
+        let values = variables(input).filter { $0.name != "PACKAGE_PATH" } + (project.map { [("XCODE_PROJECT_PATH", $0)] } ?? [])
+        let assignments = values.flatMap { ["\($0.name)='\($0.value)'", "export \($0.name)"] }
         // 설정은 사용자 수준에 쓰고, 해석은 하지 않으며, 자격 증명을 지우지 않는다(빌드 환경은 빌드마다 새로 만들어진다).
-        let body = script(input, ScriptOptions(startDirectory: "\"$CI_PRIMARY_REPOSITORY_PATH\"", globalConfiguration: true,
-                                               resolves: false, removesCredentials: false))
-        // `ci_scripts` 는 Xcode 프로젝트·워크스페이스 옆에 있어야 Xcode Cloud 가 찾는다.
-        let directory = (input.packagePath.map { $0 + "/" } ?? "") + "ci_scripts/"
+        var options = ScriptOptions(startDirectory: "\"$CI_PRIMARY_REPOSITORY_PATH\"", globalConfiguration: true,
+                                    resolves: false, removesCredentials: false)
+        options.directoryVariable = project == nil ? nil : "XCODE_PROJECT_PATH"
+        let body = script(input, options)
+        let directory = (project.map { $0 + "/" } ?? "") + "ci_scripts/"
         let secret = secretName(input)
         let notes = caveats(input, platform: [
             "Xcode Cloud 에서 비공개 레지스트리의 인증은 보장되지 않습니다. Apple 은 그 수단을 문서화하지 않았고, 스크립트가 만든 파일(~/.netrc 포함)이 뒤 단계까지 남는다고 약속하지 않습니다. 이 스크립트의 인증 단계는 문서화되지 않은 동작에 기대므로, 실제 워크플로에서 의존성 해석이 되는지 먼저 확인하세요.",

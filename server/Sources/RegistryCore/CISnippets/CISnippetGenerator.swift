@@ -119,8 +119,10 @@ public enum CISnippetGenerator {
               - name: Check signing files
                 shell: bash
                 run: |
-                  test -f "$SIGNING_CERTIFICATE_PATH" && test -r "$SIGNING_CERTIFICATE_PATH"
-                  test -f "$SIGNING_KEY_PATH" && test -r "$SIGNING_KEY_PATH"
+                  test -f "$SIGNING_CERTIFICATE_PATH"
+                  test -r "$SIGNING_CERTIFICATE_PATH"
+                  test -f "$SIGNING_KEY_PATH"
+                  test -r "$SIGNING_KEY_PATH"
 
         """
         let body = """

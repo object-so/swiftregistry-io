@@ -39,6 +39,9 @@ public struct CISnippetInput: Equatable, Sendable {
     public let tenant: String?
     /// 저장소 루트를 기준으로 한 Swift 패키지의 위치. nil 이면 루트다.
     public let packagePath: String?
+    /// 저장소 루트를 기준으로 한 Xcode 프로젝트·워크스페이스의 디렉터리. Xcode Cloud 만 쓴다 — `ci_scripts` 는 그 옆에
+    /// 있어야 하고, 패키지의 위치와 다를 수 있다. nil 이면 ``packagePath`` 를, 그것도 없으면 루트를 쓴다.
+    public let xcodeProjectPath: String?
 
     /// 생성물의 YAML·셸에 들어갈 경로의 허용 목록. 구조 문자와 옵션처럼 읽히는 선행 `-` 를 받지 않는다.
     static func isSafePath(_ path: String) -> Bool {
@@ -49,15 +52,16 @@ public struct CISnippetInput: Equatable, Sendable {
 
     public init(platform: CIPlatform, authMode: CIAuthMode, registryURL: String,
                 scope: String? = nil, tenant: String? = nil, packagePath: String? = nil,
-                signing: CISigningOptions? = nil) throws {
-        if let packagePath {
+                xcodeProjectPath: String? = nil, signing: CISigningOptions? = nil) throws {
+        for (path, field) in [(packagePath, "패키지 경로"), (xcodeProjectPath, "Xcode 프로젝트 경로")] {
+            guard let path else { continue }
             // 체크아웃 밖을 가리킬 수 없게 상대 경로만 받는다.
-            guard Self.isSafePath(packagePath), !packagePath.hasPrefix("/"),
-                  !packagePath.split(separator: "/").contains("..") else {
-                throw CISnippetError.invalidInput("패키지 경로")
+            guard Self.isSafePath(path), !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else {
+                throw CISnippetError.invalidInput(field)
             }
         }
         self.packagePath = packagePath
+        self.xcodeProjectPath = xcodeProjectPath
         // 구성 파일의 URL 정책은 그대로 재사용하고, 텍스트 임베딩에 필요한 문자 집합만 좁힌다.
         let url = try RegistriesConfiguration.validateRegistryURL(registryURL)
         guard registryURL.allSatisfy({

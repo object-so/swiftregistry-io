@@ -97,6 +97,23 @@ struct CISnippetGeneratorTests {
         #expect(snippets[0].caveats.contains { $0.contains("인증은 보장되지 않습니다") })
     }
 
+    /// 패키지와 Xcode 프로젝트가 다른 디렉터리에 있으면 스크립트는 프로젝트 옆에 놓이고 거기서 돈다.
+    @Test
+    func xcodeCloudUsesTheProjectPath() throws {
+        let request = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
+                                         registryURL: "https://registry.example.com", packagePath: "Packages/App",
+                                         xcodeProjectPath: "Apps/iOS")
+        let snippet = try #require(try CISnippetGenerator.generate(request).first)
+        #expect(snippet.fileName == "Apps/iOS/ci_scripts/ci_post_clone.sh")
+        #expect(snippet.body.contains("XCODE_PROJECT_PATH='Apps/iOS'\n"))
+        #expect(snippet.body.contains("cd \"$XCODE_PROJECT_PATH\"\n"))
+        #expect(!snippet.body.contains("PACKAGE_PATH='"))
+        #expect(throws: CISnippetError.self) {
+            try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken, registryURL: "https://registry.example.com",
+                               xcodeProjectPath: "../outside")
+        }
+    }
+
     @Test
     func xcodeCloudRejectsUnenforceableVerification() throws {
         let request = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
