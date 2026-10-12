@@ -30,7 +30,7 @@ public struct SigningCertificate: Equatable, Sendable {
     public let certificate: Certificate
     /// 인증서 DER 의 SHA-256(소문자 hex). 표시·식별용이다 — 폐기·차단의 조회 키로 쓰지 않는다.
     public let fingerprint: String
-    /// SubjectPublicKeyInfo 의 SHA-256(소문자 hex). 폐기·차단 상태의 조회 키.
+    /// 공개키 비트열의 SHA-256(소문자 hex, ``CertificateVerifier/publicKeyFingerprint(_:)`` — SubjectPublicKeyInfo 전체의 해시가 아니다). 폐기·차단 상태의 조회 키.
     public let publicKeyFingerprint: String
     public var subject: String { String(describing: certificate.subject) }
     public var issuer: String { String(describing: certificate.issuer) }

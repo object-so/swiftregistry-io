@@ -590,14 +590,14 @@ export interface components {
             requireSignature: boolean;
             /** @enum {string} */
             enforcement: "warn" | "reject";
-            /** @description 공개키(SPKI) SHA-256 지문. 대문자·콜론 구분·양끝 공백 입력도 정규화한다. 빈 배열은 서명자를 제한하지 않음. */
+            /** @description 등록된 서명 인증서의 `publicKeyFingerprint` 값(키 비트열의 SHA-256 — SubjectPublicKeyInfo 전체의 해시가 아니므로 직접 계산하지 말고 인증서 조회 응답의 값을 쓴다). 대문자·콜론 구분·양끝 공백 입력도 정규화한다. 빈 배열은 서명자를 제한하지 않음. */
             allowedSigners: string[];
         };
         PackageSigningPolicy: {
             requireSignature: boolean;
             /** @enum {string} */
             enforcement: "warn" | "reject";
-            /** @description 정규화된 공개키(SPKI) SHA-256 지문. 빈 배열은 서명자를 제한하지 않음. */
+            /** @description 정규화된 등록된 서명 인증서의 `publicKeyFingerprint` 값(키 비트열의 SHA-256 — SubjectPublicKeyInfo 전체의 해시가 아니므로 직접 계산하지 말고 인증서 조회 응답의 값을 쓴다). 빈 배열은 서명자를 제한하지 않음. */
             allowedSigners: string[];
         };
         PackageSigningPolicyResponse: {

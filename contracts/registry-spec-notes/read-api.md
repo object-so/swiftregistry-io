@@ -119,7 +119,8 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
 세션 인증 관리 경로 `/api/orgs/{id}/packages/{scope}/{name}/signing-policy`는 GET(멤버), PUT·DELETE(owner)를 제공한다.
 GET은 정책이 없으면 `200 {"policy":null}`이며, 없는 패키지·다른 조직·권한 없음은 404다. PUT은 전체 교체(upsert),
 DELETE는 204다. 권한과 패키지 존재를 본문 해석보다 먼저 확인한다. PUT 본문은 16 KiB, 허용 서명자는 100개까지다.
-`requireSignature`, `enforcement`(`warn`·`reject`), `allowedSigners`(공개키 SPKI SHA-256 지문)를 받는다.
+`requireSignature`, `enforcement`(`warn`·`reject`), `allowedSigners`(서명 인증서 응답의 `publicKeyFingerprint` — 키 비트열의
+SHA-256 이며 SubjectPublicKeyInfo 전체의 해시가 아니다)를 받는다.
 지문은 정규화하며 알 수 없는 enforcement·잘못된 지문·개수 상한 초과는 422다. 응답은 `private, no-store`다.
 정책 변경 감사는 `signing.policy.updated`·`signing.policy.deleted`이며, 패키지 좌표와 필수 여부·강제 모드·서명자 수만
 기록한다(지문 목록은 기록하지 않음). 릴리스 서명 상태 응답은 바꾸지 않는다.
