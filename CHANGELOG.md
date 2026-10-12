@@ -13,16 +13,17 @@
 
 ### Added
 - **CI 스니펫 생성기** (#378, #379, #92, #93): 레지스트리 설정·인증·서명 점검·의존성 해석·공개 호스트 검사를 한 번에 하는
-  CI 설정을 만듭니다. GitHub Actions, GitHub Enterprise Server, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud 를
-  지원하고, 인증은 토큰(`SWIFTPM_REGISTRY_TOKEN`)과 netrc(`SWIFTPM_NETRC_DATA`) 가운데 고릅니다. 사용자 값과 시크릿은
-  생성물에 변수 참조로만 나타납니다. 생성물마다 «주의 사항»이 함께 나옵니다. Xcode Cloud 의 스크립트는 Xcode 프로젝트
+  CI 설정을 만듭니다(Xcode Cloud 의 스크립트는 의존성을 해석하지 않고 커밋된 `Package.resolved` 를 진단합니다). GitHub Actions, GitHub Enterprise Server, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud 를
+  지원하고, 인증은 토큰(`SWIFTPM_REGISTRY_TOKEN`)과 netrc(`SWIFTPM_NETRC_DATA`) 가운데 고릅니다. 시크릿 값은
+  생성물에 들어가지 않고 변수 참조로만 나타납니다(생성기는 시크릿 값을 입력으로 받지 않습니다). 레지스트리 URL·스코프·경로
+  같은 입력은 생성물에 그대로 적힙니다. 생성물마다 «주의 사항»이 함께 나옵니다. Xcode Cloud 의 스크립트는 Xcode 프로젝트
   디렉터리(`xcodeProjectPath`, `--xcode-project-path`)의 `ci_scripts/` 에 놓이고, 생략하면 저장소 루트입니다.
 - **스니펫 API `POST /api/integrations/snippets`** (#380, #94): 세션 인증. 요청 본문은 4 KiB 까지입니다. 본문을 디코드할 수
   없으면(JSON 이 아님, 필수 필드 누락, 모르는 플랫폼·인증 방식) 400 입니다. 디코드된 값이 검증에서 걸리면 422 이고, 어느 입력인지는 problem 의 `type`(`urn:swiftregistry:problem:ci-snippet:<식별자>`)으로 알립니다(#382).
   주의 사항에는 바뀌지 않는 `code` 와 `parameters` 가 함께 옵니다(#382).
 - **CLI `swiftregistry ci generate`** (#381, #95): 네트워크 없이 같은 생성기를 부릅니다. 본문은 표준 출력, 주의 사항은
-  표준 오류로 냅니다. `-o <디렉터리>` 를 주면 파일로 쓰며, 이미 있는 파일은 `--force` 없이는 덮어쓰지 않고 심볼릭 링크를
-  따라가지 않습니다.
+  표준 오류로 냅니다. `-o <디렉터리>` 를 주면 파일로 쓰며, 이미 있는 파일은 `--force` 없이는 덮어쓰지 않습니다. 출력 디렉터리 자체와 그
+  아래에 만드는 디렉터리·파일이 심볼릭 링크이면 따라가지 않고 거부합니다(출력 디렉터리 경로의 앞쪽 구성 요소는 따라갑니다).
 - **대시보드 스니펫 화면** (#382, #96): `/dashboard/integrations/snippets`. 플랫폼과 옵션을 고르고 미리보기를 파일별로
   복사합니다. 주의 사항과 입력 오류를 ko·en·ja 로 보여 줍니다.
 - **CI·통합 가이드** (#384, #97): `docs/ci-integration.md`.
