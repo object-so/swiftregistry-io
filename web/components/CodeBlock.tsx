@@ -15,6 +15,7 @@ export function CodeBlock({
   failedLabel = "복사 실패",
   regionLabel = "코드",
   className = "",
+  lineClassName,
 }: {
   code: string;
   /** 헤더에 표시할 언어/종류 라벨(예: "bash", "json"). 생략 시 표시하지 않는다. */
@@ -25,6 +26,8 @@ export function CodeBlock({
   /** 스크롤 가능한 코드 영역의 접근 가능한 이름(스크린리더용). */
   regionLabel?: string;
   className?: string;
+  /// 줄마다 클래스를 붙인다(강조용). 본문은 항상 텍스트 노드로만 렌더한다.
+  lineClassName?: (line: string) => string;
 }) {
   const [state, setState] = useState<CopyState>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -81,7 +84,14 @@ export function CodeBlock({
         className="overflow-x-auto px-4 py-3"
       >
         <code className="font-mono text-sm leading-relaxed text-ink">
-          {code}
+          {lineClassName
+            ? code.split("\n").map((line, index, lines) => (
+                <span key={index} className={lineClassName(line)}>
+                  {line}
+                  {index < lines.length - 1 ? "\n" : ""}
+                </span>
+              ))
+            : code}
         </code>
       </pre>
     </div>

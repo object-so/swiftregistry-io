@@ -35,7 +35,7 @@ final class CICommandTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let arguments = ["--platform", "xcodeCloud", "--registry-url", "https://registry.example.com",
-                         "--package-path", "Apps/iOS", "-o", root.path]
+                         "--xcode-project-path", "Apps/iOS", "-o", root.path]
         let first = try run(arguments)
         XCTAssertEqual(first.out, "")
         let clone = root.appendingPathComponent("Apps/iOS/ci_scripts/ci_post_clone.sh")

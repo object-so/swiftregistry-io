@@ -19,7 +19,7 @@ public enum CISnippetGenerator {
             // Xcode Cloud 는 의존성을 스스로 해석하고 그 명령에 옵션을 줄 수 없다. 서명 주체 검사를 강제하지 못하는데
             // 켜 달라는 입력을 조용히 받아들이면, 호출자가 거부하려던 서명자 변경이 그대로 통과한다.
             guard !input.signing.verificationEnabled else {
-                throw CISnippetError.invalidInput("Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다(서명 검증 옵션을 끄세요)")
+                throw CISnippetError.invalidInput(.xcodeSigningEntity, "Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다(서명 검증 옵션을 끄세요)")
             }
             return [xcodeCloud(input)]
         }
@@ -35,28 +35,28 @@ public enum CISnippetGenerator {
     }
 
     /// 모든 플랫폼에 공통인 주의 사항 뒤에 입력에 따른 것을 붙인다.
-    static func caveats(_ input: CISnippetInput, platform: [String], removesCredentials: Bool = true,
-                        canEnforceSigningEntity: Bool = true) -> [String] {
-        var caveats = ["Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요(netrc 방식은 jq도 씁니다)."] + platform + [
+    static func caveats(_ input: CISnippetInput, platform: [CISnippetCaveat], removesCredentials: Bool = true,
+                        canEnforceSigningEntity: Bool = true) -> [CISnippetCaveat] {
+        var caveats: [CISnippetCaveat] = [.init("common.toolchain", "Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요(netrc 방식은 jq도 씁니다).")] + platform + [
             removesCredentials
-                ? "일회용 러너를 사용하세요. 기존 ~/.netrc는 대체·제거됩니다."
-                : "기존 ~/.netrc는 대체되며 빌드가 끝날 때까지 남습니다.",
-            "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다.",
-            "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰세요.",
+                ? .init("common.netrcRemoved", "일회용 러너를 사용하세요. 기존 ~/.netrc는 대체·제거됩니다.")
+                : .init("common.netrcKept", "기존 ~/.netrc는 대체되며 빌드가 끝날 때까지 남습니다."),
+            .init("common.checkScope", "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다."),
+            .init("common.manifestCode", "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰세요."),
         ]
         if input.authMode == .netrcData {
-            caveats.append("netrc 방식은 토큰 인증을 선언합니다. SWIFTPM_NETRC_DATA 의 내용은 `machine <호스트> login token password <토큰>` 형식이어야 합니다.")
+            caveats.append(.init("auth.netrcFormat", "netrc 방식은 토큰 인증을 선언합니다. SWIFTPM_NETRC_DATA 의 내용은 `machine <호스트> login token password <토큰>` 형식이어야 합니다."))
         }
         if input.tenant != nil {
-            caveats.append("조직 slug는 메타데이터입니다. registry URL에는 해당 테넌트의 실제 엔드포인트를 지정하세요.")
+            caveats.append(.init("input.tenant", "조직 slug는 메타데이터입니다. registry URL에는 해당 테넌트의 실제 엔드포인트를 지정하세요."))
         }
         if input.signing.certificatePath != nil {
-            caveats.append("인증서와 키는 러너에 안전하게 준비하세요. 이 경로는 publish용이며 다운로드 검증의 trust root 설정은 별도로 필요합니다.")
+            caveats.append(.init("signing.files", "인증서와 키는 러너에 안전하게 준비하세요. 이 경로는 publish용이며 다운로드 검증의 trust root 설정은 별도로 필요합니다."))
         }
         if !canEnforceSigningEntity {
-            caveats.append("서명 검증은 SwiftPM 기본 동작을 따릅니다. 이 플랫폼은 의존성을 스스로 해석하므로 서명 주체 변경을 오류로 만드는 옵션을 줄 수 없습니다.")
+            caveats.append(.init("signing.cannotEnforce", "서명 검증은 SwiftPM 기본 동작을 따릅니다. 이 플랫폼은 의존성을 스스로 해석하므로 서명 주체 변경을 오류로 만드는 옵션을 줄 수 없습니다."))
         } else if !input.signing.verificationEnabled {
-            caveats.append("서명 검증은 SwiftPM 기본 동작을 따릅니다. 서명 주체 변경까지 오류로 보려면 서명 검증 옵션을 켜세요.")
+            caveats.append(.init("signing.defaultOnly", "서명 검증은 SwiftPM 기본 동작을 따릅니다. 서명 주체 변경까지 오류로 보려면 서명 검증 옵션을 켜세요."))
         }
         return caveats
     }
@@ -138,12 +138,12 @@ public enum CISnippetGenerator {
                 shell: bash
                 run: rm -f "$HOME/.netrc"
         """ + "\n"
-        var platform = [
-            "인증 정보는 저장소 시크릿이 아니라 `swift-registry` 환경의 시크릿으로 등록하고, 그 환경의 배포 브랜치를 main 으로 제한하세요. 저장소 시크릿은 쓰기 권한이 있는 누구나 다른 브랜치의 워크플로로 읽을 수 있습니다.",
-            "신뢰하지 않는 브랜치·풀 리퀘스트에서 이 워크플로가 돌지 않게 하세요(기본 트리거는 main 푸시뿐입니다).",
+        var platform: [CISnippetCaveat] = [
+            .init("github.environmentSecrets", "인증 정보는 저장소 시크릿이 아니라 `swift-registry` 환경의 시크릿으로 등록하고, 그 환경의 배포 브랜치를 main 으로 제한하세요. 저장소 시크릿은 쓰기 권한이 있는 누구나 다른 브랜치의 워크플로로 읽을 수 있습니다."),
+            .init("github.trigger", "신뢰하지 않는 브랜치·풀 리퀘스트에서 이 워크플로가 돌지 않게 하세요(기본 트리거는 main 푸시뿐입니다)."),
         ]
         if selfHosted {
-            platform.append("GitHub Enterprise Server 에서는 고정한 actions/checkout 커밋을 쓸 수 있어야 합니다(GitHub Connect 나 조직에 동기화한 액션). `\(runnerLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 러너에 붙이세요.")
+            platform.append(.init("ghes.actions", "GitHub Enterprise Server 에서는 고정한 actions/checkout 커밋을 쓸 수 있어야 합니다(GitHub Connect 나 조직에 동기화한 액션). `\(runnerLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 러너에 붙이세요."))
         }
         let caveats = caveats(input, platform: platform)
         return CISnippet(fileName: ".github/workflows/swift-registry.yml", format: .yaml, body: body, caveats: caveats)

@@ -48,7 +48,8 @@ final class SnippetRouteTests: XCTestCase {
                     XCTAssertEqual(decoded.snippets.map(\.fileName), expected.map(\.fileName))
                     XCTAssertEqual(decoded.snippets.map(\.format), expected.map(\.format.rawValue))
                     XCTAssertEqual(decoded.snippets.map(\.body), expected.map(\.body))
-                    XCTAssertEqual(decoded.snippets.map(\.caveats), expected.map(\.caveats))
+                    XCTAssertEqual(decoded.snippets.map { $0.caveats.map(\.code) }, expected.map { $0.caveats.map(\.code) })
+                    XCTAssertEqual(decoded.snippets.map { $0.caveats.map(\.message) }, expected.map { $0.caveats.map(\.message) })
                 }
             }
         }
@@ -67,6 +68,10 @@ final class SnippetRouteTests: XCTestCase {
             ] {
                 try await self.post(app, json) { res async in
                     XCTAssertEqual(res.status, .unprocessableEntity, json)
+                    // 어느 입력이 틀렸는지는 `type` 의 식별자로 알린다(화면이 로케일별 문구를 고른다).
+                    let type = (try? JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.string.utf8)))?.type ?? ""
+                    XCTAssertTrue(type.hasPrefix(SnippetController.problemTypePrefix), json)
+                    XCTAssertNotNil(CISnippetError.Field(rawValue: String(type.dropFirst(SnippetController.problemTypePrefix.count))), json)
                     XCTAssertFalse(res.body.string.contains("attacker.example"))
                 }
             }

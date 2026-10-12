@@ -9,12 +9,9 @@ SIGNING_CERTIFICATE_PATH='certs/signer.der'
 export SIGNING_CERTIFICATE_PATH
 SIGNING_KEY_PATH='certs/signer.key'
 export SIGNING_KEY_PATH
-XCODE_PROJECT_PATH='Packages/App'
-export XCODE_PROJECT_PATH
 set -eu
 set +x
 cd "$CI_PRIMARY_REPOSITORY_PATH"
-cd "$XCODE_PROJECT_PATH"
 swift package-registry set --global --scope "$REGISTRY_SCOPE" "$REGISTRY_URL"
 test -n "$SWIFTPM_REGISTRY_TOKEN"
 umask 077

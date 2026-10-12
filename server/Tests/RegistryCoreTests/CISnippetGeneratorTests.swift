@@ -45,6 +45,12 @@ struct CISnippetGeneratorTests {
         #expect(throws: CISnippetError.self) { try CISigningOptions(certificatePath: "cert.der", keyPath: "") }
         #expect(throws: (any Error).self) { try input(scope: "") }
         #expect(throws: CISnippetError.self) { try input(tenant: "") }
+        // 스코프 규칙 위반도 «그 밖의 입력»이 아니라 스코프로 알린다(화면이 그 문구를 고른다).
+        for scope in ["", "bad--scope", "-lead"] {
+            #expect(throws: CISnippetError.invalidInput(.scope, "스코프")) {
+                try CISnippetInput(platform: .jenkins, authMode: .registryToken, registryURL: "https://registry.example.com", scope: scope)
+            }
+        }
     }
 
     /// 플랫폼 × 인증 방식의 출력을 `Fixtures/ci/` 의 파일과 글자 단위로 대조한다. 의도한 변경이면
@@ -88,13 +94,20 @@ struct CISnippetGeneratorTests {
     @Test
     func xcodeCloudSingleScript() throws {
         let request = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
-                                         registryURL: "https://registry.example.com", packagePath: "Apps/iOS")
+                                         registryURL: "https://registry.example.com", xcodeProjectPath: "Apps/iOS")
         let snippets = try CISnippetGenerator.generate(request)
         #expect(snippets.map(\.fileName) == ["Apps/iOS/ci_scripts/ci_post_clone.sh"])
+        // 프로젝트 디렉터리를 주지 않으면 저장소 루트다 — 패키지 경로가 스크립트의 위치를 바꾸지 않는다.
+        let atRoot = try CISnippetInput(platform: .xcodeCloud, authMode: .registryToken,
+                                        registryURL: "https://registry.example.com", packagePath: "Packages/Kit")
+        #expect(try CISnippetGenerator.generate(atRoot).map(\.fileName) == ["ci_scripts/ci_post_clone.sh"])
+        let rootBody = try CISnippetGenerator.generate(atRoot)[0].body
+        #expect(!rootBody.contains("Packages/Kit") && !rootBody.contains("PACKAGE_PATH"))
         #expect(snippets[0].body.contains("swiftregistry login"))
         #expect(snippets[0].body.contains("swiftregistry mirror check --deny-public-host"))
         #expect(!snippets[0].body.contains(" resolve"))
-        #expect(snippets[0].caveats.contains { $0.contains("인증은 보장되지 않습니다") })
+        #expect(snippets[0].caveats.first?.code == "common.toolchain")
+        #expect(snippets[0].caveats.contains { $0.code == "xcodecloud.authNotGuaranteed" && $0.message.contains("인증은 보장되지 않습니다") })
     }
 
     /// 패키지와 Xcode 프로젝트가 다른 디렉터리에 있으면 스크립트는 프로젝트 옆에 놓이고 거기서 돈다.
@@ -181,7 +194,7 @@ struct CISnippetGeneratorTests {
         #expect(result.body.contains("on:\n  push:\n    branches: [main]\npermissions:"))
         #expect(!result.body.contains("workflow_dispatch"))
         #expect(result.body.contains("    runs-on: ubuntu-latest\n    environment: swift-registry\n"))
-        #expect(result.caveats.contains { $0.contains("자격 증명을 읽을 수 있습니다") })
+        #expect(result.caveats.contains { $0.code == "common.manifestCode" && $0.message.contains("자격 증명을 읽을 수 있습니다") })
     }
 
     @Test
@@ -196,5 +209,57 @@ struct CISnippetGeneratorTests {
                                    registryURL: "https://registry.example.com", packagePath: path)
             }
         }
+    }
+
+    /// 주의 사항의 코드는 화면의 번역 키다 — 한 스니펫 안에서 겹치지 않고, 모든 플랫폼이 낼 수 있는 코드는
+    /// `web/messages/*.json` 의 `integrationSnippets.caveats` 에 있어야 한다(그쪽 테스트가 대조한다).
+    @Test(arguments: CIPlatform.allCases, [CIAuthMode.registryToken, .netrcData])
+    func caveatCodesAreUniquePerSnippet(_ platform: CIPlatform, _ auth: CIAuthMode) throws {
+        let request = try CISnippetInput(platform: platform, authMode: auth, registryURL: "https://registry.example.com",
+                                         tenant: "acme", signing: CISigningOptions(certificatePath: "a.der", keyPath: "a.key"))
+        for snippet in try CISnippetGenerator.generate(request) {
+            let codes = snippet.caveats.map(\.code)
+            #expect(Set(codes).count == codes.count)
+            #expect(codes.allSatisfy { $0.range(of: #"^[a-z]+\.[A-Za-z]+$"#, options: .regularExpression) != nil })
+        }
+    }
+
+    /// 화면은 코드로 자기 로케일의 문구를 고른다. 생성기가 내는 코드마다 번역이 있고, 번역문의 `{이름}` 자리는
+    /// 생성기가 주는 인자와 맞아야 한다(없으면 그 로케일에 한국어 원문이나 채워지지 않은 자리가 보인다).
+    @Test(arguments: ["ko", "en", "ja"])
+    func everyCaveatHasATranslation(_ locale: String) throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("web/messages/\(locale).json"))
+        let messages = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let section = try #require(messages["integrationSnippets"] as? [String: Any])
+        let translations = try #require(section["caveatMessages"] as? [String: String])
+        var emitted: Set<String> = []
+        for platform in CIPlatform.allCases {
+            for auth in [CIAuthMode.registryToken, .netrcData] {
+                for signing in try [CISigningOptions(), CISigningOptions(certificatePath: "a.der", keyPath: "a.key"),
+                                    CISigningOptions(verificationEnabled: platform != .xcodeCloud)] {
+                    let request = try CISnippetInput(platform: platform, authMode: auth,
+                                                     registryURL: "https://registry.example.com", tenant: "acme",
+                                                     signing: signing)
+                    for caveat in try CISnippetGenerator.generate(request).flatMap(\.caveats) {
+                        emitted.insert(caveat.code)
+                        let template = try #require(translations[caveat.code], "\(locale): \(caveat.code)")
+                        let placeholders = Set(template.matches(of: /\{(\w+)\}/).map { String($0.1) })
+                        #expect(placeholders == Set(caveat.parameters.keys), "\(locale): \(caveat.code)")
+                        // ko 문구는 서버 원문의 사본이다 — 한쪽만 고치면 여기서 드러난다.
+                        if locale == "ko" {
+                            let filled = caveat.parameters.reduce(template) { $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value) }
+                            #expect(filled == caveat.message)
+                        }
+                    }
+                }
+            }
+        }
+        // 번역만 있고 생성기가 내지 않는 코드는 지워진 주의 사항의 잔재다.
+        #expect(Set(translations.keys) == emitted)
+        // 입력 오류의 식별자도 같다 — 화면이 422 를 이 문구로 보여 준다.
+        let invalid = try #require(section["invalid"] as? [String: String])
+        #expect(Set(invalid.keys) == Set(CISnippetError.Field.allCases.map(\.rawValue)))
     }
 }

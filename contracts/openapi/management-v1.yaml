@@ -1277,8 +1277,8 @@ components:
         registryURL: { type: string, description: "https 레지스트리 URL. 자격 증명·쿼리·프래그먼트가 든 URL 은 거부한다." }
         scope: { type: string, description: "패키지 스코프(선택)." }
         tenant: { type: string, description: "조직 slug(선택, 메타데이터)." }
-        packagePath: { type: string, description: "저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다." }
-        xcodeProjectPath: { type: string, description: "저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 packagePath 를 쓴다." }
+        packagePath: { type: string, description: "저장소 루트 기준의 Swift 패키지 상대 경로(선택). 절대 경로와 `..` 는 거부한다. Xcode Cloud 는 쓰지 않는다." }
+        xcodeProjectPath: { type: string, description: "저장소 루트 기준의 Xcode 프로젝트·워크스페이스 디렉터리(선택, Xcode Cloud 만 쓴다). 없으면 저장소 루트이며 packagePath 로 대신하지 않는다." }
         signing:
           type: object
           properties:
@@ -1298,7 +1298,15 @@ components:
               fileName: { type: string }
               format: { type: string, enum: [yaml, groovy, sh, ruby] }
               body: { type: string }
-              caveats: { type: array, items: { type: string } }
+              caveats:
+                type: array
+                items:
+                  type: object
+                  required: [code, message, parameters]
+                  properties:
+                    code: { type: string, description: "바뀌지 않는 식별자(예: `xcodecloud.authNotGuaranteed`). 화면이 자기 로케일의 문구를 고르는 데 쓴다." }
+                    message: { type: string, description: "번역이 없을 때 쓰는 한국어 원문." }
+                    parameters: { type: object, additionalProperties: { type: string }, description: "번역문의 `{이름}` 자리에 넣을 값(예: 시크릿 변수 이름)." }
     JFrogCreateRequest:
       type: object
       required: [name, baseURL, repositoryKey, storeType, authReference]
@@ -1368,7 +1376,7 @@ components:
       type: object
       description: RFC 9457 problem+json. 시크릿/내부 정보를 담지 않는다.
       properties:
-        type: { type: string, default: "about:blank" }
+        type: { type: string, default: "about:blank", description: "문제 유형 URI. `POST /api/integrations/snippets` 의 422 는 `urn:swiftregistry:problem:ci-snippet:<입력 식별자>` 이며, 화면은 마지막 마디로 로케일별 문구를 고른다." }
         title: { type: string }
         status: { type: integer }
         detail: { type: string }

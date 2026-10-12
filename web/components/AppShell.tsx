@@ -9,7 +9,7 @@ import { LangToggle } from "./LangToggle";
 import { ThemeToggle } from "./ThemeToggle";
 import { LogoutButton } from "./LogoutButton";
 
-type NavKey = "signing" | "certificates" | "trustRoots" | "home" | "scopes" | "mirrors" | "jfrog" | "audit" | "tokens" | "billing";
+type NavKey = "signing" | "certificates" | "trustRoots" | "home" | "scopes" | "mirrors" | "jfrog" | "snippets" | "audit" | "tokens" | "billing";
 
 // 클라이언트 컴포넌트라 여기 담기는 필드는 그대로 JS 번들에 직렬화된다 — Dictionary 전체(로케일당
 // ~34-40KB)를 넘기지 않고 실제로 쓰는 라벨만 서버(layout.tsx)에서 추려 전달한다(#236 PR #257과
@@ -27,7 +27,7 @@ export interface AppShellLabels {
 // 디자인 사이드바(sideItems, 15항목)의 상대 순서 중 실제로 존재하는 라우트만 노출한다.
 // 나머지(analytics/security/team/settings 등)는
 // #233 미착수라 dead link가 되므로 뺀다 — 완료되면 그 자리에 순서대로 끼워 넣는다.
-const NAV_ORDER: NavKey[] = ["home", "scopes", "mirrors", "signing", "certificates", "trustRoots", "audit", "tokens", "billing", "jfrog"];
+const NAV_ORDER: NavKey[] = ["home", "scopes", "mirrors", "signing", "certificates", "trustRoots", "audit", "tokens", "billing", "jfrog", "snippets"];
 
 const NAV_PATH: Record<NavKey, string> = {
   signing: "dashboard/signing",
@@ -37,6 +37,7 @@ const NAV_PATH: Record<NavKey, string> = {
   scopes: "scopes",
   mirrors: "dashboard/mirrors",
   jfrog: "dashboard/integrations/jfrog",
+  snippets: "dashboard/integrations/snippets",
   audit: "audit",
   tokens: "tokens",
   billing: "billing",
@@ -50,6 +51,7 @@ const NAV_ICON: Record<NavKey, ReactNode> = {
   scopes: <LayersIcon />,
   mirrors: <PlugIcon />,
   jfrog: <PlugIcon />,
+  snippets: <PlugIcon />,
   audit: <ListIcon />,
   tokens: <KeyIcon />,
   billing: <CardIcon />,
@@ -58,6 +60,7 @@ const NAV_ICON: Record<NavKey, ReactNode> = {
 function activeKeyFor(pathname: string, locale: string): NavKey {
   const rest = pathname.replace(new RegExp(`^/${locale}/?`), "");
   if (rest.startsWith("dashboard/integrations/jfrog")) return "jfrog";
+  if (rest.startsWith("dashboard/integrations/snippets")) return "snippets";
   if (rest.startsWith("dashboard/signing/certificates")) return "certificates";
   if (rest.startsWith("dashboard/signing/trust-roots")) return "trustRoots";
   if (rest.startsWith("dashboard/signing")) return "signing";
