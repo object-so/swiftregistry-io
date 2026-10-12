@@ -64,9 +64,18 @@ struct PublishAuditMiddleware: AsyncMiddleware {
     /// 저장 트랜잭션 밖에서 기록하므로 정책 거부의 되돌림에도 감사가 남는다.
     private static func recordPolicy(_ request: Request, action: String, value: PublishSigningPolicyAuditKey.Value) async {
         let identity = request.publishIdentity
-        await request.auditLog?.record(AuditRecord(action: action, subject: subject(request), detail: value.detail,
+        await request.auditLog?.record(AuditRecord(action: action, subject: canonicalSubject(request), detail: value.detail,
             organizationID: identity?.organizationID, organizationLabel: identity?.organizationLabel,
             actorUserID: identity?.userID, actorLabel: identity?.actorLabel ?? "anonymous", ip: AuthGuard.clientIP(request)))
+    }
+
+    /// 정책 감사는 좌표 검증을 통과한 발행에만 남으므로, 저장소의 `package.publish` 감사와 같은 정규형으로 적는다
+    /// (대소문자 변형이 주체를 가르지 않게). 해석할 수 없으면 경로 값 그대로다.
+    static func canonicalSubject(_ request: Request) -> String {
+        guard let scope = try? Scope(request.parameters.get("scope") ?? ""),
+              let name = try? PackageName(request.parameters.get("name") ?? ""),
+              let version = try? SemanticVersion(request.parameters.get("version") ?? "") else { return subject(request) }
+        return "\(scope.value)/\(name.value)@\(version.precedenceDescription)"
     }
 
     /// 던져진 오류에서 HTTP 상태를 추출한다(RegistryAbort/AbortError, 그 외는 500).

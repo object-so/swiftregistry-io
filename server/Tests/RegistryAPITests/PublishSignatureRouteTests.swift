@@ -145,7 +145,8 @@ final class PublishSignatureRouteTests: XCTestCase {
     func testPolicyWarnAndAllowedSignerPublish() async throws {
         try await withApp { app, store, _, chain, audit in
             await store.setPolicy(.init(requireSignature: true, allowedSigners: [], enforcement: .warn))
-            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { self.encode(&$0) }) { res async in XCTAssertEqual(res.status, .created) }
+            // 경로의 대소문자 변형은 감사 주체를 가르지 않는다(저장소의 발행 감사와 같은 정규형).
+            try await app.test(.PUT, "ACME/Tool/1.0.0", beforeRequest: { self.encode(&$0) }) { res async in XCTAssertEqual(res.status, .created) }
             await store.setPolicy(.init(requireSignature: false, allowedSigners: [String(repeating: "a", count: 64)], enforcement: .warn))
             try await app.test(.PUT, "acme/tool/2.0.0", beforeRequest: { req in
                 self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive))
@@ -156,6 +157,7 @@ final class PublishSignatureRouteTests: XCTestCase {
             }) { res async in XCTAssertEqual(res.status, .created) }
             let records = await audit.records
             XCTAssertEqual(records.map(\.action), ["publish.signing_policy.warned", "publish.signing_policy.warned"])
+            XCTAssertEqual(records.map(\.subject), ["acme/tool@1.0.0", "acme/tool@2.0.0"])
             XCTAssertEqual(records.map(\.detail), ["reason=unsigned", "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)"])
             let count = await store.count
             XCTAssertEqual(count, 3)

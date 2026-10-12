@@ -445,9 +445,13 @@ final class SigningRouteTests: XCTestCase {
                 }, afterResponse: { res async in XCTAssertEqual(res.status, expected) })
                 guard owner else { return }
                 try await live.test(.PUT, Self.policyPath, beforeRequest: { req in
-                    Self.session(&req)
-                    try req.content.encode(SigningPolicyInput(requireSignature: true, enforcement: "warn", allowedSigners: []))
-                }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+                    // 여러 청크로 나뉘어 들어오도록 상한에 가까운 크기로 채운다(JSON 은 앞뒤 공백을 허용한다).
+                    Self.session(&req); req.headers.contentType = .json
+                    req.body = ByteBuffer(string: #"{"requireSignature":true,"enforcement":"warn","allowedSigners":[]}"# + String(repeating: " ", count: 15 * 1024))
+                }, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    XCTAssertEqual(try res.content.decode(SigningPolicyResponse.self).policy?.enforcement, "warn")
+                })
             }
         }
     }
