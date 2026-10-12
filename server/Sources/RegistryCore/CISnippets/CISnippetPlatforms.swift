@@ -128,7 +128,7 @@ extension CISnippetGenerator {
         return CISnippet(fileName: "Jenkinsfile", format: .groovy, body: text, caveats: caveats(input, platform: [
             "시크릿은 Jenkins Credentials 의 Secret text 로 등록하세요(ID 는 \(secret)). 폴더·파이프라인 범위로 좁히세요.",
             "`\(runnerLabel)` 라벨을 Swift 도구 체인이 있는 Unix·macOS 에이전트에 붙이세요(스크립트는 POSIX sh 입니다). 다른 라벨을 쓰면 `agent` 줄을 바꾸세요.",
-            "`when { branch 'main' }` 은 멀티브랜치 파이프라인에서 동작합니다. 신뢰하지 않는 브랜치·풀 리퀘스트의 Jenkinsfile 이 이 자격 증명을 쓰지 못하게 하세요.",
+            "`when { branch 'main' }` 은 보안 경계가 아닙니다. Jenkins 는 Jenkinsfile 이 실행되는 사람을 범위 안의 자격 증명을 마음대로 쓸 수 있는 사람으로 봅니다 — 브랜치의 Jenkinsfile 을 고치면 이 조건을 지우고 같은 자격 증명을 꺼낼 수 있습니다. 멀티브랜치·조직 폴더에서는 Branch Source 의 신뢰 정책으로 신뢰하지 않는 풀 리퀘스트·브랜치의 Jenkinsfile 이 실행되지 않게 하거나, 이 단계를 컨트롤러에 정의한 main 전용 파이프라인에 두세요.",
         ]))
     }
 
