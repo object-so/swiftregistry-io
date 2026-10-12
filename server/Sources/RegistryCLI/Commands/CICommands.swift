@@ -101,7 +101,7 @@ struct CIGenerate: ParsableCommand {
                 print(snippet.body)
             }
         }
-        for caveat in snippets.first?.caveats ?? [] { note("주의: \(caveat)") }
+        for caveat in snippets.first?.caveats ?? [] { note("주의: \(caveat.message)") }
     }
 }
 
