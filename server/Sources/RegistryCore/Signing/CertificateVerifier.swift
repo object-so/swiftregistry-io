@@ -97,6 +97,13 @@ public struct CertificateVerifier: Sendable {
         return try documents.map { try Certificate(pemDocument: $0) }
     }
 
+    public static func certificates(encoded: Data) throws -> [SigningCertificate.Intermediate] {
+        if let pem = String(data: encoded, encoding: .utf8), pem.contains("-----BEGIN") {
+            return try certificates(pemBundle: pem)
+        }
+        return [try Certificate(derEncoded: Array(encoded))]
+    }
+
     public static func normalizeFingerprint(_ input: String) throws -> String {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
