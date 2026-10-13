@@ -1,0 +1,81 @@
+{
+  "name": "setup-instructions",
+  "title": "Setup instructions",
+  "description": "Explain how to connect a SwiftPM package or an Xcode project to the registry. Generates the steps only; it does not touch any file.",
+  "mode": "offline",
+  "requiresToken": false,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "projectKind": {
+        "type": "string",
+        "enum": [
+          "swiftPackage",
+          "xcodeProject",
+          "xcodeWorkspace"
+        ],
+        "description": "What the project root contains."
+      },
+      "registryURL": {
+        "type": "string",
+        "description": "Absolute https URL of the registry. URLs with credentials, a query or a fragment are rejected.",
+        "format": "uri",
+        "pattern": "^https://"
+      },
+      "scope": {
+        "type": "string",
+        "description": "Package scope to route to the registry. Omit to make it the default registry."
+      },
+      "authMode": {
+        "type": "string",
+        "enum": [
+          "token",
+          "netrc"
+        ],
+        "description": "How the client authenticates. Defaults to token."
+      }
+    },
+    "required": [
+      "projectKind",
+      "registryURL"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "steps": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "title",
+            "detail",
+            "commands"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "steps"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}

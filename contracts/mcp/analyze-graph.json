@@ -1,0 +1,73 @@
+{
+  "name": "analyze-graph",
+  "title": "Analyze dependency graph",
+  "description": "Analyze resolved dependencies for conflicts between Git URLs and registry identifiers and for scopes that no registry covers. Reads only the text it is given.",
+  "mode": "offline",
+  "requiresToken": false,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "packageResolved": {
+        "type": "string",
+        "description": "Contents of Package.resolved."
+      },
+      "registries": {
+        "type": "string",
+        "description": "Contents of registries.json, if any."
+      },
+      "mirrors": {
+        "type": "string",
+        "description": "Contents of mirrors.json, if any."
+      }
+    },
+    "required": [
+      "packageResolved"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "passed": {
+        "type": "boolean"
+      },
+      "conflicts": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "location",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "uncoveredScopes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "passed",
+      "conflicts",
+      "uncoveredScopes"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}

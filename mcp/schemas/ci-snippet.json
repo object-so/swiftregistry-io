@@ -1,0 +1,144 @@
+{
+  "name": "ci-snippet",
+  "title": "CI snippet",
+  "description": "Generate CI configuration that sets up the registry, authenticates, checks signing files, resolves dependencies and runs the public-host check. Secrets appear only as variable references.",
+  "mode": "offline",
+  "requiresToken": false,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "platform": {
+        "type": "string",
+        "enum": [
+          "gitHubActions",
+          "ghes",
+          "jenkins",
+          "gitLabCI",
+          "bitrise",
+          "fastlane",
+          "xcodeCloud"
+        ]
+      },
+      "authMode": {
+        "type": "string",
+        "enum": [
+          "registryToken",
+          "netrcData"
+        ]
+      },
+      "registryURL": {
+        "type": "string",
+        "description": "Absolute https URL of the registry. URLs with credentials, a query or a fragment are rejected.",
+        "format": "uri",
+        "pattern": "^https://"
+      },
+      "scope": {
+        "type": "string"
+      },
+      "tenant": {
+        "type": "string",
+        "description": "Organization slug (metadata only)."
+      },
+      "packagePath": {
+        "type": "string",
+        "description": "Relative path of the Swift package. Not used by Xcode Cloud."
+      },
+      "xcodeProjectPath": {
+        "type": "string",
+        "description": "Relative directory of the Xcode project (Xcode Cloud only). Repository root when omitted."
+      },
+      "signing": {
+        "type": "object",
+        "properties": {
+          "certificatePath": {
+            "type": "string"
+          },
+          "keyPath": {
+            "type": "string"
+          },
+          "verificationEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "platform",
+      "authMode",
+      "registryURL"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "snippets": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "fileName": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "yaml",
+                "groovy",
+                "ruby",
+                "sh"
+              ]
+            },
+            "body": {
+              "type": "string"
+            },
+            "caveats": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Stable identifier of the caveat."
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "Caveat text (Korean source text)."
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Values for the placeholders of a translated caveat."
+                  }
+                },
+                "required": [
+                  "code",
+                  "message",
+                  "parameters"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "fileName",
+            "format",
+            "body",
+            "caveats"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "snippets"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "name": "no-github-check",
+  "title": "No-GitHub check",
+  "description": "Check resolved dependencies for direct use of public hosts such as github.com. A static check of the given text; it does not block network access.",
+  "mode": "offline",
+  "requiresToken": false,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "packageResolved": {
+        "type": "string",
+        "description": "Contents of Package.resolved."
+      },
+      "policy": {
+        "type": "string",
+        "enum": [
+          "denyPublicHost",
+          "failOnRegistryMiss"
+        ],
+        "description": "denyPublicHost treats every public-host dependency as a violation (default). failOnRegistryMiss reports only those that the mirror map does not resolve."
+      },
+      "mirrors": {
+        "type": "string",
+        "description": "Contents of mirrors.json, used by failOnRegistryMiss."
+      }
+    },
+    "required": [
+      "packageResolved"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "passed": {
+        "type": "boolean"
+      },
+      "violationCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "repositoryURL": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "resolvedScope": {
+              "type": "string"
+            },
+            "resolvedName": {
+              "type": "string"
+            },
+            "isViolation": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "repositoryURL",
+            "isViolation"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "passed",
+      "violationCount",
+      "items"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}

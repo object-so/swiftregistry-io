@@ -1,0 +1,103 @@
+{
+  "name": "signing-doctor",
+  "title": "Signing doctor",
+  "description": "Diagnose signing certificates and their chain to the given trust roots: validity period, code-signing usage, chain, and upcoming expiry. Revocation is known only to the registry.",
+  "mode": "offline",
+  "requiresToken": false,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "certificates": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "description": "PEM-encoded certificate, or a PEM bundle with the leaf first."
+        }
+      },
+      "intermediates": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "PEM-encoded intermediate certificate."
+        }
+      },
+      "trustRoots": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "PEM-encoded trust root certificate."
+        }
+      }
+    },
+    "required": [
+      "certificates"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "certificates": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "subject": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "notBefore": {
+              "type": "string"
+            },
+            "notAfter": {
+              "type": "string"
+            },
+            "fingerprint": {
+              "type": "string"
+            },
+            "decision": {
+              "type": "string"
+            },
+            "diagnostic": {
+              "type": "object",
+              "properties": {
+                "severity": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "severity",
+                "title"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "decision",
+            "diagnostic"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "notice": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "certificates",
+      "notice"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}

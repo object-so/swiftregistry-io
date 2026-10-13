@@ -1,0 +1,77 @@
+{
+  "name": "import-request",
+  "title": "Import request",
+  "description": "Ask the registry to mirror an upstream Git repository or registry for an organization.",
+  "mode": "online",
+  "requiresToken": true,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "organizationID": {
+        "type": "string",
+        "description": "Organization identifier.",
+        "format": "uuid"
+      },
+      "name": {
+        "type": "string",
+        "description": "Name of the mirror."
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "git",
+          "registry"
+        ]
+      },
+      "upstreamURL": {
+        "type": "string",
+        "description": "Upstream endpoint. URLs with credentials, a query or a fragment are rejected.",
+        "format": "uri"
+      }
+    },
+    "required": [
+      "organizationID",
+      "name",
+      "kind",
+      "upstreamURL"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "organizationID": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "git",
+          "registry"
+        ]
+      },
+      "upstreamURL": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "organizationID",
+      "name",
+      "kind",
+      "upstreamURL"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}
