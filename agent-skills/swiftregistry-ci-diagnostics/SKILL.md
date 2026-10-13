@@ -34,13 +34,16 @@ CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 
    - `--platform`: `gitHubActions`, `ghes`, `jenkins`, `gitLabCI`, `bitrise`, `fastlane`, `xcodeCloud`.
    - `--auth token|netrc`(기본 `token`).
    - `--package-path <상대 경로>`: 패키지가 저장소 루트가 아닐 때(Xcode Cloud 는 쓰지 않습니다).
-   - **Xcode Cloud 를 뺀 플랫폼의 스니펫은 `Package.swift` 가 있는 저장소를 전제로 합니다.** 스니펫이 `swift package resolve` 로 해석하기 때문입니다. `Package.swift` 없이 Xcode 프로젝트만 있는 저장소에서는 그 단계가 실패합니다. 이 경우 스니펫에서 **인증 단계만** 가져오고, 두 가지를 바꿔 손으로 합칩니다.
+   - **Xcode Cloud 를 뺀 플랫폼의 스니펫은 `Package.swift` 가 있는 저장소를 전제로 합니다.** 스니펫이 `swift package resolve` 로 해석하기 때문입니다. `Package.swift` 없이 Xcode 프로젝트만 있는 저장소에서는 그 단계가 실패합니다. 이 경우 스니펫에서 **인증 단계와 그 뒤처리(자격 증명을 지우는 단계)를 함께** 가져오고, 두 가지를 바꿔 손으로 합칩니다. 뒤처리는 빼지 않습니다: 인증 단계는 토큰을 러너의 `~/.netrc` 에 저장하고, 스니펫은 job 이 실패해도 그것을 지우도록 되어 있습니다(GitHub Actions 는 `if: always()` 단계, 다른 플랫폼은 `trap`). 인증만 옮기면 계속 켜져 있는 자체 호스팅 러너에 토큰이 남아 다음 job 이 물려받습니다.
      - **레지스트리 설정**: 스니펫의 설정 단계는 패키지 위치에 설정을 쓰는데, Xcode 는 그 위치를 읽지 않고 워크스페이스·프로젝트 산출물 안의 공유 설정을 읽습니다. 그대로 두면 `xcodebuild` 가 레지스트리 설정을 보지 못합니다. 개발자 컴퓨터에서 `swiftregistry setup xcode --path <산출물> --url … --scope …` 로 만든 산출물 안의 `registries.json` 을 **저장소에 커밋**해 두는 것이 가장 간단합니다(이 파일에는 토큰이 없습니다). 커밋하지 않으려면 CI 에서 같은 명령을 실행합니다.
      - **해석**: `swift package resolve` 대신 `xcodebuild -resolvePackageDependencies`(`-project` 또는 `-workspace` 지정)를 씁니다.
    - `--xcode-project-path <상대 경로>`: Xcode Cloud 에서 프로젝트·워크스페이스의 디렉터리.
    - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다. **`xcodeCloud` 에서는 쓸 수 없습니다** — 함께 주면 명령이 스니펫을 만들지 않고 실패합니다.
    - `--signing-certificate` 와 `--signing-key`: 게시용 서명(둘을 함께).
    - `--json`: 파일 이름·형식·본문·주의 사항을 JSON 으로 냅니다.
+   **스니펫에는 공개 호스트 검사가 들어 있습니다.** 만들어지는 job 은 해석한 뒤 `swiftregistry mirror check --deny-public-host` 를 무조건 실행합니다. 이 정책은 `Package.resolved` 에 공개 호스트(github.com 등)의 URL 이 하나라도 있으면 실패하고, 레지스트리 스코프를 설정하거나 미러 매핑을 거는 것으로는 통과하지 못합니다(URL 이 기록에 그대로 남습니다). 그러므로 스니펫을 넣기 전에 둘 중 하나를 정합니다.
+   - 의존성을 `.package(id:)` 로 먼저 옮깁니다(`swiftregistry-registry-migration`). 로컬에서 `swiftregistry mirror check --path <프로젝트> --deny-public-host` 가 통과하는지 확인한 뒤 스니펫을 넣습니다.
+   - 아직 옮길 수 없으면, 스니펫의 그 검사 줄을 의도한 정책으로 바꾸거나(`--fail-on-registry-miss --mirror-map <파일>`) 뺍니다. 무엇을 바꿨는지 사용자에게 알립니다. 정책의 차이는 `swiftregistry-no-github-required` 를 봅니다.
 2. **파일로 씁니다.** 내용을 사용자에게 보여 준 뒤 `--output <저장소 루트>` 를 붙입니다. 같은 이름의 파일이 이미 있으면 쓰지 않고 멈춥니다.
 
    **이미 있는 CI 설정에는 `--force` 를 쓰지 않습니다.** `--force` 는 기존 파일을 읽거나 병합하지 않고 **파일 전체를 바꿉니다**. `.gitlab-ci.yml`, `Jenkinsfile`, `bitrise.yml`, `Fastfile`, 워크플로 파일에 다른 job 이 있으면 전부 사라집니다. 그런 경우에는 1번의 출력에서 필요한 단계만 골라 기존 파일에 손으로 합치고 diff 를 보여 줍니다. `--force` 는 그 파일 전체가 이 명령으로 만든 것임이 확실할 때만, 확인을 받고 씁니다.
@@ -82,6 +85,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - CI 변수가 등록되지 않았거나 이름이 달라 401 이 납니다.
 - fork 에서 온 PR 에는 시크릿이 주어지지 않아 인증이 실패합니다(플랫폼의 정상 동작).
 - CI 캐시의 오래된 `Package.resolved`·SwiftPM 캐시가 새 설정을 가립니다.
+- 설정과 해석은 성공했는데 job 이 공개 호스트 검사에서 실패합니다 → 의존성이 아직 공개 URL 로 선언되어 있습니다(위 1번의 안내).
 - 패키지가 저장소 루트에 없는데 `--package-path` 를 주지 않았습니다.
 - Xcode 프로젝트만 있는 저장소에 (Xcode Cloud 가 아닌 플랫폼의) 스니펫을 그대로 써서 `swift package resolve` 가 실패합니다.
 - 러너가 레지스트리 호스트에 닿지 못합니다(사내망, 프록시).
