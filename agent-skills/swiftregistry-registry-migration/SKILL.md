@@ -41,7 +41,13 @@ description: Git URL 로 선언된 Swift 의존성을 Swift Registry 로 옮깁�
    확인한 뒤 `--dry-run` 을 빼고 적용합니다. 이미 만들어 둔 `mirrors.json` 이 있으면 `swiftregistry mirror import --path <프로젝트> --from <파일> --dry-run` 으로 계획을 보고 같은 방식으로 병합합니다.
 
    Xcode 프로젝트는 `--xcode` 를 붙이고, **`--path` 를 `analyze` 가 보고한 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 지정합니다.** 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 옮기려던 것과 다른 산출물의 설정을 고칠 수 있습니다. **한 번 정한 `--xcode` 와 `--path` 는 이후의 `mirror import`·`mirror doctor` 에도 똑같이 씁니다.** `Package.swift` 가 함께 있는 디렉터리에서 `--xcode` 를 빼면 명령이 패키지 쪽 파일을 보므로, 방금 고친 Xcode 쪽 파일을 점검하지 않고 «이상 없음»이 나옵니다.
-3. **방법 B: 매니페스트 수정.** 먼저 `Package.swift` 첫 줄의 `swift-tools-version` 을 확인합니다. **`.package(id:)` 는 5.7 이상에서만 쓸 수 있습니다.** 5.6 이하이면 이 방법은 매니페스트를 깨뜨리므로, 사용자와 상의해 도구 버전을 올리거나(패키지가 지원하는 Swift 의 최저 버전이 올라갑니다) 방법 A 를 씁니다. 그다음 `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꾸고, 타깃의 `.product(name:package:)` 에서 `package` 를 식별자로 맞춥니다. **버전별 매니페스트(`Package@swift-*.swift`)가 있으면 그것들도 모두 똑같이 고칩니다** — `Package.swift` 만 고치면, 그 버전에 해당하는 Swift 도구로 빌드하는 CI 는 계속 Git 에서 받습니다. **이 변환을 해 주는 CLI 명령은 없습니다** — 에이전트가 직접 고치고 diff 를 사용자에게 보여 줍니다. (`swiftregistry migrate` 는 서버의 데이터베이스 마이그레이션이며 이 작업과 무관합니다.)
+3. **방법 B: 매니페스트 수정.** 고치기 전에 두 가지를 확인합니다.
+
+   **(가) 버전 요구 조건.** 레지스트리 식별자 의존성은 시맨틱 버전 요구 조건(`from:`, `exact:`, 범위)만 받습니다. `branch:` 나 `revision:` 으로 선언된 의존성은 대응하는 형태가 없어, 그대로 옮기면 매니페스트가 컴파일되지 않고, 임의로 버전을 고르면 의존성의 의미가 바뀝니다. 그런 의존성은 방법 B 의 대상에서 빼고, 어느 태그 버전으로 고정할지 사용자의 결정을 받거나 방법 A(미러)로 둡니다.
+
+   **(나) 도구 버전.** `Package.swift` 와 **모든 버전별 매니페스트(`Package@swift-*.swift`) 각각의** 첫 줄에서 `swift-tools-version` 을 확인합니다. **`.package(id:)` 는 5.7 이상에서만 쓸 수 있습니다.** 5.7 미만인 매니페스트에는 `.package(id:)` 를 넣지 않습니다 — 그 매니페스트는 그 버전의 Swift 가 골라 읽으므로, 넣으면 그 도구 버전의 빌드가 깨집니다. 그런 매니페스트가 있으면 그 의존성은 방법 A 로 처리하거나, 그 도구 버전의 지원을 그만둘지 사용자의 결정을 받습니다.
+
+   `Package.swift` 가 5.7 미만이면 이 방법은 매니페스트를 깨뜨리므로, 사용자와 상의해 도구 버전을 올리거나(패키지가 지원하는 Swift 의 최저 버전이 올라갑니다) 방법 A 를 씁니다. 그다음 `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꾸고, 타깃의 `.product(name:package:)` 에서 `package` 를 식별자로 맞춥니다. **버전별 매니페스트(`Package@swift-*.swift`) 가운데 도구 버전이 5.7 이상인 것은 똑같이 고칩니다** — `Package.swift` 만 고치면, 그 버전에 해당하는 Swift 도구로 빌드하는 CI 는 계속 Git 에서 받습니다. **이 변환을 해 주는 CLI 명령은 없습니다** — 에이전트가 직접 고치고 diff 를 사용자에게 보여 줍니다. (`swiftregistry migrate` 는 서버의 데이터베이스 마이그레이션이며 이 작업과 무관합니다.)
 4. **미러 설정을 점검합니다.** (Xcode 쪽을 고쳤으면 `--xcode` 를 붙입니다.)
    ```bash
    swiftregistry mirror doctor --path <프로젝트>
@@ -84,7 +90,8 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - 식별자의 대소문자·표기가 달라 같은 패키지를 다르게 봅니다.
 - `Package@swift-*.swift` 를 빼고 `Package.swift` 만 고쳐, 다른 Swift 버전의 CI 에서만 Git 으로 받습니다. 버전별 매니페스트가 있으면 지원하는 도구 버전마다 해석을 확인해야 하며, 이 컴퓨터에 그 도구가 없으면 확인하지 못했다고 보고합니다.
 - 옮긴 뒤 해석은 성공했지만 의존성의 버전이 조용히 올라갔습니다.
-- `swift-tools-version` 이 5.6 이하인 매니페스트에 `.package(id:)` 를 넣어 매니페스트가 읽히지 않습니다.
+- `swift-tools-version` 이 5.7 미만인 매니페스트(버전별 매니페스트 포함)에 `.package(id:)` 를 넣어 매니페스트가 읽히지 않습니다.
+- `branch:`·`revision:` 의존성을 식별자로 바꿔 매니페스트가 컴파일되지 않거나, 버전을 임의로 정해 의존성이 바뀝니다.
 
 ## How to report (보고 방법)
 
