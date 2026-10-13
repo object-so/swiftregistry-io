@@ -70,7 +70,7 @@ test("package-info 는 토큰·주소가 없거나 거절되면 무엇을 고칠
   assert.match(missingToken.text, /SWIFTREGISTRY_TOKEN is not set/);
   assert.match((await call({ "package-info": packageInfo(ok, { SWIFTREGISTRY_TOKEN: "t" }) }, "package-info", input)).text, /REGISTRY_BASE_URL is not set/);
   assert.equal((await call({ "package-info": packageInfo(ok, { ...environment, REGISTRY_BASE_URL: "http://registry.example.com" }) }, "package-info", input)).failed, true);
-  for (const [status, pattern] of [[401, /rejected the token/], [403, /not allowed to read/], [404, /not found/], [500, /status 500/]] as const) {
+  for (const [status, pattern] of [[400, /rejected the request as invalid/], [401, /rejected the token/], [403, /not allowed to read/], [404, /not found/], [500, /status 500/]] as const) {
     const result = await call({ "package-info": packageInfo(respond(status, {}), environment) }, "package-info", input);
     assert.equal(result.failed, true);
     assert.match(result.text, pattern);
@@ -87,10 +87,24 @@ test("package-info 는 토큰·주소가 없거나 거절되면 무엇을 고칠
   const spy: Fetcher = async () => ((requested = true), { status: 200, json: async () => ({}) });
   for (const bad of [{ scope: "..", name: "x" }, { scope: "mona", name: "a/b" }, { scope: "mona", name: "x", version: "1.0.0/../../admin" },
     // SemVer 가 아닌 버전은 레지스트리가 400 으로 거절한다 — 토큰을 실어 보내기 전에 거른다.
-    { scope: "mona", name: "x", version: "latest" }, { scope: "mona", name: "x", version: "1.0" }, { scope: "mona", name: "x", version: "1..0" }, { scope: "mona", name: "x", version: "01.0.0" }]) {
+    { scope: "mona", name: "x", version: "latest" }, { scope: "mona", name: "x", version: "1.0" }, { scope: "mona", name: "x", version: "1..0" }, { scope: "mona", name: "x", version: "01.0.0" },
+    // 서버가 Int 로 읽지 못하는 크기.
+    { scope: "mona", name: "x", version: "9223372036854775808.0.0" }, { scope: "mona", name: "x", version: "1.0.99999999999999999999" }]) {
     assert.equal((await call({ "package-info": packageInfo(spy, environment) }, "package-info", bad)).failed, true);
   }
   assert.equal(requested, false);
+});
+
+test("package-info 는 응답을 끌기만 하는 레지스트리를 기한으로 끊는다", async () => {
+  const input = { scope: "mona", name: "LinkedList" };
+  // 헤더를 주지 않는 경우와, 헤더는 주고 본문을 주지 않는 경우.
+  const aborted = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  const stalls: Fetcher[] = [(_, init) => aborted(init.signal), async (_, init) => ({ status: 200, json: () => aborted(init.signal) })];
+  for (const stall of stalls) {
+    const result = await call({ "package-info": packageInfo(stall, environment, 20) }, "package-info", input);
+    assert.equal(result.failed, true);
+    assert.match(result.text, /could not be reached|did not answer in time/);
+  }
 });
 
 test("import-request 는 아직 지원하지 않는다고 알리고 대시보드를 안내한다", async () => {

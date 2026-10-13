@@ -5,10 +5,19 @@ import { pick, releaseList, releaseMetadata, SEMVER } from "./upstream.js";
 const UNEXPECTED = "The registry returned an unexpected response.";
 
 /** 레지스트리에 보내는 요청 하나. 테스트는 가짜를 넣는다. */
-export type Fetcher = (url: string, init: { headers: Record<string, string>; redirect: "error" }) => Promise<{ status: number; json(): Promise<unknown> }>;
+export type Fetcher = (url: string, init: { headers: Record<string, string>; redirect: "error"; signal: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
 
 const SCOPE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|[-_](?=[A-Za-z0-9])){0,99}$/;
+// 서버는 major·minor·patch 를 Swift 의 Int 로 읽는다 — 그 범위를 넘는 버전은 서버가 400 으로 거절하므로 보내지 않는다.
+// 이 검사는 뻔히 틀린 값을 토큰을 싣기 전에 거르는 용도다. 무엇이 유효한 버전인지는 레지스트리가 정하며(400 처리 참고),
+// 두 파서를 완전히 같게 만들려는 것이 아니다.
+const INT_MAX = 9223372036854775807n;
+const requestable = (version: string) => {
+  const core = version.length <= 256 ? SEMVER.exec(version) : null;
+  return core !== null && core.slice(1, 4).every((part) => BigInt(part!) <= INT_MAX);
+};
+const TIMEOUT_MS = 30_000;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // 레지스트리는 빌드 메타데이터(`+…`)로 릴리스를 구분하지 않는다 — `1.0.0+ios` 를 물으면 `1.0.0` 이 온다.
 const withoutBuild = (version: string) => version.split("+")[0];
@@ -19,12 +28,12 @@ const withoutBuild = (version: string) => version.split("+")[0];
  * 호스트로 가지 않게).
  */
 export const packageInfo =
-  (fetcher: Fetcher = fetch as unknown as Fetcher, environment: Record<string, string | undefined> = process.env): ToolHandler =>
+  (fetcher: Fetcher = fetch as unknown as Fetcher, environment: Record<string, string | undefined> = process.env, timeoutMs = TIMEOUT_MS): ToolHandler =>
   async (input) => {
     const scope = input.scope as string;
     const name = input.name as string;
     const version = input.version as string | undefined;
-    if (!SCOPE.test(scope) || !NAME.test(name) || (version !== undefined && (version.length > 256 || !SEMVER.test(version)))) {
+    if (!SCOPE.test(scope) || !NAME.test(name) || (version !== undefined && !requestable(version))) {
       throw new Error("The package scope, name or version is not valid.");
     }
     const base = environment.REGISTRY_BASE_URL?.trim();
@@ -34,23 +43,30 @@ export const packageInfo =
     if (!token) throw new Error("SWIFTREGISTRY_TOKEN is not set. Create a read token in the dashboard and provide it through the environment.");
 
     const path = [scope, name, ...(version === undefined ? [] : [version])].map(encodeURIComponent).join("/");
+    // 헤더를 기다리는 동안과 본문을 읽는 동안을 한 기한으로 묶는다 — 응답을 끌기만 하는 레지스트리가 호출을 붙잡아 두지 못한다.
+    const signal = AbortSignal.timeout(timeoutMs);
     let response;
+    let body: unknown;
     try {
       response = await fetcher(`${base.replace(/\/+$/, "")}/${path}`, {
         headers: { Accept: "application/vnd.swift.registry.v1+json", Authorization: `Bearer ${token}` },
         redirect: "error",
+        signal,
       });
+      // 본문은 성공일 때만 읽는다. 읽다가 실패하면(기한 초과, JSON 이 아님) 아래에서 «예상과 다른 응답»이 된다.
+      body = response.status === 200 ? await response.json().catch(() => undefined) : undefined;
     } catch {
       // 원인(주소·네트워크)의 세부는 넣지 않는다 — 오류 객체에 요청 헤더가 딸려 올 수 있다.
       throw new Error("The registry could not be reached.");
     }
+    if (signal.aborted) throw new Error("The registry did not answer in time.");
+    if (response.status === 400) throw new Error("The registry rejected the request as invalid (400). Check the scope, name and version.");
     if (response.status === 401) throw new Error("The registry rejected the token (401). Check that SWIFTREGISTRY_TOKEN is valid and not expired or revoked.");
     if (response.status === 403) throw new Error("The token is not allowed to read this package (403). Use a token of the organization that owns it.");
     if (response.status === 404) throw new Error("The package or release was not found (404).");
     if (response.status !== 200) throw new Error(`The registry answered with status ${response.status}.`);
 
     // 응답은 쓰기 전에 통째로 검증한다(upstream.ts) — 모양이 다른 응답에서 버전이나 자원을 지어내지 않는다.
-    const body: unknown = await response.json().catch(() => undefined);
     if (version === undefined) {
       const { releases } = releaseList(body, UNEXPECTED);
       // 회수된(yanked) 릴리스는 목록에 남되 `problem` 을 단다 — 받을 수 있는 버전만 돌려준다.
