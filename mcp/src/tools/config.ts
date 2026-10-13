@@ -89,10 +89,19 @@ export const generateMirrors: ToolHandler = async (input) => {
   return generated("mirrors.json", serialize({ object: mappings, version: 1 }));
 };
 
-/** 프로젝트 종류별 연결 절차. 명령만 안내하고 아무 파일도 건드리지 않는다. 토큰 값은 절차에 넣지 않는다. */
+/**
+ * 프로젝트 종류별 연결 절차. 명령만 안내하고 아무 파일도 건드리지 않는다. 토큰 값은 절차에 넣지 않는다.
+ *
+ * 🔴 URL 과 스코프는 **셸 명령 문자열에 그대로 들어간다** — 받은 사람이나 에이전트가 그 줄을 셸에서 실행한다.
+ * `;`·`|`·`$`·백틱·따옴표 같은 문자는 URL 로는 유효해도 명령을 바꾸므로, 거부 목록이 아니라 허용 목록으로 좁힌다
+ * (Core 가 CI 스니펫에 URL 을 넣을 때 쓰는 문자 집합과 같다).
+ */
+const SHELL_SAFE_URL = /^[A-Za-z0-9:/._\-[\]]+$/;
+
 export const setupInstructions: ToolHandler = async (input) => {
   const raw = (input.registryURL as string).trim();
   registryURL(raw);
+  if (!SHELL_SAFE_URL.test(raw)) throw new Error("The registry URL contains characters that are not allowed in a command line.");
   const scope = input.scope as string | undefined;
   if (scope !== undefined && !SCOPE.test(scope)) throw new Error("The scope is not valid.");
   const xcode = input.projectKind !== "swiftPackage";
