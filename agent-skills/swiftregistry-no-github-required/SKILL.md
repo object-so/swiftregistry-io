@@ -1,72 +1,85 @@
 ---
 name: swiftregistry-no-github-required
-description: SwiftPM 빌드가 GitHub 등 외부 호스트 없이 동작하도록 검증합니다. denied hosts 정책, 내부 mirror, JFrog 백엔드, binary artifact proxy를 구성하고, 모든 의존성 해석에 대해 pass/fail 리포트를 생성합니다.
+description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 않는지 검증합니다. swiftregistry mirror check 로 Package.resolved 를 검사하고, 위반을 미러 매핑이나 레지스트리 식별자로 해소합니다.
 ---
 
 # swiftregistry-no-github-required
 
-> **스텁 — Phase 11에서 완성.** 이 문서는 골격만 정의한 초안입니다. 명령어·정확한 파일 경로·예시 출력은 Phase 11에서 실제 차단 정책·미러·CLI(`swiftregistry`) 동작에 맞춰 채워집니다.
+의존성이 공개 호스트(github.com 등)를 직접 가리키지 않는지 검사하고, 가리키는 것을 레지스트리·내부 미러로 돌리는 스킬입니다. 에어갭 환경이나 공급망 통제가 필요한 조직을 위한 것입니다.
 
-보안/에어갭 네트워크에서 SwiftPM 빌드가 GitHub를 비롯한 외부 호스트에 직접 접근하지 않고 완결되는지 보장하는 스킬입니다. 차단 정책을 정의하고, 내부 mirror/JFrog/binary artifact proxy로 공급원을 대체한 뒤, 의존성별 pass/fail 리포트를 생성합니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
-- 조직 정책상 빌드가 GitHub 직접 접근 없이 동작해야 함을 증명해야 할 때.
-- 에어갭/제한 네트워크로 전환하기 전에 의존성 공급원을 모두 내부로 대체할 때.
-- 빌드가 여전히 외부 호스트로 나가는지 감사(audit)해야 할 때.
-- 컴플라이언스 리포트로 "no-github" 상태를 제출해야 할 때.
+- «GitHub 없이 빌드된다»를 검증하거나 CI 게이트로 강제할 때.
+- 어떤 의존성이 아직 공개 호스트에서 오는지 목록이 필요할 때.
 
-연계: 공급원 구성은 `swiftregistry-xcode-setup`/`swiftregistry-enterprise-jfrog`, CI 실패 진단은 `swiftregistry-ci-diagnostics`.
+다음 경우에는 다른 스킬을 씁니다.
+
+- 발견된 의존성을 레지스트리로 옮기는 작업 전체: `swiftregistry-registry-migration`.
+- CI 설정 파일 만들기: `swiftregistry-ci-diagnostics`.
 
 ## Inputs needed (필요 입력)
 
-- denied hosts 목록(예: `github.com`, `raw.githubusercontent.com`, 기타 외부 호스트).
-- 내부 mirror / JFrog / binary artifact proxy 엔드포인트와 인증(환경변수/keychain).
-- 대상 `Package.swift` / `Package.resolved`.
-- 검증 모드(빌드 그래프 정적 분석 vs 실제 해석 관찰).
+- 프로젝트 경로(`Package.resolved` 가 있어야 합니다).
+- 정책: 공개 호스트 의존을 **전부** 위반으로 볼지, **미러로 해소되지 않는 것만** 위반으로 볼지.
+- 두 번째 정책이면 미러 매핑 파일(JSON).
 
-## Step-by-step workflow (요지)
+## Step-by-step workflow (절차)
 
-1. 정책 정의: denied hosts와 허용 공급원(레지스트리/미러/JFrog/proxy)을 명시합니다.
-2. 공급원 대체: 모든 의존성이 내부 공급원으로 매핑되도록 mirror/JFrog/binary artifact proxy를 구성합니다.
-3. 정적 분석: 의존성 그래프를 훑어 외부 호스트로만 닿는 항목을 사전 식별합니다.
-4. 차단 해석: denied hosts를 차단한 상태에서 `swift package resolve`를 실행합니다.
-5. 외부 호스트 탐지: 해석/빌드 중 외부 호스트 접근이 발생하는지 관찰합니다.
-6. pass/fail 리포트 생성: 의존성별로 통과/실패와 사유, 대체 공급원을 정리합니다.
-7. 미통과 항목에 대한 보완(미러 추가/proxy 등록)을 권고합니다.
+1. **검사합니다.** 위반이 있으면 종료 코드 1 로 끝나므로 CI 게이트로 쓸 수 있습니다.
+   ```bash
+   # 공개 호스트 의존을 전부 위반으로 본다
+   swiftregistry mirror check --path <프로젝트> --deny-public-host
+
+   # 미러로 해소되지 않는 공개 호스트 의존만 위반으로 본다
+   swiftregistry mirror check --path <프로젝트> --fail-on-registry-miss --mirror-map <매핑 JSON>
+   ```
+   `--json` 은 기계 판독용 출력입니다.
+2. **위반을 해소합니다.** 위반마다 원격을 레지스트리·내부 미러로 돌립니다. 계획을 먼저 봅니다.
+   ```bash
+   swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name 또는 내부 URL> --dry-run
+   ```
+   확인한 뒤 `--dry-run` 을 빼고 적용합니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
+3. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`.
+4. **다시 해석하고 다시 검사합니다.** `Package.resolved` 가 바뀌어야 검사 결과가 바뀝니다.
+   ```bash
+   swiftregistry resolve-test --path <프로젝트>
+   swiftregistry mirror check --path <프로젝트> --deny-public-host
+   ```
+5. **(선택) 네트워크로 확인합니다.** 이 검사는 `Package.resolved` 의 기록을 봅니다. 빌드 중 실제 연결까지 확인하려면 공개 호스트를 막은 환경(방화벽, 격리된 러너)에서 빌드해 봅니다.
+
+## MCP 도구
+
+MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
+
+- `no-github-check` — `Package.resolved` 의 내용과 정책(과 미러 매핑)을 받아 같은 검사 결과(`passed`, `violationCount`, `items`)를 돌려줍니다.
+- `generate-mirrors` — 매핑 목록으로 `mirrors.json` 의 내용을 만듭니다.
+- `import-request` — 미러 요청 도구이지만 **아직 지원하지 않습니다**. 부르면 대시보드에서 요청하라는 안내를 돌려줍니다.
 
 ## Safety constraints (안전 제약)
 
-- 토큰·자격증명을 커밋 대상 파일에 저장하지 않습니다(환경변수/keychain만 사용).
-- 외부 호스트로 fallback 가능한 상태를 "pass"로 보고하지 않습니다 — 차단 상태에서 검증해야 합니다.
-- 차단 정책 완화(허용 호스트 추가)는 명시적 확인 후에만 적용합니다.
-- 검증용 임시 차단 설정을 커밋하지 않습니다.
-
-## Commands (명령어 — Phase 11에서 확정)
-
-- `swiftregistry no-github verify ...`(가칭) — 차단 상태 검증·리포트.
-- `swiftregistry mirror ...` / `... proxy ...` — 내부 공급원 구성(가칭).
-- `swift package resolve` — 차단 환경에서 해석 관찰.
-- `swiftregistry doctor` — 공급원/인증 진단.
+- 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
+- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
+- 레지스트리 주소는 `https` 만 씁니다.
+- 검사가 통과했다는 것은 `Package.resolved` 에 공개 호스트가 없다는 뜻입니다. «네트워크로 나가지 않는다»까지 보증하지 않습니다(빌드 스크립트, 플러그인, 바이너리 타깃의 URL 은 이 검사의 대상이 아닙니다). 보고할 때 이 범위를 그대로 씁니다.
 
 ## Expected outputs (기대 산출물)
 
-- denied hosts 정책과 내부 공급원 매핑 구성.
-- 의존성별 pass/fail 리포트(외부 호스트 접근 0건이면 pass).
-- 미통과 항목과 권고 보완책.
-- 컴플라이언스 제출용 요약.
+- 검사 결과: 통과 여부, 위반 수, 위반 항목 목록.
+- 추가한 미러 매핑.
+- 해소하지 못한 의존성과 이유.
 
 ## Common failure modes (흔한 실패 양상)
 
-- 일부 의존성이 미러/proxy에 없어 외부 호스트로 fallback.
-- binary artifact가 외부 URL을 직접 가리켜 proxy 우회.
-- transitive 의존성에서 예상치 못한 외부 호스트 등장.
-- denied hosts 누락으로 일부 외부 접근이 탐지되지 않음.
-- 내부 공급원 인증 실패로 해석 자체가 막힘(차단과 혼동).
+- `Package.resolved` 가 없거나 오래되어 실제 그래프와 다릅니다 → 먼저 해석합니다.
+- 전이 의존성이 공개 호스트를 가리킵니다 → 미러 매핑은 전이 의존성에도 적용되므로 매핑을 더합니다.
+- 레지스트리에 패키지나 버전이 없어 매핑 뒤 해석이 실패합니다.
+- 두 정책 옵션을 혼동합니다: `--fail-on-registry-miss` 는 매핑이 있는 공개 호스트 의존을 통과시킵니다.
 
 ## How to report (보고 방법)
 
-- pass/fail 요약(통과 N건, 실패 M건)과 각 실패의 호스트·사유.
-- 외부 호스트 접근 탐지 결과(목록 또는 0건).
-- 미통과 의존성에 대한 보완책과 우선순위.
-- 자격증명은 노출하지 않습니다.
+- 쓴 정책과 명령, 종료 코드.
+- 위반 목록(패키지, 가리키는 호스트)과 각각의 처리.
+- 검사의 범위(기록 검사인지, 차단 환경에서 빌드까지 했는지)를 명시합니다.

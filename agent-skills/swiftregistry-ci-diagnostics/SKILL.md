@@ -1,73 +1,86 @@
 ---
 name: swiftregistry-ci-diagnostics
-description: CI에서의 Swift 패키지 해석/빌드 실패를 진단합니다. 레지스트리 토큰, package resolve, xcodebuild, binary target, Package.resolved 일관성을 점검하고, 외부 호스트(GitHub 등) 접근을 탐지해 근본 원인을 짚어냅니다.
+description: CI 에서 Swift Registry 를 쓰도록 설정 파일을 만들고, 레지스트리와 관련된 CI 빌드 실패를 진단합니다. swiftregistry ci generate 로 플랫폼별 스니펫을 만들고, doctor·analyze·resolve-test 로 원인을 가립니다.
 ---
 
 # swiftregistry-ci-diagnostics
 
-> **스텁 — Phase 11에서 완성.** 이 문서는 골격만 정의한 초안입니다. 명령어·정확한 파일 경로·예시 출력은 Phase 11에서 실제 CI 환경과 CLI(`swiftregistry`)·SwiftPM 동작에 맞춰 채워집니다.
+CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 레지스트리에서 의존성을 받도록 설정하고, 그 과정의 실패를 진단하는 스킬입니다.
 
-CI 파이프라인에서 Swift Registry를 사용하는 빌드가 실패할 때 근본 원인을 체계적으로 진단하는 스킬입니다. 토큰·resolve·xcodebuild·binary target·`Package.resolved`·외부 호스트 접근을 순서대로 점검합니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
-- 로컬에서는 되지만 CI에서 패키지 해석/빌드가 실패할 때.
-- CI에서 401/403, resolve 타임아웃, binary target 체크섬 불일치가 발생할 때.
-- 보안 네트워크 CI에서 GitHub 등 외부 호스트로의 잔여 접근을 찾아야 할 때.
-- `Package.resolved`가 CI와 로컬에서 어긋나 비결정적 빌드가 발생할 때.
+- CI 에 레지스트리 설정·인증을 처음 넣을 때.
+- 로컬에서는 되는데 CI 에서 의존성 해석이 실패할 때.
 
-연계: 환경 구성은 `swiftregistry-xcode-setup`, GitHub 차단 종합 검증은 `swiftregistry-no-github-required`.
+다음 경우에는 다른 스킬을 씁니다.
+
+- 개발자 컴퓨터의 설정: `swiftregistry-xcode-setup`.
+- 공개 호스트 차단 게이트만 필요: `swiftregistry-no-github-required`.
 
 ## Inputs needed (필요 입력)
 
-- CI 빌드 로그(가능하면 verbose resolve 로그).
-- CI 환경의 레지스트리 설정 위치와 토큰 주입 방식.
-- 대상 `Package.swift` / `Package.resolved`.
-- CI 러너 종류·네트워크 정책(에어갭/프록시 여부).
+- CI 플랫폼, 레지스트리 주소, 스코프.
+- 인증 방식: `token`(CI 변수 `SWIFTPM_REGISTRY_TOKEN`) 또는 `netrc`(CI 변수 `SWIFTPM_NETRC_DATA`).
+- 실패를 진단할 때는 CI 로그의 해당 부분(시크릿이 가려진 것).
 
-## Step-by-step workflow (요지)
+## Step-by-step workflow (절차)
 
-1. 토큰·인증 점검: CI에 레지스트리 토큰이 올바르게 주입되었는지(환경변수/시크릿), 만료/권한 문제가 없는지 확인합니다.
-2. 설정 가시성 확인: CI 컨텍스트에서 `registries.json`/`mirrors.json`이 실제로 인식되는지 점검합니다.
-3. resolve 재현: verbose 모드로 `swift package resolve`를 실행해 실패 지점을 특정합니다.
-4. xcodebuild 단계 점검: 프로젝트/워크스페이스 해석과 빌드 단계 오류를 분리합니다.
-5. binary target 검증: artifact URL·체크섬·접근 가능성을 확인합니다.
-6. `Package.resolved` 일관성: CI/로컬 핀 차이와 비결정성 원인을 비교합니다.
-7. 외부 호스트 탐지: 해석/빌드 중 GitHub 등 외부 호스트 직접 접근이 있었는지 로그/네트워크로 탐지합니다.
-8. 근본 원인과 수정안을 리포트합니다.
+1. **스니펫을 만듭니다.** `--output` 을 생략하면 표준 출력으로 냅니다 — 먼저 이렇게 내용을 확인합니다.
+   ```bash
+   swiftregistry ci generate --platform gitHubActions --registry-url https://registry.example.com --scope <scope>
+   ```
+   - `--platform`: `gitHubActions`, `ghes`, `jenkins`, `gitLabCI`, `bitrise`, `fastlane`, `xcodeCloud`.
+   - `--auth token|netrc`(기본 `token`).
+   - `--package-path <상대 경로>`: 패키지가 저장소 루트가 아닐 때(Xcode Cloud 는 쓰지 않습니다).
+   - `--xcode-project-path <상대 경로>`: Xcode Cloud 에서 프로젝트·워크스페이스의 디렉터리.
+   - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다.
+   - `--signing-certificate` 와 `--signing-key`: 게시용 서명(둘을 함께).
+   - `--json`: 파일 이름·형식·본문·주의 사항을 JSON 으로 냅니다.
+2. **파일로 씁니다.** 내용을 사용자에게 보여 준 뒤 `--output <저장소 루트>` 를 붙입니다. 이미 있는 파일은 덮어쓰지 않으며, 덮어쓰려면 사용자의 확인을 받고 `--force` 를 씁니다.
+3. **CI 변수를 등록합니다.** 스니펫은 시크릿을 변수 참조로만 담습니다. 값은 사용자가 CI 의 시크릿 저장소에 직접 넣습니다. 스니펫이 내는 **주의 사항**(예: 서명 기준선)을 사용자에게 전합니다.
+4. **실패를 진단합니다.** CI 와 같은 커밋에서 차례로 실행해 어디에서 갈리는지 봅니다.
+   ```bash
+   swiftregistry doctor --path <프로젝트>        # 설정이 있고 읽히는가
+   swiftregistry analyze --path <프로젝트>       # Git URL 과 식별자의 충돌, 매핑되지 않은 스코프
+   swiftregistry resolve-test --path <프로젝트>  # 실제 해석
+   ```
+   CI 에서도 같은 명령을 단계로 넣으면 실패 지점이 로그에 남습니다.
+
+## MCP 도구
+
+MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
+
+- `ci-snippet` — `ci generate --json` 과 같은 결과(파일 이름·본문·주의 사항)를 돌려줍니다.
+- `analyze-graph` — CI 가 남긴 `Package.resolved` 를 받아 충돌을 찾습니다.
+- `no-github-check` — 공개 호스트 의존을 검사합니다.
 
 ## Safety constraints (안전 제약)
 
-- CI 로그·리포트에 토큰·시크릿을 출력하지 않습니다(마스킹 확인).
-- 진단 목적의 임시 변경(토큰 평문화 등)을 커밋하지 않습니다.
-- "성공"을 보고하기 전에 외부 호스트 접근 0건을 확인합니다(에어갭 정책 준수).
-- `Package.resolved`를 무단으로 재생성하지 않고, 변경 전 상태를 보존합니다.
-
-## Commands (명령어 — Phase 11에서 확정)
-
-- `swift package resolve --verbose` — 해석 진단.
-- `xcodebuild -resolvePackageDependencies` / 빌드 명령 — 단계 분리.
-- `swiftregistry doctor` — 설정/인증/연결 진단.
-- `swiftregistry diagnose ci ...`(가칭) — CI 컨텍스트 종합 진단.
+- 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
+- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
+- 레지스트리 주소는 `https` 만 씁니다.
+- CI 로그를 인용할 때 토큰·netrc 내용·내부 호스트가 섞여 있지 않은지 확인합니다.
+- 워크플로 파일을 바꾸는 변경은 코드 변경과 분리된 PR 로 올리는 저장소 규칙이 있으면 따릅니다.
 
 ## Expected outputs (기대 산출물)
 
-- 실패 단계와 근본 원인 식별.
-- 외부 호스트 접근 탐지 결과(접근 목록 또는 0건).
-- `Package.resolved` 차이 분석.
-- 구체적 수정 권고(토큰/설정/미러/핀).
+- 플랫폼의 CI 설정 파일(또는 그 내용).
+- 등록해야 할 CI 변수의 이름 목록(값 없음).
+- 진단의 경우: 실패 단계, 원인, 고칠 방법.
 
 ## Common failure modes (흔한 실패 양상)
 
-- CI 시크릿 미설정/마스킹 실패로 토큰 누락 또는 노출.
-- CI 컨텍스트에서 레지스트리 설정 파일이 인식되지 않음.
-- binary target artifact 접근 불가 또는 체크섬 불일치.
-- `Package.resolved` 불일치로 비결정적 해석.
-- 에어갭 정책 위반(잔여 GitHub 접근)으로 차단/타임아웃.
+- CI 변수가 등록되지 않았거나 이름이 달라 401 이 납니다.
+- fork 에서 온 PR 에는 시크릿이 주어지지 않아 인증이 실패합니다(플랫폼의 정상 동작).
+- CI 캐시의 오래된 `Package.resolved`·SwiftPM 캐시가 새 설정을 가립니다.
+- 패키지가 저장소 루트에 없는데 `--package-path` 를 주지 않았습니다.
+- 러너가 레지스트리 호스트에 닿지 못합니다(사내망, 프록시).
 
 ## How to report (보고 방법)
 
-- 실패 단계·근본 원인·수정안을 우선순위로 정리.
-- 외부 호스트 탐지 결과와 에어갭 준수 여부.
-- 재현 명령과 검증 방법.
-- 토큰·시크릿은 마스킹하고 절대 원문 출력하지 않습니다.
+- 만든 파일과 등록할 변수 이름.
+- 실패의 경우 «어느 단계에서, 무엇 때문에»를 한 줄로, 그 근거가 된 로그 줄과 함께.
+- 확인하지 못한 것(예: CI 에서 실제로 돌려 보지 못함)을 따로 적습니다.

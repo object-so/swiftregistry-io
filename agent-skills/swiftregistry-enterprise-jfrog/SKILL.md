@@ -1,71 +1,86 @@
 ---
 name: swiftregistry-enterprise-jfrog
-description: JFrog Artifactory의 Swift 저장소를 백엔드로 사용하도록 SwiftPM/Xcode를 설정합니다. JFrog Swift 저장소 URL과 인증을 구성하고, mirror profile을 정의하며, GitHub 직접 접근이 발생하지 않는지(no-github) 검증합니다.
+description: JFrog Artifactory 의 Swift 저장소를 SwiftPM 레지스트리로 연결합니다. swiftregistry jfrog test-auth 로 도달 가능성과 토큰을 점검하고, jfrog generate-config 로 설정을 병합합니다.
 ---
 
 # swiftregistry-enterprise-jfrog
 
-> **스텁 — Phase 11에서 완성.** 이 문서는 골격만 정의한 초안입니다. 명령어·정확한 파일 경로·예시 출력은 Phase 11에서 실제 JFrog Swift 저장소 동작과 CLI(`swiftregistry`)에 맞춰 채워집니다.
+기업의 JFrog Artifactory Swift 저장소를 SwiftPM 이 레지스트리로 쓰도록 설정하고 연결을 점검하는 스킬입니다.
 
-엔터프라이즈 환경에서 JFrog Artifactory의 Swift 저장소를 의존성 공급원으로 사용하도록 SwiftPM/Xcode를 설정하고, 모든 패키지 해석이 GitHub가 아닌 JFrog를 통해 이뤄지는지 검증하는 스킬입니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
-- 조직이 JFrog Artifactory의 Swift 저장소를 표준 패키지 공급원으로 운영할 때.
-- SwiftPM/Xcode가 JFrog-backed 레지스트리/미러를 사용하도록 구성해야 할 때.
-- 보안 네트워크에서 GitHub 직접 접근이 금지되어 JFrog 경유만 허용해야 할 때.
-- mirror profile을 정의해 환경별(로컬/CI/에어갭) 공급원을 전환해야 할 때.
+- 프로젝트를 JFrog 의 Swift 저장소에 연결할 때.
+- JFrog 연결이 방화벽·프록시·토큰 가운데 어디에서 막히는지 가려낼 때.
 
-연계: 일반 Xcode/SwiftPM 설정은 `swiftregistry-xcode-setup`, GitHub 차단 종합 검증은 `swiftregistry-no-github-required`를 함께 사용합니다.
+다음 경우에는 다른 스킬을 씁니다.
+
+- JFrog 가 아닌 Swift Registry 에 연결: `swiftregistry-xcode-setup`.
+- 인증서·신뢰 루트 문제: `swiftregistry-signing-certificates`.
 
 ## Inputs needed (필요 입력)
 
-- JFrog Swift 저장소 URL(가상/로컬/원격 저장소 구분).
-- JFrog 인증(액세스 토큰/identity token — 환경변수/keychain으로만 전달).
-- 대상 프로젝트 경로 및 적용 scope.
-- mirror profile 정의(환경 이름 → 공급원 매핑).
+- JFrog Swift 저장소의 base URL(절대 `https`, 예: `https://<호스트>/artifactory/api/swift/<저장소>`).
+- 토큰이 들어 있는 **환경변수의 이름**(값이 아닙니다).
+- 프로젝트 경로와 스코프.
 
-## Step-by-step workflow (요지)
+## Step-by-step workflow (절차)
 
-1. JFrog Swift 저장소 정보 확인: base URL, 인증 방식, 가상/원격 저장소 레이아웃을 파악합니다.
-2. JFrog-backed 설정 작성: SwiftPM 레지스트리/미러 설정이 JFrog URL을 가리키도록 구성합니다.
-3. 인증 연결: JFrog 토큰을 환경변수/keychain으로 등록합니다.
-4. mirror profile 정의: 로컬/CI/에어갭 등 환경별 공급원 매핑을 작성합니다.
-5. 해석 검증: `swift package resolve`/`xcodebuild`가 JFrog만 사용해 성공하는지 확인합니다.
-6. no-github 검증: 해석 과정에서 GitHub(또는 기타 외부 호스트) 직접 접근이 없었음을 점검합니다.
-7. 결과를 리포트하고, fallback 경로가 남아 있으면 차단을 권고합니다.
+1. **도달 가능성을 점검합니다(토큰 없이).**
+   ```bash
+   swiftregistry jfrog test-auth --url <JFrog URL>
+   ```
+   종료 코드 0 은 엔드포인트가 HTTP 로 응답했다는 뜻입니다(비공개 저장소의 401·403 도 0 입니다). 1 은 차단되었거나 연결할 수 없다는 뜻입니다.
+2. **토큰을 점검합니다.** 환경변수의 이름을 넘깁니다.
+   ```bash
+   swiftregistry jfrog test-auth --url <JFrog URL> --token-env JFROG_TOKEN
+   ```
+   - 0: 토큰이 유효한 것까지 확인됨.
+   - 1: 실패(차단, 연결 불가, 토큰 거부, 2xx 가 아닌 응답).
+   - 2: 2xx 이고 토큰이 거부되지 않았지만 **토큰이 유효한지는 확인하지 못함**. 엔드포인트가 익명 접근을 허용하면 틀린 토큰에도 2xx 가 옵니다. 2 를 «토큰이 통했다»로 보고하지 않습니다.
+3. **설정의 계획을 봅니다.** 기존 설정에 병합하며 덮어쓰지 않습니다.
+   ```bash
+   swiftregistry jfrog generate-config --path <프로젝트> --url <JFrog URL> --scope <scope> --dry-run
+   ```
+   미러 매핑도 함께 넣으려면 `--mirror <원본>=<미러>` 를 반복합니다. Xcode 프로젝트는 `--xcode` 를 붙입니다.
+4. **적용합니다.** `--dry-run` 을 뺍니다.
+5. **프로젝트의 설정과 연결을 진단합니다.** `--token-env` 를 쓸 때는 토큰을 보낼 호스트를 `--token-host` 로 반드시 지정합니다. 호스트와 포트가 모두 일치하는 레지스트리에만 토큰을 싣습니다.
+   ```bash
+   swiftregistry doctor --path <프로젝트> --check-connection --token-env JFROG_TOKEN --token-host <호스트>
+   ```
+6. **해석을 확인합니다.** `swiftregistry resolve-test --path <프로젝트>`.
+
+## MCP 도구
+
+MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
+
+이 작업 전용의 MCP 도구는 없습니다. 설정 파일의 내용만 필요하면 `generate-registries` 와 `generate-mirrors` 를 쓸 수 있습니다(연결 점검은 CLI 로 합니다).
 
 ## Safety constraints (안전 제약)
 
-- JFrog 토큰을 커밋 대상 파일에 평문 저장하지 않습니다(환경변수/keychain만 사용).
-- 외부 호스트 fallback이 가능한 상태로 "성공"을 보고하지 않습니다 — no-github 검증을 통과해야 합니다.
-- mirror profile 전환 시 기존 설정을 백업하고 환경별로 격리합니다.
-- JFrog URL은 신뢰된 HTTPS 엔드포인트만 사용합니다.
-
-## Commands (명령어 — Phase 11에서 확정)
-
-- `swiftregistry mirror profile ...` — mirror profile 정의·전환(가칭).
-- `swiftregistry registry configure --jfrog ...` — JFrog-backed 설정(가칭).
-- `swiftregistry doctor` — 설정/인증/연결 진단.
-- `swift package resolve` / `xcodebuild -resolvePackageDependencies` — 해석 검증.
+- 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
+- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
+- 레지스트리 주소는 `https` 만 씁니다.
+- 토큰은 환경변수의 **이름**으로만 넘깁니다(`--token-env`). 명령 줄에 값을 적지 않습니다.
+- `swiftregistry jfrog sync` 는 아직 동작하지 않는 자리 표시입니다. 동기화가 된 것처럼 보고하지 않습니다.
 
 ## Expected outputs (기대 산출물)
 
-- JFrog를 가리키는 유효한 레지스트리/미러 설정과 mirror profile.
-- JFrog 경유 resolve 성공 로그.
-- no-github 검증 결과(외부 호스트 접근 0건).
+- `test-auth` 의 두 결과(도달 가능성, 토큰)와 종료 코드.
+- 병합된 `registries.json`(과 `mirrors.json`).
+- `doctor --check-connection` 과 `resolve-test` 의 결과.
 
 ## Common failure modes (흔한 실패 양상)
 
-- JFrog 인증 실패(401/403) 또는 토큰 만료.
-- 가상/원격 저장소 레이아웃 오해로 식별자 해석 실패.
-- mirror 매핑 누락으로 일부 의존성이 GitHub로 fallback.
-- 에어갭 환경에서 외부 호스트로의 잔여 네트워크 호출.
-- 프록시/TLS 인증서 문제로 JFrog 연결 실패.
+- 사내 프록시·방화벽이 막아 `test-auth` 가 1 로 끝납니다 → 네트워크 담당자에게 넘길 정보(호스트, 포트)를 정리합니다.
+- 사설 CA 를 SwiftPM 이 믿지 않아 TLS 가 실패합니다 → 신뢰 루트 설치는 `swiftregistry-signing-certificates` 를 봅니다.
+- URL 이 Swift 저장소의 API 경로가 아닙니다(Artifactory 의 UI 주소를 넣은 경우).
+- 종료 코드 2 를 성공으로 읽습니다 → 위 2번의 뜻대로 보고합니다.
 
 ## How to report (보고 방법)
 
-- 적용한 JFrog 설정·mirror profile 요약과 파일 경로.
-- resolve 결과와 no-github 검증 결과(외부 접근 0건 여부).
-- 발견된 fallback 경로와 차단 권고.
-- 자격증명은 노출하지 않습니다.
+- 종료 코드와 그 뜻을 그대로 적습니다(특히 2).
+- 바꾼 설정 파일의 경로와 변경 요약.
+- 토큰 값과 내부 호스트의 세부는 적지 않습니다.

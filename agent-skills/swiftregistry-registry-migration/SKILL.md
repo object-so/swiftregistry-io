@@ -1,71 +1,85 @@
 ---
 name: swiftregistry-registry-migration
-description: SwiftPM 의존성을 .package(url:)에서 .package(id:)로 마이그레이션합니다. 혼합(url+id) 그래프 충돌을 해소하고, /identifiers?url= 로 식별자를 조회하며, 마이그레이션 리포트와 안전한 롤백 절차를 제공합니다.
+description: Git URL 로 선언된 Swift 의존성을 Swift Registry 로 옮깁니다. swiftregistry analyze 로 충돌을 찾고, mirror add 로 원격을 레지스트리로 돌리고, resolve-test 로 확인합니다.
 ---
 
 # swiftregistry-registry-migration
 
-> **스텁 — Phase 11에서 완성.** 이 문서는 골격만 정의한 초안입니다. 명령어·정확한 파일 경로·예시 출력은 Phase 11에서 실제 CLI(`swiftregistry`)·레지스트리 API·SwiftPM 동작에 맞춰 채워집니다.
+`.package(url:)` 로 Git 에서 받던 의존성을 레지스트리에서 받도록 옮기는 스킬입니다. 방법은 둘입니다. 매니페스트를 그대로 두고 **미러 매핑**으로 원격을 레지스트리로 돌리거나, 매니페스트를 `.package(id:)` 로 **고쳐 씁니다**.
 
-기존 Git URL 기반 SwiftPM 의존성(`.package(url:)`)을 레지스트리 식별자 기반(`.package(id:)`)으로 전환하는 스킬입니다. 혼합 그래프 충돌을 감지·해소하고, 변경 전후를 비교한 리포트와 되돌리기 절차를 함께 제공합니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
-- `Package.swift`의 의존성을 URL에서 레지스트리 식별자로 옮기려 할 때.
-- 일부는 `url:`, 일부는 `id:`로 선언된 혼합 그래프에서 충돌·중복 해석이 발생할 때.
-- 마이그레이션 영향 범위와 변경 항목을 검토 가능한 리포트로 받아야 할 때.
-- 마이그레이션이 잘못되어 안전하게 롤백해야 할 때.
+- 기존 프로젝트의 의존성을 레지스트리 경유로 바꿀 때.
+- 같은 패키지가 Git URL 과 레지스트리 식별자 양쪽으로 들어와 충돌할 때.
 
-선행 조건: 레지스트리 연결·인증은 `swiftregistry-xcode-setup`으로 먼저 구성합니다.
+다음 경우에는 다른 스킬을 씁니다.
+
+- 레지스트리 연결 자체가 아직 안 됨: `swiftregistry-xcode-setup`.
+- 옮긴 뒤 공개 호스트 의존이 남았는지 검증: `swiftregistry-no-github-required`.
 
 ## Inputs needed (필요 입력)
 
-- 대상 `Package.swift` 경로(및 워크스페이스 내 다중 매니페스트 목록).
-- 레지스트리 base URL과 인증(환경변수/keychain).
-- 마이그레이션 범위(전체 vs 특정 scope/패키지).
-- 기존 `Package.resolved`(현재 핀 상태 기준선).
+- 프로젝트 경로(`Package.resolved` 가 있어야 분석할 수 있습니다).
+- 옮길 패키지마다 레지스트리 식별자(`scope.name`). 레지스트리에 그 패키지가 실제로 있어야 합니다.
+- 어느 방법을 쓸지에 대한 사용자의 결정(미러 매핑 또는 매니페스트 수정).
 
-## Step-by-step workflow (요지)
+## Step-by-step workflow (절차)
 
-1. 현재 의존성 그래프 인벤토리: 모든 `.package(url:)` / `.package(id:)` 항목과 버전 제약을 수집합니다.
-2. 식별자 매핑: 각 URL에 대해 레지스트리 `/identifiers?url=` 를 조회해 후보 식별자를 결정합니다(다중 후보·미존재 케이스 구분).
-3. 충돌 분석: 동일 패키지가 url과 id로 동시에 그래프에 들어오는 혼합 충돌을 식별합니다.
-4. 변환 계획 수립: 어떤 항목을 `.package(id:)`로 바꾸고 어떤 항목을 보류할지 결정합니다.
-5. 매니페스트 편집 및 resolve: 변경 후 의존성을 재해석해 그래프가 일관되게 닫히는지 확인합니다.
-6. 마이그레이션 리포트 생성: 변환됨/보류됨/실패 항목, 충돌 해소 내역, `Package.resolved` 차이를 정리합니다.
-7. 롤백 자산 보존: 변경 전 `Package.swift`/`Package.resolved` 백업을 남겨 즉시 되돌릴 수 있게 합니다.
+1. **현재 상태를 분석합니다.** 읽기 전용입니다. 충돌이 있으면 0 이 아닌 코드로 끝납니다.
+   ```bash
+   swiftregistry analyze --path <프로젝트>
+   swiftregistry analyze --path <프로젝트> --json   # 기계 판독용
+   ```
+   보고 내용은 두 가지입니다. 같은 패키지가 Git URL 과 레지스트리 식별자 양쪽으로 선언된 **충돌**(오류), 그리고 레지스트리 의존성의 스코프가 `registries.json` 에 **매핑되지 않은 경우**(경고)입니다.
+2. **방법 A: 미러 매핑.** 매니페스트를 고치지 않습니다. 계획을 먼저 봅니다.
+   ```bash
+   swiftregistry mirror add --path <프로젝트> --original https://github.com/apple/swift-nio --mirror apple.swift-nio --dry-run
+   ```
+   확인한 뒤 `--dry-run` 을 빼고 적용합니다. Xcode 프로젝트는 `--xcode` 를 붙입니다. 이미 만들어 둔 `mirrors.json` 이 있으면 `swiftregistry mirror import --from <파일>` 로 병합합니다.
+3. **방법 B: 매니페스트 수정.** `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꾸고, 타깃의 `.product(name:package:)` 에서 `package` 를 식별자로 맞춥니다. **이 변환을 해 주는 CLI 명령은 없습니다** — 에이전트가 직접 고치고 diff 를 사용자에게 보여 줍니다. (`swiftregistry migrate` 는 서버의 데이터베이스 마이그레이션이며 이 작업과 무관합니다.)
+4. **미러 설정을 점검합니다.**
+   ```bash
+   swiftregistry mirror doctor --path <프로젝트>
+   ```
+5. **다시 분석하고 해석합니다.** 충돌이 없어야 하고 해석이 성공해야 합니다.
+   ```bash
+   swiftregistry analyze --path <프로젝트>
+   swiftregistry resolve-test --path <프로젝트>
+   ```
+
+## MCP 도구
+
+MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
+
+- `analyze-graph` — `Package.resolved`(와 `registries.json`)의 내용을 받아 충돌과 매핑되지 않은 스코프를 돌려줍니다. 이 컴퓨터의 사용자 수준 설정은 보지 않습니다.
+- `generate-mirrors` — 매핑 목록으로 `mirrors.json` 의 내용을 만듭니다.
 
 ## Safety constraints (안전 제약)
 
-- 토큰을 커밋 대상 파일에 저장하지 않습니다(환경변수/keychain만 사용).
-- 변경 전 `Package.swift`와 `Package.resolved`를 반드시 백업한 뒤 편집합니다.
-- 식별자 매핑이 모호(다중 후보)하거나 미존재이면 자동 변환하지 않고 보류·보고합니다.
-- 혼합 충돌을 임의로 강제 해소하지 않고, 해소 규칙을 리포트로 노출한 뒤 진행합니다.
-
-## Commands (명령어 — Phase 11에서 확정)
-
-- `swiftregistry migrate ...` — url→id 변환·리포트 생성(가칭).
-- `GET /identifiers?url=<git-url>` — URL에 대한 레지스트리 식별자 조회.
-- `swift package resolve` — 변환 후 그래프 재해석.
-- `swiftregistry migrate --rollback`(가칭) — 백업 기반 되돌리기.
+- 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
+- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
+- 레지스트리 주소는 `https` 만 씁니다.
+- 매니페스트를 고치는 방법 B 는 되돌리기 쉽게 별도 브랜치·커밋으로 합니다. 고치기 전에 작업 트리가 깨끗한지 확인합니다.
+- 레지스트리에 없는 패키지를 식별자로 바꾸지 않습니다. 먼저 `package-info`(MCP)나 레지스트리 대시보드로 존재를 확인합니다.
 
 ## Expected outputs (기대 산출물)
 
-- 변환된 `Package.swift`(및 갱신된 `Package.resolved`).
-- 마이그레이션 리포트(변환/보류/실패, 충돌 해소 내역, resolved diff).
-- 롤백 백업 파일 경로.
+- 충돌이 없는 `analyze` 결과.
+- `mirrors.json`(방법 A) 또는 `Package.swift` 의 diff(방법 B).
+- 성공한 `resolve-test`.
 
 ## Common failure modes (흔한 실패 양상)
 
-- URL에 대응하는 레지스트리 식별자가 없거나 다중 후보가 존재.
-- url/id 혼합으로 동일 패키지가 두 번 해석되는 다이아몬드 충돌.
-- 버전 제약 불일치로 resolve 실패.
-- URL 정규화 차이(대소문자, `.git` 접미사, 호스트 표기)로 매핑 누락.
-- 변환 후 binary target/체크섬 불일치.
+- 레지스트리에 해당 버전이 없어 해석이 실패합니다 → 미러 요청이나 발행이 먼저 필요합니다.
+- 한 패키지를 일부는 URL, 일부는 식별자로 참조해 충돌이 남습니다 → 전이 의존성까지 한쪽으로 맞춥니다(미러 매핑은 전이 의존성에도 적용됩니다).
+- `Package.resolved` 가 없어 `analyze` 가 분석하지 못합니다 → 먼저 한 번 해석합니다.
+- 식별자의 대소문자·표기가 달라 같은 패키지를 다르게 봅니다.
 
 ## How to report (보고 방법)
 
-- 변환 요약(변환 N건, 보류 M건, 실패 K건)과 각 항목의 사유.
-- 충돌 해소 방식과 남은 수동 결정 사항.
-- 롤백 절차와 백업 경로.
-- 자격증명은 노출하지 않습니다.
+- 옮긴 패키지 목록(원격 → 식별자)과 쓴 방법.
+- 옮기지 못한 패키지와 이유(레지스트리에 없음, 버전 없음).
+- `analyze` 와 `resolve-test` 의 전후 결과.
