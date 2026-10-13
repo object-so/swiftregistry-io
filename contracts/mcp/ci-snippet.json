@@ -1,7 +1,7 @@
 {
   "name": "ci-snippet",
   "title": "CI snippet",
-  "description": "Generate CI configuration that sets up the registry, authenticates, checks signing files, resolves dependencies and runs the public-host check. Secrets appear only as variable references.",
+  "description": "Generate CI configuration that sets up the registry, authenticates, checks signing files, resolves dependencies and runs the public-host check. Secrets appear only as variable references. Runs the installed swiftregistry CLI.",
   "mode": "offline",
   "requiresToken": false,
   "inputSchema": {

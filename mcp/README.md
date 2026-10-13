@@ -4,7 +4,7 @@ AI 에이전트가 Swift Registry를 다룰 수 있도록 도구를 노출하는
 
 ## 현재 상태
 
-이른 단계(early phased build, pre-1.0)입니다. 서버 골격과 도구 9종의 계약이 있고(#99), 도구의 구현은 아직 없습니다 — 서버는 stdio 로 기동해 도구 9종을 나열하지만, 부르면 «아직 구현되지 않았다»는 오류를 돌려줍니다. 구현은 #100(오프라인 도구)과 #101(온라인 도구)에서 이어집니다.
+이른 단계(early phased build, pre-1.0)입니다. 서버 골격과 도구 9종의 계약이 있고(#99), 오프라인 도구 5종이 구현되어 있습니다(#100): `setup-instructions`, `generate-registries`, `generate-mirrors`, `ci-snippet`, `no-github-check`. 나머지 4종(`analyze-graph`, `signing-doctor`, `package-info`, `import-request`)은 목록에는 나오지만 부르면 «아직 구현되지 않았다»는 오류를 돌려주며, #101 에서 이어집니다.
 
 ## 동작 모드
 
@@ -30,6 +30,11 @@ AI 에이전트가 Swift Registry를 다룰 수 있도록 도구를 노출하는
 | `ci-snippet` | 오프라인 | 불필요 | CI 설정 스니펫을 만듭니다(시크릿은 변수 참조로만) |
 | `package-info` | 온라인 | 필요 | 패키지의 릴리스 목록이나 릴리스 하나의 메타데이터를 조회합니다 |
 | `import-request` | 온라인 | 필요 | 상류 Git 저장소나 레지스트리의 미러를 요청합니다 |
+
+### 어떤 도구가 CLI 를 부르는가
+
+- `setup-instructions`, `generate-registries`, `generate-mirrors` 는 이 패키지만으로 동작합니다. `generate-mirrors` 는 자격 증명이 낄 수 없는 두 형태(https URL, `scope.name` 식별자)만 받습니다 — 로컬 경로나 다른 URL 형태는 CLI 의 `mirror add` 를 쓰십시오.
+- `ci-snippet`, `no-github-check` 는 **설치된 `swiftregistry` CLI 를 불러** 그 결과를 돌려줍니다(CLI·서버와 항상 같은 답을 내기 위해서입니다). CLI 는 `PATH` 에서 찾고, 다른 위치면 `SWIFTREGISTRY_CLI` 에 경로를 적습니다. CLI 가 없으면 설치를 안내하는 오류를 돌려줍니다. 네트워크와 토큰은 쓰지 않습니다.
 
 `mcp/schemas` 는 `contracts/mcp` 의 사본입니다(`pnpm sync-schemas` 가 복사하고, `pnpm lint` 가 두 곳이 같은지 확인합니다). 계약을 고치면 사본을 함께 커밋합니다.
 

@@ -1,0 +1,9 @@
+{
+  "authentication": {},
+  "registries": {
+    "acme": {
+      "url": "https://registry.example.com"
+    }
+  },
+  "version": 1
+}

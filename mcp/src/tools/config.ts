@@ -1,0 +1,124 @@
+import type { ToolHandler } from "../server.js";
+
+/** SE-0292 의 스코프: ASCII 영숫자로 시작, 하이픈은 처음·끝·연속 불가, 1~39자(Core 의 `Scope` 와 같은 규칙). */
+const SCOPE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+
+/**
+ * 레지스트리 URL 을 검증한다. Core 의 규칙(절대 https, 호스트 있음, 자격 증명·query·fragment 없음)과 같고,
+ * 공백·제어 문자가 든 값은 여기서 먼저 거부한다. 값은 고치지 않고 그대로 쓴다(Core 도 trim 만 한다).
+ */
+export function registryURL(raw: string): URL {
+  const trimmed = raw.trim();
+  // eslint 없이도 읽히게: 공백·제어 문자·역슬래시는 URL 파서가 조용히 고치므로 미리 막는다.
+  if (trimmed === "" || /[\s\u0000-\u001f\u007f\\]/.test(trimmed)) throw new Error("The registry URL is not valid.");
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error("The registry URL is not valid.");
+  }
+  if (url.protocol !== "https:" || url.hostname === "" || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || trimmed.includes("?") || trimmed.includes("#")) {
+    throw new Error("The registry URL must be an absolute https URL without credentials, a query or a fragment.");
+  }
+  return url;
+}
+
+/** SwiftPM 이 `authentication` 을 찾는 키: 소문자 호스트 + (URL 에 적힌) 포트. */
+const authenticationKey = (url: URL) => (url.port === "" ? url.hostname.toLowerCase() : `${url.hostname.toLowerCase()}:${url.port}`);
+
+/** 키를 정렬해 2칸 들여쓰기로 직렬화한다 — CLI 가 쓰는 파일과 같은 모양(끝에 개행 없음). */
+function serialize(value: unknown): string {
+  const sorted = (input: unknown): unknown =>
+    Array.isArray(input)
+      ? input.map(sorted)
+      : input !== null && typeof input === "object"
+        ? Object.fromEntries(Object.entries(input).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, item]) => [key, sorted(item)]))
+        : input;
+  return JSON.stringify(sorted(value), null, 2);
+}
+
+const generated = (fileName: string, content: string) => ({ fileName, path: `.swiftpm/configuration/${fileName}`, content });
+
+/** `registries.json`. 토큰은 받지도 쓰지도 않는다 — 인증 방식의 선언(`type: token`)만 적는다. */
+export const generateRegistries: ToolHandler = async (input) => {
+  const raw = (input.registryURL as string).trim();
+  const url = registryURL(raw);
+  const scopes = (input.scopes as string[] | undefined) ?? [];
+  for (const scope of scopes) if (!SCOPE.test(scope)) throw new Error("A scope is not valid (SE-0292: 1-39 ASCII letters, digits and single hyphens, not at either end).");
+  const keys = scopes.length === 0 ? ["[default]"] : scopes;
+  // 대소문자만 다른 스코프는 SwiftPM 에서 같은 스코프다 — 키가 둘 생기지 않게 거부한다.
+  if (new Set(keys.map((key) => key.toLowerCase())).size !== keys.length) throw new Error("The scopes contain a duplicate.");
+  return generated(
+    "registries.json",
+    serialize({
+      authentication: input.declareTokenAuthentication === false ? {} : { [authenticationKey(url)]: { type: "token" } },
+      registries: Object.fromEntries(keys.map((key) => [key, { url: raw }])),
+      version: 1,
+    }),
+  );
+};
+
+/** 레지스트리 식별자(`scope.name`). 이름은 영숫자로 시작하고 `-`·`_` 를 쓸 수 있다(1~100자). */
+const IDENTIFIER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\.[A-Za-z0-9](?:[A-Za-z0-9]|[-_](?=[A-Za-z0-9])){0,99}$/;
+
+/**
+ * mirrors.json 의 한쪽 끝. CLI(`mirror add`)는 로컬 경로·ssh 같은 형태도 받지만, 여기서는 **자격 증명이 낄 수 없는
+ * 두 형태**만 받는다: 자격 증명·query·fragment 없는 https URL, 그리고 레지스트리 식별자. 그 밖의 형태는 CLI 를 쓴다.
+ */
+function endpoint(raw: string): string {
+  const trimmed = raw.trim();
+  if (IDENTIFIER.test(trimmed)) return trimmed;
+  if (/^https:\/\//i.test(trimmed) && !/[\s\u0000-\u001f\u007f\\?#]/.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      if (url.hostname !== "" && url.username === "" && url.password === "") return trimmed;
+    } catch {
+      // 아래에서 거부한다.
+    }
+  }
+  throw new Error("A mirror endpoint must be an https URL without credentials, a query or a fragment, or a registry identifier (scope.name). Use the swiftregistry CLI for other forms.");
+}
+
+/** `mirrors.json`. 같은 `original` 은 한 번만 쓸 수 있다(뒤의 것이 앞의 것을 조용히 덮지 않게 거부한다). */
+export const generateMirrors: ToolHandler = async (input) => {
+  const mappings = (input.mappings as { original: string; mirror: string }[]).map((mapping) => ({
+    mirror: endpoint(mapping.mirror),
+    original: endpoint(mapping.original),
+  }));
+  if (new Set(mappings.map((mapping) => mapping.original)).size !== mappings.length) throw new Error("The mappings contain the same original twice.");
+  return generated("mirrors.json", serialize({ object: mappings, version: 1 }));
+};
+
+/** 프로젝트 종류별 연결 절차. 명령만 안내하고 아무 파일도 건드리지 않는다. 토큰 값은 절차에 넣지 않는다. */
+export const setupInstructions: ToolHandler = async (input) => {
+  const raw = (input.registryURL as string).trim();
+  registryURL(raw);
+  const scope = input.scope as string | undefined;
+  if (scope !== undefined && !SCOPE.test(scope)) throw new Error("The scope is not valid.");
+  const xcode = input.projectKind !== "swiftPackage";
+  const scopeFlag = scope === undefined ? "" : ` --scope ${scope}`;
+  const netrc = input.authMode === "netrc";
+  return {
+    steps: [
+      {
+        title: "Configure the registry",
+        detail: xcode
+          ? "Writes registries.json into the Xcode project's shared SwiftPM configuration (xcshareddata/swiftpm/configuration). Run it in the directory that contains the project or workspace. Add --dry-run to preview the change."
+          : "Writes .swiftpm/configuration/registries.json next to Package.swift. Run it in the package directory. Add --dry-run to preview the change.",
+        commands: [`swiftregistry setup ${xcode ? "xcode" : "package"} --url ${raw}${scopeFlag}`],
+      },
+      {
+        title: "Authenticate",
+        detail: netrc
+          ? "Add a line for the registry host to ~/.netrc (machine <host> login token password <token>) and keep the file readable only by you. The token itself is never part of these instructions."
+          : "Reads the token from standard input, stores it in ~/.netrc (mode 0600) and declares token authentication for the registry host. Provide the token from your secret store; do not put it on the command line.",
+        commands: netrc ? ["chmod 600 ~/.netrc"] : [`swiftregistry login --registry ${raw} --token-stdin`],
+      },
+      {
+        title: "Verify",
+        detail: "Diagnoses the configuration, then resolves dependencies through the registry.",
+        commands: ["swiftregistry doctor", xcode ? "xcodebuild -resolvePackageDependencies" : "swift package resolve"],
+      },
+    ],
+  };
+};
