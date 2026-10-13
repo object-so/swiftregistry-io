@@ -5,7 +5,14 @@ import { Ajv2020 } from "ajv/dist/2020.js";
  * 검증한다 — 빠진 필드를 기본값으로 메우면 «자원이 없는 릴리스»나 «충돌이 없는 분석»처럼 그럴듯한 결과를 지어내게 된다.
  * 모르는 필드는 허용하되(레지스트리·CLI 가 필드를 더할 수 있다) 결과에는 아는 필드만 옮긴다.
  */
-const ajv = new Ajv2020({ strict: true, validateFormats: false });
+const ajv = new Ajv2020({ strict: true });
+const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
+// RFC 3339 의 시각. 자릿수만이 아니라 달력에 있는 날짜인지도 본다(2 월 31 일 같은 값을 받지 않는다).
+ajv.addFormat("date-time", (value) => {
+  const [, year, month, day] = INSTANT.exec(value) ?? [];
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  return year !== undefined && date.getUTCFullYear() === Number(year) && date.getUTCMonth() === Number(month) - 1 && date.getUTCDate() === Number(day);
+});
 const text = { type: "string" } as const;
 
 function shape<T>(schema: object): (value: unknown, message: string) => T {
@@ -23,7 +30,7 @@ export const SEMVER =
 // 아래 두 개는 contracts/openapi/registry-read-v1.yaml 의 ReleaseList·ReleaseMetadata 를 **제약까지 그대로** 옮긴 것이다
 // (필수 필드, 체크섬·서명·시각의 형식, problem 의 필수 필드). 명세가 바뀌면 여기도 함께 바꾼다.
 const uri = { type: "string", pattern: "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$" } as const;
-const dateTime = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$" } as const;
+const dateTime = { type: "string", format: "date-time" } as const;
 const inlineProblem = {
   type: "object",
   required: ["status", "title"],
@@ -106,6 +113,7 @@ export const analyzeReport = shape<{
 
 const CERTIFICATE_FIELDS = ["subject", "issuer", "notBefore", "notAfter", "fingerprint", "decision"] as const;
 export type CertificateReport = { [K in (typeof CERTIFICATE_FIELDS)[number]]?: string } & {
+  file: string;
   decision: string;
   diagnostic: { severity: string; title: string; detail?: string };
 };
@@ -120,8 +128,9 @@ export const signingReport = shape<{ certificates: CertificateReport[]; notice: 
       type: "array",
       items: {
         type: "object",
-        required: ["decision", "diagnostic"],
+        required: ["file", "decision", "diagnostic"],
         properties: {
+          file: text,
           ...Object.fromEntries(CERTIFICATE_FIELDS.map((field) => [field, text])),
           diagnostic: { type: "object", required: ["severity", "title"], properties: { severity, title: text, detail: text } },
         },

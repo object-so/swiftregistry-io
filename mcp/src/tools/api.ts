@@ -14,7 +14,7 @@ const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|[-_](?=[A-Za-z0-9])){0,99}$/;
 // 두 파서를 완전히 같게 만들려는 것이 아니다.
 const INT_MAX = 9223372036854775807n;
 const requestable = (version: string) => {
-  const core = version.length <= 256 ? SEMVER.exec(version) : null;
+  const core = SEMVER.exec(version);
   return core !== null && core.slice(1, 4).every((part) => BigInt(part!) <= INT_MAX);
 };
 const TIMEOUT_MS = 30_000;

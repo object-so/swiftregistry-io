@@ -44,6 +44,9 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
   assert.deepEqual(detail.output, { scope: "mona", name: "LinkedList",
     release: { version: "1.1.0", publishedAt: "2026-01-01T00:00:00Z", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signed: true }] } });
   assert.equal(seen.url, "https://registry.example.com/mona/LinkedList/1.1.0%2Bios");
+  // 버전에 전체 길이 제한은 없다(서버의 SemVer 파서에도 없다).
+  const long = `1.1.0-${"a".repeat(300)}`;
+  assert.equal((await call({ "package-info": packageInfo(respond(200, { ...metadata, version: long }), environment) }, "package-info", { scope: "mona", name: "LinkedList", version: long })).failed, false);
 });
 
 test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어내지 않는다", async () => {
@@ -66,6 +69,8 @@ test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내
     { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a" }], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "A".repeat(64) }], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", publishedAt: "yesterday", resources: [], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", publishedAt: "2026-02-31T00:00:00Z", resources: [], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", publishedAt: "2026-02-01T25:99:99+99:99", resources: [], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: "yes" }], metadata: {} }, null, "text",
     // 빈 서명 객체를 «서명됨»으로 읽지 않는다.
     { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: {} }], metadata: {} },
@@ -211,12 +216,19 @@ test("signing-doctor 는 받은 PEM 과 신뢰 루트만으로 CLI 를 부른다
   assert.equal((await call({ "signing-doctor": signingDoctor(respondCLI(0, 0)) }, "signing-doctor", input)).failed, true);
   // 거절된 인증서가 있는데 종료 코드가 0 이거나, 모두 정상인데 0 이 아니면 내보내지 않는다.
   assert.equal((await call({ "signing-doctor": signingDoctor(respondCLI(0, 1)) }, "signing-doctor", input)).failed, true);
-  const healthy = (code: number) => async (): Promise<CLIResult> => ({ code, stdout: '{"certificates":[{"decision":"valid","diagnostic":{"severity":"OK","title":"t"}}],"notice":"n"}', stderr: "" });
+  const ok = (file: string | undefined) => ({ file, decision: "valid", diagnostic: { severity: "OK", title: "t" } });
+  const healthy = (code: number) => async (args: string[]): Promise<CLIResult> => ({ code, stdout: JSON.stringify({ certificates: [ok(args[3])], notice: "n" }), stderr: "" });
+  // 순서가 바뀌거나 같은 인증서의 결과가 두 번 오면, 진단이 다른 인증서의 것으로 읽히므로 내보내지 않는다.
+  const two = { certificates: ["LEAF-A", "LEAF-B"], trustRoots: ["ROOT"] };
+  const arranged = (pick: (args: string[]) => (string | undefined)[]) => async (args: string[]): Promise<CLIResult> => ({ code: 0, stdout: JSON.stringify({ certificates: pick(args).map(ok), notice: "n" }), stderr: "" });
+  assert.equal((await call({ "signing-doctor": signingDoctor(arranged((args) => [args[3], args[4]])) }, "signing-doctor", two)).failed, false);
+  assert.equal((await call({ "signing-doctor": signingDoctor(arranged((args) => [args[4], args[3]])) }, "signing-doctor", two)).failed, true);
+  assert.equal((await call({ "signing-doctor": signingDoctor(arranged((args) => [args[3], args[3]])) }, "signing-doctor", two)).failed, true);
   assert.equal((await call({ "signing-doctor": signingDoctor(healthy(1)) }, "signing-doctor", input)).failed, true);
   assert.equal((await call({ "signing-doctor": signingDoctor(healthy(0)) }, "signing-doctor", input)).failed, false);
   // 판정이나 안내가 빠진 보고서는 실패로 돌려준다.
-  for (const stdout of ['{"certificates":[{"subject":"CN=Signer"}],"notice":"n"}', '{"certificates":[{"decision":"valid","diagnostic":{"severity":"OK","title":"t"}}]}']) {
-    const partial = async (): Promise<CLIResult> => ({ code: 0, stdout, stderr: "" });
-    assert.equal((await call({ "signing-doctor": signingDoctor(partial) }, "signing-doctor", input)).failed, true, stdout);
+  for (const stdout of [(file: string) => ({ certificates: [{ file, subject: "CN=Signer" }], notice: "n" }), (file: string) => ({ certificates: [ok(file)] })]) {
+    const partial = async (args: string[]): Promise<CLIResult> => ({ code: 0, stdout: JSON.stringify(stdout(args[3]!)), stderr: "" });
+    assert.equal((await call({ "signing-doctor": signingDoctor(partial) }, "signing-doctor", input)).failed, true);
   }
 });

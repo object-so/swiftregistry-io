@@ -192,10 +192,12 @@ export const signingDoctor =
         home,
       );
       const report = signingReport(parse(result), INCONSISTENT);
-      // 인증서마다 결과가 하나씩 있어야 한다. `file` 은 임시 경로라 옮기지 않는다.
+      // `file` 은 임시 경로라 결과에 옮기지 않는다.
       // CLI 는 거절된 인증서(오류 등급)가 하나라도 있으면 0 이 아닌 코드로 끝난다 — 종료 코드와 어긋나면 내보내지 않는다.
       const rejected = report.certificates.some((certificate) => certificate.diagnostic.severity === ERROR);
-      if (report.certificates.length !== certificates.length || rejected !== (result.code !== 0)) throw new Error(INCONSISTENT);
+      // 결과는 넘긴 인증서와 같은 순서로 하나씩 와야 한다(`file` 로 확인한다) — 아니면 진단이 다른 인증서의 것으로 읽힌다.
+      const inOrder = report.certificates.length === certificates.length && report.certificates.every((certificate, index) => certificate.file === certificates[index]);
+      if (!inOrder || rejected !== (result.code !== 0)) throw new Error(INCONSISTENT);
       return {
         certificates: report.certificates.map((certificate) => ({
           ...pick(certificate, certificateFields),
