@@ -39,7 +39,7 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
   assert.ok(!list.text.includes("s3cret-token"));
 
   const metadata = { id: "mona.linkedlist", version: "1.1.0", publishedAt: "2026-01-01T00:00:00Z", metadata: {},
-    resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: { signatureFormat: "cms-1.0.0" } }] };
+    resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: { signatureBase64Encoded: "AAAA", signatureFormat: "cms-1.0.0" } }] };
   const detail = await call({ "package-info": packageInfo(respond(200, metadata, seen), environment) }, "package-info", { scope: "mona", name: "LinkedList", version: "1.1.0+ios" });
   assert.deepEqual(detail.output, { scope: "mona", name: "LinkedList",
     release: { version: "1.1.0", publishedAt: "2026-01-01T00:00:00Z", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signed: true }] } });
@@ -58,7 +58,9 @@ test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내
   for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.Other", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.LinkedList", version: "2.0.0", resources: [], metadata: {} }, { version: "1.1.0", resources: [], metadata: {} },
     // 자원 목록이 없거나 모양이 다른 응답도 «자원이 없는 릴리스»로 내보내지 않는다.
     { id: "mona.LinkedList", version: "1.1.0", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: "none", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive" }], metadata: {} },
-    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: "yes" }], metadata: {} }, null, "text"]) {
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: "yes" }], metadata: {} }, null, "text",
+    // 빈 서명 객체를 «서명됨»으로 읽지 않는다.
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: {} }], metadata: {} }]) {
     assert.equal((await call({ "package-info": packageInfo(respond(200, body), environment) }, "package-info", input)).failed, true, JSON.stringify(body));
   }
 });
@@ -144,6 +146,14 @@ test("analyze-graph 는 임시 프로젝트와 임시 HOME 에서 CLI 를 부르
   for (const report of [{ passed: true, pinCount: 0, notices: [] }, { passed: true, pinCount: 0, findings: [] }, { passed: true, findings: [], notices: [] }, { passed: true, pinCount: 0, findings: [{ severity: "오류" }], notices: [] }]) {
     assert.equal((await call({ "analyze-graph": analyzeGraph(respondCLI(0, () => report)) }, "analyze-graph", input)).failed, true, JSON.stringify(report));
   }
+  // «통과»라면서 오류 등급 항목을 주거나, 실패라면서 오류 등급 항목이 없거나, 모르는 등급을 주면 실패로 돌려준다.
+  const warning = { ...finding, severity: "경고" };
+  for (const [code, report] of [[0, { passed: true, pinCount: 1, findings: [finding], notices: [] }], [1, { passed: false, pinCount: 1, findings: [warning], notices: [] }],
+    [0, { passed: true, pinCount: 1, findings: [{ ...finding, severity: "error" }], notices: [] }]] as const) {
+    assert.equal((await call({ "analyze-graph": analyzeGraph(respondCLI(code, () => report)) }, "analyze-graph", input)).failed, true, JSON.stringify(report));
+  }
+  // 경고만 있으면 통과다.
+  assert.equal((await call({ "analyze-graph": analyzeGraph(respondCLI(0, () => ({ passed: true, pinCount: 1, findings: [warning], notices: [] }))) }, "analyze-graph", input)).output?.passed, true);
   const broken = async (args: string[]): Promise<CLIResult> => ({ code: 1, stdout: "", stderr: `Package.resolved를 파싱하지 못했습니다(${args[3]}/Package.resolved)\n` });
   const unreadable = await call({ "analyze-graph": analyzeGraph(broken) }, "analyze-graph", input);
   assert.equal(unreadable.failed, true);

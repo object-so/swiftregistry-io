@@ -51,11 +51,22 @@ export const releaseMetadata = shape<{
       items: {
         type: "object",
         required: ["name", "type", "checksum"],
-        properties: { name: text, type: text, checksum: text, signing: { type: ["object", "null"] } },
+        properties: { name: text, type: text, checksum: text, 
+          // 서명 정보는 두 필드가 다 있어야 한다 — 빈 객체를 «서명됨»으로 읽지 않는다.
+          signing: {
+            type: ["object", "null"],
+            required: ["signatureBase64Encoded", "signatureFormat"],
+            properties: { signatureBase64Encoded: text, signatureFormat: text },
+          },
+        },
       },
     },
   },
 });
+
+/** CLI 가 쓰는 심각도 표시(RegistryCore 의 DiagnosticSeverity). 모르는 표시가 오면 판정을 추측하지 않고 실패한다. */
+export const ERROR = "오류";
+const severity = { enum: ["OK", "경고", ERROR] } as const;
 
 /** `swiftregistry analyze --json` 의 보고서. */
 export const analyzeReport = shape<{
@@ -74,7 +85,7 @@ export const analyzeReport = shape<{
       items: {
         type: "object",
         required: ["severity", "package", "summary"],
-        properties: { severity: text, package: text, summary: text, recommendation: text },
+        properties: { severity, package: text, summary: text, recommendation: text },
       },
     },
     notices: { type: "array", items: text },

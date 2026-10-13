@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolHandler } from "../server.js";
-import { analyzeReport, certificateFields, pick, signingReport } from "./upstream.js";
+import { analyzeReport, certificateFields, ERROR, pick, signingReport } from "./upstream.js";
 
 const INCONSISTENT = "The swiftregistry CLI returned an inconsistent report.";
 
@@ -147,8 +147,10 @@ export const analyzeGraph =
       }
       const result = await run(["analyze", "--json", "--path", directory], directory);
       const report = analyzeReport(parse(result), INCONSISTENT);
-      // CLI 는 충돌이 있으면 0 이 아닌 코드로 끝난다 — 문서의 `passed` 와 어긋나면 통과로 내보내지 않는다.
-      if (report.passed !== (result.code === 0)) throw new Error(INCONSISTENT);
+      // CLI 는 오류 등급 항목(충돌)이 있으면 `passed` 를 거짓으로 하고 0 이 아닌 코드로 끝난다. 셋이 서로 어긋나면
+      // 통과로 내보내지 않는다.
+      const conflict = report.findings.some((finding) => finding.severity === ERROR);
+      if (report.passed !== (result.code === 0) || report.passed === conflict) throw new Error(INCONSISTENT);
       return {
         passed: report.passed,
         pinCount: report.pinCount,
