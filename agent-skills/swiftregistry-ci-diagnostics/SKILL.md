@@ -38,13 +38,14 @@ CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 
      - **Keychain(macOS 러너)**: 스니펫의 원래 해석 명령은 SwiftPM 이 netrc 를 쓰도록 지정하는데, `xcodebuild` 로 바꾸면 그 지정이 사라집니다. 계속 켜져 있는 macOS 러너의 Keychain 에 그 호스트의 예전 자격 증명이 남아 있으면 SwiftPM 이 netrc 보다 그것을 우선해, 새 토큰을 넣고도 401 이 납니다. 러너의 Keychain 에서 그 호스트 항목을 갱신하거나 지우거나, SwiftPM 이 netrc 를 쓰도록 구성해야 합니다(러너를 관리하는 사람이 할 일입니다).
      - **레지스트리 설정**: 스니펫의 설정 단계는 패키지 위치에 설정을 쓰는데, Xcode 는 그 위치를 읽지 않고 워크스페이스·프로젝트 산출물 안의 공유 설정을 읽습니다. 그대로 두면 `xcodebuild` 가 레지스트리 설정을 보지 못합니다. 개발자 컴퓨터에서 `swiftregistry setup xcode --path <산출물> --url … --scope …` 로 만든 산출물 안의 `registries.json` 을 **저장소에 커밋**해 두는 것이 가장 간단합니다(이 파일에는 토큰이 없습니다). 커밋하지 않으려면 CI 에서 같은 명령을 실행합니다.
      - **해석**: `swift package resolve` 대신 `xcodebuild -resolvePackageDependencies`(`-project` 또는 `-workspace` 지정)를 씁니다.
+     - **`--verify-signatures` 는 이 방식으로 옮겨지지 않습니다.** 그 옵션은 스니펫의 `swift package resolve` 에 서명 검증과 서명 주체의 엄격한 확인을 켜는 옵션을 붙이는 것인데, `xcodebuild` 로 바꾸면 그 옵션이 빠집니다. 손으로 합친 job 은 서명 주체가 바뀌어도 성공합니다. 이 스킬은 `xcodebuild` 에서 같은 정책을 켜는 방법을 알지 못하므로, 사용자가 이 옵션을 원했다면 «Xcode 전용 저장소에서는 이 스니펫으로 서명 주체 확인을 강제하지 못한다»고 그대로 보고합니다.
    - `--xcode-project-path <상대 경로>`: Xcode Cloud 에서 프로젝트·워크스페이스의 디렉터리.
    - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다. **`xcodeCloud` 에서는 쓸 수 없습니다** — 함께 주면 명령이 스니펫을 만들지 않고 실패합니다.
    - `--signing-certificate` 와 `--signing-key`: 게시용 서명(둘을 함께).
    - `--json`: 파일 이름·형식·본문·주의 사항을 JSON 으로 냅니다.
    **스니펫에는 공개 호스트 검사가 들어 있습니다.** 만들어지는 job 은 해석한 뒤 `swiftregistry mirror check --deny-public-host` 를 무조건 실행합니다. 이 정책은 `Package.resolved` 에 공개 호스트(github.com 등)의 URL 이 하나라도 있으면 실패하고, 레지스트리 스코프를 설정하거나 미러 매핑을 거는 것으로는 통과하지 못합니다(URL 이 기록에 그대로 남습니다). 그러므로 스니펫을 넣기 전에 둘 중 하나를 정합니다.
    - 의존성을 `.package(id:)` 로 먼저 옮깁니다(`swiftregistry-registry-migration`). 로컬에서 `swiftregistry mirror check --path <프로젝트> --deny-public-host` 가 통과하는지 확인한 뒤 스니펫을 넣습니다.
-   - 아직 옮길 수 없으면, 스니펫의 그 검사 줄을 의도한 정책으로 바꾸거나(`--fail-on-registry-miss --mirror-map <파일>`) 뺍니다. 무엇을 바꿨는지 사용자에게 알립니다. 정책의 차이는 `swiftregistry-no-github-required` 를 봅니다.
+   - 아직 옮길 수 없으면, 스니펫의 그 검사 줄을 의도한 정책으로 바꾸거나(`--fail-on-registry-miss --mirror-map <파일>`) 뺍니다. 무엇을 바꿨는지 사용자에게 알립니다. 정책의 차이는 `swiftregistry-no-github-required` 를 봅니다. **`--fail-on-registry-miss` 로 바꾸려면 먼저 미러 맵의 모든 항목이 프로젝트의 `mirrors.json` 에 실제로 걸려 있어야 합니다**(그 스킬의 0번). 미러 맵은 검사의 판정만 바꾸고 SwiftPM 이 쓰는 매핑을 설치하지 않습니다. 맵만 주면 CI 의 해석은 공개 호스트에서 그대로 받고 검사는 통과합니다. 매핑이 걸린 `mirrors.json` 이 저장소에 커밋되어 있는지 확인한 뒤에 이 정책을 씁니다.
 2. **파일로 씁니다.** 내용을 사용자에게 보여 준 뒤 `--output <저장소 루트>` 를 붙입니다. 같은 이름의 파일이 이미 있으면 쓰지 않고 멈춥니다.
 
    **이미 있는 CI 설정에는 `--force` 를 쓰지 않습니다.** `--force` 는 기존 파일을 읽거나 병합하지 않고 **파일 전체를 바꿉니다**. `.gitlab-ci.yml`, `Jenkinsfile`, `bitrise.yml`, `Fastfile`, 워크플로 파일에 다른 job 이 있으면 전부 사라집니다. 그런 경우에는 1번의 출력에서 필요한 단계만 골라 기존 파일에 손으로 합치고 diff 를 보여 줍니다. `--force` 는 그 파일 전체가 이 명령으로 만든 것임이 확실할 때만, 확인을 받고 씁니다.
