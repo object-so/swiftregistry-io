@@ -9,25 +9,12 @@ export type ToolHandler = (input: Record<string, unknown>) => Promise<Record<str
 const failure = (text: string): CallToolResult => ({ isError: true, content: [{ type: "text", text }] });
 
 /**
- * 스키마만으로는 적을 수 없는 «입력에 따른 출력의 형태». 도구가 요청과 다른 형태를 돌려주면 계약 위반이다.
- * package-info: 물은 패키지에 대해, 버전을 물었으면 그 릴리스를, 묻지 않았으면 버전 목록을 돌려준다.
- * 스코프와 이름은 대소문자를 가리지 않고, 버전은 빌드 메타데이터(`+…`)를 뺀 값으로 비교한다 — 레지스트리가
- * 릴리스를 그렇게 식별한다(`1.0.0+ios` 를 물으면 `1.0.0` 이 온다).
- */
-const sameText = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
-const withoutBuild = (version: unknown) => (typeof version === "string" ? version.split("+")[0] : undefined);
-const matchesRequest: Partial<Record<ToolName, (input: Record<string, unknown>, output: Record<string, unknown>) => boolean>> = {
-  "package-info": (input, output) =>
-    sameText(input.scope, output.scope) &&
-    sameText(input.name, output.name) &&
-    (input.version === undefined
-      ? "versions" in output
-      : withoutBuild((output.release as { version?: unknown } | undefined)?.version) === withoutBuild(input.version)),
-};
-
-/**
  * 도구 9종을 계약대로 등록한 MCP 서버를 만든다. 입력은 부르기 전에, 출력은 돌려주기 전에 계약의 스키마로 검증한다.
  * 구현이 없는 도구는 목록에는 나오고, 부르면 «아직 구현되지 않았다»는 오류를 돌려준다.
+ *
+ * 여기서 보는 것은 **형태**(스키마)뿐이다. 출력이 요청과 맞는지(물은 패키지·버전·조직인지), 값들이 서로 맞는지
+ * (통과 여부와 위반 수)는 스키마로 적을 수 없고 도구마다 다르므로, 각 도구의 구현이 보장하고 그 도구의 테스트가
+ * 확인한다(#100, #101).
  */
 export function createServer(
   handlers: Partial<Record<ToolName, ToolHandler>> = {},
@@ -73,9 +60,7 @@ export function createServer(
       return failure(`The tool ${tool.contract.name} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     // 계약에 맞지 않는 출력은 구현의 결함이다 — 그대로 내보내지 않는다.
-    if (!tool.output(output) || matchesRequest[tool.contract.name]?.(input, output) === false) {
-      return failure(`The tool ${tool.contract.name} produced output that violates its contract.`);
-    }
+    if (!tool.output(output)) return failure(`The tool ${tool.contract.name} produced output that violates its contract.`);
     return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
   });
 

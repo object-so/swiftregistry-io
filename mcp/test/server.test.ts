@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -55,27 +58,25 @@ test("입력은 계약으로 검증하고, 구현이 없으면 그렇게 알린�
   assert.equal(unknown.isError, true);
 });
 
-test("package-info 의 출력은 요청에 맞는 형태 하나다", async () => {
+test("package-info 의 출력은 목록과 릴리스 가운데 정확히 하나다", async () => {
   const base = { scope: "acme", name: "kit" };
   const release = { version: "1.0.0", resources: [] };
-  const call = async (input: Record<string, unknown>, output: Record<string, unknown>) => {
+  const violates = async (output: Record<string, unknown>) => {
     const client = await connect({ "package-info": async () => output });
-    return (await client.callTool({ name: "package-info", arguments: input })).isError === true;
+    return (await client.callTool({ name: "package-info", arguments: base })).isError === true;
   };
-  // 버전을 묻지 않았으면 목록, 물었으면 그 버전의 릴리스.
-  assert.equal(await call(base, { ...base, versions: ["1.0.0"] }), false);
-  assert.equal(await call({ ...base, version: "1.0.0" }, { ...base, release }), false);
-  // 요청과 반대인 형태, 다른 버전의 릴리스, 둘 다, 둘 다 없음은 계약 위반이다.
-  assert.equal(await call(base, { ...base, release }), true);
-  assert.equal(await call({ ...base, version: "1.0.0" }, { ...base, versions: ["1.0.0"] }), true);
-  assert.equal(await call({ ...base, version: "2.0.0" }, { ...base, release }), true);
-  assert.equal(await call(base, { ...base, versions: [], release }), true);
-  assert.equal(await call(base, base), true);
-  // 다른 패키지의 결과는 계약 위반이다. 스코프·이름의 대소문자와 버전의 빌드 메타데이터는 가리지 않는다.
-  assert.equal(await call(base, { scope: "other", name: "kit", versions: [] }), true);
-  assert.equal(await call(base, { scope: "acme", name: "other", versions: [] }), true);
-  assert.equal(await call({ scope: "Acme", name: "Kit" }, { ...base, versions: [] }), false);
-  assert.equal(await call({ ...base, version: "1.0.0+ios" }, { ...base, release }), false);
+  assert.equal(await violates({ ...base, versions: ["1.0.0"] }), false);
+  assert.equal(await violates({ ...base, release }), false);
+  assert.equal(await violates(base), true);
+  assert.equal(await violates({ ...base, versions: [], release }), true);
+});
+
+test("계약 파일이 도구 목록과 다르면 읽지 않는다", () => {
+  const directory = mkdtempSync(join(tmpdir(), "contracts-"));
+  for (const contract of loadContracts()) writeFileSync(join(directory, `${contract.name}.json`), JSON.stringify(contract));
+  assert.equal(loadContracts(directory).length, TOOL_NAMES.length);
+  writeFileSync(join(directory, "new-tool.json"), "{}");
+  assert.throws(() => loadContracts(directory), /도구 목록과 다르다/);
 });
 
 test("도구가 던진 오류는 도구 오류로 돌려준다", async () => {

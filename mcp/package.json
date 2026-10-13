@@ -17,7 +17,7 @@
     "dev": "tsc -p tsconfig.json --watch",
     "start": "node dist/src/index.js",
     "lint": "node scripts/sync-schemas.mjs --check && tsc -p tsconfig.json --noEmit",
-    "test": "node --test dist/test/*.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/test/*.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",
