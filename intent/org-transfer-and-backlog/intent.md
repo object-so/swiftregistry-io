@@ -32,12 +32,12 @@
 ## 성공 조건
 
 - [ ] 저장소가 `object-so/swiftregistry-io`에 있다 — `gh repo view --json nameWithOwner`
-- [ ] CI가 개인 Mac 없이 돈다. 개인 Mac이 꺼져 있어도 `ci-success`가 성공한다 — 의존성 파일을 건드리지 않는
-      보통의 PR에서 러너 배치를 정하는 `changes` job과 결과를 모으는 `ci-success` job(둘 다 항상 GitHub 호스팅 러너)을 뺀 각 job
-      (`lint`·`server`·`web`·`mcp`·`docker-build` 가운데 실행된 것)의 `runner_name`이 sachiel·tabris 중 하나이고(**프로덕션 호스트 lilith가 아니다**, spec의
-      D21) `server` job이 skip이 아니라 success. Dependabot PR과 의존성 선언·잠금 파일이 바뀐 실행은 의존성 코드를
-      실행하는 job이 GitHub 호스팅 러너에서 돈다(spec §4.3 — 이 경우 sachiel·tabris가 아닌 것이 맞다). 릴리스 job은
-      self-hosted 러너가 아니라 GitHub 호스팅 러너에서 돈다
+- [ ] CI가 개인 Mac 없이 돈다. 개인 Mac이 꺼져 있어도 `ci-success`가 성공한다 — 같은 저장소의 PR과 `main` push에서
+      실행된 각 job(`changes`·`lint`·`server`·`web`·`mcp`·`docker-build`·`ci-success`)의 `runner_name`이 sachiel·tabris 중
+      하나이고(**프로덕션 호스트 lilith가 아니다**, spec의 D21) `server` job이 skip이 아니라 success. Dependabot PR과
+      의존성 선언·잠금 파일이 바뀐 실행도 같다(spec의 D23 — 2026-10-13 전에는 이 실행들과 `changes`·`ci-success`가
+      GitHub 호스팅 러너에서 돌았다). 예외는 둘이다: fork PR의 `ci-success`는 GitHub 호스팅 러너에서 실패하고(#383),
+      릴리스 job은 self-hosted 러너가 아니라 GitHub 호스팅 러너에서 돈다
 - [ ] 이 저장소에 등록된 저장소 수준 러너가 0대다 — `gh api repos/object-so/swiftregistry-io/actions/runners`
 - [ ] 런타임 의존성의 치명·높음 등급 Dependabot 경고가 0건이다(패치 버전이 아직 없는 경고는 해당 여부를
       실측해 사유와 함께 예외로 기록한다) — `dependabot/alerts?state=open`
@@ -79,7 +79,7 @@
 |---|---|
 | 전송으로 브랜치 보호가 사라져 실패한 CI도 머지된다 | 게이트 훅과 `pr-gate` 판정이 막는다. 되돌리려면 재전송하거나 요금제를 올린다 |
 | 전송 뒤 조직 기본값(워크플로 토큰 `write`, PR 승인 허용)이 저장소에 적용된다 | 전송 직후 저장소 설정을 `read`/불허로 되돌린다 |
-| Dependabot PR과 의존성·이미지·워크플로 파일이 바뀐 실행은 GitHub 호스팅 러너에서 돈다(spec §4.3). 남는 위험은 그 변경이 머지된 뒤, 해당 파일을 건드리지 않는 이후 실행이 ephemeral이 아닌 CI 러너(sachiel·tabris)에서 그 코드를 실행한다는 것이다. CI는 프로덕션 호스트에서 돌지 않는다(D21). 호스팅 러너 한도가 소진되면 그 PR들의 CI는 실패한다 | `runs-on:` 식을 고정 라벨로 되돌리지 않는다. 문제가 생기면 Dependabot 가드를 되살리는 변경으로 되돌린다. `pr-ci` 라벨은 약속이지 강제가 아니므로, `runs-on`을 바꾸는 PR은 리뷰에서 프로덕션 호스트로 가지 않는지 본다 |
+| (D23, 2026-10-13) Dependabot PR과 의존성·이미지·워크플로 파일이 바뀐 실행을 포함해 CI 전체가 ephemeral이 아닌 공유 CI 러너(sachiel·tabris)에서 돈다. 리뷰 전의 의존성 코드가 그 러너에서 실행되는 위험을 받아들였다(계기는 GitHub 호스팅 러너 사용 시간의 과금). CI는 프로덕션 호스트에서 돌지 않는다(D21) | 되돌리려면 #383을 되돌려 `runs-on:` 식과 `changes` job의 `deps` 필터를 되살린다(2026-10-10의 배치, spec §4.3 «선행 조건 2»). `pr-ci` 라벨은 약속이지 강제가 아니므로, `runs-on`을 바꾸는 PR은 리뷰에서 프로덕션 호스트로 가지 않는지 본다. fork PR의 `ci-success`를 self-hosted 라벨로 옮기지 않는다 |
 | 의존성 갱신이 프로덕션을 깨뜨린다 | 호스트 체크아웃을 이전 커밋으로 되돌리고 재배포한다. 볼륨은 건드리지 않는다 |
 | 옛 러너 등록 해제 | 컨테이너·이미지·상태 디렉터리가 이미 없어 잃는 것이 없다 |
 | 로컬 브랜치·stash 삭제 | 삭제 전에 `main` 병합 여부와 PR 머지 head를 대조한다. 미병합 브랜치는 지우지 않는다 |
