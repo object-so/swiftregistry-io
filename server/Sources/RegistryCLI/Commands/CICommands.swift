@@ -49,12 +49,16 @@ struct CIGenerate: ParsableCommand {
     var output: String?
     @ArgumentParser.Flag(name: .customLong("force"), help: "이미 있는 파일을 덮어쓴다.")
     var force = false
+    @ArgumentParser.Flag(name: .customLong("json"),
+                         help: "파일 이름·형식·본문·주의 사항을 JSON 으로 표준 출력에 낸다(POST /api/integrations/snippets 의 응답과 같은 형태).")
+    var json = false
 
     func validate() throws {
         // 빈 값은 «현재 디렉터리»도 «루트»도 아니다 — 설정되지 않은 변수(`-o "$OUT"`)가 파일 시스템 루트를 가리키게 두지 않는다.
         if let output, output.trimmingCharacters(in: .whitespaces).isEmpty {
             throw ValidationError("--output 에 빈 값이 왔습니다. 디렉터리를 지정하거나 옵션을 빼세요.")
         }
+        if json, output != nil { throw ValidationError("--json 은 표준 출력으로만 냅니다. --output 과 함께 쓸 수 없습니다.") }
     }
 
     func run() throws {
@@ -73,6 +77,23 @@ struct CIGenerate: ParsableCommand {
             // 입력 값을 되비추지 않는다 — 어느 입력이 틀렸는지만 Core 의 문구로 알린다.
             note((error as? CISnippetError)?.description ?? "CI 스니펫 입력이 유효하지 않습니다.")
             throw ExitCode.failure
+        }
+
+        if json {
+            // 기계가 읽는 출력: 본문과 주의 사항을 한 문서로 표준 출력에만 낸다(표준 오류로 나누지 않는다).
+            struct Report: Encodable {
+                struct Caveat: Encodable { let code: String; let message: String; let parameters: [String: String] }
+                struct Snippet: Encodable { let fileName: String; let format: String; let body: String; let caveats: [Caveat] }
+                let snippets: [Snippet]
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let report = Report(snippets: snippets.map { snippet in
+                .init(fileName: snippet.fileName, format: snippet.format.rawValue, body: snippet.body,
+                      caveats: snippet.caveats.map { .init(code: $0.code, message: $0.message, parameters: $0.parameters) })
+            })
+            print(String(decoding: try encoder.encode(report), as: UTF8.self))
+            return
         }
 
         if let output {

@@ -115,4 +115,34 @@ final class CICommandTests: XCTestCase {
         XCTAssertThrowsError(try SafeWriter.write(Data(), root: "", relativePath: "Jenkinsfile", mode: 0o644, replacing: true))
         XCTAssertThrowsError(try CIGenerate.parse(["--platform", "jenkins", "--auth", "password", "--registry-url", "https://registry.example.com"]))
     }
+
+    /// `--json` 은 본문과 주의 사항을 한 문서로 표준 출력에 내고(표준 오류에 나누지 않는다), Core 의 결과와 같다.
+    func testJSONOutputCarriesTheCoreResult() throws {
+        struct Report: Decodable {
+            struct Caveat: Decodable { let code: String; let message: String; let parameters: [String: String] }
+            struct Snippet: Decodable { let fileName: String; let format: String; let body: String; let caveats: [Caveat] }
+            let snippets: [Snippet]
+        }
+        for platform in CIPlatform.allCases {
+            let result = try run(["--platform", platform.rawValue, "--registry-url", "https://registry.example.com",
+                                  "--scope", "acme", "--json"])
+            XCTAssertEqual(result.notes, [], "\(platform)")
+            let report = try JSONDecoder().decode(Report.self, from: Data(result.out.utf8))
+            let expected = try CISnippetGenerator.generate(CISnippetInput(
+                platform: platform, authMode: .registryToken, registryURL: "https://registry.example.com", scope: "acme"))
+            XCTAssertEqual(report.snippets.map(\.fileName), expected.map(\.fileName))
+            XCTAssertEqual(report.snippets.map(\.format), expected.map(\.format.rawValue))
+            XCTAssertEqual(report.snippets.map(\.body), expected.map(\.body))
+            XCTAssertEqual(report.snippets.map { $0.caveats.map(\.code) }, expected.map { $0.caveats.map(\.code) })
+            XCTAssertEqual(report.snippets.map { $0.caveats.map(\.message) }, expected.map { $0.caveats.map(\.message) })
+            XCTAssertEqual(report.snippets.map { $0.caveats.map(\.parameters) }, expected.map { $0.caveats.map(\.parameters) })
+        }
+        // 틀린 입력은 JSON 을 내지 않고 실패한다. 파일로 쓰는 것과는 함께 쓸 수 없다.
+        var out = ""
+        XCTAssertThrowsError(try CIGenerate.parse(["--platform", "jenkins", "--registry-url", "http://insecure.example.com", "--json"])
+            .execute(output: { out += $0 }, note: { _ in }))
+        XCTAssertEqual(out, "")
+        XCTAssertThrowsError(try CIGenerate.parse(["--platform", "jenkins", "--registry-url", "https://registry.example.com",
+                                                    "--json", "-o", "/tmp"]))
+    }
 }
