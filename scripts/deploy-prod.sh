@@ -631,9 +631,27 @@ case "$cmd" in
 		# 🔴 실패를 **삼키지 않는다.** reload 가 새 설정을 거부하면 Caddy 는 옛 설정으로 계속
 		# 돌고 `up --wait` 은 그 상태를 healthy 로 관측한다 — `|| log` 로 넘기면 배포가
 		# "성공"으로 보고되면서 실제로는 의도한 설정이 적용되지 않은 채 서비스된다.
-		log "Caddy 설정 리로드(bind-mount 변경 반영)"
-		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
-			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
+		#
+		# 🔴 **reload 만으로는 부족하다.** Caddyfile 은 «파일 하나»를 bind mount 하므로 컨테이너는 경로가 아니라
+		# 그 시점의 inode 를 본다. `git checkout` 은 파일을 새로 만들어(inode 가 바뀐다) 컨테이너에는 옛 내용이
+		# 그대로 남고, reload 는 그 옛 내용을 다시 읽고 성공한다 — v0.12.0 배포에서 레지스트리 호스트의 차단
+		# 규칙이 이렇게 빠졌다. 컨테이너가 보는 내용이 저장소의 파일과 다르면 재시작해 다시 마운트한다.
+		if run_compose exec -T caddy cat /etc/caddy/Caddyfile | cmp -s - "$REPO_ROOT/infra/caddy/Caddyfile"; then
+			log "Caddy 설정 리로드(bind-mount 변경 반영)"
+			run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
+				|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
+		else
+			log "Caddy 가 옛 Caddyfile 을 보고 있다(파일이 교체됨) — 컨테이너를 재시작해 다시 마운트한다"
+			run_compose restart caddy || die "caddy 재시작 실패. \`$0 logs caddy\` 로 원인을 확인할 것"
+			# 재시작한 Caddy 는 새 파일로 기동한다(reload 가 필요 없다). 새 내용을 보는지만 확인한다.
+			_caddy_tries=0
+			until run_compose exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - "$REPO_ROOT/infra/caddy/Caddyfile"; do
+				_caddy_tries=$((_caddy_tries + 1))
+				[ "$_caddy_tries" -lt 15 ] \
+					|| die "재시작 뒤에도 Caddy 가 보는 Caddyfile 이 저장소의 파일과 다르다. 배포를 성공으로 보고하지 않는다"
+				sleep 2
+			done
+		fi
 
 		# 🔴 안내 문구의 `sudo` 유무는 **어느 env 파일을 썼는지**에 달렸다. root 소유 파일
 		# (`/etc/...`)을 썼다면 다음 명령도 sudo 가 필요하고, 사용자 소유면 붙이면 오히려 깨진다.

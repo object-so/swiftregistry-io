@@ -88,7 +88,12 @@ status_of() {
 
 expect_status() {
 	local url="$1" want="$2" label="$3" got
-	got="$(status_of "$url")"
+	# 넷째 인자가 있으면 그 메서드로 빈 JSON 본문을 보낸다(GET 을 받지 않는 경로용).
+	if [ -n "${4:-}" ]; then
+		got="$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' -X "$4" -H 'Content-Type: application/json' -d '{}' "$url" 2>/dev/null || echo "000")"
+	else
+		got="$(status_of "$url")"
+	fi
 	if [ "$got" = "$want" ]; then
 		ok "$label ($got)"
 	else
@@ -183,7 +188,11 @@ head_ "3. 호스트 분리가 동작하는가"
 # 레지스트리 호스트로도 도달한다 — 세션·CSRF·CORS 정책이 app 호스트를 전제로 설계돼 있으므로
 # 호스트 분리 자체가 방어선이다. Caddyfile 의 `@management path /api/*` → 404 를 검증한다.
 expect_status "https://${REGISTRY_HOST}/api/auth/me" 404 "레지스트리 호스트에서 관리 API 차단"
-expect_status "https://${REGISTRY_HOST}/api/integrations/snippets" 404 "레지스트리 호스트에서 통합 API 차단"
+# 이 경로는 POST 만 받는다. GET 으로 보면 Caddy 가 차단하지 않아도 API 가 404 를 주므로 차단을 확인하지 못한다
+# (v0.12.0 배포에서 차단이 빠졌는데도 이 항목이 통과했다). 같은 POST 가 app 호스트에서는 401 이어야
+# «레지스트리 호스트의 404» 가 Caddy 의 차단임을 알 수 있다.
+expect_status "https://${REGISTRY_HOST}/api/integrations/snippets" 404 "레지스트리 호스트에서 통합 API 차단" POST
+expect_status "https://${APP_HOST}/api/integrations/snippets" 401 "app 호스트의 통합 API 는 살아 있음(미인증 401)" POST
 # 같은 경로가 app 호스트에서는 살아 있어야 한다(아래 4번이 401 로 확인).
 # 🔴 `APP_HOST`가 설정된 정상 배포에서 공개 호스트의 앱 세그먼트 요청은 **404가 아니라 app
 # 호스트로의 307 리다이렉트**다(web/middleware.ts, web/middleware.test.ts가 명시 검증).
