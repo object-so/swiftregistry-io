@@ -111,9 +111,10 @@ export const generateMirrors: ToolHandler = async (input) => {
  *
  * 🔴 URL 과 스코프는 **셸 명령 문자열에 그대로 들어간다** — 받은 사람이나 에이전트가 그 줄을 셸에서 실행한다.
  * `;`·`|`·`$`·백틱·따옴표 같은 문자는 URL 로는 유효해도 명령을 바꾸므로, 거부 목록이 아니라 허용 목록으로 좁힌다
- * (Core 가 CI 스니펫에 URL 을 넣을 때 쓰는 문자 집합과 같다).
+ * 대괄호도 뺀다 — 셸은 따옴표 없는 `[ab]` 를 경로 이름으로 펼친다(Core 는 값을 따옴표 안에 넣으므로 대괄호를 받지만,
+ * 여기서는 명령 줄에 따옴표 없이 놓인다).
  */
-const SHELL_SAFE_URL = /^[A-Za-z0-9:/._\-[\]]+$/;
+const SHELL_SAFE_URL = /^[A-Za-z0-9:/._-]+$/;
 
 export const setupInstructions: ToolHandler = async (input) => {
   const raw = (input.registryURL as string).trim();
