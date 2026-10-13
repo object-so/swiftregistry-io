@@ -22,12 +22,12 @@ const environment = { REGISTRY_BASE_URL: "https://registry.example.com/", SWIFTR
 const respond = (status: number, body: unknown, seen?: { url?: string; headers?: Record<string, string>; redirect?: string }): Fetcher =>
   async (url, init) => {
     if (seen) Object.assign(seen, { url, headers: init.headers, redirect: init.redirect });
-    return { status, json: async () => body };
+    return new Response(JSON.stringify(body), { status });
   };
 
 test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰을 헤더로만 보낸다", async () => {
   const seen: { url?: string; headers?: Record<string, string>; redirect?: string } = {};
-  const list = await call({ "package-info": packageInfo(respond(200, { releases: { "1.1.0": { url: "x" }, "1.0.0": { url: "y", problem: { status: 410 } } } }, seen), environment) },
+  const list = await call({ "package-info": packageInfo(respond(200, { releases: { "1.1.0": { url: "https://registry.example.com/mona/LinkedList/1.1.0" }, "1.0.0": { url: "https://registry.example.com/mona/LinkedList/1.0.0", problem: { status: 410, title: "Gone" } } } }, seen), environment) },
     "package-info", { scope: "mona", name: "LinkedList" });
   // 회수된 릴리스(problem)는 받을 수 없으므로 뺀다.
   assert.deepEqual(list.output, { scope: "mona", name: "LinkedList", versions: ["1.1.0"] });
@@ -47,7 +47,9 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
 });
 
 test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어내지 않는다", async () => {
-  for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }, { "1.0.0": null }, { "1.0.0": "x" }, { "1.0.0": { url: 1 } }]) {
+  for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }, { "1.0.0": null }, { "1.0.0": "x" }, { "1.0.0": { url: 1 } },
+    // problem 은 status 와 title 이 있어야 한다 — 빈 표시만으로 릴리스를 목록에서 빼지 않는다.
+    { "1.0.0": { problem: {} } }, { "1.0.0": { problem: { status: "410", title: "Gone" } } }]) {
     const result = await call({ "package-info": packageInfo(respond(200, { releases }), environment) }, "package-info", { scope: "mona", name: "LinkedList" });
     assert.equal(result.failed, true, JSON.stringify(releases));
   }
@@ -60,12 +62,16 @@ test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내
   for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.Other", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.LinkedList", version: "2.0.0", resources: [], metadata: {} }, { version: "1.1.0", resources: [], metadata: {} },
     // 자원 목록이 없거나 모양이 다른 응답도 «자원이 없는 릴리스»로 내보내지 않는다.
     { id: "mona.LinkedList", version: "1.1.0", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: "none", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive" }], metadata: {} },
-    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: "yes" }], metadata: {} }, null, "text",
+    // 체크섬은 소문자 SHA-256(64자)이어야 하고, 시각은 RFC 3339 여야 한다.
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a" }], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "A".repeat(64) }], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", publishedAt: "yesterday", resources: [], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: "yes" }], metadata: {} }, null, "text",
     // 빈 서명 객체를 «서명됨»으로 읽지 않는다.
-    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: {} }], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: {} }], metadata: {} },
     // 형식이 다르거나 base64 가 아닌 서명도 마찬가지다.
-    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: { signatureBase64Encoded: "AAAA", signatureFormat: "unknown" } }], metadata: {} },
-    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: { signatureBase64Encoded: "not-base64", signatureFormat: "cms-1.0.0" } }], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: { signatureBase64Encoded: "AAAA", signatureFormat: "unknown" } }], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: { signatureBase64Encoded: "not-base64", signatureFormat: "cms-1.0.0" } }], metadata: {} },
     // 켈빈 기호(U+212A)는 소문자로 접으면 k 가 된다 — 다른 식별자다.
     { id: "\u212A.LinkedList", version: "1.1.0", resources: [], metadata: {} }]) {
     assert.equal((await call({ "package-info": packageInfo(respond(200, body), environment) }, "package-info", input)).failed, true, JSON.stringify(body));
@@ -93,7 +99,7 @@ test("package-info 는 토큰·주소가 없거나 거절되면 무엇을 고칠
   assert.ok(!down.text.includes("s3cret-token"));
   // 경로를 바꿀 수 있는 값은 요청을 보내기 전에 거부한다.
   let requested = false;
-  const spy: Fetcher = async () => ((requested = true), { status: 200, json: async () => ({}) });
+  const spy: Fetcher = async () => ((requested = true), new Response("{}"));
   for (const bad of [{ scope: "..", name: "x" }, { scope: "mona", name: "a/b" }, { scope: "mona", name: "x", version: "1.0.0/../../admin" },
     // SemVer 가 아닌 버전은 레지스트리가 400 으로 거절한다 — 토큰을 실어 보내기 전에 거른다.
     { scope: "mona", name: "x", version: "latest" }, { scope: "mona", name: "x", version: "1.0" }, { scope: "mona", name: "x", version: "1..0" }, { scope: "mona", name: "x", version: "01.0.0" },
@@ -108,12 +114,27 @@ test("package-info 는 응답을 끌기만 하는 레지스트리를 기한으�
   const input = { scope: "mona", name: "LinkedList" };
   // 헤더를 주지 않는 경우와, 헤더는 주고 본문을 주지 않는 경우.
   const aborted = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
-  const stalls: Fetcher[] = [(_, init) => aborted(init.signal), async (_, init) => ({ status: 200, json: () => aborted(init.signal) })];
+  const never = (signal: AbortSignal) => new ReadableStream<Uint8Array>({ start: (controller) => signal.addEventListener("abort", () => controller.error(signal.reason)) });
+  const stalls: Fetcher[] = [(_, init) => aborted(init.signal), async (_, init) => new Response(never(init.signal))];
   for (const stall of stalls) {
     const result = await call({ "package-info": packageInfo(stall, environment, 20) }, "package-info", input);
     assert.equal(result.failed, true);
-    assert.match(result.text, /could not be reached|did not answer in time/);
+    assert.match(result.text, /did not answer in time/);
   }
+});
+
+test("package-info 는 상한을 넘는 응답을 다 읽지 않고 끊는다", async () => {
+  const input = { scope: "mona", name: "LinkedList" };
+  let pulled = 0;
+  // 길이를 알리지 않고 끝없이 보내는 경우와, 길이를 크게 알리는 경우.
+  const endless: Fetcher = async () => new Response(new ReadableStream<Uint8Array>({ pull: (controller) => (pulled += 1, controller.enqueue(new Uint8Array(1024 * 1024))) }));
+  const declared: Fetcher = async () => new Response("{}", { headers: { "content-length": String(1024 * 1024 * 1024) } });
+  for (const huge of [endless, declared]) {
+    const result = await call({ "package-info": packageInfo(huge, environment) }, "package-info", input);
+    assert.equal(result.failed, true);
+    assert.match(result.text, /too large/);
+  }
+  assert.ok(pulled < 16, `읽은 조각 ${pulled}`);
 });
 
 test("import-request 는 아직 지원하지 않는다고 알리고 대시보드를 안내한다", async () => {

@@ -20,7 +20,15 @@ function shape<T>(schema: object): (value: unknown, message: string) => T {
 export const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
-// 아래 두 개는 contracts/openapi/registry-read-v1.yaml 의 ReleaseList·ReleaseMetadata 를 따른다.
+// 아래 두 개는 contracts/openapi/registry-read-v1.yaml 의 ReleaseList·ReleaseMetadata 를 **제약까지 그대로** 옮긴 것이다
+// (필수 필드, 체크섬·서명·시각의 형식, problem 의 필수 필드). 명세가 바뀌면 여기도 함께 바꾼다.
+const uri = { type: "string", pattern: "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$" } as const;
+const dateTime = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$" } as const;
+const inlineProblem = {
+  type: "object",
+  required: ["status", "title"],
+  properties: { status: { type: "integer" }, title: text, detail: text },
+} as const;
 export const releaseList = shape<{ releases: Record<string, { url?: string; problem?: object }> }>({
   type: "object",
   required: ["releases"],
@@ -28,8 +36,9 @@ export const releaseList = shape<{ releases: Record<string, { url?: string; prob
     releases: {
       type: "object",
       propertyNames: { pattern: SEMVER.source },
-      additionalProperties: { type: "object", properties: { url: text, problem: { type: "object" } } },
+      additionalProperties: { type: "object", properties: { url: uri, problem: inlineProblem } },
     },
+    metadata: { type: "object" },
   },
 });
 
@@ -44,14 +53,14 @@ export const releaseMetadata = shape<{
   properties: {
     id: text,
     version: { type: "string", pattern: SEMVER.source },
-    publishedAt: text,
+    publishedAt: dateTime,
     metadata: { type: "object" },
     resources: {
       type: "array",
       items: {
         type: "object",
         required: ["name", "type", "checksum"],
-        properties: { name: text, type: text, checksum: text, 
+        properties: { name: text, type: text, checksum: { type: "string", pattern: "^[0-9a-f]{64}$" }, 
           // 서명 정보는 계약대로여야 한다(base64 서명과 `cms-1.0.0` 형식) — 빈 객체나 모르는 형식을 «서명됨»으로 읽지 않는다.
           signing: {
             type: ["object", "null"],

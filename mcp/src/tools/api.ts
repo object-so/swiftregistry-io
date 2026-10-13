@@ -5,7 +5,7 @@ import { pick, releaseList, releaseMetadata, SEMVER } from "./upstream.js";
 const UNEXPECTED = "The registry returned an unexpected response.";
 
 /** 레지스트리에 보내는 요청 하나. 테스트는 가짜를 넣는다. */
-export type Fetcher = (url: string, init: { headers: Record<string, string>; redirect: "error"; signal: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
+export type Fetcher = (url: string, init: { headers: Record<string, string>; redirect: "error"; signal: AbortSignal }) => Promise<Pick<Response, "status" | "headers" | "body">>;
 
 const SCOPE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|[-_](?=[A-Za-z0-9])){0,99}$/;
@@ -18,6 +18,30 @@ const requestable = (version: string) => {
   return core !== null && core.slice(1, 4).every((part) => BigInt(part!) <= INT_MAX);
 };
 const TIMEOUT_MS = 30_000;
+// 응답 본문의 상한. 버전이 수천 개인 패키지의 목록도 이보다 훨씬 작다.
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const TOO_LARGE = "The registry response is too large.";
+
+/** 본문을 상한까지만 읽어 JSON 으로 푼다 — 끝없이 큰 응답이 이 프로세스의 메모리를 다 쓰지 못한다. JSON 이 아니면 undefined. */
+async function readJSON(response: Pick<Response, "headers" | "body">): Promise<unknown> {
+  if (Number(response.headers.get("content-length")) > MAX_BODY_BYTES) throw new Error(TOO_LARGE);
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  for (let size = 0; reader !== undefined; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if ((size += value.byteLength) > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error(TOO_LARGE);
+    }
+    chunks.push(value);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return undefined;
+  }
+}
 // ASCII 글자만 접는다. `toLowerCase()` 는 켈빈 기호(U+212A) 같은 글자를 `k` 로 접어, 다른 식별자를 같다고 보게 된다.
 const fold = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 const same = (a: string, b: string) => fold(a) === fold(b);
@@ -55,13 +79,14 @@ export const packageInfo =
         redirect: "error",
         signal,
       });
-      // 본문은 성공일 때만 읽는다. 읽다가 실패하면(기한 초과, JSON 이 아님) 아래에서 «예상과 다른 응답»이 된다.
-      body = response.status === 200 ? await response.json().catch(() => undefined) : undefined;
-    } catch {
+      // 본문은 성공일 때만 읽는다. JSON 이 아니면 아래에서 «예상과 다른 응답»이 된다.
+      body = response.status === 200 ? await readJSON(response) : undefined;
+    } catch (error) {
+      if (signal.aborted) throw new Error("The registry did not answer in time.");
+      if (error instanceof Error && error.message === TOO_LARGE) throw error;
       // 원인(주소·네트워크)의 세부는 넣지 않는다 — 오류 객체에 요청 헤더가 딸려 올 수 있다.
       throw new Error("The registry could not be reached.");
     }
-    if (signal.aborted) throw new Error("The registry did not answer in time.");
     if (response.status === 400) throw new Error("The registry rejected the request as invalid (400). Check the scope, name and version.");
     if (response.status === 401) throw new Error("The registry rejected the token (401). Check that SWIFTREGISTRY_TOKEN is valid and not expired or revoked.");
     if (response.status === 403) throw new Error("The token is not allowed to read this package (403). Use a token of the organization that owns it.");
