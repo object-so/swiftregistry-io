@@ -636,19 +636,31 @@ case "$cmd" in
 		# 그 시점의 inode 를 본다. `git checkout` 은 파일을 새로 만들어(inode 가 바뀐다) 컨테이너에는 옛 내용이
 		# 그대로 남고, reload 는 그 옛 내용을 다시 읽고 성공한다 — v0.12.0 배포에서 레지스트리 호스트의 차단
 		# 규칙이 이렇게 빠졌다. 컨테이너가 보는 내용이 저장소의 파일과 다르면 재시작해 다시 마운트한다.
-		if run_compose exec -T caddy cat /etc/caddy/Caddyfile | cmp -s - "$REPO_ROOT/infra/caddy/Caddyfile"; then
+		#
+		# 비교 대상은 저장소의 기본 경로가 아니라 **이 컨테이너에 실제로 마운트된 원본**이다(`COMPOSE_FILE` 을
+		# 바꿔 다른 Caddyfile 을 마운트한 배포도 맞게 판정한다). 원본을 알 수 없으면 검사를 건너뛰고 reload 만 한다.
+		_caddy_id="$(run_compose ps -q caddy 2>/dev/null | head -n 1)"
+		_caddy_src="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$_caddy_id" 2>/dev/null || true)"
+		caddyfile_is_current() {
+			run_compose exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - "$_caddy_src"
+		}
+		if [ -z "$_caddy_src" ] || [ ! -r "$_caddy_src" ] || caddyfile_is_current; then
+			[ -n "$_caddy_src" ] && [ -r "$_caddy_src" ] \
+				|| log "Caddyfile 의 마운트 원본을 읽을 수 없어 «교체됨» 검사를 건너뛴다"
 			log "Caddy 설정 리로드(bind-mount 변경 반영)"
 			run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 				|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 		else
 			log "Caddy 가 옛 Caddyfile 을 보고 있다(파일이 교체됨) — 컨테이너를 재시작해 다시 마운트한다"
 			run_compose restart caddy || die "caddy 재시작 실패. \`$0 logs caddy\` 로 원인을 확인할 것"
-			# 재시작한 Caddy 는 새 파일로 기동한다(reload 가 필요 없다). 새 내용을 보는지만 확인한다.
+			# 재시작한 Caddy 는 새 파일로 기동한다(reload 가 필요 없다). «새 내용을 본다»와 «healthcheck 가
+			# 통과했다»를 둘 다 기다린다 — 재시작 명령이 돌아온 것은 준비됐다는 뜻이 아니다(위의 `up --wait` 과 같은 이유).
 			_caddy_tries=0
-			until run_compose exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - "$REPO_ROOT/infra/caddy/Caddyfile"; do
+			until caddyfile_is_current \
+				&& [ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}}' "$_caddy_id" 2>/dev/null || true)" = "healthy" ]; do
 				_caddy_tries=$((_caddy_tries + 1))
-				[ "$_caddy_tries" -lt 15 ] \
-					|| die "재시작 뒤에도 Caddy 가 보는 Caddyfile 이 저장소의 파일과 다르다. 배포를 성공으로 보고하지 않는다"
+				[ "$_caddy_tries" -lt 45 ] \
+					|| die "재시작한 Caddy 가 90초 안에 새 Caddyfile 로 healthy 가 되지 않았다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 				sleep 2
 			done
 		fi
