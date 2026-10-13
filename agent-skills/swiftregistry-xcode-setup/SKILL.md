@@ -38,8 +38,9 @@ Xcode 프로젝트(`*.xcodeproj`, `*.xcworkspace`)와 SwiftPM 패키지(`Package
 3. **적용합니다.** 같은 명령에서 `--dry-run` 을 뺍니다. `--scope` 는 여러 번 줄 수 있고, 생략하면 기본 레지스트리로 설정합니다.
 4. **토큰을 저장합니다.** 토큰은 netrc(권한 0600)에 저장되고 출력되지 않습니다. 사용자가 자기 터미널에서 실행하게 합니다.
    ```bash
-   swiftregistry login --registry registry.example.com
+   swiftregistry login --registry https://registry.example.com
    ```
+   `--registry` 에는 **`setup` 의 `--url` 에 준 것과 같은 주소를 그대로** 넘깁니다. 레지스트리가 443 이 아닌 포트를 쓰면(예: `https://registry.example.com:8443`) 포트까지 적어야 합니다. 호스트만 적으면 SwiftPM 이 찾는 것과 다른 이름으로 인증이 선언되어, 토큰을 저장하고도 해석이 인증 없이 나갑니다.
    대화형 입력이 안 되는 환경에서는 `SWIFTREGISTRY_TOKEN` 환경변수나 `--token-stdin` 을 씁니다(프로세스 인자로 토큰을 넘기지 않습니다).
 5. **설정을 진단합니다.**
    ```bash
@@ -59,7 +60,11 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - `generate-registries` — `registries.json` 의 내용을 돌려줍니다(토큰은 넣지 않습니다).
 - `generate-mirrors` — `mirrors.json` 의 내용을 돌려줍니다.
 
-두 도구가 함께 돌려주는 경로(`.swiftpm/configuration/…`)는 **SwiftPM 패키지의 위치**입니다. Xcode 워크스페이스·프로젝트는 그 산출물 안의 공유 설정 위치를 읽으므로, Xcode 의 경우에는 내용만 쓰고 놓을 위치는 `swiftregistry setup xcode --dry-run`(미러는 `mirror add --xcode --dry-run`)의 출력에서 얻습니다. 패키지 경로에 두면 Xcode 는 그 파일을 읽지 않습니다.
+두 도구가 함께 돌려주는 경로(`.swiftpm/configuration/…`)는 **SwiftPM 패키지의 위치**입니다. Xcode 워크스페이스·프로젝트는 그 산출물 안의 공유 설정 위치를 읽으므로, Xcode 의 경우에는 내용만 쓰고 놓을 위치는 다음 명령의 `--dry-run` 출력에서 얻습니다(파일을 만들지 않습니다).
+```bash
+swiftregistry setup xcode --path <산출물> --url https://registry.example.com --scope <scope> --dry-run
+swiftregistry mirror add --xcode --path <산출물> --original <원격 URL> --mirror <scope.name> --dry-run
+``` 패키지 경로에 두면 Xcode 는 그 파일을 읽지 않습니다.
 
 ## Safety constraints (안전 제약)
 
@@ -77,7 +82,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 
 ## Common failure modes (흔한 실패 양상)
 
-- **401** 이 납니다: 토큰이 없거나, 틀렸거나, 만료·폐기되었습니다 → 유효한 토큰으로 `login` 을 다시 합니다.
+- **401** 이 납니다: 토큰이 없거나, 틀렸거나, 만료·폐기되었습니다 → 유효한 토큰으로 `login` 을 다시 합니다. 레지스트리가 443 이 아닌 포트를 쓰는데 `login --registry` 에 포트를 빼지 않았는지도 확인합니다.
 - **403** 이 납니다: 토큰은 받아들여졌지만 그 패키지를 읽을 권한이 없습니다. 같은 토큰으로 `login` 을 다시 해도 달라지지 않습니다 → 읽기 권한이 있는 토큰이나, 그 패키지를 소유한 조직의 토큰이 필요합니다.
 - **macOS 에서 `login` 을 했는데도 401 이 계속됩니다.** SwiftPM 은 netrc 보다 Keychain 을 우선할 수 있고, `login` 은 netrc 만 고칩니다. 같은 호스트의 예전 Keychain 항목이 남아 있으면 SwiftPM 이 그 값을 계속 씁니다(`login` 이 이 점을 안내로 출력합니다). 이때는 `login` 을 반복해도 풀리지 않습니다 — 사용자가 Keychain 의 그 호스트 항목을 갱신하거나 지우거나, SwiftPM 이 netrc 를 쓰도록 구성해야 합니다. Keychain 을 에이전트가 직접 고치지 않습니다.
 - 스코프 매핑이 빠져 SwiftPM 이 소스 컨트롤로 해석합니다 → `swiftregistry analyze` 가 매핑되지 않은 스코프를 알려 줍니다.

@@ -46,9 +46,9 @@ description: JFrog Artifactory 의 Swift 저장소를 SwiftPM 레지스트리로
    ```
    미러 매핑도 함께 넣으려면 `--mirror <원본>=<미러>` 를 반복합니다. Xcode 프로젝트는 `--xcode` 를 붙이고, **`--path` 를 설정하려는 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 지정합니다.** 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 의도와 다른 산출물을 설정할 수 있습니다(뒤의 `doctor` 와 `resolve-test` 는 디렉터리의 모든 산출물을 봅니다).
 4. **적용합니다.** `--dry-run` 을 뺍니다.
-5. **프로젝트의 설정과 연결을 진단합니다.** `--token-env` 를 쓸 때는 토큰을 보낼 호스트를 `--token-host` 로 반드시 지정합니다. 호스트와 포트가 모두 일치하는 레지스트리에만 토큰을 싣습니다.
+5. **프로젝트의 설정과 연결을 진단합니다.** `--token-env` 를 쓸 때는 토큰을 보낼 호스트를 `--token-host <호스트[:포트]>` 로 반드시 지정합니다. 호스트와 포트가 **모두** 일치하는 레지스트리에만 토큰을 싣고, 포트를 생략하면 443 으로 봅니다. JFrog 주소가 `https://packages.example.com:8443/…` 처럼 다른 포트를 쓰면 `--token-host packages.example.com:8443` 으로 포트까지 적어야 합니다 — 호스트만 적으면 일치하는 레지스트리가 없어 토큰을 보내지 않은 채 점검이 실패합니다.
    ```bash
-   swiftregistry doctor --path <프로젝트> --check-connection --token-env JFROG_TOKEN --token-host <호스트>
+   swiftregistry doctor --path <프로젝트> --check-connection --token-env JFROG_TOKEN --token-host <호스트[:포트]>
    ```
 6. **SwiftPM 이 쓸 자격 증명을 저장합니다.** `generate-config` 는 인증 방식을 설정 파일에 선언할 뿐이고 토큰을 저장하지 않습니다. `doctor --check-connection` 은 환경변수의 토큰을 직접 쓰지만 SwiftPM 의 해석은 netrc 를 봅니다. 이 단계를 빼면 비공개 저장소의 해석이 401 로 끝납니다. 토큰을 명령 줄에 적지 않도록 표준 입력으로 넘깁니다.
    ```bash

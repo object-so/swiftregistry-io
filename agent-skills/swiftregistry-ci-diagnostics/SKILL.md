@@ -51,9 +51,12 @@ CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 
 4. **실패를 진단합니다.** CI 와 같은 커밋에서 차례로 실행해 어디에서 갈리는지 봅니다.
    ```bash
    swiftregistry doctor --path <프로젝트>        # 설정이 있고 읽히는가
-   swiftregistry analyze --path <프로젝트>       # Git URL 과 식별자의 충돌, 매핑되지 않은 스코프
    swiftregistry resolve-test --path <프로젝트>  # 실제 해석
+   swiftregistry analyze --path <프로젝트>       # Git URL 과 식별자의 충돌, 매핑되지 않은 스코프
    ```
+   **해석을 분석보다 먼저 합니다.** `analyze` 는 `Package.resolved` 를 읽습니다. 그 커밋이 `Package.swift` 를 바꾸고 `Package.resolved` 는 그대로 두었다면, 해석하기 전의 분석은 옛 그래프를 본 것입니다.
+
+   **스니펫을 `--verify-signatures` 로 만들었다면 `resolve-test` 의 성공은 재현이 아닙니다.** 그 스니펫은 서명 검증을 켜고 서명 주체를 엄격하게 확인하는 옵션으로 해석하는데, `resolve-test` 는 그 옵션 없이 해석합니다. CI 에서만 실패한다면, 만들어진 스니펫에 적힌 해석 명령을 **옵션까지 그대로**(netrc 지정과 서명 관련 옵션 포함) 로컬에서 실행해 재현합니다.
    출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다.
    CI 에서도 같은 명령을 단계로 넣으면 실패 지점이 로그에 남습니다.
 
