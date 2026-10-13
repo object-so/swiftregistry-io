@@ -71,6 +71,22 @@ test("package-info 의 출력은 요청에 맞는 형태 하나다", async () =>
   assert.equal(await call({ ...base, version: "2.0.0" }, { ...base, release }), true);
   assert.equal(await call(base, { ...base, versions: [], release }), true);
   assert.equal(await call(base, base), true);
+  // 다른 패키지의 결과는 계약 위반이다. 스코프·이름의 대소문자와 버전의 빌드 메타데이터는 가리지 않는다.
+  assert.equal(await call(base, { scope: "other", name: "kit", versions: [] }), true);
+  assert.equal(await call(base, { scope: "acme", name: "other", versions: [] }), true);
+  assert.equal(await call({ scope: "Acme", name: "Kit" }, { ...base, versions: [] }), false);
+  assert.equal(await call({ ...base, version: "1.0.0+ios" }, { ...base, release }), false);
+});
+
+test("도구가 던진 오류는 도구 오류로 돌려준다", async () => {
+  const client = await connect({
+    "generate-mirrors": async () => {
+      throw new Error("registry unreachable");
+    },
+  });
+  const result = await client.callTool({ name: "generate-mirrors", arguments: { mappings: [{ original: "a", mirror: "b" }] } });
+  assert.equal(result.isError, true);
+  assert.match(JSON.stringify(result.content), /generate-mirrors failed: registry unreachable/);
 });
 
 test("출력도 계약으로 검증한다", async () => {
