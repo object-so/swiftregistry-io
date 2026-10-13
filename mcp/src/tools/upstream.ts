@@ -6,8 +6,9 @@ import { Ajv2020 } from "ajv/dist/2020.js";
  * 모르는 필드는 허용하되(레지스트리·CLI 가 필드를 더할 수 있다) 결과에는 아는 필드만 옮긴다.
  */
 const ajv = new Ajv2020({ strict: true });
-const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
+const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 // RFC 3339 의 시각. 자릿수만이 아니라 달력에 있는 날짜인지도 본다(2 월 31 일 같은 값을 받지 않는다).
+// 윤초(`:60`)는 받지 않는다 — 서버는 발행 시각을 윤초로 내지 않고, 받으려면 실제 윤초였는지까지 확인해야 한다.
 ajv.addFormat("date-time", (value) => {
   const [, year, month, day] = INSTANT.exec(value) ?? [];
   const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
@@ -53,7 +54,7 @@ export const releaseMetadata = shape<{
   id: string;
   version: string;
   publishedAt?: string;
-  resources: { name: string; type: string; checksum: string; signing?: object | null }[];
+  resources: { name: string; type: string; checksum: string; signing?: object }[];
 }>({
   type: "object",
   required: ["id", "version", "resources", "metadata"],
@@ -70,7 +71,7 @@ export const releaseMetadata = shape<{
         properties: { name: text, type: text, checksum: { type: "string", pattern: "^[0-9a-f]{64}$" }, 
           // 서명 정보는 계약대로여야 한다(base64 서명과 `cms-1.0.0` 형식) — 빈 객체나 모르는 형식을 «서명됨»으로 읽지 않는다.
           signing: {
-            type: ["object", "null"],
+            type: "object",
             required: ["signatureBase64Encoded", "signatureFormat"],
             properties: {
               signatureBase64Encoded: { type: "string", pattern: "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", minLength: 4 },

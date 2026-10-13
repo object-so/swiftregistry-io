@@ -70,6 +70,9 @@ test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내
     { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "A".repeat(64) }], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", publishedAt: "yesterday", resources: [], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", publishedAt: "2026-02-31T00:00:00Z", resources: [], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", publishedAt: "2026-02-01T12:00:60Z", resources: [], metadata: {} },
+    // 서명 정보는 없거나 객체다 — null 을 «서명 없음»으로 읽지 않는다.
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: null }], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", publishedAt: "2026-02-01T25:99:99+99:99", resources: [], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: "yes" }], metadata: {} }, null, "text",
     // 빈 서명 객체를 «서명됨»으로 읽지 않는다.

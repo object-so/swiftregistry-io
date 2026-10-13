@@ -111,7 +111,7 @@ export const packageInfo =
         ...pick(release, ["version", "publishedAt"]),
         resources: release.resources.map((resource) => ({
           ...pick(resource, ["name", "type", "checksum"]),
-          signed: resource.signing !== undefined && resource.signing !== null,
+          signed: resource.signing !== undefined,
         })),
       },
     };
