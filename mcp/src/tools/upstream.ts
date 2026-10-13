@@ -7,6 +7,8 @@ import { Ajv2020 } from "ajv/dist/2020.js";
  */
 const ajv = new Ajv2020({ strict: true });
 const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
+// 실제로 해석되는 URL 인지 본다(모양만 보는 정규식은 `http://[` 같은 값을 통과시킨다).
+ajv.addFormat("uri", (value) => URL.canParse(value));
 // RFC 3339 의 시각. 자릿수만이 아니라 달력에 있는 날짜인지도 본다(2 월 31 일 같은 값을 받지 않는다).
 // 윤초(`:60`)는 받지 않는다 — 서버는 발행 시각을 윤초로 내지 않고, 받으려면 실제 윤초였는지까지 확인해야 한다.
 ajv.addFormat("date-time", (value) => {
@@ -30,7 +32,7 @@ export const SEMVER =
 
 // 아래 두 개는 contracts/openapi/registry-read-v1.yaml 의 ReleaseList·ReleaseMetadata 를 **제약까지 그대로** 옮긴 것이다
 // (필수 필드, 체크섬·서명·시각의 형식, problem 의 필수 필드). 명세가 바뀌면 여기도 함께 바꾼다.
-const uri = { type: "string", pattern: "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$" } as const;
+const uri = { type: "string", format: "uri" } as const;
 const dateTime = { type: "string", format: "date-time" } as const;
 const inlineProblem = {
   type: "object",

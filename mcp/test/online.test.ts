@@ -52,6 +52,7 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
 test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어내지 않는다", async () => {
   for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }, { "1.0.0": null }, { "1.0.0": "x" }, { "1.0.0": { url: 1 } },
     // problem 은 status 와 title 이 있어야 한다 — 빈 표시만으로 릴리스를 목록에서 빼지 않는다.
+    { "1.0.0": { url: "http://[" } }, { "1.0.0": { url: "https://%zz" } }, { "1.0.0": { url: "not a url" } },
     { "1.0.0": { problem: {} } }, { "1.0.0": { problem: { status: "410", title: "Gone" } } }]) {
     const result = await call({ "package-info": packageInfo(respond(200, { releases }), environment) }, "package-info", { scope: "mona", name: "LinkedList" });
     assert.equal(result.failed, true, JSON.stringify(releases));
