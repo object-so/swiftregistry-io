@@ -30,7 +30,7 @@ AI 에이전트가 Swift Registry 를 다룰 수 있도록 도구를 노출하�
 | `no-github-check` | 오프라인 | 불필요 | 해석된 의존성이 공개 호스트를 직접 가리키는지 검사합니다 | `packageResolved`, `policy`, `mirrorMap` | `passed`, `violationCount`, `items` |
 | `signing-doctor` | 오프라인 | 불필요 | 서명 인증서와 신뢰 루트까지의 체인을 진단합니다 | `certificates`, `intermediates`, `trustRoots` | `certificates`, `notice` |
 | `ci-snippet` | 오프라인 | 불필요 | CI 설정 스니펫을 만듭니다(시크릿은 변수 참조로만) | `platform`, `registryURL`, `scope`, `authMode`, `signing`, `tenant`, `packagePath`, `xcodeProjectPath` | `snippets` |
-| `package-info` | 온라인 | 필요 | 패키지의 받을 수 있는 버전 목록이나 릴리스 하나의 메타데이터를 조회합니다 | `scope`, `name`, `version` | `versions` 또는 `release` |
+| `package-info` | 온라인 | 필요 | 패키지의 받을 수 있는 버전 목록이나 릴리스 하나의 메타데이터를 조회합니다 | `scope`, `name`, `version` | `scope`, `name` 과 함께 `versions` 또는 `release` |
 | `import-request` | 온라인 | 필요 | 상류 Git 저장소나 레지스트리의 미러를 요청합니다(**아직 지원하지 않습니다**) | `organizationID`, `name`, `kind`, `upstreamURL` | 지원하지 않는다는 오류 |
 
 필수 여부와 값의 형식은 계약 파일을 보십시오.
