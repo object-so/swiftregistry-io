@@ -1,7 +1,7 @@
 {
   "name": "import-request",
   "title": "Import request",
-  "description": "Ask the registry to mirror an upstream Git repository or registry for an organization.",
+  "description": "Ask the registry to mirror an upstream Git repository or registry for an organization. Not supported yet: the management API accepts dashboard sessions only, so this tool returns an error that says to request the mirror in the dashboard.",
   "mode": "online",
   "requiresToken": true,
   "inputSchema": {

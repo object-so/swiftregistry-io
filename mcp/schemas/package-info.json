@@ -1,7 +1,7 @@
 {
   "name": "package-info",
   "title": "Package info",
-  "description": "Look up a package in the registry: its released versions, or the metadata of one release (checksum and signing information).",
+  "description": "Look up a package in the registry: its available versions, or the metadata of one release (checksum and whether it is signed). Reads the registry URL from REGISTRY_BASE_URL and the token from SWIFTREGISTRY_TOKEN.",
   "mode": "online",
   "requiresToken": true,
   "inputSchema": {

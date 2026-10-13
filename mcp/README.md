@@ -4,7 +4,7 @@ AI 에이전트가 Swift Registry를 다룰 수 있도록 도구를 노출하는
 
 ## 현재 상태
 
-이른 단계(early phased build, pre-1.0)입니다. 서버 골격과 도구 9종의 계약이 있고(#99), 오프라인 도구 5종이 구현되어 있습니다(#100): `setup-instructions`, `generate-registries`, `generate-mirrors`, `ci-snippet`, `no-github-check`. 나머지 4종(`analyze-graph`, `signing-doctor`, `package-info`, `import-request`)은 목록에는 나오지만 부르면 «아직 구현되지 않았다»는 오류를 돌려주며, #101 에서 이어집니다.
+이른 단계(early phased build, pre-1.0)입니다. 서버 골격과 도구 9종의 계약이 있고(#99), 도구 8종이 구현되어 있습니다(#100, #101). `import-request` 하나는 아직 지원하지 않습니다 — 관리 API 가 대시보드 세션으로만 인증하기 때문이며(#392), 부르면 대시보드에서 요청하라는 안내를 돌려줍니다.
 
 ## 동작 모드
 
@@ -34,7 +34,9 @@ AI 에이전트가 Swift Registry를 다룰 수 있도록 도구를 노출하는
 ### 어떤 도구가 CLI 를 부르는가
 
 - `setup-instructions`, `generate-registries`, `generate-mirrors` 는 이 패키지만으로 동작합니다. `generate-mirrors` 는 자격 증명이 낄 수 없는 두 형태(https URL, `scope.name` 식별자)만 받습니다 — 로컬 경로나 다른 URL 형태는 CLI 의 `mirror add` 를 쓰십시오.
-- `ci-snippet`, `no-github-check` 는 **설치된 `swiftregistry` CLI 를 불러** 그 결과를 돌려줍니다(CLI·서버와 항상 같은 답을 내기 위해서입니다). CLI 는 `PATH` 에서 찾고, 다른 위치면 `SWIFTREGISTRY_CLI` 에 경로를 적습니다. CLI 가 없으면 설치를 안내하는 오류를 돌려줍니다. 네트워크와 토큰은 쓰지 않습니다.
+- `ci-snippet`, `no-github-check`, `analyze-graph`, `signing-doctor` 는 **설치된 `swiftregistry` CLI 를 불러** 그 결과를 돌려줍니다(CLI·서버와 항상 같은 답을 내기 위해서입니다). CLI 는 `PATH` 에서 찾고, 다른 위치면 `SWIFTREGISTRY_CLI` 에 경로를 적습니다. CLI 가 없으면 설치를 안내하는 오류를 돌려줍니다. 네트워크와 토큰은 쓰지 않습니다.
+- 이 도구들은 **받은 내용만** 봅니다. 받은 텍스트를 임시 디렉터리에 두고 CLI 를 부른 뒤 지우며, 그동안 CLI 의 `HOME` 도 그 디렉터리로 돌립니다 — 이 컴퓨터의 사용자 수준 `registries.json` 이나 설치된 신뢰 루트가 답에 섞이지 않습니다. `signing-doctor` 는 넘겨준 신뢰 루트만 씁니다.
+- `package-info` 는 레지스트리의 읽기 API 를 부릅니다. 주소는 `REGISTRY_BASE_URL`, 토큰은 `SWIFTREGISTRY_TOKEN` 에서 읽습니다. 토큰은 `Authorization` 헤더로만 보내고 결과나 오류 문구에 넣지 않으며, 리다이렉트를 따라가지 않습니다. 물은 패키지·버전과 다른 응답이 오면 실패로 돌려줍니다.
 
 `mcp/schemas` 는 `contracts/mcp` 의 사본입니다(`pnpm sync-schemas` 가 복사하고, `pnpm lint` 가 두 곳이 같은지 확인합니다). 계약을 고치면 사본을 함께 커밋합니다.
 
@@ -72,6 +74,7 @@ stdout 은 MCP 프로토콜 전용입니다. `pnpm start` 는 같은 파일을 �
 | 변수 | 용도 |
 |---|---|
 | `REGISTRY_BASE_URL` | 온라인 모드에서 호출할 Registry API 주소 |
-| (토큰) | 토큰 인증 값 (환경변수로 주입, 커밋 금지) |
+| `SWIFTREGISTRY_TOKEN` | `package-info` 가 쓰는 읽기 토큰(환경변수로 주입, 커밋 금지) |
+| `SWIFTREGISTRY_CLI` | `swiftregistry` CLI 의 경로(`PATH` 에 없을 때) |
 
 빌드는 루트 `make build-mcp` / `make build`로도 실행됩니다.

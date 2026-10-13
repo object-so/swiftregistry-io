@@ -1,7 +1,7 @@
 {
   "name": "analyze-graph",
   "title": "Analyze dependency graph",
-  "description": "Analyze resolved dependencies for conflicts between Git URLs and registry identifiers and for scopes that no registry covers. Reads only the text it is given.",
+  "description": "Analyze resolved dependencies for conflicts between Git URLs and registry identifiers and for registry scopes that no registry is mapped to. Reads only the text it is given (user-level configuration on this computer is not consulted). Runs the installed swiftregistry CLI.",
   "mode": "offline",
   "requiresToken": false,
   "inputSchema": {
@@ -14,10 +14,6 @@
       "registries": {
         "type": "string",
         "description": "Contents of registries.json, if any."
-      },
-      "mirrors": {
-        "type": "string",
-        "description": "Contents of mirrors.json, if any."
       }
     },
     "required": [
@@ -27,47 +23,57 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema"
   },
   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "passed",
+      "pinCount",
+      "findings",
+      "notices"
+    ],
     "properties": {
       "passed": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "False when a conflict (an error-level finding) exists."
       },
-      "conflicts": {
+      "pinCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "findings": {
         "type": "array",
         "items": {
           "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "severity",
+            "package",
+            "summary"
+          ],
           "properties": {
-            "identity": {
+            "severity": {
               "type": "string"
             },
-            "location": {
+            "package": {
               "type": "string"
             },
-            "reason": {
+            "summary": {
+              "type": "string"
+            },
+            "recommendation": {
               "type": "string"
             }
-          },
-          "required": [
-            "identity",
-            "location",
-            "reason"
-          ],
-          "additionalProperties": false
+          }
         }
       },
-      "uncoveredScopes": {
+      "notices": {
         "type": "array",
         "items": {
           "type": "string"
-        }
+        },
+        "description": "Informational lines, for example that no registries.json was given."
       }
-    },
-    "required": [
-      "passed",
-      "conflicts",
-      "uncoveredScopes"
-    ],
-    "additionalProperties": false,
-    "$schema": "https://json-schema.org/draft/2020-12/schema"
+    }
   }
 }
