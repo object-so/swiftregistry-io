@@ -45,9 +45,13 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
    swiftregistry mirror check --path <프로젝트> --fail-on-registry-miss --mirror-map <미러 맵 JSON>
    ```
    `--json` 은 기계 판독용 출력입니다.
-3. **위반을 해소합니다.** 위반마다 원격을 레지스트리·내부 미러로 돌립니다. 계획을 먼저 봅니다.
+3. **위반을 해소합니다. 방법은 2번에서 쓴 정책에 따라 다릅니다.**
+
+   **`--deny-public-host` 를 썼다면 매니페스트를 고칩니다.** 미러 매핑으로는 이 정책을 통과시킬 수 없습니다. 미러를 걸어도 SwiftPM 은 `Package.resolved` 에 원래의 공개 URL 을 그대로 기록하고, 이 정책은 그 기록을 위반으로 봅니다. `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꿉니다(절차와 주의점은 `swiftregistry-registry-migration` 의 «방법 B»).
+
+   **`--fail-on-registry-miss` 를 썼다면 미러 매핑으로 해소할 수 있습니다. 미러 대상은 레지스트리 식별자(`scope.name`)여야 합니다.** 미러 맵 파일은 `repositoryURL`·`scope`·`name` 만 담을 수 있어, 내부 Git 서버의 URL 로 돌린 미러는 표현하지 못합니다. 그런 미러는 SwiftPM 이 실제로 쓰더라도 이 검사에서는 계속 위반으로 나옵니다. 계획을 먼저 봅니다.
    ```bash
-   swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name 또는 내부 URL> --dry-run
+   swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name> --dry-run
    ```
    확인한 뒤 `--dry-run` 을 빼고 적용합니다. `Package.swift` 와 Xcode 산출물이 함께 있는 디렉터리에서 `mirror check` 는 두 그래프를 모두 보고합니다. **위반이 Xcode 쪽 그래프에서 나왔으면 `--xcode` 를 붙이고, `--path` 를 검사 결과가 가리킨 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 바꿉니다.** `--xcode` 를 빼면 패키지 쪽 `mirrors.json` 을 고치게 됩니다. 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 위반이 난 것과 다른 산출물을 고칠 수 있습니다. 4번의 `mirror doctor` 에도 같은 `--xcode` 와 `--path` 를 씁니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
 4. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`. Xcode 쪽 설정을 고쳤으면(`mirror add --xcode`) 여기에도 `--xcode` 를 붙입니다.
@@ -92,6 +96,8 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - 전이 의존성이 공개 호스트를 가리킵니다 → 미러 매핑은 전이 의존성에도 적용되므로 매핑을 더합니다.
 - 레지스트리에 패키지나 버전이 없어 매핑 뒤 해석이 실패합니다.
 - 매니페스트를 고친 뒤 다시 해석하지 않아 옛 `Package.resolved` 로 검사합니다 → 1번을 먼저 합니다.
+- `--deny-public-host` 정책인데 미러 매핑만 걸어, 다시 검사해도 위반이 그대로입니다 → 매니페스트를 식별자로 바꿉니다.
+- `--fail-on-registry-miss` 정책인데 내부 URL 로 미러를 걸어, 미러 맵에 적을 수 없습니다 → 레지스트리 식별자로 돌립니다.
 - 두 정책 옵션을 혼동합니다: `--fail-on-registry-miss` 는 매핑이 있는 공개 호스트 의존을 통과시킵니다.
 
 ## How to report (보고 방법)

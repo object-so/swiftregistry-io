@@ -34,6 +34,7 @@ CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 
    - `--platform`: `gitHubActions`, `ghes`, `jenkins`, `gitLabCI`, `bitrise`, `fastlane`, `xcodeCloud`.
    - `--auth token|netrc`(기본 `token`).
    - `--package-path <상대 경로>`: 패키지가 저장소 루트가 아닐 때(Xcode Cloud 는 쓰지 않습니다).
+   - **Xcode Cloud 를 뺀 플랫폼의 스니펫은 `Package.swift` 가 있는 저장소를 전제로 합니다.** 스니펫이 `swift package resolve` 로 해석하기 때문입니다. `Package.swift` 없이 Xcode 프로젝트만 있는 저장소에서는 그 단계가 실패합니다. 이 경우 스니펫의 레지스트리 설정·인증 단계는 그대로 쓰고, 해석 단계를 `xcodebuild -resolvePackageDependencies`(`-project` 또는 `-workspace` 지정)로 바꿔 손으로 합칩니다.
    - `--xcode-project-path <상대 경로>`: Xcode Cloud 에서 프로젝트·워크스페이스의 디렉터리.
    - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다. **`xcodeCloud` 에서는 쓸 수 없습니다** — 함께 주면 명령이 스니펫을 만들지 않고 실패합니다.
    - `--signing-certificate` 와 `--signing-key`: 게시용 서명(둘을 함께).
@@ -80,6 +81,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - fork 에서 온 PR 에는 시크릿이 주어지지 않아 인증이 실패합니다(플랫폼의 정상 동작).
 - CI 캐시의 오래된 `Package.resolved`·SwiftPM 캐시가 새 설정을 가립니다.
 - 패키지가 저장소 루트에 없는데 `--package-path` 를 주지 않았습니다.
+- Xcode 프로젝트만 있는 저장소에 (Xcode Cloud 가 아닌 플랫폼의) 스니펫을 그대로 써서 `swift package resolve` 가 실패합니다.
 - 러너가 레지스트리 호스트에 닿지 못합니다(사내망, 프록시).
 
 ## How to report (보고 방법)

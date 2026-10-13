@@ -39,8 +39,8 @@ description: Git URL 로 선언된 Swift 의존성을 Swift Registry 로 옮깁�
    ```
    확인한 뒤 `--dry-run` 을 빼고 적용합니다. 이미 만들어 둔 `mirrors.json` 이 있으면 `swiftregistry mirror import --path <프로젝트> --from <파일> --dry-run` 으로 계획을 보고 같은 방식으로 병합합니다.
 
-   Xcode 프로젝트는 `--xcode` 를 붙입니다. **한 번 `--xcode` 를 썼으면 이후의 `mirror import`·`mirror doctor` 에도 똑같이 붙입니다.** `Package.swift` 가 함께 있는 디렉터리에서 `--xcode` 를 빼면 명령이 패키지 쪽 파일을 보므로, 방금 고친 Xcode 쪽 파일을 점검하지 않고 «이상 없음»이 나옵니다.
-3. **방법 B: 매니페스트 수정.** `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꾸고, 타깃의 `.product(name:package:)` 에서 `package` 를 식별자로 맞춥니다. **이 변환을 해 주는 CLI 명령은 없습니다** — 에이전트가 직접 고치고 diff 를 사용자에게 보여 줍니다. (`swiftregistry migrate` 는 서버의 데이터베이스 마이그레이션이며 이 작업과 무관합니다.)
+   Xcode 프로젝트는 `--xcode` 를 붙이고, **`--path` 를 `analyze` 가 보고한 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 지정합니다.** 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 옮기려던 것과 다른 산출물의 설정을 고칠 수 있습니다. **한 번 정한 `--xcode` 와 `--path` 는 이후의 `mirror import`·`mirror doctor` 에도 똑같이 씁니다.** `Package.swift` 가 함께 있는 디렉터리에서 `--xcode` 를 빼면 명령이 패키지 쪽 파일을 보므로, 방금 고친 Xcode 쪽 파일을 점검하지 않고 «이상 없음»이 나옵니다.
+3. **방법 B: 매니페스트 수정.** 먼저 `Package.swift` 첫 줄의 `swift-tools-version` 을 확인합니다. **`.package(id:)` 는 5.7 이상에서만 쓸 수 있습니다.** 5.6 이하이면 이 방법은 매니페스트를 깨뜨리므로, 사용자와 상의해 도구 버전을 올리거나(패키지가 지원하는 Swift 의 최저 버전이 올라갑니다) 방법 A 를 씁니다. 그다음 `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꾸고, 타깃의 `.product(name:package:)` 에서 `package` 를 식별자로 맞춥니다. **이 변환을 해 주는 CLI 명령은 없습니다** — 에이전트가 직접 고치고 diff 를 사용자에게 보여 줍니다. (`swiftregistry migrate` 는 서버의 데이터베이스 마이그레이션이며 이 작업과 무관합니다.)
 4. **미러 설정을 점검합니다.** (Xcode 쪽을 고쳤으면 `--xcode` 를 붙입니다.)
    ```bash
    swiftregistry mirror doctor --path <프로젝트>
@@ -80,6 +80,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - 한 패키지를 일부는 URL, 일부는 식별자로 참조해 충돌이 남습니다 → 전이 의존성까지 한쪽으로 맞춥니다(미러 매핑은 전이 의존성에도 적용됩니다).
 - `Package.resolved` 가 없어 `analyze` 가 분석하지 못합니다 → 먼저 한 번 해석합니다.
 - 식별자의 대소문자·표기가 달라 같은 패키지를 다르게 봅니다.
+- `swift-tools-version` 이 5.6 이하인 매니페스트에 `.package(id:)` 를 넣어 매니페스트가 읽히지 않습니다.
 
 ## How to report (보고 방법)
 
