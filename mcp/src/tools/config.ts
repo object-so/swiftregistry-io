@@ -129,7 +129,7 @@ export const setupInstructions: ToolHandler = async (input) => {
       {
         title: "Configure the registry",
         detail: xcode
-          ? "Writes registries.json into the Xcode project's shared SwiftPM configuration (xcshareddata/swiftpm/configuration). Run it in the directory that contains the project or workspace. Add --dry-run to preview the change."
+          ? "Writes registries.json into the Xcode project's shared SwiftPM configuration (xcshareddata/swiftpm/configuration). Run it in the directory that contains the project or workspace. If that directory holds more than one workspace or project, the command configures only the first one it finds: add --path <the .xcworkspace or .xcodeproj> and run it once for each one you use. Add --dry-run to preview the change."
           : "Writes .swiftpm/configuration/registries.json next to Package.swift. Run it in the package directory. Add --dry-run to preview the change.",
         commands: [`swiftregistry setup ${xcode ? "xcode" : "package"} --url ${raw}${scopeFlag}`],
       },

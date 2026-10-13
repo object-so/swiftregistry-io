@@ -87,6 +87,8 @@ test("setup-instructions 는 프로젝트 종류에 맞는 명령을 안내하�
   const xcode = await call(tools, "setup-instructions", { projectKind: "xcodeWorkspace", registryURL: "https://registry.example.com" });
   const xcodeCommands = (xcode.output?.steps as { commands: string[] }[]).flatMap((step) => step.commands);
   assert.ok(xcodeCommands.includes("swiftregistry setup xcode --url https://registry.example.com") && xcodeCommands.includes("swiftregistry resolve-test"));
+  // 워크스페이스·프로젝트가 여럿이면 setup 은 첫 번째만 설정한다 — 대상을 지정하는 방법을 절차에 적는다.
+  assert.match((xcode.output?.steps as { detail: string }[])[0]!.detail, /more than one workspace or project.*--path/);
   // 대상을 고르지 않은 xcodebuild 를 안내하지 않는다 — 워크스페이스나 여러 프로젝트에서 엉뚱한 것을 해석한다.
   assert.ok(!xcodeCommands.some((command) => command.startsWith("xcodebuild")));
   // 인증은 언제나 `login` 한 가지다 — netrc 와 registries.json 의 인증 선언을 함께 쓰는 유일한 명령이다.
