@@ -638,25 +638,30 @@ case "$cmd" in
 		# 규칙이 이렇게 빠졌다. 컨테이너가 보는 내용이 저장소의 파일과 다르면 재시작해 다시 마운트한다.
 		#
 		# 비교 대상은 저장소의 기본 경로가 아니라 **이 컨테이너에 실제로 마운트된 원본**이다(`COMPOSE_FILE` 을
-		# 바꿔 다른 Caddyfile 을 마운트한 배포도 맞게 판정한다). 원본을 알 수 없으면 검사를 건너뛰고 reload 만 한다.
+		# 바꿔 다른 Caddyfile 을 마운트한 배포도 맞게 판정한다). 원본을 알 수 없거나 읽을 수 없으면(예: root 만 읽는 파일)
+		# 같은지 확인할 수 없으므로 **같다고 가정하지 않고 재시작한다** — 재시작은 언제나 다시 마운트한다.
 		_caddy_id="$(run_compose ps -q caddy 2>/dev/null | head -n 1)"
 		_caddy_src="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$_caddy_id" 2>/dev/null || true)"
+		_caddy_src_readable=0
+		if [ -n "$_caddy_src" ] && [ -r "$_caddy_src" ]; then _caddy_src_readable=1; fi
 		caddyfile_is_current() {
 			run_compose exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - "$_caddy_src"
 		}
-		if [ -z "$_caddy_src" ] || [ ! -r "$_caddy_src" ] || caddyfile_is_current; then
-			[ -n "$_caddy_src" ] && [ -r "$_caddy_src" ] \
-				|| log "Caddyfile 의 마운트 원본을 읽을 수 없어 «교체됨» 검사를 건너뛴다"
+		if [ "$_caddy_src_readable" = 1 ] && caddyfile_is_current; then
 			log "Caddy 설정 리로드(bind-mount 변경 반영)"
 			run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 				|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 		else
-			log "Caddy 가 옛 Caddyfile 을 보고 있다(파일이 교체됨) — 컨테이너를 재시작해 다시 마운트한다"
+			if [ "$_caddy_src_readable" = 1 ]; then
+				log "Caddy 가 옛 Caddyfile 을 보고 있다(파일이 교체됨) — 컨테이너를 재시작해 다시 마운트한다"
+			else
+				log "Caddyfile 의 마운트 원본을 읽을 수 없어 교체 여부를 확인할 수 없다 — 컨테이너를 재시작해 다시 마운트한다"
+			fi
 			run_compose restart caddy || die "caddy 재시작 실패. \`$0 logs caddy\` 로 원인을 확인할 것"
-			# 재시작한 Caddy 는 새 파일로 기동한다(reload 가 필요 없다). «새 내용을 본다»와 «healthcheck 가
+			# 재시작한 Caddy 는 새 파일로 기동한다(reload 가 필요 없다). «새 내용을 본다»(원본을 읽을 수 있을 때)와 «healthcheck 가
 			# 통과했다»를 둘 다 기다린다 — 재시작 명령이 돌아온 것은 준비됐다는 뜻이 아니다(위의 `up --wait` 과 같은 이유).
 			_caddy_tries=0
-			until caddyfile_is_current \
+			until { [ "$_caddy_src_readable" = 0 ] || caddyfile_is_current; } \
 				&& [ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}}' "$_caddy_id" 2>/dev/null || true)" = "healthy" ]; do
 				_caddy_tries=$((_caddy_tries + 1))
 				[ "$_caddy_tries" -lt 45 ] \
