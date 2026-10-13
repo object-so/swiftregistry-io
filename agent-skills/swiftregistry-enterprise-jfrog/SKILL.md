@@ -44,7 +44,7 @@ description: JFrog Artifactory 의 Swift 저장소를 SwiftPM 레지스트리로
    ```bash
    swiftregistry jfrog generate-config --path <프로젝트> --url <JFrog URL> --scope <scope> --dry-run
    ```
-   미러 매핑도 함께 넣으려면 `--mirror <원본>=<미러>` 를 반복합니다. Xcode 프로젝트는 `--xcode` 를 붙입니다.
+   미러 매핑도 함께 넣으려면 `--mirror <원본>=<미러>` 를 반복합니다. Xcode 프로젝트는 `--xcode` 를 붙이고, **`--path` 를 설정하려는 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 지정합니다.** 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 의도와 다른 산출물을 설정할 수 있습니다(뒤의 `doctor` 와 `resolve-test` 는 디렉터리의 모든 산출물을 봅니다).
 4. **적용합니다.** `--dry-run` 을 뺍니다.
 5. **프로젝트의 설정과 연결을 진단합니다.** `--token-env` 를 쓸 때는 토큰을 보낼 호스트를 `--token-host` 로 반드시 지정합니다. 호스트와 포트가 모두 일치하는 레지스트리에만 토큰을 싣습니다.
    ```bash
@@ -86,6 +86,8 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - URL 이 Swift 저장소의 API 경로가 아닙니다(Artifactory 의 UI 주소를 넣은 경우).
 - 종료 코드 2 를 «토큰이 통했다»로 읽습니다 → 위 2번의 뜻대로 보고합니다.
 - `login` 단계를 빼서 `doctor --check-connection` 은 통과하는데 해석이 401 로 실패합니다.
+- **macOS 에서 `login` 을 했는데도 해석이 401 로 실패합니다.** SwiftPM 은 netrc 보다 Keychain 을 우선할 수 있고, `login` 은 netrc 만 고칩니다. JFrog 호스트의 예전 Keychain 항목이 남아 있으면 SwiftPM 이 그 값을 계속 씁니다(`login` 이 이 점을 안내로 출력합니다). `login` 을 반복해도 풀리지 않습니다 — 사용자가 Keychain 의 그 호스트 항목을 갱신하거나 지우거나, SwiftPM 이 netrc 를 쓰도록 구성해야 합니다. Keychain 을 에이전트가 직접 고치지 않습니다.
+- 해석이 **403** 으로 실패합니다: 토큰은 받아들여졌지만 그 저장소를 읽을 권한이 없습니다 → JFrog 에서 저장소 읽기 권한을 확인합니다(다시 로그인해도 달라지지 않습니다).
 
 ## How to report (보고 방법)
 
