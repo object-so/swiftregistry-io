@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -55,12 +55,19 @@ test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어�
 
 test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내보내지 않는다", async () => {
   const input = { scope: "mona", name: "LinkedList", version: "1.1.0" };
+  const kelvin = await call({ "package-info": packageInfo(respond(200, { id: "\u212A.LinkedList", version: "1.1.0", resources: [], metadata: {} }), environment) }, "package-info", { ...input, scope: "K" });
+  assert.equal(kelvin.failed, true);
   for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.Other", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.LinkedList", version: "2.0.0", resources: [], metadata: {} }, { version: "1.1.0", resources: [], metadata: {} },
     // 자원 목록이 없거나 모양이 다른 응답도 «자원이 없는 릴리스»로 내보내지 않는다.
     { id: "mona.LinkedList", version: "1.1.0", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: "none", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive" }], metadata: {} },
     { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: "yes" }], metadata: {} }, null, "text",
     // 빈 서명 객체를 «서명됨»으로 읽지 않는다.
-    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: {} }], metadata: {} }]) {
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: {} }], metadata: {} },
+    // 형식이 다르거나 base64 가 아닌 서명도 마찬가지다.
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: { signatureBase64Encoded: "AAAA", signatureFormat: "unknown" } }], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: { signatureBase64Encoded: "not-base64", signatureFormat: "cms-1.0.0" } }], metadata: {} },
+    // 켈빈 기호(U+212A)는 소문자로 접으면 k 가 된다 — 다른 식별자다.
+    { id: "\u212A.LinkedList", version: "1.1.0", resources: [], metadata: {} }]) {
     assert.equal((await call({ "package-info": packageInfo(respond(200, body), environment) }, "package-info", input)).failed, true, JSON.stringify(body));
   }
 });
@@ -118,10 +125,10 @@ test("import-request 는 아직 지원하지 않는다고 알리고 대시보드
 
 test("analyze-graph 는 임시 프로젝트와 임시 HOME 에서 CLI 를 부르고 경로를 내보내지 않는다", async () => {
   const finding = { location: "SwiftPM", severity: "오류", package: "apple.swift-nio", summary: "양쪽으로 선언되었습니다.", recommendation: "하나로 통일하세요." };
-  const seen: { args?: string[]; home?: string; registries?: string } = {};
+  const seen: { args?: string[]; home?: string; registries?: string; empty?: boolean } = {};
   const respondCLI = (code: number, body: (directory: string) => unknown) => async (args: string[], home?: string): Promise<CLIResult> => {
     const directory = args[args.indexOf("--path") + 1]!;
-    Object.assign(seen, { args, home });
+    Object.assign(seen, { args, home, empty: home !== undefined && readdirSync(home).length === 0 });
     assert.ok(existsSync(join(directory, "Package.swift")) && existsSync(join(directory, "Package.resolved")));
     const registries = join(directory, ".swiftpm", "configuration", "registries.json");
     seen.registries = existsSync(registries) ? readFileSync(registries, "utf8") : undefined;
@@ -134,8 +141,8 @@ test("analyze-graph 는 임시 프로젝트와 임시 HOME 에서 CLI 를 부르
     findings: [{ severity: "오류", package: "apple.swift-nio", summary: finding.summary, recommendation: finding.recommendation }],
     notices: ["[정보] registries.json이 없습니다(로컬 <project>/x)"] });
   assert.deepEqual(seen.args?.slice(0, 3), ["analyze", "--json", "--path"]);
-  // 사용자 수준 설정이 섞이지 않게 HOME 을 임시 프로젝트로 돌린다.
-  assert.equal(seen.home, seen.args?.[3]);
+  // 사용자 수준 설정이 섞이지 않게 HOME 을 프로젝트와 다른 빈 디렉터리로 돌린다.
+  assert.ok(seen.home !== undefined && seen.home !== seen.args?.[3] && seen.empty === true);
   assert.equal(seen.registries, input.registries);
   assert.equal(existsSync(seen.home!), false);
   // 문서의 passed 와 종료 코드가 어긋나면 통과로 내보내지 않는다.
@@ -167,7 +174,7 @@ test("signing-doctor 는 받은 PEM 과 신뢰 루트만으로 CLI 를 부른다
     Object.assign(seen, { args, contents: files.map((file) => readFileSync(file, "utf8")) });
     assert.ok(existsSync(args[args.indexOf("--trust-directory") + 1]!) && home !== undefined);
     const certificates = Array.from({ length: count }, (_, index) => ({ file: files[index], subject: "CN=Signer", decision: "untrustedRoot", diagnostic: { severity: "오류", title: "신뢰 루트로 이어지지 않습니다" } }));
-    return { code, stdout: JSON.stringify({ certificates, notice: `폐기·차단 상태는 레지스트리에서만 확인할 수 있습니다. 신뢰 루트는 ${home}/trust 의 0개를 썼습니다.` }), stderr: "" };
+    return { code, stdout: JSON.stringify({ certificates, notice: `폐기·차단 상태는 레지스트리에서만 확인할 수 있습니다. 신뢰 루트는 ${args[args.indexOf("--trust-directory") + 1]} 의 0개를 썼습니다.` }), stderr: "" };
   };
   const input = { certificates: ["LEAF"], intermediates: ["MID"], trustRoots: ["ROOT"] };
   const result = await call({ "signing-doctor": signingDoctor(respondCLI(1, 1)) }, "signing-doctor", input);
@@ -181,8 +188,13 @@ test("signing-doctor 는 받은 PEM 과 신뢰 루트만으로 CLI 를 부른다
   assert.ok(args.includes("--trust-directory"));
   // 인증서마다 결과가 하나씩 없으면 통과로 내보내지 않는다.
   assert.equal((await call({ "signing-doctor": signingDoctor(respondCLI(0, 0)) }, "signing-doctor", input)).failed, true);
+  // 거절된 인증서가 있는데 종료 코드가 0 이거나, 모두 정상인데 0 이 아니면 내보내지 않는다.
+  assert.equal((await call({ "signing-doctor": signingDoctor(respondCLI(0, 1)) }, "signing-doctor", input)).failed, true);
+  const healthy = (code: number) => async (): Promise<CLIResult> => ({ code, stdout: '{"certificates":[{"decision":"valid","diagnostic":{"severity":"OK","title":"t"}}],"notice":"n"}', stderr: "" });
+  assert.equal((await call({ "signing-doctor": signingDoctor(healthy(1)) }, "signing-doctor", input)).failed, true);
+  assert.equal((await call({ "signing-doctor": signingDoctor(healthy(0)) }, "signing-doctor", input)).failed, false);
   // 판정이나 안내가 빠진 보고서는 실패로 돌려준다.
-  for (const stdout of ['{"certificates":[{"subject":"CN=Signer"}],"notice":"n"}', '{"certificates":[{"decision":"trusted","diagnostic":{"severity":"정보","title":"t"}}]}']) {
+  for (const stdout of ['{"certificates":[{"subject":"CN=Signer"}],"notice":"n"}', '{"certificates":[{"decision":"valid","diagnostic":{"severity":"OK","title":"t"}}]}']) {
     const partial = async (): Promise<CLIResult> => ({ code: 0, stdout, stderr: "" });
     assert.equal((await call({ "signing-doctor": signingDoctor(partial) }, "signing-doctor", input)).failed, true, stdout);
   }

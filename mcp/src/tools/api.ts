@@ -18,7 +18,9 @@ const requestable = (version: string) => {
   return core !== null && core.slice(1, 4).every((part) => BigInt(part!) <= INT_MAX);
 };
 const TIMEOUT_MS = 30_000;
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+// ASCII 글자만 접는다. `toLowerCase()` 는 켈빈 기호(U+212A) 같은 글자를 `k` 로 접어, 다른 식별자를 같다고 보게 된다.
+const fold = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+const same = (a: string, b: string) => fold(a) === fold(b);
 // 레지스트리는 빌드 메타데이터(`+…`)로 릴리스를 구분하지 않는다 — `1.0.0+ios` 를 물으면 `1.0.0` 이 온다.
 const withoutBuild = (version: string) => version.split("+")[0];
 

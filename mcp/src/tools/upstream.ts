@@ -52,11 +52,14 @@ export const releaseMetadata = shape<{
         type: "object",
         required: ["name", "type", "checksum"],
         properties: { name: text, type: text, checksum: text, 
-          // 서명 정보는 두 필드가 다 있어야 한다 — 빈 객체를 «서명됨»으로 읽지 않는다.
+          // 서명 정보는 계약대로여야 한다(base64 서명과 `cms-1.0.0` 형식) — 빈 객체나 모르는 형식을 «서명됨»으로 읽지 않는다.
           signing: {
             type: ["object", "null"],
             required: ["signatureBase64Encoded", "signatureFormat"],
-            properties: { signatureBase64Encoded: text, signatureFormat: text },
+            properties: {
+              signatureBase64Encoded: { type: "string", pattern: "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", minLength: 4 },
+              signatureFormat: { const: "cms-1.0.0" },
+            },
           },
         },
       },
@@ -111,7 +114,7 @@ export const signingReport = shape<{ certificates: CertificateReport[]; notice: 
         required: ["decision", "diagnostic"],
         properties: {
           ...Object.fromEntries(CERTIFICATE_FIELDS.map((field) => [field, text])),
-          diagnostic: { type: "object", required: ["severity", "title"], properties: { severity: text, title: text, detail: text } },
+          diagnostic: { type: "object", required: ["severity", "title"], properties: { severity, title: text, detail: text } },
         },
       },
     },

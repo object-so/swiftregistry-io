@@ -117,35 +117,42 @@ export const noGithubCheck =
 
 const PACKAGE_STUB = '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "check")\n';
 
-/** 임시 디렉터리에서 일하고 끝나면 지운다. 결과와 오류 문구에서 그 경로를 `<project>` 로 바꾼다(내부 경로를 내보내지 않는다). */
-async function inTemporaryProject<T>(work: (directory: string, scrub: (text: string) => string) => Promise<T>): Promise<T> {
-  const directory = await mkdtemp(join(tmpdir(), "swiftregistry-mcp-"));
-  const real = await realpath(directory).catch(() => directory);
-  const scrub = (text: string) => text.split(real).join("<project>").split(directory).join("<project>");
+/**
+ * 임시 디렉터리에 `project`(받은 내용을 두는 곳)와 `home`(CLI 의 HOME 으로 쓰는 빈 디렉터리)을 만들어 일하고, 끝나면 지운다.
+ * 둘을 따로 두는 이유: HOME 이 프로젝트와 같으면 CLI 가 프로젝트의 설정을 사용자 수준 설정으로 한 번 더 읽는다.
+ * 결과와 오류 문구에서는 그 경로를 `<project>`·`<home>` 으로 바꾼다(내부 경로를 내보내지 않는다).
+ */
+async function inTemporaryProject<T>(work: (project: string, home: string, scrub: (text: string) => string) => Promise<T>): Promise<T> {
+  const base = await mkdtemp(join(tmpdir(), "swiftregistry-mcp-"));
+  const real = await realpath(base).catch(() => base);
+  const scrub = (text: string) =>
+    [real, base].reduce((result, root) => result.split(join(root, "project")).join("<project>").split(join(root, "home")).join("<home>").split(root).join("<project>"), text);
   try {
-    return await work(directory, scrub);
+    await mkdir(join(base, "project"));
+    await mkdir(join(base, "home"));
+    return await work(join(base, "project"), join(base, "home"), scrub);
   } catch (error) {
     throw new Error(scrub(error instanceof Error ? error.message : String(error)));
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await rm(base, { recursive: true, force: true });
   }
 }
 
 /**
  * `swiftregistry analyze --json`. 받은 `Package.resolved`(와 `registries.json`)를 임시 프로젝트에 두고 분석한다.
- * HOME 도 그 디렉터리로 돌린다 — CLI 는 사용자 수준 registries.json 을 병합하는데, 도구의 답이 그것에 좌우되면 안 된다.
+ * HOME 은 따로 만든 빈 디렉터리로 돌린다 — CLI 는 사용자 수준 registries.json 을 병합하는데, 도구의 답이 그것에 좌우되면 안 된다.
  */
 export const analyzeGraph =
   (run: CLIRunner = runCLI): ToolHandler =>
   async (input) =>
-    inTemporaryProject(async (directory, scrub) => {
+    inTemporaryProject(async (directory, home, scrub) => {
       await writeFile(join(directory, "Package.swift"), PACKAGE_STUB);
       await writeFile(join(directory, "Package.resolved"), input.packageResolved as string);
       if (typeof input.registries === "string") {
         await mkdir(join(directory, ".swiftpm", "configuration"), { recursive: true });
         await writeFile(join(directory, ".swiftpm", "configuration", "registries.json"), input.registries);
       }
-      const result = await run(["analyze", "--json", "--path", directory], directory);
+      const result = await run(["analyze", "--json", "--path", directory], home);
       const report = analyzeReport(parse(result), INCONSISTENT);
       // CLI 는 오류 등급 항목(충돌)이 있으면 `passed` 를 거짓으로 하고 0 이 아닌 코드로 끝난다. 셋이 서로 어긋나면
       // 통과로 내보내지 않는다.
@@ -166,7 +173,7 @@ export const analyzeGraph =
 export const signingDoctor =
   (run: CLIRunner = runCLI): ToolHandler =>
   async (input) =>
-    inTemporaryProject(async (directory, scrub) => {
+    inTemporaryProject(async (directory, home, scrub) => {
       const save = async (kind: string, values: unknown) =>
         Promise.all(
           ((values as string[] | undefined) ?? []).map(async (pem, index) => {
@@ -182,11 +189,13 @@ export const signingDoctor =
       const result = await run(
         ["signing", "doctor", "--json", ...certificates, ...intermediates.flatMap((path) => ["--intermediate", path]),
           ...trustRoots.flatMap((path) => ["--trust-root", path]), "--trust-directory", join(directory, "trust")],
-        directory,
+        home,
       );
       const report = signingReport(parse(result), INCONSISTENT);
       // 인증서마다 결과가 하나씩 있어야 한다. `file` 은 임시 경로라 옮기지 않는다.
-      if (report.certificates.length !== certificates.length) throw new Error(INCONSISTENT);
+      // CLI 는 거절된 인증서(오류 등급)가 하나라도 있으면 0 이 아닌 코드로 끝난다 — 종료 코드와 어긋나면 내보내지 않는다.
+      const rejected = report.certificates.some((certificate) => certificate.diagnostic.severity === ERROR);
+      if (report.certificates.length !== certificates.length || rejected !== (result.code !== 0)) throw new Error(INCONSISTENT);
       return {
         certificates: report.certificates.map((certificate) => ({
           ...pick(certificate, certificateFields),
