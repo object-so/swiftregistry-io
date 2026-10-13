@@ -52,13 +52,15 @@ pnpm test
 pnpm dev          # 소스를 지켜보며 다시 컴파일만 한다(서버를 띄우지 않는다)
 ```
 
-MCP 클라이언트(에이전트)에는 빌드한 진입점을 **직접** 연결합니다.
+MCP 클라이언트(에이전트)에는 빌드한 진입점을 **직접** 연결합니다. `mcp/` 안에서는 다음과 같이 띄웁니다.
 
 ```bash
-node mcp/dist/src/index.js
+node dist/src/index.js
 ```
 
-stdout 은 MCP 프로토콜 전용입니다. `pnpm start` 는 같은 파일을 실행하지만 pnpm 이 stdout 에 스크립트 안내를 먼저 찍으므로, 클라이언트 설정에는 위의 `node` 명령을 쓰십시오(손으로 띄워 볼 때는 `pnpm --silent start`).
+클라이언트 설정에는 작업 디렉터리에 기대지 않도록 **절대 경로**를 적으십시오(`node /…/swiftregistry-io/mcp/dist/src/index.js`).
+
+stdout 은 MCP 프로토콜 전용입니다. `pnpm start` 는 같은 파일을 실행하지만 pnpm 이 stdout 에 스크립트 안내를 먼저 찍으므로, 클라이언트 설정에는 `pnpm` 이 아니라 위의 `node` 명령을 쓰십시오(손으로 띄워 볼 때는 `pnpm --silent start`).
 
 런타임에 필요한 주요 환경변수입니다(루트 `.env`에서 로드).
 
