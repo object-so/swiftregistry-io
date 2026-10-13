@@ -624,51 +624,17 @@ case "$cmd" in
 			die "스택 기동에 실패했다. 위 로그를 확인할 것"
 		fi
 
-		# 🔴 Caddyfile 은 bind mount 라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
+		# 🔴 Caddyfile 은 bind mount(디렉터리 — 파일 하나를 마운트하면 교체된 파일이 보이지 않는다.
+		# docker-compose.prod.yml 의 주석 참고)라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
 		# Caddy 는 파일을 감시하지 않는다 — 즉 라우팅·TLS·보안 헤더 수정이 **조용히 누락**된다.
 		# 무중단 reload 로 확실히 반영한다(방금 재생성된 경우엔 같은 설정이라 no-op).
 		#
 		# 🔴 실패를 **삼키지 않는다.** reload 가 새 설정을 거부하면 Caddy 는 옛 설정으로 계속
 		# 돌고 `up --wait` 은 그 상태를 healthy 로 관측한다 — `|| log` 로 넘기면 배포가
 		# "성공"으로 보고되면서 실제로는 의도한 설정이 적용되지 않은 채 서비스된다.
-		#
-		# 🔴 **reload 만으로는 부족하다.** Caddyfile 은 «파일 하나»를 bind mount 하므로 컨테이너는 경로가 아니라
-		# 그 시점의 inode 를 본다. `git checkout` 은 파일을 새로 만들어(inode 가 바뀐다) 컨테이너에는 옛 내용이
-		# 그대로 남고, reload 는 그 옛 내용을 다시 읽고 성공한다 — v0.12.0 배포에서 레지스트리 호스트의 차단
-		# 규칙이 이렇게 빠졌다. 컨테이너가 보는 내용이 저장소의 파일과 다르면 재시작해 다시 마운트한다.
-		#
-		# 비교 대상은 저장소의 기본 경로가 아니라 **이 컨테이너에 실제로 마운트된 원본**이다(`COMPOSE_FILE` 을
-		# 바꿔 다른 Caddyfile 을 마운트한 배포도 맞게 판정한다). 원본을 알 수 없거나 읽을 수 없으면(예: root 만 읽는 파일)
-		# 같은지 확인할 수 없으므로 **같다고 가정하지 않고 재시작한다** — 재시작은 언제나 다시 마운트한다.
-		_caddy_id="$(run_compose ps -q caddy 2>/dev/null | head -n 1)"
-		_caddy_src="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$_caddy_id" 2>/dev/null || true)"
-		_caddy_src_readable=0
-		if [ -n "$_caddy_src" ] && [ -r "$_caddy_src" ]; then _caddy_src_readable=1; fi
-		caddyfile_is_current() {
-			run_compose exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - "$_caddy_src"
-		}
-		if [ "$_caddy_src_readable" = 1 ] && caddyfile_is_current; then
-			log "Caddy 설정 리로드(bind-mount 변경 반영)"
-			run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
-				|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
-		else
-			if [ "$_caddy_src_readable" = 1 ]; then
-				log "Caddy 가 옛 Caddyfile 을 보고 있다(파일이 교체됨) — 컨테이너를 재시작해 다시 마운트한다"
-			else
-				log "Caddyfile 의 마운트 원본을 읽을 수 없어 교체 여부를 확인할 수 없다 — 컨테이너를 재시작해 다시 마운트한다"
-			fi
-			run_compose restart caddy || die "caddy 재시작 실패. \`$0 logs caddy\` 로 원인을 확인할 것"
-			# 재시작한 Caddy 는 새 파일로 기동한다(reload 가 필요 없다). «새 내용을 본다»(원본을 읽을 수 있을 때)와 «healthcheck 가
-			# 통과했다»를 둘 다 기다린다 — 재시작 명령이 돌아온 것은 준비됐다는 뜻이 아니다(위의 `up --wait` 과 같은 이유).
-			_caddy_tries=0
-			until { [ "$_caddy_src_readable" = 0 ] || caddyfile_is_current; } \
-				&& [ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}}' "$_caddy_id" 2>/dev/null || true)" = "healthy" ]; do
-				_caddy_tries=$((_caddy_tries + 1))
-				[ "$_caddy_tries" -lt 45 ] \
-					|| die "재시작한 Caddy 가 90초 안에 새 Caddyfile 로 healthy 가 되지 않았다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
-				sleep 2
-			done
-		fi
+		log "Caddy 설정 리로드(bind-mount 변경 반영)"
+		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
+			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
 
 		# 🔴 안내 문구의 `sudo` 유무는 **어느 env 파일을 썼는지**에 달렸다. root 소유 파일
 		# (`/etc/...`)을 썼다면 다음 명령도 sudo 가 필요하고, 사용자 소유면 붙이면 오히려 깨진다.
