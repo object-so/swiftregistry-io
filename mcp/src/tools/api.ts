@@ -80,14 +80,16 @@ export const packageInfo =
         signal,
       });
       // 본문은 성공일 때만 읽는다. JSON 이 아니면 아래에서 «예상과 다른 응답»이 된다.
-      // 읽지 않는 본문은 닫는다 — 그대로 두면 연결이 기한까지 붙잡혀 있다.
-      if (response.status === 200) body = await readJSON(response);
-      else await response.body?.cancel().catch(() => undefined);
+      body = response.status === 200 ? await readJSON(response) : undefined;
     } catch (error) {
       if (signal.aborted) throw new Error("The registry did not answer in time.");
       if (error instanceof Error && error.message === TOO_LARGE) throw error;
       // 원인(주소·네트워크)의 세부는 넣지 않는다 — 오류 객체에 요청 헤더가 딸려 올 수 있다.
       throw new Error("The registry could not be reached.");
+    } finally {
+      // 어떤 경로로 끝나든 본문을 닫는다(오류 응답, 길이 초과, 읽다 만 경우) — 그대로 두면 연결이 기한까지 붙잡혀 있다.
+      // 다 읽은 본문에는 아무 일도 하지 않는다.
+      await response?.body?.cancel().catch(() => undefined);
     }
     if (response.status === 400) throw new Error("The registry rejected the request as invalid (400). Check the scope, name and version.");
     if (response.status === 401) throw new Error("The registry rejected the token (401). Check that SWIFTREGISTRY_TOKEN is valid and not expired or revoked.");

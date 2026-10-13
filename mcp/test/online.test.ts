@@ -143,13 +143,16 @@ test("package-info 는 상한을 넘는 응답을 다 읽지 않고 끊는다", 
   let pulled = 0;
   // 길이를 알리지 않고 끝없이 보내는 경우와, 길이를 크게 알리는 경우.
   const endless: Fetcher = async () => new Response(new ReadableStream<Uint8Array>({ pull: (controller) => (pulled += 1, controller.enqueue(new Uint8Array(1024 * 1024))) }));
-  const declared: Fetcher = async () => new Response("{}", { headers: { "content-length": String(1024 * 1024 * 1024) } });
+  let cancelled = false;
+  const declared: Fetcher = async () => new Response(new ReadableStream<Uint8Array>({ cancel: () => void (cancelled = true) }), { headers: { "content-length": String(1024 * 1024 * 1024) } });
   for (const huge of [endless, declared]) {
     const result = await call({ "package-info": packageInfo(huge, environment) }, "package-info", input);
     assert.equal(result.failed, true);
     assert.match(result.text, /too large/);
   }
   assert.ok(pulled < 16, `읽은 조각 ${pulled}`);
+  // 길이만 보고 거절한 응답의 본문도 닫는다.
+  assert.equal(cancelled, true);
 });
 
 test("import-request 는 아직 지원하지 않는다고 알리고 대시보드를 안내한다", async () => {
