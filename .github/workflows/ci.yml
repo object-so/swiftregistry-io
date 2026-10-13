@@ -99,6 +99,8 @@ jobs:
               - '.github/workflows/ci.yml'
             mcp:
               - 'mcp/**'
+              # 도구 계약의 정본. 이것만 고치고 mcp/schemas 의 사본을 두면 lint 가 잡아야 한다.
+              - 'contracts/mcp/**'
               - 'pnpm-workspace.yaml'
               - '.npmrc'
               - '.github/workflows/ci.yml'
@@ -393,24 +395,21 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "mcp/package.json 없음 → skip."
           fi
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-        if: steps.detect.outputs.exists == 'true'
-        with:
-          version: 9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.detect.outputs.exists == 'true'
-        with:
-          node-version: 20
-          # 호스팅 러너(리뷰 전 의존성 코드가 도는 곳)에서는 캐시를 쓰지도 남기지도 않는다.
-          cache: ${{ runner.environment != 'github-hosted' && 'pnpm' || '' }}
-          cache-dependency-path: mcp/pnpm-lock.yaml
       - name: Install, lint, build, test
         if: steps.detect.outputs.exists == 'true'
+        # pnpm 은 Node 에 든 corepack 으로 켠다. `pnpm/action-setup` 의 설치기(@pnpm/exe)는 이 slim 이미지에 없는
+        # libatomic 이 필요해 실패한다. corepack 은 **현재 디렉터리**의 package.json 에서 `packageManager` 를 읽으므로
+        # (`--dir` 로는 읽지 않는다) 패키지 디렉터리에서 실행한다. Node 는 컨테이너 이미지의 것을 쓰고, 설치가 몇 초라
+        # 캐시는 두지 않는다.
+        working-directory: mcp
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: |
-          pnpm --dir mcp install --frozen-lockfile --ignore-scripts
-          pnpm --dir mcp run --if-present lint
-          pnpm --dir mcp run build
-          pnpm --dir mcp run --if-present test
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run --if-present lint
+          pnpm run build
+          pnpm run --if-present test
 
   # Dockerfile이 실제로 빌드되는지 검증(push 없음 — 이미지 배포는 별도 정책, §7). 지금까지 CI가
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
