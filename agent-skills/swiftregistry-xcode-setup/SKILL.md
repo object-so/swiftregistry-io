@@ -7,7 +7,7 @@ description: Xcode 워크스페이스·프로젝트나 SwiftPM 패키지를 Swif
 
 Xcode 프로젝트(`*.xcodeproj`, `*.xcworkspace`)와 SwiftPM 패키지(`Package.swift`)가 Swift Registry 에서 의존성을 받도록 설정하는 스킬입니다.
 
-명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry <하위 명령> --help`(예: `swiftregistry mirror check --help`)로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 

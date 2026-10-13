@@ -7,7 +7,7 @@ description: JFrog Artifactory 의 Swift 저장소를 SwiftPM 레지스트리로
 
 기업의 JFrog Artifactory Swift 저장소를 SwiftPM 이 레지스트리로 쓰도록 설정하고 연결을 점검하는 스킬입니다.
 
-명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry <하위 명령> --help`(예: `swiftregistry mirror check --help`)로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 

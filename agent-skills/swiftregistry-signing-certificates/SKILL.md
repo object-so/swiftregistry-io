@@ -7,7 +7,7 @@ description: 패키지 서명 인증서와 SwiftPM 신뢰 루트를 점검합니
 
 패키지 서명에 쓰는 인증서가 올바른지 진단하고, 서명된 패키지를 검증하는 데 필요한 신뢰 루트를 설치하는 스킬입니다.
 
-명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry <하위 명령> --help`(예: `swiftregistry mirror check --help`)로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 

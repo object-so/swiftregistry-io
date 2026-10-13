@@ -7,7 +7,7 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
 
 의존성이 공개 호스트(github.com 등)를 직접 가리키지 않는지 검사하고, 가리키는 것을 레지스트리·내부 미러로 돌리는 스킬입니다. 에어갭 환경이나 공급망 통제가 필요한 조직을 위한 것입니다.
 
-명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry <하위 명령> --help`(예: `swiftregistry mirror check --help`)로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
@@ -48,6 +48,8 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
 3. **위반을 해소합니다. 방법은 2번에서 쓴 정책에 따라 다릅니다.**
 
    **`--deny-public-host` 를 썼다면 매니페스트를 고칩니다.** 미러 매핑으로는 이 정책을 통과시킬 수 없습니다. 미러를 걸어도 SwiftPM 은 `Package.resolved` 에 원래의 공개 URL 을 그대로 기록하고, 이 정책은 그 기록을 위반으로 봅니다. `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꿉니다(절차와 주의점은 `swiftregistry-registry-migration` 의 «방법 B»).
+
+   위반이 **`Package.swift` 가 없는 Xcode 프로젝트의 그래프**에서 나왔다면 고칠 매니페스트가 없습니다. 그 의존성은 Xcode 프로젝트에 URL 로 등록되어 있으므로, Xcode 에서 그 패키지 참조를 지우고 레지스트리 식별자로 다시 추가해야 합니다. 이 작업을 해 주는 CLI 명령은 없고 에이전트가 프로젝트 파일을 직접 고치지 않습니다 — 사용자에게 Xcode 에서 하도록 안내하고, 쓰는 Xcode 버전이 레지스트리 식별자로 패키지를 추가하는 것을 지원하는지 먼저 확인하게 합니다. 할 수 없으면 **«이 그래프는 이 정책을 통과시킬 방법이 없다»고 그대로 보고합니다**(정책을 `--fail-on-registry-miss` 로 바꿀지는 사용자가 정합니다).
 
    **`--fail-on-registry-miss` 를 썼다면 미러 매핑으로 해소할 수 있습니다. 미러 대상은 레지스트리 식별자(`scope.name`)여야 합니다.** 미러 맵 파일은 `repositoryURL`·`scope`·`name` 만 담을 수 있어, 내부 Git 서버의 URL 로 돌린 미러는 표현하지 못합니다. 그런 미러는 SwiftPM 이 실제로 쓰더라도 이 검사에서는 계속 위반으로 나옵니다. 계획을 먼저 봅니다.
    ```bash

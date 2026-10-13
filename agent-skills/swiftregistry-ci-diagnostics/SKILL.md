@@ -7,7 +7,7 @@ description: CI 에서 Swift Registry 를 쓰도록 설정 파일을 만들고, 
 
 CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 레지스트리에서 의존성을 받도록 설정하고, 그 과정의 실패를 진단하는 스킬입니다.
 
-명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry <하위 명령> --help`(예: `swiftregistry mirror check --help`)로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
@@ -34,7 +34,9 @@ CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 
    - `--platform`: `gitHubActions`, `ghes`, `jenkins`, `gitLabCI`, `bitrise`, `fastlane`, `xcodeCloud`.
    - `--auth token|netrc`(기본 `token`).
    - `--package-path <상대 경로>`: 패키지가 저장소 루트가 아닐 때(Xcode Cloud 는 쓰지 않습니다).
-   - **Xcode Cloud 를 뺀 플랫폼의 스니펫은 `Package.swift` 가 있는 저장소를 전제로 합니다.** 스니펫이 `swift package resolve` 로 해석하기 때문입니다. `Package.swift` 없이 Xcode 프로젝트만 있는 저장소에서는 그 단계가 실패합니다. 이 경우 스니펫의 레지스트리 설정·인증 단계는 그대로 쓰고, 해석 단계를 `xcodebuild -resolvePackageDependencies`(`-project` 또는 `-workspace` 지정)로 바꿔 손으로 합칩니다.
+   - **Xcode Cloud 를 뺀 플랫폼의 스니펫은 `Package.swift` 가 있는 저장소를 전제로 합니다.** 스니펫이 `swift package resolve` 로 해석하기 때문입니다. `Package.swift` 없이 Xcode 프로젝트만 있는 저장소에서는 그 단계가 실패합니다. 이 경우 스니펫에서 **인증 단계만** 가져오고, 두 가지를 바꿔 손으로 합칩니다.
+     - **레지스트리 설정**: 스니펫의 설정 단계는 패키지 위치에 설정을 쓰는데, Xcode 는 그 위치를 읽지 않고 워크스페이스·프로젝트 산출물 안의 공유 설정을 읽습니다. 그대로 두면 `xcodebuild` 가 레지스트리 설정을 보지 못합니다. 개발자 컴퓨터에서 `swiftregistry setup xcode --path <산출물> --url … --scope …` 로 만든 산출물 안의 `registries.json` 을 **저장소에 커밋**해 두는 것이 가장 간단합니다(이 파일에는 토큰이 없습니다). 커밋하지 않으려면 CI 에서 같은 명령을 실행합니다.
+     - **해석**: `swift package resolve` 대신 `xcodebuild -resolvePackageDependencies`(`-project` 또는 `-workspace` 지정)를 씁니다.
    - `--xcode-project-path <상대 경로>`: Xcode Cloud 에서 프로젝트·워크스페이스의 디렉터리.
    - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다. **`xcodeCloud` 에서는 쓸 수 없습니다** — 함께 주면 명령이 스니펫을 만들지 않고 실패합니다.
    - `--signing-certificate` 와 `--signing-key`: 게시용 서명(둘을 함께).

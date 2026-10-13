@@ -7,7 +7,7 @@ description: Git URL 로 선언된 Swift 의존성을 Swift Registry 로 옮깁�
 
 `.package(url:)` 로 Git 에서 받던 의존성을 레지스트리에서 받도록 옮기는 스킬입니다. 방법은 둘입니다. 매니페스트를 그대로 두고 **미러 매핑**으로 원격을 레지스트리로 돌리거나, 매니페스트를 `.package(id:)` 로 **고쳐 씁니다**.
 
-명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry help <하위 명령>` 으로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry <하위 명령> --help`(예: `swiftregistry mirror check --help`)로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
