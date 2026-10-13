@@ -43,6 +43,9 @@ swiftregistry ci generate --platform gitHubActions --registry-url https://regist
 
 # 저장소 루트에 파일을 씁니다. 이미 있는 파일은 --force 없이는 덮어쓰지 않습니다.
 swiftregistry ci generate --platform gitLabCI --auth netrc --registry-url https://registry.example.com -o .
+
+# 파일 이름·형식·본문·주의 사항을 JSON 한 문서로 받습니다(API 의 응답과 같은 형태. 다른 도구가 읽을 때).
+swiftregistry ci generate --platform jenkins --registry-url https://registry.example.com --json
 ```
 
 입력은 다음과 같습니다.
