@@ -23,8 +23,14 @@ export function registryURL(raw: string): URL {
   return url;
 }
 
-/** SwiftPM 이 `authentication` 을 찾는 키: 소문자 호스트 + (URL 에 적힌) 포트. */
-const authenticationKey = (url: URL) => (url.port === "" ? url.hostname.toLowerCase() : `${url.hostname.toLowerCase()}:${url.port}`);
+/**
+ * SwiftPM 이 `authentication` 을 찾는 키: 소문자 호스트 + **URL 에 적힌** 포트(Core 의 `authKey` 와 같다).
+ * 포트는 원문에서 읽는다 — `URL` 은 `:443` 처럼 기본 포트를 적은 것을 지워 버리는데, SwiftPM 은 적힌 포트를 키에 넣는다.
+ */
+function authenticationKey(raw: string, url: URL): string {
+  const port = /^https:\/\/[^/]*?:(\d+)(?:\/|$)/i.exec(raw)?.[1];
+  return port === undefined ? url.hostname.toLowerCase() : `${url.hostname.toLowerCase()}:${Number(port)}`;
+}
 
 /** 키를 정렬해 2칸 들여쓰기로 직렬화한다 — CLI 가 쓰는 파일과 같은 모양(끝에 개행 없음). */
 function serialize(value: unknown): string {
@@ -51,7 +57,7 @@ export const generateRegistries: ToolHandler = async (input) => {
   return generated(
     "registries.json",
     serialize({
-      authentication: input.declareTokenAuthentication === false ? {} : { [authenticationKey(url)]: { type: "token" } },
+      authentication: input.declareTokenAuthentication === false ? {} : { [authenticationKey(raw, url)]: { type: "token" } },
       registries: Object.fromEntries(keys.map((key) => [key, { url: raw }])),
       version: 1,
     }),
@@ -106,7 +112,6 @@ export const setupInstructions: ToolHandler = async (input) => {
   if (scope !== undefined && !SCOPE.test(scope)) throw new Error("The scope is not valid.");
   const xcode = input.projectKind !== "swiftPackage";
   const scopeFlag = scope === undefined ? "" : ` --scope ${scope}`;
-  const netrc = input.authMode === "netrc";
   return {
     steps: [
       {
@@ -118,10 +123,10 @@ export const setupInstructions: ToolHandler = async (input) => {
       },
       {
         title: "Authenticate",
-        detail: netrc
-          ? "Add a line for the registry host to ~/.netrc (machine <host> login token password <token>) and keep the file readable only by you. The token itself is never part of these instructions."
-          : "Reads the token from standard input, stores it in ~/.netrc (mode 0600) and declares token authentication for the registry host. Provide the token from your secret store; do not put it on the command line.",
-        commands: netrc ? ["chmod 600 ~/.netrc"] : [`swiftregistry login --registry ${raw} --token-stdin`],
+        // `--token-stdin` 을 붙이지 않는다: 붙이면 EOF 까지 읽느라 멈춘 것처럼 보이고 입력한 토큰이 화면에 남는다.
+        detail:
+          "Prompts for the token without echoing it, stores it in ~/.netrc (mode 0600) and declares token authentication for the registry host in the user-level registries.json. In CI or scripts, pipe the token from your secret store and add --token-stdin instead (or set SWIFTREGISTRY_TOKEN). Never put the token on the command line.",
+        commands: [`swiftregistry login --registry ${raw}`],
       },
       {
         title: "Verify",
