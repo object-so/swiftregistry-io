@@ -52,7 +52,11 @@ export const packageInfo =
     const body = (await response.json()) as Record<string, any>;
     if (version === undefined) {
       const releases = body.releases;
-      if (releases === null || typeof releases !== "object") throw new Error("The registry returned an unexpected response.");
+      // 버전을 키로 하는 객체여야 한다. 배열도 `object` 라서 따로 거르고(아니면 `"0"` 이 버전으로 나간다), 키가 버전이
+      // 아니면 지어낸 버전을 돌려주게 되므로 실패로 돌려준다.
+      if (releases === null || typeof releases !== "object" || Array.isArray(releases) || !Object.keys(releases).every((key) => VERSION.test(key))) {
+        throw new Error("The registry returned an unexpected response.");
+      }
       // 회수된(yanked) 릴리스는 목록에 남되 `problem` 을 단다 — 받을 수 있는 버전만 돌려준다.
       return { scope, name, versions: Object.keys(releases).filter((key) => releases[key]?.problem === undefined) };
     }

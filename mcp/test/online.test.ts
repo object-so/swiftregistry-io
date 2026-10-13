@@ -46,6 +46,13 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
   assert.equal(seen.url, "https://registry.example.com/mona/LinkedList/1.1.0%2Bios");
 });
 
+test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어내지 않는다", async () => {
+  for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }]) {
+    const result = await call({ "package-info": packageInfo(respond(200, { releases }), environment) }, "package-info", { scope: "mona", name: "LinkedList" });
+    assert.equal(result.failed, true, JSON.stringify(releases));
+  }
+});
+
 test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내보내지 않는다", async () => {
   const input = { scope: "mona", name: "LinkedList", version: "1.1.0" };
   for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [] }, { id: "mona.Other", version: "1.1.0", resources: [] }, { id: "mona.LinkedList", version: "2.0.0", resources: [] }, { version: "1.1.0" },
