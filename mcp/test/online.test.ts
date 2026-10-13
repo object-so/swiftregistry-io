@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { ToolName } from "../src/contracts.js";
+import { createServer, type ToolHandler } from "../src/server.js";
+import { importRequest, packageInfo, type Fetcher } from "../src/tools/api.js";
+import { analyzeGraph, signingDoctor, type CLIResult } from "../src/tools/cli.js";
+
+async function call(handlers: Partial<Record<ToolName, ToolHandler>>, name: ToolName, input: Record<string, unknown>) {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createServer(handlers).connect(serverSide);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(clientSide);
+  const result = await client.callTool({ name, arguments: input });
+  return { failed: result.isError === true, output: result.structuredContent as Record<string, any> | undefined, text: JSON.stringify(result.content) };
+}
+
+const environment = { REGISTRY_BASE_URL: "https://registry.example.com/", SWIFTREGISTRY_TOKEN: "s3cret-token" };
+const respond = (status: number, body: unknown, seen?: { url?: string; headers?: Record<string, string>; redirect?: string }): Fetcher =>
+  async (url, init) => {
+    if (seen) Object.assign(seen, { url, headers: init.headers, redirect: init.redirect });
+    return { status, json: async () => body };
+  };
+
+test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰을 헤더로만 보낸다", async () => {
+  const seen: { url?: string; headers?: Record<string, string>; redirect?: string } = {};
+  const list = await call({ "package-info": packageInfo(respond(200, { releases: { "1.1.0": { url: "x" }, "1.0.0": { url: "y", problem: { status: 410 } } } }, seen), environment) },
+    "package-info", { scope: "mona", name: "LinkedList" });
+  // 회수된 릴리스(problem)는 받을 수 없으므로 뺀다.
+  assert.deepEqual(list.output, { scope: "mona", name: "LinkedList", versions: ["1.1.0"] });
+  assert.equal(seen.url, "https://registry.example.com/mona/LinkedList");
+  assert.equal(seen.headers?.Authorization, "Bearer s3cret-token");
+  assert.equal(seen.headers?.Accept, "application/vnd.swift.registry.v1+json");
+  // 리다이렉트를 따라가지 않는다 — 토큰이 다른 호스트로 가지 않게.
+  assert.equal(seen.redirect, "error");
+  assert.ok(!list.text.includes("s3cret-token"));
+
+  const metadata = { id: "mona.linkedlist", version: "1.1.0", publishedAt: "2026-01-01T00:00:00Z", metadata: {},
+    resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signing: { signatureFormat: "cms-1.0.0" } }] };
+  const detail = await call({ "package-info": packageInfo(respond(200, metadata, seen), environment) }, "package-info", { scope: "mona", name: "LinkedList", version: "1.1.0+ios" });
+  assert.deepEqual(detail.output, { scope: "mona", name: "LinkedList",
+    release: { version: "1.1.0", publishedAt: "2026-01-01T00:00:00Z", resources: [{ name: "source-archive", type: "application/zip", checksum: "a".repeat(64), signed: true }] } });
+  assert.equal(seen.url, "https://registry.example.com/mona/LinkedList/1.1.0%2Bios");
+});
+
+test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내보내지 않는다", async () => {
+  const input = { scope: "mona", name: "LinkedList", version: "1.1.0" };
+  for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [] }, { id: "mona.Other", version: "1.1.0", resources: [] }, { id: "mona.LinkedList", version: "2.0.0", resources: [] }, { version: "1.1.0" }]) {
+    assert.equal((await call({ "package-info": packageInfo(respond(200, body), environment) }, "package-info", input)).failed, true, JSON.stringify(body));
+  }
+});
+
+test("package-info 는 토큰·주소가 없거나 거절되면 무엇을 고칠지 알리고 토큰을 드러내지 않는다", async () => {
+  const input = { scope: "mona", name: "LinkedList" };
+  const ok = respond(200, { releases: {} });
+  const missingToken = await call({ "package-info": packageInfo(ok, { REGISTRY_BASE_URL: environment.REGISTRY_BASE_URL }) }, "package-info", input);
+  assert.match(missingToken.text, /SWIFTREGISTRY_TOKEN is not set/);
+  assert.match((await call({ "package-info": packageInfo(ok, { SWIFTREGISTRY_TOKEN: "t" }) }, "package-info", input)).text, /REGISTRY_BASE_URL is not set/);
+  assert.equal((await call({ "package-info": packageInfo(ok, { ...environment, REGISTRY_BASE_URL: "http://registry.example.com" }) }, "package-info", input)).failed, true);
+  for (const [status, pattern] of [[401, /rejected the token/], [403, /not allowed to read/], [404, /not found/], [500, /status 500/]] as const) {
+    const result = await call({ "package-info": packageInfo(respond(status, {}), environment) }, "package-info", input);
+    assert.equal(result.failed, true);
+    assert.match(result.text, pattern);
+    assert.ok(!result.text.includes("s3cret-token"));
+  }
+  const unreachable: Fetcher = async () => {
+    throw new Error("connect ECONNREFUSED with Authorization: Bearer s3cret-token");
+  };
+  const down = await call({ "package-info": packageInfo(unreachable, environment) }, "package-info", input);
+  assert.match(down.text, /could not be reached/);
+  assert.ok(!down.text.includes("s3cret-token"));
+  // 경로를 바꿀 수 있는 값은 요청을 보내기 전에 거부한다.
+  let requested = false;
+  const spy: Fetcher = async () => ((requested = true), { status: 200, json: async () => ({}) });
+  for (const bad of [{ scope: "..", name: "x" }, { scope: "mona", name: "a/b" }, { scope: "mona", name: "x", version: "1.0.0/../../admin" }]) {
+    assert.equal((await call({ "package-info": packageInfo(spy, environment) }, "package-info", bad)).failed, true);
+  }
+  assert.equal(requested, false);
+});
+
+test("import-request 는 아직 지원하지 않는다고 알리고 대시보드를 안내한다", async () => {
+  const result = await call({ "import-request": importRequest }, "import-request",
+    { organizationID: "11111111-1111-1111-1111-111111111111", name: "nio", kind: "git", upstreamURL: "https://github.com/apple/swift-nio" });
+  assert.equal(result.failed, true);
+  assert.match(result.text, /not supported yet.*dashboard/);
+});
+
+test("analyze-graph 는 임시 프로젝트와 임시 HOME 에서 CLI 를 부르고 경로를 내보내지 않는다", async () => {
+  const finding = { location: "SwiftPM", severity: "오류", package: "apple.swift-nio", summary: "양쪽으로 선언되었습니다.", recommendation: "하나로 통일하세요." };
+  const seen: { args?: string[]; home?: string; registries?: string } = {};
+  const respondCLI = (code: number, body: (directory: string) => unknown) => async (args: string[], home?: string): Promise<CLIResult> => {
+    const directory = args[args.indexOf("--path") + 1]!;
+    Object.assign(seen, { args, home });
+    assert.ok(existsSync(join(directory, "Package.swift")) && existsSync(join(directory, "Package.resolved")));
+    const registries = join(directory, ".swiftpm", "configuration", "registries.json");
+    seen.registries = existsSync(registries) ? readFileSync(registries, "utf8") : undefined;
+    return { code, stdout: JSON.stringify(body(directory)), stderr: "" };
+  };
+  const input = { packageResolved: '{"pins":[],"version":2}', registries: '{"registries":{},"version":1}' };
+  const result = await call({ "analyze-graph": analyzeGraph(respondCLI(1, (directory) => ({ passed: false, pinCount: 2, findings: [finding], notices: [`[정보] registries.json이 없습니다(로컬 ${directory}/x)`] }))) },
+    "analyze-graph", input);
+  assert.deepEqual(result.output, { passed: false, pinCount: 2,
+    findings: [{ severity: "오류", package: "apple.swift-nio", summary: finding.summary, recommendation: finding.recommendation }],
+    notices: ["[정보] registries.json이 없습니다(로컬 <project>/x)"] });
+  assert.deepEqual(seen.args?.slice(0, 3), ["analyze", "--json", "--path"]);
+  // 사용자 수준 설정이 섞이지 않게 HOME 을 임시 프로젝트로 돌린다.
+  assert.equal(seen.home, seen.args?.[3]);
+  assert.equal(seen.registries, input.registries);
+  assert.equal(existsSync(seen.home!), false);
+  // 문서의 passed 와 종료 코드가 어긋나면 통과로 내보내지 않는다.
+  for (const [code, passed] of [[0, false], [1, true]] as const) {
+    assert.equal((await call({ "analyze-graph": analyzeGraph(respondCLI(code, () => ({ passed, pinCount: 0, findings: [], notices: [] }))) }, "analyze-graph", input)).failed, true);
+  }
+  const broken = async (args: string[]): Promise<CLIResult> => ({ code: 1, stdout: "", stderr: `Package.resolved를 파싱하지 못했습니다(${args[3]}/Package.resolved)\n` });
+  const unreadable = await call({ "analyze-graph": analyzeGraph(broken) }, "analyze-graph", input);
+  assert.equal(unreadable.failed, true);
+  assert.ok(unreadable.text.includes("<project>/Package.resolved") && !unreadable.text.includes("swiftregistry-mcp-"));
+});
+
+test("signing-doctor 는 받은 PEM 과 신뢰 루트만으로 CLI 를 부른다", async () => {
+  const seen: { args?: string[]; contents?: string[] } = {};
+  const respondCLI = (code: number, count: number) => async (args: string[], home?: string): Promise<CLIResult> => {
+    const files = args.filter((arg) => arg.endsWith(".pem"));
+    Object.assign(seen, { args, contents: files.map((file) => readFileSync(file, "utf8")) });
+    assert.ok(existsSync(args[args.indexOf("--trust-directory") + 1]!) && home !== undefined);
+    const certificates = Array.from({ length: count }, (_, index) => ({ file: files[index], subject: "CN=Signer", decision: "untrustedRoot", diagnostic: { severity: "오류", title: "신뢰 루트로 이어지지 않습니다" } }));
+    return { code, stdout: JSON.stringify({ certificates, notice: `폐기·차단 상태는 레지스트리에서만 확인할 수 있습니다. 신뢰 루트는 ${home}/trust 의 0개를 썼습니다.` }), stderr: "" };
+  };
+  const input = { certificates: ["LEAF"], intermediates: ["MID"], trustRoots: ["ROOT"] };
+  const result = await call({ "signing-doctor": signingDoctor(respondCLI(1, 1)) }, "signing-doctor", input);
+  assert.deepEqual(result.output?.certificates, [{ subject: "CN=Signer", decision: "untrustedRoot", diagnostic: { severity: "오류", title: "신뢰 루트로 이어지지 않습니다" } }]);
+  assert.ok(!JSON.stringify(result.output).includes("swiftregistry-mcp-"));
+  assert.deepEqual(seen.contents, ["LEAF", "MID", "ROOT"]);
+  const args = seen.args!;
+  assert.deepEqual(args.slice(0, 3), ["signing", "doctor", "--json"]);
+  assert.ok(args[3]!.endsWith("certificate-0.pem") && args[args.indexOf("--intermediate") + 1]!.endsWith("intermediate-0.pem") && args[args.indexOf("--trust-root") + 1]!.endsWith("trust-root-0.pem"));
+  // 이 컴퓨터에 설치된 신뢰 루트가 섞이지 않게 빈 신뢰 디렉터리를 지정한다.
+  assert.ok(args.includes("--trust-directory"));
+  // 인증서마다 결과가 하나씩 없으면 통과로 내보내지 않는다.
+  assert.equal((await call({ "signing-doctor": signingDoctor(respondCLI(0, 0)) }, "signing-doctor", input)).failed, true);
+});

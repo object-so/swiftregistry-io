@@ -1,7 +1,7 @@
 {
   "name": "signing-doctor",
   "title": "Signing doctor",
-  "description": "Diagnose signing certificates and their chain to the given trust roots: validity period, code-signing usage, chain, and upcoming expiry. Revocation is known only to the registry.",
+  "description": "Diagnose signing certificates and their chain to the given trust roots: validity period, code-signing usage, chain, and upcoming expiry. Only the trust roots passed in are used (trust roots installed on this computer are not consulted). Revocation is known only to the registry. Runs the installed swiftregistry CLI.",
   "mode": "offline",
   "requiresToken": false,
   "inputSchema": {

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolHandler } from "../server.js";
@@ -10,17 +10,19 @@ export interface CLIResult {
   stdout: string;
   stderr: string;
 }
-export type CLIRunner = (args: string[]) => Promise<CLIResult>;
+/** `home` 을 주면 CLI 의 HOME 을 그 디렉터리로 바꾼다 — 사용자 수준 설정(~/.swiftpm)이 결과에 섞이지 않게 한다. */
+export type CLIRunner = (args: string[], home?: string) => Promise<CLIResult>;
 
 /**
  * 설치된 `swiftregistry` CLI 를 부른다. 로직이 크고 보안에 민감한 도구는 다시 구현하지 않고 CLI 의 결과를 그대로 쓴다 —
  * 그래야 CLI·서버와 항상 같은 답을 낸다. 실행 파일은 `SWIFTREGISTRY_CLI`(없으면 PATH 의 `swiftregistry`)이고,
  * 셸을 거치지 않으며 인자는 배열로만 넘긴다.
  */
-export const runCLI: CLIRunner = (args) =>
+export const runCLI: CLIRunner = (args, home) =>
   new Promise((resolve, reject) => {
     const binary = process.env.SWIFTREGISTRY_CLI || "swiftregistry";
-    execFile(binary, args, { maxBuffer: 16 * 1024 * 1024, timeout: 60_000 }, (error, stdout, stderr) => {
+    const env = home === undefined ? process.env : { ...process.env, HOME: home };
+    execFile(binary, args, { maxBuffer: 16 * 1024 * 1024, timeout: 60_000, env }, (error, stdout, stderr) => {
       if (error && (error as NodeJS.ErrnoException).code === "ENOENT") {
         reject(new Error("The swiftregistry CLI was not found. Install it and put it on PATH, or set SWIFTREGISTRY_CLI to its path. This tool runs the CLI so that its result matches the CLI and the server."));
       } else if (error && typeof error.code !== "number") {
@@ -109,3 +111,83 @@ export const noGithubCheck =
       await rm(directory, { recursive: true, force: true });
     }
   };
+
+const PACKAGE_STUB = '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "check")\n';
+
+/** 임시 디렉터리에서 일하고 끝나면 지운다. 결과와 오류 문구에서 그 경로를 `<project>` 로 바꾼다(내부 경로를 내보내지 않는다). */
+async function inTemporaryProject<T>(work: (directory: string, scrub: (text: string) => string) => Promise<T>): Promise<T> {
+  const directory = await mkdtemp(join(tmpdir(), "swiftregistry-mcp-"));
+  const real = await realpath(directory).catch(() => directory);
+  const scrub = (text: string) => text.split(real).join("<project>").split(directory).join("<project>");
+  try {
+    return await work(directory, scrub);
+  } catch (error) {
+    throw new Error(scrub(error instanceof Error ? error.message : String(error)));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * `swiftregistry analyze --json`. 받은 `Package.resolved`(와 `registries.json`)를 임시 프로젝트에 두고 분석한다.
+ * HOME 도 그 디렉터리로 돌린다 — CLI 는 사용자 수준 registries.json 을 병합하는데, 도구의 답이 그것에 좌우되면 안 된다.
+ */
+export const analyzeGraph =
+  (run: CLIRunner = runCLI): ToolHandler =>
+  async (input) =>
+    inTemporaryProject(async (directory, scrub) => {
+      await writeFile(join(directory, "Package.swift"), PACKAGE_STUB);
+      await writeFile(join(directory, "Package.resolved"), input.packageResolved as string);
+      if (typeof input.registries === "string") {
+        await mkdir(join(directory, ".swiftpm", "configuration"), { recursive: true });
+        await writeFile(join(directory, ".swiftpm", "configuration", "registries.json"), input.registries);
+      }
+      const result = await run(["analyze", "--json", "--path", directory], directory);
+      const report = parse(result) as { passed?: unknown; pinCount?: unknown; findings?: Record<string, unknown>[]; notices?: unknown[] };
+      // CLI 는 충돌이 있으면 0 이 아닌 코드로 끝난다 — 문서의 `passed` 와 어긋나면 통과로 내보내지 않는다.
+      if (typeof report.passed !== "boolean" || report.passed !== (result.code === 0)) {
+        throw new Error("The swiftregistry CLI returned an inconsistent report.");
+      }
+      return {
+        passed: report.passed,
+        pinCount: report.pinCount,
+        findings: (report.findings ?? []).map(({ location: _location, ...finding }) => finding),
+        notices: (report.notices ?? []).map((notice) => scrub(String(notice))),
+      };
+    });
+
+/**
+ * `swiftregistry signing doctor --json`. 받은 PEM 을 임시 파일로 두고 진단한다. 신뢰 루트는 **받은 것만** 쓴다 —
+ * 빈 신뢰 디렉터리를 지정해, 이 컴퓨터에 설치된 신뢰 루트가 판정에 섞이지 않게 한다.
+ */
+export const signingDoctor =
+  (run: CLIRunner = runCLI): ToolHandler =>
+  async (input) =>
+    inTemporaryProject(async (directory, scrub) => {
+      const save = async (kind: string, values: unknown) =>
+        Promise.all(
+          ((values as string[] | undefined) ?? []).map(async (pem, index) => {
+            const path = join(directory, `${kind}-${index}.pem`);
+            await writeFile(path, pem);
+            return path;
+          }),
+        );
+      const certificates = await save("certificate", input.certificates);
+      const intermediates = await save("intermediate", input.intermediates);
+      const trustRoots = await save("trust-root", input.trustRoots);
+      await mkdir(join(directory, "trust"));
+      const result = await run(
+        ["signing", "doctor", "--json", ...certificates, ...intermediates.flatMap((path) => ["--intermediate", path]),
+          ...trustRoots.flatMap((path) => ["--trust-root", path]), "--trust-directory", join(directory, "trust")],
+        directory,
+      );
+      const report = parse(result) as { certificates?: Record<string, unknown>[]; notice?: unknown };
+      // 인증서마다 결과가 하나씩 있어야 한다. `file` 은 임시 경로라 뺀다.
+      if (!Array.isArray(report.certificates) || report.certificates.length !== certificates.length) {
+        throw new Error("The swiftregistry CLI returned an inconsistent report.");
+      }
+      return {
+        certificates: report.certificates.map(({ file: _file, ...certificate }) => certificate),
+        notice: scrub(String(report.notice ?? "")),
+      };
+    });
