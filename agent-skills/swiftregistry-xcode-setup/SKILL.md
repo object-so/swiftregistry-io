@@ -49,20 +49,22 @@ Xcode 프로젝트(`*.xcodeproj`, `*.xcworkspace`)와 SwiftPM 패키지(`Package
    ```bash
    swiftregistry resolve-test --path <프로젝트>
    ```
-   Xcode 프로젝트는 `xcodebuild -resolvePackageDependencies` 로도 확인할 수 있습니다.
+   출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다. Xcode 프로젝트는 `xcodebuild -resolvePackageDependencies` 로도 확인할 수 있습니다.
 
 ## MCP 도구
 
 MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
 
 - `setup-instructions` — 위 절차를 프로젝트 종류와 스코프에 맞춘 명령으로 돌려줍니다.
-- `generate-registries` — `registries.json` 의 내용과 놓을 경로를 돌려줍니다(토큰은 넣지 않습니다).
+- `generate-registries` — `registries.json` 의 내용을 돌려줍니다(토큰은 넣지 않습니다).
 - `generate-mirrors` — `mirrors.json` 의 내용을 돌려줍니다.
+
+두 도구가 함께 돌려주는 경로(`.swiftpm/configuration/…`)는 **SwiftPM 패키지의 위치**입니다. Xcode 워크스페이스·프로젝트는 그 산출물 안의 공유 설정 위치를 읽으므로, Xcode 의 경우에는 내용만 쓰고 놓을 위치는 `swiftregistry setup xcode --dry-run`(미러는 `mirror add --xcode --dry-run`)의 출력에서 얻습니다. 패키지 경로에 두면 Xcode 는 그 파일을 읽지 않습니다.
 
 ## Safety constraints (안전 제약)
 
 - 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
-- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- `--dry-run` 을 지원하는 명령(`setup`, `mirror add`·`import`, `jfrog generate-config`)은 먼저 계획을 보고, 사용자에게 보여 준 뒤 적용합니다. `--dry-run` 이 없는 명령(`login`, `trust install`, `ci generate --output`)은 무엇을 바꾸는지 설명하고 확인을 받은 뒤 실행합니다.
 - 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
 - 레지스트리 주소는 `https` 만 씁니다.
 - 사용자 수준 설정(`~/.swiftpm/configuration`)보다 프로젝트 수준 설정을 우선합니다. `login` 은 사용자 수준의 netrc 와 `registries.json` 을 고치므로, 실행 전에 그 사실을 알립니다.
@@ -70,7 +72,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 ## Expected outputs (기대 산출물)
 
 - 프로젝트의 `registries.json`(위치는 `--dry-run` 의 출력이 알려 줍니다).
-- `doctor` 의 진단 결과와 `resolve-test` 의 성공 여부.
+- `doctor` 의 진단 결과와 `resolve-test` 의 판정(`[성공]`·`[실패]`·`[건너뜀]`).
 - 남은 수동 조치 목록(예: 토큰 저장, 매핑되지 않은 스코프).
 
 ## Common failure modes (흔한 실패 양상)

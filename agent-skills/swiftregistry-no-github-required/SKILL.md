@@ -23,7 +23,11 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
 
 - 프로젝트 경로(`Package.resolved` 가 있어야 합니다).
 - 정책: 공개 호스트 의존을 **전부** 위반으로 볼지, **미러로 해소되지 않는 것만** 위반으로 볼지.
-- 두 번째 정책이면 미러 매핑 파일(JSON).
+- 두 번째 정책이면 **미러 맵 파일**. 이것은 SwiftPM 의 `mirrors.json` 과 **다른 형식**입니다. `mirrors.json`(`mirror add` 나 MCP 의 `generate-mirrors` 가 만드는 것)을 그대로 넘기면 읽지 못합니다.
+  ```json
+  {"mappings": [{"repositoryURL": "https://github.com/apple/swift-nio", "scope": "apple", "name": "swift-nio"}]}
+  ```
+  `mirrors.json` 에서 이 파일을 만들어 주는 명령은 없습니다. 원격마다 레지스트리의 `scope` 와 `name` 을 적어 직접 작성합니다.
 
 ## Step-by-step workflow (절차)
 
@@ -33,7 +37,7 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
    swiftregistry mirror check --path <프로젝트> --deny-public-host
 
    # 미러로 해소되지 않는 공개 호스트 의존만 위반으로 본다
-   swiftregistry mirror check --path <프로젝트> --fail-on-registry-miss --mirror-map <매핑 JSON>
+   swiftregistry mirror check --path <프로젝트> --fail-on-registry-miss --mirror-map <미러 맵 JSON>
    ```
    `--json` 은 기계 판독용 출력입니다.
 2. **위반을 해소합니다.** 위반마다 원격을 레지스트리·내부 미러로 돌립니다. 계획을 먼저 봅니다.
@@ -41,12 +45,13 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
    swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name 또는 내부 URL> --dry-run
    ```
    확인한 뒤 `--dry-run` 을 빼고 적용합니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
-3. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`.
+3. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`. Xcode 쪽 설정을 고쳤으면(`mirror add --xcode`) 여기에도 `--xcode` 를 붙입니다.
 4. **다시 해석하고 다시 검사합니다.** `Package.resolved` 가 바뀌어야 검사 결과가 바뀝니다.
    ```bash
    swiftregistry resolve-test --path <프로젝트>
    swiftregistry mirror check --path <프로젝트> --deny-public-host
    ```
+   출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다.
 5. **(선택) 네트워크로 확인합니다.** 이 검사는 `Package.resolved` 의 기록을 봅니다. 빌드 중 실제 연결까지 확인하려면 공개 호스트를 막은 환경(방화벽, 격리된 러너)에서 빌드해 봅니다.
 
 ## MCP 도구
@@ -60,10 +65,13 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 ## Safety constraints (안전 제약)
 
 - 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
-- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- `--dry-run` 을 지원하는 명령(`setup`, `mirror add`·`import`, `jfrog generate-config`)은 먼저 계획을 보고, 사용자에게 보여 준 뒤 적용합니다. `--dry-run` 이 없는 명령(`login`, `trust install`, `ci generate --output`)은 무엇을 바꾸는지 설명하고 확인을 받은 뒤 실행합니다.
 - 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
 - 레지스트리 주소는 `https` 만 씁니다.
-- 검사가 통과했다는 것은 `Package.resolved` 에 공개 호스트가 없다는 뜻입니다. «네트워크로 나가지 않는다»까지 보증하지 않습니다(빌드 스크립트, 플러그인, 바이너리 타깃의 URL 은 이 검사의 대상이 아닙니다). 보고할 때 이 범위를 그대로 씁니다.
+- **통과의 뜻은 쓴 정책에 따라 다릅니다.** 보고할 때 정책을 함께 적고 더 강한 말로 바꾸지 않습니다.
+  - `--deny-public-host` 로 통과: `Package.resolved` 에 공개 호스트를 가리키는 항목이 없습니다.
+  - `--fail-on-registry-miss` 로 통과: 공개 호스트를 가리키는 항목이 **남아 있을 수 있고**, 남은 것은 모두 미러 맵으로 해소됩니다. «공개 호스트가 기록되어 있지 않다»는 뜻이 아닙니다.
+- 어느 정책이든 «네트워크로 나가지 않는다»까지 보증하지 않습니다(빌드 스크립트, 플러그인, 바이너리 타깃의 URL 은 이 검사의 대상이 아닙니다).
 
 ## Expected outputs (기대 산출물)
 

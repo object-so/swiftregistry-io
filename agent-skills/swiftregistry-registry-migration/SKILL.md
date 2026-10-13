@@ -37,17 +37,20 @@ description: Git URL 로 선언된 Swift 의존성을 Swift Registry 로 옮깁�
    ```bash
    swiftregistry mirror add --path <프로젝트> --original https://github.com/apple/swift-nio --mirror apple.swift-nio --dry-run
    ```
-   확인한 뒤 `--dry-run` 을 빼고 적용합니다. Xcode 프로젝트는 `--xcode` 를 붙입니다. 이미 만들어 둔 `mirrors.json` 이 있으면 `swiftregistry mirror import --from <파일>` 로 병합합니다.
+   확인한 뒤 `--dry-run` 을 빼고 적용합니다. 이미 만들어 둔 `mirrors.json` 이 있으면 `swiftregistry mirror import --path <프로젝트> --from <파일> --dry-run` 으로 계획을 보고 같은 방식으로 병합합니다.
+
+   Xcode 프로젝트는 `--xcode` 를 붙입니다. **한 번 `--xcode` 를 썼으면 이후의 `mirror import`·`mirror doctor` 에도 똑같이 붙입니다.** `Package.swift` 가 함께 있는 디렉터리에서 `--xcode` 를 빼면 명령이 패키지 쪽 파일을 보므로, 방금 고친 Xcode 쪽 파일을 점검하지 않고 «이상 없음»이 나옵니다.
 3. **방법 B: 매니페스트 수정.** `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꾸고, 타깃의 `.product(name:package:)` 에서 `package` 를 식별자로 맞춥니다. **이 변환을 해 주는 CLI 명령은 없습니다** — 에이전트가 직접 고치고 diff 를 사용자에게 보여 줍니다. (`swiftregistry migrate` 는 서버의 데이터베이스 마이그레이션이며 이 작업과 무관합니다.)
-4. **미러 설정을 점검합니다.**
+4. **미러 설정을 점검합니다.** (Xcode 쪽을 고쳤으면 `--xcode` 를 붙입니다.)
    ```bash
    swiftregistry mirror doctor --path <프로젝트>
    ```
-5. **다시 분석하고 해석합니다.** 충돌이 없어야 하고 해석이 성공해야 합니다.
+5. **먼저 해석하고, 그다음에 분석합니다.** 순서가 중요합니다. `analyze` 는 `Package.resolved` 를 읽는데, 해석을 다시 하기 전의 파일은 옮기기 전의 그래프입니다.
    ```bash
-   swiftregistry analyze --path <프로젝트>
    swiftregistry resolve-test --path <프로젝트>
+   swiftregistry analyze --path <프로젝트>
    ```
+   `resolve-test` 는 빌드 캐시만 따로 두고 프로젝트를 대상으로 `swift package resolve`(Xcode 는 `xcodebuild -resolvePackageDependencies`)를 실행합니다. 출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다.
 
 ## MCP 도구
 
@@ -59,7 +62,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 ## Safety constraints (안전 제약)
 
 - 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
-- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- `--dry-run` 을 지원하는 명령(`setup`, `mirror add`·`import`, `jfrog generate-config`)은 먼저 계획을 보고, 사용자에게 보여 준 뒤 적용합니다. `--dry-run` 이 없는 명령(`login`, `trust install`, `ci generate --output`)은 무엇을 바꾸는지 설명하고 확인을 받은 뒤 실행합니다.
 - 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
 - 레지스트리 주소는 `https` 만 씁니다.
 - 매니페스트를 고치는 방법 B 는 되돌리기 쉽게 별도 브랜치·커밋으로 합니다. 고치기 전에 작업 트리가 깨끗한지 확인합니다.

@@ -17,11 +17,11 @@ description: JFrog Artifactory 의 Swift 저장소를 SwiftPM 레지스트리로
 다음 경우에는 다른 스킬을 씁니다.
 
 - JFrog 가 아닌 Swift Registry 에 연결: `swiftregistry-xcode-setup`.
-- 인증서·신뢰 루트 문제: `swiftregistry-signing-certificates`.
+- 패키지 서명 인증서·신뢰 루트: `swiftregistry-signing-certificates`(서버의 TLS 인증서 문제는 그 스킬의 대상이 아닙니다).
 
 ## Inputs needed (필요 입력)
 
-- JFrog Swift 저장소의 base URL(절대 `https`, 예: `https://<호스트>/artifactory/api/swift/<저장소>`).
+- JFrog Swift 저장소의 base URL(절대 `https`, 예: `https://<호스트>/artifactory/api/swift/<저장소>`). **공개 주소로 해석되는 호스트만 지원합니다**(아래 «실패 양상» 참고).
 - 토큰이 들어 있는 **환경변수의 이름**(값이 아닙니다).
 - 프로젝트 경로와 스코프.
 
@@ -36,9 +36,10 @@ description: JFrog Artifactory 의 Swift 저장소를 SwiftPM 레지스트리로
    ```bash
    swiftregistry jfrog test-auth --url <JFrog URL> --token-env JFROG_TOKEN
    ```
-   - 0: 토큰이 유효한 것까지 확인됨.
-   - 1: 실패(차단, 연결 불가, 토큰 거부, 2xx 가 아닌 응답).
-   - 2: 2xx 이고 토큰이 거부되지 않았지만 **토큰이 유효한지는 확인하지 못함**. 엔드포인트가 익명 접근을 허용하면 틀린 토큰에도 2xx 가 옵니다. 2 를 «토큰이 통했다»로 보고하지 않습니다.
+   - 1: 실패(차단, 연결 불가, **토큰 거부**, 2xx 가 아닌 응답). 토큰이 거부된 것은 이 점검이 확정할 수 있습니다.
+   - 2: 2xx 이고 토큰이 거부되지 않았지만 **토큰이 유효한지는 확인하지 못함**. 엔드포인트가 익명 접근을 허용하면 틀린 토큰에도 2xx 가 옵니다.
+
+   **지금의 구현에서 토큰을 넘긴 점검은 0 으로 끝나지 않습니다.** 이 점검이 확정할 수 있는 것은 «거부됨»뿐이어서, 유효한 토큰도 2 로 끝납니다. 그러므로 2 는 «거부되지 않음, 유효성은 미확인»으로 보고하고 «토큰이 통했다»로 쓰지 않습니다. 토큰이 실제로 통하는지는 아래의 해석 단계가 확인합니다.
 3. **설정의 계획을 봅니다.** 기존 설정에 병합하며 덮어쓰지 않습니다.
    ```bash
    swiftregistry jfrog generate-config --path <프로젝트> --url <JFrog URL> --scope <scope> --dry-run
@@ -49,7 +50,12 @@ description: JFrog Artifactory 의 Swift 저장소를 SwiftPM 레지스트리로
    ```bash
    swiftregistry doctor --path <프로젝트> --check-connection --token-env JFROG_TOKEN --token-host <호스트>
    ```
-6. **해석을 확인합니다.** `swiftregistry resolve-test --path <프로젝트>`.
+6. **SwiftPM 이 쓸 자격 증명을 저장합니다.** `generate-config` 는 인증 방식을 설정 파일에 선언할 뿐이고 토큰을 저장하지 않습니다. `doctor --check-connection` 은 환경변수의 토큰을 직접 쓰지만 SwiftPM 의 해석은 netrc 를 봅니다. 이 단계를 빼면 비공개 저장소의 해석이 401 로 끝납니다. 토큰을 명령 줄에 적지 않도록 표준 입력으로 넘깁니다.
+   ```bash
+   printf '%s' "$JFROG_TOKEN" | swiftregistry login --registry <JFrog URL> --token-stdin
+   ```
+   사용자 수준의 netrc 를 고치는 일이므로 사용자가 자기 터미널에서 실행하게 합니다.
+7. **해석을 확인합니다.** `swiftregistry resolve-test --path <프로젝트>`. 출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다.
 
 ## MCP 도구
 
@@ -60,7 +66,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 ## Safety constraints (안전 제약)
 
 - 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
-- 설정을 바꾸는 명령은 먼저 `--dry-run` 으로 계획을 보고, 사용자에게 보여 준 뒤 적용합니다.
+- `--dry-run` 을 지원하는 명령(`setup`, `mirror add`·`import`, `jfrog generate-config`)은 먼저 계획을 보고, 사용자에게 보여 준 뒤 적용합니다. `--dry-run` 이 없는 명령(`login`, `trust install`, `ci generate --output`)은 무엇을 바꾸는지 설명하고 확인을 받은 뒤 실행합니다.
 - 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
 - 레지스트리 주소는 `https` 만 씁니다.
 - 토큰은 환경변수의 **이름**으로만 넘깁니다(`--token-env`). 명령 줄에 값을 적지 않습니다.
@@ -74,10 +80,12 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 
 ## Common failure modes (흔한 실패 양상)
 
-- 사내 프록시·방화벽이 막아 `test-auth` 가 1 로 끝납니다 → 네트워크 담당자에게 넘길 정보(호스트, 포트)를 정리합니다.
-- 사설 CA 를 SwiftPM 이 믿지 않아 TLS 가 실패합니다 → 신뢰 루트 설치는 `swiftregistry-signing-certificates` 를 봅니다.
+- **호스트가 사설·루프백·링크로컬 주소입니다.** CLI 는 그런 주소(IP 리터럴, `localhost` 류, 그런 주소로 해석되는 호스트 이름)를 요청을 보내기 전에 정책으로 차단하고 1 로 끝납니다. 사내망에만 있는 Artifactory 가 여기에 해당합니다. 이것은 방화벽 문제가 아니며 네트워크를 바꿔도 풀리지 않습니다 — **이 CLI 가 지원하지 않는 구성**이라고 그대로 보고합니다.
+- 사내 프록시·방화벽이 막아 `test-auth` 가 1 로 끝납니다(호스트가 공개 주소인데도) → 네트워크 담당자에게 넘길 정보(호스트, 포트)를 정리합니다.
+- 서버의 TLS 인증서가 사설 CA 로 발급되어 연결이 실패합니다 → 그 CA 를 **운영체제의 TLS 신뢰 저장소**에 설치해야 하며, 방법은 플랫폼마다 다르므로 조직의 IT 절차를 따릅니다. `swiftregistry trust install` 은 **패키지 서명**을 검증하는 신뢰 루트를 설치하는 명령이라 TLS 에는 효과가 없고, TLS 용 CA 를 거기에 넣으면 그 CA 가 패키지 서명까지 보증하게 되므로 쓰지 않습니다.
 - URL 이 Swift 저장소의 API 경로가 아닙니다(Artifactory 의 UI 주소를 넣은 경우).
-- 종료 코드 2 를 성공으로 읽습니다 → 위 2번의 뜻대로 보고합니다.
+- 종료 코드 2 를 «토큰이 통했다»로 읽습니다 → 위 2번의 뜻대로 보고합니다.
+- `login` 단계를 빼서 `doctor --check-connection` 은 통과하는데 해석이 401 로 실패합니다.
 
 ## How to report (보고 방법)
 
