@@ -3,6 +3,9 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolHandler } from "../server.js";
+import { analyzeReport, certificateFields, pick, signingReport } from "./upstream.js";
+
+const INCONSISTENT = "The swiftregistry CLI returned an inconsistent report.";
 
 /** CLI 를 한 번 부른 결과. 종료 코드가 0 이 아니어도 표준 출력을 함께 돌려준다(검사 명령은 위반이 있으면 1 로 끝난다). */
 export interface CLIResult {
@@ -143,16 +146,14 @@ export const analyzeGraph =
         await writeFile(join(directory, ".swiftpm", "configuration", "registries.json"), input.registries);
       }
       const result = await run(["analyze", "--json", "--path", directory], directory);
-      const report = parse(result) as { passed?: unknown; pinCount?: unknown; findings?: Record<string, unknown>[]; notices?: unknown[] };
+      const report = analyzeReport(parse(result), INCONSISTENT);
       // CLI 는 충돌이 있으면 0 이 아닌 코드로 끝난다 — 문서의 `passed` 와 어긋나면 통과로 내보내지 않는다.
-      if (typeof report.passed !== "boolean" || report.passed !== (result.code === 0)) {
-        throw new Error("The swiftregistry CLI returned an inconsistent report.");
-      }
+      if (report.passed !== (result.code === 0)) throw new Error(INCONSISTENT);
       return {
         passed: report.passed,
         pinCount: report.pinCount,
-        findings: (report.findings ?? []).map(({ location: _location, ...finding }) => finding),
-        notices: (report.notices ?? []).map((notice) => scrub(String(notice))),
+        findings: report.findings.map((finding) => pick(finding, ["severity", "package", "summary", "recommendation"])),
+        notices: report.notices.map(scrub),
       };
     });
 
@@ -181,13 +182,14 @@ export const signingDoctor =
           ...trustRoots.flatMap((path) => ["--trust-root", path]), "--trust-directory", join(directory, "trust")],
         directory,
       );
-      const report = parse(result) as { certificates?: Record<string, unknown>[]; notice?: unknown };
-      // 인증서마다 결과가 하나씩 있어야 한다. `file` 은 임시 경로라 뺀다.
-      if (!Array.isArray(report.certificates) || report.certificates.length !== certificates.length) {
-        throw new Error("The swiftregistry CLI returned an inconsistent report.");
-      }
+      const report = signingReport(parse(result), INCONSISTENT);
+      // 인증서마다 결과가 하나씩 있어야 한다. `file` 은 임시 경로라 옮기지 않는다.
+      if (report.certificates.length !== certificates.length) throw new Error(INCONSISTENT);
       return {
-        certificates: report.certificates.map(({ file: _file, ...certificate }) => certificate),
-        notice: scrub(String(report.notice ?? "")),
+        certificates: report.certificates.map((certificate) => ({
+          ...pick(certificate, certificateFields),
+          diagnostic: pick(certificate.diagnostic, ["severity", "title", "detail"]),
+        })),
+        notice: scrub(report.notice),
       };
     });

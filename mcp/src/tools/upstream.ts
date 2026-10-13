@@ -1,0 +1,114 @@
+import { Ajv2020 } from "ajv/dist/2020.js";
+
+/**
+ * 도구가 밖에서 받아 오는 문서(레지스트리의 응답, CLI 의 보고서)의 모양. 받은 문서는 **쓰기 전에 통째로** 이 스키마로
+ * 검증한다 — 빠진 필드를 기본값으로 메우면 «자원이 없는 릴리스»나 «충돌이 없는 분석»처럼 그럴듯한 결과를 지어내게 된다.
+ * 모르는 필드는 허용하되(레지스트리·CLI 가 필드를 더할 수 있다) 결과에는 아는 필드만 옮긴다.
+ */
+const ajv = new Ajv2020({ strict: true, validateFormats: false });
+const text = { type: "string" } as const;
+
+function shape<T>(schema: object): (value: unknown, message: string) => T {
+  const valid = ajv.compile(schema);
+  return (value, message) => {
+    if (!valid(value)) throw new Error(message);
+    return value as T;
+  };
+}
+
+/** SemVer 2.0.0(semver.org 의 정규식). 레지스트리도 버전을 SemVer 로 파싱한다. */
+export const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+// 아래 두 개는 contracts/openapi/registry-read-v1.yaml 의 ReleaseList·ReleaseMetadata 를 따른다.
+export const releaseList = shape<{ releases: Record<string, { url?: string; problem?: object }> }>({
+  type: "object",
+  required: ["releases"],
+  properties: {
+    releases: {
+      type: "object",
+      propertyNames: { pattern: SEMVER.source },
+      additionalProperties: { type: "object", properties: { url: text, problem: { type: "object" } } },
+    },
+  },
+});
+
+export const releaseMetadata = shape<{
+  id: string;
+  version: string;
+  publishedAt?: string;
+  resources: { name: string; type: string; checksum: string; signing?: object | null }[];
+}>({
+  type: "object",
+  required: ["id", "version", "resources", "metadata"],
+  properties: {
+    id: text,
+    version: { type: "string", pattern: SEMVER.source },
+    publishedAt: text,
+    metadata: { type: "object" },
+    resources: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["name", "type", "checksum"],
+        properties: { name: text, type: text, checksum: text, signing: { type: ["object", "null"] } },
+      },
+    },
+  },
+});
+
+/** `swiftregistry analyze --json` 의 보고서. */
+export const analyzeReport = shape<{
+  passed: boolean;
+  pinCount: number;
+  findings: { severity: string; package: string; summary: string; recommendation?: string }[];
+  notices: string[];
+}>({
+  type: "object",
+  required: ["passed", "pinCount", "findings", "notices"],
+  properties: {
+    passed: { type: "boolean" },
+    pinCount: { type: "integer", minimum: 0 },
+    findings: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["severity", "package", "summary"],
+        properties: { severity: text, package: text, summary: text, recommendation: text },
+      },
+    },
+    notices: { type: "array", items: text },
+  },
+});
+
+const CERTIFICATE_FIELDS = ["subject", "issuer", "notBefore", "notAfter", "fingerprint", "decision"] as const;
+export type CertificateReport = { [K in (typeof CERTIFICATE_FIELDS)[number]]?: string } & {
+  decision: string;
+  diagnostic: { severity: string; title: string; detail?: string };
+};
+
+/** `swiftregistry signing doctor --json` 의 보고서. */
+export const signingReport = shape<{ certificates: CertificateReport[]; notice: string }>({
+  type: "object",
+  required: ["certificates", "notice"],
+  properties: {
+    notice: text,
+    certificates: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["decision", "diagnostic"],
+        properties: {
+          ...Object.fromEntries(CERTIFICATE_FIELDS.map((field) => [field, text])),
+          diagnostic: { type: "object", required: ["severity", "title"], properties: { severity: text, title: text, detail: text } },
+        },
+      },
+    },
+  },
+});
+
+/** 값이 있는 필드만 옮긴다. */
+export const pick = <T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> =>
+  Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]])) as Pick<T, K>;
+
+export const certificateFields = CERTIFICATE_FIELDS;

@@ -47,7 +47,7 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
 });
 
 test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어내지 않는다", async () => {
-  for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }]) {
+  for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }, { "1.0.0": null }, { "1.0.0": "x" }, { "1.0.0": { url: 1 } }]) {
     const result = await call({ "package-info": packageInfo(respond(200, { releases }), environment) }, "package-info", { scope: "mona", name: "LinkedList" });
     assert.equal(result.failed, true, JSON.stringify(releases));
   }
@@ -55,9 +55,10 @@ test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어�
 
 test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내보내지 않는다", async () => {
   const input = { scope: "mona", name: "LinkedList", version: "1.1.0" };
-  for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [] }, { id: "mona.Other", version: "1.1.0", resources: [] }, { id: "mona.LinkedList", version: "2.0.0", resources: [] }, { version: "1.1.0" },
+  for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.Other", version: "1.1.0", resources: [], metadata: {} }, { id: "mona.LinkedList", version: "2.0.0", resources: [], metadata: {} }, { version: "1.1.0", resources: [], metadata: {} },
     // 자원 목록이 없거나 모양이 다른 응답도 «자원이 없는 릴리스»로 내보내지 않는다.
-    { id: "mona.LinkedList", version: "1.1.0" }, { id: "mona.LinkedList", version: "1.1.0", resources: "none" }, { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive" }] }]) {
+    { id: "mona.LinkedList", version: "1.1.0", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: "none", metadata: {} }, { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive" }], metadata: {} },
+    { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive", type: "application/zip", checksum: "a", signing: "yes" }], metadata: {} }, null, "text"]) {
     assert.equal((await call({ "package-info": packageInfo(respond(200, body), environment) }, "package-info", input)).failed, true, JSON.stringify(body));
   }
 });
@@ -125,6 +126,10 @@ test("analyze-graph 는 임시 프로젝트와 임시 HOME 에서 CLI 를 부르
   for (const [code, passed] of [[0, false], [1, true]] as const) {
     assert.equal((await call({ "analyze-graph": analyzeGraph(respondCLI(code, () => ({ passed, pinCount: 0, findings: [], notices: [] }))) }, "analyze-graph", input)).failed, true);
   }
+  // 필드가 빠진 보고서를 «충돌 없음»으로 메우지 않는다.
+  for (const report of [{ passed: true, pinCount: 0, notices: [] }, { passed: true, pinCount: 0, findings: [] }, { passed: true, findings: [], notices: [] }, { passed: true, pinCount: 0, findings: [{ severity: "오류" }], notices: [] }]) {
+    assert.equal((await call({ "analyze-graph": analyzeGraph(respondCLI(0, () => report)) }, "analyze-graph", input)).failed, true, JSON.stringify(report));
+  }
   const broken = async (args: string[]): Promise<CLIResult> => ({ code: 1, stdout: "", stderr: `Package.resolved를 파싱하지 못했습니다(${args[3]}/Package.resolved)\n` });
   const unreadable = await call({ "analyze-graph": analyzeGraph(broken) }, "analyze-graph", input);
   assert.equal(unreadable.failed, true);
@@ -152,4 +157,9 @@ test("signing-doctor 는 받은 PEM 과 신뢰 루트만으로 CLI 를 부른다
   assert.ok(args.includes("--trust-directory"));
   // 인증서마다 결과가 하나씩 없으면 통과로 내보내지 않는다.
   assert.equal((await call({ "signing-doctor": signingDoctor(respondCLI(0, 0)) }, "signing-doctor", input)).failed, true);
+  // 판정이나 안내가 빠진 보고서는 실패로 돌려준다.
+  for (const stdout of ['{"certificates":[{"subject":"CN=Signer"}],"notice":"n"}', '{"certificates":[{"decision":"trusted","diagnostic":{"severity":"정보","title":"t"}}]}']) {
+    const partial = async (): Promise<CLIResult> => ({ code: 0, stdout, stderr: "" });
+    assert.equal((await call({ "signing-doctor": signingDoctor(partial) }, "signing-doctor", input)).failed, true, stdout);
+  }
 });
