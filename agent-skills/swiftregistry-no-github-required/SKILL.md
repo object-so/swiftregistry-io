@@ -56,7 +56,9 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
    ```bash
    swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name> --dry-run
    ```
-   확인한 뒤 `--dry-run` 을 빼고 적용합니다. `Package.swift` 와 Xcode 산출물이 함께 있는 디렉터리에서 `mirror check` 는 두 그래프를 모두 보고합니다. **위반이 Xcode 쪽 그래프에서 나왔으면 `--xcode` 를 붙이고, `--path` 를 검사 결과가 가리킨 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 바꿉니다.** `--xcode` 를 빼면 패키지 쪽 `mirrors.json` 을 고치게 됩니다. 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 위반이 난 것과 다른 산출물을 고칠 수 있습니다. 4번의 `mirror doctor` 에도 같은 `--xcode` 와 `--path` 를 씁니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
+   확인한 뒤 `--dry-run` 을 빼고 적용합니다. `Package.swift` 와 Xcode 산출물이 함께 있는 디렉터리에서 `mirror check` 는 두 그래프를 모두 보고합니다. **위반이 Xcode 쪽 그래프에서 나왔으면 `--xcode` 를 붙이고, `--path` 를 검사 결과가 가리킨 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 바꿉니다.** `--xcode` 를 빼면 패키지 쪽 `mirrors.json` 을 고치게 됩니다. 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 위반이 난 것과 다른 산출물을 고칠 수 있습니다. 4번의 `mirror doctor` 에도 같은 `--xcode` 와 `--path` 를 씁니다.
+
+   **같은 URL 을 쓰는 산출물·패키지가 여럿이면 매핑을 그 모두에 추가합니다.** `mirror check` 는 같은 URL 의 위반을 한 번만(처음 발견한 위치로) 보고합니다. 보고된 한 곳에만 매핑을 걸면 나머지는 공개 호스트에서 그대로 받는데, 미러 맵은 하나를 함께 쓰므로 다시 검사하면 통과합니다. 매핑을 미러 맵에 더한 뒤에는 0번의 확인(산출물마다 매핑이 실제로 걸려 있는지)을 다시 합니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
 4. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`. Xcode 쪽 설정을 고쳤으면(`mirror add --xcode`) 여기에도 `--xcode` 를 붙입니다.
 5. **다시 해석하고, 2번에서 쓴 것과 같은 정책으로 다시 검사합니다.** 정책을 바꾸지 않습니다.
    ```bash
