@@ -1,0 +1,13 @@
+{
+  "object": [
+    {
+      "mirror": "https://git.example.com/mirrors/swift-nio",
+      "original": "https://github.com/apple/swift-nio"
+    },
+    {
+      "mirror": "https://git.example.com/mirrors/swift-log",
+      "original": "https://github.com/apple/swift-log.git"
+    }
+  ],
+  "version": 1
+}

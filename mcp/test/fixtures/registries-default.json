@@ -1,0 +1,9 @@
+{
+  "authentication": {},
+  "registries": {
+    "[default]": {
+      "url": "https://registry.example.com:8443/api"
+    }
+  },
+  "version": 1
+}

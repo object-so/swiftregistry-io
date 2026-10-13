@@ -1,7 +1,7 @@
 {
   "name": "no-github-check",
   "title": "No-GitHub check",
-  "description": "Check resolved dependencies for direct use of public hosts such as github.com. A static check of the given text; it does not block network access.",
+  "description": "Check resolved dependencies for direct use of public hosts such as github.com. A static check of the given text; it does not block network access. Runs the installed swiftregistry CLI.",
   "mode": "offline",
   "requiresToken": false,
   "inputSchema": {
@@ -19,9 +19,9 @@
         ],
         "description": "denyPublicHost treats every public-host dependency as a violation (default). failOnRegistryMiss reports only those that the mirror map does not resolve."
       },
-      "mirrors": {
+      "mirrorMap": {
         "type": "string",
-        "description": "Contents of mirrors.json, used by failOnRegistryMiss."
+        "description": "Contents of a mirror map file, used by failOnRegistryMiss: {\"mappings\":[{\"repositoryURL\":\"https://…\",\"scope\":\"…\",\"name\":\"…\"}]}. This is not mirrors.json."
       }
     },
     "required": [

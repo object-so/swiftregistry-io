@@ -1,7 +1,7 @@
 {
   "name": "generate-mirrors",
   "title": "Generate mirrors.json",
-  "description": "Generate a SwiftPM mirrors.json that maps original dependency locations to registry identifiers or internal mirror URLs.",
+  "description": "Generate a SwiftPM mirrors.json that maps original dependency locations to registry identifiers or internal mirror URLs. Accepts https URLs without credentials and registry identifiers (scope.name); use the swiftregistry CLI for local paths or other URL forms.",
   "mode": "offline",
   "requiresToken": false,
   "inputSchema": {
