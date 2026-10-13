@@ -80,7 +80,9 @@ export const packageInfo =
         signal,
       });
       // 본문은 성공일 때만 읽는다. JSON 이 아니면 아래에서 «예상과 다른 응답»이 된다.
-      body = response.status === 200 ? await readJSON(response) : undefined;
+      // 읽지 않는 본문은 닫는다 — 그대로 두면 연결이 기한까지 붙잡혀 있다.
+      if (response.status === 200) body = await readJSON(response);
+      else await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       if (signal.aborted) throw new Error("The registry did not answer in time.");
       if (error instanceof Error && error.message === TOO_LARGE) throw error;

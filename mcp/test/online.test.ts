@@ -53,6 +53,7 @@ test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어�
   for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }, { "1.0.0": null }, { "1.0.0": "x" }, { "1.0.0": { url: 1 } },
     // problem 은 status 와 title 이 있어야 한다 — 빈 표시만으로 릴리스를 목록에서 빼지 않는다.
     { "1.0.0": { url: "http://[" } }, { "1.0.0": { url: "https://%zz" } }, { "1.0.0": { url: "not a url" } },
+    { "1.0.0": { url: "https://registry.example/%zz" } }, { "1.0.0": { url: "https://registry.example/a b" } }, { "1.0.0": { url: "https://registry.example\\evil" } },
     { "1.0.0": { problem: {} } }, { "1.0.0": { problem: { status: "410", title: "Gone" } } }]) {
     const result = await call({ "package-info": packageInfo(respond(200, { releases }), environment) }, "package-info", { scope: "mona", name: "LinkedList" });
     assert.equal(result.failed, true, JSON.stringify(releases));
@@ -100,6 +101,11 @@ test("package-info 는 토큰·주소가 없거나 거절되면 무엇을 고칠
     assert.match(result.text, pattern);
     assert.ok(!result.text.includes("s3cret-token"));
   }
+  // 읽지 않는 본문(오류 응답)은 닫는다.
+  let cancelled = false;
+  const open: Fetcher = async () => new Response(new ReadableStream<Uint8Array>({ cancel: () => void (cancelled = true) }), { status: 404 });
+  assert.match((await call({ "package-info": packageInfo(open, environment) }, "package-info", input)).text, /not found/);
+  assert.equal(cancelled, true);
   const unreachable: Fetcher = async () => {
     throw new Error("connect ECONNREFUSED with Authorization: Bearer s3cret-token");
   };

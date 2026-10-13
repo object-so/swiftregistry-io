@@ -7,8 +7,10 @@ import { Ajv2020 } from "ajv/dist/2020.js";
  */
 const ajv = new Ajv2020({ strict: true });
 const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
-// 실제로 해석되는 URL 인지 본다(모양만 보는 정규식은 `http://[` 같은 값을 통과시킨다).
-ajv.addFormat("uri", (value) => URL.canParse(value));
+// URI 는 두 가지를 다 본다. 원문이 RFC 3986 의 글자만으로 되어 있는지(공백·백슬래시·깨진 퍼센트 인코딩은 URL 해석기가
+// 고쳐서 받아 준다), 그리고 실제로 해석되는지(글자만 보면 `http://[` 같은 값이 통과한다).
+const URI_TEXT = /^[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9._~!$&'()*+,;=:@/?#[\]-]|%[0-9A-Fa-f]{2})*$/;
+ajv.addFormat("uri", (value) => URI_TEXT.test(value) && URL.canParse(value));
 // RFC 3339 의 시각. 자릿수만이 아니라 달력에 있는 날짜인지도 본다(2 월 31 일 같은 값을 받지 않는다).
 // 윤초(`:60`)는 받지 않는다 — 서버는 발행 시각을 윤초로 내지 않고, 받으려면 실제 윤초였는지까지 확인해야 한다.
 ajv.addFormat("date-time", (value) => {
