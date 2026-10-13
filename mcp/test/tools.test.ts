@@ -38,6 +38,11 @@ test("generate-registries 는 CLI 가 쓰는 파일과 같은 모양을 낸다",
   assert.equal(await key("https://registry.example.com:443"), "registry.example.com:443");
   assert.equal(await key("https://registry.example.com:443/api"), "registry.example.com:443");
   assert.equal(await key("https://registry.example.com/api:8443"), "registry.example.com");
+  // JavaScript 의 URL 이 고쳐 읽는 호스트는 받지 않는다 — Core 와 SwiftPM 은 적힌 그대로 보므로 키가 어긋난다.
+  for (const registryURL of ["https://127.1:8443", "https://0x7f.1", "https://2130706433", "https://ｅxample.com", "https://[::1]:8443", "https://registry.example.com.:8443/%2e"]) {
+    assert.equal((await call(tools, "generate-registries", { registryURL })).failed, registryURL !== "https://registry.example.com.:8443/%2e", registryURL);
+  }
+  assert.equal(await key("https://127.0.0.1:8443"), "127.0.0.1:8443");
 });
 
 test("generate-registries 는 위험한 URL 과 틀린 스코프를 거부한다", async () => {
@@ -77,11 +82,13 @@ test("setup-instructions 는 프로젝트 종류에 맞는 명령을 안내하�
     "swiftregistry setup package --url https://registry.example.com --scope acme",
     "swiftregistry login --registry https://registry.example.com",
     "swiftregistry doctor",
-    "swift package resolve",
+    "swiftregistry resolve-test",
   ]);
   const xcode = await call(tools, "setup-instructions", { projectKind: "xcodeWorkspace", registryURL: "https://registry.example.com" });
   const xcodeCommands = (xcode.output?.steps as { commands: string[] }[]).flatMap((step) => step.commands);
-  assert.ok(xcodeCommands.includes("swiftregistry setup xcode --url https://registry.example.com") && xcodeCommands.includes("xcodebuild -resolvePackageDependencies"));
+  assert.ok(xcodeCommands.includes("swiftregistry setup xcode --url https://registry.example.com") && xcodeCommands.includes("swiftregistry resolve-test"));
+  // 대상을 고르지 않은 xcodebuild 를 안내하지 않는다 — 워크스페이스나 여러 프로젝트에서 엉뚱한 것을 해석한다.
+  assert.ok(!xcodeCommands.some((command) => command.startsWith("xcodebuild")));
   // 인증은 언제나 `login` 한 가지다 — netrc 와 registries.json 의 인증 선언을 함께 쓰는 유일한 명령이다.
   assert.ok(xcodeCommands.includes("swiftregistry login --registry https://registry.example.com"));
   assert.ok(!commands.concat(xcodeCommands).some((command) => command.includes("--token-stdin")));

@@ -20,16 +20,27 @@ export function registryURL(raw: string): URL {
   if (url.protocol !== "https:" || url.hostname === "" || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || trimmed.includes("?") || trimmed.includes("#")) {
     throw new Error("The registry URL must be an absolute https URL without credentials, a query or a fragment.");
   }
+  // 호스트는 **두 파서가 똑같이 읽는 형태**만 받는다. JavaScript 의 `URL` 은 `127.1` 을 `127.0.0.1` 로, 국제화 이름을
+  // punycode 로 고쳐 읽지만 Core(Foundation)와 SwiftPM 은 적힌 그대로 본다 — 어긋나면 인증 키가 맞지 않는다.
+  // 그래서 영숫자·점·하이픈으로 적힌 이름이고 고쳐 읽은 결과가 원문과 같을 때만 받는다(IPv6 리터럴은 CLI 를 쓴다).
+  const host = writtenHost(trimmed);
+  if (host === undefined || url.hostname.toLowerCase() !== host.toLowerCase()) {
+    throw new Error("The registry host must be written as a plain host name (letters, digits, dots and hyphens).");
+  }
   return url;
 }
+
+/** URL 에 적힌 호스트와 포트(원문 그대로). 영숫자·점·하이픈으로 된 호스트가 아니면 undefined. */
+const AUTHORITY = /^https:\/\/([A-Za-z0-9.-]+)(?::(\d+))?(?:\/|$)/i;
+const writtenHost = (raw: string) => AUTHORITY.exec(raw)?.[1];
 
 /**
  * SwiftPM 이 `authentication` 을 찾는 키: 소문자 호스트 + **URL 에 적힌** 포트(Core 의 `authKey` 와 같다).
  * 포트는 원문에서 읽는다 — `URL` 은 `:443` 처럼 기본 포트를 적은 것을 지워 버리는데, SwiftPM 은 적힌 포트를 키에 넣는다.
  */
-function authenticationKey(raw: string, url: URL): string {
-  const port = /^https:\/\/[^/]*?:(\d+)(?:\/|$)/i.exec(raw)?.[1];
-  return port === undefined ? url.hostname.toLowerCase() : `${url.hostname.toLowerCase()}:${Number(port)}`;
+function authenticationKey(raw: string): string {
+  const [, host, port] = AUTHORITY.exec(raw)!;
+  return port === undefined ? host!.toLowerCase() : `${host!.toLowerCase()}:${Number(port)}`;
 }
 
 /** 키를 정렬해 2칸 들여쓰기로 직렬화한다 — CLI 가 쓰는 파일과 같은 모양(끝에 개행 없음). */
@@ -48,7 +59,7 @@ const generated = (fileName: string, content: string) => ({ fileName, path: `.sw
 /** `registries.json`. 토큰은 받지도 쓰지도 않는다 — 인증 방식의 선언(`type: token`)만 적는다. */
 export const generateRegistries: ToolHandler = async (input) => {
   const raw = (input.registryURL as string).trim();
-  const url = registryURL(raw);
+  registryURL(raw);
   const scopes = (input.scopes as string[] | undefined) ?? [];
   for (const scope of scopes) if (!SCOPE.test(scope)) throw new Error("A scope is not valid (SE-0292: 1-39 ASCII letters, digits and single hyphens, not at either end).");
   const keys = scopes.length === 0 ? ["[default]"] : scopes;
@@ -57,7 +68,7 @@ export const generateRegistries: ToolHandler = async (input) => {
   return generated(
     "registries.json",
     serialize({
-      authentication: input.declareTokenAuthentication === false ? {} : { [authenticationKey(raw, url)]: { type: "token" } },
+      authentication: input.declareTokenAuthentication === false ? {} : { [authenticationKey(raw)]: { type: "token" } },
       registries: Object.fromEntries(keys.map((key) => [key, { url: raw }])),
       version: 1,
     }),
@@ -130,8 +141,11 @@ export const setupInstructions: ToolHandler = async (input) => {
       },
       {
         title: "Verify",
-        detail: "Diagnoses the configuration, then resolves dependencies through the registry.",
-        commands: ["swiftregistry doctor", xcode ? "xcodebuild -resolvePackageDependencies" : "swift package resolve"],
+        // 해석은 CLI 에 맡긴다: `resolve-test` 가 프로젝트 종류를 탐지해 SwiftPM 이면 `swift package resolve` 를,
+        // Xcode 면 그 워크스페이스·프로젝트를 지정해 `xcodebuild` 를 부른다(대상을 고르지 않은 `xcodebuild` 는 다른
+        // 프로젝트를 해석하거나 실패할 수 있다).
+        detail: "Diagnoses the configuration, then actually resolves dependencies through the registry. resolve-test detects the package, workspace or project in the current directory and resolves that one.",
+        commands: ["swiftregistry doctor", "swiftregistry resolve-test"],
       },
     ],
   };
