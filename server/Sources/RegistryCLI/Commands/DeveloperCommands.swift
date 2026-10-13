@@ -68,7 +68,28 @@ struct Analyze: ParsableCommand {
     @ArgumentParser.Option(name: [.customLong("path")], help: "분석할 프로젝트 경로(기본: 현재 디렉터리).")
     var path: String = FileManager.default.currentDirectoryPath
 
-    func run() throws {
+    @ArgumentParser.Flag(name: .customLong("json"), help: "기계 판독용 JSON으로 출력한다(발견 사항과 안내를 한 문서로).")
+    var jsonOutput = false
+
+    /// `--json` 출력의 발견 사항 한 건.
+    private struct Finding: Encodable {
+        let location: String
+        let severity: String
+        let package: String
+        let summary: String
+        let recommendation: String?
+    }
+
+    func run() throws { try execute(output: { print($0) }) }
+
+    func execute(output emit: (String) -> Void) throws {
+        // JSON 모드에서는 사람이 읽는 줄(안내·경고)을 표준 출력에 섞지 않고 모아서 문서에 담는다.
+        var notices: [String] = []
+        var findings: [Finding] = []
+        var pinCount = 0
+        func say(_ line: String) {
+            if jsonOutput { notices.append(line) } else { emit(line) }
+        }
         let fileSystem = FileManagerProjectFileSystem()
         let io = FileManagerFileSafetyIO()
 
@@ -93,7 +114,7 @@ struct Analyze: ParsableCommand {
                 userRegistries = parsed
             } else {
                 userRegistries = nil   // 로컬과 동일하게 손상은 조용히 무시하지 않고 경고로 surface(R4-1).
-                print("[경고] 사용자-레벨 registries.json을 파싱하지 못했습니다(\(userRegistriesPath)) — 사용자-레벨 scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
+                say("[경고] 사용자-레벨 registries.json을 파싱하지 못했습니다(\(userRegistriesPath)) — 사용자-레벨 scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
             }
         } else {
             userRegistries = nil
@@ -115,6 +136,7 @@ struct Analyze: ParsableCommand {
                 throw ExitCode.failure
             }
             analyzedAny = true
+            pinCount += pins.count
 
             // registries.json은 선택 — 로컬의 **없음**과 **손상(파싱 실패)**을 구분한다. 손상이면 조용히 무시하지 않고
             // 경고로 surface한다(SwiftPM이 로드 못 하는 config인데 [OK]로 오인되지 않도록 — `doctor`로 정밀 진단 안내).
@@ -126,26 +148,32 @@ struct Analyze: ParsableCommand {
                 if let parsed = try? RegistriesConfiguration.parse(Data(registriesText.utf8)) {
                     localRegistries = parsed
                 } else {
-                    print("\(prefix)[경고] registries.json을 파싱하지 못했습니다(\(registriesPath)) — 로컬 scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
+                    say("\(prefix)[경고] registries.json을 파싱하지 못했습니다(\(registriesPath)) — 로컬 scope 매핑 점검을 건너뜁니다. `swiftregistry doctor`로 확인하세요.")
                 }
             } else if localExists {
                 // 존재하지만 읽을 수 없음(권한·디렉터리) — 부재로 오인하지 않고 경고로 surface(doctor와 동일, R5-3).
-                print("\(prefix)[경고] registries.json을 읽을 수 없습니다(\(registriesPath)) — 권한 또는 파일 형식(디렉터리)을 확인하세요. 로컬 scope 매핑 점검을 건너뜁니다.")
+                say("\(prefix)[경고] registries.json을 읽을 수 없습니다(\(registriesPath)) — 권한 또는 파일 형식(디렉터리)을 확인하세요. 로컬 scope 매핑 점검을 건너뜁니다.")
             }
             let registries = RegistriesConfiguration.merged(localRegistries, over: userRegistries)
             // 로컬 파일이 아예 없고(읽기불가/손상 아님) 사용자 설정도 없을 때만 "없음" 안내(읽기불가·손상은 이미 경고함).
             if registries == nil, !localExists {
-                print("\(prefix)[정보] registries.json이 없습니다(로컬 \(registriesPath), 사용자 \(userRegistriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
+                say("\(prefix)[정보] registries.json이 없습니다(로컬 \(registriesPath), 사용자 \(userRegistriesPath)) — scope 매핑 점검은 생략하고 충돌만 분석합니다.")
             }
 
             let report = ConflictAnalyzer.analyze(pins: pins, registries: registries)
-            if report.findings.isEmpty {
-                print("\(prefix)[OK] Git URL ↔ registry 식별자 충돌이 발견되지 않았습니다(pin \(pins.count)개 분석).")
+            findings += report.findings.map {
+                Finding(location: location.label, severity: $0.severity.rawValue, package: $0.package,
+                        summary: $0.summary, recommendation: $0.recommendation)
+            }
+            if jsonOutput {
+                // 발견 사항은 위에서 모았다.
+            } else if report.findings.isEmpty {
+                emit("\(prefix)[OK] Git URL ↔ registry 식별자 충돌이 발견되지 않았습니다(pin \(pins.count)개 분석).")
             } else {
                 for finding in report.findings {
-                    print("\(prefix)[\(finding.severity.rawValue)] \(finding.package)")
-                    print("\(prefix)       \(finding.summary)")
-                    if let recommendation = finding.recommendation { print("\(prefix)       → \(recommendation)") }
+                    emit("\(prefix)[\(finding.severity.rawValue)] \(finding.package)")
+                    emit("\(prefix)       \(finding.summary)")
+                    if let recommendation = finding.recommendation { emit("\(prefix)       → \(recommendation)") }
                 }
             }
             if report.hasConflict { anyConflict = true }
@@ -154,6 +182,13 @@ struct Analyze: ParsableCommand {
         if !analyzedAny {
             FileHandle.standardError.write(Data("Package.resolved를 찾을 수 없습니다(\(checkedPaths.joined(separator: ", "))) — 먼저 의존성을 해석(resolve)하세요.\n".utf8))
             throw ExitCode.failure
+        }
+        if jsonOutput {
+            struct Report: Encodable { let passed: Bool; let pinCount: Int; let findings: [Finding]; let notices: [String] }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            emit(String(decoding: try encoder.encode(Report(passed: !anyConflict, pinCount: pinCount,
+                                                              findings: findings, notices: notices)), as: UTF8.self))
         }
         if anyConflict {
             throw ExitCode.failure   // 충돌(오류)이 있으면 비-제로 종료(CI 게이트로 사용 가능)
