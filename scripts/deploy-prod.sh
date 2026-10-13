@@ -624,7 +624,8 @@ case "$cmd" in
 			die "스택 기동에 실패했다. 위 로그를 확인할 것"
 		fi
 
-		# 🔴 Caddyfile 은 bind mount 라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
+		# 🔴 Caddyfile 은 bind mount(디렉터리 — 파일 하나를 마운트하면 교체된 파일이 보이지 않는다.
+		# docker-compose.prod.yml 의 주석 참고)라 내용만 바뀌면 compose 가 컨테이너를 재생성하지 않고,
 		# Caddy 는 파일을 감시하지 않는다 — 즉 라우팅·TLS·보안 헤더 수정이 **조용히 누락**된다.
 		# 무중단 reload 로 확실히 반영한다(방금 재생성된 경우엔 같은 설정이라 no-op).
 		#

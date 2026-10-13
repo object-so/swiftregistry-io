@@ -79,7 +79,11 @@ services:
       - "443:443"
       - "443:443/udp"   # HTTP/3
     volumes:
-      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 🔴 **파일이 아니라 디렉터리를 마운트한다.** 파일 하나를 bind mount 하면 컨테이너는 경로가 아니라 마운트
+      # 시점의 inode 를 본다. `git checkout` 은 파일을 새로 만들어(inode 가 바뀐다) 컨테이너에는 옛 내용이 남고,
+      # `caddy reload` 는 그 옛 내용을 다시 읽고 성공한다 — v0.12.0 배포에서 레지스트리 호스트의 차단 규칙이
+      # 이렇게 빠졌다. 디렉터리를 마운트하면 교체된 파일이 그대로 보인다. 이 디렉터리에는 Caddyfile 만 둔다.
+      - ./infra/caddy:/etc/caddy:ro
       # 🔴 caddydata에 발급받은 인증서가 들어간다. 이 볼륨을 잃으면 재발급이 필요하고
       # Let's Encrypt의 "주당 동일 SAN 5회" 한도를 소모한다 — 절대 `docker volume prune` 대상에
       # 들어가지 않게 할 것.
