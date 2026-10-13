@@ -35,7 +35,7 @@ CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 
    - `--auth token|netrc`(기본 `token`).
    - `--package-path <상대 경로>`: 패키지가 저장소 루트가 아닐 때(Xcode Cloud 는 쓰지 않습니다).
    - `--xcode-project-path <상대 경로>`: Xcode Cloud 에서 프로젝트·워크스페이스의 디렉터리.
-   - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다.
+   - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다. **`xcodeCloud` 에서는 쓸 수 없습니다** — 함께 주면 명령이 스니펫을 만들지 않고 실패합니다.
    - `--signing-certificate` 와 `--signing-key`: 게시용 서명(둘을 함께).
    - `--json`: 파일 이름·형식·본문·주의 사항을 JSON 으로 냅니다.
 2. **파일로 씁니다.** 내용을 사용자에게 보여 준 뒤 `--output <저장소 루트>` 를 붙입니다. 같은 이름의 파일이 이미 있으면 쓰지 않고 멈춥니다.

@@ -44,13 +44,14 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
    ```bash
    swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name 또는 내부 URL> --dry-run
    ```
-   확인한 뒤 `--dry-run` 을 빼고 적용합니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
+   확인한 뒤 `--dry-run` 을 빼고 적용합니다. `Package.swift` 와 Xcode 산출물이 함께 있는 디렉터리에서 `mirror check` 는 두 그래프를 모두 보고합니다. **위반이 Xcode 쪽 그래프에서 나왔으면 `--xcode` 를 붙입니다** — 빼면 패키지 쪽 `mirrors.json` 을 고치게 되어 위반이 그대로 남습니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
 3. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`. Xcode 쪽 설정을 고쳤으면(`mirror add --xcode`) 여기에도 `--xcode` 를 붙입니다.
-4. **다시 해석하고 다시 검사합니다.** `Package.resolved` 가 바뀌어야 검사 결과가 바뀝니다.
+4. **다시 해석하고, 1번에서 쓴 것과 같은 정책으로 다시 검사합니다.** 정책을 바꾸지 않습니다.
    ```bash
    swiftregistry resolve-test --path <프로젝트>
-   swiftregistry mirror check --path <프로젝트> --deny-public-host
+   swiftregistry mirror check --path <프로젝트> <1번에서 쓴 정책 옵션>
    ```
+   `--fail-on-registry-miss` 를 썼다면, 2번에서 더한 매핑을 **미러 맵 파일에도 더한 뒤** 같은 `--mirror-map` 으로 검사합니다. `mirror check` 는 2번이 고친 `mirrors.json` 을 읽지 않고 미러 맵 파일만 봅니다. 이 정책에서는 미러로 돌린 의존성의 공개 URL 이 `Package.resolved` 에 남아 있어도 통과이므로, 여기서 `--deny-public-host` 로 바꿔 검사하면 제대로 해소한 것도 위반으로 나옵니다.
    출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다.
 5. **(선택) 네트워크로 확인합니다.** 이 검사는 `Package.resolved` 의 기록을 봅니다. 빌드 중 실제 연결까지 확인하려면 공개 호스트를 막은 환경(방화벽, 격리된 러너)에서 빌드해 봅니다.
 
