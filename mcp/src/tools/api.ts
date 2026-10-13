@@ -6,7 +6,9 @@ export type Fetcher = (url: string, init: { headers: Record<string, string>; red
 
 const SCOPE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|[-_](?=[A-Za-z0-9])){0,99}$/;
-const VERSION = /^[0-9A-Za-z.+-]{1,256}$/;
+// SemVer 2.0.0(semver.org 의 정규식). 레지스트리도 버전을 SemVer 로 파싱하고 아니면 400 을 준다 — 보내기 전에 거른다.
+const VERSION =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // 레지스트리는 빌드 메타데이터(`+…`)로 릴리스를 구분하지 않는다 — `1.0.0+ios` 를 물으면 `1.0.0` 이 온다.
 const withoutBuild = (version: string) => version.split("+")[0];
@@ -22,7 +24,7 @@ export const packageInfo =
     const scope = input.scope as string;
     const name = input.name as string;
     const version = input.version as string | undefined;
-    if (!SCOPE.test(scope) || !NAME.test(name) || (version !== undefined && !VERSION.test(version))) {
+    if (!SCOPE.test(scope) || !NAME.test(name) || (version !== undefined && (version.length > 256 || !VERSION.test(version)))) {
       throw new Error("The package scope, name or version is not valid.");
     }
     const base = environment.REGISTRY_BASE_URL?.trim();
@@ -58,17 +60,21 @@ export const packageInfo =
     if (typeof body.id !== "string" || !same(body.id, `${scope}.${name}`) || typeof body.version !== "string" || withoutBuild(body.version) !== withoutBuild(version)) {
       throw new Error("The registry returned a different package or release than the one requested.");
     }
-    const resources = Array.isArray(body.resources) ? body.resources : [];
+    // 자원 목록이 없거나 모양이 다르면 «자원이 없는 릴리스»로 꾸미지 않고 실패로 돌려준다.
+    const resources: Record<string, any>[] | undefined = Array.isArray(body.resources) ? body.resources : undefined;
+    if (!resources?.every((resource) => typeof resource?.name === "string" && typeof resource.type === "string" && typeof resource.checksum === "string")) {
+      throw new Error("The registry returned an unexpected response.");
+    }
     return {
       scope,
       name,
       release: {
         version: body.version,
         ...(typeof body.publishedAt === "string" ? { publishedAt: body.publishedAt } : {}),
-        resources: resources.map((resource: Record<string, any>) => ({
-          name: String(resource.name),
-          type: String(resource.type),
-          checksum: String(resource.checksum),
+        resources: resources.map((resource) => ({
+          name: resource.name as string,
+          type: resource.type as string,
+          checksum: resource.checksum as string,
           signed: resource.signing !== undefined && resource.signing !== null,
         })),
       },

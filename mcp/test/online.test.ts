@@ -48,7 +48,9 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
 
 test("package-info 는 다른 패키지·릴리스의 응답을 성공으로 내보내지 않는다", async () => {
   const input = { scope: "mona", name: "LinkedList", version: "1.1.0" };
-  for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [] }, { id: "mona.Other", version: "1.1.0", resources: [] }, { id: "mona.LinkedList", version: "2.0.0", resources: [] }, { version: "1.1.0" }]) {
+  for (const body of [{ id: "other.LinkedList", version: "1.1.0", resources: [] }, { id: "mona.Other", version: "1.1.0", resources: [] }, { id: "mona.LinkedList", version: "2.0.0", resources: [] }, { version: "1.1.0" },
+    // 자원 목록이 없거나 모양이 다른 응답도 «자원이 없는 릴리스»로 내보내지 않는다.
+    { id: "mona.LinkedList", version: "1.1.0" }, { id: "mona.LinkedList", version: "1.1.0", resources: "none" }, { id: "mona.LinkedList", version: "1.1.0", resources: [{ name: "source-archive" }] }]) {
     assert.equal((await call({ "package-info": packageInfo(respond(200, body), environment) }, "package-info", input)).failed, true, JSON.stringify(body));
   }
 });
@@ -75,7 +77,9 @@ test("package-info 는 토큰·주소가 없거나 거절되면 무엇을 고칠
   // 경로를 바꿀 수 있는 값은 요청을 보내기 전에 거부한다.
   let requested = false;
   const spy: Fetcher = async () => ((requested = true), { status: 200, json: async () => ({}) });
-  for (const bad of [{ scope: "..", name: "x" }, { scope: "mona", name: "a/b" }, { scope: "mona", name: "x", version: "1.0.0/../../admin" }]) {
+  for (const bad of [{ scope: "..", name: "x" }, { scope: "mona", name: "a/b" }, { scope: "mona", name: "x", version: "1.0.0/../../admin" },
+    // SemVer 가 아닌 버전은 레지스트리가 400 으로 거절한다 — 토큰을 실어 보내기 전에 거른다.
+    { scope: "mona", name: "x", version: "latest" }, { scope: "mona", name: "x", version: "1.0" }, { scope: "mona", name: "x", version: "1..0" }, { scope: "mona", name: "x", version: "01.0.0" }]) {
     assert.equal((await call({ "package-info": packageInfo(spy, environment) }, "package-info", bad)).failed, true);
   }
   assert.equal(requested, false);
