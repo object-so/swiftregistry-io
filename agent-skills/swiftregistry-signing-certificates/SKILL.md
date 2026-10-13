@@ -39,8 +39,8 @@ description: 패키지 서명 인증서와 SwiftPM 신뢰 루트를 점검합니
    ```bash
    swiftregistry trust install <CA 인증서 파일>
    ```
-   다른 위치에 설치하려면 `--directory <디렉터리>` 를 씁니다.
-3. **다시 진단합니다.** 설치한 뒤 `--trust-root` 없이 `signing doctor` 를 실행해, 설치된 신뢰 루트로 체인이 이어지는지 확인합니다.
+   다른 위치에 설치하려면 `--directory <디렉터리>` 를 씁니다. 기본 위치가 아닌 곳에 설치하면 SwiftPM 은 그 디렉터리를 스스로 읽지 않으므로, SwiftPM 이 그 위치를 쓰도록 따로 구성해야 합니다.
+3. **다시 진단합니다.** 설치한 뒤 `--trust-root` 없이 `signing doctor` 를 실행해, 설치된 신뢰 루트로 체인이 이어지는지 확인합니다. 2번에서 `--directory` 를 썼으면 여기에 **같은 디렉터리를 `--trust-directory <디렉터리>` 로 넘깁니다** — 빼면 기본 위치를 읽어, 설치가 됐는데도 체인이 이어지지 않는다고 나옵니다.
 4. **서명과 발행은 SwiftPM 이 합니다.** 이 CLI 에는 CSR 을 만들거나 패키지에 서명하는 명령이 없습니다. 서명은 `swift package-registry publish` 의 서명 옵션으로 하며, 정확한 옵션은 쓰는 Swift 버전의 `swift package-registry publish --help` 를 따릅니다. 레지스트리는 발행을 받을 때 서명을 검증합니다.
 
 ## MCP 도구

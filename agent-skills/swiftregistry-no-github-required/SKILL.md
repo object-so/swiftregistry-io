@@ -31,7 +31,12 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
 
 ## Step-by-step workflow (절차)
 
-1. **검사합니다.** 위반이 있으면 종료 코드 1 로 끝나므로 CI 게이트로 쓸 수 있습니다.
+1. **먼저 해석해 `Package.resolved` 를 현재 매니페스트에 맞춥니다.** 이 검사는 `Package.resolved` 의 기록만 봅니다. 매니페스트에 의존성을 더하거나 바꾸고 다시 해석하지 않았다면, 기록이 옛 그래프라서 검사가 통과해도 실제 빌드는 공개 호스트에서 받습니다.
+   ```bash
+   swiftregistry resolve-test --path <프로젝트>
+   ```
+   출력의 판정이 `[성공]` 이어야 합니다(`[건너뜀]` 은 종료 코드가 0 이어도 검증하지 못한 것입니다). 해석하지 못한 상태에서는 아래 검사의 통과를 보고하지 않습니다.
+2. **검사합니다.** 위반이 있으면 종료 코드 1 로 끝나므로 CI 게이트로 쓸 수 있습니다.
    ```bash
    # 공개 호스트 의존을 전부 위반으로 본다
    swiftregistry mirror check --path <프로젝트> --deny-public-host
@@ -40,20 +45,20 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
    swiftregistry mirror check --path <프로젝트> --fail-on-registry-miss --mirror-map <미러 맵 JSON>
    ```
    `--json` 은 기계 판독용 출력입니다.
-2. **위반을 해소합니다.** 위반마다 원격을 레지스트리·내부 미러로 돌립니다. 계획을 먼저 봅니다.
+3. **위반을 해소합니다.** 위반마다 원격을 레지스트리·내부 미러로 돌립니다. 계획을 먼저 봅니다.
    ```bash
    swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name 또는 내부 URL> --dry-run
    ```
-   확인한 뒤 `--dry-run` 을 빼고 적용합니다. `Package.swift` 와 Xcode 산출물이 함께 있는 디렉터리에서 `mirror check` 는 두 그래프를 모두 보고합니다. **위반이 Xcode 쪽 그래프에서 나왔으면 `--xcode` 를 붙입니다** — 빼면 패키지 쪽 `mirrors.json` 을 고치게 되어 위반이 그대로 남습니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
-3. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`. Xcode 쪽 설정을 고쳤으면(`mirror add --xcode`) 여기에도 `--xcode` 를 붙입니다.
-4. **다시 해석하고, 1번에서 쓴 것과 같은 정책으로 다시 검사합니다.** 정책을 바꾸지 않습니다.
+   확인한 뒤 `--dry-run` 을 빼고 적용합니다. `Package.swift` 와 Xcode 산출물이 함께 있는 디렉터리에서 `mirror check` 는 두 그래프를 모두 보고합니다. **위반이 Xcode 쪽 그래프에서 나왔으면 `--xcode` 를 붙이고, `--path` 를 검사 결과가 가리킨 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 바꿉니다.** `--xcode` 를 빼면 패키지 쪽 `mirrors.json` 을 고치게 됩니다. 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 위반이 난 것과 다른 산출물을 고칠 수 있습니다. 4번의 `mirror doctor` 에도 같은 `--xcode` 와 `--path` 를 씁니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
+4. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`. Xcode 쪽 설정을 고쳤으면(`mirror add --xcode`) 여기에도 `--xcode` 를 붙입니다.
+5. **다시 해석하고, 2번에서 쓴 것과 같은 정책으로 다시 검사합니다.** 정책을 바꾸지 않습니다.
    ```bash
    swiftregistry resolve-test --path <프로젝트>
-   swiftregistry mirror check --path <프로젝트> <1번에서 쓴 정책 옵션>
+   swiftregistry mirror check --path <프로젝트> <2번에서 쓴 정책 옵션>
    ```
-   `--fail-on-registry-miss` 를 썼다면, 2번에서 더한 매핑을 **미러 맵 파일에도 더한 뒤** 같은 `--mirror-map` 으로 검사합니다. `mirror check` 는 2번이 고친 `mirrors.json` 을 읽지 않고 미러 맵 파일만 봅니다. 이 정책에서는 미러로 돌린 의존성의 공개 URL 이 `Package.resolved` 에 남아 있어도 통과이므로, 여기서 `--deny-public-host` 로 바꿔 검사하면 제대로 해소한 것도 위반으로 나옵니다.
+   `--fail-on-registry-miss` 를 썼다면, 3번에서 더한 매핑을 **미러 맵 파일에도 더한 뒤** 같은 `--mirror-map` 으로 검사합니다. `mirror check` 는 3번이 고친 `mirrors.json` 을 읽지 않고 미러 맵 파일만 봅니다. 이 정책에서는 미러로 돌린 의존성의 공개 URL 이 `Package.resolved` 에 남아 있어도 통과이므로, 여기서 `--deny-public-host` 로 바꿔 검사하면 제대로 해소한 것도 위반으로 나옵니다.
    출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다.
-5. **(선택) 네트워크로 확인합니다.** 이 검사는 `Package.resolved` 의 기록을 봅니다. 빌드 중 실제 연결까지 확인하려면 공개 호스트를 막은 환경(방화벽, 격리된 러너)에서 빌드해 봅니다.
+6. **(선택) 네트워크로 확인합니다.** 이 검사는 `Package.resolved` 의 기록을 봅니다. 빌드 중 실제 연결까지 확인하려면 공개 호스트를 막은 환경(방화벽, 격리된 러너)에서 빌드해 봅니다.
 
 ## MCP 도구
 
@@ -70,7 +75,8 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
 - 레지스트리 주소는 `https` 만 씁니다.
 - **통과의 뜻은 쓴 정책에 따라 다릅니다.** 보고할 때 정책을 함께 적고 더 강한 말로 바꾸지 않습니다.
-  - `--deny-public-host` 로 통과: `Package.resolved` 에 공개 호스트를 가리키는 항목이 없습니다.
+  - `--deny-public-host` 로 통과: `Package.resolved` 에 **이 검사가 아는 공개 호스트**를 가리키는 항목이 없습니다.
+- **«공개 호스트»는 고정된 목록입니다**: `github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`, `sourceforge.net`. 목록에 없는 공개 호스트(예: 다른 공개 forge, 자체 도메인의 공개 Git 서버)는 위반으로 잡히지 않고, 목록을 바꾸는 옵션은 없습니다. 에어갭 요건처럼 «어떤 공개 호스트도 없다»를 보증해야 하면 `--json` 출력의 항목을 전부 읽어 호스트를 직접 확인합니다.
   - `--fail-on-registry-miss` 로 통과: 공개 호스트를 가리키는 항목이 **남아 있을 수 있고**, 남은 것은 모두 미러 맵으로 해소됩니다. «공개 호스트가 기록되어 있지 않다»는 뜻이 아닙니다.
 - 어느 정책이든 «네트워크로 나가지 않는다»까지 보증하지 않습니다(빌드 스크립트, 플러그인, 바이너리 타깃의 URL 은 이 검사의 대상이 아닙니다).
 
@@ -85,6 +91,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 - `Package.resolved` 가 없거나 오래되어 실제 그래프와 다릅니다 → 먼저 해석합니다.
 - 전이 의존성이 공개 호스트를 가리킵니다 → 미러 매핑은 전이 의존성에도 적용되므로 매핑을 더합니다.
 - 레지스트리에 패키지나 버전이 없어 매핑 뒤 해석이 실패합니다.
+- 매니페스트를 고친 뒤 다시 해석하지 않아 옛 `Package.resolved` 로 검사합니다 → 1번을 먼저 합니다.
 - 두 정책 옵션을 혼동합니다: `--fail-on-registry-miss` 는 매핑이 있는 공개 호스트 의존을 통과시킵니다.
 
 ## How to report (보고 방법)

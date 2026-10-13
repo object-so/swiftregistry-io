@@ -78,6 +78,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 ## Common failure modes (흔한 실패 양상)
 
 - 토큰이 없거나 만료되어 401·403 이 납니다 → `login` 을 다시 합니다.
+- **macOS 에서 `login` 을 했는데도 401 이 계속됩니다.** SwiftPM 은 netrc 보다 Keychain 을 우선할 수 있고, `login` 은 netrc 만 고칩니다. 같은 호스트의 예전 Keychain 항목이 남아 있으면 SwiftPM 이 그 값을 계속 씁니다(`login` 이 이 점을 안내로 출력합니다). 이때는 `login` 을 반복해도 풀리지 않습니다 — 사용자가 Keychain 의 그 호스트 항목을 갱신하거나 지우거나, SwiftPM 이 netrc 를 쓰도록 구성해야 합니다. Keychain 을 에이전트가 직접 고치지 않습니다.
 - 스코프 매핑이 빠져 SwiftPM 이 소스 컨트롤로 해석합니다 → `swiftregistry analyze` 가 매핑되지 않은 스코프를 알려 줍니다.
 - Xcode 가 이전의 `Package.resolved` 나 캐시를 써서 새 설정이 반영되지 않습니다 → 패키지 캐시를 초기화하고 다시 해석합니다.
 - 한 디렉터리에 Xcode 산출물이 여럿이라 `setup` 이 대상을 정하지 못합니다 → `--path` 로 지정합니다.
