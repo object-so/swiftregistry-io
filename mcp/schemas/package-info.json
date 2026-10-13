@@ -1,0 +1,119 @@
+{
+  "name": "package-info",
+  "title": "Package info",
+  "description": "Look up a package in the registry: its released versions, or the metadata of one release (checksum and signing information).",
+  "mode": "online",
+  "requiresToken": true,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string",
+        "description": "Release to describe. Omit to list the released versions."
+      }
+    },
+    "required": [
+      "scope",
+      "name"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "description": "The released versions when no version was requested, or the metadata of the requested release.",
+    "oneOf": [
+      {
+        "title": "Released versions",
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "scope",
+          "name",
+          "versions"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "title": "One release",
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "release": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "publishedAt": {
+                "type": "string"
+              },
+              "resources": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "checksum": {
+                      "type": "string"
+                    },
+                    "signed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "type",
+                    "checksum"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "version",
+              "resources"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "scope",
+          "name",
+          "release"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  }
+}

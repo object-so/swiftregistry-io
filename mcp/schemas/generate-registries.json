@@ -1,0 +1,59 @@
+{
+  "name": "generate-registries",
+  "title": "Generate registries.json",
+  "description": "Generate a SwiftPM registries.json that routes a scope (or every scope) to the registry. Never contains a token.",
+  "mode": "offline",
+  "requiresToken": false,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "registryURL": {
+        "type": "string",
+        "description": "Absolute https URL of the registry. URLs with credentials, a query or a fragment are rejected.",
+        "format": "uri",
+        "pattern": "^https://"
+      },
+      "scopes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "uniqueItems": true,
+        "description": "Scopes to route. Empty or omitted makes the registry the default for every scope."
+      },
+      "declareTokenAuthentication": {
+        "type": "boolean",
+        "description": "Declare token authentication for the registry host. Defaults to true. The token itself is never written."
+      }
+    },
+    "required": [
+      "registryURL"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "fileName": {
+        "type": "string",
+        "description": "File name of the generated file."
+      },
+      "path": {
+        "type": "string",
+        "description": "Suggested path relative to the project root."
+      },
+      "content": {
+        "type": "string",
+        "description": "Full text of the generated file."
+      }
+    },
+    "required": [
+      "fileName",
+      "path",
+      "content"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}

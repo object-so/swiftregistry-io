@@ -1,0 +1,30 @@
+{
+  "name": "@swiftregistry/mcp",
+  "version": "0.12.0",
+  "private": true,
+  "description": "Model Context Protocol server for Swift Registry",
+  "type": "module",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "swiftregistry-mcp": "dist/src/index.js"
+  },
+  "scripts": {
+    "sync-schemas": "node scripts/sync-schemas.mjs",
+    "build": "node scripts/sync-schemas.mjs && tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "start": "node dist/src/index.js",
+    "lint": "node scripts/sync-schemas.mjs --check && tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "ajv": "^8.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^5.7.0"
+  }
+}

@@ -4,7 +4,7 @@
 
 ## 현재 상태
 
-`openapi/`·`registry-spec-notes/`는 이미 채워져 있습니다(Phase 2~3 구현과 함께 누적). `mcp/`만 아직 비어 있습니다(mcp 서버가 구현되는 Phase 11에서 채워집니다).
+`openapi/`·`registry-spec-notes/`는 이미 채워져 있습니다(Phase 2~3 구현과 함께 누적). `mcp/`에는 도구 9종의 계약이 있습니다(Phase 11, #99). 파일 하나가 도구 하나이며 `name`·`title`·`description`·`mode`(`offline`/`online`)·`requiresToken`·`inputSchema`·`outputSchema`(JSON Schema 2020-12)를 담습니다. `mcp/schemas`는 이 디렉터리의 사본입니다.
 
 ## 디렉터리 구조
 
