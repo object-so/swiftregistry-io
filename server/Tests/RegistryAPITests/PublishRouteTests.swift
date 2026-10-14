@@ -40,6 +40,7 @@ final class PublishRouteTests: XCTestCase {
     // MARK: - Harness
 
     private func withPublishApp(
+        limits: ArchiveLimits = .resolved { Environment.get($0) },
         identity: PublishIdentity = PublishIdentity(actorLabel: "ci", scopes: [.read, .write]),
         artifactStore: InMemoryArtifactStore,
         publishStore: (any PublishStore)?,
@@ -53,7 +54,7 @@ final class PublishRouteTests: XCTestCase {
             app.artifactStoreFactory = { _ in artifactStore }
             if let publishStore { app.publishStoreFactory = { _ in publishStore } }
             let registry = RegistryRouting.group(app)
-            try registry.register(collection: PublishController())
+            try registry.register(collection: PublishController(limits: limits))
             try await body(app)
         } catch {
             try? await app.asyncShutdown()
@@ -89,6 +90,29 @@ final class PublishRouteTests: XCTestCase {
     }
 
     // MARK: - Tests
+
+    func testArchiveLimitViolationsReturn413BeforeStorage() async throws {
+        let settings = [
+            ["PUBLISH_MAX_ARCHIVE_BYTES": "1"],
+            ["PUBLISH_MAX_FILE_COUNT": "2"],
+            ["PUBLISH_MAX_FILE_UNCOMPRESSED_BYTES": "1"],
+            ["PUBLISH_MAX_UNCOMPRESSED_BYTES": "1"],
+            ["PUBLISH_MAX_COMPRESSION_RATIO": "1", "PUBLISH_MIN_RATIO_CHECK_COMPRESSED_BYTES": "1"],
+        ]
+        for setting in settings {
+            let artifacts = InMemoryArtifactStore()
+            let store = StubPublishStore()
+            try await withPublishApp(limits: .resolved { setting[$0] }, artifactStore: artifacts, publishStore: store) { app in
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in self.encodeArchive(&req) }) { res async in
+                    XCTAssertEqual(res.status, .payloadTooLarge, "\(setting)")
+                }
+            }
+            let puts = await artifacts.putCount
+            let publishes = await store.callCount
+            XCTAssertEqual(puts, 0, "\(setting)")
+            XCTAssertEqual(publishes, 0, "\(setting)")
+        }
+    }
 
     func testPublishSucceedsWith201AndLocation() async throws {
         let artifactStore = InMemoryArtifactStore()
