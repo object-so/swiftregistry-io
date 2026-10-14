@@ -32,16 +32,21 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" \
             alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 \
             chown -R "$(id -u):$(id -g)" /workspace
+      - name: Clear stale sparse settings in the managed checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GITHUB_WORKSPACE:?}"
+          if git -C "$GITHUB_WORKSPACE" rev-parse --git-dir >/dev/null 2>&1; then
+            git -C "$GITHUB_WORKSPACE" config --local core.sparseCheckout false
+            git -C "$GITHUB_WORKSPACE" config --local core.sparseCheckoutCone false
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.PRODUCER_SHA }}
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            infra/docker/minio.Dockerfile
-            infra/docker/minio-get-object-denial.patch
-            infra/docker/minio-security-dependencies.patch
-            scripts/test-minio-artifact.mjs
+      - name: Require a full producer checkout
+        run: test -f server/Package.swift
       - name: Build, TLS protocol regression and vulnerability inventory
         shell: bash
         run: |
