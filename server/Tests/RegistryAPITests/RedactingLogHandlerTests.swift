@@ -108,7 +108,7 @@ struct RedactingLogHandlerTests {
         var logger = Logger(label: "fixture") { _ in
             RedactingLogHandler(output: CaptureLogHandler(capture: capture, metadataProvider: .init { ["pepper": "opaque-pepper"] }))
         }
-        logger[metadataKey: "headers"] = .dictionary(["Authorization": "opaque-auth", "Cookie": "opaque-cookie", "Set-Cookie": "opaque-response"])
+        logger[metadataKey: "headers"] = .dictionary(["Authorization": "opaque-auth", "Cookie": "opaque-cookie", "Set-Cookie": "opaque-response", "api-key": "opaque-api-key"])
         logger[metadataKey: "items"] = .array(["swr_fixture_token", .dictionary(["privateKey": "opaque-key"])])
         var copied = logger
         copied.logLevel = .error

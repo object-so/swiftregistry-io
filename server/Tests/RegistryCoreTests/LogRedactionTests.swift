@@ -8,6 +8,7 @@ struct LogRedactionTests {
             "swr_fixture_token", "Authorization: Bearer opaque", "Cookie: swr_session=opaque",
             "Set-Cookie: opaque", "password=opaque", "passwordHash=opaque", "token_hash=opaque", "pepper: opaque",
             "X-Amz-Signature=opaque", "X-Amz-Credential=opaque",
+            "API_KEY=opaque", "api-key: opaque", "apiKey=opaque",
             "S3_SECRET_ACCESS_KEY=opaque", "postgres://user:opaque@db/name", "Basic ZmFrZTpmYWtl",
             "https://storage.example/file?X-Amz-Signature=opaque&X-Amz-Credential=opaque",
             "-----BEGIN PRIVATE KEY-----\nopaque\n-----END PRIVATE KEY-----", "fixture-secret",
