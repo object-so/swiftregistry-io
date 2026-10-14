@@ -88,6 +88,7 @@ final class JFrogRouteTests: XCTestCase {
 
     private static func session(_ req: inout XCTHTTPRequest) {
         req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+        req.addCSRF(hasher: MirrorRouteTests.testHasher())
         req.headers.contentType = .json
     }
 

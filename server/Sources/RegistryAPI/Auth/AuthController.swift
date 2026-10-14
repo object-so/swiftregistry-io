@@ -14,11 +14,29 @@ struct AuthController: RouteCollection {
 
     func boot(routes: any RoutesBuilder) throws {
         let auth = routes.grouped("api", "auth")
-        auth.post("signup", use: signup)
-        auth.post("login", use: login)
-        auth.post("logout", use: logout)
+        auth.get("csrf", use: csrf)
+        let protected = auth.grouped(DashboardCSRFGuard())
+        protected.post("signup", use: signup)
+        protected.post("login", use: login)
+        protected.post("logout", use: logout)
         // /me만 세션 인증을 요구한다(signup/login/logout은 세션을 만들거나 지운다).
         auth.grouped(SessionGuard()).get("me", use: me)
+    }
+
+    func csrf(_ req: Request) throws -> Response {
+        guard let hasher = req.application.tokenHasher else { throw RegistryAbort(.serviceUnavailable(instance: req.url.path)) }
+        let production = req.application.environment == .production
+        let name = DashboardCSRF.cookieName(production: production)
+        let session = req.cookies[SessionCookie.name]?.string ?? ""
+        let existing = req.cookies[name]?.string
+        let token = existing.flatMap { hasher.verifiesCSRFToken($0, sessionToken: session) ? $0 : nil }
+            ?? DashboardCSRF.token(hasher: hasher, session: session)
+        let response = Response(status: .ok)
+        try response.content.encode(CSRFTokenResponse(token: token))
+        response.cookies[name] = DashboardCSRF.cookie(token: token, production: production)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: .vary, value: "Cookie")
+        return response
     }
 
     // MARK: - POST /api/auth/signup — 항상 202(계정 존재 oracle 없음)
@@ -115,6 +133,9 @@ struct AuthController: RouteCollection {
         response.cookies[SessionCookie.name] = SessionCookie.make(
             token: generated.plaintext, expires: expires,
             secure: req.application.environment == .production)
+        let production = req.application.environment == .production
+        response.cookies[DashboardCSRF.cookieName(production: production)] = DashboardCSRF.cookie(
+            token: DashboardCSRF.token(hasher: hasher, session: generated.plaintext), production: production)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         await req.audit(action: "auth.login.succeeded", subject: Self.loginAuditSubject(email), actorUserID: user.id, actorLabel: email)
         return response
@@ -133,6 +154,8 @@ struct AuthController: RouteCollection {
         }
         let response = Response(status: .noContent)
         response.cookies[SessionCookie.name] = SessionCookie.cleared(secure: req.application.environment == .production)
+        let production = req.application.environment == .production
+        response.cookies[DashboardCSRF.cookieName(production: production)] = DashboardCSRF.cookie(token: "", production: production, clear: true)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         return response
     }
@@ -200,6 +223,8 @@ struct LoginRequest: Content {
     let email: String
     let password: String
 }
+
+struct CSRFTokenResponse: Content { let token: String }
 
 /// signup의 일반 응답(계정 데이터·쿠키 없음 — 열거 방지).
 struct AuthMessageResponse: Content {

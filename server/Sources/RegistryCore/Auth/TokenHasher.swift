@@ -33,6 +33,22 @@ public struct TokenHasher: Sendable {
         SHA256.hash(data: Data((plaintext + pepper).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Domain-separated, session-bound signed double-submit token.
+    public func csrfToken(sessionToken: String, nonce: String) -> String {
+        let message = "swiftregistry.csrf.v1:\(sessionToken.utf8.count):\(sessionToken):\(nonce)"
+        let tag = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: SymmetricKey(data: Data(pepper.utf8)))
+            .map { String(format: "%02x", $0) }.joined()
+        return nonce + "." + tag
+    }
+
+    public func verifiesCSRFToken(_ token: String, sessionToken: String) -> Bool {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, (32...64).contains(parts[0].utf8.count),
+              parts[0].utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 })
+        else { return false }
+        return Self.constantTimeEquals(token, csrfToken(sessionToken: sessionToken, nonce: String(parts[0])))
+    }
+
     /// 상수시간 바이트 비교(내용 비노출, **길이만** 노출 — 표준 crypto 라이브러리와 동일, hex 길이는 항상 64).
     public static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
         let lhs = Array(a.utf8), rhs = Array(b.utf8)

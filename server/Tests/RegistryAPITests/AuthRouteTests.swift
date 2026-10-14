@@ -91,6 +91,7 @@ final class AuthRouteTests: XCTestCase {
     func testSignupReturns202WithoutCookieOrUserData() async throws {
         try await withAuthApp { app in
             try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(SignupRequest(email: "new@example.com", password: "correct horse battery", name: "New"))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .accepted)
@@ -105,6 +106,7 @@ final class AuthRouteTests: XCTestCase {
         // 중복(directory가 false) 이어도 신규와 **동일한 202, 쿠키 없음** — 계정 존재 oracle 차단.
         try await withAuthApp(directory: StubUserDirectory(createReturnsDuplicate: true)) { app in
             try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(SignupRequest(email: "dup@example.com", password: "correct horse battery", name: nil))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .accepted)
@@ -116,6 +118,7 @@ final class AuthRouteTests: XCTestCase {
     func testSignupWeakPasswordReturns422() async throws {
         try await withAuthApp { app in
             try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(SignupRequest(email: "a@b.com", password: "short", name: nil))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
         }
@@ -124,6 +127,7 @@ final class AuthRouteTests: XCTestCase {
     func testSignupBadEmailReturns422() async throws {
         try await withAuthApp { app in
             try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(SignupRequest(email: "not-an-email", password: "correct horse battery", name: nil))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
         }
@@ -132,6 +136,7 @@ final class AuthRouteTests: XCTestCase {
     func testSignupNonJSONReturns415() async throws {
         try await withAuthApp { app in
             try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.contentType = .plainText
                 req.body = ByteBuffer(string: "email=a@b.com&password=correcthorsebattery")
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unsupportedMediaType) })
@@ -150,6 +155,7 @@ final class AuthRouteTests: XCTestCase {
         try await withAuthApp(directory: StubUserDirectory(users: [user]), sessionStore: store) { app in
             var cookieToken: String?
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "a@b.com", password: password))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
@@ -183,6 +189,7 @@ final class AuthRouteTests: XCTestCase {
         let audit = CapturingAuditLog()
         try await withAuthApp(directory: StubUserDirectory(users: [user]), sessionStore: StubSessionStore(actor: actor), auditLog: audit) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "a@b.com", password: password))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
@@ -200,6 +207,7 @@ final class AuthRouteTests: XCTestCase {
         let audit = CapturingAuditLog()
         try await withAuthApp(directory: StubUserDirectory(), auditLog: audit) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "ghost@example.com", password: "an attempted password"))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status.code, 401)
@@ -219,6 +227,7 @@ final class AuthRouteTests: XCTestCase {
         let audit = CapturingAuditLog()
         try await withAuthApp(directory: StubUserDirectory(), auditLog: audit) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "   ", password: "an attempted password"))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status.code, 401)
@@ -240,6 +249,7 @@ final class AuthRouteTests: XCTestCase {
             var out = Captured(status: 0, problem: nil, setCookie: nil, cacheControl: nil, wwwAuth: nil)
             try await withAuthApp(directory: directory) { app in
                 try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                     try req.content.encode(LoginRequest(email: email, password: "an attempted password"))
                 }, afterResponse: { res async in
                     out = Captured(
@@ -271,6 +281,7 @@ final class AuthRouteTests: XCTestCase {
         let store = StubSessionStore(revokeThrows: true)
         try await withAuthApp(sessionStore: store) { app in
             try await app.test(.POST, "api/auth/logout", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_tok")))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .noContent)
@@ -282,6 +293,7 @@ final class AuthRouteTests: XCTestCase {
     func testLoginUnknownEmailReturns401() async throws {
         try await withAuthApp(directory: StubUserDirectory()) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "ghost@example.com", password: "correct horse battery"))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
         }
@@ -291,6 +303,7 @@ final class AuthRouteTests: XCTestCase {
         let user = try await Self.makeUser(email: "a@b.com", password: "the right password 12")
         try await withAuthApp(directory: StubUserDirectory(users: [user])) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "a@b.com", password: "the wrong password 12"))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
         }
@@ -301,6 +314,7 @@ final class AuthRouteTests: XCTestCase {
         let user = StoredUser(id: UUID(), email: "a@b.com", name: "A", passwordHash: nil)
         try await withAuthApp(directory: StubUserDirectory(users: [user])) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "a@b.com", password: "any password here"))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
         }
@@ -312,6 +326,7 @@ final class AuthRouteTests: XCTestCase {
         let spy = SpyPasswordHasher(inner: Self.pwHasher, counter: counter)
         try await withAuthApp(directory: StubUserDirectory(), passwordHasher: spy) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "ghost@example.com", password: "correct horse battery"))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
             let count = await counter.count
@@ -322,6 +337,7 @@ final class AuthRouteTests: XCTestCase {
     func testLoginWithoutPepperReturns503() async throws {
         try await withAuthApp(hasher: nil) { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: "a@b.com", password: "correct horse battery"))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .serviceUnavailable) })
         }
@@ -330,6 +346,7 @@ final class AuthRouteTests: XCTestCase {
     func testLoginNonJSONReturns415() async throws {
         try await withAuthApp { app in
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.contentType = .plainText
                 req.body = ByteBuffer(string: "x")
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unsupportedMediaType) })
@@ -343,6 +360,7 @@ final class AuthRouteTests: XCTestCase {
         let token = "swr_sessiontoken"
         try await withAuthApp(sessionStore: store) { app in
             try await app.test(.POST, "api/auth/logout", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: token)))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .noContent)
@@ -353,9 +371,11 @@ final class AuthRouteTests: XCTestCase {
         }
     }
 
-    func testLogoutWithoutCookieReturns204() async throws {
+    func testLogoutWithoutSessionCookieWithCSRFReturns204() async throws {
         try await withAuthApp { app in
-            try await app.test(.POST, "api/auth/logout", afterResponse: { res async in
+            try await app.test(.POST, "api/auth/logout", beforeRequest: { req in
+                req.addCSRF(hasher: Self.testHasher())
+            }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .noContent)
             })
         }
@@ -369,6 +389,7 @@ final class AuthRouteTests: XCTestCase {
         ])
         try await withAuthApp(sessionStore: StubSessionStore(actor: actor)) { app in
             try await app.test(.GET, "api/auth/me", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
@@ -391,6 +412,7 @@ final class AuthRouteTests: XCTestCase {
         // 스토어가 nil을 반환(만료/폐기/미일치) → 401.
         try await withAuthApp(sessionStore: StubSessionStore(actor: nil)) { app in
             try await app.test(.GET, "api/auth/me", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_stale")))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .unauthorized)
