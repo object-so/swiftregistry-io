@@ -33,6 +33,15 @@ private struct FixtureLogError: Error, CustomStringConvertible {
 }
 
 struct RedactingLogHandlerTests {
+    @Test func secretFileErrorDoesNotDescribePathsOrUnderlyingValues() {
+        let error = SecretFileError(variable: "TOKEN_HASH_PEPPER", path: "/fixture-private-path", reason: "fixture-error-token")
+        for text in [String(describing: error), String(reflecting: error)] {
+            #expect(!text.contains("fixture-private-path"))
+            #expect(!text.contains("fixture-error-token"))
+            #expect(text.contains("TOKEN_HASH_PEPPER_FILE"))
+        }
+    }
+
     @Test func bootstrapHandlerRedactsItsLabel() {
         let handler = RegistryLogging.handler(label: "swr_fixture_label_token", level: .info, redactor: .init())
         #expect(!String(reflecting: handler).contains("swr_fixture_label_token"))
