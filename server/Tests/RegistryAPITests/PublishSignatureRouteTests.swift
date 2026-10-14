@@ -1,3 +1,5 @@
+import Fluent
+import FluentPostgresDriver
 import NIOCore
 import RegistryCore
 import RegistryTestSupport
@@ -117,6 +119,57 @@ final class PublishSignatureRouteTests: XCTestCase {
         if let metadataSignature { part("metadata-signature", metadataSignature, encoded: base64) }
         buffer.writeString("--signature-test--\r\n")
         req.body = buffer
+    }
+
+    func testDatabaseTokenAndSignatureAuthorizationAreIndependent() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let databaseURL = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
+            throw XCTSkip("Postgres integration tests are not enabled")
+        }
+        try await withApp { app, store, artifacts, chain, _ in
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: databaseURL)), as: .psql)
+            app.migrations.add(CreateBootstrap())
+            app.migrations.add(RegistryPersistence.migrations())
+            do {
+                try await app.autoMigrate()
+                let org = try Organization(name: "Acme", slug: "acme")
+                org.id = Self.org
+                try await org.create(on: app.db)
+                let hasher = MirrorRouteTests.testHasher()
+                let token = try Token(organizationID: Self.org, name: "ci", tokenHash: hasher.hash("test"), scopes: [.write])
+                try await token.create(on: app.db)
+                app.publishAuthenticatorFactory = { req in PublishTokenAuthenticator(db: req.db, hasher: hasher, envToken: nil) }
+                let signature = try chain.sign(Self.archive)
+                for bearer in [nil, "invalid"] as [String?] {
+                    try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                        self.encode(&req, format: "cms-1.0.0", signature: signature)
+                        req.headers.remove(name: .authorization)
+                        if let bearer { req.headers.bearerAuthorization = .init(token: bearer) }
+                    }) { res async in XCTAssertEqual(res.status, .unauthorized) }
+                }
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: try chain.sign([1, 2, 3]))
+                }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
+                await store.setPolicy(.init(requireSignature: true, allowedSigners: [String(repeating: "a", count: 64)], enforcement: .reject))
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                }) { res async in XCTAssertEqual(res.status, .forbidden) }
+                await store.setPolicy(nil)
+                let deniedPuts = await artifacts.putCount
+                let deniedPublishes = await store.count
+                XCTAssertEqual(deniedPuts, 0)
+                XCTAssertEqual(deniedPublishes, 0)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                }) { res async in XCTAssertEqual(res.status, .created) }
+                let accepted = await store.count
+                XCTAssertEqual(accepted, 1)
+            } catch {
+                try? await app.autoRevert()
+                throw error
+            }
+            try await app.autoRevert()
+        }
     }
 
     func testPolicyRejectBeforeArtifactPutAndAudit() async throws {
