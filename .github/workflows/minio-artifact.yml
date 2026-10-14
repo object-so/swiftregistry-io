@@ -83,18 +83,37 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ env.PRODUCER_SHA }}
+          ref: ${{ env.CONSUMER_SHA }}
           persist-credentials: false
-          # Both fixed sibling PR commits must be available to git archive without a second checkout.
-          fetch-depth: 0
-      - name: Require a full producer checkout
+      - name: Require a full consumer checkout
         run: test -f server/Package.swift
+      - name: Read the fixed producer files without host Git
+        id: producer
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            const fs=require('node:fs'),path=require('node:path');
+            const directory=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'sr-minio-source-'));
+            try {
+              for (const file of ['infra/docker/minio.Dockerfile','infra/docker/minio-get-object-denial.patch','infra/docker/minio-security-dependencies.patch','scripts/test-minio-artifact.mjs']) {
+                const {data}=await github.rest.repos.getContent({...context.repo,path:file,ref:process.env.PRODUCER_SHA});
+                if (data.type!=='file'||data.encoding!=='base64') throw new Error('Expected a fixed producer file');
+                fs.writeFileSync(path.join(directory,path.basename(file)),Buffer.from(data.content,'base64'),{flag:'wx'});
+              }
+              core.setOutput('path',directory);
+            } catch (error) {
+              fs.rmSync(directory,{recursive:true});
+              throw error;
+            }
       - name: Build, TLS protocol regression and vulnerability inventory
+        env:
+          PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
-          : "${RUNNER_TEMP:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}"
+          : "${RUNNER_TEMP:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" "${PRODUCER_SOURCE:?}"
           prefix="sr-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           labels=(--label "io.swiftregistry.minio-ci=$GITHUB_REPOSITORY" --label "io.swiftregistry.minio-ci.run=$GITHUB_RUN_ID" --label "io.swiftregistry.minio-ci.attempt=$GITHUB_RUN_ATTEMPT")
           context=$(mktemp -d "$RUNNER_TEMP/${prefix}.XXXXXX")
@@ -122,9 +141,9 @@ jobs:
           }
           trap cleanup EXIT
           for file in minio.Dockerfile minio-get-object-denial.patch minio-security-dependencies.patch; do
-            cp "infra/docker/$file" "$context/$file"
+            cp "$PRODUCER_SOURCE/$file" "$context/$file"
           done
-          cp scripts/test-minio-artifact.mjs "$context/test-minio-artifact.mjs"
+          cp "$PRODUCER_SOURCE/test-minio-artifact.mjs" "$context/test-minio-artifact.mjs"
           (
             cd "$context"
             printf '%s\n' \
@@ -174,8 +193,9 @@ jobs:
             --entrypoint /bin/sh "$SWIFT_IMAGE" -c 'sleep 1800'
           made_consumer=true
           docker start "$prefix-consumer"
-          git cat-file -e "$CONSUMER_SHA^{commit}"
-          git archive "$CONSUMER_SHA" server | docker exec -i "$prefix-consumer" tar -xf - -C /work --strip-components=1
+          for entry in Package.swift Package.resolved Sources Tests; do
+            docker cp "$GITHUB_WORKSPACE/server/$entry" "$prefix-consumer:/work/$entry"
+          done
           docker exec "$prefix-consumer" swift test --package-path /work --force-resolved-versions \
             --filter S3SignedDownloadIntegrationTests 2>&1 | tee "$context/signed-url.log"
           docker run --rm --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
@@ -206,3 +226,15 @@ jobs:
           '
           printf 'Verified producer: %s\n' "$PRODUCER_SHA"
           docker image inspect "$prefix:candidate" --format '{{.Id}}'
+      - name: Remove the owned producer source directory
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+        with:
+          script: |
+            const fs=require('node:fs'),path=require('node:path'),directory=process.env.PRODUCER_SOURCE;
+            if (directory) {
+              if (path.dirname(directory)!==path.resolve(process.env.RUNNER_TEMP)||!path.basename(directory).startsWith('sr-minio-source-')) throw new Error('Unexpected producer source directory');
+              fs.rmSync(directory,{recursive:true,force:true});
+            }
