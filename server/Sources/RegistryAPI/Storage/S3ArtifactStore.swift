@@ -1,3 +1,4 @@
+import Foundation
 import Logging
 import NIOCore
 import NIOHTTP1
@@ -20,6 +21,41 @@ struct S3ArtifactStore: ArtifactStore {
     let s3: S3
     let bucket: String
     let logger: Logger
+
+    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
+        guard expectedByteCount >= 0 else { throw ArtifactStoreError.storageUnavailable }
+        let url = try await generateSignedDownloadURL(storageKey: storageKey, expiresIn: expiresIn)
+        let head: S3.HeadObjectOutput
+        do { head = try await s3.headObject(.init(bucket: bucket, key: storageKey)) }
+        catch {
+            if Self.isObjectAbsent(error) {
+                // Bodyless HEAD 404도 버킷 부재일 수 있으므로 객체 부재로 숨기지 않는다.
+                do { _ = try await s3.headBucket(.init(bucket: bucket)) }
+                catch { throw ArtifactStoreError.storageUnavailable }
+                throw ArtifactStoreError.objectNotFound
+            }
+            throw ArtifactStoreError.storageUnavailable
+        }
+        guard head.contentLength == expectedByteCount else { throw ArtifactStoreError.objectContentMismatch }
+        return url
+    }
+
+    func generateSignedDownloadURL(storageKey: String, expiresIn: TimeInterval) async throws -> URL {
+        guard expiresIn.isFinite, expiresIn >= 1, expiresIn <= 60,
+              !bucket.isEmpty, !bucket.contains("/"),
+              !storageKey.isEmpty, storageKey.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              var components = URLComponents(string: s3.endpoint), components.scheme == "https",
+              let host = components.host, !host.isEmpty, components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil, components.path.isEmpty || components.path == "/" else { throw ArtifactStoreError.storageUnavailable }
+        if s3.config.options.contains(.s3ForceVirtualHost) {
+            components.host = bucket + "." + host
+            components.path = "/" + storageKey
+        } else {
+            components.path = "/" + bucket + "/" + storageKey
+        }
+        guard let url = components.url else { throw ArtifactStoreError.storageUnavailable }
+        return try await s3.signURL(url: url, httpMethod: .GET, expires: .seconds(Int64(expiresIn)))
+    }
 
     func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
         let request = S3.GetObjectRequest(bucket: bucket, key: storageKey, range: range?.httpValue)
