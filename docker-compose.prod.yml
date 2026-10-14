@@ -95,6 +95,8 @@ services:
       PUBLIC_HOST: "${PUBLIC_HOST:?PUBLIC_HOST 필요 — 예 swiftregistry.io}"
       APP_HOST: "${APP_HOST:?APP_HOST 필요 — 예 app.swiftregistry.io}"
       REGISTRY_HOST: "${REGISTRY_HOST:?REGISTRY_HOST 필요 — 예 registry.swiftregistry.io}"
+      ARTIFACT_HOST: "${ARTIFACT_HOST:?ARTIFACT_HOST 필요 — 비공개 다운로드용 별도 HTTPS 호스트}"
+      S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
       REDIRECT_HOSTS: "${REDIRECT_HOSTS:?REDIRECT_HOSTS 필요 — 공백 구분 FQDN 목록}"
       # `http://` 접두사가 붙은 같은 목록. Caddyfile 이 별칭의 **http 진입에서도 곧바로 301** 하려면
       # 사이트 주소마다 스킴이 필요한데 `{$REDIRECT_HOSTS}` 는 한 덩어리로 치환돼 불가능하다.
@@ -170,9 +172,9 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
-  # 아티팩트 스토리지. 다운로드가 **프록시 스트리밍**(레지스트리가 무결성·yank·감사 seam을 통제,
-  # presigned 리다이렉트 아님 — contracts/registry-spec-notes/read-api.md §4.4)이라 트래픽이 전부
-  # 이 호스트의 업링크를 지난다. 그래서 S3가 아니라 로컬 MinIO에 둔다(S3는 백업 미러 전용).
+  # 로컬 아티팩트 스토리지. 운영 private는 ARTIFACT_HOST를 통한 단기 서명 URL로 다운로드하고,
+  # public은 레지스트리 API가 스트리밍한다. 두 경로 모두 이 호스트의 업링크를 사용한다.
+  # 원격 S3는 백업 미러 전용이다.
   minio:
     # 🔴 **다이제스트로 핀한다.** 이 저장소는 공급망 제품이고 MinIO 는 **아티팩트 저장소**다 —
     # `latest` 로 두면 `deploy-prod.sh pull` 한 번에 리뷰되지 않은 릴리스로 갈아타면서, 프로덕션
@@ -545,6 +547,7 @@ services:
       # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
       SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}"
       S3_ENDPOINT: http://minio:9000
+      S3_DOWNLOAD_ENDPOINT: "https://${ARTIFACT_HOST:?ARTIFACT_HOST 필요}"
       S3_FORCE_PATH_STYLE: "true"
       S3_REGION: ${S3_REGION:-ap-northeast-2}
       S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id
@@ -578,6 +581,7 @@ services:
       SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}"
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
+      S3_DOWNLOAD_ENDPOINT: "https://${ARTIFACT_HOST:?ARTIFACT_HOST 필요}"
       S3_FORCE_PATH_STYLE: "true"
       S3_REGION: ${S3_REGION:-ap-northeast-2}
       S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id
