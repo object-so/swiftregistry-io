@@ -7,6 +7,38 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-10-14
+
+`v0.12.0` 이후 `main`에 머지된 변경입니다. MCP 서버와 에이전트 스킬(Phase 11)을 담습니다. 근거는 머지된 PR의 제목과 본문입니다.
+
+### Added
+- **MCP 서버 `mcp/`** (#388, #99): AI 에이전트가 쓰는 Model Context Protocol 서버(TypeScript, stdio)입니다. 도구 9종의 이름·모드·입력과
+  출력의 스키마는 `contracts/mcp/<이름>.json` 이 정본이고, 서버는 입력을 부르기 전에, 출력을 돌려주기 전에 그 스키마로 검증합니다.
+- **오프라인 도구 7종** (#391, #394, #100, #101): 네트워크와 토큰을 쓰지 않습니다.
+  - `setup-instructions`, `generate-registries`, `generate-mirrors` 는 서버만으로 동작합니다. 생성물에 토큰을 넣지 않습니다.
+  - `ci-snippet`, `no-github-check`, `analyze-graph`, `signing-doctor` 는 설치된 `swiftregistry` CLI 를 불러 그 결과를 돌려줍니다
+    (CLI 가 없으면 설치를 안내하는 오류를 냅니다). 받은 내용만 보도록, 받은 텍스트를 임시 디렉터리에 두고 CLI 의 `HOME` 을
+    따로 만든 빈 디렉터리로 돌립니다. `signing-doctor` 는 넘겨준 신뢰 루트만 씁니다.
+- **온라인 도구 `package-info`** (#394, #101): 레지스트리의 읽기 API 로 패키지의 받을 수 있는 버전 목록이나 릴리스 하나의 메타데이터를
+  조회합니다. 주소는 `REGISTRY_BASE_URL`(`https` 만), 토큰은 `SWIFTREGISTRY_TOKEN` 에서 읽습니다. 토큰은 `Authorization` 헤더로만
+  보내고 결과·오류 문구에 넣지 않으며, 리다이렉트를 따라가지 않습니다. 응답은 읽기 API 명세의 모양과 맞는지 통째로 검증하고,
+  요청에는 30초의 기한과 4MiB 의 본문 상한이 있습니다. 격리된 실제 Registry API의 비공개 시험 패키지에 stdio로 접속해 버전 목록·릴리스 조회와 잘못된 토큰 거부를 확인했습니다.
+  **운영 레지스트리·외부 서비스 호출은 미검증입니다.**
+- **CLI 의 기계 판독용 출력**: `swiftregistry ci generate --json`(#390), `swiftregistry analyze --json`(#393). MCP 도구가 CLI 의 결과를
+  그대로 돌려주는 데 씁니다.
+- **에이전트 스킬 6종 `agent-skills/`** (#396, #103): Xcode 설정, 레지스트리 이전, JFrog 연결, 서명 인증서, CI 진단, 공개 호스트
+  검증의 절차를 실제 CLI 의 명령·옵션과 MCP 도구에 맞춰 적었습니다. 종료 코드 0 이 성공을 뜻하지 않는 경우(`resolve-test` 의 건너뜀,
+  `jfrog test-auth` 의 2, `mirror check` 의 정책별 통과)와 CLI 가 지원하지 않는 구성을 함께 적었습니다.
+- **MCP 문서** (#395, #102): `mcp/README.md`(도구 표, 에이전트 연결 예시), `mcp/.env.example`.
+
+### Known limitations
+- **`import-request` 는 아직 지원하지 않습니다.** 관리 API 가 대시보드 세션으로만 인증하기 때문이며(#392), 도구를 부르면 대시보드에서
+  요청하라는 안내를 돌려줍니다.
+- MCP 서버는 패키지로 배포하지 않습니다. 저장소에서 빌드해 `node mcp/dist/src/index.js` 로 연결합니다.
+
+### Changed
+- CI 의 `mcp` job 은 `corepack` 으로 pnpm 을 준비합니다(#389).
+
 ### Fixed
 - **배포가 바뀐 Caddyfile 을 반영하지 못하던 문제**: `scripts/deploy-prod.sh up` 은 Caddy 를 reload 만 했는데,
   `git checkout` 이 파일을 새로 만들면 컨테이너는 옛 파일을 계속 봅니다. `v0.12.0` 배포에서 레지스트리 호스트의
