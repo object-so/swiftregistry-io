@@ -26,47 +26,43 @@ jobs:
       TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
     steps:
       - name: Reclaim labelled resources from completed attempts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: python3 {0}
-        run: |
-          import json, os, re, subprocess, urllib.request
-
-          owner = "io.swiftregistry.minio-ci"
-          repository = os.environ["GITHUB_REPOSITORY"]
-          cache = {}
-          def docker(*args):
-              return subprocess.check_output(["docker", *args], text=True).strip()
-          for kind, listing, suffixes in [
-              ("container", ["ps", "-aq"], ["-minio", "-scanner", "-consumer"]),
-              ("network", ["network", "ls", "-q"], ["-net"]),
-              ("volume", ["volume", "ls", "-q"], ["-certs", "-scan"]),
-              ("image", ["image", "ls", "-q"], [":candidate"]),
-          ]:
-              for identity in set(docker(*listing, "--filter", f"label={owner}={repository}").splitlines()):
-                  resource = json.loads(docker(kind, "inspect", identity))[0]
-                  labels = (resource.get("Config") or {}).get("Labels") if kind in ("container", "image") else resource.get("Labels")
-                  labels = labels or {}
-                  run, attempt = labels.get(owner + ".run", ""), labels.get(owner + ".attempt", "")
-                  if labels.get(owner) != repository or not all(re.fullmatch(r"[1-9][0-9]*", x) for x in (run, attempt)):
-                      continue
-                  if (run, attempt) == (os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]):
-                      continue
-                  prefix = f"sr-minio-{run}-{attempt}"
-                  names = (resource.get("RepoTags") or []) if kind == "image" else [resource["Name"].lstrip("/")]
-                  if not names or any(name not in [prefix + suffix for suffix in suffixes] for name in names):
-                      continue
-                  if (run, attempt) not in cache:
-                      request = urllib.request.Request(
-                          f"{os.environ['GITHUB_API_URL']}/repos/{repository}/actions/runs/{run}/attempts/{attempt}",
-                          headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"},
-                      )
-                      with urllib.request.urlopen(request, timeout=10) as response:
-                          result = json.load(response)
-                      cache[run, attempt] = result.get("id") == int(run) and result.get("run_attempt") == int(attempt) and result.get("status") == "completed"
-                  if cache[run, attempt]:
-                      # Engine refuses in-use networks, volumes and images; never force these removals.
-                      subprocess.run(["docker", kind, "rm", *(["-f"] if kind == "container" else []), identity], check=True)
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            const {execFileSync} = require('node:child_process');
+            const owner = 'io.swiftregistry.minio-ci';
+            const repository = `${context.repo.owner}/${context.repo.repo}`;
+            const cache = new Map();
+            const docker = (...args) => execFileSync('docker', args, {encoding: 'utf8'}).trim();
+            for (const [kind, listing, suffixes] of [
+              ['container', ['ps', '-aq'], ['-minio', '-scanner', '-consumer']],
+              ['network', ['network', 'ls', '-q'], ['-net']],
+              ['volume', ['volume', 'ls', '-q'], ['-certs', '-scan']],
+              ['image', ['image', 'ls', '-q'], [':candidate']],
+            ]) {
+              for (const identity of new Set(docker(...listing, '--filter', `label=${owner}=${repository}`).split('\n').filter(Boolean))) {
+                const resource = JSON.parse(docker(kind, 'inspect', identity))[0];
+                const labels = (kind === 'container' || kind === 'image' ? resource.Config?.Labels : resource.Labels) ?? {};
+                const run = labels[`${owner}.run`] ?? '', attempt = labels[`${owner}.attempt`] ?? '';
+                if (labels[owner] !== repository || ![run, attempt].every(x => /^[1-9][0-9]*$/.test(x))) continue;
+                if (run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT) continue;
+                const prefix = `sr-minio-${run}-${attempt}`;
+                const names = kind === 'image' ? resource.RepoTags ?? [] : [resource.Name.replace(/^\//, '')];
+                if (!names.length || names.some(name => !suffixes.some(suffix => name === prefix + suffix))) continue;
+                const key = `${run}/${attempt}`;
+                if (!cache.has(key)) {
+                  const {data} = await github.rest.actions.getWorkflowRunAttempt({
+                    ...context.repo, run_id: Number(run), attempt_number: Number(attempt),
+                  });
+                  cache.set(key, data.id === Number(run) && data.run_attempt === Number(attempt) && data.status === 'completed');
+                }
+                if (cache.get(key)) {
+                  // Engine refuses in-use networks, volumes and images; never force these removals.
+                  docker(kind, 'rm', ...(kind === 'container' ? ['-f'] : []), identity);
+                }
+              }
+            }
       - name: Restore workspace ownership before checkout
         shell: bash
         run: |
@@ -182,18 +178,14 @@ jobs:
           git archive "$CONSUMER_SHA" server | docker exec -i "$prefix-consumer" tar -xf - -C /work --strip-components=1
           docker exec "$prefix-consumer" swift test --package-path /work --force-resolved-versions \
             --filter S3SignedDownloadIntegrationTests 2>&1 | tee "$context/signed-url.log"
-          python3 - "$context/signed-url.log" <<'PYTEST'
-          import pathlib, re, sys
-          output = pathlib.Path(sys.argv[1]).read_text()
-          passed = re.findall(r"^Test Case '([^']+)' passed ", output, re.M)
-          if passed != ["S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS"]:
-              raise SystemExit("Expected the actual signed-download test, not an empty filter")
-          if re.search(r"^Test Case .* skipped ", output, re.M):
-              raise SystemExit("Signed download must run, not skip")
-          if not re.search(r"Executed 1 test, with 0 failures", output):
-              raise SystemExit("Expected one successful XCTest")
-          print("Pinned Soto signed download: one test passed, zero skipped")
-          PYTEST
+          docker run --rm --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs"),output=fs.readFileSync("/result.log","utf8");
+            const passed=[...output.matchAll(/^Test Case \x27([^\x27]+)\x27 passed /gm)].map(match=>match[1]);
+            assert.deepEqual(passed,["S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS"]);
+            assert.ok(!/^Test Case .* skipped /m.test(output),"Signed download must run, not skip");
+            assert.ok(/Executed 1 test, with 0 failures/.test(output),"Expected one successful XCTest");
+            console.log("Pinned Soto signed download: one test passed, zero skipped");
+          '
           docker create "${labels[@]}" --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
             -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep 1800'
           made_scanner=true
