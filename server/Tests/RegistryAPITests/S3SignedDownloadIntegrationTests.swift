@@ -29,6 +29,8 @@ final class S3SignedDownloadIntegrationTests: XCTestCase {
             do { _ = try await s3.createBucket(.init(bucket: bucket)) }
             catch let error as S3ErrorType where error == .bucketAlreadyOwnedByYou {}
             let store = S3ArtifactStore(s3: s3, bucket: bucket, logger: Logger(label: "fixture"), downloadEndpoint: endpoint)
+            operation = "public download readiness"
+            try await store.checkReady()
             let bytes: [UInt8] = [1, 2, 3]
             operation = "object put"
             try await store.put(storageKey: "fixture.zip", bytes: bytes, contentType: "application/zip")

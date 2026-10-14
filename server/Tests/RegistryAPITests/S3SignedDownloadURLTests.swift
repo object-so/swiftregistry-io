@@ -22,6 +22,60 @@ final class S3SignedDownloadURLTests: XCTestCase {
         }
     }
 
+    private actor ReadinessFixture: AWSHTTPClient {
+        let status: HTTPResponseStatus
+        let body: String
+        private(set) var downloads = 0
+
+        init(status: HTTPResponseStatus, body: String) {
+            self.status = status
+            self.body = body
+        }
+
+        func execute(request: AWSHTTPRequest, timeout: TimeAmount, logger: Logger) async throws -> AWSHTTPResponse {
+            if request.method == .HEAD {
+                XCTAssertEqual(request.url.host, "minio")
+                return AWSHTTPResponse(status: .ok, headers: [:], body: .init(bytes: []))
+            }
+            downloads += 1
+            XCTAssertEqual(request.method, .GET)
+            XCTAssertEqual(request.url.host, "downloads.example")
+            XCTAssertEqual(request.url.path, "/artifacts/.readyz-probe")
+            XCTAssertTrue(request.url.query?.contains("X-Amz-Signature=") == true)
+            if status == .serviceUnavailable { throw URLError(.cannotFindHost) }
+            return AWSHTTPResponse(status: status, headers: [:], body: .init(bytes: Array(body.utf8)))
+        }
+    }
+
+    func testReadinessChecksPublicSignedDownloadRoute() async throws {
+        for (status, body, ready) in [
+            (HTTPResponseStatus.notFound, "<Error><Code>NoSuchKey</Code></Error>", true),
+            (.notFound, "<html>wrong route</html>", false),
+            (.forbidden, "<Error><Code>AccessDenied</Code></Error>", false),
+            (.ok, "wrong route", false),
+            (.notFound, "<Code>NoSuchKey</Code>" + String(repeating: "x", count: 4097), false),
+            (.serviceUnavailable, "", false),
+        ] {
+            let fixture = ReadinessFixture(status: status, body: body)
+            let client = AWSClient(credentialProvider: .static(accessKeyId: "fixture", secretAccessKey: "fixture"), httpClient: fixture)
+            do {
+                let store = S3ArtifactStore(s3: S3(client: client, region: .useast1, endpoint: "http://minio:9000"),
+                                            bucket: "artifacts", logger: Logger(label: "fixture"),
+                                            downloadEndpoint: "https://downloads.example")
+                do {
+                    try await store.checkReady()
+                    XCTAssertTrue(ready, "Broken public route reported ready")
+                } catch {
+                    XCTAssertFalse(ready)
+                    XCTAssertEqual(error as? ArtifactStoreError, .storageUnavailable)
+                }
+                let downloads = await fixture.downloads
+                XCTAssertEqual(downloads, 1)
+            }
+            try await client.shutdown()
+        }
+    }
+
     func testDownloadIsSignedAfterHeadValidation() async throws {
         let fixture = HeadValidationFixture()
         let client = AWSClient(credentialProvider: .custom { _ in fixture }, httpClient: fixture)
