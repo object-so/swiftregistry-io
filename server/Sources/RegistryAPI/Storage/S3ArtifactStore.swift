@@ -24,7 +24,6 @@ struct S3ArtifactStore: ArtifactStore {
 
     func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
         guard expectedByteCount >= 0 else { throw ArtifactStoreError.storageUnavailable }
-        let url = try await generateSignedDownloadURL(storageKey: storageKey, expiresIn: expiresIn)
         let head: S3.HeadObjectOutput
         do { head = try await s3.headObject(.init(bucket: bucket, key: storageKey)) }
         catch {
@@ -37,7 +36,7 @@ struct S3ArtifactStore: ArtifactStore {
             throw ArtifactStoreError.storageUnavailable
         }
         guard head.contentLength == expectedByteCount else { throw ArtifactStoreError.objectContentMismatch }
-        return url
+        return try await generateSignedDownloadURL(storageKey: storageKey, expiresIn: expiresIn)
     }
 
     func generateSignedDownloadURL(storageKey: String, expiresIn: TimeInterval) async throws -> URL {

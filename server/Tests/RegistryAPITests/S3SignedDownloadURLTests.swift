@@ -4,6 +4,39 @@ import SotoS3
 @testable import RegistryAPI
 
 final class S3SignedDownloadURLTests: XCTestCase {
+    private actor HeadValidationFixture: AWSHTTPClient, CredentialProvider {
+        private var validated = false
+
+        func shutdown() async throws {}
+
+        func getCredential(logger: Logger) async throws -> Credential {
+            StaticCredential(accessKeyId: validated ? "after-head" : "before-head", secretAccessKey: "fixture-secret")
+        }
+
+        func execute(request: AWSHTTPRequest, timeout: TimeAmount, logger: Logger) async throws -> AWSHTTPResponse {
+            XCTAssertEqual(request.method, .HEAD)
+            validated = true
+            return AWSHTTPResponse(status: .ok, headers: ["Content-Length": "3"], body: .init(bytes: []))
+        }
+    }
+
+    func testDownloadIsSignedAfterHeadValidation() async throws {
+        let fixture = HeadValidationFixture()
+        let client = AWSClient(credentialProvider: .custom { _ in fixture }, httpClient: fixture)
+        do {
+            let store = S3ArtifactStore(s3: S3(client: client, region: .useast1, endpoint: "https://storage.example"),
+                                        bucket: "artifacts", logger: Logger(label: "fixture"))
+            let url = try await store.signedDownloadURL(storageKey: "fixture.zip", expectedByteCount: 3, expiresIn: 60)
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            let credential = try XCTUnwrap(components.queryItems?.first { $0.name == "X-Amz-Credential" }?.value)
+            XCTAssertTrue(credential.hasPrefix("after-head/"), "URL signing must happen after HEAD completes")
+        } catch {
+            try? await client.shutdown()
+            throw error
+        }
+        try await client.shutdown()
+    }
+
     func testSignedURLUsesHTTPSAndBoundedExpiry() async throws {
         let client = AWSClient(credentialProvider: .static(accessKeyId: "fixture-access", secretAccessKey: "fixture-secret"))
         do {
