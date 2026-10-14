@@ -13,21 +13,22 @@ final class S3SignedDownloadIntegrationTests: XCTestCase {
               let caFile = ProcessInfo.processInfo.environment["SIGNED_URL_CA_FILE"] else {
             throw XCTSkip("HTTPS S3 fixture is not enabled")
         }
+        let storageEndpoint = ProcessInfo.processInfo.environment["SIGNED_URL_S3_INTERNAL_ENDPOINT"] ?? endpoint
         var tls = TLSConfiguration.makeClientConfiguration()
         tls.trustRoots = .certificates(try NIOSSLCertificate.fromPEMFile(caFile))
         let http = HTTPClient(configuration: .init(tlsConfiguration: tls))
         let client = AWSClient(credentialProvider: .static(accessKeyId: "minioadmin", secretAccessKey: "minioadmin"), httpClient: http)
         var operation = "TLS readiness"
         do {
-            let ready = try await http.execute(HTTPClientRequest(url: endpoint + "/minio/health/ready"), timeout: .seconds(5))
+            let ready = try await http.execute(HTTPClientRequest(url: storageEndpoint + "/minio/health/ready"), timeout: .seconds(5))
             XCTAssertEqual(ready.status, .ok)
             _ = try await ready.body.collect(upTo: 1024)
-            let s3 = S3(client: client, region: .useast1, endpoint: endpoint)
+            let s3 = S3(client: client, region: .useast1, endpoint: storageEndpoint)
             let bucket = "signed-download-fixture"
             operation = "bucket creation"
             do { _ = try await s3.createBucket(.init(bucket: bucket)) }
             catch let error as S3ErrorType where error == .bucketAlreadyOwnedByYou {}
-            let store = S3ArtifactStore(s3: s3, bucket: bucket, logger: Logger(label: "fixture"))
+            let store = S3ArtifactStore(s3: s3, bucket: bucket, logger: Logger(label: "fixture"), downloadEndpoint: endpoint)
             let bytes: [UInt8] = [1, 2, 3]
             operation = "object put"
             try await store.put(storageKey: "fixture.zip", bytes: bytes, contentType: "application/zip")
@@ -36,6 +37,7 @@ final class S3SignedDownloadIntegrationTests: XCTestCase {
             operation = "signed download"
             let good = try await http.execute(HTTPClientRequest(url: signed.absoluteString), timeout: .seconds(5))
             XCTAssertEqual(good.status, .ok)
+            XCTAssertEqual(good.headers.first(name: "Content-Type"), "application/zip")
             XCTAssertEqual(good.headers.first(name: "Cache-Control"), "private, no-store")
             let body = try await good.body.collect(upTo: 1024)
             XCTAssertEqual(Array(body.readableBytesView), bytes)
@@ -69,7 +71,7 @@ final class S3SignedDownloadIntegrationTests: XCTestCase {
                 } catch { XCTAssertEqual(error as? ArtifactStoreError, expected) }
             }
             operation = "missing bucket mapping"
-            let missingBucket = S3ArtifactStore(s3: s3, bucket: "missing-" + UUID().uuidString.lowercased(), logger: Logger(label: "fixture"))
+            let missingBucket = S3ArtifactStore(s3: s3, bucket: "missing-" + UUID().uuidString.lowercased(), logger: Logger(label: "fixture"), downloadEndpoint: endpoint)
             do {
                 _ = try await missingBucket.signedDownloadURL(storageKey: "fixture.zip", expectedByteCount: 3, expiresIn: 60)
                 XCTFail("Missing bucket accepted")
