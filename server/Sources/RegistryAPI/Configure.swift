@@ -99,6 +99,7 @@ public func configure(_ app: Application) async throws {
 
     // 오류 렌더러(최외곽): 라우터 미스(404/405)를 포함한 모든 오류를 application/problem+json으로.
     RegistryRouting.installProblemRenderer(app)
+    try configureRegistryRateLimiting(app)
 
     // 라우트.
     try routes(app)

@@ -32,7 +32,12 @@ struct ReadIdentityMiddleware: AsyncMiddleware {
             return .anonymous
         }
         do {
-            let identity = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(request))
+            let identity: PublishIdentity
+            if let cached = request.rateLimitedIdentity(for: token) {
+                identity = cached
+            } else {
+                identity = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(request))
+            }
             // 유효 토큰 → 인증된 요청(감사 actor). actorLabel은 비밀이 아니다(토큰 이름 등).
             let actor = ReadActor(userID: identity.userID, label: identity.actorLabel)
             guard let orgID = identity.organizationID,
