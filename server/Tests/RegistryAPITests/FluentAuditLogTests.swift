@@ -79,6 +79,17 @@ final class FluentAuditLogTests: XCTestCase {
         }
     }
 
+    func testAuditEnforcementCanBeReappliedAfterUnloggedDDL() async throws {
+        try await withDB { app in
+            try await EnforceAuditEventImmutability().prepare(on: app.db)
+            try await EnforceAuditEventImmutability().prepare(on: app.db)
+            let log = FluentAuditLog(database: app.db)
+            await log.record(AuditRecord(action: "fixture.retry", subject: "fixture"))
+            let count = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(count, 1)
+        }
+    }
+
     func testRecordPersistsAuditEventWithFKAndIP() async throws {
         try await withDB { app in
             let user = User(email: "ci@example.com", name: "CI")

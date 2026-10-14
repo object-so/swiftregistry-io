@@ -9,7 +9,7 @@ public struct EnforceAuditEventImmutability: AsyncMigration {
         guard let sql = database as? any SQLDatabase else { return }
         let statements: [SQLQueryString] = [
             """
-            CREATE FUNCTION registry_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+            CREATE OR REPLACE FUNCTION registry_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
                     -- 부모 삭제의 SET NULL만 허용하고 비정규화 귀속·내용은 보존한다.
@@ -26,8 +26,8 @@ public struct EnforceAuditEventImmutability: AsyncMigration {
             END;
             $$
             """,
-            "CREATE TRIGGER registry_audit_row_guard BEFORE UPDATE OR DELETE ON audit_events FOR EACH ROW EXECUTE FUNCTION registry_audit_append_only()",
-            "CREATE TRIGGER registry_audit_truncate_guard BEFORE TRUNCATE ON audit_events FOR EACH STATEMENT EXECUTE FUNCTION registry_audit_append_only()",
+            "CREATE OR REPLACE TRIGGER registry_audit_row_guard BEFORE UPDATE OR DELETE ON audit_events FOR EACH ROW EXECUTE FUNCTION registry_audit_append_only()",
+            "CREATE OR REPLACE TRIGGER registry_audit_truncate_guard BEFORE TRUNCATE ON audit_events FOR EACH STATEMENT EXECUTE FUNCTION registry_audit_append_only()",
         ]
         for statement in statements { try await sql.raw(statement).run() }
     }
