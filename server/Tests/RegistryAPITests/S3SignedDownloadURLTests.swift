@@ -16,6 +16,7 @@ final class S3SignedDownloadURLTests: XCTestCase {
             XCTAssertEqual(components.path, "/artifacts/acme/tool/1.0.0+build/source archive.zip")
             XCTAssertEqual(components.queryItems?.first { $0.name == "X-Amz-Expires" }?.value, "60")
             XCTAssertNotNil(components.queryItems?.first { $0.name == "X-Amz-Signature" })
+            XCTAssertEqual(components.queryItems?.first { $0.name == "response-cache-control" }?.value, "private, no-store")
             let virtualHost = S3(client: client, region: .useast1, endpoint: "https://storage.example", options: .s3ForceVirtualHost)
             let virtualStore = S3ArtifactStore(s3: virtualHost, bucket: "artifacts", logger: Logger(label: "fixture"))
             let virtualURL = try await virtualStore.generateSignedDownloadURL(storageKey: "fixture.zip", expiresIn: 60)

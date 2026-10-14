@@ -53,6 +53,7 @@ struct S3ArtifactStore: ArtifactStore {
         } else {
             components.path = "/" + bucket + "/" + storageKey
         }
+        components.queryItems = [URLQueryItem(name: "response-cache-control", value: "private, no-store")]
         guard let url = components.url else { throw ArtifactStoreError.storageUnavailable }
         return try await s3.signURL(url: url, httpMethod: .GET, expires: .seconds(Int64(expiresIn)))
     }

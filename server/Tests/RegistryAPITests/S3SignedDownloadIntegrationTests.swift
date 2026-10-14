@@ -36,6 +36,7 @@ final class S3SignedDownloadIntegrationTests: XCTestCase {
             operation = "signed download"
             let good = try await http.execute(HTTPClientRequest(url: signed.absoluteString), timeout: .seconds(5))
             XCTAssertEqual(good.status, .ok)
+            XCTAssertEqual(good.headers.first(name: "Cache-Control"), "private, no-store")
             let body = try await good.body.collect(upTo: 1024)
             XCTAssertEqual(Array(body.readableBytesView), bytes)
             var unsigned = try XCTUnwrap(URLComponents(url: signed, resolvingAgainstBaseURL: false))
