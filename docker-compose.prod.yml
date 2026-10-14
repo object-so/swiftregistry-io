@@ -118,11 +118,10 @@ services:
       # 넉넉해야 프록시가 먼저 자르지 않는다.
       MAX_REQUEST_BODY: ${MAX_REQUEST_BODY:-256MB}
       HSTS_MAX_AGE: ${HSTS_MAX_AGE:-604800}
+    # API readiness verifies this HTTPS artifact edge; do not wait for API/web health here.
     depends_on:
-      api:
-        condition: service_healthy
-      web:
-        condition: service_healthy
+      minio:
+        condition: service_started
     # 🔴 healthcheck 가 없으면 `up --wait` 이 caddy 를 "시작됨"까지만 보고 반환한다. 그런데
     # `deploy-prod.sh up` 은 그 직후 `caddy reload` 를 돌리고 **실패 시 배포를 중단**하므로,
     # admin API 가 아직 리스닝하기 전이면 설정 거부가 아니라 "아직 안 떴음" 때문에 배포가 죽는
