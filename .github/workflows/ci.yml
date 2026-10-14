@@ -411,6 +411,53 @@ jobs:
           pnpm run build
           pnpm run --if-present test
 
+  vulnerability-scan:
+    needs: changes
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, Linux, X64, pr-ci]
+    steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
+        run: |
+          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: 잠금 파일 HIGH/CRITICAL 스캔 (개발 의존성 포함)
+        run: |
+          set -euo pipefail
+          scan_dir=$(mktemp -d "${RUNNER_TEMP:?}/registry-scan-XXXXXX")
+          trap 'rm -rf "$scan_dir"' EXIT
+          mkdir -p "$scan_dir/input/server" "$scan_dir/input/web" "$scan_dir/input/mcp" "$scan_dir/cache"
+          for lock in server/Package.resolved web/pnpm-lock.yaml mcp/pnpm-lock.yaml; do
+            test -f "$lock" && test ! -L "$lock"
+            cp -P "$lock" "$scan_dir/input/$lock"
+          done
+          docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$scan_dir/input:/scan:ro" -v "$scan_dir/cache:/cache" \
+            aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa \
+            fs --cache-dir /cache --scanners vuln --include-dev-deps --list-all-pkgs \
+            --severity HIGH,CRITICAL --exit-code 1 --format json /scan > "$scan_dir/report.json"
+          python3 - "$scan_dir/report.json" <<'PYSCAN'
+          import json, sys
+          results = {r["Target"]: r for r in json.load(open(sys.argv[1])).get("Results", [])}
+          for target, kind in [("server/Package.resolved", "swift"), ("web/pnpm-lock.yaml", "pnpm"), ("mcp/pnpm-lock.yaml", "pnpm")]:
+              result = results.get(target, {})
+              if result.get("Type") != kind or not result.get("Packages"):
+                  raise SystemExit(f"Missing scan coverage: {target}")
+              if result.get("Vulnerabilities"):
+                  raise SystemExit(f"HIGH/CRITICAL vulnerabilities: {target}")
+              print(target, len(result["Packages"]), "packages: HIGH/CRITICAL 0")
+          PYSCAN
+
   # Dockerfile이 실제로 빌드되는지 검증(push 없음 — 이미지 배포는 별도 정책, §7). 지금까지 CI가
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
   docker-build:
@@ -433,7 +480,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build server image
         if: ${{ needs.changes.outputs.server == 'true' }}
-        run: docker build -f infra/docker/server.Dockerfile -t swiftregistry-server:ci-verify .
+        run: docker build -f infra/docker/server.Dockerfile -t swiftregistry-server:ci-${{ github.run_id }}-${{ github.run_attempt }} .
       - name: Build web image
         if: ${{ needs.changes.outputs.web == 'true' }}
         # API_INTERNAL_URL은 필수 build arg다(web.Dockerfile이 비어있으면 빌드를 실패시킨다,
@@ -442,13 +489,50 @@ jobs:
         # ALLOW_SINGLE_HOST_DEV 없이는 fail-closed(빈 rewrite)로 빌드해, CI가 "성공"으로
         # 검증한 이미지가 실제로는 로그인/로그아웃 프록시가 빠진 상태일 수 있었다(#222 Codex
         # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
-        run: docker build -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t swiftregistry-web:ci-verify .
+        run: docker build -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t swiftregistry-web:ci-${{ github.run_id }}-${{ github.run_attempt }} .
+      - name: 빌드한 이미지 HIGH/CRITICAL 스캔
+        env:
+          SCAN_SERVER: ${{ needs.changes.outputs.server }}
+          SCAN_WEB: ${{ needs.changes.outputs.web }}
+          IMAGE_SUFFIX: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          scan_dir=$(mktemp -d "${RUNNER_TEMP:?}/registry-image-scan-XXXXXX")
+          trap 'rm -rf "$scan_dir"' EXIT
+          mkdir "$scan_dir/cache"
+          status=0
+          for target in server web; do
+            if [ "$target" = server ]; then enabled="$SCAN_SERVER"; else enabled="$SCAN_WEB"; fi
+            [ "$enabled" = true ] || continue
+            docker save "swiftregistry-$target:ci-$IMAGE_SUFFIX" -o "$scan_dir/image.tar"
+            docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only \
+              --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$scan_dir/image.tar:/image.tar:ro" -v "$scan_dir/cache:/cache" \
+              aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa \
+              image --cache-dir /cache --input /image.tar --scanners vuln --list-all-pkgs \
+              --severity HIGH,CRITICAL --exit-code 1 --format json > "$scan_dir/report.json" || status=1
+            python3 - "$scan_dir/report.json" "$target" <<'PYIMAGE' || status=1
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          target = sys.argv[2]
+          family = {"server": "ubuntu", "web": "debian"}[target]
+          if report.get("Metadata", {}).get("OS", {}).get("Family") != family:
+              raise SystemExit(f"Missing expected OS coverage: {target}")
+          results = report.get("Results", [])
+          packages = sum(len(r.get("Packages", [])) for r in results if r.get("Class") == "os-pkgs" and r.get("Type") == family)
+          if not packages:
+              raise SystemExit(f"Missing OS package coverage: {target}")
+          if any(r.get("Vulnerabilities") for r in results):
+              raise SystemExit(f"HIGH/CRITICAL vulnerabilities: {target}")
+          print(target, family, packages, "OS packages: HIGH/CRITICAL 0")
+          PYIMAGE
+          done
+          exit "$status"
       - name: 검증용 이미지 정리
-        # 검증이 끝난 `*:ci-verify` 태그를 지운다(러너 디스크 누적 방지, #310). 프로덕션
+        # 검증이 끝난 `*:ci-<run>-<attempt>` 태그를 지운다(러너 디스크 누적 방지, #310). 프로덕션
         # 이미지는 `*:prod` 태그라 겹치지 않는다. 빌드 캐시는 프로덕션 빌드와 공유하므로
         # 비우지 않는다(`docker builder prune` 금지).
         if: always()
-        run: docker image rm swiftregistry-server:ci-verify swiftregistry-web:ci-verify 2>/dev/null || true
+        run: docker image rm swiftregistry-server:ci-${{ github.run_id }}-${{ github.run_attempt }} swiftregistry-web:ci-${{ github.run_id }}-${{ github.run_attempt }} 2>/dev/null || true
 
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
@@ -456,7 +540,7 @@ jobs:
     # 이 job만 fork 가드 없이 `always()`로 돈다(fork PR을 명시적으로 실패시키려고). 그래서 fork PR일 때는
     # self-hosted에 배정되지 않도록 GitHub 호스팅 러너로 보낸다. 같은 저장소의 PR과 push는 self-hosted다.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","pr-ci"]') }}
-    needs: [changes, lint, server, web, mcp, docker-build]
+    needs: [changes, lint, server, web, mcp, docker-build, vulnerability-scan]
     if: always()
     steps:
       - name: fork PR 명시적 차단(self-hosted 러너 보호)
@@ -480,7 +564,7 @@ jobs:
           exit 1
       - name: Aggregate job results
         run: |
-          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }}"
+          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }} ${{ needs.vulnerability-scan.result }}"
           echo "results: $results"
           for r in $results; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
