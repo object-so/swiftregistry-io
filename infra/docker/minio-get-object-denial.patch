@@ -18,3 +18,14 @@
  				return
  			}
  			if proxy.Err != nil {
+@@ -2111,6 +2111,10 @@
+ 	// Create the object..
+ 	objInfo, err := putObject(ctx, bucket, object, pReader, opts)
+ 	if err != nil {
++		// CheckPrecondFn has already written the response.
++		if isErrPreconditionFailed(err) {
++			return
++		}
+ 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+ 		return
+ 	}

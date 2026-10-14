@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
+import http from 'node:http';
 
 // This creates fixture objects; run only against a disposable MinIO instance.
 const endpoint = new URL(process.env.MINIO_ARTIFACT_ENDPOINT);
-assert.equal(endpoint.protocol, 'https:');
+assert.ok(['http:', 'https:'].includes(endpoint.protocol));
 assert.equal(endpoint.pathname, '/');
 assert.equal(endpoint.search, '');
 assert.equal(endpoint.username, '');
 assert.equal(endpoint.password, '');
-const ca = fs.readFileSync(process.env.MINIO_ARTIFACT_CA_FILE);
-const agent = new https.Agent({ keepAlive: true, ca });
+const transport = endpoint.protocol === 'https:' ? https : http;
+const ca = endpoint.protocol === 'https:' ? fs.readFileSync(process.env.MINIO_ARTIFACT_CA_FILE) : undefined;
+const agent = new transport.Agent({ keepAlive: true, ca });
 const bucket = 'artifact-regression';
 const key = `/${bucket}/fixture.zip`;
 const bytes = Buffer.from([1, 2, 3]);
@@ -53,7 +55,7 @@ function signedURL(date = new Date()) {
 
 function request(method, path, body = Buffer.alloc(0), headers = {}) {
   return new Promise((resolve, reject) => {
-    const req = https.request(new URL(path, endpoint), {
+    const req = transport.request(new URL(path, endpoint), {
       method, agent, headers: { ...headers, 'content-length': body.length },
     }, res => {
       const parts = [];
@@ -80,6 +82,12 @@ try {
   const download = await request('GET', signedURL());
   assert.equal(download.status, 200);
   assert.deepEqual(download.body, bytes);
+  const rejectedPut = await request('PUT', key, bytes, { ...signedHeaders('PUT', key, bytes), 'if-none-match': '*' });
+  assert.equal(rejectedPut.status, 412);
+  const afterConditionalPut = await request('GET', signedURL());
+  assert.equal(afterConditionalPut.status, 200);
+  assert.equal(afterConditionalPut.reused, true, 'Conditional rejection must leave the connection reusable');
+  assert.deepEqual(afterConditionalPut.body, bytes);
   assert.equal((await request('GET', key)).status, 403);
   const deniedAgain = await request('GET', key);
   assert.equal(deniedAgain.status, 403);
@@ -89,7 +97,7 @@ try {
   const expired = await request('GET', signedURL(new Date(Date.now() - 120000)));
   assert.equal(expired.status, 403);
   assert.ok(expired.body.toString().toLowerCase().includes('expired'));
-  console.log('MinIO artifact: signed download, denial reuse, tampering and expiry passed');
+  console.log('MinIO artifact: signed download, conditional PUT reuse, denial reuse, tampering and expiry passed');
 } finally {
   agent.destroy();
 }
