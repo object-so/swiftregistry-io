@@ -1,0 +1,127 @@
+name: Pinned MinIO artifact validation
+
+on:
+  pull_request:
+    paths: ['.github/workflows/minio-artifact.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/minio-artifact.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  minio-artifact:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 40
+    env:
+      # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
+      PRODUCER_SHA: af7f44d4dd2e0ed944169cda78c453cdf866b6a6
+      NODE_IMAGE: node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+      SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
+      TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.PRODUCER_SHA }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            infra/docker/minio.Dockerfile
+            infra/docker/minio-get-object-denial.patch
+            infra/docker/minio-security-dependencies.patch
+            scripts/test-minio-artifact.mjs
+      - name: Build, TLS protocol regression and vulnerability inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          : "${RUNNER_TEMP:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}"
+          prefix="sr-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          context=$(mktemp -d "$RUNNER_TEMP/${prefix}.XXXXXX")
+          conflict() { rmdir "$context"; exit 1; }
+          # Never take ownership of pre-existing resources on a shared runner.
+          for container in "$prefix-minio" "$prefix-scanner"; do
+            if docker inspect "$container" >/dev/null 2>&1; then conflict; fi
+          done
+          if docker network inspect "$prefix-net" >/dev/null 2>&1; then conflict; fi
+          for volume in "$prefix-certs" "$prefix-scan"; do
+            if docker volume inspect "$volume" >/dev/null 2>&1; then conflict; fi
+          done
+          if docker image inspect "$prefix:candidate" >/dev/null 2>&1; then conflict; fi
+          made_image=false made_network=false made_certs=false made_scan=false made_minio=false made_scanner=false
+          cleanup() {
+            if "$made_minio"; then docker rm -f "$prefix-minio" >/dev/null 2>&1 || true; fi
+            if "$made_scanner"; then docker rm -f "$prefix-scanner" >/dev/null 2>&1 || true; fi
+            if "$made_network"; then docker network rm "$prefix-net" >/dev/null 2>&1 || true; fi
+            if "$made_certs"; then docker volume rm "$prefix-certs" >/dev/null 2>&1 || true; fi
+            if "$made_scan"; then docker volume rm "$prefix-scan" >/dev/null 2>&1 || true; fi
+            if "$made_image"; then docker image rm "$prefix:candidate" >/dev/null 2>&1 || true; fi
+            rm -f "$context"/*
+            rmdir "$context"
+          }
+          trap cleanup EXIT
+          for file in minio.Dockerfile minio-get-object-denial.patch minio-security-dependencies.patch; do
+            cp "infra/docker/$file" "$context/$file"
+          done
+          cp scripts/test-minio-artifact.mjs "$context/test-minio-artifact.mjs"
+          (
+            cd "$context"
+            printf '%s\n' \
+              'ee34c6040721db325e0b12e49449a181aa907a1ede6db2cf25c2412ad1ad1759  minio.Dockerfile' \
+              '7a38561bedcca5a57445d18ac06b5cdc1d12ae2874d07f06528e91cc4b3008d6  minio-get-object-denial.patch' \
+              '6460f881a234fabcab8283604065cf93395084a4ec2ad68404c01151d451672b  minio-security-dependencies.patch' \
+              '7de6bdddc5d0367a04e6d9e5b72a70504b649bc4b48e7ea5211c90eb5ad137bd  test-minio-artifact.mjs' | sha256sum -c -
+          )
+          docker build --platform linux/amd64 -f "$context/minio.Dockerfile" -t "$prefix:candidate" "$context"
+          made_image=true
+          docker network create "$prefix-net"
+          made_network=true
+          docker volume create "$prefix-certs"
+          made_certs=true
+          docker volume create "$prefix-scan"
+          made_scan=true
+          docker run --rm -v "$prefix-certs:/certs" "$SWIFT_IMAGE" /bin/sh -ec '
+            umask 077
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+              -keyout /certs/private.key -out /certs/public.crt \
+              -subj /CN=minio-artifact-fixture -addext subjectAltName=DNS:minio-artifact-fixture
+          '
+          docker run -d --name "$prefix-minio" --network "$prefix-net" --network-alias minio-artifact-fixture \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            -v "$prefix-certs:/root/.minio/certs:ro" "$prefix:candidate" server /data
+          made_minio=true
+          # Readiness waits do not retry the regression requests or hide a connection failure.
+          docker run --rm --network "$prefix-net" -v "$prefix-certs:/certs:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const https=require("node:https"),fs=require("node:fs");
+            const ca=fs.readFileSync("/certs/public.crt"),deadline=Date.now()+30000;
+            const check=()=>{if(Date.now()>=deadline)process.exit(1);const request=https.get("https://minio-artifact-fixture:9000/minio/health/ready",{ca},r=>{
+              r.resume();if(r.statusCode===200)process.exit(0);else again();
+            }).on("error",again);request.setTimeout(1000,()=>request.destroy(new Error("Readiness timeout")));};
+            const again=()=>{if(Date.now()>=deadline)process.exit(1);setTimeout(check,250);};check();
+          '
+          docker run --rm --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
+            -v "$context/test-minio-artifact.mjs:/test.mjs:ro" \
+            -e MINIO_ARTIFACT_ENDPOINT=https://minio-artifact-fixture:9000 \
+            -e MINIO_ARTIFACT_CA_FILE=/certs/public.crt --entrypoint node "$NODE_IMAGE" /test.mjs
+          docker run -d --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep 1800'
+          made_scanner=true
+          docker image save "$prefix:candidate" | docker exec -i "$prefix-scanner" /bin/sh -c 'cat > /tmp/image.tar'
+          docker exec "$prefix-scanner" trivy image --input /tmp/image.tar --cache-dir /tmp/cache \
+            --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --list-all-pkgs \
+            --format json --output /tmp/report.json
+          docker cp "$prefix-scanner:/tmp/report.json" "$context/report.json"
+          docker run --rm -v "$context/report.json:/report.json:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs"),j=JSON.parse(fs.readFileSync("/report.json"));
+            assert.ok(Array.isArray(j.Results));assert.equal(j.Results.length,2);assert.equal(j.Metadata.OS.Family,"alpine");
+            const os=j.Results.filter(r=>r.Type==="alpine"),go=j.Results.filter(r=>r.Type==="gobinary");
+            assert.equal(os.length,1);assert.equal(go.length,1);assert.equal(go[0].Target,"usr/bin/minio");
+            assert.equal(os[0].Packages.length,16);assert.equal(go[0].Packages.length,252);
+            for(const r of j.Results)assert.equal((r.Vulnerabilities??[]).length,0);
+            console.log("MinIO artifact: OS16/Go252 HIGH+CRITICAL0");
+          '
+          printf 'Verified producer: %s\n' "$PRODUCER_SHA"
+          docker image inspect "$prefix:candidate" --format '{{.Id}}'
