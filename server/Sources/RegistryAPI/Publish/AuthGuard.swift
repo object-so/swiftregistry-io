@@ -28,7 +28,7 @@ struct AuthGuard: AsyncMiddleware {
         }
         let identity: PublishIdentity
         do {
-            if let cached = request.rateLimitedIdentity(for: bearer) {
+            if let cached = try request.rateLimitedIdentity(for: bearer) {
                 identity = cached
             } else {
                 identity = try await authenticator.authenticate(bearer: bearer, clientIP: Self.clientIP(request))

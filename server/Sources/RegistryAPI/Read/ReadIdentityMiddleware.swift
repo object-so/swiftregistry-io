@@ -33,7 +33,7 @@ struct ReadIdentityMiddleware: AsyncMiddleware {
         }
         do {
             let identity: PublishIdentity
-            if let cached = request.rateLimitedIdentity(for: token) {
+            if let cached = try request.rateLimitedIdentity(for: token) {
                 identity = cached
             } else {
                 identity = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(request))

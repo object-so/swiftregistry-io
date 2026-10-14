@@ -48,6 +48,7 @@ final class RegistryRateLimitTests: XCTestCase {
             app.grouped(ReadIdentityMiddleware()).get(":scope", "probe") { _ in HTTPStatus.ok }
             app.grouped(AuthGuard()).on(.PUT, ":scope", "probe", ":version") { _ in HTTPStatus.ok }
             app.get("healthz") { _ in HTTPStatus.ok }
+            try app.register(collection: LoginController())
             try await body(app, auth)
             try await app.asyncShutdown()
         } catch {
@@ -101,6 +102,25 @@ final class RegistryRateLimitTests: XCTestCase {
         }
     }
 
+    func testLoginAuthenticatesOnceForValidAndInvalidCredentials() async throws {
+        for prefix in ["Bearer ", "Basic "] {
+            try await withLimitedApp { app, auth in
+                let good = prefix == "Bearer " ? "good" : "dXNlcjpnb29k"
+                let bad = prefix == "Bearer " ? "bad" : "dXNlcjpiYWQ="
+                try await app.test(.POST, "login", headers: ["Authorization": prefix + good]) { res async in
+                    XCTAssertEqual(res.status, .ok)
+                }
+                let validCalls = await auth.calls
+                XCTAssertEqual(validCalls, 1)
+                try await app.test(.POST, "login", headers: ["Authorization": prefix + bad]) { res async in
+                    XCTAssertEqual(res.status, .unauthorized)
+                }
+                let invalidCalls = await auth.calls
+                XCTAssertEqual(invalidCalls, 2)
+            }
+        }
+    }
+
     func testRotatingInvalidTokensStayInAnonymousBucket() async throws {
         try await withLimitedApp { app, _ in
             try await app.test(.GET, "acme/probe", headers: ["Authorization": "Bearer invalid-one"]) { res async in
@@ -149,6 +169,18 @@ final class RegistryRateLimitTests: XCTestCase {
         let production = try await Application.make(.production)
         XCTAssertThrowsError(try configureRegistryRateLimiting(production))
         try await production.asyncShutdown()
+    }
+
+    func testDatabaseOnlyConfigurationDoesNotRegisterHTTPRoutes() async throws {
+        let app = try await Application.make(.testing)
+        do {
+            try await configure(app, servingHTTP: false)
+            XCTAssertTrue(app.routes.all.isEmpty)
+            try await app.asyncShutdown()
+        } catch {
+            try await app.asyncShutdown()
+            throw error
+        }
     }
 
     func testMemoryCounterHasExactWindowBoundariesAndBoundedCapacity() async {

@@ -52,10 +52,11 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         let token = request.method == .PUT ? request.headers.bearerAuthorization?.token : ReadIdentityMiddleware.bearerToken(request.headers)
         var identity: PublishIdentity?
         if let token, !token.isEmpty, let authenticator = request.publishAuthenticator {
-            identity = try? await authenticator.authenticate(bearer: token, clientIP: ip)
-            if let identity {
-                request.storage[RateLimitIdentityKey.self] = (SourceArchiveChecksum.sha256Hex(Array(token.utf8)), identity)
-            }
+            let result: Result<PublishIdentity, any Error>
+            do { result = .success(try await authenticator.authenticate(bearer: token, clientIP: ip)) }
+            catch { result = .failure(error) }
+            request.storage[RateLimitIdentityKey.self] = (SourceArchiveChecksum.sha256Hex(Array(token.utf8)), result)
+            identity = try? result.get()
         }
         if let identity {
             // 운영 토큰은 불변 UUID로 묶고, 로컬 정적 토큰은 하나의 버킷을 공유한다. 평문 토큰은 저장하지 않는다.
@@ -102,13 +103,13 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
 }
 
 struct RateLimitIdentityKey: StorageKey {
-    typealias Value = (digest: String, identity: PublishIdentity)
+    typealias Value = (digest: String, result: Result<PublishIdentity, any Error>)
 }
 
 extension Request {
-    func rateLimitedIdentity(for token: String) -> PublishIdentity? {
+    func rateLimitedIdentity(for token: String) throws -> PublishIdentity? {
         guard let cached = storage[RateLimitIdentityKey.self], cached.digest == SourceArchiveChecksum.sha256Hex(Array(token.utf8)) else { return nil }
-        return cached.identity
+        return try cached.result.get()
     }
 }
 
