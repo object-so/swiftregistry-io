@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
     env:
       # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
-      PRODUCER_SHA: 34dc6f1c3945d0337d789dc845f1cc51f68c164f
+      PRODUCER_SHA: f9be77a8e69e4001598ce9c3d4dca97c78ac91a7
       CONSUMER_SHA: 4fe3c19c397f006df122f584a11930677ebd2965
       NODE_IMAGE: node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
       SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
@@ -133,9 +133,9 @@ jobs:
             cd "$context"
             printf '%s\n' \
               'a279cfc22dc528acddb51d5d32d858390b06bdbff2e55307fcdcc37988544500  minio.Dockerfile' \
-              '7a38561bedcca5a57445d18ac06b5cdc1d12ae2874d07f06528e91cc4b3008d6  minio-get-object-denial.patch' \
+              '9a9a8d1236f4cd984e996b0087d824446c9316e4125b7e59df5f79cb71cf1696  minio-get-object-denial.patch' \
               '6460f881a234fabcab8283604065cf93395084a4ec2ad68404c01151d451672b  minio-security-dependencies.patch' \
-              '7de6bdddc5d0367a04e6d9e5b72a70504b649bc4b48e7ea5211c90eb5ad137bd  test-minio-artifact.mjs' | sha256sum -c -
+              '9df8c307e901a583d84f877254392094f47456ca5dc08c0030957052a16fa9d3  test-minio-artifact.mjs' | sha256sum -c -
           )
           docker build "${labels[@]}" --platform linux/amd64 -f "$context/minio.Dockerfile" -t "$prefix:candidate" "$context"
           made_image=true
