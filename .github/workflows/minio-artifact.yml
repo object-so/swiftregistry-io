@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 40
     env:
       # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
-      PRODUCER_SHA: af7f44d4dd2e0ed944169cda78c453cdf866b6a6
+      PRODUCER_SHA: 34dc6f1c3945d0337d789dc845f1cc51f68c164f
       NODE_IMAGE: node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
       SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
       TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
@@ -79,7 +79,7 @@ jobs:
           (
             cd "$context"
             printf '%s\n' \
-              'ee34c6040721db325e0b12e49449a181aa907a1ede6db2cf25c2412ad1ad1759  minio.Dockerfile' \
+              'a279cfc22dc528acddb51d5d32d858390b06bdbff2e55307fcdcc37988544500  minio.Dockerfile' \
               '7a38561bedcca5a57445d18ac06b5cdc1d12ae2874d07f06528e91cc4b3008d6  minio-get-object-denial.patch' \
               '6460f881a234fabcab8283604065cf93395084a4ec2ad68404c01151d451672b  minio-security-dependencies.patch' \
               '7de6bdddc5d0367a04e6d9e5b72a70504b649bc4b48e7ea5211c90eb5ad137bd  test-minio-artifact.mjs' | sha256sum -c -
@@ -112,6 +112,7 @@ jobs:
             }).on("error",again);request.setTimeout(1000,()=>request.destroy(new Error("Readiness timeout")));};
             const again=()=>{if(Date.now()>=deadline)process.exit(1);setTimeout(check,250);};check();
           '
+          docker exec "$prefix-minio" curl --version
           docker run --rm --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
             -v "$context/test-minio-artifact.mjs:/test.mjs:ro" \
             -e MINIO_ARTIFACT_ENDPOINT=https://minio-artifact-fixture:9000 \
@@ -130,9 +131,9 @@ jobs:
             assert.ok(Array.isArray(j.Results));assert.equal(j.Results.length,2);assert.equal(j.Metadata.OS.Family,"alpine");
             const os=j.Results.filter(r=>r.Type==="alpine"),go=j.Results.filter(r=>r.Type==="gobinary");
             assert.equal(os.length,1);assert.equal(go.length,1);assert.equal(go[0].Target,"usr/bin/minio");
-            assert.equal(os[0].Packages.length,16);assert.equal(go[0].Packages.length,252);
+            assert.equal(os[0].Packages.length,25);assert.equal(go[0].Packages.length,252);
             for(const r of j.Results)assert.equal((r.Vulnerabilities??[]).length,0);
-            console.log("MinIO artifact: OS16/Go252 HIGH+CRITICAL0");
+            console.log("MinIO artifact: OS25/Go252 HIGH+CRITICAL0");
           '
           printf 'Verified producer: %s\n' "$PRODUCER_SHA"
           docker image inspect "$prefix:candidate" --format '{{.Id}}'
