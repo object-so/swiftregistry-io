@@ -42,6 +42,7 @@ RUN pnpm run build
 # 런타임 다이제스트도 gcr.io/distroless/cc-debian13:nonroot의 최상위 인덱스로 갱신한다.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:e792ab3d241a468a4fd7519ddbbebe66b49b5f365771716ea688ad40b6c6f1c2 AS runtime
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
+COPY --from=build /usr/local/LICENSE /usr/share/licenses/node/LICENSE
 ENV PATH=/usr/local/bin:/usr/bin:/bin
 ENV NODE_ENV=production
 # standalone server.js 는 이 두 env로 바인딩한다. 컨테이너 외부 노출을 위해 0.0.0.0.
