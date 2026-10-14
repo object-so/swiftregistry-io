@@ -20,6 +20,8 @@ RUN git apply --check /tmp/minio-get-object-denial.patch \
     && sha256sum -c /tmp/module-locks.sha256
 
 FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+# Scheduled backups execute curl inside this container for storage readiness.
+RUN apk add --no-cache curl=8.22.0-r0
 COPY --from=build /out/minio /usr/bin/minio
 COPY --from=build /src/LICENSE /licenses/minio/LICENSE
 COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
