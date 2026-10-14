@@ -8,19 +8,19 @@
 - [ ] API 토큰은 pepper를 적용해 해시 저장하며 잘못된 pepper 설정은 거부한다. [TokenHasherTests](../server/Tests/RegistryCoreTests/TokenHasherTests.swift), [PublishAuthConfigurationTests](../server/Tests/RegistryAPITests/PublishAuthConfigurationTests.swift)를 실행하고 DB에서 평문 미저장을 확인한다.
 - [ ] 발급 평문은 생성 응답에서 한 번만 노출되며 목록·재조회·감사 이벤트에는 남지 않는다. [TokenRouteTests](../server/Tests/RegistryAPITests/TokenRouteTests.swift), [FluentTokenStoreTests](../server/Tests/RegistryAPITests/FluentTokenStoreTests.swift)의 route·DB 경계를 대조한다.
 - [ ] 운영 TLS가 실제 인증서·호스트 검증과 함께 작동한다. [운영 런북](operations/runbook.md)의 인증서 확인과 [배포 계약](operations/pipeline-tiers.md)의 승인된 배포·스모크 증거를 대조한다. 로컬 HTTP fixture나 설정 파일만으로 운영 TLS 통과를 표시하지 않는다.
-- [ ] 운영 세션 쿠키가 Secure·HttpOnly 등 설정을 지키고 만료·로그아웃이 적용된다. [AuthUnitTests](../server/Tests/RegistryAPITests/AuthUnitTests.swift), [AuthE2ETests](../server/Tests/RegistryAPITests/AuthE2ETests.swift)와 실제 브라우저 쿠키 결과를 확인한다.
+- [ ] 운영 세션 쿠키가 Secure·HttpOnly 등 설정을 지키고 만료·로그아웃이 적용된다. [AuthUnitTests](../server/Tests/RegistryAPITests/AuthUnitTests.swift), [AuthE2ETests](../server/Tests/RegistryAPITests/AuthE2ETests.swift)와 실제 브라우저 쿠키 결과를 확인한다. 서버의 만료·폐기 거부는 [FluentSessionStoreTests](../server/Tests/RegistryAPITests/FluentSessionStoreTests.swift)의 testExpiredAndRevokedSessionsDoNotResolve와 [AuthRouteTests](../server/Tests/RegistryAPITests/AuthRouteTests.swift)의 testMeWithExpiredOrRevokedSessionReturns401을 DB·route 경계에서 실행한다. 쿠키 속성이나 로그아웃만으로 서버 만료를 통과시키지 않는다.
 - [ ] 인증된 unsafe 요청의 CSRF 토큰·세션 결속 및 정확한 CORS allowlist를 검증한다. [PR #403](https://github.com/object-so/swiftregistry-io/pull/403)의 서버·브라우저 검증을 통합하고 누락·불일치·잘못된 origin을 거부하는지 확인한다. 프로덕션 환경변수 연결은 별도 확인한다.
 
 ## 아티팩트
 
 - [ ] 같은 버전 재발행·다른 내용 덮어쓰기와 동시 publish가 릴리스 불변성을 깨지 않는다. [FluentPublishStoreTests](../server/Tests/RegistryAPITests/FluentPublishStoreTests.swift)의 실제 DB 경계를 확인한다. 참조되지 않은 객체 회수는 [#163](https://github.com/object-so/swiftregistry-io/issues/163)에서 별도로 미완료다.
-- [ ] 비공개 다운로드는 인가된 요청에만 단기 서명 URL로 제공되며 운영에서 API 스트리밍으로 우회되지 않는다. [SourceArchiveRouteTests](../server/Tests/RegistryAPITests/SourceArchiveRouteTests.swift), [ReadAuthorizationRouteTests](../server/Tests/RegistryAPITests/ReadAuthorizationRouteTests.swift)와 실제 S3 URL 만료·비인가 접근 결과를 대조한다.
+- [ ] 비공개 다운로드는 인가된 요청에만 단기 서명 URL로 제공되며 운영에서 API 스트리밍으로 우회되지 않는다. [SourceArchiveRouteTests](../server/Tests/RegistryAPITests/SourceArchiveRouteTests.swift), [ReadAuthorizationRouteTests](../server/Tests/RegistryAPITests/ReadAuthorizationRouteTests.swift)는 공개 fixture/메타데이터 범위이며 비공개 .zip 인가를 대신하지 않는다. [PR #414](https://github.com/object-so/swiftregistry-io/pull/414)의 private package+artifact+ReadIdentityMiddleware 구성에서 익명·무효 토큰·타 조직404, 소유 조직200·응답 바이트·거부 감사 검증을 통합한다. 실제 S3 서명 URL 만료·비인가 접근 및 운영 비스트리밍 모드는 별도로 확인한다.
 - [ ] 운영 버킷의 공개 쓰기가 차단된다. 실제 대상의 버킷 정책·ACL·공개 접근 차단을 읽기 전용으로 확인하고 비인가 쓰기 거부 근거를 기록한다. 로컬 MinIO 결과를 운영 IAM 정책 증거로 세지 않는다.
 
 ## 아카이브와 경로
 
 - [ ] 업로드 Zip Slip·경로 탈출을 거부한다. [ArchiveValidatorTests](../server/Tests/RegistryCoreTests/ArchiveValidatorTests.swift)와 실제 publish route 경계를 확인한다.
-- [ ] zip-bomb·최대 파일 수·최대 비압축 크기를 제한한다. [ArchiveLimitsTests](../server/Tests/RegistryCoreTests/ArchiveLimitsTests.swift)의 각 한계·경계값을 검증한다.
+- [ ] zip-bomb·최대 파일 수·최대 비압축 크기를 제한한다. [ArchiveLimitsTests](../server/Tests/RegistryCoreTests/ArchiveLimitsTests.swift)는 설정 파싱만 검사한다. 실제 강제는 [ArchiveValidatorTests](../server/Tests/RegistryCoreTests/ArchiveValidatorTests.swift)의 tooManyFilesRejected·비압축 크기 초과·compressionRatioBombRejected에서 확인한다. 같은 한도 초과 입력을 실제 publish 라우트에 보내413 매핑을 확인하는 게이트도 포함한다. 설정 테스트만으로 zip-bomb 방어를 통과시키지 않는다.
 - [ ] HTTP 경로 파라미터·패키지 좌표·저장 키 검증이 경로 탈출을 허용하지 않는다. [SourceArchiveRouteTests](../server/Tests/RegistryAPITests/SourceArchiveRouteTests.swift)와 URL/좌표 검증 테스트를 요청→저장소 경계까지 대조한다.
 
 ## 외부 요청
@@ -32,7 +32,7 @@
 
 ## 서명과 인증의 분리
 
-- [ ] API 토큰 인가와 X.509 서명자 인가를 독립적으로 검사한다. [PublishTokenAuthenticatorTests](../server/Tests/RegistryAPITests/PublishTokenAuthenticatorTests.swift), [PublishSignatureRouteTests](../server/Tests/RegistryAPITests/PublishSignatureRouteTests.swift)의 한쪽만 통과하는 요청을 대조한다.
+- [ ] API 토큰 인가와 X.509 서명자 인가를 독립적으로 검사한다. [PublishTokenAuthenticatorTests](../server/Tests/RegistryAPITests/PublishTokenAuthenticatorTests.swift), [PublishSignatureRouteTests](../server/Tests/RegistryAPITests/PublishSignatureRouteTests.swift)는 토큰 단위/항상 성공하는 route 인증 stub을 사용하므로 두 묶음만으로 통합 분리를 증명하지 않는다. 같은 publish 라우트에서 유효한 서명+누락/무효 API 토큰 거부, 유효한 API 토큰+인가되지 않는 서명 거부를 각각 검증한다. 이 통합 게이트는 아직 미완료다.
 - [ ] 인증서 체인·신뢰 루트·패키지 서명을 검증하고 지문을 저장한다. [PackageSignatureVerifierTests](../server/Tests/RegistryCoreTests/PackageSignatureVerifierTests.swift), [ReleaseSignatureDBTests](../server/Tests/RegistryAPITests/ReleaseSignatureDBTests.swift)를 실행한다.
 - [ ] 폐기·차단된 서명자를 거부하고 허용 정책을 적용한다. [AllowedSignerPolicyTests](../server/Tests/RegistryCoreTests/AllowedSignerPolicyTests.swift), [SigningPolicyDBTests](../server/Tests/RegistryAPITests/SigningPolicyDBTests.swift)를 대조한다.
 - [ ] 만료 임박 인증서 정보가 API·사용자 화면에 노출된다. [SigningRouteTests](../server/Tests/RegistryAPITests/SigningRouteTests.swift)와 화면 검증 근거를 확인한다. 실제 메일 알림과 혼동하지 않는다.
