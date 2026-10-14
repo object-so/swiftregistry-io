@@ -4,15 +4,15 @@
 
 | 보안 작업 | 이벤트 | 구현 위치 | 현재 테스트와 한계 |
 |---|---|---|---|
-| 토큰 발급·폐기 | token.issued / token.revoked | RegistryAPI/Tokens/TokenController.swift, Orgs/OrgController.swift | TokenRouteTests.testIssueAndRevokeAreAudited는 캡처 로그 검사. 양쪽 인증 경로의 DB 필드·기록 실패 보증은 남아 있다. |
+| 토큰 발급·폐기 | token.issued / token.revoked | RegistryAPI/Tokens/TokenController.swift, Orgs/OrgController.swift | TokenRouteTests.testIssueAndRevokeAreAudited와 OrgRouteTests.testCreateOrgTokenIsAuditedWithSessionMarker / testRevokeOrgTokenIsAuditedWithSessionMarker는 Bearer·세션 owner 경로의 이벤트를 캡처 검사한다. 세션 테스트는 조직·actor 또는 subject 귀속과 via=session을 확인한다. DB 지속성·기록 실패 보증은 남아 있다. |
 | publish 성공·서명자 사용 | package.publish, detail의 signature·signer | RegistryAPI/Publish/FluentPublishStore.swift | FluentPublishStoreTests는 실제 DB 이벤트 개수·대상·조직 귀속 검사. 이벤트 create가 publish와 같은 DB 트랜잭션에 있다. 모든 필드·서명자 사용 검증은 별도 확인 필요. |
-| publish 거부·서명 정책 결과 | package.publish.denied / package.publish.rejected / publish.signing_policy.warned / publish.signing_policy.rejected | RegistryAPI/Publish/PublishAuditMiddleware.swift | PublishAuditTests는 거부 경로 캡처와 토큰 평문 비포함을 검사. FluentAuditLogTests는 DB 저장 및 잘못된 입력의 무시를 검사. 거부 경로 전체·DB 지속성 보증과 이벤트 누락 mutation은 남아 있다. |
-| 서명자 등록·bundle 교체·상태 변경 | signing.certificate.created / bundle_replaced / status_changed | RegistryAPI/Signing/SigningController.swift | SigningRouteTests의 캡처 이벤트 검사. blocked/revoked 상태 및 실제 DB 감사 필드 보증은 남아 있다. |
+| publish 거부·서명 정책 결과 | package.publish.denied / package.publish.rejected / publish.signing_policy.warned / publish.signing_policy.rejected | RegistryAPI/Publish/PublishAuditMiddleware.swift | PublishAuditTests는 거부 경로 캡처와 토큰 평문 비포함을 검사. PublishSignatureRouteTests.testPolicyRejectBeforeArtifactPutAndAudit / testPolicyWarnAndAllowedSignerPublish / testFinalPolicyRejectAuditSurvivesFailedPublish는 정책 warning/rejection 액션·정규 subject·reason/signer detail과 실패 publish 뒤 rejection 캡처 보존을 검사한다. FluentAuditLogTests는 DB 저장 및 잘못된 입력의 무시를 검사. 거부 경로 전체·DB 지속성 보증과 이벤트 누락 mutation은 남아 있다. |
+| 서명자 등록·bundle 교체·상태 변경 | signing.certificate.created / bundle_replaced / status_changed | RegistryAPI/Signing/SigningController.swift | SigningRouteTests.testCertificateRoundTripAndKeyStatus는 revoked/blocked/active 전이·정확한 status_changed 순서와 detail·인증서 내용 비포함을 캡처 검사한다. 실제 DB 감사 필드·지속성·원자성 보증은 남아 있다. |
 | 신뢰 루트·서명 정책 변경 | signing.trust_root.created / deleted, signing.policy.updated / deleted | RegistryAPI/Signing/SigningController.swift | SigningRouteTests.testSigningPolicyRoundTripAndAudit 및 관련 캡처 검사. 변경과 감사 기록의 원자성은 증명하지 않는다. |
 | 조직 생성·권한 변경 | org.created, org.member.added / removed / role_changed | RegistryAPI/Orgs/OrgController.swift | OrgRouteTests의 생성·추가·역할 변경 감사 검사, no-op 역할 변경은 이벤트 없음. 제거·모든 필드·DB 보증은 별도 확인 필요. |
 | 미러 설정 | mirror.created / updated / deleted | RegistryAPI/Mirrors/MirrorController.swift | 호출 존재 확인. 사용자 입력 이름/detail의 민감값과 모든 작업별 누락 테스트는 남아 있다. |
 | JFrog 설정·점검·동기화 요청 | jfrog.created / updated / deleted / connection-tested / sync-requested | RegistryAPI/JFrog/JFrogController.swift | JFrogRouteTests.testCRUDShapesAndAudit와 점검·sync 캡처 검사. 캡처가 DB 지속성 증거는 아니다. |
-| 비공개 패키지 읽기 거부 | package.read.denied | RegistryAPI/Read의 거부 감사 경로 | ReadDenyAuditRouteTests는 인증된 비공개 manifest·version 거부 캡처와 익명·무효 토큰·실제 부재·정상 접근 시 이벤트 없음을 검사. DB 지속성 보증은 별도 확인 필요. |
+| 비공개 패키지 읽기 거부 | package.read.denied | RegistryAPI/Read의 거부 감사 경로 | ReadDenyAuditRouteTests는 인증된 비공개 manifest·version 거부 캡처와 익명·무효 토큰·실제 부재·정상 접근 시 이벤트 없음을 검사. 목록·메타데이터·JSON suffix·manifest는 기존 캡처 범위다. 별도 serveSourceArchive의 private /{version}.zip 거부 캡처 테스트와 DB 지속성 보증은 남아 있다. |
 | 로그인 결과 | auth.login.failed / succeeded | RegistryAPI/Auth/AuthController.swift | AuthRouteTests.testLoginSuccessIsAudited / testLoginFailureIsAudited / testBlankEmailLoginFailureIsStillAudited는 subject·actor·빈 email fallback·비밀번호 비포함을 캡처 검사. DB 지속성·기록 실패·원자성 보증은 남아 있다. |
 | yank·approve/reject | 현재 실행 경로를 찾지 못함 | RegistryAPI·RegistryWorker | 읽기 경로의 yank 처리를 실행 경로로 세지 않는다. 수용 기준 미완료이며 범위 이연을 결정하지 않는다. |
 
