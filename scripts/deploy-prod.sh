@@ -681,7 +681,7 @@ case "$cmd" in
 		# 같은 함정이므로, 키별로 값을 그대로 떼어내 배열로 넘긴다.
 		[ -x "$REPO_ROOT/scripts/smoke-prod.sh" ] || die "scripts/smoke-prod.sh 를 실행할 수 없다"
 		smoke_env=()
-		for k in PUBLIC_HOST APP_HOST REGISTRY_HOST REDIRECT_HOSTS NEXT_PUBLIC_DEFAULT_LOCALE; do
+		for k in PUBLIC_HOST APP_HOST REGISTRY_HOST ARTIFACT_HOST S3_BUCKET_ARTIFACTS REDIRECT_HOSTS NEXT_PUBLIC_DEFAULT_LOCALE; do
 			# compose 와 **같은 규칙**으로 읽는다. 원시 `sed` 로 읽으면
 			# `PUBLIC_HOST=prod.example # canonical` 이 주석째로 스모크에 전달되고,
 			# 따옴표 뒤에 주석이 붙은 형태도 벗겨지지 않는다.
