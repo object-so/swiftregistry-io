@@ -100,6 +100,27 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
         live(pool: app.threadPool, loop: app.eventLoopGroup.next())
     }
 
+    static func connectionConfiguration(host: String, address: String, proxyURL: String? = Environment.get("HTTPS_PROXY")) throws -> HTTPClient.Configuration {
+        var config = HTTPClient.Configuration()
+        config.redirectConfiguration = .disallow
+        config.timeout = .init(connect: .seconds(5), read: .seconds(5))
+        config.dnsOverride = [host: address]
+        if let proxyURL, !proxyURL.isEmpty {
+            guard proxyURL.utf8.count <= 2048, proxyURL.utf8.allSatisfy({ $0 >= 33 && $0 < 127 }),
+                  let components = URLComponents(string: proxyURL), components.scheme?.lowercased() == "http",
+                  let proxyHost = components.host, !proxyHost.isEmpty,
+                  proxyHost.utf8.allSatisfy({ $0 >= 33 && $0 < 127 }),
+                  components.path.isEmpty || components.path == "/", components.query == nil, components.fragment == nil,
+                  components.rangeOfPort == nil || components.port != nil,
+                  (1 ... 65535).contains(components.port ?? 80)
+            else { throw HTTPClientError.invalidURL }
+            let authorization = components.user.map { HTTPClient.Authorization.basic(username: $0, password: components.password ?? "") }
+            config.proxy = .server(host: proxyHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+                                   port: components.port ?? 80, authorization: authorization)
+        }
+        return config
+    }
+
     /// 실제 DNS·HTTP 를 쓰는 점검. 서버(``live(_:)``)와 CLI(``JFrogConnectionCheck``)가 같은 것을 쓴다.
     static func live(pool: NIOThreadPool, loop: any EventLoop) -> Self {
         Self(resolve: { host, deadline in
@@ -124,11 +145,7 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
             }
             return try await promise.futureResult.get()
         }, request: { url, host, address, token, deadline in
-            var config = HTTPClient.Configuration()
-            config.redirectConfiguration = .disallow
-            config.timeout = .init(connect: .seconds(5), read: .seconds(5))
-            // 검증한 숫자 IP로만 연결한다. URL의 원래 호스트로 SNI·인증서 검증·Host를 유지한다.
-            config.dnsOverride = [host: address]
+            let config = try connectionConfiguration(host: host, address: address)
             let client = HTTPClient(configuration: config)
             do {
                 var request = HTTPClientRequest(url: url)
