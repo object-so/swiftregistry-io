@@ -42,6 +42,26 @@ struct RedactingLogHandlerTests {
         }
     }
 
+    @Test func discoversFileBackedDatabaseURL() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let value = "postgres://fixture:fixture-password@private-db.example/catalog"
+        try value.write(to: file, atomically: true, encoding: .utf8)
+        let redactor = RegistryLogging.redactor(environment: ["DATABASE_URL_FILE": file.path])
+        #expect(redactor.redact(value) == "[REDACTED]")
+    }
+
+    @Test func unrelatedSecretFilesDoNotFailDiscovery() {
+        let redactor = RegistryLogging.redactor(environment: ["NPM_TOKEN_FILE": "/missing-fixture-npm-file", "NPM_TOKEN": "opaque-npm-token"])
+        #expect(redactor.redact("safe") == "safe")
+        #expect(redactor.redact("opaque-npm-token") == "[REDACTED]")
+    }
+
+    @Test func discoversAPIKeyValues() {
+        let redactor = RegistryLogging.redactor(environment: ["API_KEY": "opaque-api-value"])
+        #expect(redactor.redact("opaque-api-value") == "[REDACTED]")
+    }
+
     @Test func bootstrapHandlerRedactsItsLabel() {
         let handler = RegistryLogging.handler(label: "swr_fixture_label_token", level: .info, redactor: .init())
         #expect(!String(reflecting: handler).contains("swr_fixture_label_token"))

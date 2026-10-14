@@ -65,6 +65,21 @@ private struct RedactedLogError: Error, CustomStringConvertible {
 }
 
 public enum RegistryLogging {
+    static func redactor(environment: [String: String]) -> LogRedactor {
+        var secrets = environment.compactMap { key, value -> String? in
+            guard !key.hasSuffix("_FILE"),
+                  LogRedactor.isSensitiveKey(key) || ["DATABASE_URL", "REDIS_URL"].contains(key)
+            else { return nil }
+            return value
+        }
+        // Only read files consumed by this application; their consumers retain fail-closed validation.
+        // shortcut: file discovery covers current secretEnv consumers; extend this list when adding one.
+        for key in ["DATABASE_URL", "TOKEN_HASH_PEPPER", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] where environment[key + "_FILE"] != nil {
+            if let value = try? secretEnv(key, environment: environment) { secrets.append(value) }
+        }
+        return LogRedactor(secrets: secrets)
+    }
+
     static func handler(label: String, level: Logger.Level, redactor: LogRedactor) -> RedactingLogHandler {
         var output = StreamLogHandler.standardError(label: redactor.redact(label))
         output.logLevel = level
@@ -79,17 +94,7 @@ public enum RegistryLogging {
         }
         await DotEnvFile.load(for: environment, fileio: .init(threadPool: .singleton), logger: dotenvLogger)
         let environment = ProcessInfo.processInfo.environment
-        let keys = environment.keys.filter {
-            LogRedactor.isSensitiveKey($0) || ["DATABASE_URL", "REDIS_URL"].contains($0)
-        }
-        var secrets: [String] = []
-        for key in keys where !key.hasSuffix("_FILE") {
-            if let value = try secretEnv(key) { secrets.append(value) }
-        }
-        for key in keys where key.hasSuffix("_FILE") {
-            if let value = try secretEnv(String(key.dropLast(5))) { secrets.append(value) }
-        }
-        let redactor = LogRedactor(secrets: secrets)
+        let redactor = Self.redactor(environment: environment)
         let level = Logger.Level(rawValue: environment["LOG_LEVEL"] ?? "info") ?? .info
         LoggingSystem.bootstrap { label in
             handler(label: label, level: level, redactor: redactor)
