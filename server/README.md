@@ -4,6 +4,12 @@ Swift Registry의 백엔드 전체를 담는 단일 Swift 6 패키지입니다. 
 
 ## 현재 상태
 
+JFrog 연결 프로브는 `REGISTRY_NO_OUTBOUND=true` 또는 `1`일 때 DNS 조회 전에 `blocked`를 반환합니다.
+서버와 `swiftregistry jfrog test-auth`가 같은 경계를 사용합니다. 미설정·빈 값·`false`·`0`은 기존 동작을
+유지하고, 그 외 값은 차단합니다. 기존 SSRF 주소 검증·DNS IP 고정·redirect 거부는 유지합니다.
+DB·Redis·설정된 아티팩트 스토리지 연결은 계속 사용합니다. import/sync worker의 실제 원격 fetch는 아직
+구현되지 않아 해당 경로의 실행 증거는 없습니다. 운영 Compose 환경변수 연결은 별도 control-plane 변경입니다.
+
 이른 단계(early phased build, pre-1.0)이며 `Sources/`·`Tests/`의 모듈 디렉터리는 아직 비어 있습니다(`Package.swift` 미생성). 백엔드는 **Phase 1~5**에 걸쳐 채워집니다.
 
 - Phase 1: `RegistryCore` 도메인 모델·검증, 데이터 계층, seed
