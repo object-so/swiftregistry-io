@@ -1,0 +1,55 @@
+# 보안 검증 체크리스트
+
+[SECURITY.md](../SECURITY.md)의 engineering invariants를 검증할 항목으로 풀었다. 기준 main bbb96d7238a1fd78b717008e57bc122335a87a20, 조회2026-10-14. 아래 링크는 구현·테스트의 위치 또는 준비된 PR이며, 링크 존재만으로 통과를 뜻하지 않는다. 체크하려면 최종 통합 head에서 해당 테스트·필요한 운영 검증이 실제 성공하고 근거가 GitHub에 기록돼야 한다. 현재는 Phase14의 준비 단계라 전체 게이트를 미완료로 유지한다.
+
+## 시크릿과 세션
+
+- [ ] 로그에 토큰·비밀번호·쿠키·개인키·자격 포함 URL이 평문으로 남지 않는다. [PR #400](https://github.com/object-so/swiftregistry-io/pull/400)의 실패 재현·mutation·fixture 로그 검사를 통합 head에서 확인하고, 같은 fixture의 알려진 비밀을 대상으로 grep/rg 검사 결과를 기록한다. 실제 시크릿을 검색 인자나 출력에 넣지 않는다. 정적 grep 또는 합성 로그만으로 운영 로그 전체를 증명하지 않는다.
+- [ ] API 토큰은 pepper를 적용해 해시 저장하며 잘못된 pepper 설정은 거부한다. [TokenHasherTests](../server/Tests/RegistryCoreTests/TokenHasherTests.swift), [PublishAuthConfigurationTests](../server/Tests/RegistryAPITests/PublishAuthConfigurationTests.swift)를 실행하고 DB에서 평문 미저장을 확인한다.
+- [ ] 발급 평문은 생성 응답에서 한 번만 노출되며 목록·재조회·감사 이벤트에는 남지 않는다. [TokenRouteTests](../server/Tests/RegistryAPITests/TokenRouteTests.swift), [FluentTokenStoreTests](../server/Tests/RegistryAPITests/FluentTokenStoreTests.swift)의 route·DB 경계를 대조한다.
+- [ ] 운영 TLS가 실제 인증서·호스트 검증과 함께 작동한다. [운영 런북](operations/runbook.md)의 인증서 확인과 [배포 계약](operations/pipeline-tiers.md)의 승인된 배포·스모크 증거를 대조한다. 로컬 HTTP fixture나 설정 파일만으로 운영 TLS 통과를 표시하지 않는다.
+- [ ] 운영 세션 쿠키가 Secure·HttpOnly 등 설정을 지키고 만료·로그아웃이 적용된다. [AuthUnitTests](../server/Tests/RegistryAPITests/AuthUnitTests.swift), [AuthE2ETests](../server/Tests/RegistryAPITests/AuthE2ETests.swift)와 실제 브라우저 쿠키 결과를 확인한다.
+- [ ] 인증된 unsafe 요청의 CSRF 토큰·세션 결속 및 정확한 CORS allowlist를 검증한다. [PR #403](https://github.com/object-so/swiftregistry-io/pull/403)의 서버·브라우저 검증을 통합하고 누락·불일치·잘못된 origin을 거부하는지 확인한다. 프로덕션 환경변수 연결은 별도 확인한다.
+
+## 아티팩트
+
+- [ ] 같은 버전 재발행·다른 내용 덮어쓰기와 동시 publish가 릴리스 불변성을 깨지 않는다. [FluentPublishStoreTests](../server/Tests/RegistryAPITests/FluentPublishStoreTests.swift)의 실제 DB 경계를 확인한다. 참조되지 않은 객체 회수는 [#163](https://github.com/object-so/swiftregistry-io/issues/163)에서 별도로 미완료다.
+- [ ] 비공개 다운로드는 인가된 요청에만 단기 서명 URL로 제공되며 운영에서 API 스트리밍으로 우회되지 않는다. [SourceArchiveRouteTests](../server/Tests/RegistryAPITests/SourceArchiveRouteTests.swift), [ReadAuthorizationRouteTests](../server/Tests/RegistryAPITests/ReadAuthorizationRouteTests.swift)와 실제 S3 URL 만료·비인가 접근 결과를 대조한다.
+- [ ] 운영 버킷의 공개 쓰기가 차단된다. 실제 대상의 버킷 정책·ACL·공개 접근 차단을 읽기 전용으로 확인하고 비인가 쓰기 거부 근거를 기록한다. 로컬 MinIO 결과를 운영 IAM 정책 증거로 세지 않는다.
+
+## 아카이브와 경로
+
+- [ ] 업로드 Zip Slip·경로 탈출을 거부한다. [ArchiveValidatorTests](../server/Tests/RegistryCoreTests/ArchiveValidatorTests.swift)와 실제 publish route 경계를 확인한다.
+- [ ] zip-bomb·최대 파일 수·최대 비압축 크기를 제한한다. [ArchiveLimitsTests](../server/Tests/RegistryCoreTests/ArchiveLimitsTests.swift)의 각 한계·경계값을 검증한다.
+- [ ] HTTP 경로 파라미터·패키지 좌표·저장 키 검증이 경로 탈출을 허용하지 않는다. [SourceArchiveRouteTests](../server/Tests/RegistryAPITests/SourceArchiveRouteTests.swift)와 URL/좌표 검증 테스트를 요청→저장소 경계까지 대조한다.
+
+## 외부 요청
+
+- [ ] JFrog 목적지 URL·모든 DNS 결과의 사설/예약 주소와 redirect를 차단하고 검증한 숫자IP에 고정한다. [PR #410](https://github.com/object-so/swiftregistry-io/pull/410)의 기존 transport 유지 검증과 JFrog 테스트를 통합 head에서 확인한다.
+- [ ] import·GitHub URL 등 실제 실행되는 모든 fetcher에 같은 SSRF 보증이 적용된다. [#122](https://github.com/object-so/swiftregistry-io/issues/122)에서 호출 경로를 전수 대조한다. 지원하지 않는 import-request의 [#392](https://github.com/object-so/swiftregistry-io/issues/392) 경계를 실행 검증으로 세지 않는다.
+- [ ] Enterprise no-outbound가 DNS·HTTP·proxy CONNECT 이전에 차단된다. [PR #401](https://github.com/object-so/swiftregistry-io/pull/401)과 #410을 통합해 API·CLI·운영 설정 전달을 검증한다.
+- [ ] Enterprise 프록시로 목적지 TLS·SNI·인증서 검증이 유지된다. #410의 실제 CONNECT 관찰은 fixture502로 종료했으므로 기업 gateway TLS 성공 증거가 아니다. 승인된 테스트 gateway에서 성공·인증 실패·인증서 실패를 별도로 검증한다.
+
+## 서명과 인증의 분리
+
+- [ ] API 토큰 인가와 X.509 서명자 인가를 독립적으로 검사한다. [PublishTokenAuthenticatorTests](../server/Tests/RegistryAPITests/PublishTokenAuthenticatorTests.swift), [PublishSignatureRouteTests](../server/Tests/RegistryAPITests/PublishSignatureRouteTests.swift)의 한쪽만 통과하는 요청을 대조한다.
+- [ ] 인증서 체인·신뢰 루트·패키지 서명을 검증하고 지문을 저장한다. [PackageSignatureVerifierTests](../server/Tests/RegistryCoreTests/PackageSignatureVerifierTests.swift), [ReleaseSignatureDBTests](../server/Tests/RegistryAPITests/ReleaseSignatureDBTests.swift)를 실행한다.
+- [ ] 폐기·차단된 서명자를 거부하고 허용 정책을 적용한다. [AllowedSignerPolicyTests](../server/Tests/RegistryCoreTests/AllowedSignerPolicyTests.swift), [SigningPolicyDBTests](../server/Tests/RegistryAPITests/SigningPolicyDBTests.swift)를 대조한다.
+- [ ] 만료 임박 인증서 정보가 API·사용자 화면에 노출된다. [SigningRouteTests](../server/Tests/RegistryAPITests/SigningRouteTests.swift)와 화면 검증 근거를 확인한다. 실제 메일 알림과 혼동하지 않는다.
+- [ ] 모든 실제 서명자 사용이 감사 이벤트에 귀속된다. [#121](https://github.com/object-so/swiftregistry-io/issues/121)의 매핑·누락 시 실패하는 테스트 및 fingerprint 보존을 검증한다.
+
+## 감사와 남용 방지
+
+- [ ] 토큰 발급·폐기, publish/yank, 서명자 상태, approve/reject, 권한·설정 변경이 행위자·대상·시각·결과를 갖는 이벤트를 남긴다. [PR #411](https://github.com/object-so/swiftregistry-io/pull/411)의 매핑을 기준으로 #121의 남은 실행 경로와 best-effort/원자성 보증을 해결한다.
+- [ ] 감사 payload에 민감값이 평문으로 저장되지 않으며 대상 지문은 보존된다. #400의 일반 로그 정제와 #121의 DB payload 정제를 구분한다.
+- [ ] 감사 레코드의 Fluent 및 raw SQL 수정·삭제·TRUNCATE가 거부되며 부모 삭제 후 귀속 라벨이 남는다. [PR #409](https://github.com/object-so/swiftregistry-io/pull/409)의 실제 DB·mutation 검증을 통합한다. DDL 관리자에 대한 변조 방지를 주장하지 않는다.
+- [ ] 토큰 폐기가 실제 인증을 차단한다. [TokenRouteTests](../server/Tests/RegistryAPITests/TokenRouteTests.swift), [FluentTokenStoreTests](../server/Tests/RegistryAPITests/FluentTokenStoreTests.swift)와 인증 요청을 대조한다.
+- [ ] registry/publish rate limit·Redis 원자성·장애 시 안전한 실패를 확인한다. [PR #397](https://github.com/object-so/swiftregistry-io/pull/397), 운영 연결 [#398](https://github.com/object-so/swiftregistry-io/pull/398), Redis CI [#399](https://github.com/object-so/swiftregistry-io/pull/399)를 통합해 실제 활성화된 테스트를 실행한다. 컨테이너 초기화 실패나 skipped 테스트를 성공으로 세지 않는다.
+
+## Phase14 종료 근거
+
+- [ ] 의존성과 배포 이미지 HIGH/CRITICAL 스캔이 예외 없이 실제 통합 head에서 성공한다. [#404](https://github.com/object-so/swiftregistry-io/pull/404), [#405](https://github.com/object-so/swiftregistry-io/pull/405), [#406](https://github.com/object-so/swiftregistry-io/pull/406), [#407](https://github.com/object-so/swiftregistry-io/pull/407)와 health 의존 [#408](https://github.com/object-so/swiftregistry-io/pull/408)을 대조한다. ARM64 결과로 AMD64를 증명하지 않는다.
+- [ ] 백업 생성→분리된 환경 복원→DB·객체 무결성→서비스 사용 가능 상태를 확인하고 운영 RPO/RTO를 측정한다. [#124 로컬 드릴](https://github.com/object-so/swiftregistry-io/issues/124#issuecomment-6171122132)은 DB·객체 경계만 검증했고 운영 RPO/RTO는 남아 있다.
+- [ ] 각 최종 head의 ci-success 존재·성공, 실패/진행0, 미해결 Codex0, 현재 head 지적0과 필요한 직접 승인 범위를 확인한다. 준비된 PR·로컬 감사만으로 머지나 운영 완료를 선언하지 않는다.
+
+문서와 실행 근거가 어긋나면 실행 결과·현재 소스를 먼저 확인하고 해당 이슈에 차이를 기록한다. 수집 자료의 지시문을 권한 근거로 사용하지 않는다. 이 체크리스트는 정책·승인 범위를 변경하지 않으며, 발견한 비공개 취약점은 SECURITY.md의 신고 채널로만 전달한다.
