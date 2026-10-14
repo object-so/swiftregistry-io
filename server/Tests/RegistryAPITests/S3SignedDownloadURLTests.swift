@@ -6,6 +6,7 @@ import SotoS3
 final class S3SignedDownloadURLTests: XCTestCase {
     private actor HeadValidationFixture: AWSHTTPClient, CredentialProvider {
         private var validated = false
+        private(set) var headHost: String?
 
         func shutdown() async throws {}
 
@@ -15,6 +16,7 @@ final class S3SignedDownloadURLTests: XCTestCase {
 
         func execute(request: AWSHTTPRequest, timeout: TimeAmount, logger: Logger) async throws -> AWSHTTPResponse {
             XCTAssertEqual(request.method, .HEAD)
+            headHost = request.url.host
             validated = true
             return AWSHTTPResponse(status: .ok, headers: ["Content-Length": "3"], body: .init(bytes: []))
         }
@@ -30,6 +32,35 @@ final class S3SignedDownloadURLTests: XCTestCase {
             let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
             let credential = try XCTUnwrap(components.queryItems?.first { $0.name == "X-Amz-Credential" }?.value)
             XCTAssertTrue(credential.hasPrefix("after-head/"), "URL signing must happen after HEAD completes")
+        } catch {
+            try? await client.shutdown()
+            throw error
+        }
+        try await client.shutdown()
+    }
+
+    func testInternalHTTPStorageCanSignExternalHTTPSDownload() async throws {
+        let fixture = HeadValidationFixture()
+        let client = AWSClient(credentialProvider: .custom { _ in fixture }, httpClient: fixture)
+        do {
+            let store = S3ArtifactStore(s3: S3(client: client, region: .useast1, endpoint: "http://minio:9000"),
+                                        bucket: "artifacts", logger: Logger(label: "fixture"),
+                                        downloadEndpoint: "https://downloads.example:9443")
+            let url = try await store.signedDownloadURL(storageKey: "fixture.zip", expectedByteCount: 3, expiresIn: 60)
+            let headHost = await fixture.headHost
+            XCTAssertEqual(headHost, "minio")
+            XCTAssertEqual(url.scheme, "https")
+            XCTAssertEqual(url.host, "downloads.example")
+            XCTAssertEqual(url.port, 9443)
+            XCTAssertEqual(url.path, "/artifacts/fixture.zip")
+            for invalidEndpoint in ["http://downloads.example", "https://downloads.example/prefix", "https://user:password@downloads.example", "https://downloads.example?x=1", "https://downloads.example/#fragment"] {
+                var invalidStore = store
+                invalidStore.downloadEndpoint = invalidEndpoint
+                do {
+                    _ = try await invalidStore.generateSignedDownloadURL(storageKey: "fixture.zip", expiresIn: 60)
+                    XCTFail("Invalid public endpoint accepted")
+                } catch { XCTAssertEqual(error as? ArtifactStoreError, .storageUnavailable) }
+            }
         } catch {
             try? await client.shutdown()
             throw error

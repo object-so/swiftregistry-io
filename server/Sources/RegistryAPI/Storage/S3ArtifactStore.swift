@@ -21,6 +21,7 @@ struct S3ArtifactStore: ArtifactStore {
     let s3: S3
     let bucket: String
     let logger: Logger
+    var downloadEndpoint: String? = nil
 
     func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
         guard expectedByteCount >= 0 else { throw ArtifactStoreError.storageUnavailable }
@@ -43,7 +44,7 @@ struct S3ArtifactStore: ArtifactStore {
         guard expiresIn.isFinite, expiresIn >= 1, expiresIn <= 60,
               !bucket.isEmpty, !bucket.contains("/"),
               !storageKey.isEmpty, storageKey.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-              var components = URLComponents(string: s3.endpoint), components.scheme == "https",
+              var components = URLComponents(string: downloadEndpoint ?? s3.endpoint), components.scheme == "https",
               let host = components.host, !host.isEmpty, components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil, components.path.isEmpty || components.path == "/" else { throw ArtifactStoreError.storageUnavailable }
         if s3.config.options.contains(.s3ForceVirtualHost) {
