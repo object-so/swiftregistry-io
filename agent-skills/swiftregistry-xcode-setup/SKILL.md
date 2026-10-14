@@ -69,7 +69,7 @@ swiftregistry mirror add --xcode --path <산출물> --original <원격 URL> --mi
 ## Safety constraints (안전 제약)
 
 - 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
-- `--dry-run` 을 지원하는 명령(`setup`, `mirror add`·`import`, `jfrog generate-config`)은 먼저 계획을 보고, 사용자에게 보여 준 뒤 적용합니다. `--dry-run` 이 없는 명령(`login`, `trust install`, `ci generate --output`)은 무엇을 바꾸는지 설명하고 확인을 받은 뒤 실행합니다.
+- `--dry-run` 을 지원하는 명령(`setup`, `mirror add`·`import`, `jfrog generate-config`)은 먼저 계획을 보고, 사용자에게 보여 준 뒤 적용합니다. `--dry-run` 이 없는 사용자 수준 자격 증명·신뢰 변경(`login`, `trust install`)은 무엇을 바꾸는지 설명하고 확인을 받은 뒤 실행합니다. 요청 범위 안의 프로젝트 로컬 CI 파일 생성(`ci generate --output`)은 별도 재확인 없이 진행하되, 저장소의 워크플로 변경·머지 승인 규칙을 따릅니다.
 - 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
 - 레지스트리 주소는 `https` 만 씁니다.
 - 사용자 수준 설정(`~/.swiftpm/configuration`)보다 프로젝트 수준 설정을 우선합니다. `login` 은 사용자 수준의 netrc 와 `registries.json` 을 고치므로, 실행 전에 그 사실을 알립니다.
