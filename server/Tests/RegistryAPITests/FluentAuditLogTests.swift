@@ -87,6 +87,8 @@ final class FluentAuditLogTests: XCTestCase {
             await log.record(AuditRecord(action: "fixture.retry", subject: "fixture"))
             let count = try await AuditEvent.query(on: app.db).count()
             XCTAssertEqual(count, 1)
+            try await EnforceAuditEventImmutability().revert(on: app.db)
+            try await EnforceAuditEventImmutability().revert(on: app.db)
         }
     }
 

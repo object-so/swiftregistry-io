@@ -34,8 +34,8 @@ public struct EnforceAuditEventImmutability: AsyncMigration {
 
     public func revert(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { return }
-        try await sql.raw("DROP TRIGGER registry_audit_truncate_guard ON audit_events").run()
-        try await sql.raw("DROP TRIGGER registry_audit_row_guard ON audit_events").run()
-        try await sql.raw("DROP FUNCTION registry_audit_append_only()").run()
+        try await sql.raw("DROP TRIGGER IF EXISTS registry_audit_truncate_guard ON audit_events").run()
+        try await sql.raw("DROP TRIGGER IF EXISTS registry_audit_row_guard ON audit_events").run()
+        try await sql.raw("DROP FUNCTION IF EXISTS registry_audit_append_only()").run()
     }
 }
