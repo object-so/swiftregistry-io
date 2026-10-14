@@ -17,8 +17,9 @@
 - **오프라인 도구 7종** (#391, #394, #100, #101): 네트워크와 토큰을 쓰지 않습니다.
   - `setup-instructions`, `generate-registries`, `generate-mirrors` 는 서버만으로 동작합니다. 생성물에 토큰을 넣지 않습니다.
   - `ci-snippet`, `no-github-check`, `analyze-graph`, `signing-doctor` 는 설치된 `swiftregistry` CLI 를 불러 그 결과를 돌려줍니다
-    (CLI 가 없으면 설치를 안내하는 오류를 냅니다). 받은 내용만 보도록, 받은 텍스트를 임시 디렉터리에 두고 CLI 의 `HOME` 을
-    따로 만든 빈 디렉터리로 돌립니다. `signing-doctor` 는 넘겨준 신뢰 루트만 씁니다.
+    (CLI 가 없으면 설치를 안내하는 오류를 냅니다). `analyze-graph`·`signing-doctor` 는 받은 텍스트를 임시 프로젝트에 두고
+    별도의 빈 `HOME` 으로 실행합니다. `no-github-check` 도 임시 패키지를 검사하지만, `ci-snippet` 과 함께 서버의 `HOME` 을
+    상속합니다. `signing-doctor` 는 넘겨준 신뢰 루트만 씁니다.
 - **온라인 도구 `package-info`** (#394, #101): 레지스트리의 읽기 API 로 패키지의 받을 수 있는 버전 목록이나 릴리스 하나의 메타데이터를
   조회합니다. 주소는 `REGISTRY_BASE_URL`(`https` 만), 토큰은 `SWIFTREGISTRY_TOKEN` 에서 읽습니다. 토큰은 `Authorization` 헤더로만
   보내고 결과·오류 문구에 넣지 않으며, 리다이렉트를 따라가지 않습니다. 응답은 읽기 API 명세의 모양과 맞는지 통째로 검증하고,
@@ -479,7 +480,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/object-so/swiftregistry-io/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/object-so/swiftregistry-io/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/object-so/swiftregistry-io/compare/v0.9.0...v0.10.0
