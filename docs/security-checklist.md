@@ -13,7 +13,7 @@
 
 ## 아티팩트
 
-- [ ] 같은 버전 재발행·다른 내용 덮어쓰기와 동시 publish가 릴리스 불변성을 깨지 않는다. [FluentPublishStoreTests](../server/Tests/RegistryAPITests/FluentPublishStoreTests.swift)의 실제 DB 경계를 확인한다. 참조되지 않은 객체 회수는 [#163](https://github.com/object-so/swiftregistry-io/issues/163)에서 별도로 미완료다.
+- [ ] 같은 버전 재발행·다른 내용 덮어쓰기와 동시 publish가 릴리스 불변성을 깨지 않는다. [FluentPublishStoreTests](../server/Tests/RegistryAPITests/FluentPublishStoreTests.swift)의 testDuplicateVersionThrows는 동일 입력의 순차 중복만 검증한다. 서로 다른 요청이 reserve를 통과한 뒤 같은 좌표를 동시에 publish하도록 제어하는 실제 DB 테스트를 추가·실행해 성공1건, release·artifact·publish 감사 각각1개를 확인해야 한다. 저장소의 write-once는 [S3ArtifactStoreTests](../server/Tests/RegistryAPITests/S3ArtifactStoreTests.swift)의 testConditionalPutIsWriteOnceButIdempotent와 testConditionalPutRejectsPreseededDifferentBytes를 RUN_S3_INTEGRATION_TESTS=1로 실행해 같은 키의 동일/상이 바이트를 대조한다. 순차 DB 테스트만으로 동시성·S3 불변성을 완료하지 않는다. 참조되지 않은 객체 회수는 [#163](https://github.com/object-so/swiftregistry-io/issues/163)에서 별도로 미완료다.
 - [ ] 비공개 다운로드는 인가된 요청에만 단기 서명 URL로 제공되며 운영에서 API 스트리밍으로 우회되지 않는다. [SourceArchiveRouteTests](../server/Tests/RegistryAPITests/SourceArchiveRouteTests.swift), [ReadAuthorizationRouteTests](../server/Tests/RegistryAPITests/ReadAuthorizationRouteTests.swift)는 공개 fixture/메타데이터 범위이며 비공개 .zip 인가를 대신하지 않는다. [PR #414](https://github.com/object-so/swiftregistry-io/pull/414)의 private package+artifact+ReadIdentityMiddleware 구성에서 익명·무효 토큰·타 조직404, 소유 조직200·응답 바이트·거부 감사 검증을 통합한다. 실제 S3 서명 URL 만료·비인가 접근 및 운영 비스트리밍 모드는 별도로 확인한다.
 - [ ] 운영 버킷의 공개 쓰기가 차단된다. 실제 대상의 버킷 정책·ACL·공개 접근 차단을 읽기 전용으로 확인하고 비인가 쓰기 거부 근거를 기록한다. 로컬 MinIO 결과를 운영 IAM 정책 증거로 세지 않는다.
 
@@ -34,7 +34,7 @@
 
 - [ ] API 토큰 인가와 X.509 서명자 인가를 독립적으로 검사한다. [PublishTokenAuthenticatorTests](../server/Tests/RegistryAPITests/PublishTokenAuthenticatorTests.swift), [PublishSignatureRouteTests](../server/Tests/RegistryAPITests/PublishSignatureRouteTests.swift)는 토큰 단위/항상 성공하는 route 인증 stub을 사용하므로 두 묶음만으로 통합 분리를 증명하지 않는다. 같은 publish 라우트에서 유효한 서명+누락/무효 API 토큰 거부, 유효한 API 토큰+인가되지 않는 서명 거부를 각각 검증한다. 이 통합 게이트는 아직 미완료다.
 - [ ] 인증서 체인·신뢰 루트·패키지 서명을 검증하고 지문을 저장한다. [PackageSignatureVerifierTests](../server/Tests/RegistryCoreTests/PackageSignatureVerifierTests.swift), [ReleaseSignatureDBTests](../server/Tests/RegistryAPITests/ReleaseSignatureDBTests.swift)를 실행한다.
-- [ ] 폐기·차단된 서명자를 거부하고 허용 정책을 적용한다. [AllowedSignerPolicyTests](../server/Tests/RegistryCoreTests/AllowedSignerPolicyTests.swift), [SigningPolicyDBTests](../server/Tests/RegistryAPITests/SigningPolicyDBTests.swift)를 대조한다.
+- [ ] 폐기·차단된 서명자를 거부하고 허용 정책을 적용한다. [AllowedSignerPolicyTests](../server/Tests/RegistryCoreTests/AllowedSignerPolicyTests.swift)와 [SigningPolicyDBTests](../server/Tests/RegistryAPITests/SigningPolicyDBTests.swift)는 allowlist·정책 검증이며 키 상태 거부를 대신하지 않는다. 실제 revoked·blocked 거부는 [PackageSignatureVerifierTests](../server/Tests/RegistryCoreTests/PackageSignatureVerifierTests.swift)의 rejectsKeyStatus를 두 상태 모두 실행한다. 저장 직전 재검사는 [ReleaseSignatureDBTests](../server/Tests/RegistryAPITests/ReleaseSignatureDBTests.swift)의 testPolicyChangeBetweenVerificationAndCommitIsRejected에서 신뢰 루트 삭제·revoked를 검증하고, 아직 없는 blocked 전환 경우를 추가·실행해야 한다. 해당 DB 게이트는 RUN_DB_INTEGRATION_TESTS=1로 실행하고 두 상태에서 release·signature 저장이 없는지 확인한다. 키 상태 단위 검증만으로 저장 직전 재검사를 완료하지 않는다.
 - [ ] 만료 임박 인증서 정보가 API·사용자 화면에 노출된다. [SigningRouteTests](../server/Tests/RegistryAPITests/SigningRouteTests.swift)와 화면 검증 근거를 확인한다. 실제 메일 알림과 혼동하지 않는다.
 - [ ] 모든 실제 서명자 사용이 감사 이벤트에 귀속된다. [#121](https://github.com/object-so/swiftregistry-io/issues/121)의 매핑·누락 시 실패하는 테스트 및 fingerprint 보존을 검증한다.
 
