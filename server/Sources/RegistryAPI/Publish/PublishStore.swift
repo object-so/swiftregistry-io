@@ -14,8 +14,7 @@ public struct PublishCoordinates: Sendable, Equatable {
     }
 }
 
-/// 검증·스토리지 저장을 마친 발행을 영속 계층에 넘기는 입력. 아카이브 바이트는 이미 객체 스토리지에
-/// (콘텐츠 주소 키로) put된 상태이며, 여기에는 무결성 메타데이터와 추출된 매니페스트만 담는다.
+/// 검증을 마친 발행 입력. 바이트 업로드는 PublishStore가 claim을 얻은 뒤 callback으로 실행한다.
 public struct PublishInput: Sendable {
     public let coordinates: PublishCoordinates
     /// 발행 주체(감사 actor·조직 소유 판정용). 시크릿/평문 토큰을 담지 않는다.
@@ -23,7 +22,7 @@ public struct PublishInput: Sendable {
     /// 소스 아카이브 SHA-256(소문자 hex).
     public let checksum: String
     public let byteSize: Int
-    /// 객체 스토리지 키(이미 put 완료).
+    /// 객체 스토리지에 저장할 콘텐츠 주소 키.
     public let storageKey: String
     /// 추출된 패키지 매니페스트(기본 Package.swift + 버전별).
     public let manifests: ExtractedPackage
@@ -59,18 +58,20 @@ public enum PublishStoreError: Error, Sendable, Equatable {
     /// 서명을 검증한 뒤 저장하기 전에 조직의 서명 정책(키 상태·신뢰 루트)이 바뀌었다 → 409. 다시 발행하면 새 정책으로
     /// 검증한다.
     case signingPolicyChanged
+    /// 다른 발행/GC가 아티팩트 키를 소유하거나 업로드 도중 lease를 잃었다 → 409.
+    case artifactBusy
 }
 
-/// 검증·저장을 마친 발행을 **한 트랜잭션**으로 영속하는 추상화(find-or-create scope→package→release→
-/// artifact+manifests + 감사). 운영 구현은 `FluentPublishStore`(PR4d), 라우트 테스트는 스텁을 주입한다
-/// (CI에 DB 없음 — `app.publishStoreFactory`로 주입, `artifactStoreFactory`와 동형). 중복 버전은
+/// 검증된 발행의 claim·업로드를 조정하고 **한 DB 트랜잭션**으로 영속하는 추상화(scope→package→release→
+/// artifact+manifests + 감사). 운영 구현은 `FluentPublishStore`, 라우트 테스트는 스텁을 주입한다
+/// (`app.publishStoreFactory`로 주입, `artifactStoreFactory`와 동형). 중복 버전은
 /// ``PublishStoreError/duplicateVersion``으로 던진다.
 public protocol PublishStore: Sendable {
     /// 발행 가능 여부를 **부수효과 없이** 사전 점검한다(컨트롤러가 아티팩트 put **이전에** 호출). 두 가지를
     /// 본다: (1) **인가** — `identity`가 대상 scope에 발행할 권한이 있는가(미소유 scope/조직 부재면
     /// ``PublishStoreError/scopeForbidden``/``organizationRequired``); (2) **중복** — 이미 존재하는
     /// (scope, name, version)이면 ``PublishStoreError/duplicateVersion``. put 이전에 인가·중복을 거르면
-    /// 미인가/중복 발행이 미참조 객체를 남기지 않는다. 통과해도 ``publish(_:)``가 트랜잭션에서 권위 있게
+    /// 미인가/중복 발행이 미참조 객체를 남기지 않는다. 통과해도 ``publish(_:storingArchive:)``가 트랜잭션에서 권위 있게
     /// 재검사한다(경쟁 조건 대비).
     func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws
 
@@ -79,8 +80,9 @@ public protocol PublishStore: Sendable {
     /// 검증된 서명자로 put 전 정책을 점검한다. 저장 트랜잭션에서 다시 평가한다.
     func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation
 
+    /// claim → callback(DB 트랜잭션 밖의 immutable PUT) → claim을 재검증하는 영속 트랜잭션.
     @discardableResult
-    func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation
+    func publish(_ input: PublishInput, storingArchive: @Sendable () async throws -> Void) async throws -> SigningPolicyEvaluation
 }
 
 /// 서명 검증 재료는 인가된 조직에서만 조회한다.

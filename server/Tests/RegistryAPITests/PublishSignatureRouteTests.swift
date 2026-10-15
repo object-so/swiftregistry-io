@@ -34,7 +34,8 @@ final class PublishSignatureRouteTests: XCTestCase {
             if let policyAfterPreflight { policy = policyAfterPreflight }
             return result
         }
-        func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
+        func publish(_ input: PublishInput, storingArchive: @Sendable () async throws -> Void) async throws -> SigningPolicyEvaluation {
+            try await storingArchive()
             let result = AllowedSignerPolicyEvaluator.evaluate(policy, signer: input.signature?.signer)
             if case let .reject(reason) = result { throw PublishStoreError.signingPolicyRejected(reason) }
             inputs.append(input)

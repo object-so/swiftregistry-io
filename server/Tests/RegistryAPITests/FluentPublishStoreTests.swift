@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -66,14 +67,14 @@ final class FluentPublishStoreTests: XCTestCase {
             versionedManifests: [])
         let checksum = String(repeating: "a", count: 64)
         return PublishInput(coordinates: coordinates, identity: identity, checksum: checksum,
-                            byteSize: 100, storageKey: "acme/tool/1.0.0/source-archive-\(checksum).zip",
+                            byteSize: 100, storageKey: PublishController.storageKey(coordinates, checksum: checksum),
                             manifests: manifests)
     }
 
     func testPublishPersistsFullGraph() async throws {
         try await withDB { app, store in
             let orgID = try await self.seedOrganization(app)
-            try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))
+            try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"), storingArchive: {})
 
             let scope = try await PackageScope.query(on: app.db).filter(\.$name == "acme").first()
             XCTAssertNotNil(scope)
@@ -99,13 +100,13 @@ final class FluentPublishStoreTests: XCTestCase {
     func testDuplicateVersionThrows() async throws {
         try await withDB { app, store in
             let orgID = try await self.seedOrganization(app)
-            try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))
+            try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"), storingArchive: {})
             // reserve가 기존 버전을 감지한다(소유 조직으로 인가 통과 후 중복 감지).
             await XCTAssertThrowsErrorAsync(try await store.reserve(self.coordinates(), identity: self.identity(organizationID: orgID))) { error in
                 XCTAssertEqual(error as? PublishStoreError, .duplicateVersion)
             }
             // 같은 버전 재발행 → duplicateVersion(23505 게이트).
-            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))) { error in
+            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"), storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .duplicateVersion)
             }
         }
@@ -113,7 +114,7 @@ final class FluentPublishStoreTests: XCTestCase {
 
     func testOrganizationRequiredForNewScope() async throws {
         try await withDB { app, store in
-            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: nil, organizationLabel: nil))) { error in
+            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: nil, organizationLabel: nil), storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .organizationRequired)
             }
             let scope = try await PackageScope.query(on: app.db).filter(\.$name == "acme").first()
@@ -124,10 +125,10 @@ final class FluentPublishStoreTests: XCTestCase {
     func testScopeForbiddenForWrongOrg() async throws {
         try await withDB { app, store in
             let orgA = try await self.seedOrganization(app, slug: "org-a")
-            try await store.publish(try self.makeInput(organizationID: orgA, organizationLabel: "org-a"))
+            try await store.publish(try self.makeInput(organizationID: orgA, organizationLabel: "org-a"), storingArchive: {})
             // 다른 조직(B)이 같은 scope에 발행 시도 → scopeForbidden.
             let orgB = try await self.seedOrganization(app, slug: "org-b")
-            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: orgB, organizationLabel: "org-b", version: "2.0.0"))) { error in
+            await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: orgB, organizationLabel: "org-b", version: "2.0.0"), storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .scopeForbidden)
             }
         }
@@ -143,10 +144,68 @@ final class FluentPublishStoreTests: XCTestCase {
         }
     }
 
+    func testCollectorClaimRejectsPublishBeforeObjectStorage() async throws {
+        try await withDB { app, store in
+            let org = try await self.seedOrganization(app)
+            let input = try self.makeInput(organizationID: org, organizationLabel: "acme-org")
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let deletion = try await claims.beginDeleting(storageKey: input.storageKey)
+            XCTAssertNotNil(deletion)
+            await XCTAssertThrowsErrorAsync(try await store.publish(input, storingArchive: {
+                XCTFail("Collector-owned key must not reach object storage")
+            })) { error in XCTAssertEqual(error as? PublishStoreError, .artifactBusy) }
+            let count = try await Artifact.query(on: app.db).count()
+            XCTAssertEqual(count, 0)
+            XCTAssertEqual(PublishController.problem(for: .artifactBusy, instance: "/publish").status, 409)
+        }
+    }
+
+    func testLostLeaseAfterUploadCannotCommitOrReleaseCollector() async throws {
+        try await withDB { app, store in
+            let org = try await self.seedOrganization(app)
+            let input = try self.makeInput(organizationID: org, organizationLabel: "acme-org")
+            let claims = try ArtifactStorageClaims(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.publish(input, storingArchive: {
+                let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+                try await sql.raw("UPDATE artifact_storage_claims SET lease_expires_at = clock_timestamp() - INTERVAL '1 second' WHERE storage_key = \(bind: input.storageKey) AND phase = 'publishing'").run()
+                let deletion = try await claims.beginDeleting(storageKey: input.storageKey)
+                XCTAssertNotNil(deletion)
+            })) { error in XCTAssertEqual(error as? PublishStoreError, .artifactBusy) }
+            let artifacts = try await Artifact.query(on: app.db).count()
+            let releases = try await Release.query(on: app.db).count()
+            XCTAssertEqual(artifacts, 0)
+            XCTAssertEqual(releases, 0)
+            let blocked = try await claims.beginPublishing(storageKey: input.storageKey)
+            XCTAssertNil(blocked, "Failed publisher cleanup must retain collector's durable claim")
+        }
+    }
+
+    func testFailedUploadReleasesCommittedPublishingClaim() async throws {
+        try await withDB { app, store in
+            let org = try await self.seedOrganization(app)
+            let input = try self.makeInput(organizationID: org, organizationLabel: "acme-org")
+            enum UploadFailure: Error { case expected }
+            do {
+                try await store.publish(input, storingArchive: {
+                    let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+                    let row = try await sql.raw("SELECT phase FROM artifact_storage_claims WHERE storage_key = \(bind: input.storageKey)").first()
+                    XCTAssertEqual(try row?.decode(column: "phase", as: String.self), "publishing")
+                    throw UploadFailure.expected
+                })
+                XCTFail("Expected upload failure")
+            } catch UploadFailure.expected {}
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let deletion = try await claims.beginDeleting(storageKey: input.storageKey)
+            XCTAssertNotNil(deletion)
+            let count = try await Artifact.query(on: app.db).count()
+            XCTAssertEqual(count, 0)
+        }
+    }
+
     func testReserveScopeForbiddenForWrongOrg() async throws {
         try await withDB { app, store in
             let orgA = try await self.seedOrganization(app, slug: "org-a")
-            try await store.publish(try self.makeInput(organizationID: orgA, organizationLabel: "org-a"))
+            try await store.publish(try self.makeInput(organizationID: orgA, organizationLabel: "org-a"), storingArchive: {})
             // 다른 조직(B)으로 reserve → 인가 단계에서 scopeForbidden(put 이전).
             let orgB = try await self.seedOrganization(app, slug: "org-b")
             await XCTAssertThrowsErrorAsync(try await store.reserve(self.coordinates(version: "2.0.0"), identity: self.identity(organizationID: orgB))) { error in

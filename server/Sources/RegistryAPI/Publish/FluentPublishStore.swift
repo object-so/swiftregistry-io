@@ -57,26 +57,34 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
     }
 
     @discardableResult
-    func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
-        // 새 scope/package를 동시에 만든 경쟁은 패자의 트랜잭션을 UNIQUE 위반으로 poisoned시킨다(Postgres가
-        // 강제 rollback). 전체 트랜잭션을 **유한 횟수** 재시도한다 — 재시도 시 경쟁 row가 이미 존재해
-        // find-or-create가 진행하고, 다른 조직이 scope를 선점했다면 authorize가 scopeForbidden을 던진다.
-        // scope→package로 이어지는 **체인 경쟁**도 몇 번의 재시도로 수렴한다. 의도된 거부(PublishStoreError:
-        // 중복/권한)는 재시도하지 않고 즉시 전파한다. release/artifact 중복은 persist가 duplicateVersion으로 매핑.
-        let maxAttempts = 3
-        for attempt in 1...maxAttempts {
-            do {
-                return try await persist(input)
-            } catch let error as PublishStoreError {
-                throw error
-            } catch {
-                guard Self.isUniqueViolation(error), attempt < maxAttempts else { throw error }
+    func publish(_ input: PublishInput, storingArchive: @Sendable () async throws -> Void) async throws -> SigningPolicyEvaluation {
+        _ = try await checkSigningPolicy(input.coordinates, identity: input.identity, signer: input.signature?.signer)
+        let claims = try ArtifactStorageClaims(database: database)
+        guard let claim = try await claims.beginPublishing(storageKey: input.storageKey) else { throw PublishStoreError.artifactBusy }
+        do {
+            try await storingArchive()
+            // Retry only rolled-back scope/package uniqueness races; never repeat the storage callback.
+            let maxAttempts = 3
+            for attempt in 1...maxAttempts {
+                do {
+                    return try await persist(input, claim: claim)
+                } catch let error as PublishStoreError {
+                    throw error
+                } catch ArtifactStorageClaims.ClaimError.staleClaim {
+                    throw PublishStoreError.artifactBusy
+                } catch {
+                    guard Self.isUniqueViolation(error), attempt < maxAttempts else { throw error }
+                }
             }
+            throw PublishStoreError.duplicateVersion
+        } catch {
+            do { try await claims.releasePublishing(claim) }
+            catch { database.logger.error("아티팩트 발행 claim 정리 실패; lease 만료까지 보존합니다.") }
+            throw error
         }
-        throw PublishStoreError.duplicateVersion
     }
 
-    private func persist(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
+    private func persist(_ input: PublishInput, claim: ArtifactStorageClaims.Claim) async throws -> SigningPolicyEvaluation {
         // @Sendable 트랜잭션 클로저가 캡처할 불변 값(모두 Sendable).
         let coordinates = input.coordinates
         let identity = input.identity
@@ -86,7 +94,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let manifests = input.manifests
         let visibility = input.visibility
 
-        return try await database.transaction { tx in
+        return try await ArtifactStorageClaims(database: database).withPublishingClaim(claim) { tx in
             // 1. scope: 인가 후 기존 사용 또는 생성.
             let scope: PackageScope
             if let existing = try await Self.authorize(coordinates, identity: identity, on: tx) {

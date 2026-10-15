@@ -37,7 +37,7 @@ final class SigningPolicyDBTests: XCTestCase {
     private func input(org: UUID, user: UUID, signature: PublishSignature? = nil, version: String = "1.0.0") throws -> PublishInput {
         PublishInput(coordinates: .init(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion(version)),
             identity: .init(userID: user, organizationID: org, actorLabel: "ci", scopes: [.write]),
-            checksum: String(repeating: "a", count: 64), byteSize: 3, storageKey: "policy-test.zip",
+            checksum: String(repeating: "a", count: 64), byteSize: 3, storageKey: "acme/tool/\(version)/source-archive-\(String(repeating: "a", count: 64)).zip",
             manifests: .init(defaultManifest: .init(filename: "Package.swift", content: "// swift-tools-version:5.9\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []),
             signature: signature)
     }
@@ -86,7 +86,7 @@ final class SigningPolicyDBTests: XCTestCase {
             XCTAssertEqual(decision, .allow)
             _ = try await FluentSigningStore(database: app.db).updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool",
                 input: .init(requireSignature: true, enforcement: "reject", allowedSigners: []))
-            await XCTAssertThrowsErrorAsync(try await publish.publish(request)) { error in
+            await XCTAssertThrowsErrorAsync(try await publish.publish(request, storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .signingPolicyRejected(.unsigned))
             }
             let releases = try await Release.query(on: app.db).count()
@@ -113,7 +113,7 @@ final class SigningPolicyDBTests: XCTestCase {
             XCTAssertEqual(decision, .allow)
             _ = try await store.updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool",
                 input: .init(requireSignature: true, enforcement: "reject", allowedSigners: [String(repeating: "a", count: 64)]))
-            await XCTAssertThrowsErrorAsync(try await publish.publish(request)) { error in
+            await XCTAssertThrowsErrorAsync(try await publish.publish(request, storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .signingPolicyRejected(.signerNotAllowed))
             }
             let releases = try await Release.query(on: app.db).count()
@@ -123,10 +123,10 @@ final class SigningPolicyDBTests: XCTestCase {
             // warn 은 저장하고 최종 결과를 반환한다.
             _ = try await store.updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool",
                 input: .init(requireSignature: true, enforcement: "warn", allowedSigners: [String(repeating: "a", count: 64)]))
-            let warning = try await publish.publish(request)
+            let warning = try await publish.publish(request, storingArchive: {})
             XCTAssertEqual(warning, .warn(.signerNotAllowed))
             _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
-            let unrestricted = try await publish.publish(self.input(org: org, user: user, version: "2.0.0"))
+            let unrestricted = try await publish.publish(self.input(org: org, user: user, version: "2.0.0"), storingArchive: {})
             XCTAssertEqual(unrestricted, .allow)
         }
     }

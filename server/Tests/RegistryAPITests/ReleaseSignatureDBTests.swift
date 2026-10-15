@@ -33,10 +33,10 @@ final class ReleaseSignatureDBTests: XCTestCase {
         try await app.asyncShutdown()
     }
 
-    private func input(org: UUID, user: UUID, chain: PackageSignatureTestCertificates, checksum: String = String(repeating: "a", count: 64)) throws -> PublishInput {
+    private func input(org: UUID, user: UUID, chain: PackageSignatureTestCertificates, checksum: String = String(repeating: "a", count: 64), byteSize: Int = 3) throws -> PublishInput {
         PublishInput(coordinates: .init(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0")),
             identity: .init(userID: user, organizationID: org, actorLabel: "ci", scopes: [.write]),
-            checksum: checksum, byteSize: 3, storageKey: "signature-test.zip",
+            checksum: checksum, byteSize: byteSize, storageKey: "acme/tool/1.0.0/source-archive-\(checksum).zip",
             manifests: .init(defaultManifest: .init(filename: "Package.swift", content: "// swift-tools-version:5.9\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []),
             visibility: .public,
             signature: .init(format: "cms-1.0.0", archive: Data(try chain.sign([1, 2, 3])), metadata: nil, signer: chain.signer,
@@ -50,7 +50,7 @@ final class ReleaseSignatureDBTests: XCTestCase {
             let request = try self.input(org: org, user: user, chain: chain)
             let material = try await store.signingMaterial(request.coordinates, identity: request.identity)
             XCTAssertEqual(material.trustRoots, [chain.root])
-            try await store.publish(request)
+            try await store.publish(request, storingArchive: {})
             let records = try await ReleaseSignatureRecord.query(on: app.db).all()
             let record = try XCTUnwrap(records.first)
             let releaseCount = try await Release.query(on: app.db).count()
@@ -86,7 +86,7 @@ final class ReleaseSignatureDBTests: XCTestCase {
             // 서명 정책의 재확인을 통과해야 서명 레코드를 만드는 데까지 간다(신뢰 루트가 없으면 그 앞에서 거부된다).
             try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
             // 서명 레코드를 만든 뒤 아티팩트 검증에서 실패시켜 전체 트랜잭션을 되돌린다.
-            await XCTAssertThrowsErrorAsync(try await store.publish(self.input(org: org, user: user, chain: chain, checksum: "invalid")))
+            await XCTAssertThrowsErrorAsync(try await store.publish(self.input(org: org, user: user, chain: chain, byteSize: -1), storingArchive: {}))
             let releases = try await Release.query(on: app.db).count()
             let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
             let audits = try await AuditEvent.query(on: app.db).count()
@@ -102,14 +102,14 @@ final class ReleaseSignatureDBTests: XCTestCase {
             let chain = try PackageSignatureTestCertificates(intermediate: true)
             let request = try self.input(org: org, user: user, chain: chain)
             // (1) 검증에 쓴 신뢰 루트가 지금은 없다.
-            await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
+            await XCTAssertThrowsErrorAsync(try await store.publish(request, storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
             }
             // (2) 신뢰 루트는 그대로지만 서명자의 키가 폐기됐다.
             try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
             let revoked = try SigningCertificate(certificate: chain.signer.certificate, kind: .publisherSignature) { _ in .revoked }
             try await SigningCertificateRecord(organizationID: org, signer: revoked, pem: "").create(on: app.db)
-            await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
+            await XCTAssertThrowsErrorAsync(try await store.publish(request, storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
             }
             let releases = try await Release.query(on: app.db).count()
