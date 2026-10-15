@@ -55,6 +55,7 @@ final class AuthE2ETests: XCTestCase {
             try await user.create(on: app.db)
             var token: String?
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                 try req.content.encode(LoginRequest(email: "LOGIN-AUDIT@example.com", password: password))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
@@ -87,6 +88,7 @@ final class AuthE2ETests: XCTestCase {
             try await user.create(on: app.db)
             app.databases.middleware.use(RejectAuditInsert(), on: .psql)
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                 try req.content.encode(LoginRequest(email: user.email, password: password))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .internalServerError)
@@ -107,6 +109,7 @@ final class AuthE2ETests: XCTestCase {
             try await User(email: "known@example.com", name: "Known", passwordHash: hash).create(on: app.db)
             for email in ["known@example.com", "missing@example.com", "   "] {
                 try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                     try req.content.encode(LoginRequest(email: email, password: "wrong-password-fixture"))
                 }, afterResponse: { res async in
                     XCTAssertEqual(res.status, .unauthorized)
@@ -139,6 +142,7 @@ final class AuthE2ETests: XCTestCase {
             try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_failed_login_fixture CHECK (action <> 'auth.login.failed')").run()
             for email in ["known@example.com", "missing@example.com", "   "] {
                 try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                     try req.content.encode(LoginRequest(email: email, password: "wrong-password-fixture"))
                 }, afterResponse: { res async in
                     XCTAssertEqual(res.status, .internalServerError)
@@ -160,6 +164,7 @@ final class AuthE2ETests: XCTestCase {
 
             // 1) 가입 → 202(쿠키 없음).
             try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(SignupRequest(email: email, password: password, name: "Alice"))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .accepted)
@@ -169,6 +174,7 @@ final class AuthE2ETests: XCTestCase {
             // 2) 로그인 → 200 + 세션 쿠키.
             var sessionToken: String?
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: email, password: password))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
@@ -186,6 +192,7 @@ final class AuthE2ETests: XCTestCase {
 
             // 3) /me(쿠키) → 200, 이메일 일치.
             try await app.test(.GET, "api/auth/me", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: token)))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
@@ -194,6 +201,7 @@ final class AuthE2ETests: XCTestCase {
 
             // 4) 로그아웃(쿠키) → 204.
             try await app.test(.POST, "api/auth/logout", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: token)))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .noContent)
@@ -201,6 +209,7 @@ final class AuthE2ETests: XCTestCase {
 
             // 5) 같은 쿠키로 /me → 401(세션 폐기됨).
             try await app.test(.GET, "api/auth/me", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: token)))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .unauthorized)
@@ -212,10 +221,12 @@ final class AuthE2ETests: XCTestCase {
         try await withApp { app in
             let email = "bob@example.com"
             try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(SignupRequest(email: email, password: "the right password 12", name: nil))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .accepted) })
 
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                 try req.content.encode(LoginRequest(email: email, password: "the wrong password 12"))
             }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
         }
@@ -226,6 +237,7 @@ final class AuthE2ETests: XCTestCase {
             let email = "dup@example.com"
             for _ in 0..<2 {
                 try await app.test(.POST, "api/auth/signup", beforeRequest: { req in
+                defer { if let hasher = app.tokenHasher { req.addCSRF(hasher: hasher, production: app.environment == .production) } }
                     try req.content.encode(SignupRequest(email: email, password: "correct horse battery staple", name: nil))
                 }, afterResponse: { res async in XCTAssertEqual(res.status, .accepted) })
             }

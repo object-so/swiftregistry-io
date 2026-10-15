@@ -14,6 +14,7 @@ struct SessionGuard: AsyncMiddleware {
         guard let token = request.cookies[SessionCookie.name]?.string, !token.isEmpty else {
             throw Self.unauthorized(request.url.path)
         }
+        try DashboardCSRF.validate(request, hasher: hasher)
         let hash = hasher.hash(token)
         guard let actor = try await store.resolveActor(tokenHash: hash, now: Date()) else {
             // 만료/폐기/미일치를 구분하지 않고 일반 401(세션 enumeration 방지).
