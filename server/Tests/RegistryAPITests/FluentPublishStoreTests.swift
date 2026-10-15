@@ -116,22 +116,49 @@ final class FluentPublishStoreTests: XCTestCase {
     }
 
     private actor ReleaseInsertBarrier {
+        enum Failure: Error, Equatable { case secondInsertDidNotArrive }
+
         private var waiting: CheckedContinuation<Void, any Error>?
+        private var deadline: Task<Void, Never>?
         private var cancelled = false
         private(set) var arrivals = 0
 
         func arrive() async throws {
+            try Task.checkCancellation()
             if cancelled { throw CancellationError() }
             arrivals += 1
             if arrivals == 2 {
+                deadline?.cancel()
+                deadline = nil
                 waiting?.resume()
                 waiting = nil
                 return
             }
-            try await withCheckedThrowingContinuation { waiting = $0 }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { waiting = $0
+                    // Report a missing second insert instead of leaving the CI process suspended.
+                    deadline = Task {
+                        do { try await Task.sleep(for: .seconds(5)) }
+                        catch { return }
+                        expire()
+                    }
+                }
+            } onCancel: {
+                Task { await self.cancel() }
+            }
+        }
+
+        private func expire() {
+            guard let waiting else { return }
+            self.waiting = nil
+            deadline = nil
+            cancelled = true
+            waiting.resume(throwing: Failure.secondInsertDidNotArrive)
         }
 
         func cancel() {
+            deadline?.cancel()
+            deadline = nil
             cancelled = true
             waiting?.resume(throwing: CancellationError())
             waiting = nil
@@ -145,6 +172,23 @@ final class FluentPublishStoreTests: XCTestCase {
             if model.version == "2.0.0" { try await barrier.arrive() }
             try await next.create(model, on: db)
         }
+    }
+
+    func testReleaseInsertBarrierStopsIfSecondInsertNeverArrives() async {
+        let barrier = ReleaseInsertBarrier()
+        let completed = expectation(description: "A single insert must leave the barrier")
+        let waiter = Task {
+            do {
+                try await barrier.arrive()
+                XCTFail("A lone writer passed the two-writer barrier")
+            } catch {
+                XCTAssertEqual(error as? ReleaseInsertBarrier.Failure, .secondInsertDidNotArrive)
+            }
+            completed.fulfill()
+        }
+        await fulfillment(of: [completed], timeout: 10)
+        await barrier.cancel()
+        await waiter.value
     }
 
     func testConcurrentDifferentContentPublishCommitsOneGraph() async throws {
