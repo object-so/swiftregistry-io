@@ -84,7 +84,7 @@ struct FluentOrgStore: OrgManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw OrgStoreError.alreadyMember }
                 throw error
             }
-            try await recordMembershipAudit(on: tx, org: org, caller: caller, target: targetUserID,
+            try await recordAudit(on: tx, org: org, caller: caller, target: targetUserID,
                                             action: "org.member.added", detail: "role=\(role.rawValue)")
             return MemberSummary(userID: targetUserID, organizationID: org, role: role, createdAt: membership.createdAt)
         }
@@ -98,7 +98,7 @@ struct FluentOrgStore: OrgManaging {
             }
             if target.role == .owner && ownerCount <= 1 { throw OrgStoreError.lastOwner }
             try await target.delete(on: tx)
-            try await recordMembershipAudit(on: tx, org: org, caller: caller, target: targetUserID,
+            try await recordAudit(on: tx, org: org, caller: caller, target: targetUserID,
                                             action: "org.member.removed")
         }
     }
@@ -117,7 +117,7 @@ struct FluentOrgStore: OrgManaging {
             }
             target.role = newRole
             try await target.update(on: tx)
-            try await recordMembershipAudit(on: tx, org: org, caller: caller, target: targetUserID,
+            try await recordAudit(on: tx, org: org, caller: caller, target: targetUserID,
                                             action: "org.member.role_changed", detail: "role=\(newRole.rawValue)")
             return (MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt), true)
         }
@@ -202,6 +202,8 @@ struct FluentOrgStore: OrgManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
                 throw error
             }
+            try await recordAudit(on: tx, org: org, caller: caller, target: token.requireID(),
+                                  action: "token.issued", detail: "scopes=\(token.scopes.map(\.rawValue).joined(separator: ",")),via=session")
             return TokenSummary(id: try token.requireID(), name: token.name, scopes: token.scopes,
                                 lastUsedAt: nil, lastUsedIP: nil, expiresAt: token.expiresAt,
                                 revokedAt: nil, createdAt: token.createdAt)
@@ -241,6 +243,8 @@ struct FluentOrgStore: OrgManaging {
             guard token.revokedAt == nil else { return }
             token.revokedAt = Date()
             try await token.update(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, target: tokenID,
+                                  action: "token.revoked", detail: "via=session")
         }
     }
 
@@ -277,7 +281,7 @@ struct FluentOrgStore: OrgManaging {
         return owners.count
     }
 
-    private func recordMembershipAudit(on tx: any Database, org: UUID, caller: UUID, target: UUID,
+    private func recordAudit(on tx: any Database, org: UUID, caller: UUID, target: UUID,
                                        action: String, detail: String? = nil) async throws {
         guard let organization = try await Organization.find(org, on: tx),
               let actor = try await User.find(caller, on: tx) else { throw OrgStoreError.notFound }

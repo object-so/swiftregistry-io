@@ -215,10 +215,6 @@ struct OrgController: RouteCollection {
         try response.content.encode(dto)
         // 평문 토큰을 담은 응답은 절대 캐시하지 않는다(TokenController.create와 동일 계약).
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
-        await req.audit(action: "token.issued", subject: summary.id.uuidString,
-                        detail: "scopes=\(summary.scopes.map(\.rawValue).joined(separator: ",")),via=session",
-                        organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
-                        actorUserID: actor.userID, actorLabel: actor.email)
         return response
     }
 
@@ -256,9 +252,6 @@ struct OrgController: RouteCollection {
         } catch let error as TokenStoreError {
             throw RegistryAbort(TokenController.problem(for: error, instance: path))
         }
-        await req.audit(action: "token.revoked", subject: tokenID.uuidString, detail: "via=session",
-                        organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
-                        actorUserID: actor.userID, actorLabel: actor.email)
         return Response(status: .noContent)
     }
 
