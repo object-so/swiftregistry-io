@@ -92,7 +92,15 @@ struct AuthController: RouteCollection {
             // 미존재/오류/NULL을 구분하지 않는 동일 401. 시도 email은 **subject로만** 남기고 **actor에는 귀속하지
             // 않는다**(actorLabel/ID nil) — 인증된 사용자가 없으므로, 임의 email로 로그인 시도해 그 계정에 감사 행을
             // 위조하는 것을 막는다(brute-force 탐지는 subject+IP로 충분). 비밀번호는 절대 기록하지 않는다.
-            await req.audit(action: "auth.login.failed", subject: Self.loginAuditSubject(email), detail: "invalid credentials")
+            guard let audit = req.auditLog as? any RequiredAuditLogging else {
+                throw RegistryAbort(.internalServerError(instance: path))
+            }
+            do {
+                try await audit.persist(AuditRecord(action: "auth.login.failed", subject: Self.loginAuditSubject(email),
+                                                    detail: "invalid credentials", ip: AuthGuard.clientIP(req)))
+            } catch {
+                throw RegistryAbort(.internalServerError(instance: path))
+            }
             throw RegistryAbort(.unauthorized(detail: "이메일 또는 비밀번호가 올바르지 않습니다.", instance: path))
         }
 

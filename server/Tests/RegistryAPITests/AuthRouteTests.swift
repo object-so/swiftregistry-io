@@ -66,7 +66,7 @@ final class AuthRouteTests: XCTestCase {
         sessionStore: any SessionManaging = StubSessionStore(),
         hasher: TokenHasher? = AuthRouteTests.testHasher(),
         passwordHasher: any PasswordHashing = AuthRouteTests.pwHasher,
-        auditLog: (any AuditLogging)? = nil,
+        auditLog: (any AuditLogging)? = CapturingAuditLog(),
         _ body: (Application) async throws -> Void
     ) async throws {
         let app = try await Application.make(.testing)
@@ -197,6 +197,23 @@ final class AuthRouteTests: XCTestCase {
         XCTAssertTrue(records.isEmpty)
         let leaked = await audit.leaks(password)
         XCTAssertFalse(leaked, "감사 로그에 비밀번호 미포함")
+    }
+
+    func testLoginFailureWithoutRequiredAuditLoggerReturns500() async throws {
+        struct BestEffortOnly: AuditLogging {
+            func record(_ record: AuditRecord) async {}
+        }
+        for logger: (any AuditLogging)? in [nil, BestEffortOnly()] {
+            try await withAuthApp(auditLog: logger) { app in
+                try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    try req.content.encode(LoginRequest(email: "ghost@example.com", password: "attempted-password"))
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                    XCTAssertNil(res.headers.setCookie?[SessionCookie.name])
+                    XCTAssertFalse(res.body.string.contains("attempted-password"))
+                })
+            }
+        }
     }
 
     func testLoginFailureIsAudited() async throws {
