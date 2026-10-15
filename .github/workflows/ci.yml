@@ -121,6 +121,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install PyYAML
         run: python -m pip install --quiet --root-user-action=ignore pyyaml
+      - name: Test operational scripts
+        run: |
+          python - <<'PYTEST'
+          from pathlib import Path
+          import unittest
+          directory = Path("scripts/tests")
+          if not directory.is_dir():
+              print("No operational script tests in this revision. skip.")
+              raise SystemExit(0)
+          suite = unittest.defaultTestLoader.discover(str(directory))
+          if not suite.countTestCases():
+              raise SystemExit("Operational script test directory contains no tests")
+          raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PYTEST
       - name: Validate YAML files
         run: |
           # dotglob: .github/ · .serena/ 등 dot-디렉터리 내부 YAML도 포함(.git/ 와 Helm 템플릿 제외).

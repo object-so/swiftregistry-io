@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -68,6 +69,66 @@ final class FluentAuditLogTests: XCTestCase {
             XCTAssertFalse(event.detail?.contains(tokenHash) == true)
             XCTAssertFalse(event.detail?.contains("audit-fixture-opaque-secret") == true)
             XCTAssertEqual(event.action, "signing.certificate.created")
+        }
+    }
+
+    func testRawSQLCannotUpdateOrDeleteAuditEvent() async throws {
+        try await withDB { app in
+            let event = try AuditEvent(action: "fixture.audit", subject: "original")
+            try await event.create(on: app.db)
+            let id = try event.requireID()
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            do {
+                try await sql.raw("UPDATE audit_events SET subject='mutated' WHERE id=\(bind: id)").run()
+                XCTFail("SQL updates must preserve append-only audit records")
+            } catch {}
+            do {
+                try await sql.raw("DELETE FROM audit_events WHERE id=\(bind: id)").run()
+                XCTFail("SQL deletes must preserve append-only audit records")
+            } catch {}
+            do {
+                try await sql.raw("TRUNCATE audit_events").run()
+                XCTFail("TRUNCATE must preserve append-only audit records")
+            } catch {}
+            let persisted = try await AuditEvent.find(id, on: app.db)
+            XCTAssertEqual(try XCTUnwrap(persisted).subject, "original")
+        }
+    }
+
+    func testParentDeletionPreservesAuditLabelsAndContent() async throws {
+        try await withDB { app in
+            let user = User(email: "audit-parent@example.com", name: "Parent")
+            try await user.create(on: app.db)
+            let org = try Organization(name: "Audit", slug: "audit-parent")
+            try await org.create(on: app.db)
+            let event = try AuditEvent(organizationID: org.requireID(), organizationLabel: "audit-parent",
+                                       actorID: user.requireID(), actorLabel: "audit-parent@example.com",
+                                       action: "fixture.audit", subject: "original", detail: "preserved")
+            try await event.create(on: app.db)
+            let id = try event.requireID()
+            try await user.delete(on: app.db)
+            try await org.delete(on: app.db)
+            let persisted = try await AuditEvent.find(id, on: app.db)
+            let stored = try XCTUnwrap(persisted)
+            XCTAssertNil(stored.$actor.id)
+            XCTAssertNil(stored.$organization.id)
+            XCTAssertEqual(stored.actorLabel, "audit-parent@example.com")
+            XCTAssertEqual(stored.organizationLabel, "audit-parent")
+            XCTAssertEqual(stored.subject, "original")
+            XCTAssertEqual(stored.detail, "preserved")
+        }
+    }
+
+    func testAuditEnforcementCanBeReappliedAfterUnloggedDDL() async throws {
+        try await withDB { app in
+            try await EnforceAuditEventImmutability().prepare(on: app.db)
+            try await EnforceAuditEventImmutability().prepare(on: app.db)
+            let log = FluentAuditLog(database: app.db)
+            await log.record(AuditRecord(action: "fixture.retry", subject: "fixture"))
+            let count = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(count, 1)
+            try await EnforceAuditEventImmutability().revert(on: app.db)
+            try await EnforceAuditEventImmutability().revert(on: app.db)
         }
     }
 
