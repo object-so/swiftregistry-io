@@ -51,6 +51,69 @@ final class FluentOrgStoreTests: XCTestCase {
         try await Membership.query(on: app.db).filter(\.$organization.$id == org).filter(\.$role == .owner).count()
     }
 
+    private enum AuditInsertFailure: Error, Equatable { case injected }
+
+    private struct RejectMembershipAudit: AsyncModelMiddleware {
+        func create(model: AuditEvent, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: db)
+            throw AuditInsertFailure.injected
+        }
+    }
+
+    func testMembershipChangesPersistAuditEventsInTheSameTransaction() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let target = try await self.seedUser(app, "member@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db, clientIP: "203.0.113.9")
+            _ = try await store.addMember(org: org, caller: owner, targetUserID: target, role: .member)
+            _ = try await store.changeRole(org: org, caller: owner, targetUserID: target, newRole: .admin)
+            _ = try await store.changeRole(org: org, caller: owner, targetUserID: target, newRole: .admin)
+            try await store.removeMember(org: org, caller: owner, targetUserID: target)
+
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(Set(events.map(\.action)), ["org.member.added", "org.member.role_changed", "org.member.removed"])
+            XCTAssertEqual(events.count, 3, "A no-op role change must not add an event")
+            for event in events {
+                XCTAssertEqual(event.$organization.id, org)
+                XCTAssertEqual(event.organizationLabel, "acme")
+                XCTAssertEqual(event.$actor.id, owner)
+                XCTAssertEqual(event.actorLabel, "owner@example.com")
+                XCTAssertEqual(event.ip, "203.0.113.9")
+                XCTAssertEqual(event.subject, target.uuidString)
+                XCTAssertNotNil(event.createdAt)
+                if event.action == "org.member.added" { XCTAssertEqual(event.detail, "role=member") }
+                if event.action == "org.member.role_changed" { XCTAssertEqual(event.detail, "role=admin") }
+            }
+        }
+    }
+
+    func testMembershipChangesRollBackWhenAuditInsertFails() async throws {
+        for operation in ["add", "role", "remove"] {
+            try await withDB { app in
+                let owner = try await self.seedUser(app, "owner@example.com")
+                let target = try await self.seedUser(app, "member@example.com")
+                let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: operation == "add" ? [] : [target])
+                app.databases.middleware.use(RejectMembershipAudit(), on: .psql)
+                let store = FluentOrgStore(database: app.db)
+                do {
+                    switch operation {
+                    case "add": _ = try await store.addMember(org: org, caller: owner, targetUserID: target, role: .member)
+                    case "role": _ = try await store.changeRole(org: org, caller: owner, targetUserID: target, newRole: .admin)
+                    default: try await store.removeMember(org: org, caller: owner, targetUserID: target)
+                    }
+                    XCTFail("\(operation) must fail when its audit insert fails")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let membership = try await Membership.query(on: app.db)
+                    .filter(\.$organization.$id == org).filter(\.$user.$id == target).first()
+                if operation == "add" { XCTAssertNil(membership) }
+                else { XCTAssertEqual(membership?.role, .member) }
+                let count = try await AuditEvent.query(on: app.db).count()
+                XCTAssertEqual(count, 0, "The inserted event must roll back with the permission change")
+            }
+        }
+    }
+
     // MARK: - createOrg
 
     func testCreateOrgAtomicallyMakesOrgAndOwnerMembership() async throws {

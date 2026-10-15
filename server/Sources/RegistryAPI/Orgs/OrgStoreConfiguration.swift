@@ -24,6 +24,6 @@ extension Request {
 /// 조직 스토어를 구성한다(`req.orgStore` 팩토리 등록) — 운영은 요청 DB에 바인딩된 ``FluentOrgStore``.
 func configureOrgStore(_ app: Application) {
     app.orgStoreFactory = { request in
-        FluentOrgStore(database: request.db)
+        FluentOrgStore(database: request.db, clientIP: AuthGuard.clientIP(request))
     }
 }

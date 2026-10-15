@@ -235,7 +235,7 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
-    func testOrgCreateAndMemberChangesAreAudited() async throws {
+    func testOrgCreateIsAuditedAndMemberAddDoesNotDuplicateStoreAudit() async throws {
         // org.created — actor가 행위자로 기록된다.
         let auditCreate = CapturingAuditLog()
         try await withOrgApp(store: StubOrgStore(), auditLog: auditCreate) { app in
@@ -248,7 +248,7 @@ final class OrgRouteTests: XCTestCase {
         XCTAssertNotNil(created)
         XCTAssertEqual(created?.actorUserID, Self.actorUserID)
 
-        // org.member.added — 대상 userID가 subject, 역할이 detail.
+        // 멤버 변경 감사는 스토어 트랜잭션의 책임이다 — 컨트롤러에서 중복 기록하지 않는다.
         let auditAdd = CapturingAuditLog()
         let org = UUID(); let target = UUID()
         try await withOrgApp(store: StubOrgStore(), auditLog: auditAdd) { app in
@@ -258,12 +258,10 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
         }
         let added = await auditAdd.first(action: "org.member.added")
-        XCTAssertEqual(added?.subject, target.uuidString)
-        XCTAssertEqual(added?.detail, "role=member")
-        XCTAssertEqual(added?.actorUserID, Self.actorUserID)
+        XCTAssertNil(added, "The store owns the required membership event")
     }
 
-    func testRealRoleChangeIsAudited() async throws {
+    func testRoleChangeDoesNotDuplicateStoreAudit() async throws {
         let audit = CapturingAuditLog()
         let org = UUID(); let target = UUID()
         try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
@@ -273,12 +271,22 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
         }
         let rec = await audit.first(action: "org.member.role_changed")
-        XCTAssertEqual(rec?.subject, target.uuidString)
-        XCTAssertEqual(rec?.detail, "role=admin")
+        XCTAssertNil(rec, "The store owns the required membership event")
+    }
+
+    func testRemoveMemberDoesNotDuplicateStoreAudit() async throws {
+        let audit = CapturingAuditLog()
+        try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
+            try await app.test(.DELETE, "api/orgs/\(UUID())/members/\(UUID())", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
+        }
+        let record = await audit.first(action: "org.member.removed")
+        XCTAssertNil(record, "The store owns the required membership event")
     }
 
     func testNoOpRoleChangeIsNotAudited() async throws {
-        // 같은 역할로 PATCH(no-op, 쓰기 없음) → changed=false → 감사 미기록(가짜 변경 이력 방지, Codex 라운드1 #2).
+        // 스토어가 no-op 여부와 원자적 감사를 판정한다. 컨트롤러는 중복 기록하지 않는다.
         let audit = CapturingAuditLog()
         let org = UUID(); let target = UUID()
         try await withOrgApp(store: StubOrgStore(changeIsNoOp: true), auditLog: audit) { app in
