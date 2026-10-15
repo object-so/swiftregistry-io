@@ -8,7 +8,7 @@ import FluentPostgresDriver
 /// `DATABASE_URL`이 없으면 `XCTSkip`한다(S3ArtifactStoreTests와 동일 게이트). 로컬에서
 /// `docker compose up -d postgres` 후 `RUN_DB_INTEGRATION_TESTS=1 DATABASE_URL=postgres://… swift test`로 실행한다.
 final class FluentPublishStoreTests: XCTestCase {
-    private func withDB(_ body: (Application, FluentPublishStore) async throws -> Void) async throws {
+    private func withDB(releaseBarrier: ReleaseInsertBarrier? = nil, _ body: (Application, FluentPublishStore) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1" else {
             throw XCTSkip("RUN_DB_INTEGRATION_TESTS != 1 — Postgres 통합 테스트 건너뜀.")
         }
@@ -17,13 +17,17 @@ final class FluentPublishStoreTests: XCTestCase {
         }
         let app = try await Application.make(.testing)
         do {
-            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL),
+                                        maxConnectionsPerEventLoop: releaseBarrier == nil ? 1 : 2), as: .psql)
             // 불변식 미들웨어(Configure와 동일) — 통합 경계에서 동일하게 강제.
             app.databases.middleware.use(ReleaseMiddleware(), on: .psql)
             app.databases.middleware.use(ImmutableModelMiddleware<Artifact>(allowDelete: false), on: .psql)
             app.databases.middleware.use(ManifestDocumentMiddleware(), on: .psql)
             app.databases.middleware.use(ImmutableModelMiddleware<ManifestDocument>(allowDelete: false), on: .psql)
             app.databases.middleware.use(ImmutableModelMiddleware<AuditEvent>(allowDelete: false), on: .psql)
+            if let releaseBarrier {
+                app.databases.middleware.use(SynchronizeReleaseInsert(barrier: releaseBarrier), on: .psql)
+            }
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
             try? await app.autoRevert()   // 깨끗한 스키마에서 시작.
@@ -66,7 +70,7 @@ final class FluentPublishStoreTests: XCTestCase {
             versionedManifests: [])
         let checksum = String(repeating: "a", count: 64)
         return PublishInput(coordinates: coordinates, identity: identity, checksum: checksum,
-                            byteSize: 100, storageKey: "acme/tool/1.0.0/source-archive-\(checksum).zip",
+                            byteSize: 100, storageKey: "\(scope)/\(name)/\(version)/source-archive-\(checksum).zip",
                             manifests: manifests)
     }
 
@@ -108,6 +112,87 @@ final class FluentPublishStoreTests: XCTestCase {
             await XCTAssertThrowsErrorAsync(try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"))) { error in
                 XCTAssertEqual(error as? PublishStoreError, .duplicateVersion)
             }
+        }
+    }
+
+    private actor ReleaseInsertBarrier {
+        private var waiting: CheckedContinuation<Void, any Error>?
+        private var cancelled = false
+        private(set) var arrivals = 0
+
+        func arrive() async throws {
+            if cancelled { throw CancellationError() }
+            arrivals += 1
+            if arrivals == 2 {
+                waiting?.resume()
+                waiting = nil
+                return
+            }
+            try await withCheckedThrowingContinuation { waiting = $0 }
+        }
+
+        func cancel() {
+            cancelled = true
+            waiting?.resume(throwing: CancellationError())
+            waiting = nil
+        }
+    }
+
+    private struct SynchronizeReleaseInsert: AsyncModelMiddleware {
+        let barrier: ReleaseInsertBarrier
+
+        func create(model: Release, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            if model.version == "2.0.0" { try await barrier.arrive() }
+            try await next.create(model, on: db)
+        }
+    }
+
+    func testConcurrentDifferentContentPublishCommitsOneGraph() async throws {
+        let barrier = ReleaseInsertBarrier()
+        try await withDB(releaseBarrier: barrier) { app, store in
+            let orgID = try await self.seedOrganization(app)
+            let original = try self.makeInput(organizationID: orgID, organizationLabel: "acme-org")
+            try await store.publish(original)
+            let first = try self.makeInput(organizationID: orgID, organizationLabel: "acme-org", version: "2.0.0")
+            let checksum = String(repeating: "b", count: 64)
+            let second = PublishInput(coordinates: first.coordinates, identity: first.identity, checksum: checksum,
+                                      byteSize: 200, storageKey: "acme/tool/2.0.0/source-archive-\(checksum).zip",
+                                      manifests: first.manifests)
+            // Both requests pass the pre-upload check before either reaches the unique-version transaction.
+            try await store.reserve(first.coordinates, identity: first.identity)
+            try await store.reserve(second.coordinates, identity: second.identity)
+            let successes = try await withThrowingTaskGroup(of: Bool.self) { group in
+                for input in [first, second] {
+                    group.addTask {
+                        do {
+                            _ = try await store.publish(input)
+                            return true
+                        } catch {
+                            await barrier.cancel()
+                            if error as? PublishStoreError == .duplicateVersion { return false }
+                            throw error
+                        }
+                    }
+                }
+                var count = 0
+                for try await success in group where success { count += 1 }
+                return count
+            }
+            let arrivals = await barrier.arrivals
+            XCTAssertEqual(arrivals, 2)
+            XCTAssertEqual(successes, 1)
+            let releases = try await Release.query(on: app.db).filter(\.$version == "2.0.0").all()
+            XCTAssertEqual(releases.count, 1)
+            let release = try XCTUnwrap(releases.first)
+            let artifacts = try await Artifact.query(on: app.db).filter(\.$release.$id == release.requireID()).all()
+            XCTAssertEqual(artifacts.count, 1)
+            let artifact = try XCTUnwrap(artifacts.first)
+            XCTAssertTrue([first.checksum, second.checksum].contains(artifact.checksum))
+            XCTAssertEqual(artifact.storageKey, "acme/tool/2.0.0/source-archive-\(artifact.checksum).zip")
+            XCTAssertEqual(artifact.byteSize, artifact.checksum == first.checksum ? first.byteSize : second.byteSize)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish")
+                .filter(\.$subject == "acme/tool@2.0.0").count()
+            XCTAssertEqual(audits, 1)
         }
     }
 
