@@ -113,6 +113,9 @@ class BackupGCExclusionTests(unittest.TestCase):
         calls = [json.loads(line) for line in (self.state / 'calls').read_text().splitlines()]
         run = next(call for call in calls if call[0] == 'run' and '--name' in call)
         self.assertEqual(run[run.index('--name') + 1], 'fixture-backup-lock')
+        probes = [call for call in calls if any('pg_isready' in argument for argument in call)]
+        self.assertTrue(probes)
+        self.assertTrue(all(' -h 127.0.0.1' in ' '.join(call) for call in probes))
 
     def test_backup_cannot_start_under_gc_lock(self):
         (self.state / 'lock').write_text('other-gc-owner')

@@ -82,7 +82,8 @@ one() { docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filt
 ready() {
 	_pg="$(one postgres)"; _mn="$(one minio)"
 	[ -n "$_pg" ] && [ -n "$_mn" ] || return 1
-	docker exec "$_pg" sh -c 'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1 || return 1
+	# The initialization-only server accepts Unix sockets before its restart; require the final TCP listener.
+	docker exec "$_pg" sh -c 'pg_isready -h 127.0.0.1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1 || return 1
 	docker exec "$_mn" curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:9000/minio/health/ready >/dev/null 2>&1 || return 1
 }
 _waited=0

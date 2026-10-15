@@ -84,11 +84,12 @@ c_mc="$(docker run -d --network "$id" --entrypoint /bin/sh -e MC_CONFIG_DIR=/tmp
 [ -z "${DRILL_EXTRA_NETWORK:-}" ] || docker network connect "$DRILL_EXTRA_NETWORK" "$c_mc" || die "네트워크 연결 실패: $DRILL_EXTRA_NETWORK"
 
 mc_sh() { docker exec -i "$c_mc" /bin/sh -euc "$1"; }
+# Ignore the initialization-only Unix socket server, which is stopped before the final TCP listener starts.
 for _ in $(seq 1 30); do
-	docker exec "$c_pg" pg_isready -U postgres >/dev/null 2>&1 && break
+	docker exec "$c_pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
 	sleep 1
 done
-docker exec "$c_pg" pg_isready -U postgres >/dev/null 2>&1 || die "임시 postgres 가 준비되지 않았다"
+docker exec "$c_pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 || die "임시 postgres 가 준비되지 않았다"
 for _ in $(seq 1 30); do
 	mc_sh 'printf "%s\n%s\n" "$TMP_KEY" "$TMP_SECRET" | mc alias set tmp http://store:9000 >/dev/null 2>&1' && break
 	sleep 1
