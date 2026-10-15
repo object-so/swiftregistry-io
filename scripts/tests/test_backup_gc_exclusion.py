@@ -113,6 +113,10 @@ class BackupGCExclusionTests(unittest.TestCase):
         calls = [json.loads(line) for line in (self.state / 'calls').read_text().splitlines()]
         run = next(call for call in calls if call[0] == 'run' and '--name' in call)
         self.assertEqual(run[run.index('--name') + 1], 'fixture-backup-lock')
+        removals = [call for call in calls if call[0] == 'rm']
+        self.assertEqual(len(removals), 1)
+        self.assertIn('-v', removals[0])
+        self.assertEqual(removals[0][-1], 'owned-lock-id')
         probes = [call for call in calls if any('pg_isready' in argument for argument in call)]
         self.assertTrue(probes)
         self.assertTrue(all(' -h 127.0.0.1' in ' '.join(call) for call in probes))
@@ -139,6 +143,10 @@ class BackupGCExclusionTests(unittest.TestCase):
         calls = [json.loads(line) for line in (self.state / 'calls').read_text().splitlines()]
         run = next(call for call in calls if call[0] == 'run')
         self.assertEqual(run[run.index('--name') + 1], 'fixture-backup-lock')
+        removals = [call for call in calls if call[0] == 'rm']
+        self.assertEqual(len(removals), 1)
+        self.assertIn('-v', removals[0])
+        self.assertEqual(removals[0][-1], 'owned-lock-id')
         self.assertEqual(run[run.index('--pull') + 1], 'never')
         self.assertEqual(run[run.index('--network') + 1], 'none')
         self.assertTrue(any(call[:4] == ['exec', 'api', '/app/RegistryWorker', 'gc'] for call in calls))

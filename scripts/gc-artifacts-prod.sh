@@ -34,7 +34,7 @@ lock_id=""; gc_complete=0
 cleanup() {
 	if [ -n "$lock_id" ]; then
 		if [ "$gc_complete" = 1 ]; then
-			docker rm -f "$lock_id" >/dev/null 2>&1 \
+			docker rm -f -v "$lock_id" >/dev/null 2>&1 \
 				|| die "GC completed but lock release failed; verify quiescence and approved recovery before retrying"
 		else
 			printf 'GC failed or completion is unknown: retaining lock %s; do not release before verified quiescence and approved recovery.\n' "$lock_id" >&2

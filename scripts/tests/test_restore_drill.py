@@ -55,6 +55,9 @@ class RestoreDrillTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, 'The fixture intentionally stops before storage initialization')
             self.assertIn('FIXTURE_AFTER_STABLE_POSTGRES', result.stderr)
             calls = [json.loads(line) for line in (fixture / 'calls').read_text().splitlines()]
+            removals = [call for call in calls if call[0] == 'rm']
+            self.assertEqual({call[-1] for call in removals}, {'owned-pg', 'owned-minio', 'owned-mc'})
+            self.assertTrue(all('-v' in call for call in removals))
             probes = [call for call in calls if 'pg_isready' in call]
             self.assertTrue(probes)
             self.assertTrue(all('-h' in call and call[call.index('-h') + 1] == '127.0.0.1' for call in probes))

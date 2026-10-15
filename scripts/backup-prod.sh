@@ -54,7 +54,7 @@ cleanup() {
 	[ -z "$work" ] || rm -rf "$work"
 	if [ -n "$lock_id" ]; then
 		if [ "$backup_complete" = 1 ]; then
-			docker rm -f "$lock_id" >/dev/null 2>&1 \
+			docker rm -f -v "$lock_id" >/dev/null 2>&1 \
 				|| die "백업은 완료했지만 잠금 해제 실패: 작업 종료와 승인된 복구를 확인하기 전 재실행하지 않을 것"
 		else
 			log "백업 종료 불명/실패: 잠금 $lock_id 보존. 진행 중인 백업·GC가 없다는 확인과 승인된 복구 전에는 해제하지 않을 것"

@@ -63,7 +63,7 @@ chmod 0700 "$work"
 id="drill-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 net="" ; c_pg="" ; c_minio="" ; c_mc=""
 cleanup() {
-	for c in "$c_mc" "$c_minio" "$c_pg"; do [ -z "$c" ] || docker rm -f "$c" >/dev/null 2>&1 || true; done
+	for c in "$c_mc" "$c_minio" "$c_pg"; do [ -z "$c" ] || docker rm -f -v "$c" >/dev/null 2>&1 || true; done
 	[ -z "$net" ] || docker network rm "$net" >/dev/null 2>&1 || true
 	rm -rf "$work"
 }
