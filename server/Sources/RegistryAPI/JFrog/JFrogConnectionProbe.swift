@@ -54,8 +54,10 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
     /// 두 경계 모두 주입 가능 — 테스트는 DNS·HTTP 네트워크를 사용하지 않는다.
     let resolve: @Sendable (String, NIODeadline) async throws -> [String]
     let request: @Sendable (String, String, String, String?, NIODeadline) async throws -> UInt
+    var noOutbound = false
 
     func probe(baseURL: String, token: String?) async -> JFrogProbeResult {
+        guard !noOutbound else { return .init(status: .blocked) }
         let deadline = NIODeadline.now() + .seconds(10)
         do { try JFrogIntegration.validateBaseURL(baseURL) }
         catch { return .init(status: .blocked) }
@@ -142,7 +144,7 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
                 try? await client.shutdown()
                 throw error
             }
-        })
+        }, noOutbound: OutboundPolicy.noOutbound(Environment.get("REGISTRY_NO_OUTBOUND")))
     }
 
     /// ``live(_:)`` 의 DNS 조회에서 «먼저 온 쪽만 완료» 표시. 한 이벤트 루프 위에서만 읽고 쓴다.
