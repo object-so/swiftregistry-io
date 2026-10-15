@@ -27,8 +27,8 @@ public struct RedactingLogHandler: LogHandler {
     }
 
     public subscript(metadataKey key: String) -> Logger.Metadata.Value? {
-        get { output[metadataKey: key] }
-        set { output[metadataKey: key] = newValue.map { sanitized($0, key: key) } }
+        get { output[metadataKey: redactor.redact(key)] }
+        set { output[metadataKey: redactor.redact(key)] = newValue.map { sanitized($0, key: key) } }
     }
 
     public func log(event: LogEvent) {

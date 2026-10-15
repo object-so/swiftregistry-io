@@ -33,6 +33,24 @@ private struct FixtureLogError: Error, CustomStringConvertible {
 }
 
 struct RedactingLogHandlerTests {
+    @Test(arguments: ["swr_fixture_metadata_key", "opaque-metadata-key"])
+    func subscriptMetadataKeysAreRedacted(_ key: String) throws {
+        let capture = LogCapture()
+        var logger = Logger(label: "fixture") { _ in
+            RedactingLogHandler(output: CaptureLogHandler(capture: capture), redactor: .init(secrets: ["opaque-metadata-key"]))
+        }
+        logger[metadataKey: key] = "first"
+        #expect(logger[metadataKey: key]?.description == "first")
+        logger.info("safe")
+        let event = try #require(capture.events.first)
+        #expect(!String(describing: event.metadata).contains(key))
+        #expect(event.metadata?[LogRedactor.replacement]?.description == "first")
+        logger[metadataKey: key] = nil
+        #expect(logger[metadataKey: key] == nil)
+        logger.info("after removal")
+        #expect(capture.events[1].metadata?.isEmpty == true)
+    }
+
     @Test func secretFileErrorDoesNotDescribePathsOrUnderlyingValues() {
         let error = SecretFileError(variable: "TOKEN_HASH_PEPPER", path: "/fixture-private-path", reason: "fixture-error-token")
         for text in [String(describing: error), String(reflecting: error)] {
