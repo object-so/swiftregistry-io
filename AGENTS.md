@@ -517,8 +517,9 @@ Dependabot(github-actions)이 갱신 PR을 열지만, 워크플로의 컨테이�
 
 ### 배포
 
-프로덕션 정규 배포는 온프렘 호스트에서 `scripts/deploy-prod.sh deploy <tag|origin/main>`으로 수행합니다.
-`deploy` 구현과 이 지침이 모두 `main`에 반영되기 전에는 운영 배포를 보류합니다.
+검증된 이전 성공 배포가 있는 기존 설치의 정규 배포는 온프렘 호스트에서 `scripts/deploy-prod.sh deploy <tag|origin/main>`으로 수행합니다.
+`deploy` 구현과 `AGENTS.md`·운영 런북·배포 티어 계약·활성 계획/명세가 모두 승인되어 `main`에서 정합되기 전에는 운영 배포를 보류합니다.
+최초 설치·새 호스트 복구에는 이 정규 배포 명령을 사용하지 않습니다. 해당 초기화·복구 절차가 별도로 승인·확정되지 않았다면 보류합니다.
 `up`·`smoke`를 따로 호출하거나 `docker compose`를 직접 호출하여 정규 배포를 대신하지 않습니다.
 마지막 성공 커밋·시크릿의 검증된 기록이 없으면 배포를 중단하며 `HEAD`를 복구 지점으로 추정하지 않습니다.
 무엇을 언제 어디에 배포하는지(티어, 승인, 되돌리기)는 `docs/operations/pipeline-tiers.md`에 있습니다.

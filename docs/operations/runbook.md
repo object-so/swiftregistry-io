@@ -13,8 +13,10 @@
 
 ## 배포
 
-정규 배포는 `scripts/deploy-prod.sh deploy <tag|origin/main>`으로 수행합니다. `deploy` 구현과 이 지침이
-모두 `main`에 반영되기 전에는 운영 배포를 보류합니다. `up`·`smoke`를 따로 호출하거나 `docker compose`를
+검증된 이전 성공 배포가 있는 기존 설치의 정규 배포는 `scripts/deploy-prod.sh deploy <tag|origin/main>`으로 수행합니다.
+`deploy` 구현과 AGENTS·이 런북·배포 티어 계약·활성 계획/명세가 모두 승인되어 `main`에서 정합되기 전에는 운영 배포를 보류합니다.
+최초 설치·새 호스트 복구에는 이 명령을 사용하지 않습니다. 해당 초기화·복구 절차가 별도로 승인·확정되지 않았다면
+보류하며, 통과시키기 위해 checkpoint를 임의로 만들지 않습니다. `up`·`smoke`를 따로 호출하거나 `docker compose`를
 직접 호출하여 정규 배포를 대신하지 않습니다.
 
 1. 승인된 배포 대상과 접근 권한, 디스크 공간, 백업·복구 지점을 먼저 확인합니다.
