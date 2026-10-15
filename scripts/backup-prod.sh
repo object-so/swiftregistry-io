@@ -23,8 +23,9 @@
 # 시크릿 파일을 그대로 읽기 전용으로 마운트하고, S3 자격증명은 설정 파일을 읽기 전용으로 마운트한다.
 # 컨테이너 안에서는 셸 내장 명령(`printf`)으로 `mc` 의 표준 입력에 넣는다 — 프로세스 인자에 남지 않는다.
 #
-# 🔴 **조용히 실패하지 않는다.** 어느 단계든 실패하면 0 이 아닌 코드로 끝나고, 성공 표지
-# (`last-success.json`)는 **모든 단계가 끝난 뒤에만** 쓴다. 호스트 밖 감시는 이 표지의 나이를 본다.
+# 🔴 **조용히 실패하지 않는다.** 실패는 0 이 아닌 코드로 끝난다. 성공 표지(`last-success.json`)는
+# 덤프·객체 복사 검사를 통과한 뒤 작성 시도한다. 이후 잠금 해제 실패는 별도 오류이며 표지를 되돌리지 않는다.
+# 호스트 밖 감시는 표지의 나이를 본다.
 
 set -euo pipefail
 
@@ -53,7 +54,8 @@ cleanup() {
 	[ -z "$work" ] || rm -rf "$work"
 	if [ -n "$lock_id" ]; then
 		if [ "$backup_complete" = 1 ]; then
-			docker rm -f "$lock_id" >/dev/null 2>&1 || true
+			docker rm -f "$lock_id" >/dev/null 2>&1 \
+				|| die "백업은 완료했지만 잠금 해제 실패: 작업 종료와 승인된 복구를 확인하기 전 재실행하지 않을 것"
 		else
 			log "백업 종료 불명/실패: 잠금 $lock_id 보존. 진행 중인 백업·GC가 없다는 확인과 승인된 복구 전에는 해제하지 않을 것"
 		fi
@@ -176,10 +178,10 @@ docker run --rm -i --network "$network" --entrypoint /bin/sh \
 			case "$line" in ">"*) ;; *) missing=$((missing + 1)); printf "빠진 객체: %s\n" "$line" >&2 ;; esac
 		done < /tmp/diff
 		[ "$missing" -eq 0 ] || { echo "🔴 복사 뒤에도 백업에 없는 객체가 $missing 개 있다" >&2; exit 1; }
-		# 모든 단계가 끝났다 — 성공 표지를 쓴다.
+		# 덤프·객체 복사 검사가 끝났다 — 성공 표지 작성을 시도한다.
 		printf "{\"finished\":\"%s\",\"dump\":\"db/%s.dump\",\"dump_bytes\":%s}\n" "$STAMP" "$STAMP" "$DUMP_BYTES" \
 			| mc pipe --quiet "$dst/last-success.json"
-	' || die "업로드 또는 복사 실패 — 성공 표지를 쓰지 않았다"
+	' || die "업로드·복사·표지 작성의 완료를 확인하지 못했다 — 남은 잠금과 실제 작업 상태를 확인할 것"
 
 backup_complete=1
 log "백업 완료: db/$stamp.dump"

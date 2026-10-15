@@ -19,6 +19,12 @@ with (root / 'calls').open('a') as f:
     f.write(json.dumps(a) + '\n')
 lock = root / 'lock'
 mode = os.environ.get('FIXTURE_MODE', '')
+def operation_barrier(marker):
+    # Register the FIFO reader before readiness; the gate forces this ordering in tests.
+    with os.fdopen(os.open(root / 'release', os.O_RDWR)) as reader:
+        print(marker, flush=True)
+        with (root / 'ready-gate').open() as gate: gate.readline()
+        reader.readline()
 if a[0] == 'ps':
     if '--format' in a: print('fixture-image')
     else:
@@ -39,10 +45,10 @@ elif a[0] == 'run' and '--name' in a:
 elif a[0] == 'run':
     (root / 'copy').touch()
     if mode == 'copy-block':
-        print('BACKUP_COPY_RUNNING', flush=True)
-        with (root / 'release').open() as f: f.read()
+        operation_barrier('BACKUP_COPY_RUNNING')
     sys.exit(1 if mode == 'copy-fail' else 0)
 elif a[0] == 'rm':
+    if mode == 'rm-fail': sys.exit(1)
     assert a[-1] == 'owned-lock-id'
     assert lock.read_text() == 'owned-lock-id'
     lock.unlink()
@@ -60,8 +66,7 @@ elif a[0] == 'exec':
     elif '/app/RegistryWorker' in a:
         (root / 'gc').touch()
         if mode == 'gc-block':
-            print('GC_RUNNING', flush=True)
-            with (root / 'release').open() as f: f.read()
+            operation_barrier('GC_RUNNING')
         sys.exit(1 if mode == 'gc-fail' else 0)
     else: sys.exit('unexpected exec')
 else: sys.exit('unexpected docker command')
@@ -161,9 +166,26 @@ class BackupGCExclusionTests(unittest.TestCase):
         self.assertFalse((self.state / 'lock').exists())
         self.assertFalse((self.state / 'gc').exists())
 
+    def test_backup_lock_release_failure_is_reported(self):
+        result = self.run_script('backup-prod.sh', mode='rm-fail')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.state / 'copy').exists())
+        self.assertTrue((self.state / 'lock').exists())
+        self.assertIn('잠금 해제 실패', result.stdout + result.stderr)
+
+    def test_gc_lock_release_failure_is_reported(self):
+        result = self.run_script('gc-artifacts-prod.sh', '--minimum-age-hours', '24', '--writers-fenced', mode='rm-fail')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.state / 'gc').exists())
+        self.assertTrue((self.state / 'lock').exists())
+        self.assertIn('lock release failed', result.stdout + result.stderr)
+
     def assert_signal_retains_lock(self, name, arguments, mode, marker):
         fifo = self.state / 'release'
         os.mkfifo(fifo)
+        gate = self.state / 'ready-gate'
+        os.mkfifo(gate)
+        gate_fd = os.open(gate, os.O_RDWR)
         process = subprocess.Popen(['bash', str(ROOT / 'scripts' / name), *arguments],
                                    env=dict(self.env, FIXTURE_MODE=mode), stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, start_new_session=True, bufsize=0)
@@ -181,10 +203,13 @@ class BackupGCExclusionTests(unittest.TestCase):
             fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
             os.write(fd, b'finish\n')
             os.close(fd)
+            os.write(gate_fd, b'finish\n')
             output, error = process.communicate(timeout=5)
             self.assertEqual(process.returncode, 143, output + error)
             self.assertTrue((self.state / 'lock').exists(), output + error)
         finally:
+            os.write(gate_fd, b'finish\n')
+            os.close(gate_fd)
             try:
                 fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
                 try:
