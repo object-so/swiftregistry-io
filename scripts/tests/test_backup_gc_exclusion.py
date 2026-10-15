@@ -4,6 +4,7 @@ from pathlib import Path
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -85,7 +86,7 @@ class BackupGCExclusionTests(unittest.TestCase):
         config.write_text('BACKUP_S3_BUCKET=fixture\nBACKUP_S3_ENDPOINT=https://fixture.invalid\n'
                           'BACKUP_ACCESS_KEY_ID=fixture\nBACKUP_SECRET_ACCESS_KEY=fixture\n')
         config.chmod(0o600)
-        self.env = dict(os.environ, PATH=str(self.state) + os.pathsep + os.defpath,
+        self.env = dict(os.environ, PATH=str(self.state) + os.pathsep + str(Path(sys.executable).parent) + os.pathsep + os.defpath,
                         FIXTURE_STATE=str(self.state), BACKUP_ENV_FILE=str(config),
                         BACKUP_COMPOSE_PROJECT='fixture', BACKUP_MC_IMAGE='fixture-image', BACKUP_WAIT_SECONDS='0')
 
