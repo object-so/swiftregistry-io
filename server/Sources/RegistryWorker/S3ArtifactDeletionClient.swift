@@ -6,7 +6,9 @@ import SotoS3
 
 /// Collector-only transport. The caller must hold a durable deleting claim before sending a DELETE.
 /// The owner must call shutdown() to release both SDK and HTTP resources.
+/// Versioned GC additionally requires ListBucketVersions/GetObjectVersion/DeleteObjectVersion permissions.
 final class S3ArtifactDeletionClient: Sendable {
+    enum ClientError: Error { case missingVersionID }
     private let http: HTTPClient
     private let client: AWSClient
     private let s3: S3
@@ -26,18 +28,19 @@ final class S3ArtifactDeletionClient: Sendable {
         s3 = S3(client: client, region: region, endpoint: endpoint, timeout: timeout, options: options)
     }
 
-    func delete(storageKey: String) async throws {
+    func delete(storageKey: String, versionID: String) async throws {
         guard SourceArchiveStorageKey.isCanonical(storageKey) else { throw ArtifactStorageClaims.ClaimError.invalidKey }
-        _ = try await s3.deleteObject(.init(bucket: bucket, key: storageKey))
+        guard !versionID.isEmpty else { throw ClientError.missingVersionID }
+        _ = try await s3.deleteObject(.init(bucket: bucket, key: storageKey, versionId: versionID))
     }
 
-    func list(continuationToken: String?) async throws -> S3.ListObjectsV2Output {
-        try await s3.listObjectsV2(.init(bucket: bucket, continuationToken: continuationToken))
+    func list(keyMarker: String?, versionIDMarker: String?) async throws -> S3.ListObjectVersionsOutput {
+        try await s3.listObjectVersions(.init(bucket: bucket, keyMarker: keyMarker, versionIdMarker: versionIDMarker))
     }
 
-    func head(storageKey: String) async throws -> S3.HeadObjectOutput {
+    func head(storageKey: String, versionID: String? = nil) async throws -> S3.HeadObjectOutput {
         guard SourceArchiveStorageKey.isCanonical(storageKey) else { throw ArtifactStorageClaims.ClaimError.invalidKey }
-        return try await s3.headObject(.init(bucket: bucket, key: storageKey))
+        return try await s3.headObject(.init(bucket: bucket, key: storageKey, versionId: versionID))
     }
 
     static func isObjectAbsent(_ error: any Error) -> Bool {

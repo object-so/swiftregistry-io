@@ -98,7 +98,7 @@ final class S3ArtifactDeletionClientTests: XCTestCase {
 
     func testServiceUnavailableIsNotRetried() async throws {
         try await withServer(.unavailable) { client, wire in
-            do { try await client.delete(storageKey: Self.key); XCTFail("503 must fail") } catch {}
+            do { try await client.delete(storageKey: Self.key, versionID: "null"); XCTFail("503 must fail") } catch {}
             XCTAssertEqual(wire.requests.count, 1, "An ambiguous DELETE must never be replayed")
         }
     }
@@ -120,7 +120,7 @@ final class S3ArtifactDeletionClientTests: XCTestCase {
             let store = S3ArtifactStore(s3: settings.s3, bucket: settings.bucket, logger: Logger(label: "test.gc-delete"))
             try await store.put(storageKey: key, bytes: bytes, contentType: "application/zip")
             _ = try await settings.s3.headObject(.init(bucket: settings.bucket, key: key))
-            try await deletion.delete(storageKey: key)
+            try await deletion.delete(storageKey: key, versionID: "null")
             do {
                 _ = try await settings.s3.headObject(.init(bucket: settings.bucket, key: key))
                 XCTFail("The fixture object must be absent after DELETE completes")
@@ -135,18 +135,36 @@ final class S3ArtifactDeletionClientTests: XCTestCase {
 
     func testSuccessSendsOneCanonicalDeleteAndInvalidKeysSendNothing() async throws {
         try await withServer(.success) { client, wire in
-            do { try await client.delete(storageKey: "legacy.zip"); XCTFail("Noncanonical key must fail") } catch {}
+            do { try await client.delete(storageKey: "legacy.zip", versionID: "null"); XCTFail("Noncanonical key must fail") } catch {}
             XCTAssertTrue(wire.requests.isEmpty)
-            try await client.delete(storageKey: Self.key)
+            try await client.delete(storageKey: Self.key, versionID: "null")
             XCTAssertEqual(wire.requests.map(\.method), [.DELETE])
-            XCTAssertEqual(wire.requests.first?.uri, "/fixture/" + Self.key + "?x-id=DeleteObject")
+            let uri = try XCTUnwrap(wire.requests.first?.uri)
+            let components = try XCTUnwrap(URLComponents(string: "http://fixture" + uri))
+            XCTAssertEqual(components.percentEncodedPath, "/fixture/" + Self.key)
+            XCTAssertEqual(components.queryItems?.filter { $0.name == "versionId" }.map(\.value), ["null"])
+            XCTAssertEqual(components.queryItems?.filter { $0.name == "x-id" }.map(\.value), ["DeleteObject"])
+        }
+    }
+
+    func testVersionIDIsEncodedAndEmptyVersionSendsNothing() async throws {
+        try await withServer(.success) { client, wire in
+            do { try await client.delete(storageKey: Self.key, versionID: ""); XCTFail("Empty version ID must fail") }
+            catch S3ArtifactDeletionClient.ClientError.missingVersionID {}
+            XCTAssertTrue(wire.requests.isEmpty)
+            let version = "opaque+/=?version"
+            try await client.delete(storageKey: Self.key, versionID: version)
+            let uri = try XCTUnwrap(wire.requests.first?.uri)
+            let components = try XCTUnwrap(URLComponents(string: "http://fixture" + uri))
+            XCTAssertEqual(components.queryItems?.filter { $0.name == "versionId" }.map(\.value), [version])
+            XCTAssertEqual(wire.requests.map(\.method), [.DELETE])
         }
     }
 
     func testConnectionCloseAndRedirectAreNotRetried() async throws {
         for mode: Mode in [.connectionClose, .redirect, .regionRedirect] {
             try await withServer(mode) { client, wire in
-                do { try await client.delete(storageKey: Self.key); XCTFail("Unconfirmed deletion must fail") } catch {}
+                do { try await client.delete(storageKey: Self.key, versionID: "null"); XCTFail("Unconfirmed deletion must fail") } catch {}
                 XCTAssertEqual(wire.requests.count, 1)
             }
         }
@@ -154,7 +172,7 @@ final class S3ArtifactDeletionClientTests: XCTestCase {
 
     func testTimeoutIsNotRetried() async throws {
         try await withServer(.hang, timeout: .milliseconds(100)) { client, wire in
-            do { try await client.delete(storageKey: Self.key); XCTFail("Timeout must fail") }
+            do { try await client.delete(storageKey: Self.key, versionID: "null"); XCTFail("Timeout must fail") }
             catch { XCTAssertEqual(error as? HTTPClientError, .deadlineExceeded) }
             XCTAssertEqual(wire.requests.count, 1)
         }
@@ -162,7 +180,7 @@ final class S3ArtifactDeletionClientTests: XCTestCase {
 
     func testCancellationAfterTransmissionIsNotRetried() async throws {
         try await withServer(.hang) { client, wire in
-            let operation = Task { try await client.delete(storageKey: Self.key) }
+            let operation = Task { try await client.delete(storageKey: Self.key, versionID: "null") }
             let received = await withTaskGroup(of: Bool.self) { group in
                 group.addTask {
                     var events = wire.events.makeAsyncIterator()
