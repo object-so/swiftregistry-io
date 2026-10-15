@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -97,6 +98,58 @@ final class AuthE2ETests: XCTestCase {
             XCTAssertEqual(events, 0)
             let persistedUser = try await User.find(user.requireID(), on: app.db)
             XCTAssertNotNil(persistedUser)
+        }
+    }
+
+    func testFailedLoginPersistsAnonymousAuditBefore401() async throws {
+        try await withApp { app in
+            let hash = try await XCTUnwrap(app.passwordHasher).hash("correct-password-fixture")
+            try await User(email: "known@example.com", name: "Known", passwordHash: hash).create(on: app.db)
+            for email in ["known@example.com", "missing@example.com", "   "] {
+                try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    try req.content.encode(LoginRequest(email: email, password: "wrong-password-fixture"))
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .unauthorized)
+                    XCTAssertNil(res.headers.setCookie?[SessionCookie.name])
+                    XCTAssertFalse(res.body.string.contains("wrong-password-fixture"))
+                })
+            }
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(Set(events.map(\.subject)), ["known@example.com", "missing@example.com", "(blank)"])
+            XCTAssertEqual(events.count, 3)
+            for event in events {
+                XCTAssertEqual(event.action, "auth.login.failed")
+                XCTAssertEqual(event.detail, "invalid credentials")
+                XCTAssertNil(event.$actor.id)
+                XCTAssertNil(event.actorLabel)
+                XCTAssertNil(event.$organization.id)
+                XCTAssertNil(event.organizationLabel)
+                XCTAssertNotNil(event.createdAt)
+            }
+            let sessions = try await Session.query(on: app.db).count()
+            XCTAssertEqual(sessions, 0)
+        }
+    }
+
+    func testFailedLoginAuditInsertFailureReturnsServerError() async throws {
+        try await withApp { app in
+            let hash = try await XCTUnwrap(app.passwordHasher).hash("correct-password-fixture")
+            try await User(email: "known@example.com", name: "Known", passwordHash: hash).create(on: app.db)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_failed_login_fixture CHECK (action <> 'auth.login.failed')").run()
+            for email in ["known@example.com", "missing@example.com", "   "] {
+                try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    try req.content.encode(LoginRequest(email: email, password: "wrong-password-fixture"))
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                    XCTAssertNil(res.headers.setCookie?[SessionCookie.name])
+                    XCTAssertFalse(res.body.string.contains("wrong-password-fixture"))
+                })
+            }
+            let events = try await AuditEvent.query(on: app.db).count()
+            let sessions = try await Session.query(on: app.db).count()
+            XCTAssertEqual(events, 0)
+            XCTAssertEqual(sessions, 0)
         }
     }
 
