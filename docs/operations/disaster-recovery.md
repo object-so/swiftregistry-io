@@ -56,7 +56,7 @@ bash scripts/restore-drill.sh db/YYYYMMDDTHHMMSSZ.dump
 
 아래 두 블록은 같은 새 Bash 세션에서 순서대로 실행한다. 승인된 읽기 profile의 리전과 백업 설정의 대상이 일치하는지
 먼저 확인한다. 설정 파일 전체를 `source`하지 않으며 백업 쓰기용 자격 증명을 읽기 명령의 환경에 export하지 않는다.
-`RECOVERY_WORK`는 이전 증거를 덮어쓰지 않는 새 디렉터리 경로로 지정한다.
+`RECOVERY_WORK`는 이전 증거를 덮어쓰지 않는 새 디렉터리 경로로 지정한다. 승인된 AWS config·credentials 파일 경로를 각각 `RECOVERY_AWS_CONFIG_FILE`·`RECOVERY_AWS_SHARED_CREDENTIALS_FILE`로 지정한다. 두 파일은 소유자 또는 root 소유의0600/0400 일반 파일이어야 하며 호출자 셸의 AWS 파일 경로·키·role 환경을 상속하지 않는다. 승인된 profile이 이 파일들에서 가리키는 주체를 확인한다.
 
 ```bash
 set -euo pipefail
@@ -64,22 +64,32 @@ umask 077
 : "${RECOVERY_BACKUP_ENV:?approved 0600 backup configuration required}"
 : "${RECOVERY_READ_PROFILE:?approved read-only profile required}"
 : "${RECOVERY_AWS_REGION:?approved backup region required}"
+: "${RECOVERY_AWS_CONFIG_FILE:?approved private AWS config file required}"
+: "${RECOVERY_AWS_SHARED_CREDENTIALS_FILE:?approved private AWS credentials file required}"
 : "${BACKUP_OBJECT_KEY:?exact backup object key required}"
 : "${RECOVERY_WORK:?new private working directory required}"
-[ -f "$RECOVERY_BACKUP_ENV" ] && [ ! -L "$RECOVERY_BACKUP_ENV" ] || exit 1
-perm="$(stat -c '%a' "$RECOVERY_BACKUP_ENV" 2>/dev/null || stat -f '%Lp' "$RECOVERY_BACKUP_ENV")"
-case "$perm" in 600 | 400) ;; *) exit 1 ;; esac
-owner="$(stat -c '%u' "$RECOVERY_BACKUP_ENV" 2>/dev/null || stat -f '%u' "$RECOVERY_BACKUP_ENV")"
-case "$owner" in 0 | "$(id -u)") ;; *) exit 1 ;; esac
+private_config() {
+  local perm owner
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  perm="$(stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1")"
+  case "$perm" in 600 | 400) ;; *) return 1 ;; esac
+  owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1")"
+  case "$owner" in 0 | "$(id -u)") ;; *) return 1 ;; esac
+}
+for config in "$RECOVERY_BACKUP_ENV" "$RECOVERY_AWS_CONFIG_FILE" "$RECOVERY_AWS_SHARED_CREDENTIALS_FILE"; do
+  private_config "$config" || exit 1
+done
 # 값은 데이터로만 읽고, 키 중복·부재·빈 값은 거부한다.
 BACKUP_BUCKET="$(awk -F= '$1=="BACKUP_S3_BUCKET" {n++;v=substr($0,index($0,"=")+1)} END {if(n!=1||v=="")exit 1;print v}' "$RECOVERY_BACKUP_ENV")"
 BACKUP_ENDPOINT="$(awk -F= '$1=="BACKUP_S3_ENDPOINT" {n++;v=substr($0,index($0,"=")+1)} END {if(n!=1||v=="")exit 1;print v}' "$RECOVERY_BACKUP_ENV")"
 case "$BACKUP_BUCKET" in *[!a-z0-9.-]* | '') exit 1 ;; esac
 case "$BACKUP_ENDPOINT" in https://*) ;; *) exit 1 ;; esac
-# 별도 승인된 profile을 쓰며 호출자 셸의 임시·기본 자격 증명을 상속하지 않는다.
-unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
+# 승인된 두 파일의 profile만 읽도록 각 AWS 호출을 빈 환경에서 실행한다.
 mkdir -m 700 "$RECOVERY_WORK"
-aws --profile "$RECOVERY_READ_PROFILE" --region "$RECOVERY_AWS_REGION" \
+env -i PATH="$PATH" AWS_CONFIG_FILE="$RECOVERY_AWS_CONFIG_FILE" \
+  AWS_SHARED_CREDENTIALS_FILE="$RECOVERY_AWS_SHARED_CREDENTIALS_FILE" \
+  AWS_EC2_METADATA_DISABLED=true AWS_PAGER= AWS_CLI_AUTO_PROMPT=off \
+  aws --profile "$RECOVERY_READ_PROFILE" --region "$RECOVERY_AWS_REGION" \
   --endpoint-url "$BACKUP_ENDPOINT" s3api list-object-versions \
   --bucket "$BACKUP_BUCKET" --prefix "$BACKUP_OBJECT_KEY" \
   --output json > "$RECOVERY_WORK/versions.json"
@@ -91,13 +101,19 @@ aws --profile "$RECOVERY_READ_PROFILE" --region "$RECOVERY_AWS_REGION" \
 ```bash
 : "${RECOVERY_READ_PROFILE:?approved read-only profile required}"
 : "${RECOVERY_AWS_REGION:?approved backup region required}"
+: "${RECOVERY_AWS_CONFIG_FILE:?approved private AWS config file required}"
+: "${RECOVERY_AWS_SHARED_CREDENTIALS_FILE:?approved private AWS credentials file required}"
 : "${BACKUP_BUCKET:?load the approved backup configuration first}"
 : "${BACKUP_ENDPOINT:?load the approved backup configuration first}"
 : "${BACKUP_OBJECT_KEY:?exact backup object key required}"
 : "${RECOVERY_WORK:?private working directory required}"
 : "${RECOVERY_VERSION_ID:?selected object version required}"
+private_config "$RECOVERY_AWS_CONFIG_FILE" && private_config "$RECOVERY_AWS_SHARED_CREDENTIALS_FILE" || exit 1
 [ ! -e "$RECOVERY_WORK/candidate.zip" ] && [ ! -L "$RECOVERY_WORK/candidate.zip" ] || exit 1
-aws --profile "$RECOVERY_READ_PROFILE" --region "$RECOVERY_AWS_REGION" \
+env -i PATH="$PATH" AWS_CONFIG_FILE="$RECOVERY_AWS_CONFIG_FILE" \
+  AWS_SHARED_CREDENTIALS_FILE="$RECOVERY_AWS_SHARED_CREDENTIALS_FILE" \
+  AWS_EC2_METADATA_DISABLED=true AWS_PAGER= AWS_CLI_AUTO_PROMPT=off \
+  aws --profile "$RECOVERY_READ_PROFILE" --region "$RECOVERY_AWS_REGION" \
   --endpoint-url "$BACKUP_ENDPOINT" s3api get-object \
   --bucket "$BACKUP_BUCKET" --key "$BACKUP_OBJECT_KEY" \
   --version-id "$RECOVERY_VERSION_ID" "$RECOVERY_WORK/candidate.zip" \
@@ -137,21 +153,42 @@ docker run --rm \
   --add-host "swiftregistry.net:$RECOVERY_IP" \
   --add-host "www.swiftregistry.net:$RECOVERY_IP" \
   -v "$PWD/scripts:/scripts:ro" \
+  -e HTTP_PROXY= -e http_proxy= -e HTTPS_PROXY= -e https_proxy= \
+  -e ALL_PROXY= -e all_proxy= -e NO_PROXY='*' -e no_proxy='*' \
   "$RECOVERY_PROBE_IMAGE" bash /scripts/smoke-prod.sh
 ```
 
-검사 도메인 또는 IP가 다르면 승인된 실제 호스트 전체로 명령을 바꾼다. 이미지 기본값의 proxy가 다른 대상으로 요청을 보내지 않는지 확인한다. 운영 복구 완료 검사에서 ALLOW_STAGING_CERT나 TLS 검증 우회를 사용하지 않는다. 인증서 발급에 DNS 변경이 먼저 필요하면 전환 전 검증이 성립하지 않는 의존성으로 기록하고, 별도 승인된 복구·트래픽 절차를 준비한다.
+검사 도메인 또는 IP가 다르면 승인된 실제 호스트 전체로 명령을 바꾼다. 이미지와 Docker client가 주입하는 proxy 환경을 위에서 명시적으로 비우고 NO_PROXY를 전체 대상으로 고정한다. 운영 복구 완료 검사에서 ALLOW_STAGING_CERT나 TLS 검증 우회를 사용하지 않는다. 인증서 발급에 DNS 변경이 먼저 필요하면 전환 전 검증이 성립하지 않는 의존성으로 기록하고, 별도 승인된 복구·트래픽 절차를 준비한다.
 
 사고 이전에 발급돼 복원 DB에 존재하는 토큰으로 실제 비공개 아카이브를 내려받는다. 새 bootstrap 환경 토큰이나 새로 발급한 토큰으로 pepper 보관본 복원을 증명하지 않는다. 소유자가 준비한 registry 요청의 Authorization: Bearer 헤더를 담은0600 파일을 사용하며 토큰은 명령 인자·환경·로그에 넣지 않는다.
 
 ```bash
-curl --fail --silent --show-error --location \
+set -euo pipefail
+curl --disable --fail --silent --show-error --location \
   --proto '=https' --proto-redir '=https' --noproxy '*' \
   --resolve "registry.swiftregistry.io:443:$RECOVERY_IP" \
   --header "@$RECOVERY_AUTH_HEADER_FILE" \
   "https://registry.swiftregistry.io/$RECOVERY_SCOPE/$RECOVERY_PACKAGE/$RECOVERY_VERSION.zip" \
   --output "$RECOVERY_WORK/artifact.zip"
 printf '%s  %s\n' "$RECOVERY_EXPECTED_SHA256" "$RECOVERY_WORK/artifact.zip" | sha256sum -c -
+```
+
+같은 비공개 아카이브에 익명 요청과 **유효한 다른 조직** 토큰 요청도 실행한다. 다른 조직 토큰의 Authorization 헤더는 소유자가 준비한 별도0600 파일 `RECOVERY_OTHER_ORG_AUTH_HEADER_FILE`로 제공하며 무효 토큰으로 대체하지 않는다. 복원 DB에 존재하는 정상 토큰이고 이 패키지 소유 조직의 권한이 없음을 먼저 확인한다. 아래는 redirect를 따라가지 않고 원래 registry 응답이404인지 검사한다. body·토큰·URL은 출력하지 않으며 curl 기본 설정 파일도 읽지 않는다.
+
+```bash
+anonymous_status="$(curl --disable --silent --show-error \
+  --proto '=https' --noproxy '*' \
+  --resolve "registry.swiftregistry.io:443:$RECOVERY_IP" \
+  --output /dev/null --write-out '%{http_code}' \
+  "https://registry.swiftregistry.io/$RECOVERY_SCOPE/$RECOVERY_PACKAGE/$RECOVERY_VERSION.zip")"
+[ "$anonymous_status" = 404 ] || exit 1
+other_org_status="$(curl --disable --silent --show-error \
+  --proto '=https' --noproxy '*' \
+  --resolve "registry.swiftregistry.io:443:$RECOVERY_IP" \
+  --header "@$RECOVERY_OTHER_ORG_AUTH_HEADER_FILE" \
+  --output /dev/null --write-out '%{http_code}' \
+  "https://registry.swiftregistry.io/$RECOVERY_SCOPE/$RECOVERY_PACKAGE/$RECOVERY_VERSION.zip")"
+[ "$other_org_status" = 404 ] || exit 1
 ```
 
 기대 checksum은 선택한 덤프의 artifact 행과 대조해 준비한다. 별도 저장소 호스트로 redirect되면 URL·query를 출력하지 않고, 그 호스트도 새 저장소 대상인지 확인한다. 필요하면 승인된 저장소 호스트의 `--resolve`를 추가하고 TLS·Host를 유지한다. 다른 호스트로 토큰을 넘기는 `--location-trusted`는 사용하지 않는다. 다운로드 성공·크기·checksum, 익명/타 조직 거부와 대상 주소 연결 결과가 확인돼야 트래픽을 재개한다. 이 추가 스모크도 실제 운영 대상 실행은 아직 대기다. 데이터 복원·서비스 사용 가능 상태를 구분하고 실패하면 전환하지 않는다.
