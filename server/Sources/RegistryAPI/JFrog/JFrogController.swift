@@ -20,7 +20,6 @@ struct JFrogController: RouteCollection {
             let input = try Self.decode(JFrogInput.self, req)
             _ = try input.model(org: org)
             let summary = try await store.create(org: org, caller: caller, input: input)
-            await Self.audit(req, org: org, action: "jfrog.created", id: summary.id)
             return try Self.response(JFrogResponse(summary), status: .created)
         }
     }
@@ -54,7 +53,6 @@ struct JFrogController: RouteCollection {
             // 참조 종류는 부분 수정에서도 명시 검증한다(스토어도 합친 모델을 다시 검증).
             if let reference = input.authReference { _ = try reference.reference() }
             let summary = try await store.update(org: org, caller: caller, id: Self.id(req), input: input)
-            await Self.audit(req, org: org, action: "jfrog.updated", id: summary.id)
             return try Self.response(JFrogResponse(summary))
         }
     }
@@ -63,7 +61,6 @@ struct JFrogController: RouteCollection {
         try await perform(req) { store, org, caller in
             let id = try Self.id(req)
             try await store.delete(org: org, caller: caller, id: id)
-            await Self.audit(req, org: org, action: "jfrog.deleted", id: id)
             return Response(status: .noContent)
         }
     }

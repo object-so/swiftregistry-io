@@ -110,21 +110,26 @@ struct AuthController: RouteCollection {
             // 미존재/오류/NULL을 구분하지 않는 동일 401. 시도 email은 **subject로만** 남기고 **actor에는 귀속하지
             // 않는다**(actorLabel/ID nil) — 인증된 사용자가 없으므로, 임의 email로 로그인 시도해 그 계정에 감사 행을
             // 위조하는 것을 막는다(brute-force 탐지는 subject+IP로 충분). 비밀번호는 절대 기록하지 않는다.
-            await req.audit(action: "auth.login.failed", subject: Self.loginAuditSubject(email), detail: "invalid credentials")
+            guard let audit = req.auditLog as? any RequiredAuditLogging else {
+                throw RegistryAbort(.internalServerError(instance: path))
+            }
+            do {
+                try await audit.persist(AuditRecord(action: "auth.login.failed", subject: Self.loginAuditSubject(email),
+                                                    detail: "invalid credentials", ip: AuthGuard.clientIP(req)))
+            } catch {
+                throw RegistryAbort(.internalServerError(instance: path))
+            }
             throw RegistryAbort(.unauthorized(detail: "이메일 또는 비밀번호가 올바르지 않습니다.", instance: path))
         }
 
         // 세션 발급(평문은 쿠키에만, 저장은 해시만). 로그인마다 새 CSPRNG 토큰 → 세션 고정 공격 불가.
         let generated = hasher.generate()
         let expires = Date().addingTimeInterval(SessionCookie.ttl)
+        let actor: AuthenticatedActor
         do {
-            _ = try await store.create(NewSessionRecord(userID: user.id, tokenHash: generated.hash, expiresAt: expires))
+            actor = try await store.createForLogin(NewSessionRecord(userID: user.id, tokenHash: generated.hash, expiresAt: expires))
         } catch {
             req.logger.error("세션 생성 실패: \(String(reflecting: error))")
-            throw RegistryAbort(.internalServerError(instance: path))
-        }
-        guard let actor = try await store.resolveActor(tokenHash: generated.hash, now: Date()) else {
-            req.logger.error("세션 생성 직후 해석에 실패했습니다.")
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
@@ -137,7 +142,6 @@ struct AuthController: RouteCollection {
         response.cookies[DashboardCSRF.cookieName(production: production)] = DashboardCSRF.cookie(
             token: DashboardCSRF.token(hasher: hasher, session: generated.plaintext), production: production)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
-        await req.audit(action: "auth.login.succeeded", subject: Self.loginAuditSubject(email), actorUserID: user.id, actorLabel: email)
         return response
     }
 
