@@ -73,7 +73,7 @@ struct Migrate: AsyncParsableCommand {
 
     func run() async throws {
         try await withApplication(environment: env.environment) { app in
-            try await configure(app)
+            try await configure(app, servingHTTP: false)
             try await app.autoMigrate()
             app.logger.notice("migrations applied")
         }
@@ -94,7 +94,7 @@ struct Seed: AsyncParsableCommand {
             guard app.environment != .production else {
                 throw ValidationError("seed는 production 환경에서 실행할 수 없습니다(데모 데이터 — dev/test 전용).")
             }
-            try await configure(app)
+            try await configure(app, servingHTTP: false)
             try await app.autoMigrate()
             try await DemoSeed.run(on: app.db)
             // #26: SEED_ARTIFACTS=1 + S3 구성 시 데모 소스 아카이브를 MinIO에 업로드 + Artifact 시드(멱등).
