@@ -353,7 +353,9 @@ current_docker_endpoint() {
 }
 
 run_compose() {
+	# A sanitized PATH can select a different Docker installation from the guard.
 	env -i "${docker_endpoint_env[@]}" \
+		DOCKER_BIN="$DOCKER_BIN" \
 		PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 		HOME="$_home" \
 		PROD_ENV_FILE="$PROD_ENV_FILE" \
@@ -370,7 +372,7 @@ run_compose() {
 		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
 		sh -euc '
 			cd "$REPO_ROOT"
-			exec docker compose --env-file "$PROD_ENV_FILE" -f "$COMPOSE_FILE" "$@"
+			exec "$DOCKER_BIN" compose --env-file "$PROD_ENV_FILE" -f "$COMPOSE_FILE" "$@"
 		' sh "$@"
 }
 
@@ -589,7 +591,7 @@ case "$cmd" in
 		if ! deploy_id="$(env -i "${docker_endpoint_env[@]}" \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${DOCKER_DIR}" \
 			HOME="$_home" \
-			sh -c 'docker info --format "{{.ID}}"' 2>&1)"; then
+			"$DOCKER_BIN" info --format '{{.ID}}' 2>&1)"; then
 			die "배포 환경(env -i)에서 Docker 데몬에 연결할 수 없다: ${deploy_id}. 데몬에 **닿기 위해** 필요한 변수가 래퍼를 통과하지 못한 것이다(ssh:// 엔드포인트의 SSH_AUTH_SOCK, TLS 인증서 경로 등). 가드는 통과했으므로 이 상태로 진행하면 가드가 검사하지 않은 곳에 배포된다"
 		fi
 		if [ "$guard_id" != "$deploy_id" ]; then

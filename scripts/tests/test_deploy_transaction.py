@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 
-MOCK = r'''import json, os, pathlib, sys, signal, subprocess
+MOCK = r'''import json, os, pathlib, sys, signal
 root = pathlib.Path(__file__).resolve().parent.parent
 state_file = root / "state.json"
 state = json.loads(state_file.read_text())
@@ -28,7 +28,10 @@ if tool == "mv":
     checkpoint = args[-1].endswith("/.deployment")
     if checkpoint and state.get("checkpoint_signal") == "before":
         save(); os.kill(os.getppid(), signal.SIGTERM); result(code=1)
-    code = subprocess.call(["/usr/bin/mv"] + args)
+    try:
+        os.replace(args[-2], args[-1]); code = 0
+    except OSError:
+        code = 1
     if checkpoint and code == 0 and state.get("checkpoint_signal") == "after":
         save(); os.kill(os.getppid(), signal.SIGTERM)
     result(code=code)
@@ -93,7 +96,7 @@ class DeployTransactionTests(unittest.TestCase):
     @contextmanager
     def fixture(self, **overrides):
         with tempfile.TemporaryDirectory(prefix="deploy-contract-") as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             workspace = root / "workspace"
             scripts = workspace / "scripts"
             scripts.mkdir(parents=True)
@@ -162,6 +165,25 @@ class DeployTransactionTests(unittest.TestCase):
             self.assertEqual(executable.read_text().splitlines()[0], f"#!{sys.executable}")
             process = subprocess.run([str(executable), "status"], capture_output=True, text=True)
             self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_clean_environment_keeps_the_selected_docker_executable(self):
+        with self.fixture() as fixture:
+            alternate = fixture[0] / "alternate"
+            alternate.mkdir()
+            marker = fixture[0] / "wrong-docker-used"
+            docker = alternate / "docker"
+            docker.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 90\n")
+            docker.chmod(0o755)
+            environment = fixture[3] / "env"
+            environment.write_text(f"#!{sys.executable}\n" +
+                "import os, sys\n" +
+                f"prefix = {str(alternate)!r}\n" +
+                "args = [\"PATH=\" + prefix + \":\" + a[5:] if a.startswith(\"PATH=\") else a for a in sys.argv[1:]]\n" +
+                "os.execv(\"/usr/bin/env\", [\"env\"] + args)\n")
+            environment.chmod(0o755)
+            process = self.run_deploy(fixture)
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            self.assertFalse(marker.exists())
 
     def test_success_records_release_only_after_smoke_while_lock_is_held(self):
         with self.fixture() as fixture:
