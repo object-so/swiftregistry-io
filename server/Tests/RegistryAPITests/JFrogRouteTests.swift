@@ -91,7 +91,7 @@ final class JFrogRouteTests: XCTestCase {
         req.headers.contentType = .json
     }
 
-    func testCRUDShapesAndAudit() async throws {
+    func testCRUDShapesDoNotDuplicateStoreAudit() async throws {
         let store = Store()
         try await withApp(store: store) { app, audit, _ in
             try await app.test(.POST, Self.root, beforeRequest: { req in
@@ -119,7 +119,7 @@ final class JFrogRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .noContent); XCTAssertEqual(res.body.readableBytes, 0)
             })
             let actions = await audit.all().map(\.action)
-            XCTAssertEqual(actions, ["jfrog.created", "jfrog.updated", "jfrog.deleted"])
+            XCTAssertTrue(actions.isEmpty)
             let checks = await store.checks(); XCTAssertEqual(checks, [false])
         }
     }
