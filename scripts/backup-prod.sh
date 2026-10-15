@@ -16,8 +16,8 @@
 #
 # 🔴 **순서가 일관성을 만든다: 덤프를 먼저 뜨고, 객체를 그 뒤에 복사한다.** 발행 경로는 객체를 먼저
 # 쓰고 DB 행을 나중에 커밋한다. 그래서 덤프에 있는 행이 가리키는 객체는 덤프 시점에 이미 저장소에
-# 있고, 그 뒤에 도는 복사가 그것을 가져간다. 순서를 뒤집으면 덤프가 백업에 없는 객체를 가리킬 수 있다.
-# 덤프보다 객체가 많은 것은 해가 없다(참조되지 않는 객체). 아티팩트는 불변이라 복사 도중 바뀌지 않는다.
+# 있다. 복사가 끝날 때까지 GC 삭제도 막아야 하므로 gc-artifacts-prod.sh와 같은 잠금을 쓴다.
+# 순서를 뒤집거나 GC와 겹치면 덤프가 백업에 없는 객체를 가리킬 수 있다. 덤프보다 객체가 많은 것은 해가 없다.
 #
 # 🔴 **시크릿은 이 스크립트의 변수·인자·환경에 싣지 않는다.** MinIO 자격증명은 api 컨테이너가 쓰는
 # 시크릿 파일을 그대로 읽기 전용으로 마운트하고, S3 자격증명은 설정 파일을 읽기 전용으로 마운트한다.
@@ -48,12 +48,21 @@ for k in BACKUP_S3_BUCKET BACKUP_S3_ENDPOINT BACKUP_ACCESS_KEY_ID BACKUP_SECRET_
 	grep -q "^$k=." "$BACKUP_ENV_FILE" || die "$BACKUP_ENV_FILE 에 $k 가 없다"
 done
 
-work="" ; lock_id=""
+work="" ; lock_id="" ; backup_complete=0
 cleanup() {
 	[ -z "$work" ] || rm -rf "$work"
-	[ -z "$lock_id" ] || docker rm -f "$lock_id" >/dev/null 2>&1 || true
+	if [ -n "$lock_id" ]; then
+		if [ "$backup_complete" = 1 ]; then
+			docker rm -f "$lock_id" >/dev/null 2>&1 || true
+		else
+			log "백업 종료 불명/실패: 잠금 $lock_id 보존. 진행 중인 백업·GC가 없다는 확인과 승인된 복구 전에는 해제하지 않을 것"
+		fi
+	fi
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ── Docker 와 스택이 준비될 때까지 기다린다 ─────────────────────────────────
 # 부팅 직후에 타이머가 놓친 실행을 바로 돌리면 Docker 나 컨테이너가 아직 없을 수 있다. 바로 실패하면 다음
@@ -115,13 +124,13 @@ mc_image="${BACKUP_MC_IMAGE:-$(docker ps -a --filter "label=com.docker.compose.p
 # 잠금은 배포 스크립트와 같은 방식 — Docker 데몬 안의 **이름 붙은 실행 중 컨테이너**다. 같은 이름의 컨테이너는
 # 하나만 만들 수 있고(원자적이며, 만드는 것과 소유를 기록하는 것이 한 동작이다), 끝날 때 ID 로 지운다.
 # 🔴 잠금 컨테이너는 **스스로 끝나지 않는다.** 정해진 시간 뒤에 끝나게 하면, 그보다 오래 걸리는 백업(큰 버킷, 느린
-# 회선) 도중에 이름이 풀려 다른 실행이 끼어든다. 정상 종료와 신호(SIGTERM 포함 — 타이머의 실행 제한이 보내는
-# 신호다)에서는 아래 trap 이 지운다. 스크립트가 강제 종료(SIGKILL)돼 남은 경우에는 다음 실행이 «다른 백업이 실행
-# 중»으로 실패하고, 성공 표지가 갱신되지 않아 감시가 알린다 — 조용히 겹치는 것보다 시끄럽게 멈추는 쪽을 택했다.
+# 회선) 도중에 이름이 풀려 다른 실행이 끼어든다. 실패와 신호(SIGTERM 포함 — 타이머의 실행 제한이 보내는
+# 신호다)에서도 작업 종료를 입증하지 못하므로 보존한다. 성공 표지까지 쓴 실행만 trap에서 해제한다.
+# 실패·강제 종료로 남으면 다음 백업과 GC가 중단되어 감시가 알린다.
 # 호스트가 재부팅되면 컨테이너는 사라진다(재시작 정책이 없다).
 LOCK="${PROJECT}-backup-lock"
 lock_id="$(docker run -d --rm --name "$LOCK" --network none --entrypoint /bin/sh "$mc_image" -c 'while :; do sleep 3600; done' 2>/dev/null)" \
-	|| { lock_id=""; die "다른 백업이 실행 중이다(컨테이너 $LOCK 이 있다). 실행 중인 백업이 없는데 남아 있다면 \`docker rm -f $LOCK\` 으로 지우고 다시 실행할 것"; }
+	|| { lock_id=""; die "백업/GC 잠금을 얻지 못했다($LOCK). 다른 작업 또는 종료 불명 잠금을 확인할 것 — 자동 해제하지 않는다"; }
 [ -n "$lock_id" ] || die "백업 잠금의 ID 를 얻지 못했다"
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -172,4 +181,5 @@ docker run --rm -i --network "$network" --entrypoint /bin/sh \
 			| mc pipe --quiet "$dst/last-success.json"
 	' || die "업로드 또는 복사 실패 — 성공 표지를 쓰지 않았다"
 
+backup_complete=1
 log "백업 완료: db/$stamp.dump"
