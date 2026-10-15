@@ -66,7 +66,7 @@ function request(method, path, body = Buffer.alloc(0), headers = {}) {
         else parts.push(part);
       });
       res.on('error', reject);
-      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(parts), reused: req.reusedSocket }));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(parts), headers: res.headers, reused: req.reusedSocket }));
     });
     req.setTimeout(5000, () => req.destroy(new Error('Fixture request timed out')));
     req.on('error', reject);
@@ -92,12 +92,38 @@ try {
   const deniedAgain = await request('GET', key);
   assert.equal(deniedAgain.status, 403);
   assert.equal(deniedAgain.reused, true, 'Denial response must leave the connection reusable');
+  for (const headers of [{'if-none-match': '*'}, {'if-match': '"not-the-etag"'}, {'if-modified-since': 'Wed, 21 Oct 2099 07:28:00 GMT'}, {'if-unmodified-since': 'Wed, 21 Oct 2015 07:28:00 GMT'}]) {
+    for (const path of [key, `/${bucket}/missing.zip`]) {
+      const denied = await request('GET', path, Buffer.alloc(0), headers);
+      assert.equal(denied.status, 403);
+      assert.ok(denied.body.includes('AccessDenied'));
+      assert.equal(denied.headers.etag, undefined);
+      assert.equal(denied.headers['last-modified'], undefined);
+      const after = await request('GET', signedURL());
+      assert.equal(after.status, 200);
+      assert.equal(after.reused, true);
+      assert.deepEqual(after.body, bytes);
+    }
+  }
+  for (const [headers, status] of [
+    [{'if-none-match': '*'}, 304],
+    [{'if-match': '"not-the-etag"'}, 412],
+    [{'if-modified-since': 'Wed, 21 Oct 2099 07:28:00 GMT'}, 304],
+    [{'if-unmodified-since': 'Wed, 21 Oct 2015 07:28:00 GMT'}, 412],
+  ]) {
+    const conditional = await request('GET', signedURL(), Buffer.alloc(0), headers);
+    assert.equal(conditional.status, status, 'Authorized conditional GET must still evaluate preconditions');
+    const after = await request('GET', signedURL());
+    assert.equal(after.status, 200);
+    assert.equal(after.reused, true, 'Conditional GET must leave the connection reusable');
+    assert.deepEqual(after.body, bytes);
+  }
   const tampered = signedURL().replace(/X-Amz-Signature=[a-f0-9]+$/, `X-Amz-Signature=${'0'.repeat(64)}`);
   assert.equal((await request('GET', tampered)).status, 403);
   const expired = await request('GET', signedURL(new Date(Date.now() - 120000)));
   assert.equal(expired.status, 403);
   assert.ok(expired.body.toString().toLowerCase().includes('expired'));
-  console.log('MinIO artifact: signed download, conditional PUT reuse, denial reuse, tampering and expiry passed');
+  console.log('MinIO artifact: signed download, conditional PUT/GET reuse, private conditional denial, tampering and expiry passed');
 } finally {
   agent.destroy();
 }
