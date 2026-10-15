@@ -7,8 +7,10 @@
 public enum PublishErrorMapper {
     public static func problem(for error: ArchiveValidationError, instance: String? = nil) -> RegistryProblem {
         switch error {
-        case .archiveTooLarge, .tooManyFiles, .fileTooLarge, .uncompressedTooLarge, .compressionRatioExceeded:
+        case .archiveTooLarge, .tooManyFiles, .uncompressedTooLarge, .compressionRatioExceeded:
             return .payloadTooLarge(detail: error.description, instance: instance)
+        case let .fileTooLarge(_, size):
+            return .payloadTooLarge(detail: "엔트리가 너무 큽니다(\(size) bytes).", instance: instance)
         case .malformedZip, .pathTraversal, .symlinkEntry, .unsupportedCompressionMethod, .encryptedEntry,
              .duplicateEntry, .caseInsensitiveDuplicate, .storedSizeMismatch, .crcMismatch, .emptyDeflatePayload,
              .pathCollision, .overlappingEntries, .deflateVerificationFailed, .deflateInflateUnavailable,
@@ -19,7 +21,9 @@ public enum PublishErrorMapper {
 
     public static func problem(for error: ManifestExtractionError, instance: String? = nil) -> RegistryProblem {
         switch error {
-        case .manifestTooLarge, .tooManyManifests, .manifestsTooLarge:
+        case .manifestTooLarge:
+            return .payloadTooLarge(detail: "매니페스트가 ceiling을 초과했습니다.", instance: instance)
+        case .tooManyManifests, .manifestsTooLarge:
             return .payloadTooLarge(detail: error.description, instance: instance)
         case .missingManifest, .missingToolsDirective, .manifestNotUTF8, .emptyManifest, .manifestMetadataMismatch,
              .duplicateManifestVersion, .deflateNotSupported, .manifestInvariant:

@@ -54,17 +54,54 @@ bash scripts/restore-drill.sh db/YYYYMMDDTHHMMSSZ.dump
 
 소유자가 승인한 기존 읽기 전용 주체의 `s3:ListBucketVersions`·`s3:GetObjectVersion`과 필요한 암호화 키 복호화 권한을 확인한다. 주체·권한이 없으면 IAM 변경 승인부터 받으며 백업 사용자 권한을 임의로 늘리지 않는다. 키와 profile은 출력하지 않고 값 대신 작업 결과만 기록한다. 아래 명령은 정본 백업을 읽어 로컬 후보만 만든다.
 
+아래 두 블록은 같은 새 Bash 세션에서 순서대로 실행한다. 승인된 읽기 profile의 리전과 백업 설정의 대상이 일치하는지
+먼저 확인한다. 설정 파일 전체를 `source`하지 않으며 백업 쓰기용 자격 증명을 읽기 명령의 환경에 export하지 않는다.
+`RECOVERY_WORK`는 이전 증거를 덮어쓰지 않는 새 디렉터리 경로로 지정한다.
+
 ```bash
+set -euo pipefail
 umask 077
-: "${RECOVERY_WORK:?private working directory required}"
-mkdir -p "$RECOVERY_WORK"
-aws --profile "$RECOVERY_READ_PROFILE" s3api list-object-versions \
+: "${RECOVERY_BACKUP_ENV:?approved 0600 backup configuration required}"
+: "${RECOVERY_READ_PROFILE:?approved read-only profile required}"
+: "${RECOVERY_AWS_REGION:?approved backup region required}"
+: "${BACKUP_OBJECT_KEY:?exact backup object key required}"
+: "${RECOVERY_WORK:?new private working directory required}"
+[ -f "$RECOVERY_BACKUP_ENV" ] && [ ! -L "$RECOVERY_BACKUP_ENV" ] || exit 1
+perm="$(stat -c '%a' "$RECOVERY_BACKUP_ENV" 2>/dev/null || stat -f '%Lp' "$RECOVERY_BACKUP_ENV")"
+case "$perm" in 600 | 400) ;; *) exit 1 ;; esac
+owner="$(stat -c '%u' "$RECOVERY_BACKUP_ENV" 2>/dev/null || stat -f '%u' "$RECOVERY_BACKUP_ENV")"
+case "$owner" in 0 | "$(id -u)") ;; *) exit 1 ;; esac
+# 값은 데이터로만 읽고, 키 중복·부재·빈 값은 거부한다.
+BACKUP_BUCKET="$(awk -F= '$1=="BACKUP_S3_BUCKET" {n++;v=substr($0,index($0,"=")+1)} END {if(n!=1||v=="")exit 1;print v}' "$RECOVERY_BACKUP_ENV")"
+BACKUP_ENDPOINT="$(awk -F= '$1=="BACKUP_S3_ENDPOINT" {n++;v=substr($0,index($0,"=")+1)} END {if(n!=1||v=="")exit 1;print v}' "$RECOVERY_BACKUP_ENV")"
+case "$BACKUP_BUCKET" in *[!a-z0-9.-]* | '') exit 1 ;; esac
+case "$BACKUP_ENDPOINT" in https://*) ;; *) exit 1 ;; esac
+# 별도 승인된 profile을 쓰며 호출자 셸의 임시·기본 자격 증명을 상속하지 않는다.
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
+mkdir -m 700 "$RECOVERY_WORK"
+aws --profile "$RECOVERY_READ_PROFILE" --region "$RECOVERY_AWS_REGION" \
+  --endpoint-url "$BACKUP_ENDPOINT" s3api list-object-versions \
   --bucket "$BACKUP_BUCKET" --prefix "$BACKUP_OBJECT_KEY" \
   --output json > "$RECOVERY_WORK/versions.json"
-aws --profile "$RECOVERY_READ_PROFILE" s3api get-object \
+```
+
+비공개 `versions.json`에서 정확한 key·delete marker·후보 version ID를 확인한 뒤, 선택한 ID를
+`RECOVERY_VERSION_ID`로 지정한다. 목록 조회 전 임의의 ID를 넣을 필요는 없다. 다음 블록은 위에서 확인한 같은 대상만 읽는다.
+
+```bash
+: "${RECOVERY_READ_PROFILE:?approved read-only profile required}"
+: "${RECOVERY_AWS_REGION:?approved backup region required}"
+: "${BACKUP_BUCKET:?load the approved backup configuration first}"
+: "${BACKUP_ENDPOINT:?load the approved backup configuration first}"
+: "${BACKUP_OBJECT_KEY:?exact backup object key required}"
+: "${RECOVERY_WORK:?private working directory required}"
+: "${RECOVERY_VERSION_ID:?selected object version required}"
+[ ! -e "$RECOVERY_WORK/candidate.zip" ] && [ ! -L "$RECOVERY_WORK/candidate.zip" ] || exit 1
+aws --profile "$RECOVERY_READ_PROFILE" --region "$RECOVERY_AWS_REGION" \
+  --endpoint-url "$BACKUP_ENDPOINT" s3api get-object \
   --bucket "$BACKUP_BUCKET" --key "$BACKUP_OBJECT_KEY" \
   --version-id "$RECOVERY_VERSION_ID" "$RECOVERY_WORK/candidate.zip" \
-  > "$RECOVERY_WORK/version-receipt.json"
+  --output json > "$RECOVERY_WORK/version-receipt.json"
 ```
 
 `prefix` 결과에서 정확한 key와 delete marker를 구분하고, 선택한 덤프의 artifact checksum·byte_size에 맞는 version을 후보로 검증한다. 사고 이전 시각이라는 이유만으로 선택하지 않는다. 후보 실패 시 원본·현재 version을 그대로 둔다.

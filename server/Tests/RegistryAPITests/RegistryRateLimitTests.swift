@@ -1,0 +1,261 @@
+import XCTVapor
+import RegistryCore
+import Redis
+@testable import RegistryAPI
+
+final class RegistryRateLimitTests: XCTestCase {
+    actor RedisTestClient {
+        let connection: RedisConnection
+        init(connection: sending RedisConnection) { self.connection = connection }
+        func consume(key: String, limit: Int, window: Int) async throws -> Int {
+            try await RegistryRateLimitMiddleware.redisRetryAfter(connection, key: key, limit: limit, window: window).get()
+        }
+        func count(key: String) async throws -> Int? {
+            try await connection.send(command: "GET", with: [.init(from: key)]).map { $0.int }.get()
+        }
+        func ttl(key: String) async throws -> Int? {
+            try await connection.send(command: "TTL", with: [.init(from: key)]).map { $0.int }.get()
+        }
+        func expire(key: String, seconds: Int) async throws -> Int? {
+            try await connection.send(command: "EXPIRE", with: [.init(from: key), .init(from: seconds)]).map { $0.int }.get()
+        }
+        func close(key: String) async {
+            _ = try? await connection.send(command: "DEL", with: [.init(from: key)]).map { _ in () }.get()
+            try? await connection.close().get()
+        }
+    }
+
+    actor Authenticator: PublishAuthenticator {
+        let identity: PublishIdentity
+        var calls = 0
+        init(scopes: [TokenScope] = [.read, .write]) {
+            identity = PublishIdentity(tokenID: UUID(), scopes: scopes)
+        }
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
+            calls += 1
+            guard bearer == "good" else { throw AuthError.invalidToken }
+            return identity
+        }
+    }
+
+    private func withLimitedApp(_ body: (Application, Authenticator) async throws -> Void) async throws {
+        let app = try await Application.make(.testing)
+        let auth = Authenticator()
+        do {
+            app.middleware.use(ProblemErrorMiddleware())
+            app.publishAuthenticatorFactory = { _ in auth }
+            try configureRegistryRateLimiting(app, settings: .init(anonymous: 1, authenticated: 3, windowSeconds: 60))
+            app.grouped(ReadIdentityMiddleware()).get(":scope", "probe") { _ in HTTPStatus.ok }
+            app.grouped(AuthGuard()).on(.PUT, ":scope", "probe", ":version") { _ in HTTPStatus.ok }
+            app.get("healthz") { _ in HTTPStatus.ok }
+            try app.register(collection: LoginController())
+            try await body(app, auth)
+            try await app.asyncShutdown()
+        } catch {
+            try await app.asyncShutdown()
+            throw error
+        }
+    }
+
+    func testConfiguredRegistryRejectsExcessAnonymousRequestsBeforeHandler() async throws {
+        let app = try await Application.make(.testing)
+        do {
+            app.get(":scope", "probe") { _ in HTTPStatus.ok }
+            try await configure(app)
+            for _ in 0..<60 {
+                try await app.test(.GET, "acme/probe") { res async in
+                    XCTAssertEqual(res.status, .ok)
+                }
+            }
+            for headers: HTTPHeaders in [["X-Forwarded-For": "192.0.2.99"], ["Forwarded": "for=192.0.2.100"]] {
+                try await app.test(.GET, "acme/probe", headers: headers) { res async in
+                    XCTAssertEqual(res.status, .tooManyRequests)
+                    XCTAssertNotNil(res.headers.first(name: "Retry-After"))
+                    XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                    XCTAssertTrue(res.headers.first(name: "Vary")?.contains("Authorization") == true)
+                }
+            }
+            try await app.asyncShutdown()
+        } catch {
+            try await app.asyncShutdown()
+            throw error
+        }
+    }
+
+    func testValidBearerAndBasicUseAuthenticatedLimitWithoutAuthenticatingTwice() async throws {
+        for headers: HTTPHeaders in [["Authorization": "Bearer good"], ["Authorization": "Basic dXNlcjpnb29k"]] {
+            try await withLimitedApp { app, auth in
+                for _ in 0..<3 {
+                    try await app.test(.GET, "acme/probe", headers: headers) { res async in
+                        XCTAssertEqual(res.status, .ok)
+                    }
+                }
+                let calls = await auth.calls
+                XCTAssertEqual(calls, 3)
+                try await app.test(.GET, "acme/probe", headers: headers) { res async in
+                    XCTAssertEqual(res.status, .tooManyRequests)
+                    XCTAssertEqual(res.headers.first(name: "Cache-Control"), "no-store")
+                }
+                let afterBlocked = await auth.calls
+                XCTAssertEqual(afterBlocked, 3, "IP 상한은 인증 DB 조회보다 먼저 거부해야 합니다.")
+            }
+        }
+    }
+
+    func testLoginAuthenticatesOnceForValidAndInvalidCredentials() async throws {
+        for prefix in ["Bearer ", "Basic "] {
+            try await withLimitedApp { app, auth in
+                let good = prefix == "Bearer " ? "good" : "dXNlcjpnb29k"
+                let bad = prefix == "Bearer " ? "bad" : "dXNlcjpiYWQ="
+                try await app.test(.POST, "login", headers: ["Authorization": prefix + good]) { res async in
+                    XCTAssertEqual(res.status, .ok)
+                }
+                let validCalls = await auth.calls
+                XCTAssertEqual(validCalls, 1)
+                try await app.test(.POST, "login", headers: ["Authorization": prefix + bad]) { res async in
+                    XCTAssertEqual(res.status, .unauthorized)
+                }
+                let invalidCalls = await auth.calls
+                XCTAssertEqual(invalidCalls, 2)
+            }
+        }
+    }
+
+    func testRotatingInvalidTokensStayInAnonymousBucket() async throws {
+        try await withLimitedApp { app, _ in
+            try await app.test(.GET, "acme/probe", headers: ["Authorization": "Bearer invalid-one"]) { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+            try await app.test(.GET, "acme/probe", headers: ["Authorization": "Bearer invalid-two"]) { res async in
+                XCTAssertEqual(res.status, .tooManyRequests)
+            }
+            for _ in 0..<5 {
+                try await app.test(.GET, "healthz") { res async in XCTAssertEqual(res.status, .ok) }
+            }
+        }
+    }
+
+    func testPublishRetainsScopeAuthorizationAndUsesOneAuthentication() async throws {
+        try await withLimitedApp { app, _ in
+            let readOnly = Authenticator(scopes: [.read])
+            app.publishAuthenticatorFactory = { _ in readOnly }
+            try await app.test(.PUT, "acme/probe/1.0.0", headers: ["Authorization": "Bearer good"]) { res async in
+                XCTAssertEqual(res.status, .forbidden)
+            }
+            let calls = await readOnly.calls
+            XCTAssertEqual(calls, 1)
+        }
+    }
+
+    func testCounterFailureIsSafe503AndProductionRequiresRedis() async throws {
+        let app = try await Application.make(.testing)
+        do {
+            app.middleware.use(ProblemErrorMiddleware())
+            app.middleware.use(RegistryRateLimitMiddleware(settings: .init()) { _, _, _, _ in
+                throw NSError(domain: "PRIVATE_TEST_SECRET", code: 1)
+            })
+            app.get(":scope", "probe") { _ in HTTPStatus.ok }
+            try await app.test(.GET, "acme/probe") { res async in
+                XCTAssertEqual(res.status, .serviceUnavailable)
+                XCTAssertFalse(res.body.string.contains("PRIVATE_TEST_SECRET"))
+                XCTAssertEqual(res.headers.first(name: "Cache-Control"), "no-store")
+                XCTAssertTrue(res.headers.first(name: "Vary")?.contains("Authorization") == true)
+            }
+            try await app.asyncShutdown()
+        } catch {
+            try await app.asyncShutdown()
+            throw error
+        }
+        let production = try await Application.make(.production)
+        XCTAssertThrowsError(try configureRegistryRateLimiting(production))
+        try await production.asyncShutdown()
+    }
+
+    func testDatabaseOnlyConfigurationDoesNotRegisterHTTPRoutes() async throws {
+        let app = try await Application.make(.testing)
+        do {
+            try await configure(app, servingHTTP: false)
+            XCTAssertTrue(app.routes.all.isEmpty)
+            try await app.asyncShutdown()
+        } catch {
+            try await app.asyncShutdown()
+            throw error
+        }
+    }
+
+    func testMemoryCounterHasExactWindowBoundariesAndBoundedCapacity() async {
+        let counter = MemoryRateLimitCounter(capacity: 2)
+        let first = await counter.retryAfter(key: "a", limit: 1, window: 60, now: 1)
+        let denied = await counter.retryAfter(key: "a", limit: 1, window: 60, now: 1.1)
+        let second = await counter.retryAfter(key: "b", limit: 1, window: 60, now: 1)
+        let full = await counter.retryAfter(key: "c", limit: 1, window: 60, now: 2)
+        let reset = await counter.retryAfter(key: "c", limit: 1, window: 60, now: 61)
+        XCTAssertEqual(first, 0)
+        XCTAssertEqual(denied, 60)
+        XCTAssertEqual(second, 0)
+        XCTAssertEqual(full, 59)
+        XCTAssertEqual(reset, 0)
+    }
+
+    func testConcurrentMemoryRequestsCannotExceedLimit() async {
+        let counter = MemoryRateLimitCounter()
+        let allowed = await withTaskGroup(of: Int.self, returning: Int.self) { group in
+            for _ in 0..<100 {
+                group.addTask { await counter.retryAfter(key: "shared", limit: 7, window: 60, now: 1) == 0 ? 1 : 0 }
+            }
+            var sum = 0
+            for await result in group { sum += result }
+            return sum
+        }
+        XCTAssertEqual(allowed, 7)
+    }
+
+    func testRedisCounterIsAtomicAndDeniedRequestsDoNotIncrement() async throws {
+        guard Environment.get("RUN_REDIS_INTEGRATION_TESTS") == "1", let url = Environment.get("REDIS_TEST_URL") else {
+            throw XCTSkip("전용 Redis 통합 환경이 필요합니다.")
+        }
+        let app = try await Application.make(.testing)
+        let key = "swr:rate-limit:test:\(UUID().uuidString)"
+        var client: RedisTestClient?
+        do {
+            let connection = try await RedisConnection.make(configuration: .init(url: url), boundEventLoop: app.eventLoopGroup.next()).get()
+            let activeClient = RedisTestClient(connection: connection)
+            client = activeClient
+            // Lua의 동시 원자성을 실제 연결에서 확인한다. 앱의 풀 대기열 용량과는 별도 검증이다.
+            let allowed = try await withThrowingTaskGroup(of: Int.self, returning: Int.self) { group in
+                for _ in 0..<100 {
+                    group.addTask {
+                        try await activeClient.consume(key: key, limit: 7, window: 60) == 0 ? 1 : 0
+                    }
+                }
+                var sum = 0
+                for try await result in group { sum += result }
+                return sum
+            }
+            XCTAssertEqual(allowed, 7)
+            let count = try await activeClient.count(key: key)
+            XCTAssertEqual(count, 7)
+            let shortened = try await activeClient.expire(key: key, seconds: 5)
+            XCTAssertEqual(shortened, 1)
+            let before = try await activeClient.ttl(key: key)
+            let retry = try await activeClient.consume(key: key, limit: 7, window: 60)
+            XCTAssertTrue((1...5).contains(retry))
+            let after = try await activeClient.ttl(key: key)
+            XCTAssertTrue((after ?? .max) <= (before ?? -1), "거부 요청은 만료를 연장하지 않아야 합니다.")
+            let expired = try await activeClient.expire(key: key, seconds: 0)
+            XCTAssertEqual(expired, 1)
+            let reset = try await activeClient.consume(key: key, limit: 7, window: 60)
+            XCTAssertEqual(reset, 0)
+            let resetCount = try await activeClient.count(key: key)
+            let resetTTL = try await activeClient.ttl(key: key)
+            XCTAssertEqual(resetCount, 1)
+            XCTAssertTrue((1...60).contains(resetTTL ?? -1))
+            await activeClient.close(key: key)
+            try await app.asyncShutdown()
+        } catch {
+            await client?.close(key: key)
+            try await app.asyncShutdown()
+            throw error
+        }
+    }
+}

@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -47,10 +48,177 @@ final class FluentTokenStoreTests: XCTestCase {
         return try org.requireID()
     }
 
+    private enum AuditInsertFailure: Error, Equatable { case injected }
+
+    private struct RejectAuditInsert: AsyncModelMiddleware {
+        func create(model: AuditEvent, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: db)
+            throw AuditInsertFailure.injected
+        }
+    }
+
+    func testBearerTokenChangesPersistRequiredAuditEvents() async throws {
+        try await withDB { app in
+            let org = try await self.seedOrg(app, slug: "acme")
+            let store = FluentTokenStore(database: app.db, identity: .init(organizationID: org, actorLabel: "issuer", scopes: [.orgAdmin]), clientIP: "203.0.113.9")
+            let hash = try Self.hasher().hash("audit-fixture-token")
+            let summary = try await store.create(NewTokenRecord(organizationID: org, name: "ci",
+                tokenHash: hash, scopes: [.packageRead], expiresAt: nil))
+            try await store.revoke(id: summary.id, organizationID: org)
+            try await store.revoke(id: summary.id, organizationID: org)
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 2)
+            XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
+            for event in events {
+                XCTAssertEqual(event.$organization.id, org)
+                XCTAssertEqual(event.organizationLabel, "acme")
+                XCTAssertEqual(event.actorLabel, "issuer")
+                XCTAssertEqual(event.subject, summary.id.uuidString)
+                XCTAssertEqual(event.ip, "203.0.113.9")
+                XCTAssertNotNil(event.createdAt)
+                XCTAssertFalse(event.detail?.contains(hash) == true)
+                XCTAssertEqual(event.detail, event.action == "token.issued" ? "scopes=package:read" : nil)
+            }
+        }
+    }
+
+    func testBearerTokenChangesRollBackWhenAuditInsertFails() async throws {
+        for issuing in [true, false] {
+            try await withDB { app in
+                let org = try await self.seedOrg(app, slug: "acme")
+                let token = try Token(organizationID: org, name: "ci", tokenHash: Self.hasher().hash("audit-failure"),
+                                      scopes: [.packageRead], expiresAt: nil)
+                if !issuing { try await token.create(on: app.db) }
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
+                let store = FluentTokenStore(database: app.db, identity: .init(organizationID: org, actorLabel: "issuer", scopes: [.orgAdmin]), clientIP: "203.0.113.9")
+                do {
+                    if issuing {
+                        _ = try await store.create(NewTokenRecord(organizationID: org, name: "ci",
+                            tokenHash: token.tokenHash, scopes: [.packageRead], expiresAt: nil))
+                    } else { try await store.revoke(id: token.requireID(), organizationID: org) }
+                    XCTFail("Bearer token change must fail when its required audit insert fails")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let tokens = try await Token.query(on: app.db).all()
+                if issuing { XCTAssertTrue(tokens.isEmpty) }
+                else {
+                    XCTAssertEqual(tokens.count, 1)
+                    XCTAssertNil(tokens.first?.revokedAt)
+                }
+                let auditCount = try await AuditEvent.query(on: app.db).count()
+                XCTAssertEqual(auditCount, 0)
+            }
+        }
+    }
+
+    func testMissingOrCrossTenantAuditIdentityCannotMutateTokens() async throws {
+        try await withDB { app in
+            let org = try await self.seedOrg(app, slug: "acme")
+            let other = try await self.seedOrg(app, slug: "other")
+            let token = try Token(organizationID: org, name: "ci", tokenHash: Self.hasher().hash("identity-check"),
+                                  scopes: [.packageRead], expiresAt: nil)
+            try await token.create(on: app.db)
+            let contexts: [PublishIdentity?] = [nil, .init(organizationID: other, actorLabel: "foreign", scopes: [.orgAdmin])]
+            for identity in contexts {
+                let store = FluentTokenStore(database: app.db, identity: identity)
+                await XCTAssertThrowsErrorAsync(try await store.create(NewTokenRecord(organizationID: org, name: "new",
+                    tokenHash: Self.hasher().hash("new-token"), scopes: [.packageRead], expiresAt: nil))) { error in
+                    XCTAssertEqual(error as? TokenStoreError, .organizationRequired)
+                }
+                await XCTAssertThrowsErrorAsync(try await store.revoke(id: token.requireID(), organizationID: org)) { error in
+                    XCTAssertEqual(error as? TokenStoreError, .notFound)
+                }
+            }
+            let tokens = try await Token.query(on: app.db).all()
+            XCTAssertEqual(tokens.count, 1)
+            XCTAssertNil(tokens.first?.revokedAt)
+            let events = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(events, 0)
+        }
+    }
+
+    func testBearerAuditActorFallbacksRemainIdentifiable() async throws {
+        try await withDB { app in
+            let org = try await self.seedOrg(app, slug: "acme")
+            let tokenID = UUID()
+            let contexts = [PublishIdentity(tokenID: tokenID, organizationID: org, actorLabel: " ", scopes: [.orgAdmin]),
+                            PublishIdentity(organizationID: org, scopes: [.orgAdmin])]
+            for (index, identity) in contexts.enumerated() {
+                let store = FluentTokenStore(database: app.db, identity: identity)
+                let summary = try await store.create(NewTokenRecord(organizationID: org, name: "ci",
+                    tokenHash: Self.hasher().hash("fallback-\(index)"), scopes: [.packageRead], expiresAt: nil))
+                let event = try await AuditEvent.query(on: app.db).filter(\.$subject == summary.id.uuidString).first()
+                XCTAssertEqual(event?.actorLabel, identity.tokenID?.uuidString ?? "bearer-token")
+                XCTAssertEqual(event?.$organization.id, org)
+            }
+        }
+    }
+
+    func testTokenStateLockRequiresTransaction() async throws {
+        try await withDB { app in
+            await XCTAssertThrowsErrorAsync(try await FluentTokenStore.lockedToken(id: UUID(), organizationID: UUID(), on: app.db)) { error in
+                XCTAssertEqual(error as? TokenStoreConfigurationError, .transactionalSQLRequired)
+            }
+        }
+    }
+
+    private static func waitForTwoTokenLockWaiters(on db: any Database) async throws -> Bool {
+        let sql = db as! any SQLDatabase
+        struct Count: Decodable { let count: Int }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            let row = try await sql.raw("""
+                SELECT count(*) AS count FROM pg_stat_activity
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock' AND query LIKE '%tokens%'
+                """).first(decoding: Count.self)
+            if row?.count == 2 { return true }
+            await Task.yield()
+        }
+        return false
+    }
+
+    func testConcurrentSessionAndBearerRevocationsRecordOneStateChange() async throws {
+        try await withDB { app in
+            let org = try await self.seedOrg(app, slug: "acme")
+            let owner = User(email: "owner@example.com", name: "Owner")
+            try await owner.create(on: app.db)
+            let ownerID = try owner.requireID()
+            try await Membership(userID: ownerID, organizationID: org, role: .owner).create(on: app.db)
+            let bearer = FluentTokenStore(database: app.db, identity: .init(organizationID: org, actorLabel: "issuer", scopes: [.orgAdmin]))
+            let session = FluentOrgStore(database: app.db)
+            let token = try await bearer.create(NewTokenRecord(organizationID: org, name: "ci",
+                tokenHash: Self.hasher().hash("concurrent-revoke"), scopes: [.packageRead], expiresAt: nil))
+            let (bearerTask, sessionTask, bothWaiting) = try await app.db.transaction { holder in
+                let sql = holder as! any SQLDatabase
+                try await sql.raw("SELECT id FROM tokens WHERE id = \(bind: token.id) FOR UPDATE").run()
+                let bearerTask = Task {
+                    do { try await bearer.revoke(id: token.id, organizationID: org); return "ok" }
+                    catch { return "unexpected:\(String(reflecting: error))" }
+                }
+                let sessionTask = Task {
+                    do { try await session.revokeTokenAsOwner(org: org, caller: ownerID, tokenID: token.id); return "ok" }
+                    catch { return "unexpected:\(String(reflecting: error))" }
+                }
+                let waiting: Bool
+                do { waiting = try await Self.waitForTwoTokenLockWaiters(on: app.db) }
+                catch { waiting = false }
+                // Returning releases the real row lock before either task is awaited.
+                return (bearerTask, sessionTask, waiting)
+            }
+            let results = await [bearerTask.value, sessionTask.value]
+            XCTAssertTrue(bothWaiting, "Both revokers must reach PostgreSQL lock wait before release")
+            XCTAssertEqual(results, ["ok", "ok"])
+            let events = try await AuditEvent.query(on: app.db).filter(\.$action == "token.revoked").all()
+            XCTAssertEqual(events.count, 1, "Concurrent paths must record exactly one effective revocation")
+            let saved = try await Token.find(token.id, on: app.db)
+            XCTAssertNotNil(saved?.revokedAt)
+        }
+    }
+
     func testCreatePersistsHashOnlyWithScopes() async throws {
         try await withDB { app in
             let orgID = try await self.seedOrg(app, slug: "acme")
-            let store = FluentTokenStore(database: app.db)
+            let store = FluentTokenStore(database: app.db, identity: .init(organizationID: orgID, actorLabel: "issuer", scopes: [.orgAdmin]))
             let hash = try Self.hasher().hash("plaintext-value")
             let summary = try await store.create(NewTokenRecord(
                 organizationID: orgID, name: "ci", tokenHash: hash,
@@ -69,12 +237,13 @@ final class FluentTokenStoreTests: XCTestCase {
         try await withDB { app in
             let acme = try await self.seedOrg(app, slug: "acme")
             let other = try await self.seedOrg(app, slug: "other")
-            let store = FluentTokenStore(database: app.db)
+            let store = FluentTokenStore(database: app.db, identity: .init(organizationID: acme, actorLabel: "issuer", scopes: [.orgAdmin]))
             _ = try await store.create(NewTokenRecord(organizationID: acme, name: "first",
                 tokenHash: try Self.hasher().hash("a"), scopes: [.packageRead], expiresAt: nil))
             _ = try await store.create(NewTokenRecord(organizationID: acme, name: "second",
                 tokenHash: try Self.hasher().hash("b"), scopes: [.packageRead], expiresAt: nil))
-            _ = try await store.create(NewTokenRecord(organizationID: other, name: "foreign",
+            let otherStore = FluentTokenStore(database: app.db, identity: .init(organizationID: other, actorLabel: "issuer", scopes: [.orgAdmin]))
+            _ = try await otherStore.create(NewTokenRecord(organizationID: other, name: "foreign",
                 tokenHash: try Self.hasher().hash("c"), scopes: [.packageRead], expiresAt: nil))
 
             let list = try await store.list(organizationID: acme)
@@ -87,7 +256,7 @@ final class FluentTokenStoreTests: XCTestCase {
         try await withDB { app in
             let acme = try await self.seedOrg(app, slug: "acme")
             let other = try await self.seedOrg(app, slug: "other")
-            let store = FluentTokenStore(database: app.db)
+            let store = FluentTokenStore(database: app.db, identity: .init(organizationID: acme, actorLabel: "issuer", scopes: [.orgAdmin]))
             let summary = try await store.create(NewTokenRecord(organizationID: acme, name: "ci",
                 tokenHash: try Self.hasher().hash("a"), scopes: [.packageRead], expiresAt: nil))
 
@@ -112,7 +281,7 @@ final class FluentTokenStoreTests: XCTestCase {
     func testEndToEndIssueAuthenticateRevoke() async throws {
         try await withDB { app in
             let orgID = try await self.seedOrg(app, slug: "acme")
-            let store = FluentTokenStore(database: app.db)
+            let store = FluentTokenStore(database: app.db, identity: .init(organizationID: orgID, actorLabel: "issuer", scopes: [.orgAdmin]))
             let generated = try Self.hasher().generate()   // (plaintext, hash)
             let summary = try await store.create(NewTokenRecord(organizationID: orgID, name: "ci",
                 tokenHash: generated.hash, scopes: [.packagePublish], expiresAt: nil))

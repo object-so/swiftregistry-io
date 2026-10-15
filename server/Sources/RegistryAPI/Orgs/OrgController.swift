@@ -42,9 +42,6 @@ struct OrgController: RouteCollection {
         }
         let response = Response(status: .created)
         try response.content.encode(OrgResponse(summary))
-        await req.audit(action: "org.created", subject: summary.slug,
-                        organizationID: summary.id, organizationLabel: summary.slug,
-                        actorUserID: actor.userID, actorLabel: actor.email)
         return response
     }
 
@@ -215,10 +212,6 @@ struct OrgController: RouteCollection {
         try response.content.encode(dto)
         // 평문 토큰을 담은 응답은 절대 캐시하지 않는다(TokenController.create와 동일 계약).
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
-        await req.audit(action: "token.issued", subject: summary.id.uuidString,
-                        detail: "scopes=\(summary.scopes.map(\.rawValue).joined(separator: ",")),via=session",
-                        organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
-                        actorUserID: actor.userID, actorLabel: actor.email)
         return response
     }
 
@@ -256,9 +249,6 @@ struct OrgController: RouteCollection {
         } catch let error as TokenStoreError {
             throw RegistryAbort(TokenController.problem(for: error, instance: path))
         }
-        await req.audit(action: "token.revoked", subject: tokenID.uuidString, detail: "via=session",
-                        organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
-                        actorUserID: actor.userID, actorLabel: actor.email)
         return Response(status: .noContent)
     }
 
@@ -279,9 +269,6 @@ struct OrgController: RouteCollection {
             let member = try await store.addMember(org: orgID, caller: actor.userID, targetUserID: body.userID, role: role)
             let response = Response(status: .created)
             try response.content.encode(MemberResponse(member))
-            await req.audit(action: "org.member.added", subject: body.userID.uuidString, detail: "role=\(role.rawValue)",
-                            organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
-                            actorUserID: actor.userID, actorLabel: actor.email)
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -298,9 +285,6 @@ struct OrgController: RouteCollection {
         let userID = try Self.uuidParam(req, "userId")
         do {
             try await store.removeMember(org: orgID, caller: actor.userID, targetUserID: userID)
-            await req.audit(action: "org.member.removed", subject: userID.uuidString,
-                            organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
-                            actorUserID: actor.userID, actorLabel: actor.email)
             return Response(status: .noContent)
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -322,15 +306,9 @@ struct OrgController: RouteCollection {
         let role = try Self.parseRole(body.role, allowOwner: true, path: path)
 
         do {
-            let (member, changed) = try await store.changeRole(org: orgID, caller: actor.userID, targetUserID: userID, newRole: role)
+            let (member, _) = try await store.changeRole(org: orgID, caller: actor.userID, targetUserID: userID, newRole: role)
             let response = Response(status: .ok)
             try response.content.encode(MemberResponse(member))
-            // 실제 역할 전이가 있을 때만 감사한다 — 멱등 재시도/중복 제출(같은 역할 PATCH)이 가짜 변경 이력을 남기지 않도록.
-            if changed {
-                await req.audit(action: "org.member.role_changed", subject: userID.uuidString, detail: "role=\(role.rawValue)",
-                                organizationID: orgID, organizationLabel: Self.orgLabel(actor, orgID),
-                                actorUserID: actor.userID, actorLabel: actor.email)
-            }
             return response
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))

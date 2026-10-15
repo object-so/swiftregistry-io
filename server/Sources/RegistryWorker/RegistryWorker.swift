@@ -9,6 +9,7 @@ import RegistryCore
 struct RegistryWorkerMain {
     static func main() async throws {
         let env = try makeEnvironment(commandName: "registry-worker")
+        try await RegistryLogging.bootstrap(environment: env)
         let app = try await Application.make(env)
         app.logger.notice("RegistryWorker started (stub) — version \(SwiftRegistry.version)")
         // 컨테이너가 중지(SIGTERM/SIGKILL)될 때까지 살아 있는 상태를 유지한다.

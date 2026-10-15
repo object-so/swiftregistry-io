@@ -24,6 +24,6 @@ extension Request {
 /// 세션 스토어를 구성한다(`req.sessionStore` 팩토리 등록) — 운영은 요청 DB에 바인딩된 ``FluentSessionStore``.
 func configureSessionStore(_ app: Application) {
     app.sessionStoreFactory = { request in
-        FluentSessionStore(database: request.db)
+        FluentSessionStore(database: request.db, clientIP: AuthGuard.clientIP(request))
     }
 }
