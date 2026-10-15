@@ -22,7 +22,9 @@ struct LoginController: RouteCollection {
             throw Self.unauthorized(path)
         }
         do {
-            _ = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(req))
+            if try req.rateLimitedIdentity(for: token) == nil {
+                _ = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(req))
+            }
         } catch is AuthError {
             throw Self.unauthorized(path)
         }
