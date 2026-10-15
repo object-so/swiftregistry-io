@@ -9,7 +9,7 @@ import XCTVapor
 final class ArtifactStorageClaimDBTests: XCTestCase {
     private static let key = "acme/tool/1.0.0/source-archive-\(String(repeating: "a", count: 64)).zip"
 
-    private func withDB(_ body: (Application, RegistryCore.Package) async throws -> Void) async throws {
+    static func withDB(_ body: (Application, RegistryCore.Package) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"], !url.isEmpty else {
             throw XCTSkip("Postgres 통합 테스트 환경 미설정 — 건너뜀.")
@@ -40,7 +40,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
     }
 
     func testConcurrentPublishersHaveOneOwnerAndExcludeCollector() async throws {
-        try await withDB { app, _ in
+        try await Self.withDB { app, _ in
             let claims = try ArtifactStorageClaims(database: app.db)
             async let first = claims.beginPublishing(storageKey: Self.key)
             async let second = claims.beginPublishing(storageKey: Self.key)
@@ -56,7 +56,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
     }
 
     func testExpiredPublisherIsFencedAndCannotReleaseSuccessor() async throws {
-        try await withDB { app, _ in
+        try await Self.withDB { app, _ in
             let claims = try ArtifactStorageClaims(database: app.db)
             let firstValue = try await claims.beginPublishing(storageKey: Self.key)
             let first = try XCTUnwrap(firstValue)
@@ -79,7 +79,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
     }
 
     func testDeletingClaimNeverExpiresAndPublishingCleanupCannotReleaseIt() async throws {
-        try await withDB { app, _ in
+        try await Self.withDB { app, _ in
             let claims = try ArtifactStorageClaims(database: app.db)
             let value = try await claims.beginDeleting(storageKey: Self.key)
             let deletion = try XCTUnwrap(value)
@@ -97,8 +97,30 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
         }
     }
 
+    func testUnsentDeletionCleanupPreservesPublisherAndSuccessorClaims() async throws {
+        try await Self.withDB { app, _ in
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let publishing = try await claims.beginPublishing(storageKey: Self.key)
+            try await claims.abandonDeletingBeforeRequest(try XCTUnwrap(publishing))
+            let blocked = try await claims.beginPublishing(storageKey: Self.key)
+            XCTAssertNil(blocked, "Deleting cleanup must not remove a publishing claim")
+            try await claims.releasePublishing(try XCTUnwrap(publishing))
+            let first = try await claims.beginDeleting(storageKey: Self.key)
+            try await claims.abandonDeletingBeforeRequest(try XCTUnwrap(first))
+            let successor = try await claims.beginDeleting(storageKey: Self.key)
+            XCTAssertNotNil(successor)
+            try await claims.abandonDeletingBeforeRequest(try XCTUnwrap(first))
+            let stillBlocked = try await claims.beginPublishing(storageKey: Self.key)
+            XCTAssertNil(stillBlocked, "Old cleanup must not remove its successor")
+            try await claims.abandonDeletingBeforeRequest(try XCTUnwrap(successor))
+            let next = try await claims.beginPublishing(storageKey: Self.key)
+            XCTAssertNotNil(next)
+            try await claims.releasePublishing(try XCTUnwrap(next))
+        }
+    }
+
     func testReferencedObjectIsNotClaimedAndPersistenceRollbackKeepsLease() async throws {
-        try await withDB { app, package in
+        try await Self.withDB { app, package in
             let claims = try ArtifactStorageClaims(database: app.db)
             let value = try await claims.beginPublishing(storageKey: Self.key)
             let publication = try XCTUnwrap(value)
@@ -122,7 +144,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
     }
 
     func testNonCanonicalKeysAreRejectedBeforeClaiming() async throws {
-        try await withDB { app, _ in
+        try await Self.withDB { app, _ in
             let claims = try ArtifactStorageClaims(database: app.db)
             for key in ["../source-archive.zip", "acme/tool/1.0.0/source-archive-aaaa.zip"] {
                 do { _ = try await claims.beginPublishing(storageKey: key); XCTFail("Expected invalid key") }
@@ -134,7 +156,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
     }
 
     func testMigrationCanResumePartialDDLAndRepeatedRevert() async throws {
-        try await withDB { app, _ in
+        try await Self.withDB { app, _ in
             let migration = CreateArtifactStorageClaims()
             let sql = try XCTUnwrap(app.db as? any SQLDatabase)
             let claims = try ArtifactStorageClaims(database: app.db)
@@ -157,7 +179,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
     }
 
     func testCollectorFencesExpiredPublisherAndDoesNotAdmitNestedTransactions() async throws {
-        try await withDB { app, _ in
+        try await Self.withDB { app, _ in
             let claims = try ArtifactStorageClaims(database: app.db)
             let value = try await claims.beginPublishing(storageKey: Self.key)
             let publication = try XCTUnwrap(value)
@@ -179,7 +201,7 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
     }
 
     func testCollectorWaitsForPersistenceThenSeesCommittedReference() async throws {
-        try await withDB { app, package in
+        try await Self.withDB { app, package in
             let claims = try ArtifactStorageClaims(database: app.db)
             let value = try await claims.beginPublishing(storageKey: Self.key)
             let publication = try XCTUnwrap(value)

@@ -31,6 +31,15 @@ final class S3ArtifactDeletionClient: Sendable {
         _ = try await s3.deleteObject(.init(bucket: bucket, key: storageKey))
     }
 
+    func list(continuationToken: String?) async throws -> S3.ListObjectsV2Output {
+        try await s3.listObjectsV2(.init(bucket: bucket, continuationToken: continuationToken))
+    }
+
+    func head(storageKey: String) async throws -> S3.HeadObjectOutput {
+        guard SourceArchiveStorageKey.isCanonical(storageKey) else { throw ArtifactStorageClaims.ClaimError.invalidKey }
+        return try await s3.headObject(.init(bucket: bucket, key: storageKey))
+    }
+
     func shutdown() async throws {
         do { try await client.shutdown() }
         catch { try? await http.shutdown(); throw error }

@@ -89,6 +89,11 @@ public struct ArtifactStorageClaims: Sendable {
         try await Self.remove(claim, phase: "deleting", on: database)
     }
 
+    /// Only before any DELETE can have started; never use to recover an ambiguous storage request.
+    public func abandonDeletingBeforeRequest(_ claim: Claim) async throws {
+        try await Self.remove(claim, phase: "deleting", on: database)
+    }
+
     private static func sql(_ database: any Database) throws -> any SQLDatabase {
         guard let sql = database as? any SQLDatabase else { throw ClaimError.unsupportedDatabase }
         return sql
