@@ -7,7 +7,9 @@ import Darwin
 
 /// netrc의 한 `machine` 항목(login/password). SwiftPM 레지스트리 인증(netrc)과 호환된다. `default`(이름 없는
 /// fallback) 블록도 이 타입으로 표현하며(`isDefault == true`, `machine`은 빈 문자열) 라운드트립에서 보존한다.
-public struct NetrcMachine: Equatable, Sendable {
+public struct NetrcMachine: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String { "NetrcMachine([REDACTED])" }
+    public var debugDescription: String { description }
     public let machine: String
     public let login: String
     public let password: String
