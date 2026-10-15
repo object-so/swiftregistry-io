@@ -23,6 +23,11 @@ final class OrgRouteTests: XCTestCase {
         func create(_ record: NewSessionRecord) async throws -> StoredSession {
             StoredSession(id: UUID(), userID: record.userID, expiresAt: record.expiresAt)
         }
+        func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor {
+            _ = try await create(record)
+            guard let actor = try await resolveActor(tokenHash: record.tokenHash, now: Date()) else { throw SessionStoreError.actorUnavailable }
+            return actor
+        }
         func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor? { actor }
         func revoke(tokenHash: String) async throws {}
     }
