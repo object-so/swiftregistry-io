@@ -21,7 +21,7 @@ final class JFrogProxyConfigurationTests: XCTestCase {
     }
 
     func testMalformedProxyNeverFallsBackToDirect() {
-        for value in ["https://proxy.internal", "http://", "http://proxy.internal/path", "http://proxy.internal?key=x", "http://proxy.internal#fragment", "http://proxy.internal:0", "http://proxy.internal:65536", "http://proxy.internal:999999999999999999999999", " http://proxy.internal", "http://proxy.internal\n"] {
+        for value in ["https://proxy.internal", "http://", "http://proxy.internal/path", "http://proxy.internal?key=x", "http://proxy.internal#fragment", "http://proxy.internal:", "http://proxy.internal:/", "http://fixture:fixture@proxy.internal:", "http://[::1]:", "http://[::1]:/", "http://proxy.internal:0", "http://proxy.internal:65536", "http://proxy.internal:999999999999999999999999", " http://proxy.internal", "http://proxy.internal\n"] {
             XCTAssertThrowsError(try JFrogConnectionProbe.connectionConfiguration(host: "fixture.example", address: "8.8.8.8", proxyURL: value), value)
         }
     }

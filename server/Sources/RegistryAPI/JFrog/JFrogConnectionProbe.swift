@@ -106,12 +106,14 @@ struct JFrogConnectionProbe: JFrogConnectionProbing {
         config.timeout = .init(connect: .seconds(5), read: .seconds(5))
         config.dnsOverride = [host: address]
         if let proxyURL, !proxyURL.isEmpty {
+            // URLComponents treats an empty port as absent; check both allowed path endings in the original URL.
             guard proxyURL.utf8.count <= 2048, proxyURL.utf8.allSatisfy({ $0 >= 33 && $0 < 127 }),
                   let components = URLComponents(string: proxyURL), components.scheme?.lowercased() == "http",
                   let proxyHost = components.host, !proxyHost.isEmpty,
                   proxyHost.utf8.allSatisfy({ $0 >= 33 && $0 < 127 }),
                   components.path.isEmpty || components.path == "/", components.query == nil, components.fragment == nil,
                   components.rangeOfPort == nil || components.port != nil,
+                  !proxyURL.hasSuffix(":"), !proxyURL.hasSuffix(":/"),
                   (1 ... 65535).contains(components.port ?? 80)
             else { throw HTTPClientError.invalidURL }
             let authorization = components.user.map { HTTPClient.Authorization.basic(username: $0, password: components.password ?? "") }
