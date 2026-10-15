@@ -42,6 +42,67 @@ final class MirrorStoreDBTests: XCTestCase {
         return orgID
     }
 
+    private enum AuditInsertFailure: Error, Equatable { case injected }
+
+    private struct RejectAuditInsert: AsyncModelMiddleware {
+        func create(model: AuditEvent, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: db)
+            throw AuditInsertFailure.injected
+        }
+    }
+
+    func testConfigurationChangesPersistRequiredAuditEvents() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "o@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentMirrorStore(database: app.db, clientIP: "203.0.113.9")
+            let mirror = try await store.createMirror(org: org, caller: owner, name: "up", kind: .registry, upstreamURL: "https://mirror.example.com")
+            _ = try await store.updateMirror(org: org, caller: owner, mirrorID: mirror.id, upstreamURL: "https://changed.example.com")
+            try await store.deleteMirror(org: org, caller: owner, mirrorID: mirror.id)
+            let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertEqual(events.map(\.action), ["mirror.created", "mirror.updated", "mirror.deleted"])
+            XCTAssertEqual(events.map(\.subject), ["up", "up", mirror.id.uuidString])
+            XCTAssertEqual(events.map(\.detail), ["kind=registry", nil, nil])
+            for event in events {
+                XCTAssertEqual(event.$organization.id, org)
+                XCTAssertEqual(event.organizationLabel, "acme")
+                XCTAssertEqual(event.$actor.id, owner)
+                XCTAssertEqual(event.actorLabel, "o@example.com")
+                XCTAssertNotNil(event.createdAt)
+                XCTAssertEqual(event.ip, "203.0.113.9")
+            }
+        }
+    }
+
+    func testConfigurationChangesRollBackWhenAuditInsertFails() async throws {
+        for operation in ["create", "update", "delete"] {
+            try await withDB { app in
+                let owner = try await self.seedUser(app, "o@example.com")
+                let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+                var id: UUID?
+                if operation != "create" {
+                    id = try await FluentMirrorStore(database: app.db).createMirror(org: org, caller: owner, name: "up", kind: .registry, upstreamURL: "https://mirror.example.com").id
+                }
+                let before = try await FluentMirrorStore(database: app.db).listMirrors(org: org, caller: owner)
+                let beforeEvents = try await AuditEvent.query(on: app.db).all().map { try $0.requireID() }
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
+                let store = FluentMirrorStore(database: app.db)
+                do {
+                    switch operation {
+                    case "create": _ = try await store.createMirror(org: org, caller: owner, name: "up", kind: .registry, upstreamURL: "https://mirror.example.com")
+                    case "update": _ = try await store.updateMirror(org: org, caller: owner, mirrorID: XCTUnwrap(id), upstreamURL: "https://changed.example.com")
+                    default: try await store.deleteMirror(org: org, caller: owner, mirrorID: XCTUnwrap(id))
+                    }
+                    XCTFail("Mirror configuration mutation must fail when audit insert fails: \(operation)")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let after = try await store.listMirrors(org: org, caller: owner)
+                XCTAssertEqual(after, before)
+                let events = try await AuditEvent.query(on: app.db).all().map { try $0.requireID() }
+                XCTAssertEqual(Set(events), Set(beforeEvents))
+            }
+        }
+    }
+
     func testCreateAndListByOwner() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "o@example.com")

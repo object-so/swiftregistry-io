@@ -1,6 +1,7 @@
 import Fluent
 import FluentPostgresDriver
 import RegistryTestSupport
+import SQLKit
 import XCTVapor
 @testable import RegistryAPI
 @testable import RegistryCore
@@ -50,7 +51,9 @@ final class ReleaseSignatureDBTests: XCTestCase {
             let request = try self.input(org: org, user: user, chain: chain)
             let material = try await store.signingMaterial(request.coordinates, identity: request.identity)
             XCTAssertEqual(material.trustRoots, [chain.root])
+            let started = Date()
             try await store.publish(request)
+            let finished = Date()
             let records = try await ReleaseSignatureRecord.query(on: app.db).all()
             let record = try XCTUnwrap(records.first)
             let releaseCount = try await Release.query(on: app.db).count()
@@ -65,9 +68,19 @@ final class ReleaseSignatureDBTests: XCTestCase {
             let archive = try await query.sourceArchive(scope: "acme", name: "tool", version: "1.0.0", authorization: .anonymous)
             XCTAssertEqual(detail.resources.first?.signing, record.signing)
             XCTAssertEqual(archive.signing, record.signing)
-            let audit = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish").first()
-            XCTAssertEqual(audit?.subject, "acme/tool@1.0.0")
-            XCTAssertTrue(audit?.detail?.contains(chain.signer.fingerprint) == true)
+            let audits = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(audits.count, 1)
+            let audit = try XCTUnwrap(audits.first)
+            XCTAssertEqual(audit.action, "package.publish")
+            XCTAssertEqual(audit.subject, "acme/tool@1.0.0")
+            XCTAssertEqual(audit.detail, "signature=cms-1.0.0;signer=\(chain.signer.fingerprint)")
+            XCTAssertEqual(audit.$actor.id, user)
+            XCTAssertEqual(audit.actorLabel, "ci")
+            XCTAssertEqual(audit.$organization.id, org)
+            XCTAssertEqual(audit.organizationLabel, "signature-test")
+            let createdAt = try XCTUnwrap(audit.createdAt)
+            XCTAssertGreaterThanOrEqual(createdAt, started)
+            XCTAssertLessThanOrEqual(createdAt, finished)
             record.signerSubject = "변경 시도"
             await XCTAssertThrowsErrorAsync(try await record.update(on: app.db)) { error in
                 XCTAssertEqual(error as? ModelImmutabilityError, .updateNotAllowed(ReleaseSignatureRecord.schema))
@@ -77,6 +90,34 @@ final class ReleaseSignatureDBTests: XCTestCase {
             }
             let duplicate = ReleaseSignatureRecord(releaseID: record.$release.id, format: "cms-1.0.0", archiveSignature: record.archiveSignature, metadataSignature: nil, signer: chain.signer)
             await XCTAssertThrowsErrorAsync(try await duplicate.create(on: app.db))
+        }
+    }
+
+    func testAuditInsertFailureRollsBackEntireSignedPublishGraph() async throws {
+        try await withDB { app, store, org, user in
+            let chain = try PackageSignatureTestCertificates()
+            try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_publish_audit_fixture CHECK (action <> 'package.publish')").run()
+            await XCTAssertThrowsErrorAsync(try await store.publish(self.input(org: org, user: user, chain: chain))) { error in
+                XCTAssertTrue(String(reflecting: error).contains("23514"), "Actual PostgreSQL CHECK rejection must reach the caller")
+            }
+            let scopes = try await PackageScope.query(on: app.db).count()
+            let packages = try await Package.query(on: app.db).count()
+            let releases = try await Release.query(on: app.db).count()
+            let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
+            let artifacts = try await Artifact.query(on: app.db).count()
+            let manifests = try await ManifestDocument.query(on: app.db).count()
+            let audits = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(scopes, 0)
+            XCTAssertEqual(packages, 0)
+            XCTAssertEqual(releases, 0)
+            XCTAssertEqual(signatures, 0)
+            XCTAssertEqual(artifacts, 0)
+            XCTAssertEqual(manifests, 0)
+            XCTAssertEqual(audits, 0)
+            let roots = try await SigningTrustRootRecord.query(on: app.db).count()
+            XCTAssertEqual(roots, 1, "Pre-existing signing configuration must survive publish rollback")
         }
     }
 
@@ -98,24 +139,26 @@ final class ReleaseSignatureDBTests: XCTestCase {
 
     /// 서명을 검증한 뒤 저장하기 전에 정책이 바뀌면(신뢰 루트 삭제, 키 폐기) 저장하지 않는다.
     func testPolicyChangeBetweenVerificationAndCommitIsRejected() async throws {
-        try await withDB { app, store, org, user in
-            let chain = try PackageSignatureTestCertificates(intermediate: true)
-            let request = try self.input(org: org, user: user, chain: chain)
-            // (1) 검증에 쓴 신뢰 루트가 지금은 없다.
-            await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
-                XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
+        for status in [SigningCertificateStatus.revoked, .blocked] {
+            try await withDB { app, store, org, user in
+                let chain = try PackageSignatureTestCertificates(intermediate: true)
+                let request = try self.input(org: org, user: user, chain: chain)
+                // (1) 검증에 쓴 신뢰 루트가 지금은 없다.
+                await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
+                    XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
+                }
+                // (2) 신뢰 루트는 그대로지만 서명자의 키가 폐기·차단됐다.
+                try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
+                let rejected = try SigningCertificate(certificate: chain.signer.certificate, kind: .publisherSignature) { _ in status }
+                try await SigningCertificateRecord(organizationID: org, signer: rejected, pem: "").create(on: app.db)
+                await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
+                    XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
+                }
+                let releases = try await Release.query(on: app.db).count()
+                let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
+                XCTAssertEqual(releases, 0)
+                XCTAssertEqual(signatures, 0)
             }
-            // (2) 신뢰 루트는 그대로지만 서명자의 키가 폐기됐다.
-            try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
-            let revoked = try SigningCertificate(certificate: chain.signer.certificate, kind: .publisherSignature) { _ in .revoked }
-            try await SigningCertificateRecord(organizationID: org, signer: revoked, pem: "").create(on: app.db)
-            await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
-                XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
-            }
-            let releases = try await Release.query(on: app.db).count()
-            let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
-            XCTAssertEqual(releases, 0)
-            XCTAssertEqual(signatures, 0)
         }
     }
 }

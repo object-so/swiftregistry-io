@@ -8,6 +8,12 @@ import SQLKit
 /// 재집계해 마지막 owner 제거/강등을 직렬화·차단한다(동시 강등 경합 안전).
 struct FluentOrgStore: OrgManaging {
     let database: any Database
+    let clientIP: String?
+
+    init(database: any Database, clientIP: String? = nil) {
+        self.database = database
+        self.clientIP = clientIP
+    }
 
     func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary {
         let organization: Organization
@@ -48,6 +54,7 @@ struct FluentOrgStore: OrgManaging {
                 }
                 claimedScope = scopeValueToClaim
             }
+            try await recordAudit(on: tx, org: orgID, caller: ownerUserID, subject: organization.slug, action: "org.created")
             return OrgSummary(id: orgID, name: organization.name, slug: organization.slug,
                               role: .owner, claimedScope: claimedScope, createdAt: organization.createdAt)
         }
@@ -78,6 +85,8 @@ struct FluentOrgStore: OrgManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw OrgStoreError.alreadyMember }
                 throw error
             }
+            try await recordAudit(on: tx, org: org, caller: caller, subject: targetUserID.uuidString,
+                                            action: "org.member.added", detail: "role=\(role.rawValue)")
             return MemberSummary(userID: targetUserID, organizationID: org, role: role, createdAt: membership.createdAt)
         }
     }
@@ -90,6 +99,8 @@ struct FluentOrgStore: OrgManaging {
             }
             if target.role == .owner && ownerCount <= 1 { throw OrgStoreError.lastOwner }
             try await target.delete(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, subject: targetUserID.uuidString,
+                                            action: "org.member.removed")
         }
     }
 
@@ -102,11 +113,13 @@ struct FluentOrgStore: OrgManaging {
             // 마지막 owner를 owner가 아닌 역할로 강등하면 거부.
             if target.role == .owner && newRole != .owner && ownerCount <= 1 { throw OrgStoreError.lastOwner }
             if target.role == newRole {
-                // 같은 역할 — 멱등 no-op(쓰기 없음). changed=false로 호출부가 감사를 건너뛰게 한다.
+                // 같은 역할 — 멱등 no-op이며 감사 이벤트도 추가하지 않는다.
                 return (MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt), false)
             }
             target.role = newRole
             try await target.update(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, subject: targetUserID.uuidString,
+                                            action: "org.member.role_changed", detail: "role=\(newRole.rawValue)")
             return (MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt), true)
         }
     }
@@ -190,6 +203,8 @@ struct FluentOrgStore: OrgManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
                 throw error
             }
+            try await recordAudit(on: tx, org: org, caller: caller, subject: token.requireID().uuidString,
+                                  action: "token.issued", detail: "scopes=\(token.scopes.map(\.rawValue).joined(separator: ",")),via=session")
             return TokenSummary(id: try token.requireID(), name: token.name, scopes: token.scopes,
                                 lastUsedAt: nil, lastUsedIP: nil, expiresAt: token.expiresAt,
                                 revokedAt: nil, createdAt: token.createdAt)
@@ -220,15 +235,14 @@ struct FluentOrgStore: OrgManaging {
         try await database.transaction { tx in
             // createTokenAsOwner와 동일하게 owner 집합을 FOR UPDATE로 잠근 채 폐기까지 마친다(TOCTOU 차단).
             _ = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
-            guard let token = try await Token.query(on: tx)
-                .filter(\.$id == tokenID)
-                .filter(\.$organization.$id == org)
-                .first()
+            guard let token = try await FluentTokenStore.lockedToken(id: tokenID, organizationID: org, on: tx)
             else { throw TokenStoreError.notFound }
             // 멱등: 이미 폐기됐으면 그대로 성공(timestamp 보존) — FluentTokenStore.revoke와 동일 계약.
             guard token.revokedAt == nil else { return }
             token.revokedAt = Date()
             try await token.update(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, subject: tokenID.uuidString,
+                                  action: "token.revoked", detail: "via=session")
         }
     }
 
@@ -263,6 +277,18 @@ struct FluentOrgStore: OrgManaging {
         let owners = Set(rows.map(\.user_id))
         guard owners.contains(caller) else { throw OrgStoreError.notFound }
         return owners.count
+    }
+
+    private func recordAudit(on tx: any Database, org: UUID, caller: UUID, subject: String,
+                                       action: String, detail: String? = nil) async throws {
+        guard let organization = try await Organization.find(org, on: tx),
+              let actor = try await User.find(caller, on: tx) else { throw OrgStoreError.notFound }
+        let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
+                                   actorID: caller, actorLabel: actor.email,
+                                   action: action, subject: subject, detail: detail)
+        event.ip = clientIP
+        // Failure must escape the permission transaction; best-effort recording would lose the event.
+        try await event.create(on: tx)
     }
 
     private static func targetMembership(_ tx: any Database, org: UUID, userID: UUID) async throws -> Membership? {
