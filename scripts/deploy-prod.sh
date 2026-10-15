@@ -12,6 +12,7 @@
 # 이 스크립트는 `env -i`로 환경을 비운 뒤 프로덕션 파일만 로드해 그 경로를 원천 차단한다.
 #
 # 사용 (환경 파일이 ~/.config/swiftregistry/prod.env 인 권장 구성 — **sudo 없이**):
+#   ./scripts/deploy-prod.sh deploy v0.13.0  # CI 확인·기동·스모크·복구를 같은 잠금에서 수행
 #   ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
 #   ./scripts/deploy-prod.sh up --no-build
 #   ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
@@ -373,11 +374,134 @@ run_compose() {
 		' sh "$@"
 }
 
+deploy_lock_matches() {
+	[ "$(docker inspect --format '{{.Id}} {{.State.Running}}' "$DEPLOY_LOCK" 2>/dev/null || true)" = "$DEPLOY_LOCK_ID true" ]
+}
+
+write_deployed_paths() {
+	_deployed_tmp="$(mktemp "$SECRETS_DIR/.deployed.XXXXXX")" || return 1
+	if ! printf '%s\n' "$1" > "$_deployed_tmp" || ! mv -f "$_deployed_tmp" "$SECRETS_DIR/.deployed"; then
+		rm -f "$_deployed_tmp"
+		return 1
+	fi
+}
+
+# The checkpoint contains a commit and seven immutable secret paths, never secret values.
+deploy_begin() {
+	_deploy_dirty="$(git -C "$REPO_ROOT" status --porcelain=v1 --untracked-files=all)" || die "작업 트리 상태를 조회할 수 없다"
+	[ -z "$_deploy_dirty" ] || die "작업 트리에 변경이 있어 배포하지 않는다"
+	_deploy_record="$SECRETS_DIR/.deployment"
+	if [ -e "$SECRETS_DIR/.deployed" ] || [ -L "$SECRETS_DIR/.deployed" ]; then
+		[ -f "$SECRETS_DIR/.deployed" ] && [ ! -L "$SECRETS_DIR/.deployed" ] || die "시크릿 조합 기록이 일반 파일이 아니다"
+	fi
+	[ -f "$_deploy_record" ] && [ ! -L "$_deploy_record" ] || die "검증된 이전 배포 기록이 없다 — HEAD를 복구 지점으로 추정하지 않는다"
+	_deploy_mode="$(stat -c '%a' "$_deploy_record" 2>/dev/null || stat -f '%Lp' "$_deploy_record")" || die "배포 기록 권한을 확인할 수 없다"
+	case "$_deploy_mode" in 600 | 400) ;; *) die "배포 기록은 0600 또는 0400이어야 한다" ;; esac
+	_deploy_owner="$(stat -c '%u' "$_deploy_record" 2>/dev/null || stat -f '%u' "$_deploy_record")" || die "배포 기록 소유자를 확인할 수 없다"
+	case "$_deploy_owner" in 0 | "$me_uid") ;; *) die "배포 기록 소유자가 올바르지 않다" ;; esac
+	[ "$(wc -l < "$_deploy_record" | tr -d ' ')" = 8 ] || die "이전 배포 기록 형식이 잘못됐다"
+	_deploy_previous="$(head -n 1 "$_deploy_record")"
+	case "$_deploy_previous" in *[!0-9a-f]* | '') die "이전 배포 커밋이 잘못됐다" ;; esac
+	[ "${#_deploy_previous}" = 40 ] || die "이전 배포 커밋 길이가 잘못됐다"
+	git -C "$REPO_ROOT" cat-file -e "$_deploy_previous^{commit}" || die "이전 배포 커밋을 확인할 수 없다"
+	_deploy_previous_paths="$(tail -n +2 "$_deploy_record")"
+	_deploy_i=2
+	for _deploy_name in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
+		_deploy_file="$(sed -n "${_deploy_i}p" "$_deploy_record")"
+		_deploy_suffix="${_deploy_file#"$SECRETS_DIR/$_deploy_name."}"
+		[ "$_deploy_file" != "$_deploy_suffix" ] && [ "${#_deploy_suffix}" = 16 ] || die "이전 시크릿 경로가 잘못됐다"
+		case "$_deploy_suffix" in *[!0-9a-f]*) die "이전 시크릿 개정판이 잘못됐다" ;; esac
+		[ -f "$_deploy_file" ] && [ -s "$_deploy_file" ] && [ ! -L "$_deploy_file" ] || die "이전 시크릿 개정판을 복구할 수 없다"
+		_deploy_mode="$(stat -c '%a' "$_deploy_file" 2>/dev/null || stat -f '%Lp' "$_deploy_file")" || die "이전 시크릿 권한을 확인할 수 없다"
+		case "$_deploy_mode" in 400 | 444) ;; *) die "이전 시크릿 개정판은 읽기 전용이어야 한다" ;; esac
+		_deploy_owner="$(stat -c '%u' "$_deploy_file" 2>/dev/null || stat -f '%u' "$_deploy_file")" || die "이전 시크릿 소유자를 확인할 수 없다"
+		case "$_deploy_owner" in 0 | "$me_uid") ;; *) die "이전 시크릿 소유자가 올바르지 않다" ;; esac
+		_deploy_i=$((_deploy_i + 1))
+	done
+	git -C "$REPO_ROOT" fetch origin --tags || die "배포 대상 ref를 갱신할 수 없다"
+	if [ "$_deploy_target" = origin/main ]; then
+		_deploy_ref=refs/remotes/origin/main
+	else
+		_deploy_ref="refs/tags/$_deploy_target"
+		git check-ref-format "$_deploy_ref" || die "올바른 배포 태그가 아니다"
+	fi
+	_deploy_commit="$(git -C "$REPO_ROOT" rev-parse --verify "$_deploy_ref^{commit}")" || die "배포 대상 커밋을 확인할 수 없다"
+	case "$_deploy_commit" in *[!0-9a-f]* | '') die "배포 대상 커밋이 잘못됐다" ;; esac
+	[ "${#_deploy_commit}" = 40 ] || die "배포 대상 커밋 길이가 잘못됐다"
+	_deploy_run="$(gh api --hostname github.com --paginate "repos/object-so/swiftregistry-io/actions/runs?head_sha=$_deploy_commit&event=push&branch=main&per_page=100" \
+		--jq '.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .path == ".github/workflows/ci.yml") | [.id, .run_attempt, .status, .conclusion, .head_sha] | @tsv' \
+		| LC_ALL=C sort -k1,1nr | awk 'NR == 1 { print }')" || die "main push CI를 조회할 수 없다"
+	read -r _deploy_run_id _deploy_attempt _deploy_run_status _deploy_run_result _deploy_run_sha <<EOF
+$_deploy_run
+EOF
+	case "$_deploy_run_id:$_deploy_attempt" in *[!0-9:]* | : | *:) die "main push CI 실행 식별자가 없다" ;; esac
+	[ "$_deploy_run_sha" = "$_deploy_commit" ] && [ "$_deploy_run_status:$_deploy_run_result" = completed:success ] || die "배포 대상의 main push CI가 성공하지 않았다"
+	_deploy_ci="$(gh api --hostname github.com --paginate "repos/object-so/swiftregistry-io/actions/runs/$_deploy_run_id/attempts/$_deploy_attempt/jobs?per_page=100" \
+		--jq '.jobs[] | select(.name == "ci-success") | [.id, .status, .conclusion] | @tsv' \
+		| LC_ALL=C sort -k1,1nr | awk 'NR == 1 { print $2 " " $3 }')" || die "배포 대상 CI 체크를 조회할 수 없다"
+	[ "$_deploy_ci" = 'completed success' ] || die "배포 대상의 ci-success가 성공하지 않았다"
+	_deploy_checkpoint_id=""
+	trap 'deploy_finish "$?"' EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM HUP
+	git -C "$REPO_ROOT" checkout --detach "$_deploy_commit" || die "배포 대상 체크아웃 실패"
+	[ "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$_deploy_commit" ] || die "체크아웃이 배포 대상과 다르다"
+}
+
+deploy_finish() {
+	_deploy_status="$1"
+	trap - EXIT INT TERM HUP
+	# The renamed checkpoint inode is the commit point, even if a signal interrupted mv's return.
+	_deploy_committed=false
+	if [ -n "$_deploy_checkpoint_id" ] && [ "$(stat -c '%d:%i' "$_deploy_record" 2>/dev/null || stat -f '%d:%i' "$_deploy_record" 2>/dev/null || true)" = "$_deploy_checkpoint_id" ]; then
+		_deploy_committed=true
+	fi
+	if ! "$_deploy_committed"; then
+		_deploy_status=1
+		# Never restore a stack after ownership of its lock has been lost.
+		if deploy_lock_matches; then
+			log "배포 실패 — 기록된 이전 커밋과 시크릿으로 복구한다"
+			if git -C "$REPO_ROOT" checkout --detach "$_deploy_previous" \
+				&& deploy_lock_matches \
+				&& [ "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$_deploy_previous" ]; then
+				_deploy_i=1
+				for _deploy_var in SECRET_FILE_POSTGRES_PASSWORD SECRET_FILE_MINIO_ROOT_USER SECRET_FILE_MINIO_ROOT_PASSWORD SECRET_FILE_S3_ACCESS_KEY_ID SECRET_FILE_S3_SECRET_ACCESS_KEY SECRET_FILE_TOKEN_HASH_PEPPER SECRET_FILE_DATABASE_URL; do
+					printf -v "$_deploy_var" '%s' "$(printf '%s\n' "$_deploy_previous_paths" | sed -n "${_deploy_i}p")"
+					_deploy_i=$((_deploy_i + 1))
+				done
+				if deploy_lock_matches && run_compose up -d --wait --build \
+					&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
+					&& deploy_lock_matches && "$REPO_ROOT/scripts/deploy-prod.sh" smoke \
+					&& deploy_lock_matches && write_deployed_paths "$_deploy_previous_paths"; then
+					log "이전 배포 복구 스모크 통과"
+				else
+					printf '%s\n' 'ERROR: 이전 배포 복구 검증 실패 — 수동 복구가 필요하다' >&2
+				fi
+			else
+				printf '%s\n' 'ERROR: 이전 커밋 체크아웃 실패 — 스택을 재기동하지 않았다' >&2
+			fi
+		else
+			printf '%s\n' 'ERROR: 배포 잠금을 잃어 자동 복구하지 않았다' >&2
+		fi
+	fi
+	if [ -n "${_deploy_tmp:-}" ]; then rm -f "$_deploy_tmp"; fi
+	if ! docker rm -f "$DEPLOY_LOCK_ID" >/dev/null 2>&1; then
+		printf '%s\n' 'ERROR: 배포 잠금 해제 실패 — 배포 기록을 유지하고 잠금 상태를 수동 확인해야 한다' >&2
+		_deploy_status=1
+	fi
+	exit "$_deploy_status"
+}
+
 case "$cmd" in
-	up)
+	up | deploy)
 		# 🔴 **기본이 재빌드다.** 이미지가 이미 있으면 compose 의 `up` 은 소스가 바뀌어도 그대로
 		# 재사용한다 — pull 후 배포했는데 **성공 로그를 내면서 이전 릴리스를 계속 서빙**하는,
 		# 가장 알아채기 어려운 종류의 실패다. 명시적으로 건너뛰려면 `--no-build` 를 준다.
+		if [ "$cmd" = deploy ]; then
+			[ "$#" = 1 ] || die "사용법: $0 deploy <origin/main|tag>"
+			_deploy_target="$1"
+			shift
+		fi
 		build_flag="--build"
 		rest=""
 		for a in "$@"; do
@@ -468,10 +592,6 @@ case "$cmd" in
 		fi
 		log "Docker 데몬 일치 확인: $guard_endpoint (ID 대조 완료)"
 
-		log "Caddyfile 사전 검증"
-		run_compose run --rm --no-deps caddy \
-			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
-			|| die "Caddyfile 검증 실패 — 스택을 건드리지 않고 중단했다. 위 에러와 $PROD_ENV_FILE 의 Caddy 관련 값(ACME_CA 를 빈 값으로 두지 않았는지)을 확인할 것"
 
 		# 🔴 **시크릿 파일을 기동 전에 갱신한다**(#320). 장기 실행 컨테이너는 environment 가 아니라
 		# 이 파일들에서 시크릿을 읽는다. 환경 파일의 값을 바꿨으면 여기서 파일이 따라 바뀐다.
@@ -535,9 +655,14 @@ case "$cmd" in
 		unset _lock_image
 		# 스택을 건드리기 직전과 정리 직전에 «내 잠금이 아직 살아 있는지» 한 번 더 본다(누가 직접 지운 경우).
 		deploy_lock_held() {
-			[ "$(docker inspect --format '{{.Id}} {{.State.Running}}' "$DEPLOY_LOCK" 2>/dev/null || true)" = "$DEPLOY_LOCK_ID true" ] \
-				|| die "배포 잠금이 사라졌거나 다른 배포의 것으로 바뀌었다. 다른 배포와 겹쳤을 수 있으므로 중단한다 — 상태를 확인하고 다시 실행할 것"
+			deploy_lock_matches || die "배포 잠금이 사라졌거나 다른 배포의 것으로 바뀌었다. 다른 배포와 겹쳤을 수 있으므로 중단한다 — 상태를 확인하고 다시 실행할 것"
 		}
+		if [ "$cmd" = deploy ]; then deploy_begin; fi
+		log "Caddyfile 사전 검증"
+		run_compose run --rm --no-deps caddy \
+			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
+			|| die "Caddyfile 검증 실패 — 스택을 건드리지 않고 중단했다. 위 에러와 $PROD_ENV_FILE 의 Caddy 관련 값(ACME_CA 를 빈 값으로 두지 않았는지)을 확인할 것"
+
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
 			|| die "시크릿 준비 디렉터리를 만들 수 없다: $SECRETS_DIR/.staging"
 		# 🔴 **이 스크립트와 Docker 데몬이 같은 파일 시스템을 보는지 왕복으로 확인한다.** 소켓이 `unix://`
@@ -595,6 +720,9 @@ case "$cmd" in
 		# 개정판이 이미 있어서 통과해 버린다.
 		_now="$(printf '%s\n' "$SECRET_FILE_POSTGRES_PASSWORD" "$SECRET_FILE_MINIO_ROOT_USER" "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
 			"$SECRET_FILE_S3_ACCESS_KEY_ID" "$SECRET_FILE_S3_SECRET_ACCESS_KEY" "$SECRET_FILE_TOKEN_HASH_PEPPER" "$SECRET_FILE_DATABASE_URL")"
+		if [ "$cmd" = deploy ] && [ "$_deploy_commit" != "$_deploy_previous" ] && [ "$_now" != "$_deploy_previous_paths" ]; then
+			die "코드 변경과 시크릿 회전을 한 배포에 섞지 않는다 — 기존 커밋에서 시크릿만 먼저 회전할 것"
+		fi
 		if [ -n "${rest# }" ] && [ "$(cat "$SECRETS_DIR/.deployed" 2>/dev/null || true)" != "$_now" ]; then
 			die "시크릿이 마지막 전체 배포와 다른데 부분 배포를 요청했다(추가 인자:${rest}). 바뀐 값을 만드는 서비스와 쓰는 서비스가 함께 올라가야 하므로, 인자 없이 \`$0 up\` 으로 전체를 배포할 것"
 		fi
@@ -632,6 +760,7 @@ case "$cmd" in
 		# 🔴 실패를 **삼키지 않는다.** reload 가 새 설정을 거부하면 Caddy 는 옛 설정으로 계속
 		# 돌고 `up --wait` 은 그 상태를 healthy 로 관측한다 — `|| log` 로 넘기면 배포가
 		# "성공"으로 보고되면서 실제로는 의도한 설정이 적용되지 않은 채 서비스된다.
+		deploy_lock_held
 		log "Caddy 설정 리로드(bind-mount 변경 반영)"
 		run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 			|| die "caddy reload 실패 — 새 설정이 거부됐고 Caddy 는 이전 설정으로 서비스 중이다. 배포를 성공으로 보고하지 않는다. \`$0 logs caddy\` 로 원인을 확인할 것"
@@ -646,10 +775,22 @@ case "$cmd" in
 		# 그 파일을 지우면 그 컨테이너는 다음 재시작에서 마운트할 원본을 잃는다.
 		# 🔴 **이 스크립트가 만든 이름만 지운다**(`<7개 이름>.<16자 지문>`). `SECRETS_DIR` 을 다른 파일이
 		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
+		if [ "$cmd" = deploy ]; then
+			deploy_lock_held
+			"$REPO_ROOT/scripts/deploy-prod.sh" smoke || die "스모크 실패"
+			deploy_lock_held
+			_deploy_tmp="$(mktemp "$SECRETS_DIR/.deployment.XXXXXX")" || die "배포 기록 임시 파일을 만들 수 없다"
+			chmod 0600 "$_deploy_tmp"
+			printf '%s\n' "$_deploy_commit" "$_now" > "$_deploy_tmp" || die "배포 기록을 쓸 수 없다"
+		fi
 		deploy_lock_held
 		if [ -z "${rest# }" ]; then
 			# 전체 배포가 성공했다 — 이 개정판 조합을 «배포된 것»으로 기록한다(부분 배포 판정의 기준).
-			( umask 077 && printf '%s\n' "$_now" > "$SECRETS_DIR/.deployed" ) || die "배포 기록을 쓸 수 없다: $SECRETS_DIR/.deployed"
+			write_deployed_paths "$_now" || die "시크릿 조합 기록을 쓸 수 없다"
+			if [ "$cmd" = deploy ]; then
+				_deploy_checkpoint_id="$(stat -c '%d:%i' "$_deploy_tmp" 2>/dev/null || stat -f '%d:%i' "$_deploy_tmp")" || die "배포 기록 식별자를 확인할 수 없다"
+				mv -f "$_deploy_tmp" "$_deploy_record" || die "배포 기록을 확정할 수 없다"
+			fi
 			for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
 				for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
 					[ -f "$_f" ] || continue
