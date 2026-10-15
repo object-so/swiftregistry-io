@@ -5,7 +5,7 @@ import RegistryCore
 /// ``AuditLogging``의 운영 구현. ``AuditRecord``를 불변 ``AuditEvent`` 행으로 만들어 append-only로 저장한다.
 /// **best-effort** — 기록 실패는 삼키고(요청 흐름 비파괴) 디버그 로그만 남긴다. FK ID는 대응 라벨이 비어 있으면
 /// 떨궈(라벨로 귀속 보존) AuditEvent의 "FK↔라벨" 불변식 위반을 피한다.
-struct FluentAuditLog: AuditLogging {
+struct FluentAuditLog: RequiredAuditLogging {
     let database: any Database
 
     func record(_ record: AuditRecord) async {
