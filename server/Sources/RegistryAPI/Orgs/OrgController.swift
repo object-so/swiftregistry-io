@@ -42,9 +42,6 @@ struct OrgController: RouteCollection {
         }
         let response = Response(status: .created)
         try response.content.encode(OrgResponse(summary))
-        await req.audit(action: "org.created", subject: summary.slug,
-                        organizationID: summary.id, organizationLabel: summary.slug,
-                        actorUserID: actor.userID, actorLabel: actor.email)
         return response
     }
 
