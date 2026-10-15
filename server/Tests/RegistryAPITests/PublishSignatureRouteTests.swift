@@ -131,6 +131,7 @@ final class PublishSignatureRouteTests: XCTestCase {
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
             do {
+                try await app.autoRevert()
                 try await app.autoMigrate()
                 let org = try Organization(name: "Acme", slug: "acme")
                 org.id = Self.org
@@ -147,6 +148,19 @@ final class PublishSignatureRouteTests: XCTestCase {
                         if let bearer { req.headers.bearerAuthorization = .init(token: bearer) }
                     }) { res async in XCTAssertEqual(res.status, .unauthorized) }
                 }
+                let readOnly = try Token(organizationID: Self.org, name: "read-only", tokenHash: hasher.hash("read-only"), scopes: [.read])
+                try await readOnly.create(on: app.db)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                    req.headers.bearerAuthorization = .init(token: "read-only")
+                }) { res async in
+                    XCTAssertEqual(res.status, .forbidden)
+                    XCTAssertTrue(res.body.string.contains(TokenScope.packagePublish.rawValue))
+                }
+                let readOnlyPuts = await artifacts.putCount
+                let readOnlyPublishes = await store.count
+                XCTAssertEqual(readOnlyPuts, 0)
+                XCTAssertEqual(readOnlyPublishes, 0)
                 try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
                     self.encode(&req, format: "cms-1.0.0", signature: try chain.sign([1, 2, 3]))
                 }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
