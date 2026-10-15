@@ -1,10 +1,10 @@
 import Fluent
 import Foundation
 import Logging
-import RegistryCore
 import SotoS3
 import XCTest
 @testable import RegistryAPI
+@testable import RegistryCore
 
 final class ArtifactGarbageCollectorTests: XCTestCase {
     private static let old = Date(timeIntervalSince1970: 1000)
@@ -250,6 +250,109 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
                 if ownsBucket { try? await cleanupBucket() }
                 try? await client.shutdown(); try? await settings.client.shutdown()
                 throw error
+            }
+        }
+    }
+
+    func testLivePublishAndCollectorFenceBothStorageOrderings() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_S3_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("S3 integration tests are not enabled")
+        }
+        for publisherFirst in [true, false] {
+            try await ArtifactStorageClaimDBTests.withDB { app, _ in
+                let settings = try XCTUnwrap(S3Settings.build())
+                let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["S3_ENDPOINT"])
+                let access = try XCTUnwrap(ProcessInfo.processInfo.environment["S3_ACCESS_KEY_ID"])
+                let secret = try XCTUnwrap(ProcessInfo.processInfo.environment["S3_SECRET_ACCESS_KEY"])
+                let bucket = "gc-race-" + UUID().uuidString.lowercased()
+                let client = S3ArtifactDeletionClient(credentialProvider: .static(accessKeyId: access, secretAccessKey: secret),
+                    region: .init(rawValue: ProcessInfo.processInfo.environment["S3_REGION"] ?? "us-east-1"),
+                    endpoint: endpoint, bucket: bucket, timeout: .seconds(2))
+                let bytes = Array(UUID().uuidString.utf8)
+                let checksum = SourceArchiveChecksum.sha256Hex(bytes)
+                let coordinates = PublishCoordinates(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0"))
+                let key = PublishController.storageKey(coordinates, checksum: checksum)
+                var ownsBucket = false
+                func cleanupBucket() async throws {
+                    _ = try await settings.s3.deleteObject(.init(bucket: bucket, key: key))
+                    _ = try await settings.s3.deleteBucket(.init(bucket: bucket))
+                }
+                do {
+                    _ = try await settings.s3.createBucket(.init(bucket: bucket))
+                    ownsBucket = true
+                    let writer = S3ArtifactStore(s3: settings.s3, bucket: bucket, logger: Logger(label: "test.gc.race"))
+                    let organizationValue = try await Organization.query(on: app.db).first()
+                    let organization = try XCTUnwrap(organizationValue)
+                    let input = PublishInput(coordinates: coordinates,
+                        identity: PublishIdentity(organizationID: try organization.requireID(), actorLabel: "gc-race", scopes: [.write]),
+                        checksum: checksum, byteSize: bytes.count, storageKey: key,
+                        manifests: ExtractedPackage(defaultManifest: ExtractedManifest(filename: "Package.swift",
+                            content: "// swift-tools-version:5.9\nimport PackageDescription\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []))
+                    let store = FluentPublishStore(database: app.db)
+                    let claims = try ArtifactStorageClaims(database: app.db), events = Events()
+                    if publisherFirst {
+                        try await store.publish(input, storingArchive: {
+                            try await writer.put(storageKey: key, bytes: bytes, contentType: "application/zip")
+                            let metadata = try await client.head(storageKey: key)
+                            let cutoff = try XCTUnwrap(metadata.lastModified).addingTimeInterval(1)
+                            // Publish remains in flight after PUT and before its DB persistence transaction.
+                            let sweep = Task {
+                                try await ArtifactGarbageCollector.live(claims: claims, deletionClient: client,
+                                    onDeleted: { events.add("metric") }).sweep(olderThan: cutoff)
+                            }
+                            let deleted = try await sweep.value
+                            XCTAssertEqual(deleted, 0)
+                            _ = try await client.head(storageKey: key)
+                            events.add("upload")
+                        })
+                        XCTAssertEqual(events.all, ["upload"])
+                    } else {
+                        try await writer.put(storageKey: key, bytes: bytes, contentType: "application/zip")
+                        let metadata = try await client.head(storageKey: key)
+                        let cutoff = try XCTUnwrap(metadata.lastModified).addingTimeInterval(1)
+                        let collector = ArtifactGarbageCollector(claims: claims, list: { try await client.list(continuationToken: $0) },
+                            head: { try await client.head(storageKey: $0) }, delete: { candidate in
+                                let publish = Task {
+                                    try await store.publish(input, storingArchive: {
+                                        events.add("blocked-upload")
+                                        try await writer.put(storageKey: key, bytes: bytes, contentType: "application/zip")
+                                    })
+                                }
+                                do { _ = try await publish.value; XCTFail("Deleting claim must reject publish before PUT") }
+                                catch PublishStoreError.artifactBusy {}
+                                XCTAssertTrue(events.all.isEmpty)
+                                try await client.delete(storageKey: candidate)
+                            }, onDeleted: { events.add("metric") })
+                        let deleted = try await collector.sweep(olderThan: cutoff)
+                        XCTAssertEqual(deleted, 1)
+                        XCTAssertEqual(events.all, ["metric"])
+                        do { _ = try await client.head(storageKey: key); XCTFail("GC must actually delete the unreferenced object") }
+                        catch { XCTAssertTrue(S3ArtifactStore.isObjectAbsent(error)) }
+                        try await store.publish(input, storingArchive: {
+                            events.add("upload")
+                            try await writer.put(storageKey: key, bytes: bytes, contentType: "application/zip")
+                        })
+                        XCTAssertEqual(events.all, ["metric", "upload"])
+                    }
+                    let artifacts = try await Artifact.query(on: app.db).all()
+                    XCTAssertEqual(artifacts.map(\.storageKey), [key])
+                    XCTAssertEqual(artifacts.map(\.checksum), [checksum])
+                    let metadata = try await client.head(storageKey: key)
+                    XCTAssertEqual(metadata.contentLength, Int64(bytes.count))
+                    let cutoff = try XCTUnwrap(metadata.lastModified).addingTimeInterval(1)
+                    let deleted = try await ArtifactGarbageCollector.live(claims: claims, deletionClient: client,
+                        onDeleted: { XCTFail("Committed publication must be preserved") }).sweep(olderThan: cutoff)
+                    XCTAssertEqual(deleted, 0)
+                    _ = try await client.head(storageKey: key)
+                    try await cleanupBucket()
+                    ownsBucket = false
+                    try await client.shutdown()
+                    try await settings.client.shutdown()
+                } catch {
+                    if ownsBucket { try? await cleanupBucket() }
+                    try? await client.shutdown(); try? await settings.client.shutdown()
+                    throw error
+                }
             }
         }
     }
