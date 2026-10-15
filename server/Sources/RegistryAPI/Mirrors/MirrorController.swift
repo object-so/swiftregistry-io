@@ -38,9 +38,6 @@ struct MirrorController: RouteCollection {
                                                        name: body.name, kind: kind, upstreamURL: body.upstreamURL)
             let response = Response(status: .created)
             try response.content.encode(MirrorResponse(summary))
-            await req.audit(action: "mirror.created", subject: summary.name, detail: "kind=\(kind.rawValue)",
-                            organizationID: orgID, organizationLabel: OrgController.orgLabel(actor, orgID),
-                            actorUserID: actor.userID, actorLabel: actor.email)
             return response
         } catch let error as MirrorStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -78,9 +75,6 @@ struct MirrorController: RouteCollection {
                                                        mirrorID: mirrorID, upstreamURL: body.upstreamURL)
             let response = Response(status: .ok)
             try response.content.encode(MirrorResponse(summary))
-            await req.audit(action: "mirror.updated", subject: summary.name,
-                            organizationID: orgID, organizationLabel: OrgController.orgLabel(actor, orgID),
-                            actorUserID: actor.userID, actorLabel: actor.email)
             return response
         } catch let error as MirrorStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -95,9 +89,6 @@ struct MirrorController: RouteCollection {
         let mirrorID = try OrgController.uuidParam(req, "mirrorId")
         do {
             try await store.deleteMirror(org: orgID, caller: actor.userID, mirrorID: mirrorID)
-            await req.audit(action: "mirror.deleted", subject: mirrorID.uuidString,
-                            organizationID: orgID, organizationLabel: OrgController.orgLabel(actor, orgID),
-                            actorUserID: actor.userID, actorLabel: actor.email)
             return Response(status: .noContent)
         } catch let error as MirrorStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))

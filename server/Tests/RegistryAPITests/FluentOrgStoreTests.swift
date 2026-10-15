@@ -179,6 +179,51 @@ final class FluentOrgStoreTests: XCTestCase {
         }
     }
 
+    func testOrgCreationPersistsRequiredAuditWithScopeClaim() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let store = FluentOrgStore(database: app.db, clientIP: "203.0.113.9")
+            let org = try await store.createOrg(name: "Acme", slug: "acme", ownerUserID: owner, claimScope: true)
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 1)
+            let event = events.first
+            XCTAssertEqual(event?.action, "org.created")
+            XCTAssertEqual(event?.subject, "acme")
+            XCTAssertEqual(event?.$organization.id, org.id)
+            XCTAssertEqual(event?.organizationLabel, "acme")
+            XCTAssertEqual(event?.$actor.id, owner)
+            XCTAssertEqual(event?.actorLabel, "owner@example.com")
+            XCTAssertEqual(event?.ip, "203.0.113.9")
+            XCTAssertNotNil(event?.createdAt)
+            XCTAssertNil(event?.detail)
+            XCTAssertEqual(org.claimedScope, "acme")
+        }
+    }
+
+    func testOrgCreationRollsBackAllWritesWhenAuditInsertFails() async throws {
+        for claimScope in [false, true] {
+            try await withDB { app in
+                let owner = try await self.seedUser(app, "owner@example.com")
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
+                let store = FluentOrgStore(database: app.db)
+                do {
+                    _ = try await store.createOrg(name: "Acme", slug: "acme", ownerUserID: owner, claimScope: claimScope)
+                    XCTFail("Organization creation must fail when its required audit insert fails")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let orgs = try await Organization.query(on: app.db).filter(\.$slug == "acme").count()
+                let memberships = try await Membership.query(on: app.db).filter(\.$user.$id == owner).count()
+                let scopes = try await PackageScope.query(on: app.db).filter(\.$name == "acme").count()
+                let events = try await AuditEvent.query(on: app.db).count()
+                XCTAssertEqual(orgs, 0)
+                XCTAssertEqual(memberships, 0)
+                XCTAssertEqual(scopes, 0)
+                XCTAssertEqual(events, 0)
+                let users = try await User.query(on: app.db).count()
+                XCTAssertEqual(users, 1, "Existing owner must survive the failed transaction")
+            }
+        }
+    }
+
     // MARK: - createOrg
 
     func testCreateOrgAtomicallyMakesOrgAndOwnerMembership() async throws {

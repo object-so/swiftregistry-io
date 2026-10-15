@@ -99,14 +99,11 @@ struct AuthController: RouteCollection {
         // 세션 발급(평문은 쿠키에만, 저장은 해시만). 로그인마다 새 CSPRNG 토큰 → 세션 고정 공격 불가.
         let generated = hasher.generate()
         let expires = Date().addingTimeInterval(SessionCookie.ttl)
+        let actor: AuthenticatedActor
         do {
-            _ = try await store.create(NewSessionRecord(userID: user.id, tokenHash: generated.hash, expiresAt: expires))
+            actor = try await store.createForLogin(NewSessionRecord(userID: user.id, tokenHash: generated.hash, expiresAt: expires))
         } catch {
             req.logger.error("세션 생성 실패: \(String(reflecting: error))")
-            throw RegistryAbort(.internalServerError(instance: path))
-        }
-        guard let actor = try await store.resolveActor(tokenHash: generated.hash, now: Date()) else {
-            req.logger.error("세션 생성 직후 해석에 실패했습니다.")
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
@@ -116,7 +113,6 @@ struct AuthController: RouteCollection {
             token: generated.plaintext, expires: expires,
             secure: req.application.environment == .production)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
-        await req.audit(action: "auth.login.succeeded", subject: Self.loginAuditSubject(email), actorUserID: user.id, actorLabel: email)
         return response
     }
 
