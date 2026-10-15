@@ -53,7 +53,7 @@ final class FluentOrgStoreTests: XCTestCase {
 
     private enum AuditInsertFailure: Error, Equatable { case injected }
 
-    private struct RejectMembershipAudit: AsyncModelMiddleware {
+    private struct RejectAuditInsert: AsyncModelMiddleware {
         func create(model: AuditEvent, on db: any Database, next: any AnyAsyncModelResponder) async throws {
             try await next.create(model, on: db)
             throw AuditInsertFailure.injected
@@ -94,7 +94,7 @@ final class FluentOrgStoreTests: XCTestCase {
                 let owner = try await self.seedUser(app, "owner@example.com")
                 let target = try await self.seedUser(app, "member@example.com")
                 let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: operation == "add" ? [] : [target])
-                app.databases.middleware.use(RejectMembershipAudit(), on: .psql)
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
                 let store = FluentOrgStore(database: app.db)
                 do {
                     switch operation {
@@ -110,6 +110,71 @@ final class FluentOrgStoreTests: XCTestCase {
                 else { XCTAssertEqual(membership?.role, .member) }
                 let count = try await AuditEvent.query(on: app.db).count()
                 XCTAssertEqual(count, 0, "The inserted event must roll back with the permission change")
+            }
+        }
+    }
+
+    func testSessionTokenChangesPersistAuditEventsInTheirTransaction() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentOrgStore(database: app.db, clientIP: "203.0.113.9")
+            let hash = self.dummyHash("session-audit")
+            let token = try await store.createTokenAsOwner(org: org, caller: owner, name: "bootstrap",
+                                                          tokenHash: hash, scopes: [.packageRead], expiresAt: nil)
+            try await store.revokeTokenAsOwner(org: org, caller: owner, tokenID: token.id)
+            let firstRevoked = try await Token.find(token.id, on: app.db)
+            XCTAssertNotNil(firstRevoked?.revokedAt)
+            try await store.revokeTokenAsOwner(org: org, caller: owner, tokenID: token.id)
+            let repeated = try await Token.find(token.id, on: app.db)
+            XCTAssertEqual(repeated?.revokedAt, firstRevoked?.revokedAt)
+
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 2, "Repeated revocation must not add a false state change")
+            XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
+            for event in events {
+                XCTAssertEqual(event.$organization.id, org)
+                XCTAssertEqual(event.organizationLabel, "acme")
+                XCTAssertEqual(event.$actor.id, owner)
+                XCTAssertEqual(event.actorLabel, "owner@example.com")
+                XCTAssertEqual(event.ip, "203.0.113.9")
+                XCTAssertEqual(event.subject, token.id.uuidString)
+                XCTAssertNotNil(event.createdAt)
+                XCTAssertFalse(event.detail?.contains(hash) == true)
+                XCTAssertEqual(event.detail, event.action == "token.issued" ? "scopes=package:read,via=session" : "via=session")
+            }
+            try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
+        }
+    }
+
+    func testSessionTokenChangesRollBackWhenAuditInsertFails() async throws {
+        for issuing in [true, false] {
+            try await withDB { app in
+                let owner = try await self.seedUser(app, "owner@example.com")
+                let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+                let token = try Token(organizationID: org, name: "bootstrap", tokenHash: self.dummyHash("rollback"),
+                                      scopes: [.packageRead], expiresAt: nil)
+                if !issuing { try await token.create(on: app.db) }
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
+                let store = FluentOrgStore(database: app.db)
+                do {
+                    if issuing {
+                        _ = try await store.createTokenAsOwner(org: org, caller: owner, name: "bootstrap",
+                                                              tokenHash: token.tokenHash, scopes: [.packageRead], expiresAt: nil)
+                    } else {
+                        try await store.revokeTokenAsOwner(org: org, caller: owner, tokenID: token.requireID())
+                    }
+                    XCTFail("Token change must fail when its audit insert fails")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let tokens = try await Token.query(on: app.db).all()
+                if issuing { XCTAssertTrue(tokens.isEmpty) }
+                else {
+                    XCTAssertEqual(tokens.count, 1)
+                    XCTAssertNil(tokens.first?.revokedAt)
+                }
+                let auditCount = try await AuditEvent.query(on: app.db).count()
+                XCTAssertEqual(auditCount, 0)
+                try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
             }
         }
     }
