@@ -133,6 +133,7 @@ final class FluentOrgStoreTests: XCTestCase {
                 var tokenID: UUID?
                 try await app.test(.POST, "api/orgs/\(org)/tokens", beforeRequest: { req in
                     req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                    req.addCSRF(hasher: hasher)
                     try req.content.encode(CreateOrgTokenRequest(name: "field-coverage", scopes: ["package:read"], expiresAt: nil))
                 }, afterResponse: { res async throws in
                     XCTAssertEqual(res.status, .created)
@@ -156,6 +157,7 @@ final class FluentOrgStoreTests: XCTestCase {
                     if revoked {
                         try await app.test(.DELETE, "api/orgs/\(org)/tokens/\(id)", beforeRequest: { req in
                             req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                            req.addCSRF(hasher: hasher)
                         }, afterResponse: { res async in
                             XCTAssertEqual(res.status, .noContent)
                             XCTAssertFalse(res.body.string.contains(issued), "Revocation response must not repeat plaintext")
