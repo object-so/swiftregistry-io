@@ -5,6 +5,7 @@ import RegistryCore
 struct FluentSigningStore: SigningManaging {
     let database: any Database
     var validation = SigningValidation()
+    var clientIP: String? = nil
 
     func requireAccess(org: UUID, caller: UUID, write: Bool) async throws {
         try await database.transaction { tx in try await Self.authorize(tx, org: org, caller: caller, write: write) }
@@ -126,6 +127,8 @@ struct FluentSigningStore: SigningManaging {
             } else {
                 try await PackageSigningPolicyRecord(packageID: packageID, policy: policy).create(on: tx)
             }
+            try await recordPolicyAudit(on: tx, org: org, caller: caller, scope: scope, name: name,
+                                        action: "signing.policy.updated", policy: policy)
             return policy
         }
     }
@@ -137,8 +140,22 @@ struct FluentSigningStore: SigningManaging {
             guard let model = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == package.requireID()).first() else { return nil }
             let policy = try model.policy()
             try await model.delete(on: tx)
+            try await recordPolicyAudit(on: tx, org: org, caller: caller, scope: scope, name: name,
+                                        action: "signing.policy.deleted", policy: policy)
             return policy
         }
+    }
+
+    private func recordPolicyAudit(on tx: any Database, org: UUID, caller: UUID, scope: String, name: String,
+                                   action: String, policy: AllowedSignerPolicy) async throws {
+        guard let organization = try await Organization.find(org, on: tx),
+              let actor = try await User.find(caller, on: tx) else { throw SigningStoreError.notFound }
+        let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
+                                   actorID: caller, actorLabel: actor.email, action: action,
+                                   subject: "\(try Scope(scope).value)/\(try PackageName(name).value)",
+                                   detail: SigningPolicyInput(policy).auditDetail)
+        event.ip = clientIP
+        try await event.create(on: tx)
     }
 
     private static func package(_ tx: any Database, org: UUID, scope: String, name: String) async throws -> RegistryCore.Package {

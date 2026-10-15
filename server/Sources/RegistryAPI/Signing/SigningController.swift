@@ -91,8 +91,6 @@ struct SigningController: RouteCollection {
             _ = try await store.signingPolicy(org: org, caller: caller, scope: scope, name: name)
             let policy = try await store.updateSigningPolicy(org: org, caller: caller, scope: scope, name: name,
                 input: await Self.decode(SigningPolicyInput.self, req, maxBytes: 16 * 1024))
-            await Self.audit(req, org: org, action: "signing.policy.updated", fingerprint: Self.packageSubject(scope, name),
-                             detail: SigningPolicyInput(policy).auditDetail)
             return try Self.response(SigningPolicyResponse(policy))
         }
     }
@@ -100,9 +98,7 @@ struct SigningController: RouteCollection {
         try await perform(req, write: true) { store, org, caller in
             let scope = try req.parameters.require("scope")
             let name = try req.parameters.require("name")
-            let previous = try await store.deleteSigningPolicy(org: org, caller: caller, scope: scope, name: name)
-            await Self.audit(req, org: org, action: "signing.policy.deleted", fingerprint: Self.packageSubject(scope, name),
-                             detail: previous.map { SigningPolicyInput($0).auditDetail })
+            _ = try await store.deleteSigningPolicy(org: org, caller: caller, scope: scope, name: name)
             let response = Response(status: .noContent)
             response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
             return response
@@ -150,11 +146,6 @@ struct SigningController: RouteCollection {
         do { return try req.content.decode(type) }
         catch let error as SigningStoreError { throw error }
         catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: req.url.path)) }
-    }
-    /// 경로의 scope·name 은 대소문자를 가리지 않으므로, 감사 주체는 저장소가 찾은 정규형으로 적는다.
-    private static func packageSubject(_ scope: String, _ name: String) -> String {
-        guard let scope = try? Scope(scope), let name = try? PackageName(name) else { return "\(scope)/\(name)" }
-        return "\(scope.value)/\(name.value)"
     }
     private static func response<T: Content>(_ value: T, status: HTTPResponseStatus = .ok) throws -> Response {
         let response = Response(status: status)
