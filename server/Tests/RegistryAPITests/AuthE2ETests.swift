@@ -55,6 +55,7 @@ final class AuthE2ETests: XCTestCase {
             try await user.create(on: app.db)
             var token: String?
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                 try req.content.encode(LoginRequest(email: "LOGIN-AUDIT@example.com", password: password))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
@@ -87,6 +88,7 @@ final class AuthE2ETests: XCTestCase {
             try await user.create(on: app.db)
             app.databases.middleware.use(RejectAuditInsert(), on: .psql)
             try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                 try req.content.encode(LoginRequest(email: user.email, password: password))
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .internalServerError)
@@ -107,6 +109,7 @@ final class AuthE2ETests: XCTestCase {
             try await User(email: "known@example.com", name: "Known", passwordHash: hash).create(on: app.db)
             for email in ["known@example.com", "missing@example.com", "   "] {
                 try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                     try req.content.encode(LoginRequest(email: email, password: "wrong-password-fixture"))
                 }, afterResponse: { res async in
                     XCTAssertEqual(res.status, .unauthorized)
@@ -139,6 +142,7 @@ final class AuthE2ETests: XCTestCase {
             try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_failed_login_fixture CHECK (action <> 'auth.login.failed')").run()
             for email in ["known@example.com", "missing@example.com", "   "] {
                 try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                     try req.content.encode(LoginRequest(email: email, password: "wrong-password-fixture"))
                 }, afterResponse: { res async in
                     XCTAssertEqual(res.status, .internalServerError)

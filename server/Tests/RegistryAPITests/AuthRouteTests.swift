@@ -213,6 +213,7 @@ final class AuthRouteTests: XCTestCase {
         for logger: (any AuditLogging)? in [nil, BestEffortOnly()] {
             try await withAuthApp(auditLog: logger) { app in
                 try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    req.addCSRF(hasher: try XCTUnwrap(app.tokenHasher), production: app.environment == .production)
                     try req.content.encode(LoginRequest(email: "ghost@example.com", password: "attempted-password"))
                 }, afterResponse: { res async in
                     XCTAssertEqual(res.status, .internalServerError)
