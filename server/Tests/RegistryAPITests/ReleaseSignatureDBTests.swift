@@ -139,24 +139,26 @@ final class ReleaseSignatureDBTests: XCTestCase {
 
     /// 서명을 검증한 뒤 저장하기 전에 정책이 바뀌면(신뢰 루트 삭제, 키 폐기) 저장하지 않는다.
     func testPolicyChangeBetweenVerificationAndCommitIsRejected() async throws {
-        try await withDB { app, store, org, user in
-            let chain = try PackageSignatureTestCertificates(intermediate: true)
-            let request = try self.input(org: org, user: user, chain: chain)
-            // (1) 검증에 쓴 신뢰 루트가 지금은 없다.
-            await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
-                XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
+        for status in [SigningCertificateStatus.revoked, .blocked] {
+            try await withDB { app, store, org, user in
+                let chain = try PackageSignatureTestCertificates(intermediate: true)
+                let request = try self.input(org: org, user: user, chain: chain)
+                // (1) 검증에 쓴 신뢰 루트가 지금은 없다.
+                await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
+                    XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
+                }
+                // (2) 신뢰 루트는 그대로지만 서명자의 키가 폐기·차단됐다.
+                try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
+                let rejected = try SigningCertificate(certificate: chain.signer.certificate, kind: .publisherSignature) { _ in status }
+                try await SigningCertificateRecord(organizationID: org, signer: rejected, pem: "").create(on: app.db)
+                await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
+                    XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
+                }
+                let releases = try await Release.query(on: app.db).count()
+                let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
+                XCTAssertEqual(releases, 0)
+                XCTAssertEqual(signatures, 0)
             }
-            // (2) 신뢰 루트는 그대로지만 서명자의 키가 폐기됐다.
-            try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
-            let revoked = try SigningCertificate(certificate: chain.signer.certificate, kind: .publisherSignature) { _ in .revoked }
-            try await SigningCertificateRecord(organizationID: org, signer: revoked, pem: "").create(on: app.db)
-            await XCTAssertThrowsErrorAsync(try await store.publish(request)) { error in
-                XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)
-            }
-            let releases = try await Release.query(on: app.db).count()
-            let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
-            XCTAssertEqual(releases, 0)
-            XCTAssertEqual(signatures, 0)
         }
     }
 }
