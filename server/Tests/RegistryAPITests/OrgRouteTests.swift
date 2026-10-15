@@ -592,7 +592,7 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
-    func testCreateOrgTokenIsAuditedWithSessionMarker() async throws {
+    func testCreateOrgTokenDoesNotDuplicateStoreAudit() async throws {
         let audit = CapturingAuditLog()
         let org = UUID()
         try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
@@ -602,11 +602,7 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
         }
         let issued = await audit.first(action: "token.issued")
-        XCTAssertNotNil(issued)
-        XCTAssertEqual(issued?.organizationID, org)
-        XCTAssertEqual(issued?.actorUserID, Self.actorUserID)
-        // via=session — Bearer 경로(TokenController)와 감사 로그에서 구분 가능해야 한다.
-        XCTAssertTrue(issued?.detail?.contains("via=session") ?? false)
+        XCTAssertNil(issued, "The store owns the required token issuance event")
     }
 
     // MARK: - GET /api/orgs/:id/tokens (owner-only 세션 조회, #222)
@@ -673,7 +669,7 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
-    func testRevokeOrgTokenIsAuditedWithSessionMarker() async throws {
+    func testRevokeOrgTokenDoesNotDuplicateStoreAudit() async throws {
         let audit = CapturingAuditLog()
         let org = UUID()
         let tokenID = UUID()
@@ -683,9 +679,6 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
         }
         let revoked = await audit.first(action: "token.revoked")
-        XCTAssertNotNil(revoked)
-        XCTAssertEqual(revoked?.organizationID, org)
-        XCTAssertEqual(revoked?.subject, tokenID.uuidString)
-        XCTAssertTrue(revoked?.detail?.contains("via=session") ?? false)
+        XCTAssertNil(revoked, "The store owns the required token revocation event")
     }
 }
