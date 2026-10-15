@@ -5,7 +5,7 @@ import RegistryCore
 /// 주입한다(CI엔 DB 없음). **인가는 이 스토어가 트랜잭션 내 권위적 DB 읽기로 강제**한다 — 세션 스냅샷의 역할은
 /// 표시용일 뿐, 멤버 변경 권한은 항상 caller의 멤버십 행을 `FOR UPDATE`로 다시 읽어 판정한다(stale-session 차단).
 public protocol OrgManaging: Sendable {
-    /// 조직 + 생성자의 owner 멤버십을 **원자적으로** 만든다. `claimScope`면 slug와 같은 이름의 PackageScope도 점유.
+    /// 조직 + 생성자의 owner 멤버십 + 필수 감사를 **원자적으로** 만든다. `claimScope`면 PackageScope 점유도 포함한다.
     func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary
     /// 사용자가 속한 조직 목록(호출자의 역할 포함). 권위적 읽기.
     func listOrgsForUser(_ userID: UUID) async throws -> [OrgMembershipSummary]
