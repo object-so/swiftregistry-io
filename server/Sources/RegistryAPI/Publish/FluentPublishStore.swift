@@ -61,8 +61,9 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         _ = try await checkSigningPolicy(input.coordinates, identity: input.identity, signer: input.signature?.signer)
         let claims = try ArtifactStorageClaims(database: database)
         guard let claim = try await claims.beginPublishing(storageKey: input.storageKey) else { throw PublishStoreError.artifactBusy }
+        // Upload errors/cancellation can hide a late PUT; retain the lease until its DB-clock expiry.
+        try await storingArchive()
         do {
-            try await storingArchive()
             // Retry only rolled-back scope/package uniqueness races; never repeat the storage callback.
             let maxAttempts = 3
             for attempt in 1...maxAttempts {

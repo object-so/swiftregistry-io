@@ -180,23 +180,49 @@ final class FluentPublishStoreTests: XCTestCase {
         }
     }
 
-    func testFailedUploadReleasesCommittedPublishingClaim() async throws {
+    func testAmbiguousUploadFailureRetainsClaimUntilLeaseExpires() async throws {
+        try await assertUploadFailureRetainsClaim(cancelled: false)
+    }
+
+    func testCancelledUploadRetainsClaimUntilLeaseExpires() async throws {
+        try await assertUploadFailureRetainsClaim(cancelled: true)
+    }
+
+    private func assertUploadFailureRetainsClaim(cancelled: Bool) async throws {
         try await withDB { app, store in
             let org = try await self.seedOrganization(app)
             let input = try self.makeInput(organizationID: org, organizationLabel: "acme-org")
             enum UploadFailure: Error { case expected }
-            do {
+            let operation = Task {
                 try await store.publish(input, storingArchive: {
                     let sql = try XCTUnwrap(app.db as? any SQLDatabase)
                     let row = try await sql.raw("SELECT phase FROM artifact_storage_claims WHERE storage_key = \(bind: input.storageKey)").first()
                     XCTAssertEqual(try row?.decode(column: "phase", as: String.self), "publishing")
+                    if cancelled {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        try Task.checkCancellation()
+                    }
                     throw UploadFailure.expected
                 })
-                XCTFail("Expected upload failure")
-            } catch UploadFailure.expected {}
+            }
+            do { _ = try await operation.value; XCTFail("Expected upload failure") }
+            catch UploadFailure.expected { XCTAssertFalse(cancelled) }
+            catch is CancellationError { XCTAssertTrue(cancelled) }
             let claims = try ArtifactStorageClaims(database: app.db)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let row = try await sql.raw("SELECT phase, lease_expires_at > clock_timestamp() AS leased FROM artifact_storage_claims WHERE storage_key = \(bind: input.storageKey)").first()
+            XCTAssertEqual(try row?.decode(column: "phase", as: String.self), "publishing")
+            XCTAssertEqual(try row?.decode(column: "leased", as: Bool.self), true)
             let deletion = try await claims.beginDeleting(storageKey: input.storageKey)
-            XCTAssertNotNil(deletion)
+            XCTAssertNil(deletion, "An ambiguous upload may still be writing the object")
+            if let deletion { try await claims.abandonDeletingBeforeRequest(deletion) }
+            let publication = try await claims.beginPublishing(storageKey: input.storageKey)
+            XCTAssertNil(publication, "The original publisher retains its lease after error/cancellation")
+            if let publication { try await claims.releasePublishing(publication) }
+            try await sql.raw("UPDATE artifact_storage_claims SET lease_expires_at = clock_timestamp() - INTERVAL '1 second' WHERE storage_key = \(bind: input.storageKey) AND phase = 'publishing'").run()
+            let expired = try await claims.beginDeleting(storageKey: input.storageKey)
+            XCTAssertNotNil(expired)
+            if let expired { try await claims.abandonDeletingBeforeRequest(expired) }
             let count = try await Artifact.query(on: app.db).count()
             XCTAssertEqual(count, 0)
         }
