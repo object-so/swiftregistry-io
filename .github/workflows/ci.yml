@@ -121,6 +121,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install PyYAML
         run: python -m pip install --quiet --root-user-action=ignore pyyaml
+      - name: Test operational scripts
+        run: |
+          python - <<'PYTEST'
+          from pathlib import Path
+          import unittest
+          directory = Path("scripts/tests")
+          if not directory.is_dir():
+              print("No operational script tests in this revision. skip.")
+              raise SystemExit(0)
+          suite = unittest.defaultTestLoader.discover(str(directory))
+          if not suite.countTestCases():
+              raise SystemExit("Operational script test directory contains no tests")
+          raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PYTEST
       - name: Validate YAML files
         run: |
           # dotglob: .github/ · .serena/ 등 dot-디렉터리 내부 YAML도 포함(.git/ 와 Helm 템플릿 제외).
@@ -155,6 +169,13 @@ jobs:
     # 여태 postgres 부재로 XCTSkip이었다(#268). job이 container 모드라 service는 서비스명으로
     # 접근한다(host 포트 매핑 불필요 — 같은 Docker network).
     services:
+      redis:
+        image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
       postgres:
         image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
@@ -185,6 +206,8 @@ jobs:
           MINIO_ROOT_PASSWORD: minioadmin
         command: server /data
     env:
+      RUN_REDIS_INTEGRATION_TESTS: "1"
+      REDIS_TEST_URL: redis://redis:6379
       RUN_DB_INTEGRATION_TESTS: "1"
       DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
       RUN_S3_INTEGRATION_TESTS: "1"

@@ -8,6 +8,11 @@ public protocol AuditLogging: Sendable {
     func record(_ record: AuditRecord) async
 }
 
+/// 감사 저장 실패를 호출자에게 전달하는 필수 기록 경로.
+public protocol RequiredAuditLogging: AuditLogging {
+    func persist(_ record: AuditRecord) async throws
+}
+
 /// 감사 기록 입력(비밀 제외). FK ID는 선택이며, 대응 라벨이 없으면 ``FluentAuditLog``가 FK를 떨군다(라벨로 귀속 보존).
 public struct AuditRecord: Sendable {
     public let action: String

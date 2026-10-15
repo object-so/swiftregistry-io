@@ -1,0 +1,31 @@
+--- a/cmd/object-handlers.go
++++ b/cmd/object-handlers.go
+@@ -429,13 +429,14 @@
+ 			}
+ 		}
+ 		if reader == nil || !proxy.Proxy {
++			// CheckPrecondFn has already written the response.
++			if isErrPreconditionFailed(err) {
++				return
++			}
+ 			// validate if the request indeed was authorized, if it wasn't we need to return "ErrAccessDenied"
+ 			// instead of any namespace related error.
+ 			if s3Error := authorizeRequest(ctx, r, policy.GetObjectAction); s3Error != ErrNone {
+ 				writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Error), r.URL)
+-				return
+-			}
+-			if isErrPreconditionFailed(err) {
+ 				return
+ 			}
+ 			if proxy.Err != nil {
+@@ -2111,6 +2111,10 @@
+ 	// Create the object..
+ 	objInfo, err := putObject(ctx, bucket, object, pReader, opts)
+ 	if err != nil {
++		// CheckPrecondFn has already written the response.
++		if isErrPreconditionFailed(err) {
++			return
++		}
+ 		writeErrorResponse(ctx, w, toAPIError(ctx, err), r.URL)
+ 		return
+ 	}

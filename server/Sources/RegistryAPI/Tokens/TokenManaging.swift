@@ -5,11 +5,12 @@ import RegistryCore
 /// 스텁을 주입한다(CI엔 DB 없음). 모든 질의는 **발급자 조직으로 스코프**되어 교차 테넌트 접근·열거를 구조적으로
 /// 차단한다. ``PublishStore``와 동형의 seam.
 public protocol TokenManaging: Sendable {
-    /// 새 토큰 행을 만든다(해시만 저장 — 평문은 호출부가 1회만 노출). 반환은 메타데이터 요약.
+    /// 새 토큰과 필수 감사를 같은 트랜잭션으로 만든다(해시만 저장). 반환은 비밀 제외 메타데이터 요약.
     func create(_ record: NewTokenRecord) async throws -> TokenSummary
     /// 조직의 토큰 목록(메타데이터만, created_at 내림차순). 평문/해시는 절대 포함하지 않는다.
     func list(organizationID: UUID) async throws -> [TokenSummary]
     /// 토큰을 폐기한다(`revoked_at` 설정). **멱등** — 이미 폐기됐어도 성공. 타 조직/없음은 ``TokenStoreError/notFound``.
+    /// 상태 전이와 필수 감사는 같은 트랜잭션으로 완료하며 두 폐기 경로가 같은 토큰 행 잠금을 사용한다.
     func revoke(id: UUID, organizationID: UUID) async throws
 }
 
