@@ -413,7 +413,7 @@ deploy_begin() {
 		case "$_deploy_suffix" in *[!0-9a-f]*) die "이전 시크릿 개정판이 잘못됐다" ;; esac
 		[ -f "$_deploy_file" ] && [ -s "$_deploy_file" ] && [ ! -L "$_deploy_file" ] || die "이전 시크릿 개정판을 복구할 수 없다"
 		_deploy_mode="$(stat -c '%a' "$_deploy_file" 2>/dev/null || stat -f '%Lp' "$_deploy_file")" || die "이전 시크릿 권한을 확인할 수 없다"
-		case "$_deploy_mode" in 400 | 444) ;; *) die "이전 시크릿 개정판은 읽기 전용이어야 한다" ;; esac
+		case "$_deploy_mode" in 444) ;; *) die "이전 시크릿 개정판은 비root 컨테이너가 읽을 수 있는 0444여야 한다" ;; esac
 		_deploy_owner="$(stat -c '%u' "$_deploy_file" 2>/dev/null || stat -f '%u' "$_deploy_file")" || die "이전 시크릿 소유자를 확인할 수 없다"
 		case "$_deploy_owner" in 0 | "$me_uid") ;; *) die "이전 시크릿 소유자가 올바르지 않다" ;; esac
 		_deploy_i=$((_deploy_i + 1))
@@ -441,6 +441,7 @@ EOF
 		| LC_ALL=C sort -k1,1nr | awk 'NR == 1 { print $2 " " $3 }')" || die "배포 대상 CI 체크를 조회할 수 없다"
 	[ "$_deploy_ci" = 'completed success' ] || die "배포 대상의 ci-success가 성공하지 않았다"
 	_deploy_checkpoint_id=""
+	_deploy_stack_started=false
 	trap 'deploy_finish "$?"' EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM HUP
@@ -464,18 +465,22 @@ deploy_finish() {
 			if git -C "$REPO_ROOT" checkout --detach "$_deploy_previous" \
 				&& deploy_lock_matches \
 				&& [ "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$_deploy_previous" ]; then
-				_deploy_i=1
-				for _deploy_var in SECRET_FILE_POSTGRES_PASSWORD SECRET_FILE_MINIO_ROOT_USER SECRET_FILE_MINIO_ROOT_PASSWORD SECRET_FILE_S3_ACCESS_KEY_ID SECRET_FILE_S3_SECRET_ACCESS_KEY SECRET_FILE_TOKEN_HASH_PEPPER SECRET_FILE_DATABASE_URL; do
-					printf -v "$_deploy_var" '%s' "$(printf '%s\n' "$_deploy_previous_paths" | sed -n "${_deploy_i}p")"
-					_deploy_i=$((_deploy_i + 1))
-				done
-				if deploy_lock_matches && run_compose up -d --wait --build \
-					&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
-					&& deploy_lock_matches && "$REPO_ROOT/scripts/deploy-prod.sh" smoke \
-					&& deploy_lock_matches && write_deployed_paths "$_deploy_previous_paths"; then
-					log "이전 배포 복구 스모크 통과"
+				if "$_deploy_stack_started"; then
+					_deploy_i=1
+					for _deploy_var in SECRET_FILE_POSTGRES_PASSWORD SECRET_FILE_MINIO_ROOT_USER SECRET_FILE_MINIO_ROOT_PASSWORD SECRET_FILE_S3_ACCESS_KEY_ID SECRET_FILE_S3_SECRET_ACCESS_KEY SECRET_FILE_TOKEN_HASH_PEPPER SECRET_FILE_DATABASE_URL; do
+						printf -v "$_deploy_var" '%s' "$(printf '%s\n' "$_deploy_previous_paths" | sed -n "${_deploy_i}p")"
+						_deploy_i=$((_deploy_i + 1))
+					done
+					if deploy_lock_matches && run_compose up -d --wait --build \
+						&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
+						&& deploy_lock_matches && "$REPO_ROOT/scripts/deploy-prod.sh" smoke \
+						&& deploy_lock_matches && write_deployed_paths "$_deploy_previous_paths"; then
+						log "이전 배포 복구 스모크 통과"
+					else
+						printf '%s\n' 'ERROR: 이전 배포 복구 검증 실패 — 수동 복구가 필요하다' >&2
+					fi
 				else
-					printf '%s\n' 'ERROR: 이전 배포 복구 검증 실패 — 수동 복구가 필요하다' >&2
+					log "사전 검사 실패 — 이전 커밋만 복원하고 실행 중인 스택은 재기동하지 않는다"
 				fi
 			else
 				printf '%s\n' 'ERROR: 이전 커밋 체크아웃 실패 — 스택을 재기동하지 않았다' >&2
@@ -737,6 +742,7 @@ case "$cmd" in
 		# 바꾸면 DB 안의 역할은 그대로인데 migrate·api 는 새 값으로 붙으려 한다. `pg_isready` 는
 		# 비밀번호를 보지 않아 **healthcheck 는 초록인데 앱만 인증 실패**로 죽는 — 원인을 찾기
 		# 가장 어려운 형태다. 볼륨이 이미 있을 때만 안내한다(최초 배포에는 해당 없는 이야기다).
+		if [ "$cmd" = deploy ]; then _deploy_stack_started=true; fi
 		if ! run_compose up -d --wait $build_flag $rest; then
 			if run_compose ps -q postgres >/dev/null 2>&1 \
 				&& run_compose logs --no-color --tail 200 postgres api migrate 2>/dev/null \

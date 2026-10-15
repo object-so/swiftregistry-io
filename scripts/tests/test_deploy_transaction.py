@@ -7,12 +7,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
-MOCK = r'''#!/usr/local/bin/python3
-import json, os, pathlib, sys, signal, subprocess
+MOCK = r'''import json, os, pathlib, sys, signal, subprocess
 root = pathlib.Path(__file__).resolve().parent.parent
 state_file = root / "state.json"
 state = json.loads(state_file.read_text())
@@ -67,6 +67,7 @@ if args[:1] == ["rm"]:
 if args[:1] != ["compose"]: result(code=91)
 if "config" in args: result("postgres:fixture")
 if "secrets-init" in args:
+    if state.get("secrets_init_exit"): result(code=1)
     staging = pathlib.Path(os.environ["SECRETS_DIR"]) / ".staging"
     for name in state["secret_names"]:
         (staging / name).write_text(("new-fixture-" if state.get("rotate") else "old-fixture-") + name)
@@ -82,6 +83,7 @@ if "up" in args:
     elif state.get("replace_on_rollback_up"): state["lock_id"] = "replacement-lock-id"
     state["up_secret_files"] = sorted(v for k,v in os.environ.items() if k.startswith("SECRET_FILE_"))
     result(code=state.get("up_exit", 0) if state["head"] == state["target"] else 0)
+if "validate" in args: result(code=state.get("validate_exit", 0))
 if "exec" in args or "caddy" in args: result()
 result(code=92)
 '''
@@ -102,7 +104,7 @@ class DeployTransactionTests(unittest.TestCase):
             binary.mkdir()
             for tool in ["docker", "git", "gh", "smoke", "mv"]:
                 path = binary / tool
-                path.write_text(MOCK)
+                path.write_text(f"#!{sys.executable}\n" + MOCK)
                 path.chmod(0o755)
             (scripts / "smoke-prod.sh").symlink_to(binary / "smoke")
             environment = root / "env"
@@ -150,8 +152,16 @@ class DeployTransactionTests(unittest.TestCase):
             ["bash", str(scripts / "deploy-prod.sh"), "deploy", "v0.13.0"],
             cwd=workspace, text=True, capture_output=True,
             env={"PATH": str(binary) + ":" + os.environ["PATH"],
-                 "HOME": str(root), "PROD_ENV_FILE": str(env_file)},
+                 "HOME": str(root), "PROD_ENV_FILE": str(env_file),
+                 "DOCKER_HOST": "unix:///fixture/docker.sock"},
         )
+
+    def test_fixture_executables_use_active_python_interpreter(self):
+        with self.fixture() as fixture:
+            executable = fixture[3] / "git"
+            self.assertEqual(executable.read_text().splitlines()[0], f"#!{sys.executable}")
+            process = subprocess.run([str(executable), "status"], capture_output=True, text=True)
+            self.assertEqual(process.returncode, 0, process.stderr)
 
     def test_success_records_release_only_after_smoke_while_lock_is_held(self):
         with self.fixture() as fixture:
@@ -211,6 +221,18 @@ class DeployTransactionTests(unittest.TestCase):
             state = json.loads(fixture[6].read_text())
             self.assertNotIn(fixture[8], state.get("up_commits", []))
             self.assertEqual((fixture[5] / ".deployment").read_text(), fixture[7])
+
+    def test_preflight_failure_does_not_restart_running_stack(self):
+        for overrides in [{"validate_exit": 1}, {"secrets_init_exit": 1}, {"rotate": True}]:
+            with self.subTest(overrides=overrides), self.fixture(**overrides) as fixture:
+                process = self.run_deploy(fixture)
+                self.assertNotEqual(process.returncode, 0)
+                state = json.loads(fixture[6].read_text())
+                self.assertEqual(state["running"], "b" * 40)
+                self.assertNotIn("up_commits", state)
+                self.assertFalse(any(tool == "docker" and "exec" in args for tool, args in state["calls"]))
+                self.assertEqual((fixture[5] / ".deployment").read_text(), fixture[7])
+                self.assertFalse(state["lock"])
 
     def test_secret_only_deploy_preserves_old_revision_until_smoke(self):
         with self.fixture(rotate=True, target="b" * 40) as fixture:
@@ -288,13 +310,14 @@ class DeployTransactionTests(unittest.TestCase):
             self.assertNotIn("up_lock", state)
 
     def test_unsafe_checkpoint_or_secret_stops_before_checkout(self):
-        for unsafe in ["record-mode", "secret-mode", "secret-link", "secret-directory", "foreign-secret"]:
+        for unsafe in ["record-mode", "secret-mode", "secret-owner-only", "secret-link", "secret-directory", "foreign-secret"]:
             with self.subTest(unsafe=unsafe), self.fixture() as fixture:
                 record = fixture[5] / ".deployment"
                 state = json.loads(fixture[6].read_text())
                 secret = Path(state["old_files"][0])
                 if unsafe == "record-mode": record.chmod(0o644)
                 elif unsafe == "secret-mode": secret.chmod(0o666)
+                elif unsafe == "secret-owner-only": secret.chmod(0o400)
                 elif unsafe == "secret-directory":
                     secret.unlink()
                     secret.mkdir(mode=0o444)
