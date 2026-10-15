@@ -229,11 +229,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).status, "active")
             })
             let events = await audit.all()
-            XCTAssertEqual(events.map(\.action), ["signing.certificate.created", "signing.certificate.status_changed", "signing.certificate.created",
-                                                   "signing.certificate.status_changed", "signing.certificate.status_changed"])
-            // 감사 기록에 바뀐 상태가 남는다.
-            XCTAssertEqual(events.map(\.detail), [nil, "revoked", nil, "blocked", "active"])
-            XCTAssertFalse(String(describing: events).contains("BEGIN CERTIFICATE"))
+            XCTAssertTrue(events.isEmpty)
         }
     }
 
@@ -274,7 +270,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertEqual(Data(base64Encoded: try res.content.decode(SigningTrustRootResponse.self).der), Data(chain.root.derEncoded))
             })
             let actions = await audit.all().map(\.action)
-            XCTAssertEqual(actions, ["signing.certificate.created", "signing.trust_root.created", "signing.trust_root.deleted", "signing.trust_root.created"])
+            XCTAssertTrue(actions.isEmpty)
         }
     }
 
@@ -303,7 +299,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertEqual(try res.content.decode([SigningCertificateResponse].self).count, 1)
             })
             let actions = await audit.all().map(\.action)
-            XCTAssertEqual(actions, ["signing.trust_root.created", "signing.certificate.created", "signing.certificate.bundle_replaced"])
+            XCTAssertTrue(actions.isEmpty)
         }
         try await withApp { app, _ in
             try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in

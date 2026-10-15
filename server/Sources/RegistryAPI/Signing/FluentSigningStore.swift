@@ -22,6 +22,7 @@ struct FluentSigningStore: SigningManaging {
                 guard existing.kind == input.kind, existing.pem != input.pem else { throw SigningStoreError.conflict }
                 existing.pem = input.pem
                 try await existing.update(on: tx)
+                try await recordAudit(on: tx, org: org, caller: caller, subject: existing.fingerprint, action: "signing.certificate.bundle_replaced")
                 return (try SigningCertificateResponse(existing, signer: signer, result: result), true)
             }
             guard certificates.count < validation.maxCertificatesPerOrganization else { throw SigningStoreError.limitExceeded }
@@ -31,6 +32,7 @@ struct FluentSigningStore: SigningManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw SigningStoreError.conflict }
                 throw error
             }
+            try await recordAudit(on: tx, org: org, caller: caller, subject: model.fingerprint, action: "signing.certificate.created")
             return (try SigningCertificateResponse(model, signer: signer, result: result), false)
         }
     }
@@ -66,6 +68,7 @@ struct FluentSigningStore: SigningManaging {
             }
             let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind,
                                                                material: .init(certificates: certificates, roots: roots))
+            try await recordAudit(on: tx, org: org, caller: caller, subject: model.fingerprint, action: "signing.certificate.status_changed", detail: status)
             return try SigningCertificateResponse(model, signer: signer, result: result)
         }
     }
@@ -81,6 +84,7 @@ struct FluentSigningStore: SigningManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw SigningStoreError.conflict }
                 throw error
             }
+            try await recordAudit(on: tx, org: org, caller: caller, subject: model.fingerprint, action: "signing.trust_root.created", detail: model.name)
             return try SigningTrustRootResponse(model)
         }
     }
@@ -103,6 +107,7 @@ struct FluentSigningStore: SigningManaging {
                 .filter(\.$id == id).first() else { throw SigningStoreError.notFound }
             let response = try SigningTrustRootResponse(model)
             try await model.delete(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, subject: response.fingerprint, action: "signing.trust_root.deleted", detail: response.name)
             return response
         }
     }
@@ -127,8 +132,8 @@ struct FluentSigningStore: SigningManaging {
             } else {
                 try await PackageSigningPolicyRecord(packageID: packageID, policy: policy).create(on: tx)
             }
-            try await recordPolicyAudit(on: tx, org: org, caller: caller, scope: scope, name: name,
-                                        action: "signing.policy.updated", policy: policy)
+            try await recordAudit(on: tx, org: org, caller: caller, subject: "\(try Scope(scope).value)/\(try PackageName(name).value)",
+                                  action: "signing.policy.updated", detail: SigningPolicyInput(policy).auditDetail)
             return policy
         }
     }
@@ -140,20 +145,19 @@ struct FluentSigningStore: SigningManaging {
             guard let model = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == package.requireID()).first() else { return nil }
             let policy = try model.policy()
             try await model.delete(on: tx)
-            try await recordPolicyAudit(on: tx, org: org, caller: caller, scope: scope, name: name,
-                                        action: "signing.policy.deleted", policy: policy)
+            try await recordAudit(on: tx, org: org, caller: caller, subject: "\(try Scope(scope).value)/\(try PackageName(name).value)",
+                                  action: "signing.policy.deleted", detail: SigningPolicyInput(policy).auditDetail)
             return policy
         }
     }
 
-    private func recordPolicyAudit(on tx: any Database, org: UUID, caller: UUID, scope: String, name: String,
-                                   action: String, policy: AllowedSignerPolicy) async throws {
+    private func recordAudit(on tx: any Database, org: UUID, caller: UUID, subject: String,
+                             action: String, detail: String? = nil) async throws {
         guard let organization = try await Organization.find(org, on: tx),
               let actor = try await User.find(caller, on: tx) else { throw SigningStoreError.notFound }
         let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
                                    actorID: caller, actorLabel: actor.email, action: action,
-                                   subject: "\(try Scope(scope).value)/\(try PackageName(name).value)",
-                                   detail: SigningPolicyInput(policy).auditDetail)
+                                   subject: subject, detail: detail)
         event.ip = clientIP
         try await event.create(on: tx)
     }
