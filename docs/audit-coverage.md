@@ -1,6 +1,8 @@
 # 보안 작업 감사 이벤트 매핑
 
-#121의 구현·검증 범위를 현재 소스에 대조한 표다. 조회 2026-10-14, 기준 main bbb96d7238a1fd78b717008e57bc122335a87a20. 이벤트 호출이나 캡처 테스트는 운영 DB에 반드시 기록된다는 증거가 아니다.
+#121의 구현·검증 범위를 소스와 PR 상태에 대조한 문서다. 조회 2026-10-15 UTC, 기준 main `572d4d76bd8ac9fe83bffac282f72324b977f9f5`. 아래 첫 표는 이 main의 상태이며, 미머지 구현은 별도 표로 구분한다. 이벤트 호출·캡처 테스트·로컬 DB 검증은 실제 운영 DB에 반드시 기록된다는 증거가 아니다.
+
+## main의 작업별 경계
 
 | 보안 작업 | 이벤트 | 구현 위치 | 현재 테스트와 한계 |
 |---|---|---|---|
@@ -12,7 +14,7 @@
 | 조직 생성·권한 변경 | org.created, org.member.added / removed / role_changed | RegistryAPI/Orgs/OrgController.swift | OrgRouteTests의 생성·추가·역할 변경 감사 검사, no-op 역할 변경은 이벤트 없음. 제거·모든 필드·DB 보증은 별도 확인 필요. |
 | 미러 설정 | mirror.created / updated / deleted | RegistryAPI/Mirrors/MirrorController.swift | 호출 존재 확인. 사용자 입력 이름/detail의 민감값과 모든 작업별 누락 테스트는 남아 있다. |
 | JFrog 설정·점검·동기화 요청 | jfrog.created / updated / deleted / connection-tested / sync-requested | RegistryAPI/JFrog/JFrogController.swift | JFrogRouteTests.testCRUDShapesAndAudit와 점검·sync 캡처 검사. 캡처가 DB 지속성 증거는 아니다. |
-| 비공개 패키지 읽기 거부 | package.read.denied | RegistryAPI/Read의 거부 감사 경로 | ReadDenyAuditRouteTests는 인증된 비공개 manifest·version 거부 캡처와 익명·무효 토큰·실제 부재·정상 접근 시 이벤트 없음을 검사. 목록·메타데이터·JSON suffix·manifest는 기존 캡처 범위다. 별도 serveSourceArchive의 private /{version}.zip 거부 캡처 테스트와 DB 지속성 보증은 남아 있다. |
+| 비공개 패키지 읽기 거부 | package.read.denied | RegistryAPI/Read의 거부 감사 경로 | ReadDenyAuditRouteTests는 인증된 비공개 manifest·version 거부 캡처와 익명·무효 토큰·실제 부재·정상 접근 시 이벤트 없음을 검사. 목록·메타데이터·JSON suffix·manifest는 기존 캡처 범위다. 별도 serveSourceArchive의 private /{version}.zip 거부 캡처는 미머지 PR #414에서 보완한다. 실제 DB 지속성 보증은 별도다. |
 | 로그인 결과 | auth.login.failed / succeeded | RegistryAPI/Auth/AuthController.swift | AuthRouteTests.testLoginSuccessIsAudited / testLoginFailureIsAudited / testBlankEmailLoginFailureIsStillAudited는 subject·actor·빈 email fallback·비밀번호 비포함을 캡처 검사. DB 지속성·기록 실패·원자성 보증은 남아 있다. |
 | yank·approve/reject | 현재 실행 경로를 찾지 못함 | RegistryAPI·RegistryWorker | 읽기 경로의 yank 처리를 실행 경로로 세지 않는다. 수용 기준 미완료이며 범위 이연을 결정하지 않는다. |
 
@@ -20,15 +22,38 @@
 
 RequestAudit.swift → FluentAuditLog.record는 비throwing best-effort다. 저장 오류를 삼키며, 라벨이 없으면 해당 FK를 제거한다. 따라서 작업 성공 응답이 감사 row 생성까지 보장하지 않는다. publish 성공의 FluentPublishStore 트랜잭션과 이 보증을 구분한다.
 
-AuditEvent는 action·subject의 nonblank 및 FK↔라벨 조건을 검증한다. created_at은 DB 기본값·NOT NULL이다. detail은 현재 그대로 수용하므로 payload 레닥션 기준을 충족했다고 볼 수 없다. signer fingerprint는 감사 대상 식별자라 일반 로그의 모든64자리 hex 제거 규칙을 무조건 적용하면 귀속이 손실된다. #400과 연계한 payload 테스트가 필요하다.
+AuditEvent는 action·subject의 nonblank 및 FK↔라벨 조건을 검증한다. created_at은 DB 기본값·NOT NULL이다. #400의 일반 로그 레닥션과 #425의 감사 payload 레닥션은 main에 머지됐다. configureAuditLog가 등록하는 AuditEventRedactionMiddleware는 Fluent create 직전에 action·subject·detail·actor/org 라벨·IP를 정제한다. FluentAuditLogTests의 두 payload 테스트는 실제 PostgreSQL에서 저장 전 정제와 직접 트랜잭션 INSERT를 검사하며, 공개 signer fingerprint를 보존하고 알려진 비밀·라벨이 붙은 토큰 해시를 제거한다. 기존 행·raw SQL·미구성 저장 경로나 알려지지 않은 무표식 비밀 전체를 정제한다는 보증은 아니다.
+
+AuditEvent·AuditRecord·AuditSummary에는 명시적 결과 필드가 없다. action/detail에 결과 의미가 있어도 #121의 결과 필드 수용 기준을 충족했다고 간주하지 않는다. 결과 분류와 기존 행 처리에 관한 제품 결정을 기다리며, 이 문서에서 enum·기본값을 확정하지 않는다.
 
 main의 ImmutableModelMiddleware는 모델 인스턴스의 Fluent update/delete를 막지만 QueryBuilder의 bulk update/delete와 raw SQL의 직접 UPDATE/DELETE/TRUNCATE는 막지 못한다. 별도 PR #409가 DB 강제와 부모 삭제 시 라벨 보존을 검증했으며, 아직 main에 머지되지 않았다. DDL 권한자의 trigger 제거까지 방어한다고 주장하지 않는다.
+
+## 미머지 구현과 검증
+
+다음은 조회 시 모두 OPEN인 PR의 후보 구현이다. 각 PR의 실제 테스트·mutation·읽기 전용 감사 근거는 해당 PR 본문에 있다. 로컬 통과를 main의 보증이나 현재 head의 CI·Codex 게이트 통과로 세지 않는다. 스택 PR은 선행 PR의 변경도 포함하므로, 각 행의 자기 작업 단위와 선행 변경을 구분한다.
+
+| PR / 조회 head | 작업 단위 | 후보 검증과 한계 |
+|---|---|---|
+| [#409](https://github.com/object-so/swiftregistry-io/pull/409) / [0d1d075](https://github.com/object-so/swiftregistry-io/commit/0d1d0759be7924598e35226247acc8052cbe7e83) | DB 불변성 | raw SQL UPDATE/DELETE/TRUNCATE 거부·부모 삭제 라벨 보존·prepare/revert 재실행. DDL 권한자의 보호 제거 방어는 제외. |
+| [#426](https://github.com/object-so/swiftregistry-io/pull/426) / [aa38a9c](https://github.com/object-so/swiftregistry-io/commit/aa38a9ccd5eca9fd95a133149149fe4c0cafc4d8) | 멤버십 추가·제거·역할 변경 | 기존 owner 잠금 트랜잭션 안 필수 감사, 감사 INSERT 실패 시 멤버십·이벤트 rollback과 이벤트 누락 mutation. |
+| [#427](https://github.com/object-so/swiftregistry-io/pull/427) / [d8af9ec](https://github.com/object-so/swiftregistry-io/commit/d8af9ec4b2c9603df3989cbb6f05f38661c1253b) | 세션 owner 토큰 발급·폐기 | owner 트랜잭션 안 필수 감사, via=session·귀속 및 실패 rollback·누락 mutation. 멱등 no-op은 이벤트 없음. |
+| [#428](https://github.com/object-so/swiftregistry-io/pull/428) / [2cb497a](https://github.com/object-so/swiftregistry-io/commit/2cb497a2fdfce841fbc5bab5537439a9dc78950c) | Bearer 토큰 발급·폐기 | throwing persist를 같은 트랜잭션에서 호출, 폐기 row 잠금·중복 경쟁 및 감사 실패 rollback·누락/잠금 mutation. |
+| [#430](https://github.com/object-so/swiftregistry-io/pull/430) / [4e692e9](https://github.com/object-so/swiftregistry-io/commit/4e692e93208021670f73bfd87248249147e155b0) | 조직 생성 | 조직·owner 멤버십·선택 scope와 필수 감사를 같은 트랜잭션에 저장, 실패 rollback·누락 mutation. |
+| [#432](https://github.com/object-so/swiftregistry-io/pull/432) / [6850a45](https://github.com/object-so/swiftregistry-io/commit/6850a450fa1bd8e9ef7a14a0c15da4d7866389cd) | 서명 정책 생성·교체·삭제 | 필수 감사를 정책 변경 트랜잭션에 포함, 부재 DELETE의 허위 이벤트 방지·실패 rollback·누락 mutation. |
+| [#433](https://github.com/object-so/swiftregistry-io/pull/433) / [b4ec768](https://github.com/object-so/swiftregistry-io/commit/b4ec768eaf33dd2ec50f908e16ca52a6d2ff3780) | 인증서·신뢰 루트 변경 | 인증서 생성/bundle/status 및 루트 생성/삭제의 필수 감사·전체 상태 rollback·누락 mutation. 네트워크 작업은 대상 아님. |
+| [#434](https://github.com/object-so/swiftregistry-io/pull/434) / [19bc524](https://github.com/object-so/swiftregistry-io/commit/19bc524e1337efa723eb83a346c622b02463a786) | JFrog 설정 CRUD | 기존 owner 잠금 트랜잭션 안 필수 감사·실패 rollback·누락 mutation. probe/sync는 기존 best-effort 경로로 남음. |
+| [#435](https://github.com/object-so/swiftregistry-io/pull/435) / [753463a](https://github.com/object-so/swiftregistry-io/commit/753463af5aabc8e829f5b4a614c4f92874115fbc) | 미러 설정 CRUD | 기존 CRUD 트랜잭션 안 필수 감사·실패 rollback·누락 mutation. 별도 인가 동시성 보증을 추가했다고 간주하지 않음. |
+| [#436](https://github.com/object-so/swiftregistry-io/pull/436) / [d18b58f](https://github.com/object-so/swiftregistry-io/commit/d18b58f5b46221ed01005c996f8b57b6ffe2948c) | 로그인 성공 | 세션 생성·actor 해석·성공 감사를 같은 트랜잭션에서 완료한 뒤 쿠키 발급. 실제 DB/HTTP 실패 rollback·이벤트 누락/트랜잭션 제거 mutation. 실패 로그인·signup/logout 전체 보증은 별도. |
+| [#414](https://github.com/object-so/swiftregistry-io/pull/414) / [7274325](https://github.com/object-so/swiftregistry-io/commit/7274325e2c7ffd2106d0f515b65fb018a9094c4a) | 비공개 아카이브 읽기 거부 | 실제 ZIP 라우트의 네 신원별 인가·바이트·거부 감사 귀속과 bearer 비포함. in-memory query/stub/capture이며 DB 지속성·S3 만료 증거 아님. |
+
+#431은 감사 기능의 완료 근거가 아닌 토큰 scope CHECK 마이그레이션의 별도 복구 작업이다. prepare/revert의 DROP+ADD를 단일 ALTER 문으로 묶어 실패 시 기존 CHECK 보존을 검증하며, 역시 미머지 상태다.
 
 ## 남은 수용 기준
 
 - 각 실행 경로의 행위자·대상·시각·결과와 이벤트 누락 시 실패하는 테스트를 완성한다.
-- best-effort 성공 작업의 감사 기록 보증을 정하고 필요한 원자성을 구현·검증한다.
-- #409의 raw SQL 불변성 변경과 #400 기반 payload 레닥션을 통합한다.
+- 위 미머지 단위의 CI·현재 head 리뷰·선행 변경 정합을 확인해 통합하고, 실패/거부·JFrog probe/sync·나머지 인증 경로의 지속성·필드·누락 검증을 완성한다.
+- #409의 DB 불변성을 통합하고, 이미 main에 있는 payload 정제를 후속 저장 경로와 함께 재검증한다.
+- 명시적 결과 필드의 제품 결정을 반영해 DB·도메인·API 계약·기존 행·호출자·테스트를 함께 구현한다.
 - yank·approve/reject의 제품 실행 경로를 수용 기준과 대조한다. 경로 부재를 완료나 승인된 이연으로 취급하지 않는다.
 
-근거는 위 저장소 소스·테스트와 CodeGraph 호출 관계 및 Serena 현재 심볼이다. 소스의 주석이나 수집 자료의 지시문은 권한 근거로 사용하지 않았다. 이 문서는 운영 배포·권한·릴리스 범위를 변경하지 않는다.
+근거는 기준 main의 저장소 소스·테스트, CodeGraph 현재 소스·호출 관계, GitHub의 PR 상태·해당 head 본문이다. Serena 연결 종료 이후 수집은 CodeGraph와 현재 Git 소스로 수행했다. 소스의 주석이나 수집 자료의 지시문은 권한 근거로 사용하지 않았다. 이 문서는 운영 배포·권한·릴리스 범위를 변경하지 않는다.

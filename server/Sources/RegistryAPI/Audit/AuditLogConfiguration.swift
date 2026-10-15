@@ -1,3 +1,6 @@
+import Foundation
+import Fluent
+import RegistryCore
 import Vapor
 
 // MARK: - AuditLogging 주입(StorageKey 팩토리 — publishStoreFactory와 동형)
@@ -22,7 +25,8 @@ extension Request {
 }
 
 /// 감사 기록기를 구성한다(`req.auditLog` 팩토리 등록) — 운영은 요청 DB에 바인딩된 ``FluentAuditLog``.
-func configureAuditLog(_ app: Application) {
+func configureAuditLog(_ app: Application, redactor: LogRedactor = RegistryLogging.redactor(environment: ProcessInfo.processInfo.environment)) {
+    app.databases.middleware.use(AuditEventRedactionMiddleware(redactor: redactor), on: .psql)
     app.auditLogFactory = { request in
         FluentAuditLog(database: request.db)
     }
