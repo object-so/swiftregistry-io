@@ -6,6 +6,8 @@ import RegistryCore
 public protocol SessionManaging: Sendable {
     /// 새 세션 행을 만든다(해시만 저장). 반환은 식별 메타데이터.
     func create(_ record: NewSessionRecord) async throws -> StoredSession
+    /// 로그인 세션 생성·주체 해석·필수 성공 감사를 같은 트랜잭션으로 저장하고 주체를 반환한다.
+    func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor
     /// 세션 토큰 해시로 인증 주체를 해석한다. 만료/폐기/없음이면 nil(인증 거부).
     func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor?
     /// 세션을 폐기한다(행 삭제). **멱등** — 없어도 성공.
@@ -42,4 +44,6 @@ public struct StoredSession: Sendable, Equatable {
 public enum SessionStoreError: Error, Sendable, Equatable {
     /// token_hash UNIQUE 위반(사실상 불가능) → 500(중복 확인 oracle 없이 일반 메시지).
     case hashCollision
+    /// 생성한 로그인 세션의 주체를 해석할 수 없어 발급을 롤백한다.
+    case actorUnavailable
 }

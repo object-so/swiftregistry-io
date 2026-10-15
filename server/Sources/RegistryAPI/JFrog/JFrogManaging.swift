@@ -2,6 +2,7 @@ import Foundation
 import RegistryCore
 
 /// 인가는 스토어가 트랜잭션 내 멤버십 읽기로 강제한다. 비인가/cross-tenant는 404.
+/// 설정 쓰기와 필수 감사 이벤트는 같은 트랜잭션으로 저장하며, 감사 실패 시 설정도 롤백한다.
 protocol JFrogManaging: Sendable {
     func create(org: UUID, caller: UUID, input: JFrogInput) async throws -> JFrogSummary
     func list(org: UUID, caller: UUID) async throws -> [JFrogSummary]

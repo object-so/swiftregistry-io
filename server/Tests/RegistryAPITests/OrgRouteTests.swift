@@ -23,6 +23,11 @@ final class OrgRouteTests: XCTestCase {
         func create(_ record: NewSessionRecord) async throws -> StoredSession {
             StoredSession(id: UUID(), userID: record.userID, expiresAt: record.expiresAt)
         }
+        func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor {
+            _ = try await create(record)
+            guard let actor = try await resolveActor(tokenHash: record.tokenHash, now: Date()) else { throw SessionStoreError.actorUnavailable }
+            return actor
+        }
         func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor? { actor }
         func revoke(tokenHash: String) async throws {}
     }
@@ -235,8 +240,8 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
-    func testOrgCreateIsAuditedAndMemberAddDoesNotDuplicateStoreAudit() async throws {
-        // org.created — actor가 행위자로 기록된다.
+    func testOrgCreateAndMemberAddDoNotDuplicateStoreAudit() async throws {
+        // 조직 생성의 필수 감사는 스토어 트랜잭션에 속한다.
         let auditCreate = CapturingAuditLog()
         try await withOrgApp(store: StubOrgStore(), auditLog: auditCreate) { app in
             try await app.test(.POST, "api/orgs", beforeRequest: { req in
@@ -245,8 +250,7 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
         }
         let created = await auditCreate.first(action: "org.created")
-        XCTAssertNotNil(created)
-        XCTAssertEqual(created?.actorUserID, Self.actorUserID)
+        XCTAssertNil(created, "The store owns the required organization creation event")
 
         // 멤버 변경 감사는 스토어 트랜잭션의 책임이다 — 컨트롤러에서 중복 기록하지 않는다.
         let auditAdd = CapturingAuditLog()

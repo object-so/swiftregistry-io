@@ -41,6 +41,22 @@ final class FluentSessionStoreTests: XCTestCase {
         return try user.requireID()
     }
 
+    func testLoginSessionRollsBackWhenActorCannotResolve() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUserWithOrg(app)
+            let store = FluentSessionStore(database: app.db)
+            let hash = try Self.hasher().hash("expired-login-fixture")
+            do {
+                _ = try await store.createForLogin(.init(userID: userID, tokenHash: hash, expiresAt: Date().addingTimeInterval(-3600)))
+                XCTFail("A login without a resolved actor must roll back")
+            } catch { XCTAssertEqual(error as? SessionStoreError, .actorUnavailable) }
+            let sessions = try await Session.query(on: app.db).count()
+            let events = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(sessions, 0)
+            XCTAssertEqual(events, 0)
+        }
+    }
+
     func testCreateStoresHashAndResolvesActorWithMemberships() async throws {
         try await withDB { app in
             let userID = try await self.seedUserWithOrg(app)

@@ -47,6 +47,73 @@ final class JFrogStoreDBTests: XCTestCase {
                    storeType: .virtual, authReference: .init(kind: "keychainReference", identifier: "jfrog-token"))
     }
 
+    private enum AuditInsertFailure: Error, Equatable { case injected }
+
+    private struct RejectAuditInsert: AsyncModelMiddleware {
+        func create(model: AuditEvent, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: db)
+            throw AuditInsertFailure.injected
+        }
+    }
+
+    func testConfigurationChangesPersistRequiredAuditEvents() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "o@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+            let store = FluentJFrogStore(database: app.db, clientIP: "203.0.113.9")
+            let integration = try await store.create(org: org, caller: owner, input: self.input())
+            _ = try await store.update(org: org, caller: owner, id: integration.id,
+                input: .init(name: "renamed", baseURL: nil, repositoryKey: nil, storeType: nil, authReference: nil))
+            try await store.delete(org: org, caller: owner, id: integration.id)
+            let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertEqual(events.map(\.action), ["jfrog.created", "jfrog.updated", "jfrog.deleted"])
+            for event in events {
+                XCTAssertEqual(event.$organization.id, org)
+                XCTAssertEqual(event.organizationLabel, "acme")
+                XCTAssertEqual(event.$actor.id, owner)
+                XCTAssertEqual(event.actorLabel, "o@example.com")
+                XCTAssertEqual(event.subject, integration.id.uuidString)
+                XCTAssertNotNil(event.createdAt)
+                XCTAssertEqual(event.ip, "203.0.113.9")
+                XCTAssertNil(event.detail)
+                XCTAssertFalse(event.subject.contains("jfrog-token"))
+                XCTAssertFalse(event.subject.contains(integration.baseURL))
+            }
+        }
+    }
+
+    func testConfigurationChangesRollBackWhenAuditInsertFails() async throws {
+        for operation in ["create", "update", "delete"] {
+            try await withDB { app in
+                let owner = try await self.seedUser(app, "o@example.com")
+                let org = try await self.seedOrg(app, slug: "acme", owners: [owner])
+                var id: UUID?
+                if operation != "create" {
+                    id = try await FluentJFrogStore(database: app.db).create(org: org, caller: owner, input: self.input()).id
+                }
+                let before = try await FluentJFrogStore(database: app.db).list(org: org, caller: owner)
+                let beforeEvents = try await AuditEvent.query(on: app.db).all().map { try $0.requireID() }
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
+                let store = FluentJFrogStore(database: app.db)
+                do {
+                    switch operation {
+                    case "create": _ = try await store.create(org: org, caller: owner, input: self.input())
+                    case "update":
+                        _ = try await store.update(org: org, caller: owner, id: XCTUnwrap(id),
+                            input: .init(name: "changed", baseURL: "https://changed.jfrog.io/swift", repositoryKey: "changed", storeType: .remote,
+                                         authReference: .init(kind: "environmentVariable", identifier: "CHANGED_TOKEN")))
+                    default: try await store.delete(org: org, caller: owner, id: XCTUnwrap(id))
+                    }
+                    XCTFail("JFrog configuration mutation must fail when audit insert fails: \(operation)")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let after = try await store.list(org: org, caller: owner)
+                XCTAssertEqual(after, before)
+                let events = try await AuditEvent.query(on: app.db).all().map { try $0.requireID() }
+                XCTAssertEqual(Set(events), Set(beforeEvents))
+            }
+        }
+    }
+
     func testCRUDAndDuplicateNames() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "o@example.com")

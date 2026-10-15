@@ -118,10 +118,15 @@ final class FluentPublishStoreTests: XCTestCase {
     private actor ReleaseInsertBarrier {
         enum Failure: Error, Equatable { case secondInsertDidNotArrive }
 
+        private let waitTimeout: Duration
         private var waiting: CheckedContinuation<Void, any Error>?
         private var deadline: Task<Void, Never>?
         private var cancelled = false
         private(set) var arrivals = 0
+
+        init(waitTimeout: Duration = .seconds(5)) {
+            self.waitTimeout = waitTimeout
+        }
 
         func arrive() async throws {
             try Task.checkCancellation()
@@ -138,7 +143,7 @@ final class FluentPublishStoreTests: XCTestCase {
                 try await withCheckedThrowingContinuation { waiting = $0
                     // Report a missing second insert instead of leaving the CI process suspended.
                     deadline = Task {
-                        do { try await Task.sleep(for: .seconds(5)) }
+                        do { try await Task.sleep(for: waitTimeout) }
                         catch { return }
                         expire()
                     }
@@ -175,7 +180,7 @@ final class FluentPublishStoreTests: XCTestCase {
     }
 
     func testReleaseInsertBarrierStopsIfSecondInsertNeverArrives() async {
-        let barrier = ReleaseInsertBarrier()
+        let barrier = ReleaseInsertBarrier(waitTimeout: .milliseconds(1))
         let completed = expectation(description: "A single insert must leave the barrier")
         let waiter = Task {
             do {

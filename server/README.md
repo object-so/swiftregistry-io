@@ -7,6 +7,12 @@ Swift Registry의 백엔드 전체를 담는 단일 Swift 6 패키지입니다. 
 `RegistryCore`, `RegistryAPI`, `RegistryWorker`, `RegistryCLI`를 구성하는 SwiftPM 패키지입니다.
 세부 진행 상태의 정본은 [Roadmap & Tracking](https://github.com/object-so/swiftregistry-io/issues/1)과 페이즈별 이슈입니다.
 
+JFrog 연결 프로브는 `REGISTRY_NO_OUTBOUND=true` 또는 `1`일 때 DNS 조회 전에 `blocked`를 반환합니다.
+서버와 `swiftregistry jfrog test-auth`가 같은 경계를 사용합니다. 미설정·빈 값·`false`·`0`은 기존 동작을
+유지하고, 그 외 값은 차단합니다. 기존 SSRF 주소 검증·DNS IP 고정·redirect 거부는 유지합니다.
+DB·Redis·설정된 아티팩트 스토리지 연결은 계속 사용합니다. import/sync worker의 실제 원격 fetch는 아직
+구현되지 않아 해당 경로의 실행 증거는 없습니다. 운영 Compose 환경변수 연결은 별도 control-plane 변경입니다.
+
 ## 레지스트리 요청 제한
 
 레지스트리 read·publish·login 요청은 본문 수집 전에 제한합니다. 기본값은 60초 창당 익명 IP 60회,

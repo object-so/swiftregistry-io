@@ -27,6 +27,6 @@ extension Request {
 /// DB 연결은 지연되므로 configure 시점에 연결이 필요하지 않다.
 func configureTokenStore(_ app: Application) {
     app.tokenStoreFactory = { request in
-        FluentTokenStore(database: request.db)
+        FluentTokenStore(database: request.db, identity: request.publishIdentity, clientIP: AuthGuard.clientIP(request))
     }
 }
