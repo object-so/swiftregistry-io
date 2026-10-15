@@ -8,7 +8,9 @@ import Foundation
 /// **계약**: ``generate()``가 반환하는 평문은 호출부가 **발급 응답에 1회만** 노출하고 어디에도 저장하지 않는다.
 /// 저장은 해시(`token_hash`)만 한다. 검증은 제시된 평문을 ``hash(_:)``해 저장 해시와 ``constantTimeEquals(_:_:)``로
 /// 비교한다(타이밍 누출 방지).
-public struct TokenHasher: Sendable {
+public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String { "TokenHasher([REDACTED])" }
+    public var debugDescription: String { description }
     /// 토큰 평문 접두사(식별·실수 노출 시 스캐너가 잡기 쉽도록). 예: `swr_AbC...`.
     public static let plaintextPrefix = "swr_"
 
