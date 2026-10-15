@@ -37,6 +37,7 @@ private func withApplication(
     _ body: (Application) async throws -> Void
 ) async throws {
     let env = try makeEnvironment(commandName: "swiftregistry", explicit: explicit)
+    try await RegistryLogging.bootstrap(environment: env)
     let app = try await Application.make(env)
     do {
         try await body(app)
