@@ -20,6 +20,7 @@ final class FluentAuditLogTests: XCTestCase {
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
             // audit_events 불변(append-only) 미들웨어(Configure와 동일) — 통합 경계에서 동일 강제.
             app.databases.middleware.use(ImmutableModelMiddleware<AuditEvent>(allowDelete: false), on: .psql)
+            configureAuditLog(app, redactor: .init(secrets: ["audit-fixture-opaque-secret"]))
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
             try? await app.autoRevert()
@@ -30,6 +31,45 @@ final class FluentAuditLogTests: XCTestCase {
         }
         try? await app.autoRevert()
         try await app.asyncShutdown()
+    }
+
+    func testAuditPayloadRedactsSecretsBeforePersistence() async throws {
+        try await withDB { app in
+            let log = FluentAuditLog(database: app.db)
+            await log.record(AuditRecord(
+                action: "swr_fixture_action", subject: "swr_fixture_subject",
+                detail: "password=audit-fixture-opaque-secret",
+                organizationLabel: "swr_fixture_org", actorLabel: "swr_fixture_actor",
+                ip: "https://example.com/path?token=swr_fixture_ip"))
+
+            let persisted = try await AuditEvent.query(on: app.db).first()
+            let event = try XCTUnwrap(persisted)
+            for value in [event.action, event.subject, event.detail, event.organizationLabel, event.actorLabel, event.ip].compactMap({ $0 }) {
+                XCTAssertFalse(value.contains("swr_fixture"))
+                XCTAssertFalse(value.contains("audit-fixture-opaque-secret"))
+                XCTAssertTrue(value.contains(LogRedactor.replacement))
+            }
+            XCTAssertNotNil(event.createdAt)
+        }
+    }
+
+    func testDirectTransactionalAuditInsertRedactsSecretsAndPreservesSignerIdentity() async throws {
+        try await withDB { app in
+            let fingerprint = String(repeating: "a", count: 64)
+            let tokenHash = String(repeating: "b", count: 64)
+            try await app.db.transaction { tx in
+                let event = try AuditEvent(action: "signing.certificate.created", subject: fingerprint,
+                                          detail: "signer=\(fingerprint);tokenHash=\(tokenHash);name=audit-fixture-opaque-secret")
+                try await event.create(on: tx)
+            }
+            let persisted = try await AuditEvent.query(on: app.db).first()
+            let event = try XCTUnwrap(persisted)
+            XCTAssertEqual(event.subject, fingerprint)
+            XCTAssertTrue(event.detail?.contains("signer=\(fingerprint)") == true)
+            XCTAssertFalse(event.detail?.contains(tokenHash) == true)
+            XCTAssertFalse(event.detail?.contains("audit-fixture-opaque-secret") == true)
+            XCTAssertEqual(event.action, "signing.certificate.created")
+        }
     }
 
     func testRawSQLCannotUpdateOrDeleteAuditEvent() async throws {
