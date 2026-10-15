@@ -144,14 +144,16 @@ jobs:
             cp "$PRODUCER_SOURCE/$file" "$context/$file"
           done
           cp "$PRODUCER_SOURCE/test-minio-artifact.mjs" "$context/test-minio-artifact.mjs"
-          (
-            cd "$context"
-            printf '%s\n' \
-              'a279cfc22dc528acddb51d5d32d858390b06bdbff2e55307fcdcc37988544500  minio.Dockerfile' \
-              '9a9a8d1236f4cd984e996b0087d824446c9316e4125b7e59df5f79cb71cf1696  minio-get-object-denial.patch' \
-              '6460f881a234fabcab8283604065cf93395084a4ec2ad68404c01151d451672b  minio-security-dependencies.patch' \
-              '34afcd297665f27937d9b52ce4fe982f666194bb97a6c4854356db2604149228  test-minio-artifact.mjs' | sha256sum -c -
-          )
+          docker run --rm --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
+            for (const [file,expected] of [
+              ["minio.Dockerfile","a279cfc22dc528acddb51d5d32d858390b06bdbff2e55307fcdcc37988544500"],
+              ["minio-get-object-denial.patch","9a9a8d1236f4cd984e996b0087d824446c9316e4125b7e59df5f79cb71cf1696"],
+              ["minio-security-dependencies.patch","6460f881a234fabcab8283604065cf93395084a4ec2ad68404c01151d451672b"],
+              ["test-minio-artifact.mjs","34afcd297665f27937d9b52ce4fe982f666194bb97a6c4854356db2604149228"],
+            ]) assert.equal(crypto.createHash("sha256").update(fs.readFileSync(`/source/${file}`)).digest("hex"),expected,file);
+            console.log("Pinned producer input checksums verified");
+          '
           docker build "${labels[@]}" --platform linux/amd64 -f "$context/minio.Dockerfile" -t "$prefix:candidate" "$context"
           made_image=true
           docker network create "${labels[@]}" "$prefix-net"
@@ -190,7 +192,7 @@ jobs:
             -e RUN_S3_SIGNED_URL_INTEGRATION_TESTS=1 \
             -e SIGNED_URL_S3_ENDPOINT=https://minio-artifact-fixture:9000 \
             -e SIGNED_URL_CA_FILE=/certs/public.crt \
-            --entrypoint /bin/sh "$SWIFT_IMAGE" -c 'sleep 1800'
+            --entrypoint /bin/sh "$SWIFT_IMAGE" -c 'sleep infinity'
           made_consumer=true
           docker start "$prefix-consumer"
           for entry in Package.swift Package.resolved Sources Tests; do
@@ -207,7 +209,7 @@ jobs:
             console.log("Pinned Soto signed download: one test passed, zero skipped");
           '
           docker create "${labels[@]}" --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
-            -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep 1800'
+            -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep infinity'
           made_scanner=true
           docker start "$prefix-scanner"
           docker image save "$prefix:candidate" | docker exec -i "$prefix-scanner" /bin/sh -c 'cat > /tmp/image.tar'
