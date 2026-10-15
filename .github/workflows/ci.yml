@@ -155,6 +155,13 @@ jobs:
     # 여태 postgres 부재로 XCTSkip이었다(#268). job이 container 모드라 service는 서비스명으로
     # 접근한다(host 포트 매핑 불필요 — 같은 Docker network).
     services:
+      redis:
+        image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
       postgres:
         image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         env:
@@ -185,6 +192,8 @@ jobs:
           MINIO_ROOT_PASSWORD: minioadmin
         command: server /data
     env:
+      RUN_REDIS_INTEGRATION_TESTS: "1"
+      REDIS_TEST_URL: redis://redis:6379
       RUN_DB_INTEGRATION_TESTS: "1"
       DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
       RUN_S3_INTEGRATION_TESTS: "1"

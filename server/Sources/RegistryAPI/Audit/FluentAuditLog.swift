@@ -9,24 +9,24 @@ struct FluentAuditLog: AuditLogging {
     let database: any Database
 
     func record(_ record: AuditRecord) async {
-        let orgID = Self.isBlank(record.organizationLabel) ? nil : record.organizationID
-        let actorID = Self.isBlank(record.actorLabel) ? nil : record.actorUserID
-        do {
-            let event = try AuditEvent(
-                organizationID: orgID,
-                organizationLabel: record.organizationLabel,
-                actorID: actorID,
-                actorLabel: record.actorLabel,
-                action: record.action,
-                subject: record.subject,
-                detail: record.detail
-            )
-            event.ip = record.ip
-            try await event.create(on: database)
-        } catch {
-            // 비밀은 남기지 않는다 — 기록 실패 사실만 디버그로.
+        do { try await persist(record) }
+        catch {
             database.logger.debug("감사 이벤트 기록 실패(무시): \(String(reflecting: error))")
         }
+    }
+
+    /// Required operations call this on their transaction DB and let errors roll back the mutation.
+    func persist(_ record: AuditRecord) async throws {
+        let event = try AuditEvent(
+            organizationID: Self.isBlank(record.organizationLabel) ? nil : record.organizationID,
+            organizationLabel: record.organizationLabel,
+            actorID: Self.isBlank(record.actorLabel) ? nil : record.actorUserID,
+            actorLabel: record.actorLabel,
+            action: record.action,
+            subject: record.subject,
+            detail: record.detail)
+        event.ip = record.ip
+        try await event.create(on: database)
     }
 
     private static func isBlank(_ value: String?) -> Bool {

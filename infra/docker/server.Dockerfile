@@ -39,7 +39,7 @@ RUN swift build -c release --product swiftregistry \
 
 # 🔴 런타임은 **slim**이다(main 의 #123: 4.87GB → 806MB). 다이제스트 핀을 얹을 때 이 최적화를
 # 되돌리지 않도록 주의할 것 — 태그만 보고 `swift:6.1` 로 되돌리면 이미지가 6배가 된다.
-FROM swift:6.1-slim@sha256:8db18ceac0597e9f9ca1cfb111b9a2613e6a2c0001f5af2c002d149718635c9e AS runtime
+FROM swift:6.1-slim@sha256:3729ed3f7d2dab44c5a3ccdde45382c709c460f56eb68c124ae69de04511453d AS runtime
 # curl: 컨테이너 healthcheck(/readyz)용 — slim에는 포함돼 있지 않다.
 # (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
 RUN apt-get update && apt-get install -y --no-install-recommends curl \

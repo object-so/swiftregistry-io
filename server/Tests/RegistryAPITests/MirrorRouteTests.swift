@@ -18,6 +18,11 @@ final class MirrorRouteTests: XCTestCase {
         func create(_ record: NewSessionRecord) async throws -> StoredSession {
             StoredSession(id: UUID(), userID: record.userID, expiresAt: record.expiresAt)
         }
+        func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor {
+            _ = try await create(record)
+            guard let actor = try await resolveActor(tokenHash: record.tokenHash, now: Date()) else { throw SessionStoreError.actorUnavailable }
+            return actor
+        }
         func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor? { actor }
         func revoke(tokenHash: String) async throws {}
     }
@@ -86,6 +91,25 @@ final class MirrorRouteTests: XCTestCase {
     }
 
     // MARK: - create
+
+    func testConfigurationRoutesDoNotDuplicateStoreAudit() async throws {
+        let audit = CapturingAuditLog()
+        let org = UUID(), mirror = UUID()
+        try await withMirrorApp(auditLog: audit) { app in
+            try await app.test(.POST, "api/orgs/\(org)/mirrors", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(CreateMirrorRequest(name: "up", kind: "registry", upstreamURL: "https://mirror.example.com"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+            try await app.test(.PATCH, "api/orgs/\(org)/mirrors/\(mirror)", beforeRequest: { req in
+                Self.withSession(&req)
+                try req.content.encode(UpdateMirrorRequest(upstreamURL: "https://changed.example.com"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            try await app.test(.DELETE, "api/orgs/\(org)/mirrors/\(mirror)", beforeRequest: Self.withSession,
+                               afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
+            let events = await audit.all()
+            XCTAssertTrue(events.isEmpty)
+        }
+    }
 
     func testCreateReturns201AndPassesArgs() async throws {
         let store = StubMirrorStore()

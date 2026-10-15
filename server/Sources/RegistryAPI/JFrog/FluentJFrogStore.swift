@@ -5,12 +5,14 @@ import Foundation
 
 struct FluentJFrogStore: JFrogManaging {
     let database: any Database
+    var clientIP: String? = nil
 
     func create(org: UUID, caller: UUID, input: JFrogInput) async throws -> JFrogSummary {
         try await database.transaction { tx in
             try await Self.authorizeOwnerWrite(tx, org: org, caller: caller)
             let model = try input.model(org: org)
             try await Self.save(model, on: tx, creating: true)
+            try await recordAudit(on: tx, org: org, caller: caller, id: model.requireID(), action: "jfrog.created")
             return try JFrogSummary(model)
         }
     }
@@ -42,6 +44,7 @@ struct FluentJFrogStore: JFrogManaging {
             model.repositoryKey = replacement.repositoryKey; model.storeType = replacement.storeType
             model.authReferenceKind = replacement.authReferenceKind; model.authReferenceValue = replacement.authReferenceValue
             try await Self.save(model, on: tx, creating: false)
+            try await recordAudit(on: tx, org: org, caller: caller, id: model.requireID(), action: "jfrog.updated")
             return try JFrogSummary(model)
         }
     }
@@ -50,7 +53,17 @@ struct FluentJFrogStore: JFrogManaging {
         try await database.transaction { tx in
             try await Self.authorizeOwnerWrite(tx, org: org, caller: caller)
             try await Self.find(tx, org: org, id: id).delete(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, id: id, action: "jfrog.deleted")
         }
+    }
+
+    private func recordAudit(on tx: any Database, org: UUID, caller: UUID, id: UUID, action: String) async throws {
+        guard let organization = try await Organization.find(org, on: tx),
+              let actor = try await User.find(caller, on: tx) else { throw JFrogStoreError.notFound }
+        let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
+                                   actorID: caller, actorLabel: actor.email, action: action, subject: id.uuidString)
+        event.ip = clientIP
+        try await event.create(on: tx)
     }
 
     /// owner 전용 **쓰기**의 인가. 멤버십을 읽기만 하면, 그 직후 다른 owner 가 caller 를 강등·제거해도 이 요청은
