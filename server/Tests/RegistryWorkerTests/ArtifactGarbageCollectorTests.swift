@@ -4,6 +4,7 @@ import Logging
 import SotoS3
 import XCTest
 @testable import RegistryAPI
+@testable import RegistryWorker
 @testable import RegistryCore
 
 final class ArtifactGarbageCollectorTests: XCTestCase {

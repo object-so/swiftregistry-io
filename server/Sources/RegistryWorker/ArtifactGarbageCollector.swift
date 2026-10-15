@@ -45,7 +45,7 @@ struct ArtifactGarbageCollector: Sendable {
                     try Task.checkCancellation()
                 } catch {
                     try await claims.abandonDeletingBeforeRequest(claim)
-                    if S3ArtifactStore.isObjectAbsent(error) { continue }
+                    if S3ArtifactDeletionClient.isObjectAbsent(error) { continue }
                     throw error
                 }
                 guard let modified, modified < cutoff else {

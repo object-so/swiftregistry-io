@@ -40,6 +40,12 @@ final class S3ArtifactDeletionClient: Sendable {
         return try await s3.headObject(.init(bucket: bucket, key: storageKey))
     }
 
+    static func isObjectAbsent(_ error: any Error) -> Bool {
+        if let s3 = error as? S3ErrorType, s3 == .notFound || s3 == .noSuchKey { return true }
+        if let raw = error as? AWSRawError, raw.context.responseCode == .notFound { return true }
+        return false
+    }
+
     func shutdown() async throws {
         do { try await client.shutdown() }
         catch { try? await http.shutdown(); throw error }

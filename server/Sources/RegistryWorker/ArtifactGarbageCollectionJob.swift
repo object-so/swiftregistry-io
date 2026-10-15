@@ -1,12 +1,13 @@
 import Vapor
 import RegistryCore
+import RegistryAPI
 
-public enum ArtifactGarbageCollectionError: Error, Equatable, Sendable {
-    case writersNotFenced, invalidCutoff, storageNotConfigured
+enum ArtifactGarbageCollectionError: Error, Equatable, Sendable {
+    case writersNotFenced, invalidCutoff, storageNotConfigured, databaseNotConfigured
 }
 
 /// Run once, only after all writers use durable claims and older writers have drained.
-public func collectArtifactGarbage(on app: Application, olderThan cutoff: Date, writersFenced: Bool) async throws -> Int {
+func collectArtifactGarbage(on app: Application, olderThan cutoff: Date, writersFenced: Bool) async throws -> Int {
     guard writersFenced else { throw ArtifactGarbageCollectionError.writersNotFenced }
     guard cutoff.timeIntervalSince1970.isFinite, cutoff < Date() else { throw ArtifactGarbageCollectionError.invalidCutoff }
     guard let settings = try S3Settings.configuration() else { throw ArtifactGarbageCollectionError.storageNotConfigured }

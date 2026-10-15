@@ -2,6 +2,8 @@ import Vapor
 import RegistryAPI
 import RegistryCore
 import ArgumentParser
+import Fluent
+import FluentPostgresDriver
 
 /// 기본 실행은 서비스 수명을 유지하며, 명시적인 gc 하위 명령은 외부 스케줄러용으로 한 번 실행한다.
 @main
@@ -41,7 +43,7 @@ struct CollectArtifacts: AsyncParsableCommand {
         try await RegistryLogging.bootstrap(environment: env)
         let app = try await Application.make(env)
         do {
-            try await configure(app, servingHTTP: false)
+            try configureArtifactGC(app, databaseURL: secretEnv("DATABASE_URL"))
             let deleted = try await collectArtifactGarbage(on: app, olderThan: Date().addingTimeInterval(-minimumAgeHours * 3600), writersFenced: writersFenced)
             app.logger.notice("Artifact GC completed", metadata: ["orphans_swept": "\(deleted)"])
         } catch {
@@ -50,4 +52,10 @@ struct CollectArtifacts: AsyncParsableCommand {
         }
         try await app.asyncShutdown()
     }
+}
+
+// GC owns no HTTP routes, authentication services or Redis clients.
+func configureArtifactGC(_ app: Application, databaseURL: String?) throws {
+    guard let databaseURL, !databaseURL.isEmpty else { throw ArtifactGarbageCollectionError.databaseNotConfigured }
+    app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: databaseURL)), as: .psql)
 }

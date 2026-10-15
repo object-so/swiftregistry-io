@@ -4,6 +4,7 @@ import RegistryTestSupport
 import SQLKit
 import XCTVapor
 @testable import RegistryAPI
+@testable import RegistryWorker
 @testable import RegistryCore
 
 final class ArtifactStorageClaimDBTests: XCTestCase {

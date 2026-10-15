@@ -8,6 +8,7 @@ import RegistryCore
 import SotoCore
 import XCTest
 @testable import RegistryAPI
+@testable import RegistryWorker
 
 final class S3ArtifactDeletionClientTests: XCTestCase {
     private static let key = "acme/tool/1.0.0/source-archive-" + String(repeating: "a", count: 64) + ".zip"

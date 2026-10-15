@@ -4,6 +4,7 @@ import RegistryCore
 import Vapor
 import XCTest
 @testable import RegistryAPI
+@testable import RegistryWorker
 
 final class ArtifactGarbageCollectionJobTests: XCTestCase {
     func testInvalidSafetyInputsFailBeforeDatabaseOrStorageAccess() async throws {
