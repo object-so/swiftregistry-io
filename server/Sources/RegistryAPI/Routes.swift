@@ -33,10 +33,8 @@ func routes(_ app: Application) throws {
         }
 
         // Redis: PING(설정된 경우만). 미설정은 준비에 영향 없다(fail-open 유지, 의도적) —
-        // 세션은 FluentSessionStore(DB 기반)라 Redis 무관이고, rate limiting 등 다른 Redis
-        // 소비자는 아직 구현되지 않았다(현재 Redis 참조는 이 설정·헬스체크뿐). Redis가 실제
-        // 기능의 필수 의존성이 되는 시점에 그 기능과 함께 이 체크를 fail-closed로 바꾼다
-        // (Codex 지적, #264 PR #266 — QUEUE_BACKEND=database/sqs처럼 Redis 없는 배포도 유효).
+        // 세션은 FluentSessionStore(DB 기반)라 Redis 무관이다. 운영 요청 제한은 Redis를 필수로
+        // 구성하고, 로컬에서 Redis를 쓰지 않으면 메모리 카운터를 쓰므로 준비 점검을 건너뛴다.
         if req.application.redis.configuration != nil {
             do {
                 _ = try await req.redis.ping().get()

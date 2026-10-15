@@ -4,20 +4,41 @@ Swift Registry의 백엔드 전체를 담는 단일 Swift 6 패키지입니다. 
 
 ## 현재 상태
 
+`RegistryCore`, `RegistryAPI`, `RegistryWorker`, `RegistryCLI`를 구성하는 SwiftPM 패키지입니다.
+세부 진행 상태의 정본은 [Roadmap & Tracking](https://github.com/object-so/swiftregistry-io/issues/1)과 페이즈별 이슈입니다.
+
 JFrog 연결 프로브는 `REGISTRY_NO_OUTBOUND=true` 또는 `1`일 때 DNS 조회 전에 `blocked`를 반환합니다.
 서버와 `swiftregistry jfrog test-auth`가 같은 경계를 사용합니다. 미설정·빈 값·`false`·`0`은 기존 동작을
 유지하고, 그 외 값은 차단합니다. 기존 SSRF 주소 검증·DNS IP 고정·redirect 거부는 유지합니다.
 DB·Redis·설정된 아티팩트 스토리지 연결은 계속 사용합니다. import/sync worker의 실제 원격 fetch는 아직
 구현되지 않아 해당 경로의 실행 증거는 없습니다. 운영 Compose 환경변수 연결은 별도 control-plane 변경입니다.
 
-이른 단계(early phased build, pre-1.0)이며 `Sources/`·`Tests/`의 모듈 디렉터리는 아직 비어 있습니다(`Package.swift` 미생성). 백엔드는 **Phase 1~5**에 걸쳐 채워집니다.
+## 레지스트리 요청 제한
 
-- Phase 1: `RegistryCore` 도메인 모델·검증, 데이터 계층, seed
-- Phase 2~3: `RegistryAPI`의 레지스트리 read/publish 프로토콜
-- Phase 4: `RegistryWorker` 비동기 작업(미러·서명·아카이브 처리 등)
-- Phase 5: `RegistryCLI`(`swiftregistry`) 사용자 명령
+레지스트리 read·publish·login 요청은 본문 수집 전에 제한합니다. 기본값은 60초 창당 익명 IP 60회,
+인증된 토큰 UUID 600회입니다. 인증 DB 조회 전에 IP별로 두 한도 중 큰 값을 상한으로 적용하므로,
+같은 IP의 여러 토큰도 사전 IP 상한을 공유합니다. 무효 토큰을 바꿔 제시해도 익명 버킷을 벗어나지 못합니다.
+초과 응답은 `429 application/problem+json`, 초 단위 `Retry-After`, `Cache-Control: no-store`를 담습니다.
+`/api` 관리 라우트와 health/readiness는 이 제한 밖입니다.
 
-`Package.swift`가 없는 동안 `make build-server`/`make test`는 자동으로 건너뜁니다.
+| 환경변수 | 기본값 | 허용 범위 |
+|---|---|---|
+| `REGISTRY_RATE_LIMIT_ANONYMOUS` | 60 | 1–1,000,000 |
+| `REGISTRY_RATE_LIMIT_AUTHENTICATED` | 600 | 1–1,000,000 |
+| `REGISTRY_RATE_LIMIT_WINDOW_SECONDS` | 60 | 1–86,400초 |
+
+빈 값·무효 값·0은 기본값을 유지하며 제한을 끄지 않습니다. 개발 Compose는 이 변수를 API에 전달합니다.
+다른 배포 프로파일은 서버 프로세스에 환경변수를 직접 전달해야 합니다. 프로덕션 Compose의 전달 설정은
+운영 파일 변경 PR로 별도 관리합니다.
+
+운영은 `REDIS_URL`이 필수입니다. Redis의 원자 Lua 카운터로 여러 프로세스가 창을 공유하며,
+거부된 요청은 카운터나 만료를 연장하지 않습니다. Redis 장애 때는 분산 상한을 우회하지 않고 안전한 503을 반환합니다.
+Redis를 설정하지 않은 개발·테스트는 프로세스별 메모리를 사용합니다(10,000개 버킷 상한).
+클라이언트 IP는 기본적으로 소켓 peer이며, 신뢰하는 edge가 헤더를 재작성하는 경우에만 기존
+`TRUST_X_FORWARDED_FOR` 설정을 켭니다. 이 플래그를 임의 클라이언트 앞에서 켜면 IP 상한을 위조할 수 있습니다.
+
+테스트용 Redis에서만 `RUN_REDIS_INTEGRATION_TESTS=1`과 `REDIS_TEST_URL`을 지정해 원자성 통합 테스트를 켭니다.
+테스트는 무작위 전용 키를 만들고 제거합니다. 운영 Redis에 테스트를 실행하지 않습니다.
 
 ## 패키지 경계(엄수)
 
