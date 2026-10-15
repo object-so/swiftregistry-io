@@ -1,72 +1,113 @@
 ---
 name: swiftregistry-no-github-required
-description: SwiftPM 빌드가 GitHub 등 외부 호스트 없이 동작하도록 검증합니다. denied hosts 정책, 내부 mirror, JFrog 백엔드, binary artifact proxy를 구성하고, 모든 의존성 해석에 대해 pass/fail 리포트를 생성합니다.
+description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 않는지 검증합니다. swiftregistry mirror check 로 Package.resolved 를 검사하고, 위반을 미러 매핑이나 레지스트리 식별자로 해소합니다.
 ---
 
 # swiftregistry-no-github-required
 
-> **스텁 — Phase 11에서 완성.** 이 문서는 골격만 정의한 초안입니다. 명령어·정확한 파일 경로·예시 출력은 Phase 11에서 실제 차단 정책·미러·CLI(`swiftregistry`) 동작에 맞춰 채워집니다.
+의존성이 공개 호스트(github.com 등)를 직접 가리키지 않는지 검사하고, 가리키는 것을 레지스트리·내부 미러로 돌리는 스킬입니다. 에어갭 환경이나 공급망 통제가 필요한 조직을 위한 것입니다.
 
-보안/에어갭 네트워크에서 SwiftPM 빌드가 GitHub를 비롯한 외부 호스트에 직접 접근하지 않고 완결되는지 보장하는 스킬입니다. 차단 정책을 정의하고, 내부 mirror/JFrog/binary artifact proxy로 공급원을 대체한 뒤, 의존성별 pass/fail 리포트를 생성합니다.
+명령과 옵션은 `swiftregistry` CLI 의 것입니다. 확신이 없으면 `swiftregistry <하위 명령> --help`(예: `swiftregistry mirror check --help`)로 확인하고, 이 문서와 다르면 CLI 를 따릅니다.
 
 ## When to use (언제 사용)
 
-- 조직 정책상 빌드가 GitHub 직접 접근 없이 동작해야 함을 증명해야 할 때.
-- 에어갭/제한 네트워크로 전환하기 전에 의존성 공급원을 모두 내부로 대체할 때.
-- 빌드가 여전히 외부 호스트로 나가는지 감사(audit)해야 할 때.
-- 컴플라이언스 리포트로 "no-github" 상태를 제출해야 할 때.
+- «GitHub 없이 빌드된다»를 검증하거나 CI 게이트로 강제할 때.
+- 어떤 의존성이 아직 공개 호스트에서 오는지 목록이 필요할 때.
 
-연계: 공급원 구성은 `swiftregistry-xcode-setup`/`swiftregistry-enterprise-jfrog`, CI 실패 진단은 `swiftregistry-ci-diagnostics`.
+다음 경우에는 다른 스킬을 씁니다.
+
+- 발견된 의존성을 레지스트리로 옮기는 작업 전체: `swiftregistry-registry-migration`.
+- CI 설정 파일 만들기: `swiftregistry-ci-diagnostics`.
 
 ## Inputs needed (필요 입력)
 
-- denied hosts 목록(예: `github.com`, `raw.githubusercontent.com`, 기타 외부 호스트).
-- 내부 mirror / JFrog / binary artifact proxy 엔드포인트와 인증(환경변수/keychain).
-- 대상 `Package.swift` / `Package.resolved`.
-- 검증 모드(빌드 그래프 정적 분석 vs 실제 해석 관찰).
+- 프로젝트 경로(`Package.resolved` 가 있어야 합니다).
+- 정책: 공개 호스트 의존을 **전부** 위반으로 볼지, **미러로 해소되지 않는 것만** 위반으로 볼지.
+- 두 번째 정책이면 **미러 맵 파일**. 이것은 SwiftPM 의 `mirrors.json` 과 **다른 형식**입니다. `mirrors.json`(`mirror add` 나 MCP 의 `generate-mirrors` 가 만드는 것)을 그대로 넘기면 읽지 못합니다.
+  ```json
+  {"mappings": [{"repositoryURL": "https://github.com/apple/swift-nio", "scope": "apple", "name": "swift-nio"}]}
+  ```
+  `mirrors.json` 에서 이 파일을 만들어 주는 명령은 없습니다. 원격마다 레지스트리의 `scope` 와 `name` 을 적어 직접 작성합니다.
 
-## Step-by-step workflow (요지)
+## Step-by-step workflow (절차)
 
-1. 정책 정의: denied hosts와 허용 공급원(레지스트리/미러/JFrog/proxy)을 명시합니다.
-2. 공급원 대체: 모든 의존성이 내부 공급원으로 매핑되도록 mirror/JFrog/binary artifact proxy를 구성합니다.
-3. 정적 분석: 의존성 그래프를 훑어 외부 호스트로만 닿는 항목을 사전 식별합니다.
-4. 차단 해석: denied hosts를 차단한 상태에서 `swift package resolve`를 실행합니다.
-5. 외부 호스트 탐지: 해석/빌드 중 외부 호스트 접근이 발생하는지 관찰합니다.
-6. pass/fail 리포트 생성: 의존성별로 통과/실패와 사유, 대체 공급원을 정리합니다.
-7. 미통과 항목에 대한 보완(미러 추가/proxy 등록)을 권고합니다.
+0. **(`--fail-on-registry-miss` 정책일 때) 미러 맵의 매핑이 프로젝트의 `mirrors.json` 에 실제로 걸려 있는지 먼저 확인합니다.** 이 정책의 검사는 미러 맵 파일만 보고 판정합니다. 미러 맵에는 매핑이 있는데 프로젝트의 `mirrors.json` 에는 없으면, SwiftPM 은 공개 호스트에서 그대로 받는데도 검사는 통과합니다. 미러 맵의 항목마다 `swiftregistry mirror add … --dry-run` 으로 계획을 봐서 이미 있는지 확인하고(Xcode 쪽은 산출물마다), 없는 것은 3번의 방법으로 추가한 뒤 진행합니다. 이 확인을 하지 못했으면 검사 통과를 «공개 호스트에서 받지 않는다»로 보고하지 않고, 6번(공개 호스트를 막은 환경에서 빌드)까지 해야 합니다.
+1. **먼저 해석해 `Package.resolved` 를 현재 매니페스트에 맞춥니다.** 이 검사는 `Package.resolved` 의 기록만 봅니다. 매니페스트에 의존성을 더하거나 바꾸고 다시 해석하지 않았다면, 기록이 옛 그래프라서 검사가 통과해도 실제 빌드는 공개 호스트에서 받습니다.
+   ```bash
+   swiftregistry resolve-test --path <프로젝트>
+   ```
+   출력의 판정이 `[성공]` 이어야 합니다(`[건너뜀]` 은 종료 코드가 0 이어도 검증하지 못한 것입니다). 해석하지 못한 상태에서는 아래 검사의 통과를 보고하지 않습니다.
+2. **검사합니다.** 위반이 있으면 종료 코드 1 로 끝나므로 CI 게이트로 쓸 수 있습니다.
+   ```bash
+   # 공개 호스트 의존을 전부 위반으로 본다
+   swiftregistry mirror check --path <프로젝트> --deny-public-host
+
+   # 미러로 해소되지 않는 공개 호스트 의존만 위반으로 본다
+   swiftregistry mirror check --path <프로젝트> --fail-on-registry-miss --mirror-map <미러 맵 JSON>
+   ```
+   `--json` 은 기계 판독용 출력입니다.
+3. **위반을 해소합니다. 방법은 2번에서 쓴 정책에 따라 다릅니다.** 변경 전에 1번에서 갱신한 `Package.resolved` 를 영향을 받는 Swift 패키지·Xcode 산출물별로 각각 보관합니다. Xcode 의 URL 참조 교체를 사용자에게 안내할 때도 먼저 보관하게 합니다. 레지스트리 식별자는 새 패키지로 해석돼 같은 버전 요구 조건이어도 다른 릴리스가 선택될 수 있으므로, 5번에서 전후 pin 을 비교하기 전에는 이전 완료로 보고하지 않습니다.
+
+   **`--deny-public-host` 를 썼다면 매니페스트를 고칩니다.** 미러 매핑으로는 이 정책을 통과시킬 수 없습니다. 미러를 걸어도 SwiftPM 은 `Package.resolved` 에 원래의 공개 URL 을 그대로 기록하고, 이 정책은 그 기록을 위반으로 봅니다. 직접 의존성이면 루트 `Package.swift` 의 `.package(url: …)` 를 `.package(id: "scope.name", …)` 로 바꿉니다(절차와 주의점은 `swiftregistry-registry-migration` 의 «방법 B»). **전이 의존성이면 그 URL 을 선언한 상위 패키지의 매니페스트를 찾습니다.** 루트에 선언이 없는데 루트만 고치지 않습니다. 상위 패키지를 수정하거나 포크해 레지스트리 식별자를 쓰도록 옮기고 새 버전을 게시한 뒤, 소비 프로젝트가 그 버전을 쓰게 해야 합니다. 상위 패키지를 변경·게시할 권한이나 해당 릴리스가 없으면 엄격 정책은 차단 상태로 보고합니다.
+
+   위반이 **`Package.swift` 가 없는 Xcode 프로젝트의 그래프**에서 나왔다면 고칠 매니페스트가 없습니다. 그 의존성은 Xcode 프로젝트에 URL 로 등록되어 있으므로, Xcode 에서 그 패키지 참조를 지우고 레지스트리 식별자로 다시 추가해야 합니다. 이 작업을 해 주는 CLI 명령은 없고 에이전트가 프로젝트 파일을 직접 고치지 않습니다 — 사용자에게 Xcode 에서 하도록 안내하고, 쓰는 Xcode 버전이 레지스트리 식별자로 패키지를 추가하는 것을 지원하는지 먼저 확인하게 합니다. 할 수 없으면 **«이 그래프는 이 정책을 통과시킬 방법이 없다»고 그대로 보고합니다**(정책을 `--fail-on-registry-miss` 로 바꿀지는 사용자가 정합니다).
+
+   **`--fail-on-registry-miss` 를 썼다면 미러 매핑으로 해소할 수 있습니다. 미러 대상은 레지스트리 식별자(`scope.name`)여야 합니다.** 미러 맵 파일은 `repositoryURL`·`scope`·`name` 만 담을 수 있어, 내부 Git 서버의 URL 로 돌린 미러는 표현하지 못합니다. 그런 미러는 SwiftPM 이 실제로 쓰더라도 이 검사에서는 계속 위반으로 나옵니다. **`branch:`·`revision:` 요구 조건은 레지스트리 식별자로 가는 미러로 채울 수 없습니다.** 사용자가 선택한 태그 버전으로 요구 조건을 바꾸고 해당 레지스트리 릴리스가 있는지 확인한 뒤에만 아래 매핑을 적용합니다. 기존 커밋을 유지해야 하면 내부 Git 미러를 쓰되 이 정적 정책은 표현할 수 없어 차단 상태로 보고하고, 6번의 빈 캐시·공개 호스트 차단 환경 검증을 별도로 수행합니다. 정책을 임의로 바꾸거나 그 검증을 정적 검사 통과로 보고하지 않습니다. 버전 요구 조건을 충족하는 의존성은 계획을 먼저 봅니다.
+   ```bash
+   swiftregistry mirror add --path <프로젝트> --original <원격 URL> --mirror <scope.name> --dry-run
+   ```
+   확인한 뒤 `--dry-run` 을 빼고 적용합니다. `Package.swift` 와 Xcode 산출물이 함께 있는 디렉터리에서 `mirror check` 는 두 그래프를 모두 보고합니다. **위반이 Xcode 쪽 그래프에서 나왔으면 `--xcode` 를 붙이고, `--path` 를 검사 결과가 가리킨 그 산출물(`*.xcworkspace` 또는 `*.xcodeproj`)로 바꿉니다.** `--xcode` 를 빼면 패키지 쪽 `mirrors.json` 을 고치게 됩니다. 디렉터리에 Xcode 산출물이 여럿인데 `--path` 를 디렉터리로 두면 명령이 그 가운데 하나를 고르므로, 위반이 난 것과 다른 산출물을 고칠 수 있습니다. 4번의 `mirror doctor` 에도 같은 `--xcode` 와 `--path` 를 씁니다.
+
+   **같은 URL 을 쓰는 산출물·패키지가 여럿이면 매핑을 그 모두에 추가합니다.** `mirror check` 는 같은 URL 의 위반을 한 번만(처음 발견한 위치로) 보고합니다. 보고된 한 곳에만 매핑을 걸면 나머지는 공개 호스트에서 그대로 받는데, 미러 맵은 하나를 함께 쓰므로 다시 검사하면 통과합니다. 매핑을 미러 맵에 더한 뒤에는 0번의 확인(산출물마다 매핑이 실제로 걸려 있는지)을 다시 합니다. 레지스트리에 그 패키지가 없으면 미러 요청이 먼저입니다(대시보드의 Mirrors 에서 조직 owner 가 요청합니다).
+4. **미러 설정을 점검합니다.** `swiftregistry mirror doctor --path <프로젝트>`. Xcode 쪽 설정을 고쳤으면(`mirror add --xcode`) 여기에도 `--xcode` 를 붙입니다.
+5. **다시 해석하고, 2번에서 쓴 것과 같은 정책으로 다시 검사합니다.** 정책을 바꾸지 않습니다.
+   ```bash
+   swiftregistry resolve-test --path <프로젝트>
+   swiftregistry mirror check --path <프로젝트> <2번에서 쓴 정책 옵션>
+   ```
+   `--fail-on-registry-miss` 를 썼다면, 3번에서 더한 매핑을 **미러 맵 파일에도 더한 뒤** 같은 `--mirror-map` 으로 검사합니다. `mirror check` 는 3번이 고친 `mirrors.json` 을 읽지 않고 미러 맵 파일만 봅니다. 이 정책에서는 미러로 돌린 의존성의 공개 URL 이 `Package.resolved` 에 남아 있어도 통과이므로, 여기서 `--deny-public-host` 로 바꿔 검사하면 제대로 해소한 것도 위반으로 나옵니다.
+   출력의 판정이 `[성공]` 이어야 합니다. `swift` 나 `xcodebuild` 가 없거나 프로젝트 종류를 알 수 없으면 `[건너뜀]` 을 내고 **종료 코드 0 으로 끝납니다** — 이것은 검증하지 못한 것이므로 성공으로 보고하지 않고, 해석을 실행할 수 있는 컴퓨터에서 다시 합니다.
+   **변경한 모든 그래프의 pin 을 전후 비교합니다.** 3번에서 보관한 파일과 새 `Package.resolved` 의 패키지별 `version`·`revision`(있으면 `branch` 도)을 각각 대조합니다. URL→식별자 전환에서 revision 필드가 사라지는 것과 실제 버전 변경을 구분해 보고하고, 버전·커밋이 바뀌었거나 같은 소스인지 확인하지 못하면 사용자의 결정 전까지 완료로 보고하지 않습니다. 전이 패키지를 새로 게시하거나 branch/revision 을 태그 버전으로 바꾼 경우에도 승인된 변경 범위와 대조합니다.
+6. **(선택) 네트워크로 확인합니다.** 이 검사는 `Package.resolved` 의 기록을 봅니다. 빌드 중 실제 연결까지 확인하려면 공개 호스트를 막은 환경(방화벽, 격리된 러너)에서 빌드해 봅니다. **이때 의존성 캐시가 비어 있어야 합니다.** 프로젝트의 `.build`, Xcode 의 DerivedData, SwiftPM 의 저장소·아티팩트 캐시에 예전에 받은 것이 남아 있으면, 빌드가 네트워크에 나가지 않고 성공해 아무것도 확인하지 못합니다. 매번 새로 만들어지는 러너에서 하거나, 빌드 디렉터리와 패키지 캐시를 비운(또는 빈 위치로 지정한) 상태에서 합니다. 캐시를 비우지 못한 채 한 빌드는 네트워크 검증으로 보고하지 않습니다.
+
+## MCP 도구
+
+MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
+
+- `no-github-check` — `Package.resolved` 의 내용과 정책(과 미러 매핑)을 받아 같은 검사 결과(`passed`, `violationCount`, `items`)를 돌려줍니다.
+- `generate-mirrors` — 매핑 목록으로 `mirrors.json` 의 내용을 만듭니다.
+- `import-request` — 미러 요청 도구이지만 **아직 지원하지 않습니다**. 부르면 대시보드에서 요청하라는 안내를 돌려줍니다.
 
 ## Safety constraints (안전 제약)
 
-- 토큰·자격증명을 커밋 대상 파일에 저장하지 않습니다(환경변수/keychain만 사용).
-- 외부 호스트로 fallback 가능한 상태를 "pass"로 보고하지 않습니다 — 차단 상태에서 검증해야 합니다.
-- 차단 정책 완화(허용 호스트 추가)는 명시적 확인 후에만 적용합니다.
-- 검증용 임시 차단 설정을 커밋하지 않습니다.
-
-## Commands (명령어 — Phase 11에서 확정)
-
-- `swiftregistry no-github verify ...`(가칭) — 차단 상태 검증·리포트.
-- `swiftregistry mirror ...` / `... proxy ...` — 내부 공급원 구성(가칭).
-- `swift package resolve` — 차단 환경에서 해석 관찰.
-- `swiftregistry doctor` — 공급원/인증 진단.
+- 토큰·자격증명을 채팅, 로그, 커밋 대상 파일에 적지 않습니다. 보고에는 «토큰 환경변수 구성됨» 수준으로만 씁니다.
+- `--dry-run` 을 지원하는 명령(`setup`, `mirror add`·`import`, `jfrog generate-config`)은 먼저 계획을 보고, 사용자에게 보여 준 뒤 적용합니다. `--dry-run` 이 없는 사용자 수준 자격 증명·신뢰 변경(`login`, `trust install`)은 무엇을 바꾸는지 설명하고 확인을 받은 뒤 실행합니다. 요청 범위 안의 프로젝트 로컬 CI 파일 생성(`ci generate --output`)은 별도 재확인 없이 진행하되, 저장소의 워크플로 변경·머지 승인 규칙을 따릅니다.
+- 기존 설정 파일을 손으로 덮어쓰지 않습니다. CLI 가 기존 내용을 읽어 병합하게 둡니다.
+- 레지스트리 주소는 `https` 만 씁니다.
+- **통과의 뜻은 쓴 정책에 따라 다릅니다.** 보고할 때 정책을 함께 적고 더 강한 말로 바꾸지 않습니다.
+  - `--deny-public-host` 로 통과: `Package.resolved` 에 **이 검사가 아는 공개 호스트**를 가리키는 항목이 없습니다.
+- **«공개 호스트»는 고정된 목록입니다**: `github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`, `sourceforge.net`. 목록에 없는 공개 호스트(예: 다른 공개 forge, 자체 도메인의 공개 Git 서버)는 위반으로 잡히지 않고, 목록을 바꾸는 옵션은 없습니다. 에어갭 요건처럼 «어떤 공개 호스트도 없다»를 보증해야 하면 `--json` 출력의 항목을 전부 읽어 호스트를 직접 확인합니다.
+  - `--fail-on-registry-miss` 로 통과: 공개 호스트를 가리키는 항목이 **남아 있을 수 있고**, 남은 것은 모두 **미러 맵 파일에** 대응하는 항목이 있습니다. «공개 호스트가 기록되어 있지 않다»는 뜻이 아니고, 프로젝트의 `mirrors.json` 에 그 매핑이 걸려 있다는 뜻도 아닙니다(0번에서 따로 확인합니다).
+- 어느 정책이든 «네트워크로 나가지 않는다»까지 보증하지 않습니다(빌드 스크립트, 플러그인, 바이너리 타깃의 URL 은 이 검사의 대상이 아닙니다).
 
 ## Expected outputs (기대 산출물)
 
-- denied hosts 정책과 내부 공급원 매핑 구성.
-- 의존성별 pass/fail 리포트(외부 호스트 접근 0건이면 pass).
-- 미통과 항목과 권고 보완책.
-- 컴플라이언스 제출용 요약.
+- 검사 결과: 통과 여부, 위반 수, 위반 항목 목록.
+- 추가한 미러 매핑.
+- 해소하지 못한 의존성과 이유.
 
 ## Common failure modes (흔한 실패 양상)
 
-- 일부 의존성이 미러/proxy에 없어 외부 호스트로 fallback.
-- binary artifact가 외부 URL을 직접 가리켜 proxy 우회.
-- transitive 의존성에서 예상치 못한 외부 호스트 등장.
-- denied hosts 누락으로 일부 외부 접근이 탐지되지 않음.
-- 내부 공급원 인증 실패로 해석 자체가 막힘(차단과 혼동).
+- `Package.resolved` 가 없거나 오래되어 실제 그래프와 다릅니다 → 먼저 해석합니다.
+- 전이 의존성이 공개 호스트를 가리킵니다 → `--deny-public-host` 는 3번의 상위 매니페스트 변경·게시가 필요합니다. `--fail-on-registry-miss` 는 버전 요구 조건을 충족하는 레지스트리 미러 매핑을 추가합니다. 상위 패키지나 요구 조건을 바꿀 수 없으면 차단 상태로 보고합니다.
+- 레지스트리에 패키지나 버전이 없어 매핑 뒤 해석이 실패합니다.
+- 매니페스트를 고친 뒤 다시 해석하지 않아 옛 `Package.resolved` 로 검사합니다 → 1번을 먼저 합니다.
+- `--deny-public-host` 정책인데 미러 매핑만 걸어, 다시 검사해도 위반이 그대로입니다 → URL 을 선언한 매니페스트를 식별자로 바꿉니다(전이 의존성은 상위 패키지 변경·게시).
+- `--fail-on-registry-miss` 정책인데 내부 Git URL 미러를 맵에 적을 수 없습니다 → 버전 요구 조건이면 레지스트리 릴리스를 확인해 식별자로 돌립니다. `branch:`·`revision:` 을 유지해야 하면 이 정책은 차단 상태로 보고하고 6번으로 별도 검증합니다.
+- 두 정책 옵션을 혼동합니다: `--fail-on-registry-miss` 는 매핑이 있는 공개 호스트 의존을 통과시킵니다.
 
 ## How to report (보고 방법)
 
-- pass/fail 요약(통과 N건, 실패 M건)과 각 실패의 호스트·사유.
-- 외부 호스트 접근 탐지 결과(목록 또는 0건).
-- 미통과 의존성에 대한 보완책과 우선순위.
-- 자격증명은 노출하지 않습니다.
+- 쓴 정책과 명령, 종료 코드.
+- 위반 목록(패키지, 가리키는 호스트)과 각각의 처리.
+- 검사의 범위(기록 검사인지, 차단 환경에서 빌드까지 했는지)를 명시합니다.
