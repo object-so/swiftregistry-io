@@ -136,7 +136,7 @@ final class SigningRouteTests: XCTestCase {
 
     private static var policyPath: String { "api/orgs/\(org)/packages/acme/lib/signing-policy" }
 
-    func testSigningPolicyRoundTripAndAudit() async throws {
+    func testSigningPolicyRoundTripDoesNotDuplicateStoreAudit() async throws {
         try await withApp { app, audit in
             try await app.test(.GET, Self.policyPath, beforeRequest: Self.session) { res async throws in
                 XCTAssertEqual(res.status, .ok)
@@ -159,7 +159,7 @@ final class SigningRouteTests: XCTestCase {
                     XCTAssertEqual(policy?.requireSignature, true)
                 }
             }
-            // 경로의 대소문자가 달라도 감사 주체는 정규형(`acme/lib`)으로 남는다.
+            // 경로의 대소문자가 달라도 같은 정책에 접근한다.
             try await app.test(.DELETE, Self.policyPath.replacingOccurrences(of: "acme/lib", with: "ACME/Lib"), beforeRequest: Self.session) { res async in
                 XCTAssertEqual(res.status, .noContent)
                 XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
@@ -168,9 +168,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertNil(try res.content.decode(SigningPolicyResponse.self).policy)
             }
             let records = await audit.all()
-            XCTAssertEqual(records.map(\.action), ["signing.policy.updated", "signing.policy.updated", "signing.policy.deleted"])
-            XCTAssertTrue(records.allSatisfy { $0.subject == "acme/lib" && $0.detail?.contains("allowedSignersCount=1") == true })
-            XCTAssertFalse(String(describing: records).contains(fingerprint))
+            XCTAssertTrue(records.isEmpty)
         }
     }
 

@@ -17,7 +17,9 @@ protocol SigningManaging: Sendable {
     func trustRoots(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningTrustRootResponse]
     func deleteTrustRoot(org: UUID, caller: UUID, id: UUID) async throws -> SigningTrustRootResponse
     func signingPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy?
+    /// 정책 변경과 필수 감사 이벤트를 같은 트랜잭션으로 저장한다. 감사 실패는 변경을 롤백한다.
     func updateSigningPolicy(org: UUID, caller: UUID, scope: String, name: String, input: SigningPolicyInput) async throws -> AllowedSignerPolicy
+    /// 기존 정책을 삭제할 때 필수 감사 이벤트도 저장한다. 이미 없으면 새 이벤트를 만들지 않는다.
     func deleteSigningPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy?
     func releaseSignature(org: UUID, caller: UUID, scope: String, name: String, version: String) async throws -> ReleaseSignatureResponse
 }
