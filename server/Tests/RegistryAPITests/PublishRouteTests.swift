@@ -105,6 +105,13 @@ final class PublishRouteTests: XCTestCase {
             try await withPublishApp(limits: .resolved { setting[$0] }, artifactStore: artifacts, publishStore: store) { app in
                 try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in self.encodeArchive(&req) }) { res async in
                     XCTAssertEqual(res.status, .payloadTooLarge, "\(setting)")
+                    do {
+                        let value = try JSONSerialization.jsonObject(with: Data(res.body.string.utf8))
+                        let normalized = try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes)
+                        XCTAssertFalse(String(decoding: normalized, as: UTF8.self).contains("MyPkg/Package.swift"), "\(setting)")
+                    } catch {
+                        XCTFail("Expected JSON problem response")
+                    }
                 }
             }
             let puts = await artifacts.putCount
