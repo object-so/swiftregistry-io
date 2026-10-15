@@ -12,7 +12,7 @@ final class S3ArtifactDeletionClient: Sendable {
     private let s3: S3
     private let bucket: String
 
-    init(credentialProvider: CredentialProviderFactory, region: Region, endpoint: String?, bucket: String, timeout: TimeAmount) {
+    init(credentialProvider: CredentialProviderFactory, region: Region, endpoint: String?, bucket: String, timeout: TimeAmount, options: AWSServiceConfig.Options = []) {
         var configuration = HTTPClient.Configuration()
         configuration.redirectConfiguration = .disallow
         configuration.connectionPool.retryConnectionEstablishment = false
@@ -23,7 +23,7 @@ final class S3ArtifactDeletionClient: Sendable {
         self.http = http
         self.client = client
         self.bucket = bucket
-        s3 = S3(client: client, region: region, endpoint: endpoint, timeout: timeout)
+        s3 = S3(client: client, region: region, endpoint: endpoint, timeout: timeout, options: options)
     }
 
     func delete(storageKey: String) async throws {

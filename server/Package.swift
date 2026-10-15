@@ -77,12 +77,13 @@ let package = Package(
                 .product(name: "Vapor", package: "vapor"),
             ]
         ),
-        // 비동기 작업 워커(Phase 0은 스텁).
+        // 비동기 작업 워커 및 명시적 GC 실행.
         .executableTarget(
             name: "RegistryWorker",
             dependencies: [
                 "RegistryCore",
                 "RegistryAPI",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "Vapor", package: "vapor"),
             ]
         ),
@@ -122,6 +123,10 @@ let package = Package(
         .testTarget(
             name: "RegistryCLITests",
             dependencies: ["RegistryCore", "RegistryCLI", "RegistryTestSupport"]
+        ),
+        .testTarget(
+            name: "RegistryWorkerTests",
+            dependencies: ["RegistryWorker", .product(name: "ArgumentParser", package: "swift-argument-parser")]
         ),
     ]
 )

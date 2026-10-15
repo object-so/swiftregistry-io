@@ -42,7 +42,7 @@ enum S3Settings {
         Environment.get(key).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    static func build() throws -> (client: AWSClient, s3: S3, bucket: String)? {
+    static func configuration() throws -> (credentialProvider: CredentialProviderFactory, region: Region, endpoint: String?, bucket: String, options: AWSServiceConfig.Options)? {
         guard let bucket = nonEmptyEnv("S3_BUCKET_ARTIFACTS") else { return nil }
         let endpoint = nonEmptyEnv("S3_ENDPOINT")
         // 빈 S3_REGION이 표준 AWS 변수 fallback을 가로채지 않도록 각 단계도 빈 문자열을 건너뛴다.
@@ -58,9 +58,14 @@ enum S3Settings {
         var options: AWSServiceConfig.Options = []
         if Environment.get("S3_FORCE_PATH_STYLE") == "false" { options.insert(.s3ForceVirtualHost) }
 
-        let client = AWSClient(credentialProvider: credentialProvider)
-        let s3 = S3(client: client, region: region, endpoint: endpoint, options: options)
-        return (client, s3, bucket)
+        return (credentialProvider, region, endpoint, bucket, options)
+    }
+
+    static func build() throws -> (client: AWSClient, s3: S3, bucket: String)? {
+        guard let settings = try configuration() else { return nil }
+        let client = AWSClient(credentialProvider: settings.credentialProvider)
+        let s3 = S3(client: client, region: settings.region, endpoint: settings.endpoint, options: settings.options)
+        return (client, s3, settings.bucket)
     }
 }
 
