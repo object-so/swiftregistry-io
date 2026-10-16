@@ -13,7 +13,8 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
         let app = try await Application.make(.testing)
         do {
-            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url)), as: .psql)
+            // Holder + two contenders + observer must all reach PostgreSQL, rather than queue on one connection.
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url), maxConnectionsPerEventLoop: 4), as: .psql)
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
             try await app.autoMigrate()
@@ -24,6 +25,271 @@ final class AccountActionTokenDBTests: XCTestCase {
             try? await app.autoRevert()
             try? await app.asyncShutdown()
             throw error
+        }
+    }
+
+    private enum AccountAuditFailure: Error { case injected }
+    private struct RejectAccountActionAudit: AsyncModelMiddleware {
+        func create(model: AuditEvent, on database: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: database)
+            if ["auth.password.reset", "auth.account_action.issued"].contains(model.action) {
+                throw AccountAuditFailure.injected
+            }
+        }
+    }
+
+    func testReissueAndResetAreSingleUseAndRevokeOnlyTheUsersSessions() async throws {
+        try await withDB { app in
+            let passwords = BcryptPasswordHasher(cost: 4)
+            let oldHash = try await passwords.hash("before-reset-secret-fixture")
+            let user = User(email: "reset@example.com", name: "Reset", passwordHash: oldHash)
+            let other = User(email: "other@example.com", name: "Other", passwordHash: oldHash)
+            try await user.create(on: app.db)
+            try await other.create(on: app.db)
+            let id = try user.requireID(), otherID = try other.requireID()
+            let hasher = try TokenHasher(pepper: "reset-token-fixture-pepper")
+            for owner in [id, id, otherID] {
+                try await Session(userID: owner, tokenHash: hasher.generate().hash,
+                                  expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            }
+            let apiToken = try Token(userID: id, name: "fixture", tokenHash: hasher.generate().hash, scopes: [.read])
+            try await apiToken.create(on: app.db)
+            let first = hasher.generate(), second = hasher.generate(), verification = hasher.generate()
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let store = FluentAccountActionStore(database: app.db)
+            try await store.issue(userID: id, purpose: .passwordReset, tokenHash: first.hash, targetEmail: user.email, clock: { now })
+            try await store.issue(userID: id, purpose: .passwordReset, tokenHash: second.hash, targetEmail: user.email, clock: { now })
+            try await store.issue(userID: id, purpose: .emailVerification, tokenHash: verification.hash, targetEmail: user.email, clock: { now })
+            do {
+                _ = try await store.resetPassword(tokenHash: first.hash, password: "after-reset-secret-fixture", passwordHasher: passwords, clock: { now })
+                XCTFail("Superseded reset token must be rejected")
+            } catch { XCTAssertEqual(error as? AccountActionStoreError, .invalidToken) }
+            let resetUserID = try await store.resetPassword(tokenHash: second.hash, password: "after-reset-secret-fixture", passwordHasher: passwords, clock: { now })
+            XCTAssertEqual(resetUserID, id)
+            let saved = try await User.find(id, on: app.db)
+            let savedHash = try XCTUnwrap(saved?.passwordHash)
+            let acceptsNew = try await passwords.verify("after-reset-secret-fixture", against: savedHash)
+            let acceptsOld = try await passwords.verify("before-reset-secret-fixture", against: savedHash)
+            XCTAssertTrue(acceptsNew)
+            XCTAssertFalse(acceptsOld)
+            let ownSessions = try await Session.query(on: app.db).filter(\.$user.$id == id).count()
+            let otherSessions = try await Session.query(on: app.db).filter(\.$user.$id == otherID).count()
+            XCTAssertEqual(ownSessions, 0)
+            XCTAssertEqual(otherSessions, 1)
+            let savedAPI = try await Token.find(apiToken.id, on: app.db)
+            XCTAssertNil(savedAPI?.revokedAt)
+            XCTAssertNotNil(savedAPI)
+            let verifyRecord = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == verification.hash).first()
+            XCTAssertNil(verifyRecord?.consumedAt)
+            do {
+                _ = try await store.resetPassword(tokenHash: second.hash, password: "after-reset-secret-fixture", passwordHasher: passwords, clock: { now })
+                XCTFail("Consumed reset token must be rejected")
+            } catch { XCTAssertEqual(error as? AccountActionStoreError, .invalidToken) }
+            let resetAudits = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.password.reset").all()
+            XCTAssertEqual(resetAudits.count, 1)
+            XCTAssertEqual(resetAudits.first?.subject, id.uuidString)
+        }
+    }
+
+    func testResetRejectsExpiredFutureWrongPurposeAndChangedEmailWithoutMutation() async throws {
+        try await withDB { app in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let hasher = try TokenHasher(pepper: "reset-rejection-fixture-pepper")
+            for scenario in 0..<4 {
+                let user = User(email: "case\(scenario)@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
+                try await user.create(on: app.db)
+                let id = try user.requireID(), generated = hasher.generate()
+                let purpose: AccountActionPurpose = scenario == 2 ? .emailVerification : .passwordReset
+                let issued = scenario == 0 ? now.addingTimeInterval(-7200) : scenario == 1 ? now.addingTimeInterval(60) : now
+                let token = try AccountActionToken(userID: id, purpose: purpose, tokenHash: generated.hash, targetEmail: user.email,
+                                                   issuedAt: issued, expiresAt: issued.addingTimeInterval(3600))
+                try await token.create(on: app.db)
+                if scenario == 3 { user.email = "changed@example.com"; try await user.update(on: app.db) }
+                try await Session(userID: id, tokenHash: hasher.generate().hash, expiresAt: now.addingTimeInterval(3600)).create(on: app.db)
+                do {
+                    _ = try await FluentAccountActionStore(database: app.db).resetPassword(tokenHash: generated.hash,
+                        password: "reset-rejected-secret-fixture", passwordHasher: BcryptPasswordHasher(cost: 4), clock: { now })
+                    XCTFail("Unusable reset token must be rejected")
+                } catch { XCTAssertEqual(error as? AccountActionStoreError, .invalidToken) }
+                let saved = try await User.find(id, on: app.db)
+                let sessions = try await Session.query(on: app.db).filter(\.$user.$id == id).count()
+                let savedToken = try await AccountActionToken.find(token.id, on: app.db)
+                XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
+                XCTAssertEqual(sessions, 1)
+                XCTAssertNil(savedToken?.consumedAt)
+            }
+            let audits = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(audits, 0)
+        }
+    }
+
+    func testAccountActionAuditFailureRollsBackReissueAndReset() async throws {
+        for reissuing in [true, false] {
+            try await withDB { app in
+                let user = User(email: "rollback@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
+                try await user.create(on: app.db)
+                let id = try user.requireID(), now = Date(timeIntervalSince1970: 1_800_000_000)
+                let hasher = try TokenHasher(pepper: "reset-rollback-fixture-pepper")
+                let initial = hasher.generate(), replacement = hasher.generate()
+                let store = FluentAccountActionStore(database: app.db)
+                try await store.issue(userID: id, purpose: .passwordReset, tokenHash: initial.hash, targetEmail: user.email, clock: { now })
+                try await Session(userID: id, tokenHash: hasher.generate().hash, expiresAt: now.addingTimeInterval(3600)).create(on: app.db)
+                app.databases.middleware.use(RejectAccountActionAudit(), on: .psql)
+                let failingStore = FluentAccountActionStore(database: app.db)
+                do {
+                    if reissuing {
+                        try await failingStore.issue(userID: id, purpose: .passwordReset, tokenHash: replacement.hash, targetEmail: user.email, clock: { now })
+                    } else {
+                        _ = try await failingStore.resetPassword(tokenHash: initial.hash, password: "rollback-reset-secret-fixture", passwordHasher: BcryptPasswordHasher(cost: 4), clock: { now })
+                    }
+                    XCTFail("Required audit failure must abort the entire action")
+                } catch { XCTAssertTrue(error is AccountAuditFailure) }
+                let saved = try await User.find(id, on: app.db)
+                let tokens = try await AccountActionToken.query(on: app.db).all()
+                let sessions = try await Session.query(on: app.db).count()
+                let resetAudits = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.password.reset").count()
+                XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
+                XCTAssertEqual(tokens.count, 1)
+                XCTAssertEqual(tokens.first?.tokenHash, initial.hash)
+                XCTAssertNil(tokens.first?.consumedAt)
+                XCTAssertEqual(sessions, 1)
+                XCTAssertEqual(resetAudits, 0)
+            }
+        }
+    }
+
+    private final class ResetClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Date
+        init(_ value: Date) { self.value = value }
+        func now() -> Date { lock.withLock { value } }
+        func advance(to next: Date) { lock.withLock { value = next } }
+    }
+
+    private static func waitForUserLockWaiters(_ expected: Int, on database: any Database) async throws -> Bool {
+        let sql = database as! any SQLDatabase
+        struct Count: Decodable { let count: Int }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            let row = try await sql.raw("""
+                SELECT count(*) AS count FROM pg_stat_activity
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock' AND query LIKE '%users%FOR UPDATE%'
+                """).first(decoding: Count.self)
+            if row?.count == expected { return true }
+            await Task.yield()
+        }
+        return false
+    }
+
+    func testTokenExpiringWhileWaitingForUserLockCannotResetPassword() async throws {
+        try await withDB { app in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let clock = ResetClock(now)
+            let user = User(email: "expiry@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
+            try await user.create(on: app.db)
+            let id = try user.requireID()
+            let hash = try TokenHasher(pepper: "reset-expiry-fixture-pepper").generate().hash
+            let store = FluentAccountActionStore(database: app.db)
+            try await store.issue(userID: id, purpose: .passwordReset, tokenHash: hash, targetEmail: user.email, clock: { now })
+            let (reset, waited) = try await app.db.transaction { holder in
+                let sql = holder as! any SQLDatabase
+                try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
+                let reset = Task {
+                    do {
+                        _ = try await store.resetPassword(tokenHash: hash, password: "expired-reset-secret-fixture",
+                            passwordHasher: BcryptPasswordHasher(cost: 4), clock: { clock.now() })
+                        return "unexpected-success"
+                    } catch { return String(describing: error) }
+                }
+                let waiting: Bool
+                do { waiting = try await Self.waitForUserLockWaiters(1, on: app.db) }
+                catch { waiting = false }
+                clock.advance(to: now.addingTimeInterval(3601))
+                return (reset, waiting)
+            }
+            let result = await reset.value
+            XCTAssertTrue(waited)
+            XCTAssertEqual(result, "invalidToken")
+            let saved = try await User.find(id, on: app.db)
+            let token = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == hash).first()
+            XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
+            XCTAssertNil(token?.consumedAt)
+        }
+    }
+
+    func testConcurrentResetConsumesTokenOnce() async throws {
+        try await withDB { app in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let user = User(email: "once@example.com", name: "Fixture", passwordHash: "before-fixture-hash")
+            try await user.create(on: app.db)
+            let id = try user.requireID()
+            let hash = try TokenHasher(pepper: "reset-once-fixture-pepper").generate().hash
+            let store = FluentAccountActionStore(database: app.db)
+            try await store.issue(userID: id, purpose: .passwordReset, tokenHash: hash, targetEmail: user.email, clock: { now })
+            let (tasks, waited) = try await app.db.transaction { holder in
+                let sql = holder as! any SQLDatabase
+                try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
+                let tasks = ["first-reset-secret-fixture", "second-reset-secret-fixture"].map { password in Task {
+                    do {
+                        _ = try await store.resetPassword(tokenHash: hash, password: password,
+                            passwordHasher: BcryptPasswordHasher(cost: 4), clock: { now })
+                        return "ok"
+                    } catch { return String(describing: error) }
+                } }
+                let waiting: Bool
+                do { waiting = try await Self.waitForUserLockWaiters(2, on: app.db) }
+                catch { waiting = false }
+                return (tasks, waiting)
+            }
+            var results: [String] = []
+            for task in tasks { results.append(await task.value) }
+            XCTAssertTrue(waited)
+            XCTAssertEqual(results.sorted(), ["invalidToken", "ok"])
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.password.reset").count()
+            XCTAssertEqual(audits, 1)
+        }
+    }
+
+    func testConcurrentLoginAndResetLeaveNoSessionFromTheOldPassword() async throws {
+        try await withDB { app in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let user = User(email: "login-reset@example.com", name: "Fixture", passwordHash: "before-fixture-hash")
+            try await user.create(on: app.db)
+            let id = try user.requireID(), hasher = try TokenHasher(pepper: "login-reset-fixture-pepper")
+            let hash = hasher.generate().hash
+            let store = FluentAccountActionStore(database: app.db)
+            try await store.issue(userID: id, purpose: .passwordReset, tokenHash: hash, targetEmail: user.email, clock: { now })
+            let (reset, login, waited) = try await app.db.transaction { holder in
+                let sql = holder as! any SQLDatabase
+                try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
+                let reset = Task {
+                    do {
+                        _ = try await store.resetPassword(tokenHash: hash, password: "concurrent-reset-secret-fixture",
+                            passwordHasher: BcryptPasswordHasher(cost: 4), clock: { now })
+                        return "ok"
+                    } catch { return String(describing: error) }
+                }
+                let login = Task {
+                    do {
+                        _ = try await FluentSessionStore(database: app.db).createForLogin(.init(userID: id, tokenHash: hasher.generate().hash,
+                            expiresAt: now.addingTimeInterval(3600)), expectedPasswordHash: "before-fixture-hash")
+                        return "ok"
+                    } catch { return String(describing: error) }
+                }
+                let waiting: Bool
+                do { waiting = try await Self.waitForUserLockWaiters(2, on: app.db) }
+                catch { waiting = false }
+                return (reset, login, waiting)
+            }
+            let resetResult = await reset.value, loginResult = await login.value
+            XCTAssertTrue(waited)
+            XCTAssertEqual(resetResult, "ok")
+            XCTAssertTrue(["ok", "credentialsChanged"].contains(loginResult))
+            let sessions = try await Session.query(on: app.db).count()
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.password.reset").count()
+            XCTAssertEqual(sessions, 0)
+            XCTAssertEqual(audits, 1)
         }
     }
 
