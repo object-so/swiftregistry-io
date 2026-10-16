@@ -50,14 +50,13 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
-        // 인증 전 IP 상한은 토큰을 바꿔가며 인증 DB를 공격하는 경우도 묶는다.
-        try await enforce(request, key: "attempt:\(ipKey)", limit: max(settings.anonymous, settings.authenticated))
-
         if recovery {
-            // Recovery never borrows a registry bearer identity to evade its source-IP limit.
-            try await enforce(request, key: "anonymous:\(ipKey)", limit: settings.anonymous)
+            // Registry traffic and bearer identities cannot consume or evade this recovery budget.
+            try await enforce(request, key: "recovery:\(ipKey)", limit: settings.anonymous)
             return try await next.respond(to: request)
         }
+        // 인증 전 IP 상한은 토큰을 바꿔가며 인증 DB를 공격하는 경우도 묶는다.
+        try await enforce(request, key: "attempt:\(ipKey)", limit: max(settings.anonymous, settings.authenticated))
         let token = request.method == .PUT ? request.headers.bearerAuthorization?.token : ReadIdentityMiddleware.bearerToken(request.headers)
         var identity: PublishIdentity?
         if let token, !token.isEmpty, let authenticator = request.publishAuthenticator {

@@ -249,6 +249,36 @@ final class AccountRecoveryRouteTests: XCTestCase {
         }
     }
 
+    func testRegistryAndRecoveryHaveIndependentSourceIPBudgets() async throws {
+        for registryFirst in [true, false] {
+            let service = Service()
+            try await withApp(service: service, limited: true) { app in
+                app.get(":scope", "probe") { _ in HTTPStatus.ok }
+                func registry(_ expected: HTTPResponseStatus) async throws {
+                    try await app.test(.GET, "fixture/probe") { res async in XCTAssertEqual(res.status, expected) }
+                }
+                func recovery(_ expected: HTTPResponseStatus) async throws {
+                    try await app.test(.POST, "api/auth/password-reset/request", beforeRequest: { req in
+                        req.addCSRF(hasher: AuthRouteTests.testHasher())
+                        try req.content.encode(PasswordResetRequest(email: "fixture@example.com"))
+                    }, afterResponse: { res async in XCTAssertEqual(res.status, expected) })
+                }
+                if registryFirst {
+                    try await registry(.ok)
+                    try await registry(.tooManyRequests)
+                    try await registry(.tooManyRequests)
+                    try await recovery(.accepted)
+                } else {
+                    try await recovery(.accepted)
+                    try await recovery(.tooManyRequests)
+                    try await recovery(.tooManyRequests)
+                    try await registry(.ok)
+                }
+            }
+            XCTAssertEqual(service.calls.count, 1)
+        }
+    }
+
     func testRecoveryIsRateLimitedBeforeServiceEvenWithRegistryBearer() async throws {
         let service = Service()
         try await withApp(service: service, limited: true) { app in
