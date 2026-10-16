@@ -163,6 +163,20 @@ describe("public release reads", () => {
     expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
     expect(cancelled).toBe(true);
   });
+  it.each([" https://registry.example.test", "https://registry.example.test/..", "https://registry.example.test///",
+    "https://registry.example.test\\", "https://registry.example.test?", "https://registry.example.test#"])("rejects normalized configured origins: %s", async origin => {
+    vi.stubEnv("NEXT_PUBLIC_REGISTRY_BASE_URL", origin);
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("requires HTTPS in production while retaining local HTTP development", async () => {
+    vi.stubEnv("NEXT_PUBLIC_REGISTRY_BASE_URL", "http://registry.example.test");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.stubEnv("NODE_ENV", "development");
+    expect((await getPublicRelease("acme", "widgets", "1.2.0", "en")).kind).toBe("found");
+  });
 });
 
 describe("public release problem provenance", () => {

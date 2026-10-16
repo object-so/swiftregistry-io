@@ -1,4 +1,4 @@
-import { createRegistryClient, resolveBaseUrl } from "./client";
+import { createRegistryClient } from "./client";
 import type { components } from "./registry";
 
 type ReleaseMetadata = components["schemas"]["ReleaseMetadata"];
@@ -77,9 +77,12 @@ function validMetadata(value: unknown, id: string, version: string): value is Re
 }
 
 function publicClient(locale: string) {
-  const base = new URL(resolveBaseUrl("NEXT_PUBLIC_REGISTRY_BASE_URL", process.env.NEXT_PUBLIC_REGISTRY_BASE_URL));
+  const raw = process.env.NEXT_PUBLIC_REGISTRY_BASE_URL;
+  if (!raw || !/^https?:\/\/[^\s\u0000-\u001f\u007f/?#\\]+\/?$/i.test(raw)) throw new Error("Invalid registry origin");
+  const base = new URL(raw);
   if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash
-      || base.pathname !== "/" || (base.port && Number(base.port) < 1)) throw new Error("Invalid registry origin");
+      || base.pathname !== "/" || (base.port && Number(base.port) < 1)
+      || (process.env.NODE_ENV === "production" && base.protocol !== "https:")) throw new Error("Invalid registry origin");
   const client = createRegistryClient(locale);
   const signal = AbortSignal.timeout(10_000);
   client.use({
