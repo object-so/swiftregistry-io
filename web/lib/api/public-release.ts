@@ -152,7 +152,7 @@ export type PublicReleaseListResult = { kind: "notFound" | "unavailable" | "abor
   kind: "found"; id: string; releases: { version: string; withdrawn: boolean }[];
 };
 
-export function readReleaseList(body: unknown): Extract<PublicReleaseListResult, { kind: "found" }> | null {
+export function readReleaseList(body: unknown, scope: string, name: string): Extract<PublicReleaseListResult, { kind: "found" }> | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const data = body as { releases?: Record<string, { problem?: { status?: unknown } }>; metadata?: { id?: unknown } };
   if (!data.releases || typeof data.releases !== "object" || Array.isArray(data.releases)) return null;
@@ -166,6 +166,9 @@ export function readReleaseList(body: unknown): Extract<PublicReleaseListResult,
   if (typeof canonicalID !== "string") return null;
   const parts = canonicalID.split(".");
   if (parts.length !== 2 || !parts.every(safeSegment)) return null;
+  // Match the registry's case-sensitive representation alias; Core still supplies the identity.
+  const requestedName = name.endsWith(".json") ? name.slice(0, -5) : name;
+  if (asciiFold(canonicalID) !== asciiFold(`${scope}.${requestedName}`)) return null;
   return { kind: "found", id: canonicalID, releases };
 }
 
@@ -184,7 +187,7 @@ export async function getPublicReleaseList(scope: string, name: string, locale: 
     if (result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json" || !result.data
         || typeof result.data.releases !== "object" || !result.data.releases || Array.isArray(result.data.releases)) return { kind: "unavailable" };
-    return readReleaseList(result.data) ?? { kind: "unavailable" };
+    return readReleaseList(result.data, scope, name) ?? { kind: "unavailable" };
   } catch { return { kind: signal?.aborted ? "aborted" : "unavailable" }; }
   finally { close?.(); }
 }

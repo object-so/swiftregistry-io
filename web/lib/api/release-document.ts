@@ -39,7 +39,7 @@ export function checkReleaseDocument(scope: string, name: string, version: strin
 }
 export async function checkPackageDocument(scope: string, name: string, locale: string, clientIP: string | null): Promise<ReleaseDocumentResult> {
   const result = await checkDocument([scope, name], locale, clientIP, body => {
-    const list = readReleaseList(body);
+    const list = readReleaseList(body, scope, name);
     return list ? { kind: "present", list } : { kind: "unavailable" };
   });
   return result.kind === "gone" ? { kind: "unavailable" } : result;
