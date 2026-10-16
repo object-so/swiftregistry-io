@@ -34,10 +34,23 @@ as an additive schema field and require that supported API contract before this 
 view advertises canonical links. Keep existing clients compatible and test aliases,
 case, build metadata and invalid domain inputs at the API boundary.
 
-Only the configured registry origin supplies release reads. Public release
-data loads in a browser client component with credentials omitted, not through SSR/server fetch or a Next
-API proxy that collapses visitors onto one service identity. No shared service token,
-new secret or anonymous-limit increase is chosen. Do not forward dashboard cookies,
+Full release data loads in a browser client with credentials omitted from the
+configured registry origin. The initial release document also needs a pre-response
+anonymous existence probe to the fixed internal API origin's registered release
+metadata operation, using separately encoded safe scope/name/version segments.
+Core/API, not a web grammar copy, interpret aliases/case/build metadata and return
+canonical identity. Validate bounded metadata and protocol media type/version before
+continuing; only a recognized missing/private or domain-invalid response may call
+notFound before the shell commits. Unrecognized proxy404/upstream5xx/malformed data
+is unavailable, not missing. A browser-only not-found view does not satisfy the
+initial document's GET/HEAD404 requirement.
+
+The release probe follows the same private-ingress, validated single-client-IP,
+no-credentials, no-redirect, ten-second abort and no-build-fetch conditions as the
+incident document gate below. Measure its registry-budget use separately from the
+public-status namespace and browser metadata/manifest reads under unchanged quotas.
+Do not collapse visitors onto one service identity. No shared service token, new
+secret or anonymous-limit increase is chosen. Do not forward dashboard cookies,
 tokens or arbitrary forwarding headers, accept input origins, or fetch metadata URLs.
 Use protocol media type/version, no-store, bounded responses matching existing
 server limits, runtime shape validation and refusal of cross-origin redirects.
@@ -51,8 +64,9 @@ exclude the new public incident paths from credentialed dashboard CORS handling,
 without expanding its origin/CSRF allowlist or write methods. Do not reuse or
 expand DashboardCORSMiddleware, which permits credentials and write methods.
 Incident browser reads use an anonymous public adapter as well, not the credentialed
-dashboard client. The initial incident document gate below is the only server-read
-exception. Build the web image with APIs unavailable; no public data fetch runs at build.
+dashboard client. Only the initial document existence probes above/below are
+server-read exceptions; full data reads remain in the browser. Build the web image
+with APIs unavailable; no public data fetch runs at build.
 
 Browser requests alone do not prove correct IP attribution behind proxies. Verify
 actual Caddy/Next/API routing, effective TRUST_X_FORWARDED_FOR and restricted API
@@ -98,9 +112,14 @@ detail document has one narrowly scoped server existence gate before rendering:
 read the complete public feed from the fixed configured API_INTERNAL_URL path
 /api/status/incidents, without cookies/Authorization/service tokens. Validate this
 configured root-path origin (no credentials/query/fragment or input-controlled
-destination),
-refuse redirects, and bound/cancel transport using the existing read deadline.
-No API request runs at build time. Validate version/media type, bounded bytes, the complete list
+destination) and refuse redirects. Apply one 10,000ms total transport deadline from
+before fetch until headers and the bounded body are consumed; abort the request and
+body on expiry and return unavailable without retry or a missing decision. Clear the
+timer on every exit. Test both stalled headers and stalled bodies. This is an explicit
+document-read policy, not an assumption that the dashboard/session client already
+has a timeout. It does not increase the existing incident browser read's 10,000ms
+limit. No API request runs at build time. Validate version/media type, bounded bytes
+and the complete list
 shape and identifiers needed for exact membership before treating an absent id as
 not found. Upstream/routing/invalid/overlimit errors must never become a missing-id 404.
 Do not duplicate Core chronology or publication validation in this gate. Full detail
@@ -137,9 +156,15 @@ Schema: unique lowercase ASCII id matching `^[a-z0-9][a-z0-9-]{0,63}$`
 encoded separators and dot segments are invalid. Encode validated IDs as one segment
 and test detail/list link round trips plus malformed HTTP inputs. Web route inputs
 still use transport safety checks and defer domain rejection to the API.
-Other fields: ko/en/ja title/text; severity enum; nonempty allowlisted
-affected components; startedAt; optional resolvedAt; ordered timestamp/status/text
-updates; optional rootCause/prevention. Require explicit RFC3339 instants, resolution
+Every visible prose field is a complete ko/en/ja map of nonempty bounded strings:
+title, each updates[].text, and each optional rootCause/prevention when present.
+The optional fields may be wholly absent; partial maps, implicit language fallback
+or automatically populating a missing locale from another are not accepted. Each
+locale is explicitly supplied and publication-reviewed. Timeline status labels are
+localized by the finite vocabulary, not stored as unlocalized operational prose.
+Other fields: severity enum; nonempty allowlisted affected components; startedAt;
+optional resolvedAt; ordered timestamp/status/text updates. Require explicit RFC3339
+instants, resolution
 not before start, updates within incident bounds and final resolution consistent
 with resolvedAt. Bound record counts/string lengths. Reject duplicate/malformed
 ids, missing locale text, unknown enums and inconsistent chronology. React renders
@@ -246,6 +271,7 @@ remote design freshness and owner publication approval are missing evidence.
 | E9 | Reserved namespace / proxy trust | ReservedScope.swift names(api), AuthGuard.trustForwardedFor defaults false, DashboardCORSMiddleware API-only credentialed policy; source inspected Oct16 | InMemory api.status probe3 failures bypassed claim policy; no namespace restoration or production trust change authorized |
 | E10 | Initial incident HTML status gap | #462 2efd959 native finding4296216981; #237 E237-H1/H2 runtime observations, retrieved Oct16 | Six actual API/browser views initially HTTP200; client404 alone does not meet route404 |
 | E11 | Pre-render notFound candidate | Vercel [not-found](https://nextjs.org/docs/app/api-reference/file-conventions/not-found), updated Oct6/2026, retrieved Oct16/en, docs16.4.2; frozen runtime16.4.0 E237-H2 | 18HTTP+6browser checks with fixed sync/async existence results; not real API, proxy/IP, quota or production proof. Same-URL and target-rewrite candidates failed |
+| E12 | Localized prose, release-document status and gate deadline gaps | Native review of55b0f13 findings4296449300/312/316, retrieved Oct16; explicit policies above | Documentation correction only. Release probe, real stalled-body abort and additional audits still require implementation/runtime proof; no new PASS |
 | E6 | Legal child | [#454](https://github.com/object-so/swiftregistry-io/issues/454), sub-issue relation verified Oct16 | Agent tracking record, not legal approval |
 
 ## Post-R3 review hold
@@ -263,3 +289,9 @@ remain exhausted. The fixed-outcome Next experiment proves a response boundary,
 not complete-feed membership, 503/429 behavior or trusted per-visitor accounting.
 These require separate actual API/proxy evidence and the owner-authorized additional
 audit scope before declaring the corrected implementation ready.
+
+The post-55b corrections explicitly cover every localized incident prose field,
+release-document404 before response commitment, and a 10,000ms total abort policy.
+These close wording gaps, not the release implementation or body-stall proof.
+They remain within the existing W-2 scope and exhausted audit hold; no release scope
+is deferred or new audit rounds granted by this edit.
