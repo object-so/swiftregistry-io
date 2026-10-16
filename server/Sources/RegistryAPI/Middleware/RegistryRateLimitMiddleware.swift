@@ -40,12 +40,22 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
 
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         // Vapor가 매칭한 실제 라우트를 보고, 본문 수집·인증 DB 조회보다 먼저 제한한다.
-        switch request.route?.path.first {
-        case .parameter("scope"), .constant("identifiers"), .constant("login"): break
-        default: return try await next.respond(to: request)
+        let publicStatus = (request.method == .GET || request.method == .HEAD) && (
+            request.route?.path == [.constant("api"), .constant("status"), .constant("incidents")] ||
+                request.route?.path == [.constant("api"), .constant("status"), .constant("incidents"), .parameter("id")])
+        if !publicStatus {
+            switch request.route?.path.first {
+            case .parameter("scope"), .constant("identifiers"), .constant("login"): break
+            default: return try await next.respond(to: request)
+            }
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
+        if publicStatus {
+            // Public history never borrows a bearer budget or consumes registry/recovery attempts.
+            try await enforce(request, key: "public-status:\(ipKey)", limit: settings.anonymous)
+            return try await next.respond(to: request)
+        }
         // 인증 전 IP 상한은 토큰을 바꿔가며 인증 DB를 공격하는 경우도 묶는다.
         try await enforce(request, key: "attempt:\(ipKey)", limit: max(settings.anonymous, settings.authenticated))
 
