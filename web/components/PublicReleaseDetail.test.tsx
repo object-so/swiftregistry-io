@@ -67,3 +67,13 @@ it("aborts an obsolete request and ignores its delayed result", async () => {
   await act(async () => { resolveOld(found); });
   expect(screen.queryByText("a".repeat(64))).not.toBeInTheDocument();
 });
+
+it("uses initial validated metadata once and refreshes it on explicit retry", async () => {
+  const metadata = { id: "acme.widgets", version: "1.2.0", metadata: {}, resources: [] };
+  vi.mocked(getPublicRelease).mockResolvedValueOnce({ kind: "unavailable" }).mockResolvedValueOnce(found);
+  render(<PublicReleaseDetail locale="en" scope="acme" name="widgets" version="1.2.0" initialOutcome={{ kind: "present", metadata }} />);
+  await screen.findByRole("alert");
+  expect(getPublicRelease).toHaveBeenNthCalledWith(1,"acme","widgets","1.2.0","en",expect.any(AbortSignal),metadata);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));await screen.findByText("Available");
+  expect(getPublicRelease).toHaveBeenLastCalledWith("acme","widgets","1.2.0","en",expect.any(AbortSignal),undefined);
+});

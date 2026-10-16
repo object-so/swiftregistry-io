@@ -14,11 +14,13 @@ export function PublicPackageReleases(props: Props) {
 }
 function PackageReleases({ locale, scope, name, initialOutcome }: Props) {
   const t = getDictionary(locale);
-  const [state, setState] = useState<PublicReleaseListResult | ReleaseDocumentResult | { kind: "loading" }>(initialOutcome && initialOutcome.kind !== "present" ? initialOutcome : { kind: "loading" });
+  const initialList = initialOutcome?.kind === "present" ? initialOutcome.list : undefined;
+  const [state, setState] = useState<PublicReleaseListResult | ReleaseDocumentResult | { kind: "loading" }>(initialList ?? (initialOutcome && initialOutcome.kind !== "present" ? initialOutcome : { kind: "loading" }));
   const selectID = useId();
   const [selectedVersion, setSelectedVersion] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (initialList && attempt === 0) { setState(initialList); return; }
     if (initialOutcome && initialOutcome.kind !== "present" && attempt === 0) { setState(initialOutcome); return; }
     const controller = new AbortController(); let active = true;
     setState({ kind: "loading" });
@@ -26,7 +28,7 @@ function PackageReleases({ locale, scope, name, initialOutcome }: Props) {
       if (active && result.kind !== "aborted") setState(result);
     }).catch(() => { if (active) setState({ kind: "unavailable" }); });
     return () => { active = false; controller.abort(); };
-  }, [scope, name, locale, attempt, initialOutcome]);
+  }, [scope, name, locale, attempt, initialOutcome, initialList]);
   if (state.kind === "notFound") return <NotFoundContent />;
   const found = state.kind === "found" ? state : undefined;
   const loading = state.kind === "loading" || state.kind === "aborted" || state.kind === "present";

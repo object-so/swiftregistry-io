@@ -7,7 +7,7 @@ beforeEach(() => vi.stubEnv("API_INTERNAL_URL", "http://api:8080"));
 afterEach(() => { vi.unstubAllGlobals();vi.unstubAllEnvs(); });
 it.each([list, { ...list, releases: {} }])("checks canonical registered lists including empty: %j", async body => {
   const fetcher = vi.fn(async () => json(body));vi.stubGlobal("fetch", fetcher);
-  expect(await checkPackageDocument("ACME", "Widgets", "ja", "2001:db8::1")).toEqual({ kind: "present" });
+  expect(await checkPackageDocument("ACME", "Widgets", "ja", "2001:db8::1")).toEqual({ kind: "present", list: { kind: "found", id: "acme.widgets", releases: Object.entries(body.releases).map(([version, value]) => ({ version, withdrawn: "problem" in value })) } });
   expect(fetcher).toHaveBeenCalledTimes(1);
   const [url, init] = fetcher.mock.calls[0] as unknown as [URL, RequestInit];
   expect(String(url)).toBe("http://api:8080/ACME/Widgets");

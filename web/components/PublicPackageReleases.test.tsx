@@ -50,3 +50,9 @@ it.each(["unavailable", "rateLimited"] as const)("does not automatically repeat 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByRole("link", { name: "1.2.0" });expect(getPublicReleaseList).toHaveBeenCalledTimes(1);
 });
+
+it("reuses an initial canonical list without any duplicate browser request", async () => {
+  render(<PublicPackageReleases locale="en" scope="ACME" name="Widgets" initialOutcome={{ kind: "present", list: found }} />);
+  await screen.findByRole("link", { name: "1.2.0" });
+  expect(getPublicReleaseList).not.toHaveBeenCalled();
+});

@@ -1,7 +1,7 @@
 import { createRegistryClient } from "./client";
 import type { components } from "./registry";
 
-type ReleaseMetadata = components["schemas"]["ReleaseMetadata"];
+export type ReleaseMetadata = components["schemas"]["ReleaseMetadata"];
 export type PublicReleaseResult = { kind: "notFound" | "gone" | "unavailable" | "aborted" } | {
   kind: "rateLimited"; retryAfter: number | null;
 } | {
@@ -105,7 +105,7 @@ function publicClient(locale: string, callerSignal?: AbortSignal) {
   return { base, client, close() { clearTimeout(deadline); callerSignal?.removeEventListener("abort", abort); } };
 }
 
-export async function getPublicRelease(scope: string, name: string, version: string, locale: string, signal?: AbortSignal): Promise<PublicReleaseResult> {
+export async function getPublicRelease(scope: string, name: string, version: string, locale: string, signal?: AbortSignal, initialMetadata?: unknown): Promise<PublicReleaseResult> {
   if (signal?.aborted) return { kind: "aborted" };
   if (![scope, name, version].every(safeSegment) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
   let close: (() => void) | undefined;
@@ -113,15 +113,20 @@ export async function getPublicRelease(scope: string, name: string, version: str
     const request = publicClient(locale, signal);
     close = request.close;
     const { base, client } = request;
-    const params = { path: { scope, name, version } };
-    const result = await client.GET("/{scope}/{name}/{version}", { params,
-      headers: { Accept: "application/vnd.swift.registry.v1+json" } });
-    if (result.response.status === 429) return readRateLimit(result.response, result.error);
-    if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) };
-    if (result.response.headers.get("Content-Version") !== "1"
-        || mediaType(result.response) !== "application/json"
-        || !validMetadata(result.data, `${scope}.${name}`, version)) return { kind: "unavailable" };
-    const data = result.data;
+    let data: ReleaseMetadata;
+    if (initialMetadata === undefined) {
+      const result = await client.GET("/{scope}/{name}/{version}", { params: { path: { scope, name, version } },
+        headers: { Accept: "application/vnd.swift.registry.v1+json" } });
+      if (result.response.status === 429) return readRateLimit(result.response, result.error);
+      if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) };
+      if (result.response.headers.get("Content-Version") !== "1"
+          || mediaType(result.response) !== "application/json"
+          || !validMetadata(result.data, `${scope}.${name}`, version)) return { kind: "unavailable" };
+      data = result.data;
+    } else {
+      if (!validMetadata(initialMetadata, `${scope}.${name}`, version)) return { kind: "unavailable" };
+      data = initialMetadata;
+    }
     const [canonicalScope, canonicalName] = data.id.split(".");
     const manifest = await client.GET("/{scope}/{name}/{version}/Package.swift", {
       params: { path: { scope: canonicalScope, name: canonicalName, version: data.version } }, parseAs: "text",

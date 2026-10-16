@@ -11,7 +11,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it.each(["ko", "en", "ja"])("checks registered metadata once using raw coordinates and locale %s", async locale => {
   const fetcher = vi.fn(async () => json(metadata)); vi.stubGlobal("fetch", fetcher);
-  expect(await checkReleaseDocument("ACME", "Widgets", "1.2.0+ios", locale, "2001:db8::1")).toEqual({ kind: "present" });
+  expect(await checkReleaseDocument("ACME", "Widgets", "1.2.0+ios", locale, "2001:db8::1")).toEqual({ kind: "present", metadata });
   expect(fetcher).toHaveBeenCalledTimes(1);
   const [url, init] = fetcher.mock.calls[0] as unknown as [URL, RequestInit];
   expect(String(url)).toBe("http://api:8080/ACME/Widgets/1.2.0%2Bios");

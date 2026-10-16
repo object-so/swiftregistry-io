@@ -27,7 +27,7 @@ function ReleasePanel({ locale, scope, name, version, initialOutcome }: PublicRe
     setState({ kind: "loading" });
     const load = async () => {
       try {
-        const result = await getPublicRelease(scope, name, version, locale, controller.signal);
+        const result = await getPublicRelease(scope, name, version, locale, controller.signal, attempt === 0 && initialOutcome?.kind === "present" ? initialOutcome.metadata : undefined);
         if (active && result.kind !== "aborted") setState(result);
       } catch { if (active) setState({ kind: "unavailable" }); }
     };
