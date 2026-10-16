@@ -362,8 +362,7 @@ remote design freshness and owner publication approval are missing evidence.
 | E13 | Machine error provenance, numeric limits and management marker | Native e270 findings4296808139/151/162; RegistryProblem/ReadError current source; #4572df Core constants and explicitController marker, retrieved Oct16 | Proposed specific problem types not implemented. Encoded wire-size invariant still needs proof/reproduction before producer changes. Existing draft limits/headers do not replace an explicit contract |
 | E14 | Stable primary problem identity | IETF [RFC9457](https://www.rfc-editor.org/rfc/rfc9457.html) §3.1.1/4.2.1, July2023/en, retrieved Oct16/2026 | Type is primary; about:blank carries status semantics only. Tags are permitted non-resolvable identifiers, not an implemented API or client compatibility proof |
 | E6 | Legal child | [#454](https://github.com/object-so/swiftregistry-io/issues/454), sub-issue relation verified Oct16 | Agent tracking record, not legal approval |
-
-| E12 | Parent package initial HTTP404 regression | Project runtime [E237 parent document RED](https://github.com/object-so/swiftregistry-io/pull/456#issuecomment-6222753846), head7bff4bc, frozen Next16.4.0, measured/retrieved Oct16/2026/en by agent via actual TLS/Caddy/Next GET | Missing package document returns200/loading before browser read. Parent navigation PASS is separate; proposed initial-list probe is not yet implemented or approved for activation |
+| E15 | Parent package initial HTTP404 regression | Project runtime [E237 parent document RED](https://github.com/object-so/swiftregistry-io/pull/456#issuecomment-6222753846), head7bff4bc, frozen Next16.4.0, measured/retrieved Oct16/2026/en by agent via actual TLS/Caddy/Next GET | Missing package document returns200/loading before browser read. Parent navigation PASS is separate; proposed initial-list probe is not yet implemented or approved for activation |
 
 ## Post-R3 review hold
 
@@ -400,7 +399,7 @@ above records the needed producer/consumer correction, not a completed fix or a
 new audit PASS. Initial document membership404 and this browser error provenance
 are separate boundaries; previous document-status evidence does not close it.
 
-E12 adds an explicit parent-package initial-list existence exception to preserve real
+E15 adds an explicit parent-package initial-list existence exception to preserve real
 HTTP404 while connecting canonical release navigation. It does not expand general
 server data loading, alter quotas/trust or grant new audit rounds. The design R3 cap
 and pending additional-audit/control-plane approval hold remain. Collected runtime
