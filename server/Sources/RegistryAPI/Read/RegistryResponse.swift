@@ -28,10 +28,10 @@ enum RegistryResponseFactory {
         return encoder
     }
 
-    /// SE-0292 §4.2 `publishedAt` 직렬화용 ISO 8601 datetime(소수 초 포함, 예: `2023-02-16T04:00:00.000Z`).
+    /// SwiftPM's ISO 8601 decoder requires whole seconds for SE-0292 `publishedAt`.
     static func iso8601String(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        formatter.formatOptions = [.withInternetDateTime]
         return formatter.string(from: date)
     }
 
