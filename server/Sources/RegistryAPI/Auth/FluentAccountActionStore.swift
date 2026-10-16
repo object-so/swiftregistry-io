@@ -9,7 +9,7 @@ enum AccountActionStoreError: Error, Equatable, Sendable {
     case sqlRequired
 }
 
-struct AccountEmailVerificationStatus: Decodable, Sendable, Equatable {
+struct AccountEmailVerificationStatus: Codable, Sendable, Equatable {
     let email: String
     let verifiedAt: Date?
 }

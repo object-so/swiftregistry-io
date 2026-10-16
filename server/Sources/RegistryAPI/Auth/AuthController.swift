@@ -14,6 +14,7 @@ struct AuthController: RouteCollection {
 
     func boot(routes: any RoutesBuilder) throws {
         let auth = routes.grouped("api", "auth")
+        try routes.register(collection: AccountRecoveryController())
         auth.get("csrf", use: csrf)
         let protected = auth.grouped(DashboardCSRFGuard())
         protected.post("signup", use: signup)
