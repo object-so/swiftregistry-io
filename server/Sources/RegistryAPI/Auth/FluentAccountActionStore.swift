@@ -9,8 +9,22 @@ enum AccountActionStoreError: Error, Equatable, Sendable {
     case sqlRequired
 }
 
+struct AccountEmailVerificationStatus: Decodable, Sendable, Equatable {
+    let email: String
+    let verifiedAt: Date?
+}
+
 struct FluentAccountActionStore: Sendable {
     let database: any Database
+
+    func emailVerificationStatus(userID: UUID) async throws -> AccountEmailVerificationStatus? {
+        guard let sql = database as? any SQLDatabase else { throw AccountActionStoreError.sqlRequired }
+        return try await sql.raw("""
+            SELECT u.email, v.verified_at AS "verifiedAt"
+            FROM users AS u LEFT JOIN account_email_verifications AS v ON v.user_id = u.id AND v.email = u.email
+            WHERE u.id = \(bind: userID)
+            """).first(decoding: AccountEmailVerificationStatus.self)
+    }
 
     func issue(userID: UUID, purpose: AccountActionPurpose, tokenHash: String, targetEmail: String, clock: @escaping @Sendable () -> Date = { Date() }) async throws {
         try await database.transaction { tx in

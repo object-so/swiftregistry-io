@@ -299,6 +299,39 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
     }
 
+    func testVerificationStatusMatchesTheCurrentEmailAndSurvivesTokenCleanup() async throws {
+        try await withDB { app in
+            let user = User(email: "status@example.com", name: "Fixture")
+            let other = User(email: "other-status@example.com", name: "Other")
+            try await user.create(on: app.db)
+            try await other.create(on: app.db)
+            let id = try user.requireID(), otherID = try other.requireID()
+            let store = FluentAccountActionStore(database: app.db)
+            let initial = try await store.emailVerificationStatus(userID: id)
+            XCTAssertEqual(initial?.email, user.email)
+            XCTAssertNil(initial?.verifiedAt)
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            try await AccountEmailVerification(userID: otherID, email: other.email, verifiedAt: now).create(on: app.db)
+            let unrelated = try await store.emailVerificationStatus(userID: id)
+            XCTAssertNil(unrelated?.verifiedAt)
+            let hash = try TokenHasher(pepper: "verification-status-fixture-pepper").generate().hash
+            try await store.issue(userID: id, purpose: .emailVerification, tokenHash: hash, targetEmail: user.email, clock: { now })
+            _ = try await store.verifyEmail(tokenHash: hash, clock: { now })
+            try await AccountActionToken.query(on: app.db).delete()
+            let verified = try await store.emailVerificationStatus(userID: id)
+            XCTAssertEqual(verified?.email, "status@example.com")
+            XCTAssertEqual(verified?.verifiedAt, now)
+            user.email = "changed-status@example.com"
+            try await user.update(on: app.db)
+            let changed = try await store.emailVerificationStatus(userID: id)
+            XCTAssertEqual(changed?.email, user.email)
+            XCTAssertNil(changed?.verifiedAt)
+            try await user.delete(on: app.db)
+            let deleted = try await store.emailVerificationStatus(userID: id)
+            XCTAssertNil(deleted)
+        }
+    }
+
     func testVerificationConsumesOnceWithoutChangingPasswordOrSessions() async throws {
         try await withDB { app in
             let now = Date(timeIntervalSince1970: 1_800_000_000)
