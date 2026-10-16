@@ -57,6 +57,7 @@ jobs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
       mcp: ${{ steps.filter.outputs.mcp }}
+      caddy: ${{ steps.filter.outputs.caddy }}
     steps:
       - name: 작업 디렉터리 소유권 복구
         # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
@@ -103,6 +104,12 @@ jobs:
               - 'contracts/mcp/**'
               - 'pnpm-workspace.yaml'
               - '.npmrc'
+              - '.github/workflows/ci.yml'
+
+            caddy:
+              - 'infra/caddy/**'
+              - 'docker-compose.prod.yml'
+              - 'infra/docker/web.Dockerfile'
               - '.github/workflows/ci.yml'
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
@@ -473,13 +480,32 @@ jobs:
         if: always()
         run: docker image rm swiftregistry-server:ci-verify swiftregistry-web:ci-verify 2>/dev/null || true
 
+  caddy:
+    needs: changes
+    if: ${{ needs.changes.outputs.caddy == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, Linux, X64, pr-ci]
+    steps:
+      - name: 작업 디렉터리 소유권 복구
+        run: |
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test fixture lifecycle and Caddy routing
+        run: |
+          python3 -m unittest discover -s infra/caddy/tests -p 'test_*.py'
+          PYTHONOPTIMIZE=1 python3 infra/caddy/tests/run-public-incidents.py
+
   # branch protection의 유일한 필수 체크.
   # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
   ci-success:
     # 이 job만 fork 가드 없이 `always()`로 돈다(fork PR을 명시적으로 실패시키려고). 그래서 fork PR일 때는
     # self-hosted에 배정되지 않도록 GitHub 호스팅 러너로 보낸다. 같은 저장소의 PR과 push는 self-hosted다.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64","pr-ci"]') }}
-    needs: [changes, lint, server, web, mcp, docker-build]
+    needs: [changes, lint, server, web, mcp, docker-build, caddy]
     if: always()
     steps:
       - name: fork PR 명시적 차단(self-hosted 러너 보호)
@@ -497,13 +523,13 @@ jobs:
         # skip되어 아무 검증 없이 ci-success가 통과한다 — 검증하는 job이 하나도 돌지 않았으면(전부 skip) 실패시킨다.
         # 돌았는데 실패한 경우는 아래 집계가 잡는다(여기서 «검증 job 없음»으로 잘못 알리지 않는다).
         # 그 영역의 검증 job을 추가하면 이 조건에 더한다.
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.server.result == 'skipped' && needs.web.result == 'skipped' && needs.mcp.result == 'skipped' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.server.result == 'skipped' && needs.web.result == 'skipped' && needs.mcp.result == 'skipped' && needs.caddy.result == 'skipped' }}
         run: |
-          echo "::error::이 Dependabot PR의 변경을 검증하는 job이 없다(server·web·mcp 모두 실행되지 않음). 사람이 검토한다."
+          echo "::error::이 Dependabot PR의 변경을 검증하는 job이 없다(server·web·mcp·caddy 모두 실행되지 않음). 사람이 검토한다."
           exit 1
       - name: Aggregate job results
         run: |
-          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }}"
+          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }} ${{ needs.caddy.result }}"
           echo "results: $results"
           for r in $results; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
