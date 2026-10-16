@@ -97,6 +97,27 @@ final class RegistryAPITests: XCTestCase {
 
     // MARK: - §4.2 메타데이터
 
+    func testJSONMetadataCanAddressPrereleaseEndingInZip() async throws {
+        let query = InMemoryPackageQuery(packages: [
+            .init(scope: "demo", name: "suffix", canonicalURL: "https://example.test/demo/suffix", releases: [
+                .init(version: "1.2.0-rc.zip", isYanked: false, createdAt: ReadFixtures.timestamp(0),
+                      sourceArchive: nil, manifests: [])
+            ])
+        ])
+        try await withPackageController(query: query) { app in
+            try await app.test(.GET, "demo/suffix/1.2.0.zip", headers: ["Accept": "application/json"]) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            for accept in ["application/vnd.swift.registry.v1+json", "application/json"] {
+                try await app.test(.GET, "demo/suffix/1.2.0-rc.zip", headers: ["Accept": accept]) { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    let json = try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any]
+                    XCTAssertEqual(json?["version"] as? String, "1.2.0-rc.zip")
+                }
+            }
+        }
+    }
+
     func testReleaseMetadataBody() async throws {
         try await withPackageController { app in
             try await app.test(.GET, "demo/example/1.0.0", headers: ["Accept": Self.registryAccept]) { res async throws in
