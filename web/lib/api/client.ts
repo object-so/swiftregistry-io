@@ -32,14 +32,27 @@ function localeMiddleware(locale: string) {
 /// 관리 API(가입·로그인·조직·토큰) 클라이언트 — app 호스트, 세션 쿠키 동봉.
 /// 주의: 호출 오리진이 app 호스트와 다르면 credentialed CORS 구성이 서버에 선행돼야 한다(#69).
 export function createManagementClient(locale = "ko") {
+  const baseUrl = resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", process.env.NEXT_PUBLIC_APP_BASE_URL);
   const client = createClient<ManagementPaths>({
-    baseUrl: resolveBaseUrl(
-      "NEXT_PUBLIC_APP_BASE_URL",
-      process.env.NEXT_PUBLIC_APP_BASE_URL,
-    ),
+    baseUrl,
     credentials: "include",
   });
   client.use(localeMiddleware(locale));
+  client.use({
+    async onRequest({ request }: { request: Request }) {
+      if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return request;
+      const response = await fetch(`${baseUrl}/api/auth/csrf`, {
+        credentials: "include", cache: "no-store", headers: { "Accept-Language": locale },
+      });
+      if (!response.ok) throw new ApiError(response.status, undefined);
+      const body = await response.json() as { token?: unknown };
+      if (typeof body.token !== "string" || !/^[A-Za-z0-9_-]{32,64}\.[a-f0-9]{64}$/.test(body.token)) {
+        throw new ApiError(503, undefined);
+      }
+      request.headers.set("X-CSRF-Token", body.token);
+      return request;
+    },
+  });
   return client;
 }
 

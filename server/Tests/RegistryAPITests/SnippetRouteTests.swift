@@ -20,6 +20,7 @@ final class SnippetRouteTests: XCTestCase {
 
     private static func session(_ req: inout XCTHTTPRequest) {
         req.headers.cookie = ["swr_session": .init(string: "s")]
+        req.addCSRF(hasher: MirrorRouteTests.testHasher())
     }
 
     private func post(_ app: Application, _ json: String, contentType: HTTPMediaType = .json,

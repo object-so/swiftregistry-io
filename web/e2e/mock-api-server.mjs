@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 const PORT = Number(process.env.PORT ?? 3101);
 const SESSION_COOKIE = "swr_session";
 const FAKE_SESSION_VALUE = "e2e-fake-session";
+const CSRF_TOKEN = "n".repeat(32) + "." + "a".repeat(64);
 
 // web/lib/api/mock.ts의 mockMe와 동일한 값 — 대시보드 e2e 어서션("안녕하세요, Alex님")이 그대로 통과한다.
 const ME = {
@@ -55,6 +56,14 @@ function readJsonBody(req) {
 
 const server = createServer(async (req, res) => {
   const { method, url } = req;
+  if (method === "GET" && url === "/api/auth/csrf") {
+    sendJson(res, 200, { token: CSRF_TOKEN }, { "Set-Cookie": `swr_csrf=${CSRF_TOKEN}; Path=/; SameSite=Lax`, "Cache-Control": "no-store" });
+    return;
+  }
+  if (!["GET", "HEAD", "OPTIONS"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) {
+    sendJson(res, 403, { title: "Forbidden", status: 403 });
+    return;
+  }
 
   if (method === "POST" && url === "/api/auth/signup") {
     // 실제 서버(`AuthController.signup`)와 동일하게 입력과 무관하게 항상 202 + 고정 메시지

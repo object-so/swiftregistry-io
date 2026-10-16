@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -111,6 +112,84 @@ final class FluentOrgStoreTests: XCTestCase {
                 let count = try await AuditEvent.query(on: app.db).count()
                 XCTAssertEqual(count, 0, "The inserted event must roll back with the permission change")
             }
+        }
+    }
+
+    func testSessionIssuedPlaintextAppearsOnlyInIssueFieldAndNeverInPersistence() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "session-fields", owners: [owner])
+            let hasher = try TokenHasher(pepper: "session-field-coverage-fixture")
+            let session = hasher.generate()
+            _ = try await FluentSessionStore(database: app.db).create(.init(userID: owner, tokenHash: session.hash,
+                expiresAt: Date().addingTimeInterval(3600)))
+            app.tokenHasher = hasher
+            configureSessionStore(app)
+            configureOrgStore(app)
+            RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OrgController())
+            do {
+                var plaintext: String?
+                var tokenID: UUID?
+                try await app.test(.POST, "api/orgs/\(org)/tokens", beforeRequest: { req in
+                    req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                    req.addCSRF(hasher: hasher)
+                    try req.content.encode(CreateOrgTokenRequest(name: "field-coverage", scopes: ["package:read"], expiresAt: nil))
+                }, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .created)
+                    var metadata = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
+                    let issued = try XCTUnwrap(metadata.removeValue(forKey: "token") as? String)
+                    XCTAssertTrue(issued.hasPrefix("swr_"))
+                    XCTAssertEqual(res.body.string.components(separatedBy: issued).count - 1, 1,
+                                   "The known plaintext must occur only once in the issuance response")
+                    let otherFields = String(decoding: try JSONSerialization.data(withJSONObject: metadata), as: UTF8.self)
+                    XCTAssertFalse(otherFields.contains(issued), "Issuance metadata must not contain the known plaintext")
+                    XCTAssertFalse(otherFields.contains(hasher.hash(issued)), "Issuance metadata must not contain the stored hash")
+                    plaintext = issued
+                    tokenID = try XCTUnwrap(UUID(uuidString: XCTUnwrap(metadata["id"] as? String)))
+                })
+                let issued = try XCTUnwrap(plaintext)
+                let id = try XCTUnwrap(tokenID)
+                let hash = hasher.hash(issued)
+                let stored = try await Token.find(id, on: app.db)
+                XCTAssertTrue(stored?.tokenHash == hash, "The row must store the expected peppered hash")
+                for revoked in [false, true] {
+                    if revoked {
+                        try await app.test(.DELETE, "api/orgs/\(org)/tokens/\(id)", beforeRequest: { req in
+                            req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                            req.addCSRF(hasher: hasher)
+                        }, afterResponse: { res async in
+                            XCTAssertEqual(res.status, .noContent)
+                            XCTAssertFalse(res.body.string.contains(issued), "Revocation response must not repeat plaintext")
+                        })
+                    }
+                    try await app.test(.GET, "api/orgs/\(org)/tokens", beforeRequest: { req in
+                        req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                    }, afterResponse: { res async in
+                        XCTAssertEqual(res.status, .ok)
+                        if !revoked { XCTAssertTrue(res.body.string.lowercased().contains(id.uuidString.lowercased())) }
+                        XCTAssertFalse(res.body.string.contains(issued), "Listing metadata must not repeat plaintext")
+                        XCTAssertFalse(res.body.string.contains(hash), "Listing metadata must not expose the stored hash")
+                    })
+                }
+                let revokedRow = try await Token.find(id, on: app.db)
+                XCTAssertNotNil(revokedRow?.revokedAt)
+                let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+                let tokenLeaks = try await sql.raw("SELECT count(*) AS leaks FROM tokens t WHERE strpos(to_jsonb(t)::text, \(bind: issued)) > 0").first()
+                let auditLeaks = try await sql.raw("SELECT count(*) AS leaks FROM audit_events a WHERE strpos(to_jsonb(a)::text, \(bind: issued)) > 0").first()
+                let auditHashLeaks = try await sql.raw("SELECT count(*) AS leaks FROM audit_events a WHERE strpos(to_jsonb(a)::text, \(bind: hash)) > 0").first()
+                XCTAssertEqual(try XCTUnwrap(tokenLeaks).decode(column: "leaks", as: Int.self), 0, "No token column may store plaintext")
+                XCTAssertEqual(try XCTUnwrap(auditLeaks).decode(column: "leaks", as: Int.self), 0, "No audit column may store plaintext")
+                XCTAssertEqual(try XCTUnwrap(auditHashLeaks).decode(column: "leaks", as: Int.self), 0, "No audit column may store the token hash")
+                let events = try await AuditEvent.query(on: app.db).all()
+                XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
+                XCTAssertEqual(events.count, 2)
+            } catch {
+                try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
+                throw error
+            }
+            // The unique fixture organization bounds cleanup even before a response ID is available.
+            try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
         }
     }
 
