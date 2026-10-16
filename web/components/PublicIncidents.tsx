@@ -6,6 +6,7 @@ import { getDictionary, type Locale } from "@/lib/i18n";
 import { getPublicIncident, getPublicIncidents, type IncidentReadResult, type PublicIncident } from "@/lib/api/public-incidents";
 import { Badge, type BadgeStatus } from "./Badge";
 import NotFoundContent from "./NotFoundContent";
+import type { IncidentDocumentFailure } from "@/lib/api/incident-document";
 
 const severityStyle: Record<PublicIncident["severity"], BadgeStatus> = { degraded: "warning", "partial-outage": "warning", "major-outage": "error" };
 const updateStyle = { identified: "text-ink-3", investigating: "text-warning", monitoring: "text-info", resolved: "text-success" };
@@ -15,14 +16,15 @@ type ReadState = { kind: "loading" } | IncidentReadResult<PublicIncident | Publi
 export function PublicIncidentHistory({ locale }: { locale: Locale }) {
   return <IncidentPanel key={`history:${locale}`} locale={locale} />;
 }
-export function PublicIncidentDetail({ locale, id }: { locale: Locale; id: string }) {
-  return <IncidentPanel key={`detail:${locale}:${id}`} locale={locale} id={id} />;
+export function PublicIncidentDetail({ locale, id, initialFailure }: { locale: Locale; id: string; initialFailure?: IncidentDocumentFailure }) {
+  return <IncidentPanel key={`detail:${locale}:${id}`} locale={locale} id={id} initialFailure={initialFailure} />;
 }
-function IncidentPanel({ locale, id }: { locale: Locale; id?: string }) {
+function IncidentPanel({ locale, id, initialFailure }: { locale: Locale; id?: string; initialFailure?: IncidentDocumentFailure }) {
   const t = getDictionary(locale), copy = t.status.incident;
-  const [state, setState] = useState<ReadState>({ kind: "loading" });
+  const [state, setState] = useState<ReadState>(initialFailure ?? { kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (initialFailure && attempt === 0) { setState(initialFailure); return; }
     const controller = new AbortController(); let active = true;
     setState({ kind: "loading" });
     const load = async () => {
@@ -33,7 +35,7 @@ function IncidentPanel({ locale, id }: { locale: Locale; id?: string }) {
     };
     void load();
     return () => { active = false; controller.abort(); };
-  }, [locale, id, attempt]);
+  }, [locale, id, attempt, initialFailure]);
 
   if (id !== undefined && state.kind === "notFound") return <NotFoundContent />;
   const value = state.kind === "found" ? state.value : undefined;

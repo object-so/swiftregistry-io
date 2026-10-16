@@ -49,7 +49,7 @@ function parseIncident(value: unknown): PublicIncident | null {
     ...(value.resolvedAt !== undefined ? { resolvedAt: value.resolvedAt as string } : {}),
     ...(rootCause !== undefined ? { rootCause } : {}), ...(prevention !== undefined ? { prevention } : {}) };
 }
-async function boundedJSON(response: Response): Promise<unknown> {
+export async function boundedJSON(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing public response");
   const chunks: Uint8Array[] = []; let size = 0;
@@ -100,14 +100,8 @@ async function read(path: string, locale: Locale, signal?: AbortSignal): Promise
 export async function getPublicIncidents(locale: Locale, signal?: AbortSignal): Promise<IncidentReadResult<PublicIncident[]>> {
   const result = await read("/api/status/incidents", locale, signal);
   if (result.kind !== "found") return result.kind === "notFound" ? { kind: "unavailable" } : result;
-  if (!object(result.value) || !Array.isArray(result.value.incidents) || result.value.incidents.length > 256) return { kind: "unavailable" };
-  const incidents: PublicIncident[] = []; const ids = new Set<string>();
-  for (const value of result.value.incidents) {
-    const incident = parseIncident(value);
-    if (!incident || ids.has(incident.id)) return { kind: "unavailable" };
-    incidents.push(incident); ids.add(incident.id);
-  }
-  return { kind: "found", value: incidents };
+  const incidents = parsePublicIncidentFeed(result.value);
+  return incidents ? { kind: "found", value: incidents } : { kind: "unavailable" };
 }
 export async function getPublicIncident(id: string, locale: Locale, signal?: AbortSignal): Promise<IncidentReadResult<PublicIncident>> {
   if (!id || id.length > 64 || id === "." || id === ".." || /[\s\u0000-\u001f\u007f\\/%?#]/.test(id)) return { kind: "notFound" };
@@ -115,4 +109,15 @@ export async function getPublicIncident(id: string, locale: Locale, signal?: Abo
   if (result.kind !== "found") return result;
   const incident = parseIncident(result.value);
   return incident && incident.id === id ? { kind: "found", value: incident } : { kind: "unavailable" };
+}
+
+export function parsePublicIncidentFeed(value: unknown): PublicIncident[] | null {
+  if (!object(value) || !Array.isArray(value.incidents) || value.incidents.length > 256) return null;
+  const incidents: PublicIncident[] = []; const ids = new Set<string>();
+  for (const item of value.incidents) {
+    const incident = parseIncident(item);
+    if (!incident || ids.has(incident.id)) return null;
+    incidents.push(incident); ids.add(incident.id);
+  }
+  return incidents;
 }

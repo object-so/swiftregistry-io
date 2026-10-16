@@ -5,6 +5,14 @@ import { getPublicIncident, getPublicIncidents, type PublicIncident, type Incide
 import { PublicIncidentDetail, PublicIncidentHistory } from "./PublicIncidents";
 vi.mock("@/lib/api/public-incidents", () => ({ getPublicIncident: vi.fn(), getPublicIncidents: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/en/status/incidents/unknown" }));
+it.each([{ kind: "unavailable" } as const, { kind: "rateLimited", retryAfter: 60 } as const])("retains a document failure until explicit retry: $kind", async initialFailure => {
+  vi.mocked(getPublicIncident).mockResolvedValue({ kind: "found", value: record });
+  render(<PublicIncidentDetail id="fixture-1" locale="en" initialFailure={initialFailure} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(initialFailure.kind === "rateLimited" ? getDictionary("en").status.incident.rateLimited : getDictionary("en").appError.body);
+  expect(getPublicIncident).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: getDictionary("en").appError.retry }));
+  await screen.findByRole("heading", { name: text.en });expect(getPublicIncident).toHaveBeenCalledTimes(1);
+});
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 const text = { ko: "합성 기록", en: "Synthetic record", ja: "合成記録" };
 const record: PublicIncident = { id: "fixture-1", title: text, severity: "degraded", affected: ["cdn"], startedAt: "2026-10-16T01:00:00Z",
