@@ -114,3 +114,15 @@ it("requires HTTPS in production and refuses a mismatched successful detail", as
   vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://app.example.test");
   expect(await getPublicIncident("other-id", "en")).toEqual({ kind: "unavailable" });
 });
+
+it.each(["2026-02-31T00:00:00Z", "2026-01-01T24:00:00Z", "2025-02-29T01:00:00Z"])("rejects calendar/time normalization in %s", async startedAt => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ ...incident, startedAt })));
+  expect(await getPublicIncident("fixture-1", "en")).toEqual({ kind: "unavailable" });
+});
+it("accepts valid leap days, offset instants and low years without normalizing their calendar dates", async () => {
+  for (const startedAt of ["2024-02-29T23:59:59.123456789+09:00", "0026-01-01T00:00:00Z"]) {
+    const value = { ...incident, startedAt };
+    vi.stubGlobal("fetch", vi.fn(async () => json(value)));
+    expect(await getPublicIncident("fixture-1", "en")).toEqual({ kind: "found", value });
+  }
+});

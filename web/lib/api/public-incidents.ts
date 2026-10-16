@@ -21,8 +21,13 @@ function localized(value: unknown, maximum: number): Localized | null {
     && value[locale].length <= maximum * 2 && [...value[locale]].length <= maximum)) return null;
   return { ko: value.ko as string, en: value.en as string, ja: value.ja as string };
 }
-const instant = (value: unknown): value is string => typeof value === "string" && value.length <= 64
-  && /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+const instant = (value: unknown): value is string => {
+  if (typeof value !== "string" || value.length > 64
+    || !/^\d{4}-\d{2}-\d{2}[Tt](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
+    || !Number.isFinite(Date.parse(value))) return false;
+  const day = new Date(value.slice(0, 10) + "T00:00:00Z");
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value.slice(0, 10);
+};
 function parseIncident(value: unknown): PublicIncident | null {
   if (!object(value) || typeof value.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value.id)
     || !oneOf(value.severity, severities) || !Array.isArray(value.affected) || value.affected.length < 1 || value.affected.length > 2
