@@ -1,0 +1,95 @@
+import { createRegistryClient, resolveBaseUrl } from "./client";
+import type { components } from "./registry";
+
+type ReleaseMetadata = components["schemas"]["ReleaseMetadata"];
+export type PublicReleaseResult = { kind: "notFound" | "gone" | "unavailable" } | {
+  kind: "found";
+  release: { id: string; version: string; publishedAt: string | null; checksum: string | null;
+    archiveURL: string | null; manifest: string | null };
+};
+
+const scopePattern = /^[a-z0-9](?:-?[a-z0-9])*$/i;
+const namePattern = /^[a-z0-9](?:[-_]?[a-z0-9])*$/i;
+const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+// RegistryCore.ManifestExtractor.manifestSizeCeiling; bound before JSON/text parsing.
+const maximumBytes = 4 * 1024 * 1024;
+
+async function boundedResponse(response: Response): Promise<Response> {
+  const reader = response.body?.getReader();
+  if (!reader) return response;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maximumBytes) { await reader.cancel(); throw new Error("Invalid registry response"); }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return new Response(size ? bytes : null, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
+function mediaType(response: Response) {
+  return response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+}
+
+function validMetadata(value: unknown, id: string, version: string): value is ReleaseMetadata {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Partial<ReleaseMetadata>;
+  if (typeof data.id !== "string" || data.id.toLowerCase() !== id || data.version !== version
+      || !data.metadata || typeof data.metadata !== "object" || Array.isArray(data.metadata)
+      || !Array.isArray(data.resources) || data.resources.length > 128) return false;
+  if (data.publishedAt !== undefined && (typeof data.publishedAt !== "string"
+      || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(data.publishedAt)
+      || !Number.isFinite(Date.parse(data.publishedAt))
+      || new Date(data.publishedAt.slice(0, 10)).toISOString().slice(0, 10) !== data.publishedAt.slice(0, 10))) return false;
+  let archives = 0;
+  return data.resources.every((resource) => {
+    if (!resource || typeof resource !== "object") return false;
+    if (resource.name !== "source-archive") return true;
+    archives++;
+    return archives === 1 && resource.type === "application/zip" && typeof resource.checksum === "string"
+      && /^[a-f0-9]{64}$/.test(resource.checksum);
+  });
+}
+
+export async function getPublicRelease(scope: string, name: string, version: string, locale: string): Promise<PublicReleaseResult> {
+  if (scope.length > 39 || name.length > 100 || version.length > 256 || !scopePattern.test(scope)
+      || !namePattern.test(name) || !versionPattern.test(version) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
+  scope = scope.toLowerCase(); name = name.toLowerCase(); version = version.split("+")[0];
+  try {
+    const base = new URL(resolveBaseUrl("NEXT_PUBLIC_REGISTRY_BASE_URL", process.env.NEXT_PUBLIC_REGISTRY_BASE_URL));
+    if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash
+        || base.pathname !== "/" || (base.port && Number(base.port) < 1)) return { kind: "unavailable" };
+    const client = createRegistryClient(locale);
+    const signal = AbortSignal.timeout(10_000);
+    client.use({
+      onRequest({ request }) { return new Request(request, { cache: "no-store", redirect: "manual", credentials: "omit", signal }); },
+      onResponse({ response }) { return boundedResponse(response); },
+    });
+    const params = { path: { scope, name, version } };
+    const result = await client.GET("/{scope}/{name}/{version}", { params,
+      headers: { Accept: "application/vnd.swift.registry.v1+json" } });
+    if (result.response.status === 404) return { kind: "notFound" };
+    if (result.response.status === 410) return { kind: "gone" };
+    if (result.response.status !== 200 || result.response.headers.get("Content-Version") !== "1"
+        || mediaType(result.response) !== "application/json"
+        || !validMetadata(result.data, `${scope}.${name}`, version)) return { kind: "unavailable" };
+    const data = result.data;
+    const manifest = await client.GET("/{scope}/{name}/{version}/Package.swift", { params, parseAs: "text",
+      headers: { Accept: "application/vnd.swift.registry.v1+swift" } });
+    if (manifest.response.status !== 404 && (manifest.response.status !== 200
+        || manifest.response.headers.get("Content-Version") !== "1"
+        || mediaType(manifest.response) !== "text/x-swift"
+        || typeof manifest.data !== "string")) return { kind: "unavailable" };
+    const archive = data.resources.find((resource) => resource.name === "source-archive");
+    return { kind: "found", release: { id: `${scope}.${name}`, version, publishedAt: data.publishedAt ?? null,
+      checksum: archive?.checksum ?? null, archiveURL: archive ? `${base.origin}/${scope}/${name}/${version}.zip` : null,
+      manifest: manifest.response.status === 200 ? manifest.data! : null } };
+  } catch { return { kind: "unavailable" }; }
+}

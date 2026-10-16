@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getPublicRelease } from "./public-release";
+
+const checksum = "a".repeat(64);
+const metadata = () => ({ id: "acme.widgets", version: "1.2.0", metadata: {},
+  resources: [{ name: "source-archive", type: "application/zip", checksum }], publishedAt: "2026-10-16T00:00:00Z" });
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
+  status, headers: { "Content-Type": "application/json", "Content-Version": "1" },
+});
+const fetcher = vi.fn();
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_REGISTRY_BASE_URL", "https://registry.example.test");
+  vi.stubGlobal("fetch", fetcher);
+  fetcher.mockReset();
+  fetcher.mockImplementation(async (request: Request) => request.url.endsWith("/Package.swift")
+    ? new Response("// swift-tools-version:6.0\nimport PackageDescription", {
+      headers: { "Content-Type": "text/x-swift", "Content-Version": "1" },
+    }) : json(metadata()));
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+describe("public release reads", () => {
+  it("uses real metadata and manifest without dashboard credentials or redirects", async () => {
+    const result = await getPublicRelease("ACME", "Widgets", "1.2.0", "en");
+    expect(result).toEqual({ kind: "found", release: { id: "acme.widgets", version: "1.2.0", checksum,
+      publishedAt: "2026-10-16T00:00:00Z", archiveURL: "https://registry.example.test/acme/widgets/1.2.0.zip",
+      manifest: "// swift-tools-version:6.0\nimport PackageDescription" } });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    for (const [request] of fetcher.mock.calls) {
+      expect(request.cache).toBe("no-store"); expect(request.redirect).toBe("manual");
+      expect(request.credentials).toBe("omit"); expect(request.signal).toBeDefined();
+      expect(request.headers.has("Authorization")).toBe(false); expect(request.headers.has("Cookie")).toBe(false);
+    }
+    expect(fetcher.mock.calls[0][0].headers.get("Accept")).toBe("application/vnd.swift.registry.v1+json");
+  });
+
+  it.each(["../acme", "a/b", "a%2fb", "a\n", "-acme", "a--b"])("rejects unsafe scope %s before fetching", async (scope) => {
+    expect(await getPublicRelease(scope, "widgets", "1.2.0", "en")).toEqual({ kind: "notFound" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each(["1.2", "01.2.0", "1.2.0/Package.swift", "1.2.0%2f", "1.2.0-01"])("rejects invalid version %s before fetching", async (version) => {
+    expect(await getPublicRelease("acme", "widgets", version, "en")).toEqual({ kind: "notFound" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each([[404, "notFound"], [410, "gone"], [500, "unavailable"], [503, "unavailable"]] as const)("preserves HTTP %s meaning", async (status, kind) => {
+    fetcher.mockResolvedValue(json({}, status));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    { ...metadata(), id: "other.widgets" }, { ...metadata(), version: "9.0.0" },
+    { ...metadata(), resources: "not-an-array" }, { ...metadata(), publishedAt: 123 },
+    { ...metadata(), publishedAt: "2026-02-31T00:00:00Z" },
+    { ...metadata(), resources: [{ name: "source-archive", type: "application/zip", checksum: "bad" }] },
+    { ...metadata(), resources: [...metadata().resources, ...metadata().resources] },
+  ])("refuses mismatched or malformed metadata", async (value) => {
+    fetcher.mockResolvedValue(json(value));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("does not fabricate an archive or manifest when optional resources are absent", async () => {
+    fetcher.mockResolvedValueOnce(json({ ...metadata(), resources: [], publishedAt: undefined }))
+      .mockResolvedValueOnce(json({}, 404));
+    const result = await getPublicRelease("acme", "widgets", "1.2.0", "en");
+    expect(result.kind).toBe("found");
+    if (result.kind === "found") expect(result.release).toMatchObject({ checksum: null, archiveURL: null, manifest: null, publishedAt: null });
+  });
+  it.each(["metadata", "manifest"] as const)("rejects a suffix lookalike media type for %s", async (part) => {
+    if (part === "manifest") fetcher.mockResolvedValueOnce(json(metadata()));
+    fetcher.mockResolvedValueOnce(new Response(part === "metadata" ? JSON.stringify(metadata()) : "import PackageDescription", {
+      headers: { "Content-Type": part === "metadata" ? "application/json-invalid" : "text/x-swift-invalid", "Content-Version": "1" },
+    }));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+  });
+
+  it("accepts case-insensitive media types with charset parameters", async () => {
+    fetcher.mockResolvedValueOnce(new Response(JSON.stringify(metadata()), {
+      headers: { "Content-Type": "Application/JSON; charset=utf-8", "Content-Version": "1" },
+    })).mockResolvedValueOnce(new Response("import PackageDescription", {
+      headers: { "Content-Type": "Text/X-Swift; charset=utf-8", "Content-Version": "1" },
+    }));
+    expect((await getPublicRelease("acme", "widgets", "1.2.0", "en")).kind).toBe("found");
+  });
+
+  it("does not follow an upstream redirect", async () => {
+    fetcher.mockResolvedValue(new Response(null, { status: 302, headers: { Location: "https://other.test/secret" } }));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each(["https://user:secret@registry.test", "https://registry.test/path", "https://registry.test?token=x", "file:///tmp/registry", "http://registry.test:0"])("refuses unsafe configured origin", async (origin) => {
+    vi.stubEnv("NEXT_PUBLIC_REGISTRY_BASE_URL", origin);
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("bounds a streamed body even without Content-Length", async () => {
+    let cancelled = false;
+    fetcher.mockResolvedValue(new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(4 * 1024 * 1024 + 1)); },
+      cancel() { cancelled = true; },
+    }), { headers: { "Content-Type": "application/json", "Content-Version": "1" } }));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+    expect(cancelled).toBe(true);
+  });
+});
