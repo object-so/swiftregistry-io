@@ -4,6 +4,46 @@
  */
 
 export interface paths {
+    "/api/status/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 공개 장애 이력 목록
+         * @description 공개 전용 불변 스냅샷. 빈 목록은 수집된 이력이 없다는 의미이며 정상 운영/무사고를 증명하지 않는다. 인증 쿠키·Bearer가 필요 없고 인증된 예산을 빌리지 않는다. 목록과 상세는 별도 public-status IP 예산을 공유한다. 운영 등록은 public-read CORS·host 격리·proxy IP·resource packaging 검증 후에만 활성화한다.
+         */
+        get: operations["publicIncidentList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/status/incidents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 공개 장애 이력 상세
+         * @description Core에서 검증된 공개 스냅샷에 존재하는 ID만 반환한다. 알 수 없는/잘못된 ID는 404. 자료를 읽거나 검증할 수 없으면 목록·상세 모두 고정 503이며 정상 빈 목록으로 바꾸지 않는다. 원인/예방 또는 해결 시각이 알려지지 않았으면 해당 필드를 생략한다. 실시간 probe나 쓰기 API가 아니다.
+         */
+        get: operations["publicIncidentDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/csrf": {
         parameters: {
             query?: never;
@@ -620,6 +660,48 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Core가 검증한 소문자 ASCII ID. 점·percent escape·구분자를 포함하지 않는다. */
+        PublicIncidentID: string;
+        /** @description 모든 locale은 공백만으로 구성되지 않는 일반 텍스트. 길이는 Unicode scalar 기준. */
+        PublicIncidentTitle: {
+            ko: string;
+            en: string;
+            ja: string;
+        };
+        /** @description 모든 locale은 공백만으로 구성되지 않는 일반 텍스트. 길이는 Unicode scalar 기준. */
+        PublicIncidentText: {
+            ko: string;
+            en: string;
+            ja: string;
+        };
+        /**
+         * Format: date-time
+         * @description Core가 검증한 명시적 RFC3339 시각. 유효한 날짜/초/시간대, 소수 초는 최대 9자리. 원문 정밀도를 보존한다.
+         */
+        PublicIncidentInstant: string;
+        PublicIncidentUpdate: {
+            at: components["schemas"]["PublicIncidentInstant"];
+            /** @enum {string} */
+            status: "identified" | "investigating" | "monitoring" | "resolved";
+            text: components["schemas"]["PublicIncidentText"];
+        };
+        /** @description Core가 시간 순서를 검증한다. updates는 startedAt 이상이며 비감소 순서이고 resolvedAt 이하이다. resolvedAt은 startedAt 이상. resolvedAt이 있으면 마지막 update가 resolved이고 시각이 동일해야 한다. resolvedAt이 없으면 마지막 update는 resolved가 아니다. 게시 근거/승인은 별도 저장소 절차이며 이 schema가 승인하지 않는다. */
+        PublicIncident: {
+            id: components["schemas"]["PublicIncidentID"];
+            title: components["schemas"]["PublicIncidentTitle"];
+            /** @enum {string} */
+            severity: "degraded" | "partial-outage" | "major-outage";
+            affected: ("package-downloads" | "cdn")[];
+            startedAt: components["schemas"]["PublicIncidentInstant"];
+            resolvedAt?: components["schemas"]["PublicIncidentInstant"];
+            updates: components["schemas"]["PublicIncidentUpdate"][];
+            rootCause?: components["schemas"]["PublicIncidentText"];
+            prevention?: components["schemas"]["PublicIncidentText"];
+        };
+        /** @description 고정 repository resource의 검증된 공개 필드만 제공한다. 입력 크기는 최대 4MiB, ID는 전체 목록에서 고유하다. 비공개 게시 근거 필드는 공개 응답에 포함하지 않는다. 처음 resource는 빈 목록이다. */
+        PublicIncidentFeed: {
+            incidents: components["schemas"]["PublicIncident"][];
+        };
         PackageSigningPolicyInput: {
             requireSignature: boolean;
             /** @enum {string} */
@@ -1060,6 +1142,41 @@ export interface components {
         };
     };
     responses: {
+        /** @description 공개 ID 없음 또는 잘못된 ID. */
+        PublicIncidentNotFound: {
+            headers: {
+                "Cache-Control": components["headers"]["PublicIncidentCacheControl"];
+                "Content-Version": components["headers"]["PublicIncidentContentVersion"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 자료 부재/잘못된 구성 또는 요청 제한 저장소 장애. 내부 자료를 노출하지 않는 고정 503. */
+        PublicIncidentUnavailable: {
+            headers: {
+                "Cache-Control": components["headers"]["PublicIncidentCacheControl"];
+                "Content-Version": components["headers"]["PublicIncidentContentVersion"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 공개 이력 IP 요청 제한 초과. 기존 anonymous allowance/window를 사용한다. */
+        PublicIncidentRateLimited: {
+            headers: {
+                "Cache-Control": components["headers"]["PublicIncidentCacheControl"];
+                "Content-Version": components["headers"]["PublicIncidentContentVersion"];
+                /** @description 다시 시도할 때까지의 초(자동 재시도 지시가 아님). */
+                "Retry-After": string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 요청 형식 오류(본문 디코드 실패 / 잘못된 UUID 경로). */
         BadRequest: {
             headers: {
@@ -1122,11 +1239,65 @@ export interface components {
         UserID: string;
     };
     requestBodies: never;
-    headers: never;
+    headers: {
+        PublicIncidentCacheControl: "no-store";
+        PublicIncidentContentVersion: "1";
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    publicIncidentList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 공개 이력(최대 256건). 캐시하지 않는다. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PublicIncidentCacheControl"];
+                    "Content-Version": components["headers"]["PublicIncidentContentVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicIncidentFeed"];
+                };
+            };
+            429: components["responses"]["PublicIncidentRateLimited"];
+            503: components["responses"]["PublicIncidentUnavailable"];
+        };
+    };
+    publicIncidentDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["PublicIncidentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 검증된 공개 장애 record. JSON 텍스트이며 HTML/Markdown을 실행하지 않는다. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PublicIncidentCacheControl"];
+                    "Content-Version": components["headers"]["PublicIncidentContentVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicIncident"];
+                };
+            };
+            404: components["responses"]["PublicIncidentNotFound"];
+            429: components["responses"]["PublicIncidentRateLimited"];
+            503: components["responses"]["PublicIncidentUnavailable"];
+        };
+    };
     authCSRF: {
         parameters: {
             query?: never;

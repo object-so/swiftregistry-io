@@ -50,6 +50,7 @@ final class PublicIncidentRateLimitTests: XCTestCase {
             let denied = try await self.get(app, "/api/status/incidents/unknown", headers: ["Authorization": "Bearer fixture"])
             XCTAssertEqual(denied.status, .tooManyRequests)
             XCTAssertEqual(denied.headers.first(name: .cacheControl), "no-store")
+            XCTAssertEqual(denied.headers.first(name: "Content-Version"), "1")
             XCTAssertEqual(denied.headers.first(name: .contentType), "application/problem+json")
             XCTAssertGreaterThan(Int(denied.headers.first(name: .retryAfter) ?? "") ?? 0, 0)
             let calls = await auth.calls
@@ -88,6 +89,7 @@ final class PublicIncidentRateLimitTests: XCTestCase {
             let failed = try await self.get(app)
             XCTAssertEqual(failed.status, .serviceUnavailable)
             XCTAssertEqual(failed.headers.first(name: .cacheControl), "no-store")
+            XCTAssertEqual(failed.headers.first(name: "Content-Version"), "1")
             XCTAssertEqual(failed.headers.first(name: .contentType), "application/problem+json")
             let health = try await self.get(app, "/healthz")
             XCTAssertEqual(health.status, .ok)
