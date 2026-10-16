@@ -95,14 +95,14 @@ export function OnboardingFlow({ locale, organizations }: { locale: string; orga
   const index = ["welcome", "scope", "organization", "publish"].indexOf(step);
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-12 sm:pb-20">
+    <main className={`mx-auto px-6 pt-12 pb-20 ${step === "welcome" ? "max-w-[760px]" : "max-w-[680px]"}`}>
       <ol className="mb-8 flex flex-wrap gap-3 text-xs text-ink-2">
         {stepNames.map((name, n) => <li key={name} aria-current={index === n ? "step" : undefined} className={index === n ? "font-bold text-accent-ink" : ""}>
           <span className="mr-2 inline-grid h-7 w-7 place-items-center rounded-full border border-line font-mono">{n + 1}</span>{name}
         </li>)}
       </ol>
-      <h1 ref={heading} tabIndex={-1} className="text-3xl font-extrabold tracking-tight text-ink focus:outline-none">{title}</h1>
-      <p className="mt-3 text-sm leading-relaxed text-ink-2">{sub}</p>
+      <h1 ref={heading} tabIndex={-1} className={`font-extrabold text-ink focus:outline-none ${step === "welcome" || step === "scope" ? "text-3xl tracking-[-0.03em]" : "text-[28px] tracking-[-0.035em]"}`}>{title}</h1>
+      <p className="mt-2.5 text-[15px] leading-[1.6] text-ink-2">{sub}</p>
       {error && <p role="alert" className="mt-4 text-sm text-error">{error}</p>}
 
       {step === "welcome" && <>
