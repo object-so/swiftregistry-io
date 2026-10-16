@@ -1,7 +1,7 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./public-registry";
 
 // #70 Phase 6 수용 시나리오 — 가입 → 로그인 → 조직·scope 생성 → 릴리스 확인 → 설정 복사 → 대시보드 메트릭.
-// 전부 mock 데이터로 결정적 실행(server/API 불필요). 값 기반 앵커(99.98%, LinkedList, 1.1.0 등)는 로케일 무관.
+// 인증·공개 레지스트리 API는 테스트 전용 fixture로 결정적 실행한다. 실제 Vapor/운영 검증은 아니다.
 test("수용 플로우: 가입→로그인→조직 생성→릴리스→설정 복사→대시보드 메트릭", async ({
   page,
 }) => {
@@ -40,12 +40,16 @@ test("수용 플로우: 가입→로그인→조직 생성→릴리스→설정 
   });
 
   await test.step("릴리스 확인 — 공개 패키지 상세", async () => {
-    await page.goto("/ko/packages/mona/LinkedList");
-    await expect(page.getByRole("heading", { name: /LinkedList/ })).toBeVisible();
+    await page.goto("/ko/packages/acme/widgets");
+    await expect(page.getByRole("heading", { name: "acme.widgets" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "릴리스" })).toBeVisible();
-    // 1.1.0·1.0.0 은 릴리스 목록에만 등장(latest·의존성 스니펫의 1.2.0 과 구분되는 고유 앵커).
-    await expect(page.getByText("1.1.0")).toBeVisible();
-    await expect(page.getByText("1.0.0")).toBeVisible();
+    // 실제 registry adapter가 받은 canonical 버전을 표시한다.
+    await expect(page.getByRole("link", { name: "1.1.0", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "1.0.0", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "1.2.0", exact: true }).click();
+    await expect(page.getByText("사용 가능", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "← acme.widgets", exact: true }).click();
+    await expect(page.getByRole("link", { name: "1.2.0", exact: true })).toBeVisible();
   });
 
   await test.step("설정 명령 복사 — clipboard 피드백", async () => {

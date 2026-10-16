@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./public-registry";
 
 // #70 회귀 스모크 — 테마 토글·로케일 전환·기본 a11y 어포던스. mock 기반 결정적 실행.
 test.describe("테마·로케일·a11y 스모크", () => {
@@ -44,7 +44,7 @@ test.describe("테마·로케일·a11y 스모크", () => {
     await expect(page.getByLabel("비밀번호")).toBeVisible();
 
     // 가로 스크롤 코드영역은 키보드 조작 가능(role=region + tabindex, WCAG 2.1.1)하고 접근명을 가진다.
-    await page.goto("/ko/packages/mona/LinkedList");
+    await page.goto("/ko/packages/acme/widgets");
     const region = page.getByRole("region", { name: /코드/ }).first();
     await expect(region).toHaveAttribute("tabindex", "0");
 
