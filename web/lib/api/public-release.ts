@@ -9,13 +9,13 @@ export type PublicReleaseResult = { kind: "notFound" | "gone" | "unavailable" | 
 };
 
 // Transport safety only; Core decides whether a scope, name or version is valid.
-const safeSegment = (value: string) => value.length > 0 && value.length <= 256 && value !== "." && value !== ".."
+export const safeSegment = (value: string) => value.length > 0 && value.length <= 256 && value !== "." && value !== ".."
   && !/[\s\u0000-\u001f\u007f\\/%?#]/.test(value);
 const asciiFold = (value: string) => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
 // RegistryCore.ManifestExtractor.manifestSizeCeiling; bound before JSON/text parsing.
 const maximumBytes = 4 * 1024 * 1024;
 
-async function boundedResponse(response: Response): Promise<Response> {
+export async function boundedResponse(response: Response): Promise<Response> {
   const reader = response.body?.getReader();
   if (!reader) return response;
   const chunks: Uint8Array[] = [];
@@ -35,11 +35,11 @@ async function boundedResponse(response: Response): Promise<Response> {
   return new Response(size ? bytes : null, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
-function mediaType(response: Response) {
+export function mediaType(response: Response) {
   return response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
 }
 
-function readDomainProblem(response: Response, body: unknown): "notFound" | "gone" | "unavailable" {
+export function readDomainProblem(response: Response, body: unknown): "notFound" | "gone" | "unavailable" {
   if (response.headers.get("Content-Version") !== "1" || mediaType(response) !== "application/problem+json"
     || !body || typeof body !== "object" || Array.isArray(body)) return "unavailable";
   const problem = body as { status?: unknown; type?: unknown };
@@ -52,7 +52,7 @@ function readDomainProblem(response: Response, body: unknown): "notFound" | "gon
   return response.status === 410 ? "gone" : "notFound";
 }
 
-function validMetadata(value: unknown, id: string, version: string): value is ReleaseMetadata {
+export function validMetadata(value: unknown, id: string, version: string): value is ReleaseMetadata {
   if (!value || typeof value !== "object") return false;
   const data = value as Partial<ReleaseMetadata>;
   if (typeof data.id !== "string" || asciiFold(data.id) !== asciiFold(id)
