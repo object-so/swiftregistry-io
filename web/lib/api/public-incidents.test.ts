@@ -5,6 +5,8 @@ const text = { ko: "합성 기록", en: "Synthetic record", ja: "合成記録" }
 const incident = { id: "fixture-1", title: text, severity: "degraded", affected: ["cdn"], startedAt: "2026-10-16T01:00:00Z",
   updates: [{ at: "2026-10-16T01:00:00Z", status: "investigating", text }] };
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Content-Version": "1" } });
+const problem = (status: number) => Response.json({ title: "Not Found", status }, { status,
+  headers: { "Content-Version": "1", "Content-Type": "application/problem+json" } });
 beforeEach(() => vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://app.example.test"));
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -33,7 +35,7 @@ it("preserves plain text and optional fields", async () => {
 });
 
 it("rejects unsafe route segments before fetching and defers safe domain rejection to the API", async () => {
-  const fetcher = vi.fn(async () => json({}, 404)); vi.stubGlobal("fetch", fetcher);
+  const fetcher = vi.fn(async () => problem(404)); vi.stubGlobal("fetch", fetcher);
   for (const id of ["", ".", "..", "a/b", "a\\b", "a%2fb", "a?x", "a#x", "a\u0000b", "x".repeat(65)]) {
     expect(await getPublicIncident(id, "en")).toEqual({ kind: "notFound" });
   }
@@ -52,7 +54,7 @@ it("never fetches on the server or with an unsafe/missing configured origin", as
 });
 
 it("keeps missing, unavailable, rate-limited and aborted results distinct", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => json({}, 404)));
+  vi.stubGlobal("fetch", vi.fn(async () => problem(404)));
   expect(await getPublicIncidents("en")).toEqual({ kind: "unavailable" });
   expect(await getPublicIncident("unknown", "en")).toEqual({ kind: "notFound" });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 429, headers: { "Retry-After": "60" } })));
@@ -119,6 +121,14 @@ it.each(["2026-02-31T00:00:00Z", "2026-01-01T24:00:00Z", "2025-02-29T01:00:00Z"]
   vi.stubGlobal("fetch", vi.fn(async () => json({ ...incident, startedAt })));
   expect(await getPublicIncident("fixture-1", "en")).toEqual({ kind: "unavailable" });
 });
+it("does not treat a proxy or unversioned 404 as an incident-level absence", async () => {
+  for (const response of [new Response("<html>missing</html>", { status: 404, headers: { "Content-Type": "text/html" } }),
+    new Response(null, { status: 404, headers: { "Content-Type": "application/problem+json" } })]) {
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+    expect(await getPublicIncident("unknown", "en")).toEqual({ kind: "unavailable" });
+  }
+});
+
 it("accepts valid leap days, offset instants and low years without normalizing their calendar dates", async () => {
   for (const startedAt of ["2024-02-29T23:59:59.123456789+09:00", "0026-01-01T00:00:00Z"]) {
     const value = { ...incident, startedAt };

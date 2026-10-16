@@ -81,7 +81,9 @@ async function read(path: string, locale: Locale, signal?: AbortSignal): Promise
       headers: { Accept: "application/json", "Accept-Language": locale }, signal: controller.signal });
     if (response.status !== 200) {
       await response.body?.cancel();
-      if (response.status === 404) return { kind: "notFound" };
+      if (response.status === 404) return response.headers.get("Content-Version") === "1"
+        && response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() === "application/problem+json"
+        ? { kind: "notFound" } : { kind: "unavailable" };
       if (response.status === 429) {
         const rawRetry = response.headers.get("Retry-After") ?? ""; const retry = /^\d+$/.test(rawRetry) ? Number(rawRetry) : NaN;
         return { kind: "rateLimited", retryAfter: Number.isSafeInteger(retry) && retry > 0 ? retry : null };
