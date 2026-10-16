@@ -34,8 +34,8 @@ as an additive schema field and require that supported API contract before this 
 view advertises canonical links. Keep existing clients compatible and test aliases,
 case, build metadata and invalid domain inputs at the API boundary.
 
-Only the configured registry origin supplies reads. Public data loads in a browser
-client component with credentials omitted, not through SSR/server fetch or a Next
+Only the configured registry origin supplies release reads. Public release
+data loads in a browser client component with credentials omitted, not through SSR/server fetch or a Next
 API proxy that collapses visitors onto one service identity. No shared service token,
 new secret or anonymous-limit increase is chosen. Do not forward dashboard cookies,
 tokens or arbitrary forwarding headers, accept input origins, or fetch metadata URLs.
@@ -50,8 +50,9 @@ success and error responses. Public-read and dashboard CORS scopes must be disjo
 exclude the new public incident paths from credentialed dashboard CORS handling,
 without expanding its origin/CSRF allowlist or write methods. Do not reuse or
 expand DashboardCORSMiddleware, which permits credentials and write methods.
-Incident reads use an anonymous public adapter as well, not the credentialed dashboard
-client. Build the web image with APIs unavailable; no public data fetch runs at build.
+Incident browser reads use an anonymous public adapter as well, not the credentialed
+dashboard client. The initial incident document gate below is the only server-read
+exception. Build the web image with APIs unavailable; no public data fetch runs at build.
 
 Browser requests alone do not prove correct IP attribution behind proxies. Verify
 actual Caddy/Next/API routing, effective TRUST_X_FORWARDED_FOR and restricted API
@@ -91,11 +92,41 @@ these public, read-only management OpenAPI paths; they are not SE-0292 routes. W
 status/detail share a typed API adapter and perform response-shape checks, not domain
 persistence. The feed is curated verified history, not telemetry, a live probe,
 third-party subscription or new write API. Initial production resource is empty;
-synthetic incidents belong only in test fixtures. Status/detail routes use an explicit
-browser loading boundary and runtime no-store anonymous reads to the configured
-app/public API origin, with the proxy source-IP proof above. They never issue an
-SSR/build-time fetch to API_INTERNAL_URL. Keep force-dynamic routing where needed
-for request-dependent state, but do not treat that alone as per-visitor accounting.
+synthetic incidents belong only in test fixtures. Status/history and detail data
+remain explicit browser loading boundaries with runtime no-store anonymous reads to the configured app/public API origin. An incident
+detail document has one narrowly scoped server existence gate before rendering:
+read the complete public feed from the fixed configured API_INTERNAL_URL path
+/api/status/incidents, without cookies/Authorization/service tokens. Validate this
+configured root-path origin (no credentials/query/fragment or input-controlled
+destination),
+refuse redirects, and bound/cancel transport using the existing read deadline.
+No API request runs at build time. Validate version/media type, bounded bytes, the complete list
+shape and identifiers needed for exact membership before treating an absent id as
+not found. Upstream/routing/invalid/overlimit errors must never become a missing-id 404.
+Do not duplicate Core chronology or publication validation in this gate. Full detail
+data remains a browser read; the gate does not introduce a second persistence source.
+
+Activation requires observed private ingress, not a header-only trust assertion.
+The gate may run only behind the reviewed private web ingress: Caddy must replace
+visitor forwarding headers, web/API must not be externally published, and the server
+may forward only the validated single client IP from that exact trusted chain.
+Never copy an arbitrary header collection, infer trust from a hostname, introduce a
+shared identity, or raise anonymous quotas. Missing/ambiguous trusted IP must fail
+closed without manufacturing a 404. Prove two real source IP budgets and spoof
+rejection through Caddy -> Next server gate -> API, including list/detail budget
+consumption and shared NAT limits. Existing browser-only transport evidence does
+not prove this new gate. Changes to proxy trust/ingress remain separate control-plane
+changes with exact-diff approval. An HTML visit can consume gate plus browser reads;
+measure this under the unchanged existing quota rather than increasing it.
+
+The async route must await the existence gate and call Next notFound before a shell
+or loading/Suspense boundary commits the response. Preserve the locale, existing
+public shell and noindex. Verify GET/HEAD initial status 404, known document 200 and
+client navigation against pinned Next16.4.0; do not assume notFound after streaming
+or a rewrite status option changes an already committed 200. Middleware rewrite-only
+experiments were insufficient. Keep force-dynamic routing where needed, but do not
+treat that alone as per-visitor accounting. If the route hierarchy changes, repeat
+initial-status regressions rather than relying on this framework-only fixture.
 Verify a production web build with API unavailable, then actual browser status/detail
 reads, CORS, two-IP limits and credential omission.
 An empty feed does not prove no
@@ -213,6 +244,8 @@ remote design freshness and owner publication approval are missing evidence.
 | E7 | Host isolation and image resource gap | infra/caddy/Caddyfile @management and infra/docker/server.Dockerfile staging at abecaf9, inspected Oct16 | Static only; separate approved changes and actual proxy/image proof required |
 | E8 | Browser CORS/custom response-header exposure | MDN contributors [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) and [Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers), retrieved Oct16/en | Browser transport rules only, not proof this deployment has correct headers/proxy identity |
 | E9 | Reserved namespace / proxy trust | ReservedScope.swift names(api), AuthGuard.trustForwardedFor defaults false, DashboardCORSMiddleware API-only credentialed policy; source inspected Oct16 | InMemory api.status probe3 failures bypassed claim policy; no namespace restoration or production trust change authorized |
+| E10 | Initial incident HTML status gap | #462 2efd959 native finding4296216981; #237 E237-H1/H2 runtime observations, retrieved Oct16 | Six actual API/browser views initially HTTP200; client404 alone does not meet route404 |
+| E11 | Pre-render notFound candidate | Vercel [not-found](https://nextjs.org/docs/app/api-reference/file-conventions/not-found), updated Oct6/2026, retrieved Oct16/en, docs16.4.2; frozen runtime16.4.0 E237-H2 | 18HTTP+6browser checks with fixed sync/async existence results; not real API, proxy/IP, quota or production proof. Same-URL and target-rewrite candidates failed |
 | E6 | Legal child | [#454](https://github.com/object-so/swiftregistry-io/issues/454), sub-issue relation verified Oct16 | Agent tracking record, not legal approval |
 
 ## Post-R3 review hold
@@ -222,3 +255,11 @@ SSR aggregate-IP and incident limiter gaps. The corrections above are prepared, 
 the original design audit3-round cap is exhausted. No extra leaf PASS, implementation
 completion or merge approval is claimed. Further independent audit requires a new
 explicit owner scope; exact-head CI/native review and all predecessor gates remain.
+
+The initial incident-document exception above is prepared to resolve the browser-only
+versus actual-route404 conflict. It is not approved activation, a newly passed audit,
+or permission to change production ingress/trust. Existing design/UI/adapter caps
+remain exhausted. The fixed-outcome Next experiment proves a response boundary,
+not complete-feed membership, 503/429 behavior or trusted per-visitor accounting.
+These require separate actual API/proxy evidence and the owner-authorized additional
+audit scope before declaring the corrected implementation ready.
