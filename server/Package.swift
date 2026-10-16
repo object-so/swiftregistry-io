@@ -65,7 +65,8 @@ let package = Package(
                 .product(name: "FluentPostgresDriver", package: "fluent-postgres-driver"),
                 .product(name: "Redis", package: "redis"),
                 .product(name: "SotoS3", package: "soto"),
-            ]
+            ],
+            resources: [.copy("Resources/public-incidents.json")]
         ),
         // swiftregistry CLI 실행 바이너리: serve / migrate / version.
         .executableTarget(
