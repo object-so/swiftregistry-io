@@ -577,6 +577,60 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
     }
 
+    func testRecoveryConfirmationHandlersPersistTheRequestSourceIP() async throws {
+        for purpose in AccountActionPurpose.allCases {
+            try await withDB { app in
+                let passwords = BcryptPasswordHasher(cost: 4), hasher = try TokenHasher(pepper: "audit-ip-fixture-pepper")
+                let user = User(email: "audit-ip@example.test", name: "Fixture")
+                try await user.create(on: app.db)
+                let id = try user.requireID(), token = hasher.generate()
+                try self.installRecoveryHTTP(app, hasher: hasher, passwords: passwords)
+                try await FluentAccountActionStore(database: app.db).issue(userID: id, purpose: purpose,
+                    tokenHash: token.hash, targetEmail: user.email)
+                let ip = purpose == .passwordReset ? "203.0.113.7" : "2001:db8::7"
+                let path = purpose == .passwordReset ? "password-reset" : "email-verification"
+                let req = Request(application: app, method: .POST, url: .init(path: "/api/auth/" + path + "/confirm"),
+                    remoteAddress: try SocketAddress(ipAddress: ip, port: 4242), on: app.eventLoopGroup.next())
+                if purpose == .passwordReset {
+                    try req.content.encode(PasswordResetConfirm(token: token.plaintext, newPassword: "audit-ip-new-password-fixture"))
+                } else {
+                    try req.content.encode(EmailVerificationConfirm(token: token.plaintext))
+                }
+                let csrf = hasher.csrfToken(sessionToken: "", nonce: "fixture-nonce-012345678901234567890123456789")
+                req.headers.cookie = [DashboardCSRF.cookieName(production: false): .init(string: csrf)]
+                req.headers.replaceOrAdd(name: DashboardCSRF.header, value: csrf)
+                try await app.asyncBoot()
+                let response = try await app.responder.respond(to: req).get()
+                XCTAssertEqual(response.status, .noContent)
+                let action = purpose == .passwordReset ? "auth.password.reset" : "auth.email.verified"
+                let event = try await AuditEvent.query(on: app.db).filter(\.$action == action).first()
+                XCTAssertEqual(try XCTUnwrap(event).ip, ip)
+            }
+        }
+    }
+
+    func testRecoveryAuditDropsNonIPMetadataWithoutBlockingConfirmation() async throws {
+        for raw in ["synthetic-not-an-ip", "203.0.113.7\0synthetic-secret", "2001:db8::7\n", String(repeating: "x", count: 46)] {
+            try await withDB { app in
+                let passwords = BcryptPasswordHasher(cost: 4), hasher = try TokenHasher(pepper: "audit-ip-invalid-fixture")
+                let user = User(email: "audit-ip-invalid@example.test", name: "Fixture")
+                try await user.create(on: app.db)
+                let id = try user.requireID(), store = FluentAccountActionStore(database: app.db)
+                for purpose in AccountActionPurpose.allCases {
+                    let token = hasher.generate()
+                    try await store.issue(userID: id, purpose: purpose, tokenHash: token.hash, targetEmail: user.email)
+                    if purpose == .passwordReset {
+                        _ = try await store.resetPassword(tokenHash: token.hash, password: "audit-ip-new-password-fixture",
+                                                          passwordHasher: passwords, clientIP: raw)
+                    } else { _ = try await store.verifyEmail(tokenHash: token.hash, clientIP: raw) }
+                    let action = purpose == .passwordReset ? "auth.password.reset" : "auth.email.verified"
+                    let event = try await AuditEvent.query(on: app.db).filter(\.$action == action).first()
+                    XCTAssertNil(try XCTUnwrap(event).ip)
+                }
+            }
+        }
+    }
+
     func testRecoveryHTTPVerificationStatusIsCurrentEmailBoundAndCannotReplay() async throws {
         try await withDB { app in
             let passwords = BcryptPasswordHasher(cost: 4), hasher = try TokenHasher(pepper: "http-verify-fixture-pepper")

@@ -22,8 +22,8 @@ final class AccountRecoveryRouteTests: XCTestCase {
         struct Failure: Error, CustomStringConvertible { var description: String { "sensitive-fixture-transport-error" } }
         func requestPasswordReset(email: String) throws { try check(); record("reset:" + email) }
         func requestEmailVerification(userID: UUID) throws { try check(); record("verify:" + userID.uuidString) }
-        func resetPassword(token: String, newPassword: String) async throws { try check(); record("reset-confirm") }
-        func verifyEmail(token: String) async throws { try check(); record("verify-confirm") }
+        func resetPassword(token: String, newPassword: String, clientIP: String?) async throws { try check(); record("reset-confirm") }
+        func verifyEmail(token: String, clientIP: String?) async throws { try check(); record("verify-confirm") }
         func emailVerificationStatus(userID: UUID) async throws -> AccountEmailVerificationStatus? {
             try check(); record("status:" + userID.uuidString)
             return userID == self.userID ? .init(email: "current@example.com", verifiedAt: verifiedAt) : nil

@@ -21,12 +21,12 @@ struct FluentAccountRecoveryService: AccountRecoveryServing {
         try admit(.emailVerification(userID: userID))
     }
 
-    func resetPassword(token: String, newPassword: String) async throws {
-        _ = try await actions.resetPassword(tokenHash: tokens.hash(token), password: newPassword, passwordHasher: passwords)
+    func resetPassword(token: String, newPassword: String, clientIP: String?) async throws {
+        _ = try await actions.resetPassword(tokenHash: tokens.hash(token), password: newPassword, passwordHasher: passwords, clientIP: clientIP)
     }
 
-    func verifyEmail(token: String) async throws {
-        _ = try await actions.verifyEmail(tokenHash: tokens.hash(token))
+    func verifyEmail(token: String, clientIP: String?) async throws {
+        _ = try await actions.verifyEmail(tokenHash: tokens.hash(token), clientIP: clientIP)
     }
 
     func emailVerificationStatus(userID: UUID) async throws -> AccountEmailVerificationStatus? {

@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import NIOCore
 import RegistryCore
 import SQLKit
 
@@ -55,7 +56,7 @@ struct FluentAccountActionStore: Sendable {
         }
     }
 
-    func resetPassword(tokenHash: String, password: String, passwordHasher: any PasswordHashing, clock: @escaping @Sendable () -> Date = { Date() }) async throws -> UUID {
+    func resetPassword(tokenHash: String, password: String, passwordHasher: any PasswordHashing, clientIP: String? = nil, clock: @escaping @Sendable () -> Date = { Date() }) async throws -> UUID {
         let now = clock()
         guard PasswordPolicy.isAcceptable(password) else { throw AccountActionStoreError.invalidPassword }
         guard now.timeIntervalSince1970.isFinite, Checksum.isSHA256Hex(tokenHash),
@@ -77,13 +78,15 @@ struct FluentAccountActionStore: Sendable {
                 .filter(\.$user.$id == userID).filter(\.$purpose == .passwordReset).filter(\.$consumedAt == nil)
                 .set(\.$consumedAt, to: now).update()
             try await Session.query(on: tx).filter(\.$user.$id == userID).delete()
-            try await AuditEvent(actorID: userID, actorLabel: userID.uuidString,
-                                 action: "auth.password.reset", subject: userID.uuidString).create(on: tx)
+            let event = try AuditEvent(actorID: userID, actorLabel: userID.uuidString,
+                                       action: "auth.password.reset", subject: userID.uuidString)
+            event.ip = Self.auditIP(clientIP)
+            try await event.create(on: tx)
             return userID
         }
     }
 
-    func verifyEmail(tokenHash: String, clock: @escaping @Sendable () -> Date = { Date() }) async throws -> UUID {
+    func verifyEmail(tokenHash: String, clientIP: String? = nil, clock: @escaping @Sendable () -> Date = { Date() }) async throws -> UUID {
         guard Checksum.isSHA256Hex(tokenHash),
               let candidate = try await AccountActionToken.query(on: database).filter(\.$tokenHash == tokenHash).first(),
               Self.canConsume(candidate, purpose: .emailVerification, now: clock())
@@ -106,10 +109,19 @@ struct FluentAccountActionStore: Sendable {
             try await AccountActionToken.query(on: tx)
                 .filter(\.$user.$id == userID).filter(\.$purpose == .emailVerification).filter(\.$consumedAt == nil)
                 .set(\.$consumedAt, to: now).update()
-            try await AuditEvent(actorID: userID, actorLabel: userID.uuidString,
-                                 action: "auth.email.verified", subject: userID.uuidString).create(on: tx)
+            let event = try AuditEvent(actorID: userID, actorLabel: userID.uuidString,
+                                       action: "auth.email.verified", subject: userID.uuidString)
+            event.ip = Self.auditIP(clientIP)
+            try await event.create(on: tx)
             return userID
         }
+    }
+
+    private static func auditIP(_ raw: String?) -> String? {
+        guard let raw, raw.utf8.count <= 45,
+              raw.allSatisfy({ $0.isASCII && ($0.isHexDigit || $0 == ":" || $0 == ".") }),
+              (try? SocketAddress(ipAddress: raw, port: 0)) != nil else { return nil }
+        return raw
     }
 
     private static func canConsume(_ token: AccountActionToken, purpose: AccountActionPurpose, now: Date) -> Bool {

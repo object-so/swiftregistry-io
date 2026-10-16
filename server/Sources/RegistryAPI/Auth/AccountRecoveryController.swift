@@ -6,8 +6,8 @@ protocol AccountRecoveryServing: Sendable {
     // Admission must not perform account lookup or wait for delivery on the HTTP request path.
     func requestPasswordReset(email: String) throws
     func requestEmailVerification(userID: UUID) throws
-    func resetPassword(token: String, newPassword: String) async throws
-    func verifyEmail(token: String) async throws
+    func resetPassword(token: String, newPassword: String, clientIP: String?) async throws
+    func verifyEmail(token: String, clientIP: String?) async throws
     func emailVerificationStatus(userID: UUID) async throws -> AccountEmailVerificationStatus?
 }
 
@@ -103,7 +103,7 @@ struct AccountRecoveryController: RouteCollection {
     func confirmReset(_ req: Request) async throws -> Response {
         let body = try decode(PasswordResetConfirm.self, from: req)
         guard !body.token.isEmpty, body.token.utf8.count <= 256, PasswordPolicy.isAcceptable(body.newPassword) else { throw Abort(.unprocessableEntity) }
-        try await service(req).resetPassword(token: body.token, newPassword: body.newPassword)
+        try await service(req).resetPassword(token: body.token, newPassword: body.newPassword, clientIP: AuthGuard.clientIP(req))
         let response = Response(status: .noContent)
         let production = req.application.environment == .production
         response.cookies[SessionCookie.name] = SessionCookie.cleared(secure: production)
@@ -114,7 +114,7 @@ struct AccountRecoveryController: RouteCollection {
     func confirmVerification(_ req: Request) async throws -> Response {
         let body = try decode(EmailVerificationConfirm.self, from: req)
         guard !body.token.isEmpty, body.token.utf8.count <= 256 else { throw Abort(.unprocessableEntity) }
-        try await service(req).verifyEmail(token: body.token)
+        try await service(req).verifyEmail(token: body.token, clientIP: AuthGuard.clientIP(req))
         return Response(status: .noContent)
     }
 
