@@ -8,9 +8,10 @@ export type PublicReleaseResult = { kind: "notFound" | "gone" | "unavailable" } 
     archiveURL: string | null; manifest: string | null };
 };
 
-const scopePattern = /^[a-z0-9](?:-?[a-z0-9])*$/i;
-const namePattern = /^[a-z0-9](?:[-_]?[a-z0-9])*$/i;
-const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+// Transport safety only; Core decides whether a scope, name or version is valid.
+const safeSegment = (value: string) => value.length > 0 && value.length <= 256 && value !== "." && value !== ".."
+  && !/[\s\u0000-\u001f\u007f\\/%?#]/.test(value);
+const asciiFold = (value: string) => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
 // RegistryCore.ManifestExtractor.manifestSizeCeiling; bound before JSON/text parsing.
 const maximumBytes = 4 * 1024 * 1024;
 
@@ -54,7 +55,11 @@ function readDomainProblem(response: Response, body: unknown): "notFound" | "gon
 function validMetadata(value: unknown, id: string, version: string): value is ReleaseMetadata {
   if (!value || typeof value !== "object") return false;
   const data = value as Partial<ReleaseMetadata>;
-  if (typeof data.id !== "string" || data.id.toLowerCase() !== id || data.version !== version
+  if (typeof data.id !== "string" || asciiFold(data.id) !== asciiFold(id)
+      || data.id.split(".").length !== 2 || !data.id.split(".").every(safeSegment)
+      || typeof data.version !== "string" || !safeSegment(data.version)
+      // Bind the response to this request's documented spelling without deriving its canonical version.
+      || (version !== data.version && version !== `${data.version}.json` && !version.startsWith(`${data.version}+`))
       || !data.metadata || typeof data.metadata !== "object" || Array.isArray(data.metadata)
       || !Array.isArray(data.resources) || data.resources.length > 128) return false;
   if (data.publishedAt !== undefined && (typeof data.publishedAt !== "string"
@@ -85,20 +90,20 @@ function publicClient(locale: string) {
 }
 
 export async function getPublicRelease(scope: string, name: string, version: string, locale: string): Promise<PublicReleaseResult> {
-  if (scope.length > 39 || name.length > 100 || version.length > 256 || !scopePattern.test(scope)
-      || !namePattern.test(name) || !versionPattern.test(version) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
-  scope = scope.toLowerCase(); name = name.toLowerCase(); version = version.split("+")[0];
+  if (![scope, name, version].every(safeSegment) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
   try {
     const { base, client } = publicClient(locale);
     const params = { path: { scope, name, version } };
     const result = await client.GET("/{scope}/{name}/{version}", { params,
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
     if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) };
-    if (result.response.status !== 200 || result.response.headers.get("Content-Version") !== "1"
+    if (result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json"
         || !validMetadata(result.data, `${scope}.${name}`, version)) return { kind: "unavailable" };
     const data = result.data;
-    const manifest = await client.GET("/{scope}/{name}/{version}/Package.swift", { params, parseAs: "text",
+    const [canonicalScope, canonicalName] = data.id.split(".");
+    const manifest = await client.GET("/{scope}/{name}/{version}/Package.swift", {
+      params: { path: { scope: canonicalScope, name: canonicalName, version: data.version } }, parseAs: "text",
       headers: { Accept: "application/vnd.swift.registry.v1+swift" } });
     const missingManifest = manifest.response.status === 404 && readDomainProblem(manifest.response, manifest.error) === "notFound";
     if (!missingManifest && (manifest.response.status !== 200
@@ -106,8 +111,9 @@ export async function getPublicRelease(scope: string, name: string, version: str
         || mediaType(manifest.response) !== "text/x-swift"
         || typeof manifest.data !== "string")) return { kind: "unavailable" };
     const archive = data.resources.find((resource) => resource.name === "source-archive");
-    return { kind: "found", release: { id: `${scope}.${name}`, version, publishedAt: data.publishedAt ?? null,
-      checksum: archive?.checksum ?? null, archiveURL: archive ? `${base.origin}/${scope}/${name}/${version}.zip` : null,
+    return { kind: "found", release: { id: data.id, version: data.version, publishedAt: data.publishedAt ?? null,
+      checksum: archive?.checksum ?? null, archiveURL: archive
+        ? `${base.origin}/${[canonicalScope, canonicalName, data.version].map(encodeURIComponent).join("/")}.zip` : null,
       manifest: missingManifest ? null : manifest.data! } };
   } catch { return { kind: "unavailable" }; }
 }
@@ -117,28 +123,25 @@ export type PublicReleaseListResult = { kind: "notFound" | "unavailable" } | {
 };
 
 export async function getPublicReleaseList(scope: string, name: string, locale: string): Promise<PublicReleaseListResult> {
-  if (scope.length > 39 || name.length > 100 || !scopePattern.test(scope) || !namePattern.test(name)
-      || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
-  scope = scope.toLowerCase(); name = name.toLowerCase();
+  if (![scope, name].every(safeSegment) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
   try {
     const { client } = publicClient(locale);
     const result = await client.GET("/{scope}/{name}", { params: { path: { scope, name } },
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
     if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) === "notFound" ? "notFound" : "unavailable" };
-    if (result.response.status !== 200 || result.response.headers.get("Content-Version") !== "1"
+    if (result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json" || !result.data
         || typeof result.data.releases !== "object" || !result.data.releases || Array.isArray(result.data.releases)) return { kind: "unavailable" };
     const releases = [];
     for (const [version, value] of Object.entries(result.data.releases)) {
-      if (version.length > 256 || !versionPattern.test(version) || version.includes("+") || !value || typeof value !== "object" || Array.isArray(value)
+      if (!safeSegment(version) || version.includes("+") || !value || typeof value !== "object" || Array.isArray(value)
           || (value.problem !== undefined && (!value.problem || value.problem.status !== 410))) return { kind: "unavailable" };
       releases.push({ version, withdrawn: value.problem !== undefined });
     }
     const canonicalID = result.data.metadata?.id;
     if (typeof canonicalID !== "string") return { kind: "unavailable" };
     const parts = canonicalID.split(".");
-    if (parts.length !== 2 || parts.some(part => !part || part.length > 256
-      || /[\s\u0000-\u001f\u007f\\/%?#]/.test(part))) return { kind: "unavailable" };
+    if (parts.length !== 2 || !parts.every(safeSegment)) return { kind: "unavailable" };
     return { kind: "found", id: canonicalID, releases };
   } catch { return { kind: "unavailable" }; }
 }

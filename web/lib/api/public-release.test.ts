@@ -22,7 +22,7 @@ describe("public release list reads", () => {
       releases: [{ version: "1.2.0", withdrawn: false }, { version: "1.1.0", withdrawn: true }] });
     expect(fetcher).toHaveBeenCalledTimes(1);
     const request = fetcher.mock.calls[0][0] as Request;
-    expect(request.url).toBe("https://registry.example.test/acme/widgets");
+    expect(request.url).toBe("https://registry.example.test/ACME/Widgets");
     expect(request.credentials).toBe("omit"); expect(request.redirect).toBe("manual");
     expect(request.headers.has("Cookie")).toBe(false); expect(request.headers.has("Authorization")).toBe(false);
   });
@@ -78,13 +78,31 @@ describe("public release reads", () => {
     expect(fetcher.mock.calls[0][0].headers.get("Accept")).toBe("application/vnd.swift.registry.v1+json");
   });
 
-  it.each(["../acme", "a/b", "a%2fb", "a\n", "-acme", "a--b"])("rejects unsafe scope %s before fetching", async (scope) => {
+  it.each(["", ".", "..", "../acme", "a/b", "a%2fb", "a\n"])("rejects unsafe scope %s before fetching", async (scope) => {
     expect(await getPublicRelease(scope, "widgets", "1.2.0", "en")).toEqual({ kind: "notFound" });
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it.each(["1.2", "01.2.0", "1.2.0/Package.swift", "1.2.0%2f", "1.2.0-01"])("rejects invalid version %s before fetching", async (version) => {
+  it.each(["", ".", "..", "1.2.0/Package.swift", "1.2.0%2f"])("rejects unsafe version %s before fetching", async (version) => {
     expect(await getPublicRelease("acme", "widgets", version, "en")).toEqual({ kind: "notFound" });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["-acme", "widgets", "1.2.0"], ["a--b", "widgets", "1.2.0"], ["K", "widgets", "1.2.0"],
+    ["a".repeat(40), "widgets", "1.2.0"], ["acme", "w".repeat(101), "1.2.0"],
+    ["acme", "widgets", "1.2"], ["acme", "widgets", "01.2.0"], ["acme", "widgets", "1.2.0-01"],
+  ])("lets Core reject the safe domain input %s/%s/%s", async (scope, name, version) => {
+    fetcher.mockImplementation(async () => problem(400));
+    expect(await getPublicRelease(scope, name, version, "en")).toEqual({ kind: "notFound" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0].url).toBe(`https://registry.example.test/${encodeURIComponent(scope)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`);
+  });
+  it.each(["1.2.0.json", "1.2.0+ios"])("sends raw alias %s to Core and uses returned canonical metadata", async version => {
+    const result = await getPublicRelease("ACME", "Widgets", version, "en");
+    expect(result.kind).toBe("found");
+    if (result.kind === "found") expect(result.release).toMatchObject({ id: "acme.widgets", version: "1.2.0",
+      archiveURL: "https://registry.example.test/acme/widgets/1.2.0.zip" });
+    expect(fetcher.mock.calls[0][0].url).toBe(`https://registry.example.test/ACME/Widgets/${encodeURIComponent(version)}`);
+    expect(fetcher.mock.calls[1][0].url).toBe("https://registry.example.test/acme/widgets/1.2.0/Package.swift");
   });
   it.each([[400, "notFound"], [404, "notFound"], [410, "gone"], [500, "unavailable"], [503, "unavailable"]] as const)("preserves recognized HTTP %s meaning", async (status, kind) => {
     fetcher.mockResolvedValue(problem(status));
