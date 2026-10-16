@@ -1,0 +1,53 @@
+{
+  admin off
+  auto_https off
+  log default {
+    output stdout
+    format filter {
+      wrap json
+      request>headers delete
+      request>uri delete
+      resp_headers delete
+      error delete
+      err_trace delete
+    }
+  }
+}
+:8081 {
+  log {
+    output stdout
+    format filter {
+      wrap json
+      request>headers delete
+      request>uri delete
+      resp_headers delete
+      error delete
+      err_trace delete
+    }
+  }
+  @health path /_gateway/ready
+  handle @health {
+    respond "ok" 200
+  }
+  @registry host {$REGISTRY_HOST}
+  handle @registry {
+    @management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/*
+    respond @management 404
+    @not_tls not header X-Forwarded-Proto https
+    respond @not_tls 400
+    request_body {
+      max_size {$MAX_REQUEST_BODY}
+    }
+    header {
+      Strict-Transport-Security "max-age={$HSTS_MAX_AGE}; includeSubDomains"
+      X-Content-Type-Options nosniff
+      X-Frame-Options DENY
+      Referrer-Policy strict-origin-when-cross-origin
+      -Server
+    }
+    reverse_proxy {$API_UPSTREAM}
+  }
+  handle {
+    respond 404
+  }
+}

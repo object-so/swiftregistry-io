@@ -1,0 +1,62 @@
+{{- if .Values.workloads.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-gateway
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      labels:
+        {{- include "swift-registry.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: gateway
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/gateway-configmap.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: gateway
+          image: {{ .Values.images.gateway | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [caddy]
+          args: [run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: API_UPSTREAM, value: {{ printf "%s-api:8080" (include "swift-registry.fullname" .) | quote }}}
+            - {name: REGISTRY_HOST, value: {{ include "swift-registry.registryHost" . | quote }}}
+            - {name: MAX_REQUEST_BODY, value: {{ .Values.gateway.maxRequestBody | quote }}}
+            - {name: HSTS_MAX_AGE, value: {{ .Values.gateway.hstsMaxAge | quote }}}
+            - {name: XDG_CONFIG_HOME, value: /config}
+            - {name: XDG_DATA_HOME, value: /data}
+          ports: [{name: http, containerPort: 8081}]
+          readinessProbe: {httpGet: {path: /_gateway/ready, port: http}}
+          livenessProbe: {httpGet: {path: /_gateway/ready, port: http}}
+          resources:
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/caddy, readOnly: true}
+            - {name: state, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "swift-registry.gatewayConfigName" . }}
+        - name: state
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

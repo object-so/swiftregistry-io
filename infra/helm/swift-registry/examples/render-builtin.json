@@ -1,0 +1,20 @@
+{
+  "fullnameOverride": "registry-fixture",
+  "registryHost": "registry.example.invalid",
+  "existingSecret": "fixture-credentials",
+  "images": {
+    "server": "registry.example.invalid/swiftregistry@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "workloads": {
+    "enabled": true
+  },
+  "migration": {
+    "enabled": true,
+    "runID": "fixture-1"
+  },
+  "objectStorage": {
+    "bootstrap": {
+      "enabled": true
+    }
+  }
+}

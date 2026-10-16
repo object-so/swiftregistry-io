@@ -1,0 +1,107 @@
+{{- define "swift-registry.fullname" -}}
+{{- $name := default (printf "%s-%s" .Release.Name .Chart.Name) .Values.fullnameOverride -}}
+{{- if or (gt (len $name) 32) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name)) -}}
+{{- fail "release/chart name must form a DNS label <=32 characters; set fullnameOverride explicitly" -}}
+{{- end -}}
+{{- $name -}}
+{{- end -}}
+
+{{- define "swift-registry.selectorLabels" -}}
+app.kubernetes.io/name: {{ .Chart.Name | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
+{{- end -}}
+
+{{- define "swift-registry.labels" -}}
+{{ include "swift-registry.selectorLabels" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | quote }}
+{{- end -}}
+
+{{- define "swift-registry.secretName" -}}
+{{- required "existingSecret must name a pre-created Secret; inline credentials are not generated" .Values.existingSecret -}}
+{{- end -}}
+
+{{- define "swift-registry.registryHost" -}}
+{{- $host := required "registryHost must be the approved registry FQDN" .Values.registryHost -}}
+{{- if or (gt (len $host) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$" $host)) -}}
+{{- fail "registryHost must be a lowercase FQDN without scheme, port or path" -}}
+{{- end -}}
+{{- $host -}}
+{{- end -}}
+
+{{- define "swift-registry.serverImage" -}}
+{{- $image := required "images.server must be an approved prebuilt server image" .Values.images.server -}}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}$" $image) -}}
+{{- fail "images.server must use an immutable repository@sha256:digest reference" -}}
+{{- end -}}
+{{- $image -}}
+{{- end -}}
+
+{{- define "swift-registry.s3Endpoint" -}}
+{{- if .Values.objectStorage.enabled -}}
+{{- printf "http://%s-minio:9000" (include "swift-registry.fullname" .) -}}
+{{- else -}}
+{{- $endpoint := required "objectStorage.externalEndpoint is required for external storage" .Values.objectStorage.externalEndpoint -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$" $endpoint) -}}
+{{- fail "externalEndpoint must be an approved HTTP(S) host/port without credentials, query or path" -}}
+{{- end -}}
+{{- $endpoint -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "swift-registry.runID" -}}
+{{- $id := required "migration.runID is required for bootstrap/migration jobs" .Values.migration.runID -}}
+{{- if or (gt (len $id) 16) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $id)) -}}
+{{- fail "migration.runID must be a unique DNS label <=16 characters" -}}
+{{- end -}}
+{{- $id -}}
+{{- end -}}
+
+{{- define "swift-registry.redisEnv" -}}
+- name: REDIS_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "swift-registry.secretName" . | quote }}
+      key: {{ .Values.secretKeys.redisURL | quote }}
+{{- end -}}
+
+{{- define "swift-registry.serverSecretVolume" -}}
+secret:
+  secretName: {{ include "swift-registry.secretName" . | quote }}
+  defaultMode: 0440
+  items:
+    - {key: {{ .Values.secretKeys.databaseURL | quote }}, path: database_url}
+    - {key: {{ .Values.secretKeys.tokenHashPepper | quote }}, path: token_hash_pepper}
+    - {key: {{ .Values.secretKeys.s3AccessKeyID | quote }}, path: s3_access_key_id}
+    - {key: {{ .Values.secretKeys.s3SecretAccessKey | quote }}, path: s3_secret_access_key}
+{{- end -}}
+
+{{- define "swift-registry.apiEnvData" -}}
+SWIFTREGISTRY_ENV: production
+HTTP_HOST: "0.0.0.0"
+HTTP_PORT: "8080"
+DATABASE_URL_FILE: /run/secrets/database_url
+TOKEN_HASH_PEPPER_FILE: /run/secrets/token_hash_pepper
+S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id
+S3_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_access_key
+S3_ENDPOINT: {{ include "swift-registry.s3Endpoint" . | quote }}
+S3_FORCE_PATH_STYLE: {{ .Values.objectStorage.forcePathStyle | quote }}
+S3_REGION: {{ .Values.objectStorage.region | quote }}
+S3_BUCKET_ARTIFACTS: {{ .Values.objectStorage.bucket | quote }}
+REGISTRY_BASE_URL: {{ printf "https://%s" (include "swift-registry.registryHost" .) | quote }}
+TRUST_X_FORWARDED_FOR: {{ .Values.api.trustForwardedFor | quote }}
+PUBLISH_TOKEN: ""
+PUBLISH_MAX_ARCHIVE_BYTES: {{ .Values.api.publishMaxArchiveBytes | quote }}
+REGISTRY_RATE_LIMIT_ANONYMOUS: {{ .Values.api.rateLimitAnonymous | quote }}
+REGISTRY_RATE_LIMIT_AUTHENTICATED: {{ .Values.api.rateLimitAuthenticated | quote }}
+REGISTRY_RATE_LIMIT_WINDOW_SECONDS: {{ .Values.api.rateLimitWindowSeconds | quote }}
+{{- end -}}
+
+{{- define "swift-registry.apiConfigName" -}}
+{{- printf "%s-api-config-%s" (include "swift-registry.fullname" .) (include "swift-registry.apiEnvData" . | sha256sum | trunc 16) -}}
+{{- end -}}
+
+{{- define "swift-registry.gatewayConfigName" -}}
+{{- $config := required "files/Caddyfile is required" (.Files.Get "files/Caddyfile") -}}
+{{- printf "%s-gw-config-%s" (include "swift-registry.fullname" .) ($config | sha256sum | trunc 16) -}}
+{{- end -}}

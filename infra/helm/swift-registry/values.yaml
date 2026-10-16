@@ -1,0 +1,103 @@
+# 배포 전 승인된 이미지·호스트·기존 Secret을 명시한다. 이 파일에는 비밀 값을 넣지 않는다.
+fullnameOverride: ""
+registryHost: ""
+existingSecret: ""
+workloads:
+  enabled: false
+migration:
+  enabled: false
+  runID: ""
+secretKeys:
+  databaseURL: database_url
+  tokenHashPepper: token_hash_pepper
+  s3AccessKeyID: s3_access_key_id
+  s3SecretAccessKey: s3_secret_access_key
+  postgresPassword: postgres_password
+  minioRootUser: minio_root_user
+  minioRootPassword: minio_root_password
+  redisURL: redis_url
+  redisPassword: redis_password
+
+api:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  publishMaxArchiveBytes: ""
+  rateLimitAnonymous: ""
+  rateLimitAuthenticated: ""
+  rateLimitWindowSeconds: ""
+  trustForwardedFor: false
+
+worker:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+postgresql:
+  enabled: true
+  user: swiftregistry
+  database: swiftregistry
+  storage: 10Gi
+  storageClassName: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  # 외부 모드에서도 databaseURL Secret의 전체 URL을 운영자가 제공한다.
+
+redis:
+  enabled: true
+  storage: 1Gi
+  storageClassName: ""
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  # 두 모드 모두 redisURL Secret을 사용한다. 내장 모드는 redisPassword도 필요하다.
+
+objectStorage:
+  enabled: true
+  bootstrap:
+    enabled: false
+  region: ap-northeast-2
+  bucket: swiftregistry-artifacts
+  staticBucket: swiftregistry-static
+  storage: 20Gi
+  storageClassName: ""
+  forcePathStyle: true
+  externalEndpoint: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+gateway:
+  maxRequestBody: 256MB
+  hstsMaxAge: "604800"
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+ingress:
+  enabled: false
+  className: ""
+  tlsSecretName: ""
+  annotations: {}
+
+networkPolicy:
+  enabled: false
+  # 클러스터/CNI와 대조한 뒤 켠다. 설정만으로 no-outbound를 입증하지 않는다.
+  denyExternalEgress: true
+  dnsNamespaceLabels: {kubernetes.io/metadata.name: kube-system}
+  dnsPodLabels: {k8s-app: kube-dns}
+  ingressNamespaceLabels: {}
+  ingressPodLabels: {}
+  allowedEgressCIDRs: []
+
+# images는 정본 Compose의 현재 pin을 재사용한다. Phase14 보안 승인 완료를 뜻하지 않는다.
+images:
+  server: ""
+  postgresql: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+  redis: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+  minio: ghcr.io/object-so/swiftregistry-io/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2
+  mc: ghcr.io/object-so/swiftregistry-io/mc@sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780
+  gateway: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648

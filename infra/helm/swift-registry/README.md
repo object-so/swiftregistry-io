@@ -1,0 +1,174 @@
+# Swift Registry 기본 스택 차트
+
+Phase 15 [#128](https://github.com/object-so/swiftregistry-io/issues/128)의 스켈레톤이다.
+**Helm lint/template·Caddy 해석·Kubernetes 설치는 아직 실행하지 않았다.**
+아래 명령은 승인된 시험 환경에서 수행할 검증 절차이며 실행 결과가 아니다.
+Phase 14 종료·최종 control-plane 승인·고객 입력/실증 전에는 운영 준비 완료로 표시하지 않는다.
+
+## 범위와 전제
+
+API·Worker, 선택적 단일 인스턴스 PostgreSQL/Redis/MinIO, migration/bootstrap Job,
+registry 전용 gateway·선택적 TLS Ingress와 NetworkPolicy를 정의한다.
+각 데이터 서비스의 `enabled: false`는 외부 관리형 서비스를 사용하는 모드다.
+새 의존 서브차트를 다운로드하지 않는다. 이미지 pin은 main `abecaf9`의 정본 Compose 기준이며
+보안 게이트 통과나 모든 플랫폼의 UID/파일 권한 호환성을 증명하지 않는다.
+
+대시보드·마케팅 Web·SSO/SCIM·SIEM·백업 서비스·에어갭 설치기는 이 기본 스택에 포함하지 않는다.
+registry 호스트는 관리 API 접두사를 404로 거부한다. API Service를 별도 공개 Ingress에 직접 연결하지 않는다.
+관리 경로를 공개할 필요가 있으면 app 호스트·인증·CSRF 계약을 별도로 검토한다.
+
+한 release에 전용 namespace와 승인된 context를 사용한다. namespace 생성 권한·StorageClass·
+CNI·Ingress controller·TLS Secret·이미지 pull 자격증명은 운영자가 준비한다.
+Pod의 ServiceAccount token은 자동 마운트하지 않는다. 사설 이미지 pull은 해당 namespace의
+ServiceAccount/imagePullSecrets 계약을 별도로 검증한다. Chart가 레지스트리 토큰을 생성하지 않는다.
+
+## 필수 입력과 시크릿
+
+| 값 | 의미 |
+|---|---|
+| `fullnameOverride` | resource prefix. 기본 release/chart 조합이 32자를 넘으면 명시적으로 짧게 지정 |
+| `registryHost` | 승인된 소문자 FQDN. scheme/port/path 없이 입력 |
+| `existingSecret` | 같은 namespace의 **불변 개정판 Secret 이름**. 실제 값은 values나 Git에 넣지 않음 |
+| `images.server` | 승인된 server prebuilt `repository@sha256:digest`. CLI/API/Worker 바이너리 계약을 함께 확인 |
+| `postgresql.enabled`, `redis.enabled`, `objectStorage.enabled` | 내장 StatefulSet 또는 외부 backend 선택 |
+| `objectStorage.externalEndpoint` | 외부 모드의 승인된 HTTP(S) host/port. 자격증명·query·경로를 넣지 않음 |
+| `objectStorage.region`, `bucket` | API와 bootstrap이 사용하는 같은 리전·버킷 |
+| `ingress.*` | 검증한 controller class·기존 TLS Secret·annotations. 기본 비활성 |
+| `networkPolicy.*` | CNI enforcement·DNS/controller labels·외부 서비스 CIDR. 설정을 no-outbound 증거로 세지 않음 |
+
+Secret key 이름은 `secretKeys`로 매핑하며 기본 이름은 다음과 같다.
+
+| 소비자 | 필요한 key |
+|---|---|
+| API / migrate | `database_url`, `token_hash_pepper`, `s3_access_key_id`, `s3_secret_access_key`, `redis_url` |
+| Worker | `database_url`, `redis_url`만 참조. MinIO root·pepper를 투영하지 않음 |
+| 내장 PostgreSQL | `postgres_password` |
+| 내장 Redis | `redis_password` |
+| 내장 MinIO | `minio_root_user`, `minio_root_password` |
+| 내장 MinIO bootstrap | MinIO root 두 key와 API S3 두 key |
+
+`database_url`은 backend 모드와 실제 DB 사용자/비밀번호/DB 이름을 모두 일치시켜 제공한다.
+`redis_url`도 두 모드 모두 필요하다. 내장 Redis는 `redis_password`를 요구하며 URL의 비밀번호와 같아야 한다.
+사용자명·비밀번호의 URL 인코딩을 확인한다. Chart는 Secret 값을 읽어 이 일치를 검사하지 않는다.
+내장 host는 `<prefix>-postgres:5432`, `<prefix>-redis:6379`, `<prefix>-minio:9000`다.
+다른 namespace의 외부 서비스는 전체 DNS/endpoint와 TLS·권한을 확인한다.
+
+Secret은 운영자가 안전한 파일/비밀 관리 경로로 미리 만들고 `immutable: true` 개정판으로 관리한다.
+같은 이름의 값을 덮어써도 시작 시 읽은 애플리케이션 자격증명은 자동 재적용되지 않는다.
+회전 시 새 이름·필요한 새 runID·대상 계정 변경 범위를 검토하고 이전 개정판/복구 지점을 보존한다.
+코드 변경과 DB/MinIO root 계정 회전을 섞어 자동 복구된다고 가정하지 않는다.
+클러스터 관리자·Pod exec 권한자는 비밀을 읽을 수 있으며 Secret 투영이 그 경계를 없애지 않는다.
+
+## 단계별 시험 설치
+
+다음은 **운영자용 미실행 절차**다. `chart_context`, `chart_namespace`, `chart_values`, `chart_run_id`를
+승인된 시험 context·전용 namespace·저장소 밖의 비밀 없는 고객 values 파일·새 DNS label runID로 먼저 정한다.
+runID는 16자 이하이며 실패/업그레이드/DB 대상 변경마다 새 관측 실행을 구분한다.
+기존 실행이 실패한 이유를 고치지 않고 ID만 바꿔 반복하지 않는다.
+
+1. **Backend**: API·Worker·Job을 비활성화해 데이터 서비스 readiness와 Secret 접근을 먼저 관측한다.
+
+```bash
+: "${chart_context:?승인된 시험 context 필요}" "${chart_namespace:?전용 namespace 필요}" "${chart_values:?고객 values 파일 필요}"
+helm upgrade --install registry infra/helm/swift-registry \
+  --kube-context "$chart_context" --namespace "$chart_namespace" --create-namespace \
+  -f "$chart_values" --set workloads.enabled=false --set migration.enabled=false \
+  --set objectStorage.bootstrap.enabled=false --wait --wait-for-jobs
+```
+
+2. **Migration/bootstrap**: backend가 실제 준비된 뒤 같은 버전·values로 Job만 시작한다.
+내장 object storage일 때만 bootstrap을 켠다. 외부 모드에서는 그 저장소에 계정/버킷이 준비됐음을 별도로 확인한다.
+
+```bash
+: "${chart_run_id:?새 실행 식별자 필요}"
+helm upgrade registry infra/helm/swift-registry \
+  --kube-context "$chart_context" --namespace "$chart_namespace" -f "$chart_values" \
+  --set workloads.enabled=false --set migration.enabled=true --set-string migration.runID="$chart_run_id" \
+  --wait --wait-for-jobs
+```
+
+내장 MinIO를 쓰면 두 번째 단계의 고객 values에서 `objectStorage.bootstrap.enabled: true`를 지정한다.
+외부 저장소이면 false를 유지한다. 첫 단계의 CLI false는 두 번째 명령에 자동 승계되지 않는다.
+실제 `<prefix>-migrate-<runID>` 및 해당 MinIO Job의 `Complete`와 실패 로그를 확인한다.
+`runID`·enabled 값이나 Helm 명령을 입력했다는 사실은 Job 완료 증거가 아니다.
+실패하면 다음 단계로 진행하지 않는다. Job의 `backoffLimit`은 0이며 상태를 보존한다.
+
+3. **Workloads**: Job 완료·DB schema·오브젝트 접근을 확인한 뒤 같은 runID와 정확히 같은 입력으로 활성화한다.
+
+```bash
+helm upgrade registry infra/helm/swift-registry \
+  --kube-context "$chart_context" --namespace "$chart_namespace" -f "$chart_values" \
+  --set workloads.enabled=true --set migration.enabled=true --set-string migration.runID="$chart_run_id" \
+  --wait --wait-for-jobs
+```
+
+내장 모드에서는 bootstrap enabled도 같은 true를 유지한다. 완료된 Job의 pod spec을 바꾸지 않는다.
+Job은 keep 정책으로 남으므로 이미지·Secret 참조·설정이 바뀌면 새 runID가 필요하다.
+API 환경 ConfigMap은 내용 해시 이름의 불변 개정판이고, bootstrap ConfigMap은 runID별로 보존한다.
+Gateway ConfigMap도 내용 해시 개정판이며 변경 시 새 Pod 설정을 사용한다.
+같은 runID의 bootstrap 내용을 바꾸지 않는다. 이전 Job·ConfigMap·values/Secret 개정판도 관측·복구 기록에 포함한다.
+실패한 migration의 부분 효과·DB 호환성을 먼저 판단하고 기계적인 재실행이나 `helm rollback`으로 덮지 않는다.
+Chart는 migration 완료를 controller 수준에서 API 시작과 원자적으로 결속하지 않는다.
+관측된 Job 완료 후 활성화하는 위 절차가 필요하며 자동 무중단 업그레이드·schema 역전을 보장하지 않는다.
+
+## 헬스·게이트웨이·네트워크
+
+API는 실제 `/healthz` liveness와 `/readyz` DB/Redis/S3 readiness를 사용한다.
+Worker에는 HTTP probe가 없으며 Pod Ready는 업무 처리 성공이 아니다. 실제 처리·실패 관측을 확인한다.
+PostgreSQL은 Alpine pin의 UID/GID 70과 별도 PGDATA 하위 경로를 사용한다. 다른 image/CSI·platform으로
+바꾸면 사용자·volume ownership·Secret 파일 접근을 다시 검증한다. 임의 UID 호환성을 주장하지 않는다.
+Redis probe는 인증한 `PONG`만 성공으로 인정한다. MinIO는 내부 health endpoint를 사용한다.
+startup probe의 범위는 실측 기동 시간에 맞춰 시험해야 하며 현재 값의 운영 적합성은 미검증이다.
+
+공개 Ingress는 gateway만 가리키며 TLS Secret을 요구한다. Ingress를 켜려면 NetworkPolicy와
+검증된 controller namespace/pod labels가 필요하다. Controller는 Host를 보존하고 `X-Forwarded-Proto`를
+클라이언트 입력과 무관하게 덮어써야 한다. Gateway는 registry FQDN·HTTPS 표식만 받아 관리 경로는 404,
+그 밖의 host는 404, HTTPS 표식이 없는 registry 요청은 400으로 거부한다.
+HTTP 차단/안전한 HTTPS redirect·인증서/SNI·중복/위조 forwarded header를 실제 edge에서 검증한다.
+TLS Secret이나 header matcher만으로 외부 연결의 TLS를 증명하지 않는다.
+
+Gateway access·기본 runtime logger 모두 요청 headers·URI 전체와 응답 headers·구조화 error/err_trace를 로그에서 제외한다.
+따라서 query 이름을 알지 못해도 URI query나 임의 header 값이 해당 필드로 남지 않는다.
+경로·header 기반 로그 조사는 제공하지 않으며 status·duration 등으로 관측한다. Caddy의 기본 `msg` 필드는
+filter 대상이 아니므로, 실제 고정 이미지의 오류·비정상 요청·부팅 로그에서 합성 자격정보가 없는지 확인하는 게이트는 남아 있다.
+
+Gateway→API 및 내장 데이터 통신은 현재 HTTP/TCP 기본 스택이다. 전 구간 TLS/mTLS를 제공한다고 주장하지 않는다.
+클러스터 기본·추가 NetworkPolicy는 합집합이므로 외부 정책이 격리를 넓힐 수 있다.
+DNS/Ingress labels·외부 CIDR·CNI를 대조하고 실제 차단을 시험한다. Namespace 관리자나 악성 co-release Pod에
+대한 보안 경계를 label만으로 보장하지 않는다. 네트워크 정책을 서버의 애플리케이션 no-outbound 정책과 혼동하지 않는다.
+
+내장 MinIO는 이 release 전용이다. Bootstrap은 정본 서비스 계정/정책 준비를 재사용하며
+기존 API 사용자를 교체·비활성화할 수 있으므로 다른 앱이 사용하는 MinIO에 적용하지 않는다.
+외부 모드는 bootstrap을 생성하지 않는다. 버킷·자격증명·CA·최소 권한·접근 거부는 고객 준비 항목이다.
+
+## 정적 검증 절차와 남은 게이트
+
+`examples/*.json`은 **렌더 검사용 합성 입력**이다. 서버 digest가 0으로 채워진 가짜 이미지이므로 설치하지 않는다.
+아래도 아직 실행하지 않은 검증 명령이다. 실제 도구·버전·stdout/오류·전체 결과를 기록한다.
+
+```bash
+helm lint infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-builtin.json
+helm template registry infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-builtin.json
+helm lint infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-external.json
+helm template registry infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-external.json
+```
+
+렌더 출력에도 경로·호스트 metadata가 있으므로 공개 CI 로그에 고객 값을 출력하지 않는다.
+기본 빈 host/Secret, floating image, 잘못된 endpoint·runID·controller 범위는 거부되는지도 대조한다.
+이후 승인된 Kubernetes API의 dry-run·실제 설치·health·인증/인가·publish/resolve·private archive와
+TLS/HTTP/egress·모든 backend 조합·upgrade/중단/분리 복구를 검증한다.
+기존 [Compose](../../../docker-compose.prod.yml)·[보안 정책](../../../SECURITY.md)·
+[백업 절차](../../../docs/operations/backup.md)와 대조하고 실제 RPO/RTO·복구 입력을 확보한다.
+PVC·백업·이전 Secret과 Job 증거를 prune하거나 실패한 운영 데이터를 지우지 않는다.
+
+- [ ] Helm lint/template와 Kubernetes/Caddy schema·해석 검증
+- [ ] 고객/플랫폼별 내장·외부·혼합 모드 및 단계별 설치/upgrade 실증
+- [ ] Secret 회전·권한/네트워크 거부·중단/분리 복구·운영 관측
+- [ ] 독립 감사·현재 head PR 게이트·Phase 14 종료·직접 승인
+
+구조·문서·합성 shell 검사는 실제 렌더링·클러스터 성공을 대신하지 않는다.
+공식 근거: [Helm charts/schema](https://helm.sh/docs/topics/charts/),
+[Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/),
+[Caddy matchers](https://caddyserver.com/docs/caddyfile/matchers),
+[Caddy global logging](https://caddyserver.com/docs/caddyfile/options#log),
+[Caddy filter limitations](https://caddyserver.com/docs/caddyfile/directives/log#filter).

@@ -1,0 +1,27 @@
+{{- if and .Values.ingress.enabled .Values.workloads.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "swift-registry.fullname" . }}
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ required "ingress.className is required when ingress is enabled" .Values.ingress.className | quote }}
+  tls:
+    - hosts: [{{ include "swift-registry.registryHost" . | quote }}]
+      secretName: {{ required "ingress.tlsSecretName must name an existing registry TLS Secret" .Values.ingress.tlsSecretName | quote }}
+  rules:
+    - host: {{ include "swift-registry.registryHost" . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "swift-registry.fullname" . }}-gateway
+                port: {name: http}
+{{- end }}
