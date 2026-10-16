@@ -38,6 +38,19 @@ function mediaType(response: Response) {
   return response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
 }
 
+function readDomainProblem(response: Response, body: unknown): "notFound" | "gone" | "unavailable" {
+  if (response.headers.get("Content-Version") !== "1" || mediaType(response) !== "application/problem+json"
+    || !body || typeof body !== "object" || Array.isArray(body)) return "unavailable";
+  const problem = body as { status?: unknown; type?: unknown };
+  const types: Record<number, string> = {
+    400: "tag:swiftregistry.io,2026-10-16:registry-invalid-request",
+    404: "tag:swiftregistry.io,2026-10-16:registry-resource-not-found",
+    410: "tag:swiftregistry.io,2026-10-16:registry-release-gone",
+  };
+  if (problem.status !== response.status || !types[response.status] || problem.type !== types[response.status]) return "unavailable";
+  return response.status === 410 ? "gone" : "notFound";
+}
+
 function validMetadata(value: unknown, id: string, version: string): value is ReleaseMetadata {
   if (!value || typeof value !== "object") return false;
   const data = value as Partial<ReleaseMetadata>;
@@ -80,22 +93,22 @@ export async function getPublicRelease(scope: string, name: string, version: str
     const params = { path: { scope, name, version } };
     const result = await client.GET("/{scope}/{name}/{version}", { params,
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
-    if (result.response.status === 404) return { kind: "notFound" };
-    if (result.response.status === 410) return { kind: "gone" };
+    if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) };
     if (result.response.status !== 200 || result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json"
         || !validMetadata(result.data, `${scope}.${name}`, version)) return { kind: "unavailable" };
     const data = result.data;
     const manifest = await client.GET("/{scope}/{name}/{version}/Package.swift", { params, parseAs: "text",
       headers: { Accept: "application/vnd.swift.registry.v1+swift" } });
-    if (manifest.response.status !== 404 && (manifest.response.status !== 200
+    const missingManifest = manifest.response.status === 404 && readDomainProblem(manifest.response, manifest.error) === "notFound";
+    if (!missingManifest && (manifest.response.status !== 200
         || manifest.response.headers.get("Content-Version") !== "1"
         || mediaType(manifest.response) !== "text/x-swift"
         || typeof manifest.data !== "string")) return { kind: "unavailable" };
     const archive = data.resources.find((resource) => resource.name === "source-archive");
     return { kind: "found", release: { id: `${scope}.${name}`, version, publishedAt: data.publishedAt ?? null,
       checksum: archive?.checksum ?? null, archiveURL: archive ? `${base.origin}/${scope}/${name}/${version}.zip` : null,
-      manifest: manifest.response.status === 200 ? manifest.data! : null } };
+      manifest: missingManifest ? null : manifest.data! } };
   } catch { return { kind: "unavailable" }; }
 }
 
@@ -111,7 +124,7 @@ export async function getPublicReleaseList(scope: string, name: string, locale: 
     const { client } = publicClient(locale);
     const result = await client.GET("/{scope}/{name}", { params: { path: { scope, name } },
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
-    if (result.response.status === 404) return { kind: "notFound" };
+    if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) === "notFound" ? "notFound" : "unavailable" };
     if (result.response.status !== 200 || result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json" || !result.data
         || typeof result.data.releases !== "object" || !result.data.releases || Array.isArray(result.data.releases)) return { kind: "unavailable" };

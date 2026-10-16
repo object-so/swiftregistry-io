@@ -7,6 +7,10 @@ const metadata = () => ({ id: "acme.widgets", version: "1.2.0", metadata: {},
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { "Content-Type": "application/json", "Content-Version": "1" },
 });
+const problemTypes: Record<number, string> = { 400: "registry-invalid-request", 404: "registry-resource-not-found", 410: "registry-release-gone" };
+const problem = (status: number) => new Response(JSON.stringify({ status, title: "Synthetic localized title",
+  type: problemTypes[status] ? `tag:swiftregistry.io,2026-10-16:${problemTypes[status]}` : "about:blank",
+}), { status, headers: { "Content-Type": "application/problem+json", "Content-Version": "1" } });
 
 describe("public release list reads", () => {
   it("keeps real withdrawn entries without following response URLs or claiming a latest version", async () => {
@@ -34,7 +38,7 @@ describe("public release list reads", () => {
     expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind: "unavailable" });
   });
   it.each([[404, "notFound"], [503, "unavailable"]] as const)("preserves list HTTP %s", async (status, kind) => {
-    fetcher.mockResolvedValueOnce(json({}, status));
+    fetcher.mockResolvedValueOnce(problem(status));
     expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind });
   });
   it("rejects invalid list identities before any request", async () => {
@@ -77,8 +81,8 @@ describe("public release reads", () => {
     expect(await getPublicRelease("acme", "widgets", version, "en")).toEqual({ kind: "notFound" });
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it.each([[404, "notFound"], [410, "gone"], [500, "unavailable"], [503, "unavailable"]] as const)("preserves HTTP %s meaning", async (status, kind) => {
-    fetcher.mockResolvedValue(json({}, status));
+  it.each([[400, "notFound"], [404, "notFound"], [410, "gone"], [500, "unavailable"], [503, "unavailable"]] as const)("preserves recognized HTTP %s meaning", async (status, kind) => {
+    fetcher.mockResolvedValue(problem(status));
     expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -95,7 +99,7 @@ describe("public release reads", () => {
   });
   it("does not fabricate an archive or manifest when optional resources are absent", async () => {
     fetcher.mockResolvedValueOnce(json({ ...metadata(), resources: [], publishedAt: undefined }))
-      .mockResolvedValueOnce(json({}, 404));
+      .mockResolvedValueOnce(problem(404));
     const result = await getPublicRelease("acme", "widgets", "1.2.0", "en");
     expect(result.kind).toBe("found");
     if (result.kind === "found") expect(result.release).toMatchObject({ checksum: null, archiveURL: null, manifest: null, publishedAt: null });
@@ -135,5 +139,28 @@ describe("public release reads", () => {
     }), { headers: { "Content-Type": "application/json", "Content-Version": "1" } }));
     expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
     expect(cancelled).toBe(true);
+  });
+});
+
+describe("public release problem provenance", () => {
+  it.each([400, 404, 410, 422])("keeps unrecognized HTTP %s unavailable", async status => {
+    for (const body of [{ status, type: "about:blank" }, { status, type: "urn:example:unknown" }, { status }]) {
+      fetcher.mockImplementation(async () => new Response(JSON.stringify(body), { status,
+        headers: { "Content-Type": "application/problem+json", "Content-Version": "1" } }));
+      expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+      expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind: "unavailable" });
+    }
+  });
+  it.each(["version", "media", "status"])("requires matching problem %s", async part => {
+    const response = problem(404);
+    if (part === "version") response.headers.delete("Content-Version");
+    if (part === "media") response.headers.set("Content-Type", "application/json");
+    fetcher.mockResolvedValue(part === "status" ? new Response(JSON.stringify({ status: 503,
+      type: "tag:swiftregistry.io,2026-10-16:registry-resource-not-found" }), { status: 404, headers: response.headers }) : response);
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+  });
+  it("does not turn an unrecognized manifest404 into optional absence", async () => {
+    fetcher.mockResolvedValueOnce(json(metadata())).mockResolvedValueOnce(json({}, 404));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
   });
 });
