@@ -299,6 +299,214 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
     }
 
+    private final class RecoveryAdmissions: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [AccountRecoveryAdmission] = []
+        func append(_ value: AccountRecoveryAdmission) { lock.withLock { values.append(value) } }
+        var all: [AccountRecoveryAdmission] { lock.withLock { values } }
+    }
+
+    private func installRecoveryHTTP(_ app: Application, hasher: TokenHasher, passwords: BcryptPasswordHasher,
+                                     admissions: RecoveryAdmissions = RecoveryAdmissions()) throws {
+        RegistryRouting.installProblemRenderer(app)
+        app.tokenHasher = hasher
+        app.passwordHasher = passwords
+        configureUserDirectory(app)
+        configureSessionStore(app)
+        configureAuditLog(app)
+        app.accountRecoveryFactory = { req in
+            FluentAccountRecoveryService(actions: .init(database: req.db), tokens: hasher, passwords: passwords,
+                                         admit: { admissions.append($0) })
+        }
+        try app.register(collection: AuthController())
+    }
+
+    func testRecoveryHTTPResetRevokesSessionsAndRequiresNewPasswordLogin() async throws {
+        try await withDB { app in
+            let passwords = BcryptPasswordHasher(cost: 4), hasher = try TokenHasher(pepper: "http-reset-fixture-pepper")
+            let oldPassword = "http-before-reset-fixture", newPassword = "http-after-reset-fixture"
+            let user = User(email: "http-reset@example.com", name: "Fixture", passwordHash: try await passwords.hash(oldPassword))
+            let other = User(email: "http-other@example.com", name: "Other")
+            try await user.create(on: app.db)
+            try await other.create(on: app.db)
+            let id = try user.requireID(), otherID = try other.requireID(), oldSession = hasher.generate()
+            for (owner, hash) in [(id, oldSession.hash), (id, hasher.generate().hash), (otherID, hasher.generate().hash)] {
+                try await Session(userID: owner, tokenHash: hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            }
+            let action = hasher.generate()
+            try await FluentAccountActionStore(database: app.db).issue(userID: id, purpose: .passwordReset,
+                tokenHash: action.hash, targetEmail: user.email)
+            try self.installRecoveryHTTP(app, hasher: hasher, passwords: passwords)
+            try await app.test(.POST, "api/auth/password-reset/confirm", beforeRequest: { req in
+                req.headers.cookie = [SessionCookie.name: .init(string: oldSession.plaintext)]
+                req.addCSRF(hasher: hasher)
+                try req.content.encode(PasswordResetConfirm(token: action.plaintext, newPassword: newPassword))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .noContent)
+                XCTAssertEqual(res.body.readableBytes, 0)
+                XCTAssertEqual(res.headers.setCookie?[SessionCookie.name]?.maxAge, 0)
+                XCTAssertFalse(res.body.string.contains(action.plaintext))
+            })
+            let ownSessions = try await Session.query(on: app.db).filter(\.$user.$id == id).count()
+            let otherSessions = try await Session.query(on: app.db).filter(\.$user.$id == otherID).count()
+            XCTAssertEqual(ownSessions, 0)
+            XCTAssertEqual(otherSessions, 1)
+            try await app.test(.GET, "api/auth/me", headers: ["Cookie": "swr_session=" + oldSession.plaintext]) { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+            }
+            try await app.test(.POST, "api/auth/password-reset/confirm", beforeRequest: { req in
+                req.addCSRF(hasher: hasher)
+                try req.content.encode(PasswordResetConfirm(token: action.plaintext, newPassword: newPassword))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unprocessableEntity) })
+            for (password, expected) in [(oldPassword, HTTPResponseStatus.unauthorized), (newPassword, .ok)] {
+                try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    req.addCSRF(hasher: hasher)
+                    try req.content.encode(LoginRequest(email: user.email, password: password))
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, expected)
+                    if expected == .ok { XCTAssertNotNil(res.headers.setCookie?[SessionCookie.name]) }
+                })
+            }
+            let resets = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.password.reset").count()
+            XCTAssertEqual(resets, 1)
+        }
+    }
+
+    func testRecoveryHTTPVerificationStatusIsCurrentEmailBoundAndCannotReplay() async throws {
+        try await withDB { app in
+            let passwords = BcryptPasswordHasher(cost: 4), hasher = try TokenHasher(pepper: "http-verify-fixture-pepper")
+            let user = User(email: "http-verify@example.com", name: "Fixture")
+            try await user.create(on: app.db)
+            let id = try user.requireID(), session = hasher.generate(), action = hasher.generate()
+            try await Session(userID: id, tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            let admissions = RecoveryAdmissions()
+            try self.installRecoveryHTTP(app, hasher: hasher, passwords: passwords, admissions: admissions)
+            for email in [user.email, "missing-http@example.com"] {
+                try await app.test(.POST, "api/auth/password-reset/request", beforeRequest: { req in
+                    req.addCSRF(hasher: hasher)
+                    try req.content.encode(PasswordResetRequest(email: email))
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .accepted)
+                    XCTAssertEqual(res.body.readableBytes, 0)
+                    XCTAssertNil(res.headers.first(name: .setCookie))
+                })
+            }
+            try await app.test(.POST, "api/auth/email-verification/request", beforeRequest: { req in
+                req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
+                req.addCSRF(hasher: hasher)
+                try req.content.encode(["email": "ignored@example.com", "userID": UUID().uuidString])
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .accepted) })
+            XCTAssertEqual(admissions.all, [.passwordReset(email: user.email), .passwordReset(email: "missing-http@example.com"), .emailVerification(userID: id)])
+            let countBeforeIssue = try await AccountActionToken.query(on: app.db).count()
+            XCTAssertEqual(countBeforeIssue, 0, "Admission fixture captures requests without issuing or sending mail")
+            try await FluentAccountActionStore(database: app.db).issue(userID: id, purpose: .emailVerification,
+                tokenHash: action.hash, targetEmail: user.email)
+            try await app.test(.GET, "api/auth/email-verification", headers: ["Cookie": "swr_session=" + session.plaintext]) { res async throws in
+                let status = try res.content.decode(AccountEmailVerificationStatus.self)
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(status.email, user.email)
+                XCTAssertNil(status.verifiedAt)
+            }
+            for expected in [HTTPResponseStatus.noContent, .unprocessableEntity] {
+                try await app.test(.POST, "api/auth/email-verification/confirm", beforeRequest: { req in
+                    req.addCSRF(hasher: hasher)
+                    try req.content.encode(EmailVerificationConfirm(token: action.plaintext))
+                }, afterResponse: { res async in XCTAssertEqual(res.status, expected) })
+            }
+            try await app.test(.GET, "api/auth/email-verification", headers: ["Cookie": "swr_session=" + session.plaintext]) { res async throws in
+                let status = try res.content.decode(AccountEmailVerificationStatus.self)
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertNotNil(status.verifiedAt)
+            }
+            user.email = "http-changed@example.com"
+            try await user.update(on: app.db)
+            try await app.test(.GET, "api/auth/email-verification", headers: ["Cookie": "swr_session=" + session.plaintext]) { res async throws in
+                let status = try res.content.decode(AccountEmailVerificationStatus.self)
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(status.email, user.email)
+                XCTAssertNil(status.verifiedAt)
+            }
+            let sessions = try await Session.query(on: app.db).count()
+            let verifies = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.email.verified").count()
+            XCTAssertEqual(sessions, 1)
+            XCTAssertEqual(verifies, 1)
+        }
+    }
+
+    func testRecoveryHTTPRejectsExpiredAndCrossPurposeTokensWithoutMutation() async throws {
+        for purpose in AccountActionPurpose.allCases {
+            for expired in [true, false] {
+                try await withDB { app in
+                    let hasher = try TokenHasher(pepper: "http-rejected-fixture-pepper")
+                    let user = User(email: "http-rejected@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
+                    try await user.create(on: app.db)
+                    let id = try user.requireID(), action = hasher.generate()
+                    let tokenPurpose: AccountActionPurpose = expired ? purpose : (purpose == .passwordReset ? .emailVerification : .passwordReset)
+                    let issued = Date().addingTimeInterval(expired ? -2 * tokenPurpose.maximumLifetime : -1)
+                    let token = try AccountActionToken(userID: id, purpose: tokenPurpose, tokenHash: action.hash,
+                        targetEmail: user.email, issuedAt: issued, expiresAt: issued.addingTimeInterval(tokenPurpose.maximumLifetime))
+                    try await token.create(on: app.db)
+                    try await Session(userID: id, tokenHash: hasher.generate().hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+                    try self.installRecoveryHTTP(app, hasher: hasher, passwords: BcryptPasswordHasher(cost: 4))
+                    let path = purpose == .passwordReset ? "password-reset" : "email-verification"
+                    try await app.test(.POST, "api/auth/" + path + "/confirm", beforeRequest: { req in
+                        req.addCSRF(hasher: hasher)
+                        try req.content.encode(["token": action.plaintext, "newPassword": "http-rejected-password-fixture"])
+                    }, afterResponse: { res async in
+                        XCTAssertEqual(res.status, .unprocessableEntity)
+                        XCTAssertNil(res.headers.first(name: .setCookie))
+                    })
+                    let saved = try await User.find(id, on: app.db)
+                    let savedToken = try await AccountActionToken.find(token.id, on: app.db)
+                    let sessions = try await Session.query(on: app.db).count()
+                    let proofs = try await AccountEmailVerification.query(on: app.db).count()
+                    let audits = try await AuditEvent.query(on: app.db).count()
+                    XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
+                    XCTAssertNil(savedToken?.consumedAt)
+                    XCTAssertEqual(sessions, 1)
+                    XCTAssertEqual(proofs, 0)
+                    XCTAssertEqual(audits, 0)
+                }
+            }
+        }
+    }
+
+    func testRecoveryHTTPAuditFailureRollsBackAndKeepsTheTokenUnconsumed() async throws {
+        for purpose in AccountActionPurpose.allCases {
+            try await withDB { app in
+                let passwords = BcryptPasswordHasher(cost: 4), hasher = try TokenHasher(pepper: "http-rollback-fixture-pepper")
+                let user = User(email: "http-rollback@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
+                try await user.create(on: app.db)
+                let id = try user.requireID(), action = hasher.generate(), session = hasher.generate()
+                try await Session(userID: id, tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+                try await FluentAccountActionStore(database: app.db).issue(userID: id, purpose: purpose,
+                    tokenHash: action.hash, targetEmail: user.email)
+                app.databases.middleware.use(RejectAccountActionAudit(), on: .psql)
+                try self.installRecoveryHTTP(app, hasher: hasher, passwords: passwords)
+                let path = purpose == .passwordReset ? "password-reset" : "email-verification"
+                try await app.test(.POST, "api/auth/" + path + "/confirm", beforeRequest: { req in
+                    req.addCSRF(hasher: hasher)
+                    try req.content.encode(["token": action.plaintext, "newPassword": "http-rollback-new-password-fixture"])
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                    XCTAssertNil(res.headers.first(name: .setCookie))
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                    XCTAssertFalse(res.body.string.contains(action.plaintext))
+                })
+                let saved = try await User.find(id, on: app.db)
+                let token = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == action.hash).first()
+                let proofs = try await AccountEmailVerification.query(on: app.db).count()
+                let sessions = try await Session.query(on: app.db).count()
+                let successAudits = try await AuditEvent.query(on: app.db).filter(\.$action == (purpose == .passwordReset ? "auth.password.reset" : "auth.email.verified")).count()
+                XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
+                XCTAssertNil(token?.consumedAt)
+                XCTAssertEqual(proofs, 0)
+                XCTAssertEqual(sessions, 1)
+                XCTAssertEqual(successAudits, 0)
+            }
+        }
+    }
+
     func testVerificationStatusMatchesTheCurrentEmailAndSurvivesTokenCleanup() async throws {
         try await withDB { app in
             let user = User(email: "status@example.com", name: "Fixture")
