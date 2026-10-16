@@ -14,13 +14,17 @@ async function main() {
   requireTrue(process.env.RUN_ONBOARDING_LIVE_TESTS === "1");
   const runID = process.env.ONBOARDING_LIVE_RUN_ID;
   requireTrue(typeof runID === "string" && /^[a-f0-9]{16}$/.test(runID));
+  const locale = process.env.ONBOARDING_LIVE_LOCALE ?? "en";
+  const mode = process.env.ONBOARDING_LIVE_MODE ?? "desktop-dark";
+  requireTrue(["ko", "en", "ja"].includes(locale) && ["desktop-dark", "mobile-light"].includes(mode));
+  const theme = mode === "desktop-dark" ? "dark" : "light";
   const app = origin(process.env.ONBOARDING_LIVE_APP_URL, ["127.0.0.1", "localhost", "[::1]"]);
   const fixture = origin(process.env.ONBOARDING_LIVE_CONTROL_URL,
     ["127.0.0.1", "localhost", "onboarding-fixture"]);
   const scope = `onb-${runID}`;
   const email = `onboarding-live-${runID}@example.test`;
   const password = "Onboarding-fixture-only-42!";
-  const t = JSON.parse(readFileSync(new URL("../messages/en.json", import.meta.url), "utf8"));
+  const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8"));
   const api = await request.newContext();
   let browser;
   let identityVerified = false;
@@ -40,25 +44,38 @@ async function main() {
       headers: { Origin: app, "X-CSRF-Token": csrfToken }, data: { email, password, name: "Onboarding fixture" } });
     requireTrue(signup.status() === 202);
     browser = await chromium.launch();
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
+    const context = await browser.newContext({
+      viewport: mode === "desktop-dark" ? { width: 1280, height: 900 } : { width: 390, height: 844 }, colorScheme: theme,
+    });
+    await context.addInitScript((value) => localStorage.setItem("theme", value), theme);
     let externalRequests = 0;
     await context.route("**/*", async (route) => {
       if (new URL(route.request().url()).origin !== app) { externalRequests++; await route.abort(); }
       else await route.continue();
     });
     const page = await context.newPage();
+    const shots = resolve(process.env.ONBOARDING_LIVE_OUTPUT ?? "/tmp/onboarding-live-shots");
+    mkdirSync(shots, { recursive: true });
+    async function capture(name) {
+      requireTrue(await page.locator("html").getAttribute("data-theme") === theme);
+      requireTrue(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: resolve(shots, `${name}.png`), fullPage: true });
+    }
     phase = "real browser login";
-    await page.goto(`${app}/en/login`);
+    await page.goto(`${app}/${locale}/login`);
     await page.getByLabel(t.auth.email, { exact: true }).fill(email);
     await page.getByLabel(t.auth.password, { exact: true }).fill(password);
     await page.getByRole("button", { name: t.auth.login, exact: true }).click();
-    await page.waitForURL(`${app}/en/dashboard`);
+    await page.waitForURL(`${app}/${locale}/dashboard`);
     phase = "scope and organization";
-    await page.goto(`${app}/en/onboarding`);
+    await page.goto(`${app}/${locale}/onboarding`);
+    await capture("welcome");
     await page.getByRole("button", { name: t.onboarding.onbContinue, exact: true }).click();
     await page.getByLabel(t.onboarding.scopeNameLabel).fill(scope);
+    await capture("scope");
     await page.getByRole("button", { name: t.onboarding.onbContinue, exact: true }).click();
     await page.getByLabel(t.dash.create.orgName, { exact: true }).fill("Onboarding fixture");
+    await capture("organization");
     const [organization] = await Promise.all([
       page.waitForResponse((response) => response.url().endsWith("/api/orgs") && response.request().method() === "POST"),
       page.getByRole("button", { name: t.dash.create.submit, exact: true }).click(),
@@ -92,9 +109,7 @@ async function main() {
     requireTrue(!(await context.cookies()).some((cookie) => cookie.value.includes(data.token)));
     data.token = "";
     requireTrue(externalRequests === 0);
-    const shots = resolve(process.env.ONBOARDING_LIVE_OUTPUT ?? "/tmp/onboarding-live-shots");
-    mkdirSync(shots, { recursive: true });
-    await page.screenshot({ path: resolve(shots, "published-package.png"), fullPage: true });
+    await capture("published-package");
   } finally {
     try { if (browser) await browser.close(); }
     finally {

@@ -38,18 +38,24 @@ server snapshot with frozen dependencies before running the fixture.
    In the browser container, use the same flag/run ID plus
    `ONBOARDING_LIVE_APP_URL=http://127.0.0.1:3100` and
    `ONBOARDING_LIVE_CONTROL_URL=http://onboarding-fixture:8082`. Run
-   `pnpm --dir web run e2e:onboarding-live`.
+   `pnpm --dir web run e2e:onboarding-live`. Optional inputs select only the
+   supported `ONBOARDING_LIVE_LOCALE=ko|en|ja` (default `en`) and
+   `ONBOARDING_LIVE_MODE=desktop-dark|mobile-light` (default `desktop-dark`).
+   The viewports are 1280×900 and 390×844 respectively. Use a fresh database/run
+   ID and private output directory for each of the six combinations.
 
 The browser arranges a synthetic account through the actual signup API, then
 uses the real login and onboarding UI. No real account or mail service is used.
 The token is handed over only on the internal fixture network and written into
 a private temporary netrc outside the package source tree. Diagnostics are
 suppressed, and this standalone runner creates no traces, videos, or error
-snapshots. Its single screenshot is taken after reload removes the secret.
+snapshots. Welcome/scope/organization screenshots precede token creation; the
+published-package screenshot follows reload and secret-retention checks. Each
+capture checks the selected theme and absence of document-level horizontal overflow.
 
 Only the known unsigned synthetic package has temporary `onUnsigned=warn`;
 TLS, signature validation and checksum TOFU remain enabled. This does not prove
-signed packages, all locales/viewports, pixel parity, production HTTPS topology,
+signed packages, every possible theme/viewport combination, pixel parity, production HTTPS topology,
 or product copy approval.
 
 The outer orchestrator must POST `/complete` to the internal control service with
