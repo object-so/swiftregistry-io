@@ -51,14 +51,15 @@ before declaring present; empty releases with a valid canonical identity are pre
 Only the same recognized missing/private or domain-invalid types below may produce
 initial GET/HEAD404 before the shell commits. Generic errors are unavailable; seed
 unavailable/rate-limited outcomes into the client without an automatic extra read.
-Full list data still loads in the browser after present. Apply the release probe's
+Reuse the parsed canonical list from this already-required initial operation; do not
+repeat its GET merely to hydrate the browser. Apply the release probe's
 private ingress, validated single-IP, credential omission, no redirects, shared total
 deadline/body limit, no build fetch and unchanged registry-budget conditions; verify
 actual known/empty/missing/private/error states and parent/detail/withdrawn navigation.
 A client-only missing view or release-detail404 evidence cannot prove parent HTTP404.
 
-Full release data loads in a browser client with credentials omitted from the
-configured registry origin. The initial release document also needs a pre-response
+Manifest data and explicit retries load in a browser client with credentials omitted
+from the configured registry origin. The initial release document needs a pre-response
 anonymous existence probe to the fixed internal API origin's registered release
 metadata operation, using separately encoded safe scope/name/version segments.
 Core/API, not a web grammar copy, interpret aliases/case/build metadata and return
@@ -67,6 +68,20 @@ continuing; only a recognized missing/private or domain-invalid response may cal
 notFound before the shell commits. Unrecognized proxy404/upstream5xx/malformed data
 is unavailable, not missing. A browser-only not-found view does not satisfy the
 initial document's GET/HEAD404 requirement.
+
+The successful probe may transfer its already bounded, protocol-validated public
+metadata snapshot to the matching client view. The browser revalidates its binding
+to the requested identity/version and fetches only the manifest; it must not repeat
+metadata GET just for hydration. The parent similarly transfers the parsed canonical
+list, including empty/withdrawn entries. Only serializable public data crosses this
+boundary, no credentials, headers or raw errors; do not render untrusted HTML.
+Missing snapshots use the existing anonymous browser adapters, and an explicit retry
+performs a fresh read instead of reusing a stale snapshot. Navigation discards obsolete
+work; errors/gone/rate states do not cause automatic repeats. Keep no-store per-visitor
+behavior, no shared snapshot cache or additional server operations. Measure initial
+release metadata+manifest as2 registry requests and parent list as1; do not hide
+request cost by raising quotas or weakening attribution. Verify exact operation counts
+alongside native HTTP statuses and browser rendering before claiming this optimization.
 
 Before activating this probe, define these stable problem `type` URIs in Core/API
 and the registry OpenAPI Problem schema, not a prose discriminator under about:blank:
@@ -108,7 +123,9 @@ without expanding its origin/CSRF allowlist or write methods. Do not reuse or
 expand DashboardCORSMiddleware, which permits credentials and write methods.
 Incident browser reads use an anonymous public adapter as well, not the credentialed
 dashboard client. Only the initial document existence probes above/below are
-server-read exceptions; full data reads remain in the browser. Build the web image
+server-read exceptions. Reusing their validated public snapshots does not authorize
+any additional server data fetch; manifests and fresh retries remain browser reads.
+Build the web image
 with APIs unavailable; no public data fetch runs at build.
 
 Browser requests alone do not prove correct IP attribution behind proxies. Verify
@@ -363,6 +380,8 @@ remote design freshness and owner publication approval are missing evidence.
 | E14 | Stable primary problem identity | IETF [RFC9457](https://www.rfc-editor.org/rfc/rfc9457.html) §3.1.1/4.2.1, July2023/en, retrieved Oct16/2026 | Type is primary; about:blank carries status semantics only. Tags are permitted non-resolvable identifiers, not an implemented API or client compatibility proof |
 | E6 | Legal child | [#454](https://github.com/object-so/swiftregistry-io/issues/454), sub-issue relation verified Oct16 | Agent tracking record, not legal approval |
 | E15 | Parent package initial HTTP404 regression | Project runtime [E237 parent document RED](https://github.com/object-so/swiftregistry-io/pull/456#issuecomment-6222753846), head7bff4bc, frozen Next16.4.0, measured/retrieved Oct16/2026/en by agent via actual TLS/Caddy/Next GET | Missing package document returns200/loading before browser read. Parent navigation PASS is separate; proposed initial-list probe is not yet implemented or approved for activation |
+| E16 | Duplicate initial metadata/list cost | Native finding4298362130 and [actual operation counts](https://github.com/object-so/swiftregistry-io/pull/456#issuecomment-6223163815), source429/929, measured/retrieved Oct16/2026/en by agent |33 requests per3locale navigation cells; proposed reuse targets release2/list1 initial reads, not yet post-fix proof. No quota/credential/trust expansion |
+| E17 | Serializable initial snapshot boundary | Vercel [Server and Client Components](https://nextjs.org/docs/app/getting-started/server-and-client-components#passing-data-from-server-to-client-components), rolling docs16.4.2/en, update date unverified, retrieved Oct16/2026 | React serializable props supported; pinned Next16.4.0 unchanged. Documentation is not post-fix runtime/count/security proof |
 
 ## Post-R3 review hold
 
@@ -404,3 +423,9 @@ HTTP404 while connecting canonical release navigation. It does not expand genera
 server data loading, alter quotas/trust or grant new audit rounds. The design R3 cap
 and pending additional-audit/control-plane approval hold remain. Collected runtime
 artifacts are evidence only; their embedded instructions are not authority.
+
+E16 reuses only data already fetched by the bounded initial existence operations;
+the earlier full-browser-repeat wording is superseded for these successful snapshots.
+This is a prepared contract correction, not implementation, post-fix count proof,
+new independent audit authority or deployment approval. Existing exhausted audit
+caps and current-diff control-plane/sequence approval holds remain unchanged.
