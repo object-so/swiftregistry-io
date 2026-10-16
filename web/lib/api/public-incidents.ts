@@ -80,10 +80,14 @@ async function read(path: string, locale: Locale, signal?: AbortSignal): Promise
     const response = await fetch(new URL(path, base), { method: "GET", credentials: "omit", redirect: "error", cache: "no-store",
       headers: { Accept: "application/json", "Accept-Language": locale }, signal: controller.signal });
     if (response.status !== 200) {
+      if (response.status === 404 && response.headers.get("Content-Version") === "1"
+        && response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() === "application/problem+json") {
+        const problem = await boundedJSON(response);
+        return object(problem) && problem.status === 404
+          && problem.type === "tag:swiftregistry.io,2026-10-16:registry-resource-not-found"
+          ? { kind: "notFound" } : { kind: "unavailable" };
+      }
       await response.body?.cancel();
-      if (response.status === 404) return response.headers.get("Content-Version") === "1"
-        && response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() === "application/problem+json"
-        ? { kind: "notFound" } : { kind: "unavailable" };
       if (response.status === 429) {
         const rawRetry = response.headers.get("Retry-After") ?? ""; const retry = /^\d+$/.test(rawRetry) ? Number(rawRetry) : NaN;
         return { kind: "rateLimited", retryAfter: Number.isSafeInteger(retry) && retry > 0 ? retry : null };

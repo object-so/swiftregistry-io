@@ -5,7 +5,7 @@ const text = { ko: "합성 기록", en: "Synthetic record", ja: "合成記録" }
 const incident = { id: "fixture-1", title: text, severity: "degraded", affected: ["cdn"], startedAt: "2026-10-16T01:00:00Z",
   updates: [{ at: "2026-10-16T01:00:00Z", status: "investigating", text }] };
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Content-Version": "1" } });
-const problem = (status: number) => Response.json({ title: "Not Found", status }, { status,
+const problem = (status: number) => Response.json({ type: "tag:swiftregistry.io,2026-10-16:registry-resource-not-found", title: "Not Found", status }, { status,
   headers: { "Content-Version": "1", "Content-Type": "application/problem+json" } });
 beforeEach(() => vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://app.example.test"));
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -127,6 +127,39 @@ it("does not treat a proxy or unversioned 404 as an incident-level absence", asy
     vi.stubGlobal("fetch", vi.fn(async () => response));
     expect(await getPublicIncident("unknown", "en")).toEqual({ kind: "unavailable" });
   }
+});
+
+it.each([
+  { title: "Not Found", status: 404 },
+  { type: "about:blank", title: "Not Found", status: 404 },
+  { type: "urn:example:unknown", title: "Not Found", status: 404 },
+  { type: "tag:swiftregistry.io,2026-10-16:registry-resource-not-found", status: 503 },
+  { type: "tag:swiftregistry.io,2026-10-16:registry-resource-not-found", status: "404" },
+  null,
+])("requires a recognized domain identity and matching problem status: %j", async body => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status: 404,
+    headers: { "Content-Version": "1", "Content-Type": "application/problem+json" } })));
+  expect(await getPublicIncident("unknown", "en")).toEqual({ kind: "unavailable" });
+});
+
+it("recognizes typed absence without parsing localized prose", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    type: "tag:swiftregistry.io,2026-10-16:registry-resource-not-found", status: 404, title: "存在しません", detail: "합성 설명",
+  }, { status: 404, headers: { "Content-Version": "1", "Content-Type": "application/problem+json; charset=utf-8" } })));
+  expect(await getPublicIncident("unknown", "ja")).toEqual({ kind: "notFound" });
+});
+
+it("rejects malformed and oversized problem bodies", async () => {
+  let cancelled = false;
+  for (const body of ["{", new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(4 * 1024 * 1024 + 1)); },
+    cancel() { cancelled = true; },
+  })]) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 404,
+      headers: { "Content-Version": "1", "Content-Type": "application/problem+json" } })));
+    expect(await getPublicIncident("unknown", "en")).toEqual({ kind: "unavailable" });
+  }
+  expect(cancelled).toBe(true);
 });
 
 it("accepts valid leap days, offset instants and low years without normalizing their calendar dates", async () => {
