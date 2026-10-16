@@ -9,7 +9,10 @@ final class AccountRecoveryRouteTests: XCTestCase {
         private let lock = NSLock()
         private var events: [String] = []
         let userID: UUID
-        init(mode: Mode = .success, userID: UUID = UUID()) { self.mode = mode; self.userID = userID }
+        let verifiedAt: Date?
+        init(mode: Mode = .success, userID: UUID = UUID(), verifiedAt: Date? = nil) {
+            self.mode = mode; self.userID = userID; self.verifiedAt = verifiedAt
+        }
         var calls: [String] { lock.withLock { events } }
         private func record(_ value: String) { lock.withLock { events.append(value) } }
         private func check() throws {
@@ -23,7 +26,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
         func verifyEmail(token: String) async throws { try check(); record("verify-confirm") }
         func emailVerificationStatus(userID: UUID) async throws -> AccountEmailVerificationStatus? {
             try check(); record("status:" + userID.uuidString)
-            return userID == self.userID ? .init(email: "current@example.com", verifiedAt: nil) : nil
+            return userID == self.userID ? .init(email: "current@example.com", verifiedAt: verifiedAt) : nil
         }
     }
 
@@ -171,6 +174,22 @@ final class AccountRecoveryRouteTests: XCTestCase {
         }
         XCTAssertEqual(current.calls, ["verify:" + id.uuidString, "status:" + id.uuidString])
         XCTAssertTrue(service.calls.isEmpty)
+    }
+
+    func testVerifiedStatusUsesContractDateTimeString() async throws {
+        let id = UUID(), date = Date(timeIntervalSince1970: 1_700_000_000.125)
+        let service = Service(userID: id, verifiedAt: date)
+        let actor = AuthenticatedActor(userID: id, email: "current@example.com", name: "Fixture", memberships: [])
+        try await withApp(service: service, actor: actor) { app in
+            try await app.test(.GET, "api/auth/email-verification", headers: ["Cookie": "swr_session=fixture-session"]) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let json = try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any]
+                let timestamp = try XCTUnwrap(json?["verifiedAt"] as? String)
+                let decoded = try XCTUnwrap(ISO8601DateFormatter().date(from: timestamp))
+                XCTAssertEqual(decoded.timeIntervalSince1970, date.timeIntervalSince1970, accuracy: 1)
+                XCTAssertEqual(json?["email"] as? String, "current@example.com")
+            }
+        }
     }
 
     func testConfirmSuccessClearsResetCookiesAndDoesNotCreateASession() async throws {
