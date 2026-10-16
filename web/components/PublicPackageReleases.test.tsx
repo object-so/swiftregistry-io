@@ -42,3 +42,11 @@ it("aborts obsolete package navigation and rejects delayed old results", async (
   await act(async () => { resolveOld({ kind: "notFound" }); });
   expect(screen.getByRole("link", { name: "1.2.0" })).toBeVisible();
 });
+
+it.each(["unavailable", "rateLimited"] as const)("does not automatically repeat a seeded %s list read", async kind => {
+  const initialOutcome = kind === "rateLimited" ? { kind, retryAfter: 60 } : { kind };
+  render(<PublicPackageReleases locale="en" scope="acme" name="widgets" initialOutcome={initialOutcome} />);
+  expect(screen.getByRole("alert")).toBeVisible();expect(getPublicReleaseList).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByRole("link", { name: "1.2.0" });expect(getPublicReleaseList).toHaveBeenCalledTimes(1);
+});

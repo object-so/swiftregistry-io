@@ -1,13 +1,13 @@
 import { isIP } from "node:net";
 import { isLocale } from "@/lib/i18n";
-import { boundedResponse, mediaType, readDomainProblem, readRateLimit, safeSegment, validMetadata } from "./public-release";
+import { boundedResponse, mediaType, readDomainProblem, readRateLimit, safeSegment, validMetadata, readReleaseList } from "./public-release";
 
 export type ReleaseDocumentResult = { kind: "present" | "notFound" | "gone" | "unavailable" }
   | { kind: "rateLimited"; retryAfter: number | null };
 
 // IP syntax is not trust: the private ingress must replace external forwarding headers.
-export async function checkReleaseDocument(scope: string, name: string, version: string, locale: string, clientIP: string | null): Promise<ReleaseDocumentResult> {
-  if (![scope, name, version].every(safeSegment)) return { kind: "notFound" };
+async function checkDocument(segments: string[], locale: string, clientIP: string | null, validBody: (body: unknown) => boolean): Promise<ReleaseDocumentResult> {
+  if (!segments.every(safeSegment)) return { kind: "notFound" };
   if (!isLocale(locale) || !clientIP || clientIP !== clientIP.trim() || clientIP.includes("%") || !isIP(clientIP)) return { kind: "unavailable" };
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 10_000);
@@ -16,7 +16,7 @@ export async function checkReleaseDocument(scope: string, name: string, version:
     if (!raw || !/^https?:\/\/[^\s\u0000-\u001f\u007f/?#\\]+\/?$/i.test(raw)) return { kind: "unavailable" };
     const base = new URL(raw);
     if (base.username || base.password || base.port === "0") return { kind: "unavailable" };
-    const response = await fetch(new URL(`/${[scope, name, version].map(encodeURIComponent).join("/")}`, base), {
+    const response = await fetch(new URL(`/${segments.map(encodeURIComponent).join("/")}`, base), {
       method: "GET", credentials: "omit", redirect: "error", cache: "no-store", signal: controller.signal,
       headers: { Accept: "application/vnd.swift.registry.v1+json", "Accept-Language": locale, "X-Forwarded-For": clientIP },
     });
@@ -25,9 +25,17 @@ export async function checkReleaseDocument(scope: string, name: string, version:
       await response.body?.cancel(); return { kind: "unavailable" };
     }
     const body: unknown = await (await boundedResponse(response)).json();
-    if (response.status === 200) return { kind: validMetadata(body, `${scope}.${name}`, version) ? "present" : "unavailable" };
+    if (response.status === 200) return { kind: validBody(body) ? "present" : "unavailable" };
     if (response.status === 429) return readRateLimit(response, body);
     return { kind: readDomainProblem(response, body) };
   } catch { return { kind: "unavailable" }; }
   finally { clearTimeout(deadline); }
+}
+
+export function checkReleaseDocument(scope: string, name: string, version: string, locale: string, clientIP: string | null): Promise<ReleaseDocumentResult> {
+  return checkDocument([scope, name, version], locale, clientIP, body => validMetadata(body, `${scope}.${name}`, version));
+}
+export async function checkPackageDocument(scope: string, name: string, locale: string, clientIP: string | null): Promise<ReleaseDocumentResult> {
+  const result = await checkDocument([scope, name], locale, clientIP, body => readReleaseList(body) !== null);
+  return result.kind === "gone" ? { kind: "unavailable" } : result;
 }

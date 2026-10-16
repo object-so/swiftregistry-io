@@ -147,6 +147,23 @@ export type PublicReleaseListResult = { kind: "notFound" | "unavailable" | "abor
   kind: "found"; id: string; releases: { version: string; withdrawn: boolean }[];
 };
 
+export function readReleaseList(body: unknown): Extract<PublicReleaseListResult, { kind: "found" }> | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const data = body as { releases?: Record<string, { problem?: { status?: unknown } }>; metadata?: { id?: unknown } };
+  if (!data.releases || typeof data.releases !== "object" || Array.isArray(data.releases)) return null;
+  const releases = [];
+  for (const [version, value] of Object.entries(data.releases)) {
+    if (!safeSegment(version) || version.includes("+") || !value || typeof value !== "object" || Array.isArray(value)
+      || (value.problem !== undefined && (!value.problem || value.problem.status !== 410))) return null;
+    releases.push({ version, withdrawn: value.problem !== undefined });
+  }
+  const canonicalID = data.metadata?.id;
+  if (typeof canonicalID !== "string") return null;
+  const parts = canonicalID.split(".");
+  if (parts.length !== 2 || !parts.every(safeSegment)) return null;
+  return { kind: "found", id: canonicalID, releases };
+}
+
 export async function getPublicReleaseList(scope: string, name: string, locale: string, signal?: AbortSignal): Promise<PublicReleaseListResult> {
   if (signal?.aborted) return { kind: "aborted" };
   if (![scope, name].every(safeSegment) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
@@ -162,17 +179,7 @@ export async function getPublicReleaseList(scope: string, name: string, locale: 
     if (result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json" || !result.data
         || typeof result.data.releases !== "object" || !result.data.releases || Array.isArray(result.data.releases)) return { kind: "unavailable" };
-    const releases = [];
-    for (const [version, value] of Object.entries(result.data.releases)) {
-      if (!safeSegment(version) || version.includes("+") || !value || typeof value !== "object" || Array.isArray(value)
-          || (value.problem !== undefined && (!value.problem || value.problem.status !== 410))) return { kind: "unavailable" };
-      releases.push({ version, withdrawn: value.problem !== undefined });
-    }
-    const canonicalID = result.data.metadata?.id;
-    if (typeof canonicalID !== "string") return { kind: "unavailable" };
-    const parts = canonicalID.split(".");
-    if (parts.length !== 2 || !parts.every(safeSegment)) return { kind: "unavailable" };
-    return { kind: "found", id: canonicalID, releases };
+    return readReleaseList(result.data) ?? { kind: "unavailable" };
   } catch { return { kind: signal?.aborted ? "aborted" : "unavailable" }; }
   finally { close?.(); }
 }

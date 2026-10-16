@@ -5,29 +5,31 @@ import { getDictionary, type Locale } from "@/lib/i18n";
 import { getPublicReleaseList, type PublicReleaseListResult } from "@/lib/api/public-release";
 import NotFoundContent from "./NotFoundContent";
 import { CodeBlock } from "./CodeBlock";
+import type { ReleaseDocumentResult } from "@/lib/api/release-document";
 import { Badge } from "./Badge";
 
-type Props = { locale: Locale; scope: string; name: string };
+type Props = { locale: Locale; scope: string; name: string; initialOutcome?: ReleaseDocumentResult };
 export function PublicPackageReleases(props: Props) {
   return <PackageReleases key={JSON.stringify([props.locale, props.scope, props.name])} {...props} />;
 }
-function PackageReleases({ locale, scope, name }: Props) {
+function PackageReleases({ locale, scope, name, initialOutcome }: Props) {
   const t = getDictionary(locale);
-  const [state, setState] = useState<PublicReleaseListResult | { kind: "loading" }>({ kind: "loading" });
+  const [state, setState] = useState<PublicReleaseListResult | ReleaseDocumentResult | { kind: "loading" }>(initialOutcome && initialOutcome.kind !== "present" ? initialOutcome : { kind: "loading" });
   const selectID = useId();
   const [selectedVersion, setSelectedVersion] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (initialOutcome && initialOutcome.kind !== "present" && attempt === 0) { setState(initialOutcome); return; }
     const controller = new AbortController(); let active = true;
     setState({ kind: "loading" });
     void getPublicReleaseList(scope, name, locale, controller.signal).then(result => {
       if (active && result.kind !== "aborted") setState(result);
     }).catch(() => { if (active) setState({ kind: "unavailable" }); });
     return () => { active = false; controller.abort(); };
-  }, [scope, name, locale, attempt]);
+  }, [scope, name, locale, attempt, initialOutcome]);
   if (state.kind === "notFound") return <NotFoundContent />;
   const found = state.kind === "found" ? state : undefined;
-  const loading = state.kind === "loading" || state.kind === "aborted";
+  const loading = state.kind === "loading" || state.kind === "aborted" || state.kind === "present";
   const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent";
   return <main className="mx-auto max-w-[920px] px-6 pb-20 pt-10" aria-busy={loading}>
     <Link href={`/${locale}/packages`} className={`text-sm text-ink-3 hover:text-ink ${focus}`}>← {t.package.back}</Link>
