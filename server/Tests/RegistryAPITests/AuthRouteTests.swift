@@ -24,17 +24,22 @@ final class AuthRouteTests: XCTestCase {
     actor StubSessionStore: SessionManaging {
         let actor: AuthenticatedActor?
         let revokeThrows: Bool
+        let loginError: SessionStoreError?
+        private(set) var checkedPasswordHashes: [String] = []
         private(set) var created: [NewSessionRecord] = []
         private(set) var revoked: [String] = []
-        init(actor: AuthenticatedActor? = nil, revokeThrows: Bool = false) {
+        init(actor: AuthenticatedActor? = nil, revokeThrows: Bool = false, loginError: SessionStoreError? = nil) {
             self.actor = actor
             self.revokeThrows = revokeThrows
+            self.loginError = loginError
         }
         func create(_ record: NewSessionRecord) async throws -> StoredSession {
             created.append(record)
             return StoredSession(id: UUID(), userID: record.userID, expiresAt: record.expiresAt)
         }
-        func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor {
+        func createForLogin(_ record: NewSessionRecord, expectedPasswordHash: String) async throws -> AuthenticatedActor {
+            checkedPasswordHashes.append(expectedPasswordHash)
+            if let loginError { throw loginError }
             _ = try await create(record)
             guard let actor = try await resolveActor(tokenHash: record.tokenHash, now: Date()) else { throw SessionStoreError.actorUnavailable }
             return actor
@@ -204,6 +209,39 @@ final class AuthRouteTests: XCTestCase {
         XCTAssertTrue(records.isEmpty)
         let leaked = await audit.leaks(password)
         XCTAssertFalse(leaked, "감사 로그에 비밀번호 미포함")
+    }
+
+    func testChangedPasswordDuringLoginFailsClosedWithRequiredAuditAndNoCookie() async throws {
+        let password = "changed-password-login-fixture"
+        let user = try await Self.makeUser(email: "fixture@example.com", password: password)
+        for configuredAudit in [true, false] {
+            let store = StubSessionStore(loginError: .credentialsChanged)
+            let audit = CapturingAuditLog()
+            try await withAuthApp(directory: StubUserDirectory(users: [user]), sessionStore: store,
+                                  auditLog: configuredAudit ? audit : nil) { app in
+                try await app.test(.POST, "api/auth/login", beforeRequest: { req in
+                    req.addCSRF(hasher: Self.testHasher())
+                    try req.content.encode(LoginRequest(email: user.email, password: password))
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, configuredAudit ? .unauthorized : .internalServerError)
+                    XCTAssertNil(res.headers.setCookie?[SessionCookie.name])
+                    XCTAssertFalse(res.body.string.contains(password))
+                    if let hash = user.passwordHash { XCTAssertFalse(res.body.string.contains(hash)) }
+                })
+            }
+            let hashes = await store.checkedPasswordHashes
+            XCTAssertEqual(hashes.count, 1)
+            XCTAssertEqual(hashes.first, user.passwordHash)
+            let created = await store.createdRecords
+            XCTAssertTrue(created.isEmpty)
+            let records = await audit.all()
+            XCTAssertEqual(records.count, configuredAudit ? 1 : 0)
+            if let event = records.first {
+                XCTAssertEqual(event.action, "auth.login.failed")
+                XCTAssertEqual(event.subject, user.email)
+                XCTAssertNil(event.actorUserID)
+            }
+        }
     }
 
     func testLoginFailureWithoutRequiredAuditLoggerReturns500() async throws {

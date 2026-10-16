@@ -1,6 +1,7 @@
 import Fluent
 import Foundation
 import RegistryCore
+import SQLKit
 
 /// ``SessionManaging``의 운영 구현. 요청 DB에 바인딩되며 평문은 절대 받지 않고(해시만), 폐기는 멱등이다.
 struct FluentSessionStore: SessionManaging {
@@ -19,8 +20,16 @@ struct FluentSessionStore: SessionManaging {
         return StoredSession(id: try session.requireID(), userID: record.userID, expiresAt: record.expiresAt)
     }
 
-    func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor {
+    func createForLogin(_ record: NewSessionRecord, expectedPasswordHash: String) async throws -> AuthenticatedActor {
         try await database.transaction { tx in
+            guard let sql = tx as? any SQLDatabase else { throw SessionStoreError.actorUnavailable }
+            struct CredentialRow: Decodable { let password_hash: String? }
+            let row = try await sql.raw("""
+                SELECT password_hash FROM users WHERE id = \(bind: record.userID) FOR UPDATE
+                """).first(decoding: CredentialRow.self)
+            guard !expectedPasswordHash.isEmpty, row?.password_hash == expectedPasswordHash else {
+                throw SessionStoreError.credentialsChanged
+            }
             let store = FluentSessionStore(database: tx, clientIP: clientIP)
             _ = try await store.create(record)
             guard let actor = try await store.resolveActor(tokenHash: record.tokenHash, now: Date()) else {
