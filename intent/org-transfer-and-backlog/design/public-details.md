@@ -26,8 +26,9 @@ client and local OpenAPI metadata/manifest contracts. Web checks only bounded si
 URL segments: no empty/dot segments, controls, separators, percent-encoded separator
 tricks or unsafe URL construction. Encode each segment. Core/API own Scope,
 PackageName, reservation, case folding and SemanticVersion validation; do not clone
-those grammars in TypeScript. Map API400/422 domain rejection to invalid/not-found
-without reflecting raw errors. Display canonical id/version returned by Core/API,
+those grammars in TypeScript. Map domain rejection to invalid/not-found only by the
+recognized status/type pairs below; an arbitrary400/422 is not a domain predicate.
+Never reflect raw errors. Display canonical id/version returned by Core/API,
 not a version inferred by web parsing. The release-list contract needs canonical
 package identity from Core as well, including an empty list; add optional metadata.id
 as an additive schema field and require that supported API contract before this new
@@ -44,6 +45,26 @@ continuing; only a recognized missing/private or domain-invalid response may cal
 notFound before the shell commits. Unrecognized proxy404/upstream5xx/malformed data
 is unavailable, not missing. A browser-only not-found view does not satisfy the
 initial document's GET/HEAD404 requirement.
+
+Before activating this probe, define these stable problem `type` URIs in Core/API
+and the registry OpenAPI Problem schema, not a prose discriminator under about:blank:
+- `tag:swiftregistry.io,2026-10-16:registry-resource-not-found`: metadata404 for an absent
+  resource or anonymous private-read denial, title Not Found, same type/shape to hide existence;
+- `tag:swiftregistry.io,2026-10-16:registry-invalid-request`: registered read domain400, title Bad Request;
+- `tag:swiftregistry.io,2026-10-16:registry-release-gone`: domain410, title Gone, kept as gone, never404.
+These fixed full-date, non-dereferenced tag URIs are the problem identities, not
+dynamically regenerated dates. Unrecognized422 remains unavailable. No docs endpoint
+or new `code` member is required. A type is an identifier, never a URL to fetch.
+Require matching HTTP status, body.status and documented type, version1 and
+application/problem+json.
+Missing/unknown/mismatched types, generic about:blank, router/proxy404 and unsupported
+contracts are unavailable. Do not inspect localized detail/title. Core/API assign
+types only to recognized read outcomes, never from an HTTP status alone, and do not
+implicitly retag management errors. A subresource404 after successful metadata does
+not make its parent release absent. Preserve existing status/detail behavior and
+old generic payload decoding; new type values must remain compatible with existing
+SwiftPM/CLI/MCP consumers. Verify that compatibility, private/unknown parity and
+router404 rejection before activating the new metadata probe.
 
 The release probe follows the same private-ingress, validated single-client-IP,
 no-credentials, no-redirect, ten-second abort and no-build-fetch conditions as the
@@ -98,6 +119,45 @@ explicit unavailable-artifact state, never an advertised derived404 URL. Link on
 actual known releases; mock rows are not evidence.
 
 ## Incident source and route
+
+This non-SE-0292 surface defines its own explicit runtime marker: `Content-Version: 1`.
+Both GET endpoints return application/json on200; controller404/503 and limiter429
+return application/problem+json. Those defined responses carry version1 and
+Cache-Control:no-store;429 also carries positive integral Retry-After seconds. HEAD
+preserves the corresponding GET status/headers without a body. The dedicated public
+CORS policy exposes Content-Version/Retry-After on success and error and retains
+Vary:Origin. Define this for these paths, not as a version policy for all management
+routes or an assumption that RegistryRouting supplies the header. Missing/wrong
+markers or unexpected successful media types are unavailable, not empty history;
+malformed feeds503 and exhausted budgets429 keep their distinct explicit UI states.
+
+All producer/consumer layers use these exact limits; MiB means1,048,576bytes:
+| Field | Limit and unit |
+|---|---|
+| Repository resource input and each uncompressed UTF-8 public JSON response | At most4MiB (4,194,304bytes), including JSON syntax/escaping |
+| Feed incidents | 0–256, unique IDs |
+| Updates per incident | 1–256 |
+| ID | 1–64 ASCII bytes, grammar below |
+| Each locale title | 1–256 Unicode scalars after non-whitespace requirement |
+| Each locale update text/rootCause/prevention | 1–4096 Unicode scalars after non-whitespace requirement |
+| Timestamp | At most35 ASCII bytes; supported RFC3339 profile below |
+| Affected components | 1–2 unique members of the two-value vocabulary |
+| Localized prose map | Explicit ko/en/ja entries; project only these public fields |
+Optional rootCause/prevention are wholly absent or complete maps. Whitespace-only
+strings fail; trimming is a validity check, not an implicit rewrite of supplied text.
+The timestamp profile is four-digit year/date, T/t, hours00–23, minutes/seconds00–59,
+optional1–9fractional digits, Z/z or signed hour00–23/minute00–59 offset, plus Core
+calendar/chronology checks. There is no leap-second60 or24:00 normalization.
+The snapshot loader checks raw bytes before decode, Core checks domain counts/scalars,
+OpenAPI maxItems/maxLength declare corresponding bounds, and web checks the view
+shape/body cap without copying domain grammars. A UTF-16 string.length ceiling is
+not the scalar count. Check the encoded public wire size too: do not assume resource
+file length and JSON serialization length are identical. A feed that cannot be served
+within the wire cap is unavailable503, never truncated or advertised as partial/empty.
+Consumers must enforce the byte cap before JSON parse even if Content-Length is
+missing or false; no gzip size or compressed archive budget substitutes for it.
+Boundary tests cover at-limit/plus-one, multibyte/escaping, record/update counts,
+locale fields and API-valid feed compatibility with the same web pre-parse cap.
 
 Keep incident domain/chronology validation in RegistryCore. RegistryAPI loads a
 repository-owned public incident resource into an immutable validated snapshot and
@@ -272,6 +332,8 @@ remote design freshness and owner publication approval are missing evidence.
 | E10 | Initial incident HTML status gap | #462 2efd959 native finding4296216981; #237 E237-H1/H2 runtime observations, retrieved Oct16 | Six actual API/browser views initially HTTP200; client404 alone does not meet route404 |
 | E11 | Pre-render notFound candidate | Vercel [not-found](https://nextjs.org/docs/app/api-reference/file-conventions/not-found), updated Oct6/2026, retrieved Oct16/en, docs16.4.2; frozen runtime16.4.0 E237-H2 | 18HTTP+6browser checks with fixed sync/async existence results; not real API, proxy/IP, quota or production proof. Same-URL and target-rewrite candidates failed |
 | E12 | Localized prose, release-document status and gate deadline gaps | Native review of55b0f13 findings4296449300/312/316, retrieved Oct16; explicit policies above | Documentation correction only. Release probe, real stalled-body abort and additional audits still require implementation/runtime proof; no new PASS |
+| E13 | Machine error provenance, numeric limits and management marker | Native e270 findings4296808139/151/162; RegistryProblem/ReadError current source; #4572df Core constants and explicitController marker, retrieved Oct16 | Proposed specific problem types not implemented. Encoded wire-size invariant still needs proof/reproduction before producer changes. Existing draft limits/headers do not replace an explicit contract |
+| E14 | Stable primary problem identity | IETF [RFC9457](https://www.rfc-editor.org/rfc/rfc9457.html) §3.1.1/4.2.1, July2023/en, retrieved Oct16/2026 | Type is primary; about:blank carries status semantics only. Tags are permitted non-resolvable identifiers, not an implemented API or client compatibility proof |
 | E6 | Legal child | [#454](https://github.com/object-so/swiftregistry-io/issues/454), sub-issue relation verified Oct16 | Agent tracking record, not legal approval |
 
 ## Post-R3 review hold
@@ -295,3 +357,10 @@ release-document404 before response commitment, and a 10,000ms total abort polic
 These close wording gaps, not the release implementation or body-stall proof.
 They remain within the existing W-2 scope and exhausted audit hold; no release scope
 is deferred or new audit rounds granted by this edit.
+
+Post-e270 review clarifies stable problem types before a release probe, exact incident
+bounds and its explicit management-route marker. The specific types
+must be implemented/tested before activation; this document does not fabricate
+machine provenance from about:blank or localized prose. Wire-size compatibility is
+an acceptance criterion, not a claim that a producer regression has been reproduced.
+Original audit caps and pending additional scope remain unchanged.
