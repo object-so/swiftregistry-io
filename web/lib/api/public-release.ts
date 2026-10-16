@@ -134,6 +134,11 @@ export async function getPublicReleaseList(scope: string, name: string, locale: 
           || (value.problem !== undefined && (!value.problem || value.problem.status !== 410))) return { kind: "unavailable" };
       releases.push({ version, withdrawn: value.problem !== undefined });
     }
-    return { kind: "found", id: `${scope}.${name}`, releases };
+    const canonicalID = result.data.metadata?.id;
+    if (typeof canonicalID !== "string") return { kind: "unavailable" };
+    const parts = canonicalID.split(".");
+    if (parts.length !== 2 || parts.some(part => !part || part.length > 256
+      || /[\s\u0000-\u001f\u007f\\/%?#]/.test(part))) return { kind: "unavailable" };
+    return { kind: "found", id: canonicalID, releases };
   } catch { return { kind: "unavailable" }; }
 }

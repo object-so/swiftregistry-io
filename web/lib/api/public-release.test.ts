@@ -14,7 +14,7 @@ const problem = (status: number) => new Response(JSON.stringify({ status, title:
 
 describe("public release list reads", () => {
   it("keeps real withdrawn entries without following response URLs or claiming a latest version", async () => {
-    fetcher.mockResolvedValueOnce(json({ releases: {
+    fetcher.mockResolvedValueOnce(json({ metadata: { id: "acme.widgets" }, releases: {
       "1.2.0": { url: "https://other.test/not-followed" },
       "1.1.0": { problem: { status: 410, title: "Gone" } },
     } }));
@@ -27,7 +27,7 @@ describe("public release list reads", () => {
     expect(request.headers.has("Cookie")).toBe(false); expect(request.headers.has("Authorization")).toBe(false);
   });
   it("preserves an empty real release list", async () => {
-    fetcher.mockResolvedValueOnce(json({ releases: {} }));
+    fetcher.mockResolvedValueOnce(json({ metadata: { id: "acme.widgets" }, releases: {} }));
     expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind: "found", id: "acme.widgets", releases: [] });
   });
   it.each([null, [], { releases: [] }, { releases: null },
@@ -45,6 +45,11 @@ describe("public release list reads", () => {
     expect(await getPublicReleaseList("../acme", "widgets", "en")).toEqual({ kind: "notFound" });
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it.each([undefined, null, {}, { id: 123 }, { id: "../widgets" }, { id: "acme/widgets" }, { id: "acme.widgets.extra" }])(
+    "requires an API-provided canonical identity even for an empty list: %j", async metadata => {
+      fetcher.mockResolvedValueOnce(json({ metadata, releases: {} }));
+      expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind: "unavailable" });
+    });
 });
 const fetcher = vi.fn();
 beforeEach(() => {
