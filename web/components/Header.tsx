@@ -28,9 +28,10 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
 
   return (
     <header className="sticky top-0 z-50 border-b border-line bg-canvas/80 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-6 lg:gap-6">
-        <Link href={`/${locale}`} aria-label={dict.wordmark}>
-          <Logo />
+      <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center gap-x-2 gap-y-3 px-4 py-3 sm:gap-x-4 sm:px-6 lg:h-16 lg:flex-nowrap lg:gap-6 lg:py-0">
+        <Link href={`/${locale}`} aria-label={dict.wordmark} className="shrink-0">
+          <span aria-hidden="true" className="sm:hidden"><Logo iconOnly /></span>
+          <span aria-hidden="true" className="hidden sm:inline"><Logo /></span>
         </Link>
 
         <nav className="hidden items-center gap-4 text-sm text-ink-2 md:flex lg:gap-6">
@@ -45,7 +46,7 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
           ))}
         </nav>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <LangToggle locale={locale} label={dict.actions.language} />
           <ThemeToggle label={dict.actions.theme} />
           {/* 인증/대시보드는 app 호스트(app.swiftregistry.io)로 — 공개 오리진에서 서빙하지 않도록 절대 URL. */}
@@ -57,7 +58,7 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
           </a>
           <a
             href={appHref(`/${locale}/signup`)}
-            className="inline-flex rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+            className="inline-flex whitespace-nowrap rounded-lg bg-accent px-3 py-2 sm:px-4 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
           >
             {dict.cta.start}
           </a>
