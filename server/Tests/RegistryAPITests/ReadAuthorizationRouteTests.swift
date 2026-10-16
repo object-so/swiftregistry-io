@@ -88,6 +88,28 @@ final class ReadAuthorizationRouteTests: XCTestCase {
         }
     }
 
+    func testDomainAbsenceIsTypedButRouterAbsenceIsGeneric() async throws {
+        try await withReadApp { app in
+            for path in ["acme/secret/1.0.0", "acme/no-such-package/1.0.0"] {
+                try await app.test(.GET, path, headers: acceptHeaders) { res async in
+                    XCTAssertEqual(res.status, .notFound)
+                    XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                    XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+                    let problem = try? JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                    XCTAssertEqual(problem?.type, "tag:swiftregistry.io,2026-10-16:registry-resource-not-found")
+                    XCTAssertEqual(problem?.status, 404)
+                    XCTAssertEqual(problem?.title, "Not Found")
+                    XCTAssertEqual(problem?.detail, RegistryReadError.packageNotFound.problem.detail)
+                }
+            }
+            try await app.test(.GET, "unmatched/route/with/too/many/parts", headers: acceptHeaders) { res async in
+                XCTAssertEqual(res.status, .notFound)
+                let problem = try? JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                XCTAssertEqual(problem?.type, "about:blank")
+            }
+        }
+    }
+
     // MARK: - Bearer 토큰(멤버/비멤버)
 
     func testOwnerOrgTokenReadsPrivate200() async throws {
