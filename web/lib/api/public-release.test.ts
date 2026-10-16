@@ -1,11 +1,46 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getPublicRelease } from "./public-release";
+import { getPublicRelease, getPublicReleaseList } from "./public-release";
 
 const checksum = "a".repeat(64);
 const metadata = () => ({ id: "acme.widgets", version: "1.2.0", metadata: {},
   resources: [{ name: "source-archive", type: "application/zip", checksum }], publishedAt: "2026-10-16T00:00:00Z" });
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { "Content-Type": "application/json", "Content-Version": "1" },
+});
+
+describe("public release list reads", () => {
+  it("keeps real withdrawn entries without following response URLs or claiming a latest version", async () => {
+    fetcher.mockResolvedValueOnce(json({ releases: {
+      "1.2.0": { url: "https://other.test/not-followed" },
+      "1.1.0": { problem: { status: 410, title: "Gone" } },
+    } }));
+    expect(await getPublicReleaseList("ACME", "Widgets", "ja")).toEqual({ kind: "found", id: "acme.widgets",
+      releases: [{ version: "1.2.0", withdrawn: false }, { version: "1.1.0", withdrawn: true }] });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const request = fetcher.mock.calls[0][0] as Request;
+    expect(request.url).toBe("https://registry.example.test/acme/widgets");
+    expect(request.credentials).toBe("omit"); expect(request.redirect).toBe("manual");
+    expect(request.headers.has("Cookie")).toBe(false); expect(request.headers.has("Authorization")).toBe(false);
+  });
+  it("preserves an empty real release list", async () => {
+    fetcher.mockResolvedValueOnce(json({ releases: {} }));
+    expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind: "found", id: "acme.widgets", releases: [] });
+  });
+  it.each([null, [], { releases: [] }, { releases: null },
+    { releases: { "1.2.0": null } }, { releases: { "1.2.0": [] } }, { releases: { "../1.2.0": {} } },
+    { releases: { "1.2.0+alias": {} } }, { releases: { "1.2.0": { problem: { status: 500 } } } },
+  ])("rejects malformed lists and noncanonical release entries", async (value) => {
+    fetcher.mockResolvedValueOnce(json(value));
+    expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind: "unavailable" });
+  });
+  it.each([[404, "notFound"], [503, "unavailable"]] as const)("preserves list HTTP %s", async (status, kind) => {
+    fetcher.mockResolvedValueOnce(json({}, status));
+    expect(await getPublicReleaseList("acme", "widgets", "en")).toEqual({ kind });
+  });
+  it("rejects invalid list identities before any request", async () => {
+    expect(await getPublicReleaseList("../acme", "widgets", "en")).toEqual({ kind: "notFound" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });
 const fetcher = vi.fn();
 beforeEach(() => {

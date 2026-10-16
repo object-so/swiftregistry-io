@@ -58,20 +58,25 @@ function validMetadata(value: unknown, id: string, version: string): value is Re
   });
 }
 
+function publicClient(locale: string) {
+  const base = new URL(resolveBaseUrl("NEXT_PUBLIC_REGISTRY_BASE_URL", process.env.NEXT_PUBLIC_REGISTRY_BASE_URL));
+  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash
+      || base.pathname !== "/" || (base.port && Number(base.port) < 1)) throw new Error("Invalid registry origin");
+  const client = createRegistryClient(locale);
+  const signal = AbortSignal.timeout(10_000);
+  client.use({
+    onRequest({ request }) { return new Request(request, { cache: "no-store", redirect: "manual", credentials: "omit", signal }); },
+    onResponse({ response }) { return boundedResponse(response); },
+  });
+  return { base, client };
+}
+
 export async function getPublicRelease(scope: string, name: string, version: string, locale: string): Promise<PublicReleaseResult> {
   if (scope.length > 39 || name.length > 100 || version.length > 256 || !scopePattern.test(scope)
       || !namePattern.test(name) || !versionPattern.test(version) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
   scope = scope.toLowerCase(); name = name.toLowerCase(); version = version.split("+")[0];
   try {
-    const base = new URL(resolveBaseUrl("NEXT_PUBLIC_REGISTRY_BASE_URL", process.env.NEXT_PUBLIC_REGISTRY_BASE_URL));
-    if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash
-        || base.pathname !== "/" || (base.port && Number(base.port) < 1)) return { kind: "unavailable" };
-    const client = createRegistryClient(locale);
-    const signal = AbortSignal.timeout(10_000);
-    client.use({
-      onRequest({ request }) { return new Request(request, { cache: "no-store", redirect: "manual", credentials: "omit", signal }); },
-      onResponse({ response }) { return boundedResponse(response); },
-    });
+    const { base, client } = publicClient(locale);
     const params = { path: { scope, name, version } };
     const result = await client.GET("/{scope}/{name}/{version}", { params,
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
@@ -91,5 +96,31 @@ export async function getPublicRelease(scope: string, name: string, version: str
     return { kind: "found", release: { id: `${scope}.${name}`, version, publishedAt: data.publishedAt ?? null,
       checksum: archive?.checksum ?? null, archiveURL: archive ? `${base.origin}/${scope}/${name}/${version}.zip` : null,
       manifest: manifest.response.status === 200 ? manifest.data! : null } };
+  } catch { return { kind: "unavailable" }; }
+}
+
+export type PublicReleaseListResult = { kind: "notFound" | "unavailable" } | {
+  kind: "found"; id: string; releases: { version: string; withdrawn: boolean }[];
+};
+
+export async function getPublicReleaseList(scope: string, name: string, locale: string): Promise<PublicReleaseListResult> {
+  if (scope.length > 39 || name.length > 100 || !scopePattern.test(scope) || !namePattern.test(name)
+      || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
+  scope = scope.toLowerCase(); name = name.toLowerCase();
+  try {
+    const { client } = publicClient(locale);
+    const result = await client.GET("/{scope}/{name}", { params: { path: { scope, name } },
+      headers: { Accept: "application/vnd.swift.registry.v1+json" } });
+    if (result.response.status === 404) return { kind: "notFound" };
+    if (result.response.status !== 200 || result.response.headers.get("Content-Version") !== "1"
+        || mediaType(result.response) !== "application/json" || !result.data
+        || typeof result.data.releases !== "object" || !result.data.releases || Array.isArray(result.data.releases)) return { kind: "unavailable" };
+    const releases = [];
+    for (const [version, value] of Object.entries(result.data.releases)) {
+      if (version.length > 256 || !versionPattern.test(version) || version.includes("+") || !value || typeof value !== "object" || Array.isArray(value)
+          || (value.problem !== undefined && (!value.problem || value.problem.status !== 410))) return { kind: "unavailable" };
+      releases.push({ version, withdrawn: value.problem !== undefined });
+    }
+    return { kind: "found", id: `${scope}.${name}`, releases };
   } catch { return { kind: "unavailable" }; }
 }
