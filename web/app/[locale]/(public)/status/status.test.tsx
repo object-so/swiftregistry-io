@@ -1,7 +1,11 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
+import { getPublicIncidents } from "@/lib/api/public-incidents";
 import StatusPage from "./page";
+
+vi.mock("@/lib/api/public-incidents", () => ({ getPublicIncidents: vi.fn() }));
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(getPublicIncidents).mockResolvedValue({ kind: "found", value: [] }); });
 
 // 서버 컴포넌트(async)는 await로 해석한 JSX를 render한다.
 async function renderPage(locale: string) {
@@ -17,9 +21,9 @@ describe("StatusPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: t.status.title }),
     ).toBeInTheDocument();
-    // 과거 인시던트 섹션 — 실 인시던트 리포트 없어 빈 상태 강제(#222 전까지).
+    // 빈 응답이 확인된 후에만 빈 기록을 표시한다.
     expect(screen.getByText(t.status.pastIncidents)).toBeInTheDocument();
-    expect(screen.getByText(t.status.noIncidents)).toBeInTheDocument();
+    expect(await screen.findByText(t.status.noIncidents)).toBeInTheDocument();
     // 정직성(Codex 지적 반영): 실측 모니터링 없이 "정상 작동 중" 배너·컴포넌트별
     // 운영중 배지·가공 가동률(%)을 표시하지 않는다 — 페이지 전체가 하나의 정직한
     // 대기 상태 메시지로 통일된다.
@@ -28,4 +32,15 @@ describe("StatusPage", () => {
     // 비공개 저장소로 가는 링크를 두지 않는다(방문자에게 404).
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
+});
+
+it("renders the server shell without reading an API", async () => {
+  await StatusPage({ params: Promise.resolve({ locale: "en" }) });
+  expect(getPublicIncidents).not.toHaveBeenCalled();
+});
+it("keeps monitoring pending and never claims empty history when the API is unavailable", async () => {
+  vi.mocked(getPublicIncidents).mockResolvedValue({ kind: "unavailable" });
+  await renderPage("en");await screen.findByRole("alert");
+  expect(screen.getByText(getDictionary("en").status.monitoringPending)).toBeInTheDocument();
+  expect(screen.queryByText(getDictionary("en").status.noIncidents)).not.toBeInTheDocument();
 });
