@@ -38,6 +38,7 @@ public enum RegistryPersistence {
             CreatePackageSigningPolicy(),
             EnforceAuditEventImmutability(),
             CreateAccountActionToken(),
+            CreateAccountEmailVerification(),
         ]
     }
 }

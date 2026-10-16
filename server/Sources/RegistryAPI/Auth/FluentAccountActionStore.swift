@@ -35,7 +35,7 @@ struct FluentAccountActionStore: Sendable {
         guard PasswordPolicy.isAcceptable(password) else { throw AccountActionStoreError.invalidPassword }
         guard now.timeIntervalSince1970.isFinite, Checksum.isSHA256Hex(tokenHash),
               let candidate = try await AccountActionToken.query(on: database).filter(\.$tokenHash == tokenHash).first(),
-              Self.canReset(candidate, now: now)
+              Self.canConsume(candidate, purpose: .passwordReset, now: now)
         else { throw AccountActionStoreError.invalidToken }
         let userID = candidate.$user.id
         let tokenID = try candidate.requireID()
@@ -45,7 +45,7 @@ struct FluentAccountActionStore: Sendable {
             let user = try await Self.lockUser(userID, on: tx)
             guard let token = try await AccountActionToken.find(tokenID, on: tx) else { throw AccountActionStoreError.invalidToken }
             let now = clock()
-            guard Self.canReset(token, now: now), token.targetEmail == user.email else { throw AccountActionStoreError.invalidToken }
+            guard Self.canConsume(token, purpose: .passwordReset, now: now), token.targetEmail == user.email else { throw AccountActionStoreError.invalidToken }
             user.passwordHash = passwordHash
             try await user.update(on: tx)
             try await AccountActionToken.query(on: tx)
@@ -58,8 +58,37 @@ struct FluentAccountActionStore: Sendable {
         }
     }
 
-    private static func canReset(_ token: AccountActionToken, now: Date) -> Bool {
-        now.timeIntervalSince1970.isFinite && token.purpose == .passwordReset && token.consumedAt == nil
+    func verifyEmail(tokenHash: String, clock: @escaping @Sendable () -> Date = { Date() }) async throws -> UUID {
+        guard Checksum.isSHA256Hex(tokenHash),
+              let candidate = try await AccountActionToken.query(on: database).filter(\.$tokenHash == tokenHash).first(),
+              Self.canConsume(candidate, purpose: .emailVerification, now: clock())
+        else { throw AccountActionStoreError.invalidToken }
+        let userID = candidate.$user.id
+        let tokenID = try candidate.requireID()
+        return try await database.transaction { tx in
+            let user = try await Self.lockUser(userID, on: tx)
+            guard let token = try await AccountActionToken.find(tokenID, on: tx) else { throw AccountActionStoreError.invalidToken }
+            let now = clock()
+            guard Self.canConsume(token, purpose: .emailVerification, now: now), token.targetEmail == user.email
+            else { throw AccountActionStoreError.invalidToken }
+            if let proof = try await AccountEmailVerification.query(on: tx).filter(\.$user.$id == userID).first() {
+                proof.email = user.email
+                proof.verifiedAt = now
+                try await proof.update(on: tx)
+            } else {
+                try await AccountEmailVerification(userID: userID, email: user.email, verifiedAt: now).create(on: tx)
+            }
+            try await AccountActionToken.query(on: tx)
+                .filter(\.$user.$id == userID).filter(\.$purpose == .emailVerification).filter(\.$consumedAt == nil)
+                .set(\.$consumedAt, to: now).update()
+            try await AuditEvent(actorID: userID, actorLabel: userID.uuidString,
+                                 action: "auth.email.verified", subject: userID.uuidString).create(on: tx)
+            return userID
+        }
+    }
+
+    private static func canConsume(_ token: AccountActionToken, purpose: AccountActionPurpose, now: Date) -> Bool {
+        now.timeIntervalSince1970.isFinite && token.purpose == purpose && token.consumedAt == nil
             && token.issuedAt <= now && token.expiresAt > now
     }
 

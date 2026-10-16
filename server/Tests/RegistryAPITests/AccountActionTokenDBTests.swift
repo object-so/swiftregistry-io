@@ -32,7 +32,7 @@ final class AccountActionTokenDBTests: XCTestCase {
     private struct RejectAccountActionAudit: AsyncModelMiddleware {
         func create(model: AuditEvent, on database: any Database, next: any AnyAsyncModelResponder) async throws {
             try await next.create(model, on: database)
-            if ["auth.password.reset", "auth.account_action.issued"].contains(model.action) {
+            if ["auth.password.reset", "auth.account_action.issued", "auth.email.verified"].contains(model.action) {
                 throw AccountAuditFailure.injected
             }
         }
@@ -182,39 +182,45 @@ final class AccountActionTokenDBTests: XCTestCase {
         return false
     }
 
-    func testTokenExpiringWhileWaitingForUserLockCannotResetPassword() async throws {
-        try await withDB { app in
-            let now = Date(timeIntervalSince1970: 1_800_000_000)
-            let clock = ResetClock(now)
-            let user = User(email: "expiry@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
-            try await user.create(on: app.db)
-            let id = try user.requireID()
-            let hash = try TokenHasher(pepper: "reset-expiry-fixture-pepper").generate().hash
-            let store = FluentAccountActionStore(database: app.db)
-            try await store.issue(userID: id, purpose: .passwordReset, tokenHash: hash, targetEmail: user.email, clock: { now })
-            let (reset, waited) = try await app.db.transaction { holder in
-                let sql = holder as! any SQLDatabase
-                try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
-                let reset = Task {
-                    do {
-                        _ = try await store.resetPassword(tokenHash: hash, password: "expired-reset-secret-fixture",
-                            passwordHasher: BcryptPasswordHasher(cost: 4), clock: { clock.now() })
-                        return "unexpected-success"
-                    } catch { return String(describing: error) }
+    func testTokenExpiringWhileWaitingForUserLockCannotBeConsumed() async throws {
+        for purpose in AccountActionPurpose.allCases {
+            try await withDB { app in
+                let now = Date(timeIntervalSince1970: 1_800_000_000)
+                let clock = ResetClock(now)
+                let user = User(email: "expiry@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
+                try await user.create(on: app.db)
+                let id = try user.requireID()
+                let hash = try TokenHasher(pepper: "reset-expiry-fixture-pepper").generate().hash
+                let store = FluentAccountActionStore(database: app.db)
+                try await store.issue(userID: id, purpose: purpose, tokenHash: hash, targetEmail: user.email, clock: { now })
+                let (reset, waited) = try await app.db.transaction { holder in
+                    let sql = holder as! any SQLDatabase
+                    try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
+                    let reset = Task {
+                        do {
+                            if purpose == .passwordReset {
+                                _ = try await store.resetPassword(tokenHash: hash, password: "expired-reset-secret-fixture",
+                                    passwordHasher: BcryptPasswordHasher(cost: 4), clock: { clock.now() })
+                            } else {
+                                _ = try await store.verifyEmail(tokenHash: hash, clock: { clock.now() })
+                            }
+                            return "unexpected-success"
+                        } catch { return String(describing: error) }
+                    }
+                    let waiting: Bool
+                    do { waiting = try await Self.waitForUserLockWaiters(1, on: app.db) }
+                    catch { waiting = false }
+                    clock.advance(to: now.addingTimeInterval(purpose.maximumLifetime + 1))
+                    return (reset, waiting)
                 }
-                let waiting: Bool
-                do { waiting = try await Self.waitForUserLockWaiters(1, on: app.db) }
-                catch { waiting = false }
-                clock.advance(to: now.addingTimeInterval(3601))
-                return (reset, waiting)
+                let result = await reset.value
+                XCTAssertTrue(waited)
+                XCTAssertEqual(result, "invalidToken")
+                let saved = try await User.find(id, on: app.db)
+                let token = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == hash).first()
+                XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
+                XCTAssertNil(token?.consumedAt)
             }
-            let result = await reset.value
-            XCTAssertTrue(waited)
-            XCTAssertEqual(result, "invalidToken")
-            let saved = try await User.find(id, on: app.db)
-            let token = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == hash).first()
-            XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
-            XCTAssertNil(token?.consumedAt)
         }
     }
 
@@ -290,6 +296,126 @@ final class AccountActionTokenDBTests: XCTestCase {
             let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.password.reset").count()
             XCTAssertEqual(sessions, 0)
             XCTAssertEqual(audits, 1)
+        }
+    }
+
+    func testVerificationConsumesOnceWithoutChangingPasswordOrSessions() async throws {
+        try await withDB { app in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let user = User(email: "verify@example.com", name: "Fixture", passwordHash: "unchanged-fixture-hash")
+            try await user.create(on: app.db)
+            let id = try user.requireID(), hasher = try TokenHasher(pepper: "verification-fixture-pepper")
+            let first = hasher.generate(), second = hasher.generate(), reset = hasher.generate()
+            let store = FluentAccountActionStore(database: app.db)
+            try await Session(userID: id, tokenHash: hasher.generate().hash, expiresAt: now.addingTimeInterval(3600)).create(on: app.db)
+            try await store.issue(userID: id, purpose: .emailVerification, tokenHash: first.hash, targetEmail: user.email, clock: { now })
+            try await store.issue(userID: id, purpose: .emailVerification, tokenHash: second.hash, targetEmail: user.email, clock: { now })
+            try await store.issue(userID: id, purpose: .passwordReset, tokenHash: reset.hash, targetEmail: user.email, clock: { now })
+            for hash in [first.hash, reset.hash] {
+                do { _ = try await store.verifyEmail(tokenHash: hash, clock: { now }); XCTFail("Only the current verification token is valid") }
+                catch { XCTAssertEqual(error as? AccountActionStoreError, .invalidToken) }
+            }
+            let verifiedUserID = try await store.verifyEmail(tokenHash: second.hash, clock: { now })
+            XCTAssertEqual(verifiedUserID, id)
+            let proof = try await AccountEmailVerification.query(on: app.db).filter(\.$user.$id == id).first()
+            XCTAssertEqual(proof?.email, user.email)
+            XCTAssertEqual(proof?.verifiedAt, now)
+            let saved = try await User.find(id, on: app.db)
+            let sessions = try await Session.query(on: app.db).count()
+            let resetRecord = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == reset.hash).first()
+            XCTAssertEqual(saved?.passwordHash, "unchanged-fixture-hash")
+            XCTAssertEqual(sessions, 1)
+            XCTAssertNil(resetRecord?.consumedAt)
+            do { _ = try await store.verifyEmail(tokenHash: second.hash, clock: { now }); XCTFail("Verification token replay must fail") }
+            catch { XCTAssertEqual(error as? AccountActionStoreError, .invalidToken) }
+            let events = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.email.verified").count()
+            XCTAssertEqual(events, 1)
+            try await AccountActionToken.query(on: app.db).delete()
+            let retainedProofs = try await AccountEmailVerification.query(on: app.db).count()
+            XCTAssertEqual(retainedProofs, 1, "Token cleanup must not erase a verified email proof")
+        }
+    }
+
+    func testVerificationRejectsExpiredFutureAndChangedEmail() async throws {
+        try await withDB { app in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let hasher = try TokenHasher(pepper: "verification-reject-fixture-pepper")
+            for scenario in 0..<3 {
+                let user = User(email: "verify\(scenario)@example.com", name: "Fixture")
+                try await user.create(on: app.db)
+                let id = try user.requireID(), hash = hasher.generate().hash
+                let issued = scenario == 0 ? now.addingTimeInterval(-90000) : scenario == 1 ? now.addingTimeInterval(60) : now
+                let token = try AccountActionToken(userID: id, purpose: .emailVerification, tokenHash: hash, targetEmail: user.email,
+                                                   issuedAt: issued, expiresAt: issued.addingTimeInterval(86400))
+                try await token.create(on: app.db)
+                if scenario == 2 { user.email = "different@example.com"; try await user.update(on: app.db) }
+                do { _ = try await FluentAccountActionStore(database: app.db).verifyEmail(tokenHash: hash, clock: { now }); XCTFail("Unusable verification must fail") }
+                catch { XCTAssertEqual(error as? AccountActionStoreError, .invalidToken) }
+                let savedToken = try await AccountActionToken.find(token.id, on: app.db)
+                XCTAssertNil(savedToken?.consumedAt)
+            }
+            let proofs = try await AccountEmailVerification.query(on: app.db).count()
+            XCTAssertEqual(proofs, 0)
+        }
+    }
+
+    func testVerificationAuditFailureRollsBackNewAndExistingProof() async throws {
+        for existing in [false, true] {
+            try await withDB { app in
+                let now = Date(timeIntervalSince1970: 1_800_000_000)
+                let user = User(email: "current@example.com", name: "Fixture")
+                try await user.create(on: app.db)
+                let id = try user.requireID()
+                if existing {
+                    try await AccountEmailVerification(userID: id, email: "previous@example.com", verifiedAt: now.addingTimeInterval(-3600)).create(on: app.db)
+                }
+                let hash = try TokenHasher(pepper: "verification-rollback-fixture-pepper").generate().hash
+                try await FluentAccountActionStore(database: app.db).issue(userID: id, purpose: .emailVerification,
+                    tokenHash: hash, targetEmail: user.email, clock: { now })
+                app.databases.middleware.use(RejectAccountActionAudit(), on: .psql)
+                let failingStore = FluentAccountActionStore(database: app.db)
+                do { _ = try await failingStore.verifyEmail(tokenHash: hash, clock: { now }); XCTFail("Required verification audit must be atomic") }
+                catch { XCTAssertTrue(error is AccountAuditFailure) }
+                let proofs = try await AccountEmailVerification.query(on: app.db).all()
+                let token = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == hash).first()
+                XCTAssertEqual(proofs.count, existing ? 1 : 0)
+                if existing {
+                    XCTAssertEqual(proofs.first?.email, "previous@example.com")
+                    XCTAssertEqual(proofs.first?.verifiedAt, now.addingTimeInterval(-3600))
+                }
+                XCTAssertNil(token?.consumedAt)
+            }
+        }
+    }
+
+    func testConcurrentVerificationConsumesAndAuditsOnce() async throws {
+        try await withDB { app in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let user = User(email: "verify-once@example.com", name: "Fixture")
+            try await user.create(on: app.db)
+            let id = try user.requireID(), hash = try TokenHasher(pepper: "verify-once-fixture-pepper").generate().hash
+            let store = FluentAccountActionStore(database: app.db)
+            try await store.issue(userID: id, purpose: .emailVerification, tokenHash: hash, targetEmail: user.email, clock: { now })
+            let (tasks, waited) = try await app.db.transaction { holder in
+                let sql = holder as! any SQLDatabase
+                try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
+                let tasks = (0..<2).map { _ in Task {
+                    do { _ = try await store.verifyEmail(tokenHash: hash, clock: { now }); return "ok" }
+                    catch { return String(describing: error) }
+                } }
+                let waiting: Bool
+                do { waiting = try await Self.waitForUserLockWaiters(2, on: app.db) }
+                catch { waiting = false }
+                return (tasks, waiting)
+            }
+            var results: [String] = []
+            for task in tasks { results.append(await task.value) }
+            XCTAssertTrue(waited)
+            XCTAssertEqual(results.sorted(), ["invalidToken", "ok"])
+            let proofs = try await AccountEmailVerification.query(on: app.db).count()
+            let events = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.email.verified").count()
+            XCTAssertEqual(proofs, 1)
+            XCTAssertEqual(events, 1)
         }
     }
 
