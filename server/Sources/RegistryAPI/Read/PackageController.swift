@@ -53,7 +53,7 @@ struct PackageController: RouteCollection {
             ))
         }
 
-        let response = try RegistryResponseFactory.releaseList(entries)
+        let response = try RegistryResponseFactory.releaseList(entries, id: "\(result.scope).\(result.name)")
 
         // Link: latest-version만(§4.1). 전부 yanked면 latestVersion == nil → Link 생략.
         var links = LinkHeaderBuilder()

@@ -25,6 +25,15 @@ const respond = (status: number, body: unknown, seen?: { url?: string; headers?:
     return new Response(JSON.stringify(body), { status });
   };
 
+test("package-info accepts old and canonical-identity release-list metadata", async () => {
+  for (const metadata of [{}, { id: "mona.linkedlist" }]) {
+    const result = await call({ "package-info": packageInfo(respond(200, { releases: {}, metadata }), environment) },
+      "package-info", { scope: "mona", name: "LinkedList" });
+    assert.equal(result.failed, false);
+    assert.deepEqual(result.output, { scope: "mona", name: "LinkedList", versions: [] });
+  }
+});
+
 test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰을 헤더로만 보낸다", async () => {
   const seen: { url?: string; headers?: Record<string, string>; redirect?: string } = {};
   const list = await call({ "package-info": packageInfo(respond(200, { releases: { "1.1.0": { url: "https://registry.example.com/mona/LinkedList/1.1.0" }, "1.0.0": { url: "https://registry.example.com/mona/LinkedList/1.0.0", problem: { status: 410, title: "Gone" } } } }, seen), environment) },

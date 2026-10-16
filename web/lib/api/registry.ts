@@ -488,7 +488,9 @@ export interface components {
          *           }
          *         }
          *       },
-         *       "metadata": {}
+         *       "metadata": {
+         *         "id": "mona.linkedlist"
+         *       }
          *     }
          */
         ReleaseList: {
@@ -500,7 +502,13 @@ export interface components {
                     problem?: components["schemas"]["InlineProblem"];
                 };
             };
-            metadata?: Record<string, never>;
+            metadata?: {
+                /**
+                 * @description Canonical package identity returned by the registry, including when releases is empty.
+                 * @example demo.example
+                 */
+                id?: string;
+            };
         };
         ReleaseMetadata: {
             /** @example mona.LinkedList */

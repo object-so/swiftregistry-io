@@ -50,7 +50,7 @@ export const releaseList = shape<{ releases: Record<string, { url?: string; prob
       propertyNames: { pattern: SEMVER.source },
       additionalProperties: { type: "object", properties: { url: uri, problem: inlineProblem } },
     },
-    metadata: { type: "object" },
+    metadata: { type: "object", properties: { id: text } },
   },
 });
 
