@@ -5,13 +5,21 @@ import { useEffect, useState } from "react";
 type Theme = "dark" | "light";
 
 /// 다크/라이트 토글. `data-theme`(html)를 바꾸고 localStorage에 저장한다.
-/// 초기값은 layout의 FOUC 방지 인라인 스크립트가 이미 설정한 html 속성에서 읽는다.
+/// 저장/시스템 선택을 복원하며, storage 접근 실패 시 layout의 html 속성을 유지한다.
 export function ThemeToggle({ label }: { label: string }) {
   const [theme, setTheme] = useState<Theme>("dark");
 
   useEffect(() => {
-    const current = document.documentElement.getAttribute("data-theme");
-    setTheme(current === "light" ? "light" : "dark");
+    let current = document.documentElement.getAttribute("data-theme");
+    // Error documents can retain the server attribute instead of the pre-paint selection.
+    try {
+      const stored = localStorage.getItem("theme");
+      if (stored === "light" || stored === "dark") current = stored;
+      else if (typeof window.matchMedia === "function") current = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    } catch { /* Keep the document selection when storage is unavailable. */ }
+    const selected = current === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", selected);
+    setTheme(selected);
   }, []);
 
   function toggle() {
