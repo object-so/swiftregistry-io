@@ -28,10 +28,10 @@ final class PublicReadCORSTests: XCTestCase {
         for value in ["*", "null", "http://site.example.com", "https://user:password@site.example.com", "https://site.example.com/path", "https://site.example.com?x=1", "https://site.example.com,"] {
             XCTAssertThrowsError(try PublicReadCORSMiddleware.origins(value, production: true))
         }
-        for path in ["/api/auth/me", "/api/orgs/id", "/api/tokens", "/login", "/healthz", "/readyz", "/API/probe"] {
+        for path in ["/api/auth/me", "/api/orgs/id", "/api/tokens", "/login", "/healthz", "/readyz", "/API/probe", "/demo/example.json/1.0.0"] {
             XCTAssertFalse(PublicReadCORSMiddleware.isPublicPath(path), path)
         }
-        for path in ["/demo/example", "/demo/status/1.0.0", "/demo/example/1.0.0/Package.swift", "/identifiers", "/api/status/incidents", "/api/status/incidents/fixture"] {
+        for path in ["/demo/example", "/demo/example.json", "/demo/status/1.0.0", "/demo/example/1.0.0/Package.swift", "/identifiers", "/api/status/incidents", "/api/status/incidents/fixture"] {
             XCTAssertTrue(PublicReadCORSMiddleware.isPublicPath(path), path)
         }
     }
@@ -70,7 +70,7 @@ final class PublicReadCORSTests: XCTestCase {
 
     func testPreflightDoesNotGrantCredentialsAuthorizationOrWrites() async throws {
         try await withApp { app in
-            for path in ["api/status/incidents", "demo/example"] {
+            for path in ["api/status/incidents", "demo/example", "demo/example.json"] {
                 try await app.test(.OPTIONS, path, headers: ["Origin": self.siteOrigin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "Accept-Language"]) { res async in
                     XCTAssertEqual(res.headers.first(name: .accessControlAllowOrigin), self.siteOrigin)
                     XCTAssertNil(res.headers.first(name: .accessControlAllowCredentials))

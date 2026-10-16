@@ -42,7 +42,8 @@ struct PublicReadCORSMiddleware: Middleware {
         let parts = decoded.split(separator: "/")
         // Preflight has no matched GET route. Core validates the protocol namespace; reserved roots stay private.
         guard (2...4).contains(parts.count), let scope = try? Scope(String(parts[0])),
-              !ReservedScope.isReserved(scope), (try? PackageName(String(parts[1]))) != nil else { return false }
+              !ReservedScope.isReserved(scope),
+              (try? PackageName(parts.count == 2 ? PackageController.strippingJSONExtension(String(parts[1])) : String(parts[1]))) != nil else { return false }
         return true
     }
 
