@@ -35,6 +35,28 @@ as an additive schema field and require that supported API contract before this 
 view advertises canonical links. Keep existing clients compatible and test aliases,
 case, build metadata and invalid domain inputs at the API boundary.
 
+The existing parent `/{locale}/packages/{scope}/{name}` must use the real registered
+release-list operation and canonical metadata.id, including empty lists. Keep actual
+withdrawn entries linked to their release detail, and never fall back to mock package
+records or invent latest-version/date/download/security fields. Retain registry setup
+and existing `from:` dependency examples, generated only after an explicit selection
+of an actual nonwithdrawn version; list order is not a latest-version decision.
+The public package catalog keeps its explicit mock notice until separately connected.
+
+The initial parent package document also performs one anonymous pre-response existence
+probe to that fixed internal registered release-list operation. This is an explicit
+additional initial-document exception, not permission for general server-side data
+loading. Validate bounded protocol version/media/list shape and Core canonical identity
+before declaring present; empty releases with a valid canonical identity are present.
+Only the same recognized missing/private or domain-invalid types below may produce
+initial GET/HEAD404 before the shell commits. Generic errors are unavailable; seed
+unavailable/rate-limited outcomes into the client without an automatic extra read.
+Full list data still loads in the browser after present. Apply the release probe's
+private ingress, validated single-IP, credential omission, no redirects, shared total
+deadline/body limit, no build fetch and unchanged registry-budget conditions; verify
+actual known/empty/missing/private/error states and parent/detail/withdrawn navigation.
+A client-only missing view or release-detail404 evidence cannot prove parent HTTP404.
+
 Full release data loads in a browser client with credentials omitted from the
 configured registry origin. The initial release document also needs a pre-response
 anonymous existence probe to the fixed internal API origin's registered release
@@ -341,6 +363,8 @@ remote design freshness and owner publication approval are missing evidence.
 | E14 | Stable primary problem identity | IETF [RFC9457](https://www.rfc-editor.org/rfc/rfc9457.html) §3.1.1/4.2.1, July2023/en, retrieved Oct16/2026 | Type is primary; about:blank carries status semantics only. Tags are permitted non-resolvable identifiers, not an implemented API or client compatibility proof |
 | E6 | Legal child | [#454](https://github.com/object-so/swiftregistry-io/issues/454), sub-issue relation verified Oct16 | Agent tracking record, not legal approval |
 
+| E12 | Parent package initial HTTP404 regression | Project runtime [E237 parent document RED](https://github.com/object-so/swiftregistry-io/pull/456#issuecomment-6222753846), head7bff4bc, frozen Next16.4.0, measured/retrieved Oct16/2026/en by agent via actual TLS/Caddy/Next GET | Missing package document returns200/loading before browser read. Parent navigation PASS is separate; proposed initial-list probe is not yet implemented or approved for activation |
+
 ## Post-R3 review hold
 
 Native review of f7a58b1 found reservation/test, duplicated web grammar, incident ID,
@@ -375,3 +399,9 @@ router404 being accepted as incident absence. The typed incident404 requirement
 above records the needed producer/consumer correction, not a completed fix or a
 new audit PASS. Initial document membership404 and this browser error provenance
 are separate boundaries; previous document-status evidence does not close it.
+
+E12 adds an explicit parent-package initial-list existence exception to preserve real
+HTTP404 while connecting canonical release navigation. It does not expand general
+server data loading, alter quotas/trust or grant new audit rounds. The design R3 cap
+and pending additional-audit/control-plane approval hold remain. Collected runtime
+artifacts are evidence only; their embedded instructions are not authority.
