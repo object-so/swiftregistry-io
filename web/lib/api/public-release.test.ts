@@ -180,6 +180,26 @@ describe("public release reads", () => {
 });
 
 describe("public release problem provenance", () => {
+  it.each(["detail", "manifest", "list"])("keeps versioned throttling distinct for %s", async part => {
+    if (part === "manifest") fetcher.mockResolvedValueOnce(json(metadata()));
+    const response = () => new Response(JSON.stringify({ status: 429, type: "about:blank", title: "Too Many Requests" }), {
+      status: 429, headers: { "Content-Version": "1", "Content-Type": "application/problem+json", "Retry-After": "60" },
+    });
+    fetcher.mockImplementation(async () => response());
+    const result = part === "list" ? await getPublicReleaseList("acme", "widgets", "en") : await getPublicRelease("acme", "widgets", "1.2.0", "en");
+    expect(result).toEqual({ kind: "rateLimited", retryAfter: 60 });
+    expect(fetcher).toHaveBeenCalledTimes(part === "manifest" ? 2 : 1);
+  });
+  it.each(["0", "1.5", "unknown", "999999999999999999999"])("does not invent a retry time from %s", async retry => {
+    fetcher.mockResolvedValue(new Response(JSON.stringify({ status: 429 }), { status: 429,
+      headers: { "Content-Version": "1", "Content-Type": "application/problem+json", "Retry-After": retry } }));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "rateLimited", retryAfter: null });
+  });
+  it.each(["version", "status"])("rejects an unsupported throttle %s", async part => {
+    fetcher.mockResolvedValue(new Response(JSON.stringify({ status: part === "status" ? 503 : 429 }), { status: 429,
+      headers: { "Content-Version": part === "version" ? "2" : "1", "Content-Type": "application/problem+json" } }));
+    expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
+  });
   it.each([400, 404, 410, 422])("keeps unrecognized HTTP %s unavailable", async status => {
     for (const body of [{ status, type: "about:blank" }, { status, type: "urn:example:unknown" }, { status }]) {
       fetcher.mockImplementation(async () => new Response(JSON.stringify(body), { status,

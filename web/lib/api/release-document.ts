@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { isLocale } from "@/lib/i18n";
-import { boundedResponse, mediaType, readDomainProblem, safeSegment, validMetadata } from "./public-release";
+import { boundedResponse, mediaType, readDomainProblem, readRateLimit, safeSegment, validMetadata } from "./public-release";
 
 export type ReleaseDocumentResult = { kind: "present" | "notFound" | "gone" | "unavailable" }
   | { kind: "rateLimited"; retryAfter: number | null };
@@ -26,11 +26,7 @@ export async function checkReleaseDocument(scope: string, name: string, version:
     }
     const body: unknown = await (await boundedResponse(response)).json();
     if (response.status === 200) return { kind: validMetadata(body, `${scope}.${name}`, version) ? "present" : "unavailable" };
-    if (response.status === 429) {
-      if (!body || typeof body !== "object" || !("status" in body) || body.status !== 429) return { kind: "unavailable" };
-      const rawRetry = response.headers.get("Retry-After") ?? "", retry = /^\d+$/.test(rawRetry) ? Number(rawRetry) : NaN;
-      return { kind: "rateLimited", retryAfter: Number.isSafeInteger(retry) && retry > 0 ? retry : null };
-    }
+    if (response.status === 429) return readRateLimit(response, body);
     return { kind: readDomainProblem(response, body) };
   } catch { return { kind: "unavailable" }; }
   finally { clearTimeout(deadline); }

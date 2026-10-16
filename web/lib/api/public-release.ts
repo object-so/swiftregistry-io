@@ -3,6 +3,8 @@ import type { components } from "./registry";
 
 type ReleaseMetadata = components["schemas"]["ReleaseMetadata"];
 export type PublicReleaseResult = { kind: "notFound" | "gone" | "unavailable" | "aborted" } | {
+  kind: "rateLimited"; retryAfter: number | null;
+} | {
   kind: "found";
   release: { id: string; version: string; publishedAt: string | null; checksum: string | null;
     archiveURL: string | null; manifest: string | null };
@@ -50,6 +52,13 @@ export function readDomainProblem(response: Response, body: unknown): "notFound"
   };
   if (problem.status !== response.status || !types[response.status] || problem.type !== types[response.status]) return "unavailable";
   return response.status === 410 ? "gone" : "notFound";
+}
+
+export function readRateLimit(response: Response, body: unknown): { kind: "unavailable" } | { kind: "rateLimited"; retryAfter: number | null } {
+  if (response.status !== 429 || response.headers.get("Content-Version") !== "1" || mediaType(response) !== "application/problem+json"
+    || !body || typeof body !== "object" || !("status" in body) || body.status !== 429) return { kind: "unavailable" };
+  const raw = response.headers.get("Retry-After") ?? "", retry = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return { kind: "rateLimited", retryAfter: Number.isSafeInteger(retry) && retry > 0 ? retry : null };
 }
 
 export function validMetadata(value: unknown, id: string, version: string): value is ReleaseMetadata {
@@ -107,6 +116,7 @@ export async function getPublicRelease(scope: string, name: string, version: str
     const params = { path: { scope, name, version } };
     const result = await client.GET("/{scope}/{name}/{version}", { params,
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
+    if (result.response.status === 429) return readRateLimit(result.response, result.error);
     if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) };
     if (result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json"
@@ -116,6 +126,7 @@ export async function getPublicRelease(scope: string, name: string, version: str
     const manifest = await client.GET("/{scope}/{name}/{version}/Package.swift", {
       params: { path: { scope: canonicalScope, name: canonicalName, version: data.version } }, parseAs: "text",
       headers: { Accept: "application/vnd.swift.registry.v1+swift" } });
+    if (manifest.response.status === 429) return readRateLimit(manifest.response, manifest.error);
     const missingManifest = manifest.response.status === 404 && readDomainProblem(manifest.response, manifest.error) === "notFound";
     if (!missingManifest && (manifest.response.status !== 200
         || manifest.response.headers.get("Content-Version") !== "1"
@@ -131,6 +142,8 @@ export async function getPublicRelease(scope: string, name: string, version: str
 }
 
 export type PublicReleaseListResult = { kind: "notFound" | "unavailable" | "aborted" } | {
+  kind: "rateLimited"; retryAfter: number | null;
+} | {
   kind: "found"; id: string; releases: { version: string; withdrawn: boolean }[];
 };
 
@@ -144,6 +157,7 @@ export async function getPublicReleaseList(scope: string, name: string, locale: 
     const { client } = request;
     const result = await client.GET("/{scope}/{name}", { params: { path: { scope, name } },
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
+    if (result.response.status === 429) return readRateLimit(result.response, result.error);
     if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) === "notFound" ? "notFound" : "unavailable" };
     if (result.response.headers.get("Content-Version") !== "1"
         || mediaType(result.response) !== "application/json" || !result.data
