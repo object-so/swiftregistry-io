@@ -1142,7 +1142,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description 공개 ID 없음 또는 잘못된 ID. */
+        /** @description 공개 ID 없음 또는 잘못된 ID. 본문의 status=404와 type=tag:swiftregistry.io,2026-10-16:registry-resource-not-found로 도메인 부재를 식별한다. 일반 라우터의 about:blank 404는 공개 장애 기록 부재를 증명하지 않는다. */
         PublicIncidentNotFound: {
             headers: {
                 "Cache-Control": components["headers"]["PublicIncidentCacheControl"];

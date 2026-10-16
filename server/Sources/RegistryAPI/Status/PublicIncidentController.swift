@@ -27,6 +27,7 @@ struct PublicIncidentController: RouteCollection {
 
     private func problem(_ status: HTTPResponseStatus, req: Request) -> Response {
         noStore(ProblemErrorMiddleware.makeResponse(RegistryProblem(
+            type: status == .notFound ? "tag:swiftregistry.io,2026-10-16:registry-resource-not-found" : "about:blank",
             title: status.reasonPhrase, status: Int(status.code), instance: req.url.path)))
     }
 

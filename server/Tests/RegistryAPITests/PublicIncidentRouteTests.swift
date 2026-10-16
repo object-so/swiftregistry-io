@@ -40,6 +40,8 @@ final class PublicIncidentRouteTests: XCTestCase {
                     XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
                     XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
                     XCTAssertFalse(res.body.string.contains("synthetic-private-resource-error"))
+                    let problem = try? JSONDecoder().decode(RegistryProblem.self, from: Data(buffer: res.body))
+                    XCTAssertEqual(problem?.type, "about:blank")
                 }
             }
             try await app.test(.GET, "healthz") { res async in XCTAssertEqual(res.status, .ok) }
@@ -54,7 +56,16 @@ final class PublicIncidentRouteTests: XCTestCase {
                     XCTAssertEqual(res.status, .notFound)
                     XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
                     XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                    XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
+                    let problem = try? JSONDecoder().decode(RegistryProblem.self, from: Data(buffer: res.body))
+                    XCTAssertEqual(problem?.type, "tag:swiftregistry.io,2026-10-16:registry-resource-not-found")
+                    XCTAssertEqual(problem?.status, 404)
                 }
+            }
+            try await app.test(.GET, "api/status/incidents/unknown/nested") { res async in
+                XCTAssertEqual(res.status, .notFound)
+                let problem = try? JSONDecoder().decode(RegistryProblem.self, from: Data(buffer: res.body))
+                XCTAssertEqual(problem?.type, "about:blank")
             }
         }
     }
