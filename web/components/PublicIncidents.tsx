@@ -61,34 +61,36 @@ function IncidentPanel({ locale, id }: { locale: Locale; id?: string }) {
   } else {
     const incident = state.value;
     content = <>
-      <div className="mt-3"><Badge status={severityStyle[incident.severity]}>{copy.severities[incident.severity]}</Badge></div>
-      <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-3">
+      <dl className="mt-2.5 flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-ink-3">
         <div><dt className="inline">{copy.started}: </dt><dd className="inline"><time dateTime={incident.startedAt} className="break-all font-mono text-ink-2">{incident.startedAt}</time></dd></div>
-        {incident.resolvedAt && <div><dt className="inline">{copy.resolved}: </dt><dd className="inline"><time dateTime={incident.resolvedAt} className="break-all font-mono text-ink-2">{incident.resolvedAt}</time></dd></div>}
+        {incident.resolvedAt && <div><dt className="inline">{copy.resolved}: </dt><dd className="inline"><time dateTime={incident.resolvedAt} className="break-all font-mono text-success">{incident.resolvedAt}</time></dd></div>}
       </dl>
       <ul className="mt-[18px] flex flex-wrap gap-2">
-        {incident.affected.map(component => <li key={component} className="rounded-lg border border-line-strong px-3 py-1 text-xs font-semibold text-ink-2">{copy.components[component]}</li>)}
+        {incident.affected.map(component => <li key={component} className="rounded-lg border border-line-strong px-[11px] py-1 text-xs font-semibold text-ink-2">{copy.components[component]}</li>)}
       </ul>
       <h2 className="mt-7 text-base font-bold text-ink">{copy.timeline}</h2>
       <ol className="mt-3.5">
         {[...incident.updates].reverse().map((update, index) => <li key={`${update.at}:${index}`} className="flex gap-3.5">
-          <div aria-hidden="true" className={`flex w-3 shrink-0 flex-col items-center ${updateStyle[update.status]}`}><span className="mt-1.5 size-2.5 rounded-full bg-current" />{index < incident.updates.length - 1 && <span className="min-h-5 w-px flex-1 bg-line" />}</div>
+          <div aria-hidden="true" className={`flex w-[11px] shrink-0 flex-col items-center ${updateStyle[update.status]}`}><span className="mt-[5px] size-[11px] shrink-0 rounded-full bg-current" /><span className="w-[2px] flex-1 bg-line" /></div>
           <div className="min-w-0 flex-1 pb-5"><div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <span className={`text-xs font-bold ${updateStyle[update.status]}`}>{update.status === "resolved" ? copy.resolved : copy.updates[update.status]}</span>
-            <time dateTime={update.at} className="break-all font-mono text-xs text-ink-3">{update.at}</time></div>
-            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-2">{update.text[locale]}</p>
+            <span className={`text-[12.5px] font-bold ${updateStyle[update.status]}`}>{update.status === "resolved" ? copy.resolved : copy.updates[update.status]}</span>
+            <time dateTime={update.at} className="break-all font-mono text-[11.5px] text-ink-3">{update.at}</time></div>
+            <p className="mt-[5px] whitespace-pre-wrap break-words text-[13.5px] leading-[1.6] text-ink-2">{update.text[locale]}</p>
           </div>
         </li>)}
       </ol>
-      {(incident.rootCause || incident.prevention) && <div className="mt-2 grid gap-3.5 sm:grid-cols-2">
-        {incident.rootCause && <section className="rounded-xl border border-line bg-elevated p-[18px]"><h2 className="text-sm font-bold text-ink-3">{copy.rootCause}</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-2">{incident.rootCause[locale]}</p></section>}
-        {incident.prevention && <section className="rounded-xl border border-line bg-elevated p-[18px]"><h2 className="text-sm font-bold text-ink-3">{copy.prevention}</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-2">{incident.prevention[locale]}</p></section>}
+      {(incident.rootCause || incident.prevention) && <div className="mt-2 grid gap-3.5 min-[680px]:grid-cols-2">
+        {incident.rootCause && <section className="rounded-xl border border-line bg-elevated p-[18px]"><h2 className="text-[13px] font-bold text-ink-3">{copy.rootCause}</h2><p className="mt-[7px] whitespace-pre-wrap break-words text-[13.5px] leading-[1.6] text-ink-2">{incident.rootCause[locale]}</p></section>}
+        {incident.prevention && <section className="rounded-xl border border-line bg-elevated p-[18px]"><h2 className="text-[13px] font-bold text-ink-3">{copy.prevention}</h2><p className="mt-[7px] whitespace-pre-wrap break-words text-[13.5px] leading-[1.6] text-ink-2">{incident.prevention[locale]}</p></section>}
       </div>}
     </>;
   }
   return id === undefined ? content : <main className="mx-auto max-w-[820px] px-6 pb-20 pt-10">
-    <Link href={`/${locale}/status`} className={`text-sm text-ink-3 hover:text-ink-2 ${focus}`}>← {t.status.title}</Link>
-    <h1 className="mt-3.5 break-words text-[26px] font-extrabold tracking-tight text-ink">{detail ? detail.title[locale] : t.status.pastIncidents}</h1>
+    <Link href={`/${locale}/status`} className={`text-[13px] text-ink-3 hover:text-ink-2 ${focus}`}>← {t.status.title}</Link>
+    <div className="mt-3.5 flex flex-wrap items-center gap-3">
+      <h1 className="min-w-0 break-words text-[26px] font-extrabold tracking-[-0.03em] text-ink">{detail ? detail.title[locale] : t.status.pastIncidents}</h1>
+      {detail && <span className={`rounded-[20px] px-3 py-1 text-[11.5px] font-bold ${detail.severity === "major-outage" ? "bg-error/15 text-error" : "bg-warning/15 text-warning"}`}>{copy.severities[detail.severity]}</span>}
+    </div>
     {content}
   </main>;
 }
