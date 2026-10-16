@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { Dictionary } from "@/lib/i18n";
+import { getDictionary, type Dictionary } from "@/lib/i18n";
 import { ApiError, createManagementClient } from "@/lib/api/client";
 import { Button } from "./Button";
 
@@ -30,6 +30,7 @@ export function RecoveryLink({ locale, kind, children }: {
 export function AccountRecovery({ locale, mode, labels: t }: { locale: string; mode: Mode; labels: Labels }) {
   const router = useRouter();
   const [availability, setAvailability] = useState<Availability>("loading");
+  const [capabilityAttempt, setCapabilityAttempt] = useState(0);
   const availabilityRef = useRef<Availability>("loading");
   const [fragment, setFragment] = useState<"none" | "ready" | "invalid">("none");
   const [email, setEmail] = useState<{ address: string; verified: boolean } | null>(null);
@@ -89,14 +90,14 @@ export function AccountRecovery({ locale, mode, labels: t }: { locale: string; m
       setAvailability(availabilityRef.current);
       if (!enabled) token.current = null;
       if (enabled && mode === "verify" && !token.current && !invalidFragment.current) void loadStatus();
-    }).catch(() => { if (active && mounted.current) { token.current = null; availabilityRef.current = "error"; setAvailability("error"); } });
+    }).catch(() => { if (active && mounted.current) { availabilityRef.current = "error"; setAvailability("error"); } });
     return () => {
       active = false;
       mounted.current = false;
       window.removeEventListener("hashchange", capture);
       queueMicrotask(() => { if (!mounted.current) token.current = null; });
     };
-  }, [locale, mode, loadStatus]);
+  }, [locale, mode, loadStatus, capabilityAttempt]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -151,7 +152,8 @@ export function AccountRecovery({ locale, mode, labels: t }: { locale: string; m
     <h1 className={`text-center font-extrabold tracking-tight text-ink ${mode === "verify" ? "text-2xl" : "text-[26px]"}`}>{title}</h1>
     <p className="mt-3 text-center text-sm leading-relaxed text-ink-2">{mode === "forgot" ? t.forgotBody : mode === "reset" ? t.resetBody : t.verifyBody}</p>
     {availability === "loading" ? <p role="status" className="mt-6 text-sm text-ink-2">{t.loading}</p>
-      : availability !== "ready" ? <p role="status" className="mt-6 text-sm text-ink-2">{availability === "error" ? t.serverError : t.unavailable}</p>
+      : availability !== "ready" ? <div className="mt-6"><p role="status" className="text-sm text-ink-2">{availability === "error" ? t.serverError : t.unavailable}</p>
+        {availability === "error" && <Button className="mt-4" onClick={() => setCapabilityAttempt((value) => value + 1)}>{getDictionary(locale).appError.retry}</Button>}</div>
         : confirmed ? <p role="status" className="mt-6 text-sm text-ink-2">{mode === "reset" ? t.resetDone : t.verificationDone}</p>
           : invalid ? <div className="mt-6"><p role="alert" className="text-sm text-error">{t.invalidLink}</p>
             {mode === "verify" ? <Button className="mt-4 w-full" disabled={pending} onClick={requestAnother}>{t.requestAnother}</Button>

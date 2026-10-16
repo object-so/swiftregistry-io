@@ -79,6 +79,23 @@ describe("account recovery", () => {
     expect(window.location.hash).toBe(""); expect(window.location.search).toBe("");
   });
 
+  it.each(["reset", "verify"] as const)("keeps %s fragment private through an explicit capability retry", async (mode) => {
+    const secret = "synthetic-capability-retry-secret";
+    get.mockRejectedValueOnce(new Error("synthetic-network-failure"));
+    renderFlow(mode, `/en/${mode === "reset" ? "reset-password" : "verify-email"}#token=${secret}`);
+    await screen.findByText(dict.auth.serverError);
+    expect(window.location.hash).toBe("");
+    expect(document.body.textContent).not.toContain(secret);
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: dict.appError.retry }));
+    if (mode === "reset") { await screen.findByLabelText(t.newPassword); password(); }
+    fireEvent.click(await screen.findByRole("button", { name: mode === "reset" ? t.resetSubmit : t.verifySubmit }));
+    await screen.findByText(mode === "reset" ? t.resetDone : t.verificationDone);
+    expect(post.mock.calls[0][1].body.token).toBe(secret);
+    expect(window.localStorage.length).toBe(0); expect(window.sessionStorage.length).toBe(0);
+    expect(document.cookie).not.toContain(secret);
+  });
+
   it("checks confirmation and clears password inputs before posting", async () => {
     renderFlow("reset", "/en/reset-password#token=synthetic-token-secret");
     await screen.findByLabelText(t.newPassword);
