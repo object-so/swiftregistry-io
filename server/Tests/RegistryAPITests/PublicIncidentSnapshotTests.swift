@@ -12,6 +12,11 @@ import RegistryCore
         #expect(feed.incidents.isEmpty)
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RUN_MISSING_INCIDENT_BUNDLE_TEST"] == "1"))
+    func absentEntireBundleIsUnavailable() {
+        #expect(PublicIncidentSnapshot.bundled == .unavailable)
+    }
+
     @Test func invalidOrMissingDataIsUnavailableRatherThanEmptyHistory() {
         #expect(PublicIncidentSnapshot(data: nil) == .unavailable)
         #expect(PublicIncidentSnapshot(data: Data("not JSON".utf8)) == .unavailable)
