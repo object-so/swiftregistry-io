@@ -1239,5 +1239,13 @@
       "xcodeSigningEntity": "Xcode Cloud 에서는 서명 주체 검사를 강제할 수 없습니다. 서명 검증 옵션을 끄세요.",
       "input": "입력이 유효하지 않습니다. 값을 확인하세요."
     }
+  },
+  "releaseDetail": {
+    "available": "사용 가능",
+    "withdrawn": "회수됨",
+    "withdrawnBody": "이 버전은 의존성 해석 대상에서 제외되었습니다.",
+    "manifest": "매니페스트",
+    "artifact": "아티팩트 다운로드 URL",
+    "rateLimited": "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
   }
 }

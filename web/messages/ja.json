@@ -1239,5 +1239,13 @@
       "xcodeSigningEntity": "Xcode Cloud では署名主体の検査を強制できません。署名検証オプションを無効にしてください。",
       "input": "入力が無効です。値を確認してください。"
     }
+  },
+  "releaseDetail": {
+    "available": "利用可能",
+    "withdrawn": "撤回済み",
+    "withdrawnBody": "このバージョンは依存関係の解決対象から除外されています。",
+    "manifest": "マニフェスト",
+    "artifact": "アーティファクトDL URL",
+    "rateLimited": "リクエストが多すぎます。しばらくしてから再試行してください。"
   }
 }

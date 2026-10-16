@@ -99,7 +99,7 @@ export default async function PackageDetailPage({
         </div>
       </section>
 
-      <section className="mt-10">
+      <section id="releases" className="mt-10">
         <h2 className="text-md font-bold tracking-snug text-ink">
           {t.package.releases}
         </h2>
