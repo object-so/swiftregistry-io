@@ -11,6 +11,7 @@ const APP_SEGMENTS = new Set([
   "billing",
   "login",
   "signup",
+  "onboarding",
 ]);
 
 const APP_BASE = (process.env.NEXT_PUBLIC_APP_BASE_URL ?? "").replace(/\/+$/, "");

@@ -1239,5 +1239,53 @@
       "xcodeSigningEntity": "Xcode Cloud では署名主体の検査を強制できません。署名検証オプションを無効にしてください。",
       "input": "入力が無効です。値を確認してください。"
     }
+  },
+  "onboarding": {
+    "onbWelcomeTitle": "まず何から始めますか?",
+    "onbWelcomeSub": "目標を選ぶと最適な設定へご案内します。後で変更できます。",
+    "onbSkip": "スキップしてダッシュボードへ",
+    "onbContinue": "続ける",
+    "onbBack": "戻る",
+    "scopeTitle": "最初のパッケージスコープを作成",
+    "scopeSub": "スコープはパッケージ識別子の名前空間です — 例: mycompany.design-system",
+    "scopeNameLabel": "スコープ名",
+    "scopePreviewLabel": "パッケージ ID プレビュー",
+    "orgTitle": "組織を作成",
+    "orgSub": "組織はスコープ・パッケージ・メンバーを束ねるコンテナです。",
+    "pubTitle": "最初のパッケージを公開",
+    "pubSub": "トークンを生成し、CLIから最初の非公開パッケージを公開します。",
+    "resume": "既存の組織で続ける",
+    "check": "パッケージ一覧を更新",
+    "registered": "この組織に登録済みのパッケージ",
+    "noPackages": "登録済みパッケージはありません。コマンド例は手順であり、公開成功の証明ではありません。",
+    "scopePending": "組織作成が成功した時点でスコープを取得します。この段階では予約しません。",
+    "importPending": "GitHub App インポートは準備中です。",
+    "goals": [
+      {
+        "id": "cache",
+        "title": "パブリックレジストリキャッシュを使う",
+        "description": "GitHub 障害でも止まらないビルド。"
+      },
+      {
+        "id": "private",
+        "title": "プライベートレジストリを作成",
+        "description": "内部モジュールを安全にホスト・配信。"
+      },
+      {
+        "id": "import",
+        "title": "GitHub からパッケージをインポート",
+        "description": "リポジトリを検出し移行 PR を作成。"
+      },
+      {
+        "id": "publish",
+        "title": "最初のパッケージを公開",
+        "description": "トークンを作成し一度に公開。"
+      },
+      {
+        "id": "ci",
+        "title": "CI を設定",
+        "description": "解決を加速し、トークンを安全に管理。"
+      }
+    ]
   }
 }
