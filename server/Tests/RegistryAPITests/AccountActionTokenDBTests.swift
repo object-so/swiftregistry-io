@@ -299,6 +299,66 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
     }
 
+    func testMailpitReceivesPersistedActionLinksThatHTTPConsumesOnlyOnce() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_MAILPIT_INTEGRATION_TESTS"] == "1",
+              let baseURL = ProcessInfo.processInfo.environment["MAILPIT_TEST_URL"] else {
+            throw XCTSkip("Isolated Mailpit integration is not enabled.")
+        }
+        struct Address: Content { let Address: String }
+        struct CapturedMessage: Content { let Text: String; let To: [Address] }
+        try await withDB { app in
+            let hasher = try TokenHasher(pepper: "mailpit-action-fixture-pepper"), passwords = BcryptPasswordHasher(cost: 4)
+            let user = User(email: "mailpit-action@example.test", name: "Fixture", passwordHash: try await passwords.hash("mailpit-before-password-fixture"))
+            try await user.create(on: app.db)
+            let id = try user.requireID(), email = user.email
+            try self.installRecoveryHTTP(app, hasher: hasher, passwords: passwords)
+            let sender = try MailpitSender(baseURL: baseURL, from: "registry@example.test", environment: .testing)
+            let delivery = AccountActionDelivery(actions: .init(database: app.db), tokens: hasher,
+                links: try AccountActionLinks(appOrigin: "https://app.example.test"), send: { message in
+                    // Synthetic test copy only; product mail copy and delivery admission remain unconfigured.
+                    try await sender.send(to: message.recipient, subject: "Synthetic account action fixture", text: message.link.absoluteString)
+                })
+            for purpose in AccountActionPurpose.allCases {
+                let session = hasher.generate()
+                try await Session(userID: id, tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+                try await delivery.deliver(userID: id, email: email, purpose: purpose, locale: "ja")
+                let received = try await app.client.get(URI(string: baseURL + "/api/v1/message/latest"))
+                XCTAssertEqual(received.status, .ok)
+                let message = try XCTUnwrap(try? received.content.decode(CapturedMessage.self))
+                XCTAssertTrue(message.To.contains { $0.Address == email })
+                let link = try XCTUnwrap(URL(string: message.Text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                XCTAssertTrue(link.host == "app.example.test")
+                XCTAssertNil(link.query)
+                XCTAssertTrue(link.path == (purpose == .passwordReset ? "/ja/reset-password" : "/ja/verify-email"))
+                let fragment = try XCTUnwrap(link.fragment)
+                XCTAssertTrue(fragment.hasPrefix("token="))
+                let plaintext = String(fragment.dropFirst("token=".count))
+                let before = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == hasher.hash(plaintext)).first()
+                XCTAssertNotNil(before)
+                XCTAssertNil(before?.consumedAt)
+                let path = purpose == .passwordReset ? "password-reset" : "email-verification"
+                for expected in [HTTPResponseStatus.noContent, .unprocessableEntity] {
+                    try await app.test(.POST, "api/auth/" + path + "/confirm", beforeRequest: { req in
+                        req.addCSRF(hasher: hasher)
+                        try req.content.encode(["token": plaintext, "newPassword": "mailpit-after-password-fixture"])
+                    }, afterResponse: { res async in
+                        XCTAssertEqual(res.status, expected)
+                        XCTAssertFalse(res.body.string.contains(plaintext))
+                    })
+                }
+                if purpose == .emailVerification {
+                    try await app.test(.GET, "api/auth/email-verification", headers: ["Cookie": "swr_session=" + session.plaintext]) { res async throws in
+                        let status = try res.content.decode(AccountEmailVerificationStatus.self)
+                        XCTAssertTrue(status.email == email)
+                        XCTAssertNotNil(status.verifiedAt)
+                    }
+                }
+            }
+            let consumed = try await AccountActionToken.query(on: app.db).filter(\.$consumedAt != nil).count()
+            XCTAssertEqual(consumed, 2)
+        }
+    }
+
     private struct SyntheticDeliveryFailure: Error, CustomStringConvertible {
         var description: String { "synthetic-secret-transport-error" }
     }
