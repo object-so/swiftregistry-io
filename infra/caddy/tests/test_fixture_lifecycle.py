@@ -20,22 +20,37 @@ class DockerFaults:
         self.created = []
         self.removed = []
         self.network_removed = False
+        self.running = set()
+        self.forced = []
 
     def __call__(self, args, **kwargs):
         cmd = args[1:]
         code, out = 0, ""
         if cmd[:2] == ["network", "rm"]:
             self.network_removed = True
+            if self.running:
+                code = 1
         elif cmd[0] == "rm":
-            self.removed.append(cmd[1])
+            cid = cmd[-1]
+            if cid in self.running and "--force" not in cmd:
+                code = 1
+            else:
+                self.removed.append(cid)
+                self.running.discard(cid)
+                if "--force" in cmd:
+                    self.forced.append(cid)
         elif cmd[0] == "logs":
             out = "fixture-ready api fixture-ready web serving initial configuration"
         elif cmd[0] == "stop":
             if self.cleanup_fails and cmd[-1] == self.created[-1]:
                 code = 1
+            else:
+                self.running.discard(cmd[-1])
         elif cmd[0] == "start":
             if self.start_fails:
                 code = 1
+            else:
+                self.running.add(cmd[-1])
         elif cmd[0] == "create" or (cmd[0] == "run" and "-d" in cmd):
             cid = str(len(self.created) + 1) * 64
             self.created.append(cid)
@@ -82,6 +97,8 @@ class FixtureLifecycleTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.execute(faults)
         self.assertCountEqual(faults.removed, faults.created)
+        self.assertIn(faults.created[-1], faults.forced)
+        self.assertFalse(faults.running)
         self.assertTrue(faults.network_removed)
         self.assertFalse(self.evidence.exists())
 

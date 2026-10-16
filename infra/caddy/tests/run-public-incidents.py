@@ -110,7 +110,7 @@ finally:
             (out / (cid[:12] + ".log")).write_text(r.stdout + r.stderr)
         except Exception as error:
             cleanup_errors.append("logs " + cid + ": " + type(error).__name__)
-        for command in [["stop", "--timeout", "5", cid], ["rm", cid]]:
+        for command in [["stop", "--timeout", "5", cid], ["rm", "--force", cid]]:
             try:
                 run(command)
             except Exception as error:
