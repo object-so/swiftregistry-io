@@ -2,7 +2,7 @@ import { createRegistryClient } from "./client";
 import type { components } from "./registry";
 
 type ReleaseMetadata = components["schemas"]["ReleaseMetadata"];
-export type PublicReleaseResult = { kind: "notFound" | "gone" | "unavailable" } | {
+export type PublicReleaseResult = { kind: "notFound" | "gone" | "unavailable" | "aborted" } | {
   kind: "found";
   release: { id: string; version: string; publishedAt: string | null; checksum: string | null;
     archiveURL: string | null; manifest: string | null };
@@ -76,7 +76,7 @@ function validMetadata(value: unknown, id: string, version: string): value is Re
   });
 }
 
-function publicClient(locale: string) {
+function publicClient(locale: string, callerSignal?: AbortSignal) {
   const raw = process.env.NEXT_PUBLIC_REGISTRY_BASE_URL;
   if (!raw || !/^https?:\/\/[^\s\u0000-\u001f\u007f/?#\\]+\/?$/i.test(raw)) throw new Error("Invalid registry origin");
   const base = new URL(raw);
@@ -84,18 +84,26 @@ function publicClient(locale: string) {
       || base.pathname !== "/" || (base.port && Number(base.port) < 1)
       || (process.env.NODE_ENV === "production" && base.protocol !== "https:")) throw new Error("Invalid registry origin");
   const client = createRegistryClient(locale);
-  const signal = AbortSignal.timeout(10_000);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const deadline = setTimeout(abort, 10_000);
+  callerSignal?.addEventListener("abort", abort, { once: true });
+  if (callerSignal?.aborted) abort();
   client.use({
-    onRequest({ request }) { return new Request(request, { cache: "no-store", redirect: "manual", credentials: "omit", signal }); },
+    onRequest({ request }) { return new Request(request, { cache: "no-store", redirect: "manual", credentials: "omit", signal: controller.signal }); },
     onResponse({ response }) { return boundedResponse(response); },
   });
-  return { base, client };
+  return { base, client, close() { clearTimeout(deadline); callerSignal?.removeEventListener("abort", abort); } };
 }
 
-export async function getPublicRelease(scope: string, name: string, version: string, locale: string): Promise<PublicReleaseResult> {
+export async function getPublicRelease(scope: string, name: string, version: string, locale: string, signal?: AbortSignal): Promise<PublicReleaseResult> {
+  if (signal?.aborted) return { kind: "aborted" };
   if (![scope, name, version].every(safeSegment) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
+  let close: (() => void) | undefined;
   try {
-    const { base, client } = publicClient(locale);
+    const request = publicClient(locale, signal);
+    close = request.close;
+    const { base, client } = request;
     const params = { path: { scope, name, version } };
     const result = await client.GET("/{scope}/{name}/{version}", { params,
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
@@ -118,17 +126,22 @@ export async function getPublicRelease(scope: string, name: string, version: str
       checksum: archive?.checksum ?? null, archiveURL: archive
         ? `${base.origin}/${[canonicalScope, canonicalName, data.version].map(encodeURIComponent).join("/")}.zip` : null,
       manifest: missingManifest ? null : manifest.data! } };
-  } catch { return { kind: "unavailable" }; }
+  } catch { return { kind: signal?.aborted ? "aborted" : "unavailable" }; }
+  finally { close?.(); }
 }
 
-export type PublicReleaseListResult = { kind: "notFound" | "unavailable" } | {
+export type PublicReleaseListResult = { kind: "notFound" | "unavailable" | "aborted" } | {
   kind: "found"; id: string; releases: { version: string; withdrawn: boolean }[];
 };
 
-export async function getPublicReleaseList(scope: string, name: string, locale: string): Promise<PublicReleaseListResult> {
+export async function getPublicReleaseList(scope: string, name: string, locale: string, signal?: AbortSignal): Promise<PublicReleaseListResult> {
+  if (signal?.aborted) return { kind: "aborted" };
   if (![scope, name].every(safeSegment) || !["ko", "en", "ja"].includes(locale)) return { kind: "notFound" };
+  let close: (() => void) | undefined;
   try {
-    const { client } = publicClient(locale);
+    const request = publicClient(locale, signal);
+    close = request.close;
+    const { client } = request;
     const result = await client.GET("/{scope}/{name}", { params: { path: { scope, name } },
       headers: { Accept: "application/vnd.swift.registry.v1+json" } });
     if (result.response.status !== 200) return { kind: readDomainProblem(result.response, result.error) === "notFound" ? "notFound" : "unavailable" };
@@ -146,5 +159,6 @@ export async function getPublicReleaseList(scope: string, name: string, locale: 
     const parts = canonicalID.split(".");
     if (parts.length !== 2 || !parts.every(safeSegment)) return { kind: "unavailable" };
     return { kind: "found", id: canonicalID, releases };
-  } catch { return { kind: "unavailable" }; }
+  } catch { return { kind: signal?.aborted ? "aborted" : "unavailable" }; }
+  finally { close?.(); }
 }

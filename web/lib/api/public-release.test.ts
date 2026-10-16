@@ -201,3 +201,45 @@ describe("public release problem provenance", () => {
     expect(await getPublicRelease("acme", "widgets", "1.2.0", "en")).toEqual({ kind: "unavailable" });
   });
 });
+
+describe("public release navigation cancellation", () => {
+  it("does not require the newer AbortSignal.any API", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    Object.defineProperty(AbortSignal, "any", { value: undefined, configurable: true });
+    try {
+      const caller = new AbortController();
+      expect((await getPublicRelease("acme", "widgets", "1.2.0", "en", caller.signal)).kind).toBe("found");
+    } finally {
+      if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+      else Reflect.deleteProperty(AbortSignal, "any");
+    }
+  });
+  it.each(["detail", "list"])("does not fetch an already cancelled %s request", async part => {
+    const caller = new AbortController(); caller.abort();
+    const result = part === "detail"
+      ? await getPublicRelease("acme", "widgets", "1.2.0", "en", caller.signal)
+      : await getPublicReleaseList("acme", "widgets", "en", caller.signal);
+    expect(result).toEqual({ kind: "aborted" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each(["detail", "list"])("aborts the in-flight %s request without retries", async part => {
+    const caller = new AbortController();
+    let observed: AbortSignal | undefined;
+    let release: () => void = () => {};
+    let started: () => void = () => {};
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    fetcher.mockImplementation((request: Request) => {
+      observed = request.signal; started();
+      return new Promise<Response>((_resolve, reject) => { release = () => reject(new DOMException("Cancelled", "AbortError")); });
+    });
+    const pending = part === "detail"
+      ? getPublicRelease("acme", "widgets", "1.2.0", "en", caller.signal)
+      : getPublicReleaseList("acme", "widgets", "en", caller.signal);
+    await ready; caller.abort();
+    let result;
+    try { expect(observed?.aborted).toBe(true); }
+    finally { release(); result = await pending; }
+    expect(result).toEqual({ kind: "aborted" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
