@@ -127,7 +127,12 @@ Cache-Control:no-store;429 also carries positive integral Retry-After seconds. H
 preserves the corresponding GET status/headers without a body. The dedicated public
 CORS policy exposes Content-Version/Retry-After on success and error and retains
 Vary:Origin. Define this for these paths, not as a version policy for all management
-routes or an assumption that RegistryRouting supplies the header. Missing/wrong
+routes or an assumption that RegistryRouting supplies the header. The incident detail
+controller's known404 explicitly uses the resource-not-found type defined above;
+the browser404 branch requires that type/status pair as well as version/media.
+A generic about:blank router404 stays unavailable even if it carries version1 and
+problem+json. This explicit controller identity does not retag other management
+errors; producer and consumer changes must land before activation. Missing/wrong
 markers or unexpected successful media types are unavailable, not empty history;
 malformed feeds503 and exhausted budgets429 keep their distinct explicit UI states.
 
@@ -364,3 +369,9 @@ must be implemented/tested before activation; this document does not fabricate
 machine provenance from about:blank or localized prose. Wire-size compatibility is
 an acceptance criterion, not a claim that a producer regression has been reproduced.
 Original audit caps and pending additional scope remain unchanged.
+
+A focused negative against frozen web6f5750b currently reproduces generic versioned
+router404 being accepted as incident absence. The typed incident404 requirement
+above records the needed producer/consumer correction, not a completed fix or a
+new audit PASS. Initial document membership404 and this browser error provenance
+are separate boundaries; previous document-status evidence does not close it.
