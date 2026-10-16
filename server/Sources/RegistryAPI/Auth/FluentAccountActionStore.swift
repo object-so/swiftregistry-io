@@ -44,6 +44,17 @@ struct FluentAccountActionStore: Sendable {
         }
     }
 
+    func invalidateIssuedToken(tokenHash: String) async throws {
+        guard Checksum.isSHA256Hex(tokenHash) else { throw AccountActionStoreError.invalidToken }
+        guard let candidate = try await AccountActionToken.query(on: database).filter(\.$tokenHash == tokenHash).first() else { return }
+        try await database.transaction { tx in
+            do { _ = try await Self.lockUser(candidate.$user.id, on: tx) }
+            catch AccountActionStoreError.invalidToken { return } // Deleted users have no remaining tokens (FK cascade).
+            try await AccountActionToken.query(on: tx).filter(\.$tokenHash == tokenHash).filter(\.$consumedAt == nil)
+                .set(\.$consumedAt, to: Date()).update()
+        }
+    }
+
     func resetPassword(tokenHash: String, password: String, passwordHasher: any PasswordHashing, clock: @escaping @Sendable () -> Date = { Date() }) async throws -> UUID {
         let now = clock()
         guard PasswordPolicy.isAcceptable(password) else { throw AccountActionStoreError.invalidPassword }

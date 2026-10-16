@@ -299,6 +299,151 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
     }
 
+    private struct SyntheticDeliveryFailure: Error, CustomStringConvertible {
+        var description: String { "synthetic-secret-transport-error" }
+    }
+
+    func testDeliverySendsOnlyAfterTokenAndRequiredAuditCommit() async throws {
+        try await withDB { app in
+            let user = User(email: "delivery@example.com", name: "Fixture")
+            try await user.create(on: app.db)
+            let id = try user.requireID(), email = user.email
+            let hasher = try TokenHasher(pepper: "delivery-fixture-pepper")
+            let store = FluentAccountActionStore(database: app.db)
+            let delivery = AccountActionDelivery(actions: store, tokens: hasher,
+                links: try AccountActionLinks(appOrigin: "https://app.example.com"), send: { message in
+                    XCTAssertEqual(message.recipient, email)
+                    XCTAssertEqual(message.locale, "ja")
+                    let fragment = try XCTUnwrap(message.link.fragment)
+                    XCTAssertTrue(fragment.hasPrefix("token="))
+                    let plaintext = String(fragment.dropFirst("token=".count))
+                    let row = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == hasher.hash(plaintext)).first()
+                    XCTAssertNotNil(row)
+                    XCTAssertNil(row?.consumedAt)
+                    XCTAssertEqual(row?.purpose, message.purpose)
+                    let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.account_action.issued").count()
+                    XCTAssertGreaterThan(audits, 0)
+                    let rows = try await (app.db as! any SQLDatabase).raw("SELECT row_to_json(t)::text AS payload FROM account_action_tokens t").all()
+                    for row in rows {
+                        let payload = try row.decode(column: "payload", as: String.self)
+                        XCTAssertFalse(payload.contains(plaintext))
+                        XCTAssertFalse(payload.contains(message.link.absoluteString))
+                    }
+                })
+            for purpose in AccountActionPurpose.allCases {
+                try await delivery.deliver(userID: id, email: email, purpose: purpose, locale: "ja")
+            }
+            let open = try await AccountActionToken.query(on: app.db).filter(\.$consumedAt == nil).count()
+            XCTAssertEqual(open, 2)
+        }
+    }
+
+    func testFailedDeliveryInvalidatesCommittedTokenAndSanitizesError() async throws {
+        try await withDB { app in
+            let user = User(email: "failed-delivery@example.com", name: "Fixture")
+            try await user.create(on: app.db)
+            let id = try user.requireID(), store = FluentAccountActionStore(database: app.db)
+            let delivery = AccountActionDelivery(actions: store, tokens: try TokenHasher(pepper: "failed-delivery-fixture-pepper"),
+                links: try AccountActionLinks(appOrigin: "https://app.example.com"), send: { _ in throw SyntheticDeliveryFailure() })
+            for purpose in AccountActionPurpose.allCases {
+                do {
+                    try await delivery.deliver(userID: id, email: user.email, purpose: purpose, locale: "en")
+                    XCTFail("Transport failure must be reported")
+                } catch {
+                    XCTAssertEqual(error as? AccountActionDeliveryError, .sendFailed)
+                    XCTAssertFalse(String(describing: error).contains("synthetic-secret-transport-error"))
+                }
+            }
+            let tokens = try await AccountActionToken.query(on: app.db).all()
+            XCTAssertEqual(tokens.count, 2)
+            XCTAssertTrue(tokens.allSatisfy { $0.consumedAt != nil })
+        }
+    }
+
+    func testDeliveryCleanupFailureIsReportedWithoutTransportOrDatabaseDetails() async throws {
+        try await withDB { app in
+            let user = User(email: "cleanup-failure@example.com", name: "Fixture")
+            try await user.create(on: app.db)
+            let id = try user.requireID()
+            let delivery = AccountActionDelivery(actions: .init(database: app.db),
+                tokens: try TokenHasher(pepper: "cleanup-failure-fixture-pepper"),
+                links: try AccountActionLinks(appOrigin: "https://app.example.com"), send: { _ in
+                    // Fixture-only fault: issuance is committed, but consuming any token now fails.
+                    try await (app.db as! any SQLDatabase).raw("ALTER TABLE account_action_tokens ADD CONSTRAINT fixture_reject_delivery_cleanup CHECK (consumed_at IS NULL)").run()
+                    throw SyntheticDeliveryFailure()
+                })
+            do {
+                try await delivery.deliver(userID: id, email: user.email, purpose: .passwordReset, locale: "en")
+                XCTFail("A failed cleanup must remain visible to the worker")
+            } catch {
+                XCTAssertEqual(error as? AccountActionDeliveryError, .cleanupFailed)
+                XCTAssertFalse(String(describing: error).contains("synthetic-secret-transport-error"))
+                XCTAssertFalse(String(describing: error).contains("fixture_reject_delivery_cleanup"))
+            }
+            let tokens = try await AccountActionToken.query(on: app.db).all()
+            XCTAssertEqual(tokens.count, 1)
+            XCTAssertNil(tokens.first?.consumedAt, "DB cleanup failure cannot be reported as token revocation")
+        }
+    }
+
+    func testLateDeliveryFailureDoesNotInvalidateTheNewIssueOrOtherPurpose() async throws {
+        for purpose in AccountActionPurpose.allCases {
+            try await withDB { app in
+                let user = User(email: "late-delivery@example.com", name: "Fixture")
+                try await user.create(on: app.db)
+                let id = try user.requireID(), email = user.email
+                let store = FluentAccountActionStore(database: app.db), hasher = try TokenHasher(pepper: "late-delivery-fixture-pepper")
+                let replacement = hasher.generate(), other = hasher.generate()
+                let otherPurpose: AccountActionPurpose = purpose == .passwordReset ? .emailVerification : .passwordReset
+                try await store.issue(userID: id, purpose: otherPurpose, tokenHash: other.hash, targetEmail: email)
+                let delivery = AccountActionDelivery(actions: store, tokens: hasher,
+                    links: try AccountActionLinks(appOrigin: "https://app.example.com"), send: { _ in
+                        try await store.issue(userID: id, purpose: purpose, tokenHash: replacement.hash, targetEmail: email)
+                        throw SyntheticDeliveryFailure()
+                    })
+                do {
+                    try await delivery.deliver(userID: id, email: email, purpose: purpose, locale: "ko")
+                    XCTFail("Late transport failure must be reported")
+                } catch { XCTAssertEqual(error as? AccountActionDeliveryError, .sendFailed) }
+                let current = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == replacement.hash).first()
+                let preserved = try await AccountActionToken.query(on: app.db).filter(\.$tokenHash == other.hash).first()
+                let tokens = try await AccountActionToken.query(on: app.db).all()
+                XCTAssertNotNil(current)
+                XCTAssertNil(current?.consumedAt)
+                XCTAssertNotNil(preserved)
+                XCTAssertNil(preserved?.consumedAt)
+                XCTAssertEqual(tokens.count, 3)
+                XCTAssertEqual(tokens.filter { $0.consumedAt != nil }.count, 1)
+            }
+        }
+    }
+
+    func testDeliveryNeverSendsIfLinkValidationOrRequiredIssuanceAuditFails() async throws {
+        try await withDB { app in
+            let user = User(email: "no-delivery@example.com", name: "Fixture")
+            try await user.create(on: app.db)
+            let id = try user.requireID(), hasher = try TokenHasher(pepper: "no-delivery-fixture-pepper")
+            let links = try AccountActionLinks(appOrigin: "https://app.example.com")
+            let invalid = AccountActionDelivery(actions: .init(database: app.db), tokens: hasher, links: links,
+                send: { _ in XCTFail("Invalid locale must not reach sender") })
+            do {
+                try await invalid.deliver(userID: id, email: user.email, purpose: .passwordReset, locale: "../en")
+                XCTFail("Invalid locale must fail before issuance")
+            } catch { XCTAssertEqual(error as? AccountActionDeliveryError, .invalidLocale) }
+            app.databases.middleware.use(RejectAccountActionAudit(), on: .psql)
+            let rejected = AccountActionDelivery(actions: .init(database: app.db), tokens: hasher, links: links,
+                send: { _ in XCTFail("Failed issuance must not reach sender") })
+            do {
+                try await rejected.deliver(userID: id, email: user.email, purpose: .passwordReset, locale: "en")
+                XCTFail("Required audit failure must abort issuance")
+            } catch { XCTAssertEqual(error as? AccountActionDeliveryError, .persistenceFailed) }
+            let tokens = try await AccountActionToken.query(on: app.db).count()
+            let audits = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(tokens, 0)
+            XCTAssertEqual(audits, 0)
+        }
+    }
+
     private final class RecoveryAdmissions: @unchecked Sendable {
         private let lock = NSLock()
         private var values: [AccountRecoveryAdmission] = []
