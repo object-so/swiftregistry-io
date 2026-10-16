@@ -8,6 +8,7 @@ import { getMyOrgs, getPackagesForOrgs } from "@/lib/api/orgs";
 import { MetricCard } from "@/components/MetricCard";
 import { Card } from "@/components/Card";
 import { Badge } from "@/components/Badge";
+import { RecoveryLink } from "@/components/AccountRecovery";
 
 export async function generateMetadata({
   params,
@@ -44,6 +45,8 @@ export default async function DashboardPage({
       <Link href={`/${locale}/onboarding`} className="mt-3 inline-block text-sm font-semibold text-accent-ink underline">
         {t.onboarding.onbWelcomeTitle} →
       </Link>
+
+      <div className="mt-3"><RecoveryLink locale={locale} kind="emailVerification">{t.recovery.verifyTitle}</RecoveryLink></div>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
         {mockMetrics.map((m) => (

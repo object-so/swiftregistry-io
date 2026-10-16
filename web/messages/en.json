@@ -1287,5 +1287,31 @@
         "description": "Accelerate resolution and manage tokens safely."
       }
     ]
+  },
+  "recovery": {
+    "forgotTitle": "Reset your password",
+    "forgotBody": "Request a reset link for your account email.",
+    "sendReset": "Send reset link",
+    "accepted": "Request accepted. If the account exists, check your inbox for instructions.",
+    "resetTitle": "Set a new password",
+    "resetBody": "Choose a strong password with at least 12 characters.",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm password",
+    "resetSubmit": "Update password",
+    "resetDone": "Your password was changed. Log in with your new password.",
+    "verifyTitle": "Verify your email",
+    "verifyBody": "Request a link for your current account email, or confirm a link you received.",
+    "verifySubmit": "Verify email",
+    "sendVerification": "Send verification email",
+    "verificationDone": "The email address associated with this link has been verified.",
+    "unavailable": "Email recovery and verification are being prepared. Please check again later.",
+    "invalidLink": "Open a valid email link again or request a new link.",
+    "invalidEmail": "Check the email address format.",
+    "invalidReset": "Check the email link and your new password.",
+    "mismatch": "The two passwords do not match.",
+    "loading": "Checking…",
+    "backLogin": "Back to log in",
+    "continue": "Go to dashboard",
+    "requestAnother": "Request a new verification link"
   }
 }

@@ -32,6 +32,7 @@ export default async function LoginPage({
         altHref: "signup",
         error: t.auth.error,
         serverError: t.auth.serverError,
+        forgotPassword: t.recovery.forgotTitle,
       }}
     />
   );

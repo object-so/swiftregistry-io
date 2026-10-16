@@ -102,4 +102,22 @@ describe("middleware — app 세그먼트 호스트 게이팅", () => {
       expect(res.status).toBe(404);
     },
   );
+  it.each(["forgot-password", "reset-password", "verify-email"])("recovery %s stays on the app host and fails closed without configuration", async (segment) => {
+    process.env.NEXT_PUBLIC_APP_BASE_URL = "https://app.swiftregistry.io";
+    delete process.env.ALLOW_SINGLE_HOST_DEV;
+    let middleware = await loadMiddleware();
+    for (const locale of ["ko", "en", "ja"]) {
+      const path = `/${locale}/${segment}`;
+      expect(middleware(makeRequest(path, "app.swiftregistry.io")).headers.get("location")).toBeNull();
+      for (const host of ["swiftregistry.io", "registry.swiftregistry.io"]) {
+        const response = middleware(makeRequest(path, host));
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe(`https://app.swiftregistry.io${path}`);
+      }
+    }
+    delete process.env.NEXT_PUBLIC_APP_BASE_URL;
+    middleware = await loadMiddleware();
+    expect(middleware(makeRequest(`/en/${segment}`, "example.com")).status).toBe(404);
+  });
+
 });
