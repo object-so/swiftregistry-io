@@ -112,6 +112,8 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 
 `--admin`, squash, rebase를 사용하지 않는다. 현재 goal의 control-plane PR도 같은 기술 게이트를 지킨다.
 main에 서버 측 보호가 있든 없든 이 검사를 생략하지 않는다.
+머지 전에 현재 head 브랜치를 base로 사용하는 열린 PR이 있는지 조회해 안전한 base로 옮긴다.
+저장소의 자동 head 삭제도 종속 PR을 닫을 수 있으므로 CLI 삭제 옵션 생략만으로 보호된다고 보지 않는다.
 
 ## CI — 조직 자체 러너만 사용
 
