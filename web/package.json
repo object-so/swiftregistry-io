@@ -36,7 +36,8 @@
     "openapi-typescript": "7",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.7.0",
-    "vitest": "4"
+    "vite": "8.1.6",
+    "vitest": "4.1.12"
   },
   "pnpm": {
     "overrides": {
