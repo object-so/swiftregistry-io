@@ -5,17 +5,37 @@
 
 ## 현재 실행 — 2026-10-27 KST
 
-spec D24~D26이 과거 러너·호스팅 예외·질문/승인 대기를 대체한다. 현재 순서는 아래 R27 정비 →
+spec D24~D27이 과거 러너·호스팅 예외·질문/승인 대기를 대체한다. 현재 순서는 아래 R27 정비 →
 보안 갱신 → F14 → F15 → W → F12 → Z다. 기존 완료 기록과 미해결 리뷰·수용 기준은 승계한다.
 사용자에게 질문하거나 12시간 대기하지 않고 에이전트가 판단·근거를 기록한 뒤 종료 보고한다.
 각 단계의 종료에는 이슈·PR·epic 정합, merged 검증 후 해당 로컬·원격 브랜치 삭제·추적 ref prune,
 보존 항목과 이유 기록을 포함한다. dirty·미푸시·다른 세션 진행 중 작업은 삭제하지 않는다.
 
 - [x] R27-0 실행 모델 gpt-6.1-sol/low 확인, goal 등록, 사용자 변경 기준선 보존
-- [ ] R27-1 지침·명세·계획·운영 티어 정합화, 자체 러너·무과금 저장소 정책과 회귀 테스트
-- [ ] R27-2 현재 head CI·독립 리뷰·머지·main push 검증, 실제 러너 배정과 자원 회수 확인
-- [ ] R27-3 기존 Actions 원격 캐시·아티팩트 삭제 및0 재조회, 이전 PR의 재생성 경로 정리
-- [ ] R27-4 새 Dependabot PR·현재 보안 경고 처리 후 기존 미완료 순서로 복귀
+- [x] R27-1 지침·명세·계획·운영 티어 정합화, 자체 러너·무과금 저장소 정책과 회귀 테스트
+- [x] R27-2 현재 head CI·독립 리뷰·머지·main push 검증, 실제 러너 배정과 자원 회수 확인
+- [x] R27-3 기존 Actions 원격 캐시·아티팩트 삭제 및0 재조회, 이전 PR의 재생성 경로 정리
+- [x] R27-4 새 Dependabot PR·현재 보안 경고 처리 후 기존 미완료 순서로 복귀
+
+R27-1~3 근거: #470은 full CI40388224151·현재 head 독립/공식 리뷰 후 병합됐다.
+최신 main470f705의 push CI40408372591도 성공했다(MCP22 실행, 무변경 서버·웹·Docker skip).
+이전 main24cf94b 실행은 취소됐으며 전체 성공으로 세지 않는다. #469에 실제 러너 배정,
+완료/취소 실행의 원격 소유 리소스0, Actions 캐시·아티팩트0 재조회와 브랜치 정리 증거를 기록했다.
+관리형 Dependabot40405790452도 sachiel/pr-ci에서 성공했다. 릴리스 job의 실제 태그 실행은
+정상 릴리스 경계에서 별도로 검증한다.
+
+R27-4 근거: #468·#465·#472·#467·#466·#476을 exact-head 코드/보안 리뷰와
+ci-success 후 merge commit으로 병합했고 실제 merge tree 일치를 확인했다. 웹 각 후보는
+단위204·E2E13, SDK 최종 후보는 MCP22(실패0·skip0)를 실행했다. 최종 main21d5254의
+push CI40421390144가 성공했다(MCP 실행, 무변경 서버·웹·Docker skip). 앞선 중간 main
+실행의 취소는 성공으로 세지 않는다. 보안 경고·Actions 캐시·아티팩트 재조회는 모두0이다.
+완료 PR5개와 취소된 중간/선택 갱신 실행의 X64 소유 builder·컨테이너·볼륨·이미지 태그도
+모두0이며, 완료 브랜치6개는 로컬·원격 부재와 main 포함을 확인했다. #471에 근거를 남긴다.
+
+뒤이어 생성된 선택적 일반 버전 갱신 #480·#481과 비범위 major #477·#478은 사유를
+적어 닫았다. 보안 경고를 dismiss하거나 업데이트 자동화를 끄지 않았다. 새 버전 추적을
+무한히 늘리지 않고 기존 F14 순서로 복귀한다. #121의 결과 필드 구현은 하위 #482로
+분리하고, 부모의 나머지 감사 수용 조건은 유지한다. 전체 F14·릴리스·배포·goal은 미완료다.
 
 
 ## 흐름
@@ -128,30 +148,27 @@ C-2b가 C-1b보다 앞에 있는 것은 실행된 순서의 기록입니다(둘 
 #    마운트하고, 홈 디렉터리·`~/.config/gh`·`~/.aws`·Docker 소켓·환경 변수의 토큰을 넘기지 않는다.
 #    잠금 파일이 `main`과 같은 브랜치(의존성이 이미 리뷰된 상태)에서는 직접 돌려도 된다.
 
-# 서버
-(cd server && swift build && swift test)
-# swiftformat은 문서화된 필수 도구가 아니다. 있으면 돌리고 없으면 건너뛴다 — 스타일의 게이트는 CI다
-# (CI가 고정 버전 0.62.1을 내려받아 검사한다).
-if command -v swiftformat >/dev/null; then swiftformat --lint server; else echo "swiftformat 없음 → CI에서 검사"; fi
+# 실행 검증 명령의 정본은 AGENTS.md §4다. 아래 명령도 같은 필수 검증을 수행한다.
+swift build --package-path server --build-tests
+swift test --package-path server
+swiftformat --lint server
+pnpm --dir web install --frozen-lockfile --ignore-scripts
+pnpm --dir web run lint
+pnpm --dir web run test
+pnpm --dir web run build
+pnpm --dir web run e2e:install
+pnpm --dir web run e2e
+# OpenAPI 계약을 바꾼 경우: 생성 타입 변경을 검토해 계약과 함께 커밋하고, 다시 생성해 drift0을 확인한다.
+pnpm --dir web run gen:api
+git diff --exit-code -- web/lib/api/
+pnpm --dir mcp install --frozen-lockfile --ignore-scripts
+pnpm --dir mcp run build
+pnpm --dir mcp run test
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
+# DB·S3·Redis 통합 검증은 해당 변경 시 별도 테스트 전용 환경/플래그로 켜고 실행 수를 확인한다.
 
-# 웹
-(cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm build && pnpm test && pnpm exec playwright install chromium && pnpm exec playwright test)
-
-# MCP — 패키지가 생긴 뒤(F11)에만 실행한다. 그 전에는 성공(종료 코드 0)으로 건너뛴다.
-if [ -f mcp/package.json ]; then (cd mcp && pnpm install --frozen-lockfile && pnpm build && pnpm test); fi
-
-# 워크플로·compose YAML (그 파일의 파서로). PyYAML이 필요하다: python3 -m pip install pyyaml
-python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" \
-  .github/workflows/ci.yml .github/workflows/release.yml docker-compose.prod.yml
-
-# 전송 직전 지표 (SINCE = 전송 시각 − 7일, UTC)
-gh api "repos/jaemyeong/swiftregistry-io/actions/runs?created=%3E%3D${SINCE}&per_page=1" --jq .total_count
-gh api repos/jaemyeong/swiftregistry-io/traffic/clones --jq '[.clones[].count] | add'
-
-# 전송 뒤
-gh repo view --json nameWithOwner --jq .nameWithOwner            # object-so/swiftregistry-io
-gh api repos/object-so/swiftregistry-io/actions/permissions/workflow  # read / false
-gh api repos/object-so/swiftregistry-io/actions/runners --jq '.runners | length'   # 0
+# 조직 러너 목록은 저장소 전용 러너 수0으로 추론하지 않는다.
+gh api --paginate orgs/object-so/actions/runners --jq '.runners[] | {name,status,labels:[.labels[].name]}'
 
 # CI가 어느 러너에서 돌았는가
 gh api repos/object-so/swiftregistry-io/actions/runs/<run>/jobs --jq '.jobs[] | "\(.name)\t\(.conclusion)\t\(.runner_name)"'
@@ -180,7 +197,7 @@ gh api --paginate --slurp 'repos/object-so/swiftregistry-io/dependabot/alerts?st
 - 의존성 버전이나 잠금 파일이 바뀐 브랜치(Dependabot PR 포함)의 install·lint·build·test를 자격 증명이 있는 작업
   장비에서 직접 실행하는 일. CI 결과로 검증하거나 자격 증명이 없는 일회용 컨테이너에서만 돌린다.
 - 프로덕션 볼륨 삭제, `docker compose down -v`, `docker builder prune`, 릴리스가 붙은 태그 삭제.
-- 가격·플랜 구성·법무 문구를 에이전트가 정하는 일.
+- 실제 사업자 정보·자격 증명·운영 실증을 추정하거나 만들어내는 일. 현재 goal의 판단은 D25를 따른다.
 - `intent/` 문서를 코드 PR이나 PR #327 브랜치에 섞어 커밋하는 일. `intent/`는 전용 PR로만 고친다:
   G-0(최초 추가), 설계 문서 PR(spec §9.3의 `design/<영역>.md`), 진행 표시 PR(묶음이 끝날 때 체크리스트와
   «실행 중 드러난 사실»만 갱신), Z-3(완료 표시). `.agent/`는 어디에도 커밋하지 않는다.
