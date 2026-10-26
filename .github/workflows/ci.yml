@@ -35,19 +35,8 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       mcp: ${{ steps.filter.outputs.mcp }}
     steps:
-      - name: 작업 디렉터리 소유권 복구
-        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
-        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
-        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
-        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
-        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
-        run: |
-          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
-          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
-          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
-            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
-            chown -R "$(id -u):$(id -g)" /w /t /r
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -84,7 +73,7 @@ jobs:
               - '.npmrc'
               - '.github/workflows/ci.yml'
       - name: Remove owned workspace
-        if: always()
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: bash scripts/ci-cleanup-workspace.sh
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
@@ -103,7 +92,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install PyYAML
@@ -141,7 +131,7 @@ jobs:
           files=( **/*.md )
           echo "마크다운 파일 ${#files[@]}개."
       - name: Remove owned workspace
-        if: always()
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: bash scripts/ci-cleanup-workspace.sh
 
   # Swift 서버 패키지와 DB/S3/Redis 통합 테스트. 원격 빌드 캐시는 사용하지 않는다.
@@ -208,7 +198,8 @@ jobs:
       S3_SECRET_ACCESS_KEY: minioadmin
       S3_BUCKET_ARTIFACTS: swiftregistry-artifacts
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: MinIO 준비 대기와 버킷 생성
@@ -302,7 +293,7 @@ jobs:
             exit 1
           fi
       - name: Remove owned workspace
-        if: always()
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: bash scripts/ci-cleanup-workspace.sh
 
   # web(Next.js). web/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
@@ -322,7 +313,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -365,7 +357,7 @@ jobs:
           pnpm --dir web run e2e:install
           pnpm --dir web run e2e
       - name: Remove owned workspace
-        if: always()
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: bash scripts/ci-cleanup-workspace.sh
 
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
@@ -383,7 +375,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install, lint, build, test
@@ -401,15 +394,18 @@ jobs:
           pnpm run build
           pnpm run test
       - name: Remove owned workspace
-        if: always()
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: bash scripts/ci-cleanup-workspace.sh
 
   # Dockerfile이 실제로 빌드되는지 검증(push 없음 — 이미지 배포는 별도 정책, §7). 지금까지 CI가
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
   docker-build:
+    permissions:
+      contents: read
+      actions: read
     env:
-      CI_BUILDER: swiftregistry-${{ github.run_id }}-${{ github.run_attempt }}
-      CI_IMAGE_SUFFIX: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_BUILDER: swiftregistry-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_IMAGE_SUFFIX: ci-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
     needs: changes
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64, pr-ci]
@@ -427,9 +423,14 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
             alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
             chown -R "$(id -u):$(id -g)" /w /t /r
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Reconcile interrupted CI builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-docker-resources.py stale
       - name: Create disposable build cache
         run: |
           docker buildx create --name "$CI_BUILDER" --driver docker-container \
@@ -448,18 +449,10 @@ jobs:
         # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
         run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t "swiftregistry-web:$CI_IMAGE_SUFFIX" .
       - name: Remove owned builder, cache, and images
-        if: always()
-        run: |
-          if docker buildx inspect "$CI_BUILDER" >/dev/null 2>&1; then
-            docker buildx rm --force "$CI_BUILDER"
-          fi
-          for image in "swiftregistry-server:$CI_IMAGE_SUFFIX" "swiftregistry-web:$CI_IMAGE_SUFFIX"; do
-            if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
-            if docker image inspect "$image" >/dev/null 2>&1; then exit 1; fi
-          done
-          if docker buildx inspect "$CI_BUILDER" >/dev/null 2>&1; then exit 1; fi
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/ci-docker-resources.py current
       - name: Remove owned workspace
-        if: always()
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: bash scripts/ci-cleanup-workspace.sh
 
   # branch protection의 유일한 필수 체크.
