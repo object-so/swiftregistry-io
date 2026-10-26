@@ -145,6 +145,9 @@ pnpm --dir web run test
 pnpm --dir web run build
 pnpm --dir web run e2e:install
 pnpm --dir web run e2e
+# OpenAPI 계약을 바꾼 경우: 생성 타입 변경을 검토해 계약과 함께 커밋하고, 다시 생성해 drift0을 확인한다.
+pnpm --dir web run gen:api
+git diff --exit-code -- web/lib/api/
 pnpm --dir mcp install --frozen-lockfile --ignore-scripts
 pnpm --dir mcp run build
 pnpm --dir mcp run test
