@@ -26,5 +26,11 @@
   "devDependencies": {
     "@types/node": "^20.19.43",
     "typescript": "^5.7.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "body-parser": "2.4.0",
+      "fast-uri": "3.1.9"
+    }
   }
 }
