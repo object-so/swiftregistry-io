@@ -14,8 +14,15 @@ def docker(*args):
 
 def inventory(repository_id):
     resources = {}
+    builders = []
+    # The formatted Name column also contains node names; JSON exposes builder objects.
+    for line in docker("buildx", "ls", "--format", "{{json .}}"):
+        builder = json.loads(line)
+        if not isinstance(builder, dict) or "Nodes" not in builder or not isinstance(builder.get("Name"), str):
+            raise ValueError("Unrecognized Buildx inventory")
+        builders.append(builder["Name"])
     patterns = [
-        ("builder", rf"swiftregistry-{repository_id}-(\d+)-(\d+)", docker("buildx", "ls", "--format", "{{.Name}}")),
+        ("builder", rf"swiftregistry-{repository_id}-(\d+)-(\d+)", builders),
         ("image", rf"swiftregistry-(?:server|web):ci-{repository_id}-(\d+)-(\d+)", docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}")),
     ]
     for kind, pattern, names in patterns:

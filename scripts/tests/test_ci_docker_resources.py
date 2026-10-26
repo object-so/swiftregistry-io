@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 
@@ -12,8 +13,16 @@ class CIResourceTests(unittest.TestCase):
     def test_inventory_excludes_other_repositories_and_production(self):
         original = MODULE.docker
         self.addCleanup(setattr, MODULE, "docker", original)
-        MODULE.docker = lambda *args: ["swiftregistry-42-7-1", "swiftregistry-43-7-1"] if args[0] == "buildx" else [
-            "swiftregistry-web:ci-42-7-1", "swiftregistry-web:prod", "swiftregistry-web:ci-43-7-1"]
+        def listed(*args):
+            if args[0] == "buildx":
+                if args[-1] == "{{json .}}":
+                    return [
+                        json.dumps({"Name": "swiftregistry-42-7-1", "Nodes": [{"Name": "swiftregistry-42-7-10"}]}),
+                        json.dumps({"Name": "swiftregistry-43-7-1", "Nodes": []}),
+                    ]
+                return ["swiftregistry-42-7-1", "swiftregistry-42-7-10", "swiftregistry-43-7-1"]
+            return ["swiftregistry-web:ci-42-7-1", "swiftregistry-web:prod", "swiftregistry-web:ci-43-7-1"]
+        MODULE.docker = listed
         self.assertEqual(MODULE.inventory("42"), {(7, 1): {("builder", "swiftregistry-42-7-1"), ("image", "swiftregistry-web:ci-42-7-1")}})
 
     def test_stale_cleanup_preserves_active_and_current_attempts(self):
