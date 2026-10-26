@@ -58,12 +58,22 @@ class CIPolicyTests(unittest.TestCase):
             env = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_WORKSPACE=str(workspace))
             command = ["bash", str(ROOT / "scripts/ci-cleanup-workspace.sh")]
             self.assertEqual(subprocess.run(command, env=env).returncode, 64)
-            (workspace / ".git").mkdir()
+            env["CI_CHECKOUT_OWNED"] = "true"
+            # python:slim has no Git; checkout falls back to a REST archive without .git.
             (workspace / "generated").write_text("temporary")
             (workspace / "link").symlink_to(sentinel)
             self.assertEqual(subprocess.run(command, env=env).returncode, 0)
             self.assertEqual(list(workspace.iterdir()), [])
             self.assertEqual(sentinel.read_text(), "keep")
+
+    def test_metadata_host_never_executes_repository_scripts(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["changes"]["steps"]
+        self.assertEqual(next(step for step in steps if step.get("id") == "checkout")["with"]["fetch-depth"], "0")
+        for step in steps:
+            self.assertNotIn("scripts/", step.get("run", ""))
+            if "uses" in step:
+                self.assertTrue(step["uses"].startswith(("actions/checkout@", "dorny/paths-filter@")))
 
     def test_repository_workflows_follow_policy(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))

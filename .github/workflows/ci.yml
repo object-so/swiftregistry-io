@@ -39,6 +39,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: filter
         with:
@@ -74,7 +75,12 @@ jobs:
               - '.github/workflows/ci.yml'
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: bash scripts/ci-cleanup-workspace.sh
+        # PR 소스는 데이터로만 읽는다. 릴리스 호스트에서 PR 내 스크립트를 실행하지 않는다.
+        run: |
+          workspace="${GITHUB_WORKSPACE:?}"
+          [[ "$workspace" == /* && "$workspace" != / && -d "$workspace" ]] || exit 64
+          find "$workspace" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          [[ -z "$(find "$workspace" -mindepth 1 -maxdepth 1 -print -quit)" ]]
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:
@@ -132,6 +138,8 @@ jobs:
           echo "마크다운 파일 ${#files[@]}개."
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
   # Swift 서버 패키지와 DB/S3/Redis 통합 테스트. 원격 빌드 캐시는 사용하지 않는다.
@@ -294,6 +302,8 @@ jobs:
           fi
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
   # web(Next.js). web/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
@@ -358,6 +368,8 @@ jobs:
           pnpm --dir web run e2e
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
   # mcp(TS MCP 서버). mcp/ 또는 ci.yml 변경 시 실행. package.json 이 아직 없으면 단계들을 skip.
@@ -395,6 +407,8 @@ jobs:
           pnpm run test
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
   # Dockerfile이 실제로 빌드되는지 검증(push 없음 — 이미지 배포는 별도 정책, §7). 지금까지 CI가
@@ -453,6 +467,8 @@ jobs:
         run: python3 scripts/ci-docker-resources.py current
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
   # branch protection의 유일한 필수 체크.

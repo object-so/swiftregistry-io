@@ -88,4 +88,6 @@ jobs:
           draft: false
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
