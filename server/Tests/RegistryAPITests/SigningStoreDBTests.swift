@@ -232,4 +232,40 @@ final class SigningStoreDBTests: XCTestCase {
             }
         }
     }
+    func testApprovalRequestSchemaRejectsInvalidOrInconsistentState() async throws {
+        try await withDB { app, org, _, owner, _ in
+            let chain = try SigningTestCertificates.chain()
+            let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+            let certificate = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature")).response
+            let sql = app.db as! any SQLDatabase
+            let requestID = UUID()
+            try await sql.raw("""
+                INSERT INTO signing_certificate_requests (id, certificate_id, status, created_at)
+                VALUES (\(bind: requestID), \(bind: certificate.id), 'pending', now())
+                """).run()
+            let pending = try await SigningCertificateRequest.find(requestID, on: app.db)
+            XCTAssertEqual(pending?.status, .pending)
+            XCTAssertNotNil(pending?.createdAt)
+            await XCTAssertThrowsErrorAsync(try await sql.raw("""
+                INSERT INTO signing_certificate_requests (id, certificate_id, status)
+                VALUES (\(bind: UUID()), \(bind: certificate.id), 'pending')
+                """).run()) { _ in }
+            await XCTAssertThrowsErrorAsync(try await sql.raw("""
+                INSERT INTO signing_certificate_requests (id, certificate_id, status)
+                VALUES (\(bind: UUID()), \(bind: UUID()), 'pending')
+                """).run()) { _ in }
+            for status in ["unknown", "approved", "rejected"] {
+                await XCTAssertThrowsErrorAsync(try await sql.raw("UPDATE signing_certificate_requests SET status = \(bind: status) WHERE id = \(bind: requestID)").run()) { _ in }
+            }
+            await XCTAssertThrowsErrorAsync(try await sql.raw("UPDATE signing_certificate_requests SET decided_at = now() WHERE id = \(bind: requestID)").run()) { _ in }
+            try await sql.raw("UPDATE signing_certificate_requests SET status = 'approved', decided_at = now() WHERE id = \(bind: requestID)").run()
+            struct State: Decodable { let status: String }
+            let row = try await sql.raw("SELECT status FROM signing_certificate_requests WHERE id = \(bind: requestID)").first(decoding: State.self)
+            XCTAssertEqual(row?.status, "approved")
+            let decided = try await SigningCertificateRequest.find(requestID, on: app.db)
+            XCTAssertEqual(decided?.status, .approved)
+            XCTAssertNotNil(decided?.decidedAt)
+        }
+    }
+
 }
