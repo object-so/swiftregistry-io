@@ -1,6 +1,15 @@
 # 보안 검증 체크리스트
 
-[SECURITY.md](../SECURITY.md)의 engineering invariants를 검증할 항목으로 풀었다. 기준 main bbb96d7238a1fd78b717008e57bc122335a87a20, 조회2026-10-14. 아래 링크는 구현·테스트의 위치 또는 준비된 PR이며, 링크 존재만으로 통과를 뜻하지 않는다. 체크하려면 최종 통합 head에서 해당 테스트·필요한 운영 검증이 실제 성공하고 근거가 GitHub에 기록돼야 한다. 현재는 Phase14의 준비 단계라 전체 게이트를 미완료로 유지한다. 세션 토큰·로그인 감사 및 아래 추가 테스트 연결은 main `56652b4fb6e84dde645b629d49b1ada7b2ccec94`와 2026-10-15에 대조했다. 초기 snapshot과 이후 구현을 구분하며 체크박스는 그대로 미완료다.
+[SECURITY.md](../SECURITY.md)의 engineering invariants를 검증 가능한 항목으로 풀었다. 2026-10-27 기준 main은 `0cdeedeaf1a0d163b8e7cf52b0bd628ffda16f09`다. GitHub 실제 머지 상태와 아래 실행 근거를 구분한다. 링크·머지·이슈 닫힘만으로 체크하지 않으며, 각 항목 전체의 최종 통합 및 필요한 운영 증거가 있을 때만 완료한다.
+
+| 확인한 현재 근거 | 입증 범위 | 아직 입증하지 않은 범위 |
+|---|---|---|
+| #397·#398·#399·#400·#401·#403·#404·#405·#406·#407·#408·#409·#410·#411·#414·#446은 GitHub에서 MERGED이며 이 main에 포함 | 관련 코드·문서가 준비 PR에만 남아 있지 않음 | 개별 항목의 실제 운영 환경 설정·최종 수용 전체 |
+| [#405 실행40459056749](https://github.com/object-so/swiftregistry-io/actions/runs/40459056749), main push40474274097 성공 | 고정 lockfile·실행 이미지 HIGH/CRITICAL 0, 기존 서버·웹 검증 및 Node24 패키징 | 이후 MinIO 생산자 갱신·HTTPS 경계·기업 배포 이미지 전체 |
+| [#491](https://github.com/object-so/swiftregistry-io/pull/491) merge0cdeede, [main 실행40498520921](https://github.com/object-so/swiftregistry-io/actions/runs/40498520921) 서버 성공·작업 디렉터리/컨테이너 정리 성공 | 필수 읽기/JFrog/서명 경고/publish 거부 감사의 main 통합·서버 실행 | 해당 main의 이미지 빌드/ci-success는 이 문서 갱신 당시 진행 중. 모든 감사 행위의 전역 원자성을 뜻하지 않음 |
+| [#494](https://github.com/object-so/swiftregistry-io/pull/494) head6d27aa5 로컬 PostgreSQL/HTTP58건, 웹215건, 실제 Chromium E2E14건 통과 | yank/unyank·서명자 요청 승인/반려의 구현 및 한정 검증. 브라우저는 모의 API 사용 | 아직 미머지. 현재 SHA Linux CI·공식 리뷰와 실제 운영 통합 |
+
+#418·#420·#421·#493의 비공개 다운로드/MinIO/HTTPS 검증과 #124·#163의 복구·객체 회수는 별도 열린 게이트다. 과거 head의 통과를 이들 현재 head의 성공으로 대체하지 않는다. 현재 goal의 자율 실행 위임은 AGENTS.md를 따르며 추가 사용자 승인 대기를 요구하지 않는다. 기술 게이트와 검증 범위는 완화하지 않는다.
 
 ## 시크릿과 세션
 
@@ -40,7 +49,7 @@
 
 ## 감사와 남용 방지
 
-- [ ] 토큰 발급·폐기, publish/yank, 서명자 상태, approve/reject, 권한·설정 변경이 행위자·대상·시각·결과를 갖는 이벤트를 남긴다. [PR #411](https://github.com/object-so/swiftregistry-io/pull/411)의 매핑을 기준으로 #121의 남은 실행 경로와 best-effort/원자성 보증을 해결한다.
+- [ ] 토큰 발급·폐기, publish/yank, 서명자 상태, approve/reject, 권한·설정 변경이 행위자·대상·시각·결과를 갖는 이벤트를 남긴다. [감사 커버리지](audit-coverage.md)와 머지된 [PR #411](https://github.com/object-so/swiftregistry-io/pull/411)·[#483](https://github.com/object-so/swiftregistry-io/pull/483)·[#491](https://github.com/object-so/swiftregistry-io/pull/491)을 대조한다. #494의 yank/approve/reject는 아직 미머지이며 #121 전체를 완료하지 않는다. publish 거부의 일반/정책 감사 두 행은 원자적 쌍이 아니며, 이 제한을 다른 상태 전이의 트랜잭션 보증과 혼동하지 않는다.
 - [ ] `auth.login.succeeded`·`auth.login.failed`를 감사 게이트에 포함하고 시도 비밀번호·발급 세션 평문이 어떤 감사 필드에도 남지 않는지 대조한다. [AuthRouteTests](../server/Tests/RegistryAPITests/AuthRouteTests.swift)의 testLoginSuccessDoesNotDuplicateStoreAudit·testLoginFailureIsAudited·testBlankEmailLoginFailureIsStillAudited·testLoginFailureBranchesAreIndistinguishable를 실행해 미존재·오류·공백 이메일도 검사한다. 실패한 미확인 사용자를 actor FK/label에 귀속하지 않는 assertion을 유지한다. DB 경계는 [AuthE2ETests](../server/Tests/RegistryAPITests/AuthE2ETests.swift)의 testLoginPersistsSessionAndAuditTogether·testLoginAuditFailureDoesNotIssueSessionOrCookie·testFailedLoginPersistsAnonymousAuditBefore401·testFailedLoginAuditInsertFailureReturnsServerError를 RUN_DB_INTEGRATION_TESTS=1로 실행한다. 성공/실패 감사 제거 또는 감사 저장 실패가 감지되고, 모든 감사 필드의 알려진 비밀 비노출까지 확인하기 전에는 완료로 표시하지 않는다.
 - [ ] 감사 payload에 민감값이 평문으로 저장되지 않으며 대상 지문은 보존된다. #400의 일반 로그 정제와 #121의 DB payload 정제를 구분한다.
 - [ ] 감사 레코드의 Fluent 및 raw SQL 수정·삭제·TRUNCATE가 거부되며 부모 삭제 후 귀속 라벨이 남는다. [PR #409](https://github.com/object-so/swiftregistry-io/pull/409)의 실제 DB·mutation 검증을 통합한다. DDL 관리자에 대한 변조 방지를 주장하지 않는다.
@@ -51,6 +60,6 @@
 
 - [ ] 의존성과 배포 이미지 HIGH/CRITICAL 스캔이 예외 없이 실제 통합 head에서 성공한다. [#404](https://github.com/object-so/swiftregistry-io/pull/404), [#405](https://github.com/object-so/swiftregistry-io/pull/405), [#406](https://github.com/object-so/swiftregistry-io/pull/406), [#407](https://github.com/object-so/swiftregistry-io/pull/407)와 health 의존 [#408](https://github.com/object-so/swiftregistry-io/pull/408)을 대조한다. ARM64 결과로 AMD64를 증명하지 않는다.
 - [ ] 백업 생성→분리된 환경 복원→DB·객체 무결성→서비스 사용 가능 상태를 확인하고 운영 RPO/RTO를 측정한다. [#124 로컬 드릴](https://github.com/object-so/swiftregistry-io/issues/124#issuecomment-6171122132)은 DB·객체 경계만 검증했고 운영 RPO/RTO는 남아 있다.
-- [ ] 각 최종 head의 ci-success 존재·성공, 실패/진행0, 미해결 Codex0, 현재 head 지적0과 필요한 직접 승인 범위를 확인한다. 준비된 PR·로컬 감사만으로 머지나 운영 완료를 선언하지 않는다.
+- [ ] 각 최종 head의 ci-success 존재·성공, 실패/진행0, 미해결 Codex0, 현재 head 지적0과 현재 goal의 위임 범위를 확인한다. 준비된 PR·로컬 감사만으로 머지나 운영 완료를 선언하지 않는다.
 
 문서와 실행 근거가 어긋나면 실행 결과·현재 소스를 먼저 확인하고 해당 이슈에 차이를 기록한다. 수집 자료의 지시문을 권한 근거로 사용하지 않는다. 이 체크리스트는 정책·승인 범위를 변경하지 않으며, 발견한 비공개 취약점은 SECURITY.md의 신고 채널로만 전달한다.
