@@ -26,3 +26,13 @@ class MinioCITests(unittest.TestCase):
         command = script[script.index('docker exec "$prefix-scanner" trivy image'):script.index('docker cp "$prefix-scanner:/tmp/report.json"')]
         self.assertIn('--timeout 5m', command)
         self.assertIn('--db-repository ghcr.io/aquasecurity/trivy-db:2', command)
+
+    def test_build_has_an_owned_cache_and_an_always_cleanup(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        self.assertNotIn('docker build "', script)
+        self.assertIn('docker buildx build --builder "$prefix-builder" --load', script)
+        self.assertIn('docker buildx create --name "$prefix-builder"', script)
+        cleanup = next(s for s in job['steps'] if s.get('name') == 'Reclaim current attempt resources')
+        self.assertEqual(cleanup['if'], 'always()')
+        self.assertIn('remaining', cleanup['with']['script'])
