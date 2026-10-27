@@ -1,28 +1,35 @@
 import Fluent
 import Foundation
+import SQLKit
 import RegistryCore
 
 /// ``TokenManaging``의 운영 구현. 요청 DB에 바인딩되며 모든 질의를 **발급자 조직으로 스코프**한다(교차 테넌트
 /// 격리). 평문은 절대 받지 않고(해시만), 폐기는 멱등이다.
 struct FluentTokenStore: TokenManaging {
     let database: any Database
+    let identity: PublishIdentity?
+    let clientIP: String?
+
+    init(database: any Database, identity: PublishIdentity?, clientIP: String? = nil) {
+        self.database = database
+        self.identity = identity
+        self.clientIP = clientIP
+    }
 
     func create(_ record: NewTokenRecord) async throws -> TokenSummary {
-        let token = try Token(
-            organizationID: record.organizationID,
-            name: record.name,
-            tokenHash: record.tokenHash,
-            scopes: record.scopes,
-            expiresAt: record.expiresAt
-        )
-        do {
-            try await token.create(on: database)
-        } catch {
-            // token_hash UNIQUE 위반(해시 충돌은 사실상 불가능) → 누설 없는 일반 충돌로 매핑.
-            if Self.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
-            throw error
+        guard let identity, identity.organizationID == record.organizationID else { throw TokenStoreError.organizationRequired }
+        return try await database.transaction { tx in
+            let token = try Token(organizationID: record.organizationID, name: record.name,
+                                  tokenHash: record.tokenHash, scopes: record.scopes, expiresAt: record.expiresAt)
+            do { try await token.create(on: tx) }
+            catch {
+                if Self.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
+                throw error
+            }
+            try await recordAudit(token, identity: identity, action: "token.issued",
+                                  detail: "scopes=\(token.scopes.map(\.rawValue).joined(separator: ","))", on: tx)
+            return try Self.summary(token)
         }
-        return try Self.summary(token)
     }
 
     func list(organizationID: UUID) async throws -> [TokenSummary] {
@@ -34,18 +41,39 @@ struct FluentTokenStore: TokenManaging {
     }
 
     func revoke(id: UUID, organizationID: UUID) async throws {
-        // 조직 스코프 조회 — 타 조직 id는 0행 → notFound(존재 oracle 없음).
-        guard let token = try await Token.query(on: database)
-            .filter(\.$id == id)
-            .filter(\.$organization.$id == organizationID)
-            .first()
-        else {
-            throw TokenStoreError.notFound
+        guard let identity, identity.organizationID == organizationID else { throw TokenStoreError.notFound }
+        try await database.transaction { tx in
+            guard let token = try await Self.lockedToken(id: id, organizationID: organizationID, on: tx)
+            else { throw TokenStoreError.notFound }
+            guard token.revokedAt == nil else { return }
+            token.revokedAt = Date()
+            try await token.update(on: tx)
+            try await recordAudit(token, identity: identity, action: "token.revoked", on: tx)
         }
-        // 멱등: 이미 폐기됐으면 그대로 성공(timestamp 보존).
-        guard token.revokedAt == nil else { return }
-        token.revokedAt = Date()
-        try await token.update(on: database)
+    }
+
+    /// Both revocation paths lock before reading the state, so a waiter observes the committed revocation.
+    static func lockedToken(id: UUID, organizationID: UUID, on db: any Database) async throws -> Token? {
+        guard db.inTransaction, let sql = db as? any SQLDatabase else { throw TokenStoreConfigurationError.transactionalSQLRequired }
+        try await sql.raw("""
+            SELECT id FROM tokens
+            WHERE id = \(bind: id) AND organization_id = \(bind: organizationID)
+            FOR UPDATE
+            """).run()
+        return try await Token.query(on: db)
+            .filter(\.$id == id).filter(\.$organization.$id == organizationID).first()
+    }
+
+    private func recordAudit(_ token: Token, identity: PublishIdentity, action: String,
+                             detail: String? = nil, on tx: any Database) async throws {
+        guard let orgID = identity.organizationID,
+              let org = try await Organization.find(orgID, on: tx) else { throw TokenStoreError.organizationRequired }
+        let label = identity.actorLabel.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            ?? identity.tokenID?.uuidString ?? "bearer-token"
+        try await FluentAuditLog(database: tx).persist(AuditRecord(
+            action: action, subject: try token.requireID().uuidString, detail: detail,
+            organizationID: orgID, organizationLabel: org.slug,
+            actorUserID: identity.userID, actorLabel: label, ip: clientIP))
     }
 
     private static func summary(_ token: Token) throws -> TokenSummary {
@@ -68,3 +96,5 @@ struct FluentTokenStore: TokenManaging {
         return text.contains("23505") || text.contains("duplicate key") || text.contains("unique constraint")
     }
 }
+
+enum TokenStoreConfigurationError: Error, Equatable { case transactionalSQLRequired }
