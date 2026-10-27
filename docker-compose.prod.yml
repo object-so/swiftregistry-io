@@ -598,6 +598,9 @@ services:
       # 값이 있으면 그 토큰만으로 인증 없이 발행이 가능해진다.
       PUBLISH_TOKEN: ""
       PUBLISH_MAX_ARCHIVE_BYTES: ${PUBLISH_MAX_ARCHIVE_BYTES:-}
+      REGISTRY_RATE_LIMIT_ANONYMOUS: ${REGISTRY_RATE_LIMIT_ANONYMOUS:-}
+      REGISTRY_RATE_LIMIT_AUTHENTICATED: ${REGISTRY_RATE_LIMIT_AUTHENTICATED:-}
+      REGISTRY_RATE_LIMIT_WINDOW_SECONDS: ${REGISTRY_RATE_LIMIT_WINDOW_SECONDS:-}
     secrets: *server-secrets
     depends_on:
       postgres:
@@ -679,7 +682,7 @@ services:
       # `has: [{ type: "host", value: APP_HOST }]` 로 게이팅돼 있고(#222 fail-open 방지),
       # 같은 컨테이너에서 `/api/auth/me` 는 Host 없으면 **404**, 있으면 프록시를 탄다(실기동 확인).
       # 헬스 경로가 나중에 rewrite 뒤로 옮겨져도 프로브가 계속 유효하도록 지금부터 맞춰둔다.
-      test: ["CMD-SHELL", "node -e \"require('http').get({host:'127.0.0.1',port:3000,path:'/api/healthz',headers:{Host:process.env.APP_HOST}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      test: ["CMD", "node", "-e", "require('http').get({host:'127.0.0.1',port:3000,path:'/api/healthz',headers:{Host:process.env.APP_HOST}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 20

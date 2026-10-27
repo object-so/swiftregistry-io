@@ -4,6 +4,7 @@ import RegistryCore
 /// 조직의 미러 프로필(``MirrorProfile``: git/registry upstream endpoint) 영속 계층 추상화(#74).
 /// ``OrgManaging``와 동형 — **인가는 스토어가 트랜잭션 내 권위적 DB 읽기로 강제**한다(세션 스냅샷 신뢰 안 함).
 /// 쓰기(생성/수정/삭제)는 **owner 전용**, 읽기(목록)는 **멤버**면 된다. 비인가/cross-tenant는 404로 흡수(oracle 방지).
+/// 설정 쓰기는 필수 감사 이벤트와 같은 트랜잭션으로 저장하며, 감사 실패 시 설정도 롤백한다.
 public protocol MirrorManaging: Sendable {
     /// **owner 전용**. org에 미러 프로필을 만든다. 같은 org 내 이름 중복 → `nameTaken`. URL 검증 실패 → `invalidUpstream`.
     func createMirror(org: UUID, caller: UUID, name: String, kind: MirrorKind, upstreamURL: String) async throws -> MirrorSummary

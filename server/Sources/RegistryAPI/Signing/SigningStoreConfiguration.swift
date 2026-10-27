@@ -12,5 +12,5 @@ extension Application {
 }
 
 func configureSigningStore(_ app: Application, validation: SigningValidation = .init()) {
-    app.signingStoreFactory = { FluentSigningStore(database: $0.db, validation: validation) }
+    app.signingStoreFactory = { FluentSigningStore(database: $0.db, validation: validation, clientIP: AuthGuard.clientIP($0)) }
 }

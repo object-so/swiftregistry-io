@@ -151,13 +151,27 @@ swiftregistry mirror check --deny-public-host        # no-GitHub validation (exi
   가지거나 레거시 `admin` 토큰이어야 합니다.
 
 ```bash
-# 가입 → 로그인(쿠키 저장) → 현재 사용자
-curl -sX POST localhost:8080/api/auth/signup -H 'content-type: application/json' \
+# 로컬 예제(curl·jq 필요). 쿠키는 저장소 밖 임시 디렉터리에 저장합니다.
+set -eu
+umask 077
+WORK="$(mktemp -d)"
+CSRF_TOKEN="$(curl -fsS localhost:8080/api/auth/csrf -c "$WORK/cookies.txt" | jq -er '.token')"
+curl -fsS -X POST localhost:8080/api/auth/signup -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" \
+  -H "x-csrf-token: $CSRF_TOKEN" -H 'content-type: application/json' \
   -d '{"email":"me@example.com","password":"a-strong-password-123"}'
-curl -sX POST localhost:8080/api/auth/login -c jar.txt -H 'content-type: application/json' \
+curl -fsS -X POST localhost:8080/api/auth/login -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" \
+  -H "x-csrf-token: $CSRF_TOKEN" -H 'content-type: application/json' \
   -d '{"email":"me@example.com","password":"a-strong-password-123"}'
-curl -s localhost:8080/api/auth/me -b jar.txt
+# 로그인 시 CSRF도 회전하므로 이후 세션 POST에는 새 값을 사용합니다.
+CSRF_TOKEN="$(curl -fsS localhost:8080/api/auth/csrf -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" | jq -er '.token')"
+curl -fsS localhost:8080/api/auth/me -b "$WORK/cookies.txt"
+```
 
+가입·로그인을 포함한 세션 기반 POST에는 CSRF 쿠키와 같은 `x-csrf-token` 헤더가 필요합니다.
+로그인하면 토큰이 회전하므로 이후 조직 생성·토큰 발급·로그아웃 전에는 위처럼 다시 받습니다.
+Bearer 인증 요청에는 이 CSRF 쿠키·헤더가 필요하지 않습니다.
+
+```bash
 # API 토큰 발급 — 발급 토큰은 org:admin(토큰 관리) + 발급 대상 package 스코프를 모두 가져야 한다
 # (레거시 `admin` 토큰이 둘 다 포함). 평문은 1회만 → 발행에 사용.
 curl -sX POST localhost:8080/api/tokens -H "authorization: Bearer $SWR_ADMIN_TOKEN" \

@@ -8,7 +8,9 @@ import Foundation
 /// **계약**: ``generate()``가 반환하는 평문은 호출부가 **발급 응답에 1회만** 노출하고 어디에도 저장하지 않는다.
 /// 저장은 해시(`token_hash`)만 한다. 검증은 제시된 평문을 ``hash(_:)``해 저장 해시와 ``constantTimeEquals(_:_:)``로
 /// 비교한다(타이밍 누출 방지).
-public struct TokenHasher: Sendable {
+public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String { "TokenHasher([REDACTED])" }
+    public var debugDescription: String { description }
     /// 토큰 평문 접두사(식별·실수 노출 시 스캐너가 잡기 쉽도록). 예: `swr_AbC...`.
     public static let plaintextPrefix = "swr_"
 
@@ -31,6 +33,22 @@ public struct TokenHasher: Sendable {
     /// `SHA-256(plaintext + pepper)`의 소문자 hex(64자). `Token.tokenHash` CHECK 정규식 `^[0-9a-f]{64}$`와 호환.
     public func hash(_ plaintext: String) -> String {
         SHA256.hash(data: Data((plaintext + pepper).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Domain-separated, session-bound signed double-submit token.
+    public func csrfToken(sessionToken: String, nonce: String) -> String {
+        let message = "swiftregistry.csrf.v1:\(sessionToken.utf8.count):\(sessionToken):\(nonce)"
+        let tag = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: SymmetricKey(data: Data(pepper.utf8)))
+            .map { String(format: "%02x", $0) }.joined()
+        return nonce + "." + tag
+    }
+
+    public func verifiesCSRFToken(_ token: String, sessionToken: String) -> Bool {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, (32...64).contains(parts[0].utf8.count),
+              parts[0].utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 })
+        else { return false }
+        return Self.constantTimeEquals(token, csrfToken(sessionToken: sessionToken, nonce: String(parts[0])))
     }
 
     /// 상수시간 바이트 비교(내용 비노출, **길이만** 노출 — 표준 crypto 라이브러리와 동일, hex 길이는 항상 64).

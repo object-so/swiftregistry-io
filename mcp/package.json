@@ -1,6 +1,6 @@
 {
   "name": "@swiftregistry/mcp",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "description": "Model Context Protocol server for Swift Registry",
   "type": "module",
@@ -20,11 +20,17 @@
     "test": "tsc -p tsconfig.json && node --test dist/test/*.test.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ajv": "^8.20.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
     "typescript": "^5.7.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "body-parser": "2.4.0",
+      "fast-uri": "3.1.9"
+    }
   }
 }

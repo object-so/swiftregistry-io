@@ -7,7 +7,7 @@ import RegistryCore
 /// Vapor 애플리케이션을 구성한다: HTTP 바인딩, PostgreSQL/Redis 등록, 마이그레이션 등록, 라우트 등록.
 /// 데이터베이스 연결은 지연된다(마이그레이션 실행 또는 첫 쿼리 시점). 따라서 configure 자체는
 /// 인프라가 떠 있지 않아도 성공하며, /healthz 같은 무의존 라우트는 DB 없이도 동작한다.
-public func configure(_ app: Application) async throws {
+public func configure(_ app: Application, servingHTTP: Bool = true) async throws {
     // HTTP 서버 바인딩(컨테이너에서 0.0.0.0 노출 가능). 기본 127.0.0.1:8080.
     app.http.server.configuration.hostname = Environment.get("HTTP_HOST") ?? "127.0.0.1"
     if let port = Environment.get("HTTP_PORT").flatMap(Int.init) {
@@ -97,9 +97,12 @@ public func configure(_ app: Application) async throws {
     configureJFrogStore(app)
     configureSigningStore(app)
 
-    // 오류 렌더러(최외곽): 라우터 미스(404/405)를 포함한 모든 오류를 application/problem+json으로.
-    RegistryRouting.installProblemRenderer(app)
-
-    // 라우트.
-    try routes(app)
+    // migrate/seed는 HTTP 요청을 받지 않으므로 라우트·CORS·요청 제한 의존성이 필요 없다.
+    if servingHTTP {
+        RegistryRouting.installProblemRenderer(app)
+        app.middleware.use(DashboardCORSMiddleware(origins: try DashboardCORSMiddleware.origins(
+            Environment.get("DASHBOARD_ALLOWED_ORIGINS"), production: app.environment == .production)), at: .beginning)
+        try configureRegistryRateLimiting(app)
+        try routes(app)
+    }
 }

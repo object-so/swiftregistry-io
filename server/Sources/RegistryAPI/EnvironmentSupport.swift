@@ -37,7 +37,7 @@ public struct SecretFileError: Error, CustomStringConvertible {
     public let path: String
     public let reason: String
     public var description: String {
-        "\(variable)_FILE=\(path) 를 읽을 수 없습니다(\(reason)). "
+        "\(variable)_FILE을 읽을 수 없거나 파일 내용이 올바르지 않습니다. "
             + "환경변수 \(variable) 로 조용히 폴백하지 않습니다 — 의도하지 않은 값으로 기동하는 것을 막기 위해서입니다."
     }
 }
