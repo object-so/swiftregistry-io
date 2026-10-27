@@ -56,5 +56,7 @@ COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
 USER 65532:65532
+# Fail the image build if standalone tracing or native runtime libraries break Sharp.
+RUN ["/usr/local/bin/node", "-e", "if(process.getuid()!==65532)throw Error('runtime must be nonroot');const sharp=require('node:module').createRequire(require.resolve('next'))('sharp');sharp({create:{width:1,height:1,channels:4,background:'#000000'}}).resize(2,2).png().toBuffer({resolveWithObject:true}).then(({data,info})=>{if(info.width!==2||info.height!==2||info.format!=='png'||data.length===0)throw Error('native Sharp output invalid');console.log('runtime-native-sharp-ok',process.version,process.getuid())}).catch(error=>{console.error(error);process.exit(1)})"]
 EXPOSE 3000
 CMD ["node", "server.js"]
