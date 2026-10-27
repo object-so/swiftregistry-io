@@ -12,7 +12,7 @@ func verify(_ original: [String: Any], _ resolved: [String: Any]) throws {
     var seen = Set<String>()
     for pin in targetPins {
         guard let identity = pin["identity"] as? String, seen.insert(identity).inserted,
-              let expected = source[identity], expected.isEqual(to: pin) else { throw reject() }
+              let expected = source[identity], expected.isEqual(pin as NSDictionary) else { throw reject() }
     }
     var before = original
     var after = resolved
@@ -20,7 +20,7 @@ func verify(_ original: [String: Any], _ resolved: [String: Any]) throws {
         before.removeValue(forKey: key)
         after.removeValue(forKey: key)
     }
-    guard NSDictionary(dictionary: before).isEqual(to: after) else { throw reject() }
+    guard NSDictionary(dictionary: before).isEqual(NSDictionary(dictionary: after)) else { throw reject() }
 }
 
 do {
