@@ -10,6 +10,29 @@ SPEC.loader.exec_module(MODULE)
 
 
 class CIResourceTests(unittest.TestCase):
+    def test_scan_and_runtime_containers_are_in_owned_inventory(self):
+        original = MODULE.docker
+        self.addCleanup(setattr, MODULE, "docker", original)
+        def listed(*args):
+            if args[0] == "ps":
+                return ["swiftregistry-42-7-1-scan-locks", "swiftregistry-42-7-1-runtime-web",
+                        "swiftregistry-43-7-1-runtime-web", "production-web"]
+            return []
+        MODULE.docker = listed
+        self.assertEqual(MODULE.inventory("42"), {(7, 1): {
+            ("container", "swiftregistry-42-7-1-scan-locks"),
+            ("container", "swiftregistry-42-7-1-runtime-web"),
+        }})
+
+    def test_current_container_reclamation_is_verified(self):
+        state = {(2, 1): {("container", "owned")}}
+        def remove(*args):
+            self.assertEqual(args, ("container", "rm", "--force", "owned"))
+            state.clear()
+        MODULE.reclaim("current", "42", (2, 1), lambda _: state.copy(),
+                       lambda *args: self.fail("No API needed for current cleanup"), remove)
+        self.assertFalse(state)
+
     def test_inventory_excludes_other_repositories_and_production(self):
         original = MODULE.docker
         self.addCleanup(setattr, MODULE, "docker", original)
