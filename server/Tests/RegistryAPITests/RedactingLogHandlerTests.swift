@@ -5,14 +5,14 @@ import VaporTesting
 import RegistryCore
 @testable import RegistryAPI
 
-private final class LogCapture: @unchecked Sendable {
+final class LogCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [LogEvent] = []
     func append(_ event: LogEvent) { lock.lock(); defer { lock.unlock() }; entries.append(event) }
     var events: [LogEvent] { lock.lock(); defer { lock.unlock() }; return entries }
 }
 
-private struct CaptureLogHandler: LogHandler {
+struct CaptureLogHandler: LogHandler {
     let capture: LogCapture
     var metadata: Logger.Metadata = [:]
     var logLevel: Logger.Level = .trace

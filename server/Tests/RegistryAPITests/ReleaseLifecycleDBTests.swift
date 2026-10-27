@@ -319,4 +319,35 @@ final class ReleaseLifecycleDBTests: XCTestCase {
         }
     }
 
+
+    func testYankHTTPLogsResponsesAndCompleteAuditRowsDoNotDiscloseSecrets() async throws {
+        try await withDB { app, org, _, owner, _ in
+            let probe = AuditHTTPSecretProbe(); probe.install(app)
+            let ownerRow = try await User.find(owner, on: app.db)
+            let actor = try XCTUnwrap(ownerRow); actor.email = AuditHTTPSecretProbe.markedEmail
+            try await actor.update(on: app.db)
+            try self.installHTTP(app, caller: owner)
+            let path = "api/orgs/\(org)/packages/lifecycle/lib/releases/1.0.0"
+            for yanked in [true, false] {
+                try await app.test(.PATCH, path + AuditHTTPSecretProbe.query, beforeRequest: { req in
+                    AuditHTTPSecretProbe.session(&req); try req.content.encode(["isYanked": yanked])
+                }, afterResponse: { res async throws in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .ok)
+                    XCTAssertEqual(try res.content.decode(ReleaseLifecycleState.self).isYanked, yanked)
+                })
+                try await app.test(.GET, path + AuditHTTPSecretProbe.query, beforeRequest: AuditHTTPSecretProbe.session, afterResponse: { res async in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .ok)
+                })
+            }
+            try await app.test(.PATCH, path + AuditHTTPSecretProbe.query, beforeRequest: { req in
+                req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+                try req.content.encode(["isYanked": true])
+            }, afterResponse: { res async in
+                probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .forbidden)
+            })
+            let audits = try await probe.verify(on: app.db, requestCount: 5, auditCount: 2)
+            XCTAssertTrue(audits.contains(owner.uuidString.lowercased()))
+            XCTAssertTrue(audits.contains("package.release.yanked")); XCTAssertTrue(audits.contains("package.release.unyanked"))
+        }
+    }
 }
