@@ -12,7 +12,7 @@
 # 이 스크립트는 `env -i`로 환경을 비운 뒤 프로덕션 파일만 로드해 그 경로를 원천 차단한다.
 #
 # 사용 (환경 파일이 ~/.config/swiftregistry/prod.env 인 권장 구성 — **sudo 없이**):
-#   ./scripts/deploy-prod.sh deploy v0.13.0  # CI 확인·기동·스모크·복구를 같은 잠금에서 수행
+#   /path/to/controller/deploy deploy v0.13.0  # 설치된 controller에서 같은 잠금으로 배포
 #   ./scripts/deploy-prod.sh up          # 빌드 + 기동 + Caddy 리로드
 #   ./scripts/deploy-prod.sh up --no-build
 #   ./scripts/deploy-prod.sh smoke       # 환경 파일의 호스트명으로 스모크 테스트
@@ -110,7 +110,8 @@ else
 	PROD_ENV_FILE=/etc/swiftregistry/prod.env
 fi
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONTROLLER_SCRIPTS="$(cd "$(dirname "$0")" && pwd -P)"
+REPO_ROOT="${DEPLOY_REPO_ROOT:-$(cd "$CONTROLLER_SCRIPTS/.." && pwd -P)}"
 
 # 🔴 **상대 경로를 즉시 절대 경로로 고정한다.** 아래 존재·권한·소유자 검사는 **호출자의 현재
 # 디렉터리** 기준으로 풀리는데, `run_compose` 는 `REPO_ROOT` 로 이동한 뒤 같은 문자열을
@@ -475,7 +476,7 @@ deploy_finish() {
 					done
 					if deploy_lock_matches && run_compose up -d --wait --build \
 						&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
-						&& deploy_lock_matches && "$REPO_ROOT/scripts/deploy-prod.sh" smoke \
+						&& deploy_lock_matches && "$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke \
 						&& deploy_lock_matches && write_deployed_paths "$_deploy_previous_paths"; then
 						log "이전 배포 복구 스모크 통과"
 					else
@@ -505,6 +506,8 @@ case "$cmd" in
 		# 재사용한다 — pull 후 배포했는데 **성공 로그를 내면서 이전 릴리스를 계속 서빙**하는,
 		# 가장 알아채기 어려운 종류의 실패다. 명시적으로 건너뛰려면 `--no-build` 를 준다.
 		if [ "$cmd" = deploy ]; then
+			[ -n "${DEPLOY_REPO_ROOT:-}" ] || die "정규 배포는 checkout 밖에 설치한 controller launcher로 실행해야 한다"
+			case "$CONTROLLER_SCRIPTS/" in "$_repo_real/"*) die "배포 controller가 checkout 안에 있다" ;; esac
 			[ "$#" = 1 ] || die "사용법: $0 deploy <origin/main|tag>"
 			_deploy_target="$1"
 			shift
@@ -785,7 +788,7 @@ case "$cmd" in
 		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
 		if [ "$cmd" = deploy ]; then
 			deploy_lock_held
-			"$REPO_ROOT/scripts/deploy-prod.sh" smoke || die "스모크 실패"
+			"$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke || die "스모크 실패"
 			deploy_lock_held
 			_deploy_tmp="$(mktemp "$SECRETS_DIR/.deployment.XXXXXX")" || die "배포 기록 임시 파일을 만들 수 없다"
 			chmod 0600 "$_deploy_tmp"
@@ -828,7 +831,7 @@ case "$cmd" in
 		# 실행할 명령으로 오인하고(`env: can't execute 'x.net'`) 나머지 변수는 스크립트에
 		# 아예 전달되지 않는다. 이 스크립트가 env 파일을 `source` 하지 않는 이유와 정확히
 		# 같은 함정이므로, 키별로 값을 그대로 떼어내 배열로 넘긴다.
-		[ -x "$REPO_ROOT/scripts/smoke-prod.sh" ] || die "scripts/smoke-prod.sh 를 실행할 수 없다"
+		[ -x "$CONTROLLER_SCRIPTS/smoke-prod.sh" ] || die "scripts/smoke-prod.sh 를 실행할 수 없다"
 		smoke_env=()
 		for k in PUBLIC_HOST APP_HOST REGISTRY_HOST REDIRECT_HOSTS NEXT_PUBLIC_DEFAULT_LOCALE; do
 			# compose 와 **같은 규칙**으로 읽는다. 원시 `sed` 로 읽으면
@@ -878,7 +881,7 @@ case "$cmd" in
 		env -i \
 			PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
 			HOME="$_home" \
-			"${smoke_env[@]}" "$REPO_ROOT/scripts/smoke-prod.sh" "$@"
+			"${smoke_env[@]}" "$CONTROLLER_SCRIPTS/smoke-prod.sh" "$@"
 		;;
 	down)
 		# 🔴 볼륨 삭제 플래그를 **거부**한다. 통과시키면 pgdata/miniodata/caddydata 가 사라져
