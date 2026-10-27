@@ -504,6 +504,7 @@ struct AuditItem: Content {
     let id: UUID
     let action: String
     let subject: String
+    let outcome: AuditOutcome
     let actorLabel: String?
     let detail: String?
     let ip: String?
@@ -511,6 +512,7 @@ struct AuditItem: Content {
 
     init(_ s: AuditSummary) {
         self.id = s.id; self.action = s.action; self.subject = s.subject
+        self.outcome = s.outcome
         self.actorLabel = s.actorLabel; self.detail = s.detail; self.ip = s.ip
         self.createdAt = TokenController.iso8601(s.createdAt)
     }

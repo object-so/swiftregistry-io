@@ -73,7 +73,7 @@ struct FluentTokenStore: TokenManaging {
         try await FluentAuditLog(database: tx).persist(AuditRecord(
             action: action, subject: try token.requireID().uuidString, detail: detail,
             organizationID: orgID, organizationLabel: org.slug,
-            actorUserID: identity.userID, actorLabel: label, ip: clientIP))
+            actorUserID: identity.userID, actorLabel: label, ip: clientIP, outcome: .success))
     }
 
     private static func summary(_ token: Token) throws -> TokenSummary {
