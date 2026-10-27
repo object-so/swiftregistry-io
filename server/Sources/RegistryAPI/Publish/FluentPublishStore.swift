@@ -207,7 +207,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 actorLabel: actorLabel,
                 action: "package.publish",
                 subject: "\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)",
-                detail: input.signature.map { "signature=\($0.format);signer=\($0.signer.fingerprint)" }
+                detail: input.signature.map { "signature=\($0.format);signer=\($0.signer.fingerprint)" },
+                outcome: .success
             )
             try await audit.create(on: tx)
             return policyResult

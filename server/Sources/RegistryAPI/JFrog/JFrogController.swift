@@ -72,7 +72,13 @@ struct JFrogController: RouteCollection {
             guard let probe = req.application.jfrogProbe else { throw RegistryAbort(.internalServerError(instance: req.url.path)) }
             // 인증 참조는 클라이언트용 이름이다. 서버 환경변수/keychain은 절대 읽지 않는다.
             let result = await probe.probe(baseURL: integration.baseURL, token: body.token)
-            await Self.audit(req, org: org, action: "jfrog.connection-tested", id: integration.id)
+            let outcome: AuditOutcome
+            switch result.status {
+            case .ok: outcome = .success
+            case .unauthorized, .forbidden, .blocked: outcome = .denied
+            case .unreachable, .unexpected: outcome = .failure
+            }
+            await Self.audit(req, org: org, action: "jfrog.connection-tested", id: integration.id, outcome: outcome)
             return try Self.response(result)
         }
     }
@@ -83,7 +89,7 @@ struct JFrogController: RouteCollection {
             let integration = try await store.get(org: org, caller: caller, id: Self.id(req), ownerOnly: true)
             // 실제 동기화 로직은 후속 페이즈로 이월한 placeholder. DB에 상태를 저장하지 않는다.
             let state = try JFrogSyncState.idle.transitioning(to: .queued).transitioning(to: .running).transitioning(to: .stubComplete)
-            await Self.audit(req, org: org, action: "jfrog.sync-requested", id: integration.id)
+            await Self.audit(req, org: org, action: "jfrog.sync-requested", id: integration.id, outcome: .requested)
             return try Self.response(JFrogSyncResponse(state: state), status: .accepted)
         }
     }
@@ -127,9 +133,10 @@ struct JFrogController: RouteCollection {
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
     }
-    private static func audit(_ req: Request, org: UUID, action: String, id: UUID) async {
+    private static func audit(_ req: Request, org: UUID, action: String, id: UUID, outcome: AuditOutcome) async {
         guard let actor = try? OrgController.actor(req) else { return }
         await req.audit(action: action, subject: id.uuidString, organizationID: org,
-                        organizationLabel: OrgController.orgLabel(actor, org), actorUserID: actor.userID, actorLabel: actor.email)
+                        organizationLabel: OrgController.orgLabel(actor, org), actorUserID: actor.userID, actorLabel: actor.email,
+                        outcome: outcome)
     }
 }

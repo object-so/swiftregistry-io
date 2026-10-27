@@ -154,6 +154,7 @@ final class OrgRouteTests: XCTestCase {
 
     private static func withSession(_ req: inout XCTHTTPRequest) {
         req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+        req.addCSRF(hasher: testHasher())
     }
 
     // MARK: - create / list
@@ -451,10 +452,21 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertTrue(res.body.string.contains("org.member.added"))
+                let events = (try? JSONSerialization.jsonObject(with: Data(res.body.readableBytesView))) as? [[String: Any]]
+                XCTAssertEqual(events?.first?["outcome"] as? String, "unknown",
+                               "Legacy summaries must expose an explicit unknown audit outcome")
                 // 감사 응답은 민감(actor·IP) → 캐시 금지(Codex #215 F4).
                 XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             })
         }
+    }
+
+    func testAuditItemPreservesKnownOutcome() throws {
+        let summary = AuditSummary(id: UUID(), action: "fixture.audit", subject: "fixture", actorLabel: nil,
+                                   detail: nil, ip: nil, createdAt: nil, outcome: .denied)
+        let data = try JSONEncoder().encode(AuditItem(summary))
+        let event = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(event?["outcome"] as? String, "denied")
     }
 
     func testAuditPageBoundsClampToPreventIntegerOverflow() {

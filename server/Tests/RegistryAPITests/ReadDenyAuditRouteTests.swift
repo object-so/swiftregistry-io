@@ -153,6 +153,7 @@ final class ReadDenyAuditRouteTests: XCTestCase {
                 if token == "other-tok" {
                     let record = try XCTUnwrap(records.first)
                     XCTAssertEqual(record.action, "package.read.denied")
+                    XCTAssertEqual(record.outcome, .denied)
                     XCTAssertEqual(record.subject, "acme.secret@1.0.0")
                     XCTAssertEqual(record.organizationID, Self.ownerOrg)
                     XCTAssertEqual(record.organizationLabel, Self.ownerSlug)
