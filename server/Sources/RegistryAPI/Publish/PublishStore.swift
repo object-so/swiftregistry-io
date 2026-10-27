@@ -79,6 +79,7 @@ public protocol PublishStore: Sendable {
     /// 검증된 서명자로 put 전 정책을 점검한다. 저장 트랜잭션에서 다시 평가한다.
     func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation
 
+    /// 성공 감사와 최종 정책 warning은 발행 데이터와 같은 트랜잭션에 저장한다.
     @discardableResult
     func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation
 }

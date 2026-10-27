@@ -1,10 +1,9 @@
 import Foundation
 import RegistryCore
 
-/// 감사 이벤트 기록 추상화(**실패/거부 경로용**, best-effort). 성공 발행 감사는 ``FluentPublishStore``가 발행
-/// 트랜잭션 내에서 원자적으로 남기지만, 인증/검증/중복 실패는 트랜잭션 밖이므로 이 seam이 별도로 기록한다.
-/// `record(_:)`는 **절대 throw하지 않는다** — 감사 기록 실패가 요청 처리를 깨뜨려선 안 된다(이미 오류 응답 중).
-/// 운영은 요청 DB에 바인딩된 ``FluentAuditLog``를, 테스트는 스텁을 주입한다(CI엔 DB 없음).
+/// 선택적인 best-effort 감사 adapter. 필수 보안 작업은 ``RequiredAuditLogging/persist(_:)``를 사용한다.
+/// 성공 발행·정책 warning은 스토어 트랜잭션에서 기록하고, 거부 경로는 의도된 응답 전에 필수 저장한다.
+/// `record(_:)`의 오류 무시는 필수 저장의 대체 경로가 아니다.
 public protocol AuditLogging: Sendable {
     func record(_ record: AuditRecord) async
 }
