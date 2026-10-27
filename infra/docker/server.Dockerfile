@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # RegistryAPI(swiftregistry) + RegistryWorker 멀티스테이지 Swift 빌드.
 # build.context 는 저장소 루트(docker-compose의 build.context: .).
 #
@@ -25,16 +25,16 @@ WORKDIR /build
 
 # 의존성 매니페스트 먼저 복사 → 소스만 바뀔 때 resolve 레이어 캐시 재사용.
 COPY server/Package.swift server/Package.resolved ./
-RUN swift package resolve
+RUN cp Package.resolved .source-Package.resolved && swift package resolve && cmp -s Package.resolved .source-Package.resolved
 
 COPY server/Sources ./Sources
 COPY server/Tests ./Tests
 
 # release 빌드로 두 실행 바이너리를 만들고 staging 으로 추린다.
-RUN swift build -c release --product swiftregistry \
- && swift build -c release --product RegistryWorker \
+RUN swift build --force-resolved-versions -c release --product swiftregistry \
+ && swift build --force-resolved-versions -c release --product RegistryWorker \
  && mkdir -p /staging \
- && BIN="$(swift build -c release --show-bin-path)" \
+ && BIN="$(swift build --force-resolved-versions -c release --show-bin-path)" \
  && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/
 
 # 🔴 런타임은 **slim**이다(main 의 #123: 4.87GB → 806MB). 다이제스트 핀을 얹을 때 이 최적화를

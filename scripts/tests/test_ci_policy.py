@@ -2,6 +2,8 @@
 
 import copy
 import os
+import re
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +19,15 @@ POOLS = [
     ["self-hosted", "Linux", "X64", "lilith"],
     ["self-hosted", "Linux", "ARM64"],
 ]
+
+
+def frontend_errors(dockerfile):
+    errors = []
+    for line in dockerfile.splitlines():
+        match = re.match(r"\s*#\s*syntax\s*=\s*(\S+)", line)
+        if match and not re.search(r"@sha256:[0-9a-f]{64}$", match[1]):
+            errors.append("moving external Dockerfile frontend")
+    return errors
 
 
 def policy_errors(workflow):
@@ -49,6 +60,52 @@ def policy_errors(workflow):
 
 
 class CIPolicyTests(unittest.TestCase):
+    def test_scan_and_runtime_validation_are_required_before_cleanup(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        jobs = workflow["jobs"]
+        self.assertIn("vulnerability-scan", jobs["ci-success"]["needs"])
+        self.assertIn("vulnerability-scan", jobs["docker-build"]["needs"])
+        lock_steps = jobs["vulnerability-scan"]["steps"]
+        self.assertTrue(any(step.get("run") == "python3 scripts/ci-vulnerability-scan.py locks" for step in lock_steps))
+        steps = jobs["docker-build"]["steps"]
+        commands = [step.get("run", "") for step in steps]
+        runtime = commands.index("python3 scripts/ci-web-runtime.py")
+        scanner = commands.index("python3 scripts/ci-vulnerability-scan.py images")
+        cleanup = commands.index("python3 scripts/ci-docker-resources.py current")
+        self.assertLess(runtime, scanner)
+        self.assertLess(scanner, cleanup)
+        self.assertIn("always()", steps[cleanup]["if"])
+
+    def test_server_resolution_cannot_silently_change_the_scanned_lock(self):
+        source = (ROOT / "infra/docker/server.Dockerfile").read_text()
+        command = next(line[4:] for line in source.splitlines() if line.startswith("RUN cp Package.resolved"))
+        self.assertEqual([shlex.split(part) for part in command.split(" && ")], [
+            ["cp", "Package.resolved", ".source-Package.resolved"],
+            ["swift", "package", "resolve"],
+            ["cmp", "-s", "Package.resolved", ".source-Package.resolved"],
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Package.resolved").write_text("original")
+            fake = root / "swift"
+            fake.write_text('#!/bin/sh\nif [ "$MUTATE_LOCK" = 1 ]; then echo changed > Package.resolved; fi\n')
+            fake.chmod(0o700)
+            for changed in [False, True]:
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], MUTATE_LOCK="1" if changed else "0")
+                (root / "Package.resolved").write_text("original")
+                result = subprocess.run(["sh", "-c", command], cwd=root, env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, not changed)
+        self.assertEqual(source.count("swift build --force-resolved-versions"), 3)
+
+    def test_external_frontends_are_pinned(self):
+        for path in (ROOT / "infra/docker").glob("*.Dockerfile"):
+            with self.subTest(path=path.name):
+                self.assertEqual(frontend_errors(path.read_text()), [])
+
+    def test_moving_frontend_is_rejected(self):
+        self.assertTrue(frontend_errors("# syntax=docker/dockerfile:1\nFROM scratch\n"))
+        self.assertEqual(frontend_errors("# syntax=docker/dockerfile:1@sha256:" + "a" * 64), [])
+
     def test_cleanup_removes_only_owned_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory) / "checkout"
