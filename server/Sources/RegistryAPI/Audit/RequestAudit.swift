@@ -1,5 +1,6 @@
 import Foundation
 import Vapor
+import RegistryCore
 
 /// 보안 이벤트를 **best-effort**로 감사 기록하는 요청 편의 API(#51). ``Request/auditLog``(미구성이면 무시)에
 /// ``AuditRecord``를 넘기며, 클라이언트 IP는 ``AuthGuard/clientIP(_:)``로 해석한다(감사·남용 탐지용 텔레메트리,
@@ -10,7 +11,8 @@ import Vapor
 extension Request {
     func audit(action: String, subject: String, detail: String? = nil,
                organizationID: UUID? = nil, organizationLabel: String? = nil,
-               actorUserID: UUID? = nil, actorLabel: String? = nil) async {
+               actorUserID: UUID? = nil, actorLabel: String? = nil,
+               outcome: AuditOutcome = .unknown) async {
         guard let auditLog else { return }
         await auditLog.record(AuditRecord(
             action: action,
@@ -20,6 +22,6 @@ extension Request {
             organizationLabel: organizationLabel,
             actorUserID: actorUserID,
             actorLabel: actorLabel,
-            ip: AuthGuard.clientIP(self)))
+            ip: AuthGuard.clientIP(self), outcome: outcome))
     }
 }

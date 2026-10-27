@@ -61,6 +61,7 @@ final class SigningPolicyDBTests: XCTestCase {
             _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
             _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
             let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(events.map(\.action), ["signing.policy.updated", "signing.policy.updated", "signing.policy.deleted"])
             XCTAssertEqual(events.map(\.detail), [SigningPolicyInput(try first.policy()).auditDetail, second.auditDetail, second.auditDetail])
             for event in events {

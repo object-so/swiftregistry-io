@@ -26,7 +26,7 @@ struct PublishAuditMiddleware: AsyncMiddleware {
         do {
             let response = try await next.respond(to: request)
             if (200..<300).contains(Int(response.status.code)), let warning = request.storage[PublishSigningPolicyAuditKey.self] {
-                await Self.recordPolicy(request, action: "publish.signing_policy.warned", value: warning)
+                await Self.recordPolicy(request, action: "publish.signing_policy.warned", value: warning, outcome: .warning)
             }
             return response
         } catch {
@@ -54,19 +54,20 @@ struct PublishAuditMiddleware: AsyncMiddleware {
             actorUserID: identity?.userID,
             // actorLabel은 발급 시 검증된 토큰 이름(시크릿 아님). 미인증이면 anonymous.
             actorLabel: identity?.actorLabel ?? "anonymous",
-            ip: AuthGuard.clientIP(request))
+            ip: AuthGuard.clientIP(request), outcome: (status == 401 || status == 403) ? .denied : .failure)
         await auditLog.record(record)
         if status == 403, let rejection = request.storage[PublishSigningPolicyAuditKey.self] {
-            await Self.recordPolicy(request, action: "publish.signing_policy.rejected", value: rejection)
+            await Self.recordPolicy(request, action: "publish.signing_policy.rejected", value: rejection, outcome: .denied)
         }
     }
 
     /// 저장 트랜잭션 밖에서 기록하므로 정책 거부의 되돌림에도 감사가 남는다.
-    private static func recordPolicy(_ request: Request, action: String, value: PublishSigningPolicyAuditKey.Value) async {
+    private static func recordPolicy(_ request: Request, action: String, value: PublishSigningPolicyAuditKey.Value,
+                                     outcome: AuditOutcome) async {
         let identity = request.publishIdentity
         await request.auditLog?.record(AuditRecord(action: action, subject: canonicalSubject(request), detail: value.detail,
             organizationID: identity?.organizationID, organizationLabel: identity?.organizationLabel,
-            actorUserID: identity?.userID, actorLabel: identity?.actorLabel ?? "anonymous", ip: AuthGuard.clientIP(request)))
+            actorUserID: identity?.userID, actorLabel: identity?.actorLabel ?? "anonymous", ip: AuthGuard.clientIP(request), outcome: outcome))
     }
 
     /// 정책 감사는 좌표 검증을 통과한 발행에만 남으므로, 저장소의 `package.publish` 감사와 같은 정규형으로 적는다

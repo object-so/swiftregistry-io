@@ -157,7 +157,7 @@ struct FluentSigningStore: SigningManaging {
               let actor = try await User.find(caller, on: tx) else { throw SigningStoreError.notFound }
         let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
                                    actorID: caller, actorLabel: actor.email, action: action,
-                                   subject: subject, detail: detail)
+                                   subject: subject, detail: detail, outcome: .success)
         event.ip = clientIP
         try await event.create(on: tx)
     }
