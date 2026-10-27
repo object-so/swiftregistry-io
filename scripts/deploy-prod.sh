@@ -474,7 +474,9 @@ deploy_finish() {
 						printf -v "$_deploy_var" '%s' "$(printf '%s\n' "$_deploy_previous_paths" | sed -n "${_deploy_i}p")"
 						_deploy_i=$((_deploy_i + 1))
 					done
-					if deploy_lock_matches && run_compose up -d --wait --build \
+					# The rollback must also replace mounts from the failed secret revision.
+					# shellcheck disable=SC2086
+					if deploy_lock_matches && run_compose up -d --wait --build $recreate_flag \
 						&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 						&& deploy_lock_matches && "$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke \
 						&& deploy_lock_matches && write_deployed_paths "$_deploy_previous_paths"; then
@@ -737,6 +739,13 @@ case "$cmd" in
 			die "시크릿이 마지막 전체 배포와 다른데 부분 배포를 요청했다(추가 인자:${rest}). 바뀐 값을 만드는 서비스와 쓰는 서비스가 함께 올라가야 하므로, 인자 없이 \`$0 up\` 으로 전체를 배포할 것"
 		fi
 		unset _sd_uid
+		recreate_flag=""
+		if [ "$cmd" = deploy ]; then
+			[ "$_now" = "$_deploy_previous_paths" ] || recreate_flag="--force-recreate"
+		elif [ "$(cat "$SECRETS_DIR/.deployed" 2>/dev/null || true)" != "$_now" ]; then
+			recreate_flag="--force-recreate"
+		fi
+		# Compose may retain a file-secret mount when only its top-level source changes.
 
 		deploy_lock_held
 		log "프로덕션 스택 기동 ($COMPOSE_FILE, env=$PROD_ENV_FILE, build=${build_flag:-skip})"
@@ -748,7 +757,7 @@ case "$cmd" in
 		# 비밀번호를 보지 않아 **healthcheck 는 초록인데 앱만 인증 실패**로 죽는 — 원인을 찾기
 		# 가장 어려운 형태다. 볼륨이 이미 있을 때만 안내한다(최초 배포에는 해당 없는 이야기다).
 		if [ "$cmd" = deploy ]; then _deploy_stack_started=true; fi
-		if ! run_compose up -d --wait $build_flag $rest; then
+		if ! run_compose up -d --wait $build_flag $recreate_flag $rest; then
 			if run_compose ps -q postgres >/dev/null 2>&1 \
 				&& run_compose logs --no-color --tail 200 postgres api migrate 2>/dev/null \
 				   | grep -qiE 'password authentication failed|FATAL:.*authenticat'; then

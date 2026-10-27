@@ -156,10 +156,10 @@ class DeployTransactionTests(unittest.TestCase):
             state_file.write_text(json.dumps(state))
             yield root, workspace, scripts, binary, env_file, secrets, state_file, old_record, state["target"]
 
-    def run_deploy(self, fixture):
+    def run_deploy(self, fixture, command=("deploy", "v0.13.0")):
         root, workspace, scripts, binary, env_file, *_ = fixture
         return subprocess.run(
-            ["bash", str(scripts / "deploy-prod.sh"), "deploy", "v0.13.0"],
+            ["bash", str(scripts / "deploy-prod.sh"), *command],
             cwd=workspace, text=True, capture_output=True,
             env={"PATH": str(binary) + ":" + os.environ["PATH"],
                  "HOME": str(root), "PROD_ENV_FILE": str(env_file),
@@ -305,6 +305,30 @@ class DeployTransactionTests(unittest.TestCase):
             self.assertEqual(state["smoke_record"], fixture[7])
             self.assertFalse(any(Path(p).exists() for p in state["old_files"]))
             self.assertEqual((fixture[5] / ".deployment").read_text().splitlines()[1:], (fixture[5] / ".deployed").read_text().splitlines())
+
+    def test_secret_path_changes_recreate_consumers_on_deploy_and_rollback(self):
+        for rotate, smoke_exit in [(False, 0), (True, 0), (True, 1)]:
+            with self.subTest(rotate=rotate, smoke_exit=smoke_exit), self.fixture(
+                rotate=rotate, target=("b" if rotate else "a") * 40, smoke_exit=smoke_exit
+            ) as fixture:
+                process = self.run_deploy(fixture)
+                self.assertEqual(process.returncode == 0, smoke_exit == 0)
+                state = json.loads(fixture[6].read_text())
+                starts = [args for tool, args in state["calls"]
+                          if tool == "docker" and "compose" in args and "up" in args]
+                self.assertEqual(len(starts), 2 if smoke_exit else 1)
+                self.assertTrue(all(("--force-recreate" in args) == rotate for args in starts))
+
+    def test_secret_path_changes_recreate_consumers_on_up(self):
+        for rotate in [False, True]:
+            with self.subTest(rotate=rotate), self.fixture(rotate=rotate) as fixture:
+                process = self.run_deploy(fixture, command=("up",))
+                self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+                state = json.loads(fixture[6].read_text())
+                starts = [args for tool, args in state["calls"]
+                          if tool == "docker" and "compose" in args and "up" in args]
+                self.assertEqual(len(starts), 1)
+                self.assertEqual("--force-recreate" in starts[0], rotate)
 
     def test_lost_lock_stops_followup_mutation_and_does_not_rollback_other_owner(self):
         for overrides in [{"lose_lock": True}, {"replace_lock": True}]:
