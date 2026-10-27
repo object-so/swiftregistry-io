@@ -1,4 +1,5 @@
 import Fluent
+import Crypto
 import FluentPostgresDriver
 import RegistryCore
 import SQLKit
@@ -201,6 +202,117 @@ final class ReleaseLifecycleDBTests: XCTestCase {
                 XCTAssertFalse(res.body.string.contains("injected"))
                 XCTAssertFalse(res.body.string.contains("swr_valid"))
             })
+            let release = try await Release.query(on: app.db).first()
+            let count = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(release?.isYanked, false); XCTAssertEqual(count, 0)
+        }
+    }
+
+    func testRegistryYankAndRestorePreserveArtifactRowAndServedBytes() async throws {
+        try await withDB { app, org, _, owner, _ in
+            let packageRow = try await RegistryCore.Package.query(on: app.db).first()
+            let package = try XCTUnwrap(packageRow)
+            package.visibility = .public
+            try await package.update(on: app.db)
+            let releaseRow = try await Release.query(on: app.db).first()
+            let release = try XCTUnwrap(releaseRow)
+            let releaseID = try release.requireID(), packageID = try package.requireID()
+            let bytes: [UInt8] = [1, 2, 3, 4]
+            let checksum = SHA256.hash(data: Data(bytes)).map { String(format: "%02x", $0) }.joined()
+            let key = "lifecycle/lib/1.0.0/source.zip"
+            let artifact = try Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: checksum, byteSize: bytes.count, storageKey: key)
+            try await artifact.create(on: app.db)
+            let artifactID = try artifact.requireID()
+            let originalCreatedAt = try await Artifact.find(artifactID, on: app.db)?.createdAt
+            let storage = InMemoryArtifactStore()
+            try await storage.put(storageKey: key, bytes: bytes, contentType: "application/zip")
+            app.packageQueryFactory = { req in FluentPackageQuery(database: req.db) }
+            app.registryBaseURL = "https://registry.test"
+            app.artifactStoreFactory = { _ in storage }
+            try self.installHTTP(app, caller: owner)
+            let path = "api/orgs/\(org)/packages/lifecycle/lib/releases/1.0.0"
+            for yanked in [false, true, false] {
+                try await app.test(.PATCH, path, beforeRequest: { req in
+                    SigningRouteTests.session(&req); try req.content.encode(["isYanked": yanked])
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+                try await app.test(.GET, "lifecycle/lib/1.0.0.zip", afterResponse: { res async in
+                    XCTAssertEqual(res.status, yanked ? .gone : .ok)
+                    if !yanked { XCTAssertEqual(Array(res.body.readableBytesView), bytes) }
+                })
+            }
+            let finalArtifactRow = try await Artifact.find(artifactID, on: app.db)
+            let finalArtifact = try XCTUnwrap(finalArtifactRow)
+            XCTAssertEqual(finalArtifact.$release.id, releaseID)
+            XCTAssertEqual(finalArtifact.storageKey, key); XCTAssertEqual(finalArtifact.checksum, checksum)
+            XCTAssertEqual(finalArtifact.byteSize, bytes.count); XCTAssertEqual(finalArtifact.createdAt, originalCreatedAt)
+            let finalReleaseRow = try await Release.find(releaseID, on: app.db)
+            let finalRelease = try XCTUnwrap(finalReleaseRow)
+            XCTAssertEqual(finalRelease.$package.id, packageID); XCTAssertEqual(finalRelease.version, "1.0.0")
+        }
+    }
+
+    private actor DemotionGate {
+        var locked = false
+        var released = false
+        func markLocked() { locked = true }
+        func release() { released = true }
+    }
+    private enum ConcurrencyFailure: Error { case deadline }
+
+    func testConcurrentOwnerDemotionBlocksAndThenDeniesYank() async throws {
+        try await withDB { app, org, _, owner, _ in
+            let secondOwner = User(email: "second-owner@example.invalid", name: "second")
+            try await secondOwner.create(on: app.db)
+            try await Membership(userID: secondOwner.requireID(), organizationID: org, role: .owner).create(on: app.db)
+            let gate = DemotionGate()
+            let demotion = Task {
+                try await app.db.transaction { tx in
+                    let sql = tx as! any SQLDatabase
+                    try await sql.raw("SET LOCAL statement_timeout = '15000ms'").run()
+                    _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: owner)
+                    try await sql.raw("UPDATE memberships SET role = 'member' WHERE organization_id = \(bind: org) AND user_id = \(bind: owner)").run()
+                    await gate.markLocked()
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                    while !(await gate.released) {
+                        guard ContinuousClock.now < deadline else { throw ConcurrencyFailure.deadline }
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                }
+            }
+            var mutation: Task<ReleaseLifecycleState, any Error>?
+            do {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                while !(await gate.locked) {
+                    guard ContinuousClock.now < deadline else { throw ConcurrencyFailure.deadline }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                mutation = Task {
+                    try await FluentReleaseLifecycleStore(database: app.db).setYanked(org: org, caller: owner,
+                        scope: "lifecycle", name: "lib", version: "1.0.0", isYanked: true)
+                }
+                struct Waiting: Decodable { let count: Int }
+                var observedWait = false
+                let waitDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+                while ContinuousClock.now < waitDeadline {
+                    let row = try await (app.db as! any SQLDatabase).raw("""
+                        SELECT count(*)::int AS count FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND query LIKE '%FROM memberships%'
+                        """).first(decoding: Waiting.self)
+                    if (row?.count ?? 0) > 0 { observedWait = true; break }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                await gate.release()
+                try await demotion.value
+                let pending = try XCTUnwrap(mutation)
+                do { _ = try await pending.value; XCTFail("Demoted owner must not yank") }
+                catch ReleaseLifecycleError.notFound {}
+                XCTAssertTrue(observedWait, "A real PostgreSQL owner-row lock wait must be observed")
+            } catch {
+                await gate.release(); _ = try? await demotion.value
+                if let mutation { _ = try? await mutation.value }
+                throw error
+            }
             let release = try await Release.query(on: app.db).first()
             let count = try await AuditEvent.query(on: app.db).count()
             XCTAssertEqual(release?.isYanked, false); XCTAssertEqual(count, 0)
