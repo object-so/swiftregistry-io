@@ -12,9 +12,10 @@ final class PublishAuditTests: XCTestCase {
     private static var archiveBytes: [UInt8] { Array(Data(base64Encoded: archiveBase64)!) }
     private static let boundary = "auditboundary"
 
-    actor StubAuditLog: AuditLogging {
+    actor StubAuditLog: RequiredAuditLogging {
         private(set) var records: [AuditRecord] = []
         func record(_ record: AuditRecord) async { records.append(record) }
+        func persist(_ record: AuditRecord) async throws { records.append(record) }
         var all: [AuditRecord] { records }
     }
     struct StubAuth: PublishAuthenticator {
@@ -38,9 +39,19 @@ final class PublishAuditTests: XCTestCase {
                         actorLabel: "ci-token", organizationLabel: "acme", scopes: [.packagePublish])
     }
 
+    private enum AuditMode: Equatable, Sendable { case recording, failing, missing, legacy }
+    private struct FailingRequiredAudit: RequiredAuditLogging {
+        func record(_ record: AuditRecord) async {}
+        func persist(_ record: AuditRecord) async throws { throw Abort(.internalServerError) }
+    }
+    private struct LegacyAudit: AuditLogging {
+        func record(_ record: AuditRecord) async {}
+    }
+
     private func withAuditApp(
         identity: PublishIdentity = PublishAuditTests.publisherIdentity(),
         publishStore: any PublishStore = StubPublishStore(),
+        auditMode: AuditMode = .recording,
         _ body: (Application, StubAuditLog) async throws -> Void
     ) async throws {
         let app = try await Application.make(.testing)
@@ -51,7 +62,13 @@ final class PublishAuditTests: XCTestCase {
             app.publishAuthenticatorFactory = { _ in StubAuth(identity: identity) }
             app.artifactStoreFactory = { _ in InMemoryArtifactStore() }
             app.publishStoreFactory = { _ in publishStore }
-            app.auditLogFactory = { _ in auditLog }
+            if auditMode != .missing {
+                app.auditLogFactory = { _ in
+                    if auditMode == .failing { return FailingRequiredAudit() }
+                    if auditMode == .legacy { return LegacyAudit() }
+                    return auditLog
+                }
+            }
             let registry = RegistryRouting.group(app)
             try registry.register(collection: PublishController())
             try await body(app, auditLog)
@@ -69,6 +86,38 @@ final class PublishAuditTests: XCTestCase {
         buffer.writeBytes(Self.archiveBytes)
         buffer.writeString("\r\n--\(Self.boundary)--\r\n")
         req.body = buffer
+    }
+
+    func testDenialRequiresAuditPersistence() async throws {
+        for mode in [AuditMode.failing, .missing, .legacy] {
+            for error in [PublishStoreError.scopeForbidden, .duplicateVersion] {
+                try await withAuditApp(publishStore: StubPublishStore(reserveError: error), auditMode: mode) { app, _ in
+                    for authenticated in [false, true] {
+                        try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                            self.putArchive(&req, bearer: authenticated ? "required-audit-fixture-token" : nil)
+                        }, afterResponse: { res async in
+                            XCTAssertEqual(res.status, .internalServerError)
+                            XCTAssertFalse(res.body.string.contains("required-audit-fixture-token"))
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    func testAuthenticatedDenialCannotDropRequiredAttribution() async throws {
+        let valid = Self.publisherIdentity()
+        for (actor, org) in [(String?.none, valid.organizationLabel), (valid.actorLabel, String?.none), (" ", valid.organizationLabel)] {
+            let identity = PublishIdentity(tokenID: valid.tokenID, userID: valid.userID, organizationID: valid.organizationID,
+                                           actorLabel: actor, organizationLabel: org, scopes: valid.scopes)
+            try await withAuditApp(identity: identity, publishStore: StubPublishStore(reserveError: .scopeForbidden)) { app, audit in
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { self.putArchive(&$0) }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                })
+                let records = await audit.all
+                XCTAssertTrue(records.isEmpty)
+            }
+        }
     }
 
     // MARK: - 실패 감사
