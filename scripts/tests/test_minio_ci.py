@@ -36,3 +36,43 @@ class MinioCITests(unittest.TestCase):
         cleanup = next(s for s in job['steps'] if s.get('name') == 'Reclaim current attempt resources')
         self.assertEqual(cleanup['if'], 'always()')
         self.assertIn('remaining', cleanup['with']['script'])
+
+    def test_cleanup_preserves_active_and_other_attempts(self):
+        import os
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s for s in job['steps'] if s.get('name') == 'Reclaim current attempt resources')['with']['script']
+        harness = r"""
+const assert = require('node:assert/strict');
+const removed = [];
+const containers = new Map(['1','2','3'].map(run => ['id'+run,{Name:'/sr-minio-'+run+'-1-consumer',Config:{Labels:{'io.swiftregistry.minio-ci':'object-so/swiftregistry-io','io.swiftregistry.minio-ci.run':run,'io.swiftregistry.minio-ci.attempt':'1'}}}]));
+const builders = new Set(['1','2','3'].map(run=>'sr-minio-'+run+'-1-builder'));
+const child = {execFileSync(command,args) {
+ assert.equal(command,'docker');
+ if (args[0]==='buildx') {
+  if(args[1]==='ls') return [...builders].map(Name=>JSON.stringify({Name,Nodes:[]})).join('\n');
+  assert.equal(args[1],'rm'); const name=args.at(-1); builders.delete(name); removed.push(name); return '';
+ }
+ if(args[1]==='inspect') return JSON.stringify([containers.get(args[2])]);
+ if(args[1]==='rm') { const id=args.at(-1); containers.delete(id); removed.push(id); return ''; }
+ if(args[0]==='ps') {
+  const run=args.find(x=>x.startsWith('label=io.swiftregistry.minio-ci.run='))?.split('=').at(-1);
+  return [...containers.keys()].filter(id=>!run||id==='id'+run).join('\n');
+ }
+ return '';
+}};
+const context={repo:{owner:'object-so',repo:'swiftregistry-io'}};
+const github={rest:{actions:{async getWorkflowRunAttempt({run_id,attempt_number}){return {data:{id:run_id,run_attempt:attempt_number,status:run_id===3?'in_progress':'completed'}};}}}};
+const localRequire = name => name==='node:child_process'?child:require(name);
+(async()=>{ await new (Object.getPrototypeOf(async function(){}).constructor)('require','context','github', SCRIPT)(localRequire,context,github);
+ const expected=process.env.RECLAIM_CURRENT==='true'?['id1','sr-minio-1-1-builder']:['id2','sr-minio-2-1-builder'];
+ assert.deepEqual(removed.sort(),expected.sort()); assert.ok(containers.has('id3')); assert.ok(builders.has('sr-minio-3-1-builder'));
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        import json
+        harness = harness.replace('SCRIPT', json.dumps(script))
+        with tempfile.TemporaryDirectory() as directory:
+            for current in ['true', 'false']:
+                with self.subTest(current=current):
+                    env = dict(os.environ, RECLAIM_CURRENT=current, GITHUB_REPOSITORY='object-so/swiftregistry-io', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1', RUNNER_TEMP=directory)
+                    result = subprocess.run(['node', '-e', harness],env=env,capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
