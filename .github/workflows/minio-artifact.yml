@@ -129,15 +129,17 @@ jobs:
           if docker image inspect "$prefix:candidate" >/dev/null 2>&1; then conflict; fi
           made_image=false made_network=false made_certs=false made_scan=false made_minio=false made_scanner=false made_consumer=false
           cleanup() {
-            if "$made_consumer"; then docker rm -f "$prefix-consumer" >/dev/null 2>&1 || true; fi
-            if "$made_minio"; then docker rm -f "$prefix-minio" >/dev/null 2>&1 || true; fi
-            if "$made_scanner"; then docker rm -f "$prefix-scanner" >/dev/null 2>&1 || true; fi
-            if "$made_network"; then docker network rm "$prefix-net" >/dev/null 2>&1 || true; fi
-            if "$made_certs"; then docker volume rm "$prefix-certs" >/dev/null 2>&1 || true; fi
-            if "$made_scan"; then docker volume rm "$prefix-scan" >/dev/null 2>&1 || true; fi
-            if "$made_image"; then docker image rm "$prefix:candidate" >/dev/null 2>&1 || true; fi
-            rm -f "$context"/*
-            rmdir "$context"
+            local failed=0
+            if "$made_consumer"; then docker rm -f "$prefix-consumer" >/dev/null 2>&1 || failed=1; fi
+            if "$made_minio"; then docker rm -f "$prefix-minio" >/dev/null 2>&1 || failed=1; fi
+            if "$made_scanner"; then docker rm -f "$prefix-scanner" >/dev/null 2>&1 || failed=1; fi
+            if "$made_network"; then docker network rm "$prefix-net" >/dev/null 2>&1 || failed=1; fi
+            if "$made_certs"; then docker volume rm "$prefix-certs" >/dev/null 2>&1 || failed=1; fi
+            if "$made_scan"; then docker volume rm "$prefix-scan" >/dev/null 2>&1 || failed=1; fi
+            if "$made_image"; then docker image rm "$prefix:candidate" >/dev/null 2>&1 || failed=1; fi
+            rm -f "$context"/* || failed=1
+            rmdir "$context" || failed=1
+            if [ "$failed" -ne 0 ]; then echo "Owned MinIO cleanup failed" >&2; return 1; fi
           }
           trap cleanup EXIT
           for file in minio.Dockerfile minio-get-object-denial.patch minio-security-dependencies.patch; do
@@ -168,7 +170,7 @@ jobs:
               -keyout /certs/private.key -out /certs/public.crt \
               -subj /CN=minio-artifact-fixture -addext subjectAltName=DNS:minio-artifact-fixture
           '
-          docker create "${labels[@]}" --name "$prefix-minio" --network "$prefix-net" --network-alias minio-artifact-fixture \
+          docker create "${labels[@]}" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-minio" --network "$prefix-net" --network-alias minio-artifact-fixture \
             -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
             -v "$prefix-certs:/root/.minio/certs:ro" "$prefix:candidate" server /data
           made_minio=true
@@ -187,7 +189,7 @@ jobs:
             -v "$context/test-minio-artifact.mjs:/test.mjs:ro" \
             -e MINIO_ARTIFACT_ENDPOINT=https://minio-artifact-fixture:9000 \
             -e MINIO_ARTIFACT_CA_FILE=/certs/public.crt --entrypoint node "$NODE_IMAGE" /test.mjs
-          docker create "${labels[@]}" --name "$prefix-consumer" --network "$prefix-net" \
+          docker create "${labels[@]}" --cpus 4 --memory 6g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-consumer" --network "$prefix-net" \
             -w /work -v "$prefix-certs:/certs:ro" \
             -e RUN_S3_SIGNED_URL_INTEGRATION_TESTS=1 \
             -e SIGNED_URL_S3_ENDPOINT=https://minio-artifact-fixture:9000 \
@@ -208,12 +210,13 @@ jobs:
             assert.ok(/Executed 1 test, with 0 failures/.test(output),"Expected one successful XCTest");
             console.log("Pinned Soto signed download: one test passed, zero skipped");
           '
-          docker create "${labels[@]}" --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
+          docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
             -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep infinity'
           made_scanner=true
           docker start "$prefix-scanner"
           docker image save "$prefix:candidate" | docker exec -i "$prefix-scanner" /bin/sh -c 'cat > /tmp/image.tar'
-          docker exec "$prefix-scanner" trivy image --input /tmp/image.tar --cache-dir /tmp/cache \
+          docker exec "$prefix-scanner" trivy image --input /tmp/image.tar --cache-dir /tmp/cache --timeout 5m \
+            --db-repository ghcr.io/aquasecurity/trivy-db:2 \
             --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --list-all-pkgs \
             --format json --output /tmp/report.json
           docker cp "$prefix-scanner:/tmp/report.json" "$context/report.json"
