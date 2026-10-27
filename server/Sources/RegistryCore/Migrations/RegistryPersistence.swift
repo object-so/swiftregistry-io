@@ -39,6 +39,7 @@ public enum RegistryPersistence {
             EnforceAuditEventImmutability(),
             AddAuditEventOutcome(),
             CreateSigningCertificateRequest(),
+            CreateArtifactStorageClaims(),
         ]
     }
 }

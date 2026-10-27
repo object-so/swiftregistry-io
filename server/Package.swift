@@ -23,7 +23,7 @@ let package = Package(
         .package(url: "https://github.com/vapor/fluent-postgres-driver.git", from: "2.8.0"),
         .package(url: "https://github.com/vapor/redis.git", from: "4.10.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
-        // Soto S3: S3/MinIO 객체 스토리지(소스 아카이브 스트리밍/업로드). RegistryAPI에만 의존.
+        // Soto S3: HTTP 객체 저장소와 GC worker가 사용한다.
         .package(url: "https://github.com/soto-project/soto.git", from: "7.0.0"),
         // swift-crypto: 소스 아카이브 SHA-256 체크섬(RegistryCore, 순수). Vapor 경유로 이미 그래프에 있다.
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
@@ -77,13 +77,16 @@ let package = Package(
                 .product(name: "Vapor", package: "vapor"),
             ]
         ),
-        // 비동기 작업 워커(Phase 0은 스텁).
+        // 비동기 작업 워커 및 명시적 GC 실행.
         .executableTarget(
             name: "RegistryWorker",
             dependencies: [
                 "RegistryCore",
                 "RegistryAPI",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "Vapor", package: "vapor"),
+                .product(name: "FluentPostgresDriver", package: "fluent-postgres-driver"),
+                .product(name: "SotoS3", package: "soto"),
             ]
         ),
         // 테스트 전용 공유 지원(read 픽스처·생성 서명). Vapor 비의존으로 두 테스트 타깃이 재사용한다.
@@ -122,6 +125,16 @@ let package = Package(
         .testTarget(
             name: "RegistryCLITests",
             dependencies: ["RegistryCore", "RegistryCLI", "RegistryTestSupport"]
+        ),
+        .testTarget(
+            name: "RegistryWorkerTests",
+            dependencies: [
+                "RegistryWorker", "RegistryAPI", "RegistryCore", "RegistryTestSupport",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "XCTVapor", package: "vapor"),
+                .product(name: "FluentPostgresDriver", package: "fluent-postgres-driver"),
+                .product(name: "SotoS3", package: "soto"),
+            ]
         ),
     ]
 )
