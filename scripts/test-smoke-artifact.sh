@@ -6,7 +6,11 @@ smoke_fixture=$(mktemp -d)
 export smoke_fixture
 SMOKE_OPENSSL_BINARY="$(command -v openssl)"
 export SMOKE_OPENSSL_BINARY
-trap 'rm -rf "$smoke_fixture"' EXIT
+cleanup() {
+ rm -rf "$smoke_fixture"
+ [[ ! -e "$smoke_fixture" && ! -L "$smoke_fixture" ]]
+}
+trap cleanup EXIT
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cp "$repo_root/scripts/smoke-prod.sh" "$smoke_fixture/smoke.sh"
 printf '#!/usr/bin/env bash\nshift\n"$@"\n' > "$smoke_fixture/timeout"

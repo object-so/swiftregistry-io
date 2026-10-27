@@ -49,6 +49,7 @@ if tool == "gh":
     result(value, state.get("ci_exit", 0))
 if tool == "smoke":
     state["smoke_lock"] = state.get("lock", False)
+    state["smoke_artifact_host"] = os.environ.get("ARTIFACT_HOST")
     state["smoke_record"] = (root / "env/secrets/.deployment").read_text()
     state["smoke_old_files"] = all(pathlib.Path(p).exists() for p in state["old_files"])
     result(code=state.get("smoke_exit", 0))
@@ -139,6 +140,7 @@ class DeployTransactionTests(unittest.TestCase):
                 "S3_SECRET_ACCESS_KEY=fixture-api-password", "TOKEN_HASH_PEPPER=fixture-pepper",
                 "ACME_EMAIL=ops@swiftregistry.io", "PUBLIC_HOST=fixture.invalid",
                 "APP_HOST=app.fixture.invalid", "REGISTRY_HOST=registry.fixture.invalid",
+                "ARTIFACT_HOST=artifact.fixture.invalid",
                 "REDIRECT_HOSTS=www.fixture.invalid", "ACME_CA=https://acme.fixture.invalid",
             ]) + "\n")
             env_file.chmod(0o600)
@@ -194,6 +196,7 @@ class DeployTransactionTests(unittest.TestCase):
             self.assertEqual(state["running"], target)
             self.assertTrue(state["up_lock"])
             self.assertTrue(state["smoke_lock"])
+            self.assertEqual(state["smoke_artifact_host"], "artifact.fixture.invalid")
             self.assertEqual(state["smoke_record"], old_record)
             self.assertTrue(state["smoke_old_files"])
             self.assertEqual((secrets / ".deployment").read_text().splitlines()[0], target)
