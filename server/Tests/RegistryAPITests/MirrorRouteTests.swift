@@ -88,6 +88,7 @@ final class MirrorRouteTests: XCTestCase {
 
     private static func withSession(_ req: inout XCTHTTPRequest) {
         req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+        req.addCSRF(hasher: testHasher())
     }
 
     // MARK: - create

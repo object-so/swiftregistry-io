@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -39,10 +40,11 @@ final class FluentAuditLogTests: XCTestCase {
                 action: "swr_fixture_action", subject: "swr_fixture_subject",
                 detail: "password=audit-fixture-opaque-secret",
                 organizationLabel: "swr_fixture_org", actorLabel: "swr_fixture_actor",
-                ip: "https://example.com/path?token=swr_fixture_ip"))
+                ip: "https://example.com/path?token=swr_fixture_ip", outcome: .failure))
 
             let persisted = try await AuditEvent.query(on: app.db).first()
             let event = try XCTUnwrap(persisted)
+            XCTAssertEqual(event.outcome, .failure)
             for value in [event.action, event.subject, event.detail, event.organizationLabel, event.actorLabel, event.ip].compactMap({ $0 }) {
                 XCTAssertFalse(value.contains("swr_fixture"))
                 XCTAssertFalse(value.contains("audit-fixture-opaque-secret"))
@@ -71,6 +73,118 @@ final class FluentAuditLogTests: XCTestCase {
         }
     }
 
+    func testRawSQLCannotUpdateOrDeleteAuditEvent() async throws {
+        try await withDB { app in
+            let event = try AuditEvent(action: "fixture.audit", subject: "original")
+            try await event.create(on: app.db)
+            let id = try event.requireID()
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            do {
+                try await sql.raw("UPDATE audit_events SET subject='mutated' WHERE id=\(bind: id)").run()
+                XCTFail("SQL updates must preserve append-only audit records")
+            } catch {}
+            do {
+                try await sql.raw("DELETE FROM audit_events WHERE id=\(bind: id)").run()
+                XCTFail("SQL deletes must preserve append-only audit records")
+            } catch {}
+            do {
+                try await sql.raw("TRUNCATE audit_events").run()
+                XCTFail("TRUNCATE must preserve append-only audit records")
+            } catch {}
+            let persisted = try await AuditEvent.find(id, on: app.db)
+            XCTAssertEqual(try XCTUnwrap(persisted).subject, "original")
+        }
+    }
+
+    func testOutcomeMigrationPreservesLegacyRowsAndOlderWriters() async throws {
+        try await withDB { app in
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let migration = AddAuditEventOutcome()
+            try await migration.revert(on: app.db)
+            let id = UUID()
+            try await sql.raw("INSERT INTO audit_events (id, action, subject, detail) VALUES (\(bind: id), 'legacy.audit', 'legacy', 'preserved')").run()
+            struct Snapshot: Decodable { let snapshot: String }
+            let before = try await sql.raw("SELECT to_jsonb(audit_events)::text AS snapshot FROM audit_events WHERE id=\(bind: id)").first(decoding: Snapshot.self)
+            try await migration.prepare(on: app.db)
+            let after = try await sql.raw("SELECT (to_jsonb(audit_events) - 'outcome')::text AS snapshot FROM audit_events WHERE id=\(bind: id)").first(decoding: Snapshot.self)
+            XCTAssertEqual(try XCTUnwrap(before).snapshot, try XCTUnwrap(after).snapshot)
+            let legacyRow = try await AuditEvent.find(id, on: app.db)
+            let legacy = try XCTUnwrap(legacyRow)
+            XCTAssertNil(legacy.outcomeRaw)
+            XCTAssertEqual(legacy.outcome, .unknown)
+
+            let olderWriterID = UUID()
+            try await sql.raw("INSERT INTO audit_events (id, action, subject) VALUES (\(bind: olderWriterID), 'older.writer', 'legacy')").run()
+            let olderWriterRow = try await AuditEvent.find(olderWriterID, on: app.db)
+            let olderWriter = try XCTUnwrap(olderWriterRow)
+            XCTAssertNil(olderWriter.outcomeRaw)
+            XCTAssertEqual(olderWriter.outcome, .unknown)
+            do {
+                try await sql.raw("INSERT INTO audit_events (id, action, subject, outcome) VALUES (\(bind: UUID()), 'invalid.audit', 'invalid', 'untrusted-value')").run()
+                XCTFail("Unknown result strings must be rejected at the database boundary")
+            } catch {}
+            do {
+                try await sql.raw("UPDATE audit_events SET outcome='success' WHERE id=\(bind: id)").run()
+                XCTFail("New outcome fields must remain append-only")
+            } catch {}
+            let unchanged = try await AuditEvent.find(id, on: app.db)
+            XCTAssertEqual(unchanged?.outcome, .unknown)
+        }
+    }
+
+    func testAllOutcomesRoundTripThroughAuditRecordAndStorage() async throws {
+        try await withDB { app in
+            let log = FluentAuditLog(database: app.db)
+            for outcome in AuditOutcome.allCases {
+                try await log.persist(AuditRecord(action: "fixture.outcome", subject: outcome.rawValue, outcome: outcome))
+            }
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, AuditOutcome.allCases.count)
+            for outcome in AuditOutcome.allCases {
+                let event = try XCTUnwrap(events.first { $0.subject == outcome.rawValue })
+                XCTAssertEqual(event.outcome, outcome)
+                XCTAssertEqual(event.outcomeRaw, outcome.rawValue)
+            }
+        }
+    }
+
+    func testParentDeletionPreservesAuditLabelsAndContent() async throws {
+        try await withDB { app in
+            let user = User(email: "audit-parent@example.com", name: "Parent")
+            try await user.create(on: app.db)
+            let org = try Organization(name: "Audit", slug: "audit-parent")
+            try await org.create(on: app.db)
+            let event = try AuditEvent(organizationID: org.requireID(), organizationLabel: "audit-parent",
+                                       actorID: user.requireID(), actorLabel: "audit-parent@example.com",
+                                       action: "fixture.audit", subject: "original", detail: "preserved")
+            try await event.create(on: app.db)
+            let id = try event.requireID()
+            try await user.delete(on: app.db)
+            try await org.delete(on: app.db)
+            let persisted = try await AuditEvent.find(id, on: app.db)
+            let stored = try XCTUnwrap(persisted)
+            XCTAssertNil(stored.$actor.id)
+            XCTAssertNil(stored.$organization.id)
+            XCTAssertEqual(stored.actorLabel, "audit-parent@example.com")
+            XCTAssertEqual(stored.organizationLabel, "audit-parent")
+            XCTAssertEqual(stored.subject, "original")
+            XCTAssertEqual(stored.detail, "preserved")
+        }
+    }
+
+    func testAuditEnforcementCanBeReappliedAfterUnloggedDDL() async throws {
+        try await withDB { app in
+            try await EnforceAuditEventImmutability().prepare(on: app.db)
+            try await EnforceAuditEventImmutability().prepare(on: app.db)
+            let log = FluentAuditLog(database: app.db)
+            await log.record(AuditRecord(action: "fixture.retry", subject: "fixture"))
+            let count = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(count, 1)
+            try await EnforceAuditEventImmutability().revert(on: app.db)
+            try await EnforceAuditEventImmutability().revert(on: app.db)
+        }
+    }
+
     func testRecordPersistsAuditEventWithFKAndIP() async throws {
         try await withDB { app in
             let user = User(email: "ci@example.com", name: "CI")
@@ -82,12 +196,13 @@ final class FluentAuditLogTests: XCTestCase {
             await log.record(AuditRecord(
                 action: "package.publish.denied", subject: "acme/tool@1.0.0", detail: "http=403",
                 organizationID: try org.requireID(), organizationLabel: "acme",
-                actorUserID: try user.requireID(), actorLabel: "ci-token", ip: "203.0.113.9"))
+                actorUserID: try user.requireID(), actorLabel: "ci-token", ip: "203.0.113.9", outcome: .denied))
 
             let events = try await AuditEvent.query(on: app.db).all()
             XCTAssertEqual(events.count, 1)
             let event = try XCTUnwrap(events.first)
             XCTAssertEqual(event.action, "package.publish.denied")
+            XCTAssertEqual(event.outcome, .denied)
             XCTAssertEqual(event.subject, "acme/tool@1.0.0")
             XCTAssertEqual(event.ip, "203.0.113.9")
             XCTAssertEqual(event.$actor.id, try user.requireID())

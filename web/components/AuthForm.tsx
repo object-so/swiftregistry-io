@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "./Button";
@@ -55,6 +55,8 @@ export function AuthForm({
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<"invalid" | "server" | null>(null);
   const [pending, setPending] = useState(false);
+  const [ready, setReady] = useState(false);
+  useEffect(() => { setReady(true); }, []);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -106,7 +108,7 @@ export function AuthForm({
       {labels.sentMessage}
     </p>
   ) : (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
       {mode === "signup" && labels.name ? (
         <Field id="name" label={labels.name} type="text" autoComplete="name" />
       ) : null}
@@ -123,7 +125,7 @@ export function AuthForm({
           {error === "invalid" ? labels.error : labels.serverError}
         </p>
       ) : null}
-      <Button type="submit" disabled={pending} className="mt-1 w-full">
+      <Button type="submit" disabled={!ready || pending} className="mt-1 w-full">
         {labels.submit}
       </Button>
       {mode === "signup" && labels.terms ? (

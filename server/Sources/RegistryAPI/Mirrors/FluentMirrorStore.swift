@@ -101,7 +101,7 @@ struct FluentMirrorStore: MirrorManaging {
         guard let organization = try await Organization.find(org, on: tx),
               let actor = try await User.find(caller, on: tx) else { throw MirrorStoreError.notFound }
         let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
-                                   actorID: caller, actorLabel: actor.email, action: action, subject: subject, detail: detail)
+                                   actorID: caller, actorLabel: actor.email, action: action, subject: subject, detail: detail, outcome: .success)
         event.ip = clientIP
         try await event.create(on: tx)
     }
