@@ -60,6 +60,36 @@ def policy_errors(workflow):
 
 
 class CIPolicyTests(unittest.TestCase):
+    def test_builder_uses_bounded_host_cpu_share_and_keeps_memory_limit(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        command = next(step["run"] for step in workflow["jobs"]["docker-build"]["steps"]
+                       if step.get("name") == "Create disposable build cache")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, script in {
+                "nproc": "#!/bin/sh\nprintf '%s\\n' \"$AVAILABLE_CPUS\"\n",
+                "docker": "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOCKER_ARGUMENTS\"\n",
+            }.items():
+                path = root / name
+                path.write_text(script)
+                path.chmod(0o700)
+            arguments = root / "arguments"
+            for cpus, expected in [("1", "75000"), ("2", "150000"), ("4", "300000"), ("8", "600000"), ("0", None), ("invalid", None)]:
+                with self.subTest(cpus=cpus):
+                    arguments.unlink(missing_ok=True)
+                    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], AVAILABLE_CPUS=cpus,
+                               DOCKER_ARGUMENTS=str(arguments), CI_BUILDER="owned-builder-fixture")
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", command], env=env, capture_output=True)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(arguments.exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        flags = arguments.read_text().splitlines()
+                        self.assertIn("cpu-quota=" + expected, flags)
+                        self.assertIn("memory=6g", flags)
+                        self.assertIn("cpu-period=100000", flags)
+
     def test_scan_and_runtime_validation_are_required_before_cleanup(self):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         jobs = workflow["jobs"]
