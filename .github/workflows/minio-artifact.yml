@@ -287,7 +287,7 @@ jobs:
             test -w /work/Package.resolved
           '
           test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
-          docker exec "$prefix-consumer" swift package --package-path /work resolve
+          docker exec "$prefix-consumer" swift package --package-path /work --force-resolved-versions resolve
           test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
           docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
             -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep infinity'

@@ -119,7 +119,7 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         self.assertEqual(job['timeout-minutes'], '40')
         self.assertIn('docker exec -d "$prefix-scanner"', script)
         self.assertIn('swift test --jobs 4 --package-path /work --force-resolved-versions', script)
-        self.assertLess(script.index('swift package --package-path /work resolve'), script.index('docker exec -d "$prefix-scanner"'))
+        self.assertLess(script.index('swift package --package-path /work --force-resolved-versions resolve'), script.index('docker exec -d "$prefix-scanner"'))
         self.assertIn('test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"', script)
         self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('docker exec "$prefix-consumer" swift test'))
         self.assertLess(script.index('docker buildx rm --force "$prefix-builder"', script.index('made_image=true')), script.index('docker create "${labels[@]}" --cpus 4'))
@@ -208,7 +208,7 @@ docker() {
    if [ "$resolved" = true ] && [ "$MODE" = changed ]; then printf changed; else printf pinned; fi ;;
   *"/bin/sh -ec"*)
    [ "$MODE" != copy_failure ] || return 8 ;;
-  *"swift package --package-path /work resolve")
+  *"swift package --package-path /work --force-resolved-versions resolve")
    [ "$MODE" != failure ] || return 7
    resolved=true ;;
   *) return 90 ;;
