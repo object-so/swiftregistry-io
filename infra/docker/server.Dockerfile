@@ -25,7 +25,9 @@ WORKDIR /build
 
 # 의존성 매니페스트 먼저 복사 → 소스만 바뀔 때 resolve 레이어 캐시 재사용.
 COPY server/Package.swift server/Package.resolved ./
-RUN cp Package.resolved .source-Package.resolved && swift package resolve && cmp -s Package.resolved .source-Package.resolved
+COPY scripts/ci-verify-swift-lock.swift /tmp/ci-verify-swift-lock.swift
+# SwiftPM may omit inactive pins; every retained pin must match the scanned source lock.
+RUN swift /tmp/ci-verify-swift-lock.swift --self-test && cp Package.resolved .source-Package.resolved && swift package resolve && swift /tmp/ci-verify-swift-lock.swift .source-Package.resolved Package.resolved
 
 COPY server/Sources ./Sources
 COPY server/Tests ./Tests

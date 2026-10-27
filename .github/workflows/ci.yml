@@ -57,6 +57,7 @@ jobs:
               - '.swiftformat'
               - '.github/workflows/ci.yml'
               - 'scripts/ci-*.py'
+              - 'scripts/ci-*.swift'
             web:
               - 'web/**'
               # 저장소 루트의 pnpm 설정은 web·mcp 설치에 적용된다 — 이것만 바뀌어도 두 job이 돌아야 한다.
@@ -68,6 +69,7 @@ jobs:
               - '.dockerignore'
               - '.github/workflows/ci.yml'
               - 'scripts/ci-*.py'
+              - 'scripts/ci-*.swift'
             mcp:
               - 'mcp/**'
               # 도구 계약의 정본. 이것만 고치고 mcp/schemas 의 사본을 두면 lint 가 잡아야 한다.
@@ -76,6 +78,7 @@ jobs:
               - '.npmrc'
               - '.github/workflows/ci.yml'
               - 'scripts/ci-*.py'
+              - 'scripts/ci-*.swift'
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         # PR 소스는 데이터로만 읽는다. 릴리스 호스트에서 PR 내 스크립트를 실행하지 않는다.

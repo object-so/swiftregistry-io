@@ -78,23 +78,14 @@ class CIPolicyTests(unittest.TestCase):
 
     def test_server_resolution_cannot_silently_change_the_scanned_lock(self):
         source = (ROOT / "infra/docker/server.Dockerfile").read_text()
-        command = next(line[4:] for line in source.splitlines() if line.startswith("RUN cp Package.resolved"))
+        self.assertIn("COPY scripts/ci-verify-swift-lock.swift /tmp/ci-verify-swift-lock.swift", source)
+        command = next(line[4:] for line in source.splitlines() if line.startswith("RUN swift /tmp/ci-verify-swift-lock.swift"))
         self.assertEqual([shlex.split(part) for part in command.split(" && ")], [
+            ["swift", "/tmp/ci-verify-swift-lock.swift", "--self-test"],
             ["cp", "Package.resolved", ".source-Package.resolved"],
             ["swift", "package", "resolve"],
-            ["cmp", "-s", "Package.resolved", ".source-Package.resolved"],
+            ["swift", "/tmp/ci-verify-swift-lock.swift", ".source-Package.resolved", "Package.resolved"],
         ])
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "Package.resolved").write_text("original")
-            fake = root / "swift"
-            fake.write_text('#!/bin/sh\nif [ "$MUTATE_LOCK" = 1 ]; then echo changed > Package.resolved; fi\n')
-            fake.chmod(0o700)
-            for changed in [False, True]:
-                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], MUTATE_LOCK="1" if changed else "0")
-                (root / "Package.resolved").write_text("original")
-                result = subprocess.run(["sh", "-c", command], cwd=root, env=env, capture_output=True)
-                self.assertEqual(result.returncode == 0, not changed)
         self.assertEqual(source.count("swift build --force-resolved-versions"), 3)
 
     def test_external_frontends_are_pinned(self):
