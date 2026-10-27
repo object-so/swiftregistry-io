@@ -1,12 +1,12 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # Next.js 웹 프로덕션 빌드. build.context 는 저장소 루트.
 # packageManager(pnpm@9.15.4)는 corepack이 자동 사용한다.
 
 # 🔴 베이스도 다이제스트로 핀한다(위 server.Dockerfile 과 같은 이유).
-# 갱신도 같은 방법이다 — `docker buildx imagetools inspect node:20-slim` 의 최상위 `Digest:`.
+# 갱신도 같은 방법이다 — `docker buildx imagetools inspect node:24-trixie-slim` 의 최상위 `Digest:`.
 # `docker manifest inspect -v` 는 플랫폼별 descriptor 를 보여줘 한 아키텍처에 고정된 다이제스트를
 # 집게 만든다(이 저장소에서 실제로 그렇게 배포가 깨졌다).
-FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS build
+FROM node:24-trixie-slim@sha256:173f125896c3b47ddf056734c7ea789d04595a6a08769a8f78e0df642781fb66 AS build
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /app
@@ -39,7 +39,11 @@ ENV ALLOW_SINGLE_HOST_DEV=$ALLOW_SINGLE_HOST_DEV
 RUN test -n "$API_INTERNAL_URL" || { echo "ERROR: API_INTERNAL_URL build arg가 필요합니다 — next.config.ts의 rewrites()가 빌드 시점에 이 값을 읽습니다(docker-compose.yml build.args 참고)." >&2; exit 1; }
 RUN pnpm run build
 
-FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS runtime
+# 런타임 다이제스트도 gcr.io/distroless/cc-debian13:nonroot의 최상위 인덱스로 갱신한다.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:e792ab3d241a468a4fd7519ddbbebe66b49b5f365771716ea688ad40b6c6f1c2 AS runtime
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
+COPY --from=build /usr/local/LICENSE /usr/share/licenses/node/LICENSE
+ENV PATH=/usr/local/bin:/usr/bin:/bin
 ENV NODE_ENV=production
 # standalone server.js 는 이 두 env로 바인딩한다. 컨테이너 외부 노출을 위해 0.0.0.0.
 ENV PORT=3000
@@ -51,6 +55,8 @@ WORKDIR /app
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
-USER node
+USER 65532:65532
+# Fail the image build if standalone tracing or native runtime libraries break Sharp.
+RUN ["/usr/local/bin/node", "-e", "if(process.getuid()!==65532||Number(process.versions.node.split('.')[0])!==24)throw Error('runtime must be nonroot Node24');const deadline=setTimeout(()=>{throw Error('runtime Sharp check timed out')},10000);const sharp=require('node:module').createRequire(require.resolve('next'))('sharp');sharp({create:{width:1,height:1,channels:4,background:'#000000'}}).resize(2,2).png().toBuffer({resolveWithObject:true}).then(({data,info})=>{if(info.width!==2||info.height!==2||info.format!=='png'||data.length===0)throw Error('native Sharp output invalid');clearTimeout(deadline);console.log('runtime-native-sharp-ok',process.version,process.getuid())}).catch(error=>{console.error(error);process.exit(1)})"]
 EXPOSE 3000
 CMD ["node", "server.js"]

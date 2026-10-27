@@ -447,9 +447,14 @@ jobs:
         run: python3 scripts/ci-docker-resources.py stale
       - name: Create disposable build cache
         run: |
+          cpu_count="$(nproc)"
+          case "$cpu_count" in ''|*[!0-9]*|0) echo "Invalid available CPU count" >&2; exit 64 ;; esac
+          # Leave a quarter of available CPU capacity for the runner and host services.
+          cpu_quota=$((cpu_count * 75000))
+          echo "BuildKit budget: $cpu_count host CPUs, quota $cpu_quota/100000, memory 6GiB"
           docker buildx create --name "$CI_BUILDER" --driver docker-container \
             --driver-opt image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea \
-            --driver-opt memory=6g --driver-opt cpu-quota=200000
+            --driver-opt memory=6g --driver-opt cpu-period=100000 --driver-opt cpu-quota="$cpu_quota"
       - name: Build server image
         if: ${{ needs.changes.outputs.server == 'true' }}
         run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/server.Dockerfile -t "swiftregistry-server:$CI_IMAGE_SUFFIX" .
@@ -461,7 +466,7 @@ jobs:
         # ALLOW_SINGLE_HOST_DEV 없이는 fail-closed(빈 rewrite)로 빌드해, CI가 "성공"으로
         # 검증한 이미지가 실제로는 로그인/로그아웃 프록시가 빠진 상태일 수 있었다(#222 Codex
         # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
-        run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t "swiftregistry-web:$CI_IMAGE_SUFFIX" .
+        run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io --build-arg NEXT_PUBLIC_PUBLIC_BASE_URL=https://swiftregistry.io -t "swiftregistry-web:$CI_IMAGE_SUFFIX" .
       - name: Remove owned builder, cache, and images
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: python3 scripts/ci-docker-resources.py current
