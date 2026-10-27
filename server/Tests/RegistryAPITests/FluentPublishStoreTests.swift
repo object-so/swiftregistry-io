@@ -94,6 +94,7 @@ final class FluentPublishStoreTests: XCTestCase {
             let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish").all()
             XCTAssertEqual(audits.count, 1)
             XCTAssertEqual(audits.first?.subject, "acme/tool@1.0.0")
+            XCTAssertEqual(audits.first?.outcome, .success)
             // 감사 이벤트는 테넌트로 귀속 가능해야 한다 — org FK + label이 보존된다(토큰 라벨 부재와 무관).
             XCTAssertEqual(audits.first?.$organization.id, orgID)
             XCTAssertEqual(audits.first?.organizationLabel, "acme-org")

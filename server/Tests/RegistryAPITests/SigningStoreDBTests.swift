@@ -55,6 +55,7 @@ final class SigningStoreDBTests: XCTestCase {
             }
             _ = try await store.deleteTrustRoot(org: org, caller: owner, id: root.id)
             let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(events.map(\.action), ["signing.trust_root.created", "signing.certificate.created", "signing.certificate.bundle_replaced",
                                                    "signing.certificate.status_changed", "signing.certificate.status_changed", "signing.certificate.status_changed", "signing.trust_root.deleted"])
             XCTAssertEqual(events.map(\.subject), [root.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, root.fingerprint])

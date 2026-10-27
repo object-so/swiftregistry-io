@@ -82,6 +82,7 @@ final class PublishAuditTests: XCTestCase {
             let records = await auditLog.all
             XCTAssertEqual(records.count, 1)
             XCTAssertEqual(records.first?.action, "package.publish.denied")
+            XCTAssertEqual(records.first?.outcome, .denied)
             XCTAssertEqual(records.first?.actorLabel, "anonymous")
             XCTAssertEqual(records.first?.subject, "acme/tool@1.0.0")
         }
@@ -94,6 +95,7 @@ final class PublishAuditTests: XCTestCase {
             let records = await auditLog.all
             XCTAssertEqual(records.count, 1)
             XCTAssertEqual(records.first?.action, "package.publish.denied")
+            XCTAssertEqual(records.first?.outcome, .denied)
             XCTAssertEqual(records.first?.actorLabel, "ci-token")
             XCTAssertEqual(records.first?.organizationLabel, "acme")
         }
@@ -111,6 +113,7 @@ final class PublishAuditTests: XCTestCase {
             let records = await auditLog.all
             XCTAssertEqual(records.count, 1)
             XCTAssertEqual(records.first?.action, "package.publish.denied")
+            XCTAssertEqual(records.first?.outcome, .denied)
             XCTAssertEqual(records.first?.actorLabel, "ci-readonly", "scope 거부도 실제 actor에 귀속(anonymous 아님)")
             XCTAssertEqual(records.first?.organizationLabel, "acme")
         }
@@ -123,6 +126,7 @@ final class PublishAuditTests: XCTestCase {
             let records = await auditLog.all
             XCTAssertEqual(records.count, 1)
             XCTAssertEqual(records.first?.action, "package.publish.rejected")
+            XCTAssertEqual(records.first?.outcome, .failure)
             XCTAssertEqual(records.first?.detail, "http=409")
         }
     }
@@ -138,6 +142,7 @@ final class PublishAuditTests: XCTestCase {
             let records = await auditLog.all
             XCTAssertEqual(records.count, 1)
             XCTAssertEqual(records.first?.action, "package.publish.rejected")
+            XCTAssertEqual(records.first?.outcome, .failure)
         }
     }
 

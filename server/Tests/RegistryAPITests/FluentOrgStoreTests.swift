@@ -73,6 +73,7 @@ final class FluentOrgStoreTests: XCTestCase {
             try await store.removeMember(org: org, caller: owner, targetUserID: target)
 
             let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(Set(events.map(\.action)), ["org.member.added", "org.member.role_changed", "org.member.removed"])
             XCTAssertEqual(events.count, 3, "A no-op role change must not add an event")
             for event in events {
@@ -182,6 +183,7 @@ final class FluentOrgStoreTests: XCTestCase {
                 XCTAssertEqual(try XCTUnwrap(auditLeaks).decode(column: "leaks", as: Int.self), 0, "No audit column may store plaintext")
                 XCTAssertEqual(try XCTUnwrap(auditHashLeaks).decode(column: "leaks", as: Int.self), 0, "No audit column may store the token hash")
                 let events = try await AuditEvent.query(on: app.db).all()
+                XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
                 XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
                 XCTAssertEqual(events.count, 2)
             } catch {
@@ -210,6 +212,7 @@ final class FluentOrgStoreTests: XCTestCase {
 
             let events = try await AuditEvent.query(on: app.db).all()
             XCTAssertEqual(events.count, 2, "Repeated revocation must not add a false state change")
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
             for event in events {
                 XCTAssertEqual(event.$organization.id, org)
@@ -267,6 +270,7 @@ final class FluentOrgStoreTests: XCTestCase {
             XCTAssertEqual(events.count, 1)
             let event = events.first
             XCTAssertEqual(event?.action, "org.created")
+            XCTAssertEqual(event?.outcome, .success)
             XCTAssertEqual(event?.subject, "acme")
             XCTAssertEqual(event?.$organization.id, org.id)
             XCTAssertEqual(event?.organizationLabel, "acme")
@@ -534,7 +538,7 @@ final class FluentOrgStoreTests: XCTestCase {
 
     /// 감사 이벤트를 org에 직접 심는다(라벨-with-FK 불변식 충족). createdAt은 @Timestamp(on: .create)로 자동 설정.
     private func seedAudit(_ app: Application, org: UUID, slug: String, action: String, subject: String) async throws {
-        try await AuditEvent(organizationID: org, organizationLabel: slug, action: action, subject: subject).create(on: app.db)
+        try await AuditEvent(organizationID: org, organizationLabel: slug, action: action, subject: subject, outcome: .success).create(on: app.db)
     }
 
     func testListAuditEventsOwnerSeesOrgEvents() async throws {
@@ -546,6 +550,7 @@ final class FluentOrgStoreTests: XCTestCase {
             let events = try await store.listAuditEvents(org: org, caller: owner, action: nil, page: 1, perPage: 50)
             XCTAssertEqual(events.count, 3)
             XCTAssertTrue(events.allSatisfy { $0.action == "org.member.added" })
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
         }
     }
 

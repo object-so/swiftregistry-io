@@ -202,7 +202,8 @@ final class JFrogRouteTests: XCTestCase {
 
     func testProbeBranchesAndTokenNeverLeaks() async throws {
         let secret = "unique-one-shot-test-token"
-        for status in [JFrogProbeResult.Status.ok, .unauthorized, .forbidden, .unreachable, .blocked, .unexpected] {
+        for (status, expectedOutcome) in [(JFrogProbeResult.Status.ok, AuditOutcome.success), (.unauthorized, .denied),
+                                          (.forbidden, .denied), (.unreachable, .failure), (.blocked, .denied), (.unexpected, .failure)] {
             let store = Store(); let probe = Probe(status)
             try await withApp(store: store, probe: probe) { app, audit, logs in
                 try await app.test(.POST, Self.item + "/test-connection", beforeRequest: { req in
@@ -219,6 +220,7 @@ final class JFrogRouteTests: XCTestCase {
                 XCTAssertFalse(String(reflecting: records).contains(secret))
                 XCTAssertEqual(records.first?.subject, Self.integrationID.uuidString)
                 XCTAssertEqual(records.first?.action, "jfrog.connection-tested")
+                XCTAssertEqual(records.first?.outcome, expectedOutcome)
                 XCTAssertFalse(logs.text().isEmpty)
                 XCTAssertFalse(logs.text().contains(secret))
                 let received = await probe.receivedToken(); XCTAssertEqual(received, secret)
@@ -254,6 +256,7 @@ final class JFrogRouteTests: XCTestCase {
             })
             let checks = await store.checks(); XCTAssertEqual(checks, [true, false])
             let records = await audit.all(); XCTAssertEqual(records.map(\.action), ["jfrog.sync-requested"])
+            XCTAssertEqual(records.map(\.outcome), [.requested])
         }
     }
 
