@@ -19,6 +19,10 @@ extension Request {
         do { resolvedOwner = try await packageQuery.packageOwner(scope: scope, name: name) }
         catch { throw RegistryAbort(.internalServerError(instance: url.path)) }
         guard let owner = resolvedOwner else { return }
+        guard let actorLabel = actor.label, !actorLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !owner.organizationSlug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RegistryAbort(.internalServerError(instance: url.path))
+        }
         let subject = version.map { "\(scope).\(name)@\($0)" } ?? "\(scope).\(name)"
         guard let audit = auditLog as? any RequiredAuditLogging else {
             throw RegistryAbort(.internalServerError(instance: url.path))
@@ -27,7 +31,7 @@ extension Request {
             try await audit.persist(AuditRecord(
                 action: "package.read.denied", subject: subject,
                 organizationID: owner.organizationID, organizationLabel: owner.organizationSlug,
-                actorUserID: actor.userID, actorLabel: actor.label,
+                actorUserID: actor.userID, actorLabel: actorLabel,
                 ip: AuthGuard.clientIP(self), outcome: .denied))
         } catch {
             throw RegistryAbort(.internalServerError(instance: url.path))

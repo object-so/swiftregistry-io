@@ -24,10 +24,12 @@ final class ReadDenyAuditRouteTests: XCTestCase {
     /// org 토큰 → `package:read` 신원(감사 라벨·userID 포함). 무등록 토큰은 invalidToken → 미들웨어가 익명 처리.
     private struct StubReadAuthenticator: PublishAuthenticator {
         let tokenToOrg: [String: UUID]
+        var actorLabel: String? = ReadDenyAuditRouteTests.tokenLabel
+        var userID: UUID? = ReadDenyAuditRouteTests.otherUser
         func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
             guard let org = tokenToOrg[bearer] else { throw AuthError.invalidToken }
-            return PublishIdentity(tokenID: UUID(), userID: ReadDenyAuditRouteTests.otherUser,
-                                   organizationID: org, actorLabel: ReadDenyAuditRouteTests.tokenLabel,
+            return PublishIdentity(tokenID: UUID(), userID: userID,
+                                   organizationID: org, actorLabel: actorLabel,
                                    scopes: [.packageRead])
         }
     }
@@ -49,7 +51,7 @@ final class ReadDenyAuditRouteTests: XCTestCase {
         ])
     }
 
-    private func withReadApp(tokenToOrg: [String: UUID] = [:], failingAudit: Bool = false, configureAudit: Bool = true,
+    private func withReadApp(tokenToOrg: [String: UUID] = [:], failingAudit: Bool = false, configureAudit: Bool = true, actorLabel: String? = ReadDenyAuditRouteTests.tokenLabel,
                              _ body: (Application, CapturingAuditLog) async throws -> Void) async throws {
         let audit = CapturingAuditLog()
         let app = try await Application.make(.testing)
@@ -60,7 +62,7 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             app.artifactStoreFactory = { _ in
                 SourceArchiveRouteTests.StubArtifactStore(objects: ["acme/secret/1.0.0/source-archive.zip": [1, 2, 3]])
             }
-            app.publishAuthenticatorFactory = { _ in StubReadAuthenticator(tokenToOrg: tokenToOrg) }
+            app.publishAuthenticatorFactory = { _ in StubReadAuthenticator(tokenToOrg: tokenToOrg, actorLabel: actorLabel) }
             if configureAudit {
                 app.auditLogFactory = { _ in
                     if failingAudit { return FailingRequiredAuditLog() }
@@ -340,4 +342,91 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             XCTAssertNil(rec, "인가된 성공 read는 deny 감사 없음")
         }
     }
+    func testAuthenticatedDeniedReadRejectsMissingActorAttribution() async throws {
+        for label: String? in [nil, "", " \t\n"] {
+            try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg], actorLabel: label) { app, audit in
+                for path in ["acme/secret", "acme/secret/1.0.0", "acme/secret/1.0.0.json", "acme/secret/1.0.0.zip", "acme/secret/1.0.0/Package.swift"] {
+                    let headers = path.hasSuffix("Package.swift") ? swiftBearerHeaders("other-tok") : bearerHeaders("other-tok")
+                    try await app.test(.GET, path, headers: headers) { res async in
+                        XCTAssertEqual(res.status, .internalServerError)
+                        XCTAssertFalse(res.body.string.contains("other-tok"))
+                    }
+                }
+                let records = await audit.all()
+                XCTAssertTrue(records.isEmpty)
+            }
+        }
+    }
+
+    func testAuthenticatedDeniedReadRejectsMissingTenantAttribution() async throws {
+        for slug in ["", " \t\n"] {
+            try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app, audit in
+                app.packageQueryFactory = { _ in
+                    InMemoryPackageQuery(packages: [.init(scope: "acme", name: "secret", canonicalURL: "github.com/acme/secret",
+                        releases: [], visibility: .private, ownerOrganizationID: Self.ownerOrg, ownerOrganizationSlug: slug)])
+                }
+                try await app.test(.GET, "acme/secret", headers: bearerHeaders("other-tok")) { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                }
+                let records = await audit.all()
+                XCTAssertTrue(records.isEmpty)
+            }
+        }
+    }
+
+    func testServicePrincipalLabelRetainsAuthenticatedDenial() async throws {
+        try await withReadApp { app, audit in
+            app.publishAuthenticatorFactory = { _ in
+                StubReadAuthenticator(tokenToOrg: ["service-tok": Self.otherOrg], actorLabel: "service-ci", userID: nil)
+            }
+            try await app.test(.GET, "acme/secret", headers: bearerHeaders("service-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let records = await audit.all()
+            XCTAssertEqual(records.count, 1)
+            XCTAssertNil(records.first?.actorUserID)
+            XCTAssertEqual(records.first?.actorLabel, "service-ci")
+            XCTAssertEqual(records.first?.organizationID, Self.ownerOrg)
+        }
+    }
+
+    func testMissingAttributionDoesNotPersistUnattributedDatabaseRows() async throws {
+        try await withReadDatabase { app in
+            for label: String? in [nil, "", " \t\n"] {
+                app.publishAuthenticatorFactory = { _ in
+                    StubReadAuthenticator(tokenToOrg: ["other-tok": Self.otherOrg], actorLabel: label)
+                }
+                try await app.test(.GET, "acme/secret", headers: bearerHeaders("other-tok")) { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                }
+            }
+            app.publishAuthenticatorFactory = { _ in StubReadAuthenticator(tokenToOrg: ["other-tok": Self.otherOrg]) }
+            for slug in ["", " \t\n"] {
+                app.packageQueryFactory = { _ in
+                    InMemoryPackageQuery(packages: [.init(scope: "acme", name: "secret", canonicalURL: "github.com/acme/secret",
+                        releases: [], visibility: .private, ownerOrganizationID: Self.ownerOrg, ownerOrganizationSlug: slug)])
+                }
+                try await app.test(.GET, "acme/secret", headers: bearerHeaders("other-tok")) { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                }
+            }
+            let missingCount = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(missingCount, 0)
+            app.packageQueryFactory = { _ in Self.query }
+            app.publishAuthenticatorFactory = { _ in
+                StubReadAuthenticator(tokenToOrg: ["service-tok": Self.otherOrg], actorLabel: "service-ci", userID: nil)
+            }
+            try await app.test(.GET, "acme/secret", headers: bearerHeaders("service-tok")) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 1)
+            XCTAssertEqual(events.first?.$organization.id, Self.ownerOrg)
+            XCTAssertEqual(events.first?.organizationLabel, Self.ownerSlug)
+            XCTAssertNil(events.first?.$actor.id)
+            XCTAssertEqual(events.first?.actorLabel, "service-ci")
+            XCTAssertEqual(events.first?.outcome, .denied)
+        }
+    }
+
 }
