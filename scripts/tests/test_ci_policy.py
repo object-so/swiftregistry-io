@@ -2,6 +2,8 @@
 
 import copy
 import os
+import re
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +19,15 @@ POOLS = [
     ["self-hosted", "Linux", "X64", "lilith"],
     ["self-hosted", "Linux", "ARM64"],
 ]
+
+
+def frontend_errors(dockerfile):
+    errors = []
+    for line in dockerfile.splitlines():
+        match = re.match(r"\s*#\s*syntax\s*=\s*(\S+)", line)
+        if match and not re.search(r"@sha256:[0-9a-f]{64}$", match[1]):
+            errors.append("moving external Dockerfile frontend")
+    return errors
 
 
 def policy_errors(workflow):
@@ -49,6 +60,73 @@ def policy_errors(workflow):
 
 
 class CIPolicyTests(unittest.TestCase):
+    def test_builder_uses_bounded_host_cpu_share_and_keeps_memory_limit(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        command = next(step["run"] for step in workflow["jobs"]["docker-build"]["steps"]
+                       if step.get("name") == "Create disposable build cache")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, script in {
+                "nproc": "#!/bin/sh\nprintf '%s\\n' \"$AVAILABLE_CPUS\"\n",
+                "docker": "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOCKER_ARGUMENTS\"\n",
+            }.items():
+                path = root / name
+                path.write_text(script)
+                path.chmod(0o700)
+            arguments = root / "arguments"
+            for cpus, expected in [("1", "75000"), ("2", "150000"), ("4", "300000"), ("8", "600000"), ("0", None), ("invalid", None)]:
+                with self.subTest(cpus=cpus):
+                    arguments.unlink(missing_ok=True)
+                    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], AVAILABLE_CPUS=cpus,
+                               DOCKER_ARGUMENTS=str(arguments), CI_BUILDER="owned-builder-fixture")
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", command], env=env, capture_output=True)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(arguments.exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        flags = arguments.read_text().splitlines()
+                        self.assertIn("cpu-quota=" + expected, flags)
+                        self.assertIn("memory=6g", flags)
+                        self.assertIn("cpu-period=100000", flags)
+
+    def test_scan_and_runtime_validation_are_required_before_cleanup(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        jobs = workflow["jobs"]
+        self.assertIn("vulnerability-scan", jobs["ci-success"]["needs"])
+        self.assertIn("vulnerability-scan", jobs["docker-build"]["needs"])
+        lock_steps = jobs["vulnerability-scan"]["steps"]
+        self.assertTrue(any(step.get("run") == "python3 scripts/ci-vulnerability-scan.py locks" for step in lock_steps))
+        steps = jobs["docker-build"]["steps"]
+        commands = [step.get("run", "") for step in steps]
+        runtime = commands.index("python3 scripts/ci-web-runtime.py")
+        scanner = commands.index("python3 scripts/ci-vulnerability-scan.py images")
+        cleanup = commands.index("python3 scripts/ci-docker-resources.py current")
+        self.assertLess(runtime, scanner)
+        self.assertLess(scanner, cleanup)
+        self.assertIn("always()", steps[cleanup]["if"])
+
+    def test_server_resolution_cannot_silently_change_the_scanned_lock(self):
+        source = (ROOT / "infra/docker/server.Dockerfile").read_text()
+        self.assertIn("COPY scripts/ci-verify-swift-lock.swift /tmp/ci-verify-swift-lock.swift", source)
+        command = next(line[4:] for line in source.splitlines() if line.startswith("RUN swift /tmp/ci-verify-swift-lock.swift"))
+        self.assertEqual([shlex.split(part) for part in command.split(" && ")], [
+            ["swift", "/tmp/ci-verify-swift-lock.swift", "--self-test"],
+            ["cp", "Package.resolved", ".source-Package.resolved"],
+            ["swift", "package", "resolve"],
+            ["swift", "/tmp/ci-verify-swift-lock.swift", ".source-Package.resolved", "Package.resolved"],
+        ])
+        self.assertEqual(source.count("swift build --force-resolved-versions"), 3)
+
+    def test_external_frontends_are_pinned(self):
+        for path in (ROOT / "infra/docker").glob("*.Dockerfile"):
+            with self.subTest(path=path.name):
+                self.assertEqual(frontend_errors(path.read_text()), [])
+
+    def test_moving_frontend_is_rejected(self):
+        self.assertTrue(frontend_errors("# syntax=docker/dockerfile:1\nFROM scratch\n"))
+        self.assertEqual(frontend_errors("# syntax=docker/dockerfile:1@sha256:" + "a" * 64), [])
+
     def test_cleanup_removes_only_owned_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory) / "checkout"

@@ -56,6 +56,8 @@ jobs:
               # 집계해 설정 변경이 검증 없이 머지될 수 있다(Codex 지적, PR #290, #271).
               - '.swiftformat'
               - '.github/workflows/ci.yml'
+              - 'scripts/ci-*.py'
+              - 'scripts/ci-*.swift'
             web:
               - 'web/**'
               # 저장소 루트의 pnpm 설정은 web·mcp 설치에 적용된다 — 이것만 바뀌어도 두 job이 돌아야 한다.
@@ -66,6 +68,8 @@ jobs:
               - 'infra/docker/web.Dockerfile'
               - '.dockerignore'
               - '.github/workflows/ci.yml'
+              - 'scripts/ci-*.py'
+              - 'scripts/ci-*.swift'
             mcp:
               - 'mcp/**'
               # 도구 계약의 정본. 이것만 고치고 mcp/schemas 의 사본을 두면 lint 가 잡아야 한다.
@@ -73,6 +77,8 @@ jobs:
               - 'pnpm-workspace.yaml'
               - '.npmrc'
               - '.github/workflows/ci.yml'
+              - 'scripts/ci-*.py'
+              - 'scripts/ci-*.swift'
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         # PR 소스는 데이터로만 읽는다. 릴리스 호스트에서 PR 내 스크립트를 실행하지 않는다.
@@ -411,6 +417,46 @@ jobs:
           CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
+  vulnerability-scan:
+    needs: changes
+    if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.mcp == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: 작업 디렉터리 소유권 복구
+        # 컨테이너 job(lint·server·web)은 root로 돌면서 러너의 작업 디렉터리를 마운트하므로 root 소유
+        # 파일을 남긴다. 러너는 root가 아니어서 다음 호스트 job의 checkout이 그 파일을 지우지 못하고
+        # 실패한다(actions/checkout#1552). 컨테이너 job 끝에서 되돌리는 방식은 job이 강제 종료되면
+        # 실행되지 않으므로, 호스트 job이 시작할 때 복구한다(앞선 job이 어떻게 끝났든 회복한다).
+        # 이미지는 root로 돌며 작업 디렉터리를 마운트하므로 다이제스트로 고정한다.
+        run: |
+          # 문서에 있는 기본 변수만 쓴다. 하나라도 비어 있으면 `-v :/w` 같은 잘못된 마운트 대신 여기서 멈춘다.
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Reconcile interrupted scan resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-docker-resources.py stale
+      - name: Scan locked dependencies including development packages
+        run: python3 scripts/ci-vulnerability-scan.py locks
+      - name: Remove owned scan resources
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/ci-docker-resources.py current
+      - name: Remove owned workspace
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
+        run: bash scripts/ci-cleanup-workspace.sh
+
   # Dockerfile이 실제로 빌드되는지 검증(push 없음 — 이미지 배포는 별도 정책, §7). 지금까지 CI가
   # 이를 전혀 확인하지 않아 Dockerfile이 깨져도 머지될 수 있었다(#270).
   docker-build:
@@ -420,7 +466,10 @@ jobs:
     env:
       CI_BUILDER: swiftregistry-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
       CI_IMAGE_SUFFIX: ci-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
-    needs: changes
+      CI_API_INTERNAL_URL: http://api:8080
+      CI_APP_BASE_URL: https://app.swiftregistry.io
+      CI_PUBLIC_BASE_URL: https://swiftregistry.io
+    needs: [changes, vulnerability-scan]
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 180
@@ -466,8 +515,16 @@ jobs:
         # ALLOW_SINGLE_HOST_DEV 없이는 fail-closed(빈 rewrite)로 빌드해, CI가 "성공"으로
         # 검증한 이미지가 실제로는 로그인/로그아웃 프록시가 빠진 상태일 수 있었다(#222 Codex
         # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
-        run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io --build-arg NEXT_PUBLIC_PUBLIC_BASE_URL=https://swiftregistry.io -t "swiftregistry-web:$CI_IMAGE_SUFFIX" .
-      - name: Remove owned builder, cache, and images
+        run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL="$CI_API_INTERNAL_URL" --build-arg NEXT_PUBLIC_APP_BASE_URL="$CI_APP_BASE_URL" --build-arg NEXT_PUBLIC_PUBLIC_BASE_URL="$CI_PUBLIC_BASE_URL" -t "swiftregistry-web:$CI_IMAGE_SUFFIX" .
+      - name: Validate built web runtime without production data
+        if: ${{ needs.changes.outputs.web == 'true' }}
+        run: python3 scripts/ci-web-runtime.py
+      - name: Scan built runtime images
+        env:
+          SCAN_SERVER: ${{ needs.changes.outputs.server }}
+          SCAN_WEB: ${{ needs.changes.outputs.web }}
+        run: python3 scripts/ci-vulnerability-scan.py images
+      - name: Remove owned build, scan, and runtime resources
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: python3 scripts/ci-docker-resources.py current
       - name: Remove owned workspace
@@ -481,7 +538,7 @@ jobs:
   ci-success:
     runs-on: [self-hosted, Linux, ARM64]
     timeout-minutes: 10
-    needs: [changes, lint, server, web, mcp, docker-build]
+    needs: [changes, lint, server, web, mcp, docker-build, vulnerability-scan]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
       - name: 검증 job이 없는 Dependabot PR 차단
@@ -495,7 +552,7 @@ jobs:
           exit 1
       - name: Aggregate job results
         run: |
-          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }}"
+          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }} ${{ needs.vulnerability-scan.result }}"
           echo "results: $results"
           for r in $results; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
