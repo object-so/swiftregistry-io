@@ -57,7 +57,7 @@ final class SigningPolicyDBTests: XCTestCase {
             configureAuditLog(app, redactor: .init())
             let policy = try SigningPolicyInput(requireSignature: true, enforcement: "warn", allowedSigners: []).policy()
             try await PackageSigningPolicyRecord(packageID: package.requireID(), policy: policy).create(on: app.db)
-            let result = try await FluentPublishStore(database: app.db, clientIP: "203.0.113.9").publish(self.input(org: org, user: user))
+            let result = try await FluentPublishStore(database: app.db, clientIP: "203.0.113.9").publish(self.input(org: org, user: user), storingArchive: {})
             XCTAssertEqual(result, .warn(.unsigned))
             let events = try await AuditEvent.query(on: app.db).all()
             XCTAssertEqual(events.count, 2)
@@ -90,7 +90,7 @@ final class SigningPolicyDBTests: XCTestCase {
                 let sql = try XCTUnwrap(app.db as? any SQLDatabase)
                 try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_publish_warning_fixture CHECK (action <> 'publish.signing_policy.warned')").run()
                 do {
-                    _ = try await FluentPublishStore(database: app.db).publish(self.input(org: org, user: user, signature: signature))
+                    _ = try await FluentPublishStore(database: app.db).publish(self.input(org: org, user: user, signature: signature), storingArchive: {})
                     XCTFail("Warning INSERT failure must roll back publish")
                 } catch {
                     XCTAssertTrue(String(reflecting: error).contains("23514"))
@@ -119,7 +119,7 @@ final class SigningPolicyDBTests: XCTestCase {
             let preflight = try await store.checkSigningPolicy(request.coordinates, identity: request.identity, signer: nil)
             XCTAssertEqual(preflight, .warn(.unsigned))
             try await record.delete(on: app.db)
-            let final = try await store.publish(request)
+            let final = try await store.publish(request, storingArchive: {})
             XCTAssertEqual(final, .allow)
             let warnings = try await AuditEvent.query(on: app.db).filter(\.$action == "publish.signing_policy.warned").count()
             let successes = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish").count()
