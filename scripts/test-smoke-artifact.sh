@@ -4,6 +4,8 @@ set -euo pipefail
 umask 077
 smoke_fixture=$(mktemp -d)
 export smoke_fixture
+SMOKE_OPENSSL_BINARY="$(command -v openssl)"
+export SMOKE_OPENSSL_BINARY
 trap 'rm -rf "$smoke_fixture"' EXIT
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cp "$repo_root/scripts/smoke-prod.sh" "$smoke_fixture/smoke.sh"
@@ -40,14 +42,16 @@ curl() {
 openssl() {
  if [[ "$1" == s_client ]]; then
   if [[ "$CASE" == cert && "$*" == *artifact.example.invalid* ]]; then cat "$smoke_fixture/wrong.crt"; else cat "$smoke_fixture/all.crt"; fi
- else /usr/bin/openssl "$@"; fi
+ else "$SMOKE_OPENSSL_BINARY" "$@"; fi
 }
 export -f curl openssl
 : > "$smoke_fixture/calls"
 bash "$smoke_fixture/smoke.sh"
 
 MOCK
-CASE=ok bash "$smoke_fixture/mock.sh" > "$smoke_fixture/ok.log" 2>&1
+if ! CASE=ok bash "$smoke_fixture/mock.sh" > "$smoke_fixture/ok.log" 2>&1; then
+ cat "$smoke_fixture/ok.log" >&2; exit 1
+fi
 grep -q artifact.example.invalid "$smoke_fixture/calls"
 for scenario in dns route cert; do
  if CASE="$scenario" bash "$smoke_fixture/mock.sh" > "$smoke_fixture/$scenario.log" 2>&1; then
