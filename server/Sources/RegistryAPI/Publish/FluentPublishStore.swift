@@ -12,9 +12,11 @@ import SQLKit
 /// 일어나므로 `@unchecked Sendable`로 단언한다(`FluentPackageQuery`와 동일 사용 패턴).
 struct FluentPublishStore: PublishStore, @unchecked Sendable {
     let database: any Database
+    let clientIP: String?
 
-    init(database: any Database) {
+    init(database: any Database, clientIP: String? = nil) {
         self.database = database
+        self.clientIP = clientIP
     }
 
     func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
@@ -210,7 +212,18 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 detail: input.signature.map { "signature=\($0.format);signer=\($0.signer.fingerprint)" },
                 outcome: .success
             )
+            audit.ip = clientIP
             try await audit.create(on: tx)
+            if case let .warn(reason) = policyResult {
+                let warning = try AuditEvent(
+                    organizationID: audit.$organization.id, organizationLabel: audit.organizationLabel,
+                    actorID: audit.$actor.id, actorLabel: audit.actorLabel,
+                    action: "publish.signing_policy.warned", subject: audit.subject,
+                    detail: "reason=\(reason.rawValue)" + (input.signature.map { ";signer=\($0.signer.fingerprint)" } ?? ""),
+                    outcome: .warning)
+                warning.ip = clientIP
+                try await warning.create(on: tx)
+            }
             return policyResult
         }
     }

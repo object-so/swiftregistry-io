@@ -224,10 +224,8 @@ final class PublishSignatureRouteTests: XCTestCase {
                 self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive))
             }) { res async in XCTAssertEqual(res.status, .created) }
             let records = await audit.records
-            XCTAssertEqual(records.map(\.action), ["publish.signing_policy.warned", "publish.signing_policy.warned"])
-            XCTAssertEqual(records.map(\.outcome), [.warning, .warning])
-            XCTAssertEqual(records.map(\.subject), ["acme/tool@1.0.0", "acme/tool@2.0.0"])
-            XCTAssertEqual(records.map(\.detail), ["reason=unsigned", "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)"])
+            // The route must not duplicate the store-owned transactional warning audit.
+            XCTAssertTrue(records.isEmpty)
             let count = await store.count
             XCTAssertEqual(count, 3)
         }

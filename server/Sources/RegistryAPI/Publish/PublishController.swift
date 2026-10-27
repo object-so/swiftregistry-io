@@ -99,7 +99,7 @@ struct PublishController: RouteCollection {
 
         // 영속(한 트랜잭션). 중복 버전 등은 PublishStoreError로 매핑한다.
         do {
-            let policyResult = try await publishStore.publish(PublishInput(
+            _ = try await publishStore.publish(PublishInput(
                 coordinates: coordinates,
                 identity: identity,
                 checksum: checksum,
@@ -110,9 +110,6 @@ struct PublishController: RouteCollection {
                 visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility")),
                 signature: signature
             ))
-            if case let .warn(reason) = policyResult {
-                req.storage[PublishSigningPolicyAuditKey.self] = .init(reason: reason, signerFingerprint: signature?.signer.fingerprint)
-            }
         } catch let error as PublishStoreError {
             Self.recordPolicyRejection(req, error: error, signer: signature?.signer)
             throw RegistryAbort(Self.problem(for: error, instance: path))
