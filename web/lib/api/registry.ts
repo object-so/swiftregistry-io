@@ -222,7 +222,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효. */
+                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효·CMS 서명/인증서 검증 실패(차단·폐기·신뢰 체인 등). */
                 422: {
                     headers: {
                         [name: string]: unknown;

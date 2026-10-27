@@ -28,7 +28,8 @@ final class PublishRouteTests: XCTestCase {
         func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
             if let reserveError { throw reserveError }
         }
-        func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
+        func publish(_ input: PublishInput, storingArchive: @Sendable () async throws -> Void) async throws -> SigningPolicyEvaluation {
+            try await storingArchive()
             if let error { throw error }
             inputs.append(input)
             return .allow

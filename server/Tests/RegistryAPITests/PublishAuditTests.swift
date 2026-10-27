@@ -34,7 +34,9 @@ final class PublishAuditTests: XCTestCase {
         func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
             if let reserveError { throw reserveError }
         }
-        func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation { if let error { throw error }; return .allow }
+        func publish(_ input: PublishInput, storingArchive: @Sendable () async throws -> Void) async throws -> SigningPolicyEvaluation {
+            try await storingArchive()
+            if let error { throw error }; return .allow }
     }
 
     static func publisherIdentity() -> PublishIdentity {
@@ -184,12 +186,15 @@ final class PublishAuditTests: XCTestCase {
         func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation {
             try await base.checkSigningPolicy(coordinates, identity: identity, signer: signer)
         }
-        func publish(_ input: PublishInput) async throws -> SigningPolicyEvaluation {
+        func publish(_ input: PublishInput, storingArchive: @Sendable () async throws -> Void) async throws -> SigningPolicyEvaluation {
             guard let org = input.identity.organizationID, let user = input.identity.userID else { throw Abort(.internalServerError) }
-            _ = try await FluentSigningStore(database: base.database).updateSigningPolicy(
-                org: org, caller: user, scope: input.coordinates.scope.value, name: input.coordinates.name.value,
-                input: .init(requireSignature: true, enforcement: "reject", allowedSigners: []))
-            return try await base.publish(input)
+            return try await base.publish(input, storingArchive: {
+                try await storingArchive()
+                // Change policy after preflight and upload, before the final transaction recheck.
+                _ = try await FluentSigningStore(database: base.database).updateSigningPolicy(
+                    org: org, caller: user, scope: input.coordinates.scope.value, name: input.coordinates.name.value,
+                    input: .init(requireSignature: true, enforcement: "reject", allowedSigners: []))
+            })
         }
     }
 

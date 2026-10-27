@@ -132,9 +132,15 @@ C-2b가 C-1b보다 앞에 있는 것은 실행된 순서의 기록입니다(둘 
   않습니다**: 구현·머지·프리릴리스 태그는 진행하되, F8 이후 묶음 종료의 재배포는 B-2가 가동될 때까지 미루고
   «사용자 조치 대기»에 «배포 보류 중인 버전»을 적습니다. B-2가 가동되면 **가장 최근에 끝난 묶음의 프리릴리스 태그**를 배포합니다(진행 중인 묶음의 미완성 `main`을
   배포하지 않습니다. 그 묶음은 자기 종료 지점에서 배포됩니다). 이때는 평소의 `git pull --ff-only`가 아니라 **태그를 지정해 배포합니다**:
-  호스트에서 `git fetch --tags origin` 뒤 `git checkout --detach <그 태그>`로 체크아웃하고 `./scripts/deploy-prod.sh up`과
-  `smoke`를 돌립니다. 다음 묶음의 종료 배포에서 `git switch main && git pull --ff-only`로 되돌아옵니다.
+  검증된 이전 성공 배포가 있는 호스트에서 `./scripts/deploy-prod.sh deploy <그 태그>`로 실행합니다.
+  대상 fetch·checkout·정확한 main push CI 확인·스모크·checkpoint 확정은 같은 배포 잠금 안에서 스크립트가 처리합니다.
+  구현과 AGENTS·운영 런북·배포 티어 계약·이 계획/명세가 모두 승인되어 main에서 정합되기 전에는 배포를 보류합니다.
+  최초 설치·새 호스트 복구는 이 정규 배포 명령의 범위가 아니며, 별도 초기화·복구 절차가 승인·확정되기 전에는 보류합니다.
   보안 갱신의 재배포(S-3, S-5)는 B보다 앞에 있으므로 이 보류의 대상이 아닙니다.
+
+정규 배포 활성화 전에는 스키마 변경 뒤 이전 바이너리의 호환성/승인된 스키마별 복구 경로와, 대상 checkout·복구 뒤
+배포 컨트롤러 재호출 수명이 구현·검증되어야 합니다. 현재 #443에는 이 보장이 없으므로 구현·회귀 검증 전에는 보류합니다.
+이는 D17의 배포 대상·시점·승인 범위를 바꾸거나 완료 기준을 이연하는 것이 아니라 미충족 안전 전제입니다.
 
 ## 검증 명령
 
@@ -179,7 +185,8 @@ gh api --paginate --slurp 'repos/object-so/swiftregistry-io/dependabot/alerts?st
   | jq '[.[][] | select(.dependency.scope=="runtime") | select(.security_advisory.severity=="critical" or .security_advisory.severity=="high")] | length'
 
 # 프로덕션 (호스트에서)
-./scripts/deploy-prod.sh up && ./scripts/deploy-prod.sh smoke   # smoke는 래퍼로 실행한다(프로덕션 환경 파일의 호스트·로케일·CA 설정을 읽는다)
+: "${DEPLOY_TAG:?승인된 배포 태그 필요}"
+./scripts/deploy-prod.sh deploy "$DEPLOY_TAG"   # 기존 성공 checkpoint 필수; 활성화 조건과 승인 범위는 spec 및 배포 티어 계약을 따른다
 ```
 
 게이트 판정과 머지는 `object-harness:pr-gate`를 따릅니다. 머지 명령은 `gh pr merge <번호> --merge --delete-branch`

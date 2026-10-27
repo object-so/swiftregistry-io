@@ -11,6 +11,10 @@ struct SigningController: RouteCollection {
         signing.get("certificates", use: listCertificates)
         signing.get("certificates", ":certificateId", use: getCertificate)
         signing.on(.PATCH, "certificates", ":certificateId", body: .stream, use: updateCertificate)
+        signing.on(.POST, "certificate-requests", body: .stream, use: createCertificateRequest)
+        signing.get("certificate-requests", use: listCertificateRequests)
+        signing.get("certificate-requests", ":requestId", use: getCertificateRequest)
+        signing.on(.POST, "certificate-requests", ":requestId", "decision", body: .stream, use: decideCertificateRequest)
         signing.on(.POST, "trust-roots", body: .stream, use: createTrustRoot)
         signing.get("trust-roots", use: listTrustRoots)
         signing.get("trust-roots", ":trustRootId", use: getTrustRoot)
@@ -47,6 +51,39 @@ struct SigningController: RouteCollection {
             return try Self.response(result)
         }
     }
+    func createCertificateRequest(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let result = try await store.createCertificateRequest(org: org, caller: caller,
+                input: await Self.decode(SigningCertificateInput.self, req))
+            return try Self.response(result, status: .created)
+        }
+    }
+
+    func listCertificateRequests(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            try await Self.response(store.certificateRequests(org: org, caller: caller, id: nil))
+        }
+    }
+
+    func getCertificateRequest(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let values = try await store.certificateRequests(org: org, caller: caller, id: OrgController.uuidParam(req, "requestId"))
+            guard let value = values.first else { throw SigningStoreError.notFound }
+            return try Self.response(value)
+        }
+    }
+
+    func decideCertificateRequest(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let id = try OrgController.uuidParam(req, "requestId")
+            let values = try await store.certificateRequests(org: org, caller: caller, id: id)
+            guard !values.isEmpty else { throw SigningStoreError.notFound }
+            let input = try await Self.decode(SigningCertificateDecisionInput.self, req, maxBytes: 1024)
+            let result = try await store.decideCertificateRequest(org: org, caller: caller, id: id, decision: input.status())
+            return try Self.response(result)
+        }
+    }
+
     func createTrustRoot(_ req: Request) async throws -> Response {
         try await perform(req, write: true) { store, org, caller in
             let result = try await store.createTrustRoot(org: org, caller: caller, input: await Self.decode(SigningTrustRootInput.self, req))
@@ -122,7 +159,7 @@ struct SigningController: RouteCollection {
             let problem: RegistryProblem
             switch error {
             case .notFound: problem = .notFound(detail: "서명 리소스를 찾을 수 없습니다.", instance: req.url.path)
-            case .conflict: problem = .conflict(detail: "이미 등록된 인증서 또는 신뢰 루트입니다.", instance: req.url.path)
+            case .conflict: problem = .conflict(detail: "서명 리소스의 현재 상태와 요청이 충돌합니다.", instance: req.url.path)
             case .invalidInput: problem = .unprocessableEntity(detail: "서명 관리 입력이 유효하지 않습니다.", instance: req.url.path)
             case .limitExceeded: problem = .unprocessableEntity(detail: "서명 관리 항목의 수 상한을 넘었습니다.", instance: req.url.path)
             }
