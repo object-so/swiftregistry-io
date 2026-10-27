@@ -88,6 +88,7 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         self.assertIn("steps.consumer-checkout.outcome == 'success'", step['if'])
         node = os.environ.get('CI_NODE_BINARY') or shutil.which('node')
         self.assertTrue(node, 'A bundled or local Node runtime is required; do not skip')
+        node = subprocess.check_output([node, '-p', 'process.execPath'], text=True).strip()
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory)
             workspace = parent / 'swiftregistry-io'
