@@ -465,11 +465,13 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 26)
+        #expect(names.count == 27)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
-        #expect(names.dropLast().last == "EnforceAuditEventImmutability")
-        #expect(names.last == "AddAuditEventOutcome")
+        #expect(names.dropLast(2).last == "EnforceAuditEventImmutability")
+        #expect(names.dropLast().last == "AddAuditEventOutcome")
+        #expect(names.last == "CreateSigningCertificateRequest")
+        #expect(index("CreateSigningCertificate") < index("CreateSigningCertificateRequest"))
         #expect(index("AddAuditEventIP") < index("EnforceAuditEventImmutability"))
         #expect(index("CreateOrganization") < index("CreateMembership"))
         #expect(index("CreateUser") < index("CreateMembership"))
