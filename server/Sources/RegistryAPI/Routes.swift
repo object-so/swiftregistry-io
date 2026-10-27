@@ -99,6 +99,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: MirrorController())
     try app.register(collection: JFrogController())
     try app.register(collection: SigningController())
+    try app.register(collection: ReleaseLifecycleController())
     try app.register(collection: SnippetController())
 
     // SE-0378 `POST /login` — stock `swift package-registry login`이 자격증명을 검증하는 레지스트리
