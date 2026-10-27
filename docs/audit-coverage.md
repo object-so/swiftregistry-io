@@ -51,7 +51,6 @@ main의 ImmutableModelMiddleware와 #409의 EnforceAuditEventImmutability가 모
 | [#441](https://github.com/object-so/swiftregistry-io/pull/441) | [0a5dc2e](https://github.com/object-so/swiftregistry-io/commit/0a5dc2ec79be51493f6c13db14eb7b6e815bb5ef) | 실패 로그인 필수 저장·DB 실패 응답 |
 | [#442](https://github.com/object-so/swiftregistry-io/pull/442) | [8f0f816](https://github.com/object-so/swiftregistry-io/commit/8f0f8165c00954540d561ddb2a831ab302be5f1e) | 서명 publish 감사 필드·원자성 |
 | [#446](https://github.com/object-so/swiftregistry-io/pull/446) | [abecaf9](https://github.com/object-so/swiftregistry-io/commit/abecaf9da9440044a881f08bab09242f6b6d42de) | 세션 토큰 발급 평문의 응답/저장 경계 |
-
 | [#483](https://github.com/object-so/swiftregistry-io/pull/483) | [868f527](https://github.com/object-so/swiftregistry-io/commit/868f527da6c1f0b195a1a6540ae8610d7aa2c95c) | 명시적 결과·legacy unknown·계약 및 생산자 분류 |
 
 #431은 scope CHECK 마이그레이션 원자성 보완으로 이미 main에 머지됐다([32558cb](https://github.com/object-so/swiftregistry-io/commit/32558cbeb2a6324e67b1ca4a5ddc8826bd7b51c9)). 감사 이벤트 커버리지 완료 근거와는 구분한다.
