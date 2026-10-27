@@ -24,6 +24,8 @@ def inventory(repository_id):
     patterns = [
         ("builder", rf"swiftregistry-{repository_id}-(\d+)-(\d+)", builders),
         ("image", rf"swiftregistry-(?:server|web):ci-{repository_id}-(\d+)-(\d+)", docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}")),
+        ("container", rf"swiftregistry-{repository_id}-(\d+)-(\d+)-(?:scan-(?:locks|server|web)|runtime-web)",
+         docker("ps", "-a", "--format", "{{.Names}}")),
     ]
     for kind, pattern, names in patterns:
         for name in names:
@@ -55,7 +57,12 @@ def reclaim(mode, repository_id, current, list_resources=inventory, inactive=com
             selected[key] = resources
     for resources in selected.values():
         for kind, name in sorted(resources):
-            command("buildx", "rm", "--force", name) if kind == "builder" else command("image", "rm", name)
+            if kind == "builder":
+                command("buildx", "rm", "--force", name)
+            elif kind == "container":
+                command("container", "rm", "--force", name)
+            else:
+                command("image", "rm", name)
     remaining = list_resources(repository_id)
     if any(remaining.get(key) for key in selected):
         raise RuntimeError("Owned CI resources remain after cleanup")
