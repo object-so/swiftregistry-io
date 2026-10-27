@@ -103,3 +103,12 @@ const localRequire = name => name==='node:child_process'?child:require(name);
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(list(workspace.iterdir()), [])
             self.assertEqual(foreign.read_text(), 'user')
+
+    def test_file_reading_helpers_use_checkout_owner_identity(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        for number in [1, 4, 5, 6]:
+            line = next(line for line in script.splitlines() if '--name "$prefix-helper-' + str(number) + '"' in line)
+            self.assertIn('--user "$(id -u):$(id -g)"', line)
+        self.assertIn('chmod 644 /certs/public.crt', script)
+        self.assertNotIn('chmod 644 /certs/private.key', script)

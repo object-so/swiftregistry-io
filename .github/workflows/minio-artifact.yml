@@ -193,7 +193,7 @@ jobs:
             cp "$PRODUCER_SOURCE/$file" "$context/$file"
           done
           cp "$PRODUCER_SOURCE/test-minio-artifact.mjs" "$context/test-minio-artifact.mjs"
-          docker run --rm "${labels[@]}" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
             for (const [file,expected] of [
               ["minio.Dockerfile","a279cfc22dc528acddb51d5d32d858390b06bdbff2e55307fcdcc37988544500"],
@@ -223,6 +223,7 @@ jobs:
             openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
               -keyout /certs/private.key -out /certs/public.crt \
               -subj /CN=minio-artifact-fixture -addext subjectAltName=DNS:minio-artifact-fixture
+            chmod 644 /certs/public.crt
           '
           docker create "${labels[@]}" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-minio" --network "$prefix-net" --network-alias minio-artifact-fixture \
             -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
@@ -239,7 +240,7 @@ jobs:
             const again=()=>{if(Date.now()>=deadline)process.exit(1);setTimeout(check,250);};check();
           '
           docker exec "$prefix-minio" curl --version
-          docker run --rm "${labels[@]}" --name "$prefix-helper-4" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-4" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
             -v "$context/test-minio-artifact.mjs:/test.mjs:ro" \
             -e MINIO_ARTIFACT_ENDPOINT=https://minio-artifact-fixture:9000 \
             -e MINIO_ARTIFACT_CA_FILE=/certs/public.crt --entrypoint node "$NODE_IMAGE" /test.mjs
@@ -256,7 +257,7 @@ jobs:
           done
           docker exec "$prefix-consumer" swift test --package-path /work --force-resolved-versions \
             --filter S3SignedDownloadIntegrationTests 2>&1 | tee "$context/signed-url.log"
-          docker run --rm "${labels[@]}" --name "$prefix-helper-5" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-5" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),output=fs.readFileSync("/result.log","utf8");
             const passed=[...output.matchAll(/^Test Case \x27([^\x27]+)\x27 passed /gm)].map(match=>match[1]);
             assert.deepEqual(passed,["S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS"]);
@@ -274,7 +275,7 @@ jobs:
             --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --list-all-pkgs \
             --format json --output /tmp/report.json
           docker cp "$prefix-scanner:/tmp/report.json" "$context/report.json"
-          docker run --rm "${labels[@]}" --name "$prefix-helper-6" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges -v "$context/report.json:/report.json:ro" --entrypoint node "$NODE_IMAGE" -e '
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-6" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges -v "$context/report.json:/report.json:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),j=JSON.parse(fs.readFileSync("/report.json"));
             assert.ok(Array.isArray(j.Results));assert.equal(j.Results.length,2);assert.equal(j.Metadata.OS.Family,"alpine");
             const os=j.Results.filter(r=>r.Type==="alpine"),go=j.Results.filter(r=>r.Type==="gobinary");
