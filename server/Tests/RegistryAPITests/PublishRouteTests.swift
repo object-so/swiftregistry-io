@@ -50,6 +50,8 @@ final class PublishRouteTests: XCTestCase {
         do {
             RegistryRouting.installProblemRenderer(app)
             app.registryBaseURL = "https://registry.test"
+            let audit = CapturingAuditLog()
+            app.auditLogFactory = { _ in audit }
             app.publishAuthenticatorFactory = { _ in StubAuthenticator(identity: identity) }
             app.artifactStoreFactory = { _ in artifactStore }
             if let publishStore { app.publishStoreFactory = { _ in publishStore } }

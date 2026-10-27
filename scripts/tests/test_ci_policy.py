@@ -1,0 +1,202 @@
+"""Keep runner routing and storage policy enforceable without running a build."""
+
+import copy
+import os
+import re
+import shlex
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+FORK_GUARD = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+POOLS = [
+    ["self-hosted", "Linux", "X64", "pr-ci"],
+    ["self-hosted", "Linux", "X64", "lilith"],
+    ["self-hosted", "Linux", "ARM64"],
+]
+
+
+def frontend_errors(dockerfile):
+    errors = []
+    for line in dockerfile.splitlines():
+        match = re.match(r"\s*#\s*syntax\s*=\s*(\S+)", line)
+        if match and not re.search(r"@sha256:[0-9a-f]{64}$", match[1]):
+            errors.append("moving external Dockerfile frontend")
+    return errors
+
+
+def policy_errors(workflow):
+    errors = []
+    jobs = workflow.get("jobs", {})
+    if not jobs:
+        errors.append("no jobs")
+    for name, job in jobs.items():
+        if job.get("runs-on") not in POOLS:
+            errors.append(f"{name}: runner outside approved pools")
+        timeout = str(job.get("timeout-minutes", ""))
+        if not timeout.isdigit() or not 1 <= int(timeout) <= 180:
+            errors.append(f"{name}: missing or excessive timeout")
+        if "pull_request" in workflow.get("on", {}) and FORK_GUARD not in job.get("if", ""):
+            errors.append(f"{name}: fork can reach runner")
+        for step in job.get("steps", []):
+            uses = step.get("uses", "").lower()
+            if any(action in uses for action in ["actions/cache", "upload-artifact", "download-artifact"]):
+                errors.append(f"{name}: remote cache/artifact action")
+            settings = step.get("with", {})
+            if settings.get("cache") not in [None, "", "false", False]:
+                errors.append(f"{name}: remote setup cache")
+            if any("type=gha" in str(value) for value in settings.values()):
+                errors.append(f"{name}: GitHub build cache")
+            if uses.startswith("actions/setup-node@") and str(settings.get("package-manager-cache", "")).lower() != "false":
+                errors.append(f"{name}: implicit package-manager cache")
+            if uses.startswith("actions/checkout@") and str(settings.get("persist-credentials", "")).lower() != "false":
+                errors.append(f"{name}: persisted checkout credential")
+    return errors
+
+
+class CIPolicyTests(unittest.TestCase):
+    def test_builder_uses_bounded_host_cpu_share_and_keeps_memory_limit(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        command = next(step["run"] for step in workflow["jobs"]["docker-build"]["steps"]
+                       if step.get("name") == "Create disposable build cache")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, script in {
+                "nproc": "#!/bin/sh\nprintf '%s\\n' \"$AVAILABLE_CPUS\"\n",
+                "docker": "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOCKER_ARGUMENTS\"\n",
+            }.items():
+                path = root / name
+                path.write_text(script)
+                path.chmod(0o700)
+            arguments = root / "arguments"
+            for cpus, expected in [("1", "75000"), ("2", "150000"), ("4", "300000"), ("8", "600000"), ("0", None), ("invalid", None)]:
+                with self.subTest(cpus=cpus):
+                    arguments.unlink(missing_ok=True)
+                    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], AVAILABLE_CPUS=cpus,
+                               DOCKER_ARGUMENTS=str(arguments), CI_BUILDER="owned-builder-fixture")
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", command], env=env, capture_output=True)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(arguments.exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        flags = arguments.read_text().splitlines()
+                        self.assertIn("cpu-quota=" + expected, flags)
+                        self.assertIn("memory=6g", flags)
+                        self.assertIn("cpu-period=100000", flags)
+
+    def test_scan_and_runtime_validation_are_required_before_cleanup(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        jobs = workflow["jobs"]
+        self.assertIn("vulnerability-scan", jobs["ci-success"]["needs"])
+        self.assertIn("vulnerability-scan", jobs["docker-build"]["needs"])
+        lock_steps = jobs["vulnerability-scan"]["steps"]
+        self.assertTrue(any(step.get("run") == "python3 scripts/ci-vulnerability-scan.py locks" for step in lock_steps))
+        steps = jobs["docker-build"]["steps"]
+        commands = [step.get("run", "") for step in steps]
+        runtime = commands.index("python3 scripts/ci-web-runtime.py")
+        scanner = commands.index("python3 scripts/ci-vulnerability-scan.py images")
+        cleanup = commands.index("python3 scripts/ci-docker-resources.py current")
+        self.assertLess(runtime, scanner)
+        self.assertLess(scanner, cleanup)
+        self.assertIn("always()", steps[cleanup]["if"])
+
+    def test_server_resolution_cannot_silently_change_the_scanned_lock(self):
+        source = (ROOT / "infra/docker/server.Dockerfile").read_text()
+        self.assertIn("COPY scripts/ci-verify-swift-lock.swift /tmp/ci-verify-swift-lock.swift", source)
+        command = next(line[4:] for line in source.splitlines() if line.startswith("RUN swift /tmp/ci-verify-swift-lock.swift"))
+        self.assertEqual([shlex.split(part) for part in command.split(" && ")], [
+            ["swift", "/tmp/ci-verify-swift-lock.swift", "--self-test"],
+            ["cp", "Package.resolved", ".source-Package.resolved"],
+            ["swift", "package", "resolve"],
+            ["swift", "/tmp/ci-verify-swift-lock.swift", ".source-Package.resolved", "Package.resolved"],
+        ])
+        self.assertEqual(source.count("swift build --force-resolved-versions"), 3)
+
+    def test_external_frontends_are_pinned(self):
+        for path in (ROOT / "infra/docker").glob("*.Dockerfile"):
+            with self.subTest(path=path.name):
+                self.assertEqual(frontend_errors(path.read_text()), [])
+
+    def test_moving_frontend_is_rejected(self):
+        self.assertTrue(frontend_errors("# syntax=docker/dockerfile:1\nFROM scratch\n"))
+        self.assertEqual(frontend_errors("# syntax=docker/dockerfile:1@sha256:" + "a" * 64), [])
+
+    def test_cleanup_removes_only_owned_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "checkout"
+            workspace.mkdir()
+            sentinel = Path(directory) / "unrelated"
+            sentinel.write_text("keep")
+            env = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_WORKSPACE=str(workspace))
+            command = ["bash", str(ROOT / "scripts/ci-cleanup-workspace.sh")]
+            self.assertEqual(subprocess.run(command, env=env).returncode, 64)
+            env["CI_CHECKOUT_OWNED"] = "true"
+            # python:slim has no Git; checkout falls back to a REST archive without .git.
+            (workspace / "generated").write_text("temporary")
+            (workspace / "link").symlink_to(sentinel)
+            self.assertEqual(subprocess.run(command, env=env).returncode, 0)
+            self.assertEqual(list(workspace.iterdir()), [])
+            self.assertEqual(sentinel.read_text(), "keep")
+
+    def test_metadata_host_never_executes_repository_scripts(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["changes"]["steps"]
+        self.assertEqual(next(step for step in steps if step.get("id") == "checkout")["with"]["fetch-depth"], "0")
+        for step in steps:
+            self.assertNotIn("scripts/", step.get("run", ""))
+            if "uses" in step:
+                self.assertTrue(step["uses"].startswith(("actions/checkout@", "dorny/paths-filter@")))
+
+    def test_repository_workflows_follow_policy(self):
+        paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
+        self.assertGreater(len(paths), 0)
+        for path in paths:
+            with self.subTest(workflow=path.name):
+                self.assertEqual(policy_errors(yaml.load(path.read_text(), Loader=yaml.BaseLoader)), [])
+
+    def fixture(self):
+        return {"on": {"pull_request": {}}, "jobs": {"check": {
+            "runs-on": POOLS[0], "timeout-minutes": "10", "if": FORK_GUARD,
+            "steps": [{"uses": "actions/checkout@fixture", "with": {"persist-credentials": "false"}}],
+        }}}
+
+    def test_approved_pool_is_accepted(self):
+        self.assertEqual(policy_errors(self.fixture()), [])
+
+    def test_forbidden_runners_are_rejected(self):
+        for runner in ["ubuntu-latest", "${{ matrix.runner }}", ["self-hosted", "macOS", "macmini"], ["self-hosted"]]:
+            workflow = self.fixture()
+            workflow["jobs"]["check"]["runs-on"] = runner
+            with self.subTest(runner=runner):
+                self.assertIn("check: runner outside approved pools", policy_errors(workflow))
+
+    def test_fork_guard_and_timeout_are_required(self):
+        workflow = self.fixture()
+        del workflow["jobs"]["check"]["if"]
+        del workflow["jobs"]["check"]["timeout-minutes"]
+        self.assertEqual(len(policy_errors(workflow)), 2)
+
+    def test_remote_storage_and_credentials_are_rejected(self):
+        steps = [
+            {"uses": "actions/cache@fixture"},
+            {"uses": "actions/upload-artifact@fixture"},
+            {"uses": "actions/download-artifact@fixture"},
+            {"uses": "actions/setup-node@fixture", "with": {"cache": "pnpm"}},
+            {"uses": "docker/build-push-action@fixture", "with": {"cache-to": "type=gha"}},
+            {"uses": "actions/checkout@fixture"},
+        ]
+        for step in steps:
+            workflow = copy.deepcopy(self.fixture())
+            workflow["jobs"]["check"]["steps"] = [step]
+            with self.subTest(step=step):
+                self.assertTrue(policy_errors(workflow))
+
+
+if __name__ == "__main__":
+    unittest.main()

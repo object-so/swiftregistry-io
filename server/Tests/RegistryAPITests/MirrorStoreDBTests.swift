@@ -60,6 +60,7 @@ final class MirrorStoreDBTests: XCTestCase {
             _ = try await store.updateMirror(org: org, caller: owner, mirrorID: mirror.id, upstreamURL: "https://changed.example.com")
             try await store.deleteMirror(org: org, caller: owner, mirrorID: mirror.id)
             let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(events.map(\.action), ["mirror.created", "mirror.updated", "mirror.deleted"])
             XCTAssertEqual(events.map(\.subject), ["up", "up", mirror.id.uuidString])
             XCTAssertEqual(events.map(\.detail), ["kind=registry", nil, nil])

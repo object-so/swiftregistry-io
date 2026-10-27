@@ -1,5 +1,35 @@
-import { describe, expect, it } from "vitest";
-import { ApiError, resolveBaseUrl, unwrap } from "./client";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, createManagementClient, resolveBaseUrl, unwrap } from "./client";
+
+describe("management CSRF", () => {
+  it("상태 변경 전에 토큰을 받아 헤더로 전달한다", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://app.example.com");
+    const token = "n".repeat(32) + "." + "a".repeat(64);
+    const seen: (Request | string)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: Request | string) => {
+      seen.push(input);
+      if (typeof input === "string") return Response.json({ token });
+      return new Response(null, { status: 204 });
+    }));
+    try {
+      await createManagementClient().POST("/api/auth/logout", {});
+      expect(seen[0]).toBe("https://app.example.com/api/auth/csrf");
+      expect((seen[1] as Request).headers.get("X-CSRF-Token")).toBe(token);
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
+  it("토큰이 없거나 조회가 실패하면 상태 변경 요청을 보내지 않는다", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://app.example.com");
+    try {
+      for (const response of [Response.json({}), new Response(null, { status: 503 })]) {
+        const fetcher = vi.fn(async () => response);
+        vi.stubGlobal("fetch", fetcher);
+        await expect(createManagementClient().POST("/api/auth/logout", {})).rejects.toBeInstanceOf(ApiError);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+      }
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+});
 
 describe("resolveBaseUrl", () => {
   it("끝 슬래시를 제거한다(이중 슬래시 URL 방지)", () => {

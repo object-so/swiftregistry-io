@@ -158,6 +158,7 @@ services:
       # 토큰 해시 pepper(peppered SHA-256). 컨테이너에 전달하지 않으면 DB 토큰 인증이 비활성돼 org-bound
       # 토큰이 401이 된다. dev 기본값은 .env.example과 동일하며, .env로 덮어쓸 수 있다(운영은 반드시 교체).
       TOKEN_HASH_PEPPER: ${TOKEN_HASH_PEPPER:-change-me-dev-only}
+      DASHBOARD_ALLOWED_ORIGINS: ${DASHBOARD_ALLOWED_ORIGINS:-http://localhost:3000}
       # 미설정 시 개발 모드는 X-Forwarded-Proto가 정확히 "http"가 아니면 https로 파생한다(RegistryReadConfiguration.
       # registryBaseURL()) — 리버스 프록시 없이 컨테이너에 직접 http로 접속하면 releases/Location URL이 https로
       # 나가 SwiftPM 클라이언트의 후속 요청이 실패한다. 로컬 평문 HTTP 왕복을 위해 명시적으로 http origin을 준다.
@@ -245,7 +246,7 @@ services:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/api/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/api/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 20
