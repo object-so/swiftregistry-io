@@ -33,7 +33,8 @@ final class ReadDenyAuditRouteTests: XCTestCase {
     private static var query: InMemoryPackageQuery {
         let release = InMemoryPackageQuery.ReleaseFixture(
             version: "1.0.0", isYanked: false, createdAt: Date(timeIntervalSince1970: 1_700_000_000),
-            sourceArchive: nil,
+            sourceArchive: ArtifactDigest(sha256Hex: String(repeating: "a", count: 64), byteSize: 3),
+            sourceArchiveStorageKey: "acme/secret/1.0.0/source-archive.zip",
             manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9")]
         )
         return InMemoryPackageQuery(packages: [
@@ -53,6 +54,9 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             RegistryRouting.installProblemRenderer(app)
             app.packageQueryFactory = { _ in Self.query }
             app.registryBaseURL = "https://registry.test"
+            app.artifactStoreFactory = { _ in
+                SourceArchiveRouteTests.StubArtifactStore(objects: ["acme/secret/1.0.0/source-archive.zip": [1, 2, 3]])
+            }
             app.publishAuthenticatorFactory = { _ in StubReadAuthenticator(tokenToOrg: tokenToOrg) }
             app.auditLogFactory = { _ in audit }
             let registry = RegistryRouting.group(app)
@@ -131,6 +135,34 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             }
             let rec = await audit.first(action: "package.read.denied")
             XCTAssertEqual(rec?.subject, "acme.secret@1.0.0")
+        }
+    }
+
+    func testPrivateArchiveAuthorizationAndDenialAudit() async throws {
+        for token in ["", "bogus", "other-tok", "member-tok"] {
+            try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg, "member-tok": Self.ownerOrg]) { app, audit in
+                let headers: HTTPHeaders = token.isEmpty ? [:] : ["Authorization": "Bearer \(token)"]
+                try await app.test(.GET, "acme/secret/1.0.0.zip", headers: headers) { res async in
+                    XCTAssertEqual(res.status, token == "member-tok" ? .ok : .notFound)
+                    if token == "member-tok" {
+                        XCTAssertEqual(Array(res.body.readableBytesView), [1, 2, 3])
+                    }
+                }
+                let records = await audit.all()
+                XCTAssertEqual(records.count, token == "other-tok" ? 1 : 0)
+                if token == "other-tok" {
+                    let record = try XCTUnwrap(records.first)
+                    XCTAssertEqual(record.action, "package.read.denied")
+                    XCTAssertEqual(record.outcome, .denied)
+                    XCTAssertEqual(record.subject, "acme.secret@1.0.0")
+                    XCTAssertEqual(record.organizationID, Self.ownerOrg)
+                    XCTAssertEqual(record.organizationLabel, Self.ownerSlug)
+                    XCTAssertEqual(record.actorUserID, Self.otherUser)
+                    XCTAssertEqual(record.actorLabel, Self.tokenLabel)
+                    let leaked = await audit.leaks(token)
+                    XCTAssertFalse(leaked)
+                }
+            }
         }
     }
 

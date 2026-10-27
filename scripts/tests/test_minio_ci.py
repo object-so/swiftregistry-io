@@ -1,0 +1,105 @@
+"""Exercise MinIO cleanup failure reporting without Docker or network."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+class MinioCITests(unittest.TestCase):
+    def test_cleanup_surfaces_owned_resource_removal_failure(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        cleanup = script[script.index('cleanup() {'):script.index('trap cleanup EXIT')]
+        with tempfile.TemporaryDirectory() as directory:
+            for failed in [False, True]:
+                with self.subTest(removal_failed=failed):
+                    setup = 'made_consumer=true; made_minio=false; made_scanner=false; made_network=false; made_certs=false; made_scan=false; made_image=false; made_builder=false; prefix=fixture; context=' + directory + '/owned; mkdir "$context"; '
+                    docker = 'docker() { return ' + ('1' if failed else '0') + '; }; '
+                    result = subprocess.run(['bash', '-c', setup + docker + cleanup + '\ncleanup'], capture_output=True)
+                    self.assertEqual(result.returncode != 0, failed, result.stderr)
+
+    def test_scanner_command_has_a_finite_deadline(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        command = script[script.index('docker exec "$prefix-scanner" trivy image'):script.index('docker cp "$prefix-scanner:/tmp/report.json"')]
+        self.assertIn('--timeout 5m', command)
+        self.assertIn('--db-repository ghcr.io/aquasecurity/trivy-db:2', command)
+
+    def test_build_has_an_owned_cache_and_an_always_cleanup(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        self.assertNotIn('docker build "', script)
+        self.assertIn('docker buildx build --builder "$prefix-builder" --load', script)
+        self.assertIn('docker buildx create --name "$prefix-builder"', script)
+        cleanup = next(s for s in job['steps'] if s.get('name') == 'Reclaim current attempt resources')
+        self.assertEqual(cleanup['if'], 'always()')
+        self.assertIn('remaining', cleanup['with']['script'])
+
+    def test_cleanup_preserves_active_and_other_attempts(self):
+        import os
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s for s in job['steps'] if s.get('name') == 'Reclaim current attempt resources')['with']['script']
+        harness = r"""
+const assert = require('node:assert/strict');
+const removed = [];
+const containers = new Map(['1','2','3'].map(run => ['id'+run,{Name:'/sr-minio-'+run+'-1-consumer',Config:{Labels:{'io.swiftregistry.minio-ci':'object-so/swiftregistry-io','io.swiftregistry.minio-ci.run':run,'io.swiftregistry.minio-ci.attempt':'1'}}}]));
+const builders = new Set(['1','2','3'].map(run=>'sr-minio-'+run+'-1-builder'));
+const child = {execFileSync(command,args) {
+ assert.equal(command,'docker');
+ if (args[0]==='buildx') {
+  if(args[1]==='ls') return [...builders].map(Name=>JSON.stringify({Name,Nodes:[]})).join('\n');
+  assert.equal(args[1],'rm'); const name=args.at(-1); builders.delete(name); removed.push(name); return '';
+ }
+ if(args[1]==='inspect') return JSON.stringify([containers.get(args[2])]);
+ if(args[1]==='rm') { const id=args.at(-1); containers.delete(id); removed.push(id); return ''; }
+ if(args[0]==='ps') {
+  const run=args.find(x=>x.startsWith('label=io.swiftregistry.minio-ci.run='))?.split('=').at(-1);
+  return [...containers.keys()].filter(id=>!run||id==='id'+run).join('\n');
+ }
+ return '';
+}};
+const context={repo:{owner:'object-so',repo:'swiftregistry-io'}};
+const github={rest:{actions:{async getWorkflowRunAttempt({run_id,attempt_number}){if(process.env.API_FAIL==='true') throw new Error('API unavailable'); return {data:{id:run_id,run_attempt:attempt_number,status:run_id===3?'in_progress':'completed'}};}}}};
+const localRequire = name => name==='node:child_process'?child:require(name);
+(async()=>{ let error; try { await new (Object.getPrototypeOf(async function(){}).constructor)('require','context','github', SCRIPT)(localRequire,context,github); } catch(e) {error=e;}
+ if(process.env.API_FAIL==='true' && process.env.RECLAIM_CURRENT==='false') { assert.ok(error); assert.deepEqual(removed,[]); return; }
+ if(error) throw error;
+ const expected=process.env.RECLAIM_CURRENT==='true'?['id1','sr-minio-1-1-builder']:['id2','sr-minio-2-1-builder'];
+ assert.deepEqual(removed.sort(),expected.sort()); assert.ok(containers.has('id3')); assert.ok(builders.has('sr-minio-3-1-builder'));
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        import json
+        harness = harness.replace('SCRIPT', json.dumps(script))
+        with tempfile.TemporaryDirectory() as directory:
+            for current, api_fail in [('true','false'), ('false','false'), ('true','true'), ('false','true')]:
+                with self.subTest(current=current, api_fail=api_fail):
+                    env = dict(os.environ, API_FAIL=api_fail, RECLAIM_CURRENT=current, GITHUB_REPOSITORY='object-so/swiftregistry-io', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1', RUNNER_TEMP=directory)
+                    result = subprocess.run([os.environ.get('CI_NODE_BINARY', 'node'), '-e', harness],env=env,capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_owned_workspace_is_removed_without_node_on_path(self):
+        import json
+        import os
+        import shutil
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        step = next(s for s in job['steps'] if s.get('name') == 'Remove owned consumer workspace')
+        self.assertIn("steps.consumer-checkout.outcome == 'success'", step['if'])
+        node = os.environ.get('CI_NODE_BINARY') or shutil.which('node')
+        self.assertTrue(node, 'A bundled or local Node runtime is required; do not skip')
+        node = subprocess.check_output([node, '-p', 'process.execPath'], text=True).strip()
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            workspace = parent / 'swiftregistry-io'
+            workspace.mkdir()
+            (workspace / '.git').mkdir()
+            (workspace / 'source').write_text('fixture')
+            foreign = parent / 'preserve'
+            foreign.write_text('user')
+            script = "const context={repo:{repo:'swiftregistry-io'}};\n" + step['with']['script']
+            env = dict(os.environ, PATH=str(parent), GITHUB_WORKSPACE=str(workspace), CI_NODE_BINARY=node)
+            result = subprocess.run([env['CI_NODE_BINARY'], '-e', script],env=env,capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(workspace.iterdir()), [])
+            self.assertEqual(foreign.read_text(), 'user')

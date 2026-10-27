@@ -19,6 +19,6 @@ extension Request {
         let subject = version.map { "\(scope).\(name)@\($0)" } ?? "\(scope).\(name)"
         await audit(action: "package.read.denied", subject: subject,
                     organizationID: owner.organizationID, organizationLabel: owner.organizationSlug,
-                    actorUserID: actor.userID, actorLabel: actor.label)
+                    actorUserID: actor.userID, actorLabel: actor.label, outcome: .denied)
     }
 }

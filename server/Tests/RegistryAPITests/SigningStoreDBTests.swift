@@ -34,6 +34,92 @@ final class SigningStoreDBTests: XCTestCase {
         try await app.autoRevert(); try await app.asyncShutdown()
     }
 
+    private enum AuditInsertFailure: Error, Equatable { case injected }
+
+    private struct RejectAuditInsert: AsyncModelMiddleware {
+        func create(model: AuditEvent, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: db)
+            throw AuditInsertFailure.injected
+        }
+    }
+
+    func testSigningMaterialChangesPersistRequiredAuditEvents() async throws {
+        try await withDB { app, org, _, owner, _ in
+            let chain = try SigningTestCertificates.chain()
+            let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }), clientIP: "203.0.113.9")
+            let root = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "루트", pem: chain.root.pemEncoded, der: nil))
+            let first = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.bundled.leafOnly, kind: "publisherSignature")).response
+            _ = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.bundled.withIntermediate, kind: "publisherSignature"))
+            for status in ["blocked", "revoked", "active"] {
+                _ = try await store.updateCertificate(org: org, caller: owner, id: first.id, status: status)
+            }
+            _ = try await store.deleteTrustRoot(org: org, caller: owner, id: root.id)
+            let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
+            XCTAssertEqual(events.map(\.action), ["signing.trust_root.created", "signing.certificate.created", "signing.certificate.bundle_replaced",
+                                                   "signing.certificate.status_changed", "signing.certificate.status_changed", "signing.certificate.status_changed", "signing.trust_root.deleted"])
+            XCTAssertEqual(events.map(\.subject), [root.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, root.fingerprint])
+            XCTAssertEqual(events.map(\.detail), ["루트", nil, nil, "blocked", "revoked", "active", "루트"])
+            for event in events {
+                XCTAssertEqual(event.$organization.id, org)
+                XCTAssertEqual(event.organizationLabel, "signing")
+                XCTAssertEqual(event.$actor.id, owner)
+                XCTAssertEqual(event.actorLabel, "sign-owner@example.com")
+                XCTAssertEqual(event.ip, "203.0.113.9")
+                XCTAssertNotNil(event.createdAt)
+                XCTAssertFalse(event.detail?.contains("BEGIN CERTIFICATE") == true)
+            }
+        }
+    }
+
+    func testSigningMaterialChangesRollBackWhenAuditInsertFails() async throws {
+        for operation in ["certificate-create", "bundle-replace", "status", "root-create", "root-delete"] {
+            try await withDB { app, org, _, owner, _ in
+                let chain = try SigningTestCertificates.chain()
+                let initial = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+                var certificateID: UUID?
+                var rootID: UUID?
+                if operation == "bundle-replace" {
+                    certificateID = try await initial.createCertificate(org: org, caller: owner, input: .init(pem: chain.bundled.leafOnly, kind: "publisherSignature")).response.id
+                }
+                if operation == "status" {
+                    certificateID = try await initial.createCertificate(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature")).response.id
+                    _ = try await initial.createCertificate(org: org, caller: owner, input: .init(pem: chain.second, kind: "publisherSignature"))
+                }
+                if operation == "root-delete" {
+                    rootID = try await initial.createTrustRoot(org: org, caller: owner, input: .init(name: "루트", pem: chain.root.pemEncoded, der: nil)).id
+                }
+                let beforeCertificates = try await SigningCertificateRecord.query(on: app.db).all()
+                let beforeRoots = try await SigningTrustRootRecord.query(on: app.db).all()
+                let beforeEvents = try await AuditEvent.query(on: app.db).all().map { try $0.requireID() }
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
+                let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+                do {
+                    switch operation {
+                    case "certificate-create":
+                        _ = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature"))
+                    case "bundle-replace":
+                        _ = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.bundled.withIntermediate, kind: "publisherSignature"))
+                    case "status":
+                        _ = try await store.updateCertificate(org: org, caller: owner, id: XCTUnwrap(certificateID), status: "revoked")
+                    case "root-create":
+                        _ = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "루트", pem: chain.root.pemEncoded, der: nil))
+                    default:
+                        _ = try await store.deleteTrustRoot(org: org, caller: owner, id: XCTUnwrap(rootID))
+                    }
+                    XCTFail("Signing material mutation must fail when audit insertion fails: \(operation)")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let certificates = try await SigningCertificateRecord.query(on: app.db).all()
+                XCTAssertEqual(Dictionary(uniqueKeysWithValues: certificates.map { ($0.id, $0.pem) }), Dictionary(uniqueKeysWithValues: beforeCertificates.map { ($0.id, $0.pem) }))
+                XCTAssertEqual(Dictionary(uniqueKeysWithValues: certificates.map { ($0.id, $0.status) }), Dictionary(uniqueKeysWithValues: beforeCertificates.map { ($0.id, $0.status) }))
+                let roots = try await SigningTrustRootRecord.query(on: app.db).all()
+                XCTAssertEqual(Set(roots.compactMap(\.id)), Set(beforeRoots.compactMap(\.id)))
+                let events = try await AuditEvent.query(on: app.db).all().map { try $0.requireID() }
+                XCTAssertEqual(Set(events), Set(beforeEvents))
+            }
+        }
+    }
+
     func testMigrationsUniquenessAndTenantBoundaries() async throws {
         try await withDB { app, org, other, owner, member in
             let chain = try SigningTestCertificates.chain()

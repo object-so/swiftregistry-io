@@ -42,6 +42,66 @@ final class SigningPolicyDBTests: XCTestCase {
             signature: signature)
     }
 
+    private enum AuditInsertFailure: Error, Equatable { case injected }
+
+    private struct RejectAuditInsert: AsyncModelMiddleware {
+        func create(model: AuditEvent, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: db)
+            throw AuditInsertFailure.injected
+        }
+    }
+
+    func testPolicyChangesPersistRequiredAuditEvents() async throws {
+        try await withDB { app, org, user, _ in
+            let store = FluentSigningStore(database: app.db, clientIP: "203.0.113.9")
+            let first = SigningPolicyInput(requireSignature: true, enforcement: "reject", allowedSigners: [String(repeating: "A", count: 64)])
+            let second = SigningPolicyInput(requireSignature: false, enforcement: "warn", allowedSigners: [])
+            _ = try await store.updateSigningPolicy(org: org, caller: user, scope: "ACME", name: "TOOL", input: first)
+            _ = try await store.updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool", input: second)
+            _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
+            _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
+            let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
+            XCTAssertEqual(events.map(\.action), ["signing.policy.updated", "signing.policy.updated", "signing.policy.deleted"])
+            XCTAssertEqual(events.map(\.detail), [SigningPolicyInput(try first.policy()).auditDetail, second.auditDetail, second.auditDetail])
+            for event in events {
+                XCTAssertEqual(event.$organization.id, org)
+                XCTAssertEqual(event.organizationLabel, "policy-test")
+                XCTAssertEqual(event.$actor.id, user)
+                XCTAssertEqual(event.actorLabel, "policy@example.com")
+                XCTAssertEqual(event.subject, "acme/tool")
+                XCTAssertNotNil(event.createdAt)
+                XCTAssertEqual(event.ip, "203.0.113.9")
+            }
+        }
+    }
+
+    func testPolicyChangesRollBackWhenAuditInsertFails() async throws {
+        for operation in ["create", "replace", "delete"] {
+            try await withDB { app, org, user, package in
+                let previous = try SigningPolicyInput(requireSignature: true, enforcement: "reject", allowedSigners: []).policy()
+                if operation != "create" {
+                    try await PackageSigningPolicyRecord(packageID: package.requireID(), policy: previous).create(on: app.db)
+                }
+                app.databases.middleware.use(RejectAuditInsert(), on: .psql)
+                let store = FluentSigningStore(database: app.db)
+                do {
+                    if operation == "delete" {
+                        _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
+                    } else {
+                        _ = try await store.updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool",
+                            input: .init(requireSignature: false, enforcement: "warn", allowedSigners: []))
+                    }
+                    XCTFail("Policy mutation must fail when its required audit insert fails: \(operation)")
+                } catch { XCTAssertEqual(error as? AuditInsertFailure, .injected) }
+                let persisted = try await store.signingPolicy(org: org, caller: user, scope: "acme", name: "tool")
+                XCTAssertEqual(persisted, operation == "create" ? nil : previous)
+                let events = try await AuditEvent.query(on: app.db).count()
+                XCTAssertEqual(events, 0)
+            }
+        }
+    }
+
     func testPolicyMigrationUniqueAndMutable() async throws {
         try await withDB { app, org, user, package in
             let store = FluentSigningStore(database: app.db)
