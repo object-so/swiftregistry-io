@@ -14,6 +14,9 @@ protocol SigningManaging: Sendable {
     func certificates(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateResponse]
     /// 상태는 키 단위다 — 같은 공개키 지문을 가진 그 조직의 모든 행에 적용한다.
     func updateCertificate(org: UUID, caller: UUID, id: UUID, status: String) async throws -> SigningCertificateResponse
+    func createCertificateRequest(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateRequestResponse
+    func certificateRequests(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateRequestResponse]
+    func decideCertificateRequest(org: UUID, caller: UUID, id: UUID, decision: SigningApprovalStatus) async throws -> SigningCertificateRequestResponse
     func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse
     func trustRoots(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningTrustRootResponse]
     func deleteTrustRoot(org: UUID, caller: UUID, id: UUID) async throws -> SigningTrustRootResponse

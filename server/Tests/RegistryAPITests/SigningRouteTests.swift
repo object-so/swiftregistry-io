@@ -50,6 +50,9 @@ final class SigningRouteTests: XCTestCase {
             for sibling in records where sibling.publicKeyFingerprint == model.publicKeyFingerprint { sibling.status = status }
             return try await response(model)
         }
+        func createCertificateRequest(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateRequestResponse { throw SigningStoreError.notFound }
+        func certificateRequests(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateRequestResponse] { throw SigningStoreError.notFound }
+        func decideCertificateRequest(org: UUID, caller: UUID, id: UUID, decision: SigningApprovalStatus) async throws -> SigningCertificateRequestResponse { throw SigningStoreError.notFound }
         func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse {
             try authorize(org, caller, write: true)
             let root = try input.root()

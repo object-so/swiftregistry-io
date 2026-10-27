@@ -25,7 +25,7 @@ class MinioCITests(unittest.TestCase):
         script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
         command = script[script.index('trivy image --input /tmp/image.tar'):script.index('docker cp "$prefix-scanner:/tmp/report.json"')]
         self.assertIn('--timeout 5m', command)
-        self.assertIn('--db-repository ghcr.io/aquasecurity/trivy-db:2', command)
+        self.assertIn('--db-repository mirror.gcr.io/aquasec/trivy-db:2', command)
 
     def test_build_has_an_owned_cache_and_an_always_cleanup(self):
         job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
@@ -118,6 +118,9 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
         self.assertEqual(job['timeout-minutes'], '40')
         self.assertIn('docker exec -d "$prefix-scanner"', script)
+        self.assertIn('swift test --jobs 4 --package-path /work --force-resolved-versions', script)
+        self.assertLess(script.index('swift package --package-path /work --force-resolved-versions resolve'), script.index('docker exec -d "$prefix-scanner"'))
+        self.assertIn('test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"', script)
         self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('docker exec "$prefix-consumer" swift test'))
         self.assertLess(script.index('docker buildx rm --force "$prefix-builder"', script.index('made_image=true')), script.index('docker create "${labels[@]}" --cpus 4'))
 
@@ -145,3 +148,74 @@ sleep() { echo 'Unexpected unbounded wait' >&2; exit 91; }
                 env = dict(os.environ, CASE=case, SCAN_EXIT=status)
                 result = subprocess.run(['bash','-c',stub + join],env=env,capture_output=True,timeout=5)
                 self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_current_cleanup_handles_removal_races_with_a_finite_wait(self):
+        import json
+        import os
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s for s in job['steps'] if s.get('name') == 'Reclaim current attempt resources')['with']['script']
+        harness = r"""
+const assert=require('node:assert/strict');
+let exists=true, inspections=0, waits=0, removals=0;
+const resource={Name:'/sr-minio-1-1-consumer',Config:{Labels:{'io.swiftregistry.minio-ci':'object-so/swiftregistry-io','io.swiftregistry.minio-ci.run':'1','io.swiftregistry.minio-ci.attempt':'1'}}};
+function failure(stderr) { return Object.assign(new Error(stderr),{status:1,stderr}); }
+const child={execFileSync(_,args) {
+ if(args[0]==='buildx') return '';
+ if(args[0]==='ps') return exists?'owned':'';
+ if(args[1]==='ls') return '';
+ if(args[1]==='inspect') {
+  inspections++;
+  if(process.env.MODE==='disappeared'||(process.env.MODE==='busy'&&inspections>3)) exists=false;
+  if(!exists) throw failure('Error response from daemon: No such container: owned');
+  return JSON.stringify([resource]);
+ }
+ if(args[1]==='rm') {
+  removals++;
+  throw failure(process.env.MODE==='denied'?'permission denied':'removal of container owned is already in progress');
+ }
+ throw new Error('Unexpected Docker command');
+}};
+const localRequire=name=>name==='node:child_process'?child:require(name);
+(async()=>{
+ let error;
+ try { await new (Object.getPrototypeOf(async function(){}).constructor)('require','context','github','setTimeout',SCRIPT)(localRequire,{repo:{owner:'object-so',repo:'swiftregistry-io'}},{},fn=>{waits++;fn();}); }
+ catch(e) {error=e;}
+ if(process.env.MODE==='stuck') {assert.ok(error);assert.match(error.message,/deadline/i);assert.equal(waits,30);}
+ else if(process.env.MODE==='denied') {assert.ok(error);assert.match(error.message,/permission denied/);assert.equal(waits,0);}
+ else {if(error)throw error;assert.equal(exists,false);assert.ok(waits<=30);}
+ assert.ok(removals<=1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""".replace('SCRIPT', json.dumps(script))
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ['busy', 'disappeared', 'stuck', 'denied']:
+                with self.subTest(mode=mode):
+                    env=dict(os.environ,MODE=mode,RECLAIM_CURRENT='true',GITHUB_RUN_ID='1',GITHUB_RUN_ATTEMPT='1',RUNNER_TEMP=directory)
+                    result=subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],env=env,capture_output=True,timeout=5)
+                    self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_dependency_resolution_preserves_the_pinned_lockfile(self):
+        import os
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        guard = script[script.index('resolved_lock="$('):script.index('docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner"')]
+        stub = r'''
+set -euo pipefail
+prefix=fixture
+resolved=false
+docker() {
+ case "$*" in
+  *"sha256sum /work/Package.resolved")
+   if [ "$resolved" = true ] && [ "$MODE" = changed ]; then printf changed; else printf pinned; fi ;;
+  *"/bin/sh -ec"*)
+   [ "$MODE" != copy_failure ] || return 8 ;;
+  *"swift package --package-path /work --force-resolved-versions resolve")
+   [ "$MODE" != failure ] || return 7
+   resolved=true ;;
+  *) return 90 ;;
+ esac
+}
+'''
+        for mode, expected in [('same',0),('changed',1),('failure',7),('copy_failure',8)]:
+            with self.subTest(mode=mode):
+                result=subprocess.run(['bash','-c',stub+guard],env=dict(os.environ,MODE=mode),capture_output=True,timeout=5)
+                self.assertEqual(result.returncode,expected,result.stderr)
