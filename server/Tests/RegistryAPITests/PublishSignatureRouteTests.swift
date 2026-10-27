@@ -79,7 +79,7 @@ final class PublishSignatureRouteTests: XCTestCase {
         do {
             RegistryRouting.installProblemRenderer(app)
             app.registryBaseURL = "https://registry.test"
-            app.publishAuthenticatorFactory = { _ in PublishRouteTests.StubAuthenticator(identity: .init(organizationID: Self.org, actorLabel: "ci", scopes: [.write])) }
+            app.publishAuthenticatorFactory = { _ in PublishRouteTests.StubAuthenticator(identity: .init(organizationID: Self.org, actorLabel: "ci", organizationLabel: "signing-test", scopes: [.write])) }
             app.publishStoreFactory = { _ in store }
             app.artifactStoreFactory = { _ in artifacts }
             app.auditLogFactory = { _ in audit }
@@ -204,8 +204,8 @@ final class PublishSignatureRouteTests: XCTestCase {
             let rejections = await audit.records.filter { $0.action == "publish.signing_policy.rejected" }
             XCTAssertEqual(rejections.count, 2)
             XCTAssertTrue(rejections.allSatisfy { $0.outcome == .denied })
-            XCTAssertEqual(rejections[0].detail, "reason=unsigned")
-            XCTAssertEqual(rejections[1].detail, "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)")
+            XCTAssertEqual(try XCTUnwrap(rejections.first).detail, "reason=unsigned")
+            XCTAssertEqual(try XCTUnwrap(rejections.dropFirst().first).detail, "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)")
             XCTAssertTrue(rejections.allSatisfy { $0.subject == "acme/tool@1.0.0" })
         }
     }
