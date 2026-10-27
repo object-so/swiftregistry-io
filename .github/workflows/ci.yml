@@ -110,6 +110,11 @@ jobs:
           persist-credentials: false
       - name: Install PyYAML
         run: python -m pip install --quiet --root-user-action=ignore pyyaml
+      - name: Expose bundled Node for cleanup regression tests
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: core.exportVariable('CI_NODE_BINARY', process.execPath)
       - name: Test operational scripts
         run: |
           python - <<'PYTEST'

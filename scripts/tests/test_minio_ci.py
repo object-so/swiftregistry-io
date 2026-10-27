@@ -61,9 +61,11 @@ const child = {execFileSync(command,args) {
  return '';
 }};
 const context={repo:{owner:'object-so',repo:'swiftregistry-io'}};
-const github={rest:{actions:{async getWorkflowRunAttempt({run_id,attempt_number}){return {data:{id:run_id,run_attempt:attempt_number,status:run_id===3?'in_progress':'completed'}};}}}};
+const github={rest:{actions:{async getWorkflowRunAttempt({run_id,attempt_number}){if(process.env.API_FAIL==='true') throw new Error('API unavailable'); return {data:{id:run_id,run_attempt:attempt_number,status:run_id===3?'in_progress':'completed'}};}}}};
 const localRequire = name => name==='node:child_process'?child:require(name);
-(async()=>{ await new (Object.getPrototypeOf(async function(){}).constructor)('require','context','github', SCRIPT)(localRequire,context,github);
+(async()=>{ let error; try { await new (Object.getPrototypeOf(async function(){}).constructor)('require','context','github', SCRIPT)(localRequire,context,github); } catch(e) {error=e;}
+ if(process.env.API_FAIL==='true' && process.env.RECLAIM_CURRENT==='false') { assert.ok(error); assert.deepEqual(removed,[]); return; }
+ if(error) throw error;
  const expected=process.env.RECLAIM_CURRENT==='true'?['id1','sr-minio-1-1-builder']:['id2','sr-minio-2-1-builder'];
  assert.deepEqual(removed.sort(),expected.sort()); assert.ok(containers.has('id3')); assert.ok(builders.has('sr-minio-3-1-builder'));
 })().catch(e=>{console.error(e);process.exitCode=1});
@@ -71,8 +73,32 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         import json
         harness = harness.replace('SCRIPT', json.dumps(script))
         with tempfile.TemporaryDirectory() as directory:
-            for current in ['true', 'false']:
-                with self.subTest(current=current):
-                    env = dict(os.environ, RECLAIM_CURRENT=current, GITHUB_REPOSITORY='object-so/swiftregistry-io', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1', RUNNER_TEMP=directory)
-                    result = subprocess.run(['node', '-e', harness],env=env,capture_output=True)
+            for current, api_fail in [('true','false'), ('false','false'), ('true','true'), ('false','true')]:
+                with self.subTest(current=current, api_fail=api_fail):
+                    env = dict(os.environ, API_FAIL=api_fail, RECLAIM_CURRENT=current, GITHUB_REPOSITORY='object-so/swiftregistry-io', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1', RUNNER_TEMP=directory)
+                    result = subprocess.run([os.environ.get('CI_NODE_BINARY', 'node'), '-e', harness],env=env,capture_output=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_owned_workspace_is_removed_without_node_on_path(self):
+        import json
+        import os
+        import shutil
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        step = next(s for s in job['steps'] if s.get('name') == 'Remove owned consumer workspace')
+        self.assertIn("steps.consumer-checkout.outcome == 'success'", step['if'])
+        node = os.environ.get('CI_NODE_BINARY') or shutil.which('node')
+        self.assertTrue(node, 'A bundled or local Node runtime is required; do not skip')
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            workspace = parent / 'swiftregistry-io'
+            workspace.mkdir()
+            (workspace / '.git').mkdir()
+            (workspace / 'source').write_text('fixture')
+            foreign = parent / 'preserve'
+            foreign.write_text('user')
+            script = "const context={repo:{repo:'swiftregistry-io'}};\n" + step['with']['script']
+            env = dict(os.environ, PATH=str(parent), GITHUB_WORKSPACE=str(workspace), CI_NODE_BINARY=node)
+            result = subprocess.run([env['CI_NODE_BINARY'], '-e', script],env=env,capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(workspace.iterdir()), [])
+            self.assertEqual(foreign.read_text(), 'user')
