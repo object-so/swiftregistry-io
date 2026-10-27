@@ -88,7 +88,7 @@ struct PublishController: RouteCollection {
 
         // 스토어가 durable claim을 획득한 뒤 PUT을 실행하고, 영속 트랜잭션에서 claim을 재검사한다.
         do {
-            let policyResult = try await publishStore.publish(PublishInput(
+            _ = try await publishStore.publish(PublishInput(
                 coordinates: coordinates,
                 identity: identity,
                 checksum: checksum,
@@ -101,9 +101,6 @@ struct PublishController: RouteCollection {
             ), storingArchive: {
                 try await artifactStore.put(storageKey: storageKey, bytes: archiveBytes, contentType: "application/zip")
             })
-            if case let .warn(reason) = policyResult {
-                req.storage[PublishSigningPolicyAuditKey.self] = .init(reason: reason, signerFingerprint: signature?.signer.fingerprint)
-            }
         } catch let error as PublishStoreError {
             Self.recordPolicyRejection(req, error: error, signer: signature?.signer)
             throw RegistryAbort(Self.problem(for: error, instance: path))

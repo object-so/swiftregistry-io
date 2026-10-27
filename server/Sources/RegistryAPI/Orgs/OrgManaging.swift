@@ -110,13 +110,16 @@ public struct AuditSummary: Sendable, Equatable {
     public let id: UUID
     public let action: String
     public let subject: String
+    public let outcome: AuditOutcome
     public let actorLabel: String?
     public let detail: String?
     public let ip: String?
     public let createdAt: Date?
 
-    public init(id: UUID, action: String, subject: String, actorLabel: String?, detail: String?, ip: String?, createdAt: Date?) {
+    public init(id: UUID, action: String, subject: String, actorLabel: String?, detail: String?, ip: String?, createdAt: Date?,
+                outcome: AuditOutcome = .unknown) {
         self.id = id; self.action = action; self.subject = subject
+        self.outcome = outcome
         self.actorLabel = actorLabel; self.detail = detail; self.ip = ip; self.createdAt = createdAt
     }
 }

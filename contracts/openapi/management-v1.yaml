@@ -891,51 +891,265 @@ paths:
 
   /api/orgs/{id}/signing/certificates/{certificateId}:
     parameters:
-      - $ref: "#/components/parameters/OrgID"
-      - name: certificateId
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
+    - $ref: '#/components/parameters/OrgID'
+    - name: certificateId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     get:
-      tags: [organizations]
+      tags:
+      - organizations
       operationId: signingCertificateGet
-      security: [{ cookieAuth: [] }]
-      description: "조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      security:
+      - cookieAuth: []
+      description: 조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store.
       responses:
-        "200":
+        '200':
           description: 성공.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SigningCertificate" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
+              schema:
+                $ref: '#/components/schemas/SigningCertificate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
     patch:
-      tags: [organizations]
+      tags:
+      - organizations
       operationId: signingCertificateUpdate
-      security: [{ cookieAuth: [], csrfToken: [] }]
-      description: "owner 전용. 폐기·차단은 같은 공개키의 모든 인증서에 적용하고 차단이 우선한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store."
+      security:
+      - cookieAuth: []
+        csrfToken: []
+      description: owner 전용. 폐기·차단은 같은 공개키의 모든 인증서에 적용하고 차단이 우선한다. 비인가·다른 조직 리소스는 404.
+        응답은 private, no-store. pending 등록 요청이 있는 공개키의 active 변경은409이며 전용 승인 경로를 사용해야
+        한다.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/SigningCertificatePatch" }
+            schema:
+              $ref: '#/components/schemas/SigningCertificatePatch'
       responses:
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "200":
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
           description: 성공.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SigningCertificate" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
-        "422": { $ref: "#/components/responses/UnprocessableEntity" }
-        "413":
+              schema:
+                $ref: '#/components/schemas/SigningCertificate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '413':
           description: 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB).
           content:
-            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 해당 공개키가 등록 승인 대기 중이다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /api/orgs/{id}/signing/certificate-requests:
+    parameters:
+    - $ref: '#/components/parameters/OrgID'
+    get:
+      tags:
+      - organizations
+      operationId: signingRequestsList
+      security:
+      - cookieAuth: []
+      description: 조직 owner 전용 등록 요청 목록. 결정 이력과 현재 인증서 상태는 별도 필드다.
+      responses:
+        '200':
+          description: 성공. 응답은 private, no-store.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SigningCertificateRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          description: 저장소 조회 오류. 내부 상세를 노출하지 않는 일반 problem 응답.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      tags:
+      - organizations
+      operationId: signingRequestCreate
+      security:
+      - cookieAuth: []
+      description: 조직 owner 전용. CSRF와 최대128KiB JSON 본문이 필요하다. 공개 인증서만 입력하며 private key는
+        거부한다. 새 공개키를 blocked 인증서와 pending 요청으로 원자 등록하고 필수 감사를 저장한다. 기존 공개키 중복은409. 승인
+        전 그 키의 추가 서명 발행은 차단된다. 기존 owner 직접 관리 경로를 대체하는 전역 승인 강제 정책은 아니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SigningCertificateInput'
+      responses:
+        '201':
+          description: 성공. 응답은 private, no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningCertificateRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 검증 실패.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '409':
+          description: 중복 키·pending active PATCH·반대 최종 결정 등 현재 상태와 충돌.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          description: 인가된 요청의 본문 상한 초과.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: 필수 감사 또는 저장 실패. 변경은 같은 트랜잭션에서 rollback된다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /api/orgs/{id}/signing/certificate-requests/{requestId}:
+    parameters:
+    - $ref: '#/components/parameters/OrgID'
+    - name: requestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - organizations
+      operationId: signingRequestGet
+      security:
+      - cookieAuth: []
+      description: 조직 owner 전용. 다른 조직·비인가·미존재 요청은404.
+      responses:
+        '200':
+          description: 성공. 응답은 private, no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningCertificateRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          description: 저장소 조회 오류. 내부 상세를 노출하지 않는 일반 problem 응답.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /api/orgs/{id}/signing/certificate-requests/{requestId}/decision:
+    parameters:
+    - $ref: '#/components/parameters/OrgID'
+    - name: requestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - organizations
+      operationId: signingRequestDecide
+      security:
+      - cookieAuth: []
+      description: 조직 owner 전용 승인/반려. CSRF 필수. 인가·리소스 확인 뒤 최대1024바이트 JSON을 해석하고 tx에서
+        다시 인가한다. approve는 현재 신뢰 체인·암호·지문·revoked 상태를 재검증해 같은 키를 활성화한다. reject는 차단을 유지하며
+        revoked를 되돌리지 않는다. 키·요청·필수 감사는 원자적이다. 동일 최종 결정은 멱등이며 나중의 키 폐기를 취소하지 않는다. 반대
+        최종 결정은409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SigningCertificateDecisionInput'
+      responses:
+        '200':
+          description: 성공. 응답은 private, no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningCertificateRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 검증 실패.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '409':
+          description: 중복 키·pending active PATCH·반대 최종 결정 등 현재 상태와 충돌.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          description: 인가된 요청의 본문 상한 초과.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: 필수 감사 또는 저장 실패. 변경은 같은 트랜잭션에서 rollback된다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 
   /api/orgs/{id}/signing/trust-roots:
     parameters:
@@ -1018,6 +1232,58 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [organizations]
+      operationId: releaseLifecycleGet
+      security: [{ cookieAuth: [] }]
+      description: "조직 owner 전용 릴리스 상태 조회. 비owner·다른 조직·없는 리소스는404. 인가 뒤 좌표 형식을 검증한다. 응답은 private, no-store."
+      responses:
+        "200":
+          description: 정규 좌표와 yank 상태.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseLifecycleState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "500":
+          description: 저장소 오류. 일반 problem 응답이며 내부 상세를 노출하지 않는다.
+    patch:
+      tags: [organizations]
+      operationId: releaseLifecycleUpdate
+      security: [{ cookieAuth: [] }]
+      description: "조직 owner 전용 yank/unyank. 세션에 결속된 CSRF 헤더·쿠키가 필요하다. 인가·리소스 확인 뒤 최대1024바이트 JSON을 해석하고, 트랜잭션에서 권한·리소스를 다시 잠가 상태와 필수 감사를 원자적으로 저장한다. 같은 상태는 멱등 no-op이다. 아티팩트·릴리스 정체성을 삭제/변경하지 않는다. 응답은 private, no-store."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReleaseYankInput" }
+      responses:
+        "200":
+          description: 정규 좌표와 최종 yank 상태.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseLifecycleState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF 검증 실패.
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413":
+          description: 인가된 요청의 본문 상한 초과.
+        "415":
+          description: JSON Content-Type 필요.
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "500":
+          description: 상태 또는 필수 감사 저장 실패. 상태 전이는 rollback된다.
 
   /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/signature:
     parameters:
@@ -1202,6 +1468,36 @@ components:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   schemas:
+    SigningCertificateDecisionInput:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, reject] }
+    SigningCertificateRequest:
+      type: object
+      required: [id, certificateID, fingerprint, publicKeyFingerprint, status, certificateStatus, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        certificateID: { type: string, format: uuid }
+        fingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
+        publicKeyFingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
+        status: { type: string, enum: [pending, approved, rejected] }
+        certificateStatus: { type: string, enum: [active, blocked, revoked] }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: [string, "null"], format: date-time }
+    ReleaseYankInput:
+      type: object
+      required: [isYanked]
+      properties:
+        isYanked: { type: boolean }
+    ReleaseLifecycleState:
+      type: object
+      required: [scope, name, version, isYanked]
+      properties:
+        scope: { type: string }
+        name: { type: string }
+        version: { type: string }
+        isYanked: { type: boolean }
     PackageSigningPolicyInput:
       type: object
       required: [requireSignature, enforcement, allowedSigners]
@@ -1564,11 +1860,15 @@ components:
         id: { type: string, format: uuid }
         action: { type: string, description: "동작(예: org.member.added)." }
         subject: { type: string, description: "대상 식별자." }
+        outcome:
+          type: string
+          enum: [success, failure, denied, warning, requested, unknown]
+          description: "명시적 결과. requested는 작업 접수이며 완료가 아니다. legacy/미분류는 unknown."
         actorLabel: { type: [string, "null"], description: "행위자 라벨(예: 이메일)." }
         detail: { type: [string, "null"] }
         ip: { type: [string, "null"] }
         createdAt: { type: [string, "null"], format: date-time }
-      required: [id, action, subject]
+      required: [id, action, subject, outcome]
 
     # ---- mirrors (Phase 7 · #74)
     CreateMirrorRequest:

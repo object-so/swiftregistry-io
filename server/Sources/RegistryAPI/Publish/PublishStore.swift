@@ -81,6 +81,7 @@ public protocol PublishStore: Sendable {
     func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation
 
     /// claim → callback(DB 트랜잭션 밖의 immutable PUT) → claim을 재검증하는 영속 트랜잭션.
+    /// 성공 감사와 최종 정책 warning은 발행 데이터와 같은 트랜잭션에 저장한다.
     @discardableResult
     func publish(_ input: PublishInput, storingArchive: @Sendable () async throws -> Void) async throws -> SigningPolicyEvaluation
 }

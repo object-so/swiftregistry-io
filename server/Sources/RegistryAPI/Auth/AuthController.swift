@@ -115,7 +115,7 @@ struct AuthController: RouteCollection {
             }
             do {
                 try await audit.persist(AuditRecord(action: "auth.login.failed", subject: Self.loginAuditSubject(email),
-                                                    detail: "invalid credentials", ip: AuthGuard.clientIP(req)))
+                                                    detail: "invalid credentials", ip: AuthGuard.clientIP(req), outcome: .denied))
             } catch {
                 throw RegistryAbort(.internalServerError(instance: path))
             }

@@ -60,6 +60,12 @@ struct FluentSigningStore: SigningManaging {
             guard SigningCertificateStatus(rawValue: status) != nil else { throw SigningStoreError.invalidInput }
             let (certificates, roots) = try await Self.material(tx, org: org)
             guard let model = certificates.first(where: { $0.id == id }) else { throw SigningStoreError.notFound }
+            if status == SigningCertificateStatus.active.rawValue {
+                let siblingIDs = certificates.filter { $0.publicKeyFingerprint == model.publicKeyFingerprint }.compactMap(\.id)
+                let pending = try await SigningCertificateRequest.query(on: tx)
+                    .filter(\.$certificate.$id ~~ siblingIDs).filter(\.$status == .pending).first()
+                guard pending == nil else { throw SigningStoreError.conflict }
+            }
             // 상태는 키 단위다: 같은 키의 모든 행을 함께 바꾼다. 한 행만 바꾸면 다른 행에 남은 제한이 조회에서 계속
             // 이기므로 `active` 로 되돌릴 수 없고, 어느 행이 제한을 쥐고 있는지도 알 수 없다.
             for sibling in certificates where sibling.publicKeyFingerprint == model.publicKeyFingerprint {
@@ -70,6 +76,86 @@ struct FluentSigningStore: SigningManaging {
                                                                material: .init(certificates: certificates, roots: roots))
             try await recordAudit(on: tx, org: org, caller: caller, subject: model.fingerprint, action: "signing.certificate.status_changed", detail: status)
             return try SigningCertificateResponse(model, signer: signer, result: result)
+        }
+    }
+
+    func createCertificateRequest(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateRequestResponse {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            guard input.pem.utf8.count <= SigningValidation.maxCertificateBytes, !input.pem.contains("PRIVATE KEY") else {
+                throw SigningStoreError.invalidInput
+            }
+            let (certificates, roots) = try await Self.material(tx, org: org)
+            guard certificates.count < validation.maxCertificatesPerOrganization else { throw SigningStoreError.limitExceeded }
+            let (signer, _) = try await validation.verify(pem: input.pem, kind: input.kind,
+                material: .init(certificates: certificates, roots: roots))
+            guard PackageSignatureVerifier.supportsSigningKey(signer.certificate) else { throw SigningStoreError.invalidInput }
+            guard !certificates.contains(where: { $0.publicKeyFingerprint == signer.publicKeyFingerprint }) else { throw SigningStoreError.conflict }
+            // Persist certificate blocks only, without any surrounding input text.
+            let pem = try CertificateVerifier.certificates(pemBundle: input.pem).map { try $0.serializeAsPEM().pemString }.joined(separator: "\n")
+            let certificate = SigningCertificateRecord(organizationID: org, signer: signer, pem: pem)
+            certificate.status = SigningCertificateStatus.blocked.rawValue
+            try await certificate.create(on: tx)
+            let request = SigningCertificateRequest(certificateID: try certificate.requireID())
+            try await request.create(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, subject: request.requireID().uuidString,
+                action: "signing.certificate_request.created", detail: certificate.publicKeyFingerprint)
+            return try SigningCertificateRequestResponse(request, certificate: certificate)
+        }
+    }
+
+    func certificateRequests(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateRequestResponse] {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            let certificates = try await SigningCertificateRecord.query(on: tx).filter(\.$organization.$id == org).all()
+            let byID = Dictionary(uniqueKeysWithValues: try certificates.map { (try $0.requireID(), $0) })
+            let query = SigningCertificateRequest.query(on: tx).filter(\.$certificate.$id ~~ Array(byID.keys))
+            if let id { query.filter(\.$id == id) }
+            let requests = try await query.sort(\.$createdAt, .descending).sort(\.$id).all()
+            if id != nil, requests.isEmpty { throw SigningStoreError.notFound }
+            return try requests.map { request in
+                guard let certificate = byID[request.$certificate.id] else { throw SigningStoreError.notFound }
+                return try SigningCertificateRequestResponse(request, certificate: certificate)
+            }
+        }
+    }
+
+    func decideCertificateRequest(org: UUID, caller: UUID, id: UUID, decision: SigningApprovalStatus) async throws -> SigningCertificateRequestResponse {
+        try await database.transaction { tx in
+            try await Self.authorize(tx, org: org, caller: caller, write: true)
+            let (certificates, roots) = try await Self.material(tx, org: org)
+            let certificateIDs = certificates.compactMap(\.id)
+            guard let request = try await SigningCertificateRequest.query(on: tx).filter(\.$id == id)
+                .filter(\.$certificate.$id ~~ certificateIDs).first(),
+                let certificate = certificates.first(where: { $0.id == request.$certificate.id }) else { throw SigningStoreError.notFound }
+            guard decision != .pending else { throw SigningStoreError.invalidInput }
+            if request.status != .pending {
+                guard request.status == decision else { throw SigningStoreError.conflict }
+                return try SigningCertificateRequestResponse(request, certificate: certificate)
+            }
+            let siblings = certificates.filter { $0.publicKeyFingerprint == certificate.publicKeyFingerprint }
+            if decision == .approved {
+                guard !siblings.contains(where: { $0.status == SigningCertificateStatus.revoked.rawValue }) else { throw SigningStoreError.conflict }
+                let otherKeys = certificates.filter { $0.publicKeyFingerprint != certificate.publicKeyFingerprint }
+                let (signer, result) = try await validation.verify(pem: certificate.pem, kind: certificate.kind,
+                    material: .init(certificates: otherKeys, roots: roots))
+                guard result.isAccepted, PackageSignatureVerifier.supportsSigningKey(signer.certificate),
+                      signer.fingerprint == certificate.fingerprint, signer.publicKeyFingerprint == certificate.publicKeyFingerprint else {
+                    throw SigningStoreError.invalidInput
+                }
+            }
+            for sibling in siblings {
+                if decision == .approved { sibling.status = SigningCertificateStatus.active.rawValue }
+                else if sibling.status != SigningCertificateStatus.revoked.rawValue { sibling.status = SigningCertificateStatus.blocked.rawValue }
+                try await sibling.update(on: tx)
+            }
+            request.status = decision
+            request.decidedAt = Date()
+            try await request.update(on: tx)
+            let action = decision == .approved ? "signing.certificate_request.approved" : "signing.certificate_request.rejected"
+            try await recordAudit(on: tx, org: org, caller: caller, subject: request.requireID().uuidString,
+                action: action, detail: certificate.publicKeyFingerprint)
+            return try SigningCertificateRequestResponse(request, certificate: certificate)
         }
     }
 
@@ -157,7 +243,7 @@ struct FluentSigningStore: SigningManaging {
               let actor = try await User.find(caller, on: tx) else { throw SigningStoreError.notFound }
         let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
                                    actorID: caller, actorLabel: actor.email, action: action,
-                                   subject: subject, detail: detail)
+                                   subject: subject, detail: detail, outcome: .success)
         event.ip = clientIP
         try await event.create(on: tx)
     }
