@@ -552,6 +552,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 owner 전용 릴리스 상태 조회. 비owner·다른 조직·없는 리소스는404. 인가 뒤 좌표 형식을 검증한다. 응답은 private, no-store. */
+        get: operations["releaseLifecycleGet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description 조직 owner 전용 yank/unyank. 세션에 결속된 CSRF 헤더·쿠키가 필요하다. 인가·리소스 확인 뒤 최대1024바이트 JSON을 해석하고, 트랜잭션에서 권한·리소스를 다시 잠가 상태와 필수 감사를 원자적으로 저장한다. 같은 상태는 멱등 no-op이다. 아티팩트·릴리스 정체성을 삭제/변경하지 않는다. 응답은 private, no-store. */
+        patch: operations["releaseLifecycleUpdate"];
+        trace?: never;
+    };
     "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/signature": {
         parameters: {
             query?: never;
@@ -620,6 +644,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ReleaseYankInput: {
+            isYanked: boolean;
+        };
+        ReleaseLifecycleState: {
+            scope: string;
+            name: string;
+            version: string;
+            isYanked: boolean;
+        };
         PackageSigningPolicyInput: {
             requireSignature: boolean;
             /** @enum {string} */
@@ -2466,6 +2499,105 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    releaseLifecycleGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 정규 좌표와 yank 상태. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseLifecycleState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+            /** @description 저장소 오류. 일반 problem 응답이며 내부 상세를 노출하지 않는다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    releaseLifecycleUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseYankInput"];
+            };
+        };
+        responses: {
+            /** @description 정규 좌표와 최종 yank 상태. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseLifecycleState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF 검증 실패. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            /** @description 인가된 요청의 본문 상한 초과. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description JSON Content-Type 필요. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["UnprocessableEntity"];
+            /** @description 상태 또는 필수 감사 저장 실패. 상태 전이는 rollback된다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     releaseSignatureGet: {

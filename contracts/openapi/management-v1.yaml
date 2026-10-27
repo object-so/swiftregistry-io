@@ -1019,6 +1019,58 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [organizations]
+      operationId: releaseLifecycleGet
+      security: [{ cookieAuth: [] }]
+      description: "조직 owner 전용 릴리스 상태 조회. 비owner·다른 조직·없는 리소스는404. 인가 뒤 좌표 형식을 검증한다. 응답은 private, no-store."
+      responses:
+        "200":
+          description: 정규 좌표와 yank 상태.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseLifecycleState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "500":
+          description: 저장소 오류. 일반 problem 응답이며 내부 상세를 노출하지 않는다.
+    patch:
+      tags: [organizations]
+      operationId: releaseLifecycleUpdate
+      security: [{ cookieAuth: [] }]
+      description: "조직 owner 전용 yank/unyank. 세션에 결속된 CSRF 헤더·쿠키가 필요하다. 인가·리소스 확인 뒤 최대1024바이트 JSON을 해석하고, 트랜잭션에서 권한·리소스를 다시 잠가 상태와 필수 감사를 원자적으로 저장한다. 같은 상태는 멱등 no-op이다. 아티팩트·릴리스 정체성을 삭제/변경하지 않는다. 응답은 private, no-store."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReleaseYankInput" }
+      responses:
+        "200":
+          description: 정규 좌표와 최종 yank 상태.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseLifecycleState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF 검증 실패.
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413":
+          description: 인가된 요청의 본문 상한 초과.
+        "415":
+          description: JSON Content-Type 필요.
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "500":
+          description: 상태 또는 필수 감사 저장 실패. 상태 전이는 rollback된다.
+
   /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/signature:
     parameters:
       - $ref: "#/components/parameters/OrgID"
@@ -1202,6 +1254,19 @@ components:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   schemas:
+    ReleaseYankInput:
+      type: object
+      required: [isYanked]
+      properties:
+        isYanked: { type: boolean }
+    ReleaseLifecycleState:
+      type: object
+      required: [scope, name, version, isYanked]
+      properties:
+        scope: { type: string }
+        name: { type: string }
+        version: { type: string }
+        isYanked: { type: boolean }
     PackageSigningPolicyInput:
       type: object
       required: [requireSignature, enforcement, allowedSigners]
