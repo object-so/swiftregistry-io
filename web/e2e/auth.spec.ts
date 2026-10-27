@@ -2,6 +2,24 @@ import { test, expect } from "@playwright/test";
 
 // #222 — 로그인/로그아웃/세션 가드. mock-api-server.mjs(결정적, 실제 쿠키 왕복)를 거친다.
 test.describe("인증 세션", () => {
+  test("JS 없이도 인증 정보를 URL로 보내지 않는다", async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, baseURL: testInfo.project.use.baseURL });
+    const page = await context.newPage();
+    try {
+      await page.goto("/ko/login");
+      await page.getByLabel("이메일").fill("native-fixture@example.com");
+      await page.getByLabel("비밀번호").fill("native-fixture-password-47");
+      await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeDisabled();
+      await expect(page.locator("form")).toHaveAttribute("method", "post");
+      await Promise.all([
+        page.waitForEvent("framenavigated"),
+        page.locator("form").evaluate((form: HTMLFormElement) => form.submit()),
+      ]);
+      expect(new URL(page.url()).searchParams.has("password")).toBe(false);
+      expect(new URL(page.url()).searchParams.has("email")).toBe(false);
+    } finally { await context.close(); }
+  });
+
   test("로그인 실패 시 에러 메시지를 보여주고 대시보드로 이동하지 않는다", async ({ page }) => {
     await page.goto("/ko/login");
     await page.getByLabel("이메일").fill("wrong@example.com");

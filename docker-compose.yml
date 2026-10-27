@@ -158,10 +158,12 @@ services:
       # 토큰 해시 pepper(peppered SHA-256). 컨테이너에 전달하지 않으면 DB 토큰 인증이 비활성돼 org-bound
       # 토큰이 401이 된다. dev 기본값은 .env.example과 동일하며, .env로 덮어쓸 수 있다(운영은 반드시 교체).
       TOKEN_HASH_PEPPER: ${TOKEN_HASH_PEPPER:-change-me-dev-only}
+      DASHBOARD_ALLOWED_ORIGINS: ${DASHBOARD_ALLOWED_ORIGINS:-http://localhost:3000}
       # 미설정 시 개발 모드는 X-Forwarded-Proto가 정확히 "http"가 아니면 https로 파생한다(RegistryReadConfiguration.
       # registryBaseURL()) — 리버스 프록시 없이 컨테이너에 직접 http로 접속하면 releases/Location URL이 https로
       # 나가 SwiftPM 클라이언트의 후속 요청이 실패한다. 로컬 평문 HTTP 왕복을 위해 명시적으로 http origin을 준다.
       REGISTRY_BASE_URL: ${REGISTRY_BASE_URL:-http://localhost:${API_PORT:-8080}}
+      REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
       # 발행(SE-0391 PUT) 설정. 미설정(빈값)이면 앱 기본값을 쓴다. PUBLISH_TOKEN은 dev 전용(운영 비설정).
       PUBLISH_TOKEN: ${PUBLISH_TOKEN:-}
       PUBLISH_MAX_ARCHIVE_BYTES: ${PUBLISH_MAX_ARCHIVE_BYTES:-}
@@ -170,6 +172,9 @@ services:
       PUBLISH_MAX_UNCOMPRESSED_BYTES: ${PUBLISH_MAX_UNCOMPRESSED_BYTES:-}
       PUBLISH_MAX_COMPRESSION_RATIO: ${PUBLISH_MAX_COMPRESSION_RATIO:-}
       PUBLISH_MIN_RATIO_CHECK_COMPRESSED_BYTES: ${PUBLISH_MIN_RATIO_CHECK_COMPRESSED_BYTES:-}
+      REGISTRY_RATE_LIMIT_ANONYMOUS: ${REGISTRY_RATE_LIMIT_ANONYMOUS:-}
+      REGISTRY_RATE_LIMIT_AUTHENTICATED: ${REGISTRY_RATE_LIMIT_AUTHENTICATED:-}
+      REGISTRY_RATE_LIMIT_WINDOW_SECONDS: ${REGISTRY_RATE_LIMIT_WINDOW_SECONDS:-}
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:

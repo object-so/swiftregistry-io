@@ -23,6 +23,11 @@ final class OrgRouteTests: XCTestCase {
         func create(_ record: NewSessionRecord) async throws -> StoredSession {
             StoredSession(id: UUID(), userID: record.userID, expiresAt: record.expiresAt)
         }
+        func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor {
+            _ = try await create(record)
+            guard let actor = try await resolveActor(tokenHash: record.tokenHash, now: Date()) else { throw SessionStoreError.actorUnavailable }
+            return actor
+        }
         func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor? { actor }
         func revoke(tokenHash: String) async throws {}
     }
@@ -149,6 +154,7 @@ final class OrgRouteTests: XCTestCase {
 
     private static func withSession(_ req: inout XCTHTTPRequest) {
         req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+        req.addCSRF(hasher: testHasher())
     }
 
     // MARK: - create / list
@@ -235,8 +241,8 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
-    func testOrgCreateAndMemberChangesAreAudited() async throws {
-        // org.created — actor가 행위자로 기록된다.
+    func testOrgCreateAndMemberAddDoNotDuplicateStoreAudit() async throws {
+        // 조직 생성의 필수 감사는 스토어 트랜잭션에 속한다.
         let auditCreate = CapturingAuditLog()
         try await withOrgApp(store: StubOrgStore(), auditLog: auditCreate) { app in
             try await app.test(.POST, "api/orgs", beforeRequest: { req in
@@ -245,10 +251,9 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
         }
         let created = await auditCreate.first(action: "org.created")
-        XCTAssertNotNil(created)
-        XCTAssertEqual(created?.actorUserID, Self.actorUserID)
+        XCTAssertNil(created, "The store owns the required organization creation event")
 
-        // org.member.added — 대상 userID가 subject, 역할이 detail.
+        // 멤버 변경 감사는 스토어 트랜잭션의 책임이다 — 컨트롤러에서 중복 기록하지 않는다.
         let auditAdd = CapturingAuditLog()
         let org = UUID(); let target = UUID()
         try await withOrgApp(store: StubOrgStore(), auditLog: auditAdd) { app in
@@ -258,12 +263,10 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
         }
         let added = await auditAdd.first(action: "org.member.added")
-        XCTAssertEqual(added?.subject, target.uuidString)
-        XCTAssertEqual(added?.detail, "role=member")
-        XCTAssertEqual(added?.actorUserID, Self.actorUserID)
+        XCTAssertNil(added, "The store owns the required membership event")
     }
 
-    func testRealRoleChangeIsAudited() async throws {
+    func testRoleChangeDoesNotDuplicateStoreAudit() async throws {
         let audit = CapturingAuditLog()
         let org = UUID(); let target = UUID()
         try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
@@ -273,12 +276,22 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
         }
         let rec = await audit.first(action: "org.member.role_changed")
-        XCTAssertEqual(rec?.subject, target.uuidString)
-        XCTAssertEqual(rec?.detail, "role=admin")
+        XCTAssertNil(rec, "The store owns the required membership event")
+    }
+
+    func testRemoveMemberDoesNotDuplicateStoreAudit() async throws {
+        let audit = CapturingAuditLog()
+        try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
+            try await app.test(.DELETE, "api/orgs/\(UUID())/members/\(UUID())", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
+        }
+        let record = await audit.first(action: "org.member.removed")
+        XCTAssertNil(record, "The store owns the required membership event")
     }
 
     func testNoOpRoleChangeIsNotAudited() async throws {
-        // 같은 역할로 PATCH(no-op, 쓰기 없음) → changed=false → 감사 미기록(가짜 변경 이력 방지, Codex 라운드1 #2).
+        // 스토어가 no-op 여부와 원자적 감사를 판정한다. 컨트롤러는 중복 기록하지 않는다.
         let audit = CapturingAuditLog()
         let org = UUID(); let target = UUID()
         try await withOrgApp(store: StubOrgStore(changeIsNoOp: true), auditLog: audit) { app in
@@ -584,7 +597,7 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
-    func testCreateOrgTokenIsAuditedWithSessionMarker() async throws {
+    func testCreateOrgTokenDoesNotDuplicateStoreAudit() async throws {
         let audit = CapturingAuditLog()
         let org = UUID()
         try await withOrgApp(store: StubOrgStore(), auditLog: audit) { app in
@@ -594,11 +607,7 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
         }
         let issued = await audit.first(action: "token.issued")
-        XCTAssertNotNil(issued)
-        XCTAssertEqual(issued?.organizationID, org)
-        XCTAssertEqual(issued?.actorUserID, Self.actorUserID)
-        // via=session — Bearer 경로(TokenController)와 감사 로그에서 구분 가능해야 한다.
-        XCTAssertTrue(issued?.detail?.contains("via=session") ?? false)
+        XCTAssertNil(issued, "The store owns the required token issuance event")
     }
 
     // MARK: - GET /api/orgs/:id/tokens (owner-only 세션 조회, #222)
@@ -665,7 +674,7 @@ final class OrgRouteTests: XCTestCase {
         }
     }
 
-    func testRevokeOrgTokenIsAuditedWithSessionMarker() async throws {
+    func testRevokeOrgTokenDoesNotDuplicateStoreAudit() async throws {
         let audit = CapturingAuditLog()
         let org = UUID()
         let tokenID = UUID()
@@ -675,9 +684,6 @@ final class OrgRouteTests: XCTestCase {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .noContent) })
         }
         let revoked = await audit.first(action: "token.revoked")
-        XCTAssertNotNil(revoked)
-        XCTAssertEqual(revoked?.organizationID, org)
-        XCTAssertEqual(revoked?.subject, tokenID.uuidString)
-        XCTAssertTrue(revoked?.detail?.contains("via=session") ?? false)
+        XCTAssertNil(revoked, "The store owns the required token revocation event")
     }
 }

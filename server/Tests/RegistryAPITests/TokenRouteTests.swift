@@ -110,7 +110,7 @@ final class TokenRouteTests: XCTestCase {
         }
     }
 
-    func testIssueAndRevokeAreAudited() async throws {
+    func testIssueAndRevokeDoNotDuplicateRequiredStoreAudit() async throws {
         let audit = CapturingAuditLog()
         try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher(), auditLog: audit) { app, _ in
             var tokenID: UUID?
@@ -127,14 +127,11 @@ final class TokenRouteTests: XCTestCase {
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .noContent)
             })
-            // 발급/폐기 모두 org FK·actor와 함께 감사되고, 평문 토큰(swr_…)은 어떤 필드에도 없다.
+            // Required audits belong to the store transaction, not the controller.
             let issued = await audit.first(action: "token.issued")
-            XCTAssertEqual(issued?.organizationID, Self.orgID)
-            XCTAssertEqual(issued?.subject, id.uuidString)
-            XCTAssertEqual(issued?.detail, "scopes=org:admin")
             let revoked = await audit.first(action: "token.revoked")
-            XCTAssertEqual(revoked?.organizationID, Self.orgID)
-            XCTAssertEqual(revoked?.subject, id.uuidString)
+            XCTAssertNil(issued)
+            XCTAssertNil(revoked)
             let leaked = await audit.leaks("swr_")
             XCTAssertFalse(leaked, "감사 로그에 평문 토큰 미포함")
         }
