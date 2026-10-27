@@ -24,7 +24,7 @@ struct FluentAuditLog: RequiredAuditLogging {
             actorLabel: record.actorLabel,
             action: record.action,
             subject: record.subject,
-            detail: record.detail)
+            detail: record.detail, outcome: record.outcome)
         event.ip = record.ip
         try await event.create(on: database)
     }

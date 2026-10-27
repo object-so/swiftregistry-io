@@ -964,6 +964,11 @@ export interface components {
             action: string;
             /** @description 대상 식별자. */
             subject: string;
+            /**
+             * @description 명시적 결과. requested는 작업 접수이며 완료가 아니다. legacy/미분류는 unknown.
+             * @enum {string}
+             */
+            outcome: "success" | "failure" | "denied" | "warning" | "requested" | "unknown";
             /** @description 행위자 라벨(예: 이메일). */
             actorLabel?: string | null;
             detail?: string | null;
