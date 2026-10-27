@@ -24,3 +24,15 @@ struct SigningCertificateRequestResponse: Content, Sendable {
         decidedAt = request.decidedAt
     }
 }
+
+struct SigningCertificateDecisionInput: Content, Sendable {
+    let decision: String
+
+    func status() throws -> SigningApprovalStatus {
+        switch decision {
+        case "approve": return .approved
+        case "reject": return .rejected
+        default: throw SigningStoreError.invalidInput
+        }
+    }
+}

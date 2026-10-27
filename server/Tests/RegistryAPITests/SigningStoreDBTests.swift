@@ -445,4 +445,146 @@ final class SigningStoreDBTests: XCTestCase {
         }
     }
 
+    func testApprovalHTTPCreateGetAndDecisionUseRequiredAuditAndCSRF() async throws {
+        try await withDB { app, org, _, owner, _ in
+            RegistryRouting.installProblemRenderer(app)
+            app.tokenHasher = MirrorRouteTests.testHasher()
+            let actor = AuthenticatedActor(userID: owner, email: "sign-owner@example.com", name: "owner", memberships: [])
+            app.sessionStoreFactory = { _ in MirrorRouteTests.StubSession(actor: actor) }
+            app.signingStoreFactory = { req in FluentSigningStore(database: req.db, validation: .init(now: { SigningTestCertificates.time })) }
+            try app.register(collection: SigningController())
+            let chain = try SigningTestCertificates.chain()
+            let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+            _ = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "Root", pem: chain.root.pemEncoded, der: nil))
+            let path = "api/orgs/\(org)/signing/certificate-requests"
+            var created: SigningCertificateRequestResponse?
+            try await app.test(.POST, path, beforeRequest: { req in
+                SigningRouteTests.session(&req); try req.content.encode(SigningCertificateInput(pem: chain.first, kind: "publisherSignature"))
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .created)
+                XCTAssertEqual(res.headers[.cacheControl].first, "private, no-store")
+                if res.status == .created { created = try res.content.decode(SigningCertificateRequestResponse.self) }
+            })
+            guard let request = created else { XCTFail("Creation must return a request"); return }
+            try await app.test(.GET, path + "/\(request.id)", beforeRequest: SigningRouteTests.session, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(try res.content.decode(SigningCertificateRequestResponse.self).status, .pending)
+            })
+            try await app.test(.POST, path + "/\(request.id)/decision", beforeRequest: { req in
+                req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+                try req.content.encode(["decision": "approve"])
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .forbidden) })
+            try await app.test(.POST, path + "/\(request.id)/decision", beforeRequest: { req in
+                SigningRouteTests.session(&req); try req.content.encode(["decision": "approve"])
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(try res.content.decode(SigningCertificateRequestResponse.self).status, .approved)
+            })
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "signing.certificate_request.approved").all()
+            XCTAssertEqual(audits.count, 1)
+        }
+    }
+
+    private func installApprovalHTTP(_ app: Application, caller: UUID?) throws {
+        RegistryRouting.installProblemRenderer(app)
+        app.tokenHasher = MirrorRouteTests.testHasher()
+        let actor = caller.map { AuthenticatedActor(userID: $0, email: "fixture@example.invalid", name: "fixture", memberships: []) }
+        app.sessionStoreFactory = { _ in MirrorRouteTests.StubSession(actor: actor) }
+        app.signingStoreFactory = { req in FluentSigningStore(database: req.db, validation: .init(now: { SigningTestCertificates.time })) }
+        try app.register(collection: SigningController())
+    }
+
+    func testApprovalHTTPRequiresSessionAndOwnerBeforeBodyParsing() async throws {
+        try await withDB { app, org, _, _, member in
+            try self.installApprovalHTTP(app, caller: member)
+            let path = "api/orgs/\(org)/signing/certificate-requests"
+            try await app.test(.GET, path, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
+            for body in ["invalid", String(repeating: "x", count: 140000)] {
+                try await app.test(.POST, path, beforeRequest: { req in
+                    SigningRouteTests.session(&req); req.body.writeString(body)
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+            }
+            try await app.test(.GET, path, beforeRequest: SigningRouteTests.session, afterResponse: { res async in
+                XCTAssertEqual(res.status, .notFound)
+            })
+            let count = try await SigningCertificateRequest.query(on: app.db).count()
+            XCTAssertEqual(count, 0)
+        }
+    }
+
+    func testApprovalHTTPDecisionErrorsPreservePendingAndHideOtherTenant() async throws {
+        try await withDB { app, org, other, owner, _ in
+            try self.installApprovalHTTP(app, caller: owner)
+            let chain = try SigningTestCertificates.chain()
+            let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+            let request = try await store.createCertificateRequest(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature"))
+            let path = "api/orgs/\(org)/signing/certificate-requests/\(request.id)/decision"
+            for (body, status) in [("invalid", HTTPResponseStatus.badRequest), ("{}", .badRequest), ("{\"decision\":\"pending\"}", .unprocessableEntity), (String(repeating: "x", count: 2048), .payloadTooLarge)] {
+                try await app.test(.POST, path, beforeRequest: { req in
+                    SigningRouteTests.session(&req); req.body.writeString(body)
+                }, afterResponse: { res async in XCTAssertEqual(res.status, status) })
+            }
+            try await app.test(.POST, path, beforeRequest: { req in
+                SigningRouteTests.session(&req); req.headers.contentType = .plainText
+                req.body.writeString("{\"decision\":\"approve\"}")
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .unsupportedMediaType) })
+            let crossTenant = "api/orgs/\(other)/signing/certificate-requests/\(request.id)/decision"
+            try await app.test(.POST, crossTenant, beforeRequest: { req in
+                SigningRouteTests.session(&req); req.body.writeString("invalid")
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+            let saved = try await SigningCertificateRequest.find(request.id, on: app.db)
+            XCTAssertEqual(saved?.status, .pending); XCTAssertNil(saved?.decidedAt)
+        }
+    }
+
+    func testApprovalHTTPAuditFailureIsGenericAndRollsBackDecision() async throws {
+        try await withDB { app, org, _, owner, _ in
+            try self.installApprovalHTTP(app, caller: owner)
+            let chain = try SigningTestCertificates.chain()
+            let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+            _ = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "Root", pem: chain.root.pemEncoded, der: nil))
+            let request = try await store.createCertificateRequest(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature"))
+            let before = try await AuditEvent.query(on: app.db).count()
+            let sql = app.db as! any SQLDatabase
+            try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_signing_http_fixture CHECK (action <> 'signing.certificate_request.approved') NOT VALID").run()
+            try await app.test(.POST, "api/orgs/\(org)/signing/certificate-requests/\(request.id)/decision", beforeRequest: { req in
+                SigningRouteTests.session(&req); try req.content.encode(["decision": "approve"])
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .internalServerError)
+                XCTAssertFalse(res.body.string.contains("reject_signing_http_fixture"))
+                XCTAssertFalse(res.body.string.contains("swr_valid"))
+            })
+            let saved = try await SigningCertificateRequest.find(request.id, on: app.db)
+            let certificate = try await SigningCertificateRecord.find(request.certificateID, on: app.db)
+            let audits = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(saved?.status, .pending); XCTAssertEqual(certificate?.status, "blocked")
+            XCTAssertEqual(audits, before)
+        }
+    }
+
+    func testConcurrentApprovalAndRejectionCommitExactlyOneDecision() async throws {
+        try await withDB { app, org, _, owner, _ in
+            let chain = try SigningTestCertificates.chain()
+            let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+            _ = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "Root", pem: chain.root.pemEncoded, der: nil))
+            let request = try await store.createCertificateRequest(org: org, caller: owner, input: .init(pem: chain.first, kind: "publisherSignature"))
+            func decide(_ decision: SigningApprovalStatus) async -> String {
+                do {
+                    _ = try await store.decideCertificateRequest(org: org, caller: owner, id: request.id, decision: decision)
+                    return "ok:" + decision.rawValue
+                } catch SigningStoreError.conflict { return "conflict" }
+                catch { return "unexpected:" + String(describing: error) }
+            }
+            async let approval = decide(.approved)
+            async let rejection = decide(.rejected)
+            let results = await [approval, rejection].sorted()
+            XCTAssertTrue(results == ["conflict", "ok:approved"] || results == ["conflict", "ok:rejected"], "Only one decision may commit: \(results)")
+            let saved = try await SigningCertificateRequest.find(request.id, on: app.db)
+            let certificate = try await SigningCertificateRecord.find(request.certificateID, on: app.db)
+            XCTAssertEqual(certificate?.status, saved?.status == .approved ? "active" : "blocked")
+            let decisions = try await AuditEvent.query(on: app.db).filter(\.$action ~~ ["signing.certificate_request.approved", "signing.certificate_request.rejected"]).all()
+            XCTAssertEqual(decisions.count, 1)
+        }
+    }
+
 }

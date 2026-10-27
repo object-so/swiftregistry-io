@@ -457,4 +457,70 @@ final class PublishSignatureRouteTests: XCTestCase {
             XCTAssertTrue(records.contains { $0.detail?.contains("signature=signerMismatch") == true })
         }
     }
+    func testDatabaseApprovalDecisionControlsRealCMSSignedPublish() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let databaseURL = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
+            throw XCTSkip("Disposable PostgreSQL integration is not enabled")
+        }
+        try await withApp { app, _, artifacts, chain, _ in
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: databaseURL)), as: .psql)
+            app.migrations.add(CreateBootstrap()); app.migrations.add(RegistryPersistence.migrations())
+            try await app.autoMigrate()
+            do {
+                let org = try Organization(name: "Approval", slug: "acme"); org.id = Self.org
+                try await org.create(on: app.db)
+                let owner = User(email: "approval-owner@example.invalid", name: "owner")
+                try await owner.create(on: app.db)
+                let ownerID = try owner.requireID()
+                try await Membership(userID: ownerID, organizationID: Self.org, role: .owner).create(on: app.db)
+                try await PackageScope(organizationID: Self.org, scope: Scope("acme")).create(on: app.db)
+                app.publishAuthenticatorFactory = { _ in
+                    PublishRouteTests.StubAuthenticator(identity: .init(userID: ownerID, organizationID: Self.org,
+                        actorLabel: "approval-owner@example.invalid", organizationLabel: "acme", scopes: [.write]))
+                }
+                app.publishStoreFactory = { req in FluentPublishStore(database: req.db) }
+                app.signingStoreFactory = { req in FluentSigningStore(database: req.db, validation: .init(now: { PackageSignatureTestCertificates.time })) }
+                let actor = AuthenticatedActor(userID: ownerID, email: "approval-owner@example.invalid", name: "owner", memberships: [])
+                app.sessionStoreFactory = { _ in MirrorRouteTests.StubSession(actor: actor) }
+                configureAuditLog(app, redactor: .init())
+                let signing = FluentSigningStore(database: app.db, validation: .init(now: { PackageSignatureTestCertificates.time }))
+                _ = try await signing.createTrustRoot(org: Self.org, caller: ownerID, input: .init(name: "Root", pem: chain.root.pemEncoded, der: nil))
+                let request = try await signing.createCertificateRequest(org: Self.org, caller: ownerID, input: .init(pem: chain.pemBundle, kind: "publisherSignature"))
+                let signature = try chain.sign(Self.archive)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .unprocessableEntity, res.body.string)
+                    XCTAssertTrue(res.body.string.contains("차단"))
+                })
+                let beforeApprovalPuts = await artifacts.putCount
+                XCTAssertEqual(beforeApprovalPuts, 0)
+                try await app.test(.POST, "api/orgs/\(Self.org)/signing/certificate-requests/\(request.id)/decision", beforeRequest: { req in
+                    SigningRouteTests.session(&req); try req.content.encode(["decision": "approve"])
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+                let rejectedChain = try PackageSignatureTestCertificates(intermediate: true)
+                _ = try await signing.createTrustRoot(org: Self.org, caller: ownerID, input: .init(name: "Other root", pem: rejectedChain.root.pemEncoded, der: nil))
+                let rejected = try await signing.createCertificateRequest(org: Self.org, caller: ownerID, input: .init(pem: rejectedChain.pemBundle, kind: "publisherSignature"))
+                try await app.test(.POST, "api/orgs/\(Self.org)/signing/certificate-requests/\(rejected.id)/decision", beforeRequest: { req in
+                    SigningRouteTests.session(&req); try req.content.encode(["decision": "reject"])
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+                try await app.test(.PUT, "acme/tool/1.0.1", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: try rejectedChain.sign(Self.archive))
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .unprocessableEntity, res.body.string)
+                    XCTAssertTrue(res.body.string.contains("차단"), res.body.string)
+                })
+                let releases = try await Release.query(on: app.db).count()
+                let puts = await artifacts.putCount
+                XCTAssertEqual(releases, 1); XCTAssertEqual(puts, 1)
+                let decisions = try await AuditEvent.query(on: app.db).filter(\.$action ~~ ["signing.certificate_request.approved", "signing.certificate_request.rejected"]).all()
+                XCTAssertEqual(decisions.count, 2)
+            } catch { try? await app.autoRevert(); throw error }
+            try await app.autoRevert()
+        }
+    }
+
 }

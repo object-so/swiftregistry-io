@@ -505,8 +505,71 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description owner 전용. 폐기·차단은 같은 공개키의 모든 인증서에 적용하고 차단이 우선한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        /** @description owner 전용. 폐기·차단은 같은 공개키의 모든 인증서에 적용하고 차단이 우선한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. pending 등록 요청이 있는 공개키의 active 변경은409이며 전용 승인 경로를 사용해야 한다. */
         patch: operations["signingCertificateUpdate"];
+        trace?: never;
+    };
+    "/api/orgs/{id}/signing/certificate-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** @description 조직 owner 전용 등록 요청 목록. 결정 이력과 현재 인증서 상태는 별도 필드다. */
+        get: operations["signingRequestsList"];
+        put?: never;
+        /** @description 조직 owner 전용. CSRF와 최대128KiB JSON 본문이 필요하다. 공개 인증서만 입력하며 private key는 거부한다. 새 공개키를 blocked 인증서와 pending 요청으로 원자 등록하고 필수 감사를 저장한다. 기존 공개키 중복은409. 승인 전 그 키의 추가 서명 발행은 차단된다. 기존 owner 직접 관리 경로를 대체하는 전역 승인 강제 정책은 아니다. */
+        post: operations["signingRequestCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/signing/certificate-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        /** @description 조직 owner 전용. 다른 조직·비인가·미존재 요청은404. */
+        get: operations["signingRequestGet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/signing/certificate-requests/{requestId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description 조직 owner 전용 승인/반려. CSRF 필수. 인가·리소스 확인 뒤 최대1024바이트 JSON을 해석하고 tx에서 다시 인가한다. approve는 현재 신뢰 체인·암호·지문·revoked 상태를 재검증해 같은 키를 활성화한다. reject는 차단을 유지하며 revoked를 되돌리지 않는다. 키·요청·필수 감사는 원자적이다. 동일 최종 결정은 멱등이며 나중의 키 폐기를 취소하지 않는다. 반대 최종 결정은409. */
+        post: operations["signingRequestDecide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/orgs/{id}/signing/trust-roots": {
@@ -644,6 +707,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SigningCertificateDecisionInput: {
+            /** @enum {string} */
+            decision: "approve" | "reject";
+        };
+        SigningCertificateRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            certificateID: string;
+            fingerprint: string;
+            publicKeyFingerprint: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected";
+            /** @enum {string} */
+            certificateStatus: "active" | "blocked" | "revoked";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+        };
         ReleaseYankInput: {
             isYanked: boolean;
         };
@@ -2358,6 +2441,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description 해당 공개키가 등록 승인 대기 중이다. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description 본문 크기 상한 초과(등록 128 KiB, 상태 변경 1 KiB). */
             413: {
                 headers: {
@@ -2369,6 +2461,200 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    signingRequestsList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. 응답은 private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificateRequest"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 저장소 조회 오류. 내부 상세를 노출하지 않는 일반 problem 응답. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    signingRequestCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigningCertificateInput"];
+            };
+        };
+        responses: {
+            /** @description 성공. 응답은 private, no-store. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificateRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF 검증 실패. */
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description 중복 키·pending active PATCH·반대 최종 결정 등 현재 상태와 충돌. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 인가된 요청의 본문 상한 초과. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            /** @description 필수 감사 또는 저장 실패. 변경은 같은 트랜잭션에서 rollback된다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    signingRequestGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공. 응답은 private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificateRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 저장소 조회 오류. 내부 상세를 노출하지 않는 일반 problem 응답. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    signingRequestDecide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigningCertificateDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description 성공. 응답은 private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningCertificateRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF 검증 실패. */
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description 중복 키·pending active PATCH·반대 최종 결정 등 현재 상태와 충돌. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 인가된 요청의 본문 상한 초과. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            /** @description 필수 감사 또는 저장 실패. 변경은 같은 트랜잭션에서 rollback된다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     signingTrustRootList: {
