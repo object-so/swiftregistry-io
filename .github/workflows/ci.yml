@@ -461,7 +461,7 @@ jobs:
         # ALLOW_SINGLE_HOST_DEV 없이는 fail-closed(빈 rewrite)로 빌드해, CI가 "성공"으로
         # 검증한 이미지가 실제로는 로그인/로그아웃 프록시가 빠진 상태일 수 있었다(#222 Codex
         # 지적) — docker-compose.yml의 프로덕션 값과 동일한 예시 값으로 검증한다.
-        run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io -t "swiftregistry-web:$CI_IMAGE_SUFFIX" .
+        run: docker buildx build --builder "$CI_BUILDER" --load -f infra/docker/web.Dockerfile --build-arg API_INTERNAL_URL=http://api:8080 --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io --build-arg NEXT_PUBLIC_PUBLIC_BASE_URL=https://swiftregistry.io -t "swiftregistry-web:$CI_IMAGE_SUFFIX" .
       - name: Remove owned builder, cache, and images
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: python3 scripts/ci-docker-resources.py current
