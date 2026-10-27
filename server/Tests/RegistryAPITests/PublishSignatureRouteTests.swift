@@ -1,3 +1,5 @@
+import Fluent
+import FluentPostgresDriver
 import NIOCore
 import RegistryCore
 import RegistryTestSupport
@@ -77,7 +79,7 @@ final class PublishSignatureRouteTests: XCTestCase {
         do {
             RegistryRouting.installProblemRenderer(app)
             app.registryBaseURL = "https://registry.test"
-            app.publishAuthenticatorFactory = { _ in PublishRouteTests.StubAuthenticator(identity: .init(organizationID: Self.org, actorLabel: "ci", scopes: [.write])) }
+            app.publishAuthenticatorFactory = { _ in PublishRouteTests.StubAuthenticator(identity: .init(organizationID: Self.org, actorLabel: "ci", organizationLabel: "signing-test", scopes: [.write])) }
             app.publishStoreFactory = { _ in store }
             app.artifactStoreFactory = { _ in artifacts }
             app.auditLogFactory = { _ in audit }
@@ -119,6 +121,71 @@ final class PublishSignatureRouteTests: XCTestCase {
         req.body = buffer
     }
 
+    func testDatabaseTokenAndSignatureAuthorizationAreIndependent() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let databaseURL = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
+            throw XCTSkip("Postgres integration tests are not enabled")
+        }
+        try await withApp { app, store, artifacts, chain, _ in
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: databaseURL)), as: .psql)
+            app.migrations.add(CreateBootstrap())
+            app.migrations.add(RegistryPersistence.migrations())
+            do {
+                try await app.autoRevert()
+                try await app.autoMigrate()
+                let org = try Organization(name: "Acme", slug: "acme")
+                org.id = Self.org
+                try await org.create(on: app.db)
+                let hasher = MirrorRouteTests.testHasher()
+                let token = try Token(organizationID: Self.org, name: "ci", tokenHash: hasher.hash("test"), scopes: [.write])
+                try await token.create(on: app.db)
+                app.publishAuthenticatorFactory = { req in PublishTokenAuthenticator(db: req.db, hasher: hasher, envToken: nil) }
+                let signature = try chain.sign(Self.archive)
+                for bearer in [nil, "invalid"] as [String?] {
+                    try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                        self.encode(&req, format: "cms-1.0.0", signature: signature)
+                        req.headers.remove(name: .authorization)
+                        if let bearer { req.headers.bearerAuthorization = .init(token: bearer) }
+                    }) { res async in XCTAssertEqual(res.status, .unauthorized) }
+                }
+                let readOnly = try Token(organizationID: Self.org, name: "read-only", tokenHash: hasher.hash("read-only"), scopes: [.read])
+                try await readOnly.create(on: app.db)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                    req.headers.bearerAuthorization = .init(token: "read-only")
+                }) { res async in
+                    XCTAssertEqual(res.status, .forbidden)
+                    XCTAssertTrue(res.body.string.contains(TokenScope.packagePublish.rawValue))
+                }
+                let readOnlyPuts = await artifacts.putCount
+                let readOnlyPublishes = await store.count
+                XCTAssertEqual(readOnlyPuts, 0)
+                XCTAssertEqual(readOnlyPublishes, 0)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: try chain.sign([1, 2, 3]))
+                }) { res async in XCTAssertEqual(res.status, .unprocessableEntity) }
+                await store.setPolicy(.init(requireSignature: true, allowedSigners: [String(repeating: "a", count: 64)], enforcement: .reject))
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                }) { res async in XCTAssertEqual(res.status, .forbidden) }
+                await store.setPolicy(nil)
+                let deniedPuts = await artifacts.putCount
+                let deniedPublishes = await store.count
+                XCTAssertEqual(deniedPuts, 0)
+                XCTAssertEqual(deniedPublishes, 0)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                }) { res async in XCTAssertEqual(res.status, .created) }
+                let accepted = await store.count
+                XCTAssertEqual(accepted, 1)
+            } catch {
+                try? await app.autoRevert()
+                throw error
+            }
+            try await app.autoRevert()
+        }
+    }
+
     func testPolicyRejectBeforeArtifactPutAndAudit() async throws {
         try await withApp { app, store, artifacts, chain, audit in
             await store.setPolicy(.init(requireSignature: true, allowedSigners: [], enforcement: .reject))
@@ -136,8 +203,9 @@ final class PublishSignatureRouteTests: XCTestCase {
             XCTAssertEqual(published, 0)
             let rejections = await audit.records.filter { $0.action == "publish.signing_policy.rejected" }
             XCTAssertEqual(rejections.count, 2)
-            XCTAssertEqual(rejections[0].detail, "reason=unsigned")
-            XCTAssertEqual(rejections[1].detail, "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)")
+            XCTAssertTrue(rejections.allSatisfy { $0.outcome == .denied })
+            XCTAssertEqual(try XCTUnwrap(rejections.first).detail, "reason=unsigned")
+            XCTAssertEqual(try XCTUnwrap(rejections.dropFirst().first).detail, "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)")
             XCTAssertTrue(rejections.allSatisfy { $0.subject == "acme/tool@1.0.0" })
         }
     }
@@ -156,9 +224,8 @@ final class PublishSignatureRouteTests: XCTestCase {
                 self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive))
             }) { res async in XCTAssertEqual(res.status, .created) }
             let records = await audit.records
-            XCTAssertEqual(records.map(\.action), ["publish.signing_policy.warned", "publish.signing_policy.warned"])
-            XCTAssertEqual(records.map(\.subject), ["acme/tool@1.0.0", "acme/tool@2.0.0"])
-            XCTAssertEqual(records.map(\.detail), ["reason=unsigned", "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)"])
+            // The route must not duplicate the store-owned transactional warning audit.
+            XCTAssertTrue(records.isEmpty)
             let count = await store.count
             XCTAssertEqual(count, 3)
         }
@@ -173,7 +240,7 @@ final class PublishSignatureRouteTests: XCTestCase {
             XCTAssertEqual(puts, 1)
             XCTAssertEqual(published, 0)
             let records = await audit.records
-            XCTAssertTrue(records.contains { $0.action == "publish.signing_policy.rejected" && $0.detail == "reason=unsigned" })
+            XCTAssertTrue(records.contains { $0.action == "publish.signing_policy.rejected" && $0.detail == "reason=unsigned" && $0.outcome == .denied })
         }
     }
 

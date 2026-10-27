@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -72,6 +73,7 @@ final class FluentOrgStoreTests: XCTestCase {
             try await store.removeMember(org: org, caller: owner, targetUserID: target)
 
             let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(Set(events.map(\.action)), ["org.member.added", "org.member.role_changed", "org.member.removed"])
             XCTAssertEqual(events.count, 3, "A no-op role change must not add an event")
             for event in events {
@@ -114,6 +116,85 @@ final class FluentOrgStoreTests: XCTestCase {
         }
     }
 
+    func testSessionIssuedPlaintextAppearsOnlyInIssueFieldAndNeverInPersistence() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let org = try await self.seedOrg(app, slug: "session-fields", owners: [owner])
+            let hasher = try TokenHasher(pepper: "session-field-coverage-fixture")
+            let session = hasher.generate()
+            _ = try await FluentSessionStore(database: app.db).create(.init(userID: owner, tokenHash: session.hash,
+                expiresAt: Date().addingTimeInterval(3600)))
+            app.tokenHasher = hasher
+            configureSessionStore(app)
+            configureOrgStore(app)
+            RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OrgController())
+            do {
+                var plaintext: String?
+                var tokenID: UUID?
+                try await app.test(.POST, "api/orgs/\(org)/tokens", beforeRequest: { req in
+                    req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                    req.addCSRF(hasher: hasher)
+                    try req.content.encode(CreateOrgTokenRequest(name: "field-coverage", scopes: ["package:read"], expiresAt: nil))
+                }, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .created)
+                    var metadata = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
+                    let issued = try XCTUnwrap(metadata.removeValue(forKey: "token") as? String)
+                    XCTAssertTrue(issued.hasPrefix("swr_"))
+                    XCTAssertEqual(res.body.string.components(separatedBy: issued).count - 1, 1,
+                                   "The known plaintext must occur only once in the issuance response")
+                    let otherFields = String(decoding: try JSONSerialization.data(withJSONObject: metadata), as: UTF8.self)
+                    XCTAssertFalse(otherFields.contains(issued), "Issuance metadata must not contain the known plaintext")
+                    XCTAssertFalse(otherFields.contains(hasher.hash(issued)), "Issuance metadata must not contain the stored hash")
+                    plaintext = issued
+                    tokenID = try XCTUnwrap(UUID(uuidString: XCTUnwrap(metadata["id"] as? String)))
+                })
+                let issued = try XCTUnwrap(plaintext)
+                let id = try XCTUnwrap(tokenID)
+                let hash = hasher.hash(issued)
+                let stored = try await Token.find(id, on: app.db)
+                XCTAssertTrue(stored?.tokenHash == hash, "The row must store the expected peppered hash")
+                for revoked in [false, true] {
+                    if revoked {
+                        try await app.test(.DELETE, "api/orgs/\(org)/tokens/\(id)", beforeRequest: { req in
+                            req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                            req.addCSRF(hasher: hasher)
+                        }, afterResponse: { res async in
+                            XCTAssertEqual(res.status, .noContent)
+                            XCTAssertFalse(res.body.string.contains(issued), "Revocation response must not repeat plaintext")
+                        })
+                    }
+                    try await app.test(.GET, "api/orgs/\(org)/tokens", beforeRequest: { req in
+                        req.headers.add(name: .cookie, value: "\(SessionCookie.name)=\(session.plaintext)")
+                    }, afterResponse: { res async in
+                        XCTAssertEqual(res.status, .ok)
+                        if !revoked { XCTAssertTrue(res.body.string.lowercased().contains(id.uuidString.lowercased())) }
+                        XCTAssertFalse(res.body.string.contains(issued), "Listing metadata must not repeat plaintext")
+                        XCTAssertFalse(res.body.string.contains(hash), "Listing metadata must not expose the stored hash")
+                    })
+                }
+                let revokedRow = try await Token.find(id, on: app.db)
+                XCTAssertNotNil(revokedRow?.revokedAt)
+                let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+                let tokenLeaks = try await sql.raw("SELECT count(*) AS leaks FROM tokens t WHERE strpos(to_jsonb(t)::text, \(bind: issued)) > 0").first()
+                let auditLeaks = try await sql.raw("SELECT count(*) AS leaks FROM audit_events a WHERE strpos(to_jsonb(a)::text, \(bind: issued)) > 0").first()
+                let auditHashLeaks = try await sql.raw("SELECT count(*) AS leaks FROM audit_events a WHERE strpos(to_jsonb(a)::text, \(bind: hash)) > 0").first()
+                XCTAssertEqual(try XCTUnwrap(tokenLeaks).decode(column: "leaks", as: Int.self), 0, "No token column may store plaintext")
+                XCTAssertEqual(try XCTUnwrap(auditLeaks).decode(column: "leaks", as: Int.self), 0, "No audit column may store plaintext")
+                XCTAssertEqual(try XCTUnwrap(auditHashLeaks).decode(column: "leaks", as: Int.self), 0, "No audit column may store the token hash")
+                let events = try await AuditEvent.query(on: app.db).all()
+                XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
+                XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
+                XCTAssertEqual(events.count, 2)
+            } catch {
+                try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
+                throw error
+            }
+            // The unique fixture organization bounds cleanup even before a response ID is available.
+            try await Token.query(on: app.db).filter(\.$organization.$id == org).delete()
+        }
+    }
+
     func testSessionTokenChangesPersistAuditEventsInTheirTransaction() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "owner@example.com")
@@ -131,6 +212,7 @@ final class FluentOrgStoreTests: XCTestCase {
 
             let events = try await AuditEvent.query(on: app.db).all()
             XCTAssertEqual(events.count, 2, "Repeated revocation must not add a false state change")
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
             for event in events {
                 XCTAssertEqual(event.$organization.id, org)
@@ -188,6 +270,7 @@ final class FluentOrgStoreTests: XCTestCase {
             XCTAssertEqual(events.count, 1)
             let event = events.first
             XCTAssertEqual(event?.action, "org.created")
+            XCTAssertEqual(event?.outcome, .success)
             XCTAssertEqual(event?.subject, "acme")
             XCTAssertEqual(event?.$organization.id, org.id)
             XCTAssertEqual(event?.organizationLabel, "acme")
@@ -455,7 +538,7 @@ final class FluentOrgStoreTests: XCTestCase {
 
     /// 감사 이벤트를 org에 직접 심는다(라벨-with-FK 불변식 충족). createdAt은 @Timestamp(on: .create)로 자동 설정.
     private func seedAudit(_ app: Application, org: UUID, slug: String, action: String, subject: String) async throws {
-        try await AuditEvent(organizationID: org, organizationLabel: slug, action: action, subject: subject).create(on: app.db)
+        try await AuditEvent(organizationID: org, organizationLabel: slug, action: action, subject: subject, outcome: .success).create(on: app.db)
     }
 
     func testListAuditEventsOwnerSeesOrgEvents() async throws {
@@ -467,6 +550,7 @@ final class FluentOrgStoreTests: XCTestCase {
             let events = try await store.listAuditEvents(org: org, caller: owner, action: nil, page: 1, perPage: 50)
             XCTAssertEqual(events.count, 3)
             XCTAssertTrue(events.allSatisfy { $0.action == "org.member.added" })
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
         }
     }
 

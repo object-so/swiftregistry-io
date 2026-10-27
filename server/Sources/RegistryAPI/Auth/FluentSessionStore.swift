@@ -27,7 +27,7 @@ struct FluentSessionStore: SessionManaging {
                 throw SessionStoreError.actorUnavailable
             }
             let event = try AuditEvent(actorID: actor.userID, actorLabel: actor.email,
-                                       action: "auth.login.succeeded", subject: AuthController.loginAuditSubject(actor.email))
+                                       action: "auth.login.succeeded", subject: AuthController.loginAuditSubject(actor.email), outcome: .success)
             event.ip = clientIP
             try await event.create(on: tx)
             return actor

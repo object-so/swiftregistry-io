@@ -7,7 +7,8 @@
 | 하려는 일 | 어디를 보나 |
 |---|---|
 | 배포, 되돌리기 | [`pipeline-tiers.md`](./pipeline-tiers.md) |
-| 백업, 복구 실증, 복구 | [`backup.md`](./backup.md) |
+| 백업 구성·예약·감시 | [`backup.md`](./backup.md) |
+| 복구 실증·재해 복구·전환 전 검사 | [`disaster-recovery.md`](./disaster-recovery.md) |
 | 인증서 확인 | 이 문서의 «인증서» |
 | 공인 주소가 바뀌었을 때 | 이 문서의 «공인 주소와 DNS» |
 
@@ -34,7 +35,8 @@
 
 - 백업이 도는지: `systemctl --user list-timers swiftregistry-backup.timer`, 지난 실행은 `journalctl --user -u swiftregistry-backup`
 - 백업이 온전한지: `restore-drill.sh`(프로덕션과 분리된 임시 컨테이너에 복원해 확인합니다. 프로덕션에는 쓰지 않습니다)
-- 실제 복구의 순서와, 백업에 들어 있지 않은 시크릿의 보관: `backup.md`
+- 실제 복구·이전 객체 버전 선택·전환 전 대상 검사·복원 토큰 다운로드: [재해 복구 정본](./disaster-recovery.md)
+- 백업 구성·예약·시크릿 보관 요건: [백업 문서](./backup.md)
 
 ## 인증서
 

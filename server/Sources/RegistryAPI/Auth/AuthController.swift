@@ -14,11 +14,29 @@ struct AuthController: RouteCollection {
 
     func boot(routes: any RoutesBuilder) throws {
         let auth = routes.grouped("api", "auth")
-        auth.post("signup", use: signup)
-        auth.post("login", use: login)
-        auth.post("logout", use: logout)
+        auth.get("csrf", use: csrf)
+        let protected = auth.grouped(DashboardCSRFGuard())
+        protected.post("signup", use: signup)
+        protected.post("login", use: login)
+        protected.post("logout", use: logout)
         // /me만 세션 인증을 요구한다(signup/login/logout은 세션을 만들거나 지운다).
         auth.grouped(SessionGuard()).get("me", use: me)
+    }
+
+    func csrf(_ req: Request) throws -> Response {
+        guard let hasher = req.application.tokenHasher else { throw RegistryAbort(.serviceUnavailable(instance: req.url.path)) }
+        let production = req.application.environment == .production
+        let name = DashboardCSRF.cookieName(production: production)
+        let session = req.cookies[SessionCookie.name]?.string ?? ""
+        let existing = req.cookies[name]?.string
+        let token = existing.flatMap { hasher.verifiesCSRFToken($0, sessionToken: session) ? $0 : nil }
+            ?? DashboardCSRF.token(hasher: hasher, session: session)
+        let response = Response(status: .ok)
+        try response.content.encode(CSRFTokenResponse(token: token))
+        response.cookies[name] = DashboardCSRF.cookie(token: token, production: production)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: .vary, value: "Cookie")
+        return response
     }
 
     // MARK: - POST /api/auth/signup — 항상 202(계정 존재 oracle 없음)
@@ -92,7 +110,15 @@ struct AuthController: RouteCollection {
             // 미존재/오류/NULL을 구분하지 않는 동일 401. 시도 email은 **subject로만** 남기고 **actor에는 귀속하지
             // 않는다**(actorLabel/ID nil) — 인증된 사용자가 없으므로, 임의 email로 로그인 시도해 그 계정에 감사 행을
             // 위조하는 것을 막는다(brute-force 탐지는 subject+IP로 충분). 비밀번호는 절대 기록하지 않는다.
-            await req.audit(action: "auth.login.failed", subject: Self.loginAuditSubject(email), detail: "invalid credentials")
+            guard let audit = req.auditLog as? any RequiredAuditLogging else {
+                throw RegistryAbort(.internalServerError(instance: path))
+            }
+            do {
+                try await audit.persist(AuditRecord(action: "auth.login.failed", subject: Self.loginAuditSubject(email),
+                                                    detail: "invalid credentials", ip: AuthGuard.clientIP(req), outcome: .denied))
+            } catch {
+                throw RegistryAbort(.internalServerError(instance: path))
+            }
             throw RegistryAbort(.unauthorized(detail: "이메일 또는 비밀번호가 올바르지 않습니다.", instance: path))
         }
 
@@ -112,6 +138,9 @@ struct AuthController: RouteCollection {
         response.cookies[SessionCookie.name] = SessionCookie.make(
             token: generated.plaintext, expires: expires,
             secure: req.application.environment == .production)
+        let production = req.application.environment == .production
+        response.cookies[DashboardCSRF.cookieName(production: production)] = DashboardCSRF.cookie(
+            token: DashboardCSRF.token(hasher: hasher, session: generated.plaintext), production: production)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         return response
     }
@@ -129,6 +158,8 @@ struct AuthController: RouteCollection {
         }
         let response = Response(status: .noContent)
         response.cookies[SessionCookie.name] = SessionCookie.cleared(secure: req.application.environment == .production)
+        let production = req.application.environment == .production
+        response.cookies[DashboardCSRF.cookieName(production: production)] = DashboardCSRF.cookie(token: "", production: production, clear: true)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         return response
     }
@@ -196,6 +227,8 @@ struct LoginRequest: Content {
     let email: String
     let password: String
 }
+
+struct CSRFTokenResponse: Content { let token: String }
 
 /// signup의 일반 응답(계정 데이터·쿠키 없음 — 열거 방지).
 struct AuthMessageResponse: Content {
