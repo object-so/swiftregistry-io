@@ -5,6 +5,7 @@ import type { Dictionary } from "@/lib/i18n";
 import type { components } from "@/lib/api/management";
 import type { OrgMembership } from "@/lib/api/orgs";
 import { createManagementClient } from "@/lib/api/client";
+import { ReleaseLifecycle } from "./ReleaseLifecycle";
 import { Card } from "./Card";
 import { Button } from "./Button";
 import { Badge, type BadgeStatus } from "./Badge";
@@ -234,6 +235,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
             ))}
           </div>
           <PackagePolicy org={org} locale={locale} t={t} certs={certs} />
+          <ReleaseLifecycle orgID={org.id} owner={owner} locale={locale} labels={t} />
         </>
       )}
       {!loading && !error && view === "certificates" && (

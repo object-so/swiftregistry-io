@@ -1093,6 +1093,7 @@
     }
   },
   "signingUI": {
+    "lifecycle": {"title": "릴리스 철회·복원", "help": "철회는 레지스트리 다운로드를 차단하며 원본 바이트와 릴리스 정체성을 보존합니다.", "scope": "릴리스 scope", "name": "릴리스 패키지", "version": "릴리스 버전", "load": "릴리스 조회", "yank": "릴리스 철회", "restore": "릴리스 복원", "yanked": "철회됨", "available": "사용 가능"},
     "requests": "서명자 등록 요청",
     "request": "승인 요청으로 등록",
     "requestHelp": "요청은 승인 전까지 서명에 사용할 수 없습니다. 기존 직접 등록은 유지됩니다.",
