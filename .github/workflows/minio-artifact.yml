@@ -280,6 +280,13 @@ jobs:
           done
           # Resolve before scanning so two independent downloads do not contend.
           resolved_lock="$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)"
+          # docker cp keeps host ownership; recreate the lock without adding capabilities.
+          docker exec "$prefix-consumer" /bin/sh -ec '
+            cp /work/Package.resolved /work/Package.resolved.owned
+            mv /work/Package.resolved.owned /work/Package.resolved
+            test -w /work/Package.resolved
+          '
+          test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
           docker exec "$prefix-consumer" swift package --package-path /work resolve
           test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
           docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \

@@ -206,6 +206,8 @@ docker() {
  case "$*" in
   *"sha256sum /work/Package.resolved")
    if [ "$resolved" = true ] && [ "$MODE" = changed ]; then printf changed; else printf pinned; fi ;;
+  *"/bin/sh -ec"*)
+   [ "$MODE" != copy_failure ] || return 8 ;;
   *"swift package --package-path /work resolve")
    [ "$MODE" != failure ] || return 7
    resolved=true ;;
@@ -213,7 +215,7 @@ docker() {
  esac
 }
 '''
-        for mode, expected in [('same',0),('changed',1),('failure',7)]:
+        for mode, expected in [('same',0),('changed',1),('failure',7),('copy_failure',8)]:
             with self.subTest(mode=mode):
                 result=subprocess.run(['bash','-c',stub+guard],env=dict(os.environ,MODE=mode),capture_output=True,timeout=5)
                 self.assertEqual(result.returncode,expected,result.stderr)
