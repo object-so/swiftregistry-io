@@ -3,7 +3,7 @@ import Vapor
 import RegistryCore
 
 /// 발행(PUT publish) **시도의 실패 결과를 감사**하는 미들웨어. ``AuthGuard`` **바깥**에 둬 인증 실패(401)까지
-/// 관찰한다. 성공 발행 자체는 스토어가 원자적으로 감사하며, 정책 경고는 최종 평가 결과로 여기서 기록한다.
+/// 관찰한다. 성공 발행과 최종 정책 경고는 스토어가 같은 트랜잭션에서 원자적으로 감사한다.
 /// 4xx(401/403/409/검증 4xx)만 감사한다 — 5xx 내부 오류는 보안 이벤트가 아니라 별도 로깅 대상이다.
 /// 감사는 best-effort(``AuditLogging/record(_:)``는 비throwing)이며, 토큰/시크릿은 절대 기록하지 않는다.
 ///
@@ -24,11 +24,7 @@ struct PublishSigningPolicyAuditKey: StorageKey {
 struct PublishAuditMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         do {
-            let response = try await next.respond(to: request)
-            if (200..<300).contains(Int(response.status.code)), let warning = request.storage[PublishSigningPolicyAuditKey.self] {
-                await Self.recordPolicy(request, action: "publish.signing_policy.warned", value: warning, outcome: .warning)
-            }
-            return response
+            return try await next.respond(to: request)
         } catch {
             await Self.recordFailure(request, error)
             throw error
