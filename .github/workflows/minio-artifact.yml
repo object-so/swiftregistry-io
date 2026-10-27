@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
     env:
       # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
-      PRODUCER_SHA: a135b665b112ec28f5f6b3975187d85d34edce8b
+      PRODUCER_SHA: 25f5fcd98842f0b6431cc9f0ff15cc53fa12bc94
       CONSUMER_SHA: 4fe3c19c397f006df122f584a11930677ebd2965
       NODE_IMAGE: node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
       SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
@@ -193,10 +193,10 @@ jobs:
             cp "$PRODUCER_SOURCE/$file" "$context/$file"
           done
           cp "$PRODUCER_SOURCE/test-minio-artifact.mjs" "$context/test-minio-artifact.mjs"
-          docker run --rm "${labels[@]}" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
             for (const [file,expected] of [
-              ["minio.Dockerfile","a279cfc22dc528acddb51d5d32d858390b06bdbff2e55307fcdcc37988544500"],
+              ["minio.Dockerfile","a031b9a054f962b188c0f712a9d9b5c4a56f1968614ece79293019383336c855"],
               ["minio-get-object-denial.patch","9a9a8d1236f4cd984e996b0087d824446c9316e4125b7e59df5f79cb71cf1696"],
               ["minio-security-dependencies.patch","6460f881a234fabcab8283604065cf93395084a4ec2ad68404c01151d451672b"],
               ["test-minio-artifact.mjs","34afcd297665f27937d9b52ce4fe982f666194bb97a6c4854356db2604149228"],
@@ -212,6 +212,9 @@ jobs:
           made_builder=true
           docker buildx build --builder "$prefix-builder" --load "${labels[@]}" --platform linux/amd64 -f "$context/minio.Dockerfile" -t "$prefix:candidate" "$context"
           made_image=true
+          # Compilation cache is no longer needed once the candidate image is loaded.
+          docker buildx rm --force "$prefix-builder"
+          made_builder=false
           docker network create "${labels[@]}" "$prefix-net"
           made_network=true
           docker volume create "${labels[@]}" "$prefix-certs"
@@ -223,6 +226,7 @@ jobs:
             openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
               -keyout /certs/private.key -out /certs/public.crt \
               -subj /CN=minio-artifact-fixture -addext subjectAltName=DNS:minio-artifact-fixture
+            chmod 644 /certs/public.crt
           '
           docker create "${labels[@]}" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-minio" --network "$prefix-net" --network-alias minio-artifact-fixture \
             -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
@@ -239,10 +243,27 @@ jobs:
             const again=()=>{if(Date.now()>=deadline)process.exit(1);setTimeout(check,250);};check();
           '
           docker exec "$prefix-minio" curl --version
-          docker run --rm "${labels[@]}" --name "$prefix-helper-4" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-4" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
             -v "$context/test-minio-artifact.mjs:/test.mjs:ro" \
             -e MINIO_ARTIFACT_ENDPOINT=https://minio-artifact-fixture:9000 \
             -e MINIO_ARTIFACT_CA_FILE=/certs/public.crt --entrypoint node "$NODE_IMAGE" /test.mjs
+          docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep infinity'
+          made_scanner=true
+          docker start "$prefix-scanner"
+          docker image save "$prefix:candidate" | docker exec -i "$prefix-scanner" /bin/sh -c 'cat > /tmp/image.tar'
+          # The image scan and the pinned Soto build are independent workloads.
+          docker exec -d "$prefix-scanner" /bin/sh -c '
+            trivy image --input /tmp/image.tar --cache-dir /tmp/cache --timeout 5m \
+              --db-repository ghcr.io/aquasecurity/trivy-db:2 \
+              --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --list-all-pkgs \
+              --format json --output /tmp/report.json > /tmp/scan.log 2>&1
+            status=$?
+            printf "%s\n" "$status" > /tmp/scan.exit.tmp
+            mv /tmp/scan.exit.tmp /tmp/scan.exit
+            exit "$status"
+          '
+          scan_started=$SECONDS
           docker create "${labels[@]}" --cpus 4 --memory 6g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-consumer" --network "$prefix-net" \
             -w /work -v "$prefix-certs:/certs:ro" \
             -e RUN_S3_SIGNED_URL_INTEGRATION_TESTS=1 \
@@ -256,7 +277,7 @@ jobs:
           done
           docker exec "$prefix-consumer" swift test --package-path /work --force-resolved-versions \
             --filter S3SignedDownloadIntegrationTests 2>&1 | tee "$context/signed-url.log"
-          docker run --rm "${labels[@]}" --name "$prefix-helper-5" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-5" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),output=fs.readFileSync("/result.log","utf8");
             const passed=[...output.matchAll(/^Test Case \x27([^\x27]+)\x27 passed /gm)].map(match=>match[1]);
             assert.deepEqual(passed,["S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS"]);
@@ -264,17 +285,20 @@ jobs:
             assert.ok(/Executed 1 test, with 0 failures/.test(output),"Expected one successful XCTest");
             console.log("Pinned Soto signed download: one test passed, zero skipped");
           '
-          docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
-            -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep infinity'
-          made_scanner=true
-          docker start "$prefix-scanner"
-          docker image save "$prefix:candidate" | docker exec -i "$prefix-scanner" /bin/sh -c 'cat > /tmp/image.tar'
-          docker exec "$prefix-scanner" trivy image --input /tmp/image.tar --cache-dir /tmp/cache --timeout 5m \
-            --db-repository ghcr.io/aquasecurity/trivy-db:2 \
-            --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --list-all-pkgs \
-            --format json --output /tmp/report.json
+          # Wait for the owned scanner; OOM/startup failure must not become a pass.
+          scan_deadline=$((scan_started + 330))
+          while ! docker exec "$prefix-scanner" test -f /tmp/scan.exit; do
+            if (( SECONDS >= scan_deadline )); then
+              echo "Scanner did not record completion within its deadline" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec "$prefix-scanner" cat /tmp/scan.log
+          scan_status="$(docker exec "$prefix-scanner" cat /tmp/scan.exit)"
+          case "$scan_status" in 0) ;; *) echo "Image scan process failed" >&2; exit 1 ;; esac
           docker cp "$prefix-scanner:/tmp/report.json" "$context/report.json"
-          docker run --rm "${labels[@]}" --name "$prefix-helper-6" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges -v "$context/report.json:/report.json:ro" --entrypoint node "$NODE_IMAGE" -e '
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-6" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges -v "$context/report.json:/report.json:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),j=JSON.parse(fs.readFileSync("/report.json"));
             assert.ok(Array.isArray(j.Results));assert.equal(j.Results.length,2);assert.equal(j.Metadata.OS.Family,"alpine");
             const os=j.Results.filter(r=>r.Type==="alpine"),go=j.Results.filter(r=>r.Type==="gobinary");

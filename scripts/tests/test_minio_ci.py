@@ -23,7 +23,7 @@ class MinioCITests(unittest.TestCase):
     def test_scanner_command_has_a_finite_deadline(self):
         job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
         script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
-        command = script[script.index('docker exec "$prefix-scanner" trivy image'):script.index('docker cp "$prefix-scanner:/tmp/report.json"')]
+        command = script[script.index('trivy image --input /tmp/image.tar'):script.index('docker cp "$prefix-scanner:/tmp/report.json"')]
         self.assertIn('--timeout 5m', command)
         self.assertIn('--db-repository ghcr.io/aquasecurity/trivy-db:2', command)
 
@@ -103,3 +103,45 @@ const localRequire = name => name==='node:child_process'?child:require(name);
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(list(workspace.iterdir()), [])
             self.assertEqual(foreign.read_text(), 'user')
+
+    def test_file_reading_helpers_use_checkout_owner_identity(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        for number in [1, 4, 5, 6]:
+            line = next(line for line in script.splitlines() if '--name "$prefix-helper-' + str(number) + '"' in line)
+            self.assertIn('--user "$(id -u):$(id -g)"', line)
+        self.assertIn('chmod 644 /certs/public.crt', script)
+        self.assertNotIn('chmod 644 /certs/private.key', script)
+
+    def test_scan_starts_before_consumer_without_extending_job_timeout(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        self.assertEqual(job['timeout-minutes'], '40')
+        self.assertIn('docker exec -d "$prefix-scanner"', script)
+        self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('docker exec "$prefix-consumer" swift test'))
+        self.assertLess(script.index('docker buildx rm --force "$prefix-builder"', script.index('made_image=true')), script.index('docker create "${labels[@]}" --cpus 4'))
+
+    def test_scan_join_rejects_failure_invalid_exit_and_missing_completion(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        join = script[script.index('scan_deadline=$((scan_started + 330))'):script.index('docker cp "$prefix-scanner:/tmp/report.json"')]
+        stub = r"""
+set -euo pipefail
+prefix=fixture
+scan_started=-400
+docker() {
+ case "$*" in
+  *"test -f /tmp/scan.exit") [[ "$CASE" != missing ]] ;;
+  *"cat /tmp/scan.exit") printf '%s' "$SCAN_EXIT" ;;
+  *"cat /tmp/scan.log") printf 'fixture scanner output\n' ;;
+  *) return 90 ;;
+ esac
+}
+sleep() { echo 'Unexpected unbounded wait' >&2; exit 91; }
+"""
+        import os
+        for case, status, expected in [('ready','0',0), ('ready','1',1), ('ready','invalid',1), ('missing','0',1)]:
+            with self.subTest(case=case, status=status):
+                env = dict(os.environ, CASE=case, SCAN_EXIT=status)
+                result = subprocess.run(['bash','-c',stub + join],env=env,capture_output=True,timeout=5)
+                self.assertEqual(result.returncode, expected, result.stderr)

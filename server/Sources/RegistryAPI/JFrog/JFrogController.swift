@@ -78,7 +78,7 @@ struct JFrogController: RouteCollection {
             case .unauthorized, .forbidden, .blocked: outcome = .denied
             case .unreachable, .unexpected: outcome = .failure
             }
-            await Self.audit(req, org: org, action: "jfrog.connection-tested", id: integration.id, outcome: outcome)
+            try await Self.audit(req, org: org, action: "jfrog.connection-tested", id: integration.id, outcome: outcome)
             return try Self.response(result)
         }
     }
@@ -89,7 +89,7 @@ struct JFrogController: RouteCollection {
             let integration = try await store.get(org: org, caller: caller, id: Self.id(req), ownerOnly: true)
             // 실제 동기화 로직은 후속 페이즈로 이월한 placeholder. DB에 상태를 저장하지 않는다.
             let state = try JFrogSyncState.idle.transitioning(to: .queued).transitioning(to: .running).transitioning(to: .stubComplete)
-            await Self.audit(req, org: org, action: "jfrog.sync-requested", id: integration.id, outcome: .requested)
+            try await Self.audit(req, org: org, action: "jfrog.sync-requested", id: integration.id, outcome: .requested)
             return try Self.response(JFrogSyncResponse(state: state), status: .accepted)
         }
     }
@@ -133,10 +133,19 @@ struct JFrogController: RouteCollection {
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
     }
-    private static func audit(_ req: Request, org: UUID, action: String, id: UUID, outcome: AuditOutcome) async {
-        guard let actor = try? OrgController.actor(req) else { return }
-        await req.audit(action: action, subject: id.uuidString, organizationID: org,
-                        organizationLabel: OrgController.orgLabel(actor, org), actorUserID: actor.userID, actorLabel: actor.email,
-                        outcome: outcome)
+    private static func audit(_ req: Request, org: UUID, action: String, id: UUID, outcome: AuditOutcome) async throws {
+        let actor = try OrgController.actor(req)
+        guard let label = OrgController.orgLabel(actor, org), !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !actor.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let audit = req.auditLog as? any RequiredAuditLogging else {
+            throw RegistryAbort(.internalServerError(instance: req.url.path))
+        }
+        do {
+            try await audit.persist(AuditRecord(action: action, subject: id.uuidString, organizationID: org,
+                                                organizationLabel: label, actorUserID: actor.userID, actorLabel: actor.email,
+                                                ip: AuthGuard.clientIP(req), outcome: outcome))
+        } catch {
+            throw RegistryAbort(.internalServerError(instance: req.url.path))
+        }
     }
 }
