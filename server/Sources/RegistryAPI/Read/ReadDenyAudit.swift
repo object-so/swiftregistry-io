@@ -12,13 +12,22 @@ extension Request {
     /// - **익명 요청(`actor == nil`)은 감사하지 않는다** — 공개 스캔/프로브의 노이즈·볼륨을 남기지 않기 위함.
     /// - `packageOwner` 프로브로 **인가를 무시하고 존재+소유 org**를 확인한다: 존재하면 존재하나 미인가(deny→감사),
     ///   부재면 실제 없음(감사 안 함). 감사는 소유 org에 귀속돼 그 org의 감사 피드(`GET /api/orgs/:id/audit`)에 노출된다.
-    ///   프로브는 **인증된 404에서만** 돌아 비용이 제한된다.
-    func auditDeniedReadIfHidden(error: RegistryReadError, scope: String, name: String, version: String?) async {
+    ///   프로브는 **인증된 404에서만** 돌아 비용이 제한된다. 필수 감사 저장 실패는 일반 500으로 전달한다.
+    func auditDeniedReadIfHidden(error: RegistryReadError, scope: String, name: String, version: String?) async throws {
         guard error == .packageNotFound, let actor = readIdentity?.actor else { return }
         guard let owner = await packageQuery.packageOwner(scope: scope, name: name) else { return }
         let subject = version.map { "\(scope).\(name)@\($0)" } ?? "\(scope).\(name)"
-        await audit(action: "package.read.denied", subject: subject,
-                    organizationID: owner.organizationID, organizationLabel: owner.organizationSlug,
-                    actorUserID: actor.userID, actorLabel: actor.label, outcome: .denied)
+        guard let audit = auditLog as? any RequiredAuditLogging else {
+            throw RegistryAbort(.internalServerError(instance: url.path))
+        }
+        do {
+            try await audit.persist(AuditRecord(
+                action: "package.read.denied", subject: subject,
+                organizationID: owner.organizationID, organizationLabel: owner.organizationSlug,
+                actorUserID: actor.userID, actorLabel: actor.label,
+                ip: AuthGuard.clientIP(self), outcome: .denied))
+        } catch {
+            throw RegistryAbort(.internalServerError(instance: url.path))
+        }
     }
 }
