@@ -15,7 +15,10 @@ extension Request {
     ///   프로브는 **인증된 404에서만** 돌아 비용이 제한된다. 필수 감사 저장 실패는 일반 500으로 전달한다.
     func auditDeniedReadIfHidden(error: RegistryReadError, scope: String, name: String, version: String?) async throws {
         guard error == .packageNotFound, let actor = readIdentity?.actor else { return }
-        guard let owner = await packageQuery.packageOwner(scope: scope, name: name) else { return }
+        let resolvedOwner: PackageOwner?
+        do { resolvedOwner = try await packageQuery.packageOwner(scope: scope, name: name) }
+        catch { throw RegistryAbort(.internalServerError(instance: url.path)) }
+        guard let owner = resolvedOwner else { return }
         let subject = version.map { "\(scope).\(name)@\($0)" } ?? "\(scope).\(name)"
         guard let audit = auditLog as? any RequiredAuditLogging else {
             throw RegistryAbort(.internalServerError(instance: url.path))

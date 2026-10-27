@@ -185,6 +185,31 @@ final class ReadDenyAuditRouteTests: XCTestCase {
         }
     }
 
+    func testOwnerProbeDatabaseFailureDoesNotCompleteDenialWithoutAudit() async throws {
+        try await withReadDatabase { app in
+            app.packageQueryFactory = { req in FluentPackageQuery(database: req.db) }
+            let routes = RegistryRouting.group(app).grouped(ReadIdentityMiddleware())
+            routes.get("audit-probe") { req async throws -> HTTPStatus in
+                try await req.auditDeniedReadIfHidden(error: .packageNotFound, scope: "acme", name: "secret", version: nil)
+                return .notFound
+            }
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE scopes RENAME TO unavailable_read_scope_fixture").run()
+            do {
+                try await app.test(.GET, "audit-probe", headers: bearerHeaders("other-tok")) { res async in
+                    XCTAssertEqual(res.status, .internalServerError)
+                    XCTAssertFalse(res.body.string.contains("unavailable_read_scope_fixture"))
+                }
+            } catch {
+                try await sql.raw("ALTER TABLE unavailable_read_scope_fixture RENAME TO scopes").run()
+                throw error
+            }
+            try await sql.raw("ALTER TABLE unavailable_read_scope_fixture RENAME TO scopes").run()
+            let count = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(count, 0)
+        }
+    }
+
     // MARK: - deny 감사(인증된 요청)
 
     func testAuthenticatedDeniedPrivateListReadIsAudited() async throws {
