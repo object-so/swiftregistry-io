@@ -10,6 +10,7 @@ import { Button } from "./Button";
 import { Badge, type BadgeStatus } from "./Badge";
 
 type Certificate = components["schemas"]["SigningCertificate"];
+type Approval = components["schemas"]["SigningCertificateRequest"];
 type Root = components["schemas"]["SigningTrustRoot"];
 type Policy = components["schemas"]["PackageSigningPolicy"];
 type Labels = Dictionary["signingUI"];
@@ -103,6 +104,7 @@ export function SigningManager({
 function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: string; t: Labels; view: View }) {
   const [certs, setCerts] = useState<Certificate[]>([]),
     [roots, setRoots] = useState<Root[]>([]);
+  const [requests, setRequests] = useState<Approval[]>([]);
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(true),
     [pending, setPending] = useState(false),
@@ -112,14 +114,16 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
   async function load(): Promise<number | null> {
     const client = createManagementClient(locale);
     const path = { params: { path: { id: org.id } } };
-    const [c, r] = await Promise.all([
+    const [c, r, q] = await Promise.all([
       view === "trustRoots" ? null : client.GET("/api/orgs/{id}/signing/certificates", path),
       view === "certificates" ? null : client.GET("/api/orgs/{id}/signing/trust-roots", path),
+      owner && view === "certificates" ? client.GET("/api/orgs/{id}/signing/certificate-requests", path) : null,
     ]);
-    const failed = [c, r].find((x) => x && !(x.response.ok && x.data));
+    const failed = [c, r, q].find((x) => x && !(x.response.ok && x.data));
     if (failed) return failed.response.status;
     setCerts(c?.data ?? []);
     setRoots(r?.data ?? []);
+    setRequests(q?.data ?? []);
     return null;
   }
   useEffect(() => {
@@ -146,6 +150,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
     // 같은 키의 모든 인증서 상태가 바뀌므로 서버에서 목록을 다시 조회한다.
     setCerts([]);
     setRoots([]);
+    setRequests([]);
     const status = await load();
     if (status !== null) setError(signingError(status, t, locale));
   }
@@ -160,6 +165,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
     } catch {
       setCerts([]);
       setRoots([]);
+    setRequests([]);
       setError(t.errors.server);
     } finally {
       setPending(false);
@@ -174,7 +180,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
     const client = createManagementClient(locale);
     await mutate(() =>
       view === "certificates"
-        ? client.POST("/api/orgs/{id}/signing/certificates", {
+        ? client.POST(fields.has("request") ? "/api/orgs/{id}/signing/certificate-requests" : "/api/orgs/{id}/signing/certificates", {
             params: { path: { id: org.id } },
             body: { pem, kind: fields.get("kind") as Certificate["kind"] },
           })
@@ -281,6 +287,29 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
           ))}
         </section>
       )}
+      {!loading && !error && owner && view === "certificates" && (
+        <section className="space-y-4" aria-label={t.requests}>
+          <h2 className="font-bold text-ink">{t.requests}</h2>
+          {requests.length === 0 && <p>{t.empty}</p>}
+          {requests.map((q) => (
+            <Card key={q.id} className="space-y-3">
+              <p className="break-all font-mono text-xs">{q.fingerprint}</p>
+              <p className="break-all font-mono text-xs text-ink-2">{t.publicKeyFingerprint}: {q.publicKeyFingerprint}</p>
+              <Badge status={q.status === "pending" ? "warning" : q.status === "approved" ? "success" : "error"}>{t.requestStates[q.status]}</Badge>
+              <p className="text-sm text-ink-2">{t.statuses[q.certificateStatus]} · {q.createdAt}{q.decidedAt ? ` → ${q.decidedAt}` : ""}</p>
+              <div className="flex flex-wrap gap-2">
+                {(["approve", "reject"] as const).map((decision) => (
+                  <Button key={decision} variant="secondary" disabled={pending || q.status !== "pending"}
+                    aria-label={`${t[decision === "approve" ? "approveRequest" : "rejectRequest"]}: ${q.fingerprint}`}
+                    onClick={() => mutate(() => createManagementClient(locale).POST("/api/orgs/{id}/signing/certificate-requests/{requestId}/decision", {
+                      params: { path: { id: org.id, requestId: q.id } }, body: { decision },
+                    }))}>{t[decision === "approve" ? "approveRequest" : "rejectRequest"]}</Button>
+                ))}
+              </div>
+            </Card>
+          ))}
+        </section>
+      )}
       {!loading && !error && view === "trustRoots" && (
         <section className="space-y-4" aria-label={t.trustRoots}>
           {roots.length === 0 && <p>{t.empty}</p>}
@@ -332,6 +361,10 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
                   </select>
                 </label>
               )}
+              {view === "certificates" && <label className="block">
+                <input type="checkbox" name="request" /> {t.request}
+                <span className="mt-1 block text-sm text-ink-2">{t.requestHelp}</span>
+              </label>}
               <label className="block">
                 {t.pem}
                 <textarea name="pem" required autoComplete="off" className={`${inputClass} min-h-32 font-mono`} />

@@ -1093,6 +1093,12 @@
     }
   },
   "signingUI": {
+    "requests": "서명자 등록 요청",
+    "request": "승인 요청으로 등록",
+    "requestHelp": "요청은 승인 전까지 서명에 사용할 수 없습니다. 기존 직접 등록은 유지됩니다.",
+    "approveRequest": "승인",
+    "rejectRequest": "반려",
+    "requestStates": {"pending": "승인 대기", "approved": "승인됨", "rejected": "반려됨"},
     "title": "서명",
     "sub": "패키지 서명 정책을 관리합니다.",
     "certificates": "서명 인증서",

@@ -1093,6 +1093,12 @@
     }
   },
   "signingUI": {
+    "requests": "署名者登録リクエスト",
+    "request": "承認を申請して登録",
+    "requestHelp": "申請した署名者は承認されるまで使用できません。直接登録も引き続き利用できます。",
+    "approveRequest": "承認",
+    "rejectRequest": "却下",
+    "requestStates": {"pending": "承認待ち", "approved": "承認済み", "rejected": "却下済み"},
     "title": "署名",
     "sub": "パッケージ署名ポリシーを管理します。",
     "certificates": "署名証明書",
