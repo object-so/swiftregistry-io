@@ -64,6 +64,9 @@ final class PublishSignatureRouteTests: XCTestCase {
         func createCertificate(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> (response: SigningCertificateResponse, replaced: Bool) { throw SigningStoreError.notFound }
         func certificates(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateResponse] { throw SigningStoreError.notFound }
         func updateCertificate(org: UUID, caller: UUID, id: UUID, status: String) async throws -> SigningCertificateResponse { throw SigningStoreError.notFound }
+        func createCertificateRequest(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateRequestResponse { throw SigningStoreError.notFound }
+        func certificateRequests(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateRequestResponse] { throw SigningStoreError.notFound }
+        func decideCertificateRequest(org: UUID, caller: UUID, id: UUID, decision: SigningApprovalStatus) async throws -> SigningCertificateRequestResponse { throw SigningStoreError.notFound }
         func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse { throw SigningStoreError.notFound }
         func trustRoots(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningTrustRootResponse] { throw SigningStoreError.notFound }
         func deleteTrustRoot(org: UUID, caller: UUID, id: UUID) async throws -> SigningTrustRootResponse { throw SigningStoreError.notFound }
