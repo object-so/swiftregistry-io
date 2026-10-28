@@ -23,7 +23,7 @@ class MinioPublicationTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch'", publish['if'])
         self.assertIn("github.ref == 'refs/heads/main'", publish['if'])
         self.assertIn('inputs.publish', publish['if'])
-        self.assertEqual(publish['needs'], 'publish-preflight')
+        self.assertEqual(publish['needs'], ['publish-preflight', 'publisher-python'])
         self.assertEqual(publish['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
         self.assertNotEqual(workflow.get('permissions', {}).get('packages'), 'write')
         self.assertNotEqual(workflow['jobs']['minio-artifact'].get('permissions', {}).get('packages'), 'write')
@@ -42,13 +42,13 @@ class MinioPublicationTests(unittest.TestCase):
     def test_event_permissions_do_not_assign_publication_to_prs_or_old_refs(self):
         jobs = self.workflow()['jobs']
         cases = [
-            ('pull_request', 'refs/pull/1/merge', False, False, {'minio-artifact'}),
-            ('pull_request', 'refs/pull/1/merge', True, False, {'minio-artifact'}),
+            ('pull_request', 'refs/pull/1/merge', False, False, {'minio-artifact', 'publisher-python'}),
+            ('pull_request', 'refs/pull/1/merge', True, False, {'minio-artifact', 'publisher-python'}),
             ('pull_request', 'refs/pull/1/merge', True, True, set()),
-            ('push', 'refs/heads/main', False, False, {'minio-artifact'}),
-            ('workflow_dispatch', 'refs/heads/main', False, False, {'minio-artifact'}),
+            ('push', 'refs/heads/main', False, False, {'minio-artifact', 'publisher-python'}),
+            ('workflow_dispatch', 'refs/heads/main', False, False, {'minio-artifact', 'publisher-python'}),
             ('workflow_dispatch', 'refs/heads/old', True, False, {'publish-preflight'}),
-            ('workflow_dispatch', 'refs/heads/main', True, False, {'publish-preflight', 'minio-publish'}),
+            ('workflow_dispatch', 'refs/heads/main', True, False, {'publish-preflight', 'publisher-python', 'minio-publish'}),
         ]
         for event, ref, publish, fork, expected in cases:
             with self.subTest(event=event, ref=ref, publish=publish, fork=fork):
@@ -97,19 +97,59 @@ assert.equal(Boolean(error),kind!=='valid');if(kind==='wrong-ref')assert.deepEqu
         steps = self.workflow()['jobs']['minio-artifact']['steps']
         script = next(step['run'] for step in steps
                       if step.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
-        call = 'python3 "$PRODUCER_SOURCE/publish-minio-image.py" "$prefix:candidate"'
+        call = "LD_LIBRARY_PATH='' \"$MINIO_PYTHON\" -I \"$PRODUCER_SOURCE/publish-minio-image.py\" \"$prefix:candidate\""
         self.assertIn(call, script)
         self.assertLess(script.index('MinIO artifact: OS25/Go252 HIGH+CRITICAL0'), script.index(call))
 
     def test_publication_has_pinned_python_before_host_helper(self):
         steps = self.workflow()['jobs']['minio-publish']['steps']
         runtime = next(step for step in steps if step.get('name') == 'Provide publication Python')
-        self.assertEqual(runtime['uses'], 'actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1')
-        self.assertEqual(runtime['if'], "env.PUBLISH_MINIO_IMAGE == 'true'")
-        self.assertEqual(runtime['with']['python-version'], '3.12.16')
-        self.assertFalse(runtime['with'].get('cache', False))
+        self.assertEqual(runtime['uses'], 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd')
+        self.assertIn("github.job == 'publisher-python'", runtime['if'])
+        script = runtime['with']['script']
+        self.assertIn('6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de', script)
+        self.assertIn('cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz', script)
+        self.assertIn('67921566', script)
+        self.assertIn("'-I'", script)
+        self.assertNotIn('RUNNER_TOOL_CACHE', script)
+        self.assertNotIn('core.addPath', script)
         check = next(step for step in steps if step.get('name') == 'Require publication implementation')
         self.assertLess(steps.index(runtime), steps.index(check))
+
+    def test_both_eligible_x64_cpus_verify_runtime_without_write_permission(self):
+        job = self.workflow()['jobs']['publisher-python']
+        self.assertEqual(job['strategy']['matrix']['runner'], ['sachiel', 'tabris'])
+        self.assertEqual(job['runs-on'][:4], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
+        self.assertNotEqual(job.get('permissions', {}).get('packages'), 'write')
+        self.assertLessEqual(int(job['timeout-minutes']), 5)
+        self.assertTrue(any(s.get('name') == 'Require Python runtime proof' for s in job['steps']))
+        self.assertTrue(any(s.get('if') == 'always()' for s in job['steps']))
+
+    def test_probe_reclaims_completed_attempts_before_allocating_source(self):
+        import tempfile
+        job = self.workflow()['jobs']['publisher-python']
+        self.assertEqual(job['permissions']['actions'], 'read')
+        step = job['steps'][0]
+        self.assertEqual(step['name'], 'Reclaim completed Python probe directories')
+        harness = r"""
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const names=['sr-minio-source-2-1.doneABC','sr-minio-source-3-1.liveABC','sr-minio-source-4-1.selfABC','unrelated'];
+for(const name of names)fs.mkdirSync(path.join(process.env.RUNNER_TEMP,name));
+const context={repo:{owner:'object-so',repo:'swiftregistry-io'}};
+const github={rest:{actions:{async getWorkflowRunAttempt({run_id,attempt_number}){
+ return {data:{id:run_id,run_attempt:attempt_number,status:run_id===2?'completed':'in_progress'}};
+}}}};
+(async()=>{
+ await new (Object.getPrototypeOf(async function(){}).constructor)('require','context','github',process.env.SCRIPT)(require,context,github);
+ assert(!fs.existsSync(path.join(process.env.RUNNER_TEMP,names[0])));
+ for(const name of names.slice(1))assert(fs.existsSync(path.join(process.env.RUNNER_TEMP,name)));
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([os.environ.get('CI_NODE_BINARY', 'node'), '-e', harness], capture_output=True, text=True,
+                                    env=dict(os.environ, RUNNER_TEMP=directory, GITHUB_RUN_ID='4',
+                                             GITHUB_RUN_ATTEMPT='1', SCRIPT=step['with']['script']))
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_interrupted_publication_removes_only_owned_aliases_and_credentials(self):
         import tempfile

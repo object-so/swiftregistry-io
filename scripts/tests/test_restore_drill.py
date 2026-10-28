@@ -15,7 +15,8 @@ a = sys.argv[1:]
 root = Path(os.environ['FIXTURE_STATE'])
 with (root / 'calls').open('a') as output: output.write(json.dumps(a) + '\n')
 if a[:2] == ['network', 'create']: print('owned-network')
-elif a[:2] == ['network', 'rm']: pass
+elif a[:2] in (['network', 'rm'], ['network', 'ls']): pass
+elif a[0] in ('ps', 'inspect'): pass
 elif a[0] == 'rm': pass
 elif a[0] == 'run':
     if 'fixture-pg' in a: print('owned-pg')
