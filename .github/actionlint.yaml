@@ -1,0 +1,6 @@
+self-hosted-runner:
+  labels:
+    - pr-ci
+    - lilith
+    - sachiel
+    - tabris

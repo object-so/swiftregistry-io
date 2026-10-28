@@ -24,6 +24,6 @@ extension Request {
 /// 미러 스토어를 구성한다(`req.mirrorStore` 팩토리 등록) — 운영은 요청 DB에 바인딩된 ``FluentMirrorStore``.
 func configureMirrorStore(_ app: Application) {
     app.mirrorStoreFactory = { request in
-        FluentMirrorStore(database: request.db)
+        FluentMirrorStore(database: request.db, clientIP: AuthGuard.clientIP(request))
     }
 }

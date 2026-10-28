@@ -4,8 +4,8 @@
 # 배포 직후 "정말로 서비스가 되는가"를 외부에서 확인한다. 컨테이너 healthcheck 는 프로세스가
 # 살아 있는지만 보고, TLS·DNS·프록시 라우팅·호스트 게이팅은 보지 못한다.
 #
-#   ./scripts/smoke-prod.sh                    # .env.prod.example 기본 호스트로
-#   PUBLIC_HOST=... APP_HOST=... REGISTRY_HOST=... ./scripts/smoke-prod.sh
+#   ARTIFACT_HOST=<configured-host> ./scripts/smoke-prod.sh
+#   PUBLIC_HOST=... APP_HOST=... REGISTRY_HOST=... ARTIFACT_HOST=... ./scripts/smoke-prod.sh
 #
 # 종료 코드: 0 = 전 항목 통과, 1 = 하나라도 실패.
 
@@ -14,6 +14,14 @@ set -euo pipefail
 PUBLIC_HOST="${PUBLIC_HOST:-swiftregistry.io}"
 APP_HOST="${APP_HOST:-app.swiftregistry.io}"
 REGISTRY_HOST="${REGISTRY_HOST:-registry.swiftregistry.io}"
+: "${ARTIFACT_HOST:?ARTIFACT_HOST 필요 — 배포된 비공개 다운로드 호스트}"
+S3_BUCKET_ARTIFACTS="${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}"
+case "$ARTIFACT_HOST" in
+	*[!A-Za-z0-9.-]*) printf 'ARTIFACT_HOST에는 hostname만 지정해야 합니다\n' >&2; exit 1 ;;
+esac
+case "$S3_BUCKET_ARTIFACTS" in
+	*[!a-z0-9.-]*) printf 'S3_BUCKET_ARTIFACTS must be a bucket name\n' >&2; exit 1 ;;
+esac
 REDIRECT_HOSTS="${REDIRECT_HOSTS:-www.${PUBLIC_HOST} swiftregistry.net www.swiftregistry.net}"
 # 인증서 잔여 유효기간 최소 일수. 이보다 짧으면 갱신이 동작하지 않는다는 신호다.
 MIN_CERT_DAYS="${MIN_CERT_DAYS:-30}"
@@ -113,6 +121,18 @@ expect_status "https://${APP_HOST}/${LOCALE}/login" 200 "대시보드 호스트(
 # 있으면 DB·Redis·MinIO가 전부 죽어 있어도 200을 준다 — 그러면 이 스모크가 통과하는데도
 # 발행·다운로드·인증 동작이 전부 불가능한 상태를 놓친다. `/readyz`가 실제 의존성을 점검한다.
 expect_status "https://${REGISTRY_HOST}/readyz"    200 "레지스트리 readyz(DB·Redis·S3 점검)"
+
+head_ "1-a. 비공개 아티팩트 호스트의 외부 라우팅"
+artifact_body="$(mktemp)"
+trap 'rm -f "$artifact_body"' EXIT
+artifact_code="$(curl "${curl_opts[@]}" -o "$artifact_body" -w '%{http_code}' "https://${ARTIFACT_HOST}/${S3_BUCKET_ARTIFACTS}/.smoke-private-download" 2>/dev/null || echo "000")"
+if [ "$artifact_code" = "403" ] && grep -q '<Code>AccessDenied</Code>' "$artifact_body"; then
+	ok "아티팩트 HTTPS 객체 경로가 S3 인증 거부에 도달함"
+else
+	bad "아티팩트 HTTPS 라우팅 — 기대 S3 AccessDenied403, 실제 $artifact_code"
+fi
+expect_status "https://${ARTIFACT_HOST}/api/auth/me" 404 "아티팩트 호스트에서 관리 API 차단"
+expect_status "https://${ARTIFACT_HOST}/${S3_BUCKET_ARTIFACTS}/" 404 "아티팩트 호스트에서 bucket listing 차단"
 
 head_ "1-b. 로케일 정규화 리다이렉트"
 root_code="$(status_of "https://${PUBLIC_HOST}/")"
@@ -227,7 +247,7 @@ head_ "4. 인증이 필요한 API 가 실제로 401 을 주는가"
 expect_status "https://${APP_HOST}/api/auth/me" 401 "미인증 /api/auth/me"
 
 head_ "5. TLS 인증서 — 발급자 + 잔여 기간"
-for h in "$PUBLIC_HOST" "$APP_HOST" "$REGISTRY_HOST"; do
+for h in "$PUBLIC_HOST" "$APP_HOST" "$REGISTRY_HOST" "$ARTIFACT_HOST"; do
 	# 인증서를 한 번만 받아 발급자와 만료일을 함께 본다(핸드셰이크 2회 방지).
 	pem="$(echo | with_timeout "$CURL_TIMEOUT" openssl s_client -servername "$h" -connect "${h}:443" 2>/dev/null || echo "")"
 	end="$(printf '%s' "$pem" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || echo "")"

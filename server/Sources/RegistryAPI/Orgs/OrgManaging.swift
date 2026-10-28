@@ -5,7 +5,7 @@ import RegistryCore
 /// 주입한다(CI엔 DB 없음). **인가는 이 스토어가 트랜잭션 내 권위적 DB 읽기로 강제**한다 — 세션 스냅샷의 역할은
 /// 표시용일 뿐, 멤버 변경 권한은 항상 caller의 멤버십 행을 `FOR UPDATE`로 다시 읽어 판정한다(stale-session 차단).
 public protocol OrgManaging: Sendable {
-    /// 조직 + 생성자의 owner 멤버십을 **원자적으로** 만든다. `claimScope`면 slug와 같은 이름의 PackageScope도 점유.
+    /// 조직 + 생성자의 owner 멤버십 + 필수 감사를 **원자적으로** 만든다. `claimScope`면 PackageScope 점유도 포함한다.
     func createOrg(name: String, slug: String, ownerUserID: UUID, claimScope: Bool) async throws -> OrgSummary
     /// 사용자가 속한 조직 목록(호출자의 역할 포함). 권위적 읽기.
     func listOrgsForUser(_ userID: UUID) async throws -> [OrgMembershipSummary]
@@ -14,7 +14,7 @@ public protocol OrgManaging: Sendable {
     /// **owner 전용**. 마지막 owner 보호. notFound/memberNotFound/lastOwner.
     func removeMember(org: UUID, caller: UUID, targetUserID: UUID) async throws
     /// **owner 전용**. 마지막 owner 보호. 같은 역할이면 멱등(쓰기 없음). `changed`는 실제 역할 전이가 일어났는지
-    /// (no-op이면 false) — 호출부가 멱등 재시도/중복 제출을 감사에서 제외해 가짜 변경 이력을 남기지 않게 한다.
+    /// (no-op이면 false). 멤버 추가/제거/역할 변경은 감사 이벤트 삽입까지 같은 트랜잭션에서 완료해야 한다.
     func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool)
     /// 조직이 소유한 scope 목록 — caller가 **멤버일 때만**(아니면 notFound). `GET …/scopes` 백엔드.
     func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary]
@@ -26,7 +26,7 @@ public protocol OrgManaging: Sendable {
     /// `action`이 있으면 그 action만 필터. 감사 로그는 민감하므로 멤버가 아닌 **owner 전용**이다(존재/역할 oracle 없음).
     /// 반환 요약은 비밀을 담지 않는다(``AuditEvent`` 기록 단계에서 이미 배제). `GET …/audit` 백엔드.
     func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary]
-    /// **owner 전용** 인가와 토큰 발급을 하나의 트랜잭션으로 **원자적으로** 수행한다(`#277`, `POST …/tokens` 백엔드).
+    /// **owner 전용** 인가·토큰 발급·필수 감사를 하나의 트랜잭션으로 **원자적으로** 수행한다(`#277`, `POST …/tokens` 백엔드).
     /// 인가 확인(FOR UPDATE)과 토큰 삽입을 분리하면, 그 사이에 caller가 강등/제거돼도 여전히 토큰이 발급되는
     /// TOCTOU 경합이 생긴다(Codex #281 P1) — `addMember`/`removeMember`/`changeRole`과 동일하게 행 잠금 안에서
     /// 처리한다. 비owner/비멤버/cross-tenant/미지 org → `OrgStoreError.notFound`(존재/역할 oracle 없음).
@@ -36,7 +36,7 @@ public protocol OrgManaging: Sendable {
     /// 조직의 API 토큰 목록(메타데이터만, 평문/해시 없음) — caller가 **owner일 때만**(아니면 notFound).
     /// `listAuditEvents`와 동일한 owner 전용 읽기 패턴(FOR UPDATE 불필요 — stale 읽기 무해). `GET …/tokens` 백엔드.
     func listTokensAsOwner(org: UUID, caller: UUID) async throws -> [TokenSummary]
-    /// **owner 전용** 인가와 토큰 폐기를 하나의 트랜잭션으로 원자적으로 수행한다(`createTokenAsOwner`와 동일하게
+    /// **owner 전용** 인가·토큰 폐기·필수 감사를 하나의 트랜잭션으로 원자적으로 수행한다(`createTokenAsOwner`와 동일하게
     /// TOCTOU 경합 차단 — 인가 확인 중 caller가 강등돼도 그 사이 폐기가 끼어들 수 없다). 멱등(이미 폐기됐어도 성공).
     /// 비owner/비멤버/cross-tenant/미지 org → `OrgStoreError.notFound`. 토큰이 이 조직 소속이 아니면
     /// `TokenStoreError.notFound`. `DELETE …/tokens/:tokenId` 백엔드.
@@ -110,13 +110,16 @@ public struct AuditSummary: Sendable, Equatable {
     public let id: UUID
     public let action: String
     public let subject: String
+    public let outcome: AuditOutcome
     public let actorLabel: String?
     public let detail: String?
     public let ip: String?
     public let createdAt: Date?
 
-    public init(id: UUID, action: String, subject: String, actorLabel: String?, detail: String?, ip: String?, createdAt: Date?) {
+    public init(id: UUID, action: String, subject: String, actorLabel: String?, detail: String?, ip: String?, createdAt: Date?,
+                outcome: AuditOutcome = .unknown) {
         self.id = id; self.action = action; self.subject = subject
+        self.outcome = outcome
         self.actorLabel = actorLabel; self.detail = detail; self.ip = ip; self.createdAt = createdAt
     }
 }

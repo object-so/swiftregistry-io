@@ -174,15 +174,16 @@ public struct CreateToken: AsyncMigration {
 /// `tokens.scopes` CHECK를 레거시(read/write/admin) + Phase 4 세분 스코프(package:*/org:*)의 **합집합**을
 /// 허용하도록 넓힌다. 기존 토큰 행은 그대로 유효하고(레거시 값 계속 허용), 신규 발행이 세분 스코프를 저장할 수
 /// 있게 한다. 기존 `CreateToken`을 바꾸지 않고 drop+재정의로 더한다(fresh-install 멱등성 보존).
+/// Replace the constraint in one statement so a rejected check preserves its predecessor.
 public struct WidenTokenScopeCheck: AsyncMigration {
     public init() {}
 
     public func prepare(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { return }
         // 레거시 3 + Phase 4 5 스코프의 콤마 목록(빈 목록 허용). `:`은 Postgres regex에서 리터럴.
-        try await sql.raw("ALTER TABLE tokens DROP CONSTRAINT token_scopes_known").run()
         try await sql.raw("""
             ALTER TABLE tokens
+            DROP CONSTRAINT token_scopes_known,
             ADD CONSTRAINT token_scopes_known
             CHECK (scopes ~ '^(|(read|write|admin|package:read|package:publish|package:admin|org:read|org:admin)(,(read|write|admin|package:read|package:publish|package:admin|org:read|org:admin))*)$')
             """).run()
@@ -190,9 +191,9 @@ public struct WidenTokenScopeCheck: AsyncMigration {
 
     public func revert(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { return }
-        try await sql.raw("ALTER TABLE tokens DROP CONSTRAINT token_scopes_known").run()
         try await sql.raw("""
             ALTER TABLE tokens
+            DROP CONSTRAINT token_scopes_known,
             ADD CONSTRAINT token_scopes_known
             CHECK (scopes ~ '^(|(read|write|admin)(,(read|write|admin))*)$')
             """).run()

@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # RegistryAPI(swiftregistry) + RegistryWorker 멀티스테이지 Swift 빌드.
 # build.context 는 저장소 루트(docker-compose의 build.context: .).
 #
@@ -25,21 +25,23 @@ WORKDIR /build
 
 # 의존성 매니페스트 먼저 복사 → 소스만 바뀔 때 resolve 레이어 캐시 재사용.
 COPY server/Package.swift server/Package.resolved ./
-RUN swift package resolve
+COPY scripts/ci-verify-swift-lock.swift /tmp/ci-verify-swift-lock.swift
+# SwiftPM may omit inactive pins; every retained pin must match the scanned source lock.
+RUN swift /tmp/ci-verify-swift-lock.swift --self-test && cp Package.resolved .source-Package.resolved && swift package resolve && swift /tmp/ci-verify-swift-lock.swift .source-Package.resolved Package.resolved
 
 COPY server/Sources ./Sources
 COPY server/Tests ./Tests
 
 # release 빌드로 두 실행 바이너리를 만들고 staging 으로 추린다.
-RUN swift build -c release --product swiftregistry \
- && swift build -c release --product RegistryWorker \
+RUN swift build --force-resolved-versions -c release --product swiftregistry \
+ && swift build --force-resolved-versions -c release --product RegistryWorker \
  && mkdir -p /staging \
- && BIN="$(swift build -c release --show-bin-path)" \
+ && BIN="$(swift build --force-resolved-versions -c release --show-bin-path)" \
  && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/
 
 # 🔴 런타임은 **slim**이다(main 의 #123: 4.87GB → 806MB). 다이제스트 핀을 얹을 때 이 최적화를
 # 되돌리지 않도록 주의할 것 — 태그만 보고 `swift:6.1` 로 되돌리면 이미지가 6배가 된다.
-FROM swift:6.1-slim@sha256:8db18ceac0597e9f9ca1cfb111b9a2613e6a2c0001f5af2c002d149718635c9e AS runtime
+FROM swift:6.1-slim@sha256:3729ed3f7d2dab44c5a3ccdde45382c709c460f56eb68c124ae69de04511453d AS runtime
 # curl: 컨테이너 healthcheck(/readyz)용 — slim에는 포함돼 있지 않다.
 # (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
 RUN apt-get update && apt-get install -y --no-install-recommends curl \

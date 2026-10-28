@@ -1093,6 +1093,13 @@
     }
   },
   "signingUI": {
+    "lifecycle": {"title": "Yank or restore a release", "help": "Yanking blocks registry downloads and preserves artifact bytes and release identity.", "scope": "Release scope", "name": "Release package", "version": "Release version", "load": "Load release", "yank": "Yank release", "restore": "Restore release", "yanked": "Yanked", "available": "Available"},
+    "requests": "Signer registration requests",
+    "request": "Register for approval",
+    "requestHelp": "Requested signers cannot sign until approved. Direct registration remains available.",
+    "approveRequest": "Approve",
+    "rejectRequest": "Reject",
+    "requestStates": {"pending": "Pending", "approved": "Approved", "rejected": "Rejected"},
     "title": "Signing",
     "sub": "Manage package signing policies.",
     "certificates": "Signing certificates",

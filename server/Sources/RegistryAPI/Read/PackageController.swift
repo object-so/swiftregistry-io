@@ -36,7 +36,7 @@ struct PackageController: RouteCollection {
         do {
             result = try await req.packageQuery.listReleases(scope: scope, name: name, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
-            await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: nil)
+            try await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: nil)
             throw RegistryAbort(error, instance: req.url.path)
         }
 
@@ -97,7 +97,7 @@ struct PackageController: RouteCollection {
         } catch let error as RegistryReadError {
             guard rawVersion.hasSuffix(".json"), error == .invalidVersion || error == .versionNotFound else {
                 // packageNotFound(은닉된 private)은 여기서 확정 throw된다 — retry는 version 문제에만 해당.
-                await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: rawVersion)
+                try await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: rawVersion)
                 throw RegistryAbort(error, instance: req.url.path)
             }
             let stripped = String(rawVersion.dropLast(".json".count))
@@ -106,7 +106,7 @@ struct PackageController: RouteCollection {
             } catch let retryError as RegistryReadError {
                 // `1.0.0.json`은 첫 조회가 `.invalidVersion`(구문)일 수 있어 가시성 신호가 아니다 — stripped 재시도가
                 // 은닉 private로 `.packageNotFound`가 될 수 있으므로 여기서도 감사한다(Codex #216 F3).
-                await req.auditDeniedReadIfHidden(error: retryError, scope: scope, name: name, version: stripped)
+                try await req.auditDeniedReadIfHidden(error: retryError, scope: scope, name: name, version: stripped)
                 throw RegistryAbort(retryError, instance: req.url.path)
             }
         }
@@ -178,7 +178,7 @@ struct PackageController: RouteCollection {
         do {
             detail = try await req.packageQuery.release(scope: scope, name: name, version: version, authorization: req.readAuthorization)
         } catch let error as RegistryReadError {
-            await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: version)
+            try await req.auditDeniedReadIfHidden(error: error, scope: scope, name: name, version: version)
             throw RegistryAbort(error, instance: req.url.path)       // .packageNotFound/.versionNotFound → 404
         }
         guard !detail.isYanked else {

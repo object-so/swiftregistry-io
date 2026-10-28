@@ -46,6 +46,8 @@ paths:
         - $ref: "#/components/parameters/Name"
         - $ref: "#/components/parameters/AcceptRegistry"
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
         "200":
           description: 버전 키 객체. yanked 릴리스는 목록에 유지되며 inline problem(410)을 단다.
           headers:
@@ -73,6 +75,8 @@ paths:
         - $ref: "#/components/parameters/Version"
         - $ref: "#/components/parameters/AcceptRegistry"
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
         "200":
           description: '`{id, version, resources, metadata, publishedAt?}`. resources/metadata는 Phase 2에서 빌 수 있음.'
           headers:
@@ -130,6 +134,8 @@ paths:
                 metadata: { type: string, format: binary }
                 metadata-signature: { type: string, format: binary, description: 메타데이터 파트의 CMS 분리 서명. 최대 8 KiB. }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
         "201":
           description: 발행 완료. 라우트가 협상 그룹에 등록되어 다른 registry 성공 응답과 동일하게 Content-Version을 단다.
           headers:
@@ -167,7 +173,7 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "422":
-          description: '본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효.'
+          description: '본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효·CMS 서명/인증서 검증 실패(차단·폐기·신뢰 체인 등).'
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -188,6 +194,8 @@ paths:
             매니페스트가 있으면 그 내용을, 없으면 무버전 `Package.swift`로 303 리다이렉트(best-match 아님).
           schema: { type: string, example: "5.9" }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
         "200":
           description: 매니페스트 본문(text/x-swift).
           headers:
@@ -232,6 +240,8 @@ paths:
           description: 단일 바이트 구간(RFC 7233). 다중·malformed는 무시, 불만족은 416. production 비공개는 만족 가능한 구간도 303으로 전달하며 다운로드 호스트가 Range를 처리한다.
           schema: { type: string, example: "bytes=0-1023" }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
         "200":
           description: 아카이브 전체(application/zip).
           headers:
@@ -297,6 +307,8 @@ paths:
           schema: { type: string, example: "https://github.com/mona/LinkedList" }
         - $ref: "#/components/parameters/AcceptRegistry"
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
         "200":
           description: 매칭된 식별자 배열.
           headers:
@@ -366,6 +378,29 @@ components:
       schema: { type: string, example: "Authorization" }
 
   responses:
+    RateLimited:
+      description: 인증 전 IP 또는 익명 IP·인증된 토큰의 창 상한 초과.
+      headers:
+        Content-Version: { $ref: "#/components/headers/ContentVersion" }
+        Retry-After:
+          description: 다음 허용까지의 초 단위 시간.
+          schema: { type: string, pattern: "^[1-9][0-9]*$" }
+        Cache-Control:
+          schema: { type: string, enum: [no-store] }
+        Vary: { $ref: "#/components/headers/VaryAuthorization" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RateLimitUnavailable:
+      description: 요청 제한 저장소를 사용할 수 없음. 내부 오류·연결 정보는 노출하지 않음.
+      headers:
+        Content-Version: { $ref: "#/components/headers/ContentVersion" }
+        Cache-Control:
+          schema: { type: string, enum: [no-store] }
+        Vary: { $ref: "#/components/headers/VaryAuthorization" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     Problem:
       description: RFC 9457 problem+json 오류.
       content:

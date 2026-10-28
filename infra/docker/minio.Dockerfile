@@ -1,0 +1,36 @@
+FROM --platform=$BUILDPLATFORM golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5 AS build
+ARG TARGETARCH
+ENV GOTOOLCHAIN=local CGO_ENABLED=0
+WORKDIR /src
+RUN test "$TARGETARCH" = amd64 \
+    && curl --fail --location --silent --show-error \
+      https://codeload.github.com/minio/minio/tar.gz/07c3a429bfed433e49018cb0f78a52145d4bedeb -o /tmp/source.tar.gz \
+    && printf '%s  %s\n' 8819e3e7817e46b7b3798f8f200ead208562e571563c2e040352378031abe9f2 /tmp/source.tar.gz | sha256sum -c - \
+    && tar -xzf /tmp/source.tar.gz --strip-components=1
+COPY minio-get-object-denial.patch minio-security-dependencies.patch /tmp/
+RUN git apply --check /tmp/minio-get-object-denial.patch \
+    && git apply /tmp/minio-get-object-denial.patch \
+    && git apply --check /tmp/minio-security-dependencies.patch \
+    && git apply /tmp/minio-security-dependencies.patch \
+    && sha256sum go.mod go.sum > /tmp/module-locks.sha256 \
+    && GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -p 2 -tags kqueue -trimpath \
+      -ldflags='-s -w -X github.com/minio/minio/cmd.Version=2025-09-07T16:13:09Z -X github.com/minio/minio/cmd.ReleaseTag=RELEASE.2025-09-07T16-13-09Z.swiftregistry.1 -X github.com/minio/minio/cmd.CommitID=07c3a429bfed433e49018cb0f78a52145d4bedeb -X github.com/minio/minio/cmd.ShortCommitID=07c3a429bfed -X github.com/minio/minio/cmd.CopyrightYear=2025' \
+      -o /out/minio . \
+    && go mod verify \
+    && sha256sum -c /tmp/module-locks.sha256
+
+FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+# Scheduled backups execute curl inside this container for storage readiness.
+RUN apk add --no-cache curl=8.23.0-r0
+COPY --from=build /out/minio /usr/bin/minio
+COPY --from=build /src/LICENSE /licenses/minio/LICENSE
+COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
+COPY --from=build /src/go.mod /src/go.sum /licenses/minio/
+COPY minio-get-object-denial.patch minio-security-dependencies.patch minio.Dockerfile /licenses/minio/
+ENTRYPOINT ["/bin/sh", "-c", "if [ \"$1\" != minio ]; then set -- minio \"$@\"; fi; exec \"$@\"", "minio"]
+CMD ["server", "/data"]
+LABEL org.opencontainers.image.source="https://github.com/object-so/swiftregistry-io" \
+      org.opencontainers.image.version="RELEASE.2025-09-07T16-13-09Z.swiftregistry.1" \
+      release="RELEASE.2025-09-07T16-13-09Z.swiftregistry.1" \
+      version="RELEASE.2025-09-07T16-13-09Z.swiftregistry.1" \
+      vcs-ref="07c3a429bfed433e49018cb0f78a52145d4bedeb"

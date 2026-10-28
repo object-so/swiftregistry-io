@@ -47,6 +47,8 @@ export interface paths {
                 404: components["responses"]["Problem"];
                 406: components["responses"]["NotAcceptable"];
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -111,6 +113,8 @@ export interface paths {
                     };
                 };
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         /**
@@ -218,7 +222,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효. */
+                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효·CMS 서명/인증서 검증 실패(차단·폐기·신뢰 체인 등). */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -227,6 +231,8 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         post?: never;
@@ -298,6 +304,8 @@ export interface paths {
                     };
                 };
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -409,6 +417,8 @@ export interface paths {
                     };
                     content?: never;
                 };
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -466,6 +476,8 @@ export interface paths {
                 404: components["responses"]["Problem"];
                 406: components["responses"]["NotAcceptable"];
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -557,6 +569,32 @@ export interface components {
         };
     };
     responses: {
+        /** @description 인증 전 IP 또는 익명 IP·인증된 토큰의 창 상한 초과. */
+        RateLimited: {
+            headers: {
+                "Content-Version": components["headers"]["ContentVersion"];
+                /** @description 다음 허용까지의 초 단위 시간. */
+                "Retry-After"?: string;
+                "Cache-Control"?: "no-store";
+                Vary: components["headers"]["VaryAuthorization"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 요청 제한 저장소를 사용할 수 없음. 내부 오류·연결 정보는 노출하지 않음. */
+        RateLimitUnavailable: {
+            headers: {
+                "Content-Version": components["headers"]["ContentVersion"];
+                "Cache-Control"?: "no-store";
+                Vary: components["headers"]["VaryAuthorization"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description RFC 9457 problem+json 오류. */
         Problem: {
             headers: {

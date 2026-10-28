@@ -167,22 +167,18 @@ public struct FluentPackageQuery: PackageQuery {
     }
 
 
-    /// #183 Part1 감사 프로브 — 인가 무시하고 패키지 존재+소유 org(id·slug)를 조회한다(없으면 nil). best-effort.
-    public func packageOwner(scope: String, name: String) async -> PackageOwner? {
-        guard let parsedScope = try? Scope(scope), let parsedName = try? PackageName(name) else { return nil }
-        do {
-            guard let scopeRow = try await PackageScope.query(on: database)
-                .filter(\.$name == parsedScope.value)
-                .with(\.$organization)
-                .first() else { return nil }
-            guard try await Package.query(on: database)
-                .filter(\.$scope.$id == scopeRow.requireID())
-                .filter(\.$name == parsedName.value)
-                .first() != nil else { return nil }
-            return PackageOwner(organizationID: scopeRow.$organization.id, organizationSlug: scopeRow.organization.slug)
-        } catch {
-            return nil
-        }
+    /// #183 Part1 감사 프로브 — 인가 무시하고 패키지 존재+소유 org(id·slug)를 조회한다(없으면 nil). 조회 오류는 호출자에게 전달한다.
+    public func packageOwner(scope: String, name: String) async throws -> PackageOwner? {
+        guard let parsedScope = try? Scope(scope), let parsedName = try? PackageName(name),
+              let scopeRow = try await PackageScope.query(on: database)
+            .filter(\.$name == parsedScope.value)
+            .with(\.$organization)
+            .first(),
+              try await Package.query(on: database)
+            .filter(\.$scope.$id == scopeRow.requireID())
+            .filter(\.$name == parsedName.value)
+            .first() != nil else { return nil }
+        return PackageOwner(organizationID: scopeRow.$organization.id, organizationSlug: scopeRow.organization.slug)
     }
 
     private func findRelease(packageID: Package.IDValue, version: SemanticVersion) async throws -> Release {

@@ -5,6 +5,7 @@ import RegistryCore
 /// ``SessionManaging``의 운영 구현. 요청 DB에 바인딩되며 평문은 절대 받지 않고(해시만), 폐기는 멱등이다.
 struct FluentSessionStore: SessionManaging {
     let database: any Database
+    var clientIP: String? = nil
 
     func create(_ record: NewSessionRecord) async throws -> StoredSession {
         let session = try Session(userID: record.userID, tokenHash: record.tokenHash, expiresAt: record.expiresAt)
@@ -16,6 +17,21 @@ struct FluentSessionStore: SessionManaging {
             throw error
         }
         return StoredSession(id: try session.requireID(), userID: record.userID, expiresAt: record.expiresAt)
+    }
+
+    func createForLogin(_ record: NewSessionRecord) async throws -> AuthenticatedActor {
+        try await database.transaction { tx in
+            let store = FluentSessionStore(database: tx, clientIP: clientIP)
+            _ = try await store.create(record)
+            guard let actor = try await store.resolveActor(tokenHash: record.tokenHash, now: Date()) else {
+                throw SessionStoreError.actorUnavailable
+            }
+            let event = try AuditEvent(actorID: actor.userID, actorLabel: actor.email,
+                                       action: "auth.login.succeeded", subject: AuthController.loginAuditSubject(actor.email), outcome: .success)
+            event.ip = clientIP
+            try await event.create(on: tx)
+            return actor
+        }
     }
 
     func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor? {
