@@ -101,6 +101,16 @@ assert.equal(Boolean(error),kind!=='valid');if(kind==='wrong-ref')assert.deepEqu
         self.assertIn(call, script)
         self.assertLess(script.index('MinIO artifact: OS25/Go252 HIGH+CRITICAL0'), script.index(call))
 
+    def test_publication_has_pinned_python_before_host_helper(self):
+        steps = self.workflow()['jobs']['minio-publish']['steps']
+        runtime = next(step for step in steps if step.get('name') == 'Provide publication Python')
+        self.assertEqual(runtime['uses'], 'actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1')
+        self.assertEqual(runtime['if'], "env.PUBLISH_MINIO_IMAGE == 'true'")
+        self.assertEqual(runtime['with']['python-version'], '3.12.16')
+        self.assertFalse(runtime['with'].get('cache', False))
+        check = next(step for step in steps if step.get('name') == 'Require publication implementation')
+        self.assertLess(steps.index(runtime), steps.index(check))
+
     def test_interrupted_publication_removes_only_owned_aliases_and_credentials(self):
         import tempfile
         script = next(step for step in self.workflow()['jobs']['minio-artifact']['steps']
