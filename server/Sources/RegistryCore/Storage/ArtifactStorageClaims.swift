@@ -1,6 +1,7 @@
 import FluentKit
 import Foundation
 import SQLKit
+import Crypto
 
 /// Shared publisher/collector fencing. Deleting claims never expire: an ambiguous DELETE may still be in flight.
 public struct ArtifactStorageClaims: Sendable {
@@ -84,9 +85,48 @@ public struct ArtifactStorageClaims: Sendable {
         }
     }
 
-    /// Call only after a definitive, single-attempt DELETE completion. Errors/cancellation retain the claim.
-    public func finishDeleting(_ claim: Claim) async throws {
-        try await Self.remove(claim, phase: "deleting", on: database)
+    /// Persist the intent before external I/O; a missing audit must prevent DELETE.
+    public func recordDeletionIntent(_ claim: Claim, versionID: String) async throws {
+        guard !versionID.isEmpty else { throw ClaimError.invalidKey }
+        try await database.transaction { tx in
+            try await Self.requireDeleting(claim, on: tx)
+            let event = try Self.deletionAudit(claim, versionID: versionID, completed: false)
+            try await event.create(on: tx)
+        }
+    }
+
+    /// S3 cannot share this transaction. Receipt failure retains the already-fenced claim.
+    public func finishDeleting(_ claim: Claim, versionID: String) async throws {
+        try await database.transaction { tx in
+            try await Self.requireDeleting(claim, on: tx)
+            let expected = try Self.deletionAudit(claim, versionID: versionID, completed: false)
+            guard let intent = try await AuditEvent.find(claim.owner, on: tx),
+                  intent.action == expected.action, intent.subject == expected.subject,
+                  intent.outcome == .requested, intent.detail == expected.detail,
+                  intent.actorLabel == expected.actorLabel,
+                  intent.$actor.id == nil, intent.$organization.id == nil else { throw ClaimError.staleClaim }
+            try await Self.deletionAudit(claim, versionID: versionID, completed: true).create(on: tx)
+            try await Self.remove(claim, phase: "deleting", on: tx)
+        }
+    }
+
+    private static func requireDeleting(_ claim: Claim, on database: any Database) async throws {
+        let row = try await sql(database).raw("""
+            SELECT owner FROM artifact_storage_claims
+            WHERE storage_key = \(bind: claim.storageKey) AND owner = \(bind: claim.owner) AND phase = 'deleting'
+            FOR UPDATE
+            """).first()
+        guard row != nil else { throw ClaimError.staleClaim }
+    }
+
+    private static func deletionAudit(_ claim: Claim, versionID: String, completed: Bool) throws -> AuditEvent {
+        let versionHash = SHA256.hash(data: Data(versionID.utf8)).map { String(format: "%02x", $0) }.joined()
+        let detail = try JSONSerialization.data(withJSONObject: ["requestId": claim.owner.uuidString.lowercased(),
+                                                               "versionIdHash": versionHash], options: [.sortedKeys])
+        return try AuditEvent(id: completed ? nil : claim.owner, actorLabel: "artifact-gc worker",
+                              action: completed ? "artifact.gc.delete.succeeded" : "artifact.gc.delete.requested",
+                              subject: LogRedactor().redactAuditPayload(claim.storageKey),
+                              detail: String(decoding: detail, as: UTF8.self), outcome: completed ? .success : .requested)
     }
 
     /// Only before any DELETE can have started; never use to recover an ambiguous storage request.

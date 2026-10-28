@@ -92,9 +92,37 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
             let sql = try XCTUnwrap(app.db as? any SQLDatabase)
             let row = try await sql.raw("SELECT lease_expires_at IS NULL AS durable FROM artifact_storage_claims WHERE storage_key = \(bind: Self.key)").first()
             XCTAssertEqual(try row?.decode(column: "durable", as: Bool.self), true)
-            try await claims.finishDeleting(deletion)
+            try await claims.recordDeletionIntent(deletion, versionID: "fixture-version")
+            try await claims.finishDeleting(deletion, versionID: "fixture-version")
             let next = try await claims.beginPublishing(storageKey: Self.key)
             XCTAssertNotNil(next)
+        }
+    }
+
+    func testDeletionReceiptRequiresMatchingDurableIntentWithoutRawVersion() async throws {
+        try await Self.withDB { app, _ in
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let value = try await claims.beginDeleting(storageKey: Self.key)
+            let claim = try XCTUnwrap(value)
+            let version = "opaque-version-canary"
+            do { try await claims.finishDeleting(claim, versionID: version); XCTFail("Receipt without intent accepted") }
+            catch ArtifactStorageClaims.ClaimError.staleClaim {}
+            try await claims.recordDeletionIntent(claim, versionID: version)
+            let intent = try await AuditEvent.find(claim.owner, on: app.db)
+            XCTAssertEqual(intent?.outcome, .requested)
+            XCTAssertTrue(intent?.detail?.contains("8a01d79ceff10d340751e6202ea8afb3fd6924f468aedf77df310a0960373460") == true)
+            do { try await claims.finishDeleting(claim, versionID: "other-version"); XCTFail("Wrong-version receipt accepted") }
+            catch ArtifactStorageClaims.ClaimError.staleClaim {}
+            let blocked = try await claims.beginPublishing(storageKey: Self.key)
+            XCTAssertNil(blocked)
+            try await claims.finishDeleting(claim, versionID: version)
+            let rows = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(rows.count, 2)
+            XCTAssertTrue(rows.allSatisfy { $0.detail?.contains(claim.owner.uuidString.lowercased()) == true })
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let raw = try await sql.raw("SELECT row_to_json(audit_events)::text AS payload FROM audit_events").all()
+            let payload = try raw.map { try $0.decode(column: "payload", as: String.self) }.joined()
+            XCTAssertFalse(payload.contains(version))
         }
     }
 
