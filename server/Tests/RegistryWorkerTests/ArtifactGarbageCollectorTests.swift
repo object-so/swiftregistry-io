@@ -2,6 +2,7 @@ import Fluent
 import Foundation
 import Logging
 import SotoS3
+import SQLKit
 import XCTest
 @testable import RegistryAPI
 @testable import RegistryWorker
@@ -34,6 +35,81 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
         let value = try await claims.beginPublishing(storageKey: key)
         let claim = try XCTUnwrap(value)
         try await claims.releasePublishing(claim)
+    }
+
+    private static func rejectAuditInserts(on database: any Database) async throws {
+        let sql = try XCTUnwrap(database as? any SQLDatabase)
+        try await sql.raw("""
+            CREATE OR REPLACE FUNCTION reject_gc_audit_fixture() RETURNS trigger AS $$
+            BEGIN RAISE EXCEPTION 'fixture audit rejection'; END;
+            $$ LANGUAGE plpgsql
+            """).run()
+        try await sql.raw("""
+            CREATE TRIGGER reject_gc_audit_fixture BEFORE INSERT ON audit_events
+            FOR EACH ROW EXECUTE FUNCTION reject_gc_audit_fixture()
+            """).run()
+    }
+
+    func testDeletionPersistsRequiredAuditIntentAndReceipt() async throws {
+        try await ArtifactStorageClaimDBTests.withDB { app, _ in
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let key = Self.key("a")
+            let collector = ArtifactGarbageCollector(claims: claims,
+                list: { _, _ in Self.page([key]) },
+                head: { _, _ in .init(lastModified: Self.old) },
+                delete: { _, _ in
+                    let intent = try await AuditEvent.query(on: app.db).filter(\.$subject == key).all()
+                    XCTAssertEqual(intent.count, 1, "DELETE must have a durable audit intent first")
+                    XCTAssertEqual(intent.first?.action, "artifact.gc.delete.requested")
+                    XCTAssertEqual(intent.first?.outcome, .requested)
+                }, onDeleted: {})
+            let deleted = try await collector.sweep(olderThan: Self.cutoff)
+            XCTAssertEqual(deleted, 1)
+            let rows = try await AuditEvent.query(on: app.db).filter(\.$subject == key).all()
+            XCTAssertEqual(rows.count, 2)
+            XCTAssertEqual(Set(rows.map(\.action)), ["artifact.gc.delete.requested", "artifact.gc.delete.succeeded"])
+            XCTAssertEqual(Set(rows.map { $0.outcome.rawValue }), ["requested", "success"])
+            XCTAssertTrue(rows.allSatisfy { $0.actorLabel == "artifact-gc worker" && $0.createdAt != nil })
+            XCTAssertTrue(rows.allSatisfy { $0.$actor.id == nil && $0.$organization.id == nil })
+            try await Self.assertReleased(key, claims: claims)
+        }
+    }
+
+    func testAuditIntentFailurePreventsDeletionAndReleasesUnsentClaim() async throws {
+        try await ArtifactStorageClaimDBTests.withDB { app, _ in
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let events = Events(), key = Self.key("a")
+            try await Self.rejectAuditInserts(on: app.db)
+            let collector = ArtifactGarbageCollector(claims: claims, list: { _, _ in Self.page([key]) },
+                head: { _, _ in .init(lastModified: Self.old) },
+                delete: { _, _ in events.add("delete") }, onDeleted: { events.add("metric") })
+            do { _ = try await collector.sweep(olderThan: Self.cutoff); XCTFail("Missing required intent accepted") }
+            catch {}
+            XCTAssertEqual(events.all, [])
+            let audits = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(audits, 0)
+            try await Self.assertReleased(key, claims: claims)
+        }
+    }
+
+    func testAuditReceiptFailureRetainsClaimAfterConfirmedDeletion() async throws {
+        try await ArtifactStorageClaimDBTests.withDB { app, _ in
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let events = Events(), key = Self.key("a")
+            let collector = ArtifactGarbageCollector(claims: claims, list: { _, _ in Self.page([key]) },
+                head: { _, _ in .init(lastModified: Self.old) }, delete: { _, _ in
+                    events.add("delete")
+                    try await Self.rejectAuditInserts(on: app.db)
+                }, onDeleted: { events.add("metric") })
+            do { _ = try await collector.sweep(olderThan: Self.cutoff); XCTFail("Missing required receipt accepted") }
+            catch {}
+            XCTAssertEqual(events.all, ["delete", "metric"])
+            let rows = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(rows.first?.outcome, .requested)
+            let publisher = try await claims.beginPublishing(storageKey: key)
+            XCTAssertNil(publisher)
+        }
     }
 
     func testSweepFiltersCandidatesRechecksAgeAndFollowsPages() async throws {
@@ -111,6 +187,8 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
                 } catch Fault.head { XCTAssertEqual(mode, 0) }
                 try await Self.assertReleased(key, claims: claims)
             }
+            let audits = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(audits, 0)
         }
     }
 
@@ -128,6 +206,9 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
             let next = try await collector.sweep(olderThan: Self.cutoff)
             XCTAssertEqual(next, 0)
             XCTAssertEqual(events.all, ["head", "delete"])
+            let audits = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(audits.count, 1)
+            XCTAssertEqual(audits.first?.outcome, .requested)
         }
     }
 
@@ -155,6 +236,9 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
                     let publisher = try await claims.beginPublishing(storageKey: key)
                     XCTAssertNil(publisher)
                 }
+                let audits = try await AuditEvent.query(on: app.db).filter(\.$subject == key).all()
+                XCTAssertEqual(audits.count, cancelInHead ? 0 : 1)
+                XCTAssertFalse(audits.contains { $0.outcome == .success })
             }
         }
     }
