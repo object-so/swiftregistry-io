@@ -5,8 +5,9 @@
 # 프로덕션 데이터베이스·저장소·볼륨에는 쓰지 않는다(읽는 것은 «지금의 행 수» 하나뿐이고, 그것도 선택이다).
 #
 # 사용:
-#   ./scripts/restore-drill.sh                 # 성공 표지(last-success.json)가 가리키는 덤프로 실증
-#   ./scripts/restore-drill.sh db/<이름>.dump  # 특정 덤프로 실증
+#   timeout --signal=TERM --kill-after=30s 7200 bash ./scripts/restore-drill.sh  # 성공 표지의 덤프
+#   timeout --signal=TERM --kill-after=30s 7200 bash ./scripts/restore-drill.sh db/<이름>.dump
+# macOS에서는 GNU coreutils의 gtimeout을 사용한다. 상한은 cleanup을 포함한다.
 #
 # 확인하는 것:
 #   1) 덤프가 빈 데이터베이스에 오류 없이 복원된다 — 테이블별 행 수를 출력한다
@@ -58,29 +59,65 @@ mc_image="${BACKUP_MC_IMAGE:-$(stack_image minio-init)}"
 	|| die "스택에서 postgres·minio·mc 이미지를 찾지 못했다(DRILL_PG_IMAGE·DRILL_MINIO_IMAGE·BACKUP_MC_IMAGE 로 지정할 것)"
 _sha() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }
 
+umask 077
 work="$(mktemp -d)"
-chmod 0700 "$work"
-id="drill-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 net="" ; c_pg="" ; c_minio="" ; c_mc=""
 cleanup() {
-	for c in "$c_mc" "$c_minio" "$c_pg"; do [ -z "$c" ] || docker rm -f -v "$c" >/dev/null 2>&1 || true; done
-	[ -z "$net" ] || docker network rm "$net" >/dev/null 2>&1 || true
-	rm -rf "$work"
+	local rc=$? failed=0 remaining volumes volume
+	trap - EXIT
+	for c in "$c_mc" "$c_minio" "$c_pg"; do
+		[ -n "$c" ] || continue
+		volumes=""
+		if ! volumes="$(docker inspect --format '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}' "$c" 2>/dev/null)"; then failed=1; fi
+		if ! docker rm -f -v "$c" >/dev/null 2>&1; then failed=1; fi
+		if ! remaining="$(docker ps -aq --filter "id=$c" 2>/dev/null)" || [ -n "$remaining" ]; then failed=1; fi
+		# These runs create only anonymous volumes; no existing named volume is mounted.
+		for volume in $volumes; do
+			if ! remaining="$(docker volume ls -q --filter "name=$volume" 2>/dev/null)" || [ -n "$remaining" ]; then
+				printf 'ERROR 복구 볼륨 정리 실패: %s\n' "$volume" >&2
+				failed=1
+			fi
+		done
+	done
+	if [ -n "$net" ]; then
+		if ! docker network rm "$net" >/dev/null 2>&1; then failed=1; fi
+		if ! remaining="$(docker network ls -q --filter "id=$net" 2>/dev/null)" || [ -n "$remaining" ]; then failed=1; fi
+	fi
+	if ! rm -rf "$work" || [ -e "$work" ] || [ -L "$work" ]; then failed=1; fi
+	if [ "$failed" -ne 0 ]; then
+		printf 'ERROR 복구 자원 정리 실패 — 실행 식별자의 소유 자원을 대조할 것: %s\n' "${id:-unknown}" >&2
+		[ "$rc" -ne 0 ] || rc=1
+	fi
+	exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+chmod 0700 "$work"
+id="drill-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+log "복구 실행: $id"
 
 # 도우미 컨테이너는 스크립트가 끝날 때까지 살아 있어야 한다(큰 백업의 복원이나 전수 대조는 한 시간을 넘길 수
 # 있다) — 스스로 끝나지 않게 두고, 정리는 위의 trap 이 한다.
 # 임시 저장소의 자격증명은 이 실행에서만 쓰는 무작위 값이다. 컨테이너는 격리된 네트워크에만 붙고 포트를 열지 않는다.
 tmp_key="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 tmp_secret="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-net="$(docker network create "$id")" || die "임시 네트워크를 만들 수 없다"
-c_pg="$(docker run -d --network "$id" --network-alias pg -e POSTGRES_HOST_AUTH_METHOD=trust "$pg_image")" || die "임시 postgres 를 띄울 수 없다"
-c_minio="$(docker run -d --network "$id" --network-alias store -e MINIO_ROOT_USER="$tmp_key" -e MINIO_ROOT_PASSWORD="$tmp_secret" "$minio_image" server /data)" \
-	|| die "임시 저장소를 띄울 수 없다"
-c_mc="$(docker run -d --network "$id" --entrypoint /bin/sh -e MC_CONFIG_DIR=/tmp/mc -e TMP_KEY="$tmp_key" -e TMP_SECRET="$tmp_secret" \
+# A bounded caller deadline must cover this script and its cleanup (see backup.md).
+printf 'MINIO_ROOT_USER=%s\nMINIO_ROOT_PASSWORD=%s\nTMP_KEY=%s\nTMP_SECRET=%s\n' \
+	"$tmp_key" "$tmp_secret" "$tmp_key" "$tmp_secret" > "$work/drill.env"
+chmod 0600 "$work/drill.env"
+net="$(docker network create --label "io.swiftregistry.restore-run=$id" "$id")" || die "임시 네트워크를 만들 수 없다"
+c_pg="$(docker run -d --name "$id-pg" --label "io.swiftregistry.restore-run=$id" --cpus 1 --memory 1g \
+	--network "$id" --network-alias pg -e POSTGRES_HOST_AUTH_METHOD=trust "$pg_image")" || die "임시 postgres 를 띄울 수 없다"
+c_minio="$(docker run -d --name "$id-minio" --label "io.swiftregistry.restore-run=$id" --cpus 1 --memory 1g \
+	--network "$id" --network-alias store --env-file "$work/drill.env" "$minio_image" server /data)" \
+	|| die "임시 minio 를 띄울 수 없다"
+c_mc="$(docker run -d --name "$id-mc" --label "io.swiftregistry.restore-run=$id" --cpus 0.5 --memory 512m \
+	--user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+	--tmpfs /tmp:rw,nosuid,noexec,size=64m --network "$id" --entrypoint /bin/sh \
+	-e MC_CONFIG_DIR=/tmp/mc --env-file "$work/drill.env" \
 	-v "$BACKUP_ENV_FILE:/run/backup.env:ro" "$mc_image" -c 'while :; do sleep 3600; done')" || die "mc 컨테이너를 띄울 수 없다"
-# 백업 저장소가 다른 Docker 네트워크에 있을 때(로컬 검증)만 쓴다.
 [ -z "${DRILL_EXTRA_NETWORK:-}" ] || docker network connect "$DRILL_EXTRA_NETWORK" "$c_mc" || die "네트워크 연결 실패: $DRILL_EXTRA_NETWORK"
 
 mc_sh() { docker exec -i "$c_mc" /bin/sh -euc "$1"; }

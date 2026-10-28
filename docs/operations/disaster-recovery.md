@@ -39,16 +39,19 @@ flowchart TD
 : "${RECOVERY_MINIO_IMAGE:?MinIO image ref required}"
 : "${RECOVERY_MC_IMAGE:?mc image ref required}"
 : "${RECOVERY_BACKUP_ENV:?0600 backup configuration required}"
+DRILL_TIMEOUT_BIN="$(command -v timeout || command -v gtimeout)" || { echo "GNU timeout/coreutils required" >&2; exit 1; }
 DRILL_PG_IMAGE="$RECOVERY_PG_IMAGE" \
 DRILL_MINIO_IMAGE="$RECOVERY_MINIO_IMAGE" \
 BACKUP_MC_IMAGE="$RECOVERY_MC_IMAGE" \
 BACKUP_ENV_FILE="$RECOVERY_BACKUP_ENV" DRILL_CHECKSUM_LIMIT=0 \
-bash scripts/restore-drill.sh db/YYYYMMDDTHHMMSSZ.dump
+"$DRILL_TIMEOUT_BIN" --signal=TERM --kill-after=30s 7200 bash scripts/restore-drill.sh db/YYYYMMDDTHHMMSSZ.dump
 ```
 
 예시의 덤프 이름은 검증하려는 실제 ASCII 백업 키로 바꾼다. 새 호스트에는 Compose 라벨이 붙은 기존 컨테이너가 없으므로 세 image override가 필수다. 스크립트는 기존 컨테이너에서 이름을 찾을 뿐 이미지 준비를 대신하지 않는다. 승인된 ref를 먼저 pull하고 PostgreSQL 덤프 호환성을 확인한다.
 
-`0`은 참조된 모든 객체의 크기·SHA-256을 대조한다. 기본200개 표본 검사로 전수 검증을 주장하지 않는다. 스크립트는 새 임시 DB·저장소를 만들고 종료 시 자신이 만든 컨테이너·네트워크·임시 파일을 정리한다. 복원된 테이블별 행 수는 출력하지만 원본 행 수와 자동 비교하지 않으므로, 백업 시점의 별도 행 수 증거가 있으면 대조한다. 지금의 운영 행 수는 백업 이후 변경될 수 있어 일치 판정의 기준이 아니다.
+실행 전체는 위 명령의 2시간 상한과 종료 후 30초 회수 유예로 제한한다. 시간 초과·강제 종료는 성공이 아니며 실행 식별자에 결속된 잔여를 먼저 대조한다. PostgreSQL·MinIO는 각각 1 CPU/1GiB, mc는 0.5 CPU/512MiB와 64MiB 임시 설정 메모리를 사용한다. 임시 자격 증명은 0600 env 파일로 전달하고 argv에 넣지 않는다. 복구 전에 dump·객체 총량과 호스트/Docker 저장 공간을 확인한다. 이 한도로 처리할 수 없는 백업은 자동 재시도·상한 완화로 통과시키지 말고 별도 자원 계획을 검토한다.
+
+`0`은 참조된 모든 객체의 크기·SHA-256을 대조한다. 기본200개 표본 검사로 전수 검증을 주장하지 않는다. 스크립트는 새 임시 DB·저장소를 만들고 종료 시 자신이 만든 컨테이너·익명 볼륨·네트워크·임시 파일을 정리한다. 삭제 명령과 소유 ID의 부재 조회가 실패하면 기존 작업 실패를 보존하며 0이 아닌 코드로 종료한다. 원래 오류가 없더라도 정리 실패는 성공이 아니다. SIGKILL·데몬 장애로 남은 자원은 로그의 `drill-…` 실행 식별자와 `io.swiftregistry.restore-run` 라벨을 함께 대조하며 다른 실행이나 운영 자원을 지우지 않는다. 복원된 테이블별 행 수는 출력하지만 원본 행 수와 자동 비교하지 않으므로, 백업 시점의 별도 행 수 증거가 있으면 대조한다. 지금의 운영 행 수는 백업 이후 변경될 수 있어 일치 판정의 기준이 아니다.
 
 ## 이전 객체 버전 선택과 분리 실증
 
