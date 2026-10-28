@@ -37,6 +37,9 @@ public enum RegistryPersistence {
             CreateReleaseSignature(),
             CreatePackageSigningPolicy(),
             EnforceAuditEventImmutability(),
+            AddAuditEventOutcome(),
+            CreateSigningCertificateRequest(),
+            CreateArtifactStorageClaims(),
         ]
     }
 }

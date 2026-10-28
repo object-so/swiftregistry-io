@@ -185,7 +185,8 @@ struct FluentOrgStore: OrgManaging {
             .all()
         return try events.map { event in
             AuditSummary(id: try event.requireID(), action: event.action, subject: event.subject,
-                         actorLabel: event.actorLabel, detail: event.detail, ip: event.ip, createdAt: event.createdAt)
+                         actorLabel: event.actorLabel, detail: event.detail, ip: event.ip, createdAt: event.createdAt,
+                         outcome: event.outcome)
         }
     }
 
@@ -285,7 +286,7 @@ struct FluentOrgStore: OrgManaging {
               let actor = try await User.find(caller, on: tx) else { throw OrgStoreError.notFound }
         let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
                                    actorID: caller, actorLabel: actor.email,
-                                   action: action, subject: subject, detail: detail)
+                                   action: action, subject: subject, detail: detail, outcome: .success)
         event.ip = clientIP
         // Failure must escape the permission transaction; best-effort recording would lose the event.
         try await event.create(on: tx)
