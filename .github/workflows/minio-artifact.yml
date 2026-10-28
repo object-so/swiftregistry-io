@@ -1,0 +1,546 @@
+name: Pinned MinIO artifact validation
+
+on:
+  pull_request:
+    paths: ['.github/workflows/minio-artifact.yml', 'scripts/publish-minio-image.py', 'scripts/tests/test_minio_publication.py', 'scripts/tests/test_minio_publisher.py']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/minio-artifact.yml', 'scripts/publish-minio-image.py', 'scripts/tests/test_minio_publication.py', 'scripts/tests/test_minio_publisher.py']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the validated image from main
+        type: boolean
+        default: false
+
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  minio-artifact:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: &minio-runners [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 40
+    env: &minio-environment
+      PUBLISH_MINIO_IMAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
+      # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
+      PRODUCER_SHA: 21922a75d78e2cf98027fbd84253a322c4901282
+      CONSUMER_SHA: 4fe3c19c397f006df122f584a11930677ebd2965
+      NODE_IMAGE: node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+      SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
+      TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+    steps: &minio-steps
+      - name: Reclaim labelled resources from completed attempts
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            const {execFileSync} = require('node:child_process');
+            const owner = 'io.swiftregistry.minio-ci';
+            const currentOnly = process.env.RECLAIM_CURRENT === 'true';
+            const repository = `${context.repo.owner}/${context.repo.repo}`;
+            const cache = new Map();
+            const fs = require('node:fs'), path = require('node:path');
+            const temporary = path.resolve(process.env.RUNNER_TEMP);
+            for (const name of fs.readdirSync(temporary)) {
+              const match = /^sr-minio-(?:source-)?([1-9][0-9]*)-([1-9][0-9]*)[.-][A-Za-z0-9]+$/.exec(name);
+              if (!match) continue;
+              const [, run, attempt] = match;
+              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+              if (currentOnly !== isCurrent) continue;
+              let inactive = currentOnly;
+              if (!currentOnly) {
+                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Temporary source ownership mismatch');
+                inactive = data.status === 'completed';
+              }
+              if (inactive) {
+                const directory = path.join(temporary, name);
+                fs.rmSync(directory, {recursive: true, force: true});
+                if (fs.existsSync(directory)) throw new Error('Owned temporary source remains');
+              }
+            }
+            const docker = (...args) => execFileSync('docker', args, {encoding: 'utf8'}).trim();
+            const inspectResource = (kind, identity) => {
+              try { return JSON.parse(docker(kind, 'inspect', identity))[0]; }
+              catch (error) {
+                if (error.status !== 0 && /No such (?:container|network|volume|image|object)/i.test(String(error.stderr ?? ''))) return null;
+                throw error;
+              }
+            };
+            const removeResource = async (kind, identity) => {
+              try { docker(kind, 'rm', ...(kind === 'container' ? ['-f'] : []), identity); }
+              catch (error) {
+                if (!inspectResource(kind, identity)) return;
+                if (kind !== 'container' || !/removal of container .* is already in progress/.test(String(error.stderr ?? ''))) throw error;
+                for (let attempt = 0; attempt < 30; attempt++) {
+                  await new Promise(resolve => setTimeout(resolve, 1000));
+                  if (!inspectResource(kind, identity)) return;
+                }
+                throw new Error('Owned container removal deadline exceeded');
+              }
+            };
+            for (const [kind, listing, suffixes] of [
+              ['container', ['ps', '-aq'], ['-minio', '-scanner', '-consumer', '-helper-1', '-helper-2', '-helper-3', '-helper-4', '-helper-5', '-helper-6']],
+              ['network', ['network', 'ls', '-q'], ['-net']],
+              ['volume', ['volume', 'ls', '-q'], ['-certs', '-scan']],
+              ['image', ['image', 'ls', '-q'], [':candidate']],
+            ]) {
+              for (const identity of new Set(docker(...listing, '--filter', `label=${owner}=${repository}`).split('\n').filter(Boolean))) {
+                const resource = inspectResource(kind, identity);
+                if (!resource) continue;
+                const labels = (kind === 'container' || kind === 'image' ? resource.Config?.Labels : resource.Labels) ?? {};
+                const run = labels[`${owner}.run`] ?? '', attempt = labels[`${owner}.attempt`] ?? '';
+                if (labels[owner] !== repository || ![run, attempt].every(x => /^[1-9][0-9]*$/.test(x))) continue;
+                const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+                if (currentOnly !== isCurrent) continue;
+                const prefix = `sr-minio-${run}-${attempt}`;
+                const names = kind === 'image' ? resource.RepoTags ?? [] : [resource.Name.replace(/^\//, '')];
+                const producer = labels[`${owner}.producer`] ?? '';
+                const published = kind === 'image' && /^[a-f0-9]{40}$/.test(producer) ? `ghcr.io/object-so/swiftregistry-io-minio:producer-${producer}` : '';
+                if (!names.length || names.some(name => name !== published && !suffixes.some(suffix => name === prefix + suffix))) continue;
+                const key = `${run}/${attempt}`;
+                if (!currentOnly && !cache.has(key)) {
+                  const {data} = await github.rest.actions.getWorkflowRunAttempt({
+                    ...context.repo, run_id: Number(run), attempt_number: Number(attempt),
+                  });
+                  cache.set(key, data.id === Number(run) && data.run_attempt === Number(attempt) && data.status === 'completed');
+                }
+                if (currentOnly || cache.get(key)) {
+                  // Engine refuses in-use networks, volumes and images; never force these removals.
+                  if (kind === 'image') {
+                    for (const reference of names) await removeResource(kind, reference);
+                    if (inspectResource(kind, identity)) throw new Error('Owned image identity remains');
+                  } else await removeResource(kind, identity);
+                }
+              }
+            }
+            const builders = () => docker('buildx', 'ls', '--format', '{{json .}}').split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(b => Array.isArray(b.Nodes)).map(b => b.Name);
+            for (const name of builders()) {
+              const match = /^sr-minio-([1-9][0-9]*)-([1-9][0-9]*)-builder$/.exec(name);
+              if (!match) continue;
+              const [, run, attempt] = match;
+              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+              if (currentOnly !== isCurrent) continue;
+              let inactive = currentOnly;
+              if (!currentOnly) {
+                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Builder ownership mismatch');
+                inactive = data.status === 'completed';
+              }
+              if (inactive) docker('buildx', 'rm', '--force', name);
+            }
+            if (currentOnly) {
+              const prefix = `sr-minio-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+              const remaining = ['container', 'network', 'volume', 'image'].flatMap(kind => {
+                const list = kind === 'container' ? ['ps', '-aq'] : [kind, 'ls', '-q'];
+                return docker(...list, '--filter', `label=${owner}=${repository}`, '--filter', `label=${owner}.run=${process.env.GITHUB_RUN_ID}`, '--filter', `label=${owner}.attempt=${process.env.GITHUB_RUN_ATTEMPT}`).split('\n').filter(Boolean);
+              });
+              if (remaining.length || builders().includes(prefix + '-builder')) throw new Error('Owned MinIO resources remain');
+            }
+      - name: Restore workspace ownership before checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GITHUB_WORKSPACE:?}"
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 \
+            chown -R "$(id -u):$(id -g)" /workspace
+      - name: Clear stale sparse settings in the managed checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GITHUB_WORKSPACE:?}"
+          if git -C "$GITHUB_WORKSPACE" rev-parse --git-dir >/dev/null 2>&1; then
+            git -C "$GITHUB_WORKSPACE" config --local core.sparseCheckout false
+            git -C "$GITHUB_WORKSPACE" config --local core.sparseCheckoutCone false
+          fi
+      - id: consumer-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.CONSUMER_SHA }}
+          persist-credentials: false
+      - name: Require a full consumer checkout
+        run: test -f server/Package.swift
+      - name: Read the fixed producer files without host Git
+        id: producer
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            const fs=require('node:fs'),path=require('node:path');
+            const directory=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,`sr-minio-source-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-`));
+            try {
+              for (const file of ['infra/docker/minio.Dockerfile','infra/docker/minio-get-object-denial.patch','infra/docker/minio-security-dependencies.patch','scripts/test-minio-artifact.mjs']) {
+                const {data}=await github.rest.repos.getContent({...context.repo,path:file,ref:process.env.PRODUCER_SHA});
+                if (data.type!=='file'||data.encoding!=='base64') throw new Error('Expected a fixed producer file');
+                fs.writeFileSync(path.join(directory,path.basename(file)),Buffer.from(data.content,'base64'),{flag:'wx'});
+              }
+              if (process.env.PUBLISH_MINIO_IMAGE === 'true') {
+                const {data}=await github.rest.repos.getContent({...context.repo,path:'scripts/publish-minio-image.py',ref:context.sha});
+                if (data.type!=='file'||data.encoding!=='base64') throw new Error('Expected trusted main publication helper');
+                fs.writeFileSync(path.join(directory,'publish-minio-image.py'),Buffer.from(data.content,'base64'),{flag:'wx',mode:0o700});
+              }
+              core.setOutput('path',directory);
+            } catch (error) {
+              fs.rmSync(directory,{recursive:true});
+              throw error;
+            }
+      - name: Provide publication Python
+        if: env.PUBLISH_MINIO_IMAGE == 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.16'
+      - name: Require publication implementation
+        if: env.PUBLISH_MINIO_IMAGE == 'true'
+        env:
+          PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+        run: |
+          python3 --version
+          test -s "$PRODUCER_SOURCE/publish-minio-image.py"
+      - name: Build, TLS protocol regression and vulnerability inventory
+        env:
+          PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+          MINIO_PUBLISH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          : "${RUNNER_TEMP:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" "${PRODUCER_SOURCE:?}"
+          prefix="sr-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          labels=(--label "io.swiftregistry.minio-ci.producer=$PRODUCER_SHA" --label "io.swiftregistry.minio-ci=$GITHUB_REPOSITORY" --label "io.swiftregistry.minio-ci.run=$GITHUB_RUN_ID" --label "io.swiftregistry.minio-ci.attempt=$GITHUB_RUN_ATTEMPT")
+          context=$(mktemp -d "$RUNNER_TEMP/${prefix}.XXXXXX")
+          conflict() { rmdir "$context"; exit 1; }
+          # Never take ownership of pre-existing resources on a shared runner.
+          for container in "$prefix-minio" "$prefix-scanner" "$prefix-consumer"; do
+            if docker inspect "$container" >/dev/null 2>&1; then conflict; fi
+          done
+          if docker network inspect "$prefix-net" >/dev/null 2>&1; then conflict; fi
+          for volume in "$prefix-certs" "$prefix-scan"; do
+            if docker volume inspect "$volume" >/dev/null 2>&1; then conflict; fi
+          done
+          if docker image inspect "$prefix:candidate" >/dev/null 2>&1; then conflict; fi
+          made_image=false made_network=false made_certs=false made_scan=false made_minio=false made_scanner=false made_consumer=false made_builder=false
+          cleanup() {
+            local failed=0
+            if "$made_builder"; then docker buildx rm --force "$prefix-builder" >/dev/null 2>&1 || failed=1; fi
+            if "$made_consumer"; then docker rm -f "$prefix-consumer" >/dev/null 2>&1 || failed=1; fi
+            if "$made_minio"; then docker rm -f "$prefix-minio" >/dev/null 2>&1 || failed=1; fi
+            if "$made_scanner"; then docker rm -f "$prefix-scanner" >/dev/null 2>&1 || failed=1; fi
+            if "$made_network"; then docker network rm "$prefix-net" >/dev/null 2>&1 || failed=1; fi
+            if "$made_certs"; then docker volume rm "$prefix-certs" >/dev/null 2>&1 || failed=1; fi
+            if "$made_scan"; then docker volume rm "$prefix-scan" >/dev/null 2>&1 || failed=1; fi
+            if "$made_image"; then docker image rm "$prefix:candidate" >/dev/null 2>&1 || failed=1; fi
+            rm -f "$context"/* || failed=1
+            rmdir "$context" || failed=1
+            if [ "$failed" -ne 0 ]; then echo "Owned MinIO cleanup failed" >&2; return 1; fi
+          }
+          trap cleanup EXIT
+          for file in minio.Dockerfile minio-get-object-denial.patch minio-security-dependencies.patch; do
+            cp "$PRODUCER_SOURCE/$file" "$context/$file"
+          done
+          cp "$PRODUCER_SOURCE/test-minio-artifact.mjs" "$context/test-minio-artifact.mjs"
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
+            for (const [file,expected] of [
+              ["minio.Dockerfile","2c2164a1a0bcdaadf6be2528a6684b0bf237125144efa2412154c4e17ecb3bd8"],
+              ["minio-get-object-denial.patch","9a9a8d1236f4cd984e996b0087d824446c9316e4125b7e59df5f79cb71cf1696"],
+              ["minio-security-dependencies.patch","5fdff90a5f99c4b0826c8a2db1b6f611aa2c447c8c9eb4a59ea508c48afd2a0a"],
+              ["test-minio-artifact.mjs","34afcd297665f27937d9b52ce4fe982f666194bb97a6c4854356db2604149228"],
+            ]) assert.equal(crypto.createHash("sha256").update(fs.readFileSync(`/source/${file}`)).digest("hex"),expected,file);
+            console.log("Pinned producer input checksums verified");
+          '
+          if docker buildx inspect "$prefix-builder" >/dev/null 2>&1; then conflict; fi
+          cpu_count="$(nproc)"
+          case "$cpu_count" in ''|*[!0-9]*|0) exit 64 ;; esac
+          docker buildx create --name "$prefix-builder" --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea \
+            --driver-opt memory=6g --driver-opt cpu-period=100000 --driver-opt cpu-quota="$((cpu_count * 75000))"
+          made_builder=true
+          docker buildx build --builder "$prefix-builder" --load "${labels[@]}" --platform linux/amd64 -f "$context/minio.Dockerfile" -t "$prefix:candidate" "$context"
+          made_image=true
+          # Compilation cache is no longer needed once the candidate image is loaded.
+          docker buildx rm --force "$prefix-builder"
+          made_builder=false
+          docker network create "${labels[@]}" "$prefix-net"
+          made_network=true
+          docker volume create "${labels[@]}" "$prefix-certs"
+          made_certs=true
+          docker volume create "${labels[@]}" "$prefix-scan"
+          made_scan=true
+          docker run --rm "${labels[@]}" --name "$prefix-helper-2" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges -v "$prefix-certs:/certs" "$SWIFT_IMAGE" /bin/sh -ec '
+            umask 077
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+              -keyout /certs/private.key -out /certs/public.crt \
+              -subj /CN=minio-artifact-fixture -addext subjectAltName=DNS:minio-artifact-fixture
+            chmod 644 /certs/public.crt
+          '
+          docker create "${labels[@]}" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-minio" --network "$prefix-net" --network-alias minio-artifact-fixture \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            -v "$prefix-certs:/root/.minio/certs:ro" "$prefix:candidate" server /data
+          made_minio=true
+          docker start "$prefix-minio"
+          # Readiness waits do not retry the regression requests or hide a connection failure.
+          docker run --rm "${labels[@]}" --name "$prefix-helper-3" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network "$prefix-net" -v "$prefix-certs:/certs:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const https=require("node:https"),fs=require("node:fs");
+            const ca=fs.readFileSync("/certs/public.crt"),deadline=Date.now()+30000;
+            const check=()=>{if(Date.now()>=deadline)process.exit(1);const request=https.get("https://minio-artifact-fixture:9000/minio/health/ready",{ca},r=>{
+              r.resume();if(r.statusCode===200)process.exit(0);else again();
+            }).on("error",again);request.setTimeout(1000,()=>request.destroy(new Error("Readiness timeout")));};
+            const again=()=>{if(Date.now()>=deadline)process.exit(1);setTimeout(check,250);};check();
+          '
+          docker exec "$prefix-minio" curl --version
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-4" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
+            -v "$context/test-minio-artifact.mjs:/test.mjs:ro" \
+            -e MINIO_ARTIFACT_ENDPOINT=https://minio-artifact-fixture:9000 \
+            -e MINIO_ARTIFACT_CA_FILE=/certs/public.crt --entrypoint node "$NODE_IMAGE" /test.mjs
+          docker create "${labels[@]}" --cpus 4 --memory 6g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-consumer" --network "$prefix-net" \
+            -w /work -v "$prefix-certs:/certs:ro" \
+            -e RUN_S3_SIGNED_URL_INTEGRATION_TESTS=1 \
+            -e SIGNED_URL_S3_ENDPOINT=https://minio-artifact-fixture:9000 \
+            -e SIGNED_URL_CA_FILE=/certs/public.crt \
+            --entrypoint /bin/sh "$SWIFT_IMAGE" -c 'sleep infinity'
+          made_consumer=true
+          docker start "$prefix-consumer"
+          for entry in Package.swift Package.resolved Sources Tests; do
+            docker cp "$GITHUB_WORKSPACE/server/$entry" "$prefix-consumer:/work/$entry"
+          done
+          # Resolve before scanning so two independent downloads do not contend.
+          resolved_lock="$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)"
+          # docker cp keeps host ownership; recreate the lock without adding capabilities.
+          docker exec "$prefix-consumer" /bin/sh -ec '
+            cp /work/Package.resolved /work/Package.resolved.owned
+            mv /work/Package.resolved.owned /work/Package.resolved
+            test -w /work/Package.resolved
+          '
+          test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
+          docker exec "$prefix-consumer" swift package --package-path /work --force-resolved-versions resolve
+          test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
+          docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner" --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -v "$prefix-scan:/tmp" --entrypoint /bin/sh "$TRIVY_IMAGE" -c 'sleep infinity'
+          made_scanner=true
+          docker start "$prefix-scanner"
+          docker image save "$prefix:candidate" | docker exec -i "$prefix-scanner" /bin/sh -c 'cat > /tmp/image.tar'
+          # The image scan and the pinned Soto build are independent workloads.
+          docker exec -d "$prefix-scanner" /bin/sh -c '
+            trivy image --input /tmp/image.tar --cache-dir /tmp/cache --timeout 5m \
+              --db-repository mirror.gcr.io/aquasec/trivy-db:2 \
+              --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --list-all-pkgs \
+              --format json --output /tmp/report.json > /tmp/scan.log 2>&1
+            status=$?
+            printf "%s\n" "$status" > /tmp/scan.exit.tmp
+            mv /tmp/scan.exit.tmp /tmp/scan.exit
+            exit "$status"
+          '
+          scan_started=$SECONDS
+          docker exec "$prefix-consumer" swift test --jobs 4 --package-path /work --force-resolved-versions \
+            --filter S3SignedDownloadIntegrationTests 2>&1 | tee "$context/signed-url.log"
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-5" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs"),output=fs.readFileSync("/result.log","utf8");
+            const passed=[...output.matchAll(/^Test Case \x27([^\x27]+)\x27 passed /gm)].map(match=>match[1]);
+            assert.deepEqual(passed,["S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS"]);
+            assert.ok(!/^Test Case .* skipped /m.test(output),"Signed download must run, not skip");
+            assert.ok(/Executed 1 test, with 0 failures/.test(output),"Expected one successful XCTest");
+            console.log("Pinned Soto signed download: one test passed, zero skipped");
+          '
+          # Wait for the owned scanner; OOM/startup failure must not become a pass.
+          scan_deadline=$((scan_started + 330))
+          while ! docker exec "$prefix-scanner" test -f /tmp/scan.exit; do
+            if (( SECONDS >= scan_deadline )); then
+              echo "Scanner did not record completion within its deadline" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec "$prefix-scanner" cat /tmp/scan.log
+          scan_status="$(docker exec "$prefix-scanner" cat /tmp/scan.exit)"
+          case "$scan_status" in 0) ;; *) echo "Image scan process failed" >&2; exit 1 ;; esac
+          docker cp "$prefix-scanner:/tmp/report.json" "$context/report.json"
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-6" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges -v "$context/report.json:/report.json:ro" --entrypoint node "$NODE_IMAGE" -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs"),j=JSON.parse(fs.readFileSync("/report.json"));
+            assert.ok(Array.isArray(j.Results));assert.equal(j.Results.length,2);assert.equal(j.Metadata.OS.Family,"alpine");
+            const os=j.Results.filter(r=>r.Type==="alpine"),go=j.Results.filter(r=>r.Type==="gobinary");
+            assert.equal(os.length,1);assert.equal(go.length,1);assert.equal(go[0].Target,"usr/bin/minio");
+            assert.equal(os[0].Packages.length,25);assert.equal(go[0].Packages.length,252);
+            console.log(JSON.stringify(j.Results.map(r=>({type:r.Type,package_count:r.Packages.length,vulnerabilities:(r.Vulnerabilities??[]).map(v=>({id:v.VulnerabilityID,package:v.PkgName,installed:v.InstalledVersion,fixed:v.FixedVersion,severity:v.Severity}))}))));
+            for(const r of j.Results)assert.equal((r.Vulnerabilities??[]).length,0);
+            console.log("MinIO artifact: OS25/Go252 HIGH+CRITICAL0");
+          '
+          if [ "$PUBLISH_MINIO_IMAGE" = true ]; then
+            python3 "$PRODUCER_SOURCE/publish-minio-image.py" "$prefix:candidate"
+          fi
+          printf 'Verified producer: %s\n' "$PRODUCER_SHA"
+          docker image inspect "$prefix:candidate" --format '{{.Id}}'
+      - name: Remove the owned producer source directory
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+        with:
+          script: |
+            const fs=require('node:fs'),path=require('node:path'),directory=process.env.PRODUCER_SOURCE;
+            if (directory) {
+              if (path.dirname(directory)!==path.resolve(process.env.RUNNER_TEMP)||!path.basename(directory).startsWith('sr-minio-source-')) throw new Error('Unexpected producer source directory');
+              fs.rmSync(directory,{recursive:true,force:true});
+            }
+      - name: Reclaim current attempt resources
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          RECLAIM_CURRENT: 'true'
+        with:
+          retries: 0
+          script: |
+            const {execFileSync} = require('node:child_process');
+            const owner = 'io.swiftregistry.minio-ci';
+            const currentOnly = process.env.RECLAIM_CURRENT === 'true';
+            const repository = `${context.repo.owner}/${context.repo.repo}`;
+            const cache = new Map();
+            const fs = require('node:fs'), path = require('node:path');
+            const temporary = path.resolve(process.env.RUNNER_TEMP);
+            for (const name of fs.readdirSync(temporary)) {
+              const match = /^sr-minio-(?:source-)?([1-9][0-9]*)-([1-9][0-9]*)[.-][A-Za-z0-9]+$/.exec(name);
+              if (!match) continue;
+              const [, run, attempt] = match;
+              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+              if (currentOnly !== isCurrent) continue;
+              let inactive = currentOnly;
+              if (!currentOnly) {
+                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Temporary source ownership mismatch');
+                inactive = data.status === 'completed';
+              }
+              if (inactive) {
+                const directory = path.join(temporary, name);
+                fs.rmSync(directory, {recursive: true, force: true});
+                if (fs.existsSync(directory)) throw new Error('Owned temporary source remains');
+              }
+            }
+            const docker = (...args) => execFileSync('docker', args, {encoding: 'utf8'}).trim();
+            const inspectResource = (kind, identity) => {
+              try { return JSON.parse(docker(kind, 'inspect', identity))[0]; }
+              catch (error) {
+                if (error.status !== 0 && /No such (?:container|network|volume|image|object)/i.test(String(error.stderr ?? ''))) return null;
+                throw error;
+              }
+            };
+            const removeResource = async (kind, identity) => {
+              try { docker(kind, 'rm', ...(kind === 'container' ? ['-f'] : []), identity); }
+              catch (error) {
+                if (!inspectResource(kind, identity)) return;
+                if (kind !== 'container' || !/removal of container .* is already in progress/.test(String(error.stderr ?? ''))) throw error;
+                for (let attempt = 0; attempt < 30; attempt++) {
+                  await new Promise(resolve => setTimeout(resolve, 1000));
+                  if (!inspectResource(kind, identity)) return;
+                }
+                throw new Error('Owned container removal deadline exceeded');
+              }
+            };
+            for (const [kind, listing, suffixes] of [
+              ['container', ['ps', '-aq'], ['-minio', '-scanner', '-consumer', '-helper-1', '-helper-2', '-helper-3', '-helper-4', '-helper-5', '-helper-6']],
+              ['network', ['network', 'ls', '-q'], ['-net']],
+              ['volume', ['volume', 'ls', '-q'], ['-certs', '-scan']],
+              ['image', ['image', 'ls', '-q'], [':candidate']],
+            ]) {
+              for (const identity of new Set(docker(...listing, '--filter', `label=${owner}=${repository}`).split('\n').filter(Boolean))) {
+                const resource = inspectResource(kind, identity);
+                if (!resource) continue;
+                const labels = (kind === 'container' || kind === 'image' ? resource.Config?.Labels : resource.Labels) ?? {};
+                const run = labels[`${owner}.run`] ?? '', attempt = labels[`${owner}.attempt`] ?? '';
+                if (labels[owner] !== repository || ![run, attempt].every(x => /^[1-9][0-9]*$/.test(x))) continue;
+                const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+                if (currentOnly !== isCurrent) continue;
+                const prefix = `sr-minio-${run}-${attempt}`;
+                const names = kind === 'image' ? resource.RepoTags ?? [] : [resource.Name.replace(/^\//, '')];
+                const producer = labels[`${owner}.producer`] ?? '';
+                const published = kind === 'image' && /^[a-f0-9]{40}$/.test(producer) ? `ghcr.io/object-so/swiftregistry-io-minio:producer-${producer}` : '';
+                if (!names.length || names.some(name => name !== published && !suffixes.some(suffix => name === prefix + suffix))) continue;
+                const key = `${run}/${attempt}`;
+                if (!currentOnly && !cache.has(key)) {
+                  const {data} = await github.rest.actions.getWorkflowRunAttempt({
+                    ...context.repo, run_id: Number(run), attempt_number: Number(attempt),
+                  });
+                  cache.set(key, data.id === Number(run) && data.run_attempt === Number(attempt) && data.status === 'completed');
+                }
+                if (currentOnly || cache.get(key)) {
+                  // Engine refuses in-use networks, volumes and images; never force these removals.
+                  if (kind === 'image') {
+                    for (const reference of names) await removeResource(kind, reference);
+                    if (inspectResource(kind, identity)) throw new Error('Owned image identity remains');
+                  } else await removeResource(kind, identity);
+                }
+              }
+            }
+            const builders = () => docker('buildx', 'ls', '--format', '{{json .}}').split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(b => Array.isArray(b.Nodes)).map(b => b.Name);
+            for (const name of builders()) {
+              const match = /^sr-minio-([1-9][0-9]*)-([1-9][0-9]*)-builder$/.exec(name);
+              if (!match) continue;
+              const [, run, attempt] = match;
+              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+              if (currentOnly !== isCurrent) continue;
+              let inactive = currentOnly;
+              if (!currentOnly) {
+                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Builder ownership mismatch');
+                inactive = data.status === 'completed';
+              }
+              if (inactive) docker('buildx', 'rm', '--force', name);
+            }
+            if (currentOnly) {
+              const prefix = `sr-minio-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+              const remaining = ['container', 'network', 'volume', 'image'].flatMap(kind => {
+                const list = kind === 'container' ? ['ps', '-aq'] : [kind, 'ls', '-q'];
+                return docker(...list, '--filter', `label=${owner}=${repository}`, '--filter', `label=${owner}.run=${process.env.GITHUB_RUN_ID}`, '--filter', `label=${owner}.attempt=${process.env.GITHUB_RUN_ATTEMPT}`).split('\n').filter(Boolean);
+              });
+              if (remaining.length || builders().includes(prefix + '-builder')) throw new Error('Owned MinIO resources remain');
+            }
+      - name: Remove owned consumer workspace
+        if: ${{ always() && steps.consumer-checkout.outcome == 'success' }}
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            const fs = require('node:fs'), path = require('node:path');
+            const workspace = path.resolve(process.env.GITHUB_WORKSPACE);
+            if (workspace === path.parse(workspace).root || path.basename(workspace) !== context.repo.repo) throw new Error('Unexpected checkout workspace');
+            for (const name of fs.readdirSync(workspace)) fs.rmSync(path.join(workspace, name), {recursive: true, force: true});
+            if (fs.readdirSync(workspace).length) throw new Error('Owned consumer workspace remains');
+
+  publish-preflight:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, Linux, ARM64]
+    timeout-minutes: 5
+    steps:
+      - name: Require current main push CI before publication
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            if (context.eventName !== 'workflow_dispatch' || context.ref !== 'refs/heads/main') throw new Error('Publication requires manual main dispatch');
+            const {data: reference} = await github.rest.git.getRef({...context.repo, ref: 'heads/main'});
+            if (reference.object.sha !== context.sha) throw new Error('Publication source is no longer current main');
+            const {data: runs} = await github.request('GET /repos/{owner}/{repo}/actions/runs', {...context.repo, event: 'push', branch: 'main', head_sha: context.sha, per_page: 100});
+            const run = runs.workflow_runs.filter(r => r.path === '.github/workflows/ci.yml' && r.event === 'push' && r.head_branch === 'main' && r.head_sha === context.sha).sort((a,b) => b.id-a.id)[0];
+            if (!run || run.status !== 'completed' || run.conclusion !== 'success') throw new Error('Current main push CI has not succeeded');
+            const {data: jobs} = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs', {...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100});
+            const gate = jobs.jobs.filter(j => j.name === 'ci-success');
+            if (jobs.total_count !== jobs.jobs.length || gate.length !== 1 || gate[0].conclusion !== 'success' || jobs.jobs.some(j => j.status !== 'completed' || !['success','skipped'].includes(j.conclusion))) throw new Error('Current main ci-success or job evidence is incomplete');
+            core.info('Verified current main push ci-success for publication');
+
+  minio-publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: publish-preflight
+    runs-on: *minio-runners
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    concurrency:
+      group: minio-package-publication
+      cancel-in-progress: false
+    env: *minio-environment
+    steps: *minio-steps
