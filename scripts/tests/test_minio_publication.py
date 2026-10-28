@@ -104,7 +104,7 @@ assert.equal(Boolean(error),kind!=='valid');if(kind==='wrong-ref')assert.deepEqu
     def test_publication_has_pinned_python_before_host_helper(self):
         steps = self.workflow()['jobs']['minio-publish']['steps']
         runtime = next(step for step in steps if step.get('name') == 'Provide publication Python')
-        self.assertEqual(runtime['uses'], 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd')
+        self.assertEqual(runtime['uses'], 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3')
         self.assertIn("github.job == 'publisher-python'", runtime['if'])
         script = runtime['with']['script']
         self.assertIn('6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de', script)
