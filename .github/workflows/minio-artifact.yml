@@ -34,7 +34,7 @@ jobs:
       TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
     steps: &minio-steps
       - name: Reclaim labelled resources from completed attempts
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           retries: 0
           script: |
@@ -169,7 +169,7 @@ jobs:
       - &producer-files
         name: Read the fixed producer files without host Git
         id: producer
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           retries: 0
           script: |
@@ -195,7 +195,7 @@ jobs:
         name: Provide publication Python
         id: publisher_python
         if: github.job == 'publisher-python' || env.PUBLISH_MINIO_IMAGE == 'true'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
         with:
@@ -429,7 +429,7 @@ jobs:
       - &producer-cleanup
         name: Remove the owned producer source directory
         if: always()
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
         with:
@@ -441,7 +441,7 @@ jobs:
             }
       - name: Reclaim current attempt resources
         if: always()
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RECLAIM_CURRENT: 'true'
         with:
@@ -552,7 +552,7 @@ jobs:
             }
       - name: Remove owned consumer workspace
         if: ${{ always() && steps.consumer-checkout.outcome == 'success' }}
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           retries: 0
           script: |
@@ -568,7 +568,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Require current main push CI before publication
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           retries: 0
           script: |
@@ -612,7 +612,7 @@ jobs:
     env: *minio-environment
     steps:
       - name: Reclaim completed Python probe directories
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           retries: 0
           script: |
