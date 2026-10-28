@@ -1,15 +1,16 @@
 # 보안 검증 체크리스트
 
-[SECURITY.md](../SECURITY.md)의 engineering invariants를 검증 가능한 항목으로 풀었다. 2026-10-27 기준 main은 `0cdeedeaf1a0d163b8e7cf52b0bd628ffda16f09`다. GitHub 실제 머지 상태와 아래 실행 근거를 구분한다. 링크·머지·이슈 닫힘만으로 체크하지 않으며, 각 항목 전체의 최종 통합 및 필요한 운영 증거가 있을 때만 완료한다.
+[SECURITY.md](../SECURITY.md)의 engineering invariants를 검증 가능한 항목으로 풀었다. 아래는 2026-10-28의 main 스냅샷 `eef28ad4c6a17c809a5a74e71f7b323402b1d9ff`에 포함된 구현과 실행 근거다. 이후 상태는 GitHub를 다시 조회한다. 링크·머지·이슈 닫힘만으로 체크하지 않으며, 각 항목 전체의 최종 통합 및 필요한 운영 증거가 있을 때만 완료한다.
 
-| 확인한 현재 근거 | 입증 범위 | 아직 입증하지 않은 범위 |
+| 확인한 근거 | 입증 범위 | 아직 입증하지 않은 범위 |
 |---|---|---|
-| #397·#398·#399·#400·#401·#403·#404·#405·#406·#407·#408·#409·#410·#411·#414·#446은 GitHub에서 MERGED이며 이 main에 포함 | 관련 코드·문서가 준비 PR에만 남아 있지 않음 | 개별 항목의 실제 운영 환경 설정·최종 수용 전체 |
-| [#405 실행40459056749](https://github.com/object-so/swiftregistry-io/actions/runs/40459056749), main push40474274097 성공 | 고정 lockfile·실행 이미지 HIGH/CRITICAL 0, 기존 서버·웹 검증 및 Node24 패키징 | 이후 MinIO 생산자 갱신·HTTPS 경계·기업 배포 이미지 전체 |
-| [#491](https://github.com/object-so/swiftregistry-io/pull/491) merge0cdeede, [main 실행40498520921](https://github.com/object-so/swiftregistry-io/actions/runs/40498520921) 서버 성공·작업 디렉터리/컨테이너 정리 성공 | 필수 읽기/JFrog/서명 경고/publish 거부 감사의 main 통합·서버 실행 | 해당 main의 이미지 빌드/ci-success는 이 문서 갱신 당시 진행 중. 모든 감사 행위의 전역 원자성을 뜻하지 않음 |
-| [#494](https://github.com/object-so/swiftregistry-io/pull/494) head6d27aa5 로컬 PostgreSQL/HTTP58건, 웹215건, 실제 Chromium E2E14건 통과 | yank/unyank·서명자 요청 승인/반려의 구현 및 한정 검증. 브라우저는 모의 API 사용 | 아직 미머지. 현재 SHA Linux CI·공식 리뷰와 실제 운영 통합 |
+| #397·#398·#399·#400·#401·#403·#404·#405·#406·#407·#408·#409·#410·#411·#414·#446 및 감사 #483·#491·#494·#497·문서 #498은 MERGED이며 이 스냅샷에 포함 | 관련 코드·문서가 준비 PR에만 남아 있지 않음. #121은 수용 근거를 기록하고 종료 | 개별 항목의 실제 운영 설정·Phase14 전체 수용 |
+| [#497](https://github.com/object-so/swiftregistry-io/pull/497) merge0b99241, [실행40597662153](https://github.com/object-so/swiftregistry-io/actions/runs/40597662153), [감사 매핑](audit-coverage.md) | Linux XCTest622+SwiftTesting504 실패0·skip0. 문서의 named regression38개와 실제 PG payload2개 통과를 대조. yank/승인 상태 전이·필수 감사 intent/receipt 및 실패 fence의 구현·한정 검증 | 운영 감사 지속성·GC 활성화·모든 상태 전이의 전역 원자성. 브라우저 모의 API를 실제 운영 API로 확대하지 않음 |
+| [#495](https://github.com/object-so/swiftregistry-io/pull/495), [main push40625068555](https://github.com/object-so/swiftregistry-io/actions/runs/40625068555) | 서버622+504 실패0·skip0, lockfile·이미지 serverUbuntu117/webNode21/webOS14 HIGH/CRITICAL0, runtime·소유 자원 정리 성공. 고정 컨트롤러 설치 후 기존 운영 baseline의 smoke21 통과 | 새로운 버전의 운영 배포·secret 회전·복구 실증. 설치된 컨트롤러와 baseline metadata는 배포 완료가 아님 |
+| [#420](https://github.com/object-so/swiftregistry-io/pull/420), [native40625413595](https://github.com/object-so/swiftregistry-io/actions/runs/40625413595), [일반CI40625413671](https://github.com/object-so/swiftregistry-io/actions/runs/40625413671) | 현재 검토 head3ca6b551의 실제 TLS1건 실패0·skip0, MinIO OS25/Go252 HIGH/CRITICAL0·정리 성공 후 mergee15d2268. 일반CI·ci-success 성공 | main 발행40641932095는 Python CPU ISA 오류로 build/push 전에 실패. [#501](https://github.com/object-so/swiftregistry-io/issues/501)의 수정 후 발행·비공개 패키지·digest 고정은 별도 증거 필요 |
+| [#500](https://github.com/object-so/swiftregistry-io/pull/500), [#499 실행 근거](https://github.com/object-so/swiftregistry-io/issues/499), [main push40640616031](https://github.com/object-so/swiftregistry-io/actions/runs/40640616031) | 복구 수명주기·실패 정리 보강, PR Linux 운영104건 실패0·skip0 및 main ci-success. 실제 전체 백업 RAM clone의 PG20 tables·11.32초, 소유 컨테이너·볼륨·네트워크 부재 확인 | 복구 artifact행·객체0건이므로 비어 있지 않은 객체의 수·체크섬·참조 무결성과 disk RTO/RPO는 입증하지 않음 |
 
-#418·#420·#421·#493의 비공개 다운로드/MinIO/HTTPS 검증과 #124·#163의 복구·객체 회수는 별도 열린 게이트다. 과거 head의 통과를 이들 현재 head의 성공으로 대체하지 않는다. 현재 goal의 자율 실행 위임은 AGENTS.md를 따르며 추가 사용자 승인 대기를 요구하지 않는다. 기술 게이트와 검증 범위는 완화하지 않는다.
+#418·#421의 비공개 다운로드/운영 HTTPS·향후 현재 SHA TLS 배선, #417·#501의 실제 이미지 발행, #124·#377·#163의 복구·운영 객체 회수는 별도 열린 게이트다. #493 생산자와 #420 검증의 머지만으로 이를 완료하지 않는다. 과거 head의 통과를 현재 head의 성공으로 대체하지 않는다. 현재 goal의 자율 실행 위임은 AGENTS.md를 따르며 추가 사용자 승인 대기를 요구하지 않는다. 기술 게이트와 검증 범위는 완화하지 않는다.
 
 ## 시크릿과 세션
 
@@ -49,7 +50,7 @@
 
 ## 감사와 남용 방지
 
-- [ ] 토큰 발급·폐기, publish/yank, 서명자 상태, approve/reject, 권한·설정 변경이 행위자·대상·시각·결과를 갖는 이벤트를 남긴다. [감사 커버리지](audit-coverage.md)와 머지된 [PR #411](https://github.com/object-so/swiftregistry-io/pull/411)·[#483](https://github.com/object-so/swiftregistry-io/pull/483)·[#491](https://github.com/object-so/swiftregistry-io/pull/491)을 대조한다. #494의 yank/approve/reject는 아직 미머지이며 #121 전체를 완료하지 않는다. publish 거부의 일반/정책 감사 두 행은 원자적 쌍이 아니며, 이 제한을 다른 상태 전이의 트랜잭션 보증과 혼동하지 않는다.
+- [ ] 토큰 발급·폐기, publish/yank, 서명자 상태, approve/reject, 권한·설정 변경이 행위자·대상·시각·결과를 갖는 이벤트를 남긴다. [감사 커버리지](audit-coverage.md)와 머지된 [PR #411](https://github.com/object-so/swiftregistry-io/pull/411)·[#483](https://github.com/object-so/swiftregistry-io/pull/483)·[#491](https://github.com/object-so/swiftregistry-io/pull/491)을 대조한다. #494의 yank/approve/reject와 #497의 GC 필수 감사는 이 스냅샷에 머지됐고 #121은 근거를 기록해 종료했다. 매핑의 named regression38개를 실제 통과 로그와 대조했으며, 운영 감사 지속성과 Phase14 전체 완료로 확대하지 않는다. publish 거부의 일반/정책 감사 두 행은 원자적 쌍이 아니며, 이 제한을 다른 상태 전이의 트랜잭션 보증과 혼동하지 않는다.
 - [ ] `auth.login.succeeded`·`auth.login.failed`를 감사 게이트에 포함하고 시도 비밀번호·발급 세션 평문이 어떤 감사 필드에도 남지 않는지 대조한다. [AuthRouteTests](../server/Tests/RegistryAPITests/AuthRouteTests.swift)의 testLoginSuccessDoesNotDuplicateStoreAudit·testLoginFailureIsAudited·testBlankEmailLoginFailureIsStillAudited·testLoginFailureBranchesAreIndistinguishable를 실행해 미존재·오류·공백 이메일도 검사한다. 실패한 미확인 사용자를 actor FK/label에 귀속하지 않는 assertion을 유지한다. DB 경계는 [AuthE2ETests](../server/Tests/RegistryAPITests/AuthE2ETests.swift)의 testLoginPersistsSessionAndAuditTogether·testLoginAuditFailureDoesNotIssueSessionOrCookie·testFailedLoginPersistsAnonymousAuditBefore401·testFailedLoginAuditInsertFailureReturnsServerError를 RUN_DB_INTEGRATION_TESTS=1로 실행한다. 성공/실패 감사 제거 또는 감사 저장 실패가 감지되고, 모든 감사 필드의 알려진 비밀 비노출까지 확인하기 전에는 완료로 표시하지 않는다.
 - [ ] 감사 payload에 민감값이 평문으로 저장되지 않으며 대상 지문은 보존된다. #400의 일반 로그 정제와 #121의 DB payload 정제를 구분한다.
 - [ ] 감사 레코드의 Fluent 및 raw SQL 수정·삭제·TRUNCATE가 거부되며 부모 삭제 후 귀속 라벨이 남는다. [PR #409](https://github.com/object-so/swiftregistry-io/pull/409)의 실제 DB·mutation 검증을 통합한다. DDL 관리자에 대한 변조 방지를 주장하지 않는다.
