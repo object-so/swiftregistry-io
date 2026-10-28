@@ -50,6 +50,25 @@ def policy_errors(workflow):
             errors.append(f"{name}: missing or excessive timeout")
         if "pull_request" in workflow.get("on", {}) and FORK_GUARD not in job.get("if", ""):
             errors.append(f"{name}: fork can reach runner")
+        for service_name, mount in {
+            "redis": "/data:rw,nosuid,nodev,noexec,size=64m",
+            "postgres": "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m",
+        }.items():
+            service = job.get("services", {}).get(service_name)
+            if service is None:
+                continue
+            try:
+                options = shlex.split(str(service.get("options", "")))
+            except ValueError:
+                errors.append(f"{name}/{service_name}: persistent or unbounded service data")
+                continue
+            mounts = [value for flag, value in zip(options, options[1:]) if flag == "--tmpfs"]
+            persistent = service.get("volumes") or any(
+                option.split("=", 1)[0] in ("--volume", "--mount", "--volumes-from") or option.startswith("-v")
+                for option in options
+            )
+            if mounts != [mount] or sum(option.split("=", 1)[0] == "--tmpfs" for option in options) != 1 or persistent:
+                errors.append(f"{name}/{service_name}: persistent or unbounded service data")
         for step in job.get("steps", []):
             uses = step.get("uses", "").lower()
             if any(action in uses for action in ["actions/cache", "upload-artifact", "download-artifact"]):
@@ -175,6 +194,35 @@ class CIPolicyTests(unittest.TestCase):
 
     def test_approved_pool_is_accepted(self):
         self.assertEqual(policy_errors(self.fixture()), [])
+
+    def test_bounded_ephemeral_service_data_is_accepted(self):
+        for name, mount in [
+            ("redis", "/data:rw,nosuid,nodev,noexec,size=64m"),
+            ("postgres", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m"),
+        ]:
+            with self.subTest(service=name):
+                workflow = self.fixture()
+                workflow["jobs"]["check"]["services"] = {name: {"options": "--tmpfs " + mount}}
+                self.assertEqual(policy_errors(workflow), [])
+
+    def test_persistent_or_unbounded_service_data_is_rejected(self):
+        for name, path, size in [("redis", "/data", "64m"), ("postgres", "/var/lib/postgresql/data", "512m")]:
+            valid = f"--tmpfs {path}:rw,nosuid,nodev,noexec,size={size}"
+            for service in [
+                {"options": ""},
+                {"options": "--tmpfs " + path},
+                {"options": valid.replace("size=" + size, "size=0")},
+                {"options": valid.replace("size=" + size, "size=2g")},
+                {"options": valid.replace(path, "/wrong-path")},
+                {"options": valid.replace(",noexec", "")},
+                {"options": valid, "volumes": ["retained:" + path]},
+                {"options": valid + " --volume=retained:" + path},
+                {"options": "--tmpfs '"},
+            ]:
+                with self.subTest(service=name, configuration=service):
+                    workflow = self.fixture()
+                    workflow["jobs"]["check"]["services"] = {name: service}
+                    self.assertIn("check/" + name + ": persistent or unbounded service data", policy_errors(workflow))
 
     def test_x64_matrix_only_accepts_the_two_approved_hosts(self):
         workflow = self.fixture()
