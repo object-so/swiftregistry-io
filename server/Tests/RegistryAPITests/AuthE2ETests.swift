@@ -68,6 +68,7 @@ final class AuthE2ETests: XCTestCase {
             XCTAssertEqual(events.count, 1)
             let event = try XCTUnwrap(events.first)
             XCTAssertEqual(event.action, "auth.login.succeeded")
+            XCTAssertEqual(event.outcome, .success)
             XCTAssertEqual(event.subject, user.email)
             XCTAssertEqual(event.$actor.id, user.id)
             XCTAssertEqual(event.actorLabel, user.email)
@@ -122,6 +123,7 @@ final class AuthE2ETests: XCTestCase {
             XCTAssertEqual(events.count, 3)
             for event in events {
                 XCTAssertEqual(event.action, "auth.login.failed")
+                XCTAssertEqual(event.outcome, .denied)
                 XCTAssertEqual(event.detail, "invalid credentials")
                 XCTAssertNil(event.$actor.id)
                 XCTAssertNil(event.actorLabel)

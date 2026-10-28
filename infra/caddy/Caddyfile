@@ -6,8 +6,22 @@
 # Caddy는 `reverse_proxy`에서 **원본 Host 헤더를 그대로 전달**한다. Next.js middleware의 호스트
 # 게이팅(공개 호스트에서 앱 세그먼트 차단)이 Host를 보고 판단하므로 이 동작이 필수다.
 # X-Forwarded-{For,Proto,Host}도 자동으로 붙는다.
+(redact_log_fields) {
+	request>headers>Authorization delete
+	request>headers>Cookie delete
+	resp_headers>Set-Cookie delete
+	# Signed query capabilities must not appear in access or proxy error logs.
+	request>uri regexp "\?.*$" ""
+}
+
 {
 	email {$ACME_EMAIL}
+	log {
+		format filter {
+			wrap json
+			import redact_log_fields
+		}
+	}
 
 	# 최초 구성 검증은 staging 디렉터리로 한 번 돌리고, 전 과정이 확인되면 **정식 CA URL로
 	# 값을 바꿔** 재기동한다. Let's Encrypt는 **주당 동일 SAN 5회** 한도가 있어 staging 없이
@@ -33,17 +47,13 @@
 # 🔴 Caddy의 접근 로그는 **요청 헤더를 포함**한다. `Authorization`(Bearer 토큰)과 `Cookie`(세션)를
 # `format filter`로 명시 삭제한다. 기본 동작에 기대지 말 것 — 버전에 따라 다르고, 이 저장소는
 # 토큰을 다루는 레지스트리다. 커스텀 포맷을 추가할 때 이 두 줄을 함께 옮기지 않으면 토큰이 샌다.
+
 (access_log) {
 	log {
 		output stdout
 		format filter {
 			wrap json
-			request>headers>Authorization delete
-			request>headers>Cookie delete
-			# 🔴 세션 토큰은 **응답** 헤더로 나간다 — `/api/auth/login` 이 `Set-Cookie: swr_session=...`
-			# 을 내려준다. 요청 헤더에서 `Set-Cookie` 를 지우는 건 존재하지도 않는 키를 지우는 것이라
-			# 아무것도 보호하지 못한다. 반드시 `resp_headers` 를 대상으로 해야 한다.
-			resp_headers>Set-Cookie delete
+			import redact_log_fields
 		}
 	}
 }
@@ -75,6 +85,25 @@
 	import security_headers
 	import access_log
 	reverse_proxy web:3000
+}
+
+# Private archive URLs use a dedicated host; keep SigV4 Host, path and query unchanged.
+{$ARTIFACT_HOST} {
+	import security_headers
+	import access_log
+	@artifact_download {
+		method GET HEAD
+		path /{$S3_BUCKET_ARTIFACTS}/*
+		not path /{$S3_BUCKET_ARTIFACTS}/
+	}
+	handle @artifact_download {
+		reverse_proxy minio:9000 {
+			header_down Cache-Control "private, no-store"
+		}
+	}
+	handle {
+		respond 404
+	}
 }
 
 # ── SwiftPM 레지스트리 API ──────────────────────────────────────────────────────

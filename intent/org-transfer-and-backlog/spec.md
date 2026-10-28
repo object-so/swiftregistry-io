@@ -1,7 +1,7 @@
 # 조직 이전과 백로그 전체 해소 — spec
 
 이후 모든 단계에서 이 문서가 정본입니다. 계약서·계획·리뷰 의견이 이 문서와 어긋나면 이 문서가 이깁니다.
-이 문서가 틀렸다고 판단되면 고치지 말고 기록한 뒤 소유자에게 묻습니다.
+최신 직접 채팅 결정이 과거 결정과 충돌하면 새 결정과 근거를 기록해 정합화한다. 현재 goal의 판단·실행은 D24~D26을 따른다.
 
 ## 1. 결정 (2026-10-09, 소유자)
 
@@ -31,8 +31,20 @@
 | D22 | (2026-10-12) **F9(서명)는 #86~#90의 완료 기준으로 끝낸다.** 디자인 원본의 서명 화면에 있으나 F9에서 만들지 않은 요소 — 서명 활동 통계와 최근 서명 릴리스, 인증서 상세(범위·일련번호·EKU·체인·사용 이력), CSR 생성과 교체 일정, 신뢰 루트의 기본 루트 토글·부트스트랩 번들, registry attestation — 는 웹 백로그 #233(W 묶음)으로 넘긴다. **그 요소에 필요한 API도 W에서 설계해 만든다** | v0.11.0에는 이 요소를 뒷받침할 API가 없었다. 어디까지 만들지는 W의 설계 문서에서 정하고, 서버가 개인키 흐름에 관여하는 기능(CSR 생성 등)은 만들지 않는 쪽도 그 문서에서 정할 수 있다. |
 | D23 | (2026-10-13) **CI의 모든 job을 self-hosted `pr-ci` 러너에서 돌린다** — Dependabot PR, 의존성이 바뀐 실행, `changes`·`ci-success` 포함. 릴리스는 GitHub 호스팅 러너 그대로다 | **D21의 2026-10-10 보강(Dependabot PR과 의존성이 바뀐 실행은 GitHub 호스팅 러너)을 대체한다.** 계기는 호스팅 러너 사용 시간의 과금이다. 리뷰 전의 의존성 코드가 ephemeral이 아닌 공유 러너에서 실행되는 위험을 받아들인다. fork PR의 `ci-success`만 호스팅 러너에 남는다(#383). 프로덕션 호스트에서 CI를 돌리지 않는다는 D21 본문은 그대로다 |
 
+## 현재 실행 결정 — 2026-10-27 KST
+
+D21·D23 및 아래 과거 절차의 러너·호스팅 예외, 사용자 질문·승인 대기는 현재 goal에서 다음으로 대체한다.
+과거 결정표는 이력이며 현재 실행 지시가 아니다. 직접 채팅 위임의 대리 기록은 GitHub에 남긴다.
+
+| # | 결정 | 적용 |
+|---|---|---|
+| D24 | object-so 조직 자체 러너만 사용하며 macmini·GitHub 호스팅 fallback·Actions 아티팩트·원격 캐시는 금지 | 기존 저장 데이터는 재생성 경로 제거 후 회수. 무료 GHCR 복구 미러는 보존 |
+| D25 | 실행 모델 `gpt-6.1-sol`/`low`, goal 선등록. 현재 goal 범위의 지침·CI·제품 세부·추가 감사·머지·릴리스·배포 판단은 에이전트가 수행하고 종료 시 보고 | 질문·12시간 대기·추가 승인 대기 없음. 실제 자격 증명·권한·운영 증거를 만들지 않음. 전역·다른 프로젝트로 확대하지 않음 |
+| D26 | 각 단계의 소유 실행 리소스를 실패·취소에도 회수하고 재조회로 확인 | Simulator·AVD는 매번 생성·종료 시 삭제. 사용자·운영·다른 프로젝트 자원과 결과물은 보존 |
+| D27 | 각 단계 종료 시 이슈·PR·epic 정합과 완료 작업의 로컬·원격 브랜치 정리를 수행 | merged/head/main 포함 확인 후 삭제·prune. 미병합·dirty·미푸시·다른 세션 진행 중 항목은 보존하고 이유 기록 |
+
 이전 결정 가운데 유지되는 것: 조직 요금제는 Free 유지(2026-07-26), 결제사는 TossPayments(2026-07-16),
-`main` → PR 브랜치 최신화는 merge(rebase 금지), 러너를 조직 수준으로 새로 등록하지 않음.
+`main` → PR 브랜치 최신화는 merge(rebase 금지). 불필요한 러너 신규 등록 대신 기존 조직 러너를 활용한다.
 
 **소유자에게 묻지 않고 기본값으로 정한 것**(검토 때 바꿀 수 있습니다):
 
@@ -40,31 +52,17 @@
   온프렘 수동 실행이기 때문입니다. `docs/operations/pipeline-tiers.md`에 이 계약을 적습니다.
 - 서버 코드가 읽지 않는 `JWT_SIGNING_SECRET`·`SESSION_SECRET`은 compose 주입을 제거합니다(#320). 쓰이지
   않는 시크릿을 컨테이너에 노출할 이유가 없고, 필요해지면 그때 `*_FILE` 규약으로 다시 넣습니다.
-- `.gitattributes`의 미커밋 한 줄(`graphify-out/graph.json merge=graphify`)은 버립니다. 대상 파일이
-  git-ignored라 효력이 없습니다. `.opencode/`는 `.gitignore`에 넣습니다.
+- 기존 사용자 `.gitattributes`·Serena·CLAUDE 변경은 보존한다. 과거 폐기 지시는 현재 위임의 보존 조건으로 대체한다.
 
 ## 2. 공통 원칙
 
-개별 절에 적히지 않은 경로도 이 원칙으로 판정합니다.
-
-1. **푸시 순서**: 전송 완료 전에는 어떤 브랜치도 푸시하지 않는다. 전송 뒤 첫 푸시는 C-1(라벨 전환)이다.
-   C-1이 `main`에 들어가기 전에는 다른 브랜치를 푸시하지 않는다.
-2. **PR 하나에 검증 가능한 변화 하나.** control-plane 파일(§7)을 건드리는 변경은 코드 PR과 섞지 않는다.
-3. **머지**: `gh pr merge <번호> --merge --delete-branch`. 게이트는 `object-harness:pr-gate` 판정
-   (**`ci-success` 체크가 존재하고 success**, 체크 실패 0·진행 0, Codex가 남긴 미해결 스레드 0, Codex가 읽은 커밋이 현재 head, 지적 0건. 게이트 조건이 아닌 봇의 스레드는 세지 않는다).
-   브랜치 보호가 없으므로 이 판정이 유일한 방어선이다. `--admin` 우회를 쓰지 않는다.
-   **G-2가 머지되기 전에는 `AGENTS.md`의 현재 게이트 서술도 유효하다**: Codex가 현재 head에 묶인 판정을 남기지
-   않는 경우에는 그 문서의 규칙(직전 리뷰 + 안정화 대기)으로 판정한다. 두 서술이 어긋나 보이면 이 예외를 적용하고
-   무한히 기다리지 않는다. G-2가 게이트 문단을 하나로 고친 뒤에는 그 문단만 따른다.
-4. **CodeRabbit·Copilot 등 다른 봇의 리뷰는 게이트 조건이 아니다.**
-5. **설정을 바꾸는 `gh api` 쓰기, 러너 변경, 클라우드 리소스 생성, 배포, 태그는 소유자 승인 범위 안에서만 한다.**
-   읽기는 자율이다.
-6. **검증은 실행이다.** 설정값을 읽은 것은 검증이 아니다. 판정은 종료 코드가 아니라 기대한 출력의 출현으로 한다.
-   필터 결과가 0건이면 필터 없이 센 값과 대조한다.
-7. **시크릿을 로그·이슈·PR·문서에 적지 않는다.** 호스트 주소와 내부 경로도 이슈·PR에 적지 않는다.
-8. **이슈를 닫을 때는 근거를 코멘트로 남긴다**: 닫는 PR 번호, 또는 «계획 없음»의 사유와 이 문서의 결정 번호.
-9. **사람 입력이 없어 못 끝내는 항목은 멈추지 않고 건너뛴다.** 원장 `waiting`과 해당 이슈 코멘트에 무엇이
-   필요한지 적는다.
+- 현재 작업 방식·검증·머지·자원 회수는 `AGENTS.md`를 따른다. 이 문서의 제품 범위는 유지한다.
+- PR 하나에 검증 가능한 변화 하나. control-plane 변경은 제품 코드와 분리한다.
+- 머지 커밋만 사용한다. 정확한 현재 head의 ci-success 성공·실패/진행0·Codex 미해결0·유효한 리뷰 지적0이 필요하다.
+- 테스트 발견·실행·실패·skip 수를 기록한다. 0건·전체 skip·설정 조회만으로 실행 성공을 주장하지 않는다.
+- 시크릿·호스트 주소·내부 경로를 이슈·PR·문서에 적지 않는다. 자격 증명을 명령 인자로 전달하지 않는다.
+- 수용 근거 없이 이슈·페이즈·goal을 닫지 않는다. 실제 외부 차단은 기록하고 독립 작업을 진행한다.
+- 현재 goal의 의사 결정은 D25로 위임됐다. 원래 운영 데이터·백업·키의 삭제와 임시 리소스 회수는 구분한다.
 
 ## 3. 저장소 전송 (#302, #306, #307)
 
@@ -109,111 +107,20 @@
 - 전송 뒤 워크플로 권한 조회가 실패하면 «유지됨»으로 읽지 않는다. 조회가 성공할 때까지 C-1을 푸시하지 않는다.
 - 러너 삭제가 `422 currently running a job`이면 idle을 기다린다. 오프라인 러너라 발생 가능성은 낮다.
 
-## 4. CI를 조직 러너로 (#308, #309, #310, #311, #312, #313, #292)
+## 4. CI 실행 계약 (D24)
 
-### 4.1 러너 사실 (2026-10-09 실측)
+| 역할 | 라벨 | 러너 |
+|---|---|---|
+| server/web/docker-build | self-hosted, Linux, X64, pr-ci | sachiel·tabris |
+| 제한된 lint/mcp | self-hosted, Linux, X64, lilith | lilith |
+| changes/ci-success/release | self-hosted, Linux, ARM64 | shamshel |
 
-| 러너 | 라벨 | 사양 | Docker | 비고 |
-|---|---|---|---|---|
-| lilith | self-hosted, Linux, X64, lilith, ci, docker | X64 | 사용 가능 | 프로덕션 호스트 |
-| sachiel | self-hosted, Linux, X64, sachiel | 4코어, 15GB | 사용 가능 | 다른 프로젝트의 컨테이너 6개 실행 중 |
-| tabris | self-hosted, Linux, X64, tabris, ci | 8코어, 15GB | 사용 가능 | 실행 중인 컨테이너 없음. **정정(2026-10-09 실측)**: 다른 저장소 전용 러너 그룹이라 이 저장소에 배정되지 않는다 — `plan.md` «실행 중 드러난 사실» |
-| shamshel | self-hosted, ARM64, Linux, shamshel | Raspberry Pi 3B+, 894MB | 러너 사용자가 docker 그룹 밖 | **현재 `runs-on`과 일치하지만 쓸 수 없다** |
-
-러너 그룹 `Default`는 전체 저장소에 열려 있어 전송 즉시 위 러너를 쓸 수 있다. **정정(2026-10-09 실측)**: `Default` 그룹의 X64 러너는 sachiel과 lilith 두 대다.
-
-### 4.2 PR C-1 — 라벨 전환
-
-- `ci.yml`의 7개 job과 `release.yml`의 1개 job에서 `runs-on: [self-hosted, Linux, ARM64]`를
-  `[self-hosted, Linux, X64]`로 바꾼다. 치환 건수는 8이어야 한다(다르면 실패로 본다).
-- 머리말 주석의 러너 서술을 사실에 맞게 고친다.
-- `ci.yml`이 바뀌면 paths-filter가 `server`·`web`·`mcp`·`docker-build`를 강제로 실행한다. 따라서 이 PR의 CI가
-  #304의 잔여 검증이다. 합격 조건: `server` job이 success(`container: swift:6.1`과 `services: postgres` 기동),
-  `web` job이 success(Playwright), 각 job의 `runner_name`이 X64 러너.
-- `web` job이 러너에 없는 시스템 라이브러리 때문에 실패하면, 러너에 설치(소유자 승인 필요)하는 대신
-  job을 Playwright 공식 컨테이너에서 돌리도록 바꾸는 쪽을 먼저 시도한다.
-
-### 4.3 PR C-2 — Dependabot 가드 해제 (D6)
-
-- **선행 조건(D21)**: 이 가드는 CI가 프로덕션 호스트에서 돌지 않게 된 뒤에만 푼다. C-2는 C-2b(action·이미지 고정)와
-  C-1b(CI를 `pr-ci` 라벨의 프로덕션이 아닌 러너로, 릴리스를 GitHub 호스팅 러너로)가 `main`에 머지된 뒤에 머지한다.
-  머지 전에 `main`의 `ci.yml`을 파싱해 모든 job의 `runs-on`에 `pr-ci`가 있고 `release.yml`이 self-hosted 라벨을 쓰지
-  않음을 확인한다. 조건이 깨져 있으면 C-2를 머지하지 않는다. Dependabot의 코드가 프로덕션 호스트의 Docker 데몬에
-  닿는 경로를 남긴 채로 가드를 풀지 않는다.
-- **2026-10-13 변경(D23)**: 아래 «선행 조건 2»의 배치(Dependabot PR·의존성 변경·`changes`·`ci-success`를 GitHub 호스팅
-  러너에서 실행)는 더 이상 현재 배치가 아니다. 같은 저장소의 PR과 `main` push에서는 CI의 모든 job이 `pr-ci` self-hosted
-  러너에서 돈다(#383). **예외는 fork PR의 `ci-success`다**: 이 job은 fork 가드 없이 `always()`로 돌므로, fork PR일 때만
-  GitHub 호스팅 러너로 보내 거기서 실패시킨다 — self-hosted 라벨로 옮기지 않는다. 아래 원문은 결정의 경위로 남긴다.
-- **선행 조건 2 — Dependabot PR은 GitHub 호스팅 러너에서 돈다**(소유자 결정 2026-10-10). 리뷰 전의 의존성 코드는
-  install의 스크립트뿐 아니라 lint·build·test에서도 실행된다. 컨테이너 job은 격리 경계가 아니다: 러너의 작업
-  디렉터리(`.git` 포함)·action 캐시·도구 캐시를 공유하므로, 거기에 남긴 것을 이후의 호스트 job이 실행할 수 있고
-  러너는 ephemeral이 아니며 다른 프로젝트와 공유한다. 그래서 C-2는 `runs-on:`을 식으로 바꾼다:
-  `changes`는 항상 `ubuntu-latest`, `lint`·`server`·`web`·`mcp`·`docker-build`는 «PR 작성자가 `dependabot[bot]`이거나
-  `deps`가 참이면 `ubuntu-latest`, 아니면 `pr-ci` self-hosted», `lint`를 포함해 `deps`를 읽는 job은 모두 `needs: changes`를 선언한다(`needs` 문맥은 직접 의존하는 job의 출력만 담는다).
-  `ci-success`는 `changes`처럼 **항상** `ubuntu-latest`에서 돈다 — 워크플로를 바꾸는 PR은 이 job의 단계도 바꿀 수 있고,
-  분류 job이 실패해 `deps`가 비면 식이 self-hosted를 고르기 때문이다. C-2는 `ci-success`를 작성자만 보는 식으로
-  머지했으므로(2026-10-10), **C-3이 `ci-success`를 `ubuntu-latest`로 고정한다**. 머지 전에 `ci.yml`을 파싱해 job마다 이 식인지 확인하고, 머지 뒤 첫 Dependabot PR의 실행에서 `runner_name`이 호스팅 러너인지 확인한다.
-  비용: 비공개 저장소라 Actions 사용 시간이 과금된다(2026-07에 한도가 소진된 적이 있다). 한도가 소진되면
-  Dependabot PR의 CI는 실패하고(fail-closed) self-hosted로 되돌리지 않는다.
-  **의존성 선언·잠금 파일이 바뀐 실행도 작성자와 무관하게 호스팅 러너로 보낸다**(S-2처럼 사람이나 에이전트가 직접
-  버전을 올리는 PR 포함): `changes` job의 `deps` 필터(`Package.swift`·`Package.resolved`·`package.json`·
-  `pnpm-lock.yaml`, 고정한 이미지·action을 바꾸는 `.github/workflows/**`·`infra/docker/**` 등)가 참이면 `lint`와 의존성 코드를 실행하는 job(`server`·`web`·`mcp`·`docker-build`)이 `ubuntu-latest`에서 돈다.
-  이 판정을 내리는 `changes` job은 **항상** `ubuntu-latest`에서 돈다 — 판정 전에 PR이 바꾼 action을 self-hosted에서
-  실행하지 않기 위해서다.
-  **이 배치는 같은 저장소의 PR 작성자를 신뢰한다는 전제 위에 있다**: `pull_request` 실행은 PR 쪽 워크플로를 쓰므로,
-  `ci.yml`을 고치는 PR은 `deps` 필터나 `runs-on:` 식 자체를 바꿀 수 있다. 워크플로 안에서는 이것을 막을 수 없다(막으려면
-  브랜치 보호와 PR이 바꿀 수 없는 곳의 분류기, 또는 ephemeral 러너가 필요하다 — 이 계획의 범위 밖이고 #311에 남긴다).
-  그래서 `ci.yml`을 고치는 PR은 control-plane PR로서 리뷰에서 `runs-on:`과 `deps` 필터가 약해지지 않았는지 반드시 본다.
-  쓰기 권한이 있는 협업자는 소유자 한 명이고 fork PR은 실행하지 않는다. Dependabot의 action 갱신은 버전 참조만 바꾼다.
-  남는 위험: 의존성이 머지된 뒤 그 파일을 건드리지 않는 이후의 실행은 self-hosted에서 그 코드를 실행한다.
-  그 방어는 머지 게이트다. F11에서 `mcp` 패키지가 생겨도 이 조건이 유지되어야 한다.
-- 모든 job의 `if:`에서 `&& github.event.pull_request.user.login != 'dependabot[bot]'`를 뺀다.
-- `ci-success`의 명시적 차단 스텝 조건에서 `|| github.event.pull_request.user.login == 'dependabot[bot]'`를 뺀다.
-- **fork 가드는 유지한다**(`head.repo.full_name == github.repository`). fork PR은 계속 실행하지 않고
-  `ci-success`가 명시적으로 실패한다.
-- 머리말 주석을 새 정책으로 고친다.
-- Dependabot이 일으킨 `pull_request` 실행은 시크릿을 받지 못하고 토큰이 읽기 전용이다. 이 저장소에는 시크릿이
-  0개이고 권한이 `contents: read`라 CI 동작에는 영향이 없을 것으로 추정한다. 첫 Dependabot 재실행에서 확인한다.
-
-### 4.4 받아들인 위험 (D4 + D6)
-
-**2026-10-10 변경(D21)**: 아래의 «프로덕션 호스트의 Docker 데몬에 접근할 수 있는 러너에서 실행»은 더 이상 받아들인
-위험이 아니다. CI는 프로덕션 호스트가 아닌 러너에서만 돈다. 남은 위험은 «리뷰 전의 의존성 코드가 CI 러너에서
-실행되고, 그 러너들이 ephemeral이 아니다»이다. 아래 원문은 결정의 경위로 남긴다.
-
-두 결정이 겹치면 **리뷰를 거치지 않은 의존성 코드가 프로덕션 호스트의 Docker 데몬에 접근할 수 있는 러너에서
-실행**될 수 있다. 소유자가 받아들인 위험이다. 결정 범위 안에서 다음만 한다.
-
-- **PR C-2b**: 서드파티 action을 커밋 SHA로 고정한다(#311 3번). 대상: `dorny/paths-filter`, `pnpm/action-setup`,
-  `softprops/action-gh-release`와 `actions/*`. 같은 PR에서 `docker-build`가 만든 `*:ci-verify` 이미지를 job 끝에서
-  지운다(#310 MINOR 4번, `if: always()`). 프로덕션 이미지 태그 `*:prod`와 이름이 겹치지 않는지 확인하고,
-  빌드 캐시 전체를 비우는 명령(`docker builder prune` 등)은 쓰지 않는다(프로덕션 빌드와 캐시를 공유한다).
-- Dependabot PR도 다른 PR과 같은 게이트(Codex 리뷰 포함)를 거친 뒤에만 머지한다.
-- #311 2번(작성자 허용 목록으로 좁히기)은 D6과 반대 방향이므로 하지 않는다.
-- #311 4번(워크플로 파일의 CODEOWNERS): `* @jaemyeong`이 이미 덮는다. 다만 CODEOWNERS 강제는 브랜치 보호가
-  있어야 동작하므로 이 저장소에서는 표시 용도다. 그 사실을 `AGENTS.md`에 적는다.
-- #311 5번(릴리스 전용 격리 러너): **해소됨**. 릴리스 job은 GitHub 호스팅 러너(`ubuntu-latest`)에서 돌고(D21, C-1b),
-  PR CI가 도는 self-hosted 러너를 쓰지 않는다. 쓰기 토큰을 쓰는 job이 PR 코드가 돈 러너에 남은 것의 영향을 받지 않는다.
-- #311을 닫을 때 위 처분을 항목별로 코멘트에 적는다.
-
-### 4.5 PR C-3 — 옛 러너 자산 삭제 (#308, #310, #292)
-
-- 삭제: `infra/docker/runner.Dockerfile`, `runner-entrypoint.sh`, `runner-start.sh`.
-- `ci.yml`: `changes`의 `runner` 필터와 출력, `docker-build`의 러너 이미지 빌드 스텝과 `if` 조건의 `runner` 항을 제거.
-- 이 Mac의 잔여물은 이미 없다(컨테이너 0, 이미지 0, `~/.swiftregistry-runner-home` 없음, 2026-10-09 실측).
-- `AGENTS.md`의 러너 절과 control-plane 표의 러너 행은 G-2에서 고친다.
-
-### 4.6 PR C-4 — 소유자 문자열과 웹 링크 (#309, D14)
-
-- `CHANGELOG.md`의 비교 링크 9줄, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/config.yml`을 새 주소로 고친다.
-- 웹 3곳(`pricing`, `status`, `billing` 페이지)의 저장소 링크와 그 링크에만 쓰이던 문구·상수를 제거한다.
-  세 로케일(`ko`, `en`, `ja`) 메시지에서 고아가 된 키도 함께 지운다. 렌더 테스트를 고친다.
-- `.github/CODEOWNERS`의 `@jaemyeong`은 사용자 계정이므로 그대로 둔다.
-
-### 4.7 #313 판정
-
-조직 러너에서 `swiftformat --lint` 스텝이 타임아웃 없이 통과하는지 서로 다른 PR의 실행 5회로 본다.
-5회 모두 통과하면 근거를 적고 닫는다. 한 번이라도 exit 70이면 이슈를 열어 두고 원인을 다시 본다.
+2026-10-27 측정: shamshel은 RAM 1GB 미만, lilith는 디스크 여유 약8GB여서 무거운 빌드를 배정하지 않는다.
+현재 자원은 실행 전 재측정한다. action·이미지는 SHA/digest 고정, 작업별 timeout과 소유 리소스 정리를 둔다.
+공유 호스트·컨테이너는 완전 격리 경계가 아니다. 최소 토큰 권한·checkout 자격 증명 비지속·운영 볼륨 비전달을 적용한다.
+비공개·fork 비허용 상태를 유지하며 외부 fork는 모든 job 배정 전에 제외한다. ci-success skipped는 머지 통과가 아니다.
+GitHub 호스팅·아티팩트·원격 캐시와 fallback은 없다. 다른 저장소의 러너·데이터는 변경하지 않는다.
+러너 배정·실제 실행·저장 데이터0·정리 결과를 확인하며 `scripts/tests/test_ci_policy.py`가 금지 설정 회귀를 검사한다.
 
 ## 5. 보안 갱신과 재배포 (#317, #320, Dependabot PR 9건)
 
@@ -241,8 +148,16 @@
    개발 범위 경고는 같은 PR에서 가능한 만큼 줄이고 남은 것은 사유를 적는다.
 3. **Next.js 16.3 확인**: 올린 뒤 정적 파일 제공과 `/_next/image` 동작을 로컬 프로덕션 빌드에서 직접 확인한다
    (16.3에서 정적 파일 기본 동작이 바뀌었다는 2차 자료가 있으나 원문 미확인).
-4. **재배포**(소유자 승인 범위): 호스트에서 원격 주소 갱신 → `git pull --ff-only` → `./scripts/deploy-prod.sh up`
-   → `./scripts/deploy-prod.sh smoke` 전부 통과(래퍼가 프로덕션 환경 파일의 설정을 읽어 스모크를 돌린다) → 외부에서 세 호스트 응답 확인. 실패하면 이전 커밋으로 되돌려 재배포한다.
+4. **재배포**(기존 소유자 승인 범위 유지): 검증된 이전 성공 배포가 있는 호스트에서 설치된 controller의 `deploy deploy <승인된-태그|origin/main>`을 실행합니다.
+   스크립트가 같은 잠금에서 대상 fetch·checkout·해당 SHA의 정확한 main push CI 실행/시도·기동·리로드·스모크·checkpoint 확정을 처리합니다.
+   구현과 AGENTS·운영 런북·배포 티어 계약·이 계획/명세가 모두 승인되어 main에서 정합되기 전에는 배포를 보류합니다.
+   기동 전 실패에는 checkout만 복원하며, 기동 시도 후 실패에는 기록된 이전 커밋·시크릿으로 복구 기동·스모크합니다.
+   성공 checkpoint 확정 뒤 unlock 실패는 검증된 배포를 되돌리지 않으며, 잠금 상실·복구 실패에는 중단하고 보고합니다. 볼륨은 건드리지 않습니다.
+   최초 설치·새 호스트 복구에는 이 정규 배포 명령을 사용하지 않습니다. 별도의 초기화·복구 절차가 승인·확정되지 않았다면 보류하며 checkpoint를 임의로 만들지 않습니다.
+
+정규 배포 활성화 전에는 스키마 변경 뒤 이전 바이너리의 호환성/승인된 스키마별 복구 경로와, 대상 checkout·복구 뒤
+배포 컨트롤러 재호출 수명이 구현·검증되어야 합니다. checkout 밖에 설치하는 커밋 고정 controller 경로를 사용하며, 스키마 호환성과 실제 격리/운영 검증 전에는 보류합니다.
+이는 D17의 배포 대상·시점·승인 범위를 바꾸거나 완료 기준을 이연하는 것이 아니라 미충족 안전 전제입니다.
 
 ### 5.3 #320 시크릿 파일 전환
 
@@ -256,53 +171,15 @@
   (`mc mb`는 틀린 자격으로도 성공한다).
 - 합격 조건: 재배포 뒤 `docker inspect`의 환경 변수에 시크릿 평문이 0건이고 스모크가 전부 통과한다.
 
-## 6. 작업 지침 정합화 (#327, D7)
+## 6. 작업 지침 정합화
 
-### 6.1 PR #327
+`AGENTS.md`를 현재 실행 정본으로 유지하고 `CLAUDE.md`는 정본 링크와 도구 전용 사항만 둔다.
+과거 호스팅 예외·ARM64 사용 불가·lilith 일괄 배제·원격 캐시 허용·질문/승인 대기를 제거한다.
+존재하지 않는 플러그인·도구를 필수 단계로 배정하지 않는다. 오래된 설치·인증·운영 수치는 재조회 대상으로 바꾼다.
+머지·시크릿·보안·패키지 경계·디자인·검증·사용자 변경 보존 기준은 유지한다.
+관련 명세·계획·운영 티어를 함께 대조하고 control-plane PR에서 변경 근거를 기록한다.
 
-Codex 2차 지적(P1)을 반영한다: 쓰기 금지 대상을 «저장소 밖의 에이전트 지침»에서 **저장소 밖의 모든 에이전트
-control-plane 파일**(전역 설정 `~/.claude/settings.json`, 전역 훅, 전역 스킬·플러그인 설정 포함)로 넓힌다.
-같은 축의 다른 서술 지점을 먼저 전수한 뒤 고친다. 게이트 통과 후 승인을 받아 머지한다.
-
-### 6.2 `AGENTS.md` 교체 (G-2)
-
-**걷어내는 것**: 「8. 정기 폴러 (2-Cron)」, 「9. 진행 원장의 AGENT_STATE 블록」, 「If interrupted」의 크론·원장
-절차, 「5. 리뷰」·「6. 머지」의 settle window 판정과 예시 명령.
-
-**새로 적는 것**(짧게, 절차의 세부는 스킬을 가리킨다):
-
-이 문서는 Codex 위임 작업자와 플러그인이 없는 세션도 읽는다. 그래서 빌드·테스트 명령, 금지 사항, **머지 게이트의
-조건 자체**는 본문에 남기고, 폴링·재요청 같은 절차의 세부만 스킬로 넘긴다.
-
-- 작업 흐름: `object-harness:research-plan` → `sdlc`(`intent/<슬러그>/`) → `autopilot` → `/goal`.
-- 머지 게이트 조건을 한 문단으로 적는다: **`ci-success` 체크가 존재하고 success**(브랜치 보호가 없으므로, 이 체크를 지우거나 이름을 바꾸거나 건너뛰게 만든 PR이 «실패 0·진행 0»으로 통과하지 못하게 한다), 체크 실패 0·진행 0, Codex가 남긴 미해결 리뷰 스레드 0(다른 봇의 스레드는 세지 않는다), Codex가 읽은 커밋이 현재 head,
-  지적 0건. Codex가 수정 푸시 뒤 현재 head에 묶인 판정을 남기지 않는 경우의 처리(재요청 한 번, 그래도 없으면 직전 리뷰 +
-  안정화 대기로 판정하는 한정된 예외)를 문단에 **남긴다** — 이것을 지우면 그 경우 게이트를 영영 통과하지 못한다.
-  판정 절차와 명령 형식은 `object-harness:pr-gate`를 따른다. 머지 방식은 `--merge` 고정.
-- 원장은 `.agent/progress.md`(git-ignored). 옛 `.agents/`는 읽기 전용 기록으로 남긴다.
-- 작업 선택 규칙: «가장 낮은 번호의 열린 페이즈»가 아니라 **진행 중인 계획(`intent/<슬러그>/plan.md`)의 체크리스트
-  순서**를 따른다. 이 계획의 순서는 번호순이 아니므로(D12), 옛 규칙을 남기면 새 세션이 순서를 어긴다. 같은 순서를
-  트래킹 이슈 #1에도 적는다.
-- 저장소 위치 `object-so/swiftregistry-io`, **`main`에 서버 측 브랜치 보호가 없다**는 사실. 러너 배치는 D21과 §4.3대로
-  적는다: CI는 `pr-ci` 라벨의 프로덕션이 아닌 러너에서만 돌고, Dependabot PR도 그 러너에서 돌며(D23 — 2026-10-13
-  전에는 GitHub 호스팅 러너), 릴리스와 fork PR의 `ci-success`는 GitHub 호스팅 러너에서 돈다. «조직 X64 러너 풀 전체(프로덕션 호스트 포함)를 CI와 릴리스가 함께 쓴다»는 서술(철회된 D4)이
-  남아 있으면 지운다.
-- 다른 봇(CodeRabbit 등) 리뷰는 게이트 조건이 아니다.
-- 저장소를 공개로 바꾸거나 협업자를 추가하기 전에 fork PR 워크플로 설정을 재확인한다(#311 1번).
-- 배포: 온프렘 호스트에서 `scripts/deploy-prod.sh`. 티어 계약은 `docs/operations/pipeline-tiers.md`.
-
-**유지하는 것**: Product, Monorepo layout, Toolchain, 신원 분리가 없다는 절과 승인 증거 표, control-plane 표
-(러너 행은 삭제), 시크릿·저장소 설정·클라우드 변경의 승인 규칙, Releases·Design·Conventions 절. CI 절은 그대로 두지 않고 위의
-러너 배치에 맞는지 대조해 어긋나는 문장을 고친다.
-
-**함께 고치는 것**: `CLAUDE.md`의 요약(크론·원장 서술), `.gitignore`(`.agent/`, `.opencode/` 추가),
-`.serena/project.yml`(Serena 스키마 이전분 커밋 — 언어 목록 보존, `activation_command`는 빈 값 확인),
-`docs/operations/pipeline-tiers.md` 신설.
-
-합격 조건: 문서에 `RETRY`, `PR_GATE`, `.agents/progress.md`를 현재 절차로 서술하는 문장이 0건이고(이력 언급 제외),
-문서가 가리키는 스킬 이름·경로가 실제로 존재한다.
-
-## 7. control-plane 파일 (소유자 승인 범위 안에서만 머지)
+## 7. control-plane 파일 (현재 goal은 D25 범위에서 자율 머지)
 
 `.github/workflows/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `agent-skills/**`, `.serena/project.yml`, `.envrc`,
 `.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, 프로덕션에서 실행되는 스크립트

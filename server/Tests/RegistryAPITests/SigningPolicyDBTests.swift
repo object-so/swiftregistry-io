@@ -1,6 +1,7 @@
 import Fluent
 import FluentPostgresDriver
 import RegistryTestSupport
+import SQLKit
 import XCTVapor
 @testable import RegistryAPI
 @testable import RegistryCore
@@ -37,7 +38,7 @@ final class SigningPolicyDBTests: XCTestCase {
     private func input(org: UUID, user: UUID, signature: PublishSignature? = nil, version: String = "1.0.0") throws -> PublishInput {
         PublishInput(coordinates: .init(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion(version)),
             identity: .init(userID: user, organizationID: org, actorLabel: "ci", scopes: [.write]),
-            checksum: String(repeating: "a", count: 64), byteSize: 3, storageKey: "policy-test.zip",
+            checksum: String(repeating: "a", count: 64), byteSize: 3, storageKey: "acme/tool/\(version)/source-archive-\(String(repeating: "a", count: 64)).zip",
             manifests: .init(defaultManifest: .init(filename: "Package.swift", content: "// swift-tools-version:5.9\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []),
             signature: signature)
     }
@@ -51,6 +52,82 @@ final class SigningPolicyDBTests: XCTestCase {
         }
     }
 
+    func testPublishWarningPersistsWithSuccessTransaction() async throws {
+        try await withDB { app, org, user, package in
+            configureAuditLog(app, redactor: .init())
+            let policy = try SigningPolicyInput(requireSignature: true, enforcement: "warn", allowedSigners: []).policy()
+            try await PackageSigningPolicyRecord(packageID: package.requireID(), policy: policy).create(on: app.db)
+            let result = try await FluentPublishStore(database: app.db, clientIP: "203.0.113.9").publish(self.input(org: org, user: user), storingArchive: {})
+            XCTAssertEqual(result, .warn(.unsigned))
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 2)
+            let warning = try XCTUnwrap(events.first { $0.action == "publish.signing_policy.warned" })
+            XCTAssertEqual(warning.outcome, .warning)
+            XCTAssertEqual(warning.subject, "acme/tool@1.0.0")
+            XCTAssertEqual(warning.detail, "reason=unsigned")
+            XCTAssertEqual(warning.$organization.id, org)
+            XCTAssertEqual(warning.organizationLabel, "policy-test")
+            XCTAssertEqual(warning.$actor.id, user)
+            XCTAssertEqual(warning.actorLabel, "ci")
+            XCTAssertEqual(warning.ip, "203.0.113.9")
+            XCTAssertNotNil(warning.createdAt)
+        }
+    }
+
+    func testWarningInsertFailureRollsBackPublishGraph() async throws {
+        for signed in [false, true] {
+            try await withDB { app, org, user, package in
+                configureAuditLog(app, redactor: .init())
+                let policy = try SigningPolicyInput(requireSignature: true, enforcement: "warn", allowedSigners: [String(repeating: "a", count: 64)]).policy()
+                try await PackageSigningPolicyRecord(packageID: package.requireID(), policy: policy).create(on: app.db)
+                var signature: PublishSignature?
+                if signed {
+                    let chain = try PackageSignatureTestCertificates()
+                    try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
+                    signature = PublishSignature(format: "cms-1.0.0", archive: Data(try chain.sign([1, 2, 3])), metadata: nil,
+                                                 signer: chain.signer, verifiedAgainstRoots: [chain.root.fingerprint])
+                }
+                let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+                try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_publish_warning_fixture CHECK (action <> 'publish.signing_policy.warned')").run()
+                do {
+                    _ = try await FluentPublishStore(database: app.db).publish(self.input(org: org, user: user, signature: signature), storingArchive: {})
+                    XCTFail("Warning INSERT failure must roll back publish")
+                } catch {
+                    XCTAssertTrue(String(reflecting: error).contains("23514"))
+                }
+                let releases = try await Release.query(on: app.db).count()
+                let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
+                let artifacts = try await Artifact.query(on: app.db).count()
+                let manifests = try await ManifestDocument.query(on: app.db).count()
+                let audits = try await AuditEvent.query(on: app.db).count()
+                XCTAssertEqual(releases, 0)
+                XCTAssertEqual(signatures, 0)
+                XCTAssertEqual(artifacts, 0)
+                XCTAssertEqual(manifests, 0)
+                XCTAssertEqual(audits, 0)
+            }
+        }
+    }
+
+    func testPreflightWarningDoesNotPersistWhenFinalPolicyAllows() async throws {
+        try await withDB { app, org, user, package in
+            let policy = try SigningPolicyInput(requireSignature: true, enforcement: "warn", allowedSigners: []).policy()
+            let record = try PackageSigningPolicyRecord(packageID: package.requireID(), policy: policy)
+            try await record.create(on: app.db)
+            let request = try self.input(org: org, user: user)
+            let store = FluentPublishStore(database: app.db)
+            let preflight = try await store.checkSigningPolicy(request.coordinates, identity: request.identity, signer: nil)
+            XCTAssertEqual(preflight, .warn(.unsigned))
+            try await record.delete(on: app.db)
+            let final = try await store.publish(request, storingArchive: {})
+            XCTAssertEqual(final, .allow)
+            let warnings = try await AuditEvent.query(on: app.db).filter(\.$action == "publish.signing_policy.warned").count()
+            let successes = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish").count()
+            XCTAssertEqual(warnings, 0)
+            XCTAssertEqual(successes, 1)
+        }
+    }
+
     func testPolicyChangesPersistRequiredAuditEvents() async throws {
         try await withDB { app, org, user, _ in
             let store = FluentSigningStore(database: app.db, clientIP: "203.0.113.9")
@@ -61,6 +138,7 @@ final class SigningPolicyDBTests: XCTestCase {
             _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
             _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
             let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(events.map(\.action), ["signing.policy.updated", "signing.policy.updated", "signing.policy.deleted"])
             XCTAssertEqual(events.map(\.detail), [SigningPolicyInput(try first.policy()).auditDetail, second.auditDetail, second.auditDetail])
             for event in events {
@@ -145,7 +223,7 @@ final class SigningPolicyDBTests: XCTestCase {
             XCTAssertEqual(decision, .allow)
             _ = try await FluentSigningStore(database: app.db).updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool",
                 input: .init(requireSignature: true, enforcement: "reject", allowedSigners: []))
-            await XCTAssertThrowsErrorAsync(try await publish.publish(request)) { error in
+            await XCTAssertThrowsErrorAsync(try await publish.publish(request, storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .signingPolicyRejected(.unsigned))
             }
             let releases = try await Release.query(on: app.db).count()
@@ -172,7 +250,7 @@ final class SigningPolicyDBTests: XCTestCase {
             XCTAssertEqual(decision, .allow)
             _ = try await store.updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool",
                 input: .init(requireSignature: true, enforcement: "reject", allowedSigners: [String(repeating: "a", count: 64)]))
-            await XCTAssertThrowsErrorAsync(try await publish.publish(request)) { error in
+            await XCTAssertThrowsErrorAsync(try await publish.publish(request, storingArchive: {})) { error in
                 XCTAssertEqual(error as? PublishStoreError, .signingPolicyRejected(.signerNotAllowed))
             }
             let releases = try await Release.query(on: app.db).count()
@@ -182,11 +260,17 @@ final class SigningPolicyDBTests: XCTestCase {
             // warn 은 저장하고 최종 결과를 반환한다.
             _ = try await store.updateSigningPolicy(org: org, caller: user, scope: "acme", name: "tool",
                 input: .init(requireSignature: true, enforcement: "warn", allowedSigners: [String(repeating: "a", count: 64)]))
-            let warning = try await publish.publish(request)
+            let warning = try await publish.publish(request, storingArchive: {})
             XCTAssertEqual(warning, .warn(.signerNotAllowed))
+            let warningEvent = try await AuditEvent.query(on: app.db).filter(\.$action == "publish.signing_policy.warned").first()
+            XCTAssertEqual(warningEvent?.outcome, .warning)
+            XCTAssertEqual(warningEvent?.subject, "acme/tool@1.0.0")
+            XCTAssertEqual(warningEvent?.detail, "reason=signerNotAllowed;signer=\(chain.signer.fingerprint)")
             _ = try await store.deleteSigningPolicy(org: org, caller: user, scope: "acme", name: "tool")
-            let unrestricted = try await publish.publish(self.input(org: org, user: user, version: "2.0.0"))
+            let unrestricted = try await publish.publish(self.input(org: org, user: user, version: "2.0.0"), storingArchive: {})
             XCTAssertEqual(unrestricted, .allow)
+            let warnings = try await AuditEvent.query(on: app.db).filter(\.$action == "publish.signing_policy.warned").count()
+            XCTAssertEqual(warnings, 1)
         }
     }
 }

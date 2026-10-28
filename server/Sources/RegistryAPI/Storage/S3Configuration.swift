@@ -20,7 +20,7 @@ enum S3ConfigError: Error, Equatable, CustomStringConvertible {
 }
 
 /// env에서 S3/MinIO 설정을 읽어 `AWSClient` + `S3` + 버킷을 구성하는 공유 빌더(라우트 스토어·시드 공용).
-enum S3Settings {
+public enum S3Settings {
     /// 버킷(`S3_BUCKET_ARTIFACTS`)이 있으면 (client, s3, bucket)을, 없으면 nil(미구성)을 반환한다.
     /// 자격증명: 정적(`S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY`)이 **둘 다** 있으면 그걸, 둘 다 없으면 **기본
     /// provider 체인**(AWS 인스턴스 프로필·ECS task role·`AWS_*` 등), **한쪽만** 있으면 startup 오류.
@@ -42,7 +42,7 @@ enum S3Settings {
         Environment.get(key).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    static func build() throws -> (client: AWSClient, s3: S3, bucket: String)? {
+    public static func configuration() throws -> (credentialProvider: CredentialProviderFactory, region: Region, endpoint: String?, bucket: String, options: AWSServiceConfig.Options)? {
         guard let bucket = nonEmptyEnv("S3_BUCKET_ARTIFACTS") else { return nil }
         let endpoint = nonEmptyEnv("S3_ENDPOINT")
         // 빈 S3_REGION이 표준 AWS 변수 fallback을 가로채지 않도록 각 단계도 빈 문자열을 건너뛴다.
@@ -58,9 +58,14 @@ enum S3Settings {
         var options: AWSServiceConfig.Options = []
         if Environment.get("S3_FORCE_PATH_STYLE") == "false" { options.insert(.s3ForceVirtualHost) }
 
-        let client = AWSClient(credentialProvider: credentialProvider)
-        let s3 = S3(client: client, region: region, endpoint: endpoint, options: options)
-        return (client, s3, bucket)
+        return (credentialProvider, region, endpoint, bucket, options)
+    }
+
+    static func build() throws -> (client: AWSClient, s3: S3, bucket: String)? {
+        guard let settings = try configuration() else { return nil }
+        let client = AWSClient(credentialProvider: settings.credentialProvider)
+        let s3 = S3(client: client, region: settings.region, endpoint: settings.endpoint, options: settings.options)
+        return (client, s3, settings.bucket)
     }
 }
 
@@ -73,7 +78,8 @@ func configureArtifactStorage(_ app: Application) throws {
         return
     }
     app.lifecycle.use(AWSClientShutdownHandler(client: client))
-    let store = S3ArtifactStore(s3: s3, bucket: bucket, logger: app.logger)
+    let store = S3ArtifactStore(s3: s3, bucket: bucket, logger: app.logger,
+                                downloadEndpoint: S3Settings.nonEmptyEnv("S3_DOWNLOAD_ENDPOINT"))
     app.artifactStoreFactory = { _ in store }
     app.logger.notice("S3 아티팩트 스토리지 구성: bucket=\(bucket)")
 }

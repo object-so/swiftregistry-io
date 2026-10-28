@@ -12,6 +12,7 @@ final class ReadAuthorizationRouteTests: XCTestCase {
     private static let registryAccept = "application/vnd.swift.registry.v1+json"
     private static let ownerOrg = UUID()
     private static let otherOrg = UUID()
+    private static let reader = UUID()
     private static let privateCanonical = (try? RepositoryURL("https://github.com/acme/secret").canonical) ?? "github.com/acme/secret"
 
     /// org 토큰 → `package:read` 신원으로 매핑하는 스텁(무등록 토큰은 invalidToken → 미들웨어가 익명 처리).
@@ -19,7 +20,7 @@ final class ReadAuthorizationRouteTests: XCTestCase {
         let tokenToOrg: [String: UUID]
         func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
             guard let org = tokenToOrg[bearer] else { throw AuthError.invalidToken }
-            return PublishIdentity(organizationID: org, scopes: [.packageRead])
+            return PublishIdentity(userID: ReadAuthorizationRouteTests.reader, organizationID: org, actorLabel: "read-test-token", scopes: [.packageRead])
         }
     }
 
@@ -34,17 +35,18 @@ final class ReadAuthorizationRouteTests: XCTestCase {
             .init(scope: "demo", name: "public-pkg", canonicalURL: "github.com/demo/public-pkg",
                   releases: [release], visibility: .public),
             .init(scope: "acme", name: "secret", canonicalURL: privateCanonical,
-                  releases: [release], visibility: .private, ownerOrganizationID: ownerOrg),
+                  releases: [release], visibility: .private, ownerOrganizationID: ownerOrg, ownerOrganizationSlug: "owner-org"),
         ])
     }
 
-    private func withReadApp(tokenToOrg: [String: UUID] = [:],
+    private func withReadApp(tokenToOrg: [String: UUID] = [:], audit: CapturingAuditLog = CapturingAuditLog(),
                              _ body: (Application) async throws -> Void) async throws {
         let app = try await Application.make(.testing)
         do {
             RegistryRouting.installProblemRenderer(app)
             app.packageQueryFactory = { _ in Self.query }
             app.registryBaseURL = "https://registry.test"
+            app.auditLogFactory = { _ in audit }
             app.publishAuthenticatorFactory = { _ in StubReadAuthenticator(tokenToOrg: tokenToOrg) }
             let registry = RegistryRouting.group(app)
             let readRoutes = registry.grouped(ReadCachePolicyMiddleware(), ReadIdentityMiddleware())
@@ -103,11 +105,21 @@ final class ReadAuthorizationRouteTests: XCTestCase {
 
     func testOtherOrgTokenReadsPrivate404() async throws {
         // 다른 org 토큰은 이 org의 private를 못 본다(404).
-        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg]) { app in
+        let audit = CapturingAuditLog()
+        try await withReadApp(tokenToOrg: ["other-tok": Self.otherOrg], audit: audit) { app in
             try await app.test(.GET, "acme/secret", headers: bearerHeaders("other-tok")) { res async in
                 XCTAssertEqual(res.status, .notFound)
             }
         }
+        let records = await audit.all()
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(records.first?.action, "package.read.denied")
+        XCTAssertEqual(records.first?.subject, "acme.secret")
+        XCTAssertEqual(records.first?.actorLabel, "read-test-token")
+        XCTAssertEqual(records.first?.organizationID, Self.ownerOrg)
+        XCTAssertEqual(records.first?.organizationLabel, "owner-org")
+        XCTAssertEqual(records.first?.actorUserID, Self.reader)
+        XCTAssertEqual(records.first?.outcome, .denied)
     }
 
     func testInvalidTokenTreatedAsAnonymous404() async throws {
