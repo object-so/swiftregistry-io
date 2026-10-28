@@ -106,6 +106,8 @@ flowchart TB
 
 > Docker가 실행 중이어야 합니다. `make dev`가 전체 스택을 빌드·기동하고 준비될 때까지 기다립니다
 > (첫 실행은 Swift 이미지 빌드로 수 분 소요). 포트가 다른 로컬 스택과 충돌하면 `.env`의 `*_PORT`로 회피하세요.
+> MinIO·mc는 저장소 접근이 허용된 비공개 GHCR 이미지입니다. 먼저
+> [실행별 pull 인증](docs/operations/minio-image.md#소비자-pull-인증)을 준비하세요. ARM 호스트는 amd64 실행 지원이 필요합니다.
 
 ```bash
 cp .env.example .env       # 값 채우기

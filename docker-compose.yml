@@ -42,7 +42,9 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    # CI/운영과 같은 patched image. ARM 개발 호스트는 amd64 컨테이너 실행 지원이 필요하다.
+    platform: linux/amd64
+    image: ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
@@ -61,7 +63,8 @@ services:
   # 'docker compose up -d --wait'는 restart:"no" 서비스의 정상 종료(exit 0)를 '완료'로 처리한다(로컬 검증, Compose v2/v5).
   # 앱 컨테이너(#10)는 이 서비스를 depends_on: { condition: service_completed_successfully }로 의존해 버킷 준비를 보장한다.
   minio-init:
-    image: minio/mc:latest
+    platform: linux/amd64
+    image: ghcr.io/object-so/swiftregistry-io/mc@sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780
     depends_on:
       minio:
         condition: service_started
