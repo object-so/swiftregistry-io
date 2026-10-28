@@ -8,6 +8,63 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 class MinioCITests(unittest.TestCase):
+    def test_runtime_identity_rejects_root_or_unverified_daemon(self):
+        import os
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        marker = '# Require non-root image defaults and effective daemon credentials.'
+        self.assertIn(marker, script)
+        start = script.index(marker)
+        checks = script[start:script.index('\n}', start) + 3] + '\nverify_minio_identity\n'
+        stub = '''
+set -euo pipefail
+prefix=fixture
+docker() {
+  case "$1" in
+    image) printf '%s\\n' "$MOCK_IMAGE_USER" ;;
+    exec) printf '%s\\n' "$MOCK_PROC_UIDS" ;;
+    *) return 64 ;;
+  esac
+}
+'''
+        for image_user, process_uids, passed in [
+            ('10001:10001', '10001 10001 10001 10001', True),
+            ('0:0', '0 0 0 0', False),
+            ('10001:10001', '0 0 0 0', False),
+            ('10001:10001', '10001 0 10001 10001', False),
+            ('10001:10001', '10001 10001 0 10001', False),
+            ('10001:10001', '', False),
+        ]:
+            with self.subTest(image_user=image_user, process_uids=process_uids):
+                env = dict(os.environ, MOCK_IMAGE_USER=image_user, MOCK_PROC_UIDS=process_uids)
+                result = subprocess.run(['bash', '-c', stub + checks], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, passed, result.stderr)
+
+    def test_default_startup_is_bounded_and_does_not_override_the_image_command(self):
+        import shlex
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        create = next(line for line in script.splitlines() if line.startswith('docker create ') and '--network none' in line)
+        arguments = shlex.split(create)
+        self.assertEqual(arguments[-1], '$prefix:candidate')
+        self.assertNotIn('--certs-dir', arguments)
+        self.assertNotIn('-v', arguments)
+        self.assertIn('default_deadline=$((SECONDS + 30))', script)
+        self.assertLess(script.index(create), script.index('openssl req'))
+        self.assertEqual(script.count('\nverify_minio_identity\n'), 2)
+
+    def test_certificate_ownership_capability_is_limited_to_its_helper(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        privileged = [line for line in script.splitlines() if '--cap-add' in line]
+        self.assertEqual(len(privileged), 1)
+        self.assertEqual(script.count('--cap-add'), 1)
+        self.assertNotIn('--privileged', script)
+        self.assertIn('--name "$prefix-helper-2"', privileged[0])
+        self.assertIn('--cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges', privileged[0])
+        self.assertIn('chown 10001:10001 /certs/private.key /certs/public.crt', script)
+        self.assertNotIn('chmod 644 /certs/private.key', script)
+
     def test_cleanup_surfaces_owned_resource_removal_failure(self):
         job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
         script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
