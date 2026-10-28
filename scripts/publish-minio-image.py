@@ -222,8 +222,13 @@ def publish(candidate):
     directory = Path(env['RUNNER_TEMP']).resolve(strict=True) / f'sr-minio-source-{run}-{attempt}.{secrets.token_hex(8)}'
     directory.mkdir(mode=0o700)
     docker_env = dict(env, DOCKER_CONFIG=str(directory), DOCKER_HOST=endpoint, DOCKER_CONTEXT='')
+    docker_env.pop('DOCKER_AUTH_CONFIG', None)
     made_tag = False
     try:
+        # A nonempty auth map prevents native credential-helper autodiscovery.
+        config = directory / 'config.json'
+        config.write_text('{"auths":{"ghcr.io":{}}}\n')
+        config.chmod(0o600)
         if checked(['docker', 'info', '--format', '{{.ID}}'], env=docker_env) != daemon:
             raise PublicationError('Isolated registry authentication selected a different daemon')
         licenses = traceability(candidate, prefix, expected, directory)

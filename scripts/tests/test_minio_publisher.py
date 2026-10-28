@@ -26,7 +26,8 @@ class MinioPublisherTests(unittest.TestCase):
                    'GITHUB_REF': 'refs/heads/main', 'PUBLISH_MINIO_IMAGE': 'true', 'GITHUB_RUN_ID': '42',
                    'GITHUB_RUN_ATTEMPT': '1', 'PRODUCER_SHA': 'c' * 40, 'GITHUB_SHA': 'a' * 40,
                    'MINIO_PUBLISH_TOKEN': 'publication-test-secret', 'GITHUB_ACTOR': 'fixture',
-                   'RUNNER_TEMP': str(root), 'PRODUCER_SOURCE': str(producer)}
+                   'RUNNER_TEMP': str(root), 'PRODUCER_SOURCE': str(producer),
+                   'DOCKER_AUTH_CONFIG': '{"auths":{}}'}
             env.update(changes or {})
             candidate = 'sr-minio-42-1:candidate'
             target = 'ghcr.io/' + PUBLISHER.PACKAGE + ':producer-' + 'c' * 40
@@ -39,6 +40,7 @@ class MinioPublisherTests(unittest.TestCase):
 
             def command(args, env=None, data=None, timeout=30):
                 state['calls'].append(args)
+                if env is not None: self.assertNotIn('DOCKER_AUTH_CONFIG', env)
                 self.assertNotIn('publication-test-secret', args)
                 if args[1:3] == ['image', 'inspect']:
                     if args[3] == candidate or (args[3] == target and state['tag']):
@@ -67,7 +69,10 @@ class MinioPublisherTests(unittest.TestCase):
                 if args[1] == 'login':
                     self.assertEqual(data, 'publication-test-secret')
                     self.assertEqual(Path(env['DOCKER_CONFIG']).stat().st_mode & 0o777, 0o700)
-                    (Path(env['DOCKER_CONFIG']) / 'config.json').write_text(data)
+                    config = Path(env['DOCKER_CONFIG']) / 'config.json'
+                    self.assertEqual(json.loads(config.read_text()), {'auths': {'ghcr.io': {}}})
+                    self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+                    config.write_text(data)
                     return (1 if case == 'login' else 0), '', ''
                 if args[1] == 'tag': state['tag'] = True; return 0, '', ''
                 if args[1] == 'push':

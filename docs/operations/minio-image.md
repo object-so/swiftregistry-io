@@ -57,3 +57,27 @@ producer의 Go build context에는 고정 recipe·patch·회귀 파일만 복사
 다운로드 크기·checksum 확인 전에는 추출/실행하지 않습니다. 같은 디렉터리의 파일을 덮어쓰지 않고,
 기존 producer 경로의 성공·실패·취소 회수가 SDK도 제거합니다. 전역 PATH·호스트 Python·공용 SDK는 변경하지 않습니다.
 이 검증은 실제 패키지 게시 권한·private visibility·digest 증거를 대신하지 않습니다.
+
+## 소비자 pull 인증
+
+서버 이미지는 `ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27`이다.
+CI와 개발·운영 Compose가 같은 digest를 사용한다. 개발용 mc도 운영과 같은 기존 미러 digest를 사용한다.
+두 이미지는 linux/amd64이며 ARM 개발 호스트는 amd64 실행 지원이 필요하다. 기존 운영 미러는 삭제하지 않는다.
+
+CI server job의 `packages: read`와 서비스 `credentials`를 유지한다. 새 이미지도 이 저장소에 연결된 private 패키지다.
+실제 해당 head CI의 pull·S3 테스트 성공을 확인하기 전에는 권한이 있다는 설정만으로 수용하지 않는다.
+개발·새 운영 호스트에서는 두 패키지 읽기가 허용된 기존 인증 세션으로 먼저 이미지를 받는다.
+이 준비와 애플리케이션 시작·운영 배포는 별도 단계이며, 에어갭 소비자는 검증한 이미지 bundle을 사용한다.
+
+인증은 실행별 0700 디렉터리의 `DOCKER_CONFIG`에만 둔다. 원래 Docker daemon의 unix endpoint와 ID를 먼저 확인하고,
+임시 설정에서도 같은 daemon인지 대조한다. 기존 context·전역 config·credential store를 복사하거나 변경하지 않는다.
+`DOCKER_AUTH_CONFIG` 등 상속 인증 입력은 이 pull 세션에서 제외한다. 새 `config.json`은 0600으로 만들고
+`{"auths":{"ghcr.io":{}}}`를 먼저 넣어 자동 native helper 탐색을 막는다. 검증한 Docker CLI29.9.2의
+[config 로딩](https://github.com/docker/cli/blob/v29.9.2/cli/config/config.go#L155-L164)과
+[ContainsAuth](https://github.com/docker/cli/blob/v29.9.2/cli/config/configfile/file.go#L136-L142) 동작에 결속한 절차다.
+CLI 변경 시 다시 확인하며, helper가 선택되면 로그인하지 않는다.
+
+토큰은 기존 인증 도구의 출력에서 Docker `login --password-stdin`으로만 전달하고 로그·인자·컨테이너에는 넣지 않는다.
+호출자가 정한 상한 안에서 정확한 digest를 pull한 뒤 인증 디렉터리를 성공·실패·취소 경로 모두에서 지우고 부재를 확인한다.
+강제 종료 잔여는 소유자·실행 상태를 대조한 해당 디렉터리만 회수한다. 전역 logout·prune이나 공용 인증 삭제는 하지 않는다.
+개발은 준비된 로컬 이미지로 `make dev`를 실행하며, 운영은 배포 런북의 backup·고정 컨트롤러·smoke·rollback 게이트를 따른다.
