@@ -61,11 +61,18 @@ struct ArtifactGarbageCollector: Sendable {
                     try await claims.abandonDeletingBeforeRequest(claim)
                     continue
                 }
+                do {
+                    try await claims.recordDeletionIntent(claim, versionID: versionID)
+                    try Task.checkCancellation()
+                } catch {
+                    try await claims.abandonDeletingBeforeRequest(claim)
+                    throw error
+                }
                 // From here, any error/cancellation may conceal a completed or still-running DELETE.
                 try await delete(key, versionID)
                 deleted += 1
                 onDeleted()
-                try await claims.finishDeleting(claim)
+                try await claims.finishDeleting(claim, versionID: versionID)
             }
             if !truncated { return deleted }
             cursor = next
