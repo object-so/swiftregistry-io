@@ -587,4 +587,56 @@ final class SigningStoreDBTests: XCTestCase {
         }
     }
 
+
+    func testApprovalHTTPLogsResponsesAndCompleteAuditRowsDoNotDiscloseSecrets() async throws {
+        for decision in ["approve", "reject"] {
+            try await withDB { app, org, _, owner, _ in
+                let probe = AuditHTTPSecretProbe(); probe.install(app)
+                let ownerRow = try await User.find(owner, on: app.db)
+                let actor = try XCTUnwrap(ownerRow); actor.email = AuditHTTPSecretProbe.markedEmail
+                try await actor.update(on: app.db)
+                try self.installApprovalHTTP(app, caller: owner)
+                let chain = try SigningTestCertificates.chain()
+                let store = FluentSigningStore(database: app.db, validation: .init(now: { SigningTestCertificates.time }))
+                _ = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "Root", pem: chain.root.pemEncoded, der: nil))
+                let path = "api/orgs/\(org)/signing/certificate-requests"
+                var created: SigningCertificateRequestResponse?
+                try await app.test(.POST, path + AuditHTTPSecretProbe.query, beforeRequest: { req in
+                    AuditHTTPSecretProbe.session(&req)
+                    try req.content.encode(SigningCertificateInput(pem: chain.first, kind: "publisherSignature"))
+                }, afterResponse: { res async throws in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .created)
+                    if res.status == .created { created = try res.content.decode(SigningCertificateRequestResponse.self) }
+                })
+                let request = try XCTUnwrap(created)
+                try await app.test(.GET, path + "/\(request.id)" + AuditHTTPSecretProbe.query, beforeRequest: AuditHTTPSecretProbe.session, afterResponse: { res async in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .ok)
+                })
+                try await app.test(.POST, path + "/\(request.id)/decision" + AuditHTTPSecretProbe.query, beforeRequest: { req in
+                    req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+                    try req.content.encode(["decision": decision])
+                }, afterResponse: { res async in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .forbidden)
+                })
+                try await app.test(.POST, path + "/\(request.id)/decision" + AuditHTTPSecretProbe.query, beforeRequest: { req in
+                    AuditHTTPSecretProbe.session(&req); try req.content.encode(["decision": decision])
+                }, afterResponse: { res async throws in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .ok)
+                    XCTAssertEqual(try res.content.decode(SigningCertificateRequestResponse.self).status, decision == "approve" ? .approved : .rejected)
+                })
+                try await app.test(.POST, path + AuditHTTPSecretProbe.query, beforeRequest: { req in
+                    AuditHTTPSecretProbe.session(&req)
+                    try req.content.encode(SigningCertificateInput(pem: "-----BEGIN PRIVATE KEY-----\nopaque-private-canary\n-----END PRIVATE KEY-----", kind: "publisherSignature"))
+                }, afterResponse: { res async in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .unprocessableEntity)
+                })
+                try await app.test(.GET, path + AuditHTTPSecretProbe.query, beforeRequest: AuditHTTPSecretProbe.session, afterResponse: { res async in
+                    probe.record(res.status, headers: res.headers, body: res.body.string); XCTAssertEqual(res.status, .ok)
+                })
+                let audits = try await probe.verify(on: app.db, requestCount: 6, auditCount: 3)
+                XCTAssertTrue(audits.contains(owner.uuidString.lowercased()))
+                XCTAssertTrue(audits.contains(request.publicKeyFingerprint))
+            }
+        }
+    }
 }

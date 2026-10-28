@@ -86,18 +86,7 @@ struct PublishController: RouteCollection {
         let checksum = SourceArchiveChecksum.sha256Hex(archiveBytes)
         let storageKey = Self.storageKey(coordinates, checksum: checksum)
 
-        // 사전 점검 뒤 저장까지의 경쟁 조건은 트랜잭션에서 재검사한다.
-        // put 뒤의 잔여 미참조 객체는 중복 경쟁과 같이 보존하며 콘텐츠 주소 기반 GC(#163)의 대상이다.
-
-        // 콘텐츠 주소 키로 immutable put(같은 키 = 같은 바이트 → 멱등). 스토리지 오류는 일반 500.
-        do {
-            try await artifactStore.put(storageKey: storageKey, bytes: archiveBytes, contentType: "application/zip")
-        } catch {
-            req.logger.error("아티팩트 저장 실패 (key=\(storageKey)): \(String(reflecting: error))")
-            throw RegistryAbort(.internalServerError(instance: path))
-        }
-
-        // 영속(한 트랜잭션). 중복 버전 등은 PublishStoreError로 매핑한다.
+        // 스토어가 durable claim을 획득한 뒤 PUT을 실행하고, 영속 트랜잭션에서 claim을 재검사한다.
         do {
             _ = try await publishStore.publish(PublishInput(
                 coordinates: coordinates,
@@ -109,14 +98,16 @@ struct PublishController: RouteCollection {
                 // 신규 패키지의 공개 범위(기존 패키지 재발행 시 영속 계층이 무시). 미지정/미지의 값 → private(fail-safe).
                 visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility")),
                 signature: signature
-            ))
+            ), storingArchive: {
+                try await artifactStore.put(storageKey: storageKey, bytes: archiveBytes, contentType: "application/zip")
+            })
         } catch let error as PublishStoreError {
             Self.recordPolicyRejection(req, error: error, signer: signature?.signer)
             throw RegistryAbort(Self.problem(for: error, instance: path))
         } catch {
-            // 영속 계층의 예기치 못한 오류(전이적 DB 오류 등)는 내부 정보 노출 없이 일관된 500으로 매핑한다
+            // 업로드·영속의 예기치 못한 오류는 내부 정보 노출 없이 일관된 500으로 매핑한다
             // (계약상 모든 발행 실패는 problem+json). 원 오류는 진단용으로만 로깅한다.
-            req.logger.error("발행 영속 실패 (\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)): \(String(reflecting: error))")
+            req.logger.error("발행 저장 실패 (\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)): \(String(reflecting: error))")
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
@@ -397,6 +388,8 @@ struct PublishController: RouteCollection {
             return .forbidden(detail: reason.detail, instance: instance)
         case .signingPolicyChanged:
             return .conflict(detail: "서명을 검증하는 동안 조직의 서명 정책이 바뀌었습니다. 다시 발행하세요.", instance: instance)
+        case .artifactBusy:
+            return .conflict(detail: "아티팩트를 현재 발행할 수 없습니다.", instance: instance)
         }
     }
 }
