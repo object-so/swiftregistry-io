@@ -21,12 +21,18 @@ RUN git apply --check /tmp/minio-get-object-denial.patch \
 
 FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
 # Scheduled backups execute curl inside this container for storage readiness.
-RUN apk add --no-cache curl=8.23.0-r0
+RUN apk add --no-cache curl=8.23.0-r0 \
+    && addgroup -S -g 10001 minio \
+    && adduser -S -D -u 10001 -G minio -h /home/minio minio \
+    && mkdir -p /data \
+    && chown 10001:10001 /data \
+    && chmod 700 /data
 COPY --from=build /out/minio /usr/bin/minio
 COPY --from=build /src/LICENSE /licenses/minio/LICENSE
 COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
 COPY --from=build /src/go.mod /src/go.sum /licenses/minio/
 COPY minio-get-object-denial.patch minio-security-dependencies.patch minio.Dockerfile /licenses/minio/
+USER 10001:10001
 ENTRYPOINT ["/bin/sh", "-c", "if [ \"$1\" != minio ]; then set -- minio \"$@\"; fi; exec \"$@\"", "minio"]
 CMD ["server", "/data"]
 LABEL org.opencontainers.image.source="https://github.com/object-so/swiftregistry-io" \
