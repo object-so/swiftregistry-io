@@ -81,3 +81,41 @@ CLI 변경 시 다시 확인하며, helper가 선택되면 로그인하지 않�
 호출자가 정한 상한 안에서 정확한 digest를 pull한 뒤 인증 디렉터리를 성공·실패·취소 경로 모두에서 지우고 부재를 확인한다.
 강제 종료 잔여는 소유자·실행 상태를 대조한 해당 디렉터리만 회수한다. 전역 logout·prune이나 공용 인증 삭제는 하지 않는다.
 개발은 준비된 로컬 이미지로 `make dev`를 실행하며, 운영은 배포 런북의 backup·고정 컨트롤러·smoke·rollback 게이트를 따른다.
+
+## 현재 consumer의 TLS CI
+
+CI server job은 먼저 기존 `swift build --package-path server --build-tests`를 실행하고,
+`server-signed-tls.py`가 HTTPS fixture 안에서 기존 전체 `swift test --package-path server`를 실행한다.
+공식 Caddy2.11.4 Linux amd64 archive를 크기17,238,873bytes와 SHA256
+`527fbf917c39189a1e3b31d34fa955601680b2d5c8055d2a87b8b9588dec7bb9`로 검증한 뒤 regular binary만 읽는다.
+호스트 도구를 설치하지 않고 job 안에서 Python3·OpenSSL과 Actions의 Node 실행 경로를 준비한다.
+
+fixture는 현재 Caddy 정책의 역변환 일치를 확인하고, 일회용 CA/leaf와 fixture 주소만 사용한다.
+인증서를 시스템 trust에 설치하거나 TLS 검증을 끄지 않는다. Node는 실제 GET/HEAD·바이트/no-store,
+반복 익명 거부·서명 변조/만료·금지 경로·upstream failure 및 접근/오류 로그 정제를 검사한다.
+upstream failure에는 소유한 non-listening loopback socket을 사용해 다른 프로세스로 연결되지 않게 한다.
+
+S3ArtifactStore의 `signedDownloadURL` 구현과 S3SignedDownloadIntegrationTests 파일은 함께 있어야 한다.
+기능 도입 전 revision은 HTTPS protocol fixture와 전체 기존 테스트의 근거만 남기며 signed consumer 통과로 표시하지 않는다.
+기능이 있는 revision에서는 CA·public HTTPS/internal HTTP endpoint와 필수 flag를 테스트 프로세스에 전달한다.
+전체 suite 이후 `--skip-build --filter S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS`를
+별도 실행해 정확한 XCTest1건·실패0·skip0을 요구한다. 0건·다른 클래스·중복 결과는 실패다.
+전체 suite에 포함된 실행과 이 focused 실행은 별도 invocation으로 기록한다.
+
+fixture는 전용 CI 서비스의 알려진 테스트 설정만 허용하고 실제 DB/S3 환경에서는 실행하지 않는다.
+Caddy에는 fixture 설정만, Swift에는 CI 테스트 서비스 설정만 전달한다. 각 child와 다운로드·인증서·로그는
+실행별 private 디렉터리에 두고 실패·취소에도 중지·회수한다. 삭제 실패는 job 실패이며,
+운영 DNS/ACME·배포·private SwiftPM 검증은 별도다.
+
+중단 잔여는 run/attempt가 들어간 디렉터리 이름과 owner.json을 대조한다. 이전 run 완료와 server job의
+Stop containers 성공을 API로 확인한 뒤 로그 크기·SHA256을 step summary에 기록하고 회수한다.
+진행 중인 실행은 보존하며, 소유권 불명·컨테이너 정리 미확인은 진단이 필요한 job 실패다.
+Swift 출력은 실행 중 계속 전달해 강제 종료 전의 실패 근거를 CI 로그에 남긴다.
+
+서명 테스트는 `SIGNED_URL_CA_FILE`을 자신의 명시적 TLS trustRoots에 사용한다.
+고정 NIOSSL2.37.1의 [Linux 기본 CA 검색](https://github.com/apple/swift-nio-ssl/blob/407d82d5b6cc00e1c3fb83a81b1539b70c788c5e/Sources/NIOSSL/LinuxCABundle.swift)은
+시스템 bundle 경로를 사용하므로 환경 변수로 기본 client의 신뢰 설정을 바꾼다고 가정하지 않는다.
+시스템 trust와 실제 앱의 운영 S3_DOWNLOAD_ENDPOINT 설정은 이 fixture가 변경하지 않는다.
+
+기존 전체 suite는 원래 CI bucket swiftregistry-artifacts를 사용하고, 서명 fixture는
+signed-download-fixture를 사용해 객체 목록·GC·상태 검사의 데이터 간섭을 피한다.

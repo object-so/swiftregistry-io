@@ -47,6 +47,9 @@ jobs:
           filters: |
             server:
               - 'server/**'
+              - 'scripts/server-signed-tls.py'
+              - 'scripts/test-private-artifact-edge.mjs'
+              - 'infra/caddy/Caddyfile'
               - 'infra/docker/server.Dockerfile'
               # 루트 .dockerignore는 두 Dockerfile의 빌드 컨텍스트(COPY server/... 대상)에
               # 영향을 준다 — 이것만 바뀐 PR도 docker-build 검증을 받아야 한다(Codex 지적, PR #272).
@@ -169,6 +172,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     container:
       image: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
       options: --cpus=4 --memory=6g
@@ -224,11 +228,55 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Expose bundled Node for the HTTPS fixture
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+            const temporary = fs.realpathSync(process.env.RUNNER_TEMP);
+            for (const name of fs.readdirSync(temporary)) {
+              const match = /^sr-signed-tls-([1-9][0-9]*)-([1-9][0-9]*)-[A-Za-z0-9_-]+$/.exec(name);
+              if (!match) continue;
+              const directory = path.join(temporary, name), item = fs.lstatSync(directory);
+              if (!item.isDirectory() || item.isSymbolicLink()) continue;
+              const [, run, attempt] = match, marker = path.join(directory, 'owner.json');
+              if (fs.existsSync(marker)) {
+                const info = fs.lstatSync(marker);
+                if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) throw new Error('Invalid fixture ownership marker');
+                const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
+                if (owner.repository !== process.env.GITHUB_REPOSITORY) continue;
+                if (owner.run !== run || owner.attempt !== attempt || owner.job !== 'server') throw new Error('Fixture ownership mismatch');
+              } else if (fs.readdirSync(directory).length) throw new Error('Unowned fixture directory requires diagnosis');
+              if (run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT) throw new Error('Current attempt fixture already exists');
+              const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+              if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Fixture run ownership mismatch');
+              if (data.status !== 'completed') continue;
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+                {...context.repo, run_id: Number(run), attempt_number: Number(attempt), per_page: 100});
+              if (!jobs.some(job => job.name === 'server' && job.status === 'completed' &&
+                  job.steps?.some(step => step.name === 'Stop containers' && step.conclusion === 'success'))) {
+                throw new Error('Completed fixture needs container-cleanup diagnosis');
+              }
+              const logs = [];
+              for (const file of ['full-tests.log', 'signed-test.log', 'caddy.log']) {
+                const location = path.join(directory, file);
+                if (!fs.existsSync(location)) continue;
+                const stat = fs.lstatSync(location);
+                if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Invalid fixture evidence file');
+                logs.push({file, bytes: stat.size, sha256: stat.size <= 64000000 ?
+                  crypto.createHash('sha256').update(fs.readFileSync(location)).digest('hex') : null});
+              }
+              await core.summary.addCodeBlock(JSON.stringify({reclaimed_fixture: name, run, attempt, logs}), 'json').write();
+              fs.rmSync(directory, {recursive: true, force: true});
+              if (fs.existsSync(directory)) throw new Error('Completed fixture directory remains');
+            }
+            core.exportVariable('CI_NODE_BINARY', process.execPath);
       - name: MinIO 준비 대기와 버킷 생성
         # MinIO는 서비스 컨테이너로 뜬다(위 services.minio). 여기서는 준비를 기다리고 테스트용 버킷을
         # 만든다. mc 바이너리도 상류에서 내려가 받을 수 없으므로 curl의 SigV4 서명으로 버킷을 만든다.
         run: |
-          apt-get update -qq && apt-get install -y -qq curl
+          apt-get update -qq && apt-get install -y -qq curl openssl python3
           i=0
           until curl -sf "$S3_ENDPOINT/minio/health/live" >/dev/null 2>&1; do
             i=$((i+1)); [ "$i" -gt 60 ] && { echo "MinIO 준비 대기 시간 초과"; exit 1; }
@@ -309,7 +357,7 @@ jobs:
         run: |
           if [ -f server/Package.swift ]; then
             swift build --package-path server --build-tests
-            swift test --package-path server
+            python3 scripts/server-signed-tls.py
           else
             echo "::error::server/Package.swift 없음"
             exit 1
