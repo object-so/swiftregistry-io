@@ -31,6 +31,8 @@ BACKUP_ENV_FILE="${BACKUP_ENV_FILE:-${HOME:?HOME 이 없다}/.config/swiftregist
 LIMIT="${DRILL_CHECKSUM_LIMIT:-200}"
 # 숫자가 아니거나 음수면 내용 대조가 통째로 건너뛰어져, 손상된 백업이 «통과»로 보고된다.
 case "$LIMIT" in '' | *[!0-9]*) printf 'ERROR DRILL_CHECKSUM_LIMIT 는 0 이상의 정수여야 한다(0 은 전부): %s\n' "$LIMIT" >&2; exit 1 ;; esac
+MEMORY_STORAGE="${DRILL_MEMORY_STORAGE:-0}"
+case "$MEMORY_STORAGE" in 0 | 1) ;; *) die "DRILL_MEMORY_STORAGE 는 0 또는 1이어야 한다" ;; esac
 dump_key="${1:-}"
 
 [ -f "$BACKUP_ENV_FILE" ] || die "백업 설정 파일이 없다: $BACKUP_ENV_FILE"
@@ -57,6 +59,14 @@ minio_image="${DRILL_MINIO_IMAGE:-$(stack_image minio)}"
 mc_image="${BACKUP_MC_IMAGE:-$(stack_image minio-init)}"
 [ -n "$pg_image" ] && [ -n "$minio_image" ] && [ -n "$mc_image" ] \
 	|| die "스택에서 postgres·minio·mc 이미지를 찾지 못했다(DRILL_PG_IMAGE·DRILL_MINIO_IMAGE·BACKUP_MC_IMAGE 로 지정할 것)"
+pg_storage="" ; minio_storage=""
+if [ "$MEMORY_STORAGE" = 1 ]; then
+	pgdata="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$pg_image" | sed -n 's/^PGDATA=//p')" \
+		|| die "RAM 복구용 PostgreSQL 이미지 설정을 확인할 수 없다"
+	[ "$pgdata" = /var/lib/postgresql/data ] || die "RAM 모드는 PGDATA=/var/lib/postgresql/data 이미지만 지원한다"
+	pg_storage="--tmpfs=/var/lib/postgresql/data:rw,nosuid,noexec,size=512m"
+	minio_storage="--tmpfs=/data:rw,nosuid,noexec,size=512m"
+fi
 _sha() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }
 
 umask 077
@@ -108,12 +118,12 @@ printf 'MINIO_ROOT_USER=%s\nMINIO_ROOT_PASSWORD=%s\nTMP_KEY=%s\nTMP_SECRET=%s\n'
 	"$tmp_key" "$tmp_secret" "$tmp_key" "$tmp_secret" > "$work/drill.env"
 chmod 0600 "$work/drill.env"
 net="$(docker network create --label "io.swiftregistry.restore-run=$id" "$id")" || die "임시 네트워크를 만들 수 없다"
-c_pg="$(docker run -d --name "$id-pg" --label "io.swiftregistry.restore-run=$id" --cpus 1 --memory 1g \
-	--network "$id" --network-alias pg -e POSTGRES_HOST_AUTH_METHOD=trust "$pg_image")" || die "임시 postgres 를 띄울 수 없다"
-c_minio="$(docker run -d --name "$id-minio" --label "io.swiftregistry.restore-run=$id" --cpus 1 --memory 1g \
-	--network "$id" --network-alias store --env-file "$work/drill.env" "$minio_image" server /data)" \
+c_pg="$(docker run -d --log-driver none --name "$id-pg" --label "io.swiftregistry.restore-run=$id" --cpus 1 --memory 1g \
+	${pg_storage:+"$pg_storage"} --network "$id" --network-alias pg -e POSTGRES_HOST_AUTH_METHOD=trust "$pg_image")" || die "임시 postgres 를 띄울 수 없다"
+c_minio="$(docker run -d --log-driver none --name "$id-minio" --label "io.swiftregistry.restore-run=$id" --cpus 1 --memory 1g \
+	${minio_storage:+"$minio_storage"} --network "$id" --network-alias store --env-file "$work/drill.env" "$minio_image" server /data)" \
 	|| die "임시 minio 를 띄울 수 없다"
-c_mc="$(docker run -d --name "$id-mc" --label "io.swiftregistry.restore-run=$id" --cpus 0.5 --memory 512m \
+c_mc="$(docker run -d --log-driver none --name "$id-mc" --label "io.swiftregistry.restore-run=$id" --cpus 0.5 --memory 512m \
 	--user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
 	--tmpfs /tmp:rw,nosuid,noexec,size=64m --network "$id" --entrypoint /bin/sh \
 	-e MC_CONFIG_DIR=/tmp/mc --env-file "$work/drill.env" \

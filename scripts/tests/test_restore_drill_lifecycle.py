@@ -20,6 +20,7 @@ def finish(code=0, output=''):
  p.write_text(json.dumps(s)); print(output,end=''); sys.exit(code)
 mode=set(os.environ.get('FAILURE','').split('+')); nonempty=os.environ.get('NONEMPTY')=='1'
 keys={'acme/tool/1.0.0/source-archive.zip':b'archive-one', 'tests/target/2.0.0/source-archive.zip':b'archive-two'}
+if a[:2]==['image','inspect']: finish(output='PGDATA=/unsupported\n' if os.environ.get('BAD_PGDATA')=='1' else 'PGDATA=/var/lib/postgresql/data\n')
 if a[:2]==['network','create']: s['networks'].append('owned-network'); finish(output='owned-network\n')
 if a[:2]==['network','rm']:
  if 'network' in mode: finish(1)
@@ -72,7 +73,7 @@ finish()
 
 class RestoreDrillLifecycleTests(unittest.TestCase):
     @contextlib.contextmanager
-    def fixture(self, failure='', nonempty=False):
+    def fixture(self, failure='', nonempty=False, memory_storage='0', bad_pgdata=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'scratch').mkdir()
@@ -87,7 +88,8 @@ class RestoreDrillLifecycleTests(unittest.TestCase):
             env = dict(os.environ, PATH=str(root) + os.pathsep + str(Path(sys.executable).parent) + os.pathsep + os.defpath,
                        FIXTURE_STATE=str(root), TMPDIR=str(root / 'scratch'), BACKUP_ENV_FILE=str(config),
                        DRILL_PG_IMAGE='fixture-pg', DRILL_MINIO_IMAGE='fixture-minio', BACKUP_MC_IMAGE='fixture-mc',
-                       FAILURE=failure, NONEMPTY='1' if nonempty else '0')
+                       FAILURE=failure, NONEMPTY='1' if nonempty else '0', DRILL_MEMORY_STORAGE=memory_storage,
+                       BAD_PGDATA='1' if bad_pgdata else '0')
             yield root, state, env
 
     def execute(self, env):
@@ -140,6 +142,31 @@ class RestoreDrillLifecycleTests(unittest.TestCase):
                     self.assertEqual(json.loads(state.read_text())['containers'], ['foreign-container'])
                 else:
                     self.assertIn('정리 실패', result.stderr)
+
+    def test_explicit_ram_storage_uses_bounded_mounts_and_checks_complete_artifacts(self):
+        with self.fixture(nonempty=True, memory_storage='1') as (_, state, env):
+            result = self.execute(env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('내용 대조 2 개 중 불일치 0', result.stdout)
+            starts = [c for c in json.loads(state.read_text())['calls'] if c[0] == 'run']
+            pg = next(c for c in starts if 'fixture-pg' in c)
+            store = next(c for c in starts if 'fixture-minio' in c)
+            self.assertIn('--tmpfs=/var/lib/postgresql/data:rw,nosuid,noexec,size=512m', pg)
+            self.assertIn('--tmpfs=/data:rw,nosuid,noexec,size=512m', store)
+            self.assertTrue(all(c[c.index('--log-driver') + 1] == 'none' for c in starts))
+
+    def test_invalid_storage_mode_stops_before_docker(self):
+        with self.fixture(memory_storage='true') as (_, state, env):
+            result = self.execute(env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(json.loads(state.read_text())['calls'], [])
+
+    def test_ram_storage_rejects_an_incompatible_pgdata_before_creation(self):
+        with self.fixture(memory_storage='1', bad_pgdata=True) as (_, state, env):
+            result = self.execute(env)
+            self.assertNotEqual(result.returncode, 0)
+            calls = json.loads(state.read_text())['calls']
+            self.assertFalse(any(c[0] == 'run' or c[:2] == ['network', 'create'] for c in calls))
 
     def test_term_reclaims_resources_and_returns_signal_failure(self):
         with self.fixture('signal') as (root, state, env):
