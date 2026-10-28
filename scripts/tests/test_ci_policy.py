@@ -36,7 +36,14 @@ def policy_errors(workflow):
     if not jobs:
         errors.append("no jobs")
     for name, job in jobs.items():
-        if job.get("runs-on") not in POOLS:
+        runner = job.get("runs-on")
+        matrix = job.get("strategy", {}).get("matrix", {})
+        pinned_x64_matrix = (
+            runner == POOLS[0] + ["${{ matrix.runner }}"]
+            and matrix.get("runner") == ["sachiel", "tabris"]
+            and set(matrix) == {"runner"}
+        )
+        if runner not in POOLS and not pinned_x64_matrix:
             errors.append(f"{name}: runner outside approved pools")
         timeout = str(job.get("timeout-minutes", ""))
         if not timeout.isdigit() or not 1 <= int(timeout) <= 180:
@@ -168,6 +175,16 @@ class CIPolicyTests(unittest.TestCase):
 
     def test_approved_pool_is_accepted(self):
         self.assertEqual(policy_errors(self.fixture()), [])
+
+    def test_x64_matrix_only_accepts_the_two_approved_hosts(self):
+        workflow = self.fixture()
+        job = workflow["jobs"]["check"]
+        job["runs-on"] = POOLS[0] + ["${{ matrix.runner }}"]
+        job["strategy"] = {"matrix": {"runner": ["sachiel", "tabris"]}}
+        self.assertEqual(policy_errors(workflow), [])
+        for matrix in [{"runner": ["macmini"]}, {"runner": ["sachiel", "tabris"], "include": [{"runner": "macmini"}]}]:
+            job["strategy"]["matrix"] = matrix
+            self.assertIn("check: runner outside approved pools", policy_errors(workflow))
 
     def test_forbidden_runners_are_rejected(self):
         for runner in ["ubuntu-latest", "${{ matrix.runner }}", ["self-hosted", "macOS", "macmini"], ["self-hosted"]]:

@@ -37,3 +37,23 @@ run/attempt 상태를 대조하는 기존 회수 단계가 처리합니다. Dock
 2026-10-28 확인 시 GHCR 컨테이너 이미지 저장·전송은 무료입니다. 게시 전에 현재 정책을 재확인하고
 유료 기능을 켜지 않습니다. [공식 비용 정책](https://docs.github.com/en/billing/concepts/product-billing/github-packages),
 [workflow 인증·저장소 연결](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)을 따릅니다.
+
+## 게시 Python runtime
+
+setup-python의 OS별 Python3.12.16 배포가 tabris에서 CPU ISA 오류로 실행되지 않은 실제 실패를 보존합니다.
+호스트의 설치 상태를 가정하거나 공용 tool cache를 덮어쓰지 않습니다. 공식
+[python-build-standalone release20261026](https://github.com/astral-sh/python-build-standalone/releases/tag/20261026)의
+`cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only.tar.gz`를
+67,921,566bytes 및 SHA-256 `6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de`로 고정합니다.
+[v2/v3/v4와 구분되는 GNU x86_64 target](https://gregoryszorc.com/docs/python-build-standalone/main/running.html)을 선택하되,
+호환성을 이름만으로 추정하지 않고 실제 실행으로 확인합니다.
+
+`publisher-python`은 packages 쓰기 권한 없이 sachiel·tabris 각각에서 private 실행 디렉터리에만 추출하고
+Python exact version·격리 모드·SSL/registry TLS를 검사합니다. 출력 경로가 없으면 실패하므로 SDK step skip을
+runtime 검증으로 세지 않습니다. 외부 fork와 잘못된 게시 ref에는 이 X64 probe도 배정하지 않습니다.
+실제 게시 job은 두 probe와 main metadata preflight가 성공한 뒤 같은 SDK를 새로 검증해 사용합니다.
+producer의 Go build context에는 고정 recipe·patch·회귀 파일만 복사하므로 이 SDK나 인증 파일을 넣지 않습니다.
+
+다운로드 크기·checksum 확인 전에는 추출/실행하지 않습니다. 같은 디렉터리의 파일을 덮어쓰지 않고,
+기존 producer 경로의 성공·실패·취소 회수가 SDK도 제거합니다. 전역 PATH·호스트 Python·공용 SDK는 변경하지 않습니다.
+이 검증은 실제 패키지 게시 권한·private visibility·digest 증거를 대신하지 않습니다.
