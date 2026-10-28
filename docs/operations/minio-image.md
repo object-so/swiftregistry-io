@@ -58,6 +58,24 @@ producer의 Go build context에는 고정 recipe·patch·회귀 파일만 복사
 기존 producer 경로의 성공·실패·취소 회수가 SDK도 제거합니다. 전역 PATH·호스트 Python·공용 SDK는 변경하지 않습니다.
 이 검증은 실제 패키지 게시 권한·private visibility·digest 증거를 대신하지 않습니다.
 
+## non-root producer 후보
+
+현재 소비자 digest7142는 이 후보를 채택하지 않았으며 non-root 완료로 세지 않는다.
+새 recipe는 UID/GID10001의 계정과 home을 만들고 `/data`를 해당 계정 소유·0700으로 준비한다.
+Go 원본·패치·의존성·컴파일 조건은 유지한다. producer SHA와 recipe checksum은 후보 commit을
+확정한 뒤 함께 고정하며 기존 published tag를 덮어쓰지 않는다.
+
+native 검증은 먼저 별도 인증서나 명령 override 없이 이미지의 기본 HTTP 기동을 확인한다.
+이후 TLS fixture에서는 인증서를 `/certs`에 read-only로 전달하고 `--certs-dir /certs`를 명시한다.
+private key는10001 소유·0600을 유지하고 public CA만0644로 둔다. 이미지의 기본 User뿐 아니라
+실제 PID1의 real/effective/saved/filesystem UID가 모두10001인지 확인하고 기존 signed TLS·SCA를 실행한다.
+기본 기동의 readiness 대기는30초 상한이며 실제 회귀 요청을 재시도하거나 job 상한을 늘리지 않는다.
+
+기존 root 소유 운영 볼륨의 권한은 이 producer 작업에서 자동 변경하지 않는다. 새 digest 채택 전에는
+볼륨의 실제 소유·대상·백업을 확인하고 writer quiescence와 MinIO 중지를 거친 별도 전환이 필요하다.
+소유 전환 뒤 객체 수·체크섬·참조와 새 UID의 읽기/쓰기, smoke 및 이전 이미지 rollback을 검증한다.
+운영 데이터·TLS 키·백업은 임시 리소스가 아니며 검증 전에는 소비자 pin이나 배포 완료를 선언하지 않는다.
+
 ## 소비자 pull 인증
 
 서버 이미지는 `ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27`이다.
