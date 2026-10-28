@@ -323,12 +323,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 소스 아카이브 다운로드 (§4.4, 프록시 스트리밍 + Range) */
+        /**
+         * 소스 아카이브 다운로드 (§4.4)
+         * @description production의 비공개 패키지는 인가 후 최대 60초의 HTTPS 서명 URL로 303을 반환한다. 공개 패키지와 비production 환경은 프록시 스트리밍(200/206)을 사용한다. 비공개 303 및 다운로드 바이트 응답은 private, no-store이다.
+         */
         get: {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description 단일 바이트 구간(RFC 7233). 다중·malformed는 무시(200), 불만족은 416. */
+                    /** @description 단일 바이트 구간(RFC 7233). 다중·malformed는 무시, 불만족은 416. production 비공개는 만족 가능한 구간도 303으로 전달하며 다운로드 호스트가 Range를 처리한다. */
                     Range?: string;
                 };
                 path: {
@@ -377,6 +380,22 @@ export interface paths {
                     content: {
                         "application/zip": string;
                     };
+                };
+                /** @description production 비공개 아카이브의 인가된 HTTPS 서명 다운로드 URL. 본문 없음. */
+                303: {
+                    headers: {
+                        /** @description 최대 60초 유효한 HTTPS capability URL. 로그하거나 캐시하지 않는다. */
+                        Location: string;
+                        "Cache-Control": "private, no-store";
+                        "Content-Version": components["headers"]["ContentVersion"];
+                        Vary: components["headers"]["VaryAuthorization"];
+                        /** @description 서명된 릴리스에만 제공. */
+                        "X-Swift-Package-Signature-Format"?: "cms-1.0.0";
+                        /** @description 전체 아카이브의 CMS 분리 서명(base64). */
+                        "X-Swift-Package-Signature"?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];

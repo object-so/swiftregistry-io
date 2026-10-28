@@ -40,7 +40,8 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             version: "1.0.0", isYanked: false, createdAt: Date(timeIntervalSince1970: 1_700_000_000),
             sourceArchive: ArtifactDigest(sha256Hex: String(repeating: "a", count: 64), byteSize: 3),
             sourceArchiveStorageKey: "acme/secret/1.0.0/source-archive.zip",
-            manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9")]
+            manifests: [.init(swiftToolsVersion: nil, filename: "Package.swift", content: "// swift-tools-version:5.9")],
+            signing: .init(signatureBase64Encoded: "Zml4dHVyZQ==", signatureFormat: "cms-1.0.0")
         )
         return InMemoryPackageQuery(packages: [
             .init(scope: "demo", name: "public-pkg", canonicalURL: "github.com/demo/public-pkg",
@@ -51,10 +52,10 @@ final class ReadDenyAuditRouteTests: XCTestCase {
         ])
     }
 
-    private func withReadApp(tokenToOrg: [String: UUID] = [:], failingAudit: Bool = false, configureAudit: Bool = true, actorLabel: String? = ReadDenyAuditRouteTests.tokenLabel,
+    private func withReadApp(environment: Environment = .testing, tokenToOrg: [String: UUID] = [:], failingAudit: Bool = false, configureAudit: Bool = true, actorLabel: String? = ReadDenyAuditRouteTests.tokenLabel,
                              _ body: (Application, CapturingAuditLog) async throws -> Void) async throws {
         let audit = CapturingAuditLog()
-        let app = try await Application.make(.testing)
+        let app = try await Application.make(environment)
         do {
             RegistryRouting.installProblemRenderer(app)
             app.packageQueryFactory = { _ in Self.query }
@@ -266,6 +267,154 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             }
             let rec = await audit.first(action: "package.read.denied")
             XCTAssertEqual(rec?.subject, "acme.secret@1.0.0")
+        }
+    }
+
+    actor SignedArchiveStore: ArtifactStore {
+        private(set) var opens = 0
+        private(set) var signs = 0
+        private(set) var expectedBytes: Int64?
+        private(set) var expiry: TimeInterval?
+        let downloadURL: String
+        let failure: ArtifactStoreError?
+        init(downloadURL: String = "https://storage.example/fixture.zip?signature=fixture", failure: ArtifactStoreError? = nil) {
+            self.downloadURL = downloadURL
+            self.failure = failure
+        }
+        func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
+            opens += 1
+            return ArtifactObject(stream: ArtifactByteStream(buffers: [ByteBuffer(bytes: [1, 2, 3])]), byteCount: 3)
+        }
+        func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {}
+        func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
+            signs += 1
+            expectedBytes = expectedByteCount
+            expiry = expiresIn
+            if let failure { throw failure }
+            return URL(string: downloadURL)!
+        }
+    }
+
+    func testProductionPrivateArchiveUsesSignedURLWithoutStreaming() async throws {
+        let store = SignedArchiveStore()
+        try await withReadApp(environment: .production, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
+            app.artifactStoreFactory = { _ in store }
+            try await app.test(.GET, "acme/secret/1.0.0.zip", headers: bearerHeaders("member-tok")) { res async in
+                XCTAssertEqual(res.status, .seeOther)
+                XCTAssertEqual(res.headers.first(name: .location), "https://storage.example/fixture.zip?signature=fixture")
+                XCTAssertTrue(res.headers.first(name: .cacheControl)?.contains("no-store") ?? false)
+                XCTAssertEqual(res.headers.first(name: "X-Swift-Package-Signature-Format"), "cms-1.0.0")
+                XCTAssertEqual(res.headers.first(name: "X-Swift-Package-Signature"), "Zml4dHVyZQ==")
+            }
+        }
+        let opens = await store.opens
+        let signs = await store.signs
+        XCTAssertEqual(opens, 0)
+        XCTAssertEqual(signs, 1)
+        let expectedBytes = await store.expectedBytes
+        let expiry = await store.expiry
+        XCTAssertEqual(expectedBytes, 3)
+        XCTAssertEqual(expiry, 60)
+    }
+
+    func testProductionPrivateArchiveValidatesRangeBeforeSigning() async throws {
+        let store = SignedArchiveStore()
+        try await withReadApp(environment: .production, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
+            app.artifactStoreFactory = { _ in store }
+            for (range, status) in [("bytes=0-1", HTTPResponseStatus.seeOther), ("bytes=3-", .rangeNotSatisfiable)] {
+                var headers = bearerHeaders("member-tok")
+                headers.replaceOrAdd(name: .range, value: range)
+                try await app.test(.GET, "acme/secret/1.0.0.zip", headers: headers) { res async in
+                    XCTAssertEqual(res.status, status)
+                    if status == .rangeNotSatisfiable { XCTAssertNil(res.headers.first(name: .location)) }
+                }
+            }
+        }
+        let signs = await store.signs
+        let opens = await store.opens
+        XCTAssertEqual(signs, 1)
+        XCTAssertEqual(opens, 0)
+    }
+
+    func testYankedProductionPrivateArchiveNeverSigns() async throws {
+        let store = SignedArchiveStore()
+        let query = InMemoryPackageQuery(packages: [
+            .init(scope: "acme", name: "secret", canonicalURL: "github.com/acme/secret", releases: [
+                .init(version: "1.0.0", isYanked: true, createdAt: Date(),
+                      sourceArchive: ArtifactDigest(sha256Hex: String(repeating: "a", count: 64), byteSize: 3),
+                      sourceArchiveStorageKey: "fixture.zip", manifests: []),
+            ], visibility: .private, ownerOrganizationID: Self.ownerOrg),
+        ])
+        try await withReadApp(environment: .production, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
+            app.packageQueryFactory = { _ in query }
+            app.artifactStoreFactory = { _ in store }
+            try await app.test(.GET, "acme/secret/1.0.0.zip", headers: bearerHeaders("member-tok")) { res async in
+                XCTAssertEqual(res.status, .gone)
+                XCTAssertNil(res.headers.first(name: .location))
+            }
+        }
+        let signs = await store.signs
+        let opens = await store.opens
+        XCTAssertEqual(signs, 0)
+        XCTAssertEqual(opens, 0)
+    }
+
+    func testProductionSignedURLFailureDoesNotFallBackToStreaming() async throws {
+        let cases: [(String, ArtifactStoreError?, HTTPResponseStatus)] = [
+            ("http://storage.example/fixture.zip", nil, .internalServerError),
+            ("https://user:password@storage.example/fixture.zip", nil, .internalServerError),
+            ("https://storage.example/fixture.zip#fragment", nil, .internalServerError),
+            ("https://storage.example/fixture.zip", .storageUnavailable, .internalServerError),
+            ("https://storage.example/fixture.zip", .objectNotFound, .notFound),
+        ]
+        for (url, failure, expected) in cases {
+            let store = SignedArchiveStore(downloadURL: url, failure: failure)
+            try await withReadApp(environment: .production, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
+                app.artifactStoreFactory = { _ in store }
+                try await app.test(.GET, "acme/secret/1.0.0.zip", headers: bearerHeaders("member-tok")) { res async in
+                    XCTAssertEqual(res.status, expected)
+                    XCTAssertNil(res.headers.first(name: .location))
+                }
+            }
+            let opens = await store.opens
+            XCTAssertEqual(opens, 0)
+        }
+    }
+
+    func testPublicProductionAndPrivateDevelopmentKeepStreaming() async throws {
+        for (environment, path, token) in [(Environment.production, "demo/public-pkg/1.0.0.zip", ""), (.testing, "acme/secret/1.0.0.zip", "member-tok")] {
+            let store = SignedArchiveStore()
+            try await withReadApp(environment: environment, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
+                app.artifactStoreFactory = { _ in store }
+                let headers: HTTPHeaders = token.isEmpty ? [:] : bearerHeaders(token)
+                try await app.test(.GET, path, headers: headers) { res async in
+                    XCTAssertEqual(res.status, .ok)
+                    XCTAssertEqual(Array(res.body.readableBytesView), [1, 2, 3])
+                    XCTAssertNil(res.headers.first(name: .location))
+                }
+            }
+            let opens = await store.opens
+            let signs = await store.signs
+            XCTAssertEqual(opens, 1)
+            XCTAssertEqual(signs, 0)
+        }
+    }
+
+    func testUnauthorizedProductionArchiveNeverSigns() async throws {
+        for token in ["", "invalid", "other-tok"] {
+            let store = SignedArchiveStore()
+            try await withReadApp(environment: .production, tokenToOrg: ["other-tok": Self.otherOrg]) { app, _ in
+                app.artifactStoreFactory = { _ in store }
+                let headers: HTTPHeaders = token.isEmpty ? [:] : bearerHeaders(token)
+                try await app.test(.GET, "acme/secret/1.0.0.zip", headers: headers) { res async in
+                    XCTAssertEqual(res.status, .notFound)
+                    XCTAssertNil(res.headers.first(name: .location))
+                }
+            }
+            let opens = await store.opens
+            let signs = await store.signs
+            XCTAssertEqual(opens, 0)
+            XCTAssertEqual(signs, 0)
         }
     }
 

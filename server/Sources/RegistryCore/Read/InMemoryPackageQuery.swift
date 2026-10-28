@@ -143,7 +143,7 @@ public struct InMemoryPackageQuery: PackageQuery {
         guard let digest = fixture.sourceArchive, let storageKey = fixture.sourceArchiveStorageKey else {
             throw RegistryReadError.artifactNotFound
         }
-        return SourceArchiveDescriptor(storageKey: storageKey, checksum: digest.sha256Hex, byteSize: digest.byteSize, signing: fixture.signing)
+        return SourceArchiveDescriptor(storageKey: storageKey, checksum: digest.sha256Hex, byteSize: digest.byteSize, visibility: package.visibility, signing: fixture.signing)
     }
 
     public func findIdentifiers(url: String, authorization: ReadAuthorization) async throws -> IdentifiersResult {

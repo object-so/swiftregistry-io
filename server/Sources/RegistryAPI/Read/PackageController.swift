@@ -228,6 +228,28 @@ struct PackageController: RouteCollection {
         _ req: Request, store: any ArtifactStore, descriptor: SourceArchiveDescriptor,
         range: ByteRange?, total: Int64, filename: String, status: HTTPResponseStatus
     ) async throws -> Response {
+        if req.application.environment == .production, descriptor.visibility == .private {
+            let url: URL
+            do { url = try await store.signedDownloadURL(storageKey: descriptor.storageKey, expectedByteCount: descriptor.byteSize, expiresIn: 60) }
+            catch ArtifactStoreError.objectNotFound {
+                throw RegistryAbort(.artifactNotFound, instance: req.url.path)
+            } catch {
+                req.logger.error("private archive URL signing failed")
+                throw RegistryAbort(.internalServerError(instance: req.url.path))
+            }
+            guard url.scheme == "https", let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil, url.fragment == nil else {
+                throw RegistryAbort(.internalServerError(instance: req.url.path))
+            }
+            let response = Response(status: .seeOther)
+            response.headers.replaceOrAdd(name: .location, value: url.absoluteString)
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+            if let signing = descriptor.signing {
+                response.headers.replaceOrAdd(name: "X-Swift-Package-Signature-Format", value: signing.signatureFormat)
+                response.headers.replaceOrAdd(name: "X-Swift-Package-Signature", value: signing.signatureBase64Encoded)
+            }
+            return response
+        }
         let object: ArtifactObject
         do {
             object = try await store.open(storageKey: descriptor.storageKey, range: range)

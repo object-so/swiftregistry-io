@@ -119,7 +119,7 @@ public struct FluentPackageQuery: PackageQuery {
             throw RegistryReadError.artifactNotFound
         }
         let signature = try await ReleaseSignatureRecord.query(on: database).filter(\.$release.$id == release.requireID()).first()
-        return SourceArchiveDescriptor(storageKey: archive.storageKey, checksum: archive.checksum, byteSize: Int64(archive.byteSize), signing: signature?.signing)
+        return SourceArchiveDescriptor(storageKey: archive.storageKey, checksum: archive.checksum, byteSize: Int64(archive.byteSize), visibility: package.visibility, signing: signature?.signing)
     }
 
     // MARK: findIdentifiers (reverse lookup)
