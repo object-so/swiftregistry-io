@@ -189,6 +189,11 @@ jobs:
               fs.rmSync(directory,{recursive:true});
               throw error;
             }
+      - name: Provide publication Python
+        if: env.PUBLISH_MINIO_IMAGE == 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.16'
       - name: Require publication implementation
         if: env.PUBLISH_MINIO_IMAGE == 'true'
         env:
