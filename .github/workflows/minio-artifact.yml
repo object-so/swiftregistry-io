@@ -2,11 +2,17 @@ name: Pinned MinIO artifact validation
 
 on:
   pull_request:
-    paths: ['.github/workflows/minio-artifact.yml']
+    paths: ['.github/workflows/minio-artifact.yml', 'scripts/publish-minio-image.py', 'scripts/tests/test_minio_publication.py', 'scripts/tests/test_minio_publisher.py']
   push:
     branches: [main]
-    paths: ['.github/workflows/minio-artifact.yml']
+    paths: ['.github/workflows/minio-artifact.yml', 'scripts/publish-minio-image.py', 'scripts/tests/test_minio_publication.py', 'scripts/tests/test_minio_publisher.py']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the validated image from main
+        type: boolean
+        default: false
+
 
 permissions:
   contents: read
@@ -14,17 +20,18 @@ permissions:
 
 jobs:
   minio-artifact:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: &minio-runners [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 40
-    env:
+    env: &minio-environment
+      PUBLISH_MINIO_IMAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
       # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
       PRODUCER_SHA: 21922a75d78e2cf98027fbd84253a322c4901282
       CONSUMER_SHA: 4fe3c19c397f006df122f584a11930677ebd2965
       NODE_IMAGE: node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
       SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
       TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
-    steps:
+    steps: &minio-steps
       - name: Reclaim labelled resources from completed attempts
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
@@ -35,6 +42,26 @@ jobs:
             const currentOnly = process.env.RECLAIM_CURRENT === 'true';
             const repository = `${context.repo.owner}/${context.repo.repo}`;
             const cache = new Map();
+            const fs = require('node:fs'), path = require('node:path');
+            const temporary = path.resolve(process.env.RUNNER_TEMP);
+            for (const name of fs.readdirSync(temporary)) {
+              const match = /^sr-minio-(?:source-)?([1-9][0-9]*)-([1-9][0-9]*)[.-][A-Za-z0-9]+$/.exec(name);
+              if (!match) continue;
+              const [, run, attempt] = match;
+              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+              if (currentOnly !== isCurrent) continue;
+              let inactive = currentOnly;
+              if (!currentOnly) {
+                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Temporary source ownership mismatch');
+                inactive = data.status === 'completed';
+              }
+              if (inactive) {
+                const directory = path.join(temporary, name);
+                fs.rmSync(directory, {recursive: true, force: true});
+                if (fs.existsSync(directory)) throw new Error('Owned temporary source remains');
+              }
+            }
             const docker = (...args) => execFileSync('docker', args, {encoding: 'utf8'}).trim();
             const inspectResource = (kind, identity) => {
               try { return JSON.parse(docker(kind, 'inspect', identity))[0]; }
@@ -71,7 +98,9 @@ jobs:
                 if (currentOnly !== isCurrent) continue;
                 const prefix = `sr-minio-${run}-${attempt}`;
                 const names = kind === 'image' ? resource.RepoTags ?? [] : [resource.Name.replace(/^\//, '')];
-                if (!names.length || names.some(name => !suffixes.some(suffix => name === prefix + suffix))) continue;
+                const producer = labels[`${owner}.producer`] ?? '';
+                const published = kind === 'image' && /^[a-f0-9]{40}$/.test(producer) ? `ghcr.io/object-so/swiftregistry-io-minio:producer-${producer}` : '';
+                if (!names.length || names.some(name => name !== published && !suffixes.some(suffix => name === prefix + suffix))) continue;
                 const key = `${run}/${attempt}`;
                 if (!currentOnly && !cache.has(key)) {
                   const {data} = await github.rest.actions.getWorkflowRunAttempt({
@@ -81,7 +110,10 @@ jobs:
                 }
                 if (currentOnly || cache.get(key)) {
                   // Engine refuses in-use networks, volumes and images; never force these removals.
-                  await removeResource(kind, identity);
+                  if (kind === 'image') {
+                    for (const reference of names) await removeResource(kind, reference);
+                    if (inspectResource(kind, identity)) throw new Error('Owned image identity remains');
+                  } else await removeResource(kind, identity);
                 }
               }
             }
@@ -99,26 +131,6 @@ jobs:
                 inactive = data.status === 'completed';
               }
               if (inactive) docker('buildx', 'rm', '--force', name);
-            }
-            const fs = require('node:fs'), path = require('node:path');
-            const temporary = path.resolve(process.env.RUNNER_TEMP);
-            for (const name of fs.readdirSync(temporary)) {
-              const match = /^sr-minio-(?:source-)?([1-9][0-9]*)-([1-9][0-9]*)[.-][A-Za-z0-9]+$/.exec(name);
-              if (!match) continue;
-              const [, run, attempt] = match;
-              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
-              if (currentOnly !== isCurrent) continue;
-              let inactive = currentOnly;
-              if (!currentOnly) {
-                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
-                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Temporary source ownership mismatch');
-                inactive = data.status === 'completed';
-              }
-              if (inactive) {
-                const directory = path.join(temporary, name);
-                fs.rmSync(directory, {recursive: true, force: true});
-                if (fs.existsSync(directory)) throw new Error('Owned temporary source remains');
-              }
             }
             if (currentOnly) {
               const prefix = `sr-minio-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
@@ -167,21 +179,34 @@ jobs:
                 if (data.type!=='file'||data.encoding!=='base64') throw new Error('Expected a fixed producer file');
                 fs.writeFileSync(path.join(directory,path.basename(file)),Buffer.from(data.content,'base64'),{flag:'wx'});
               }
+              if (process.env.PUBLISH_MINIO_IMAGE === 'true') {
+                const {data}=await github.rest.repos.getContent({...context.repo,path:'scripts/publish-minio-image.py',ref:context.sha});
+                if (data.type!=='file'||data.encoding!=='base64') throw new Error('Expected trusted main publication helper');
+                fs.writeFileSync(path.join(directory,'publish-minio-image.py'),Buffer.from(data.content,'base64'),{flag:'wx',mode:0o700});
+              }
               core.setOutput('path',directory);
             } catch (error) {
               fs.rmSync(directory,{recursive:true});
               throw error;
             }
+      - name: Require publication implementation
+        if: env.PUBLISH_MINIO_IMAGE == 'true'
+        env:
+          PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+        run: |
+          python3 --version
+          test -s "$PRODUCER_SOURCE/publish-minio-image.py"
       - name: Build, TLS protocol regression and vulnerability inventory
         env:
           PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+          MINIO_PUBLISH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
           : "${RUNNER_TEMP:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" "${PRODUCER_SOURCE:?}"
           prefix="sr-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          labels=(--label "io.swiftregistry.minio-ci=$GITHUB_REPOSITORY" --label "io.swiftregistry.minio-ci.run=$GITHUB_RUN_ID" --label "io.swiftregistry.minio-ci.attempt=$GITHUB_RUN_ATTEMPT")
+          labels=(--label "io.swiftregistry.minio-ci.producer=$PRODUCER_SHA" --label "io.swiftregistry.minio-ci=$GITHUB_REPOSITORY" --label "io.swiftregistry.minio-ci.run=$GITHUB_RUN_ID" --label "io.swiftregistry.minio-ci.attempt=$GITHUB_RUN_ATTEMPT")
           context=$(mktemp -d "$RUNNER_TEMP/${prefix}.XXXXXX")
           conflict() { rmdir "$context"; exit 1; }
           # Never take ownership of pre-existing resources on a shared runner.
@@ -339,6 +364,9 @@ jobs:
             for(const r of j.Results)assert.equal((r.Vulnerabilities??[]).length,0);
             console.log("MinIO artifact: OS25/Go252 HIGH+CRITICAL0");
           '
+          if [ "$PUBLISH_MINIO_IMAGE" = true ]; then
+            python3 "$PRODUCER_SOURCE/publish-minio-image.py" "$prefix:candidate"
+          fi
           printf 'Verified producer: %s\n' "$PRODUCER_SHA"
           docker image inspect "$prefix:candidate" --format '{{.Id}}'
       - name: Remove the owned producer source directory
@@ -366,6 +394,26 @@ jobs:
             const currentOnly = process.env.RECLAIM_CURRENT === 'true';
             const repository = `${context.repo.owner}/${context.repo.repo}`;
             const cache = new Map();
+            const fs = require('node:fs'), path = require('node:path');
+            const temporary = path.resolve(process.env.RUNNER_TEMP);
+            for (const name of fs.readdirSync(temporary)) {
+              const match = /^sr-minio-(?:source-)?([1-9][0-9]*)-([1-9][0-9]*)[.-][A-Za-z0-9]+$/.exec(name);
+              if (!match) continue;
+              const [, run, attempt] = match;
+              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+              if (currentOnly !== isCurrent) continue;
+              let inactive = currentOnly;
+              if (!currentOnly) {
+                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Temporary source ownership mismatch');
+                inactive = data.status === 'completed';
+              }
+              if (inactive) {
+                const directory = path.join(temporary, name);
+                fs.rmSync(directory, {recursive: true, force: true});
+                if (fs.existsSync(directory)) throw new Error('Owned temporary source remains');
+              }
+            }
             const docker = (...args) => execFileSync('docker', args, {encoding: 'utf8'}).trim();
             const inspectResource = (kind, identity) => {
               try { return JSON.parse(docker(kind, 'inspect', identity))[0]; }
@@ -402,7 +450,9 @@ jobs:
                 if (currentOnly !== isCurrent) continue;
                 const prefix = `sr-minio-${run}-${attempt}`;
                 const names = kind === 'image' ? resource.RepoTags ?? [] : [resource.Name.replace(/^\//, '')];
-                if (!names.length || names.some(name => !suffixes.some(suffix => name === prefix + suffix))) continue;
+                const producer = labels[`${owner}.producer`] ?? '';
+                const published = kind === 'image' && /^[a-f0-9]{40}$/.test(producer) ? `ghcr.io/object-so/swiftregistry-io-minio:producer-${producer}` : '';
+                if (!names.length || names.some(name => name !== published && !suffixes.some(suffix => name === prefix + suffix))) continue;
                 const key = `${run}/${attempt}`;
                 if (!currentOnly && !cache.has(key)) {
                   const {data} = await github.rest.actions.getWorkflowRunAttempt({
@@ -412,7 +462,10 @@ jobs:
                 }
                 if (currentOnly || cache.get(key)) {
                   // Engine refuses in-use networks, volumes and images; never force these removals.
-                  await removeResource(kind, identity);
+                  if (kind === 'image') {
+                    for (const reference of names) await removeResource(kind, reference);
+                    if (inspectResource(kind, identity)) throw new Error('Owned image identity remains');
+                  } else await removeResource(kind, identity);
                 }
               }
             }
@@ -430,26 +483,6 @@ jobs:
                 inactive = data.status === 'completed';
               }
               if (inactive) docker('buildx', 'rm', '--force', name);
-            }
-            const fs = require('node:fs'), path = require('node:path');
-            const temporary = path.resolve(process.env.RUNNER_TEMP);
-            for (const name of fs.readdirSync(temporary)) {
-              const match = /^sr-minio-(?:source-)?([1-9][0-9]*)-([1-9][0-9]*)[.-][A-Za-z0-9]+$/.exec(name);
-              if (!match) continue;
-              const [, run, attempt] = match;
-              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
-              if (currentOnly !== isCurrent) continue;
-              let inactive = currentOnly;
-              if (!currentOnly) {
-                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
-                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Temporary source ownership mismatch');
-                inactive = data.status === 'completed';
-              }
-              if (inactive) {
-                const directory = path.join(temporary, name);
-                fs.rmSync(directory, {recursive: true, force: true});
-                if (fs.existsSync(directory)) throw new Error('Owned temporary source remains');
-              }
             }
             if (currentOnly) {
               const prefix = `sr-minio-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
@@ -470,3 +503,39 @@ jobs:
             if (workspace === path.parse(workspace).root || path.basename(workspace) !== context.repo.repo) throw new Error('Unexpected checkout workspace');
             for (const name of fs.readdirSync(workspace)) fs.rmSync(path.join(workspace, name), {recursive: true, force: true});
             if (fs.readdirSync(workspace).length) throw new Error('Owned consumer workspace remains');
+
+  publish-preflight:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, Linux, ARM64]
+    timeout-minutes: 5
+    steps:
+      - name: Require current main push CI before publication
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            if (context.eventName !== 'workflow_dispatch' || context.ref !== 'refs/heads/main') throw new Error('Publication requires manual main dispatch');
+            const {data: reference} = await github.rest.git.getRef({...context.repo, ref: 'heads/main'});
+            if (reference.object.sha !== context.sha) throw new Error('Publication source is no longer current main');
+            const {data: runs} = await github.request('GET /repos/{owner}/{repo}/actions/runs', {...context.repo, event: 'push', branch: 'main', head_sha: context.sha, per_page: 100});
+            const run = runs.workflow_runs.filter(r => r.path === '.github/workflows/ci.yml' && r.event === 'push' && r.head_branch === 'main' && r.head_sha === context.sha).sort((a,b) => b.id-a.id)[0];
+            if (!run || run.status !== 'completed' || run.conclusion !== 'success') throw new Error('Current main push CI has not succeeded');
+            const {data: jobs} = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs', {...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100});
+            const gate = jobs.jobs.filter(j => j.name === 'ci-success');
+            if (jobs.total_count !== jobs.jobs.length || gate.length !== 1 || gate[0].conclusion !== 'success' || jobs.jobs.some(j => j.status !== 'completed' || !['success','skipped'].includes(j.conclusion))) throw new Error('Current main ci-success or job evidence is incomplete');
+            core.info('Verified current main push ci-success for publication');
+
+  minio-publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: publish-preflight
+    runs-on: *minio-runners
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    concurrency:
+      group: minio-package-publication
+      cancel-in-progress: false
+    env: *minio-environment
+    steps: *minio-steps
