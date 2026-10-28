@@ -20,6 +20,7 @@ permissions:
 
 jobs:
   minio-artifact:
+    needs: publisher-python
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: &minio-runners [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 40
@@ -165,7 +166,8 @@ jobs:
           persist-credentials: false
       - name: Require a full consumer checkout
         run: test -f server/Package.swift
-      - name: Read the fixed producer files without host Git
+      - &producer-files
+        name: Read the fixed producer files without host Git
         id: producer
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
@@ -189,21 +191,71 @@ jobs:
               fs.rmSync(directory,{recursive:true});
               throw error;
             }
-      - name: Provide publication Python
-        if: env.PUBLISH_MINIO_IMAGE == 'true'
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - &publisher-python
+        name: Provide publication Python
+        id: publisher_python
+        if: github.job == 'publisher-python' || env.PUBLISH_MINIO_IMAGE == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
         with:
-          python-version: '3.12.16'
+          retries: 0
+          script: |
+            const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+            const {Readable,Transform}=require('node:stream'),{pipeline}=require('node:stream/promises');
+            const child=require('node:child_process');
+            if (process.platform!=='linux'||process.arch!=='x64') throw new Error('Pinned Python requires Linux X64');
+            const requested=process.env.PRODUCER_SOURCE,temporary=path.resolve(process.env.RUNNER_TEMP);
+            const prefix=`sr-minio-source-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-`;
+            if (!requested||path.dirname(requested)!==temporary||!path.basename(requested).startsWith(prefix)||!fs.lstatSync(requested).isDirectory()) throw new Error('Unexpected Python owner directory');
+            const directory=fs.realpathSync(requested);
+            if (path.dirname(directory)!==fs.realpathSync(temporary)) throw new Error('Python owner directory escaped runner temporary storage');
+            const url='https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz';
+            const expected='6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de',size=67921566;
+            const archive=path.join(directory,'python-runtime.tar.gz'),runtime=path.join(directory,'python-runtime');
+            fs.mkdirSync(runtime,{mode:0o700});
+            const signal=AbortSignal.timeout(120000),response=await fetch(url,{signal});
+            if (!response.ok||!response.body) throw new Error('Pinned Python download failed');
+            let received=0;const hash=crypto.createHash('sha256');
+            await pipeline(Readable.fromWeb(response.body),new Transform({transform(chunk,encoding,done){
+              received+=chunk.length;
+              if (received>size) return done(new Error('Pinned Python archive exceeded its expected size'));
+              hash.update(chunk);done(null,chunk);
+            }}),fs.createWriteStream(archive,{flags:'wx',mode:0o600}),{signal});
+            if (received!==size||hash.digest('hex')!==expected) throw new Error('Pinned Python checksum or size mismatch');
+            child.execFileSync('tar',['-xzf',archive,'--strip-components=1','--no-same-owner','--no-same-permissions','-C',runtime],{timeout:30000,stdio:'pipe'});
+            fs.unlinkSync(archive);
+            const executable=path.join(runtime,'bin','python3'),resolved=fs.realpathSync(executable);
+            if (!resolved.startsWith(runtime+path.sep)||!fs.statSync(resolved).isFile()) throw new Error('Pinned Python executable escaped its owned directory');
+            const environment={PATH:process.env.PATH,LANG:'C.UTF-8'};
+            for (const key of ['HTTP_PROXY','HTTPS_PROXY','NO_PROXY','http_proxy','https_proxy','no_proxy','SSL_CERT_FILE','SSL_CERT_DIR']) if (process.env[key]) environment[key]=process.env[key];
+            const probe=[
+              'import sys, ssl, urllib.request, urllib.error',
+              'if sys.version_info[:3] != (3, 12, 16): raise RuntimeError("Unexpected Python version")',
+              'try:',
+              '    response = urllib.request.urlopen("https://ghcr.io/v2/", timeout=15)',
+              '    response.close()',
+              'except urllib.error.HTTPError as error:',
+              '    if error.code != 401: raise',
+              'print(sys.version.split()[0])'
+            ].join('\n');
+            const version=child.execFileSync(executable,['-I','-c',probe],{env:environment,timeout:20000,encoding:'utf8'}).trim();
+            if (version!=='3.12.16') throw new Error('Pinned Python runtime verification failed');
+            core.info('Verified pinned baseline Python 3.12.16 and registry TLS');
+            core.setOutput('executable',executable);
       - name: Require publication implementation
         if: env.PUBLISH_MINIO_IMAGE == 'true'
         env:
           PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+          MINIO_PYTHON: ${{ steps.publisher_python.outputs.executable }}
         run: |
-          python3 --version
+          test -x "$MINIO_PYTHON"
+          LD_LIBRARY_PATH='' "$MINIO_PYTHON" -I --version
           test -s "$PRODUCER_SOURCE/publish-minio-image.py"
       - name: Build, TLS protocol regression and vulnerability inventory
         env:
           PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
+          MINIO_PYTHON: ${{ steps.publisher_python.outputs.executable }}
           MINIO_PUBLISH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -370,11 +422,12 @@ jobs:
             console.log("MinIO artifact: OS25/Go252 HIGH+CRITICAL0");
           '
           if [ "$PUBLISH_MINIO_IMAGE" = true ]; then
-            python3 "$PRODUCER_SOURCE/publish-minio-image.py" "$prefix:candidate"
+            LD_LIBRARY_PATH='' "$MINIO_PYTHON" -I "$PRODUCER_SOURCE/publish-minio-image.py" "$prefix:candidate"
           fi
           printf 'Verified producer: %s\n' "$PRODUCER_SHA"
           docker image inspect "$prefix:candidate" --format '{{.Id}}'
-      - name: Remove the owned producer source directory
+      - &producer-cleanup
+        name: Remove the owned producer source directory
         if: always()
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
@@ -532,7 +585,7 @@ jobs:
 
   minio-publish:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    needs: publish-preflight
+    needs: [publish-preflight, publisher-python]
     runs-on: *minio-runners
     timeout-minutes: 40
     permissions:
@@ -544,3 +597,49 @@ jobs:
       cancel-in-progress: false
     env: *minio-environment
     steps: *minio-steps
+
+  publisher-python:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main') }}
+    runs-on: [self-hosted, Linux, X64, pr-ci, '${{ matrix.runner }}']
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [sachiel, tabris]
+    env: *minio-environment
+    steps:
+      - name: Reclaim completed Python probe directories
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 0
+          script: |
+            const fs = require('node:fs'), path = require('node:path');
+            const temporary = path.resolve(process.env.RUNNER_TEMP);
+            for (const name of fs.readdirSync(temporary)) {
+              const match = /^sr-minio-(?:source-)?([1-9][0-9]*)-([1-9][0-9]*)[.-][A-Za-z0-9]+$/.exec(name);
+              if (!match) continue;
+              const [, run, attempt] = match;
+              const isCurrent = run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT;
+              if (isCurrent) continue;
+              let inactive = false;
+              {
+                const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+                if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Temporary source ownership mismatch');
+                inactive = data.status === 'completed';
+              }
+              if (inactive) {
+                const directory = path.join(temporary, name);
+                fs.rmSync(directory, {recursive: true, force: true});
+                if (fs.existsSync(directory)) throw new Error('Owned temporary source remains');
+              }
+            }
+      - *producer-files
+      - *publisher-python
+      - name: Require Python runtime proof
+        env:
+          MINIO_PYTHON: ${{ steps.publisher_python.outputs.executable }}
+        run: test -n "$MINIO_PYTHON" && test -x "$MINIO_PYTHON"
+      - *producer-cleanup
