@@ -27,7 +27,7 @@ jobs:
     env: &minio-environment
       PUBLISH_MINIO_IMAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
       # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
-      PRODUCER_SHA: 21922a75d78e2cf98027fbd84253a322c4901282
+      PRODUCER_SHA: 58c3ab0b877637e260875db0dacc5b4eabf1055d
       CONSUMER_SHA: 4fe3c19c397f006df122f584a11930677ebd2965
       NODE_IMAGE: node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
       SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
@@ -291,6 +291,11 @@ jobs:
             if [ "$failed" -ne 0 ]; then echo "Owned MinIO cleanup failed" >&2; return 1; fi
           }
           trap cleanup EXIT
+          # Require non-root image defaults and effective daemon credentials.
+          verify_minio_identity() {
+            test "$(docker image inspect --format '{{.Config.User}}' "$prefix:candidate")" = '10001:10001'
+            test "$(docker exec "$prefix-minio" awk '/^Uid:/ {print $2,$3,$4,$5}' /proc/1/status)" = '10001 10001 10001 10001'
+          }
           for file in minio.Dockerfile minio-get-object-denial.patch minio-security-dependencies.patch; do
             cp "$PRODUCER_SOURCE/$file" "$context/$file"
           done
@@ -298,7 +303,7 @@ jobs:
           docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
             for (const [file,expected] of [
-              ["minio.Dockerfile","2c2164a1a0bcdaadf6be2528a6684b0bf237125144efa2412154c4e17ecb3bd8"],
+              ["minio.Dockerfile","79ad8496605b44314b37ff1e1e5f522d6adccdf409d262a1fa680d63c9e4e88d"],
               ["minio-get-object-denial.patch","9a9a8d1236f4cd984e996b0087d824446c9316e4125b7e59df5f79cb71cf1696"],
               ["minio-security-dependencies.patch","5fdff90a5f99c4b0826c8a2db1b6f611aa2c447c8c9eb4a59ea508c48afd2a0a"],
               ["test-minio-artifact.mjs","34afcd297665f27937d9b52ce4fe982f666194bb97a6c4854356db2604149228"],
@@ -317,22 +322,35 @@ jobs:
           # Compilation cache is no longer needed once the candidate image is loaded.
           docker buildx rm --force "$prefix-builder"
           made_builder=false
+          # Verify the image's unmodified default command before the TLS fixture.
+          docker create "${labels[@]}" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-minio" --network none -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin "$prefix:candidate"
+          made_minio=true
+          docker start "$prefix-minio"
+          default_deadline=$((SECONDS + 30))
+          until docker exec "$prefix-minio" curl --fail --silent --max-time 1 http://127.0.0.1:9000/minio/health/ready >/dev/null 2>&1; do
+            if [ "$SECONDS" -ge "$default_deadline" ]; then exit 1; fi
+            sleep 0.25
+          done
+          verify_minio_identity
+          docker rm -f "$prefix-minio"
+          made_minio=false
           docker network create "${labels[@]}" "$prefix-net"
           made_network=true
           docker volume create "${labels[@]}" "$prefix-certs"
           made_certs=true
           docker volume create "${labels[@]}" "$prefix-scan"
           made_scan=true
-          docker run --rm "${labels[@]}" --name "$prefix-helper-2" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges -v "$prefix-certs:/certs" "$SWIFT_IMAGE" /bin/sh -ec '
+          docker run --rm "${labels[@]}" --name "$prefix-helper-2" --cpus 2 --memory 2g --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges -v "$prefix-certs:/certs" "$SWIFT_IMAGE" /bin/sh -ec '
             umask 077
             openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
               -keyout /certs/private.key -out /certs/public.crt \
               -subj /CN=minio-artifact-fixture -addext subjectAltName=DNS:minio-artifact-fixture
             chmod 644 /certs/public.crt
+            chown 10001:10001 /certs/private.key /certs/public.crt
           '
           docker create "${labels[@]}" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-minio" --network "$prefix-net" --network-alias minio-artifact-fixture \
             -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-            -v "$prefix-certs:/root/.minio/certs:ro" "$prefix:candidate" server /data
+            -v "$prefix-certs:/certs:ro" "$prefix:candidate" --certs-dir /certs server /data
           made_minio=true
           docker start "$prefix-minio"
           # Readiness waits do not retry the regression requests or hide a connection failure.
@@ -344,6 +362,7 @@ jobs:
             }).on("error",again);request.setTimeout(1000,()=>request.destroy(new Error("Readiness timeout")));};
             const again=()=>{if(Date.now()>=deadline)process.exit(1);setTimeout(check,250);};check();
           '
+          verify_minio_identity
           docker exec "$prefix-minio" curl --version
           docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-4" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network "$prefix-net" -v "$prefix-certs:/certs:ro" \
             -v "$context/test-minio-artifact.mjs:/test.mjs:ro" \
