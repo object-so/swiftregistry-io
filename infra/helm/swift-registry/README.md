@@ -1,9 +1,10 @@
 # Swift Registry 기본 스택 차트
 
 Phase 15 [#128](https://github.com/object-so/swiftregistry-io/issues/128)의 스켈레톤이다.
-**Helm lint/template·Caddy 해석·Kubernetes 설치는 아직 실행하지 않았다.**
-아래 명령은 승인된 시험 환경에서 수행할 검증 절차이며 실행 결과가 아니다.
-Phase 14 종료·최종 control-plane 승인·고객 입력/실증 전에는 운영 준비 완료로 표시하지 않는다.
+내장·외부 합성 입력의 Helm 4.3.1 lint/template와 잘못된 입력 거부를 검증했다.
+실행 SHA·검증 범위·회수 근거는 [준비 PR](https://github.com/object-so/swiftregistry-io/pull/450)에 기록한다.
+아래 명령은 재현 절차이며 Kubernetes 설치·실제 backend·TLS·복구 성공을 뜻하지 않는다.
+Phase 14 선행 수용·현재 head 기술 게이트·고객 입력/실증 전에는 운영 준비 완료로 표시하지 않는다.
 
 ## 범위와 전제
 
@@ -144,7 +145,7 @@ DNS/Ingress labels·외부 CIDR·CNI를 대조하고 실제 차단을 시험한�
 ## 정적 검증 절차와 남은 게이트
 
 `examples/*.json`은 **렌더 검사용 합성 입력**이다. 서버 digest가 0으로 채워진 가짜 이미지이므로 설치하지 않는다.
-아래도 아직 실행하지 않은 검증 명령이다. 실제 도구·버전·stdout/오류·전체 결과를 기록한다.
+아래 명령으로 검증을 재현한다. 변경한 SHA에서 도구·버전·stdout/오류·전체 결과를 기록한다.
 
 ```bash
 helm lint infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-builtin.json
@@ -164,7 +165,7 @@ PVC·백업·이전 Secret과 Job 증거를 prune하거나 실패한 운영 데�
 - [ ] Helm lint/template와 Kubernetes/Caddy schema·해석 검증
 - [ ] 고객/플랫폼별 내장·외부·혼합 모드 및 단계별 설치/upgrade 실증
 - [ ] Secret 회전·권한/네트워크 거부·중단/분리 복구·운영 관측
-- [ ] 독립 감사·현재 head PR 게이트·Phase 14 종료·직접 승인
+- [ ] 독립 감사·현재 head PR 게이트·Phase 14 종료·현재 goal의 자율 결정 기록
 
 구조·문서·합성 shell 검사는 실제 렌더링·클러스터 성공을 대신하지 않는다.
 공식 근거: [Helm charts/schema](https://helm.sh/docs/topics/charts/),
