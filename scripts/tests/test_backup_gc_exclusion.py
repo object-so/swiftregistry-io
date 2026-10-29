@@ -16,7 +16,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKE_DOCKER = r'''#!/usr/bin/env python3
-import json, os, sys, subprocess, shlex
+import json, os, sys, subprocess, shlex, time
 from pathlib import Path
 a = sys.argv[1:]
 if a[:1] == ['--host']: a=a[2:]
@@ -82,7 +82,7 @@ elif a[0] == 'ps':
 elif a[0] == 'inspect':
     if '--format' not in a:
         if a[-1]=='api':
-            print(json.dumps([{'Id':'api','Image':image,'State':{'Running':True,'StartedAt':'1970-01-01T00:00:02.000000000Z'},'Config':{'User':'65532:65532','Env':['DATABASE_URL_FILE=/run/secrets/db','S3_ACCESS_KEY_ID=api-only','S3_ENDPOINT=http://minio:9000','S3_BUCKET_ARTIFACTS=fixture-bucket','TOKEN_HASH_PEPPER=must-not-copy','REDIS_URL=must-not-copy']},'Mounts':[{'Type':'bind','Source':str(root/'db'),'Destination':'/run/secrets/db','RW':False}]}]))
+            print(json.dumps([{'Id':'api','Image':image,'State':{'Running':True,'StartedAt':(time.strftime('%Y-%m-%dT%H:%M:%S',time.gmtime(int((root/'api-start').read_text())//1000000000))+'.'+str(int((root/'api-start').read_text())%1000000000).zfill(9)+'Z') if mode.startswith('api-file') else '1970-01-01T00:00:02.000000000Z'},'Config':{'User':'65532:65532','Env':['DATABASE_URL_FILE=/run/secrets/db',('S3_ACCESS_KEY_ID_FILE=/run/secrets/api-access' if mode.startswith('api-file') else 'S3_ACCESS_KEY_ID=api-only'),'S3_ENDPOINT=http://minio:9000','S3_BUCKET_ARTIFACTS=fixture-bucket','TOKEN_HASH_PEPPER=must-not-copy','REDIS_URL=must-not-copy']},'Mounts':[{'Type':'bind','Source':str(root/'db'),'Destination':'/run/secrets/db','RW':False}]+([{'Type':'bind','Source':str(root/'api-access'),'Destination':'/run/secrets/api-access','RW':False}] if mode.startswith('api-file') else [])}]))
         else: print(json.dumps([load()[a[-1]]]))
     else:
         fmt = a[a.index('--format') + 1]
@@ -128,6 +128,10 @@ elif a[0] == 'exec':
     elif 'pg_restore' in command:
         sys.stdin.read()
         print('TABLE DATA')
+    elif '/usr/bin/stat' in a and a[-1]=='/run/secrets/api-access':
+        target=root/('api-original' if mode=='api-file-rebind' else 'api-access')
+        st=target.stat();seconds,nanos=divmod(st.st_mtime_ns,1000000000)
+        print(str(st.st_dev)+':'+str(st.st_ino)+':'+str(seconds)+':'+time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(seconds))+'.'+str(nanos).zfill(9)+' +0000')
     elif '/usr/bin/stat' in a:
         inode='21' if mode=='atomic-bind-replace' and 'collector-id' in a else '20'
         modified='2:1970-01-01 00:00:02.000000001 +0000' if mode=='inplace-edit' else '1:1970-01-01 00:00:01.000000001 +0000'
@@ -159,6 +163,8 @@ class BackupGCExclusionTests(unittest.TestCase):
         config.chmod(0o600)
         for name,value in [('gc-access','gc-only'),('gc-secret','fixture \" \\ secret'),('db','db-private')]:
             target=self.state/name;target.write_text(value);target.chmod(0o600)
+        (self.state/'api-access').write_bytes(b'api-only\r\n');(self.state/'api-access').chmod(0o444)
+        (self.state/'api-start').write_text(str(time.time_ns()))
         self.env = dict(os.environ, GC_ACCESS_KEY_ID_FILE=str(self.state/'gc-access'),GC_SECRET_ACCESS_KEY_FILE=str(self.state/'gc-secret'), PATH=str(self.state) + os.pathsep + str(Path(sys.executable).parent) + os.pathsep + os.defpath,
                         FIXTURE_STATE=str(self.state), BACKUP_ENV_FILE=str(config),
                         BACKUP_COMPOSE_PROJECT='fixture', BACKUP_MC_IMAGE='fixture-image', BACKUP_WAIT_SECONDS='0')
@@ -354,6 +360,42 @@ class BackupGCExclusionTests(unittest.TestCase):
         self.assertIn('owned-lock-id',json.loads((self.state/'containers.json').read_text()))
         self.assertTrue((self.state/'lock').exists())
         self.assertFalse((self.state/'gc').exists())
+
+    def test_api_file_atomic_replace_cannot_allow_actual_api_identity(self):
+        key=self.state/'api-access'
+        os.link(key,self.state/'api-original')
+        replacement=self.state/'new-api';replacement.write_text('api-rotated');replacement.chmod(0o444)
+        os.replace(replacement,key)
+        (self.state/'gc-access').write_text('api-only')
+        result=self.run_script('gc-artifacts-prod.sh','--minimum-age-hours','24','--writers-fenced',mode='api-file-rebind')
+        self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertFalse((self.state/'gc').exists())
+        self.assertFalse((self.state/'lock').exists())
+
+    def test_api_file_distinct_identity_preserves_crlf_file_contract(self):
+        result=self.run_script('gc-artifacts-prod.sh','--minimum-age-hours','24','--writers-fenced',mode='api-file')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertTrue((self.state/'gc').exists())
+
+    def test_api_file_poststartup_edit_rejected_before_lock(self):
+        key=self.state/'api-access';key.chmod(0o600);key.write_text('api-rotated');key.chmod(0o444)
+        modified=int((self.state/'api-start').read_text())+1
+        os.utime(key,ns=(modified,modified))
+        (self.state/'gc-access').write_text('api-only')
+        result=self.run_script('gc-artifacts-prod.sh','--minimum-age-hours','24','--writers-fenced',mode='api-file')
+        self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertFalse((self.state/'gc').exists())
+        self.assertFalse((self.state/'lock').exists())
+
+    def test_api_file_read_is_bounded_and_rejects_embedded_controls(self):
+        for data,reason in [(b'', 'empty or oversized'),(b'x'*2049,'empty or oversized'),(b'key\0bad','control bytes'),(b'key\nbad','control bytes')]:
+            with self.subTest(size=len(data)):
+                target=self.state/'api-access';target.chmod(0o600);target.write_bytes(data);target.chmod(0o444)
+                result=self.run_script('gc-artifacts-prod.sh','--minimum-age-hours','24','--writers-fenced',mode='api-file')
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn(reason,result.stderr)
+                self.assertFalse((self.state/'lock').exists())
+                self.assertFalse((self.state/'gc').exists())
 
     def test_failed_dump_retains_lock_and_never_starts_copy(self):
         result = self.run_script('backup-prod.sh', mode='dump-fail')

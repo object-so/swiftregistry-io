@@ -43,6 +43,10 @@ root 소유 sticky 임시 디렉터리는 허용하되 그 아래는 private 디
 내용은 UTF-8 1~2048바이트이고 CR/LF/NUL 등 제어 문자를 포함할 수 없습니다. 파일 끝 개행도 거부합니다.
 공백·따옴표·backslash는 보존합니다. 두 파일이 없거나 API access-key ID와 같으면 잠금 전에 실패하며
 기존 API 안에서 GC를 실행하는 fallback은 없습니다. API의 access-key ID만 비교하고 API secret은 읽지 않습니다.
+API가 ID 파일을 쓰면 호스트 경로의 현재 값만 믿지 않습니다. 같은 FD에서 최대 2048바이트와
+수정 중이 아닌 fstat revision을 함께 읽고, API 실제 마운트의 device/inode/nanosecond mtime과 대조합니다.
+API 시작 뒤 수정됐거나 prepare 중 binding이 바뀌면 거부합니다. API의 root/실행자 소유 read-only revision
+(예: 0444)은 허용하고 secretEnv와 같이 끝 CR/LF만 제거합니다. 이 검증도 아래 불변 revision 계약을 전제로 합니다.
 
 wrapper는 백업과 같은 Docker CLI 우선순위(`DOCKER_CONTEXT` → `DOCKER_HOST` → 현재 CLI config context,
 `DOCKER_CONFIG` 경로 유지)로 대상을 선택한 뒤 local Unix endpoint와 engine ID를 고정합니다.

@@ -43,9 +43,12 @@ def private_secret(path):
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and
                 not info.st_mode & 0o077 and info.st_nlink == 1, 'secret must be an owned private regular file')
         data = os.read(fd, 2049)
-        require(0 < len(data) <= 2048 and not any(c < 32 or c == 127 for c in data),
+        require(0 < len(data) == info.st_size <= 2048 and not any(c < 32 or c == 127 for c in data),
                 'secret must be nonempty, bounded UTF-8 without control bytes or newlines')
-        return data.decode('utf-8')
+        after = os.fstat(fd)
+        require((info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size) ==
+                (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns, after.st_size), 'secret changed while reading')
+        return data.decode('utf-8'), (info.st_dev, info.st_ino, info.st_mtime_ns)
     finally:
         os.close(fd)
 
@@ -128,8 +131,8 @@ class Collector:
         return int(match[1]), int(match[2]), int(match[3]) * 1_000_000_000 + int(match[4])
 
     def prepare(self):
-        access = private_secret(os.environ['GC_ACCESS_KEY_ID_FILE'])
-        secret = private_secret(os.environ['GC_SECRET_ACCESS_KEY_FILE'])
+        access, _ = private_secret(os.environ['GC_ACCESS_KEY_ID_FILE'])
+        secret, _ = private_secret(os.environ['GC_SECRET_ACCESS_KEY_FILE'])
         context = os.environ.get('DOCKER_CONTEXT')
         host = os.environ.get('DOCKER_HOST')
         # Match Docker CLI precedence (and backup-prod.sh) before sanitizing the
@@ -163,8 +166,28 @@ class Collector:
         values = dict(item.split('=', 1) for item in api['Config']['Env'] if '=' in item)
         db_source = self.binding(api, values.get('DATABASE_URL_FILE'))
         api_access = values.get('S3_ACCESS_KEY_ID')
+        api_access_revision = None
         if values.get('S3_ACCESS_KEY_ID_FILE'):
-            api_access = Path(self.binding(api, values['S3_ACCESS_KEY_ID_FILE'])).read_text().rstrip('\r\n')
+            # Public key ID may be an immutable 0444 revision, unlike private GC files.
+            fd = os.open(self.binding(api, values['S3_ACCESS_KEY_ID_FILE']), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_uid in {0, os.getuid()} and
+                        not info.st_mode & 0o022 and info.st_nlink == 1, 'API key ID revision is unsafe')
+                data = os.read(fd, 2049)
+                require(0 < len(data) == info.st_size <= 2048, 'API key ID revision is empty or oversized')
+                after = os.fstat(fd)
+                require((info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size) ==
+                        (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns, after.st_size), 'API key ID changed while reading')
+                api_access = data.decode('utf-8').rstrip('\r\n')
+                require(api_access and not any(ord(c) < 32 or ord(c) == 127 for c in api_access), 'API key ID has control bytes')
+                api_access_revision = (info.st_dev, info.st_ino, info.st_mtime_ns)
+            finally:
+                os.close(fd)
+            require(api_access_revision == self.mounted_file_identity(self.api, values['S3_ACCESS_KEY_ID_FILE']),
+                    'API key ID host revision differs from actual API binding')
+            require(api_access_revision[2] <= self.started_nanoseconds(api['State']['StartedAt']),
+                    'API key ID changed after API startup; immutable revision required')
         require(api_access and access != api_access, 'dedicated GC identity must differ from API access key')
         metadata = {key: values[key] for key in ('S3_ENDPOINT', 'S3_REGION', 'S3_BUCKET_ARTIFACTS', 'S3_FORCE_PATH_STYLE') if key in values}
         require(metadata.get('S3_BUCKET_ARTIFACTS'), 'artifact bucket is absent')
@@ -238,6 +261,9 @@ class Collector:
         current = self.inspect(self.api)
         require(current['State']['Running'] and current['State']['StartedAt'] == api['State']['StartedAt'],
                 'API restarted during GC preparation')
+        if api_access_revision is not None:
+            require(api_access_revision == self.mounted_file_identity(self.api, values['S3_ACCESS_KEY_ID_FILE']),
+                    'API key ID binding changed during GC preparation')
         api_file = self.mounted_file_identity(self.api, values['DATABASE_URL_FILE'])
         collector_file = self.mounted_file_identity(self.collector, '/run/secrets/gc-database-url')
         require(api_file == collector_file, 'API and collector DB file bindings differ')
