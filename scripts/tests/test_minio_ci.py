@@ -179,7 +179,8 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         self.assertLess(script.index('swift package --package-path /work --force-resolved-versions resolve'), script.index('docker exec -d "$prefix-scanner"'))
         self.assertIn('test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"', script)
         self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('docker exec "$prefix-consumer" swift test'))
-        self.assertLess(script.index('docker buildx rm --force "$prefix-builder"', script.index('made_image=true')), script.index('docker create "${labels[@]}" --cpus 4'))
+        self.assertLess(script.index('docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g'),script.index('docker buildx build'))
+        self.assertLess(script.index('docker buildx rm --force "$prefix-builder"',script.index('made_image=true')),script.index('docker update --cpus 4'))
 
     def test_scan_join_rejects_failure_invalid_exit_and_missing_completion(self):
         job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
@@ -250,29 +251,112 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
                     result=subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],env=env,capture_output=True,timeout=5)
                     self.assertEqual(result.returncode,0,result.stderr)
 
+    def test_resolver_overlaps_go_without_weakening_linux_test_discovery(self):
+        job=yaml.load((ROOT/'.github/workflows/minio-artifact.yml').read_text(),Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
+        self.assertNotIn('--disable-index-store',script)
+        self.assertLess(script.index('docker exec -d "$prefix-consumer"'),script.index('docker buildx build'))
+        self.assertIn('--cpus 2 --memory 2g --memory-swap 4g',script)
+        self.assertIn('timeout --kill-after=5s 600s swift package',script)
+        self.assertIn('docker update --cpus 4 --memory 6g --memory-swap 12g "$prefix-consumer"',script)
+        self.assertLess(script.index('resolve_status='),script.index('docker update --cpus 4'))
+        cleanup=script[script.index('cleanup() {'):script.index('trap cleanup EXIT')]
+        self.assertLess(cleanup.index('docker rm -f "$prefix-consumer"'),cleanup.index('rm -f "$context"/*'))
+        self.assertEqual(job['timeout-minutes'],'40')
+
+    def test_overlap_cpu_budget_reserves_two_without_exceeding_host(self):
+        import os
+        job=yaml.load((ROOT/'.github/workflows/minio-artifact.yml').read_text(),Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
+        budget=script[script.index('cpu_count="$(nproc)"'):script.index('docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g')]
+        for cores,expected in [('4',200000),('8',600000),('0',None),('invalid',None),('2',None)]:
+            with self.subTest(cores=cores):
+                stub='set -euo pipefail\nnproc() { printf %s "$CORES"; }\n'
+                result=subprocess.run(['bash','-c',stub+budget+'printf "%s\\n" "$build_cpu_quota"'],env=dict(os.environ,CORES=cores),capture_output=True)
+                if expected is None:self.assertNotEqual(result.returncode,0)
+                else:
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    quota=int(result.stdout)
+                    self.assertEqual(quota,expected)
+                    self.assertLessEqual(quota+200000,int(cores)*100000)
+                    self.assertLessEqual(quota,int(cores)*75000)
+        self.assertIn('for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.events',script)
+        self.assertIn('head -c 2048 "$metric"',script)
+
     def test_dependency_resolution_preserves_the_pinned_lockfile(self):
         import os
-        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
-        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
-        guard = script[script.index('resolved_lock="$('):script.index('docker create "${labels[@]}" --cpus 2 --memory 4g --name "$prefix-scanner"')]
-        stub = r'''
+        import shlex
+        job=yaml.load((ROOT/'.github/workflows/minio-artifact.yml').read_text(),Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
+        pre=script[script.index('resolved_lock="$('):script.index('resolve_started=$SECONDS')]
+        launch=script[script.index('docker exec -d "$prefix-consumer"'):script.index('if docker buildx inspect "$prefix-builder"')]
+        worker=shlex.split(launch)[-1]
+        join=script[script.index('resolve_deadline=$((resolve_started + 600))'):script.index("# Verify the image's unmodified default command")]
+        stub=r'''
 set -euo pipefail
 prefix=fixture
-resolved=false
+resolve_started=-1000
+worker_prefix='timeout() { shift 2; "$@"; }; swift() { if [ "$MODE" != empty_log ]; then printf "resolved dependencies\n"; fi; [ "$MODE" != failure ] || return 7; }; '
 docker() {
  case "$*" in
   *"sha256sum /work/Package.resolved")
-   if [ "$resolved" = true ] && [ "$MODE" = changed ]; then printf changed; else printf pinned; fi ;;
-  *"/bin/sh -ec"*)
-   [ "$MODE" != copy_failure ] || return 8 ;;
-  *"swift package --package-path /work --force-resolved-versions resolve")
-   [ "$MODE" != failure ] || return 7
-   resolved=true ;;
+   if [ -f "$STATE/resolve.exit" ] && [ "$MODE" = changed ]; then printf changed; else printf pinned; fi ;;
+  *"/bin/sh -ec"*) [ "$MODE" != copy_failure ] || return 8 ;;
+  *"exec -d"*)
+   if [ "$MODE" != missing ] && [ "$MODE" != oom ]; then
+    bash -c "$worker_prefix$WORKER" || :
+    if [ "$MODE" = missing_log ]; then rm "$STATE/resolve.log"; fi
+   fi
+   return 0 ;;
+  *"test -f /tmp/resolve.exit")
+   if [ "$MODE" = oom ]; then return 1; fi
+   test -f "$STATE/resolve.exit" ;;
+  *"test -f /tmp/resolve.log") test -f "$STATE/resolve.log" ;;
+  *"cat /tmp/resolve.log") cat "$STATE/resolve.log" ;;
+  *"cat /tmp/resolve.exit")
+   if [ "$MODE" = invalid ]; then printf invalid; elif [ "$MODE" = timeout ]; then printf 124; else cat "$STATE/resolve.exit"; fi ;;
+  *".State.Running"*) printf true ;;
+  *".State.OOMKilled"*) printf '%s' "$OOM" ;;
+  *"update --cpus 4 --memory 6g --memory-swap 12g"*) touch "$STATE/restored" ;;
+  *) return 90 ;;
+ esac
+}
+sleep() { echo 'Unexpected unbounded wait' >&2; exit 91; }
+'''
+        for mode,expected in [('same',0),('changed',1),('failure',1),('copy_failure',8),('missing',1),('invalid',1),('empty_log',0),('timeout',1),('missing_log',1),('oom',1),('completed_oom',1)]:
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
+                actual_worker=worker.replace('/tmp/resolve',directory+'/resolve')
+                env=dict(os.environ,MODE=mode,STATE=directory,WORKER=actual_worker,OOM='true' if mode=='completed_oom' else 'false')
+                result=subprocess.run(['bash','-c',stub+pre+launch+join],env=env,capture_output=True,timeout=5)
+                self.assertEqual(result.returncode,expected,result.stderr)
+                if mode=='timeout':self.assertIn(b'Dependency resolver exit: 124',result.stdout)
+                self.assertEqual((Path(directory)/'restored').exists(),expected==0)
+                if mode in ['same','failure']:
+                    self.assertEqual((Path(directory)/'resolve.exit').read_text().strip(),'7' if mode=='failure' else '0')
+                    self.assertFalse((Path(directory)/'resolve.exit.tmp').exists())
+
+    def test_go_failure_reclaims_detached_consumer_before_workspace(self):
+        job=yaml.load((ROOT/'.github/workflows/minio-artifact.yml').read_text(),Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
+        cleanup=script[script.index('cleanup() {'):script.index('trap cleanup EXIT')]
+        with tempfile.TemporaryDirectory() as directory:
+            context=Path(directory)/'context';context.mkdir();(context/'source').write_text('owned')
+            import os
+            stub=r'''
+set -euo pipefail
+prefix=fixture
+made_consumer=true; made_minio=false; made_scanner=false; made_network=false; made_certs=false; made_scan=false; made_image=false; made_builder=false
+docker() {
+ case "$*" in
+  "buildx build"*) return 17 ;;
+  "rm -f fixture-consumer") test -f "$context/source"; printf 'consumer-removed\n' > "$ORDER" ;;
   *) return 90 ;;
  esac
 }
 '''
-        for mode, expected in [('same',0),('changed',1),('failure',7),('copy_failure',8)]:
-            with self.subTest(mode=mode):
-                result=subprocess.run(['bash','-c',stub+guard],env=dict(os.environ,MODE=mode),capture_output=True,timeout=5)
-                self.assertEqual(result.returncode,expected,result.stderr)
+            env=dict(os.environ,context=str(context),ORDER=str(Path(directory)/'order'))
+            result=subprocess.run(['bash','-c',stub+cleanup+'\ntrap cleanup EXIT\ndocker buildx build fixture\necho unexpected-success\n'],env=env,capture_output=True)
+            self.assertEqual(result.returncode,17,result.stderr)
+            self.assertNotIn(b'unexpected-success',result.stdout)
+            self.assertEqual((Path(directory)/'order').read_text(),'consumer-removed\n')
+            self.assertFalse(context.exists())
