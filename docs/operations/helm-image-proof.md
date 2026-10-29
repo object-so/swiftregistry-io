@@ -51,3 +51,5 @@ state 이름을 대조해 잔여 자원을 회수한다. 다른 실행의 자원
 Kubernetes 수용에는 별도로 실제 이미지 import와 CRI digest 확인, API·Worker 실행, 네트워크 정책,
 정상 패키지 발행·해결, PVC 재시작·복원·업그레이드 검증이 필요하다. 이 workflow 성공만으로
 관련 이슈나 PR #450을 완료 처리하지 않는다.
+
+Buildx의 `ls --format`이 같은 builder를 완전히 동일한 JSON으로 중복 반환하는 경우에는 모든 필드를 포함한 canonical JSON이 일치할 때만 하나로 취급한다. 같은 이름이라도 driver·node·endpoint 등 어느 필드든 다르면 모호한 상태로 거부한다. 단일 docker-container driver와 정확한 node 이름·개수 검증은 유지한다.

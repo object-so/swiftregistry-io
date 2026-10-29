@@ -44,6 +44,18 @@ def fixture(path,mode='valid',legacy=False):
  return runtime,config,nested
 
 class Checks(unittest.TestCase):
+ def test_exact_duplicate_buildx_records_describe_one_builder(self):
+  name='owned-builder';record={'Name':name,'Driver':'docker-container','Nodes':[{'Name':name+'0','Endpoint':'unix:///owned.sock'}],'Current':True}
+  raw=json.dumps(record)
+  for listing in (raw,raw+'\n'+raw,raw+'\n'+json.dumps(record,sort_keys=True)):
+   self.assertEqual(m.unique_builder_record(listing,name),record)
+ def test_conflicting_buildx_duplicates_remain_rejected(self):
+  name='owned-builder';record={'Name':name,'Driver':'docker-container','Nodes':[{'Name':name+'0','Endpoint':'unix:///owned.sock'}],'Current':True}
+  for altered in [dict(record,Driver='docker'),dict(record,Current=False),dict(record,Nodes=[{'Name':name+'1'}]),dict(record,Nodes=[{'Name':name+'0','Endpoint':'unix:///foreign.sock'}])]:
+   with self.subTest(altered=altered),self.assertRaises(m.Rejected):m.unique_builder_record(json.dumps(record)+'\n'+json.dumps(altered),name)
+ def test_missing_or_wrong_buildx_identity_remains_rejected(self):
+  for rows in ([],[{'Name':'foreign','Driver':'docker-container','Nodes':[{'Name':'foreign0'}]}],[{'Name':'owned','Driver':'docker','Nodes':[{'Name':'owned0'}]}],[{'Name':'owned','Driver':'docker-container','Nodes':[{'Name':'foreign0'}]}]):
+   with self.subTest(rows=rows),self.assertRaises(m.Rejected):m.unique_builder_record('\n'.join(map(json.dumps,rows)),'owned')
  def test_oci_provenance_and_manifest_are_not_config_digest(self):
   for legacy in [False,True]:
    with self.subTest(legacy=legacy),tempfile.TemporaryDirectory() as temp:
