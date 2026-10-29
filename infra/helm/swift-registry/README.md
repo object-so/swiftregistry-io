@@ -76,7 +76,9 @@ Secret은 운영자가 안전한 파일/비밀 관리 경로로 미리 만들고
 MinIO bootstrap의 root/API 자격증명 네 파일은 각각 비어 있지 않은 최대2048바이트 값이어야 한다.
 MC의 한 줄 stdin reader가 값을 자르거나 나누지 않도록 NUL·CR·LF·TAB·DEL 등 ASCII 제어문자를 거부한다.
 파일 끝 newline도 제거해 허용하지 않으므로 Secret을 만들 때 trailing newline을 넣지 않는다.
-비밀번호의 공백·따옴표·backslash는 그대로 전달하며 API access key의 기존 예약문자 제한은 별도로 적용한다.
+stdin에는 공백·따옴표·backslash를 그대로 전달하며 API access key의 기존 예약문자 제한은 별도로 적용한다.
+MinIO는 root 환경 변수의 양끝 공백을 제거하므로 root 사용자명·비밀번호에는 양끝 공백을 넣지 않는다.
+이는 MC 입력 손실과 별개다. root 값의 내부 공백·따옴표·backslash와 API secret의 양끝 공백은 실제 인증으로 검증했다.
 alias 및 사용자 생성의 비밀번호/secret은 argv가 아닌 두 줄 stdin으로 전달한다.
 내장 Redis도 빈 값·ASCII 제어문자·trailing newline을 거부하고 비밀번호의 quote/backslash를 설정 문법에 맞게 escape한다.
 Redis는 비밀번호가 없는 argv로0600 `/tmp/redis-auth.*` 설정 파일을 읽는다. 이 파일은 Pod 전용 `emptyDir`의
