@@ -12,6 +12,10 @@ on:
         description: Publish the validated image from main
         type: boolean
         default: false
+      inspect_package:
+        description: Inspect private package repository metadata without building or publishing
+        type: boolean
+        default: false
 
 
 permissions:
@@ -21,7 +25,7 @@ permissions:
 jobs:
   minio-artifact:
     needs: publisher-python
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # The shared uncached validation completed within 40 minutes on this 8-CPU runner.
     runs-on: &minio-runners [self-hosted, Linux, X64, pr-ci, tabris]
     timeout-minutes: 40
@@ -636,7 +640,7 @@ jobs:
             if (fs.readdirSync(workspace).length) throw new Error('Owned consumer workspace remains');
 
   publish-preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && github.event_name == 'workflow_dispatch' && inputs.publish && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 5
     steps:
@@ -657,7 +661,7 @@ jobs:
             core.info('Verified current main push ci-success for publication');
 
   minio-publish:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: [publish-preflight, publisher-python]
     runs-on: *minio-runners
     timeout-minutes: 40
@@ -672,7 +676,7 @@ jobs:
     steps: *minio-steps
 
   publisher-python:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main') }}
     runs-on: [self-hosted, Linux, X64, pr-ci, '${{ matrix.runner }}']
     timeout-minutes: 5
     permissions:
@@ -716,3 +720,42 @@ jobs:
           MINIO_PYTHON: ${{ steps.publisher_python.outputs.executable }}
         run: test -n "$MINIO_PYTHON" && test -x "$MINIO_PYTHON"
       - *producer-cleanup
+
+  inspect-package:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_package && github.repository == 'object-so/swiftregistry-io' && github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Inspect fixed package repository association
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: |
+            if (context.payload.inputs?.publish === true || context.payload.inputs?.publish === 'true') throw new Error('Inspection and publication are mutually exclusive');
+            let response;
+            try {
+              response = await github.request('GET /orgs/{org}/packages/{package_type}/{package_name}', {
+                org: 'object-so', package_type: 'container', package_name: 'swiftregistry-io-minio',
+                headers: {'X-GitHub-Api-Version': '2022-11-28'}, request: {timeout: 30000}
+              });
+            } catch (error) {
+              core.info(JSON.stringify({api_status: Number.isInteger(error.status) ? error.status : null, publication_gate_passed: false}));
+              throw new Error('Package metadata request failed');
+            }
+            const data = response.data, repository = data?.repository;
+            const objectPresent = repository !== null && typeof repository === 'object' && !Array.isArray(repository);
+            const fullNamePresent = objectPresent && typeof repository.full_name === 'string';
+            const idPresent = objectPresent && Number.isSafeInteger(repository.id) && repository.id > 0;
+            core.info(JSON.stringify({
+              api_status: response.status,
+              visibility: ['private', 'public', 'internal'].includes(data?.visibility) ? data.visibility : 'unknown',
+              repository_object_present: objectPresent,
+              repository_full_name_present: fullNamePresent,
+              repository_id_present: idPresent,
+              expected_repository_match: fullNamePresent && idPresent && repository.full_name === 'object-so/swiftregistry-io' && repository.id === 1272325479,
+              linked_repository_id: idPresent ? repository.id : null,
+              publication_gate_passed: false
+            }));

@@ -54,6 +54,7 @@ class MinioPublicationTests(unittest.TestCase):
         for event, ref, publish, fork, expected in cases:
             with self.subTest(event=event, ref=ref, publish=publish, fork=fork):
                 values = {'github.event_name': event, 'github.ref': ref, 'inputs.publish': publish,
+                          'inputs.inspect_package': False, 'github.event.repository.private': True,
                           'github.repository': 'object-so/swiftregistry-io',
                           'github.event.pull_request.head.repo.full_name': 'foreign/repo' if fork else 'object-so/swiftregistry-io'}
                 selected = set()
@@ -61,6 +62,7 @@ class MinioPublicationTests(unittest.TestCase):
                     expression = job['if'].removeprefix('${{').removesuffix('}}').strip()
                     for key in sorted(values, key=len, reverse=True):
                         expression = expression.replace(key, repr(values[key]))
+                    expression = expression.replace(' == true', ' == True')
                     expression = re.sub(r'!(?!=)', 'not ', expression.replace('&&', ' and ').replace('||', ' or ')).strip()
                     tree = ast.parse(expression, mode='eval')
                     allowed = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not,
