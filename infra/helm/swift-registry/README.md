@@ -159,7 +159,7 @@ Ingress를 쓰지 않는 외부 TLS 프록시 모드도 같은 client IP 계약�
 검증한 `gateway.trustedProxyCIDRs`와 `api.trustForwardedFor: true`를 모두 명시해야 한다.
 기본 backend 준비 단계는 workloads=false·API 신뢰=false를 유지한다. Caddy는 실제 연결 peer가 지정 CIDR에
 속할 때만 XFF를 신뢰하고 `trusted_proxies_strict`로 오른쪽부터 체인을 검사한다. API로는
-`{http.request.client_ip}` 하나만 XFF에 덮어써 전달하며 별도 `Forwarded` 헤더는 제거한다.
+`{http.vars.client_ip}` 하나만 XFF에 덮어써 전달하며 별도 `Forwarded` 헤더는 제거한다.
 클라이언트가 넣은 왼쪽 spoof 주소를 그대로 전달하거나 모든 고객을 gateway의 한 IP로 묶는 구성을 수용하지 않는다.
 
 이 설정의 전제는 TLS-front→gateway→API 진입 경로다. API ClusterIP를 직접 공개하거나 별도 Ingress·LoadBalancer에

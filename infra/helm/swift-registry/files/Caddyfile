@@ -83,7 +83,7 @@
       -Server
     }
     reverse_proxy {$API_UPSTREAM} {
-      header_up X-Forwarded-For {http.request.client_ip}
+      header_up X-Forwarded-For {http.vars.client_ip}
       header_up -Forwarded
     }
   }
