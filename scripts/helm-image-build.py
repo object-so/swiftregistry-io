@@ -10,6 +10,16 @@ def need(condition,message):
 def sha(data):return hashlib.sha256(data).hexdigest()
 def safe_name(name):
     p=PurePosixPath(name);need(not p.is_absolute() and '..' not in p.parts,'unsafe archive path');return str(p)
+def unique_builder_record(output,name):
+    records={}
+    for line in output.splitlines():
+        value=json.loads(line);need(isinstance(value,dict),'invalid Buildx listing')
+        if value.get('Name')==name:records[json.dumps(value,sort_keys=True)]=value
+    need(len(records)==1,'unexpected Buildx node identity')
+    value=next(iter(records.values()));nodes=value.get('Nodes')
+    need(value.get('Driver')=='docker-container' and isinstance(nodes,list) and len(nodes)==1 and
+         isinstance(nodes[0],dict) and nodes[0].get('Name')==name+'0','unexpected Buildx node identity')
+    return value
 def inspect_oci(path,deadline,expected_source,expected_owner):
     """Validate all tar blobs, descriptors and attestations without extracting layers.""";members={};sizes={};seen={};runtime=[];attestations=[];visiting=set();visited=set()
     need(path.is_file() and 0<path.stat().st_size<=8*1024**3,'OCI archive size is invalid')
@@ -392,8 +402,7 @@ class Stage:
         self.builder_attempted=True;self.proof['creation']['builder']['attempted']=True;self.receipt()
         self.docker('buildx','create','--name',self.builder,'--driver','docker-container','--driver-opt','image='+BUILDKIT,'--driver-opt','memory=6g','--driver-opt','cpu-period=100000','--driver-opt','cpu-quota='+str(self.cpu_quota))
         self.proof['creation']['builder']['confirmed']=True;self.receipt()
-        info=[json.loads(line) for line in self.docker('buildx','ls','--format','{{json .}}').stdout.splitlines() if json.loads(line).get('Name')==self.builder]
-        need(len(info)==1 and info[0].get('Driver')=='docker-container' and [n['Name'] for n in info[0].get('Nodes',[])]==[self.builder+'0'],'unexpected Buildx node identity')
+        unique_builder_record(self.docker('buildx','ls','--format','{{json .}}').stdout,self.builder)
         self.container_attempted=True;self.proof['creation']['container']['attempted']=True;self.receipt()
         self.cid=self.docker('create','--pull=never','--name',self.container_name,'--label',OWNER_LABEL+'='+self.run,'--privileged','--memory','6g','--cpu-period','100000','--cpu-quota',str(self.cpu_quota),'--restart','no','--mount','type=volume,src='+self.volume+',dst=/var/lib/buildkit',BUILDKIT).stdout.strip()
         self.owned_container();self.proof['creation']['container']['confirmed']=True;self.receipt();self.docker('buildx','inspect',self.builder,'--bootstrap',timeout=60);self.owned_container()
