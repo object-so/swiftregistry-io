@@ -146,40 +146,72 @@ def live_group_members(group,deadline):
                 members[int(fields[0])]=' '.join(fields[3:])
     return members
 
+def owned_process(command,**kwargs):
+    need(sys.implementation.name=='cpython' and all(hasattr(os,name) for name in
+         ('waitid','P_PID','WEXITED','WNOHANG','WNOWAIT','CLD_EXITED')) and callable(os.waitid) and
+         all(callable(getattr(subprocess.Popen,name,None)) for name in ('wait','_wait','communicate')),'unreaped child supervision unavailable')
+    need('start_new_session' not in kwargs,'session ownership is set by the factory')
+    process=subprocess.Popen(command,start_new_session=True,**kwargs)
+    process._helm_owned_session=process.pid # Only this factory establishes spawn provenance.
+    return process
+
+def wait_without_reaping(process,deadline,timeout=None):
+    """Observe this child only; leave its kernel PID pinned until group signals finish."""
+    until=min(deadline,time.monotonic()+timeout) if timeout is not None else deadline
+    while True:
+        need(process.returncode is None,'child was already reaped')
+        try:event=os.waitid(os.P_PID,process.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
+        except ChildProcessError:raise Rejected('child is no longer waitable') from None
+        if event is not None:
+            need(event.si_pid==process.pid,'unexpected child wait result')
+            code=event.si_status if event.si_code==os.CLD_EXITED else -event.si_status
+            process._helm_observed_returncode=code;return code
+        if time.monotonic()>=until:raise subprocess.TimeoutExpired(process.args,timeout)
+        time.sleep(min(.01,max(0,until-time.monotonic())))
+
+def pinned_child(process):
+    need(process.returncode is None and getattr(process,'_helm_owned_session',None)==process.pid,
+         'refusing reaped or unowned process group')
+    try:event=os.waitid(os.P_PID,process.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
+    except ChildProcessError:raise Rejected('original child ownership is unavailable') from None
+    need(event is None or event.si_pid==process.pid,'unexpected child wait result')
+    try:need(os.getpgid(process.pid)==process.pid and os.getsid(process.pid)==process.pid,
+             'child is not the original session leader')
+    except ProcessLookupError:
+        # Darwin hides zombie pgid/sid even while WNOWAIT still pins the factory-created child.
+        need(sys.platform=='darwin' and event is not None,'original session ownership is unavailable')
+        try:again=os.waitid(os.P_PID,process.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
+        except ChildProcessError:raise Rejected('original child was reaped') from None
+        need(again is not None and again.si_pid==process.pid,'zombie child ownership changed')
+    return event
+
 def stop_group(process):
-    """Signal once per phase, then verify no live group members within TERM2s + KILL5s."""
+    """Own unreaped leader through TERM2s/KILL; reap once, then verify group within KILL5s."""
     if getattr(process,'_helm_group_stopped',False):return
     need(not getattr(process,'_helm_group_signalled',False),'refusing to signal a previously stopped group again')
+    event=pinned_child(process) # No fresh PGID inventory can establish ownership after reaping.
     previous={sig:signal.getsignal(sig) for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP)}
     for sig in previous:signal.signal(sig,signal.SIG_IGN)
     try:
-        until=time.monotonic()+2
-        # An unreaped session leader pins its PID: signal it before potentially slow inventory.
-        try:pinned=process.returncode is None and os.getpgid(process.pid)==process.pid and os.getsid(process.pid)==process.pid
-        except ProcessLookupError:pinned=False
-        known={} if pinned else live_group_members(process.pid,until);live=known
         process._helm_group_signalled=True
+        until=time.monotonic()+2;live=True
         try:
-            if pinned or live:
-                try:os.killpg(process.pid,signal.SIGTERM)
-                except ProcessLookupError:pass
-            while (pinned or live) and time.monotonic()<until:
-                live=live_group_members(process.pid,until)
-                need(not known or not live or any(known.get(pid)==identity for pid,identity in live.items()),'process group identity changed')
-                known.update(live)
+            if event is not None:live=bool(live_group_members(process.pid,until))
+            if live:os.killpg(process.pid,signal.SIGTERM)
+            while live and time.monotonic()<until:
+                live=bool(live_group_members(process.pid,until))
                 if not live:break
                 time.sleep(min(.05,max(0,until-time.monotonic())))
-        except (Rejected,OSError,subprocess.TimeoutExpired):
-            if not pinned:raise # No original unreaped leader to anchor a blind signal.
+        except (Rejected,OSError,subprocess.TimeoutExpired):pass
         finally:
-            # Never reap the pinned leader before this one KILL: its PID cannot be reused.
             until=time.monotonic()+5
-            if not pinned:
-                live=live_group_members(process.pid,until)
-                need(not live or any(known.get(pid)==identity for pid,identity in live.items()),'process group identity changed')
-            if pinned or live:
+            # wait/communicate must remain untouched until this final signal is issued.
+            pinned_child(process)
+            if live:
                 try:os.killpg(process.pid,signal.SIGKILL)
-                except ProcessLookupError:pass
+                except (PermissionError,ProcessLookupError):
+                    # A disappearing group may report EPERM/ESRCH; never accept live members.
+                    need(not live_group_members(process.pid,until),'unable to signal live owned group')
             process.communicate(timeout=max(.001,until-time.monotonic()))
             while live_group_members(process.pid,until):
                 need(time.monotonic()<until,'owned process group remains alive')
@@ -266,16 +298,25 @@ class Stage:
     def docker(self,*args,timeout=30,check=True,stream=False):
         remaining=min(timeout,self.deadline-time.monotonic());need(remaining>0,'stage deadline')
         command=['docker',*(['--host',self.endpoint] if self.endpoint else []),*(['--config',str(self.config)] if self.config else []),*args]
-        process=None
+        process=None;stopping=False
         try:
-            process=subprocess.Popen(command,env=self.env,text=True,start_new_session=True,
+            process=owned_process(command,env=self.env,text=True,
                                      stdout=None if stream else subprocess.PIPE,stderr=None if stream else subprocess.PIPE)
-            output,error=process.communicate(timeout=remaining)
-            result=subprocess.CompletedProcess(command,process.returncode,output,error)
+            original_wait,original_private_wait=process.wait,process._wait
+            deadline=time.monotonic()+remaining
+            observer=lambda timeout=None:wait_without_reaping(process,deadline,timeout)
+            process.wait=observer;process._wait=observer # communicate's KeyboardInterrupt path uses _wait directly.
+            try:output,error=process.communicate(timeout=max(.001,deadline-time.monotonic()))
+            finally:process.wait,process._wait=original_wait,original_private_wait
+            code=process._helm_observed_returncode
+            stopping=True
+            stop_group(process) # Normal completion may leave a plugin; signal before real wait reaps its leader.
+            need(process.returncode==code,'observed and reaped child status differ')
+            result=subprocess.CompletedProcess(command,code,output,error)
             if check:need(result.returncode==0,'Docker '+args[0]+' failed')
             return result
         except BaseException:
-            if process is not None:stop_group(process)
+            if process is not None and not stopping:stop_group(process)
             raise
     def engine_same(self):need(self.docker('info','--format','{{.ID}}').stdout.strip()==self.engine,'Docker engine changed')
     def owned_container(self):

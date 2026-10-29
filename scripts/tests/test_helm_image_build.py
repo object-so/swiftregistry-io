@@ -123,12 +123,60 @@ class Checks(unittest.TestCase):
       except ProcessLookupError:pass
      else:self.assertFalse(alive(child),'live owned child has no identity')
 
+ def test_reaped_or_unwaitable_leader_never_signals_reused_group(self):
+  for mode in ('reaped','unwaitable','unregistered'):
+   with self.subTest(mode=mode):
+    process=types.SimpleNamespace(pid=424242,_helm_owned_session=None if mode=='unregistered' else 424242,returncode=0 if mode=='reaped' else None,
+                                  communicate=mock.Mock(return_value=('','')))
+    with mock.patch.object(m.os,'getpgid',return_value=process.pid),mock.patch.object(m.os,'getsid',return_value=process.pid),mock.patch.object(m.os,'waitid',side_effect=ChildProcessError),mock.patch.object(m,'live_group_members',side_effect=[{999999:'foreign'}, {}, {}, {}]),mock.patch.object(m.os,'killpg') as kill:
+     with self.assertRaises(m.Rejected):m.stop_group(process)
+     kill.assert_not_called()
+
+ def test_keyboard_interrupt_private_wait_keeps_original_child_pinned(self):
+  with tempfile.TemporaryDirectory(prefix='helm450-keyboard-') as temp:
+   root=Path(temp);token='helm450-keyboard-'+m.uuid.uuid4().hex;pidfile=root/'child.pid';ready=root/'observer.ready'
+   child_code='import os,signal,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);Path('+repr(str(pidfile))+').write_text(str(os.getpid()));time.sleep(8)'
+   script='#!'+sys.executable+'\nimport os,signal,subprocess,sys,time\nfrom pathlib import Path\n'
+   script+='subprocess.Popen('+repr([sys.executable,'-c',child_code,token])+',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n'
+   script+='until=time.monotonic()+2\nwhile not Path('+repr(str(ready))+').exists() or not Path('+repr(str(pidfile))+').exists():\n if time.monotonic()>until:sys.exit(9)\n time.sleep(.01)\n'
+   script+='os.kill(os.getppid(),signal.SIGINT)\ntime.sleep(.05)\nsys.exit(42)\n'
+   binary=root/'docker';binary.write_text(script);binary.chmod(0o700)
+   stage=m.Stage(types.SimpleNamespace(source_sha='a'*40));stage.env=dict(os.environ,PATH=str(root)+os.pathsep+os.defpath)
+   factory=m.owned_process;captured=[];anchors=[];actual_pin=m.pinned_child
+   def prepared(*args,**kwargs):
+    process=factory(*args,**kwargs);captured.append(process);communicate=process.communicate
+    def drain(*a,**kw):ready.write_text('ready');return communicate(*a,**kw)
+    process.communicate=drain;return process
+   def anchor(process):
+    event=actual_pin(process);anchors.append((process.returncode,None if event is None else event.si_status));return event
+   previous=signal.signal(signal.SIGINT,signal.default_int_handler)
+   try:
+    with mock.patch.object(m,'owned_process',side_effect=prepared),mock.patch.object(m,'pinned_child',side_effect=anchor):
+     with self.assertRaises(KeyboardInterrupt):stage.docker('interrupt',timeout=10)
+    self.assertEqual(captured[0]._helm_observed_returncode,42)
+    self.assertTrue(anchors);self.assertTrue(all(code is None for code,status in anchors))
+    self.assertIn((None,42),anchors)
+    self.assertEqual(captured[0].returncode,42)
+    self.assertTrue(captured[0]._helm_group_stopped)
+   finally:
+    signal.signal(signal.SIGINT,previous)
+    if pidfile.exists():
+     child=int(pidfile.read_text())
+     try:
+      command=Path('/proc',str(child),'cmdline').read_bytes().decode(errors='replace') if Path('/proc').is_dir() else subprocess.check_output(['/bin/ps','-p',str(child),'-o','command='],text=True,timeout=1)
+      if command:
+       self.assertIn(token,command)
+       try:os.kill(child,signal.SIGKILL)
+       except ProcessLookupError:pass
+     except (FileNotFoundError,ProcessLookupError,subprocess.CalledProcessError):pass
+    for process in captured:process.communicate(timeout=1)
+
  def test_stop_group_waits_for_delayed_sigkill_delivery(self):
   with tempfile.TemporaryDirectory(prefix='helm450-delayed-kill-') as temp:
    root=Path(temp);token='helm450-delayed-'+m.uuid.uuid4().hex;pidfile=root/'child.pid'
    code='import os,signal,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);Path('+repr(str(pidfile))+').write_text(str(os.getpid()));time.sleep(8)'
    leader='import subprocess;subprocess.Popen('+repr([sys.executable,'-c',code,token])+',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)'
-   process=subprocess.Popen([sys.executable,'-c',leader],start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+   process=m.owned_process([sys.executable,'-c',leader],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
    child=None;timers=[];kills=[];actual_killpg=os.killpg
    def alive(pid):
     if Path('/proc').is_dir():
@@ -147,7 +195,8 @@ class Checks(unittest.TestCase):
     until=time.monotonic()+1
     while not pidfile.exists() and time.monotonic()<until:time.sleep(.01)
     self.assertTrue(pidfile.exists());child=int(pidfile.read_text());self.assertEqual(os.getpgid(child),process.pid)
-    process.wait(timeout=1)
+    self.assertEqual(m.wait_without_reaping(process,time.monotonic()+1,1),0)
+    self.assertIsNone(process.returncode)
     with mock.patch.object(m.os,'killpg',side_effect=delayed):m.stop_group(process)
     self.assertEqual(len(kills),1)
     self.assertFalse(alive(child),'stop_group returned before owned SIGKILL completion')
@@ -162,6 +211,22 @@ class Checks(unittest.TestCase):
       except ProcessLookupError:pass
      else:self.assertFalse(alive(child),'live owned child has no identity')
     process.communicate(timeout=1)
+
+ def test_esrch_is_accepted_only_after_group_quiescence_is_verified(self):
+  for remains_live in (False,True):
+   with self.subTest(remains_live=remains_live):
+    process=m.owned_process([sys.executable,'-c','raise SystemExit(42)'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:
+     m.wait_without_reaping(process,time.monotonic()+2)
+     def inventory(*args):return {process.pid:'owned'} if remains_live else {}
+     with mock.patch.object(m,'live_group_members',side_effect=[{process.pid:'owned'},*([{}]*4)] if not remains_live else inventory),mock.patch.object(m.os,'killpg',side_effect=ProcessLookupError):
+      if remains_live:
+       with self.assertRaises(m.Rejected):m.stop_group(process)
+      else:
+       m.stop_group(process)
+       self.assertTrue(process._helm_group_stopped)
+       self.assertEqual(process.returncode,42)
+    finally:process.communicate(timeout=1)
 
  def test_shared_host_preflight_preserves_foreign_and_rejects_overcapacity(self):
   class ReachedArchive(Exception):pass
