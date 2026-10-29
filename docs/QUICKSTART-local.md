@@ -5,7 +5,7 @@
 (2026-07-16 실증, macOS·Swift 6.3.3). 트러블슈팅 섹션에는 이 과정에서 실제로 부딪힌 마찰과
 그 근본 원인을 그대로 남겼습니다.
 
-**필요 도구**: `docker`, `curl`, `jq`(§5-1 dry-run 인증 토글에 사용 — macOS는 기본 미설치,
+**필요 도구**: `docker`, `curl`, `jq`(§2 CSRF 토큰·조직 ID 추출과 §5-1 dry-run 인증 토글에 사용 — macOS는 기본 미설치,
 `brew install jq`), Swift 6.3.3+.
 
 ## 0. 사전 준비
@@ -56,24 +56,29 @@ curl -s http://localhost:8080/readyz
 쓰면 `.gitignore`가 잡아주지 않아 실수로 커밋될 수 있습니다):
 
 ```bash
+set -eu
+umask 077
 WORK="$(mktemp -d)"
 EMAIL="demo@example.com"
 PASSWORD="Correct-Horse-Battery-Staple-9"
 
-curl -s -X POST http://localhost:8080/api/auth/signup \
-  -H "Content-Type: application/json" \
+CSRF_TOKEN="$(curl -fsS -c "$WORK/cookies.txt" http://localhost:8080/api/auth/csrf | jq -er '.token')"
+curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" -X POST http://localhost:8080/api/auth/signup \
+  -H "x-csrf-token: $CSRF_TOKEN" -H "Content-Type: application/json" \
   -d "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}"
 # {"message":"가입 요청이 접수되었습니다."}  — 열거 방지를 위해 항상 202/이 메시지를 반환합니다.
 
-curl -s -c "$WORK/cookies.txt" -X POST http://localhost:8080/api/auth/login \
-  -H "Content-Type: application/json" \
+curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" -X POST http://localhost:8080/api/auth/login \
+  -H "x-csrf-token: $CSRF_TOKEN" -H "Content-Type: application/json" \
   -d "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}"
 # {"user":{...},"memberships":[]}  — 세션 쿠키가 $WORK/cookies.txt에 저장됩니다.
 
-curl -s -b "$WORK/cookies.txt" -X POST http://localhost:8080/api/orgs \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Demo Org","slug":"demo-org","claimScope":true}'
-# {"id":"<ORG_ID>","slug":"demo-org","claimedScope":"demo-org",...}
+# 로그인은 CSRF 쿠키를 회전합니다. 새 값과 세션 쿠키를 이후 POST에 함께 보냅니다.
+CSRF_TOKEN="$(curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" http://localhost:8080/api/auth/csrf | jq -er '.token')"
+ORG_ID="$(curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" -X POST http://localhost:8080/api/orgs \
+  -H "x-csrf-token: $CSRF_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"Demo Org","slug":"demo-org","claimScope":true}' | jq -er '.id')"
+# 조직 ID가 ORG_ID에 저장됩니다. 이 조직은 demo-org 패키지 scope를 소유합니다.
 ```
 
 `claimScope: true`를 지정하면 조직 slug와 동일한 패키지 scope(`demo-org`)를 이 조직이
@@ -84,9 +89,9 @@ curl -s -b "$WORK/cookies.txt" -X POST http://localhost:8080/api/orgs \
 세션 인증만으로 owner가 최초 Bearer 토큰을 발급받습니다(`POST /api/orgs/:id/tokens` — #277):
 
 ```bash
-ORG_ID="<위 응답의 id>"
-curl -s -b "$WORK/cookies.txt" -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens" \
-  -H "Content-Type: application/json" \
+# §2에서 저장한 ORG_ID와 로그인 후 갱신한 CSRF_TOKEN을 사용합니다.
+curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens" \
+  -H "x-csrf-token: $CSRF_TOKEN" -H "Content-Type: application/json" \
   -d '{"name":"quickstart-publish"}'
 # {"token":"swr_...","scopes":["package:read","package:publish","package:admin","org:read","org:admin"],...}
 ```

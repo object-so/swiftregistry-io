@@ -27,10 +27,7 @@ final class WidenTokenScopeCheckTests: XCTestCase {
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
-            // 하드 리셋: 직전 run이 narrowing-revert 실패로 스키마를 남겼을 수 있어 재실행 멱등성을 보장한다.
-            let sql = app.db as! any SQLDatabase
-            try await sql.raw("DROP SCHEMA public CASCADE").run()
-            try await sql.raw("CREATE SCHEMA public").run()
+            await cleanRevert()
             try await app.autoMigrate()
             try await body(app)
         } catch {
@@ -46,6 +43,94 @@ final class WidenTokenScopeCheckTests: XCTestCase {
         let user = User(email: "owner@example.com", name: "Owner")
         try await user.create(on: app.db)
         return try user.requireID()
+    }
+
+    private struct ScopeConstraint: Decodable, Equatable {
+        let definition: String
+        let validated: Bool
+    }
+
+    private func scopeConstraint(_ sql: any SQLDatabase) async throws -> ScopeConstraint? {
+        try await sql.raw("""
+            SELECT pg_get_constraintdef(oid) AS definition, convalidated AS validated
+            FROM pg_constraint
+            WHERE conrelid = 'tokens'::regclass AND conname = 'token_scopes_known'
+            """).first(decoding: ScopeConstraint.self)
+    }
+
+    func testRejectedRevertPreservesExpandedConstraintAndRows() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUser(app)
+            let token = try Token(userID: userID, name: "canonical", tokenHash: String(repeating: "d", count: 64), scopes: [.packageRead])
+            try await token.create(on: app.db)
+            let id = try token.requireID()
+            let sql = app.db as! any SQLDatabase
+            let before = try await self.scopeConstraint(sql)
+            XCTAssertNotNil(before)
+            await XCTAssertThrowsErrorAsync(try await WidenTokenScopeCheck().revert(on: app.db)) { error in
+                let detail = String(reflecting: error)
+                XCTAssertTrue(detail.contains("23514") && detail.contains("token_scopes_known"))
+            }
+            let after = try await self.scopeConstraint(sql)
+            XCTAssertEqual(after, before)
+            await XCTAssertThrowsErrorAsync(try await sql.raw("UPDATE tokens SET scopes = \(bind: "package:delete") WHERE id = \(bind: id)").run()) { error in
+                let detail = String(reflecting: error)
+                XCTAssertTrue(detail.contains("23514") && detail.contains("token_scopes_known"))
+            }
+            let row = try await Token.find(id, on: app.db)
+            XCTAssertEqual(row?.scopesRaw, "package:read")
+            try await Token(userID: userID, name: "still-valid", tokenHash: String(repeating: "e", count: 64), scopes: [.packagePublish]).create(on: app.db)
+        }
+    }
+
+    func testRejectedPreparePreservesPriorNotValidConstraintAndRows() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUser(app)
+            let id = UUID()
+            let sql = app.db as! any SQLDatabase
+            // Simulate an imported pre-existing row behind a NOT VALID prior constraint.
+            try await sql.raw("ALTER TABLE tokens DROP CONSTRAINT token_scopes_known").run()
+            try await sql.raw("""
+                INSERT INTO tokens (id, user_id, name, token_hash, scopes)
+                VALUES (\(bind: id), \(bind: userID), 'imported', \(bind: String(repeating: "f", count: 64)), 'unknown')
+                """).run()
+            try await sql.raw("ALTER TABLE tokens ADD CONSTRAINT token_scopes_known CHECK (scopes = 'read') NOT VALID").run()
+            let before = try await self.scopeConstraint(sql)
+            XCTAssertEqual(before?.validated, false)
+            await XCTAssertThrowsErrorAsync(try await WidenTokenScopeCheck().prepare(on: app.db)) { error in
+                let detail = String(reflecting: error)
+                XCTAssertTrue(detail.contains("23514") && detail.contains("token_scopes_known"))
+            }
+            let after = try await self.scopeConstraint(sql)
+            XCTAssertEqual(after, before)
+            await XCTAssertThrowsErrorAsync(try await sql.raw("UPDATE tokens SET scopes = 'package:read' WHERE id = \(bind: id)").run()) { error in
+                let detail = String(reflecting: error)
+                XCTAssertTrue(detail.contains("23514") && detail.contains("token_scopes_known"))
+            }
+            let row = try await Token.find(id, on: app.db)
+            XCTAssertEqual(row?.scopesRaw, "unknown")
+        }
+    }
+
+    func testLegacyDowngradeAndSubsequentUpgradePreserveAllowedScopes() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUser(app)
+            let token = try Token(userID: userID, name: "legacy", tokenHash: String(repeating: "d", count: 64), scopes: [.read, .write])
+            try await token.create(on: app.db)
+            let id = try token.requireID()
+            let sql = app.db as! any SQLDatabase
+            try await WidenTokenScopeCheck().revert(on: app.db)
+            let legacy = try await Token.find(id, on: app.db)
+            XCTAssertEqual(legacy?.scopes, [.read, .write])
+            await XCTAssertThrowsErrorAsync(try await sql.raw("UPDATE tokens SET scopes = 'package:read' WHERE id = \(bind: id)").run()) { error in
+                let detail = String(reflecting: error)
+                XCTAssertTrue(detail.contains("23514") && detail.contains("token_scopes_known"))
+            }
+            try await WidenTokenScopeCheck().prepare(on: app.db)
+            try await sql.raw("UPDATE tokens SET scopes = 'package:read' WHERE id = \(bind: id)").run()
+            let canonical = try await Token.find(id, on: app.db)
+            XCTAssertEqual(canonical?.scopes, [.packageRead])
+        }
     }
 
     /// 세분 스코프를 가진 토큰이 CHECK를 통과해 저장·재조회된다(확장이 적용됨).

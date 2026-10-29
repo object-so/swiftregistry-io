@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation((path: string) =>
     Promise.resolve(
-      result(path.endsWith("/certificates") ? [cert] : path.endsWith("/trust-roots") ? [root] : { policy: null }),
+      result(path.endsWith("/certificate-requests") ? [] : path.endsWith("/certificates") ? [cert] : path.endsWith("/trust-roots") ? [root] : { policy: null }),
     ),
   );
   post.mockResolvedValue(result(cert, 201));
@@ -221,7 +221,8 @@ it("organization switch discards stale response and PEM", async () => {
     <SigningManager locale="ko" labels={t} orgs={[org, { ...org, id: "org2", name: "Other" }]} view="certificates" />,
   );
   fireEvent.change(screen.getByLabelText(t.organization), { target: { value: "org2" } });
-  await screen.findByText(t.empty);
+  await screen.findByRole("region", { name: t.certificates });
+  expect(screen.getByRole("region", { name: t.certificates })).toHaveTextContent(t.empty);
   finish(result([cert]));
   await waitFor(() => expect(screen.queryByText(cert.subject)).not.toBeInTheDocument());
 });
@@ -272,4 +273,47 @@ it("restores the last selected organization when the URL carries none", async ()
   // 주소로 정해진 조직도 저장된다 — 이어지는 조직 없는 진입이 옛 값으로 돌아가지 않게.
   await waitFor(() => expect(sessionStorage.getItem("signing.org")).toBe("org1"));
   sessionStorage.clear();
+});
+
+const approval = { id: "request1", certificateID: cert.id, fingerprint: cert.fingerprint,
+  publicKeyFingerprint: cert.publicKeyFingerprint, status: "pending", certificateStatus: "blocked",
+  createdAt: "2026-10-27T00:00:00Z", decidedAt: null };
+it.each(["approve", "reject"])("submits %s for an owner request and refreshes", async (decision) => {
+  get.mockImplementation((path: string) => Promise.resolve(result(path.endsWith("/certificate-requests") ? [approval] : [cert])));
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: `${decision === "approve" ? "승인" : "반려"}: ${cert.fingerprint}` }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/orgs/{id}/signing/certificate-requests/{requestId}/decision", {
+    params: { path: { id: org.id, requestId: approval.id } }, body: { decision },
+  }));
+  await waitFor(() => expect(get.mock.calls.filter(c => c[0].endsWith("/certificate-requests"))).toHaveLength(2));
+});
+it("keeps owner approval records inaccessible in the member UI", async () => {
+  await mount("certificates", "member");
+  expect(get.mock.calls.some(c => c[0].endsWith("/certificate-requests"))).toBe(false);
+  expect(screen.queryByRole("button", { name: /^승인:/ })).not.toBeInTheDocument();
+});
+it("registers a pending signer without changing the direct registration default", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("checkbox", { name: /승인 요청으로 등록/ }));
+  fireEvent.change(screen.getByLabelText(t.pem), { target: { value: "public PEM" } });
+  fireEvent.click(screen.getByRole("button", { name: t.create }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/orgs/{id}/signing/certificate-requests", {
+    params: { path: { id: org.id } }, body: { pem: "public PEM", kind: "publisherSignature" },
+  }));
+  expect(screen.getByLabelText(t.pem)).toHaveValue("");
+});
+it("does not reactivate an already decided request", async () => {
+  get.mockImplementation((path: string) => Promise.resolve(result(path.endsWith("/certificate-requests") ? [{ ...approval, status: "approved", certificateStatus: "revoked" }] : [cert])));
+  await mount();
+  expect(screen.getByRole("button", { name: `승인: ${cert.fingerprint}` })).toBeDisabled();
+  expect(screen.getByRole("button", { name: `반려: ${cert.fingerprint}` })).toBeDisabled();
+  expect(post).not.toHaveBeenCalled();
+});
+it("shows a generic conflict without displaying the failed decision response", async () => {
+  get.mockImplementation((path: string) => Promise.resolve(result(path.endsWith("/certificate-requests") ? [approval] : [cert])));
+  post.mockResolvedValue(result({ detail: "PRIVATE KEY secret" }, 409));
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: `승인: ${cert.fingerprint}` }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(t.errors.conflict);
+  expect(document.body.innerHTML).not.toContain("PRIVATE KEY secret");
 });

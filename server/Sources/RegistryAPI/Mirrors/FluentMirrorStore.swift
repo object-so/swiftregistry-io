@@ -7,6 +7,7 @@ import RegistryCore
 /// ``MirrorProfile`` init(자격증명·부적합 스킴·query/fragment 거부)을 재사용한다(중복 구현 금지).
 struct FluentMirrorStore: MirrorManaging {
     let database: any Database
+    var clientIP: String? = nil
 
     func createMirror(org: UUID, caller: UUID, name: String, kind: MirrorKind, upstreamURL: String) async throws -> MirrorSummary {
         try await database.transaction { tx in
@@ -19,6 +20,7 @@ struct FluentMirrorStore: MirrorManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw MirrorStoreError.nameTaken }
                 throw error
             }
+            try await recordAudit(on: tx, org: org, caller: caller, action: "mirror.created", subject: profile.name, detail: "kind=\(profile.kind.rawValue)")
             return try Self.summary(profile)
         }
     }
@@ -47,6 +49,7 @@ struct FluentMirrorStore: MirrorManaging {
             catch { throw MirrorStoreError.invalidUpstream }
             profile.upstreamURL = upstreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
             try await profile.update(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, action: "mirror.updated", subject: profile.name)
             return try Self.summary(profile)
         }
     }
@@ -56,6 +59,7 @@ struct FluentMirrorStore: MirrorManaging {
             try await Self.requireOwner(tx, org: org, caller: caller)
             guard let profile = try await Self.find(tx, org: org, mirrorID: mirrorID) else { throw MirrorStoreError.notFound }
             try await profile.delete(on: tx)
+            try await recordAudit(on: tx, org: org, caller: caller, action: "mirror.deleted", subject: mirrorID.uuidString)
         }
     }
 
@@ -91,6 +95,15 @@ struct FluentMirrorStore: MirrorManaging {
             return MirrorMapping(repositoryURL: url, scope: scope, name: name)
         }
         return MirrorMap(rules)
+    }
+
+    private func recordAudit(on tx: any Database, org: UUID, caller: UUID, action: String, subject: String, detail: String? = nil) async throws {
+        guard let organization = try await Organization.find(org, on: tx),
+              let actor = try await User.find(caller, on: tx) else { throw MirrorStoreError.notFound }
+        let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
+                                   actorID: caller, actorLabel: actor.email, action: action, subject: subject, detail: detail, outcome: .success)
+        event.ip = clientIP
+        try await event.create(on: tx)
     }
 
     // MARK: - helpers

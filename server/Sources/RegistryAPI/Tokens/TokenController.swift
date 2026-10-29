@@ -95,11 +95,6 @@ struct TokenController: RouteCollection {
         try response.content.encode(dto)
         // 평문 토큰을 담은 응답은 절대 캐시하지 않는다(브라우저·중간 캐시에 시크릿 잔존 방지).
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
-        // 감사: 토큰 발급(평문은 절대 기록하지 않음 — id·scope만). actorLabel은 발급 시 검증된 토큰 이름.
-        await req.audit(action: "token.issued", subject: summary.id.uuidString,
-                        detail: "scopes=\(summary.scopes.map(\.rawValue).joined(separator: ","))",
-                        organizationID: orgID, organizationLabel: identity.organizationLabel,
-                        actorUserID: identity.userID, actorLabel: identity.actorLabel)
         return response
     }
 
@@ -148,10 +143,6 @@ struct TokenController: RouteCollection {
             req.logger.error("토큰 폐기 실패: \(String(reflecting: error))")
             throw RegistryAbort(.internalServerError(instance: path))
         }
-        // 감사: 토큰 폐기(멱등 — 이미 폐기됐어도 성공 경로로 기록한다).
-        await req.audit(action: "token.revoked", subject: id.uuidString,
-                        organizationID: orgID, organizationLabel: identity.organizationLabel,
-                        actorUserID: identity.userID, actorLabel: identity.actorLabel)
         return Response(status: .noContent)
     }
 

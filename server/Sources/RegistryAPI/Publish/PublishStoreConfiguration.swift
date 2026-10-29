@@ -28,6 +28,6 @@ extension Request {
 /// 지연되므로 configure 시점에 연결이 필요하지 않다.
 func configurePublishStore(_ app: Application) {
     app.publishStoreFactory = { request in
-        FluentPublishStore(database: request.db)
+        FluentPublishStore(database: request.db, clientIP: AuthGuard.clientIP(request))
     }
 }

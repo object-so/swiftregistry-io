@@ -28,7 +28,11 @@ struct AuthGuard: AsyncMiddleware {
         }
         let identity: PublishIdentity
         do {
-            identity = try await authenticator.authenticate(bearer: bearer, clientIP: Self.clientIP(request))
+            if let cached = try request.rateLimitedIdentity(for: bearer) {
+                identity = cached
+            } else {
+                identity = try await authenticator.authenticate(bearer: bearer, clientIP: Self.clientIP(request))
+            }
         } catch is AuthError {
             // 토큰 부재/무효/만료를 구분하지 않고 일반 401(자격증명 enumeration 방지).
             throw Self.unauthorized(request.url.path)
@@ -60,7 +64,8 @@ struct AuthGuard: AsyncMiddleware {
     /// 최대 표기(스코프 포함, 45자)를 넘으면 무시한다 — 임의 길이 공격자 문자열이 `last_used_ip`에 저장되는 것 방지.
     static func clientIP(_ request: Request) -> String? {
         clientIP(forwardedFor: request.headers.first(name: "X-Forwarded-For"),
-                 peer: request.peerAddress?.ipAddress,
+                 // Vapor의 peerAddress는 전달 헤더를 자동 신뢰하므로 소켓 원격 주소를 쓴다.
+                 peer: request.remoteAddress?.ipAddress,
                  trustForwarded: trustForwardedFor)
     }
 
