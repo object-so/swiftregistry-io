@@ -1,4 +1,6 @@
 """Run the publication lifecycle with fake Docker/registry and real temporary files."""
+import contextlib
+import io
 import hashlib
 import importlib.util
 import json
@@ -91,12 +93,15 @@ class MinioPublisherTests(unittest.TestCase):
                 self.assertNotIn('publication-test-secret', url)
                 if 'api.github.com' in url:
                     if '/orgs/' in url:
-                        if case == 'existing-private':
-                            return 200, {}, json.dumps({'repository': {'full_name': PUBLISHER.REPOSITORY}, 'visibility': 'private'}).encode()
                         if case == 'package-unknown': return 403, {}, b''
-                        if case in ['package-foreign', 'package-public']:
-                            return 200, {}, json.dumps({'repository': {'full_name': 'foreign/repo' if case == 'package-foreign' else PUBLISHER.REPOSITORY}, 'visibility': 'public' if case == 'package-public' else 'private'}).encode()
-                        return 404, {}, b''
+                        if case == 'package-absent': return 404, {}, b''
+                        value = {'id': 16339864, 'name': 'swiftregistry-io-minio', 'package_type': 'container',
+                                 'visibility': 'public' if case == 'package-public' else 'private',
+                                 'owner': {'login': 'object-so'}}
+                        if case in ['existing-private', 'package-foreign']:
+                            value['repository'] = {'id': 1272325479,
+                                'full_name': 'foreign/repo' if case == 'package-foreign' else PUBLISHER.REPOSITORY}
+                        return 200, {}, json.dumps(value).encode()
                     if '/git/ref/' in url:
                         value = {'object': {'sha': ('b' if case == 'stale-main' else 'a') * 40}}
                     elif '/attempts/' in url:
@@ -141,13 +146,56 @@ class MinioPublisherTests(unittest.TestCase):
                         {'GITHUB_REPOSITORY': 'foreign/repo'}, {'PUBLISH_MINIO_IMAGE': 'false'}]:
             with self.subTest(changes=changes): self.exercise(changes=changes)
         for case in ['unowned', 'stale-main', 'ci', 'remote-exists', 'local-exists', 'registry-unknown',
-                     'package-unknown', 'package-foreign', 'package-public']:
+                     'package-unknown', 'package-foreign', 'package-public', 'package-absent']:
             with self.subTest(case=case): self.exercise(case)
 
     def test_failure_cleanup_does_not_delete_published_or_foreign_artifacts(self):
         for case in ['daemon', 'license-missing', 'license-symlink', 'recipe-mismatch', 'login', 'push',
                      'digest', 'cleanup', 'tag-changed']:
             with self.subTest(case=case): self.exercise(case)
+
+    def test_exact_existing_package_identity_with_token_dependent_repository_shape(self):
+        valid = {'id': 16339864, 'name': 'swiftregistry-io-minio', 'package_type': 'container',
+                 'visibility': 'private', 'owner': {'login': 'object-so'}}
+        for repository in ['absent', None, {'id': 1272325479, 'full_name': PUBLISHER.REPOSITORY}]:
+            value = dict(valid)
+            if repository != 'absent': value['repository'] = repository
+            with self.subTest(repository=repository), patch.object(PUBLISHER, 'fetch', return_value=(200, {}, json.dumps(value).encode())):
+                result = PUBLISHER.require_package_scope('fixture-token')
+                self.assertEqual(result['package_id'], 16339864)
+                self.assertFalse(result['publication_gate_passed'])
+        invalid = [dict(valid, id=16339865), dict(valid, visibility='public'), dict(valid, name='foreign'),
+                   dict(valid, package_type='npm'), dict(valid, owner={'login': 'foreign'}),
+                   dict(valid, owner=None), dict(valid, repository={}), dict(valid, repository=[]),
+                   dict(valid, repository={'id': 1, 'full_name': PUBLISHER.REPOSITORY}),
+                   dict(valid, repository={'id': 1272325479, 'full_name': 'foreign/repo'})]
+        for value in invalid + [[], None]:
+            with self.subTest(value=value), patch.object(PUBLISHER, 'fetch', return_value=(200, {}, json.dumps(value).encode())):
+                with self.assertRaises(PUBLISHER.PublicationError): PUBLISHER.require_package_scope('fixture-token')
+        for status, body in [(404, b''), (403, b''), (200, b'{bad')]:
+            with self.subTest(status=status), patch.object(PUBLISHER, 'fetch', return_value=(status, {}, body)):
+                with self.assertRaises(PUBLISHER.PublicationError): PUBLISHER.require_package_scope('fixture-token')
+
+    def test_read_only_destination_cli_uses_same_check_without_docker(self):
+        value = {'id': 16339864, 'name': 'swiftregistry-io-minio', 'package_type': 'container',
+                 'visibility': 'private', 'owner': {'login': 'object-so'}, 'repository': None}
+        env = {'GITHUB_REPOSITORY': PUBLISHER.REPOSITORY, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+               'GITHUB_REF': 'refs/heads/main', 'PUBLISH_MINIO_IMAGE': 'true', 'MINIO_PUBLISH_TOKEN': 'fixture-secret'}
+        for status in [200, 404]:
+            output, errors = io.StringIO(), io.StringIO()
+            with self.subTest(status=status), patch.dict(os.environ, env, clear=True), \
+                 patch.object(PUBLISHER.sys, 'argv', ['publish-minio-image.py', '--check-destination']), \
+                 patch.object(PUBLISHER.signal, 'signal'), patch.object(PUBLISHER, 'command') as command, \
+                 patch.object(PUBLISHER, 'fetch', return_value=(status, {}, json.dumps(value).encode())) as fetch, \
+                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                if status == 200:
+                    PUBLISHER.main()
+                    self.assertFalse(json.loads(output.getvalue())['publication_gate_passed'])
+                else:
+                    with self.assertRaises(SystemExit) as result: PUBLISHER.main()
+                    self.assertEqual(result.exception.code, 1)
+                command.assert_not_called();self.assertEqual(fetch.call_count, 1)
+                self.assertNotIn('fixture-secret', output.getvalue() + errors.getvalue())
 
     def test_metadata_redirect_cannot_forward_credentials(self):
         with self.assertRaises(PUBLISHER.PublicationError): PUBLISHER.NoRedirect().redirect_request(None, None, None, None, None, None)

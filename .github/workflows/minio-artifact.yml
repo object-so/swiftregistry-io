@@ -265,10 +265,13 @@ jobs:
         env:
           PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
           MINIO_PYTHON: ${{ steps.publisher_python.outputs.executable }}
+          MINIO_PUBLISH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           test -x "$MINIO_PYTHON"
           LD_LIBRARY_PATH='' "$MINIO_PYTHON" -I --version
           test -s "$PRODUCER_SOURCE/publish-minio-image.py"
+          LD_LIBRARY_PATH='' "$MINIO_PYTHON" -I "$PRODUCER_SOURCE/publish-minio-image.py" --check-destination
       - name: Build, TLS protocol regression and vulnerability inventory
         env:
           PRODUCER_SOURCE: ${{ steps.producer.outputs.path }}
