@@ -203,8 +203,8 @@ jobs:
           retries: 0
           script: |
             const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-            const {Readable,Transform}=require('node:stream'),{pipeline}=require('node:stream/promises');
-            const child=require('node:child_process');
+            const {Writable}=require('node:stream'),{pipeline}=require('node:stream/promises');
+            const child=require('node:child_process'),{performance}=require('node:perf_hooks');
             if (process.platform!=='linux'||process.arch!=='x64') throw new Error('Pinned Python requires Linux X64');
             const requested=process.env.PRODUCER_SOURCE,temporary=path.resolve(process.env.RUNNER_TEMP);
             const prefix=`sr-minio-source-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-`;
@@ -215,21 +215,33 @@ jobs:
             const expected='6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de',size=67921566;
             const archive=path.join(directory,'python-runtime.tar.gz'),runtime=path.join(directory,'python-runtime');
             fs.mkdirSync(runtime,{mode:0o700});
-            const signal=AbortSignal.timeout(120000),response=await fetch(url,{signal});
-            if (!response.ok||!response.body) throw new Error('Pinned Python download failed');
+            const environment={PATH:process.env.PATH,LANG:'C.UTF-8'};
+            for (const key of ['HTTP_PROXY','HTTPS_PROXY','NO_PROXY','http_proxy','https_proxy','no_proxy','SSL_CERT_FILE','SSL_CERT_DIR']) if (process.env[key]) environment[key]=process.env[key];
+            const deadline=performance.now()+120000;
+            const remaining=()=>{const value=Math.floor(deadline-performance.now());if(value<=0)throw new Error('Pinned Python download deadline exceeded');return value;};
+            const downloadHelper='import os,resource,signal,sys; resource.setrlimit(resource.RLIMIT_FSIZE,(int(sys.argv[1]),int(sys.argv[1]))); signal.signal(signal.SIGXFSZ,signal.SIG_DFL); os.execvp("curl",["curl",*sys.argv[2:]])';
+            const descriptor=fs.openSync(archive,'wx',0o600);
+            try {
+              child.execFileSync('python3',['-I','-c',downloadHelper,String(size),'--disable','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','--ipv4','--http1.1','--retry','0','--max-filesize',String(size),'--max-time',String(remaining()/1000),url],
+                {env:environment,timeout:remaining(),killSignal:'SIGKILL',maxBuffer:4096,stdio:['ignore',descriptor,'pipe']});
+            } catch (error) {
+              const status=Number.isInteger(error.status)?error.status:'unknown';
+              const signal=['SIGKILL','SIGTERM','SIGXFSZ'].includes(error.signal)?error.signal:'unknown';
+              throw new Error(`Pinned Python download transport failed (status=${status}, signal=${signal})`);
+            }
+            finally {fs.closeSync(descriptor);}
             let received=0;const hash=crypto.createHash('sha256');
-            await pipeline(Readable.fromWeb(response.body),new Transform({transform(chunk,encoding,done){
+            await pipeline(fs.createReadStream(archive),new Writable({write(chunk,encoding,done){
               received+=chunk.length;
               if (received>size) return done(new Error('Pinned Python archive exceeded its expected size'));
-              hash.update(chunk);done(null,chunk);
-            }}),fs.createWriteStream(archive,{flags:'wx',mode:0o600}),{signal});
+              hash.update(chunk);done();
+            }}),{signal:AbortSignal.timeout(remaining())});
             if (received!==size||hash.digest('hex')!==expected) throw new Error('Pinned Python checksum or size mismatch');
+            remaining();
             child.execFileSync('tar',['-xzf',archive,'--strip-components=1','--no-same-owner','--no-same-permissions','-C',runtime],{timeout:30000,stdio:'pipe'});
             fs.unlinkSync(archive);
             const executable=path.join(runtime,'bin','python3'),resolved=fs.realpathSync(executable);
             if (!resolved.startsWith(runtime+path.sep)||!fs.statSync(resolved).isFile()) throw new Error('Pinned Python executable escaped its owned directory');
-            const environment={PATH:process.env.PATH,LANG:'C.UTF-8'};
-            for (const key of ['HTTP_PROXY','HTTPS_PROXY','NO_PROXY','http_proxy','https_proxy','no_proxy','SSL_CERT_FILE','SSL_CERT_DIR']) if (process.env[key]) environment[key]=process.env[key];
             const probe=[
               'import sys, ssl, urllib.request, urllib.error',
               'if sys.version_info[:3] != (3, 12, 16): raise RuntimeError("Unexpected Python version")',
