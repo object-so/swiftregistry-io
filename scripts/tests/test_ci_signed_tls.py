@@ -1,0 +1,206 @@
+"""Fail-closed consumer detection, artifact extraction and fixture lifecycle."""
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class SignedTLSCITests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('signed_tls_ci', ROOT / 'scripts/server-signed-tls.py')
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+
+    def test_feature_and_test_must_arrive_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = root / 'server/Sources/RegistryAPI/Storage/S3ArtifactStore.swift'
+            test = root / 'server/Tests/RegistryAPITests/S3SignedDownloadIntegrationTests.swift'
+            store.parent.mkdir(parents=True)
+            test.parent.mkdir(parents=True)
+            store.write_text('struct S3ArtifactStore {}')
+            self.assertFalse(self.module.consumer_required(root))
+            store.write_text('func signedDownloadURL() {}')
+            with self.assertRaises(RuntimeError): self.module.consumer_required(root)
+            test.write_text('func testSignedDownloadAndExpiryWithTLS() {}')
+            self.assertTrue(self.module.consumer_required(root))
+            store.write_text('struct S3ArtifactStore {}')
+            with self.assertRaises(RuntimeError): self.module.consumer_required(root)
+
+    def test_empty_failed_or_skipped_results_are_not_success(self):
+        good = ("Test Case 'S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS' passed\n"
+                "Executed 1 test, with 0 failures (0 unexpected)\n")
+        self.module.validate_output(good, focused=True)
+        for text in ['', 'Executed 0 tests, with 0 failures', good.replace('passed', 'skipped'),
+                     good.replace('0 failures', '1 failures'), good + good,
+                     good.replace('S3SignedDownloadIntegrationTests.', 'OtherTests.')]:
+            with self.subTest(text=text):
+                with self.assertRaises(RuntimeError): self.module.validate_output(text, focused=True)
+
+    def test_full_suite_requires_both_frameworks_and_no_failures(self):
+        good = 'Executed 622 tests, with 0 failures\n✔ Test run with 504 tests passed after 1 seconds.\n'
+        self.module.validate_output(good, focused=False)
+        for text in ['', good.replace('622', '0'), good.replace('504', '0'),
+                     good.replace('0 failures', '1 failures')]:
+            with self.assertRaises(RuntimeError): self.module.validate_output(text, focused=False)
+
+    def test_focused_uses_exact_built_xctest_selector_without_swiftpm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / 'server/.build/debug/swiftregistryPackageTests.xctest'
+            binary.parent.mkdir(parents=True)
+            arguments = root / 'arguments.json'
+            selector = 'RegistryAPITests.S3SignedDownloadIntegrationTests/testSignedDownloadAndExpiryWithTLS'
+            binary.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\n'
+                + 'Path(' + repr(str(arguments)) + ').write_text(json.dumps(sys.argv[1:]))\n'
+                + 'if sys.argv[1:] == [' + repr(selector) + ']:\n'
+                + ' print("Test Case \'S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS\' passed")\n'
+                + ' print("Executed 1 test, with 0 failures")\n'
+                + 'else: print("Executed 0 tests, with 0 failures")\n')
+            binary.chmod(0o700)
+            tools = root / 'tools'; tools.mkdir()
+            swift = tools / 'swift'; invoked = root / 'swift-invoked'
+            swift.write_text('#!' + sys.executable + '\nfrom pathlib import Path\n'
+                            + 'Path(' + repr(str(invoked)) + ').write_text("invoked")\nraise SystemExit(73)\n')
+            swift.chmod(0o700)
+            with patch('sys.stdout', new=io.StringIO()):
+                self.module.run_focused_test({'PATH': str(tools)}, root / 'focused.log', root)
+            self.assertFalse(invoked.exists(), 'Focused proof must not invoke SwiftPM/discovery again')
+            self.assertEqual(json.loads(arguments.read_text()), [selector])
+            binary.write_text('#!' + sys.executable + '\nprint("Executed 0 tests, with 0 failures")\n')
+            with patch('sys.stdout', new=io.StringIO()):
+                with self.assertRaises(RuntimeError):
+                    self.module.run_focused_test({'PATH': str(tools)}, root / 'zero.log', root)
+
+    def test_missing_or_foreign_built_binary_never_falls_back_to_swift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build = root / 'server/.build/debug'; build.mkdir(parents=True)
+            binary = build / 'swiftregistryPackageTests.xctest'
+            with patch.object(self.module, 'test_command') as run:
+                with self.assertRaises(RuntimeError):
+                    self.module.run_focused_test({}, root / 'missing.log', root)
+                run.assert_not_called()
+            foreign = root / 'foreign'; foreign.write_text('binary'); foreign.chmod(0o700)
+            binary.symlink_to(foreign)
+            with patch.object(self.module, 'test_command') as run:
+                with self.assertRaises(RuntimeError):
+                    self.module.run_focused_test({}, root / 'foreign.log', root)
+                run.assert_not_called()
+
+    def archive(self, kind=tarfile.REGTYPE):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+            member = tarfile.TarInfo('caddy')
+            member.type = kind
+            member.linkname = '/outside'
+            payload = b'binary'
+            member.size = len(payload) if kind == tarfile.REGTYPE else 0
+            archive.addfile(member, io.BytesIO(payload) if member.size else None)
+        return stream.getvalue()
+
+    def test_binary_is_checked_before_extracting_and_links_are_rejected(self):
+        for kind in [tarfile.REGTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE]:
+            data = self.archive(kind)
+            with patch.object(self.module, 'CADDY_SIZE', len(data)), patch.object(
+                    self.module, 'CADDY_SHA256', hashlib.sha256(data).hexdigest()):
+                if kind == tarfile.REGTYPE:
+                    self.assertEqual(self.module.binary_bytes(data), b'binary')
+                    with self.assertRaises(RuntimeError): self.module.binary_bytes(data + b'x')
+                else:
+                    with self.assertRaises(RuntimeError): self.module.binary_bytes(data)
+
+    def test_projection_preserves_policy_and_quotes_paths(self):
+        source = '# fixture\n{\n\temail fixture\n}\n'
+        source += ''.join('{$' + name + '} {\n}\n' for name in self.module.HOSTS)
+        cert, key = Path('/owned space/leaf.crt'), Path('/owned space/leaf.key')
+        output = self.module.project(source, cert, key)
+        self.assertIn('admin off', output)
+        self.assertIn(json.dumps(str(cert)), output)
+        tls = '\ttls ' + json.dumps(str(cert)) + ' ' + json.dumps(str(key)) + '\n'
+        self.assertEqual(output.replace('\tauto_https off\n\tadmin off\n', '').replace(tls, ''), source)
+        with self.assertRaises(RuntimeError): self.module.project('', cert, key)
+
+    def test_owned_child_is_stopped_and_reaped(self):
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                 start_new_session=True)
+        try:
+            self.module.stop(child)
+            self.assertIsNotNone(child.returncode)
+        finally:
+            if child.poll() is None: child.kill()
+            child.wait(timeout=5)
+
+    def test_test_child_gets_fixture_configuration_without_platform_credentials(self):
+        values = dict(self.module.SERVICES, PATH='/fixture/bin', GITHUB_TOKEN='fixture-platform-token',
+                      ACTIONS_RUNTIME_TOKEN='fixture-runtime-token', SSH_AUTH_SOCK='/foreign/socket',
+                      DOCKER_AUTH_CONFIG='foreign-config', MINIO_PUBLISH_TOKEN='fixture-writer-token')
+        with patch.dict(os.environ, values, clear=True):
+            env = self.module.test_environment('https://localhost:9443', Path('/owned/ca.crt'))
+        self.assertEqual(env['RUN_S3_SIGNED_URL_INTEGRATION_TESTS'], '1')
+        self.assertEqual(env['SIGNED_URL_S3_ENDPOINT'], 'https://localhost:9443')
+        self.assertNotIn('S3_DOWNLOAD_ENDPOINT', env)
+        self.assertEqual(env['S3_BUCKET_ARTIFACTS'], 'swiftregistry-artifacts')
+        self.assertEqual(env['SIGNED_URL_S3_INTERNAL_ENDPOINT'], 'http://minio:9000')
+        self.assertEqual(env['SIGNED_URL_CA_FILE'], '/owned/ca.crt')
+        for key in ['GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'SSH_AUTH_SOCK',
+                    'DOCKER_AUTH_CONFIG', 'MINIO_PUBLISH_TOKEN']:
+            self.assertNotIn(key, env)
+
+    def test_output_is_streamed_and_zero_exit_does_not_invent_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'output.log'
+            with patch('sys.stdout', new=io.StringIO()) as output:
+                text = self.module.test_command([sys.executable, '-c', 'print("진행")'],
+                                                {}, log, 5)
+            self.assertEqual(text, '진행\n')
+            self.assertEqual(output.getvalue(), text)
+            with self.assertRaises(RuntimeError): self.module.validate_output(text, focused=True)
+
+    def test_completed_roots_are_reclaimed_but_active_or_unverified_ones_are_preserved(self):
+        import yaml
+        workflow = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)
+        script = next(s['with']['script'] for s in workflow['jobs']['server']['steps']
+                      if s.get('name') == 'Expose bundled Node for the HTTPS fixture')
+        harness = r'''
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const temp=process.env.RUNNER_TEMP, mode=process.env.FIXTURE_CASE, repo='object-so/swiftregistry-io';
+function make(run,owner=repo) {
+ const dir=path.join(temp,'sr-signed-tls-'+run+'-1-fixture');
+ fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'owner.json'),JSON.stringify({repository:owner,run:String(run),attempt:'1',job:'server'}));
+ fs.writeFileSync(path.join(dir,'full-tests.log'),'fixture evidence');return dir;
+}
+const done=make(42),live=make(43),foreign=make(44,'foreign/repo');
+const blocked=mode==='unclean'?make(45):mode==='current'?make(99):null;
+const context={repo:{owner:'object-so',repo:'swiftregistry-io'}}, evidence=[],exports=[];
+const api={async getWorkflowRunAttempt({run_id,attempt_number}){return {data:{id:run_id,run_attempt:attempt_number,status:run_id===43?'in_progress':'completed'}};},
+ listJobsForWorkflowRunAttempt(){}};
+const github={rest:{actions:api},async paginate(method,{run_id}){assert.equal(method,api.listJobsForWorkflowRunAttempt);return [{name:'server',status:'completed',steps:[{name:'Stop containers',conclusion:run_id===45?'failure':'success'}]}];}};
+const core={summary:{addCodeBlock(data){evidence.push(JSON.parse(data));return this;},async write(){}},exportVariable(k,v){exports.push([k,v]);}};
+(async()=>{
+ let error;
+ try {await new (Object.getPrototypeOf(async function(){}).constructor)('require','github','context','core',process.env.SCRIPT)(require,github,context,core);}
+ catch(e){error=e;}
+ if(mode==='normal'){assert(!error);assert(!fs.existsSync(done));assert.equal(exports[0][0],'CI_NODE_BINARY');assert.equal(evidence[0].logs[0].bytes,16);}
+ else {assert(error);assert(fs.existsSync(blocked));}
+ assert(fs.existsSync(live));assert(fs.existsSync(foreign));
+})().catch(e=>{console.error(e);process.exit(1)});
+'''
+        for case in ['normal', 'unclean', 'current']:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                env = dict(os.environ, RUNNER_TEMP=directory, GITHUB_RUN_ID='99', GITHUB_RUN_ATTEMPT='1',
+                           GITHUB_REPOSITORY='object-so/swiftregistry-io', SCRIPT=script, FIXTURE_CASE=case)
+                result = subprocess.run([os.environ.get('CI_NODE_BINARY', 'node'), '-e', harness],
+                                        env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)

@@ -238,12 +238,14 @@ public struct SourceArchiveDescriptor: Sendable, Equatable {
     /// 아카이브 전체 바이트 수(Content-Length on 200).
     public let byteSize: Int64
 
+    public let visibility: PackageVisibility
     public let signing: ResourceSigning?
 
-    public init(storageKey: String, checksum: String, byteSize: Int64, signing: ResourceSigning? = nil) {
+    public init(storageKey: String, checksum: String, byteSize: Int64, visibility: PackageVisibility, signing: ResourceSigning? = nil) {
         self.storageKey = storageKey
         self.checksum = checksum
         self.byteSize = byteSize
+        self.visibility = visibility
         self.signing = signing
     }
 
