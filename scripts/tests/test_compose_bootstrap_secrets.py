@@ -69,7 +69,7 @@ class Checks(unittest.TestCase):
    (tools/'mc').write_text(FAKE);(tools/'mc').chmod(0o700)
    for command in ('cat','tr'): (tools/command).symlink_to(shutil.which(command))
    (tools/'sleep').write_text('#!'+sys.executable+'\n');(tools/'sleep').chmod(0o700)
-   source=service['entrypoint'][-1].replace('$$','$').replace('/run/secrets/',str(root/'secrets')+'/').replace('/tmp/',str(root/'tmp')+'/')
+   source=service['entrypoint'][-1].replace('$$','$').replace('/tmp/',str(root/'tmp')+'/').replace('/run/secrets/',str(root/'secrets')+'/')
    environment={'PATH':str(tools),'FIXTURE_ROOT':str(root),'MODE':mode,'S3_BUCKET_ARTIFACTS':'fixture-artifacts','S3_BUCKET_STATIC':'fixture-static'}
    if 'MC_CONFIG_DIR' in service.get('environment',{}):environment['MC_CONFIG_DIR']=service['environment']['MC_CONFIG_DIR'].replace('/tmp/',str(root/'tmp')+'/')
    result=subprocess.run(['/bin/sh','-c',source],env=environment,capture_output=True,text=True,timeout=10)
