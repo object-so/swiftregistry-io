@@ -229,6 +229,9 @@ services:
     # (이 이미지에 `sed`·`awk`·`grep` 이 없다는 전제로 엔트리포인트를 짰다 — 그 전제도 버전에 묶인다.)
     # 미러 참조(위 minio 의 설명과 같다. 상류의 인덱스 다이제스트는 `a7fe349e…`).
     image: ghcr.io/object-so/swiftregistry-io/mc@sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=0700
     depends_on:
       minio:
         condition: service_started
@@ -238,6 +241,7 @@ services:
       - s3_access_key_id
       - s3_secret_access_key
     environment:
+      MC_CONFIG_DIR: /tmp/mc-bootstrap
       # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
       # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
       SECRETS_REV: "${SECRET_FILE_MINIO_ROOT_USER:-}:${SECRET_FILE_MINIO_ROOT_PASSWORD:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}"
@@ -248,16 +252,67 @@ services:
       - -c
       - |
         set -e
-        # 🔴 자격증명은 environment 가 아니라 파일에서 읽는다(#320). 아래 스크립트는 변수 이름을
-        # 그대로 쓰므로 여기서 한 번만 채운다. 비어 있으면 아무것도 건드리기 전에 멈춘다.
-        MINIO_ROOT_USER="$$(cat /run/secrets/minio_root_user)"
-        MINIO_ROOT_PASSWORD="$$(cat /run/secrets/minio_root_password)"
-        S3_ACCESS_KEY_ID="$$(cat /run/secrets/s3_access_key_id)"
-        S3_SECRET_ACCESS_KEY="$$(cat /run/secrets/s3_secret_access_key)"
-        [ -n "$$MINIO_ROOT_USER" ] && [ -n "$$MINIO_ROOT_PASSWORD" ] && [ -n "$$S3_ACCESS_KEY_ID" ] && [ -n "$$S3_SECRET_ACCESS_KEY" ] \
-          || { echo "🔴 시크릿 파일이 비어 있다 — MinIO 에는 아직 아무것도 하지 않았다"; exit 1; }
+        LC_ALL=C
+        export LC_ALL
+        umask 077
+        # No credential export attribute may survive from an inherited image environment.
+        unset MINIO_ROOT_USER MINIO_ROOT_PASSWORD S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
+        read_credential() {
+          value="$$(cat "$$1" && printf '.')"
+          no_nul="$$(tr '\000' '?' < "$$1" && printf '.')"
+          [ "$$value" = "$$no_nul" ] || { echo "Credential contains NUL" >&2; return 1; }
+          value=$${value%.}
+          cr="$$(printf '\r')"; nl="$$(printf '\n.')"; nl=$${nl%.}
+          # Match API secretEnv FILE semantics: remove only trailing CR/LF, never spaces.
+          while :; do
+            case "$$value" in
+              *"$$cr") value=$${value%"$$cr"} ;;
+              *"$$nl") value=$${value%"$$nl"} ;;
+              *) break ;;
+            esac
+          done
+          clean="$$(printf '%s' "$$value" | tr '\000-\037\177' '?')"
+          [ -n "$$value" ] && [ "$${#value}" -le 2048 ] && [ "$$value" = "$$clean" ] \
+            || { echo "Credential must be nonempty, <=2048 bytes, without embedded control bytes" >&2; return 1; }
+          printf '%s' "$$value"
+        }
+        root_edge_space() {
+          # Go strings.TrimSpace includes these Unicode White_Space codepoints; do not silently trim.
+          for space in ' ' "$$(printf '\302\205')" "$$(printf '\302\240')" "$$(printf '\341\232\200')" "$$(printf '\342\200\200')" "$$(printf '\342\200\201')" "$$(printf '\342\200\202')" "$$(printf '\342\200\203')" "$$(printf '\342\200\204')" "$$(printf '\342\200\205')" "$$(printf '\342\200\206')" "$$(printf '\342\200\207')" "$$(printf '\342\200\210')" "$$(printf '\342\200\211')" "$$(printf '\342\200\212')" "$$(printf '\342\200\250')" "$$(printf '\342\200\251')" "$$(printf '\342\200\257')" "$$(printf '\342\201\237')" "$$(printf '\343\200\200')"; do
+            case "$$1" in "$$space"*|*"$$space") return 0 ;; esac
+          done
+          return 1
+        }
+        json_string() {
+          json_value=$$1
+          printf '"'
+          while [ -n "$$json_value" ]; do
+            json_char=$${json_value%"$${json_value#?}"}; json_value=$${json_value#?}
+            case "$$json_char" in
+              '"') printf '\\"' ;;
+              '\') printf '\\\\' ;;
+              *) printf '%s' "$$json_char" ;;
+            esac
+          done
+          printf '"'
+        }
+        MINIO_ROOT_USER="$$(read_credential /run/secrets/minio_root_user)"
+        MINIO_ROOT_PASSWORD="$$(read_credential /run/secrets/minio_root_password)"
+        S3_ACCESS_KEY_ID="$$(read_credential /run/secrets/s3_access_key_id)"
+        S3_SECRET_ACCESS_KEY="$$(read_credential /run/secrets/s3_secret_access_key)"
+        for root_value in "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do
+          if root_edge_space "$$root_value"; then
+            echo "MinIO root credential edge whitespace is unsupported by env.TrimSpace" >&2
+            exit 1
+          fi
+        done
+        {
+          printf '{"url":"http://minio:9000","accessKey":'; json_string "$$MINIO_ROOT_USER"
+          printf ',"secretKey":'; json_string "$$MINIO_ROOT_PASSWORD"
+          printf ',"api":"S3v4","path":"auto"}\n'
+        } | mc alias import local >/dev/null 2>&1 || { echo "Private MC alias import failed" >&2; exit 1; }
         i=0
-        until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do
+        until mc ls local >/dev/null 2>&1; do
           i=$$((i+1)); [ $$i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
           echo "minio 준비 대기 중... ($$i)"; sleep 2
         done
@@ -384,7 +439,7 @@ services:
           mc admin user remove local "$$S3_ACCESS_KEY_ID" \
             || { echo "  🔴 기존 API 사용자 제거 실패 — 시크릿 회전이 반영되지 않는다"; exit 1; }
         fi
-        mc admin user add local "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" \
+        printf '%s\n%s\n' "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" | mc admin user add local >/dev/null 2>&1 \
           || { echo "  🔴 API 사용자 생성 실패"; exit 1; }
         mc admin policy attach local swiftregistry-api --user "$$S3_ACCESS_KEY_ID" 2>/dev/null \
           || mc admin policy set local swiftregistry-api "user=$$S3_ACCESS_KEY_ID"
