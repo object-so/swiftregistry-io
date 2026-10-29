@@ -408,7 +408,7 @@ jobs:
             exit "$status"
           '
           scan_started=$SECONDS
-          docker exec "$prefix-consumer" swift test --jobs 4 --package-path /work --force-resolved-versions \
+          docker exec "$prefix-consumer" swift test --jobs 4 --package-path /work --force-resolved-versions --disable-index-store \
             --filter S3SignedDownloadIntegrationTests 2>&1 | tee "$context/signed-url.log"
           docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-5" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),output=fs.readFileSync("/result.log","utf8");
