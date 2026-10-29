@@ -317,12 +317,15 @@ jobs:
           made_certs=true
           cpu_count="$(nproc)"
           case "$cpu_count" in ''|*[!0-9]*|0|1|2) exit 64 ;; esac
-          # Reserve two CPUs for resolution without exceeding the host or the old builder cap.
+          # Give resolution more burst CPU on larger hosts; network resets remain a separate failure.
+          resolve_cpus=$((cpu_count / 2))
+          if (( resolve_cpus < 2 )); then resolve_cpus=2; fi
+          if (( resolve_cpus > 4 )); then resolve_cpus=4; fi
           build_cpu_quota=$((cpu_count * 75000))
-          if (( build_cpu_quota > (cpu_count - 2) * 100000 )); then
-            build_cpu_quota=$(((cpu_count - 2) * 100000))
+          if (( build_cpu_quota > (cpu_count - resolve_cpus) * 100000 )); then
+            build_cpu_quota=$(((cpu_count - resolve_cpus) * 100000))
           fi
-          docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-consumer" --network "$prefix-net" \
+          docker create "${labels[@]}" --cpus "$resolve_cpus" --memory 2g --memory-swap 4g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-consumer" --network "$prefix-net" \
             -w /work -v "$prefix-certs:/certs:ro" \
             -e RUN_S3_SIGNED_URL_INTEGRATION_TESTS=1 \
             -e SIGNED_URL_S3_ENDPOINT=https://minio-artifact-fixture:9000 \
@@ -347,7 +350,7 @@ jobs:
             timeout --kill-after=5s 600s swift package --package-path /work --force-resolved-versions resolve > /tmp/resolve.log 2>&1
             status=$?
             printf "Resolver command exit: %s\n" "$status" >> /tmp/resolve.log
-            for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.events; do
+            for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.current; do
               if [ -r "$metric" ]; then
                 printf "Resolver cgroup %s\n" "${metric##*/}"
                 head -c 2048 "$metric"
