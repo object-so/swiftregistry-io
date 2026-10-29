@@ -4,3 +4,4 @@ self-hosted-runner:
     - lilith
     - sachiel
     - tabris
+    - light-ci
