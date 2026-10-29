@@ -52,6 +52,13 @@ API 안의 `/app/RegistryWorker gc --help`는 `/usr/bin/timeout`으로 5초(강�
 같은 읽기 전용 probe로 확인한 실제 UID가 0이면 거부합니다. GC용 파일을 읽을 USER는 배포 API와 같습니다.
 배포된 정확한 image ID(`--pull never`)로 **별도 collector 컨테이너**를 생성합니다.
 API의 `DATABASE_URL_FILE`이 가리키는 단일 read-only host file bind만 같은 파일로 매핑하며 DB 값은 읽거나 복사하지 않습니다.
+collector를 시작한 뒤 GC 호출 전에 API와 collector가 실제 마운트한 DB 파일의 device/inode와 nanosecond mtime을
+고정 이미지의 bounded GNU `stat`으로 비교합니다. API `StartedAt`이 준비 중 바뀌거나, 파일이 API 시작 뒤
+수정됐으면(초 이하 정밀도 포함) 거부합니다. host 경로의 atomic replace로 API와 다른 DB를 여는 것을 막으며
+내용은 읽거나 출력하지 않습니다. 필요한 `stat`이 없거나 metadata/timestamp가 불명확하면 GC를 호출하지 않습니다.
+이 검사는 URL 자체나 API가 캐시한 연결을 읽어 동일성을 증명하지 않습니다. secret revision은 API 시작 전 확정한
+불변 파일이어야 하고 GC 동안 편집·backdating·교체·배포/재시작을 하지 않는 계약을 함께 지켜야 합니다.
+검사 이후 같은 inode를 수정하거나 시각을 조작하는 운영 변경까지 탐지한다고 주장하지 않습니다.
 S3 endpoint/region/artifact bucket/path-style 메타데이터만 whitelist로 전달합니다.
 호스트 0700 임시 디렉터리의 0600 envfile에는 `S3_ACCESS_KEY_ID_FILE`/`S3_SECRET_ACCESS_KEY_FILE`의
 컨테이너 내부 경로만 넣습니다. idle PID1으로 기동한 collector에 전용 GC 키를 `docker exec -i` stdin으로
@@ -68,6 +75,13 @@ read-only root filesystem, cap-drop ALL, no-new-privileges, CPU 1개·RAM 512MiB
 큰 버킷을 끝까지 처리했다는 보장은 아닙니다. Docker 개별 제어는 최대 20초이고 정리에는 별도 최대 90초 예산을 둡니다.
 한도 초과·신호·attach 연결 실패에는 owned collector를 강제 제거하고 파일을 지우되 **실패와 잠금 보존**으로 끝냅니다.
 컨테이너 제거는 늦은 S3 DELETE 종료나 DB claim 복구의 증거가 아닙니다.
+create 응답 유실 시 소유 label/name의 재조회 판단 기한은 30초입니다. 개별 Docker 제어시간을 포함한
+전체 정리는 기존 90초 상한을 따릅니다.
+늦게 등록된 정확한 소유 ID/image를 회수하고 부재를 대조합니다. 끝까지 생성 결과를 확인하지 못하면
+빈 목록만으로 회수 완료를 주장하지 않고 `cleanup indeterminate`와 run UUID/collector 이름을 남기며 잠금을 보존합니다.
+잠금 획득 응답이 유실되고 소유 잠금을 관찰하지 못한 경우에도 `lock acquisition indeterminate`와 run/name을
+남깁니다. 외부 잠금을 자기 것으로 출력·삭제하지 않으며 뒤늦게 생긴 잠금도 자동 해제하지 않습니다.
+그 뒤 등록될 가능성도 있으므로 같은 run/name을 실행 전 재대조하고 자동 재시도·전역 prune으로 우회하지 않습니다.
 
 백업과 GC는 모두 Docker 데몬에서 `${BACKUP_COMPOSE_PROJECT:-swiftregistry-prod}-backup-lock`이라는 이름을
 원자적으로 확보합니다. GC는 배포된 이미지 ID로 네트워크 없는 작은 대기 컨테이너를 만들며, 잠금의 자동 만료는 없습니다.

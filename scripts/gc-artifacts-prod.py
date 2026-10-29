@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Single-host, isolated GC identity. Never provision IAM or activate a schedule."""
 import argparse
+import calendar
 import json
 import math
 import os
@@ -110,6 +111,22 @@ class Collector:
                 ',' not in str(source) and '\n' not in str(source), 'unsafe host file binding')
         return str(source)
 
+    @staticmethod
+    def started_nanoseconds(value):
+        match = re.fullmatch(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z', value)
+        require(match is not None, 'API start timestamp is unavailable')
+        seconds = calendar.timegm(time.strptime(match[1], '%Y-%m-%dT%H:%M:%S'))
+        return seconds * 1_000_000_000 + int((match[2] or '').ljust(9, '0'))
+
+    def mounted_file_identity(self, container, path):
+        # GNU stat is part of the exact deployed image's coreutils contract.
+        # Only metadata is read; a missing/incompatible stat fails before GC.
+        value = self.docker('exec', container, '/usr/bin/timeout', '--kill-after=1s', '5s',
+                            '/usr/bin/stat', '-Lc', '%d:%i:%Y:%y', '--', path, timeout=8).stdout.strip()
+        match = re.fullmatch(r'(\d+):(\d+):(-?\d+):\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.(\d{9}) [+-]\d{4}', value)
+        require(match is not None, 'DB file metadata is unavailable')
+        return int(match[1]), int(match[2]), int(match[3]) * 1_000_000_000 + int(match[4])
+
     def prepare(self):
         access = private_secret(os.environ['GC_ACCESS_KEY_ID_FILE'])
         secret = private_secret(os.environ['GC_SECRET_ACCESS_KEY_FILE'])
@@ -218,6 +235,14 @@ class Collector:
                     input=secret)
         self.same_engine()
         self.owned(self.collector, self.name, self.image)
+        current = self.inspect(self.api)
+        require(current['State']['Running'] and current['State']['StartedAt'] == api['State']['StartedAt'],
+                'API restarted during GC preparation')
+        api_file = self.mounted_file_identity(self.api, values['DATABASE_URL_FILE'])
+        collector_file = self.mounted_file_identity(self.collector, '/run/secrets/gc-database-url')
+        require(api_file == collector_file, 'API and collector DB file bindings differ')
+        require(api_file[2] <= self.started_nanoseconds(current['State']['StartedAt']),
+                'DB file changed after API startup; immutable secret revision required')
         result = self.docker('exec', self.collector, '/app/RegistryWorker', 'gc',
                              '--minimum-age-hours', self.age, '--writers-fenced',
                              timeout=1800, check=False, stream=True)
@@ -241,20 +266,33 @@ class Collector:
                 errors.append('private envfile cleanup failed')
         try:
             if self.collector_attempted:
-                self.same_engine()
-                ids = self.docker('ps', '-a', '--no-trunc', '-q', '--filter', 'label=' + self.label).stdout.split()
-                for identity in ids:
-                    data = self.inspect(identity)
-                    if data['Name'].lstrip('/') != self.name:
-                        continue  # The same run's lock is deliberately retained below on failure.
-                    require(not self.collector or identity == self.collector, 'collector ID changed')
-                    self.owned(identity, self.name, self.image)
-                    self.docker('rm', '-f', '-v', identity)
-                remaining = self.docker('ps', '-a', '--no-trunc', '-q', '--filter', 'label=' + self.label,
-                                        '--filter', 'name=^/' + self.name + '$').stdout.strip()
-                require(not remaining, 'collector remains')
+                unknown_create = self.collector is None
+                observed = False
+                reconcile_deadline = min(self.deadline - 20, time.monotonic() + 30)
+                while True:
+                    self.same_engine()
+                    ids = self.docker('ps', '-a', '--no-trunc', '-q', '--filter', 'label=' + self.label).stdout.split()
+                    for identity in ids:
+                        data = self.inspect(identity)
+                        if data['Name'].lstrip('/') != self.name:
+                            continue  # Preserve the backup/GC lock on failure.
+                        require(not self.collector or identity == self.collector, 'collector ID changed')
+                        self.owned(identity, self.name, self.image)
+                        observed = True
+                        self.collector = identity
+                        self.docker('rm', '-f', '-v', identity)
+                    remaining = self.docker('ps', '-a', '--no-trunc', '-q', '--filter', 'label=' + self.label,
+                                            '--filter', 'name=^/' + self.name + '$').stdout.strip()
+                    if not remaining and (observed or not unknown_create):
+                        break
+                    require(time.monotonic() < reconcile_deadline,
+                            'collector cleanup indeterminate run=' + self.token + ' name=' + self.name)
+                    # An empty inventory is not proof that an in-flight create ended.
+                    time.sleep(1)
+        except Failure as error:
+            errors.append(str(error))
         except Exception:
-            errors.append('collector cleanup unverified')
+            errors.append('collector cleanup unverified run=' + self.token + ' name=' + self.name)
         # A lost run response never authorizes deleting someone else's pre-existing backup lock.
         if self.lock_attempted and not self.lock:
             try:
@@ -265,8 +303,10 @@ class Collector:
                         self.lock = identity
                         self.lock_verified = True
                         print("GC owned_lock=" + self.lock + " run=" + self.token, file=sys.stderr, flush=True)
+                if not self.lock:
+                    errors.append('lock acquisition indeterminate run=' + self.token + ' name=' + self.lock_name)
             except Exception:
-                errors.append('lock acquisition outcome unknown')
+                errors.append('lock acquisition indeterminate run=' + self.token + ' name=' + self.lock_name)
         if self.lock:
             if self.completed and not errors:
                 try:

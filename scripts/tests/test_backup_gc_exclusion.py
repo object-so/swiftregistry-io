@@ -50,12 +50,24 @@ elif a[0] == 'create':
     record('collector-id',a[a.index('--name')+1],image,False)
     data=load();data['collector-id']['Config']['Env']=envfile.read_text().splitlines();save(data)
     (root/'collector-inspect.json').write_text(json.dumps(data['collector-id']))
+    if mode=='delayed-create':
+        data=load();(root/'pending-create.json').write_text(json.dumps({'collector-id':data.pop('collector-id')}));save(data);sys.exit(1)
     if mode=='lost-create': sys.exit(1)
     print('collector-id')
 elif a[0] == 'start':
     data=load();data['collector-id']['State']['Running']=True;save(data)
     print('collector-id')
 elif a[0] == 'ps':
+    late_lock=root/'pending-lock.json'
+    if late_lock.exists():
+        marker=root/'lock-polls';count=int(marker.read_text())+1 if marker.exists() else 1;marker.write_text(str(count))
+        if count>=2:
+            data=load();data.update(json.loads(late_lock.read_text()));save(data);late_lock.unlink()
+    pending=root/'pending-create.json'
+    if pending.exists():
+        counter=root/'pending-polls';count=int(counter.read_text())+1 if counter.exists() else 1;counter.write_text(str(count))
+        if count>=3:
+            data=load();data.update(json.loads(pending.read_text()));save(data);pending.unlink()
     if any('io.swiftregistry.gc-owner=' in x for x in a) or any(x.startswith('id=') for x in a):
         data=load()
         for cid,d in data.items():
@@ -70,7 +82,7 @@ elif a[0] == 'ps':
 elif a[0] == 'inspect':
     if '--format' not in a:
         if a[-1]=='api':
-            print(json.dumps([{'Id':'api','Image':image,'State':{'Running':True},'Config':{'User':'65532:65532','Env':['DATABASE_URL_FILE=/run/secrets/db','S3_ACCESS_KEY_ID=api-only','S3_ENDPOINT=http://minio:9000','S3_BUCKET_ARTIFACTS=fixture-bucket','TOKEN_HASH_PEPPER=must-not-copy','REDIS_URL=must-not-copy']},'Mounts':[{'Type':'bind','Source':str(root/'db'),'Destination':'/run/secrets/db','RW':False}]}]))
+            print(json.dumps([{'Id':'api','Image':image,'State':{'Running':True,'StartedAt':'1970-01-01T00:00:02.000000000Z'},'Config':{'User':'65532:65532','Env':['DATABASE_URL_FILE=/run/secrets/db','S3_ACCESS_KEY_ID=api-only','S3_ENDPOINT=http://minio:9000','S3_BUCKET_ARTIFACTS=fixture-bucket','TOKEN_HASH_PEPPER=must-not-copy','REDIS_URL=must-not-copy']},'Mounts':[{'Type':'bind','Source':str(root/'db'),'Destination':'/run/secrets/db','RW':False}]}]))
         else: print(json.dumps([load()[a[-1]]]))
     else:
         fmt = a[a.index('--format') + 1]
@@ -84,6 +96,8 @@ elif a[0] == 'run' and '--name' in a:
         with lock.open('x') as f: f.write('owned-lock-id')
     except FileExistsError: sys.exit(125)
     if '--label' in a: record('owned-lock-id',a[a.index('--name')+1],image,True)
+    if mode=='delayed-lock':
+        data=load();(root/'pending-lock.json').write_text(json.dumps({'owned-lock-id':data.pop('owned-lock-id')}));save(data);sys.exit(1)
     if mode=='lost-lock-response': sys.exit(1)
     print('owned-lock-id')
 elif a[0] == 'run':
@@ -114,6 +128,10 @@ elif a[0] == 'exec':
     elif 'pg_restore' in command:
         sys.stdin.read()
         print('TABLE DATA')
+    elif '/usr/bin/stat' in a:
+        inode='21' if mode=='atomic-bind-replace' and 'collector-id' in a else '20'
+        modified='2:1970-01-01 00:00:02.000000001 +0000' if mode=='inplace-edit' else '1:1970-01-01 00:00:01.000000001 +0000'
+        print('10:'+inode+':'+modified)
     elif '/usr/bin/id' in a: print('0' if mode=='root-user' else '65532')
     elif '--help' in a:
         if mode == 'old-image': sys.exit(64)
@@ -280,6 +298,62 @@ class BackupGCExclusionTests(unittest.TestCase):
         data=json.loads((self.state/'containers.json').read_text())
         self.assertNotIn('collector-id',data)
         self.assertFalse(Path((self.state/'envfile-path').read_text()).exists())
+
+    def assert_db_change_rejected(self, mode):
+        result=self.run_script('gc-artifacts-prod.sh','--minimum-age-hours','24','--writers-fenced',mode=mode)
+        self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertFalse((self.state/'gc').exists())
+        self.assertTrue((self.state/'lock').exists())
+        self.assertNotIn('collector-id',json.loads((self.state/'containers.json').read_text()))
+
+    def test_db_atomic_replace_never_runs_gc(self):
+        self.assert_db_change_rejected('atomic-bind-replace')
+
+    def test_db_poststartup_inplace_edit_never_runs_gc(self):
+        self.assert_db_change_rejected('inplace-edit')
+
+    def test_delayed_create_registration_is_reconciled_before_cleanup_claim(self):
+        result=self.run_script('gc-artifacts-prod.sh','--minimum-age-hours','24','--writers-fenced',mode='delayed-create')
+        self.assertNotEqual(result.returncode,0)
+        # A post-query completes the delayed daemon registration if cleanup missed it.
+        subprocess.run([str(self.state/'docker'),'ps','-a','-q'],env=self.env,capture_output=True,check=True)
+        self.assertFalse((self.state/'pending-create.json').exists())
+        self.assertNotIn('collector-id',json.loads((self.state/'containers.json').read_text()))
+        self.assertTrue((self.state/'lock').exists())
+
+    def test_unknown_create_never_registered_is_indeterminate_not_clean_absence(self):
+        spec=importlib.util.spec_from_file_location('gc_unknown',ROOT/'scripts/gc-artifacts-prod.py')
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        instance=module.Collector('24')
+        instance.collector_attempted=True
+        instance.lock='known-lock';instance.lock_verified=True
+        clock=[0.0];sleeps=[];calls=[]
+        def pause(seconds):sleeps.append(seconds);clock[0]+=seconds
+        def docker(*args,**kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args,0,stdout='',stderr='')
+        instance.docker=docker;instance.same_engine=lambda:None
+        previous={sig:signal.getsignal(sig) for sig in (signal.SIGTERM,signal.SIGHUP,signal.SIGINT)}
+        try:
+            with mock.patch.object(module.time,'monotonic',side_effect=lambda:clock[0]),mock.patch.object(module.time,'sleep',side_effect=pause):
+                with self.assertRaisesRegex(module.Failure,'collector cleanup indeterminate run='+instance.token+' name='+instance.name):instance.cleanup()
+        finally:
+            for sig,handler in previous.items():signal.signal(sig,handler)
+        self.assertEqual(sum(sleeps),30)
+        self.assertFalse(any(call[0]=='rm' for call in calls))
+        self.assertFalse(instance.completed)
+
+    def test_late_lock_acquisition_is_reported_indeterminate_and_preserved(self):
+        result=self.run_script('gc-artifacts-prod.sh','--minimum-age-hours','24','--writers-fenced',mode='delayed-lock')
+        self.assertNotEqual(result.returncode,0)
+        output=result.stdout+result.stderr
+        run=self.assert_gc_correlation(output,owned=False)
+        self.assertIn('lock acquisition indeterminate run='+run+' name=fixture-backup-lock',output)
+        # Registration after the wrapper's observation remains a protected failed lock.
+        subprocess.run([str(self.state/'docker'),'ps','-a','-q'],env=self.env,capture_output=True,check=True)
+        self.assertIn('owned-lock-id',json.loads((self.state/'containers.json').read_text()))
+        self.assertTrue((self.state/'lock').exists())
+        self.assertFalse((self.state/'gc').exists())
 
     def test_failed_dump_retains_lock_and_never_starts_copy(self):
         result = self.run_script('backup-prod.sh', mode='dump-fail')
