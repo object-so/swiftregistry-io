@@ -25,5 +25,13 @@
     },
     "externalEndpoint": "http://storage-internal.example.invalid:9000",
     "downloadEndpoint": "https://storage-download.example.invalid"
+  },
+  "gateway": {
+    "trustedProxyCIDRs": [
+      "192.0.2.0/24"
+    ]
+  },
+  "api": {
+    "trustForwardedFor": true
   }
 }

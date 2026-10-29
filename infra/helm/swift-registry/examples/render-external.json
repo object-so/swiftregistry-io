@@ -24,5 +24,13 @@
       "enabled": false
     },
     "externalEndpoint": "https://storage.example.invalid"
+  },
+  "gateway": {
+    "trustedProxyCIDRs": [
+      "192.0.2.0/24"
+    ]
+  },
+  "api": {
+    "trustForwardedFor": true
   }
 }

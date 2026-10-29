@@ -35,6 +35,7 @@ spec:
             capabilities: {drop: [ALL], add: [NET_BIND_SERVICE]}
           env:
             - {name: API_UPSTREAM, value: {{ printf "%s-api:8080" (include "swift-registry.fullname" .) | quote }}}
+            - {name: TRUSTED_PROXY_CIDRS, value: {{ include "swift-registry.trustedProxyCIDRs" . | quote }}}
             - {name: REGISTRY_HOST, value: {{ include "swift-registry.registryHost" . | quote }}}
             - {name: ARTIFACT_PROXY_ENABLED, value: {{ .Values.objectStorage.enabled | quote }}}
             - {name: ARTIFACT_HOST, value: {{ if .Values.objectStorage.enabled }}{{ include "swift-registry.artifactHost" . | quote }}{{ else }}{{ include "swift-registry.registryHost" . | quote }}{{ end }}}

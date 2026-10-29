@@ -17,5 +17,13 @@
       "enabled": true
     }
   },
-  "artifactHost": "artifacts.example.invalid"
+  "artifactHost": "artifacts.example.invalid",
+  "gateway": {
+    "trustedProxyCIDRs": [
+      "192.0.2.0/24"
+    ]
+  },
+  "api": {
+    "trustForwardedFor": true
+  }
 }

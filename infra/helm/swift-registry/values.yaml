@@ -73,6 +73,8 @@ objectStorage:
     limits: {memory: 1Gi}
 
 gateway:
+  # Only the verified TLS-front proxy CIDRs; never trust all private ranges or /0.
+  trustedProxyCIDRs: []
   maxRequestBody: 256MB
   hstsMaxAge: "604800"
   resources:

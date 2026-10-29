@@ -127,7 +127,21 @@ secret:
     - {key: {{ .Values.secretKeys.s3SecretAccessKey | quote }}, path: s3_secret_access_key}
 {{- end -}}
 
+{{- define "swift-registry.trustedProxyCIDRs" -}}
+{{- $cidrs := .Values.gateway.trustedProxyCIDRs -}}
+{{- if and .Values.workloads.enabled (or (empty $cidrs) (not .Values.api.trustForwardedFor)) -}}
+{{- fail "workloads require verified TLS-front trustedProxyCIDRs and api.trustForwardedFor=true" -}}
+{{- end -}}
+{{- range $cidrs -}}
+{{- if not (regexMatch "^(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([1-9]|[12][0-9]|3[0-2])|(([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,7}:|([0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,5}(:[0-9A-Fa-f]{1,4}){1,2}|([0-9A-Fa-f]{1,4}:){1,4}(:[0-9A-Fa-f]{1,4}){1,3}|([0-9A-Fa-f]{1,4}:){1,3}(:[0-9A-Fa-f]{1,4}){1,4}|([0-9A-Fa-f]{1,4}:){1,2}(:[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:((:[0-9A-Fa-f]{1,4}){1,6})|:((:[0-9A-Fa-f]{1,4}){1,7}|:))/([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))$" .) -}}
+{{- fail "trustedProxyCIDRs must contain explicit IPv4/IPv6 CIDRs; blanket /0 and named ranges are forbidden" -}}
+{{- end -}}
+{{- end -}}
+{{- join " " $cidrs -}}
+{{- end -}}
+
 {{- define "swift-registry.apiEnvData" -}}
+{{- $trusted := include "swift-registry.trustedProxyCIDRs" . -}}
 SWIFTREGISTRY_ENV: production
 HTTP_HOST: "0.0.0.0"
 HTTP_PORT: "8080"

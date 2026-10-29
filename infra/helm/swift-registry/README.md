@@ -2,7 +2,7 @@
 
 Phase 15 [#128](https://github.com/object-so/swiftregistry-io/issues/128)의 스켈레톤이다.
 기존 `d649e6e` 후보에서 내장·외부 합성 입력의 Helm 4.3.1 lint/template와 Caddy 해석을 검증했다.
-이후 추가한 artifact HTTPS·Secret 전달 변경은 새 후보의 Helm/Caddy 실행 전이며 이전 결과를 승계하지 않는다.
+이후 추가한 artifact HTTPS·Secret 전달·client IP 신뢰 변경은 새 후보의 Helm/Caddy 실행 전이며 이전 결과를 승계하지 않는다.
 실행 SHA·검증 범위·회수 근거는 [준비 PR](https://github.com/object-so/swiftregistry-io/pull/450)에 기록한다.
 아래 명령은 재현 절차이며 Kubernetes 설치·실제 backend·TLS·복구 성공을 뜻하지 않는다.
 Phase 14 선행 수용·현재 head 기술 게이트·고객 입력/실증 전에는 운영 준비 완료로 표시하지 않는다.
@@ -41,6 +41,8 @@ ServiceAccount/imagePullSecrets 계약을 별도로 검증한다. Chart가 레�
 | `ingress.artifactTLSSecretName` | 내장 모드 Ingress의 artifact 호스트용 기존 TLS Secret. registry와 같은 Secret을 쓸 때도 이름을 명시 |
 | `networkPolicy.*` | CNI enforcement·DNS/controller labels·외부 서비스 CIDR. 설정을 no-outbound 증거로 세지 않음 |
 | `networkPolicy.downloadEgressCIDRs` | egress 격리와 workloads를 함께 켤 때 필수. API의 공개 다운로드 readiness 경로가 사용하는 승인된 목적지 CIDR |
+| `gateway.trustedProxyCIDRs` | 실제 TCP peer인 TLS-front 프록시의 검증된 IPv4 또는 hex IPv6 CIDR 목록. `/0`·`private_ranges`·호스트명·와일드카드 금지 |
+| `api.trustForwardedFor` | 기본 false. workloads 활성화 시 true를 명시하고 gateway의 단일 검증 client IP 전달과 함께 사용 |
 
 내장 모드는 `S3_DOWNLOAD_ENDPOINT=https://<artifactHost>`와 path-style 서명을 사용한다.
 `objectStorage.forcePathStyle: true`가 필수이며 관리 경로와 충돌하는 artifact bucket 이름 `minio`는 거부한다.
@@ -153,6 +155,19 @@ artifact 호스트는 GET/HEAD·artifact bucket 객체 경로·SigV4 query 필�
 HTTP 차단/안전한 HTTPS redirect·인증서/SNI·중복/위조 forwarded header를 실제 edge에서 검증한다.
 TLS Secret이나 header matcher만으로 외부 연결의 TLS를 증명하지 않는다.
 
+Ingress를 쓰지 않는 외부 TLS 프록시 모드도 같은 client IP 계약을 따른다. workloads를 활성화하려면
+검증한 `gateway.trustedProxyCIDRs`와 `api.trustForwardedFor: true`를 모두 명시해야 한다.
+기본 backend 준비 단계는 workloads=false·API 신뢰=false를 유지한다. Caddy는 실제 연결 peer가 지정 CIDR에
+속할 때만 XFF를 신뢰하고 `trusted_proxies_strict`로 오른쪽부터 체인을 검사한다. API로는
+`{http.request.client_ip}` 하나만 XFF에 덮어써 전달하며 별도 `Forwarded` 헤더는 제거한다.
+클라이언트가 넣은 왼쪽 spoof 주소를 그대로 전달하거나 모든 고객을 gateway의 한 IP로 묶는 구성을 수용하지 않는다.
+
+이 설정의 전제는 TLS-front→gateway→API 진입 경로다. API ClusterIP를 직접 공개하거나 별도 Ingress·LoadBalancer에
+연결하지 않는다. 방화벽·CNI·NetworkPolicy로 외부 비신뢰 Pod가 API에 직접 접근해 XFF를 주입할 수 없는지 확인한다.
+CIDR은 프록시 전체의 광범위한 private 네트워크 대신 실제 검증한 peer 범위로 한정하고, 프록시 추가·SNAT 변경 시 다시 대조한다.
+Namespace 관리자·같은 release의 신뢰된 Pod·Pod exec 권한자는 이 경계를 우회할 수 있다. CIDR 목록이나 label만으로
+그 주체를 격리했다고 주장하지 않는다. 실제 두 client의 rate-limit 분리·감사 IP와 위조된 XFF/Forwarded의 무효화를 검증한다.
+
 Gateway access·기본 runtime logger 모두 요청 headers·URI 전체와 응답 headers·구조화 error/err_trace를 로그에서 제외한다.
 따라서 query 이름을 알지 못해도 URI query나 임의 header 값이 해당 필드로 남지 않는다.
 경로·header 기반 로그 조사는 제공하지 않으며 status·duration 등으로 관측한다. Caddy의 기본 `msg` 필드는
@@ -196,6 +211,7 @@ helm template registry infra/helm/swift-registry -f infra/helm/swift-registry/ex
 artifact host 누락·registry와 중복, artifact TLS Secret 이름 누락, HTTP backend의 HTTPS 다운로드 누락,
 내장 virtual-host 모드·예약 bucket, 격리 모드의 download egress 누락도 거부해야 한다.
 합성 입력의 JSON schema 검사만으로 Helm 조건문·Caddy 해석·실제 HTTP 경로가 실행됐다고 표시하지 않는다.
+workloads 활성화 시 trusted proxy 누락·blanket CIDR·API XFF 신뢰=false도 거부해야 한다.
 이후 승인된 Kubernetes API의 dry-run·실제 설치·health·인증/인가·publish/resolve·private archive와
 TLS/HTTP/egress·모든 backend 조합·upgrade/중단/분리 복구를 검증한다.
 기존 [Compose](../../../docker-compose.prod.yml)·[보안 정책](../../../SECURITY.md)·
@@ -212,4 +228,5 @@ PVC·백업·이전 Secret과 Job 증거를 prune하거나 실패한 운영 데�
 [Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/),
 [Caddy matchers](https://caddyserver.com/docs/caddyfile/matchers),
 [Caddy global logging](https://caddyserver.com/docs/caddyfile/options#log),
+[Caddy trusted proxy 처리](https://caddyserver.com/docs/caddyfile/options#trusted-proxies),
 [Caddy filter limitations](https://caddyserver.com/docs/caddyfile/directives/log#filter).
