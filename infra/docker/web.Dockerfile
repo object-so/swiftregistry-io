@@ -3,10 +3,10 @@
 # packageManager(pnpm@9.15.4)는 corepack이 자동 사용한다.
 
 # 🔴 베이스도 다이제스트로 핀한다(위 server.Dockerfile 과 같은 이유).
-# 갱신도 같은 방법이다 — `docker buildx imagetools inspect node:24-trixie-slim` 의 최상위 `Digest:`.
+# 새 24.x 보안 릴리스의 정확한 trixie-slim 태그와 imagetools inspect의 최상위 Digest를 함께 갱신한다.
 # `docker manifest inspect -v` 는 플랫폼별 descriptor 를 보여줘 한 아키텍처에 고정된 다이제스트를
 # 집게 만든다(이 저장소에서 실제로 그렇게 배포가 깨졌다).
-FROM node:24-trixie-slim@sha256:173f125896c3b47ddf056734c7ea789d04595a6a08769a8f78e0df642781fb66 AS build
+FROM node:24.22.1-trixie-slim@sha256:89c5244bc22a9bc3287d89ebc7e49b9cb5bb84cd40e6175ac3421d5a9f68b95a AS build
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /app
