@@ -315,7 +315,14 @@ jobs:
           made_network=true
           docker volume create "${labels[@]}" "$prefix-certs"
           made_certs=true
-          docker create "${labels[@]}" --cpus 1 --memory 2g --memory-swap 4g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-consumer" --network "$prefix-net" \
+          cpu_count="$(nproc)"
+          case "$cpu_count" in ''|*[!0-9]*|0|1|2) exit 64 ;; esac
+          # Reserve two CPUs for resolution without exceeding the host or the old builder cap.
+          build_cpu_quota=$((cpu_count * 75000))
+          if (( build_cpu_quota > (cpu_count - 2) * 100000 )); then
+            build_cpu_quota=$(((cpu_count - 2) * 100000))
+          fi
+          docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g --cap-drop ALL --security-opt no-new-privileges --name "$prefix-consumer" --network "$prefix-net" \
             -w /work -v "$prefix-certs:/certs:ro" \
             -e RUN_S3_SIGNED_URL_INTEGRATION_TESTS=1 \
             -e SIGNED_URL_S3_ENDPOINT=https://minio-artifact-fixture:9000 \
@@ -339,16 +346,22 @@ jobs:
           docker exec -d "$prefix-consumer" /bin/sh -c '
             timeout --kill-after=5s 600s swift package --package-path /work --force-resolved-versions resolve > /tmp/resolve.log 2>&1
             status=$?
+            printf "Resolver command exit: %s\n" "$status" >> /tmp/resolve.log
+            for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.events; do
+              if [ -r "$metric" ]; then
+                printf "Resolver cgroup %s\n" "${metric##*/}"
+                head -c 2048 "$metric"
+                printf "\n"
+              fi
+            done >> /tmp/resolve.log 2>&1
             printf "%s\n" "$status" > /tmp/resolve.exit.tmp
             mv /tmp/resolve.exit.tmp /tmp/resolve.exit
             exit "$status"
           '
           if docker buildx inspect "$prefix-builder" >/dev/null 2>&1; then conflict; fi
-          cpu_count="$(nproc)"
-          case "$cpu_count" in ''|*[!0-9]*|0) exit 64 ;; esac
           docker buildx create --name "$prefix-builder" --driver docker-container \
             --driver-opt image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea \
-            --driver-opt memory=6g --driver-opt cpu-period=100000 --driver-opt cpu-quota="$((cpu_count * 75000))"
+            --driver-opt memory=6g --driver-opt cpu-period=100000 --driver-opt cpu-quota="$build_cpu_quota"
           made_builder=true
           docker buildx build --builder "$prefix-builder" --load "${labels[@]}" --platform linux/amd64 -f "$context/minio.Dockerfile" -t "$prefix:candidate" "$context"
           made_image=true
@@ -369,6 +382,8 @@ jobs:
           docker exec "$prefix-consumer" test -f /tmp/resolve.log
           docker exec "$prefix-consumer" cat /tmp/resolve.log
           resolve_status="$(docker exec "$prefix-consumer" cat /tmp/resolve.exit)"
+          case "$resolve_status" in ''|*[!0-9]*) echo "Invalid dependency resolver exit marker" >&2; exit 1 ;; esac
+          printf 'Dependency resolver exit: %s\n' "$resolve_status"
           case "$resolve_status" in 0) ;; *) echo "Dependency resolver failed" >&2; exit 1 ;; esac
           test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
           docker update --cpus 4 --memory 6g --memory-swap 12g "$prefix-consumer"

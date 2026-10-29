@@ -179,7 +179,7 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         self.assertLess(script.index('swift package --package-path /work --force-resolved-versions resolve'), script.index('docker exec -d "$prefix-scanner"'))
         self.assertIn('test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"', script)
         self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('docker exec "$prefix-consumer" swift test'))
-        self.assertLess(script.index('docker create "${labels[@]}" --cpus 1'),script.index('docker buildx build'))
+        self.assertLess(script.index('docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g'),script.index('docker buildx build'))
         self.assertLess(script.index('docker buildx rm --force "$prefix-builder"',script.index('made_image=true')),script.index('docker update --cpus 4'))
 
     def test_scan_join_rejects_failure_invalid_exit_and_missing_completion(self):
@@ -256,13 +256,32 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
         script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
         self.assertNotIn('--disable-index-store',script)
         self.assertLess(script.index('docker exec -d "$prefix-consumer"'),script.index('docker buildx build'))
-        self.assertIn('--cpus 1 --memory 2g --memory-swap 4g',script)
+        self.assertIn('--cpus 2 --memory 2g --memory-swap 4g',script)
         self.assertIn('timeout --kill-after=5s 600s swift package',script)
         self.assertIn('docker update --cpus 4 --memory 6g --memory-swap 12g "$prefix-consumer"',script)
         self.assertLess(script.index('resolve_status='),script.index('docker update --cpus 4'))
         cleanup=script[script.index('cleanup() {'):script.index('trap cleanup EXIT')]
         self.assertLess(cleanup.index('docker rm -f "$prefix-consumer"'),cleanup.index('rm -f "$context"/*'))
         self.assertEqual(job['timeout-minutes'],'40')
+
+    def test_overlap_cpu_budget_reserves_two_without_exceeding_host(self):
+        import os
+        job=yaml.load((ROOT/'.github/workflows/minio-artifact.yml').read_text(),Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
+        budget=script[script.index('cpu_count="$(nproc)"'):script.index('docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g')]
+        for cores,expected in [('4',200000),('8',600000),('0',None),('invalid',None),('2',None)]:
+            with self.subTest(cores=cores):
+                stub='set -euo pipefail\nnproc() { printf %s "$CORES"; }\n'
+                result=subprocess.run(['bash','-c',stub+budget+'printf "%s\\n" "$build_cpu_quota"'],env=dict(os.environ,CORES=cores),capture_output=True)
+                if expected is None:self.assertNotEqual(result.returncode,0)
+                else:
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    quota=int(result.stdout)
+                    self.assertEqual(quota,expected)
+                    self.assertLessEqual(quota+200000,int(cores)*100000)
+                    self.assertLessEqual(quota,int(cores)*75000)
+        self.assertIn('for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.events',script)
+        self.assertIn('head -c 2048 "$metric"',script)
 
     def test_dependency_resolution_preserves_the_pinned_lockfile(self):
         import os
@@ -295,7 +314,7 @@ docker() {
   *"test -f /tmp/resolve.log") test -f "$STATE/resolve.log" ;;
   *"cat /tmp/resolve.log") cat "$STATE/resolve.log" ;;
   *"cat /tmp/resolve.exit")
-   if [ "$MODE" = invalid ]; then printf invalid; else cat "$STATE/resolve.exit"; fi ;;
+   if [ "$MODE" = invalid ]; then printf invalid; elif [ "$MODE" = timeout ]; then printf 124; else cat "$STATE/resolve.exit"; fi ;;
   *".State.Running"*) printf true ;;
   *".State.OOMKilled"*) printf '%s' "$OOM" ;;
   *"update --cpus 4 --memory 6g --memory-swap 12g"*) touch "$STATE/restored" ;;
@@ -304,12 +323,13 @@ docker() {
 }
 sleep() { echo 'Unexpected unbounded wait' >&2; exit 91; }
 '''
-        for mode,expected in [('same',0),('changed',1),('failure',1),('copy_failure',8),('missing',1),('invalid',1),('empty_log',0),('missing_log',1),('oom',1),('completed_oom',1)]:
+        for mode,expected in [('same',0),('changed',1),('failure',1),('copy_failure',8),('missing',1),('invalid',1),('empty_log',0),('timeout',1),('missing_log',1),('oom',1),('completed_oom',1)]:
             with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
                 actual_worker=worker.replace('/tmp/resolve',directory+'/resolve')
                 env=dict(os.environ,MODE=mode,STATE=directory,WORKER=actual_worker,OOM='true' if mode=='completed_oom' else 'false')
                 result=subprocess.run(['bash','-c',stub+pre+launch+join],env=env,capture_output=True,timeout=5)
                 self.assertEqual(result.returncode,expected,result.stderr)
+                if mode=='timeout':self.assertIn(b'Dependency resolver exit: 124',result.stdout)
                 self.assertEqual((Path(directory)/'restored').exists(),expected==0)
                 if mode in ['same','failure']:
                     self.assertEqual((Path(directory)/'resolve.exit').read_text().strip(),'7' if mode=='failure' else '0')
