@@ -24,7 +24,7 @@ class MinioPublicationTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", publish['if'])
         self.assertIn('inputs.publish', publish['if'])
         self.assertEqual(publish['needs'], ['publish-preflight', 'publisher-python'])
-        self.assertEqual(publish['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
+        self.assertEqual(publish['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci', 'tabris'])
         self.assertNotEqual(workflow.get('permissions', {}).get('packages'), 'write')
         self.assertNotEqual(workflow['jobs']['minio-artifact'].get('permissions', {}).get('packages'), 'write')
 
