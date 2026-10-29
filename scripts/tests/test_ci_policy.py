@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FORK_GUARD = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
 POOLS = [
     ["self-hosted", "Linux", "X64", "pr-ci"],
-    ["self-hosted", "Linux", "X64", "lilith"],
+    ["self-hosted", "Linux", "X64", "light-ci"],
     ["self-hosted", "Linux", "ARM64"],
 ]
 
@@ -36,13 +36,48 @@ def policy_errors(workflow):
     if not jobs:
         errors.append("no jobs")
     for name, job in jobs.items():
-        if job.get("runs-on") not in POOLS:
+        runner = job.get("runs-on")
+        matrix = job.get("strategy", {}).get("matrix", {})
+        pinned_x64_matrix = (
+            runner == POOLS[0] + ["${{ matrix.runner }}"]
+            and matrix.get("runner") == ["sachiel", "tabris"]
+            and set(matrix) == {"runner"}
+        )
+        pinned_x64_host = runner in [POOLS[0] + [host] for host in ("sachiel", "tabris")]
+        if runner not in POOLS and not pinned_x64_matrix and not pinned_x64_host:
             errors.append(f"{name}: runner outside approved pools")
+        if runner == POOLS[1] and (
+            name not in {"lint", "mcp"}
+            or job.get("container", {}).get("options") != "--cpus=2 --memory=2g"
+            or job.get("services")
+            or not str(job.get("timeout-minutes", "")).isdigit()
+            or int(job["timeout-minutes"]) > 30
+        ):
+            errors.append(f"{name}: light pool requires a bounded lightweight job")
         timeout = str(job.get("timeout-minutes", ""))
         if not timeout.isdigit() or not 1 <= int(timeout) <= 180:
             errors.append(f"{name}: missing or excessive timeout")
         if "pull_request" in workflow.get("on", {}) and FORK_GUARD not in job.get("if", ""):
             errors.append(f"{name}: fork can reach runner")
+        for service_name, mount in {
+            "redis": "/data:rw,nosuid,nodev,noexec,size=64m",
+            "postgres": "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m",
+        }.items():
+            service = job.get("services", {}).get(service_name)
+            if service is None:
+                continue
+            try:
+                options = shlex.split(str(service.get("options", "")))
+            except ValueError:
+                errors.append(f"{name}/{service_name}: persistent or unbounded service data")
+                continue
+            mounts = [value for flag, value in zip(options, options[1:]) if flag == "--tmpfs"]
+            persistent = service.get("volumes") or any(
+                option.split("=", 1)[0] in ("--volume", "--mount", "--volumes-from") or option.startswith("-v")
+                for option in options
+            )
+            if mounts != [mount] or sum(option.split("=", 1)[0] == "--tmpfs" for option in options) != 1 or persistent:
+                errors.append(f"{name}/{service_name}: persistent or unbounded service data")
         for step in job.get("steps", []):
             uses = step.get("uses", "").lower()
             if any(action in uses for action in ["actions/cache", "upload-artifact", "download-artifact"]):
@@ -60,6 +95,47 @@ def policy_errors(workflow):
 
 
 class CIPolicyTests(unittest.TestCase):
+    def test_publication_api_preflight_uses_x64_and_rejects_nonmain(self):
+        workflow = yaml.load((ROOT / ".github/workflows/minio-artifact.yml").read_text(), Loader=yaml.BaseLoader)
+        job = workflow["jobs"]["publish-preflight"]
+        self.assertEqual(job["runs-on"], POOLS[0])
+        self.assertNotIn("github.ref == 'refs/heads/main'", job["if"])
+        self.assertIn("context.ref !== 'refs/heads/main'", job["steps"][0]["with"]["script"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", job["if"])
+        self.assertIn("inputs.publish", job["if"])
+        self.assertEqual(job["timeout-minutes"], "5")
+        self.assertTrue(all(step.get("uses", "").startswith("actions/github-script@") for step in job["steps"]))
+
+    def test_lightweight_jobs_share_only_the_bounded_light_pool(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        for name in ("lint", "mcp"):
+            job = workflow["jobs"][name]
+            self.assertEqual(job["runs-on"], ["self-hosted", "Linux", "X64", "light-ci"])
+            self.assertEqual(job["container"]["options"], "--cpus=2 --memory=2g")
+        for name in ("server", "web", "docker-build", "vulnerability-scan"):
+            self.assertEqual(workflow["jobs"][name]["runs-on"], POOLS[0])
+
+    def test_light_pool_rejects_heavy_or_unbounded_jobs(self):
+        workflow = self.fixture()
+        job = workflow["jobs"].pop("check")
+        workflow["jobs"]["lint"] = job
+        job["runs-on"] = ["self-hosted", "Linux", "X64", "light-ci"]
+        job["container"] = {"options": "--cpus=2 --memory=2g"}
+        self.assertEqual(policy_errors(workflow), [])
+        for change in ("heavy", "memory", "timeout", "services"):
+            candidate = copy.deepcopy(workflow)
+            bounded = candidate["jobs"]["lint"]
+            if change == "heavy":
+                candidate["jobs"]["server"] = candidate["jobs"].pop("lint")
+            elif change == "memory":
+                bounded["container"]["options"] = "--cpus=2 --memory=6g"
+            elif change == "timeout":
+                bounded["timeout-minutes"] = "31"
+            else:
+                bounded["services"] = {"extra": {"image": "fixture"}}
+            with self.subTest(change=change):
+                self.assertTrue(policy_errors(candidate))
+
     def test_builder_uses_bounded_host_cpu_share_and_keeps_memory_limit(self):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         command = next(step["run"] for step in workflow["jobs"]["docker-build"]["steps"]
@@ -169,8 +245,54 @@ class CIPolicyTests(unittest.TestCase):
     def test_approved_pool_is_accepted(self):
         self.assertEqual(policy_errors(self.fixture()), [])
 
+    def test_bounded_ephemeral_service_data_is_accepted(self):
+        for name, mount in [
+            ("redis", "/data:rw,nosuid,nodev,noexec,size=64m"),
+            ("postgres", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m"),
+        ]:
+            with self.subTest(service=name):
+                workflow = self.fixture()
+                workflow["jobs"]["check"]["services"] = {name: {"options": "--tmpfs " + mount}}
+                self.assertEqual(policy_errors(workflow), [])
+
+    def test_persistent_or_unbounded_service_data_is_rejected(self):
+        for name, path, size in [("redis", "/data", "64m"), ("postgres", "/var/lib/postgresql/data", "512m")]:
+            valid = f"--tmpfs {path}:rw,nosuid,nodev,noexec,size={size}"
+            for service in [
+                {"options": ""},
+                {"options": "--tmpfs " + path},
+                {"options": valid.replace("size=" + size, "size=0")},
+                {"options": valid.replace("size=" + size, "size=2g")},
+                {"options": valid.replace(path, "/wrong-path")},
+                {"options": valid.replace(",noexec", "")},
+                {"options": valid, "volumes": ["retained:" + path]},
+                {"options": valid + " --volume=retained:" + path},
+                {"options": "--tmpfs '"},
+            ]:
+                with self.subTest(service=name, configuration=service):
+                    workflow = self.fixture()
+                    workflow["jobs"]["check"]["services"] = {name: service}
+                    self.assertIn("check/" + name + ": persistent or unbounded service data", policy_errors(workflow))
+
+    def test_x64_host_affinity_only_accepts_the_two_approved_hosts(self):
+        for host in ("sachiel", "tabris"):
+            workflow = self.fixture()
+            workflow["jobs"]["check"]["runs-on"] = POOLS[0] + [host]
+            self.assertEqual(policy_errors(workflow), [])
+
+    def test_x64_matrix_only_accepts_the_two_approved_hosts(self):
+        workflow = self.fixture()
+        job = workflow["jobs"]["check"]
+        job["runs-on"] = POOLS[0] + ["${{ matrix.runner }}"]
+        job["strategy"] = {"matrix": {"runner": ["sachiel", "tabris"]}}
+        self.assertEqual(policy_errors(workflow), [])
+        for matrix in [{"runner": ["macmini"]}, {"runner": ["sachiel", "tabris"], "include": [{"runner": "macmini"}]}]:
+            job["strategy"]["matrix"] = matrix
+            self.assertIn("check: runner outside approved pools", policy_errors(workflow))
+
     def test_forbidden_runners_are_rejected(self):
-        for runner in ["ubuntu-latest", "${{ matrix.runner }}", ["self-hosted", "macOS", "macmini"], ["self-hosted"]]:
+        for runner in ["ubuntu-latest", "${{ matrix.runner }}", ["self-hosted", "macOS", "macmini"], ["self-hosted"],
+                       ["self-hosted", "Linux", "X64", "lilith"], POOLS[0] + ["macmini"]]:
             workflow = self.fixture()
             workflow["jobs"]["check"]["runs-on"] = runner
             with self.subTest(runner=runner):

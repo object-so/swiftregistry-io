@@ -17,7 +17,7 @@ permissions:
   pull-requests: read
 
 # object-so 조직 Linux 자체 러너만 사용한다. macmini와 GitHub 호스팅 fallback은 없다.
-# X64 빌드: sachiel/tabris(pr-ci), 경량 검증: lilith, ARM64 메타데이터: shamshel.
+# X64 빌드: sachiel/tabris(pr-ci), 경량 검증: lilith/sachiel/tabris(light-ci), ARM64 메타데이터: shamshel.
 # shamshel은 RAM 1GB 미만, lilith는 디스크 여유가 작아 무거운 빌드는 배정하지 않는다.
 # 공유 호스트/컨테이너는 보안 격리 경계가 아니다. fork PR은 모든 job 배정 전에 제외한다.
 # GitHub Actions 원격 캐시·아티팩트는 사용하지 않는다.
@@ -47,6 +47,9 @@ jobs:
           filters: |
             server:
               - 'server/**'
+              - 'scripts/server-signed-tls.py'
+              - 'scripts/test-private-artifact-edge.mjs'
+              - 'infra/caddy/Caddyfile'
               - 'infra/docker/server.Dockerfile'
               # 루트 .dockerignore는 두 Dockerfile의 빌드 컨텍스트(COPY server/... 대상)에
               # 영향을 준다 — 이것만 바뀐 PR도 docker-build 검증을 받아야 한다(Codex 지적, PR #272).
@@ -92,7 +95,7 @@ jobs:
   lint:
     needs: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, X64, lilith]
+    runs-on: [self-hosted, Linux, X64, light-ci]
     timeout-minutes: 30
     # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
     # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
@@ -108,8 +111,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install PyYAML
-        run: python -m pip install --quiet --root-user-action=ignore pyyaml
+      - name: Install operational test dependencies
+        timeout-minutes: 5
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git
+          rm -rf /var/lib/apt/lists/*
+          git --version
+          python -m pip install --quiet --root-user-action=ignore pyyaml
+      - name: Expose bundled Node for cleanup regression tests
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: core.exportVariable('CI_NODE_BINARY', process.execPath)
       - name: Test operational scripts
         run: |
           python - <<'PYTEST'
@@ -158,6 +172,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     container:
       image: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
       options: --cpus=4 --memory=6g
@@ -168,6 +183,7 @@ jobs:
       redis:
         image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
         options: >-
+          --tmpfs /data:rw,nosuid,nodev,noexec,size=64m
           --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
@@ -181,19 +197,17 @@ jobs:
         # CI 러너 가운데 느린 장비에서는 여러 job이 동시에 돌 때 initdb가 1분 가까이 걸린다. 초기화 중의
         # 실패는 세지 않도록 start-period를 주고 재시도 횟수를 넉넉히 둔다(#340에서 실제로 unhealthy로 실패).
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
           --health-start-period 90s
           --health-retries 24
       # S3 통합 테스트용 MinIO. 프로덕션(docker-compose.prod.yml)이 고정한 것과 같은 이미지다.
-      # 상류가 배포를 중단해(dl.min.io 410 Gone, Docker Hub·quay.io pull 불가 — 2026-10-09 확인)
-      # 프로덕션 호스트에 남아 있던 이미지를 GHCR로 미러했다(#332). 다이제스트로 고정한다.
-      # 아래 다이제스트는 미러에 올라간 플랫폼 매니페스트의 값이라 상류에서 고정했던
-      # `sha256:14cea493…`와 다르다. 같은 이미지라는 근거: 호스트에서 본 이미지 ID가 상류 참조와
-      # 미러 참조에서 동일하다(`sha256:14cea493d9a3…8936e`, amd64).
+      # #417의 고정 producer21922a75·실제 TLS/scan 검증과 게시 digest에 결속한다.
+      # 비공개 패키지이며 위 packages:read와 아래 서비스 pull 인증을 유지한다.
       minio:
-        image: ghcr.io/object-so/swiftregistry-io/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2
+        image: ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27
         credentials:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
@@ -216,11 +230,55 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Expose bundled Node for the HTTPS fixture
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: |
+            const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+            const temporary = fs.realpathSync(process.env.RUNNER_TEMP);
+            for (const name of fs.readdirSync(temporary)) {
+              const match = /^sr-signed-tls-([1-9][0-9]*)-([1-9][0-9]*)-[A-Za-z0-9_-]+$/.exec(name);
+              if (!match) continue;
+              const directory = path.join(temporary, name), item = fs.lstatSync(directory);
+              if (!item.isDirectory() || item.isSymbolicLink()) continue;
+              const [, run, attempt] = match, marker = path.join(directory, 'owner.json');
+              if (fs.existsSync(marker)) {
+                const info = fs.lstatSync(marker);
+                if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) throw new Error('Invalid fixture ownership marker');
+                const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
+                if (owner.repository !== process.env.GITHUB_REPOSITORY) continue;
+                if (owner.run !== run || owner.attempt !== attempt || owner.job !== 'server') throw new Error('Fixture ownership mismatch');
+              } else if (fs.readdirSync(directory).length) throw new Error('Unowned fixture directory requires diagnosis');
+              if (run === process.env.GITHUB_RUN_ID && attempt === process.env.GITHUB_RUN_ATTEMPT) throw new Error('Current attempt fixture already exists');
+              const {data} = await github.rest.actions.getWorkflowRunAttempt({...context.repo, run_id: Number(run), attempt_number: Number(attempt)});
+              if (data.id !== Number(run) || data.run_attempt !== Number(attempt)) throw new Error('Fixture run ownership mismatch');
+              if (data.status !== 'completed') continue;
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+                {...context.repo, run_id: Number(run), attempt_number: Number(attempt), per_page: 100});
+              if (!jobs.some(job => job.name === 'server' && job.status === 'completed' &&
+                  job.steps?.some(step => step.name === 'Stop containers' && step.conclusion === 'success'))) {
+                throw new Error('Completed fixture needs container-cleanup diagnosis');
+              }
+              const logs = [];
+              for (const file of ['full-tests.log', 'signed-test.log', 'caddy.log']) {
+                const location = path.join(directory, file);
+                if (!fs.existsSync(location)) continue;
+                const stat = fs.lstatSync(location);
+                if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Invalid fixture evidence file');
+                logs.push({file, bytes: stat.size, sha256: stat.size <= 64000000 ?
+                  crypto.createHash('sha256').update(fs.readFileSync(location)).digest('hex') : null});
+              }
+              await core.summary.addCodeBlock(JSON.stringify({reclaimed_fixture: name, run, attempt, logs}), 'json').write();
+              fs.rmSync(directory, {recursive: true, force: true});
+              if (fs.existsSync(directory)) throw new Error('Completed fixture directory remains');
+            }
+            core.exportVariable('CI_NODE_BINARY', process.execPath);
       - name: MinIO 준비 대기와 버킷 생성
         # MinIO는 서비스 컨테이너로 뜬다(위 services.minio). 여기서는 준비를 기다리고 테스트용 버킷을
         # 만든다. mc 바이너리도 상류에서 내려가 받을 수 없으므로 curl의 SigV4 서명으로 버킷을 만든다.
         run: |
-          apt-get update -qq && apt-get install -y -qq curl
+          apt-get update -qq && apt-get install -y -qq curl openssl python3
           i=0
           until curl -sf "$S3_ENDPOINT/minio/health/live" >/dev/null 2>&1; do
             i=$((i+1)); [ "$i" -gt 60 ] && { echo "MinIO 준비 대기 시간 초과"; exit 1; }
@@ -301,7 +359,7 @@ jobs:
         run: |
           if [ -f server/Package.swift ]; then
             swift build --package-path server --build-tests
-            swift test --package-path server
+            python3 scripts/server-signed-tls.py
           else
             echo "::error::server/Package.swift 없음"
             exit 1
@@ -382,7 +440,7 @@ jobs:
   mcp:
     needs: changes
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, lilith]
+    runs-on: [self-hosted, Linux, X64, light-ci]
     timeout-minutes: 30
     # 다른 의존성 실행 job(server·web)처럼 컨테이너에서 돌려 호스트 환경에 기대지 않는다. 컨테이너는
     # **격리 경계가 아니다**(작업 디렉터리·action 캐시·도구 캐시를 러너와 공유한다. 머리말 참고).

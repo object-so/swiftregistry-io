@@ -78,7 +78,8 @@ func configureArtifactStorage(_ app: Application) throws {
         return
     }
     app.lifecycle.use(AWSClientShutdownHandler(client: client))
-    let store = S3ArtifactStore(s3: s3, bucket: bucket, logger: app.logger)
+    let store = S3ArtifactStore(s3: s3, bucket: bucket, logger: app.logger,
+                                downloadEndpoint: S3Settings.nonEmptyEnv("S3_DOWNLOAD_ENDPOINT"))
     app.artifactStoreFactory = { _ in store }
     app.logger.notice("S3 아티팩트 스토리지 구성: bucket=\(bucket)")
 }

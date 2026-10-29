@@ -421,8 +421,9 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
                 try await release.create(on: app.db)
                 try await Artifact(releaseID: release.requireID(), kind: .sourceArchive, checksum: String(repeating: "a", count: 64),
                     byteSize: 3, storageKey: referenced).create(on: app.db)
-                let metadata = try await settings.s3.headObject(.init(bucket: bucket, key: orphan))
-                let cutoff = try XCTUnwrap(metadata.lastModified).addingTimeInterval(1)
+                let created = try await settings.s3.listObjectVersions(.init(bucket: bucket))
+                XCTAssertEqual(created.versions?.count, 5)
+                let cutoff = try XCTUnwrap(created.versions?.compactMap(\.lastModified).max()).addingTimeInterval(1)
                 let events = Events()
                 let collector = ArtifactGarbageCollector(claims: try ArtifactStorageClaims(database: app.db), list: { key, version in
                     try await settings.s3.listObjectVersions(.init(bucket: bucket, keyMarker: key, maxKeys: 1, versionIdMarker: version))
