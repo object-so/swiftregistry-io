@@ -31,6 +31,9 @@ checkout의 형제 경로이며 `RUNNER_TEMP` 밖이므로 runner의 임시 폴�
 소유 UID·0700·symlink 없음·경계를 검증하고, 다른 실행·프로젝트·SDK 디렉터리는 사용하지 않는다.
 성공하면 해당 실행 root를 삭제하고 불명확한 실행의 root는 남긴다. 호스트 관리자에 의한 workspace
 전체 삭제나 디스크 장애까지 복구 원장이 보존된다고 보장하지 않는다.
+이전 root나 알 수 없는 항목이 남아 있으면 새 PKI·외부 명령·builder 생성 전에 차단한다.
+해당 실행의 종료 상태와 owner·ledger·daemon을 대조해 복구한 뒤 재개한다. 활성 실행이나 소유권이
+불명확한 항목은 자동 삭제하지 않는다.
 소유 root 검증 후 개인키는 이 경우에도 먼저 제거한다. 수동 복구 CLI는 계산된 `RECOVERY_BASE`, `GITHUB_WORKSPACE`, `RUNNER_TEMP` 경계와 원래 owner.json을
 검증한다. `RUNNER_WORKSPACE`는 필수가 아니며, 제공된 경우에만 checkout 부모와 일치하는지 대조한다. 재실행 전에 기록된 daemon ID·원본 container ID·소유 label·
 state 이름을 대조해 잔여 자원을 회수한다. 다른 실행의 자원이나 공용 이미지를 삭제하지 않는다.

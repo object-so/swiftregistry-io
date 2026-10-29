@@ -348,6 +348,28 @@ assert.equal(Boolean(error),mode!=='valid');assert.equal(output.length,mode==='v
    with self.subTest(mode=mode):
     result=subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],env=dict(os.environ,MODE=mode),capture_output=True,timeout=10)
     self.assertEqual(result.returncode,0,result.stderr)
+ def test_previous_recovery_state_blocks_new_external_operations(self):
+  script=next(step for step in self.workflow()['jobs']['image']['steps'] if step.get('id')=='owned')['with']['script']
+  harness=r'''
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const base=fs.realpathSync(process.env.FIXTURE_ROOT),parent=path.join(base,'swiftregistry-io'),workspace=path.join(parent,'swiftregistry-io'),temp=path.join(base,'_temp');
+fs.mkdirSync(workspace,{recursive:true,mode:0o700});fs.mkdirSync(temp,{mode:0o700});
+const state=path.join(parent,'.helm-image-proof-state');fs.mkdirSync(state,{mode:0o700});
+const old=path.join(state,process.env.MODE==='unknown'?'unknown-entry':'helm-image-proof-9-1-prior');fs.mkdirSync(old,{mode:0o700});
+const ledger=path.join(old,'ledger.json');fs.writeFileSync(ledger,'indeterminate',{mode:0o600});
+delete process.env.RUNNER_WORKSPACE;delete process.env.DOCKER_CONTEXT;delete process.env.DOCKER_HOST;
+Object.assign(process.env,{GITHUB_WORKSPACE:workspace,RUNNER_TEMP:temp,GITHUB_REPOSITORY:'object-so/swiftregistry-io',GITHUB_RUN_ID:'12',GITHUB_RUN_ATTEMPT:'1',SOURCE_SHA:'b'.repeat(40)});
+let calls=0;const outputs=[];
+const child={execFileSync(command,args){calls++;if(command==='docker')return args[0]==='context'?'unix:///fixture.sock':'engine';assert.equal(command,'openssl');fs.writeFileSync(args[args.indexOf('-keyout')+1],'synthetic-private');fs.writeFileSync(args[args.indexOf('-out')+1],'synthetic-public');return '';}};
+(async()=>{let error;try{await new (Object.getPrototypeOf(async function(){}).constructor)('require','core',SCRIPT)(name=>name==='node:child_process'?child:require(name),{setOutput(...args){outputs.push(args);}});}catch(e){error=e;}
+assert.ok(error&&/previous execution/.test(error.message),'New execution ignored preserved recovery state');assert.equal(calls,0);assert.deepEqual(outputs,[]);assert.deepEqual(fs.readdirSync(state),[path.basename(old)]);assert.equal(fs.readFileSync(ledger,'utf8'),'indeterminate');
+})().catch(error=>{console.error(error);process.exitCode=1});
+'''.replace('SCRIPT',json.dumps(script))
+  for mode in ['known','unknown']:
+   with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
+    result=subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],env=dict(os.environ,FIXTURE_ROOT=directory,MODE=mode),capture_output=True,timeout=10)
+    self.assertEqual(result.returncode,0,result.stderr)
+
  def test_runner_temp_cleanup_preserves_durable_recovery_root(self):
   workflow=self.workflow();script=next(step for step in workflow['jobs']['image']['steps'] if step.get('id')=='owned')['with']['script']
   harness=r"""

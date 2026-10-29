@@ -64,6 +64,7 @@ jobs:
             if(base===temporary||base.startsWith(temporary+path.sep)||temporary.startsWith(base+path.sep)) throw new Error('Recovery state overlaps runner temp');
             if(!fs.existsSync(base))fs.mkdirSync(base,{mode:0o700});
             if(fs.lstatSync(base).isSymbolicLink()||!fs.statSync(base).isDirectory()||fs.statSync(base).uid!==process.getuid()||(fs.statSync(base).mode&0o077)) throw new Error('Foreign recovery state directory');
+            if(fs.readdirSync(base).length) throw new Error('Recovery state from a previous execution exists; verified cleanup is required before a new execution');
             if(repository!=='object-so/swiftregistry-io'||!/^[0-9]+$/.test(id)||!/^[0-9]+$/.test(attempt)||!/^[0-9a-f]{40}$/.test(process.env.SOURCE_SHA)) throw new Error('Invalid execution identity');
             const environment=Object.fromEntries(['PATH','HOME','LANG','LC_ALL','DOCKER_CONFIG'].filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
             const command=args=>child.execFileSync('docker',args,{env:environment,timeout:30000,maxBuffer:1048576,encoding:'utf8',stdio:'pipe'}).trim();
