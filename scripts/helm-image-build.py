@@ -121,25 +121,72 @@ def extract_git_archive(repository,revision,destination,deadline):
         content=target.read_bytes();need(hashlib.sha1(b'blob '+str(len(content)).encode()+b'\0'+content).hexdigest()==digest,'Git build input changed')
         count+=1
     return count
+def live_group_members(group,deadline):
+    """Read group identity/state without ps on Linux slim; zombies cannot execute work."""
+    need(time.monotonic()<deadline,'process group inventory deadline');members={}
+    if sys.platform=='linux':
+        for entry in Path('/proc').iterdir():
+            if not entry.name.isdigit():continue
+            need(time.monotonic()<deadline,'process group inventory deadline')
+            try:fields=(entry/'stat').read_text().rsplit(')',1)[1].split()
+            except (FileNotFoundError,ProcessLookupError):continue
+            if int(fields[2])==group and fields[0] not in ('Z','X'):
+                members[int(entry.name)]=fields[19] # starttime prevents accepting a replaced PID
+    else:
+        need(sys.platform=='darwin','unsupported process group inventory')
+        try:result=subprocess.run(['/bin/ps','-g',str(group),'-o','pid=,pgid=,stat=,lstart='],capture_output=True,text=True,
+                                  timeout=deadline-time.monotonic())
+        except subprocess.TimeoutExpired:raise Rejected('process group inventory deadline') from None
+        need(result.returncode in (0,1) and not result.stderr and len(result.stdout)<=1024*1024 and
+             (result.returncode==0 or not result.stdout.strip()),'process group inventory unavailable')
+        for line in result.stdout.splitlines():
+            fields=line.split()
+            need(len(fields)>=8,'invalid process group inventory')
+            if int(fields[1])==group and not fields[2].startswith(('Z','X')):
+                members[int(fields[0])]=' '.join(fields[3:])
+    return members
+
 def stop_group(process):
-    """Reclaim this new session, including plugins after their client exits."""
+    """Signal once per phase, then verify no live group members within TERM2s + KILL5s."""
+    if getattr(process,'_helm_group_stopped',False):return
+    need(not getattr(process,'_helm_group_signalled',False),'refusing to signal a previously stopped group again')
     previous={sig:signal.getsignal(sig) for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP)}
     for sig in previous:signal.signal(sig,signal.SIG_IGN)
     try:
-        try:os.killpg(process.pid,signal.SIGTERM)
-        except ProcessLookupError:pass
         until=time.monotonic()+2
-        while time.monotonic()<until:
-            try:os.killpg(process.pid,0)
-            except ProcessLookupError:break
-            time.sleep(.05)
-    finally:
+        # An unreaped session leader pins its PID: signal it before potentially slow inventory.
+        try:pinned=process.returncode is None and os.getpgid(process.pid)==process.pid and os.getsid(process.pid)==process.pid
+        except ProcessLookupError:pinned=False
+        known={} if pinned else live_group_members(process.pid,until);live=known
+        process._helm_group_signalled=True
         try:
-            try:os.killpg(process.pid,signal.SIGKILL)
-            except ProcessLookupError:pass
-            process.communicate(timeout=5)
+            if pinned or live:
+                try:os.killpg(process.pid,signal.SIGTERM)
+                except ProcessLookupError:pass
+            while (pinned or live) and time.monotonic()<until:
+                live=live_group_members(process.pid,until)
+                need(not known or not live or any(known.get(pid)==identity for pid,identity in live.items()),'process group identity changed')
+                known.update(live)
+                if not live:break
+                time.sleep(min(.05,max(0,until-time.monotonic())))
+        except (Rejected,OSError,subprocess.TimeoutExpired):
+            if not pinned:raise # No original unreaped leader to anchor a blind signal.
         finally:
-            for sig,handler in previous.items():signal.signal(sig,handler)
+            # Never reap the pinned leader before this one KILL: its PID cannot be reused.
+            until=time.monotonic()+5
+            if not pinned:
+                live=live_group_members(process.pid,until)
+                need(not live or any(known.get(pid)==identity for pid,identity in live.items()),'process group identity changed')
+            if pinned or live:
+                try:os.killpg(process.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+            process.communicate(timeout=max(.001,until-time.monotonic()))
+            while live_group_members(process.pid,until):
+                need(time.monotonic()<until,'owned process group remains alive')
+                time.sleep(min(.01,max(0,until-time.monotonic())))
+            process._helm_group_stopped=True
+    finally:
+        for sig,handler in previous.items():signal.signal(sig,handler)
 def durable_receipt(root,proof):
     temporary=root/('ledger.tmp-'+uuid.uuid4().hex)
     with os.fdopen(os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w',encoding='utf-8') as output:

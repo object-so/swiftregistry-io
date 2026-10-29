@@ -1,4 +1,4 @@
-import os,copy,hashlib,shutil,importlib.util,io,json,signal,subprocess,sys,tarfile,tempfile,types,unittest,time
+import os,copy,hashlib,shutil,importlib.util,io,json,signal,subprocess,sys,tarfile,tempfile,types,unittest,time,threading
 from pathlib import Path
 from unittest import mock
 P=Path(__file__).resolve().parents[1]/'helm-image-build.py'
@@ -70,7 +70,7 @@ class Checks(unittest.TestCase):
  def test_timeout_reclaims_owned_fake_client_descendant(self):
   def alive(pid):
    if Path('/proc').is_dir():
-    try:return Path('/proc',str(pid),'stat').read_text().rsplit(')',1)[1].split()[0]!='Z'
+    try:return Path('/proc',str(pid),'stat').read_text().rsplit(')',1)[1].split()[0] not in ('Z','X')
     except (FileNotFoundError,ProcessLookupError):return False
    self.assertIsNotNone(shutil.which('ps'),'Non-Linux fixture requires ps; never skip')
    result=subprocess.run(['ps','-p',str(pid),'-o','stat='],capture_output=True,text=True)
@@ -96,7 +96,9 @@ class Checks(unittest.TestCase):
     (root/'child.pid').unlink();child=None
     actual_popen=m.subprocess.Popen
     def cancelled_client(*args,**kwargs):
-     process=actual_popen(*args,**kwargs);communicate=process.communicate;first=[True]
+     process=actual_popen(*args,**kwargs)
+     if args[0][0]!='docker':return process # only cancel the owned client, not macOS inventory ps
+     communicate=process.communicate;first=[True]
      def interrupt_once(*a,**kw):
       if first[0]:
        first[0]=False;until=time.monotonic()+1
@@ -113,9 +115,53 @@ class Checks(unittest.TestCase):
    finally:
     if child is None and (root/'child.pid').exists():child=int((root/'child.pid').read_text())
     if child and alive(child):
-     command=Path('/proc',str(child),'cmdline').read_bytes().decode(errors='replace') if Path('/proc').is_dir() else subprocess.check_output(['ps','-p',str(child),'-o','command='],text=True)
-     self.assertIn(token,command)
-     os.kill(child,signal.SIGKILL)
+     try:command=Path('/proc',str(child),'cmdline').read_bytes().decode(errors='replace') if Path('/proc').is_dir() else subprocess.check_output(['ps','-p',str(child),'-o','command='],text=True)
+     except (FileNotFoundError,ProcessLookupError):command=''
+     if command:
+      self.assertIn(token,command)
+      try:os.kill(child,signal.SIGKILL)
+      except ProcessLookupError:pass
+     else:self.assertFalse(alive(child),'live owned child has no identity')
+
+ def test_stop_group_waits_for_delayed_sigkill_delivery(self):
+  with tempfile.TemporaryDirectory(prefix='helm450-delayed-kill-') as temp:
+   root=Path(temp);token='helm450-delayed-'+m.uuid.uuid4().hex;pidfile=root/'child.pid'
+   code='import os,signal,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);Path('+repr(str(pidfile))+').write_text(str(os.getpid()));time.sleep(8)'
+   leader='import subprocess;subprocess.Popen('+repr([sys.executable,'-c',code,token])+',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)'
+   process=subprocess.Popen([sys.executable,'-c',leader],start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+   child=None;timers=[];kills=[];actual_killpg=os.killpg
+   def alive(pid):
+    if Path('/proc').is_dir():
+     try:return Path('/proc',str(pid),'stat').read_text().rsplit(')',1)[1].split()[0] not in ('Z','X')
+     except (FileNotFoundError,ProcessLookupError):return False
+    result=subprocess.run(['/bin/ps','-p',str(pid),'-o','stat='],capture_output=True,text=True,timeout=1)
+    return result.returncode==0 and bool(result.stdout.strip()) and not result.stdout.strip().startswith(('Z','X'))
+   def deliver():
+    if alive(child) and os.getpgid(child)==process.pid:actual_killpg(process.pid,signal.SIGKILL)
+   def delayed(group,sig):
+    self.assertEqual(group,process.pid)
+    if sig==signal.SIGKILL:
+     kills.append(time.monotonic());timer=threading.Timer(.05,deliver);timers.append(timer);timer.start()
+    else:actual_killpg(group,sig)
+   try:
+    until=time.monotonic()+1
+    while not pidfile.exists() and time.monotonic()<until:time.sleep(.01)
+    self.assertTrue(pidfile.exists());child=int(pidfile.read_text());self.assertEqual(os.getpgid(child),process.pid)
+    process.wait(timeout=1)
+    with mock.patch.object(m.os,'killpg',side_effect=delayed):m.stop_group(process)
+    self.assertEqual(len(kills),1)
+    self.assertFalse(alive(child),'stop_group returned before owned SIGKILL completion')
+   finally:
+    for timer in timers:timer.join(timeout=1)
+    if child and alive(child):
+     try:command=Path('/proc',str(child),'cmdline').read_bytes().decode(errors='replace') if Path('/proc').is_dir() else subprocess.check_output(['/bin/ps','-p',str(child),'-o','command='],text=True,timeout=1)
+     except (FileNotFoundError,ProcessLookupError):command=''
+     if command:
+      self.assertIn(token,command)
+      try:os.kill(child,signal.SIGKILL)
+      except ProcessLookupError:pass
+     else:self.assertFalse(alive(child),'live owned child has no identity')
+    process.communicate(timeout=1)
 
  def test_shared_host_preflight_preserves_foreign_and_rejects_overcapacity(self):
   class ReachedArchive(Exception):pass
