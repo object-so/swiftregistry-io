@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5 AS build
 ARG TARGETARCH
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 WORKDIR /src
@@ -21,12 +21,18 @@ RUN git apply --check /tmp/minio-get-object-denial.patch \
 
 FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
 # Scheduled backups execute curl inside this container for storage readiness.
-RUN apk add --no-cache curl=8.22.0-r0
+RUN apk add --no-cache curl=8.23.0-r0 \
+    && addgroup -S -g 10001 minio \
+    && adduser -S -D -u 10001 -G minio -h /home/minio minio \
+    && mkdir -p /data \
+    && chown 10001:10001 /data \
+    && chmod 700 /data
 COPY --from=build /out/minio /usr/bin/minio
 COPY --from=build /src/LICENSE /licenses/minio/LICENSE
 COPY --from=build /usr/local/go/LICENSE /licenses/go/LICENSE
 COPY --from=build /src/go.mod /src/go.sum /licenses/minio/
 COPY minio-get-object-denial.patch minio-security-dependencies.patch minio.Dockerfile /licenses/minio/
+USER 10001:10001
 ENTRYPOINT ["/bin/sh", "-c", "if [ \"$1\" != minio ]; then set -- minio \"$@\"; fi; exec \"$@\"", "minio"]
 CMD ["server", "/data"]
 LABEL org.opencontainers.image.source="https://github.com/object-so/swiftregistry-io" \

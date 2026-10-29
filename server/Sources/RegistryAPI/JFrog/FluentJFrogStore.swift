@@ -61,7 +61,7 @@ struct FluentJFrogStore: JFrogManaging {
         guard let organization = try await Organization.find(org, on: tx),
               let actor = try await User.find(caller, on: tx) else { throw JFrogStoreError.notFound }
         let event = try AuditEvent(organizationID: org, organizationLabel: organization.slug,
-                                   actorID: caller, actorLabel: actor.email, action: action, subject: id.uuidString)
+                                   actorID: caller, actorLabel: actor.email, action: action, subject: id.uuidString, outcome: .success)
         event.ip = clientIP
         try await event.create(on: tx)
     }

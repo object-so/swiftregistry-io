@@ -68,6 +68,7 @@ final class FluentTokenStoreTests: XCTestCase {
             try await store.revoke(id: summary.id, organizationID: org)
             let events = try await AuditEvent.query(on: app.db).all()
             XCTAssertEqual(events.count, 2)
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(Set(events.map(\.action)), ["token.issued", "token.revoked"])
             for event in events {
                 XCTAssertEqual(event.$organization.id, org)

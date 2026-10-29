@@ -66,6 +66,7 @@ final class JFrogStoreDBTests: XCTestCase {
                 input: .init(name: "renamed", baseURL: nil, repositoryKey: nil, storeType: nil, authReference: nil))
             try await store.delete(org: org, caller: owner, id: integration.id)
             let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
+            XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(events.map(\.action), ["jfrog.created", "jfrog.updated", "jfrog.deleted"])
             for event in events {
                 XCTAssertEqual(event.$organization.id, org)

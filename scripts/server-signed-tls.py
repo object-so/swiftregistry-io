@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Run the unchanged server suite with an owned HTTPS artifact fixture."""
+import codecs
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import selectors
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CADDY_URL = 'https://github.com/caddyserver/caddy/releases/download/v2.11.4/caddy_2.11.4_linux_amd64.tar.gz'
+CADDY_SIZE = 17238873
+CADDY_SHA256 = '527fbf917c39189a1e3b31d34fa955601680b2d5c8055d2a87b8b9588dec7bb9'
+HOSTS = ['PUBLIC_HOST', 'APP_HOST', 'ARTIFACT_HOST', 'REGISTRY_HOST', 'REDIRECT_HOSTS']
+METHOD = 'S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS'
+SIGNED_BUCKET = 'signed-download-fixture'
+SERVICES = {'RUN_S3_INTEGRATION_TESTS': '1', 'S3_ENDPOINT': 'http://minio:9000',
+            'S3_ACCESS_KEY_ID': 'minioadmin', 'S3_SECRET_ACCESS_KEY': 'minioadmin',
+            'S3_BUCKET_ARTIFACTS': 'swiftregistry-artifacts',
+            'RUN_DB_INTEGRATION_TESTS': '1',
+            'DATABASE_URL': 'postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry',
+            'RUN_REDIS_INTEGRATION_TESTS': '1', 'REDIS_TEST_URL': 'redis://redis:6379'}
+
+
+def test_environment(endpoint, ca):
+    allowed = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'LD_LIBRARY_PATH', *SERVICES.keys()]
+    result = {key: os.environ[key] for key in allowed if key in os.environ}
+    result.update(RUN_S3_SIGNED_URL_INTEGRATION_TESTS='1', SIGNED_URL_S3_ENDPOINT=endpoint,
+                  SIGNED_URL_S3_INTERNAL_ENDPOINT='http://minio:9000', SIGNED_URL_CA_FILE=str(ca),
+                  GIT_TERMINAL_PROMPT='0')
+    return result
+
+
+def consumer_required(root):
+    source = (root / 'server/Sources/RegistryAPI/Storage/S3ArtifactStore.swift').read_text()
+    test = root / 'server/Tests/RegistryAPITests/S3SignedDownloadIntegrationTests.swift'
+    feature = bool(re.search(r'\bfunc\s+signedDownloadURL\s*\(', source))
+    if feature != test.is_file():
+        raise RuntimeError('Signed-download implementation and required test must arrive together')
+    if feature and not re.search(r'\bfunc\s+testSignedDownloadAndExpiryWithTLS\s*\(', test.read_text()):
+        raise RuntimeError('Required signed-download test method is missing')
+    return feature
+
+
+def validate_output(text, focused):
+    text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+    totals = re.findall(r'Executed (\d+) tests?, with (\d+) failures?', text)
+    if not totals or any(int(failed) for _, failed in totals):
+        raise RuntimeError('XCTest execution or success evidence is missing')
+    if focused:
+        passed = re.findall(
+            r"^Test Case 'S3SignedDownloadIntegrationTests\.testSignedDownloadAndExpiryWithTLS' passed",
+            text, re.M)
+        if (len(passed) != 1 or any(int(count) != 1 for count, _ in totals)
+                or re.search(r"Test Case '[^']+' skipped", text)):
+            raise RuntimeError('Exactly one executed, non-skipped signed TLS test is required')
+    else:
+        swift = re.findall(r'Test run with (\d+) tests(?: in \d+ suites)? passed', text)
+        if max(int(count) for count, _ in totals) == 0 or not swift or max(map(int, swift)) == 0:
+            raise RuntimeError('Both server test frameworks must execute tests')
+
+
+def run_focused_test(env, destination, root=ROOT):
+    # Swift6.1 Linux XCTest consumes Module.Class/method as its first positional argument.
+    # Keep the full swift test above; avoid a second SwiftPM workspace/discovery invocation here.
+    try:
+        build = (root / 'server/.build').resolve(strict=True)
+        binary = (build / 'debug/swiftregistryPackageTests.xctest').resolve(strict=True)
+        if (not build.is_relative_to((root / 'server').resolve()) or not binary.is_relative_to(build)
+                or not binary.is_file() or not os.access(binary, os.X_OK)):
+            raise RuntimeError('Built Linux XCTest executable is unavailable')
+    except OSError:
+        raise RuntimeError('Built Linux XCTest executable is unavailable') from None
+    selector = 'RegistryAPITests.S3SignedDownloadIntegrationTests/testSignedDownloadAndExpiryWithTLS'
+    text = test_command([str(binary), selector], env, destination, 60)
+    validate_output(text, focused=True)
+    return text
+
+
+def binary_bytes(data):
+    if len(data) != CADDY_SIZE or hashlib.sha256(data).hexdigest() != CADDY_SHA256:
+        raise RuntimeError('Caddy archive size or checksum mismatch')
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
+        member = archive.getmember('caddy')
+        if not member.isfile() or not 0 < member.size <= 100_000_000:
+            raise RuntimeError('Caddy archive entry must be a bounded regular file')
+        binary = archive.extractfile(member).read(100_000_001)
+        if len(binary) != member.size:
+            raise RuntimeError('Caddy binary size mismatch')
+        return binary
+
+
+def project(source, cert, key):
+    needle = '\n{\n\temail'
+    if source.count(needle) != 1:
+        raise RuntimeError('Unknown Caddy global configuration')
+    additions = '\tauto_https off\n\tadmin off\n'
+    tls = '\ttls ' + json.dumps(str(cert)) + ' ' + json.dumps(str(key)) + '\n'
+    result = source.replace(needle, '\n{\n' + additions + '\temail', 1)
+    for host in HOSTS:
+        site = '{$' + host + '} {\n'
+        if result.count(site) != 1:
+            raise RuntimeError('Unknown Caddy fixture host')
+        result = result.replace(site, site + tls, 1)
+    if result.replace(additions, '').replace(tls, '') != source:
+        raise RuntimeError('Caddy fixture changed production policy')
+    return result
+
+
+def command(args, *, env=None, timeout=30, input=None):
+    result = subprocess.run(args, env=env, input=input, capture_output=True,
+                            text=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError('Fixture command failed: ' + Path(args[0]).name)
+    return result.stdout
+
+
+def stop(process):
+    if process is None or process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)
+
+
+def test_command(args, env, destination, timeout):
+    process = None
+    deadline = time.monotonic() + timeout
+    try:
+        with destination.open('wb') as output, selectors.DefaultSelector() as events:
+            process = subprocess.Popen(args, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       start_new_session=True)
+            events.register(process.stdout, selectors.EVENT_READ)
+            size = 0
+            decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+            while events.get_map():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Server test command exceeded its deadline')
+                for key, _ in events.select(max(0, min(1, deadline - time.monotonic()))):
+                    data = os.read(key.fileobj.fileno(), 65536)
+                    if not data:
+                        events.unregister(key.fileobj)
+                        continue
+                    size += len(data)
+                    if size > 64_000_000:
+                        raise RuntimeError('Server test output exceeded its bound')
+                    output.write(data)
+                    sys.stdout.write(decoder.decode(data))
+                    sys.stdout.flush()
+            sys.stdout.write(decoder.decode(b'', final=True))
+            code = process.wait(timeout=max(0.1, deadline - time.monotonic()))
+        text = destination.read_text()
+        if code:
+            raise RuntimeError('Server test command failed')
+        return text
+    finally:
+        stop(process)
+        if process is not None and process.stdout is not None:
+            process.stdout.close()
+
+
+def certificates(directory):
+    ca = directory / 'ca.cnf'
+    leaf = directory / 'leaf.cnf'
+    ca.write_text('[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\n'
+                  'CN=Ephemeral Artifact Fixture CA\n[v3]\nbasicConstraints=critical,CA:TRUE\n'
+                  'keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n'
+                  'authorityKeyIdentifier=keyid,issuer\n')
+    leaf.write_text('[req]\ndistinguished_name=dn\nreq_extensions=v3_req\nprompt=no\n[dn]\n'
+                    'CN=localhost\n[v3_req]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n'
+                    '[v3_leaf]\nbasicConstraints=critical,CA:FALSE\n'
+                    'keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n'
+                    'subjectAltName=DNS:localhost,IP:127.0.0.1\nsubjectKeyIdentifier=hash\n'
+                    'authorityKeyIdentifier=keyid,issuer\n')
+    def openssl(*args):
+        return command(['openssl', *map(str, args)])
+    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '1',
+            '-config', ca, '-keyout', directory / 'ca.key', '-out', directory / 'ca.crt')
+    openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-config', leaf,
+            '-keyout', directory / 'private.key', '-out', directory / 'leaf.csr')
+    openssl('x509', '-req', '-in', directory / 'leaf.csr', '-CA', directory / 'ca.crt',
+            '-CAkey', directory / 'ca.key', '-CAcreateserial', '-days', '1', '-sha256',
+            '-extfile', leaf, '-extensions', 'v3_leaf', '-out', directory / 'public.crt')
+    openssl('verify', '-CAfile', directory / 'ca.crt', '-purpose', 'sslserver',
+            '-verify_hostname', 'localhost', directory / 'public.crt')
+    (directory / 'private.key').chmod(0o600)
+    (directory / 'ca.key').unlink()
+
+
+def ready(process, endpoint, ca):
+    context = ssl.create_default_context(cafile=str(ca))
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError('Owned Caddy exited before readiness')
+        try:
+            with urllib.request.urlopen(endpoint, context=context, timeout=1):
+                raise RuntimeError('Fixture root route must remain blocked')
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return
+            raise RuntimeError('Unexpected fixture root response') from None
+        except (OSError, urllib.error.URLError):
+            time.sleep(0.1)
+    raise RuntimeError('Owned Caddy readiness deadline exceeded')
+
+
+def main():
+    if (platform.system() != 'Linux' or platform.machine() not in ['x86_64', 'amd64']
+            or os.environ.get('GITHUB_ACTIONS') != 'true' or not Path('/.dockerenv').exists()):
+        raise RuntimeError('This fixture belongs to the Linux X64 CI server container')
+    if any(os.environ.get(key) != value for key, value in SERVICES.items()):
+        raise RuntimeError('Disposable CI service configuration is required')
+    required = consumer_required(ROOT)
+    run, attempt = os.environ.get('GITHUB_RUN_ID', ''), os.environ.get('GITHUB_RUN_ATTEMPT', '')
+    if (not all(re.fullmatch(r'[1-9][0-9]*', value) for value in [run, attempt])
+            or os.environ.get('GITHUB_JOB') != 'server'):
+        raise RuntimeError('CI run/attempt/server ownership is required')
+    node = os.environ['CI_NODE_BINARY']
+    if not Path(node).is_file() or not os.access(node, os.X_OK):
+        raise RuntimeError('The bundled Node executable is required')
+    print(command([node, '--version']).strip(), flush=True)
+    print(command(['openssl', 'version']).strip(), flush=True)
+    swift_version = command(['swift', '--version'])
+    if not re.search(r'Swift version 6\.1(?:\D|$)', swift_version):
+        raise RuntimeError('Linux Swift 6.1 is required')
+    print(swift_version.strip(), flush=True)
+    temporary = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    process = None
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix=f'sr-signed-tls-{run}-{attempt}-', dir=temporary) as name:
+        directory = Path(name)
+        directory.chmod(0o700)
+        (directory / 'owner.json').write_text(json.dumps({
+            'repository': os.environ['GITHUB_REPOSITORY'], 'run': run, 'attempt': attempt, 'job': 'server'
+        }))
+        try:
+            archive = directory / 'caddy.tar.gz'
+            command(['curl', '--fail', '--location', '--proto', '=https', '--proto-redir', '=https',
+                     '--connect-timeout', '10', '--max-time', '120', '--max-filesize', str(CADDY_SIZE),
+                     '--output', str(archive), CADDY_URL], timeout=130)
+            binary = directory / 'caddy'
+            with archive.open('rb') as downloaded:
+                data = downloaded.read(CADDY_SIZE + 1)
+            binary.write_bytes(binary_bytes(data))
+            binary.chmod(0o700)
+            if not command([str(binary), 'version']).startswith('v2.11.4 '):
+                raise RuntimeError('Unexpected Caddy runtime version')
+            certificates(directory)
+            with socket.socket() as bound, socket.socket() as redirect:
+                bound.bind(('127.0.0.1', 0))
+                redirect.bind(('127.0.0.1', 0))
+                port = bound.getsockname()[1]
+                redirect_port = redirect.getsockname()[1]
+            endpoint = 'https://localhost:' + str(port)
+            source = (ROOT / 'infra/caddy/Caddyfile').read_text()
+            config = directory / 'Caddyfile'
+            config.write_text(project(source, directory / 'public.crt', directory / 'private.key'))
+            environment = {key: os.environ[key] for key in ['PATH', 'LANG', 'LC_ALL'] if key in os.environ}
+            environment.update(PUBLIC_HOST=f'public.fixture.invalid:{port}', APP_HOST=f'app.fixture.invalid:{port}',
+                               REGISTRY_HOST=f'registry.fixture.invalid:{port}', ARTIFACT_HOST=f'localhost:{port}',
+                               REDIRECT_HOSTS=f'www.fixture.invalid:{port}',
+                               REDIRECT_HOSTS_HTTP=f'http://www.fixture.invalid:{redirect_port}',
+                               S3_BUCKET_ARTIFACTS=SIGNED_BUCKET, MAX_REQUEST_BODY='256MB',
+                               ACME_EMAIL='fixture@fixture.invalid', ACME_CA='https://acme.fixture.invalid',
+                               XDG_DATA_HOME=str(directory / 'data'), XDG_CONFIG_HOME=str(directory / 'config'))
+            probe_env = {key: os.environ[key] for key in ['PATH', 'LANG', 'LC_ALL'] if key in os.environ}
+            probe_env.update(MINIO_ARTIFACT_ENDPOINT=endpoint, MINIO_ARTIFACT_CA_FILE=str(directory / 'ca.crt'))
+            helper = str(ROOT / 'scripts/test-private-artifact-edge.mjs')
+            log = directory / 'caddy.log'
+            with log.open('a') as output:
+                process = subprocess.Popen([str(binary), 'run', '--adapter', 'caddyfile', '--config', str(config)],
+                                           env=environment, stdout=output, stderr=subprocess.STDOUT,
+                                           start_new_session=True)
+                ready(process, endpoint, directory / 'ca.crt')
+                print(command([node, helper, 'regression'], env=probe_env, timeout=90), end='', flush=True)
+                tests_env = test_environment(endpoint, directory / 'ca.crt')
+                full = test_command(['swift', 'test', '--package-path', 'server'], tests_env,
+                                    directory / 'full-tests.log', 3600)
+                validate_output(full, focused=False)
+                if required:
+                    run_focused_test(tests_env, directory / 'signed-test.log')
+                    print('Current consumer signed TLS: exactly one executed test, no skip', flush=True)
+                else:
+                    print('Signed consumer absent in this revision; HTTPS protocol fixture is not consumer proof', flush=True)
+                stop(process)
+                if config.read_text().count('reverse_proxy minio:9000') != 1:
+                    raise RuntimeError('Unknown artifact upstream configuration')
+                # Reserve a non-listening port so another process cannot become the failure backend.
+                with socket.socket() as refused:
+                    refused.bind(('127.0.0.1', 0))
+                    target = 'reverse_proxy 127.0.0.1:' + str(refused.getsockname()[1])
+                    config.write_text(config.read_text().replace('reverse_proxy minio:9000', target, 1))
+                    process = subprocess.Popen([str(binary), 'run', '--adapter', 'caddyfile', '--config', str(config)],
+                                               env=environment, stdout=output, stderr=subprocess.STDOUT,
+                                               start_new_session=True)
+                    ready(process, endpoint, directory / 'ca.crt')
+                    print(command([node, helper, 'upstream-failure'], env=probe_env, timeout=30), end='')
+                    stop(process)
+                    output.flush()
+                    if log.stat().st_size > 2_000_000:
+                        raise RuntimeError('Fixture log exceeded its bound')
+                    print(command([node, helper, 'logs'], env=probe_env, input=log.read_text()), end='')
+        finally:
+            stop(process)
+    if directory.exists():
+        raise RuntimeError('Owned signed TLS fixture directory remains')
+    print('Signed TLS fixture process, certificates and files reclaimed', flush=True)
+
+
+if __name__ == '__main__':
+    def cancelled(number, frame):
+        raise SystemExit(128 + number)
+    for item in [signal.SIGTERM, signal.SIGHUP]:
+        signal.signal(item, cancelled)
+    try:
+        main()
+    except Exception as error:
+        print('Signed TLS fixture failed: ' + type(error).__name__ + ': ' + str(error), file=sys.stderr)
+        raise SystemExit(1)
