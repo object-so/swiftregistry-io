@@ -17,6 +17,8 @@ import urllib.request
 
 REPOSITORY = 'object-so/swiftregistry-io'
 PACKAGE = 'object-so/swiftregistry-io-minio'
+PACKAGE_ID = 16339864
+REPOSITORY_ID = 1272325479
 OWNER = 'io.swiftregistry.minio-ci'
 LICENSE_FILES = ['minio/LICENSE', 'go/LICENSE', 'minio/go.mod', 'minio/go.sum',
                  'minio/minio-get-object-denial.patch', 'minio/minio-security-dependencies.patch',
@@ -175,14 +177,25 @@ def require_package_scope(token):
                             headers={'Authorization': 'Bearer ' + token,
                                      'Accept': 'application/vnd.github+json',
                                      'X-GitHub-Api-Version': '2022-11-28'})
-    if status == 404:
-        return
     if status != 200:
-        raise PublicationError('Cannot verify destination package ownership')
-    package = json.loads(body)
-    if ((package.get('repository') or {}).get('full_name') != REPOSITORY
-            or package.get('visibility') != 'private'):
-        raise PublicationError('Destination is not this repository private package; preserved')
+        raise PublicationError('Cannot verify pinned destination package; preserved')
+    try:
+        package = json.loads(body)
+    except (ValueError, UnicodeError):
+        raise PublicationError('Destination package metadata is malformed; preserved') from None
+    if (not isinstance(package, dict) or type(package.get('id')) is not int
+            or package['id'] != PACKAGE_ID or package.get('name') != 'swiftregistry-io-minio'
+            or package.get('package_type') != 'container' or package.get('visibility') != 'private'
+            or not isinstance(package.get('owner'), dict) or package['owner'].get('login') != 'object-so'):
+        raise PublicationError('Destination does not match the pinned private package; preserved')
+    repository = package.get('repository')
+    if repository is not None and (not isinstance(repository, dict)
+            or type(repository.get('id')) is not int or repository['id'] != REPOSITORY_ID
+            or repository.get('full_name') != REPOSITORY):
+        raise PublicationError('Destination repository metadata contradicts the pin; preserved')
+    return {'package_id': PACKAGE_ID, 'target_identity_verified': True,
+            'repository_details_present': repository is not None,
+            'repository_link_verified': repository is not None, 'publication_gate_passed': False}
 
 
 def publish(candidate):
@@ -276,6 +289,14 @@ def main():
     for sig in [signal.SIGTERM, signal.SIGHUP]:
         signal.signal(sig, interrupted)
     try:
+        if sys.argv[1:] == ['--check-destination']:
+            env = os.environ
+            if (env.get('GITHUB_REPOSITORY') != REPOSITORY or env.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+                    or env.get('GITHUB_REF') != 'refs/heads/main' or env.get('PUBLISH_MINIO_IMAGE') != 'true'
+                    or not env.get('MINIO_PUBLISH_TOKEN')):
+                raise PublicationError('Destination check requires explicit manual main publication context')
+            print(json.dumps(require_package_scope(env['MINIO_PUBLISH_TOKEN'])))
+            return
         if len(sys.argv) != 2:
             raise PublicationError('Expected exactly one validated candidate image')
         print(json.dumps(publish(sys.argv[1])))

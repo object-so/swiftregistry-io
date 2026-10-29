@@ -29,11 +29,30 @@ class MinioPublicationTests(unittest.TestCase):
         self.assertNotEqual(workflow.get('permissions', {}).get('packages'), 'write')
         self.assertNotEqual(workflow['jobs']['minio-artifact'].get('permissions', {}).get('packages'), 'write')
 
+    def test_destination_check_precedes_native_and_failure_stops_followup(self):
+        jobs = self.workflow()['jobs'];steps = jobs['minio-publish']['steps']
+        check = next(step for step in steps if step.get('name') == 'Require publication implementation')
+        names = [step.get('name') for step in steps]
+        self.assertLess(names.index('Provide publication Python'), names.index(check['name']))
+        self.assertLess(names.index(check['name']), names.index('Build, TLS protocol regression and vulnerability inventory'))
+        self.assertEqual(check['if'], "env.PUBLISH_MINIO_IMAGE == 'true'")
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory);runtime = root / 'python';producer = root / 'producer';producer.mkdir()
+            (producer / 'publish-minio-image.py').write_text('fixture')
+            runtime.write_text('#!/bin/sh\ncase "$*" in *--check-destination) exit 17;; *) exit 0;; esac\n');runtime.chmod(0o700)
+            sentinel = root / 'native-started'
+            script = check['run'] + '\nprintf native > "$SENTINEL"\n'
+            result = subprocess.run(['/bin/bash', '-c', script], env=dict(os.environ,
+                MINIO_PYTHON=str(runtime), PRODUCER_SOURCE=str(producer), SENTINEL=str(sentinel)),
+                capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 17);self.assertFalse(sentinel.exists())
+
     def test_invalid_publication_ref_fails_in_metadata_preflight(self):
         workflow = self.workflow()
         preflight = workflow['jobs'].get('publish-preflight')
         self.assertIsNotNone(preflight, 'Invalid dispatch must not become an all-skipped success')
-        self.assertEqual(preflight['runs-on'], ['self-hosted', 'Linux', 'ARM64'])
+        self.assertEqual(preflight['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
         self.assertNotEqual(preflight.get('permissions', {}).get('packages'), 'write')
         self.assertLessEqual(int(preflight['timeout-minutes']), 5)
         self.assertFalse(any('checkout@' in step.get('uses', '') for step in preflight['steps']))
@@ -54,6 +73,7 @@ class MinioPublicationTests(unittest.TestCase):
         for event, ref, publish, fork, expected in cases:
             with self.subTest(event=event, ref=ref, publish=publish, fork=fork):
                 values = {'github.event_name': event, 'github.ref': ref, 'inputs.publish': publish,
+                          'inputs.inspect_package': False, 'github.event.repository.private': True,
                           'github.repository': 'object-so/swiftregistry-io',
                           'github.event.pull_request.head.repo.full_name': 'foreign/repo' if fork else 'object-so/swiftregistry-io'}
                 selected = set()
@@ -61,6 +81,7 @@ class MinioPublicationTests(unittest.TestCase):
                     expression = job['if'].removeprefix('${{').removesuffix('}}').strip()
                     for key in sorted(values, key=len, reverse=True):
                         expression = expression.replace(key, repr(values[key]))
+                    expression = expression.replace(' == true', ' == True')
                     expression = re.sub(r'!(?!=)', 'not ', expression.replace('&&', ' and ').replace('||', ' or ')).strip()
                     tree = ast.parse(expression, mode='eval')
                     allowed = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not,

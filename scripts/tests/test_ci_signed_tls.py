@@ -55,6 +55,50 @@ class SignedTLSCITests(unittest.TestCase):
                      good.replace('0 failures', '1 failures')]:
             with self.assertRaises(RuntimeError): self.module.validate_output(text, focused=False)
 
+    def test_focused_uses_exact_built_xctest_selector_without_swiftpm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / 'server/.build/debug/swiftregistryPackageTests.xctest'
+            binary.parent.mkdir(parents=True)
+            arguments = root / 'arguments.json'
+            selector = 'RegistryAPITests.S3SignedDownloadIntegrationTests/testSignedDownloadAndExpiryWithTLS'
+            binary.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\n'
+                + 'Path(' + repr(str(arguments)) + ').write_text(json.dumps(sys.argv[1:]))\n'
+                + 'if sys.argv[1:] == [' + repr(selector) + ']:\n'
+                + ' print("Test Case \'S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS\' passed")\n'
+                + ' print("Executed 1 test, with 0 failures")\n'
+                + 'else: print("Executed 0 tests, with 0 failures")\n')
+            binary.chmod(0o700)
+            tools = root / 'tools'; tools.mkdir()
+            swift = tools / 'swift'; invoked = root / 'swift-invoked'
+            swift.write_text('#!' + sys.executable + '\nfrom pathlib import Path\n'
+                            + 'Path(' + repr(str(invoked)) + ').write_text("invoked")\nraise SystemExit(73)\n')
+            swift.chmod(0o700)
+            with patch('sys.stdout', new=io.StringIO()):
+                self.module.run_focused_test({'PATH': str(tools)}, root / 'focused.log', root)
+            self.assertFalse(invoked.exists(), 'Focused proof must not invoke SwiftPM/discovery again')
+            self.assertEqual(json.loads(arguments.read_text()), [selector])
+            binary.write_text('#!' + sys.executable + '\nprint("Executed 0 tests, with 0 failures")\n')
+            with patch('sys.stdout', new=io.StringIO()):
+                with self.assertRaises(RuntimeError):
+                    self.module.run_focused_test({'PATH': str(tools)}, root / 'zero.log', root)
+
+    def test_missing_or_foreign_built_binary_never_falls_back_to_swift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build = root / 'server/.build/debug'; build.mkdir(parents=True)
+            binary = build / 'swiftregistryPackageTests.xctest'
+            with patch.object(self.module, 'test_command') as run:
+                with self.assertRaises(RuntimeError):
+                    self.module.run_focused_test({}, root / 'missing.log', root)
+                run.assert_not_called()
+            foreign = root / 'foreign'; foreign.write_text('binary'); foreign.chmod(0o700)
+            binary.symlink_to(foreign)
+            with patch.object(self.module, 'test_command') as run:
+                with self.assertRaises(RuntimeError):
+                    self.module.run_focused_test({}, root / 'foreign.log', root)
+                run.assert_not_called()
+
     def archive(self, kind=tarfile.REGTYPE):
         stream = io.BytesIO()
         with tarfile.open(fileobj=stream, mode='w:gz') as archive:
