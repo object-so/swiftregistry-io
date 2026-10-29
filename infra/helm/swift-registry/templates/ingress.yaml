@@ -14,6 +14,10 @@ spec:
   tls:
     - hosts: [{{ include "swift-registry.registryHost" . | quote }}]
       secretName: {{ required "ingress.tlsSecretName must name an existing registry TLS Secret" .Values.ingress.tlsSecretName | quote }}
+    {{- if .Values.objectStorage.enabled }}
+    - hosts: [{{ include "swift-registry.artifactHost" . | quote }}]
+      secretName: {{ required "ingress.artifactTLSSecretName must explicitly name an existing artifact TLS Secret" .Values.ingress.artifactTLSSecretName | quote }}
+    {{- end }}
   rules:
     - host: {{ include "swift-registry.registryHost" . | quote }}
       http:
@@ -24,4 +28,15 @@ spec:
               service:
                 name: {{ include "swift-registry.fullname" . }}-gateway
                 port: {name: http}
+    {{- if .Values.objectStorage.enabled }}
+    - host: {{ include "swift-registry.artifactHost" . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "swift-registry.fullname" . }}-gateway
+                port: {name: http}
+    {{- end }}
 {{- end }}

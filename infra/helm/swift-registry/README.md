@@ -1,7 +1,8 @@
 # Swift Registry 기본 스택 차트
 
 Phase 15 [#128](https://github.com/object-so/swiftregistry-io/issues/128)의 스켈레톤이다.
-내장·외부 합성 입력의 Helm 4.3.1 lint/template와 잘못된 입력 거부를 검증했다.
+기존 `d649e6e` 후보에서 내장·외부 합성 입력의 Helm 4.3.1 lint/template와 Caddy 해석을 검증했다.
+이후 추가한 artifact HTTPS·Secret 전달 변경은 새 후보의 Helm/Caddy 실행 전이며 이전 결과를 승계하지 않는다.
 실행 SHA·검증 범위·회수 근거는 [준비 PR](https://github.com/object-so/swiftregistry-io/pull/450)에 기록한다.
 아래 명령은 재현 절차이며 Kubernetes 설치·실제 backend·TLS·복구 성공을 뜻하지 않는다.
 Phase 14 선행 수용·현재 head 기술 게이트·고객 입력/실증 전에는 운영 준비 완료로 표시하지 않는다.
@@ -9,7 +10,7 @@ Phase 14 선행 수용·현재 head 기술 게이트·고객 입력/실증 전�
 ## 범위와 전제
 
 API·Worker, 선택적 단일 인스턴스 PostgreSQL/Redis/MinIO, migration/bootstrap Job,
-registry 전용 gateway·선택적 TLS Ingress와 NetworkPolicy를 정의한다.
+registry·내장 artifact 호스트를 분리한 gateway·선택적 TLS Ingress와 NetworkPolicy를 정의한다.
 각 데이터 서비스의 `enabled: false`는 외부 관리형 서비스를 사용하는 모드다.
 새 의존 서브차트를 다운로드하지 않는다. 이미지 pin은 main `abecaf9`의 정본 Compose 기준이며
 보안 게이트 통과나 모든 플랫폼의 UID/파일 권한 호환성을 증명하지 않는다.
@@ -29,13 +30,23 @@ ServiceAccount/imagePullSecrets 계약을 별도로 검증한다. Chart가 레�
 |---|---|
 | `fullnameOverride` | resource prefix. 기본 release/chart 조합이 32자를 넘으면 명시적으로 짧게 지정 |
 | `registryHost` | 승인된 소문자 FQDN. scheme/port/path 없이 입력 |
+| `artifactHost` | 내장 저장소에서 필수인 별도 소문자 FQDN. `registryHost`와 달라야 하며 scheme/port/path 없이 입력 |
 | `existingSecret` | 같은 namespace의 **불변 개정판 Secret 이름**. 실제 값은 values나 Git에 넣지 않음 |
 | `images.server` | 승인된 server prebuilt `repository@sha256:digest`. CLI/API/Worker 바이너리 계약을 함께 확인 |
 | `postgresql.enabled`, `redis.enabled`, `objectStorage.enabled` | 내장 StatefulSet 또는 외부 backend 선택 |
 | `objectStorage.externalEndpoint` | 외부 모드의 승인된 HTTP(S) host/port. 자격증명·query·경로를 넣지 않음 |
+| `objectStorage.downloadEndpoint` | 외부 저장소의 선택적 HTTPS 다운로드 origin. 비어 있으면 HTTPS `externalEndpoint`를 사용. HTTP backend에는 workload 활성화 전 반드시 별도 HTTPS origin 필요 |
 | `objectStorage.region`, `bucket` | API와 bootstrap이 사용하는 같은 리전·버킷 |
 | `ingress.*` | 검증한 controller class·기존 TLS Secret·annotations. 기본 비활성 |
+| `ingress.artifactTLSSecretName` | 내장 모드 Ingress의 artifact 호스트용 기존 TLS Secret. registry와 같은 Secret을 쓸 때도 이름을 명시 |
 | `networkPolicy.*` | CNI enforcement·DNS/controller labels·외부 서비스 CIDR. 설정을 no-outbound 증거로 세지 않음 |
+| `networkPolicy.downloadEgressCIDRs` | egress 격리와 workloads를 함께 켤 때 필수. API의 공개 다운로드 readiness 경로가 사용하는 승인된 목적지 CIDR |
+
+내장 모드는 `S3_DOWNLOAD_ENDPOINT=https://<artifactHost>`와 path-style 서명을 사용한다.
+`objectStorage.forcePathStyle: true`가 필수이며 관리 경로와 충돌하는 artifact bucket 이름 `minio`는 거부한다.
+내장 모드에서 `downloadEndpoint`를 별도로 지정하지 않는다. 외부 모드의 endpoint는 자격증명·query·fragment·
+객체 경로 없는 HTTPS origin이어야 하며 명시적 포트는1..65535다. virtual-host 외부 저장소는 버킷을 붙인
+호스트의 DNS·TLS·네트워크 경로도 고객 환경에서 확인한다. 이 입력은 모든 설치 단계에서 같은 값으로 유지한다.
 
 Secret key 이름은 `secretKeys`로 매핑하며 기본 이름은 다음과 같다.
 
@@ -59,6 +70,15 @@ Secret은 운영자가 안전한 파일/비밀 관리 경로로 미리 만들고
 회전 시 새 이름·필요한 새 runID·대상 계정 변경 범위를 검토하고 이전 개정판/복구 지점을 보존한다.
 코드 변경과 DB/MinIO root 계정 회전을 섞어 자동 복구된다고 가정하지 않는다.
 클러스터 관리자·Pod exec 권한자는 비밀을 읽을 수 있으며 Secret 투영이 그 경계를 없애지 않는다.
+
+MinIO bootstrap의 root/API 자격증명 네 파일은 각각 비어 있지 않은 최대2048바이트 값이어야 한다.
+MC의 한 줄 stdin reader가 값을 자르거나 나누지 않도록 NUL·CR·LF·TAB·DEL 등 ASCII 제어문자를 거부한다.
+파일 끝 newline도 제거해 허용하지 않으므로 Secret을 만들 때 trailing newline을 넣지 않는다.
+비밀번호의 공백·따옴표·backslash는 그대로 전달하며 API access key의 기존 예약문자 제한은 별도로 적용한다.
+alias 및 사용자 생성의 비밀번호/secret은 argv가 아닌 두 줄 stdin으로 전달한다.
+내장 Redis도 빈 값·ASCII 제어문자·trailing newline을 거부하고 비밀번호의 quote/backslash를 설정 문법에 맞게 escape한다.
+Redis는 비밀번호가 없는 argv로0600 `/tmp/redis-auth.*` 설정 파일을 읽는다. 이 파일은 Pod 전용 `emptyDir`의
+생존기간 동안 존재할 수 있으며 컨테이너 재시작만으로 삭제됐다고 가정하지 않는다. Pod 제거 시 함께 회수되며 PVC에는 쓰지 않는다.
 
 ## 단계별 시험 설치
 
@@ -125,6 +145,11 @@ startup probe의 범위는 실측 기동 시간에 맞춰 시험해야 하며 �
 검증된 controller namespace/pod labels가 필요하다. Controller는 Host를 보존하고 `X-Forwarded-Proto`를
 클라이언트 입력과 무관하게 덮어써야 한다. Gateway는 registry FQDN·HTTPS 표식만 받아 관리 경로는 404,
 그 밖의 host는 404, HTTPS 표식이 없는 registry 요청은 400으로 거부한다.
+내장 모드에서는 Ingress의 registry/artifact 두 host와 각 TLS Secret을 명시하며 같은 gateway Service로 연결한다.
+artifact 호스트는 GET/HEAD·artifact bucket 객체 경로·SigV4 query 필드를 갖춘 요청만 MinIO에 전달한다.
+실제 서명·만료·권한 검증은 MinIO가 담당하고 unsigned/write·버킷 루트·`/minio` 관리 경로는 gateway에서 거부한다.
+서명에 쓰인 Host/path/query를 변경하지 않고 Authorization/Cookie는 제거하며 다운로드 응답은 `private, no-store`다.
+외부 저장소 모드에서는 이 내장 artifact route를 비활성화하고 외부 HTTPS 다운로드 경로를 사용한다.
 HTTP 차단/안전한 HTTPS redirect·인증서/SNI·중복/위조 forwarded header를 실제 edge에서 검증한다.
 TLS Secret이나 header matcher만으로 외부 연결의 TLS를 증명하지 않는다.
 
@@ -138,6 +163,14 @@ Gateway→API 및 내장 데이터 통신은 현재 HTTP/TCP 기본 스택이다
 DNS/Ingress labels·외부 CIDR·CNI를 대조하고 실제 차단을 시험한다. Namespace 관리자나 악성 co-release Pod에
 대한 보안 경계를 label만으로 보장하지 않는다. 네트워크 정책을 서버의 애플리케이션 no-outbound 정책과 혼동하지 않는다.
 
+API `/readyz`는 내부 S3 접근뿐 아니라 공개 HTTPS 다운로드 endpoint에 서명 GET을 보내
+알려진 부재 키의404 `NoSuchKey`를 요구한다. 공개 DNS·TLS terminator·Ingress와 gateway→MinIO 경로가 준비돼야 한다.
+gateway `/_gateway/ready`는 API·MinIO에 의존하지 않고200을 반환하므로 API readiness와 순환하지 않는다.
+같은 release의 양방향 Pod 규칙은 gateway→MinIO를 허용한다. 별도의 API 전용 egress 규칙은
+`downloadEgressCIDRs`와 endpoint 포트를 사용한다. 외부 backend용 `allowedEgressCIDRs`와 구분해 준비한다.
+공개 LB/Ingress의 실제 주소·Pod 주소와 Service DNAT 전후의 CNI 정책 적용을 확인한다.
+CIDR을 입력했다는 사실은 공개 readiness의 도달·TLS·정책 enforcement 증거가 아니다.
+
 내장 MinIO는 이 release 전용이다. Bootstrap은 정본 서비스 계정/정책 준비를 재사용하며
 기존 API 사용자를 교체·비활성화할 수 있으므로 다른 앱이 사용하는 MinIO에 적용하지 않는다.
 외부 모드는 bootstrap을 생성하지 않는다. 버킷·자격증명·CA·최소 권한·접근 거부는 고객 준비 항목이다.
@@ -150,12 +183,19 @@ DNS/Ingress labels·외부 CIDR·CNI를 대조하고 실제 차단을 시험한�
 ```bash
 helm lint infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-builtin.json
 helm template registry infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-builtin.json
+helm lint infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-builtin-ingress.json
+helm template registry infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-builtin-ingress.json
 helm lint infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-external.json
 helm template registry infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-external.json
+helm lint infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-external-http.json
+helm template registry infra/helm/swift-registry -f infra/helm/swift-registry/examples/render-external-http.json
 ```
 
 렌더 출력에도 경로·호스트 metadata가 있으므로 공개 CI 로그에 고객 값을 출력하지 않는다.
 기본 빈 host/Secret, floating image, 잘못된 endpoint·runID·controller 범위는 거부되는지도 대조한다.
+artifact host 누락·registry와 중복, artifact TLS Secret 이름 누락, HTTP backend의 HTTPS 다운로드 누락,
+내장 virtual-host 모드·예약 bucket, 격리 모드의 download egress 누락도 거부해야 한다.
+합성 입력의 JSON schema 검사만으로 Helm 조건문·Caddy 해석·실제 HTTP 경로가 실행됐다고 표시하지 않는다.
 이후 승인된 Kubernetes API의 dry-run·실제 설치·health·인증/인가·publish/resolve·private archive와
 TLS/HTTP/egress·모든 backend 조합·upgrade/중단/분리 복구를 검증한다.
 기존 [Compose](../../../docker-compose.prod.yml)·[보안 정책](../../../SECURITY.md)·

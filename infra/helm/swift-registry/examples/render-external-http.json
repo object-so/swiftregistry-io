@@ -1,0 +1,29 @@
+{
+  "fullnameOverride": "registry-fixture",
+  "registryHost": "registry.example.invalid",
+  "existingSecret": "fixture-credentials",
+  "images": {
+    "server": "registry.example.invalid/swiftregistry@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "workloads": {
+    "enabled": true
+  },
+  "migration": {
+    "enabled": true,
+    "runID": "fixture-1"
+  },
+  "postgresql": {
+    "enabled": false
+  },
+  "redis": {
+    "enabled": false
+  },
+  "objectStorage": {
+    "enabled": false,
+    "bootstrap": {
+      "enabled": false
+    },
+    "externalEndpoint": "http://storage-internal.example.invalid:9000",
+    "downloadEndpoint": "https://storage-download.example.invalid"
+  }
+}

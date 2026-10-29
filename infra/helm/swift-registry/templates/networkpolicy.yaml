@@ -15,6 +15,7 @@ spec:
     - Egress
     {{- end }}
   ingress:
+    # Includes gateway -> builtin MinIO and API -> backends without public readiness dependencies.
     - from:
         - podSelector:
             matchLabels:
@@ -67,4 +68,28 @@ spec:
   {{- else }}
   ingress: []
   {{- end }}
+{{- if and .Values.workloads.enabled .Values.networkPolicy.denyExternalEgress }}
+{{- if empty .Values.networkPolicy.downloadEgressCIDRs }}
+{{- fail "API signed-download readiness requires explicit public download endpoint egress CIDRs" }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-download-readiness
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range .Values.networkPolicy.downloadEgressCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{protocol: TCP, port: {{ include "swift-registry.downloadPort" . }}}]
+{{- end }}
 {{- end }}

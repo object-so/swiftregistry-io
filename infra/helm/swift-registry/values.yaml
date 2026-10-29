@@ -1,6 +1,7 @@
 # 배포 전 승인된 이미지·호스트·기존 Secret을 명시한다. 이 파일에는 비밀 값을 넣지 않는다.
 fullnameOverride: ""
 registryHost: ""
+artifactHost: ""
 existingSecret: ""
 workloads:
   enabled: false
@@ -66,6 +67,7 @@ objectStorage:
   storageClassName: ""
   forcePathStyle: true
   externalEndpoint: ""
+  downloadEndpoint: ""
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
@@ -81,6 +83,7 @@ ingress:
   enabled: false
   className: ""
   tlsSecretName: ""
+  artifactTLSSecretName: ""
   annotations: {}
 
 networkPolicy:
@@ -92,6 +95,8 @@ networkPolicy:
   ingressNamespaceLabels: {}
   ingressPodLabels: {}
   allowedEgressCIDRs: []
+  # API readiness traverses the public HTTPS download endpoint, including its TLS terminator.
+  downloadEgressCIDRs: []
 
 # images는 정본 Compose의 현재 pin을 재사용한다. Phase14 보안 승인 완료를 뜻하지 않는다.
 images:

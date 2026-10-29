@@ -16,5 +16,6 @@
     "bootstrap": {
       "enabled": true
     }
-  }
+  },
+  "artifactHost": "artifacts.example.invalid"
 }

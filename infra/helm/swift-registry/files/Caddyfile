@@ -29,6 +29,38 @@
   handle @health {
     respond "ok" 200
   }
+  @artifact {
+    host {$ARTIFACT_HOST}
+    expression {$ARTIFACT_PROXY_ENABLED}
+  }
+  handle @artifact {
+    @not_tls not header X-Forwarded-Proto https
+    respond @not_tls 400
+    header {
+      Cache-Control "private, no-store"
+      Strict-Transport-Security "max-age={$HSTS_MAX_AGE}; includeSubDomains"
+      X-Content-Type-Options nosniff
+      Referrer-Policy strict-origin-when-cross-origin
+      -Server
+    }
+    @artifact_download {
+      method GET HEAD
+      path /{$S3_BUCKET_ARTIFACTS}/*
+      not path /{$S3_BUCKET_ARTIFACTS}/ /minio /minio/*
+      query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Credential=* X-Amz-Date=* X-Amz-Expires=* X-Amz-SignedHeaders=* X-Amz-Signature=*
+    }
+    handle @artifact_download {
+      # Preserve the signed Host, path and query; MinIO verifies the complete signature.
+      reverse_proxy {$MINIO_UPSTREAM} {
+        header_up -Authorization
+        header_up -Cookie
+        header_down Cache-Control "private, no-store"
+      }
+    }
+    handle {
+      respond 404
+    }
+  }
   @registry host {$REGISTRY_HOST}
   handle @registry {
     @management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/*

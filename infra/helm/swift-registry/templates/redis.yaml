@@ -40,9 +40,14 @@ spec:
           command: [sh, -ec]
           args:
             - |
-              password="$(cat /run/secrets/redis_password)"
-              [ -n "$password" ] || exit 1
-              exec redis-server --dir /data --save 60 1 --loglevel warning --requirepass "$password"
+              password="$(cat /run/secrets/redis_password && printf '.')"; password=${password%.}
+              clean="$(LC_ALL=C tr '\000-\037\177' '?' < /run/secrets/redis_password && printf '.')"; clean=${clean%.}
+              [ -n "$password" ] && [ "$password" = "$clean" ] || { echo "Redis credential must be nonempty and contain no control bytes" >&2; exit 1; }
+              umask 077
+              config="$(mktemp /tmp/redis-auth.XXXXXX)"
+              escaped="$(printf '%s' "$password" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+              printf 'dir /data\nsave 60 1\nloglevel warning\nrequirepass "%s"\n' "$escaped" > "$config"
+              exec redis-server "$config"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

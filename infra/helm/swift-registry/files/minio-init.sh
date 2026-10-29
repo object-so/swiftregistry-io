@@ -1,13 +1,25 @@
 # mainabec minio-init snapshot: dollar unescaping, endpoint binding and identifier-log removal.
 set -e
-MINIO_ROOT_USER="$(cat /run/secrets/minio_root_user)"
-MINIO_ROOT_PASSWORD="$(cat /run/secrets/minio_root_password)"
-S3_ACCESS_KEY_ID="$(cat /run/secrets/s3_access_key_id)"
-S3_SECRET_ACCESS_KEY="$(cat /run/secrets/s3_secret_access_key)"
+LC_ALL=C
+export LC_ALL
+# mc's non-TTY readers accept one bounded line; reject bytes they cannot preserve.
+read_credential() {
+  value="$(cat "$1" && printf '.')"; value=${value%.}
+  clean="$(tr '\000-\037\177' '?' < "$1" && printf '.')"; clean=${clean%.}
+  if [ -z "$value" ] || [ "$value" != "$clean" ] || [ "${#value}" -gt 2048 ]; then
+    echo "Credential must be nonempty, at most 2048 bytes, and contain no control bytes" >&2
+    return 1
+  fi
+  printf '%s' "$value"
+}
+MINIO_ROOT_USER="$(read_credential /run/secrets/minio_root_user)"
+MINIO_ROOT_PASSWORD="$(read_credential /run/secrets/minio_root_password)"
+S3_ACCESS_KEY_ID="$(read_credential /run/secrets/s3_access_key_id)"
+S3_SECRET_ACCESS_KEY="$(read_credential /run/secrets/s3_secret_access_key)"
 [ -n "$MINIO_ROOT_USER" ] && [ -n "$MINIO_ROOT_PASSWORD" ] && [ -n "$S3_ACCESS_KEY_ID" ] && [ -n "$S3_SECRET_ACCESS_KEY" ] \
   || { echo "🔴 시크릿 파일이 비어 있다 — MinIO 에는 아직 아무것도 하지 않았다"; exit 1; }
 i=0
-until mc alias set local "$MINIO_ENDPOINT" "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do
+until printf '%s\n%s\n' "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" | mc alias set local "$MINIO_ENDPOINT" >/dev/null 2>&1; do
   i=$((i+1)); [ $i -gt 30 ] && echo "minio 준비 대기 시간 초과" && exit 1
   echo "minio 준비 대기 중... ($i)"; sleep 2
 done
@@ -74,7 +86,7 @@ if mc admin user info local "$S3_ACCESS_KEY_ID" >/dev/null 2>&1; then
   mc admin user remove local "$S3_ACCESS_KEY_ID" >/dev/null 2>&1 \
     || { echo "  🔴 기존 API 사용자 제거 실패 — 시크릿 회전이 반영되지 않는다"; exit 1; }
 fi
-mc admin user add local "$S3_ACCESS_KEY_ID" "$S3_SECRET_ACCESS_KEY" >/dev/null 2>&1 \
+printf '%s\n%s\n' "$S3_ACCESS_KEY_ID" "$S3_SECRET_ACCESS_KEY" | mc admin user add local >/dev/null 2>&1 \
   || { echo "  🔴 API 사용자 생성 실패"; exit 1; }
 mc admin policy attach local swiftregistry-api --user "$S3_ACCESS_KEY_ID" >/dev/null 2>&1 \
   || mc admin policy set local swiftregistry-api "user=$S3_ACCESS_KEY_ID" >/dev/null 2>&1

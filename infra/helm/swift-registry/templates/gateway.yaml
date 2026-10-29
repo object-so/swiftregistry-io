@@ -36,6 +36,10 @@ spec:
           env:
             - {name: API_UPSTREAM, value: {{ printf "%s-api:8080" (include "swift-registry.fullname" .) | quote }}}
             - {name: REGISTRY_HOST, value: {{ include "swift-registry.registryHost" . | quote }}}
+            - {name: ARTIFACT_PROXY_ENABLED, value: {{ .Values.objectStorage.enabled | quote }}}
+            - {name: ARTIFACT_HOST, value: {{ if .Values.objectStorage.enabled }}{{ include "swift-registry.artifactHost" . | quote }}{{ else }}{{ include "swift-registry.registryHost" . | quote }}{{ end }}}
+            - {name: MINIO_UPSTREAM, value: {{ printf "%s-minio:9000" (include "swift-registry.fullname" .) | quote }}}
+            - {name: S3_BUCKET_ARTIFACTS, value: {{ .Values.objectStorage.bucket | quote }}}
             - {name: MAX_REQUEST_BODY, value: {{ .Values.gateway.maxRequestBody | quote }}}
             - {name: HSTS_MAX_AGE, value: {{ .Values.gateway.hstsMaxAge | quote }}}
             - {name: XDG_CONFIG_HOME, value: /config}

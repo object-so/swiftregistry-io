@@ -29,12 +29,63 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- $host -}}
 {{- end -}}
 
+{{- define "swift-registry.artifactHost" -}}
+{{- $host := required "artifactHost is required for builtin storage downloads" .Values.artifactHost -}}
+{{- if or (gt (len $host) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$" $host)) -}}
+{{- fail "artifactHost must be a lowercase FQDN without scheme, port or path" -}}
+{{- end -}}
+{{- if eq $host (include "swift-registry.registryHost" .) -}}
+{{- fail "artifactHost must differ from registryHost" -}}
+{{- end -}}
+{{- $host -}}
+{{- end -}}
+
 {{- define "swift-registry.serverImage" -}}
 {{- $image := required "images.server must be an approved prebuilt server image" .Values.images.server -}}
 {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}$" $image) -}}
 {{- fail "images.server must use an immutable repository@sha256:digest reference" -}}
 {{- end -}}
 {{- $image -}}
+{{- end -}}
+
+{{- define "swift-registry.downloadEndpoint" -}}
+{{- if .Values.objectStorage.enabled -}}
+{{- if or (not .Values.objectStorage.forcePathStyle) (eq .Values.objectStorage.bucket "minio") -}}
+{{- fail "builtin downloads require forcePathStyle=true and an artifact bucket other than minio" -}}
+{{- end -}}
+{{- if .Values.objectStorage.downloadEndpoint -}}
+{{- fail "objectStorage.downloadEndpoint is only supported for external storage" -}}
+{{- end -}}
+{{- printf "https://%s" (include "swift-registry.artifactHost" .) -}}
+{{- else -}}
+{{- $endpoint := .Values.objectStorage.downloadEndpoint -}}
+{{- if not $endpoint -}}
+{{- $backend := include "swift-registry.s3Endpoint" . -}}
+{{- if hasPrefix "https://" $backend -}}{{- $endpoint = $backend -}}{{- end -}}
+{{- end -}}
+{{- if and .Values.workloads.enabled (not $endpoint) -}}
+{{- fail "HTTP external storage requires an HTTPS downloadEndpoint before workloads are enabled" -}}
+{{- end -}}
+{{- if and $endpoint (not (regexMatch "^https://[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*(:[0-9]+)?/?$" $endpoint)) -}}
+{{- fail "downloadEndpoint must be an HTTPS origin without credentials, query or path" -}}
+{{- end -}}
+{{- if $endpoint -}}
+{{- $authority := (urlParse $endpoint).host -}}
+{{- if contains ":" $authority -}}
+{{- $port := last (splitList ":" $authority) | int -}}
+{{- if or (lt $port 1) (gt $port 65535) -}}{{- fail "download endpoint port must be 1..65535" -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $endpoint -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "swift-registry.downloadPort" -}}
+{{- $host := (urlParse (include "swift-registry.downloadEndpoint" .)).host -}}
+{{- $port := 443 -}}
+{{- if contains ":" $host -}}{{- $port = (last (splitList ":" $host) | int) -}}{{- end -}}
+{{- if or (lt $port 1) (gt $port 65535) -}}{{- fail "download endpoint port must be 1..65535" -}}{{- end -}}
+{{- $port -}}
 {{- end -}}
 
 {{- define "swift-registry.s3Endpoint" -}}
@@ -85,6 +136,7 @@ TOKEN_HASH_PEPPER_FILE: /run/secrets/token_hash_pepper
 S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id
 S3_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_access_key
 S3_ENDPOINT: {{ include "swift-registry.s3Endpoint" . | quote }}
+S3_DOWNLOAD_ENDPOINT: {{ include "swift-registry.downloadEndpoint" . | quote }}
 S3_FORCE_PATH_STYLE: {{ .Values.objectStorage.forcePathStyle | quote }}
 S3_REGION: {{ .Values.objectStorage.region | quote }}
 S3_BUCKET_ARTIFACTS: {{ .Values.objectStorage.bucket | quote }}

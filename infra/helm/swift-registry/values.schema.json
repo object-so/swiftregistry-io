@@ -286,6 +286,10 @@
         "externalEndpoint": {
           "type": "string",
           "pattern": "^$|^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$"
+        },
+        "downloadEndpoint": {
+          "type": "string",
+          "pattern": "^$|^https://[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*(:[0-9]+)?/?$"
         }
       },
       "required": [
@@ -298,7 +302,8 @@
         "bucket",
         "staticBucket",
         "forcePathStyle",
-        "externalEndpoint"
+        "externalEndpoint",
+        "downloadEndpoint"
       ]
     },
     "gateway": {
@@ -341,13 +346,17 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "artifactTLSSecretName": {
+          "type": "string"
         }
       },
       "required": [
         "enabled",
         "className",
         "tlsSecretName",
-        "annotations"
+        "annotations",
+        "artifactTLSSecretName"
       ]
     },
     "networkPolicy": {
@@ -391,6 +400,14 @@
             "type": "string",
             "pattern": "^[0-9A-Fa-f:.]+/[0-9]{1,3}$"
           }
+        },
+        "downloadEgressCIDRs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f:.]+/[0-9]{1,3}$"
+          }
         }
       },
       "required": [
@@ -400,7 +417,8 @@
         "dnsPodLabels",
         "ingressNamespaceLabels",
         "ingressPodLabels",
-        "allowedEgressCIDRs"
+        "allowedEgressCIDRs",
+        "downloadEgressCIDRs"
       ]
     },
     "images": {
@@ -442,11 +460,17 @@
         "gateway",
         "server"
       ]
+    },
+    "artifactHost": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"
     }
   },
   "required": [
     "fullnameOverride",
     "registryHost",
+    "artifactHost",
     "existingSecret",
     "workloads",
     "migration",
@@ -509,6 +533,140 @@
                     "const": false
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "objectStorage": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "artifactHost": {
+            "minLength": 1
+          },
+          "objectStorage": {
+            "properties": {
+              "forcePathStyle": {
+                "const": true
+              },
+              "downloadEndpoint": {
+                "const": ""
+              },
+              "bucket": {
+                "not": {
+                  "const": "minio"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "objectStorage": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "ingress": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ingress": {
+            "properties": {
+              "artifactTLSSecretName": {
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "workloads": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "objectStorage": {
+            "properties": {
+              "enabled": {
+                "const": false
+              },
+              "externalEndpoint": {
+                "pattern": "^http://"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "objectStorage": {
+            "properties": {
+              "downloadEndpoint": {
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "workloads": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "networkPolicy": {
+            "properties": {
+              "enabled": {
+                "const": true
+              },
+              "denyExternalEgress": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "networkPolicy": {
+            "properties": {
+              "downloadEgressCIDRs": {
+                "minItems": 1
               }
             }
           }
