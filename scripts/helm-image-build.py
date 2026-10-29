@@ -1,5 +1,5 @@
 """PREPARATION prototype: owned AMD64 main-source OCI build; no Kubernetes claim."""
-import argparse,base64,hashlib,json,os,re,shutil,signal,ssl,stat,subprocess,sys,tarfile,tempfile,time,uuid
+import argparse,base64,hashlib,json,os,re,shutil,signal,ssl,stat,subprocess,sys,tarfile,tempfile,threading,time,uuid
 from pathlib import Path,PurePosixPath
 INDEX='application/vnd.oci.image.index.v1+json';MANIFEST='application/vnd.oci.image.manifest.v1+json'
 CONFIG='application/vnd.oci.image.config.v1+json';INTOTO='application/vnd.in-toto+json'
@@ -151,9 +151,16 @@ def owned_process(command,**kwargs):
          ('waitid','P_PID','WEXITED','WNOHANG','WNOWAIT','CLD_EXITED')) and callable(os.waitid) and
          all(callable(getattr(subprocess.Popen,name,None)) for name in ('wait','_wait','communicate')),'unreaped child supervision unavailable')
     need('start_new_session' not in kwargs,'session ownership is set by the factory')
-    process=subprocess.Popen(command,start_new_session=True,**kwargs)
-    process._helm_owned_session=process.pid # Only this factory establishes spawn provenance.
-    return process
+    process=None
+    try:
+        process=subprocess.Popen(command,start_new_session=True,**kwargs)
+        process._helm_owned_session=process.pid # Only this factory establishes spawn provenance.
+        return process
+    except BaseException:
+        if process is not None:
+            process._helm_owned_session=process.pid
+            stop_group(process)
+        raise
 
 def wait_without_reaping(process,deadline,timeout=None):
     """Observe this child only; leave its kernel PID pinned until group signals finish."""
@@ -300,8 +307,22 @@ class Stage:
         command=['docker',*(['--host',self.endpoint] if self.endpoint else []),*(['--config',str(self.config)] if self.config else []),*args]
         process=None;stopping=False
         try:
-            process=owned_process(command,env=self.env,text=True,
-                                     stdout=None if stream else subprocess.PIPE,stderr=None if stream else subprocess.PIPE)
+            need(threading.current_thread() is threading.main_thread(),'spawn handoff requires main thread')
+            previous={sig:signal.getsignal(sig) for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP)}
+            pending=[]
+            def postpone(number,frame):pending.append((number,frame))
+            try:
+                for sig in previous:signal.signal(sig,postpone)
+                process=owned_process(command,env=self.env,text=True,
+                                      stdout=None if stream else subprocess.PIPE,stderr=None if stream else subprocess.PIPE)
+            finally:
+                for sig,handler in previous.items():signal.signal(sig,handler)
+                # Replay after STORE_FAST, or after the factory reclaimed an internal failure.
+                for number,frame in pending:
+                    handler=previous[number]
+                    if handler==signal.SIG_IGN:continue
+                    if handler==signal.SIG_DFL:raise SystemExit(128+number)
+                    handler(number,frame)
             original_wait,original_private_wait=process.wait,process._wait
             deadline=time.monotonic()+remaining
             observer=lambda timeout=None:wait_without_reaping(process,deadline,timeout)
@@ -396,18 +417,39 @@ class Stage:
         except Exception:
             self.proof['cleanup_complete']=False;self.proof['cleanup_errors']=['recovery unverified; preserve state and ledger'];self.receipt();raise
 
+def recovery_state_base():
+    checkout=Path(os.environ['GITHUB_WORKSPACE']).absolute();workspace=checkout.parent
+    temporary=Path(os.environ['RUNNER_TEMP']).absolute().resolve()
+    need(checkout==checkout.resolve() and workspace.is_dir() and workspace.stat().st_uid==os.getuid() and
+         not workspace.stat().st_mode&0o022 and workspace.name==checkout.name=='swiftregistry-io','foreign checkout parent')
+    if os.environ.get('RUNNER_WORKSPACE'):
+        need(Path(os.environ['RUNNER_WORKSPACE']).resolve()==workspace,'runner workspace disagrees with checkout parent')
+    base=workspace/'.helm-image-proof-state';private_parent(base)
+    requested=Path(os.environ['RECOVERY_BASE']).absolute()
+    need(requested==base and requested==requested.resolve(),'foreign explicit recovery base')
+    need(not base.is_relative_to(temporary) and not temporary.is_relative_to(base) and
+         not base.is_relative_to(checkout),'recovery state overlaps temporary paths')
+    return base
+
+def private_receipt(path,limit):
+    info=path.lstat()
+    need(stat.S_ISREG(info.st_mode) and not path.is_symlink() and info.st_uid==os.getuid() and
+         not info.st_mode&0o077 and info.st_nlink==1 and 0<info.st_size<=limit,'unowned recovery receipt')
+    return json.loads(path.read_text())
+
 def recover_owned_root(arguments):
     p=argparse.ArgumentParser();p.add_argument('--root',type=Path,required=True);p.add_argument('--source-sha',required=True);p.add_argument('--workflow-run',required=True);p.add_argument('--workflow-attempt',required=True);args=p.parse_args(arguments)
-    root=args.root.absolute();base=Path(os.environ['RUNNER_TEMP']).resolve()
+    root=args.root.absolute();base=recovery_state_base()
     need(not root.is_symlink() and root.resolve().parent==base and root.name.startswith('helm-image-proof-'+args.workflow_run+'-'+args.workflow_attempt+'-'),'foreign recovery root')
-    marker=root/'owner.json';need(marker.is_file() and not marker.is_symlink(),'missing owner marker');owner=json.loads(marker.read_text())
+    need(root.stat().st_uid==os.getuid() and not root.stat().st_mode&0o077,'foreign recovery root ownership')
+    marker=root/'owner.json';owner=private_receipt(marker,16384)
     need(owner['repository']=='object-so/swiftregistry-io' and owner['run']==args.workflow_run and owner['attempt']==args.workflow_attempt and owner['source']==args.source_sha,'foreign recovery marker')
     # The only private material is synthetic, and is removed even if Docker recovery is indeterminate.
     key=root/'test.key';need(not key.is_dir(),'ambiguous synthetic key');key.unlink(missing_ok=True)
     outputs=root/'outputs';names=list(outputs.iterdir()) if outputs.exists() else []
     need(len(names)<=1 and all(p.is_dir() and not p.is_symlink() and re.fullmatch('helm450-image-[0-9a-f]{32}',p.name) for p in names),'ambiguous recovery outputs')
     for directory in names:
-        ledger=directory/'ledger.json';need(ledger.is_file() and not ledger.is_symlink(),'missing recovery ledger');proof=json.loads(ledger.read_text())
+        ledger=directory/'ledger.json';proof=private_receipt(ledger,JSON_LIMIT)
         need(directory.name=='helm450-image-'+proof['run'] and proof['source_sha']==args.source_sha and proof['engine_id']==owner['engine'],'foreign recovery ledger')
         need(owner['dockerHost'].startswith('unix:///'),'invalid original Docker endpoint')
         stage=Stage(argparse.Namespace(source_sha=args.source_sha));stage.endpoint=owner['dockerHost'];stage.engine=owner['engine'];stage.deadline=time.monotonic()+180

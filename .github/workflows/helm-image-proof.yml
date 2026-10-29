@@ -11,7 +11,7 @@ concurrency:
 jobs:
   metadata:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/main' }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 5
     outputs:
       source_sha: ${{ steps.gate.outputs.source_sha }}
@@ -57,7 +57,13 @@ jobs:
           retries: 0
           script: |
             const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),child=require('node:child_process');
-            const base=fs.realpathSync(process.env.RUNNER_TEMP),id=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT,repository=process.env.GITHUB_REPOSITORY;
+            const checkout=fs.realpathSync(process.env.GITHUB_WORKSPACE),workspace=path.dirname(checkout),temporary=fs.realpathSync(process.env.RUNNER_TEMP),id=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT,repository=process.env.GITHUB_REPOSITORY;
+            if(checkout!==path.resolve(process.env.GITHUB_WORKSPACE)||fs.lstatSync(process.env.GITHUB_WORKSPACE).isSymbolicLink()||path.dirname(checkout)!==workspace||path.basename(workspace)!=='swiftregistry-io'||path.basename(checkout)!=='swiftregistry-io'||fs.statSync(workspace).uid!==process.getuid()||(fs.statSync(workspace).mode&0o022)) throw new Error('Unknown runner workspace ownership');
+            if(process.env.RUNNER_WORKSPACE&&fs.realpathSync(process.env.RUNNER_WORKSPACE)!==workspace) throw new Error('Runner workspace disagrees with checkout parent');
+            const base=path.join(workspace,'.helm-image-proof-state');
+            if(base===temporary||base.startsWith(temporary+path.sep)||temporary.startsWith(base+path.sep)) throw new Error('Recovery state overlaps runner temp');
+            if(!fs.existsSync(base))fs.mkdirSync(base,{mode:0o700});
+            if(fs.lstatSync(base).isSymbolicLink()||!fs.statSync(base).isDirectory()||fs.statSync(base).uid!==process.getuid()||(fs.statSync(base).mode&0o077)) throw new Error('Foreign recovery state directory');
             if(repository!=='object-so/swiftregistry-io'||!/^[0-9]+$/.test(id)||!/^[0-9]+$/.test(attempt)||!/^[0-9a-f]{40}$/.test(process.env.SOURCE_SHA)) throw new Error('Invalid execution identity');
             const environment=Object.fromEntries(['PATH','HOME','LANG','LC_ALL','DOCKER_CONFIG'].filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
             const command=args=>child.execFileSync('docker',args,{env:environment,timeout:30000,maxBuffer:1048576,encoding:'utf8',stdio:'pipe'}).trim();
@@ -66,7 +72,7 @@ jobs:
             const engine=command(['--host',dockerHost,'info','--format','{{.ID}}']);if(!engine)throw new Error('Missing Docker identity');
             const root=fs.mkdtempSync(path.join(base,`helm-image-proof-${id}-${attempt}-`));fs.chmodSync(root,0o700);
             fs.writeFileSync(path.join(root,'owner.json'),JSON.stringify({repository,run:id,attempt,source:process.env.SOURCE_SHA,dockerHost,engine,nonce:crypto.randomUUID()}),{flag:'wx',mode:0o600});
-            core.setOutput('directory',root);core.setOutput('docker_host',dockerHost);
+            core.setOutput('directory',root);core.setOutput('recovery_base',base);core.setOutput('docker_host',dockerHost);
             fs.mkdirSync(path.join(root,'outputs'),{mode:0o700});
             const previous=process.umask(0o077);
             try {
@@ -95,7 +101,9 @@ jobs:
           retries: 0
           script: |
             const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-            const root=process.env.OWNED_ROOT,base=fs.realpathSync(process.env.RUNNER_TEMP);
+            const root=process.env.OWNED_ROOT,workspace=path.dirname(fs.realpathSync(process.env.GITHUB_WORKSPACE)),base=path.join(workspace,'.helm-image-proof-state');
+            if(process.env.RUNNER_WORKSPACE&&fs.realpathSync(process.env.RUNNER_WORKSPACE)!==workspace) throw new Error('Runner workspace disagrees with checkout parent');
+            if(fs.lstatSync(base).isSymbolicLink()||fs.statSync(base).uid!==process.getuid()||(fs.statSync(base).mode&0o077)) throw new Error('Foreign recovery state directory');
             if(!root||fs.lstatSync(root).isSymbolicLink()||path.dirname(fs.realpathSync(root))!==base) throw new Error('Unowned output root');
             const owner=JSON.parse(fs.readFileSync(path.join(root,'owner.json'),'utf8'));
             if(owner.repository!==process.env.GITHUB_REPOSITORY||owner.run!==process.env.GITHUB_RUN_ID||owner.attempt!==process.env.GITHUB_RUN_ATTEMPT||owner.source!==process.env.SOURCE_SHA) throw new Error('Output owner mismatch');
@@ -117,10 +125,11 @@ jobs:
         if: ${{ always() && steps.owned.outputs.directory != '' }}
         env:
           OWNED_ROOT: ${{ steps.owned.outputs.directory }}
+          RECOVERY_BASE: ${{ steps.owned.outputs.recovery_base }}
         shell: bash
         run: |
           set -euo pipefail
-          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 RUNNER_TEMP="$RUNNER_TEMP" \
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 RECOVERY_BASE="$RECOVERY_BASE" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" RUNNER_TEMP="$RUNNER_TEMP" \
             python3 -I scripts/helm-image-build.py recover-owned-root --root "$OWNED_ROOT" \
             --source-sha "$SOURCE_SHA" --workflow-run "$GITHUB_RUN_ID" --workflow-attempt "$GITHUB_RUN_ATTEMPT"
       - name: Remove owned checkout workspace
@@ -131,9 +140,10 @@ jobs:
           retries: 0
           script: |
             const fs=require('node:fs'),path=require('node:path'),child=require('node:child_process');
-            const requested=process.env.GITHUB_WORKSPACE,runner=process.env.RUNNER_WORKSPACE,temporary=process.env.RUNNER_TEMP;
-            if(!requested||!runner||!temporary||fs.lstatSync(requested).isSymbolicLink()) throw new Error('Unknown checkout ownership');
-            const workspace=fs.realpathSync(requested),parent=fs.realpathSync(runner),temp=fs.realpathSync(temporary);
+            const requested=process.env.GITHUB_WORKSPACE,temporary=process.env.RUNNER_TEMP;
+            if(!requested||!temporary||fs.lstatSync(requested).isSymbolicLink()) throw new Error('Unknown checkout ownership');
+            const workspace=fs.realpathSync(requested),parent=path.dirname(workspace),temp=fs.realpathSync(temporary);
+            if(process.env.RUNNER_WORKSPACE&&fs.realpathSync(process.env.RUNNER_WORKSPACE)!==parent) throw new Error('Runner workspace disagrees with checkout parent');
             if(workspace===path.parse(workspace).root||path.dirname(workspace)!==parent||path.basename(workspace)!==context.repo.repo||path.basename(parent)!==context.repo.repo||fs.statSync(workspace).uid!==process.getuid()||fs.statSync(parent).uid!==process.getuid()) throw new Error('Refusing foreign checkout path');
             if(temp===workspace||temp.startsWith(workspace+path.sep)||workspace.startsWith(temp+path.sep)) throw new Error('Checkout overlaps diagnostics');
             const cleanup='import os,shutil,sys; root=sys.argv[1]\nfor name in os.listdir(root):\n path=os.path.join(root,name)\n if os.path.islink(path) or not os.path.isdir(path): os.unlink(path)\n else: shutil.rmtree(path)';

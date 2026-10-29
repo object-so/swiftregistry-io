@@ -10,7 +10,8 @@ workflow가 기본 브랜치에 반영된 뒤 해당 main push의 `ci-success` �
 gh workflow run helm-image-proof.yml --ref main
 ```
 
-메타데이터 작업은 ARM64 자체 러너에서 GitHub API만 호출한다. 빌드는 sachiel 자체 러너에
+메타데이터 작업은 `[self-hosted, Linux, X64, pr-ci]` 자체 러너에서 GitHub API만 호출한다.
+ARM64 작업의 AGENTS 허용 범위를 넓히지 않는다. 빌드는 sachiel 자체 러너에
 배정하며, 다른 컨테이너를 보존하고 CPU·가용 RAM·디스크 조건을 확인한 뒤 시작한다.
 조건이 부족하면 중단한다. 호스팅 러너, Actions 아티팩트·원격 캐시 또는 레지스트리 업로드를
 대체 경로로 사용하지 않는다.
@@ -25,7 +26,13 @@ provenance 검증과 소유 BuildKit 컨테이너·state volume의 부재 확인
 
 Docker 생성 요청의 결과가 불명확하면 빈 조회 결과를 회수 성공으로 판단하지 않는다.
 bounded 재조회 후에도 확인되지 않으면 작업을 실패 처리하고 state와 ledger를 보존한다.
-개인키는 이 경우에도 먼저 제거한다. 재실행 전에 기록된 daemon ID·원본 container ID·소유 label·
+보존 위치는 canonical `GITHUB_WORKSPACE`의 부모 아래 `.helm-image-proof-state/`에 둔 실행별 private 디렉터리다.
+checkout의 형제 경로이며 `RUNNER_TEMP` 밖이므로 runner의 임시 폴더 자동 정리로 ledger를 잃지 않는다.
+소유 UID·0700·symlink 없음·경계를 검증하고, 다른 실행·프로젝트·SDK 디렉터리는 사용하지 않는다.
+성공하면 해당 실행 root를 삭제하고 불명확한 실행의 root는 남긴다. 호스트 관리자에 의한 workspace
+전체 삭제나 디스크 장애까지 복구 원장이 보존된다고 보장하지 않는다.
+소유 root 검증 후 개인키는 이 경우에도 먼저 제거한다. 수동 복구 CLI는 계산된 `RECOVERY_BASE`, `GITHUB_WORKSPACE`, `RUNNER_TEMP` 경계와 원래 owner.json을
+검증한다. `RUNNER_WORKSPACE`는 필수가 아니며, 제공된 경우에만 checkout 부모와 일치하는지 대조한다. 재실행 전에 기록된 daemon ID·원본 container ID·소유 label·
 state 이름을 대조해 잔여 자원을 회수한다. 다른 실행의 자원이나 공용 이미지를 삭제하지 않는다.
 
 Kubernetes 수용에는 별도로 실제 이미지 import와 CRI digest 확인, API·Worker 실행, 네트워크 정책,

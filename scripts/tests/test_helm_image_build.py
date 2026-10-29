@@ -4,6 +4,14 @@ from unittest import mock
 P=Path(__file__).resolve().parents[1]/'helm-image-build.py'
 spec=importlib.util.spec_from_file_location('builder_prototype',P);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
+def recovery_layout(directory):
+ base=Path(directory).resolve();workspace=base/'swiftregistry-io';workspace.mkdir(mode=0o700)
+ checkout=workspace/'swiftregistry-io';checkout.mkdir(mode=0o700)
+ temporary=base/'_temp';temporary.mkdir(mode=0o700)
+ state=workspace/'.helm-image-proof-state';state.mkdir(mode=0o700)
+ return state,{'RECOVERY_BASE':str(state),'GITHUB_WORKSPACE':str(checkout),'RUNNER_TEMP':str(temporary)}
+
+
 def fixture(path,mode='valid',legacy=False):
  blobs={}
  def add(value,media):
@@ -131,6 +139,33 @@ class Checks(unittest.TestCase):
     with mock.patch.object(m.os,'getpgid',return_value=process.pid),mock.patch.object(m.os,'getsid',return_value=process.pid),mock.patch.object(m.os,'waitid',side_effect=ChildProcessError),mock.patch.object(m,'live_group_members',side_effect=[{999999:'foreign'}, {}, {}, {}]),mock.patch.object(m.os,'killpg') as kill:
      with self.assertRaises(m.Rejected):m.stop_group(process)
      kill.assert_not_called()
+
+ def test_sigint_at_factory_return_is_replayed_after_caller_owns_process(self):
+  with tempfile.TemporaryDirectory(prefix='helm450-handoff-') as temp:
+   root=Path(temp);token='helm450-handoff-'+m.uuid.uuid4().hex;pidfile=root/'child.pid'
+   child_code='import os,signal,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);Path('+repr(str(pidfile))+').write_text(str(os.getpid()));time.sleep(30)'
+   script='#!'+sys.executable+'\nimport subprocess,time\nsubprocess.Popen('+repr([sys.executable,'-c',child_code,token])+',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\ntime.sleep(30)\n'
+   binary=root/'docker';binary.write_text(script);binary.chmod(0o700)
+   stage=m.Stage(types.SimpleNamespace(source_sha='a'*40));stage.env=dict(os.environ,PATH=str(root)+os.pathsep+os.defpath)
+   factory=m.owned_process;actual_stop=m.stop_group;created=[]
+   def interrupt_return(*args,**kwargs):
+    process=factory(*args,**kwargs);created.append(process);until=time.monotonic()+2
+    while not pidfile.exists() and time.monotonic()<until:time.sleep(.01)
+    self.assertTrue(pidfile.exists())
+    os.kill(os.getpid(),signal.SIGINT)
+    return process
+   previous=signal.signal(signal.SIGINT,signal.default_int_handler)
+   try:
+    with mock.patch.object(m,'owned_process',side_effect=interrupt_return),mock.patch.object(m,'stop_group',wraps=actual_stop) as stopped:
+     with self.assertRaises(KeyboardInterrupt):stage.docker('handoff',timeout=10)
+     self.assertEqual(stopped.call_count,1,'Caller lost child before assigning its cleanup owner')
+    self.assertEqual(created[0].returncode,-signal.SIGTERM,'Child must not inherit blocked TERM')
+    self.assertFalse(m.live_group_members(created[0].pid,time.monotonic()+1))
+    self.assertIs(signal.getsignal(signal.SIGINT),signal.default_int_handler)
+   finally:
+    signal.signal(signal.SIGINT,previous)
+    for process in created:
+     if process.returncode is None:actual_stop(process)
 
  def test_keyboard_interrupt_private_wait_keeps_original_child_pinned(self):
   with tempfile.TemporaryDirectory(prefix='helm450-keyboard-') as temp:
@@ -299,7 +334,7 @@ class WorkflowChecks(unittest.TestCase):
   self.assertEqual(set(workflow['on']),{'workflow_dispatch'})
   for job in workflow['jobs'].values():
    for guard in ["github.event_name == 'workflow_dispatch'","github.repository == 'object-so/swiftregistry-io'","github.ref == 'refs/heads/main'"]:self.assertIn(guard,job['if'])
-  metadata=workflow['jobs']['metadata'];self.assertTrue(all(step.get('uses','').startswith('actions/github-script@') and 'run' not in step for step in metadata['steps']))
+  metadata=workflow['jobs']['metadata'];self.assertEqual(metadata['runs-on'],['self-hosted','Linux','X64','pr-ci']);self.assertTrue(all(step.get('uses','').startswith('actions/github-script@') and 'run' not in step for step in metadata['steps']))
   self.assertEqual(workflow['jobs']['image']['runs-on'],['self-hosted','Linux','X64','pr-ci','sachiel'])
   script=metadata['steps'][0]['with']['script']
   harness=r'''
@@ -313,19 +348,41 @@ assert.equal(Boolean(error),mode!=='valid');assert.equal(output.length,mode==='v
    with self.subTest(mode=mode):
     result=subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],env=dict(os.environ,MODE=mode),capture_output=True,timeout=10)
     self.assertEqual(result.returncode,0,result.stderr)
+ def test_runner_temp_cleanup_preserves_durable_recovery_root(self):
+  workflow=self.workflow();script=next(step for step in workflow['jobs']['image']['steps'] if step.get('id')=='owned')['with']['script']
+  harness=r"""
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const base=fs.realpathSync(process.env.FIXTURE_ROOT),parent=path.join(base,'swiftregistry-io'),workspace=path.join(parent,'swiftregistry-io'),temporary=path.join(base,'_temp');
+fs.mkdirSync(workspace,{recursive:true,mode:0o700});fs.mkdirSync(temporary,{mode:0o700});
+delete process.env.RUNNER_WORKSPACE;process.env.GITHUB_WORKSPACE=workspace;process.env.RUNNER_TEMP=temporary;
+process.env.GITHUB_REPOSITORY='object-so/swiftregistry-io';process.env.GITHUB_RUN_ID='12';process.env.GITHUB_RUN_ATTEMPT='1';process.env.SOURCE_SHA='a'.repeat(40);delete process.env.DOCKER_CONTEXT;delete process.env.DOCKER_HOST;
+const child={execFileSync(command,args){if(command==='docker'){if(args[0]==='context')return 'unix:///fixture.sock';if(args.includes('info'))return 'engine';throw new Error('Unexpected Docker command');}assert.equal(command,'openssl');fs.writeFileSync(args[args.indexOf('-keyout')+1],'synthetic-private');fs.writeFileSync(args[args.indexOf('-out')+1],'synthetic-public');return '';}};
+const outputs={};
+(async()=>{await new (Object.getPrototypeOf(async function(){}).constructor)('require','core',SCRIPT)(name=>name==='node:child_process'?child:require(name),{setOutput(k,v){outputs[k]=v;}});
+const root=outputs.directory,ledger=path.join(root,'outputs','ledger.json');fs.writeFileSync(ledger,'indeterminate');
+fs.rmSync(temporary,{recursive:true});
+assert.ok(fs.existsSync(ledger),'RUNNER_TEMP cleanup removed recovery evidence');
+assert.equal(path.dirname(root),path.join(parent,'.helm-image-proof-state'));assert.equal(fs.statSync(path.dirname(root)).mode&0o777,0o700);
+})().catch(error=>{console.error(error);process.exitCode=1});
+""".replace('SCRIPT',json.dumps(script))
+  with tempfile.TemporaryDirectory() as directory:
+   result=subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],env=dict(os.environ,FIXTURE_ROOT=directory),capture_output=True,timeout=10)
+   self.assertEqual(result.returncode,0,result.stderr)
+
  def test_cleanup_removes_owned_files_but_refuses_foreign_or_symlink(self):
   workflow=self.workflow();step=next(x for x in workflow['jobs']['image']['steps'] if x.get('name')=='Reclaim owned image proof files and interrupted builder')
   self.assertIn('always()',step['if']);self.assertIn('recover-owned-root',step['run'])
   for mode in ['owned','foreign','symlink','ambiguous']:
    with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
-    base=Path(directory).resolve();real=base/'helm-image-proof-12-1-fixture';real.mkdir(mode=0o700);(real/'outputs').mkdir()
+    base,recovery_env=recovery_layout(directory);real=base/'helm-image-proof-12-1-fixture';real.mkdir(mode=0o700);(real/'outputs').mkdir()
     (real/'owner.json').write_text(json.dumps({'repository':'other/repo' if mode=='foreign' else 'object-so/swiftregistry-io','run':'12','attempt':'1','source':'a'*40,'dockerHost':'unix:///fixture.sock','engine':'engine'}))
+    (real/'owner.json').chmod(0o600)
     (real/'test.key').write_text('synthetic-private');keep=base/'foreign.keep';keep.write_text('preserve')
     if mode=='ambiguous':(real/'outputs'/'foreign').mkdir();(real/'outputs'/'foreign'/'keep').write_text('preserve')
     root=real
     if mode=='symlink':root=base/'helm-image-proof-12-1-link';root.symlink_to(real)
     args=['--root',str(root),'--source-sha','a'*40,'--workflow-run','12','--workflow-attempt','1']
-    with mock.patch.dict(os.environ,{'RUNNER_TEMP':str(base)}):
+    with mock.patch.dict(os.environ,recovery_env,clear=True):
      if mode=='owned':m.recover_owned_root(args)
      else:
       with self.assertRaises(m.Rejected):m.recover_owned_root(args)
@@ -337,9 +394,9 @@ assert.equal(Boolean(error),mode!=='valid');assert.equal(output.length,mode==='v
   self.assertIn('always()',step['if']);self.assertIn("steps.checkout.outcome == 'success'",step['if']);script=step['with']['script']
   harness=r'''
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),actual=require('node:child_process');
-const base=process.env.FIXTURE_ROOT,parent=path.join(base,'swiftregistry-io'),workspace=path.join(parent,'swiftregistry-io'),temp=path.join(base,'_temp');
+const base=fs.realpathSync(process.env.FIXTURE_ROOT),parent=path.join(base,'swiftregistry-io'),workspace=path.join(parent,'swiftregistry-io'),temp=path.join(base,'_temp');
 fs.mkdirSync(workspace,{recursive:true});fs.mkdirSync(temp);fs.mkdirSync(path.join(workspace,'.git'));fs.writeFileSync(path.join(workspace,'source'),'owned');
-const ledger=path.join(temp,'indeterminate-ledger.json');fs.writeFileSync(ledger,'preserve');fs.symlinkSync(temp,path.join(workspace,'external-link'));
+const state=path.join(parent,'.helm-image-proof-state');fs.mkdirSync(state,{mode:0o700});const ledger=path.join(state,'indeterminate-ledger.json');fs.writeFileSync(ledger,'preserve');fs.symlinkSync(temp,path.join(workspace,'external-link'));
 process.env.RUNNER_WORKSPACE=parent;process.env.RUNNER_TEMP=temp;process.env.GITHUB_WORKSPACE=workspace;
 if(process.env.MODE==='symlink'){process.env.GITHUB_WORKSPACE=path.join(parent,'linked');fs.symlinkSync(workspace,process.env.GITHUB_WORKSPACE);}
 if(process.env.MODE==='foreign')process.env.RUNNER_WORKSPACE=base;
@@ -400,15 +457,18 @@ class RecoveryChecks(unittest.TestCase):
   proof={'run':run,'source_sha':'a'*40,'builder':'helm450-'+run,'builder_container_name':name,'state_volume':name+'_state','engine_id':'engine','buildkit_image_id':'driver','preserved_existing_container_ids':[],'cleanup_complete':False,
          'creation':{'builder':{'attempted':True,'confirmed':True},'container':{'attempted':True,'confirmed':False},'volume':{'attempted':True,'confirmed':True}}}
   with tempfile.TemporaryDirectory() as temp:
-   base=Path(temp).resolve();root=base/'helm-image-proof-12-1-owned';root.mkdir(mode=0o700);(root/'outputs').mkdir();inner=root/'outputs'/('helm450-image-'+run);inner.mkdir()
+   base,recovery_env=recovery_layout(temp);root=base/'helm-image-proof-12-1-owned';root.mkdir(mode=0o700);(root/'outputs').mkdir();inner=root/'outputs'/('helm450-image-'+run);inner.mkdir(mode=0o700)
    (root/'owner.json').write_text(json.dumps({'repository':'object-so/swiftregistry-io','run':'12','attempt':'1','source':'a'*40,'dockerHost':'unix:///fixture.sock','engine':'engine'}));(root/'test.key').write_text('synthetic-only')
+   (root/'owner.json').chmod(0o600)
    m.durable_receipt(inner,proof)
+   shutil.rmtree(recovery_env['RUNNER_TEMP']) # Runner automatic temp cleanup must not erase the recovery ledger.
+   self.assertTrue((inner/'ledger.json').exists())
    def docker(stage,*args,**kw):
     if args[0]=='info':return types.SimpleNamespace(returncode=0,stdout='engine',stderr='')
     if args[:2]==('container','inspect'):return types.SimpleNamespace(returncode=1,stdout='',stderr='No such container')
     mutations.append(args);raise AssertionError('Unconfirmed create must not delete state')
    def pause(seconds):clock[0]+=seconds
-   with mock.patch.dict(os.environ,{'RUNNER_TEMP':str(base)}),mock.patch.object(m.Stage,'docker',docker),mock.patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),mock.patch.object(m.time,'sleep',side_effect=pause):
+   with mock.patch.dict(os.environ,recovery_env,clear=True),mock.patch.object(m.Stage,'docker',docker),mock.patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),mock.patch.object(m.time,'sleep',side_effect=pause):
     with self.assertRaises(m.Rejected):m.recover_owned_root(['--root',str(root),'--source-sha','a'*40,'--workflow-run','12','--workflow-attempt','1'])
    self.assertFalse((root/'test.key').exists());self.assertTrue((inner/'ledger.json').exists());self.assertTrue(root.exists());self.assertEqual(mutations,[])
    retained=json.loads((inner/'ledger.json').read_text());self.assertTrue(retained['cleanup_indeterminate']);self.assertFalse(retained['cleanup_complete'])
