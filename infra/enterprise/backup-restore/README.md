@@ -17,6 +17,10 @@
 고객별 IAM·DNS·시크릿 대상 변경은 별도 승인 대상이다. 서비스 운영 계정이나 버킷을
 고객의 승인값으로 복사하지 않는다. 운영 DB·볼륨을 지우거나 원본 백업을 덮어쓰지 않는다.
 코드 checkout 복귀만으로 DB migration 역전이나 시크릿 역회전을 보장하지 않는다.
+초기화된 PostgreSQL 비밀번호와 MinIO 사용자·정책·객체 버전·삭제표식 상태는 별도 데이터다.
+trusted controller의 이미지/시크릿 경로 복구를 데이터 복원과 혼동하지 않고 쓰기 중단·복구 지점·
+백업 이후 데이터 손실 범위를 검증한다. 첫 설치/새 호스트 복구는 이전 성공 checkpoint를 요구하는
+정규 deploy와 구분하고 [정본 배포 계약](../../../docs/operations/pipeline-tiers.md)을 따른다.
 
 에어갭의 반입물·서명·이미지 목록과 오프라인 복구 절차는
 [#130](https://github.com/object-so/swiftregistry-io/issues/130)에서 함께 정합시킨다.

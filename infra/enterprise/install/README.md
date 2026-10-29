@@ -1,8 +1,10 @@
 # Enterprise Server 설치 프로파일
 
 Phase 15의 설치 스켈레톤이다(관련: [#129](https://github.com/object-so/swiftregistry-io/issues/129)).
-실제 고객 환경의 기동·TLS·복구는 아직 검증하지 않았다. Phase 14의 운영 게이트와
-대상 릴리스 승인을 충족한 뒤 운영자가 아래 절차를 검증한다. 이 문서는 배포 승인을 부여하지 않는다.
+실제 고객 환경의 기동·TLS·복구는 아직 검증하지 않았다. #129는 실제 기동·health 확인을 포함하므로
+parser 성공만으로 수용하지 않는다. 현재 goal의 D25 위임은 기술 결정을 허용하지만 고객의
+사업 정보·자격 증명·실제 대상 권한이나 formal approval을 만들어내지는 않는다. Phase 14의
+기술 게이트와 대상 릴리스·운영 전제는 별도로 충족해야 한다.
 
 ## 구성과 사전 조건
 
@@ -21,6 +23,8 @@ Linux 전용 호스트, Docker Engine과 Compose 2.20.0 이상, Bash, Git 및 �
 ```mermaid
 flowchart LR
     Client[SwiftPM / 브라우저] --> TLS[Caddy: 80/443]
+    TLS --> Artifact[artifactHost 서명 다운로드]
+    Artifact --> S3
     TLS --> API[RegistryAPI: 8080]
     TLS --> Web[Web: 3000]
     Web --> API
@@ -72,17 +76,25 @@ flowchart LR
 파일이 없는 첫 설치에서만 새 0600 파일을 만들며 생성 시에도 덮어쓰기를 거부한다.
 
 템플릿의 모든 고객별 값을 편집한 뒤 진행한다. 예제의 호스트명은 고객 환경의 확정값이 아니다.
+네 호스트와 별칭의 DNS가 대상 Caddy에 도달하고 80/443·TLS 발급 조건을 충족해야 한다.
+`ARTIFACT_HOST`는 registry와 다른 서명 다운로드 호스트이며 HTTPS 인증서·서명 Host가 일치해야 한다.
+사설 MinIO GHCR pull은 [일회용 인증 런북](../../../docs/operations/minio-image.md)을 따른다.
+인증을 전역 Docker 설정·Git·로그에 남기지 않고 기존 운영 미러를 삭제하지 않는다.
+이 디렉터리의 env 예제는 루트 정본의 regular-file 사본이며 변경 시 byte-for-byte drift 검사를 한다.
+원본 정본을 편집하고 사본을 갱신하며 실제 prod.env를 사본으로 사용하지 않는다.
 
 | 항목 | 운영자가 제공할 값 |
 |---|---|
-| 호스트·TLS | `PUBLIC_HOST`, `APP_HOST`, `REGISTRY_HOST`, 별칭 `REDIRECT_HOSTS`, `ACME_EMAIL`, 명시적인 `ACME_CA` |
+| 호스트·TLS | `PUBLIC_HOST`, `APP_HOST`, `REGISTRY_HOST`, 별도의 `ARTIFACT_HOST`, 별칭 `REDIRECT_HOSTS`, `ACME_EMAIL`, 명시적인 `ACME_CA` |
 | 데이터 | DB 사용자·이름, S3 리전·아티팩트/정적 버킷명 |
 | 비밀 | DB 비밀번호, MinIO 관리자 자격증명, API용 S3 계정, `TOKEN_HASH_PEPPER`를 각각 생성·보관 |
 | 제한·언어 | 기존 환경 예제의 publish 크기·rate-limit·locale 값을 고객 정책과 대조 |
 
 `TOKEN_HASH_PEPPER`를 잃으면 기존 토큰·세션 인증을 복구할 수 없다. 원본 환경 파일과
 호스트 밖 보관·복구 책임자를 먼저 정한다. 값을 채팅·Git·CI 로그에 넣거나 `.env`를 `source`하지 않는다.
-배포 래퍼가 시크릿 개정판 파일을 준비하고 컨테이너에는 읽기 전용으로 마운트한다.
+배포 래퍼가 서비스 시크릿 개정판 파일을 0444로 준비하고 host 상위 디렉터리0700 안에 둔 뒤
+필요한 파일만 컨테이너에 읽기 전용으로 마운트한다. prod.env와 HMAC/배포 metadata의0600 계약과
+서비스 파일을 혼동하지 않는다. Compose uid/gid가 file bind 소유자를 바꾼다고 가정하지 않는다.
 Docker 데몬 접근자는 파일을 읽을 수 있으므로 파일 주입을 데몬 관리자에 대한 보호로 해석하지 않는다.
 
 ## 구성 검사·기동·스모크
@@ -111,16 +123,26 @@ COMPOSE_FILE=infra/enterprise/install/docker-compose.prod.yml \
 인증서·호스트 검증 결과를 남긴 뒤 승인된 정식 CA 전환 절차를 따른다.
 준비 실패·smoke 실패를 재시도나 무조건 성공 처리로 덮지 않는다.
 
-위 명령은 현재 정본 래퍼의 인터페이스다. 통합 배포·복구 트랜잭션 [#354](https://github.com/object-so/swiftregistry-io/issues/354)는
-별도 미완료이며 `up`/`smoke` 사이의 자동 복구를 보장하지 않는다.
-운영 활성화 전에 [배포 계약](../../../docs/operations/pipeline-tiers.md)과 그 시점의 정본 래퍼를 다시 대조한다.
+위 `up`은 현재 래퍼의 기동 인터페이스이며, 이 문서가 첫 설치의 안전성·자동 rollback을 입증하지 않는다.
+**첫 설치·새 호스트 복구**는 이전 성공 checkpoint가 없으므로 정규 `deploy` 대상이 아니다.
+초기화·복구 대상과 절차를 먼저 확정하고 실제 최초 성공·데이터/이미지/시크릿 경로를 검증해야 한다.
+성공을 추정하여 checkpoint를 만들거나 `up`/`smoke` 실패를 성공으로 덮지 않는다.
+
+**기존 설치의 정규 배포**는 [정본 배포 계약](../../../docs/operations/pipeline-tiers.md)의 설치된
+trusted controller를 사용한다. 컨트롤러는 mutable checkout 밖에 있고 검증된 이전 성공 checkpoint와
+schema 호환성 근거가 필요하다. 이 문서에 새 설치·배포 명령을 만들지 않고 정본 절차를 따른다.
+#354의 controller 구현과 별개로 고객 환경의 실제 설치·migration·복구 검증은 남아 있다.
 
 ## 업그레이드·백업·복구
 
 업그레이드 전에 마지막 성공 릴리스·이미지·환경 및 시크릿 개정판과 DB·객체 백업을 확보한다.
 대상 태그의 CI와 migration 호환성을 확인하고 승인된 점검 시간에 전체 스택을 갱신한다.
 코드만 이전 버전으로 바꾸는 것을 DB schema rollback으로 취급하지 않는다.
-호스트명을 바꾸면 Web의 build-time 값도 바뀌므로 재빌드가 필요하다.
+초기화된 PostgreSQL의 비밀번호는 환경 값 변경만으로 바뀌지 않으며 DB 비밀번호 회전은
+별도 동기화·복구 절차가 필요하다. MinIO 사용자/정책/버전·삭제표식·객체 상태 역시
+image/checkout rollback으로 되돌아가지 않는다. 백업 시점 이후 쓰기를 잃는 범위도 확인한다.
+`PUBLIC_HOST`·`APP_HOST` 등 Web build-time 입력을 바꾸면 기존 이미지를 그대로 사용하지 않고
+정본 build ARG와 함께 재빌드해야 한다. 런타임 env 변경만으로 반영됐다고 판단하지 않는다.
 
 [고객 백업·복구 준비 항목](../backup-restore/README.md)과 [운영 백업 절차](../../../docs/operations/backup.md)를 대조한다.
 기존 스크립트의 버킷·권한·감시 대상은 이 서비스 운영 환경용이다. 고객 계정·버킷·보관 정책을
@@ -141,7 +163,7 @@ GHES import, SSO/SCIM 및 SIEM export가 이 프로파일만으로 구현됐다�
 - [ ] 승인된 고객 시험 호스트에서 환경 격리·상대 경로·include 해석 확인
 - [ ] 문서대로 기동·준비 상태·TLS·인증·실제 아티팩트 접근 확인
 - [ ] 백업·분리 복구·무결성·RPO/RTO와 외부 감시 확인
-- [ ] Phase 14 종료 및 최종 diff의 control-plane 머지·운영 활성화 승인
+- [ ] Phase 14 종료 및 최종 diff의 기술 게이트·고객 환경 운영 전제 확인
 
 정적 YAML·링크 검사만으로 이 항목이나 #129를 완료하지 않는다.
 `include`의 경로·환경 해석은 [Docker 공식 문서](https://docs.docker.com/reference/compose-file/include/)를 따른다.
