@@ -95,11 +95,12 @@ def policy_errors(workflow):
 
 
 class CIPolicyTests(unittest.TestCase):
-    def test_publication_api_preflight_uses_x64_and_main_dispatch(self):
+    def test_publication_api_preflight_uses_x64_and_rejects_nonmain(self):
         workflow = yaml.load((ROOT / ".github/workflows/minio-artifact.yml").read_text(), Loader=yaml.BaseLoader)
         job = workflow["jobs"]["publish-preflight"]
         self.assertEqual(job["runs-on"], POOLS[0])
-        self.assertIn("github.ref == 'refs/heads/main'", job["if"])
+        self.assertNotIn("github.ref == 'refs/heads/main'", job["if"])
+        self.assertIn("context.ref !== 'refs/heads/main'", job["steps"][0]["with"]["script"])
         self.assertIn("github.event_name == 'workflow_dispatch'", job["if"])
         self.assertIn("inputs.publish", job["if"])
         self.assertEqual(job["timeout-minutes"], "5")

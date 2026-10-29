@@ -636,7 +636,7 @@ jobs:
             if (fs.readdirSync(workspace).length) throw new Error('Owned consumer workspace remains');
 
   publish-preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 5
     steps:

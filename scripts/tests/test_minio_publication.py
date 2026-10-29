@@ -33,7 +33,7 @@ class MinioPublicationTests(unittest.TestCase):
         workflow = self.workflow()
         preflight = workflow['jobs'].get('publish-preflight')
         self.assertIsNotNone(preflight, 'Invalid dispatch must not become an all-skipped success')
-        self.assertEqual(preflight['runs-on'], ['self-hosted', 'Linux', 'ARM64'])
+        self.assertEqual(preflight['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
         self.assertNotEqual(preflight.get('permissions', {}).get('packages'), 'write')
         self.assertLessEqual(int(preflight['timeout-minutes']), 5)
         self.assertFalse(any('checkout@' in step.get('uses', '') for step in preflight['steps']))
