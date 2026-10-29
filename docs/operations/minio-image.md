@@ -38,6 +38,27 @@ run/attempt 상태를 대조하는 기존 회수 단계가 처리합니다. Dock
 유료 기능을 켜지 않습니다. [공식 비용 정책](https://docs.github.com/en/billing/concepts/product-billing/github-packages),
 [workflow 인증·저장소 연결](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)을 따릅니다.
 
+## 기존 package identity 확인
+
+게시 대상은 기존 복구 의존성 `object-so/swiftregistry-io-minio`의 package ID `16339864`로 고정한다.
+고정 org API 경로의 HTTP200, 정확한 ID·이름·`container` 타입·owner `object-so`·private visibility를
+모두 요구한다. 404는 새 package 생성 허가가 아니며 삭제·재생성으로 ID가 달라지면 게시를 거부한다.
+새 ID의 등록은 별도 근거·독립 보안 검토가 필요하고 기존 운영 미러를 삭제하지 않는다.
+
+2026-10-30 같은 REST API2022-11-28의 실제 CI `GITHUB_TOKEN` 응답은 private package의
+ID·이름·타입·owner를 제공했지만 repository 객체를 생략했다. 같은 시점 운영자가 기존 인증으로
+조회한 응답은 repository `object-so/swiftregistry-io`, ID `1272325479` 연결을 제공했다.
+이 차이는 CI가 현재 repository 연결을 직접 확인했다는 증거가 아니다. repository 객체가 제공되면
+ID와 full_name이 둘 다 정확해야 하고, 모순되거나 불완전한 객체는 거부한다. null/생략인 경우에만
+나머지 고정 리소스 조건 전체 일치로 동일 기존 package의 신원을 검증한다. 새 PAT·시크릿·권한은 추가하지 않는다.
+운영자는 게시·설정 변경 전에 현재 연결을 가용한 권한으로 대조하고, 연결 변경 시 재검토한다.
+
+수동 main 게시 job은 검증된 Python SDK 준비 뒤 `--check-destination`으로 이 읽기 전용 검사를
+먼저 실행하며, 실패하면 무거운 native build를 시작하지 않는다. 게시 helper의 게시 직전 같은 검사도
+유지한다. 초기 출력의 `publication_gate_passed:false`는 대상 식별만 했음을 뜻하며 source/TLS/SCA,
+현재 main CI, 라이선스·동일 이미지·태그 무덮어쓰기·push digest·회수 등 나머지 게이트를 대신하지 않는다.
+초기 확인과 게시 사이의 외부 package 변경을 서버에서 원자적으로 잠근다는 보장도 하지 않는다.
+
 ## 게시 Python runtime
 
 setup-python의 OS별 Python3.12.16 배포가 tabris에서 CPU ISA 오류로 실행되지 않은 실제 실패를 보존합니다.
