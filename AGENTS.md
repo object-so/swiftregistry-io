@@ -120,7 +120,7 @@ main에 서버 측 보호가 있든 없든 이 검사를 생략하지 않는다.
 | 풀 | job | 실제 러너 |
 |---|---|---|
 | `[self-hosted, Linux, X64, pr-ci]` | server·web·docker-build | sachiel·tabris |
-| `[self-hosted, Linux, X64, lilith]` | 자원 상한이 있는 lint·mcp | lilith |
+| `[self-hosted, Linux, X64, light-ci]` | 2 CPU·2GB 상한의 lint·mcp | lilith·sachiel·tabris |
 | `[self-hosted, Linux, ARM64]` | changes·ci-success·release | shamshel |
 
 - Mac mini/macmini는 제외한다. GitHub 호스팅 러너·유료 fallback·Actions 원격 캐시·아티팩트는 사용하지 않는다.

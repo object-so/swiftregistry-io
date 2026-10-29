@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FORK_GUARD = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
 POOLS = [
     ["self-hosted", "Linux", "X64", "pr-ci"],
-    ["self-hosted", "Linux", "X64", "lilith"],
+    ["self-hosted", "Linux", "X64", "light-ci"],
     ["self-hosted", "Linux", "ARM64"],
 ]
 
@@ -46,6 +46,14 @@ def policy_errors(workflow):
         pinned_x64_host = runner in [POOLS[0] + [host] for host in ("sachiel", "tabris")]
         if runner not in POOLS and not pinned_x64_matrix and not pinned_x64_host:
             errors.append(f"{name}: runner outside approved pools")
+        if runner == POOLS[1] and (
+            name not in {"lint", "mcp"}
+            or job.get("container", {}).get("options") != "--cpus=2 --memory=2g"
+            or job.get("services")
+            or not str(job.get("timeout-minutes", "")).isdigit()
+            or int(job["timeout-minutes"]) > 30
+        ):
+            errors.append(f"{name}: light pool requires a bounded lightweight job")
         timeout = str(job.get("timeout-minutes", ""))
         if not timeout.isdigit() or not 1 <= int(timeout) <= 180:
             errors.append(f"{name}: missing or excessive timeout")
@@ -87,6 +95,36 @@ def policy_errors(workflow):
 
 
 class CIPolicyTests(unittest.TestCase):
+    def test_lightweight_jobs_share_only_the_bounded_light_pool(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        for name in ("lint", "mcp"):
+            job = workflow["jobs"][name]
+            self.assertEqual(job["runs-on"], ["self-hosted", "Linux", "X64", "light-ci"])
+            self.assertEqual(job["container"]["options"], "--cpus=2 --memory=2g")
+        for name in ("server", "web", "docker-build", "vulnerability-scan"):
+            self.assertEqual(workflow["jobs"][name]["runs-on"], POOLS[0])
+
+    def test_light_pool_rejects_heavy_or_unbounded_jobs(self):
+        workflow = self.fixture()
+        job = workflow["jobs"].pop("check")
+        workflow["jobs"]["lint"] = job
+        job["runs-on"] = ["self-hosted", "Linux", "X64", "light-ci"]
+        job["container"] = {"options": "--cpus=2 --memory=2g"}
+        self.assertEqual(policy_errors(workflow), [])
+        for change in ("heavy", "memory", "timeout", "services"):
+            candidate = copy.deepcopy(workflow)
+            bounded = candidate["jobs"]["lint"]
+            if change == "heavy":
+                candidate["jobs"]["server"] = candidate["jobs"].pop("lint")
+            elif change == "memory":
+                bounded["container"]["options"] = "--cpus=2 --memory=6g"
+            elif change == "timeout":
+                bounded["timeout-minutes"] = "31"
+            else:
+                bounded["services"] = {"extra": {"image": "fixture"}}
+            with self.subTest(change=change):
+                self.assertTrue(policy_errors(candidate))
+
     def test_builder_uses_bounded_host_cpu_share_and_keeps_memory_limit(self):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         command = next(step["run"] for step in workflow["jobs"]["docker-build"]["steps"]
@@ -242,7 +280,8 @@ class CIPolicyTests(unittest.TestCase):
             self.assertIn("check: runner outside approved pools", policy_errors(workflow))
 
     def test_forbidden_runners_are_rejected(self):
-        for runner in ["ubuntu-latest", "${{ matrix.runner }}", ["self-hosted", "macOS", "macmini"], ["self-hosted"], POOLS[0] + ["macmini"]]:
+        for runner in ["ubuntu-latest", "${{ matrix.runner }}", ["self-hosted", "macOS", "macmini"], ["self-hosted"],
+                       ["self-hosted", "Linux", "X64", "lilith"], POOLS[0] + ["macmini"]]:
             workflow = self.fixture()
             workflow["jobs"]["check"]["runs-on"] = runner
             with self.subTest(runner=runner):

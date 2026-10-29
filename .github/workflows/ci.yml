@@ -17,7 +17,7 @@ permissions:
   pull-requests: read
 
 # object-so 조직 Linux 자체 러너만 사용한다. macmini와 GitHub 호스팅 fallback은 없다.
-# X64 빌드: sachiel/tabris(pr-ci), 경량 검증: lilith, ARM64 메타데이터: shamshel.
+# X64 빌드: sachiel/tabris(pr-ci), 경량 검증: lilith/sachiel/tabris(light-ci), ARM64 메타데이터: shamshel.
 # shamshel은 RAM 1GB 미만, lilith는 디스크 여유가 작아 무거운 빌드는 배정하지 않는다.
 # 공유 호스트/컨테이너는 보안 격리 경계가 아니다. fork PR은 모든 job 배정 전에 제외한다.
 # GitHub Actions 원격 캐시·아티팩트는 사용하지 않는다.
@@ -95,7 +95,7 @@ jobs:
   lint:
     needs: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, X64, lilith]
+    runs-on: [self-hosted, Linux, X64, light-ci]
     timeout-minutes: 30
     # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
     # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
@@ -440,7 +440,7 @@ jobs:
   mcp:
     needs: changes
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, lilith]
+    runs-on: [self-hosted, Linux, X64, light-ci]
     timeout-minutes: 30
     # 다른 의존성 실행 job(server·web)처럼 컨테이너에서 돌려 호스트 환경에 기대지 않는다. 컨테이너는
     # **격리 경계가 아니다**(작업 디렉터리·action 캐시·도구 캐시를 러너와 공유한다. 머리말 참고).
