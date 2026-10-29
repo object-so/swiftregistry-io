@@ -1,0 +1,143 @@
+name: Helm image proof (IMAGEBUILD ONLY)
+# This manual file must first be enabled on default main. Staging/feature presence is not dispatch proof.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: helm-image-proof-main
+  cancel-in-progress: false
+jobs:
+  metadata:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, Linux, ARM64]
+    timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.gate.outputs.source_sha }}
+    steps:
+      - id: gate
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: |
+            const {data:repo}=await github.rest.repos.get(context.repo);
+            if(repo.full_name!=='object-so/swiftregistry-io'||repo.default_branch!=='main'||!repo.private||repo.allow_forking!==false) throw new Error('Unexpected repository boundary');
+            const {data:branch}=await github.rest.repos.getBranch({...context.repo,branch:'main'});
+            const sha=branch.commit.sha;
+            if(!/^[0-9a-f]{40}$/.test(sha)||sha!==context.sha) throw new Error('Dispatch is not current main');
+            const {data:runs}=await github.rest.actions.listWorkflowRuns({...context.repo,workflow_id:'ci.yml',branch:'main',event:'push',per_page:10});
+            const run=runs.workflow_runs[0];
+            if(!run||run.head_sha!==sha||run.event!=='push'||run.head_branch!=='main'||run.status!=='completed'||run.conclusion!=='success') throw new Error('Latest main push CI is not successful');
+            const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,{...context.repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
+            const aggregate=jobs.filter(job=>job.name==='ci-success');
+            if(aggregate.length!==1||aggregate[0].conclusion!=='success'||jobs.some(job=>job.status!=='completed'||!['success','skipped'].includes(job.conclusion))) throw new Error('Required CI evidence is incomplete');
+            if(!jobs.some(job=>!['changes','ci-success'].includes(job.name)&&job.conclusion==='success')) throw new Error('All substantive CI jobs skipped');
+            core.setOutput('source_sha',sha);
+            core.info(JSON.stringify({profile:'IMAGEBUILD_ONLY',source_sha:sha,ci_run_id:run.id,ci_attempt:run.run_attempt}));
+  image:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/main' && needs.metadata.result == 'success' }}
+    needs: metadata
+    # Actions reserves this job, not the shared Docker host; the helper preserves prior CIDs.
+    runs-on: [self-hosted, Linux, X64, pr-ci, sachiel]
+    timeout-minutes: 140
+    env:
+      SOURCE_SHA: ${{ needs.metadata.outputs.source_sha }}
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.metadata.outputs.source_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare owned synthetic test PKI
+        id: owned
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: |
+            const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),child=require('node:child_process');
+            const base=fs.realpathSync(process.env.RUNNER_TEMP),id=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT,repository=process.env.GITHUB_REPOSITORY;
+            if(repository!=='object-so/swiftregistry-io'||!/^[0-9]+$/.test(id)||!/^[0-9]+$/.test(attempt)||!/^[0-9a-f]{40}$/.test(process.env.SOURCE_SHA)) throw new Error('Invalid execution identity');
+            const environment=Object.fromEntries(['PATH','HOME','LANG','LC_ALL','DOCKER_CONFIG'].filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
+            const command=args=>child.execFileSync('docker',args,{env:environment,timeout:30000,maxBuffer:1048576,encoding:'utf8',stdio:'pipe'}).trim();
+            const dockerHost=process.env.DOCKER_CONTEXT?command(['context','inspect','--format','{{.Endpoints.docker.Host}}',process.env.DOCKER_CONTEXT]):process.env.DOCKER_HOST||command(['context','inspect','--format','{{.Endpoints.docker.Host}}']);
+            if(!dockerHost.startsWith('unix:///')) throw new Error('Only local Unix Docker is supported');
+            const engine=command(['--host',dockerHost,'info','--format','{{.ID}}']);if(!engine)throw new Error('Missing Docker identity');
+            const root=fs.mkdtempSync(path.join(base,`helm-image-proof-${id}-${attempt}-`));fs.chmodSync(root,0o700);
+            fs.writeFileSync(path.join(root,'owner.json'),JSON.stringify({repository,run:id,attempt,source:process.env.SOURCE_SHA,dockerHost,engine,nonce:crypto.randomUUID()}),{flag:'wx',mode:0o600});
+            core.setOutput('directory',root);core.setOutput('docker_host',dockerHost);
+            fs.mkdirSync(path.join(root,'outputs'),{mode:0o700});
+            const previous=process.umask(0o077);
+            try {
+              child.execFileSync('openssl',['req','-config','/dev/null','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=helm450-owned-test-CA','-addext','basicConstraints=critical,CA:TRUE','-keyout',path.join(root,'test.key'),'-out',path.join(root,'test.crt')],{env:environment,timeout:20000,maxBuffer:4096,stdio:'pipe'});
+              fs.chmodSync(path.join(root,'test.key'),0o600);fs.chmodSync(path.join(root,'test.crt'),0o600);
+            } catch {throw new Error('Owned synthetic test certificate generation failed');}
+            finally {process.umask(previous);}
+      - name: Build actual main API and Worker OCI (no cluster)
+        env:
+          OWNED_ROOT: ${{ steps.owned.outputs.directory }}
+          DOCKER_HOST: ${{ steps.owned.outputs.docker_host }}
+          DOCKER_CONTEXT: ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse refs/remotes/origin/main)" = "$SOURCE_SHA"
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 DOCKER_HOST="$DOCKER_HOST" python3 -I scripts/helm-image-build.py --execute --repository "$GITHUB_WORKSPACE" --source-sha "$SOURCE_SHA" \
+            --public-ca "$OWNED_ROOT/test.crt" --output-parent "$OWNED_ROOT/outputs" \
+            >"$OWNED_ROOT/build.stdout" 2>"$OWNED_ROOT/build.stderr"
+      - name: Verify image output receipts (metadata only)
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          OWNED_ROOT: ${{ steps.owned.outputs.directory }}
+        with:
+          retries: 0
+          script: |
+            const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+            const root=process.env.OWNED_ROOT,base=fs.realpathSync(process.env.RUNNER_TEMP);
+            if(!root||fs.lstatSync(root).isSymbolicLink()||path.dirname(fs.realpathSync(root))!==base) throw new Error('Unowned output root');
+            const owner=JSON.parse(fs.readFileSync(path.join(root,'owner.json'),'utf8'));
+            if(owner.repository!==process.env.GITHUB_REPOSITORY||owner.run!==process.env.GITHUB_RUN_ID||owner.attempt!==process.env.GITHUB_RUN_ATTEMPT||owner.source!==process.env.SOURCE_SHA) throw new Error('Output owner mismatch');
+            const outputs=path.join(root,'outputs'),names=fs.readdirSync(outputs);
+            if(names.length!==1||!/^helm450-image-[0-9a-f]{32}$/.test(names[0])) throw new Error('Ambiguous build output');
+            const directory=path.join(outputs,names[0]);
+            if(fs.lstatSync(directory).isSymbolicLink()) throw new Error('Output directory symlink');
+            const ledger=JSON.parse(fs.readFileSync(path.join(directory,'ledger.json'),'utf8'));
+            if(!ledger.passed||!ledger.cleanup_complete||ledger.cleanup_errors.length||ledger.source_sha!==process.env.SOURCE_SHA||names[0]!==`helm450-image-${ledger.run}`||!ledger.outputs_retained_for_next_stage) throw new Error('Incomplete build receipt');
+            if(ledger.builder!==`helm450-${ledger.run}`||ledger.oci.platform!=='linux/amd64'||ledger.oci.provenance_statements<1) throw new Error('Output identity mismatch');
+            const digest=value=>/^sha256:[0-9a-f]{64}$/.test(value);
+            if(![ledger.oci.root_descriptor_digest,ledger.oci.runtime_manifest_digest,ledger.oci.config_digest].every(digest)||ledger.oci.runtime_manifest_digest===ledger.oci.config_digest) throw new Error('Invalid image digests');
+            const archive=path.join(directory,'server-test.oci.tar');
+            if(!fs.lstatSync(archive).isFile()||fs.lstatSync(archive).isSymbolicLink()||fs.statSync(archive).size<=0||fs.statSync(archive).size>8*1024**3) throw new Error('Invalid OCI archive');
+            const hash=crypto.createHash('sha256');for await(const chunk of fs.createReadStream(archive))hash.update(chunk);
+            if(hash.digest('hex')!==ledger.oci.archive_sha256) throw new Error('OCI handoff checksum mismatch');
+            core.info(JSON.stringify({profile:'IMAGEBUILD_ONLY',source_sha:ledger.source_sha,run:ledger.run,archive_sha256:ledger.oci.archive_sha256,root_digest:ledger.oci.root_descriptor_digest,runtime_manifest:ledger.oci.runtime_manifest_digest,config_digest:ledger.oci.config_digest,cleanup_verified:true,kubernetes_verified:false}));
+      - name: Reclaim owned image proof files and interrupted builder
+        if: ${{ always() && steps.owned.outputs.directory != '' }}
+        env:
+          OWNED_ROOT: ${{ steps.owned.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 RUNNER_TEMP="$RUNNER_TEMP" \
+            python3 -I scripts/helm-image-build.py recover-owned-root --root "$OWNED_ROOT" \
+            --source-sha "$SOURCE_SHA" --workflow-run "$GITHUB_RUN_ID" --workflow-attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Remove owned checkout workspace
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 2
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: |
+            const fs=require('node:fs'),path=require('node:path'),child=require('node:child_process');
+            const requested=process.env.GITHUB_WORKSPACE,runner=process.env.RUNNER_WORKSPACE,temporary=process.env.RUNNER_TEMP;
+            if(!requested||!runner||!temporary||fs.lstatSync(requested).isSymbolicLink()) throw new Error('Unknown checkout ownership');
+            const workspace=fs.realpathSync(requested),parent=fs.realpathSync(runner),temp=fs.realpathSync(temporary);
+            if(workspace===path.parse(workspace).root||path.dirname(workspace)!==parent||path.basename(workspace)!==context.repo.repo||path.basename(parent)!==context.repo.repo||fs.statSync(workspace).uid!==process.getuid()||fs.statSync(parent).uid!==process.getuid()) throw new Error('Refusing foreign checkout path');
+            if(temp===workspace||temp.startsWith(workspace+path.sep)||workspace.startsWith(temp+path.sep)) throw new Error('Checkout overlaps diagnostics');
+            const cleanup='import os,shutil,sys; root=sys.argv[1]\nfor name in os.listdir(root):\n path=os.path.join(root,name)\n if os.path.islink(path) or not os.path.isdir(path): os.unlink(path)\n else: shutil.rmtree(path)';
+            try {child.execFileSync('python3',['-I','-c',cleanup,workspace],{env:{PATH:process.env.PATH,LANG:'C.UTF-8'},timeout:60000,killSignal:'SIGKILL',maxBuffer:4096,stdio:'pipe'});}
+            catch {throw new Error('Owned checkout cleanup failed or exceeded its bound');}
+            if(fs.readdirSync(workspace).length) throw new Error('Owned checkout contents remain');
+            core.info(JSON.stringify({profile:'IMAGEBUILD_ONLY',checkout_workspace_empty:true,external_diagnostics_preserved:true}));
