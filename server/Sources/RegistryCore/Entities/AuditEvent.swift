@@ -2,6 +2,10 @@ import FluentKit
 import Foundation
 import SQLKit
 
+public enum AuditOutcome: String, Codable, Sendable, Equatable, CaseIterable {
+    case success, failure, denied, warning, requested, unknown
+}
+
 /// 감사 이벤트(append-only). 조직/주체가 삭제돼도 기록은 보존하므로 FK는 선택이며 `setNull`로 끊는다.
 public final class AuditEvent: Model, @unchecked Sendable {
     public static let schema = "audit_events"
@@ -31,6 +35,15 @@ public final class AuditEvent: Model, @unchecked Sendable {
     @Field(key: "subject")
     public var subject: String
 
+    @OptionalField(key: "outcome")
+    public var outcomeRaw: String?
+
+    /// Legacy rows and older writers have no result; never infer success from the action name.
+    public var outcome: AuditOutcome {
+        get { outcomeRaw.flatMap(AuditOutcome.init(rawValue:)) ?? .unknown }
+        set { outcomeRaw = newValue.rawValue }
+    }
+
     /// 부가 상세(JSON 문자열, 선택). 시크릿은 담지 않는다.
     @OptionalField(key: "detail")
     public var detail: String?
@@ -55,7 +68,8 @@ public final class AuditEvent: Model, @unchecked Sendable {
         actorLabel: String? = nil,
         action: String,
         subject: String,
-        detail: String? = nil
+        detail: String? = nil,
+        outcome: AuditOutcome = .unknown
     ) throws {
         func isBlank(_ value: String?) -> Bool {
             (value?.trimmingCharacters(in: .whitespacesAndNewlines)).map(\.isEmpty) ?? true
@@ -75,6 +89,7 @@ public final class AuditEvent: Model, @unchecked Sendable {
         self.actorLabel = actorLabel
         self.action = action
         self.subject = subject
+        self.outcome = outcome
         self.detail = detail
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Logging
 import NIOCore
 import NIOHTTP1
@@ -20,6 +21,42 @@ struct S3ArtifactStore: ArtifactStore {
     let s3: S3
     let bucket: String
     let logger: Logger
+    var downloadEndpoint: String? = nil
+
+    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
+        guard expectedByteCount >= 0 else { throw ArtifactStoreError.storageUnavailable }
+        let head: S3.HeadObjectOutput
+        do { head = try await s3.headObject(.init(bucket: bucket, key: storageKey)) }
+        catch {
+            if Self.isObjectAbsent(error) {
+                // Bodyless HEAD 404도 버킷 부재일 수 있으므로 객체 부재로 숨기지 않는다.
+                do { _ = try await s3.headBucket(.init(bucket: bucket)) }
+                catch { throw ArtifactStoreError.storageUnavailable }
+                throw ArtifactStoreError.objectNotFound
+            }
+            throw ArtifactStoreError.storageUnavailable
+        }
+        guard head.contentLength == expectedByteCount else { throw ArtifactStoreError.objectContentMismatch }
+        return try await generateSignedDownloadURL(storageKey: storageKey, expiresIn: expiresIn)
+    }
+
+    func generateSignedDownloadURL(storageKey: String, expiresIn: TimeInterval) async throws -> URL {
+        guard expiresIn.isFinite, expiresIn >= 1, expiresIn <= 60,
+              !bucket.isEmpty, !bucket.contains("/"),
+              !storageKey.isEmpty, storageKey.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              var components = URLComponents(string: downloadEndpoint ?? s3.endpoint), components.scheme == "https",
+              let host = components.host, !host.isEmpty, components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil, components.path.isEmpty || components.path == "/" else { throw ArtifactStoreError.storageUnavailable }
+        if s3.config.options.contains(.s3ForceVirtualHost) {
+            components.host = bucket + "." + host
+            components.path = "/" + storageKey
+        } else {
+            components.path = "/" + bucket + "/" + storageKey
+        }
+        components.queryItems = [URLQueryItem(name: "response-cache-control", value: "private, no-store")]
+        guard let url = components.url else { throw ArtifactStoreError.storageUnavailable }
+        return try await s3.signURL(url: url, httpMethod: .GET, expires: .seconds(Int64(expiresIn)))
+    }
 
     func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
         let request = S3.GetObjectRequest(bucket: bucket, key: storageKey, range: range?.httpValue)
@@ -172,6 +209,23 @@ struct S3ArtifactStore: ArtifactStore {
         } catch {
             // 부재 객체(404)만 ready. 403·기타는 실제 설정/스토리지 문제 → 전파 → down.
             guard Self.isObjectAbsent(error) else { throw error }
+        }
+        if downloadEndpoint != nil {
+            // 내부 HEAD 성공만으로 외부 DNS/TLS·서명 프록시 경로의 준비 상태를 보장할 수 없다.
+            do {
+                let url = try await generateSignedDownloadURL(storageKey: Self.readinessProbeKey, expiresIn: 60)
+                let response = try await s3.client.httpClient.execute(
+                    request: .init(url: url, method: .GET, headers: [:], body: .init()),
+                    timeout: s3.config.timeout, logger: logger
+                )
+                let body = try await response.body.collect(upTo: 4096)
+                guard response.status == .notFound, body.readableBytes <= 4096,
+                      body.getString(at: body.readerIndex, length: body.readableBytes)?.contains("<Code>NoSuchKey</Code>") == true
+                else { throw ArtifactStoreError.storageUnavailable }
+            } catch {
+                // capability URL이 포함된 HTTP 오류를 readiness 로그로 전달하지 않는다.
+                throw ArtifactStoreError.storageUnavailable
+            }
         }
     }
 

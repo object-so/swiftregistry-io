@@ -17,6 +17,6 @@ extension Application {
 }
 
 func configureJFrogStore(_ app: Application) {
-    app.jfrogStoreFactory = { FluentJFrogStore(database: $0.db) }
+    app.jfrogStoreFactory = { FluentJFrogStore(database: $0.db, clientIP: AuthGuard.clientIP($0)) }
     app.jfrogProbe = JFrogConnectionProbe.live(app)
 }

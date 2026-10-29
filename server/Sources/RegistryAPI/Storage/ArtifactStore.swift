@@ -1,3 +1,4 @@
+import Foundation
 import NIOCore
 
 /// 객체 스토리지(S3/MinIO)에서 아티팩트 바이트를 **버퍼링 없이** 스트리밍으로 읽는 추상화.
@@ -38,10 +39,15 @@ public protocol ArtifactStore: Sendable {
     /// 스토리지 준비 상태 점검(`/readyz`). 자격증명·엔드포인트·리전이 잘못됐으면 throw 한다. 기본 구현은
     /// no-op(인메모리 스텁); 운영 S3 구현이 object-level 점검(headObject)을 한다.
     func checkReady() async throws
+
+    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL
 }
 
 public extension ArtifactStore {
     func checkReady() async throws {}
+    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
+        throw ArtifactStoreError.storageUnavailable
+    }
 }
 
 /// 닫힌 바이트 구간(inclusive). HTTP `Range: bytes=start-end`와 1:1 — S3 `Range: bytes=start-end`로 전달.

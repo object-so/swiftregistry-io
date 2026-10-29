@@ -72,17 +72,24 @@ Phase 2 read 경로(목록·메타데이터·매니페스트·아카이브·식�
 
 ## §4.4 소스 아카이브
 
-- **프록시 스트리밍**(presigned-303 아님 — 무결성/yank/감사 seam을 레지스트리가 통제). Vapor
-  `managedAsyncStream`으로 버퍼링 없이 흘려보내며 클라이언트 중단이 업스트림으로 전파된다.
+- **운영 private**: 인증·yank·Range 사전 검사와 객체 길이 확인 뒤 **303**으로 최대 60초 유효한
+  HTTPS S3 서명 URL을 반환한다. API는 아카이브 바이트를 스트리밍하지 않는다(`SECURITY.md` 불변식).
+  redirect와 최종 객체 응답 모두 `private, no-store`다. 클라이언트는 릴리스 metadata의 checksum과
+  signing material로 다운로드를 검증한다. 발급된 capability는 토큰 폐기/yank 뒤에도 남은 TTL 동안
+  유효할 수 있으므로 새 발급의 차단과 이미 받은 URL의 만료를 구분한다.
+- **public 및 개발/테스트 private**: Vapor `managedAsyncStream`으로 버퍼링 없이 프록시
+  스트리밍하며 클라이언트 중단이 업스트림으로 전파된다. 아래 200/206 응답 헤더와 Range 규칙은
+  이 스트리밍 경로에 해당한다. 운영 private의 최종 Range 응답은 S3가 처리한다.
 - `.zip` 경로 suffix 자체가 표현 선택자라 **Accept 게이트(415) 없음**. `Digest: sha-256=<base64>`(저장
   hex 변환, `resources[].checksum`과 동일 바이트, 200만), `Accept-Ranges: bytes`, `ETag`(checksum),
   `Content-Disposition`.
 - **Range**(RFC 7233 단일 구간): closed/open-ended/suffix → 206 + `Content-Range`, 다중·malformed → 200
   무시, 불만족 → **416**(+`Content-Range: bytes */{total}`, 본문 없음, problem+json 아님). overflow 안전.
 - yanked → 410. 스토어 길이와 기대치 불일치 시 under-run 대신 500. `Cache-Control: max-age=60`.
-- **스토리지 키는 클라이언트에 노출하지 않는다**(`SourceArchiveDescriptor`는 Encodable 아님).
-- ⚠️ 실제 S3/MinIO 스토리지 구현(`S3ArtifactStore`, Soto)·시드는 후속 PR에서 env-guard로 추가
-  (CI는 S3 없음 — 라우트는 주입형 `ArtifactStore` 스텁으로 검증).
+- `SourceArchiveDescriptor`는 Encodable이 아니며 API JSON에 스토리지 키를 넣지 않는다. 운영
+  private 서명 URL에는 인가된 클라이언트가 사용할 객체 경로가 포함된다.
+- S3/MinIO 통합 검증은 명시 opt-in으로 실행한다. 단기 URL 검증에는 HTTPS fixture/CA가 필요하며,
+  내부 저장소 endpoint와 외부 다운로드 endpoint를 분리하는 프록시 topology도 검증한다.
 
 ## §4.5 식별자
 

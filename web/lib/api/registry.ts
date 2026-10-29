@@ -47,6 +47,8 @@ export interface paths {
                 404: components["responses"]["Problem"];
                 406: components["responses"]["NotAcceptable"];
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -111,6 +113,8 @@ export interface paths {
                     };
                 };
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         /**
@@ -218,7 +222,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효. */
+                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효·CMS 서명/인증서 검증 실패(차단·폐기·신뢰 체인 등). */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -227,6 +231,8 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         post?: never;
@@ -298,6 +304,8 @@ export interface paths {
                     };
                 };
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -315,12 +323,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 소스 아카이브 다운로드 (§4.4, 프록시 스트리밍 + Range) */
+        /**
+         * 소스 아카이브 다운로드 (§4.4)
+         * @description production의 비공개 패키지는 인가 후 최대 60초의 HTTPS 서명 URL로 303을 반환한다. 공개 패키지와 비production 환경은 프록시 스트리밍(200/206)을 사용한다. 비공개 303 및 다운로드 바이트 응답은 private, no-store이다.
+         */
         get: {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description 단일 바이트 구간(RFC 7233). 다중·malformed는 무시(200), 불만족은 416. */
+                    /** @description 단일 바이트 구간(RFC 7233). 다중·malformed는 무시, 불만족은 416. production 비공개는 만족 가능한 구간도 303으로 전달하며 다운로드 호스트가 Range를 처리한다. */
                     Range?: string;
                 };
                 path: {
@@ -370,6 +381,22 @@ export interface paths {
                         "application/zip": string;
                     };
                 };
+                /** @description production 비공개 아카이브의 인가된 HTTPS 서명 다운로드 URL. 본문 없음. */
+                303: {
+                    headers: {
+                        /** @description 최대 60초 유효한 HTTPS capability URL. 로그하거나 캐시하지 않는다. */
+                        Location: string;
+                        "Cache-Control": "private, no-store";
+                        "Content-Version": components["headers"]["ContentVersion"];
+                        Vary: components["headers"]["VaryAuthorization"];
+                        /** @description 서명된 릴리스에만 제공. */
+                        "X-Swift-Package-Signature-Format"?: "cms-1.0.0";
+                        /** @description 전체 아카이브의 CMS 분리 서명(base64). */
+                        "X-Swift-Package-Signature"?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];
                 /** @description yanked 릴리스 (Gone). */
@@ -390,6 +417,8 @@ export interface paths {
                     };
                     content?: never;
                 };
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -447,6 +476,8 @@ export interface paths {
                 404: components["responses"]["Problem"];
                 406: components["responses"]["NotAcceptable"];
                 415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
             };
         };
         put?: never;
@@ -538,6 +569,32 @@ export interface components {
         };
     };
     responses: {
+        /** @description 인증 전 IP 또는 익명 IP·인증된 토큰의 창 상한 초과. */
+        RateLimited: {
+            headers: {
+                "Content-Version": components["headers"]["ContentVersion"];
+                /** @description 다음 허용까지의 초 단위 시간. */
+                "Retry-After"?: string;
+                "Cache-Control"?: "no-store";
+                Vary: components["headers"]["VaryAuthorization"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 요청 제한 저장소를 사용할 수 없음. 내부 오류·연결 정보는 노출하지 않음. */
+        RateLimitUnavailable: {
+            headers: {
+                "Content-Version": components["headers"]["ContentVersion"];
+                "Cache-Control"?: "no-store";
+                Vary: components["headers"]["VaryAuthorization"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description RFC 9457 problem+json 오류. */
         Problem: {
             headers: {

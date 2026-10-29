@@ -2,6 +2,21 @@ import XCTest
 @testable import RegistryAPI
 
 final class JFrogConnectionProbeTests: XCTestCase {
+    func testNoOutboundBlocksBeforeDNSAndHTTP() async {
+        let calls = Tried()
+        let probe = JFrogConnectionProbe(resolve: { _, _ in
+            await calls.add("dns")
+            return ["8.8.8.8"]
+        }, request: { _, _, _, _, _ in
+            await calls.add("http")
+            return 200
+        }, noOutbound: true)
+        let result = await probe.probe(baseURL: "https://packages.example.com", token: "fixture-token")
+        XCTAssertEqual(result.status, .blocked)
+        let attempted = await calls.values
+        XCTAssertEqual(attempted, [])
+    }
+
     func testStatusAndAuthenticationBranches() async {
         for code: UInt in [200, 204, 401, 403, 302, 500] {
             let probe = JFrogConnectionProbe(resolve: { _, _ in ["8.8.8.8"] }, request: { url, host, address, token, _ in

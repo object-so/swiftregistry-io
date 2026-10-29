@@ -37,6 +37,7 @@ vi.mock("@/lib/api/audit", async (importOriginal) => {
         id: "e1",
         action: "token.issued",
         subject: "ci-publish",
+        outcome: "success",
         actorLabel: "dev@example.com",
         detail: "scopes=package:read",
         createdAt: "2026-01-01T00:00:00Z",

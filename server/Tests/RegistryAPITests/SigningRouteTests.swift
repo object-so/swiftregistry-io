@@ -50,6 +50,9 @@ final class SigningRouteTests: XCTestCase {
             for sibling in records where sibling.publicKeyFingerprint == model.publicKeyFingerprint { sibling.status = status }
             return try await response(model)
         }
+        func createCertificateRequest(org: UUID, caller: UUID, input: SigningCertificateInput) async throws -> SigningCertificateRequestResponse { throw SigningStoreError.notFound }
+        func certificateRequests(org: UUID, caller: UUID, id: UUID?) async throws -> [SigningCertificateRequestResponse] { throw SigningStoreError.notFound }
+        func decideCertificateRequest(org: UUID, caller: UUID, id: UUID, decision: SigningApprovalStatus) async throws -> SigningCertificateRequestResponse { throw SigningStoreError.notFound }
         func createTrustRoot(org: UUID, caller: UUID, input: SigningTrustRootInput) async throws -> SigningTrustRootResponse {
             try authorize(org, caller, write: true)
             let root = try input.root()
@@ -109,6 +112,7 @@ final class SigningRouteTests: XCTestCase {
     }
     static func session(_ req: inout XCTHTTPRequest) {
         req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
+        req.addCSRF(hasher: MirrorRouteTests.testHasher())
         req.headers.contentType = .json
     }
     @discardableResult
@@ -136,7 +140,7 @@ final class SigningRouteTests: XCTestCase {
 
     private static var policyPath: String { "api/orgs/\(org)/packages/acme/lib/signing-policy" }
 
-    func testSigningPolicyRoundTripAndAudit() async throws {
+    func testSigningPolicyRoundTripDoesNotDuplicateStoreAudit() async throws {
         try await withApp { app, audit in
             try await app.test(.GET, Self.policyPath, beforeRequest: Self.session) { res async throws in
                 XCTAssertEqual(res.status, .ok)
@@ -159,7 +163,7 @@ final class SigningRouteTests: XCTestCase {
                     XCTAssertEqual(policy?.requireSignature, true)
                 }
             }
-            // 경로의 대소문자가 달라도 감사 주체는 정규형(`acme/lib`)으로 남는다.
+            // 경로의 대소문자가 달라도 같은 정책에 접근한다.
             try await app.test(.DELETE, Self.policyPath.replacingOccurrences(of: "acme/lib", with: "ACME/Lib"), beforeRequest: Self.session) { res async in
                 XCTAssertEqual(res.status, .noContent)
                 XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
@@ -168,9 +172,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertNil(try res.content.decode(SigningPolicyResponse.self).policy)
             }
             let records = await audit.all()
-            XCTAssertEqual(records.map(\.action), ["signing.policy.updated", "signing.policy.updated", "signing.policy.deleted"])
-            XCTAssertTrue(records.allSatisfy { $0.subject == "acme/lib" && $0.detail?.contains("allowedSignersCount=1") == true })
-            XCTAssertFalse(String(describing: records).contains(fingerprint))
+            XCTAssertTrue(records.isEmpty)
         }
     }
 
@@ -231,11 +233,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertEqual(try res.content.decode(SigningCertificateResponse.self).status, "active")
             })
             let events = await audit.all()
-            XCTAssertEqual(events.map(\.action), ["signing.certificate.created", "signing.certificate.status_changed", "signing.certificate.created",
-                                                   "signing.certificate.status_changed", "signing.certificate.status_changed"])
-            // 감사 기록에 바뀐 상태가 남는다.
-            XCTAssertEqual(events.map(\.detail), [nil, "revoked", nil, "blocked", "active"])
-            XCTAssertFalse(String(describing: events).contains("BEGIN CERTIFICATE"))
+            XCTAssertTrue(events.isEmpty)
         }
     }
 
@@ -276,7 +274,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertEqual(Data(base64Encoded: try res.content.decode(SigningTrustRootResponse.self).der), Data(chain.root.derEncoded))
             })
             let actions = await audit.all().map(\.action)
-            XCTAssertEqual(actions, ["signing.certificate.created", "signing.trust_root.created", "signing.trust_root.deleted", "signing.trust_root.created"])
+            XCTAssertTrue(actions.isEmpty)
         }
     }
 
@@ -305,7 +303,7 @@ final class SigningRouteTests: XCTestCase {
                 XCTAssertEqual(try res.content.decode([SigningCertificateResponse].self).count, 1)
             })
             let actions = await audit.all().map(\.action)
-            XCTAssertEqual(actions, ["signing.trust_root.created", "signing.certificate.created", "signing.certificate.bundle_replaced"])
+            XCTAssertTrue(actions.isEmpty)
         }
         try await withApp { app, _ in
             try await app.test(.POST, Self.root + "/trust-roots", beforeRequest: { req in

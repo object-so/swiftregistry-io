@@ -50,9 +50,9 @@ public protocol PackageQuery: Sendable {
 
     /// **감사 전용** — 인가를 무시하고 패키지의 존재와 소유 organization(id·slug)를 돌려준다(#183 Part1). 없으면 nil.
     /// read 경로가 은닉된 private로 `.packageNotFound`를 낸 뒤, 거부 감사(`package.read.denied`)를 **소유 org에 귀속**해
-    /// 그 org의 감사 피드에 노출시키기 위한 최소 조회다. best-effort(비throwing) — 오류/부재는 nil(감사 생략).
+    /// 그 org의 감사 피드에 노출시키기 위한 최소 조회다. 조회 오류는 전달하고 실제 부재만 nil을 반환한다.
     /// - Warning: **인가 판정에 쓰지 마라.** 존재·소유를 우회한다.
-    func packageOwner(scope: String, name: String) async -> PackageOwner?
+    func packageOwner(scope: String, name: String) async throws -> PackageOwner?
 }
 
 /// 패키지 소유 organization(감사 귀속용, #183 Part1). `slug`는 비밀이 아니며 AuditEvent의 organizationLabel로 쓴다.

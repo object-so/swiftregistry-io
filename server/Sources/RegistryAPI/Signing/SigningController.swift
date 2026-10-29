@@ -11,6 +11,10 @@ struct SigningController: RouteCollection {
         signing.get("certificates", use: listCertificates)
         signing.get("certificates", ":certificateId", use: getCertificate)
         signing.on(.PATCH, "certificates", ":certificateId", body: .stream, use: updateCertificate)
+        signing.on(.POST, "certificate-requests", body: .stream, use: createCertificateRequest)
+        signing.get("certificate-requests", use: listCertificateRequests)
+        signing.get("certificate-requests", ":requestId", use: getCertificateRequest)
+        signing.on(.POST, "certificate-requests", ":requestId", "decision", body: .stream, use: decideCertificateRequest)
         signing.on(.POST, "trust-roots", body: .stream, use: createTrustRoot)
         signing.get("trust-roots", use: listTrustRoots)
         signing.get("trust-roots", ":trustRootId", use: getTrustRoot)
@@ -25,8 +29,6 @@ struct SigningController: RouteCollection {
     func createCertificate(_ req: Request) async throws -> Response {
         try await perform(req, write: true) { store, org, caller in
             let (result, replaced) = try await store.createCertificate(org: org, caller: caller, input: await Self.decode(SigningCertificateInput.self, req))
-            await Self.audit(req, org: org, action: replaced ? "signing.certificate.bundle_replaced" : "signing.certificate.created",
-                             fingerprint: result.fingerprint)
             return try Self.response(result, status: replaced ? .ok : .created)
         }
     }
@@ -46,15 +48,45 @@ struct SigningController: RouteCollection {
         try await perform(req, write: true) { store, org, caller in
             let input = try await Self.decode(SigningCertificatePatch.self, req, maxBytes: 1024)
             let result = try await store.updateCertificate(org: org, caller: caller, id: OrgController.uuidParam(req, "certificateId"), status: input.status)
-            // 감사 기록은 불변이다 — 어떤 상태로 바뀌었는지를 남기지 않으면 이력을 재구성할 수 없다.
-            await Self.audit(req, org: org, action: "signing.certificate.status_changed", fingerprint: result.fingerprint, detail: result.status)
             return try Self.response(result)
         }
     }
+    func createCertificateRequest(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let result = try await store.createCertificateRequest(org: org, caller: caller,
+                input: await Self.decode(SigningCertificateInput.self, req))
+            return try Self.response(result, status: .created)
+        }
+    }
+
+    func listCertificateRequests(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            try await Self.response(store.certificateRequests(org: org, caller: caller, id: nil))
+        }
+    }
+
+    func getCertificateRequest(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let values = try await store.certificateRequests(org: org, caller: caller, id: OrgController.uuidParam(req, "requestId"))
+            guard let value = values.first else { throw SigningStoreError.notFound }
+            return try Self.response(value)
+        }
+    }
+
+    func decideCertificateRequest(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { store, org, caller in
+            let id = try OrgController.uuidParam(req, "requestId")
+            let values = try await store.certificateRequests(org: org, caller: caller, id: id)
+            guard !values.isEmpty else { throw SigningStoreError.notFound }
+            let input = try await Self.decode(SigningCertificateDecisionInput.self, req, maxBytes: 1024)
+            let result = try await store.decideCertificateRequest(org: org, caller: caller, id: id, decision: input.status())
+            return try Self.response(result)
+        }
+    }
+
     func createTrustRoot(_ req: Request) async throws -> Response {
         try await perform(req, write: true) { store, org, caller in
             let result = try await store.createTrustRoot(org: org, caller: caller, input: await Self.decode(SigningTrustRootInput.self, req))
-            await Self.audit(req, org: org, action: "signing.trust_root.created", fingerprint: result.fingerprint, detail: result.name)
             return try Self.response(result, status: .created)
         }
     }
@@ -72,8 +104,7 @@ struct SigningController: RouteCollection {
     }
     func deleteTrustRoot(_ req: Request) async throws -> Response {
         try await perform(req, write: true) { store, org, caller in
-            let result = try await store.deleteTrustRoot(org: org, caller: caller, id: OrgController.uuidParam(req, "trustRootId"))
-            await Self.audit(req, org: org, action: "signing.trust_root.deleted", fingerprint: result.fingerprint, detail: result.name)
+            _ = try await store.deleteTrustRoot(org: org, caller: caller, id: OrgController.uuidParam(req, "trustRootId"))
             return Response(status: .noContent)
         }
     }
@@ -91,8 +122,6 @@ struct SigningController: RouteCollection {
             _ = try await store.signingPolicy(org: org, caller: caller, scope: scope, name: name)
             let policy = try await store.updateSigningPolicy(org: org, caller: caller, scope: scope, name: name,
                 input: await Self.decode(SigningPolicyInput.self, req, maxBytes: 16 * 1024))
-            await Self.audit(req, org: org, action: "signing.policy.updated", fingerprint: Self.packageSubject(scope, name),
-                             detail: SigningPolicyInput(policy).auditDetail)
             return try Self.response(SigningPolicyResponse(policy))
         }
     }
@@ -100,9 +129,7 @@ struct SigningController: RouteCollection {
         try await perform(req, write: true) { store, org, caller in
             let scope = try req.parameters.require("scope")
             let name = try req.parameters.require("name")
-            let previous = try await store.deleteSigningPolicy(org: org, caller: caller, scope: scope, name: name)
-            await Self.audit(req, org: org, action: "signing.policy.deleted", fingerprint: Self.packageSubject(scope, name),
-                             detail: previous.map { SigningPolicyInput($0).auditDetail })
+            _ = try await store.deleteSigningPolicy(org: org, caller: caller, scope: scope, name: name)
             let response = Response(status: .noContent)
             response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
             return response
@@ -132,7 +159,7 @@ struct SigningController: RouteCollection {
             let problem: RegistryProblem
             switch error {
             case .notFound: problem = .notFound(detail: "서명 리소스를 찾을 수 없습니다.", instance: req.url.path)
-            case .conflict: problem = .conflict(detail: "이미 등록된 인증서 또는 신뢰 루트입니다.", instance: req.url.path)
+            case .conflict: problem = .conflict(detail: "서명 리소스의 현재 상태와 요청이 충돌합니다.", instance: req.url.path)
             case .invalidInput: problem = .unprocessableEntity(detail: "서명 관리 입력이 유효하지 않습니다.", instance: req.url.path)
             case .limitExceeded: problem = .unprocessableEntity(detail: "서명 관리 항목의 수 상한을 넘었습니다.", instance: req.url.path)
             }
@@ -151,21 +178,10 @@ struct SigningController: RouteCollection {
         catch let error as SigningStoreError { throw error }
         catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: req.url.path)) }
     }
-    /// 경로의 scope·name 은 대소문자를 가리지 않으므로, 감사 주체는 저장소가 찾은 정규형으로 적는다.
-    private static func packageSubject(_ scope: String, _ name: String) -> String {
-        guard let scope = try? Scope(scope), let name = try? PackageName(name) else { return "\(scope)/\(name)" }
-        return "\(scope.value)/\(name.value)"
-    }
     private static func response<T: Content>(_ value: T, status: HTTPResponseStatus = .ok) throws -> Response {
         let response = Response(status: status)
         try response.content.encode(value)
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
         return response
-    }
-    private static func audit(_ req: Request, org: UUID, action: String, fingerprint: String, detail: String? = nil) async {
-        guard let actor = try? OrgController.actor(req) else { return }
-        await req.audit(action: action, subject: fingerprint, detail: detail,
-                        organizationID: org, organizationLabel: OrgController.orgLabel(actor, org),
-                        actorUserID: actor.userID, actorLabel: actor.email)
     }
 }
