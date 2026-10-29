@@ -49,19 +49,29 @@ class MinioPackageInspectionTests(unittest.TestCase):
   harness=r'''
 const assert=require('node:assert/strict'),kind=process.env.CASE,calls=[],logs=[];
 const context={payload:{inputs:{publish:kind==='both'}},repo:{owner:'object-so',repo:'swiftregistry-io'}};
-const raw={visibility:'private',repository:{full_name:'object-so/swiftregistry-io',id:1272325479,private_secret:'NEVER_LOG'}};
+const raw={id:16339864,name:'swiftregistry-io-minio',package_type:'container',owner:{login:'object-so',private_name:'NEVER_LOG'},visibility:'private',repository:{full_name:'object-so/swiftregistry-io',id:1272325479,private_secret:'NEVER_LOG'}};
 if(kind==='missing')delete raw.repository;
+if(kind==='package-missing'){delete raw.id;delete raw.name;delete raw.package_type;delete raw.owner;}
+if(kind==='package-unsafe-id')raw.id=Number.MAX_SAFE_INTEGER+1;
+if(kind==='package-wrong'){raw.name='NEVER_LOG';raw.package_type='NEVER_LOG';raw.owner.login='NEVER_LOG';}
 if(kind==='wrong')raw.repository={full_name:'foreign/repo',id:1};
 const github={async request(route,options){calls.push([route,options]);if(kind==='api-error')throw {status:403,message:'NEVER_LOG',headers:{authorization:'NEVER_LOG'}};return {status:200,data:raw};}};
 (async()=>{let error;try{await new (Object.getPrototypeOf(async function(){}).constructor)('github','context','core',SCRIPT)(github,context,{info(value){logs.push(value);}});}catch(e){error=e;}
 assert.equal(Boolean(error),['both','api-error'].includes(kind));assert.equal(calls.length,kind==='both'?0:1);
 assert.ok(!JSON.stringify(logs).includes('NEVER_LOG'));assert.ok(!String(error).includes('NEVER_LOG'));
 if(kind!=='both'){const result=JSON.parse(logs[0]);assert.equal(result.publication_gate_passed,false);assert.equal(result.api_status,kind==='api-error'?403:200);
-if(kind!=='api-error')assert.equal(result.expected_repository_match,kind==='valid');
-assert.ok(Object.keys(result).every(k=>['api_status','visibility','repository_object_present','repository_full_name_present','repository_id_present','expected_repository_match','linked_repository_id','publication_gate_passed'].includes(k)));}
+if(kind!=='api-error'){
+assert.equal(result.expected_repository_match,!['missing','wrong'].includes(kind));
+assert.equal(result.package_id_present,!['package-missing','package-unsafe-id'].includes(kind));
+assert.equal(result.package_id,['package-missing','package-unsafe-id'].includes(kind)?null:16339864);
+assert.equal(result.expected_package_name_match,!['package-missing','package-wrong'].includes(kind));
+assert.equal(result.package_type,['package-missing','package-wrong'].includes(kind)?'unknown':'container');
+assert.equal(result.expected_owner_match,!['package-missing','package-wrong'].includes(kind));
+}
+assert.ok(Object.keys(result).every(k=>['api_status','visibility','repository_object_present','repository_full_name_present','repository_id_present','expected_repository_match','linked_repository_id','publication_gate_passed','package_id_present','package_id','expected_package_name_match','package_type','expected_owner_match'].includes(k)));}
 if(calls.length){assert.equal(calls[0][0],'GET /orgs/{org}/packages/{package_type}/{package_name}');assert.equal(calls[0][1].org,'object-so');assert.equal(calls[0][1].package_name,'swiftregistry-io-minio');}
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''.replace('SCRIPT',json.dumps(script))
-  for case in ('valid','missing','wrong','api-error','both'):
+  for case in ('valid','missing','wrong','package-missing','package-unsafe-id','package-wrong','api-error','both'):
    with self.subTest(case=case):
     subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],check=True,timeout=10,env=dict(os.environ,CASE=case))

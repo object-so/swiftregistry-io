@@ -749,6 +749,7 @@ jobs:
             const objectPresent = repository !== null && typeof repository === 'object' && !Array.isArray(repository);
             const fullNamePresent = objectPresent && typeof repository.full_name === 'string';
             const idPresent = objectPresent && Number.isSafeInteger(repository.id) && repository.id > 0;
+            const packageIdPresent = Number.isSafeInteger(data?.id) && data.id > 0;
             core.info(JSON.stringify({
               api_status: response.status,
               visibility: ['private', 'public', 'internal'].includes(data?.visibility) ? data.visibility : 'unknown',
@@ -757,5 +758,10 @@ jobs:
               repository_id_present: idPresent,
               expected_repository_match: fullNamePresent && idPresent && repository.full_name === 'object-so/swiftregistry-io' && repository.id === 1272325479,
               linked_repository_id: idPresent ? repository.id : null,
+              package_id_present: packageIdPresent,
+              package_id: packageIdPresent ? data.id : null,
+              expected_package_name_match: data?.name === 'swiftregistry-io-minio',
+              package_type: data?.package_type === 'container' ? 'container' : 'unknown',
+              expected_owner_match: data?.owner?.login === 'object-so',
               publication_gate_passed: false
             }));
