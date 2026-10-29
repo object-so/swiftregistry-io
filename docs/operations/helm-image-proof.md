@@ -24,6 +24,16 @@ ARM64 작업의 AGENTS 허용 범위를 넓히지 않는다. 빌드는 sachiel �
 provenance 검증과 소유 BuildKit 컨테이너·state volume의 부재 확인이 필요하다. 출력에는 제한된
 메타데이터만 남기며 OCI 파일과 테스트 인증서·개인키·작업 디렉터리는 단계 종료 시 삭제한다.
 
+빌드 wrapper는 helper의 argv와 원래 종료 상태를 유지하고, helper가 `SystemExit`로 바꾼 예외의
+context도 확인한다. main source의 정적 검증 메시지·함수명/행 번호만 허용한 bounded stack을
+private600 `build.failure.json`에 기록한다. 알 수 없는 동적 예외 메시지·명령 인자·URL·파일 본문은 출력하지 않는다.
+실패·취소 시에도 outer recovery 전에 별도 진단 단계가 stderr를 최대64KiB만 읽어 크기/잘림 여부/허용된
+오류종류와 최대1MiB ledger의 boolean·고정형식 ID·회수상태 요약을 builtin job log에 남긴다.
+raw stderr·키·토큰·쿠키·인증 URL은 job log나 Actions artifact로 올리지 않는다.
+강제 종료 전에 wrapper가 원인을 기록하지 못했다면 없는 stack을 만들어내지 않고 가용한 metadata만 남긴다.
+이 진단은 빌드·회수 성공 판정을 대신하지 않는다. 정상 outer recovery는 raw 파일과 OCI/PKI를 지우며,
+checkout의 형제 경로라는 사실만으로 진단이 영구 보존된다고 주장하지 않는다.
+
 Docker 생성 요청의 결과가 불명확하면 빈 조회 결과를 회수 성공으로 판단하지 않는다.
 bounded 재조회 후에도 확인되지 않으면 작업을 실패 처리하고 state와 ledger를 보존한다.
 보존 위치는 canonical `GITHUB_WORKSPACE`의 부모 아래 `.helm-image-proof-state/`에 둔 실행별 private 디렉터리다.

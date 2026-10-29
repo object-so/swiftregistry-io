@@ -87,13 +87,107 @@ jobs:
           DOCKER_HOST: ${{ steps.owned.outputs.docker_host }}
           DOCKER_CONTEXT: ''
         shell: bash
-        run: |
+        run: &helm_image_diagnostic_wrapper |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          test "$(git rev-parse refs/remotes/origin/main)" = "$SOURCE_SHA"
-          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 DOCKER_HOST="$DOCKER_HOST" python3 -I scripts/helm-image-build.py --execute --repository "$GITHUB_WORKSPACE" --source-sha "$SOURCE_SHA" \
-            --public-ca "$OWNED_ROOT/test.crt" --output-parent "$OWNED_ROOT/outputs" \
-            >"$OWNED_ROOT/build.stdout" 2>"$OWNED_ROOT/build.stderr"
+          if [ "${IMAGE_DIAGNOSTICS_MODE:-build}" = build ]; then
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            test "$(git rev-parse refs/remotes/origin/main)" = "$SOURCE_SHA"
+          fi
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 DOCKER_HOST="${DOCKER_HOST:-}" OWNED_ROOT="$OWNED_ROOT" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" SOURCE_SHA="$SOURCE_SHA" IMAGE_DIAGNOSTICS_MODE="${IMAGE_DIAGNOSTICS_MODE:-build}" python3 -I - <<'IMAGE_DIAGNOSTICS'
+          import ast,contextlib,hashlib,json,os,re,runpy,stat,sys
+          from pathlib import Path
+          TYPES={'Rejected','ValueError','KeyError','TypeError','RuntimeError','OSError','FileNotFoundError','PermissionError','TimeoutError','CalledProcessError','TimeoutExpired','SystemExit','KeyboardInterrupt','ChildProcessError','SSLError','SSLCertVerificationError'}
+          def need(value):
+              if not value:raise RuntimeError('Image diagnostic ownership/shape refused')
+          def private(path,limit):
+              need(path==path.resolve())
+              with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW),'rb') as stream:
+                  info=os.fstat(stream.fileno());need(stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and not info.st_mode&0o077 and info.st_nlink==1 and info.st_size<=limit)
+                  raw=stream.read(limit+1);need(len(raw)<=limit);return raw
+          try:
+              workspace=Path(os.environ['GITHUB_WORKSPACE']).absolute();root=Path(os.environ['OWNED_ROOT']).absolute()
+              need(workspace==workspace.resolve() and root==root.resolve() and root.parent==workspace.parent/'.helm-image-proof-state' and root.is_dir() and root.stat().st_uid==os.getuid() and not root.stat().st_mode&0o077)
+              need(root.name.startswith('helm-image-proof-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']+'-'))
+              owner=json.loads(private(root/'owner.json',16384))
+              need(owner['repository']==os.environ['GITHUB_REPOSITORY']=='object-so/swiftregistry-io' and owner['run']==os.environ['GITHUB_RUN_ID'] and owner['attempt']==os.environ['GITHUB_RUN_ATTEMPT'] and owner['source']==os.environ['SOURCE_SHA'])
+              helper=workspace/'scripts/helm-image-build.py';need(helper==helper.resolve() and helper.is_file() and helper.stat().st_size<=1024*1024)
+              source=helper.read_text();tree=ast.parse(source)
+              messages={node.args[1].value for node in ast.walk(tree) if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='need' and len(node.args)>1 and isinstance(node.args[1],ast.Constant) and isinstance(node.args[1].value,str)}
+              messages.update(node.args[0].value for node in ast.walk(tree) if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='Rejected' and node.args and isinstance(node.args[0],ast.Constant) and isinstance(node.args[0].value,str))
+              functions={node.name for node in ast.walk(tree) if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}|{'<module>'}
+              def safe_message(value):
+                  return value if isinstance(value,str) and len(value)<=200 and (value in messages or re.fullmatch(r'Docker (?:info|inspect|image|volume|buildx|create|ps|rm) failed',value)) else None
+              def clean_failure(value):
+                  result=[]
+                  for item in value.get('exceptions',[])[:8]:
+                      frames=[{'file':'helm-image-build.py','function':f['function'],'line':f['line']} for f in item.get('frames',[])[:16] if f.get('function') in functions and type(f.get('line')) is int and 0<f['line']<100000]
+                      result.append({'type':item.get('type') if item.get('type') in TYPES else 'OtherError','message':safe_message(item.get('message')),'frames':frames})
+                  code=value.get('exit_code')
+                  return {'exceptions':result,'exit_code':code if type(code) is int and -255<=code<=255 else None}
+              mode=os.environ.get('IMAGE_DIAGNOSTICS_MODE','build');need(mode in ('build','report'))
+              if mode=='build':
+                  code=0;failure=None;saved=[os.dup(1),os.dup(2)]
+                  try:
+                      with contextlib.ExitStack() as stack:
+                          outputs=[stack.enter_context(os.fdopen(os.open(root/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),'w')) for name in ('build.stdout','build.stderr')]
+                          sys.stdout.flush();sys.stderr.flush();os.dup2(outputs[0].fileno(),1);os.dup2(outputs[1].fileno(),2)
+                          sys.argv=[str(helper),'--execute','--repository',str(workspace),'--source-sha',os.environ['SOURCE_SHA'],'--public-ca',str(root/'test.crt'),'--output-parent',str(root/'outputs')]
+                          try:runpy.run_path(str(helper),run_name='__main__')
+                          except BaseException as error:
+                              code=(0 if error.code is None else error.code if type(error.code) is int else 1) if isinstance(error,SystemExit) else 130 if isinstance(error,KeyboardInterrupt) else 1
+                              chain=[];seen=set();current=error
+                              while current is not None and id(current) not in seen and len(chain)<8:
+                                  seen.add(id(current));frames=[];trace=current.__traceback__
+                                  while trace is not None:
+                                      if trace.tb_frame.f_code.co_filename==str(helper):frames.append({'function':trace.tb_frame.f_code.co_name,'line':trace.tb_lineno})
+                                      trace=trace.tb_next
+                                  chain.append({'type':type(current).__name__,'message':str(current) if type(current).__name__=='Rejected' else None,'frames':frames[-16:]})
+                                  current=current.__cause__ or current.__context__
+                              failure=clean_failure({'exceptions':chain,'exit_code':code})
+                          finally:sys.stdout.flush();sys.stderr.flush()
+                  finally:
+                      os.dup2(saved[0],1);os.dup2(saved[1],2);os.close(saved[0]);os.close(saved[1])
+                  if failure is not None:
+                      with os.fdopen(os.open(root/'build.failure.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),'w') as output:json.dump(failure,output);output.flush();os.fsync(output.fileno())
+                  raise SystemExit(code)
+              report={'profile':'IMAGEBUILD_ONLY','diagnostics_only':True,'raw_stderr_printed':False,'ledger':[]}
+              stderr=root/'build.stderr'
+              if stderr.exists() or stderr.is_symlink():
+                  # Bound reads independently of a potentially large build stream; never print raw text.
+                  need(stderr==stderr.resolve())
+                  with os.fdopen(os.open(stderr,os.O_RDONLY|os.O_NOFOLLOW),'rb') as stream:
+                      info=os.fstat(stream.fileno());need(stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and not info.st_mode&0o077 and info.st_nlink==1)
+                      sample=stream.read(65536)
+                  report['stderr']={'bytes':info.st_size,'sample_bytes':len(sample),'helper_error_types':sorted({line.split(': ',1)[1] for line in sample.decode('utf-8',errors='replace').splitlines() if line.startswith('Image builder failed: ') and line.split(': ',1)[1] in TYPES}),'sample_truncated':info.st_size>len(sample)}
+              failure=root/'build.failure.json'
+              if failure.exists() or failure.is_symlink():report['failure']=clean_failure(json.loads(private(failure,16384)))
+              outputs=root/'outputs';need(outputs==outputs.resolve() and (not outputs.exists() or (outputs.is_dir() and outputs.stat().st_uid==os.getuid() and not outputs.stat().st_mode&0o077)))
+              names=list(outputs.iterdir()) if outputs.exists() else [];need(len(names)<=1)
+              for directory in names:
+                  need(directory.is_dir() and directory==directory.resolve() and directory.stat().st_uid==os.getuid() and not directory.stat().st_mode&0o077 and re.fullmatch(r'helm450-image-[0-9a-f]{32}',directory.name))
+                  path=directory/'ledger.json'
+                  if not path.exists():continue
+                  ledger=json.loads(private(path,1024*1024));need(directory.name=='helm450-image-'+ledger['run'] and ledger['source_sha']==os.environ['SOURCE_SHA'] and ('engine_id' not in ledger or ledger['engine_id']==owner.get('engine')));summary={}
+                  for key in ('passed','cleanup_complete','cleanup_indeterminate','outputs_retained_for_next_stage'):
+                      if type(ledger.get(key)) is bool:summary[key]=ledger[key]
+                  for key,pattern in [('run','[0-9a-f]{32}'),('source_sha','[0-9a-f]{40}'),('builder_container_id','[0-9a-f]{64}')]:
+                      if isinstance(ledger.get(key),str) and re.fullmatch(pattern,ledger[key]):summary[key]=ledger[key]
+                  if ledger.get('error_type') in TYPES:summary['error_type']=ledger['error_type']
+                  summary['cleanup_error_count']=len(ledger.get('cleanup_errors',[])) if isinstance(ledger.get('cleanup_errors',[]),list) else None
+                  summary['creation']={kind:{field:value.get(field) for field in ('attempted','confirmed') if type(value.get(field)) is bool} for kind,value in ledger.get('creation',{}).items() if kind in ('container','builder','volume') and isinstance(value,dict)}
+                  report['ledger'].append(summary)
+              print(json.dumps(report,sort_keys=True))
+          except SystemExit:raise
+          except BaseException as error:
+              print('Image diagnostics failed: '+(type(error).__name__ if type(error).__name__ in TYPES else 'OtherError'),file=sys.stderr);raise SystemExit(1)
+          IMAGE_DIAGNOSTICS
+      - name: Preserve bounded failure diagnostics before cleanup
+        if: ${{ always() && steps.owned.outputs.directory != '' }}
+        env:
+          OWNED_ROOT: ${{ steps.owned.outputs.directory }}
+          IMAGE_DIAGNOSTICS_MODE: report
+        shell: bash
+        run: *helm_image_diagnostic_wrapper
       - name: Verify image output receipts (metadata only)
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -151,4 +245,4 @@ jobs:
             try {child.execFileSync('python3',['-I','-c',cleanup,workspace],{env:{PATH:process.env.PATH,LANG:'C.UTF-8'},timeout:60000,killSignal:'SIGKILL',maxBuffer:4096,stdio:'pipe'});}
             catch {throw new Error('Owned checkout cleanup failed or exceeded its bound');}
             if(fs.readdirSync(workspace).length) throw new Error('Owned checkout contents remain');
-            core.info(JSON.stringify({profile:'IMAGEBUILD_ONLY',checkout_workspace_empty:true,external_diagnostics_preserved:true}));
+            core.info(JSON.stringify({profile:'IMAGEBUILD_ONLY',checkout_workspace_empty:true,diagnostics_root_outside_checkout:true}));
