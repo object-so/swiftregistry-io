@@ -95,6 +95,16 @@ def policy_errors(workflow):
 
 
 class CIPolicyTests(unittest.TestCase):
+    def test_publication_api_preflight_uses_x64_and_main_dispatch(self):
+        workflow = yaml.load((ROOT / ".github/workflows/minio-artifact.yml").read_text(), Loader=yaml.BaseLoader)
+        job = workflow["jobs"]["publish-preflight"]
+        self.assertEqual(job["runs-on"], POOLS[0])
+        self.assertIn("github.ref == 'refs/heads/main'", job["if"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", job["if"])
+        self.assertIn("inputs.publish", job["if"])
+        self.assertEqual(job["timeout-minutes"], "5")
+        self.assertTrue(all(step.get("uses", "").startswith("actions/github-script@") for step in job["steps"]))
+
     def test_lightweight_jobs_share_only_the_bounded_light_pool(self):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         for name in ("lint", "mcp"):

@@ -74,6 +74,23 @@ def validate_output(text, focused):
             raise RuntimeError('Both server test frameworks must execute tests')
 
 
+def run_focused_test(env, destination, root=ROOT):
+    # Swift6.1 Linux XCTest consumes Module.Class/method as its first positional argument.
+    # Keep the full swift test above; avoid a second SwiftPM workspace/discovery invocation here.
+    try:
+        build = (root / 'server/.build').resolve(strict=True)
+        binary = (build / 'debug/swiftregistryPackageTests.xctest').resolve(strict=True)
+        if (not build.is_relative_to((root / 'server').resolve()) or not binary.is_relative_to(build)
+                or not binary.is_file() or not os.access(binary, os.X_OK)):
+            raise RuntimeError('Built Linux XCTest executable is unavailable')
+    except OSError:
+        raise RuntimeError('Built Linux XCTest executable is unavailable') from None
+    selector = 'RegistryAPITests.S3SignedDownloadIntegrationTests/testSignedDownloadAndExpiryWithTLS'
+    text = test_command([str(binary), selector], env, destination, 60)
+    validate_output(text, focused=True)
+    return text
+
+
 def binary_bytes(data):
     if len(data) != CADDY_SIZE or hashlib.sha256(data).hexdigest() != CADDY_SHA256:
         raise RuntimeError('Caddy archive size or checksum mismatch')
@@ -283,9 +300,7 @@ def main():
                                     directory / 'full-tests.log', 3600)
                 validate_output(full, focused=False)
                 if required:
-                    focused = test_command(['swift', 'test', '--package-path', 'server', '--skip-build',
-                                            '--filter', METHOD], tests_env, directory / 'signed-test.log', 60)
-                    validate_output(focused, focused=True)
+                    run_focused_test(tests_env, directory / 'signed-test.log')
                     print('Current consumer signed TLS: exactly one executed test, no skip', flush=True)
                 else:
                     print('Signed consumer absent in this revision; HTTPS protocol fixture is not consumer proof', flush=True)
