@@ -179,7 +179,7 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         self.assertLess(script.index('swift package --package-path /work --force-resolved-versions resolve'), script.index('docker exec -d "$prefix-scanner"'))
         self.assertIn('test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"', script)
         self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('docker exec "$prefix-consumer" swift test'))
-        self.assertLess(script.index('docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g'),script.index('docker buildx build'))
+        self.assertLess(script.index('docker create "${labels[@]}" --cpus "$resolve_cpus" --memory 2g --memory-swap 4g'),script.index('docker buildx build'))
         self.assertLess(script.index('docker buildx rm --force "$prefix-builder"',script.index('made_image=true')),script.index('docker update --cpus 4'))
 
     def test_scan_join_rejects_failure_invalid_exit_and_missing_completion(self):
@@ -256,7 +256,7 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
         script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
         self.assertNotIn('--disable-index-store',script)
         self.assertLess(script.index('docker exec -d "$prefix-consumer"'),script.index('docker buildx build'))
-        self.assertIn('--cpus 2 --memory 2g --memory-swap 4g',script)
+        self.assertIn('--cpus "$resolve_cpus" --memory 2g --memory-swap 4g',script)
         self.assertIn('timeout --kill-after=5s 600s swift package',script)
         self.assertIn('docker update --cpus 4 --memory 6g --memory-swap 12g "$prefix-consumer"',script)
         self.assertLess(script.index('resolve_status='),script.index('docker update --cpus 4'))
@@ -264,23 +264,25 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
         self.assertLess(cleanup.index('docker rm -f "$prefix-consumer"'),cleanup.index('rm -f "$context"/*'))
         self.assertEqual(job['timeout-minutes'],'40')
 
-    def test_overlap_cpu_budget_reserves_two_without_exceeding_host(self):
+    def test_overlap_cpu_budget_balances_resolver_and_builder_within_host(self):
         import os
         job=yaml.load((ROOT/'.github/workflows/minio-artifact.yml').read_text(),Loader=yaml.BaseLoader)['jobs']['minio-artifact']
         script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
-        budget=script[script.index('cpu_count="$(nproc)"'):script.index('docker create "${labels[@]}" --cpus 2 --memory 2g --memory-swap 4g')]
-        for cores,expected in [('4',200000),('8',600000),('0',None),('invalid',None),('2',None)]:
+        budget=script[script.index('cpu_count="$(nproc)"'):script.index('docker create "${labels[@]}" --cpus "$resolve_cpus" --memory 2g --memory-swap 4g')]
+        for cores,expected in [('3',(2,100000)),('4',(2,200000)),('8',(4,400000)),('16',(4,1200000)),('0',None),('invalid',None),('2',None)]:
             with self.subTest(cores=cores):
                 stub='set -euo pipefail\nnproc() { printf %s "$CORES"; }\n'
-                result=subprocess.run(['bash','-c',stub+budget+'printf "%s\\n" "$build_cpu_quota"'],env=dict(os.environ,CORES=cores),capture_output=True)
+                result=subprocess.run(['bash','-c',stub+budget+'printf "%s %s\\n" "$resolve_cpus" "$build_cpu_quota"'],env=dict(os.environ,CORES=cores),capture_output=True)
                 if expected is None:self.assertNotEqual(result.returncode,0)
                 else:
                     self.assertEqual(result.returncode,0,result.stderr)
-                    quota=int(result.stdout)
-                    self.assertEqual(quota,expected)
-                    self.assertLessEqual(quota+200000,int(cores)*100000)
+                    resolver,quota=map(int,result.stdout.split())
+                    self.assertEqual((resolver,quota),expected)
+                    self.assertGreaterEqual(resolver,2)
+                    self.assertLessEqual(resolver,4)
+                    self.assertLessEqual(quota+resolver*100000,int(cores)*100000)
                     self.assertLessEqual(quota,int(cores)*75000)
-        self.assertIn('for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.events',script)
+        self.assertIn('for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.current; do',script)
         self.assertIn('head -c 2048 "$metric"',script)
 
     def test_dependency_resolution_preserves_the_pinned_lockfile(self):
