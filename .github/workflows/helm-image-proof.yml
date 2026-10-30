@@ -39,7 +39,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/main' && needs.metadata.result == 'success' }}
     needs: metadata
     # Actions reserves this job, not the shared Docker host; the helper preserves prior CIDs.
-    runs-on: [self-hosted, Linux, X64, pr-ci, sachiel]
+    runs-on: [self-hosted, Linux, X64, pr-ci, tabris]
     timeout-minutes: 140
     env:
       SOURCE_SHA: ${{ needs.metadata.outputs.source_sha }}
