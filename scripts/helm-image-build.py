@@ -409,7 +409,7 @@ class Stage:
         archive=self.root/'server-test.oci.tar';metadata=self.root/'build-metadata.json'
         self.proof['next_stage_outputs']=[str(archive),str(self.root/'ledger.json'),str(metadata)];self.receipt()
         self.engine_same()
-        self.docker('buildx','build','--builder',self.builder,'--platform','linux/amd64','--provenance=mode=min','--progress','plain','--metadata-file',str(metadata),'--label','org.opencontainers.image.revision='+a.source_sha,'--label',OWNER_LABEL+'='+self.run,'--output','type=oci,oci-mediatypes=true,dest='+str(archive),'-f',str(derivative),str(ctx),timeout=7200,stream=True)
+        self.docker('buildx','build','--builder',self.builder,'--platform','linux/amd64','--provenance=mode=min','--tag','swiftregistry-helm-test:'+self.run,'--progress','plain','--metadata-file',str(metadata),'--label','org.opencontainers.image.revision='+a.source_sha,'--label',OWNER_LABEL+'='+self.run,'--output','type=oci,oci-mediatypes=true,dest='+str(archive),'-f',str(derivative),str(ctx),timeout=7200,stream=True)
         self.proof['oci']=inspect_oci(archive,self.deadline,a.source_sha,self.run)
         build_metadata=json.loads(metadata.read_text());need(build_metadata.get('containerimage.digest')==self.proof['oci']['root_descriptor_digest'],'export metadata/root digest mismatch')
         self.proof['passed']=True;self.receipt()

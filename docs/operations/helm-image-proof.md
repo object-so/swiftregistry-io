@@ -53,3 +53,5 @@ Kubernetes 수용에는 별도로 실제 이미지 import와 CRI digest 확인, 
 관련 이슈나 PR #450을 완료 처리하지 않는다.
 
 Buildx의 `ls --format`이 같은 builder를 완전히 동일한 JSON으로 중복 반환하는 경우에는 모든 필드를 포함한 canonical JSON이 일치할 때만 하나로 취급한다. 같은 이름이라도 driver·node·endpoint 등 어느 필드든 다르면 모호한 상태로 거부한다. 단일 docker-container driver와 정확한 node 이름·개수 검증은 유지한다.
+
+OCI export에는 실행별 `swiftregistry-helm-test:<run>` 이름을 지정한다. 이름 없는 export에서 BuildKit이 빈 in-toto subject를 생성하는 경우를 방지하며 레지스트리 push나 Docker 로컬 이미지 load는 수행하지 않는다. statement의 subject digest와 실제 runtime manifest 일치 검증은 유지한다.
