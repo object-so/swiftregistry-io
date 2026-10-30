@@ -11,7 +11,7 @@ gh workflow run helm-image-proof.yml --ref main
 ```
 
 메타데이터 작업은 `[self-hosted, Linux, X64, pr-ci]` 자체 러너에서 GitHub API만 호출한다.
-ARM64 작업의 AGENTS 허용 범위를 넓히지 않는다. 빌드는 sachiel 자체 러너에
+ARM64 작업의 AGENTS 허용 범위를 넓히지 않는다. 빌드는 tabris 자체 러너에
 배정하며, 다른 컨테이너를 보존하고 CPU·가용 RAM·디스크 조건을 확인한 뒤 시작한다.
 조건이 부족하면 중단한다. 호스팅 러너, Actions 아티팩트·원격 캐시 또는 레지스트리 업로드를
 대체 경로로 사용하지 않는다.
@@ -55,3 +55,5 @@ Kubernetes 수용에는 별도로 실제 이미지 import와 CRI digest 확인, 
 Buildx의 `ls --format`이 같은 builder를 완전히 동일한 JSON으로 중복 반환하는 경우에는 모든 필드를 포함한 canonical JSON이 일치할 때만 하나로 취급한다. 같은 이름이라도 driver·node·endpoint 등 어느 필드든 다르면 모호한 상태로 거부한다. 단일 docker-container driver와 정확한 node 이름·개수 검증은 유지한다.
 
 OCI export에는 실행별 `swiftregistry-helm-test:<run>` 이름을 지정한다. 이름 없는 export에서 BuildKit이 빈 in-toto subject를 생성하는 경우를 방지하며 레지스트리 push나 Docker 로컬 이미지 load는 수행하지 않는다. statement의 subject digest와 실제 runtime manifest 일치 검증은 유지한다.
+
+2026-10-30 재측정에서 tabris는 8 CPU·낮은 load·가용 RAM 8GiB 이상과 고정 BuildKit 캐시를 확인했다. sachiel의 load 기준 초과 및 빌드 중 Docker 서비스 재시작 관측에 따라 이미지 검증을 재배치했다. 이는 고정 가용량 보장이 아니며 각 실행의 기존 CPU/load·RAM·디스크 사전 조건은 그대로 적용한다.
