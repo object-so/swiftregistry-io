@@ -222,7 +222,11 @@ class CIPolicyTests(unittest.TestCase):
 
     def test_metadata_host_never_executes_repository_scripts(self):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
-        steps = workflow["jobs"]["changes"]["steps"]
+        job = workflow["jobs"]["changes"]
+        self.assertEqual(job["runs-on"], POOLS[0])
+        self.assertEqual(job["timeout-minutes"], "10")
+        self.assertEqual(workflow["jobs"]["ci-success"]["runs-on"], POOLS[2])
+        steps = job["steps"]
         self.assertEqual(next(step for step in steps if step.get("id") == "checkout")["with"]["fetch-depth"], "0")
         for step in steps:
             self.assertNotIn("scripts/", step.get("run", ""))

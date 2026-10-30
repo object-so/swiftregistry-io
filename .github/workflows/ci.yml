@@ -28,7 +28,7 @@ jobs:
   # required check는 항상 만족된다.
   changes:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 10
     outputs:
       server: ${{ steps.filter.outputs.server }}
@@ -84,7 +84,7 @@ jobs:
               - 'scripts/ci-*.swift'
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        # PR 소스는 데이터로만 읽는다. 릴리스 호스트에서 PR 내 스크립트를 실행하지 않는다.
+        # PR 소스는 데이터로만 읽으며 저장소 스크립트나 의존성을 실행하지 않는다.
         run: |
           workspace="${GITHUB_WORKSPACE:?}"
           [[ "$workspace" == /* && "$workspace" != / && -d "$workspace" ]] || exit 64
