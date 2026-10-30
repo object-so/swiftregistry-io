@@ -24,7 +24,7 @@ def fixture(path,mode='valid',legacy=False):
  config=add({'rootfs':rootfs,'os':'linux','architecture':'arm64' if mode=='wrong-platform' else 'amd64','config':{'Entrypoint':['/app/swiftregistry'],'Cmd':['serve'],'User':'app','Labels':labels}},m.CONFIG)
  layer=add(layer_bytes,'application/vnd.oci.image.layer.v1.tar')
  runtime=add({'schemaVersion':2,'mediaType':m.MANIFEST,'config':config,'layers':[layer]},m.MANIFEST)
- statement=add({'_type':'https://in-toto.io/Statement/v1','subject':[{'name':'test','digest':{'sha256':runtime['digest'].split(':')[1]}}],'predicateType':'https://slsa.dev/provenance/v0.2','predicate':{}},m.INTOTO)
+ statement=add({'_type':'https://in-toto.io/Statement/v1','subject':[] if mode=='empty-subject' else [{'name':'test','digest':{'sha256':('f'*64 if mode=='wrong-subject' else runtime['digest'].split(':')[1])}}],'predicateType':'https://slsa.dev/provenance/v0.2','predicate':{}},m.INTOTO)
  ac=add({'os':'unknown','architecture':'unknown'} if legacy else {},m.CONFIG if legacy else 'application/vnd.oci.empty.v1+json')
  av={'schemaVersion':2,'mediaType':m.MANIFEST,'config':ac,'layers':[statement]}
  if not legacy:av.update(artifactType='application/vnd.docker.attestation.manifest.v1+json',subject=runtime)
@@ -67,7 +67,7 @@ class Checks(unittest.TestCase):
     self.assertEqual(result['provenance_statements'],1)
     with self.assertRaises(m.Rejected):m.inspect_oci(path,0,'a'*40,'b'*32)
  def test_tamper_wrong_platform_ambiguity_empty_images_and_data_rejected(self):
-  for mode in ['tampered','wrong-platform','ambiguous','no-images','zero-data','wrong-source','wrong-owner','missing-labels']:
+  for mode in ['tampered','wrong-platform','ambiguous','no-images','zero-data','wrong-source','wrong-owner','missing-labels','empty-subject','wrong-subject']:
    with self.subTest(mode=mode),tempfile.TemporaryDirectory() as temp:
     path=Path(temp)/'image.tar';fixture(path,mode)
     with self.assertRaises(m.Rejected):m.inspect_oci(path,time.monotonic()+10,'a'*40,'b'*32)
