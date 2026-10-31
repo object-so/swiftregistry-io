@@ -74,6 +74,25 @@ services:
     # 를 쓴다.
     # (`deploy-prod.sh pull` 은 여기 적힌 다이제스트를 그대로 받는다. 자동 상향은 일어나지 않는다.)
     image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    # MinIO와 같은 UID로 실행한다. 80/443은 이 컨테이너의 네트워크 네임스페이스 sysctl로 연다.
+    # 🔴 NET_BIND_SERVICE를 빼면 바이너리의 파일 capability가 bounding set을 넘어 exec가 EPERM으로 실패한다(실측).
+    user: "10001:10001"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "80"
+    # 전환이 끝나지 않은 볼륨으로 뜨면 인증서 갱신이 조용히 실패한다. 절차: docs/operations/pipeline-tiers.md
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        bad="$$(find /data /config \( ! -user 10001 -o ! -group 10001 \) -print -quit)" || { echo "🔴 Caddy 볼륨을 UID 10001로 읽지 못한다 — non-root 전환 필요"; exit 1; }
+        [ -z "$$bad" ] || { echo "🔴 Caddy 볼륨에 UID 10001 소유가 아닌 항목이 있다 — non-root 전환 필요"; exit 1; }
+        exec "$$@"
+      - caddy
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     ports:
       - "80:80"
       - "443:443"
@@ -120,6 +139,8 @@ services:
       HSTS_MAX_AGE: ${HSTS_MAX_AGE:-604800}
     # API readiness verifies this HTTPS artifact edge; do not wait for API/web health here.
     depends_on:
+      caddy-volume-init:
+        condition: service_completed_successfully
       minio:
         condition: service_started
     # 🔴 healthcheck 가 없으면 `up --wait` 이 caddy 를 "시작됨"까지만 보고 반환한다. 그런데
@@ -134,6 +155,29 @@ services:
       retries: 12
     logging: *default-logging
     restart: unless-stopped
+
+  # 새 볼륨은 이미지의 root 소유 /data·/config 디렉터리를 복사해 시작하므로(sachiel 실측) non-root caddy가 쓸 수 없다.
+  # 파일이 하나도 없을 때만 소유권을 준비한다. 파일이 있는 root 볼륨은 스냅샷을 거치는 전환 절차의 몫이다.
+  caddy-volume-init:
+    image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - caddydata:/data
+      - caddyconfig:/config
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        has_file="$$(find /data /config ! -type d -print -quit)"
+        [ -n "$$has_file" ] || find /data /config -exec chown 10001:10001 {} +
+    logging: *default-logging
+    restart: "no"
 
   # ── 데이터 계층 (외부 노출 없음) ─────────────────────────────────────────────
   postgres:
@@ -188,11 +232,11 @@ services:
     # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
     # 를 쓴다.
     #
-    # #417의 고정 source·패치·TLS/scan 검증을 마친 producer21922a75의 게시 digest다.
+    # producer58c3ab0b(UID/GID 10001)의 게시 digest다. 기존 root 볼륨은 전환 없이 쓰지 못한다(아래 entrypoint 검사).
     # 이 MinIO 이미지는 검증한 linux/amd64 단일 manifest이며 multi-arch index로 가정하지 않는다.
     # 이전 운영 미러는 복구 의존성이므로 삭제하지 않는다. source/license와 일회용 pull 인증은
     # docs/operations/minio-image.md를 따른다. 이미지 pin 변경은 배포·기존 데이터 변경이 아니다.
-    image: ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27
+    image: ghcr.io/object-so/swiftregistry-io-minio@sha256:105460c93ed1ad6e6f474342bf62cffd14e1f39dbb0aa0289a7db251b812c1f6
     # 🔴 루트 자격증명을 environment 가 아니라 **파일에서** 읽는다(#320). 이 이미지의 진입점 스크립트에는
     # `*_FILE` 처리가 없다(인자를 `minio` 로 넘겨 exec 할 뿐이다). 그래서 여기서 읽어 넘긴다.
     # 셸 안에서 export 한 값은 `docker inspect` 의 Config.Env 에 나타나지 않는다.
@@ -200,6 +244,9 @@ services:
       - /bin/sh
       - -euc
       - |
+        # 전환이 끝나지 않은 볼륨으로 뜨면 일부 객체만 쓰기에 실패한다. 절차: docs/operations/pipeline-tiers.md
+        bad="$$(find /data \( ! -user 10001 -o ! -group 10001 \) -print -quit)" || { echo "🔴 MinIO 볼륨을 UID 10001로 읽지 못한다 — non-root 전환 필요"; exit 1; }
+        [ -z "$$bad" ] || { echo "🔴 MinIO 볼륨에 UID 10001 소유가 아닌 항목이 있다 — non-root 전환 필요"; exit 1; }
         MINIO_ROOT_USER="$$(cat /run/secrets/minio_root_user)"
         MINIO_ROOT_PASSWORD="$$(cat /run/secrets/minio_root_password)"
         [ -n "$$MINIO_ROOT_USER" ] && [ -n "$$MINIO_ROOT_PASSWORD" ] || { echo "MinIO 루트 자격증명 파일이 비어 있다"; exit 1; }

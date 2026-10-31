@@ -88,6 +88,8 @@ if args[:2] == ['container', 'inspect']:
        'Config':{'Labels':{'com.docker.compose.project':'swiftregistry-prod','com.docker.compose.service':service}},
        'State':{'Running':service not in ['migrate','minio-init'], 'Status':'exited' if service in ['migrate','minio-init'] else 'running','ExitCode':0},
        'Mounts':mounts}]))
+if args[:2] == ['image','inspect'] and args[-1] == 'h1:fixture':
+    result(code=1 if state.get('h1_missing') else 0)
 if args[:2] == ['image','inspect']:
     if state.get('baseline_missing_image'): result(code=1)
     result(json.dumps([{'Id':args[-1]}]))
@@ -107,14 +109,17 @@ if args[:1] == ["rm"]:
     result()
 if args[:1] != ["compose"]: result(code=91)
 if "config" in args:
+    if '--services' in args: result(state.get('compose_services', ''))
     if 'json' in args:
         targets = {'postgres': [('/var/lib/postgresql/data','pgdata')], 'redis': [('/data','redisdata')],
                    'minio':[('/data','miniodata')], 'caddy':[('/data','caddydata'),('/config','caddyconfig')]}
         volumes = {role:{'name':'swiftregistry-prod_'+role} for pairs in targets.values() for _,role in pairs}
+        minio_image = 'h1:fixture'
         if state.get('target_volume_changed'): volumes['pgdata']['name']='foreign-pgdata'
         config = {'name':'swiftregistry-prod','volumes':volumes,
           'services':{service:{'volumes':[{'type':'volume','source':role,'target':destination} for destination,role in pairs]}
                       for service,pairs in targets.items()}}
+        config['services']['minio']['image'] = minio_image
         if state.get('target_subpath'): config['services']['postgres']['volumes'][0]['volume']={'subpath':'alternate'}
         if state.get('target_shadow'): config['services']['postgres']['volumes'].append({'type':'tmpfs','target':state['target_shadow']})
         result(json.dumps(config))
@@ -138,9 +143,24 @@ if "up" in args:
     elif state.get("replace_on_rollback_up"): state["lock_id"] = "replacement-lock-id"
     state["up_secret_files"] = sorted(v for k,v in os.environ.items() if k.startswith("SECRET_FILE_"))
     result(code=state.get("up_exit", 0) if state["head"] == state["target"] else 0)
+if "build" in args: result(code=state.get("build_exit", 0))
 if "validate" in args: result(code=state.get("validate_exit", 0))
-if "exec" in args or "caddy" in args: result()
+if "exec" in args or "caddy" in args or "caddy-volume-init" in args: result()
 result(code=92)
+'''
+
+
+TRANSITION_STUB = r'''import json, pathlib, sys
+state_file = pathlib.Path(__file__).resolve().parents[2] / 'state.json'
+state = json.loads(state_file.read_text())
+operation = sys.argv[1]
+state['calls'].append(['nonroot', sys.argv[1:]])
+if operation == 'commit': state['commit_saw_record'] = (state_file.parent / 'env/secrets/.deployment').read_text().startswith(state['target'])
+assert '--execute' in sys.argv and '--lock' in sys.argv and '--engine' in sys.argv
+state_file.write_text(json.dumps(state))
+code = state.get('nonroot_' + operation + '_exit', 0)
+if code == 3: (pathlib.Path(sys.argv[sys.argv.index('--secrets-dir') + 1]) / '.nonroot-converted-unrestored').write_text('run\n')
+sys.exit(code)
 '''
 
 
@@ -159,6 +179,9 @@ class DeployTransactionTests(unittest.TestCase):
             shutil.copy2(source, scripts / "deploy-prod.sh")
             for folder in (scripts, checkout_scripts):
                 shutil.copy2(source.with_name('deploy-runtime-baseline.py'), folder / 'deploy-runtime-baseline.py')
+            helper = scripts / 'deploy-nonroot-transition.py'
+            helper.write_text(TRANSITION_STUB)
+            helper.chmod(0o755)
             (workspace / "docker-compose.prod.yml").write_text("services: {}\n")
             binary = root / "bin"
             binary.mkdir()
@@ -218,6 +241,121 @@ class DeployTransactionTests(unittest.TestCase):
                  "DEPLOY_REPO_ROOT": str(workspace),
                  "DOCKER_HOST": "unix:///fixture/docker.sock"},
         )
+
+    def order(self, state):
+        names = []
+        for tool, args in state['calls']:
+            if tool == 'nonroot': names.append(args[0])
+            elif tool == 'docker' and 'compose' in args and 'up' in args: names.append('up')
+            elif tool == 'docker' and 'compose' in args and 'build' in args: names.append('build')
+            elif tool == 'docker' and 'compose' in args and 'caddy-volume-init' in args and 'run' in args: names.append('init')
+            elif tool == 'docker' and 'compose' in args and 'validate' in args:
+                names.append('validate-root' if '0:0' in args else 'validate')
+        return names
+
+    def transition_env(self, fixture):
+        snapshots = fixture[0] / 'snapshots'
+        snapshots.mkdir(mode=0o700)
+        return dict(NONROOT_TRANSITION_SNAPSHOT_DIR=str(snapshots))
+
+    def run_transition(self, fixture):
+        root, workspace, scripts, binary, env_file, *_ = fixture
+        return subprocess.run(
+            ['bash', str(scripts / 'deploy-prod.sh'), 'deploy', 'v0.13.0'], cwd=workspace, text=True, capture_output=True,
+            env={'PATH': str(binary) + ':' + os.environ['PATH'], 'HOME': str(root), 'PROD_ENV_FILE': str(env_file),
+                 'DEPLOY_REPO_ROOT': str(workspace), 'DOCKER_HOST': 'unix:///fixture/docker.sock', **self.transition_env(fixture)})
+
+    def test_deploy_without_flag_never_touches_transition(self):
+        with self.fixture() as fixture:
+            self.assertEqual(self.run_deploy(fixture).returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate', 'up'])
+
+    def test_transition_runs_inside_lock_before_stack_and_validate_avoids_guard(self):
+        with self.fixture() as fixture:
+            result = self.run_transition(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(self.order(state), ['validate-root', 'build', 'transition', 'up', 'commit'])
+            self.assertTrue(state['commit_saw_record'])
+            args = next(a for t, a in state['calls'] if t == 'nonroot')
+            self.assertEqual(args[args.index('--lock') + 1], 'f' * 64)
+
+    def test_build_failure_before_transition_leaves_stack_alone(self):
+        with self.fixture(build_exit=1) as fixture:
+            self.assertNotEqual(self.run_transition(fixture).returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'build'])
+
+    def test_missing_minio_image_stops_before_build_and_transition(self):
+        with self.fixture(h1_missing=True) as fixture:
+            result = self.run_transition(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root'])
+
+    def test_refused_restore_leaves_marker_and_next_failure_does_not_roll_back(self):
+        with self.fixture(up_exit=1, nonroot_restore_exit=3) as fixture:
+            self.run_transition(fixture)
+            marker = fixture[5] / '.nonroot-converted-unrestored'
+            self.assertTrue(marker.exists())
+            for path in fixture[5].glob('.rollback-baseline-*'): path.unlink()
+            state = json.loads(fixture[6].read_text()); state['calls'] = []; state['head'] = 'c' * 40
+            fixture[6].write_text(json.dumps(state))
+            (fixture[1] / 'docker-compose.prod.yml').write_text('# non-root 전환 필요\nservices: {}\n')
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(self.order(state), ['validate', 'up'])
+            self.assertIn('전진 복구', result.stderr)
+            self.assertNotEqual(state['head'], 'b' * 40)
+            self.assertTrue(marker.exists())
+
+    def test_marker_refuses_compose_without_non_root_guard(self):
+        with self.fixture() as fixture:
+            (fixture[5] / '.nonroot-converted-unrestored').write_text('x\n')
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), [])
+
+    def test_successful_deploy_clears_marker(self):
+        with self.fixture() as fixture:
+            marker = fixture[5] / '.nonroot-converted-unrestored'
+            marker.write_text('x\n')
+            (fixture[1] / 'docker-compose.prod.yml').write_text('# non-root 전환 필요\nservices: {}\n')
+            result = self.run_deploy(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(marker.exists())
+
+    def test_fresh_caddy_volume_is_prepared_before_validate(self):
+        with self.fixture(compose_services='caddy\ncaddy-volume-init\n') as fixture:
+            self.assertEqual(self.run_deploy(fixture).returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['init', 'validate', 'up'])
+
+    def test_failed_up_restores_snapshot_before_old_stack_starts(self):
+        with self.fixture(up_exit=1) as fixture:
+            self.assertNotEqual(self.run_transition(fixture).returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'build', 'transition', 'up', 'restore', 'up'])
+
+    def test_failed_transition_restores_and_recovers_old_stack(self):
+        with self.fixture(nonroot_transition_exit=1) as fixture:
+            result = self.run_transition(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'build', 'transition', 'restore', 'up'])
+
+    def test_refused_restore_withholds_old_root_stack_and_keeps_ledger(self):
+        with self.fixture(up_exit=1, nonroot_restore_exit=3) as fixture:
+            result = self.run_transition(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'build', 'transition', 'up', 'restore'])
+            self.assertIn('수동 복구', result.stderr)
+            self.assertTrue(list(fixture[5].glob('.rollback-baseline-*')))
+
+    def test_transition_flag_is_rejected_outside_deploy(self):
+        with self.fixture() as fixture:
+            root, workspace, scripts, binary, env_file, *_ = fixture
+            result = subprocess.run(['bash', str(scripts / 'deploy-prod.sh'), 'up'], cwd=workspace, text=True, capture_output=True,
+                env={'PATH': str(binary) + ':' + os.environ['PATH'], 'HOME': str(root), 'PROD_ENV_FILE': str(env_file),
+                     'DOCKER_HOST': 'unix:///fixture/docker.sock', **self.transition_env(fixture)})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse([c for c in json.loads(fixture[6].read_text())['calls'] if c[0] == 'docker' and 'up' in c[1]])
 
     def test_rollback_uses_captured_original_ids_without_build_or_pull(self):
         with self.fixture(up_exit=1) as fixture:

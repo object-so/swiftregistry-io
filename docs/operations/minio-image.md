@@ -79,9 +79,10 @@ producer의 Go build context에는 고정 recipe·patch·회귀 파일만 복사
 기존 producer 경로의 성공·실패·취소 회수가 SDK도 제거합니다. 전역 PATH·호스트 Python·공용 SDK는 변경하지 않습니다.
 이 검증은 실제 패키지 게시 권한·private visibility·digest 증거를 대신하지 않습니다.
 
-## non-root producer 후보
+## non-root producer
 
-현재 소비자 digest7142는 이 후보를 채택하지 않았으며 non-root 완료로 세지 않는다.
+운영 Compose는 UID/GID 10001 digest `105460c9…c1f6`(producer `58c3ab0b…`)을 사용한다. CI와 개발 Compose는 아직 digest7142다.
+기존 root 볼륨의 운영 전환은 `pipeline-tiers.md`의 «MinIO·Caddy non-root 전환»을 따르며, pin 변경만으로 전환 완료로 세지 않는다.
 새 recipe는 UID/GID10001의 계정과 home을 만들고 `/data`를 해당 계정 소유·0700으로 준비한다.
 Go 원본·패치·의존성·컴파일 조건은 유지한다. producer SHA와 recipe checksum은 후보 commit을
 확정한 뒤 함께 고정하며 기존 published tag를 덮어쓰지 않는다.
@@ -92,15 +93,14 @@ private key는10001 소유·0600을 유지하고 public CA만0644로 둔다. 이
 실제 PID1의 real/effective/saved/filesystem UID가 모두10001인지 확인하고 기존 signed TLS·SCA를 실행한다.
 기본 기동의 readiness 대기는30초 상한이며 실제 회귀 요청을 재시도하거나 job 상한을 늘리지 않는다.
 
-기존 root 소유 운영 볼륨의 권한은 이 producer 작업에서 자동 변경하지 않는다. 새 digest 채택 전에는
-볼륨의 실제 소유·대상·백업을 확인하고 writer quiescence와 MinIO 중지를 거친 별도 전환이 필요하다.
+기존 root 소유 운영 볼륨의 권한은 이 producer 작업에서 자동 변경하지 않는다.
 소유 전환 뒤 객체 수·체크섬·참조와 새 UID의 읽기/쓰기, smoke 및 이전 이미지 rollback을 검증한다.
-운영 데이터·TLS 키·백업은 임시 리소스가 아니며 검증 전에는 소비자 pin이나 배포 완료를 선언하지 않는다.
+운영 데이터·TLS 키·백업은 임시 리소스가 아니며 검증 전에는 배포 완료를 선언하지 않는다.
 
 ## 소비자 pull 인증
 
-서버 이미지는 `ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27`이다.
-CI와 개발·운영 Compose가 같은 digest를 사용한다. 개발용 mc도 운영과 같은 기존 미러 digest를 사용한다.
+CI와 개발 Compose의 서버 이미지는 `ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27`이다.
+운영 Compose는 위 non-root digest를 사용한다. 개발용 mc도 운영과 같은 기존 미러 digest를 사용한다.
 두 이미지는 linux/amd64이며 ARM 개발 호스트는 amd64 실행 지원이 필요하다. 기존 운영 미러는 삭제하지 않는다.
 
 CI server job의 `packages: read`와 서비스 `credentials`를 유지한다. 새 이미지도 이 저장소에 연결된 private 패키지다.

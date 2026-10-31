@@ -27,6 +27,7 @@ class DeployControllerInstallTests(unittest.TestCase):
             (scripts / "deploy-prod.sh").write_text(
                 '#!/usr/bin/env bash\nprintf "%s\\n" "$DEPLOY_REPO_ROOT"\n')
             (scripts / 'deploy-runtime-baseline.py').write_text('# fixture immutable baseline helper\n')
+            (scripts / 'deploy-nonroot-transition.py').write_text('# fixture transition helper\n')
             (scripts / "smoke-prod.sh").write_text('#!/usr/bin/env bash\nexit 0\n')
 
             def git(*args):
@@ -47,7 +48,7 @@ class DeployControllerInstallTests(unittest.TestCase):
             self.assertEqual((destination / "source-commit").read_text(), commit + "\n")
             self.assertEqual((destination / "scripts/deploy-prod.sh").read_bytes(),
                              (repository / "scripts/deploy-prod.sh").read_bytes())
-            for name in ["deploy-prod.sh", "smoke-prod.sh", "deploy-runtime-baseline.py"]:
+            for name in ["deploy-prod.sh", "smoke-prod.sh", "deploy-runtime-baseline.py", "deploy-nonroot-transition.py"]:
                 (repository / "scripts" / name).unlink()
             for _ in range(2):
                 result = subprocess.run([str(destination / "deploy"), "config"],
@@ -56,6 +57,7 @@ class DeployControllerInstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), str(repository))
             self.assertEqual((destination / 'scripts/deploy-runtime-baseline.py').read_text(), '# fixture immutable baseline helper\n')
+            self.assertEqual((destination / 'scripts/deploy-nonroot-transition.py').read_text(), '# fixture transition helper\n')
             self.assertEqual(destination.stat().st_mode & 0o777, 0o700)
             self.assertEqual((destination / "source-commit").stat().st_mode & 0o777, 0o600)
 
