@@ -374,6 +374,7 @@ class Transition:
         self.stop_writers()
         counts = {}
         for role in ROLES:
+            self.check_lock()
             tar_path = run_dir / (role + '.tar')
             record = json.loads((run_dir / (role + '.manifest.json')).read_text())
             need(file_sha256(tar_path) == record['tar_sha256'], 'snapshot archive hash mismatch')
@@ -384,7 +385,7 @@ class Transition:
                 if now is None or (now['type'] == then['type'] and 'sha256' in then and now['size'] < then['size']
                                    and snapshot_prefix_sha256(tar_path, name, now['size']) == now['sha256']):
                     wanted.add(name)
-            name, command = self.docker.helper_args(role, 'tar -xf - --numeric-owner -C /v', image, '0:0',
+            name, command = self.docker.helper_args(role, 'umask 0 && tar -xf - --numeric-owner -C /v', image, '0:0',
                                                     ('CHOWN', 'DAC_OVERRIDE', 'FOWNER'), False, True)
             process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
@@ -404,7 +405,10 @@ class Transition:
             after = self.docker.manifest(role, image)
             need(all(name in after for name in record['entries']) and all(e['uid'] == TARGET == e['gid'] for e in after.values()),
                  'merged volume is incomplete')
+            need(all(after[name] == dict(record['entries'][name], uid=TARGET, gid=TARGET) for name in wanted),
+                 'a merged entry differs from the snapshot')
             counts[role] = len(wanted)
+        self.check_lock()
         (run_dir / RESTORING).unlink()
         return {'mode': 'execute', 'operation': 'merge', 'snapshot': str(run_dir), 'restored_entries': counts}
 

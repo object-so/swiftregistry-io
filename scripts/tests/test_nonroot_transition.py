@@ -104,12 +104,14 @@ if script.startswith('find /v -mindepth 1 -exec chown'):
     done()
 if script.startswith('touch'):
     done(code=1 if state.get('write_probe_fail') == role else 0)
-if script.startswith('tar -xf -'):
+if script.startswith('umask 0 && tar -xf -'):
+    if state.get('merge_lose_lock') == role: state['lock_id'] = 'd' * 64
     with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode='r:') as tar:
         for info in tar:
             kind = 'dir' if info.isdir() else 'link' if info.issym() else 'file'
             data = info.linkname if info.issym() else tar.extractfile(info).read().decode() if info.isreg() else ''
             volume[info.name] = {'type': kind, 'uid': info.uid, 'gid': info.gid, 'mode': info.mode, 'data': data}
+            if state.get('merge_corrupt') == info.name: volume[info.name]['mode'] = 0o600 if info.mode != 0o600 else 0o644
     done()
 if script.startswith('find /v -mindepth 1 -delete'):
     if state.get('restore_fail') == role or '-i' not in args: done(code=1)
@@ -387,6 +389,32 @@ class TransitionTests(unittest.TestCase):
         self.assertFalse((fx.parent / LOCK / 'restoring').exists())
         self.assertEqual(fx.run('commit', '--execute').returncode, 0)
 
+    def test_merge_keeps_marker_when_restored_entry_differs(self):
+        fx = self.interrupted()
+        fx.edit(merge_corrupt='./bucket/xl.meta')
+        self.assertNotEqual(fx.run('merge', '--execute').returncode, 0)
+        self.assertTrue((fx.parent / LOCK / 'restoring').exists())
+
+    def test_merge_checks_lock_for_each_volume_and_before_clearing_marker(self):
+        for role, touched in (('miniodata', False), ('caddyconfig', True)):
+            with self.subTest(role):
+                fx = self.interrupted()
+                fx.edit(merge_lose_lock=role)
+                self.assertNotEqual(fx.run('merge', '--execute').returncode, 0)
+                self.assertTrue((fx.parent / LOCK / 'restoring').exists())
+                self.assertEqual(any(c[0] == 'run' and c[-1].startswith('umask 0 && tar') and 'swiftregistry-prod_caddydata:/v' in c for c in fx.state['calls']), touched)
+
+    def test_merge_with_nothing_missing_only_aligns_owner_and_clears_marker(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        (fx.parent / LOCK / 'restoring').write_text('')
+        self.put(fx, './bucket/new.meta', 'later')
+        result = fx.run('merge', '--execute')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['restored_entries'], {r: 0 for r in ROLES})
+        self.assertEqual(fx.state['volumes']['miniodata']['./bucket/new.meta']['uid'], 10001)
+        self.assertFalse((fx.parent / LOCK / 'restoring').exists())
+
     def test_merge_needs_a_pending_restore(self):
         fx = self.fixture()
         fx.run('transition', '--execute')
@@ -561,7 +589,7 @@ class DeployBundleTests(unittest.TestCase):
         text = (ROOT / 'docs/operations/pipeline-tiers.md').read_text()
         self.assertIn('NONROOT_TRANSITION_SNAPSHOT_DIR', text)
         self.assertTrue(re.search(r'업무 쓰기', text))
-        for phrase in ('전진 복구 절차', '.nonroot-converted-unrestored', '.rollback-baseline-<lock ID>', 'commit --execute', '--secrets-dir', 'merge --execute', '<controller>/scripts/deploy-nonroot-transition.py restore'):
+        for phrase in ('전진 복구 절차', '.nonroot-converted-unrestored', '.rollback-baseline-<lock ID>', 'commit --execute', '--secrets-dir', 'merge --execute', '혼합 상태', 'PostgreSQL', 'missing=0', '<controller>/scripts/deploy-nonroot-transition.py restore'):
             self.assertIn(phrase, text)
 
 
