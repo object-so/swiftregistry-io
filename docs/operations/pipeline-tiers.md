@@ -181,8 +181,8 @@ H1을 쓰기 중단 구간 안에서 받지 않도록 0단계를 건너뛰지 �
 **실패 시 복원:** 전환이나 그 뒤 단계가 실패하면 이전 스택을 기동하기 전에 스택을 다시 멈추고 스냅샷을 복원해 manifest 일치를 확인합니다.
 옛 root 이미지가 전환된 볼륨에 root 소유 파일을 만드는 혼합 상태를 막기 위한 순서입니다.
 수정 시각은 manifest 대상이 아니며 복원 시 초 단위로만 보존합니다. xattr·ACL은 tar에 담지 않습니다.
-복원은 첫 삭제 전에 `restoring` 표지를 기록하며, 표지가 있으면 업무 쓰기 비교 없이 복원을 이어 갑니다. 프로세스가 강제 종료되어 복원하지 못했다면 잠금을 확인한 뒤
-`python3 -I scripts/deploy-nonroot-transition.py restore --execute --snapshot-dir "$snapshots" --run-id <lock ID>`로 복원합니다.
+복원은 첫 삭제 직전에 `restoring` 표지를 기록합니다. 표지가 있으면 스택을 멈춘 뒤 비교해, 현재 객체 파일이 스냅샷의 부분집합이고 다른 파일이 많아야 1개이며 그 파일이 스냅샷 내용의 앞부분일 때만 이어 갑니다. 나머지는 표지 뒤에 들어온 쓰기로 보고 거부합니다(종료 코드 3). 프로세스가 강제 종료되어 복원하지 못했다면 잠금을 확인한 뒤
+`python3 -I scripts/deploy-nonroot-transition.py restore --execute --snapshot-dir "$snapshots" --secrets-dir <SECRETS_DIR> --run-id <lock ID>`로 복원합니다.
 
 **전환 후 업무 쓰기 처리 기준:**
 
@@ -194,7 +194,7 @@ H1을 쓰기 중단 구간 안에서 받지 않도록 0단계를 건너뛰지 �
 
 ### 전진 복구 절차
 
-복원이 종료 코드 3으로 거부되면 `secrets/.nonroot-converted-unrestored` 표지가 남습니다. 표지가 있는 동안 소유권 검사가 없는 H1 이전 compose의 기동과 이전 커밋으로의 자동 롤백을 거부합니다.
+복원이 종료 코드 3으로 거부되면 helper가 수동 실행 때도 `--secrets-dir`의 `.nonroot-converted-unrestored` 표지를 남깁니다. 표지가 있는 동안 소유권 검사가 없는 H1 이전 compose의 기동과 이전 커밋으로의 자동 롤백을 거부합니다.
 `secrets/.deployment`는 여전히 H1 이전 커밋을 가리키고 checkout도 그 커밋으로 돌아가 있으며, 원장 `.rollback-baseline-<lock ID>.*`가 남아 다음 `deploy`를 막습니다.
 
 거부 메시지가 `stack still serving`이면 첫 번째 비교에서 멈춘 것이므로 스택은 그대로 서비스합니다. `stack stopped`이면 쓰기 중단 뒤의 두 번째 비교에서 멈춘 것이므로 caddy·web·api·worker·minio가 중지된 상태입니다.
@@ -203,6 +203,7 @@ H1을 쓰기 중단 구간 안에서 받지 않도록 0단계를 건너뛰지 �
 2. 환경 변수 없이 `"$controller_dir/deploy" up`으로 전체 스택을 기동하고 스모크를 확인합니다. 중지된 스택도 이 단계에서 H1으로 재기동됩니다.
 3. 해당 잠금이 종료됐는지 확인하고 그 lock ID의 `.rollback-baseline-<lock ID>.*` 파일만 지웁니다.
 4. main CI를 통과한 그 커밋을 환경 변수 없이 정규 `deploy`합니다. 성공하면 checkpoint가 확정되고 표지가 지워집니다. 이 배포가 실패해도 표지가 있어 롤백하지 않으므로 1단계부터 다시 합니다.
+5. 원래 스냅샷을 다시 복원하지 못하도록 `python3 -I <controller>/scripts/deploy-nonroot-transition.py commit --execute --snapshot-dir "$snapshots" --run-id <원래 lock ID>`를 실행합니다.
 
 스냅샷에는 TLS 개인키와 MinIO IAM이 들어 있습니다. 자동 삭제하지 않으며, 배포를 수용한 뒤 운영자가 해당 lock ID 디렉터리만 지웁니다. 필요 공간은 세 볼륨 합의 110%와 1GiB 여유입니다.
 MinIO·Caddy는 시작할 때마다 볼륨 전체의 소유권을 순회하므로 객체 수에 비례해 기동이 늦어집니다. 전환 뒤의 배포가 실패하면 baseline은 H1 이미지로 복구하며, root 이미지로 되돌아가지 않습니다.

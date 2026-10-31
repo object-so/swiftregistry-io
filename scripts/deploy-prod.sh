@@ -359,22 +359,17 @@ _runtime_recovered=false
 _runtime_capture_attempted=false
 _nonroot_dir="${NONROOT_TRANSITION_SNAPSHOT_DIR:-}"
 _nonroot_started=false
-# 업무 쓰기로 복원을 거부한 뒤의 표지. 전환된 볼륨 위에 H1 이전 root 스택을 올리지 못하게 한다.
+# 업무 쓰기로 복원을 거부할 때 helper가 남기는 표지. 전환된 볼륨 위에 H1 이전 root 스택을 올리지 못하게 한다.
 _nonroot_marker="$SECRETS_DIR/.nonroot-converted-unrestored"
 run_nonroot() {
 	env -i "${docker_endpoint_env[@]}" DOCKER_BIN="$DOCKER_BIN" PATH="$PATH" HOME="$_home" \
 		python3 -I "$CONTROLLER_SCRIPTS/deploy-nonroot-transition.py" "$1" --execute --snapshot-dir "$_nonroot_dir" \
-		--lock "$DEPLOY_LOCK_ID" --engine "$guard_id"
+		--lock "$DEPLOY_LOCK_ID" --engine "$guard_id" --secrets-dir "$SECRETS_DIR"
 }
 # 옛 root 스택이 전환된 볼륨에 root 소유 파일을 만들지 않도록 기동보다 먼저 복원한다.
 nonroot_restore_if_started() {
 	"$_nonroot_started" || return 0
-	_nonroot_rc=0
-	run_nonroot restore || _nonroot_rc=$?
-	if [ "$_nonroot_rc" = 3 ]; then
-		printf '%s\n' "$DEPLOY_LOCK_ID" > "$_nonroot_marker" || printf '%s\n' 'ERROR: 전환 미복원 표지를 쓸 수 없다' >&2
-	fi
-	return "$_nonroot_rc"
+	run_nonroot restore
 }
 
 run_runtime_baseline() {

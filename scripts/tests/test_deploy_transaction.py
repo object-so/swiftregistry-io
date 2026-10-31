@@ -158,7 +158,9 @@ state['calls'].append(['nonroot', sys.argv[1:]])
 if operation == 'commit': state['commit_saw_record'] = (state_file.parent / 'env/secrets/.deployment').read_text().startswith(state['target'])
 assert '--execute' in sys.argv and '--lock' in sys.argv and '--engine' in sys.argv
 state_file.write_text(json.dumps(state))
-sys.exit(state.get('nonroot_' + operation + '_exit', 0))
+code = state.get('nonroot_' + operation + '_exit', 0)
+if code == 3: (pathlib.Path(sys.argv[sys.argv.index('--secrets-dir') + 1]) / '.nonroot-converted-unrestored').write_text('run\n')
+sys.exit(code)
 '''
 
 

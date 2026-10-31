@@ -107,7 +107,7 @@ if script.startswith('touch'):
 if script.startswith('find /v -mindepth 1 -delete'):
     if state.get('restore_fail') == role or '-i' not in args: done(code=1)
     if state.get('restore_abort') == role:
-        volume.clear(); state['restore_abort'] = None; done(code=1)
+        root_entry = volume['.']; volume.clear(); volume['.'] = root_entry; state['restore_abort'] = None; done(code=1)
     volume.clear()
     with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode='r:') as tar:
         for info in tar:
@@ -135,6 +135,8 @@ class Fixture:
         self.root = Path(directory).resolve()
         self.parent = self.root / 'snapshots'
         self.parent.mkdir(mode=0o700)
+        self.secrets = self.root / 'secrets'
+        self.secrets.mkdir(mode=0o700)
         self.state_path = self.root / 'state.json'
         self.docker = self.root / 'docker'
         self.docker.write_text(FAKE.replace('#!PY', '#!' + sys.executable))
@@ -153,7 +155,8 @@ class Fixture:
         self.state_path.write_text(json.dumps(state))
 
     def run(self, *args, lock=LOCK):
-        command = [sys.executable, '-I', str(SCRIPT), *args, '--snapshot-dir', str(self.parent), '--engine', 'fixture-engine']
+        command = [sys.executable, '-I', str(SCRIPT), *args, '--snapshot-dir', str(self.parent), '--engine', 'fixture-engine',
+                   '--secrets-dir', str(self.secrets)]
         if lock: command += ['--lock', lock]
         return subprocess.run(command, text=True, capture_output=True,
                               env={'PATH': os.environ['PATH'], 'DOCKER_BIN': str(self.docker), 'FAKE_STATE': str(self.state_path),
@@ -312,12 +315,80 @@ class TransitionTests(unittest.TestCase):
         fx.run('transition', '--execute')
         fx.edit(restore_abort='miniodata')
         self.assertEqual(fx.run('restore', '--execute').returncode, 1)
-        self.assertEqual(fx.state['volumes']['miniodata'], {})
+        self.assertEqual(list(fx.state['volumes']['miniodata']), ['.'])
         self.assertTrue((fx.parent / LOCK / 'restoring').exists())
         result = fx.run('restore', '--execute')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(fx.state['volumes'], seed())
         self.assertFalse((fx.parent / LOCK / 'restoring').exists())
+
+    def interrupted(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        fx.edit(restore_abort='miniodata')
+        fx.run('restore', '--execute')
+        return fx
+
+    def put(self, fx, name, data):
+        state = fx.state
+        state['volumes']['miniodata'][name] = {'type': 'file', 'uid': 0, 'gid': 0, 'mode': 0o644, 'data': data}
+        fx.state_path.write_text(json.dumps(state))
+
+    def test_stale_restoring_marker_with_new_object_refuses(self):
+        fx = self.interrupted()
+        self.put(fx, './bucket/new.meta', 'after marker')
+        expected = fx.state['volumes']
+        result = fx.run('restore', '--execute')
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(fx.state['volumes'], expected)
+        self.assertTrue((fx.secrets / '.nonroot-converted-unrestored').exists())
+
+    def test_resume_accepts_truncated_prefix_but_refuses_overwrite(self):
+        fx = self.interrupted()
+        self.put(fx, './bucket/xl.meta', 'obj')   # strict prefix of 'object': interrupted extraction
+        self.assertEqual(fx.run('restore', '--execute').returncode, 0)
+        self.assertEqual(fx.state['volumes'], seed())
+        fx = self.interrupted()
+        self.put(fx, './bucket/xl.meta', 'overwritten-by-writer')
+        self.assertEqual(fx.run('restore', '--execute').returncode, 3)
+
+    def test_resume_refuses_more_than_one_differing_file(self):
+        fx = self.interrupted()
+        self.put(fx, './bucket/xl.meta', 'obj')
+        state = fx.state
+        state['volumes']['miniodata']['./other'] = {'type': 'file', 'uid': 0, 'gid': 0, 'mode': 0o644, 'data': ''}
+        fx.state_path.write_text(json.dumps(state))
+        self.assertEqual(fx.run('restore', '--execute').returncode, 3)
+
+    def test_marker_is_written_only_right_before_deletion(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        state = fx.state
+        state['volumes']['miniodata']['./bucket/new.meta'] = {'type': 'file', 'uid': 0, 'gid': 0, 'mode': 0o644, 'data': 'n'}
+        fx.state_path.write_text(json.dumps(state))
+        self.assertEqual(fx.run('restore', '--execute').returncode, 3)
+        self.assertFalse((fx.parent / LOCK / 'restoring').exists())
+
+    def test_manual_refusal_records_marker_and_restore_requires_secrets_dir(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        fx.edit(lock_id=None)
+        self.put(fx, './bucket/new.meta', 'n')
+        result = fx.run('restore', '--execute', '--run-id', LOCK, lock=None)
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual((fx.secrets / '.nonroot-converted-unrestored').read_text().strip(), LOCK)
+        command = [sys.executable, '-I', str(SCRIPT), 'restore', '--execute', '--snapshot-dir', str(fx.parent), '--run-id', LOCK]
+        missing = subprocess.run(command, text=True, capture_output=True, env={'PATH': os.environ['PATH'], 'DOCKER_BIN': str(fx.docker),
+                                 'FAKE_STATE': str(fx.state_path), 'DOCKER_HOST': 'unix:///fixture/docker.sock'})
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn('secrets-dir', missing.stderr)
+
+    def test_standalone_commit_marks_original_run(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        fx.edit(lock_id=None)
+        self.assertEqual(fx.run('commit', '--execute', '--run-id', LOCK, lock=None).returncode, 0)
+        self.assertTrue((fx.parent / LOCK / 'committed').exists())
 
     def test_refusal_says_whether_stack_is_serving_or_stopped(self):
         fx = self.fixture()
@@ -394,7 +465,9 @@ class ComposeContractTests(unittest.TestCase):
         self.assertEqual(service['network_mode'], 'none')
         self.assertEqual(self.model['services']['caddy']['depends_on']['caddy-volume-init']['condition'], 'service_completed_successfully')
         script = service['entrypoint'][2]
-        self.assertLess(script.index('! -type d'), script.index('chown'))
+        self.assertIn('find /data /config ! -type d', script)
+        self.assertIn('find /data /config -exec chown', script)
+        self.assertNotIn('for dir', script)
 
     def test_caddy_runs_non_root_with_port_binding_and_guard(self):
         service = self.model['services']['caddy']
@@ -417,7 +490,7 @@ class DeployBundleTests(unittest.TestCase):
         text = (ROOT / 'docs/operations/pipeline-tiers.md').read_text()
         self.assertIn('NONROOT_TRANSITION_SNAPSHOT_DIR', text)
         self.assertTrue(re.search(r'업무 쓰기', text))
-        for phrase in ('전진 복구 절차', '.nonroot-converted-unrestored', '.rollback-baseline-<lock ID>'):
+        for phrase in ('전진 복구 절차', '.nonroot-converted-unrestored', '.rollback-baseline-<lock ID>', 'commit --execute', '--secrets-dir'):
             self.assertIn(phrase, text)
 
 

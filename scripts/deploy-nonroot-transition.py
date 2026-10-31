@@ -23,6 +23,7 @@ INTERNAL_PREFIX = './.minio.sys'
 CONVERTING = 'converting'
 RESTORING = 'restoring'
 COMMITTED = 'committed'
+UNRESTORED = '.nonroot-converted-unrestored'
 SURVEY = ('kb="$(du -sk /v | cut -f1)"; total="$(find /v -print0 | tr -cd "\\000" | wc -c)"; '
           'root="$(find /v -user 0 -group 0 -print0 | tr -cd "\\000" | wc -c)"; '
           f'conv="$(find /v -user {TARGET} -group {TARGET} -print0 | tr -cd "\\000" | wc -c)"; '
@@ -61,6 +62,23 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def member_name(raw):
+    name = raw.rstrip('/') or '.'
+    return name if name == '.' or name.startswith('./') else './' + name
+
+
+def snapshot_prefix_sha256(path, name, length):
+    with open(path, 'rb') as handle, tarfile.open(fileobj=handle, mode='r|') as archive:
+        for member in archive:
+            if member_name(member.name) == name and member.isreg():
+                digest, source, left = hashlib.sha256(), archive.extractfile(member), length
+                while left and (chunk := source.read(min(left, 1048576))):
+                    digest.update(chunk)
+                    left -= len(chunk)
+                return digest.hexdigest()
+    return None
+
+
 def manifest_of(handle):
     entries = {}
     with tarfile.open(fileobj=handle, mode='r|') as archive:
@@ -73,8 +91,7 @@ def manifest_of(handle):
                 while chunk := source.read(1048576):
                     digest.update(chunk)
                 entry['sha256'] = digest.hexdigest()
-            name = member.name.rstrip('/') or '.'
-            entries[name if name == '.' or name.startswith('./') else './' + name] = entry
+            entries[member_name(member.name)] = entry
     need('.' in entries, 'archive has no root entry')
     return entries
 
@@ -282,22 +299,44 @@ class Transition:
             need(file_sha256(run_dir / (role + '.tar')) == record['tar_sha256'], 'snapshot archive hash mismatch')
             records[role] = record['entries']
         # Restoring over uploaded objects would orphan their PostgreSQL rows; only forward repair is safe.
-        # Compare live first so a refusal keeps the stack serving, then again once writers are really stopped.
-        def refuse_business_writes(stack):
-            current, recorded = business(self.docker.manifest('miniodata', image)), business(records['miniodata'])
-            changed = sorted(name for name in current.keys() | recorded.keys() if current.get(name) != recorded.get(name))
-            if changed:
-                raise WritesAfterSnapshot(f'{stack}; {len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
-        # A marker means an earlier restore began deleting: partial volumes are not business writes, so finish it.
-        resuming = (run_dir / RESTORING).exists()
-        if not resuming:
-            refuse_business_writes('stack still serving')
-        self.stop_writers()
-        if not resuming:
-            refuse_business_writes('stack stopped, restart it with the documented forward repair')
-        durable_marker(run_dir / RESTORING)
+        def refuse(stack, changed):
+            marker = Path(self.args.secrets_dir) / UNRESTORED
+            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'w') as output:
+                output.write(run_dir.name + '\n')
+                output.flush()
+                os.fsync(output.fileno())
+            raise WritesAfterSnapshot(f'{stack}; {len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
+        def compare():
+            return business(self.docker.manifest('miniodata', image)), business(records['miniodata'])
+        stopped = 'stack stopped, restart it with the documented forward repair'
+        if (run_dir / RESTORING).exists():
+            # An interrupted extraction leaves a subset of the snapshot and at most one file cut short, because tar
+            # writes members in sequence. Anything else arrived after the marker, so resuming would delete it.
+            self.stop_writers()
+            current, recorded = compare()
+            extra = sorted(name for name in current if name not in recorded)
+            differing = [name for name in current if name in recorded and current[name] != recorded[name]]
+            if extra or len(differing) > 1:
+                refuse(stopped, extra + differing)
+            for name in differing:
+                now, then = current[name], recorded[name]
+                if now['type'] != then['type'] or 'sha256' not in then or now['size'] > then['size'] \
+                        or snapshot_prefix_sha256(run_dir / 'miniodata.tar', name, now['size']) != now['sha256']:
+                    refuse(stopped, differing)
+        else:
+            # Compare live first so a refusal keeps the stack serving, then again once writers are really stopped.
+            for stack in ('stack still serving', stopped):
+                current, recorded = compare()
+                changed = sorted(name for name in current.keys() | recorded.keys() if current.get(name) != recorded.get(name))
+                if changed:
+                    refuse(stack, changed)
+                if stack != stopped:
+                    self.stop_writers()
         for role in ROLES:
             self.check_lock()
+            # Last step before the first deletion: a stale marker must not outlive a comparison that never ran.
+            durable_marker(run_dir / RESTORING)
             root = records[role]['.']
             script = EXTRACT.format(uid=root['uid'], gid=root['gid'], mode=root['mode'])
             with open(run_dir / (role + '.tar'), 'rb') as source:
@@ -332,6 +371,7 @@ def main():
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--lock', help='held deploy lock ID; omitted means acquire it for this run')
     parser.add_argument('--engine')
+    parser.add_argument('--secrets-dir', help='directory for the converted-unrestored marker; required by restore --execute')
     parser.add_argument('--run-id', help='snapshot run to restore; defaults to --lock')
     args = parser.parse_args()
     for value in (args.lock, args.run_id):
@@ -343,6 +383,7 @@ def main():
         report = work.plan(work.image())
         print(json.dumps(report, sort_keys=True))
         return 1 if args.operation == 'plan' and not report['ready'] else 0
+    need(args.operation != 'restore' or args.secrets_dir, 'restore --execute needs --secrets-dir')
     need(args.operation == 'transition' or args.lock or args.run_id, 'restore and commit need --run-id when they acquire the lock')
     if not args.lock:
         work.acquire()
