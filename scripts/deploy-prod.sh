@@ -353,6 +353,16 @@ current_docker_endpoint() {
 		|| printf '%s' "${DOCKER_HOST:-unix:///var/run/docker.sock}"
 }
 
+_runtime_override=""
+_runtime_sha=""
+_runtime_recovered=false
+_runtime_capture_attempted=false
+run_runtime_baseline() {
+	env -i "${docker_endpoint_env[@]}" DOCKER_BIN="$DOCKER_BIN" PATH="$PATH" HOME="$_home" \
+		python3 -I "$CONTROLLER_SCRIPTS/deploy-runtime-baseline.py" "$1" --directory "$SECRETS_DIR" \
+		--lock "$DEPLOY_LOCK_ID" --engine "$guard_id" --commit "$_deploy_previous" ${_runtime_sha:+--sha "$_runtime_sha"}
+}
+
 run_compose() {
 	# A sanitized PATH can select a different Docker installation from the guard.
 	env -i "${docker_endpoint_env[@]}" \
@@ -368,11 +378,15 @@ run_compose() {
 		SECRET_FILE_S3_SECRET_ACCESS_KEY="${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}" \
 		SECRET_FILE_TOKEN_HASH_PEPPER="${SECRET_FILE_TOKEN_HASH_PEPPER:-}" \
 		SECRET_FILE_DATABASE_URL="${SECRET_FILE_DATABASE_URL:-}" \
+		RUNTIME_OVERRIDE="$_runtime_override" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
 		REPO_ROOT="$REPO_ROOT" \
 		REDIRECT_HOSTS_HTTP="$REDIRECT_HOSTS_HTTP" \
 		sh -euc '
 			cd "$REPO_ROOT"
+			if [ -n "$RUNTIME_OVERRIDE" ]; then
+				exec "$DOCKER_BIN" compose --env-file "$PROD_ENV_FILE" -f "$COMPOSE_FILE" -f "$RUNTIME_OVERRIDE" "$@"
+			fi
 			exec "$DOCKER_BIN" compose --env-file "$PROD_ENV_FILE" -f "$COMPOSE_FILE" "$@"
 		' sh "$@"
 }
@@ -448,6 +462,8 @@ EOF
 	trap 'deploy_finish "$?"' EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM HUP
+	_runtime_capture_attempted=true
+	_runtime_sha="$(run_runtime_baseline capture)" || die "실제 이전 이미지·볼륨 baseline을 확인할 수 없다"
 	git -C "$REPO_ROOT" checkout --detach "$_deploy_commit" || die "배포 대상 체크아웃 실패"
 	[ "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$_deploy_commit" ] || die "체크아웃이 배포 대상과 다르다"
 }
@@ -476,10 +492,13 @@ deploy_finish() {
 					done
 					# The rollback must also replace mounts from the failed secret revision.
 					# shellcheck disable=SC2086
-					if deploy_lock_matches && run_compose up -d --wait --build $recreate_flag \
+					if deploy_lock_matches && run_runtime_baseline verify \
+						&& _runtime_override="$SECRETS_DIR/.rollback-baseline-$DEPLOY_LOCK_ID.override.json" \
+						&& run_compose up -d --wait --no-build --pull never $recreate_flag \
 						&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
 						&& deploy_lock_matches && "$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke \
 						&& deploy_lock_matches && write_deployed_paths "$_deploy_previous_paths"; then
+						_runtime_recovered=true
 						log "이전 배포 복구 스모크 통과"
 					else
 						printf '%s\n' 'ERROR: 이전 배포 복구 검증 실패 — 수동 복구가 필요하다' >&2
@@ -492,6 +511,19 @@ deploy_finish() {
 			fi
 		else
 			printf '%s\n' 'ERROR: 배포 잠금을 잃어 자동 복구하지 않았다' >&2
+		fi
+	fi
+	if "$_runtime_capture_attempted" && [ -z "$_runtime_sha" ]; then
+		printf 'ERROR: baseline capture completion indeterminate (lock %s); preserve and reconcile private ledger before retry\n' "$DEPLOY_LOCK_ID" >&2
+	fi
+	if [ -n "$_runtime_sha" ]; then
+		if "$_deploy_committed" || "$_runtime_recovered" || ! "$_deploy_stack_started"; then
+			if ! deploy_lock_matches || ! run_runtime_baseline cleanup; then
+				printf 'ERROR: runtime baseline cleanup ownership unverified (lock %s); ledger retained\n' "$DEPLOY_LOCK_ID" >&2
+				_deploy_status=1
+			fi
+		else
+			printf 'ERROR: 자동 복구 미확인 — 원본 runtime baseline 보존 (lock %s)\n' "$DEPLOY_LOCK_ID" >&2
 		fi
 	fi
 	if [ -n "${_deploy_tmp:-}" ]; then rm -f "$_deploy_tmp"; fi
@@ -756,7 +788,11 @@ case "$cmd" in
 		# 바꾸면 DB 안의 역할은 그대로인데 migrate·api 는 새 값으로 붙으려 한다. `pg_isready` 는
 		# 비밀번호를 보지 않아 **healthcheck 는 초록인데 앱만 인증 실패**로 죽는 — 원인을 찾기
 		# 가장 어려운 형태다. 볼륨이 이미 있을 때만 안내한다(최초 배포에는 해당 없는 이야기다).
-		if [ "$cmd" = deploy ]; then _deploy_stack_started=true; fi
+		if [ "$cmd" = deploy ]; then
+			run_compose config --format json | run_runtime_baseline target || die "대상 Compose가 원본 데이터 볼륨 연결을 보존하지 않는다"
+			deploy_lock_held
+			_deploy_stack_started=true
+		fi
 		if ! run_compose up -d --wait $build_flag $recreate_flag $rest; then
 			if run_compose ps -q postgres >/dev/null 2>&1 \
 				&& run_compose logs --no-color --tail 200 postgres api migrate 2>/dev/null \
@@ -811,21 +847,33 @@ case "$cmd" in
 				_deploy_checkpoint_id="$(stat -c '%d:%i' "$_deploy_tmp" 2>/dev/null || stat -f '%d:%i' "$_deploy_tmp")" || die "배포 기록 식별자를 확인할 수 없다"
 				mv -f "$_deploy_tmp" "$_deploy_record" || die "배포 기록을 확정할 수 없다"
 			fi
-			for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
-				for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
-					[ -f "$_f" ] || continue
-					case "$_f" in
-						"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
-							| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
-							| "$SECRET_FILE_DATABASE_URL") ;;
-						*) rm -f "$_f" ;;
-					esac
+			# 미해결 원장이 가리키는 옛 개정판은 수동 복구 근거다. `deploy` 는 자기 원장만 있으므로 해당하지 않는다.
+			_unreconciled=0
+			if [ "$cmd" != deploy ]; then
+				for _f in "$SECRETS_DIR"/.rollback-baseline-*; do
+					[ -e "$_f" ] || [ -L "$_f" ] || continue
+					_unreconciled=1
 				done
-			done
+			fi
+			if [ "$_unreconciled" -eq 1 ]; then
+				log "옛 시크릿 개정판은 지우지 않았다(미해결 rollback baseline 원장이 남아 있다)"
+			else
+				for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
+					for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
+						[ -f "$_f" ] || continue
+						case "$_f" in
+							"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
+								| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
+								| "$SECRET_FILE_DATABASE_URL") ;;
+							*) rm -f "$_f" ;;
+						esac
+					done
+				done
+			fi
 		else
 			log "옛 시크릿 개정판은 지우지 않았다(부분 배포 — 다시 만들어지지 않은 컨테이너가 쓰고 있을 수 있다)"
 		fi
-		unset _f _n _now
+		unset _f _n _now _unreconciled
 
 		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;

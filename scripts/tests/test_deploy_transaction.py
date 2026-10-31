@@ -42,7 +42,7 @@ if tool == "git":
     if "checkout" in args or "switch" in args:
         state["head"] = args[-1]
         if state.get("remove_checkout_scripts"):
-            for name in ["deploy-prod.sh", "smoke-prod.sh"]:
+            for name in ["deploy-prod.sh", "smoke-prod.sh", "deploy-runtime-baseline.py"]:
                 (root / "workspace/scripts" / name).unlink(missing_ok=True)
         if args[-1] == "b" * 40 and state.get("replace_on_rollback_checkout"):
             state["lock_id"] = "replacement-lock-id"
@@ -57,22 +57,68 @@ if tool == "smoke":
     state["smoke_old_files"] = all(pathlib.Path(p).exists() for p in state["old_files"])
     result(code=state.get("smoke_exit", 0))
 if tool != "docker": result(code=90)
+if args[:1] == ["--host"]: args = args[2:]
 if args[:2] == ["context", "inspect"]: result("unix:///fixture/docker.sock")
 if args[:1] == ["info"]:
-    result("[]" if "SecurityOptions" in " ".join(args) else "fixture-daemon")
-if args[:1] in [["ps"], ["images"]]: result()
+    result("[]" if "SecurityOptions" in " ".join(args) else state.get("engine", "fixture-daemon"))
+services = ['api', 'worker', 'migrate', 'web', 'minio-init', 'minio', 'postgres', 'redis', 'caddy']
+image_roles = dict(zip(services, [1,1,1,2,3,4,5,6,7]))
+if args[:1] == ['ps']:
+    selected = [a.split('=',2)[-1] for a in args if a.startswith('label=com.docker.compose.service=')]
+    if not selected: result()
+    service = selected[0]
+    if state.get('baseline_missing') == service: result()
+    cid = format(services.index(service)+1, '064x')
+    result(cid + ('\n' + 'e'*64 if state.get('baseline_ambiguous') == service else ''))
+if args[:2] == ['container', 'inspect']:
+    if args[-1] == 'swiftregistry-prod-deploy-lock':
+        if state.get('baseline_sigint'): os.kill(os.getppid(), signal.SIGINT)
+        result(json.dumps([{'Id': state.get('lock_id'), 'State': {'Running': state.get('lock', False)}}]))
+    service = services[int(args[-1],16)-1]
+    mount_roles = {'postgres': [('/var/lib/postgresql/data','pgdata')], 'redis': [('/data','redisdata')],
+                   'minio':[('/data','miniodata')], 'caddy':[('/data','caddydata'),('/config','caddyconfig')]}
+    mounts = [{'Type':'volume','Name':'swiftregistry-prod_'+role,'Destination':destination}
+              for destination,role in mount_roles.get(service,[])]
+    secret_indexes = {'postgres':[0], 'minio':[1,2], 'minio-init':[1,2,3,4], 'api':[3,4,5,6],
+                      'migrate':[3,4,5,6], 'worker':[6]}
+    mounts += [{'Type':'bind','Source':state['old_files'][i], 'RW':False,
+                'Destination':'/run/secrets/'+state['secret_names'][i]} for i in secret_indexes.get(service,[])]
+    if state.get('baseline_bad_mount') == service: mounts[0]['Name']='foreign'
+    result(json.dumps([{'Id':args[-1], 'Image':'sha256:'+format(image_roles[service],'064x'),
+       'Config':{'Labels':{'com.docker.compose.project':'swiftregistry-prod','com.docker.compose.service':service}},
+       'State':{'Running':service not in ['migrate','minio-init'], 'Status':'exited' if service in ['migrate','minio-init'] else 'running','ExitCode':0},
+       'Mounts':mounts}]))
+if args[:2] == ['image','inspect']:
+    if state.get('baseline_missing_image'): result(code=1)
+    result(json.dumps([{'Id':args[-1]}]))
+if args[:2] == ['volume','inspect']:
+    role=args[-1].removeprefix('swiftregistry-prod_')
+    result(json.dumps([{'Name':args[-1], 'CreatedAt':'2026-10-01T00:00:00Z', 'Driver':'local', 'Scope':'local', 'Options':None, 'Labels':{'com.docker.compose.project':'swiftregistry-prod','com.docker.compose.volume':role}}]))
+if args[:1] == ['images']: result()
 if args[:1] == ["run"]:
     if state.get("lock"): result(code=1)
     state["lock"] = True
-    state["lock_id"] = "fixture-lock-id"
-    result("fixture-lock-id")
-if args[:1] == ["inspect"]: result(state.get("lock_id", "fixture-lock-id") + " true" if state.get("lock") else "")
+    state["lock_id"] = "f" * 64
+    result("f" * 64)
+if args[:1] == ["inspect"]: result(state.get("lock_id", "f" * 64) + " true" if state.get("lock") else "")
 if args[:1] == ["rm"]:
     if state.get("lock_rm_exit"): result(code=1)
-    if args[-1] == state.get("lock_id", "fixture-lock-id"): state["lock"] = False
+    if args[-1] == state.get("lock_id", "f" * 64): state["lock"] = False
     result()
 if args[:1] != ["compose"]: result(code=91)
-if "config" in args: result("postgres:fixture")
+if "config" in args:
+    if 'json' in args:
+        targets = {'postgres': [('/var/lib/postgresql/data','pgdata')], 'redis': [('/data','redisdata')],
+                   'minio':[('/data','miniodata')], 'caddy':[('/data','caddydata'),('/config','caddyconfig')]}
+        volumes = {role:{'name':'swiftregistry-prod_'+role} for pairs in targets.values() for _,role in pairs}
+        if state.get('target_volume_changed'): volumes['pgdata']['name']='foreign-pgdata'
+        config = {'name':'swiftregistry-prod','volumes':volumes,
+          'services':{service:{'volumes':[{'type':'volume','source':role,'target':destination} for destination,role in pairs]}
+                      for service,pairs in targets.items()}}
+        if state.get('target_subpath'): config['services']['postgres']['volumes'][0]['volume']={'subpath':'alternate'}
+        if state.get('target_shadow'): config['services']['postgres']['volumes'].append({'type':'tmpfs','target':state['target_shadow']})
+        result(json.dumps(config))
+    result("postgres:fixture")
 if "secrets-init" in args:
     if state.get("secrets_init_exit"): result(code=1)
     staging = pathlib.Path(os.environ["SECRETS_DIR"]) / ".staging"
@@ -81,6 +127,8 @@ if "secrets-init" in args:
         (staging / name).chmod(0o444)
     result()
 if "up" in args:
+    overrides = [pathlib.Path(a) for a in args if '.override.json' in a]
+    if overrides: state['rollback_override'] = json.loads(overrides[0].read_text())
     state.setdefault("up_commits", []).append(state["head"])
     state["running"] = state["head"]
     state["up_lock"] = state.get("lock", False)
@@ -109,6 +157,8 @@ class DeployTransactionTests(unittest.TestCase):
             source = Path(__file__).resolve().parents[1] / "deploy-prod.sh"
             shutil.copy2(source, checkout_scripts / "deploy-prod.sh")
             shutil.copy2(source, scripts / "deploy-prod.sh")
+            for folder in (scripts, checkout_scripts):
+                shutil.copy2(source.with_name('deploy-runtime-baseline.py'), folder / 'deploy-runtime-baseline.py')
             (workspace / "docker-compose.prod.yml").write_text("services: {}\n")
             binary = root / "bin"
             binary.mkdir()
@@ -168,6 +218,186 @@ class DeployTransactionTests(unittest.TestCase):
                  "DEPLOY_REPO_ROOT": str(workspace),
                  "DOCKER_HOST": "unix:///fixture/docker.sock"},
         )
+
+    def test_rollback_uses_captured_original_ids_without_build_or_pull(self):
+        with self.fixture(up_exit=1) as fixture:
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            state = json.loads(fixture[6].read_text())
+            ups = [args for tool, args in state['calls'] if tool == 'docker' and 'up' in args]
+            self.assertEqual(len(ups), 2)
+            self.assertIn('--no-build', ups[-1]); self.assertNotIn('--build', ups[-1])
+            self.assertIn('--pull', ups[-1]); self.assertIn('never', ups[-1])
+            override = state['rollback_override']
+            self.assertEqual(override['services']['api']['image'], 'sha256:' + format(1,'064x'))
+            self.assertEqual(override['services']['migrate']['image'], override['services']['worker']['image'])
+            self.assertEqual(override['services']['secrets-init']['image'], override['services']['postgres']['image'])
+            self.assertEqual(set(override['volumes']), {'pgdata','redisdata','miniodata','caddydata','caddyconfig'})
+            self.assertFalse(list(fixture[5].glob('.rollback-baseline-*')))
+
+    def test_up_keeps_old_secret_revisions_while_baseline_is_unreconciled(self):
+        with self.fixture() as fixture:
+            stale = fixture[5] / ('postgres_password.' + '0'*16)
+            stale.write_text('previous')
+            (fixture[5] / ('.rollback-baseline-' + 'f'*64 + '.json')).write_text('{}')
+            result = self.run_deploy(fixture, ('up',))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(stale.exists())
+
+    def test_up_prunes_old_secret_revisions_without_baseline(self):
+        with self.fixture() as fixture:
+            stale = fixture[5] / ('postgres_password.' + '0'*16)
+            stale.write_text('previous')
+            result = self.run_deploy(fixture, ('up',))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(stale.exists())
+
+    def test_absent_init_baseline_fails_before_checkout_or_stack_change(self):
+        with self.fixture(baseline_missing='minio-init') as fixture:
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            state = json.loads(fixture[6].read_text())
+            self.assertFalse(state.get('up_commits'))
+            self.assertFalse(any(tool == 'git' and 'checkout' in args and state['target'] in args
+                                 for tool, args in state['calls']))
+
+    def test_baseline_rejects_ambiguous_missing_image_or_foreign_volume(self):
+        for fault in ({'baseline_ambiguous':'minio-init'}, {'baseline_missing_image':True},
+                      {'baseline_bad_mount':'minio'}, {'target_volume_changed':True}):
+            with self.subTest(fault=fault), self.fixture(**fault) as fixture:
+                result = self.run_deploy(fixture)
+                self.assertNotEqual(result.returncode, 0)
+                state = json.loads(fixture[6].read_text())
+                self.assertFalse(state.get('up_commits'))
+                self.assertFalse(state.get('lock'))
+                self.assertFalse(list(fixture[5].glob('.rollback-baseline-*')))
+
+    def test_tampered_override_is_rejected_and_original_volumes_are_not_removed(self):
+        with self.fixture(lock=True, lock_id='f'*64) as fixture:
+            root, _, scripts, binary, _, secrets, state_file, *_ = fixture
+            args = [sys.executable, '-I', str(scripts / 'deploy-runtime-baseline.py'), 'capture',
+                    '--directory', str(secrets), '--lock', 'f'*64,
+                    '--engine', 'fixture-daemon', '--commit', 'b'*40]
+            env = dict(os.environ, DOCKER_BIN=str(binary / 'docker'), DOCKER_HOST='unix:///fixture/docker.sock')
+            captured = subprocess.run(args, env=env, text=True, capture_output=True, timeout=30)
+            self.assertEqual(captured.returncode, 0, captured.stderr)
+            override = secrets / ('.rollback-baseline-' + 'f'*64 + '.override.json')
+            data = json.loads(override.read_text()); data['volumes']['pgdata']['name'] = 'foreign'
+            override.write_text(json.dumps(data))
+            args[3] = 'verify'
+            verified = subprocess.run(args + ['--sha', captured.stdout.strip()], env=env,
+                                      text=True, capture_output=True, timeout=30)
+            self.assertNotEqual(verified.returncode, 0)
+            state = json.loads(state_file.read_text())
+            self.assertFalse(any(tool == 'docker' and ('rm' in call or 'up' in call)
+                                 for tool, call in state['calls']))
+
+    def test_capture_lost_stdout_preserves_evidence_and_blocks_next_deploy(self):
+        with self.fixture() as fixture:
+            root, _, _, binary, _, secrets, state_file, *_ = fixture
+            wrapper = binary / 'python3'
+            wrapper.write_text(f'#!{sys.executable}\n' + """import os, signal, subprocess, sys
+result = subprocess.run([sys.executable, *sys.argv[1:]], stdout=subprocess.PIPE)
+if 'deploy-runtime-baseline.py' in ' '.join(sys.argv) and 'capture' in sys.argv and result.returncode == 0:
+    os.kill(os.getpid(), signal.SIGKILL)
+sys.stdout.buffer.write(result.stdout)
+raise SystemExit(result.returncode)
+""")
+            wrapper.chmod(0o755)
+            first = self.run_deploy(fixture)
+            self.assertNotEqual(first.returncode, 0)
+            self.assertIn('baseline capture completion indeterminate', first.stderr)
+            self.assertEqual(len(list(secrets.glob('.rollback-baseline-*'))), 2)
+            state = json.loads(state_file.read_text())
+            self.assertFalse(state.get('up_commits'))
+            before = len(state['calls'])
+            second = self.run_deploy(fixture)
+            self.assertNotEqual(second.returncode, 0)
+            self.assertIn('unreconciled runtime baseline', second.stderr)
+            later = json.loads(state_file.read_text())['calls'][before:]
+            self.assertFalse(any(tool == 'docker' and 'container' in args for tool, args in later))
+            self.assertFalse(any(tool == 'git' and 'checkout' in args and state['target'] in args
+                                 for tool, args in later))
+            self.assertEqual(len(list(secrets.glob('.rollback-baseline-*'))), 2)
+        self.assertFalse(root.exists())
+
+    def test_review_target_rejects_subpath_and_shadow_mounts(self):
+        for fault in ({'target_subpath':True}, {'target_shadow':'/var/lib/postgresql/data/base'},
+                      {'target_shadow':'/var/lib/postgresql'}):
+            with self.subTest(fault=fault), self.fixture(**fault) as fixture:
+                result = self.run_deploy(fixture)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(json.loads(fixture[6].read_text()).get('up_commits'))
+
+    def test_review_capture_sigint_preserves_intent_and_blocks_retry(self):
+        for during_write in (False, True):
+            with self.subTest(during_write=during_write), self.fixture(baseline_sigint=not during_write) as fixture:
+                root, _, _, binary, _, secrets, state_file, *_ = fixture
+                if during_write:
+                    wrapper = binary / 'python3'
+                    wrapper.write_text(f'#!{sys.executable}\n' + """import os, pathlib, runpy, signal, sys
+if 'capture' not in sys.argv:
+    os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
+script=sys.argv[2]; sys.argv=[script,*sys.argv[3:]]
+original=os.fsync
+base=pathlib.Path(__file__).resolve().parent.parent/'env/secrets'/('.rollback-baseline-'+'f'*64+'.json')
+def interrupted(fd):
+    original(fd)
+    if base.exists(): signal.raise_signal(signal.SIGINT)
+os.fsync=interrupted
+runpy.run_path(script,run_name='__main__')
+""")
+                    wrapper.chmod(0o755)
+                result = self.run_deploy(fixture)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(list(secrets.glob('*.intent.json')))
+                state = json.loads(state_file.read_text()); state['baseline_sigint']=False
+                state_file.write_text(json.dumps(state))
+                retry = self.run_deploy(fixture)
+                self.assertNotEqual(retry.returncode, 0)
+                self.assertIn('unreconciled runtime baseline', retry.stderr)
+                self.assertFalse(json.loads(state_file.read_text()).get('up_commits'))
+            self.assertFalse(root.exists())
+
+    def test_review_cleanup_preserves_records_after_engine_or_lock_change(self):
+        for fault in ({'engine':'another-daemon'}, {'lock_id':'e'*64}, {'lock':False}, {'intent_symlink':True}):
+            with self.subTest(fault=fault), self.fixture(lock=True, lock_id='f'*64) as fixture:
+                root, _, scripts, binary, _, secrets, state_file, *_ = fixture
+                args=[sys.executable,'-I',str(scripts/'deploy-runtime-baseline.py'),'capture',
+                      '--directory',str(secrets),'--lock','f'*64,'--engine','fixture-daemon','--commit','b'*40]
+                env=dict(os.environ,DOCKER_BIN=str(binary/'docker'),DOCKER_HOST='unix:///fixture/docker.sock')
+                captured=subprocess.run(args,env=env,text=True,capture_output=True,timeout=30)
+                self.assertEqual(captured.returncode,0,captured.stderr)
+                before={p.name:p.read_bytes() for p in secrets.glob('.rollback-baseline-*')}
+                if fault.get('intent_symlink'):
+                    (secrets / ('.rollback-baseline-'+'f'*64+'.intent.json')).symlink_to(secrets/'missing-intent-target')
+                state=json.loads(state_file.read_text()); state.update(fault); state_file.write_text(json.dumps(state))
+                args[3]='cleanup'
+                cleaned=subprocess.run(args+['--sha',captured.stdout.strip()],env=env,text=True,capture_output=True,timeout=30)
+                self.assertNotEqual(cleaned.returncode,0)
+                self.assertEqual({p.name:p.read_bytes() for p in secrets.glob('.rollback-baseline-*')
+                                  if not p.is_symlink()},before)
+
+    def test_review_intent_unlink_failure_is_not_success_or_cleanup(self):
+        with self.fixture() as fixture:
+            root, _, _, binary, _, secrets, state_file, *_ = fixture
+            wrapper = binary / 'python3'
+            wrapper.write_text(f'#!{sys.executable}\n' + """import os,pathlib,runpy,sys
+if 'capture' not in sys.argv: os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
+script=sys.argv[2];sys.argv=[script,*sys.argv[3:]]
+original=pathlib.Path.unlink
+def denied(path,*args,**kwargs):
+    if path.name.endswith('.intent.json'): raise PermissionError('synthetic unlink denial')
+    return original(path,*args,**kwargs)
+pathlib.Path.unlink=denied
+runpy.run_path(script,run_name='__main__')
+""")
+            wrapper.chmod(0o755)
+            result=self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode,0)
+            self.assertTrue(list(secrets.glob('*.intent.json')))
+            self.assertFalse(json.loads(state_file.read_text()).get('up_commits'))
+        self.assertFalse(root.exists())
 
     def test_controller_survives_checkout_and_a_second_deployment(self):
         with self.fixture(remove_checkout_scripts=True) as fixture:
