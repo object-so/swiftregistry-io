@@ -5,8 +5,8 @@
 ## 결정
 
 - Phase 14 수용 뒤에 최신 main을 통합한다.
-- Kubernetes 검증은 소유 자원만 쓰고 끝나면 회수한다. `FULL_PROFILE_IMPLEMENTED`는 실행 증거가 있을 때만 켠다.
-- SSO는 spec D25의 OIDC 우선 정책을 따른다.
+- Kubernetes 검증은 소유 자원만 쓰고 끝나면 회수한다. `.agent/goal-20261027/helm-kind-stage`(커밋되지 않은 로컬 작업물)의 `FULL_PROFILE_IMPLEMENTED`는 실행 증거가 있을 때만 켠다.
+- SSO는 PR #449의 `docs/enterprise-identity-plan.md`에 있는 OIDC 우선 정책을 따른다.
 
 ## 재개 시 먼저 처리할 지적
 

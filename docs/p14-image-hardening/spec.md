@@ -4,7 +4,9 @@
 
 ## 결정
 
-- PR #527의 runtime baseline(`scripts/deploy-runtime-baseline.py`)을 재사용하고 새 복구 경로를 만들지 않는다.
+- PR #527의 runtime baseline(`scripts/deploy-runtime-baseline.py`)은 이미지와 볼륨 이름 복구에만 쓴다. 데이터와 소유권은 복원하지 못한다.
+- 운영 볼륨 전환 전에 스냅샷 복원 절차와 전환 후 쓰기의 처리 기준을 필수 산출물로 작성하고 복제본에서 검증한다. 이 절차가 검증되기 전에는 운영 전환을 실행하지 않는다.
+- target 검사는 볼륨 이름 변경을 거부한다. 복제본 전환 방식을 쓰려면 이 검사와의 관계를 먼저 정한다.
 - 게시한 MinIO 이미지 digest를 consumer에 고정한다. 기존 태그를 재게시하지 않는다.
 - 합성 fixture 결과와 운영 증거를 구분해 기록한다.
 - 실행 직전에 filesystem 여유와 운영 UID를 재조회한다.
