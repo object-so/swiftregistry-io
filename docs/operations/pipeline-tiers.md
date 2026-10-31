@@ -113,7 +113,7 @@ python3 scripts/install-deploy-controller.py "$controller_dir"
 
 스키마 변경 뒤 이전 바이너리를 다시 실행해도 되는지와, 대상 checkout·복구 뒤에도 배포 컨트롤러를 재호출할 수 있는지를 사전에 검증해야 합니다.
 컨트롤러는 `scripts/install-deploy-controller.py`로 검증된 깨끗한 커밋에서 checkout 밖의 새 전용 디렉터리에 설치합니다.
-설치기는 커밋의 배포·스모크 스크립트와 source-commit 기록을 보관하고, 저장소 경로를 고정한 `deploy` launcher를 만듭니다.
+설치기는 커밋의 배포·스모크·runtime baseline 검증 스크립트와 source-commit 기록을 보관하고, 저장소 경로를 고정한 `deploy` launcher를 만듭니다.
 기존 디렉터리·심볼릭 링크 경유·안전하지 않은 소유권/권한·dirty checkout은 거부하며 스택은 기동하지 않습니다.
 대상·복구 checkout에 스크립트가 없어도 설치된 같은 컨트롤러와 스모크를 재호출합니다. 업그레이드는 새 디렉터리에 설치하며
 진행 중인 배포가 사용하는 번들을 덮어쓰거나 삭제하지 않습니다. 설치된 번들은 일회용 테스트 자원이 아닌 운영 결과물입니다.
@@ -125,7 +125,26 @@ python3 scripts/install-deploy-controller.py "$controller_dir"
 ## 되돌리기
 
 기동을 시도한 뒤 기동·리로드·스모크가 실패하면 같은 잠금 안에서 기록된 이전 커밋을 checkout하고 이전 시크릿
-개정판 경로로 전체 스택을 재기동·리로드·스모크합니다. 실패한 배포 명령은 복구가 성공해도 실패로 끝납니다.
+개정판 경로로 전체 스택을 재기동·리로드·스모크합니다. 기동 전 같은 전역 잠금 아래 실제 9개 서비스 컨테이너에서
+7개 이미지 역할의 로컬 image ID와 원본 named volume 5개(PG·Redis 포함)를 조회해 private baseline을 보존합니다.
+종료된 migrate·minio-init도 정확히 한 개씩 존재하고 성공 종료했어야 하며, api·worker·migrate 이미지가 서로 다르면 거부합니다.
+실제 시크릿 bind는 이전 checkpoint 경로와 일치해야 합니다. 최초 설치나 누락된 init을 태그에서 추정하지 않습니다.
+복구는 baseline image ID 및 원본 volume name을 Compose override로 고정하고 `--no-build --pull never`로 실행합니다.
+secrets-init 도구 이미지만 정본 Compose 계약에 따라 기존 PostgreSQL 역할 image ID를 재사용합니다.
+이미지·볼륨이 사라지거나 소유 메타데이터가 다르면 복구를 중단합니다. 대상 Compose의 PG·Redis·MinIO·Caddy volume 연결이 원본과 다르면 기동 전에 거부합니다.
+baseline/override에는 시크릿 값이 없으며 성공 또는 확인된 복구 뒤 자기 파일만 지웁니다.
+스택 변경 후 복구가 미확인인 경우에는 private baseline을 남겨 정확한 수동 복구 근거를 보존합니다.
+대상 Compose `volumes` 항목 중 data mount의 subpath 및 그 데이터 경로를 가리는 상위·하위 추가 mount도 거부합니다. `tmpfs`, `volumes_from`, `PGDATA` 같은 환경 변수는 이 검사 범위가 아닙니다.
+남은 원장이 있는 동안 `up`은 기동할 수 있지만 옛 시크릿 개정판을 지우지 않습니다.
+원장 삭제 직전에도 같은 daemon과 실행 중인 exact lock 소유권 및 미해결 intent 부재를 확인하며, 확인 실패 시 원장을 보존합니다.
+완료 hash는 자기 intent inode·권한·삭제 부재 확인 뒤에만 반환합니다. intent 회수 실패를 성공으로 삼키지 않습니다.
+외부 조회 전 실행별 capture intent를 먼저 기록합니다. SIGINT·부분 기록 취소에는 intent/부분 원장을 남깁니다. baseline hash를 호출자가 받기 전에 취소되면 완료 미확정으로
+기록하며, 남은 `.rollback-baseline-*` 원장이 있는 다음 deploy는 baseline을 위한 Docker 조회·대상 checkout·기동 전에 거부합니다.
+재개하려면 이전 deployment/checkpoint hash, engine, 원본 CID/image/volume 및 secret ref 메타데이터를 원장과 대조하고,
+해당 old lock이 종료됐으며 실제 스택이 변형되지 않았음을 확인한 뒤 그 exact lock ID의 intent/baseline/override 파일만
+회수합니다. 다른 실행 원장은 보존합니다. 변형 또는 종료 여부가 미확인이면 원장을 지우지 않고 원본 baseline에 따른
+복구·스모크와 잠금/daemon 상태 확인을 먼저 수행합니다. 이는 현재 위임 범위의 증거 기반 판단이며 추가 승인 대기를 뜻하지 않습니다.
+ 실패한 배포 명령은 복구가 성공해도 실패로 끝납니다.
 이전 배포 기록은 성공으로 덮어쓰지 않습니다. 잠금을 잃었거나 복구 검증에 실패하면 자동 복구 성공을 주장하지 않고
 수동 복구 필요 오류를 냅니다. 잠금 상실 뒤에는 다른 배포의 스택을 덮어쓰지 않습니다.
 기록 확정 뒤 잠금 해제가 실패해도 명령은 오류로 끝납니다. 이미 확인된 배포는 되돌리지 않으며, 남은 잠금은
@@ -135,6 +154,7 @@ python3 scripts/install-deploy-controller.py "$controller_dir"
 변경된 릴리스는 별도의 승인된 복구 절차가 필요합니다. 진단용 기존 `up`은 통합 배포의 기록·스모크 보증을 제공하지 않습니다.
 되돌리기 결과와 미복구 항목은 해당 PR·이슈에 남깁니다.
 
+이 baseline은 새 이미지의 인증·전송·load, 새 볼륨 전환, 업무 쓰기 이후 snapshot 복원 또는 checkpoint v2 전환을 구현하지 않습니다.
 현재 #354의 격리 Compose·프로덕션 실증은 별도 수용 기준입니다. 계약 테스트의 성공을 운영 배포 성공으로 세지 않습니다.
 
 ## 기록
