@@ -812,6 +812,8 @@ case "$cmd" in
 			deploy_lock_held
 			_deploy_stack_started=true
 			if [ -n "$_nonroot_dir" ]; then
+				# 서버 빌드가 쓰기 중단 시간에 들어가지 않도록 먼저 끝낸다. 이어지는 up --build는 캐시를 재사용한다.
+				run_compose build || die "이미지 빌드 실패 — 볼륨과 스택을 건드리지 않았다"
 				_nonroot_started=true
 				log "MinIO·Caddy 볼륨 non-root 전환(쓰기 중단 → 스냅샷 → 소유권 전환)"
 				run_nonroot transition || die "non-root 볼륨 전환 실패 — 스냅샷을 복원하고 이전 스택으로 복구한다"

@@ -165,11 +165,12 @@ H1 pin 이후의 compose는 전환되지 않은 볼륨을 entrypoint와 Caddy �
 
 ```bash
 snapshots="/absolute/private-parent/nonroot-snapshots"   # 저장소·SECRETS_DIR 밖, 0700
+# 0. 정확한 H1 digest를 minio-image.md «소비자 pull 인증» 절차로 미리 받고 docker image inspect로 확인한다.
 python3 -I scripts/deploy-nonroot-transition.py plan --snapshot-dir "$snapshots"   # 읽기 전용 드라이런
 NONROOT_TRANSITION_SNAPSHOT_DIR="$snapshots" "$controller_dir/deploy" deploy "$DEPLOY_TAG"
 ```
 
-전환 배포는 같은 잠금 안에서 baseline 기록과 target 검사 뒤 다음을 수행합니다.
+H1을 쓰기 중단 구간 안에서 받지 않도록 0단계를 건너뛰지 않습니다. 전환 배포는 같은 잠금 안에서 baseline 기록과 target 검사, 이미지 빌드 뒤 다음을 수행합니다.
 
 1. 볼륨 소유 상태와 여유 공간을 재조회합니다. `-backup-lock`이나 다른 컨테이너의 마운트가 있으면 아무것도 바꾸지 않고 거부합니다.
 2. 쓰기 중단 경계: caddy → web → api → worker → minio 순으로 중지하고, 볼륨을 마운트한 실행 컨테이너가 0개임을 확인합니다. PostgreSQL·Redis는 유지합니다.
@@ -187,11 +188,12 @@ NONROOT_TRANSITION_SNAPSHOT_DIR="$snapshots" "$controller_dir/deploy" deploy "$D
 
 - 스냅샷과 기동 사이에는 2단계의 경계로 쓰기가 없습니다. 공개 경로는 5단계의 기동부터 열립니다.
 - 복원 직전 `.minio.sys` 밖의 MinIO 항목이 스냅샷과 다르면 업무 쓰기로 판단하고 자동 복원을 거부합니다(종료 코드 3). 복원하면 그 객체를 가리키는 PostgreSQL 행이 고아가 되기 때문입니다.
-  이 경우 이전 스택을 기동하지 않고 볼륨과 baseline을 보존하며, 전환된 볼륨 위에서 원인을 고쳐 다시 배포하는 전진 복구만 합니다.
+  비교는 스택을 멈추기 전에 먼저 하므로 이미 쓰기가 있었다면 스택은 계속 서비스합니다. 이 경우 이전 스택을 기동하지 않고 볼륨과 baseline을 보존하며, 전환된 볼륨 위에서 원인을 고쳐 다시 배포하는 전진 복구만 합니다.
 - `.minio.sys` 변경과 Caddy의 새 인증서는 버려도 복원을 막지 않습니다. 사용자 계정은 복구 기동의 minio-init이 다시 맞추고, 인증서는 재사용 또는 재발급됩니다(주당 발급 한도 소모 가능).
 - checkpoint 확정 뒤에는 스냅샷으로 되돌리지 않습니다. 이 시점 뒤의 쓰기가 사라지기 때문입니다. H1 pin 이전 커밋으로의 배포는 root 소유 파일을 만들므로 금지하며, 이후 배포는 해당 항목을 소유권 검사로 거부합니다.
 
 스냅샷에는 TLS 개인키와 MinIO IAM이 들어 있습니다. 자동 삭제하지 않으며, 배포를 수용한 뒤 운영자가 해당 lock ID 디렉터리만 지웁니다. 필요 공간은 세 볼륨 합의 110%와 1GiB 여유입니다.
+MinIO·Caddy는 시작할 때마다 볼륨 전체의 소유권을 순회하므로 객체 수에 비례해 기동이 늦어집니다. 전환 뒤의 배포가 실패하면 baseline은 H1 이미지로 복구하며, root 이미지로 되돌아가지 않습니다.
 최초 설치는 정규 deploy 범위가 아니며, 비어 있는 볼륨은 helper가 소유권만 준비합니다.
 
 ## 기록

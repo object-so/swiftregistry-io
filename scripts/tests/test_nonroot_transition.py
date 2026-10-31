@@ -283,11 +283,13 @@ class TransitionTests(unittest.TestCase):
         fx.run('transition', '--execute')
         state = fx.state
         state['volumes']['miniodata']['./bucket/new.meta'] = {'type': 'file', 'uid': 10001, 'gid': 10001, 'mode': 0o644, 'data': 'n'}
+        state['running'].update(minio=True, caddy=True, api=True)
         fx.state_path.write_text(json.dumps(state))
         expected = fx.state['volumes']
         result = fx.run('restore', '--execute')
         self.assertEqual(result.returncode, 3)
         self.assertIn('./bucket/new.meta', result.stderr)
+        self.assertTrue(fx.state['running']['minio'], 'a refused restore must not stop the serving stack')
         self.assertEqual(fx.state['volumes'], expected)
         self.assertFalse(any(c[0] == 'run' and c[-1].startswith('find /v -mindepth 1 -delete') for c in fx.state['calls']))
 

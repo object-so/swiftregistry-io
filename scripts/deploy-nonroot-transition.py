@@ -268,12 +268,16 @@ class Transition:
             record = json.loads((run_dir / (role + '.manifest.json')).read_text())
             need(file_sha256(run_dir / (role + '.tar')) == record['tar_sha256'], 'snapshot archive hash mismatch')
             records[role] = record['entries']
-        self.stop_writers()
         # Restoring over uploaded objects would orphan their PostgreSQL rows; only forward repair is safe.
-        current, recorded = business(self.docker.manifest('miniodata', image)), business(records['miniodata'])
-        changed = sorted(name for name in current.keys() | recorded.keys() if current.get(name) != recorded.get(name))
-        if changed:
-            raise WritesAfterSnapshot(f'{len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
+        # Compare live first so a refusal keeps the stack serving, then again once writers are really stopped.
+        def refuse_business_writes():
+            current, recorded = business(self.docker.manifest('miniodata', image)), business(records['miniodata'])
+            changed = sorted(name for name in current.keys() | recorded.keys() if current.get(name) != recorded.get(name))
+            if changed:
+                raise WritesAfterSnapshot(f'{len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
+        refuse_business_writes()
+        self.stop_writers()
+        refuse_business_writes()
         for role in ROLES:
             self.check_lock()
             root = records[role]['.']

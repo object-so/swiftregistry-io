@@ -138,6 +138,7 @@ if "up" in args:
     elif state.get("replace_on_rollback_up"): state["lock_id"] = "replacement-lock-id"
     state["up_secret_files"] = sorted(v for k,v in os.environ.items() if k.startswith("SECRET_FILE_"))
     result(code=state.get("up_exit", 0) if state["head"] == state["target"] else 0)
+if "build" in args: result(code=state.get("build_exit", 0))
 if "validate" in args: result(code=state.get("validate_exit", 0))
 if "exec" in args or "caddy" in args: result()
 result(code=92)
@@ -238,6 +239,7 @@ class DeployTransactionTests(unittest.TestCase):
         for tool, args in state['calls']:
             if tool == 'nonroot': names.append(args[0])
             elif tool == 'docker' and 'compose' in args and 'up' in args: names.append('up')
+            elif tool == 'docker' and 'compose' in args and 'build' in args: names.append('build')
             elif tool == 'docker' and 'compose' in args and 'validate' in args:
                 names.append('validate-root' if '0:0' in args else 'validate')
         return names
@@ -264,26 +266,26 @@ class DeployTransactionTests(unittest.TestCase):
             result = self.run_transition(fixture)
             self.assertEqual(result.returncode, 0, result.stderr)
             state = json.loads(fixture[6].read_text())
-            self.assertEqual(self.order(state), ['validate-root', 'transition', 'up'])
+            self.assertEqual(self.order(state), ['validate-root', 'build', 'transition', 'up'])
             args = next(a for t, a in state['calls'] if t == 'nonroot')
             self.assertEqual(args[args.index('--lock') + 1], 'f' * 64)
 
     def test_failed_up_restores_snapshot_before_old_stack_starts(self):
         with self.fixture(up_exit=1) as fixture:
             self.assertNotEqual(self.run_transition(fixture).returncode, 0)
-            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'transition', 'up', 'restore', 'up'])
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'build', 'transition', 'up', 'restore', 'up'])
 
     def test_failed_transition_restores_and_recovers_old_stack(self):
         with self.fixture(nonroot_transition_exit=1) as fixture:
             result = self.run_transition(fixture)
             self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'transition', 'restore', 'up'])
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'build', 'transition', 'restore', 'up'])
 
     def test_refused_restore_withholds_old_root_stack_and_keeps_ledger(self):
         with self.fixture(up_exit=1, nonroot_restore_exit=3) as fixture:
             result = self.run_transition(fixture)
             self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'transition', 'up', 'restore'])
+            self.assertEqual(self.order(json.loads(fixture[6].read_text())), ['validate-root', 'build', 'transition', 'up', 'restore'])
             self.assertIn('수동 복구', result.stderr)
             self.assertTrue(list(fixture[5].glob('.rollback-baseline-*')))
 
