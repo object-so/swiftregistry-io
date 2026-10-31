@@ -182,7 +182,7 @@ H1을 쓰기 중단 구간 안에서 받지 않도록 0단계를 건너뛰지 �
 옛 root 이미지가 전환된 볼륨에 root 소유 파일을 만드는 혼합 상태를 막기 위한 순서입니다.
 수정 시각은 manifest 대상이 아니며 복원 시 초 단위로만 보존합니다. xattr·ACL은 tar에 담지 않습니다.
 복원은 첫 삭제 직전에 `restoring` 표지를 기록합니다. 표지가 있으면 스택을 멈춘 뒤 비교해, 현재 객체 파일이 스냅샷의 부분집합이고 다른 파일이 많아야 1개이며 그 파일이 스냅샷 내용의 앞부분일 때만 이어 갑니다. 나머지는 표지 뒤에 들어온 쓰기로 보고 거부합니다(종료 코드 3). 프로세스가 강제 종료되어 복원하지 못했다면 잠금을 확인하고, 볼륨을 잡고 있는 `*-nonroot-*` 헬퍼 컨테이너를 `docker ps -a`로 찾아 제거한 뒤
-`python3 -I scripts/deploy-nonroot-transition.py restore --execute --snapshot-dir "$snapshots" --secrets-dir <SECRETS_DIR> --run-id <lock ID>`로 복원합니다.
+`python3 -I <controller>/scripts/deploy-nonroot-transition.py restore --execute --snapshot-dir "$snapshots" --secrets-dir <SECRETS_DIR> --run-id <lock ID>`로 복원합니다.
 
 **전환 후 업무 쓰기 처리 기준:**
 
@@ -204,6 +204,14 @@ H1을 쓰기 중단 구간 안에서 받지 않도록 0단계를 건너뛰지 �
 3. 해당 잠금이 종료됐는지 확인하고 그 lock ID의 `.rollback-baseline-<lock ID>.*` 파일만 지웁니다.
 4. main CI를 통과한 그 커밋을 환경 변수 없이 정규 `deploy`합니다. 성공하면 checkpoint가 확정되고 표지가 지워집니다. 이 배포가 실패해도 표지가 있어 롤백하지 않으므로 1단계부터 다시 합니다.
 5. 원래 스냅샷을 다시 복원하지 못하도록 `python3 -I <controller>/scripts/deploy-nonroot-transition.py commit --execute --snapshot-dir "$snapshots" --run-id <원래 lock ID>`를 실행합니다.
+
+### 재개 거부와 누락 파일 합치기
+
+표지가 있는 재개가 거부되면 이전 복원이 이미 객체를 지웠을 수 있고 스택은 멈춰 있습니다. 메시지의 `missing`은 스냅샷에는 있지만 볼륨에 없는 객체 파일 수입니다. **`missing`이 0보다 크면 위 전진 복구를 하지 않습니다.** 그대로 H1을 올리면 지워진 객체를 영구히 잃은 채 서비스합니다. `restoring` 표지가 남아 있는 동안 `commit`도 거부됩니다.
+
+1. 스택을 멈춘 채 두고 메시지의 `conflicting` 파일(표지 뒤의 쓰기)을 확인합니다. 이 파일들은 합치기에서 유지됩니다.
+2. `python3 -I <controller>/scripts/deploy-nonroot-transition.py merge --execute --snapshot-dir "$snapshots" --run-id <lock ID>`를 실행합니다. 세 볼륨에서 없는 항목과 스냅샷의 앞부분뿐인 잘린 파일만 스냅샷에서 가져오고, 다른 파일은 덮어쓰지 않으며, 소유권을 10001로 맞춘 뒤 `restoring` 표지를 지웁니다.
+3. 위 전진 복구를 1단계부터 진행하고 5단계의 `commit`으로 스냅샷을 닫습니다.
 
 스냅샷에는 TLS 개인키와 MinIO IAM이 들어 있습니다. 자동 삭제하지 않으며, 배포를 수용한 뒤 운영자가 해당 lock ID 디렉터리만 지웁니다. 필요 공간은 세 볼륨 합의 110%와 1GiB 여유입니다.
 MinIO·Caddy는 시작할 때마다 볼륨 전체의 소유권을 순회하므로 객체 수에 비례해 기동이 늦어집니다. 전환 뒤의 배포가 실패하면 baseline은 H1 이미지로 복구하며, root 이미지로 되돌아가지 않습니다.

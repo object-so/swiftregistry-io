@@ -104,6 +104,13 @@ if script.startswith('find /v -mindepth 1 -exec chown'):
     done()
 if script.startswith('touch'):
     done(code=1 if state.get('write_probe_fail') == role else 0)
+if script.startswith('tar -xf -'):
+    with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode='r:') as tar:
+        for info in tar:
+            kind = 'dir' if info.isdir() else 'link' if info.issym() else 'file'
+            data = info.linkname if info.issym() else tar.extractfile(info).read().decode() if info.isreg() else ''
+            volume[info.name] = {'type': kind, 'uid': info.uid, 'gid': info.gid, 'mode': info.mode, 'data': data}
+    done()
 if script.startswith('find /v -mindepth 1 -delete'):
     if state.get('restore_fail') == role or '-i' not in args: done(code=1)
     if state.get('restore_abort') == role:
@@ -137,6 +144,7 @@ class Fixture:
         self.parent.mkdir(mode=0o700)
         self.secrets = self.root / 'secrets'
         self.secrets.mkdir(mode=0o700)
+        (self.secrets / '.deployment').write_text('fixture\n')
         self.state_path = self.root / 'state.json'
         self.docker = self.root / 'docker'
         self.docker.write_text(FAKE.replace('#!PY', '#!' + sys.executable))
@@ -154,9 +162,9 @@ class Fixture:
         state.update(changes)
         self.state_path.write_text(json.dumps(state))
 
-    def run(self, *args, lock=LOCK):
+    def run(self, *args, lock=LOCK, secrets=None):
         command = [sys.executable, '-I', str(SCRIPT), *args, '--snapshot-dir', str(self.parent), '--engine', 'fixture-engine',
-                   '--secrets-dir', str(self.secrets)]
+                   '--secrets-dir', str(secrets or self.secrets)]
         if lock: command += ['--lock', lock]
         return subprocess.run(command, text=True, capture_output=True,
                               env={'PATH': os.environ['PATH'], 'DOCKER_BIN': str(self.docker), 'FAKE_STATE': str(self.state_path),
@@ -343,6 +351,69 @@ class TransitionTests(unittest.TestCase):
         self.assertEqual(fx.state['volumes'], expected)
         self.assertTrue((fx.secrets / '.nonroot-converted-unrestored').exists())
 
+    def test_resume_refusal_reports_missing_and_does_not_claim_nothing_deleted(self):
+        fx = self.interrupted()
+        self.put(fx, './bucket/new.meta', 'after marker')
+        result = fx.run('restore', '--execute')
+        self.assertEqual(result.returncode, 3)
+        self.assertNotIn('deleted nothing', result.stderr)
+        self.assertIn('missing=1', result.stderr)  # ./bucket/xl.meta; .minio.sys is not compared
+        self.assertIn('forward repair is forbidden', result.stderr)
+
+    def test_resume_refusal_names_truncated_file(self):
+        fx = self.interrupted()
+        self.put(fx, './bucket/xl.meta', 'obj')
+        self.put(fx, './bucket/new.meta', 'after marker')
+        result = fx.run('restore', '--execute')
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('truncated: ./bucket/xl.meta', result.stderr)
+
+    def test_merge_restores_missing_and_truncated_but_keeps_conflicts(self):
+        fx = self.interrupted()
+        self.put(fx, './bucket/new.meta', 'after marker')
+        fx.edit(restore_abort=None)
+        state = fx.state
+        state['volumes']['caddydata']['./caddy/site.key']['data'] = 'fixture'  # prefix of the key
+        state['volumes']['caddyconfig']['./autosave.json']['data'] = 'other'   # later state, kept
+        fx.state_path.write_text(json.dumps(state))
+        result = fx.run('merge', '--execute')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        volumes = fx.state['volumes']
+        self.assertEqual(volumes['miniodata']['./bucket/xl.meta']['data'], 'object')
+        self.assertEqual(volumes['miniodata']['./bucket/new.meta']['data'], 'after marker')
+        self.assertEqual(volumes['caddydata']['./caddy/site.key']['data'], 'fixture-key-material')
+        self.assertEqual(volumes['caddyconfig']['./autosave.json']['data'], 'other')
+        self.assertTrue(all(e['uid'] == 10001 for v in volumes.values() for e in v.values()))
+        self.assertFalse((fx.parent / LOCK / 'restoring').exists())
+        self.assertEqual(fx.run('commit', '--execute').returncode, 0)
+
+    def test_merge_needs_a_pending_restore(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        self.assertEqual(fx.run('merge', '--execute').returncode, 1)
+
+    def test_commit_refused_while_restoring(self):
+        fx = self.interrupted()
+        result = fx.run('commit', '--execute')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('restoring', result.stderr)
+        self.assertFalse((fx.parent / LOCK / 'committed').exists())
+
+    def test_restore_validates_secrets_dir_before_touching_anything(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        link = fx.root / 'link'; link.symlink_to(fx.secrets)
+        loose = fx.root / 'loose'; loose.mkdir(mode=0o755); (loose / '.deployment').write_text('x')
+        empty = fx.root / 'empty'; empty.mkdir(mode=0o700)
+        converted = fx.state['volumes']; before = len(fx.state['calls'])
+        for bad in (link, loose, empty, 'relative'):
+            with self.subTest(bad):
+                result = fx.run('restore', '--execute', secrets=bad)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('secrets directory', result.stderr)
+        self.assertFalse([c for c in fx.state['calls'][before:] if c[0] in ('stop', 'run')])
+        self.assertEqual(fx.state['volumes'], converted)
+
     def test_resume_accepts_truncated_prefix_but_refuses_overwrite(self):
         fx = self.interrupted()
         self.put(fx, './bucket/xl.meta', 'obj')   # strict prefix of 'object': interrupted extraction
@@ -490,7 +561,7 @@ class DeployBundleTests(unittest.TestCase):
         text = (ROOT / 'docs/operations/pipeline-tiers.md').read_text()
         self.assertIn('NONROOT_TRANSITION_SNAPSHOT_DIR', text)
         self.assertTrue(re.search(r'업무 쓰기', text))
-        for phrase in ('전진 복구 절차', '.nonroot-converted-unrestored', '.rollback-baseline-<lock ID>', 'commit --execute', '--secrets-dir'):
+        for phrase in ('전진 복구 절차', '.nonroot-converted-unrestored', '.rollback-baseline-<lock ID>', 'commit --execute', '--secrets-dir', 'merge --execute', '<controller>/scripts/deploy-nonroot-transition.py restore'):
             self.assertIn(phrase, text)
 
 

@@ -45,13 +45,17 @@ def need(condition, message):
         raise ValueError(message)
 
 
+def sync_directory(path):
+    directory = os.open(path, os.O_RDONLY)
+    os.fsync(directory)
+    os.close(directory)
+
+
 def durable_marker(path):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     os.fsync(fd)
     os.close(fd)
-    directory = os.open(path.parent, os.O_RDONLY)
-    os.fsync(directory)
-    os.close(directory)
+    sync_directory(path.parent)
 
 
 def file_sha256(path):
@@ -194,6 +198,14 @@ class Transition:
              and stat.S_IMODE(status.st_mode) == 0o700 and status.st_uid in (0, os.getuid()),
              'snapshot directory must be an absolute, real 0700 directory owned by root or the runner')
 
+    def check_secrets(self):
+        path = Path(self.args.secrets_dir)
+        need(path.is_absolute(), 'secrets directory must be absolute')
+        status = path.lstat()
+        need(path.resolve() == path and stat.S_ISDIR(status.st_mode) and stat.S_IMODE(status.st_mode) == 0o700
+             and status.st_uid in (0, os.getuid()) and os.path.lexists(path / '.deployment'),
+             'secrets directory must be a real 0700 directory owned by root or the runner and hold .deployment')
+
     def check_lock(self):
         lock = self.docker.inspect('container', LOCK_NAME)
         need(lock['Id'] == self.lock and lock['State']['Running'] is True, 'deploy lock ownership lost')
@@ -299,14 +311,15 @@ class Transition:
             need(file_sha256(run_dir / (role + '.tar')) == record['tar_sha256'], 'snapshot archive hash mismatch')
             records[role] = record['entries']
         # Restoring over uploaded objects would orphan their PostgreSQL rows; only forward repair is safe.
-        def refuse(stack, changed):
+        def refuse(message):
             marker = Path(self.args.secrets_dir) / UNRESTORED
             fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, 'w') as output:
                 output.write(run_dir.name + '\n')
                 output.flush()
                 os.fsync(output.fileno())
-            raise WritesAfterSnapshot(f'{stack}; {len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
+            sync_directory(marker.parent)
+            raise WritesAfterSnapshot(message)
         def compare():
             return business(self.docker.manifest('miniodata', image)), business(records['miniodata'])
         stopped = 'stack stopped, restart it with the documented forward repair'
@@ -316,21 +329,25 @@ class Transition:
             self.stop_writers()
             current, recorded = compare()
             extra = sorted(name for name in current if name not in recorded)
-            differing = [name for name in current if name in recorded and current[name] != recorded[name]]
-            if extra or len(differing) > 1:
-                refuse(stopped, extra + differing)
-            for name in differing:
+            missing = [name for name in recorded if name not in current]
+            truncated, conflicting = [], list(extra)
+            for name in sorted(name for name in current if name in recorded and current[name] != recorded[name]):
                 now, then = current[name], recorded[name]
-                if now['type'] != then['type'] or 'sha256' not in then or now['size'] > then['size'] \
-                        or snapshot_prefix_sha256(run_dir / 'miniodata.tar', name, now['size']) != now['sha256']:
-                    refuse(stopped, differing)
+                prefix = (now['type'] == then['type'] and 'sha256' in then and now['size'] <= then['size']
+                          and snapshot_prefix_sha256(run_dir / 'miniodata.tar', name, now['size']) == now['sha256'])
+                (truncated if prefix else conflicting).append(name)
+            if conflicting or len(truncated) > 1:
+                refuse('interrupted restore not resumed, an earlier attempt may have deleted objects and the stack is stopped; '
+                       f'missing={len(missing)} conflicting={len(conflicting)}; forward repair is forbidden while files are missing; '
+                       'truncated: ' + (' '.join(truncated) or 'none') + '; conflicting: ' + ' '.join(conflicting[:20]))
         else:
             # Compare live first so a refusal keeps the stack serving, then again once writers are really stopped.
             for stack in ('stack still serving', stopped):
                 current, recorded = compare()
                 changed = sorted(name for name in current.keys() | recorded.keys() if current.get(name) != recorded.get(name))
                 if changed:
-                    refuse(stack, changed)
+                    refuse('business writes arrived after the snapshot; automatic restore refused, restore deleted nothing: '
+                           f'{stack}; {len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
                 if stack != stopped:
                     self.stop_writers()
         for role in ROLES:
@@ -347,10 +364,55 @@ class Transition:
         (run_dir / RESTORING).unlink()
         return {'mode': 'execute', 'operation': 'restore', 'snapshot': str(run_dir)}
 
+    def merge(self):
+        """Repair an interrupted restore that was refused: bring back absent and cut-short files, keep later writes."""
+        run_dir = self.parent / (self.args.run_id or self.lock)
+        need(not (run_dir / COMMITTED).exists() and (run_dir / RESTORING).exists(), 'merge needs a pending interrupted restore')
+        image = self.image()
+        self.check_lock()
+        need(not self.docker.exists(BACKUP_LOCK), 'backup or GC lock is present')
+        self.stop_writers()
+        counts = {}
+        for role in ROLES:
+            tar_path = run_dir / (role + '.tar')
+            record = json.loads((run_dir / (role + '.manifest.json')).read_text())
+            need(file_sha256(tar_path) == record['tar_sha256'], 'snapshot archive hash mismatch')
+            current = self.docker.manifest(role, image)
+            wanted = set()
+            for name, then in record['entries'].items():
+                now = current.get(name)
+                if now is None or (now['type'] == then['type'] and 'sha256' in then and now['size'] < then['size']
+                                   and snapshot_prefix_sha256(tar_path, name, now['size']) == now['sha256']):
+                    wanted.add(name)
+            name, command = self.docker.helper_args(role, 'tar -xf - --numeric-owner -C /v', image, '0:0',
+                                                    ('CHOWN', 'DAC_OVERRIDE', 'FOWNER'), False, True)
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                with open(tar_path, 'rb') as handle, tarfile.open(fileobj=handle, mode='r|') as source, \
+                        tarfile.open(fileobj=process.stdin, mode='w|', format=tarfile.GNU_FORMAT) as target:
+                    for member in source:
+                        if member_name(member.name) in wanted:
+                            target.addfile(member, source.extractfile(member) if member.isreg() else None)
+            finally:
+                process.stdin.close()
+                code = process.wait()
+                self.docker.remove(name)
+            need(code == 0, 'merge extraction failed')
+            result = self.docker.helper(role, CONVERT, image, caps=('CHOWN', 'DAC_READ_SEARCH'), read_only=False,
+                                        stdout=subprocess.DEVNULL)
+            need(result.returncode == 0, 'ownership conversion failed')
+            after = self.docker.manifest(role, image)
+            need(all(name in after for name in record['entries']) and all(e['uid'] == TARGET == e['gid'] for e in after.values()),
+                 'merged volume is incomplete')
+            counts[role] = len(wanted)
+        (run_dir / RESTORING).unlink()
+        return {'mode': 'execute', 'operation': 'merge', 'snapshot': str(run_dir), 'restored_entries': counts}
+
     def commit(self):
         run_dir = self.parent / (self.args.run_id or self.lock)
         self.check_lock()
         need((run_dir / CONVERTING).exists(), 'no converted transition to commit')
+        need(not (run_dir / RESTORING).exists(), 'an interrupted restore is pending (restoring marker); finish or repair it first')
         durable_marker(run_dir / COMMITTED)
         return {'mode': 'execute', 'operation': 'commit', 'snapshot': str(run_dir)}
 
@@ -366,7 +428,7 @@ class Transition:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=('plan', 'transition', 'restore', 'commit'))
+    parser.add_argument('operation', choices=('plan', 'transition', 'restore', 'merge', 'commit'))
     parser.add_argument('--snapshot-dir', required=True)
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--lock', help='held deploy lock ID; omitted means acquire it for this run')
@@ -384,7 +446,9 @@ def main():
         print(json.dumps(report, sort_keys=True))
         return 1 if args.operation == 'plan' and not report['ready'] else 0
     need(args.operation != 'restore' or args.secrets_dir, 'restore --execute needs --secrets-dir')
-    need(args.operation == 'transition' or args.lock or args.run_id, 'restore and commit need --run-id when they acquire the lock')
+    if args.operation == 'restore':
+        work.check_secrets()
+    need(args.operation == 'transition' or args.lock or args.run_id, 'restore, merge and commit need --run-id when they acquire the lock')
     if not args.lock:
         work.acquire()
     try:
@@ -398,7 +462,7 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except WritesAfterSnapshot as error:
-        print(f'business writes arrived after the snapshot; automatic restore refused, restore deleted nothing: {error}', file=sys.stderr)
+        print(error, file=sys.stderr)
         raise SystemExit(3)
     except (ValueError, OSError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         print('nonroot transition failed: ' + str(error), file=sys.stderr)
