@@ -21,6 +21,8 @@ WRITERS = ('caddy', 'web', 'api', 'worker', 'minio')
 TARGET = 10001
 INTERNAL_PREFIX = './.minio.sys'
 CONVERTING = 'converting'
+RESTORING = 'restoring'
+COMMITTED = 'committed'
 SURVEY = ('kb="$(du -sk /v | cut -f1)"; total="$(find /v -print0 | tr -cd "\\000" | wc -c)"; '
           'root="$(find /v -user 0 -group 0 -print0 | tr -cd "\\000" | wc -c)"; '
           f'conv="$(find /v -user {TARGET} -group {TARGET} -print0 | tr -cd "\\000" | wc -c)"; '
@@ -40,6 +42,15 @@ class WritesAfterSnapshot(Exception):
 def need(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def durable_marker(path):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    os.fsync(fd)
+    os.close(fd)
+    directory = os.open(path.parent, os.O_RDONLY)
+    os.fsync(directory)
+    os.close(directory)
 
 
 def file_sha256(path):
@@ -237,7 +248,7 @@ class Transition:
         need(self.plan(image)['ready'], 'volumes or free space changed while stopping writers')
         before = {role: self.snapshot(run_dir, role, image) for role in ROLES}
         # Without this marker restore knows the volumes are untouched and an incomplete snapshot is harmless.
-        os.close(os.open(run_dir / CONVERTING, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+        durable_marker(run_dir / CONVERTING)
         for role in ROLES:
             self.check_lock()
             result = self.docker.helper(role, CONVERT, image, caps=('CHOWN', 'DAC_READ_SEARCH'), read_only=False,
@@ -256,6 +267,8 @@ class Transition:
 
     def restore(self):
         run_dir = self.parent / (self.args.run_id or self.lock)
+        # After checkpoint the snapshot predates accepted writes and must never come back.
+        need(not (run_dir / COMMITTED).exists(), 'transition is committed; restoring its snapshot is refused')
         if not (run_dir / CONVERTING).exists():
             return {'mode': 'execute', 'operation': 'restore', 'skipped': 'volumes were not converted'}
         status = run_dir.lstat()
@@ -270,14 +283,19 @@ class Transition:
             records[role] = record['entries']
         # Restoring over uploaded objects would orphan their PostgreSQL rows; only forward repair is safe.
         # Compare live first so a refusal keeps the stack serving, then again once writers are really stopped.
-        def refuse_business_writes():
+        def refuse_business_writes(stack):
             current, recorded = business(self.docker.manifest('miniodata', image)), business(records['miniodata'])
             changed = sorted(name for name in current.keys() | recorded.keys() if current.get(name) != recorded.get(name))
             if changed:
-                raise WritesAfterSnapshot(f'{len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
-        refuse_business_writes()
+                raise WritesAfterSnapshot(f'{stack}; {len(changed)} object files differ, first: ' + ' '.join(changed[:5]))
+        # A marker means an earlier restore began deleting: partial volumes are not business writes, so finish it.
+        resuming = (run_dir / RESTORING).exists()
+        if not resuming:
+            refuse_business_writes('stack still serving')
         self.stop_writers()
-        refuse_business_writes()
+        if not resuming:
+            refuse_business_writes('stack stopped, restart it with the documented forward repair')
+        durable_marker(run_dir / RESTORING)
         for role in ROLES:
             self.check_lock()
             root = records[role]['.']
@@ -287,7 +305,15 @@ class Transition:
                                             read_only=False, stdin=source, stdout=subprocess.DEVNULL)
             need(result.returncode == 0, 'snapshot extraction failed')
             need(self.docker.manifest(role, image) == records[role], 'restored volume differs from the snapshot')
+        (run_dir / RESTORING).unlink()
         return {'mode': 'execute', 'operation': 'restore', 'snapshot': str(run_dir)}
+
+    def commit(self):
+        run_dir = self.parent / (self.args.run_id or self.lock)
+        self.check_lock()
+        need((run_dir / CONVERTING).exists(), 'no converted transition to commit')
+        durable_marker(run_dir / COMMITTED)
+        return {'mode': 'execute', 'operation': 'commit', 'snapshot': str(run_dir)}
 
     def acquire(self):
         self.lock = self.docker.text('run', '-d', '--rm', '--pull', 'never', '--name', LOCK_NAME, '--network', 'none',
@@ -301,7 +327,7 @@ class Transition:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=('plan', 'transition', 'restore'))
+    parser.add_argument('operation', choices=('plan', 'transition', 'restore', 'commit'))
     parser.add_argument('--snapshot-dir', required=True)
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--lock', help='held deploy lock ID; omitted means acquire it for this run')
@@ -317,7 +343,7 @@ def main():
         report = work.plan(work.image())
         print(json.dumps(report, sort_keys=True))
         return 1 if args.operation == 'plan' and not report['ready'] else 0
-    need(args.operation == 'transition' or args.lock or args.run_id, 'restore needs --run-id when it acquires the lock')
+    need(args.operation == 'transition' or args.lock or args.run_id, 'restore and commit need --run-id when they acquire the lock')
     if not args.lock:
         work.acquire()
     try:
@@ -331,7 +357,7 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except WritesAfterSnapshot as error:
-        print(f'business writes arrived after the snapshot; automatic restore refused, volumes unchanged: {error}', file=sys.stderr)
+        print(f'business writes arrived after the snapshot; automatic restore refused, restore deleted nothing: {error}', file=sys.stderr)
         raise SystemExit(3)
     except (ValueError, OSError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         print('nonroot transition failed: ' + str(error), file=sys.stderr)

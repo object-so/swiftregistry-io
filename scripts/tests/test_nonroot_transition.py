@@ -58,6 +58,8 @@ if args[:2] == ['volume', 'inspect']:
     done(json.dumps([{'Name': args[-1], 'Labels': {'com.docker.compose.project': 'swiftregistry-prod', 'com.docker.compose.volume': role}}]))
 if args[:1] == ['stop']:
     state['running'][args[-1].removesuffix('-cid')] = False
+    if state.get('write_during_stop') and args[-1] == 'minio-cid':
+        state['volumes']['miniodata']['./bucket/late.meta'] = {'type': 'file', 'uid': 10001, 'gid': 10001, 'mode': 0o644, 'data': 'l'}
     done()
 if args[:1] == ['rm']:
     if args[-1] == state.get('lock_id'): state['lock_id'] = None
@@ -104,6 +106,8 @@ if script.startswith('touch'):
     done(code=1 if state.get('write_probe_fail') == role else 0)
 if script.startswith('find /v -mindepth 1 -delete'):
     if state.get('restore_fail') == role or '-i' not in args: done(code=1)
+    if state.get('restore_abort') == role:
+        volume.clear(); state['restore_abort'] = None; done(code=1)
     volume.clear()
     with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode='r:') as tar:
         for info in tar:
@@ -303,6 +307,48 @@ class TransitionTests(unittest.TestCase):
         self.assertEqual(fx.run('restore', '--execute').returncode, 0)
         self.assertEqual(fx.state['volumes'], seed())
 
+    def test_interrupted_restore_resumes_without_business_write_refusal(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        fx.edit(restore_abort='miniodata')
+        self.assertEqual(fx.run('restore', '--execute').returncode, 1)
+        self.assertEqual(fx.state['volumes']['miniodata'], {})
+        self.assertTrue((fx.parent / LOCK / 'restoring').exists())
+        result = fx.run('restore', '--execute')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(fx.state['volumes'], seed())
+        self.assertFalse((fx.parent / LOCK / 'restoring').exists())
+
+    def test_refusal_says_whether_stack_is_serving_or_stopped(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        state = fx.state
+        state['volumes']['miniodata']['./bucket/new.meta'] = {'type': 'file', 'uid': 10001, 'gid': 10001, 'mode': 0o644, 'data': 'n'}
+        state['running'].update(minio=True)
+        fx.state_path.write_text(json.dumps(state))
+        first = fx.run('restore', '--execute')
+        self.assertEqual(first.returncode, 3)
+        self.assertIn('stack still serving', first.stderr)
+        self.assertNotIn('stack stopped', first.stderr)
+        # A write that lands while writers stop is seen only by the second comparison.
+        fx.edit(write_during_stop=True)
+        volumes = fx.state['volumes']; del volumes['miniodata']['./bucket/new.meta']
+        fx.edit(volumes=volumes)
+        second = fx.run('restore', '--execute')
+        self.assertEqual(second.returncode, 3)
+        self.assertIn('stack stopped', second.stderr)
+
+    def test_committed_transition_refuses_restore(self):
+        fx = self.fixture()
+        fx.run('transition', '--execute')
+        self.assertEqual(fx.run('commit', '--execute').returncode, 0)
+        self.assertTrue((fx.parent / LOCK / 'committed').exists())
+        converted = fx.state['volumes']
+        result = fx.run('restore', '--execute')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('committed', result.stderr)
+        self.assertEqual(fx.state['volumes'], converted)
+
     def test_restore_ignores_bucket_directories_created_by_init(self):
         fx = self.fixture()
         fx.run('transition', '--execute')
@@ -341,6 +387,15 @@ class ComposeContractTests(unittest.TestCase):
         self.assertIn('find /data', script)
         self.assertLess(script.index('find /data'), script.index('exec minio'))
 
+    def test_fresh_caddy_volume_is_prepared_only_when_it_holds_no_files(self):
+        service = self.model['services']['caddy-volume-init']
+        self.assertEqual(service['image'], self.model['services']['caddy']['image'])
+        self.assertEqual(service['cap_drop'], ['ALL'])
+        self.assertEqual(service['network_mode'], 'none')
+        self.assertEqual(self.model['services']['caddy']['depends_on']['caddy-volume-init']['condition'], 'service_completed_successfully')
+        script = service['entrypoint'][2]
+        self.assertLess(script.index('! -type d'), script.index('chown'))
+
     def test_caddy_runs_non_root_with_port_binding_and_guard(self):
         service = self.model['services']['caddy']
         self.assertEqual(service['user'], '10001:10001')
@@ -362,6 +417,8 @@ class DeployBundleTests(unittest.TestCase):
         text = (ROOT / 'docs/operations/pipeline-tiers.md').read_text()
         self.assertIn('NONROOT_TRANSITION_SNAPSHOT_DIR', text)
         self.assertTrue(re.search(r'업무 쓰기', text))
+        for phrase in ('전진 복구 절차', '.nonroot-converted-unrestored', '.rollback-baseline-<lock ID>'):
+            self.assertIn(phrase, text)
 
 
 if __name__ == '__main__':
