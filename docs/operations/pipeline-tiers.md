@@ -134,7 +134,8 @@ secrets-init 도구 이미지만 정본 Compose 계약에 따라 기존 PostgreS
 이미지·볼륨이 사라지거나 소유 메타데이터가 다르면 복구를 중단합니다. 대상 Compose의 PG·Redis·MinIO·Caddy volume 연결이 원본과 다르면 기동 전에 거부합니다.
 baseline/override에는 시크릿 값이 없으며 성공 또는 확인된 복구 뒤 자기 파일만 지웁니다.
 스택 변경 후 복구가 미확인인 경우에는 private baseline을 남겨 정확한 수동 복구 근거를 보존합니다.
-대상 data mount의 subpath 및 그 데이터 경로를 가리는 상위·하위 추가 mount도 거부합니다.
+대상 Compose `volumes` 항목 중 data mount의 subpath 및 그 데이터 경로를 가리는 상위·하위 추가 mount도 거부합니다. `tmpfs`, `volumes_from`, `PGDATA` 같은 환경 변수는 이 검사 범위가 아닙니다.
+남은 원장이 있는 동안 `up`은 기동할 수 있지만 옛 시크릿 개정판을 지우지 않습니다.
 원장 삭제 직전에도 같은 daemon과 실행 중인 exact lock 소유권 및 미해결 intent 부재를 확인하며, 확인 실패 시 원장을 보존합니다.
 완료 hash는 자기 intent inode·권한·삭제 부재 확인 뒤에만 반환합니다. intent 회수 실패를 성공으로 삼키지 않습니다.
 외부 조회 전 실행별 capture intent를 먼저 기록합니다. SIGINT·부분 기록 취소에는 intent/부분 원장을 남깁니다. baseline hash를 호출자가 받기 전에 취소되면 완료 미확정으로

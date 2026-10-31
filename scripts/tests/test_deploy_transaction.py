@@ -235,6 +235,23 @@ class DeployTransactionTests(unittest.TestCase):
             self.assertEqual(set(override['volumes']), {'pgdata','redisdata','miniodata','caddydata','caddyconfig'})
             self.assertFalse(list(fixture[5].glob('.rollback-baseline-*')))
 
+    def test_up_keeps_old_secret_revisions_while_baseline_is_unreconciled(self):
+        with self.fixture() as fixture:
+            stale = fixture[5] / ('postgres_password.' + '0'*16)
+            stale.write_text('previous')
+            (fixture[5] / ('.rollback-baseline-' + 'f'*64 + '.json')).write_text('{}')
+            result = self.run_deploy(fixture, ('up',))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(stale.exists())
+
+    def test_up_prunes_old_secret_revisions_without_baseline(self):
+        with self.fixture() as fixture:
+            stale = fixture[5] / ('postgres_password.' + '0'*16)
+            stale.write_text('previous')
+            result = self.run_deploy(fixture, ('up',))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(stale.exists())
+
     def test_absent_init_baseline_fails_before_checkout_or_stack_change(self):
         with self.fixture(baseline_missing='minio-init') as fixture:
             result = self.run_deploy(fixture)

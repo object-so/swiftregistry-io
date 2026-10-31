@@ -847,21 +847,33 @@ case "$cmd" in
 				_deploy_checkpoint_id="$(stat -c '%d:%i' "$_deploy_tmp" 2>/dev/null || stat -f '%d:%i' "$_deploy_tmp")" || die "배포 기록 식별자를 확인할 수 없다"
 				mv -f "$_deploy_tmp" "$_deploy_record" || die "배포 기록을 확정할 수 없다"
 			fi
-			for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
-				for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
-					[ -f "$_f" ] || continue
-					case "$_f" in
-						"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
-							| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
-							| "$SECRET_FILE_DATABASE_URL") ;;
-						*) rm -f "$_f" ;;
-					esac
+			# 미해결 원장이 가리키는 옛 개정판은 수동 복구 근거다. `deploy` 는 자기 원장만 있으므로 해당하지 않는다.
+			_unreconciled=0
+			if [ "$cmd" != deploy ]; then
+				for _f in "$SECRETS_DIR"/.rollback-baseline-*; do
+					[ -e "$_f" ] || [ -L "$_f" ] || continue
+					_unreconciled=1
 				done
-			done
+			fi
+			if [ "$_unreconciled" -eq 1 ]; then
+				log "옛 시크릿 개정판은 지우지 않았다(미해결 rollback baseline 원장이 남아 있다)"
+			else
+				for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
+					for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
+						[ -f "$_f" ] || continue
+						case "$_f" in
+							"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
+								| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
+								| "$SECRET_FILE_DATABASE_URL") ;;
+							*) rm -f "$_f" ;;
+						esac
+					done
+				done
+			fi
 		else
 			log "옛 시크릿 개정판은 지우지 않았다(부분 배포 — 다시 만들어지지 않은 컨테이너가 쓰고 있을 수 있다)"
 		fi
-		unset _f _n _now
+		unset _f _n _now _unreconciled
 
 		log "기동 완료. 스모크 테스트: ${_sudo_hint}$0 smoke"
 		;;
