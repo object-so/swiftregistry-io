@@ -7,8 +7,8 @@
 ## 체크리스트
 
 - [ ] #123의 남은 체크 항목을 현재 main과 대조한다
-- [ ] consumer digest pin PR을 만든다
-- [ ] 스냅샷 복원 절차와 전환 후 쓰기 처리 기준을 작성한다
+- [x] consumer digest pin과 전환 절차를 구현한다 (`feat/p14-nonroot-transition`)
+- [x] 스냅샷 복원 절차와 전환 후 쓰기 처리 기준을 작성한다 (`docs/operations/pipeline-tiers.md`)
 - [ ] 운영 복제본으로 전환과 복원 리허설을 실행한다
 - [ ] 운영 전환과 rollback 경로를 실행한다
 - [ ] 증거를 #123에 기록하고 수용 시 닫는다

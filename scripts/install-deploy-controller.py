@@ -32,7 +32,7 @@ def install(repository: Path, destination: Path) -> str:
         raise ValueError("install only from a clean, reviewed checkout")
     commit = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
     scripts = {name: git("show", f"{commit}:scripts/{name}")
-               for name in ("deploy-prod.sh", "smoke-prod.sh", "deploy-runtime-baseline.py")}
+               for name in ("deploy-prod.sh", "smoke-prod.sh", "deploy-runtime-baseline.py", "deploy-nonroot-transition.py")}
     destination.mkdir(mode=0o700)
     try:
         folder = destination / "scripts"

@@ -357,6 +357,19 @@ _runtime_override=""
 _runtime_sha=""
 _runtime_recovered=false
 _runtime_capture_attempted=false
+_nonroot_dir="${NONROOT_TRANSITION_SNAPSHOT_DIR:-}"
+_nonroot_started=false
+run_nonroot() {
+	env -i "${docker_endpoint_env[@]}" DOCKER_BIN="$DOCKER_BIN" PATH="$PATH" HOME="$_home" \
+		python3 -I "$CONTROLLER_SCRIPTS/deploy-nonroot-transition.py" "$1" --execute --snapshot-dir "$_nonroot_dir" \
+		--lock "$DEPLOY_LOCK_ID" --engine "$guard_id"
+}
+# 옛 root 스택이 전환된 볼륨에 root 소유 파일을 만들지 않도록 기동보다 먼저 복원한다.
+nonroot_restore_if_started() {
+	"$_nonroot_started" || return 0
+	run_nonroot restore
+}
+
 run_runtime_baseline() {
 	env -i "${docker_endpoint_env[@]}" DOCKER_BIN="$DOCKER_BIN" PATH="$PATH" HOME="$_home" \
 		python3 -I "$CONTROLLER_SCRIPTS/deploy-runtime-baseline.py" "$1" --directory "$SECRETS_DIR" \
@@ -492,7 +505,7 @@ deploy_finish() {
 					done
 					# The rollback must also replace mounts from the failed secret revision.
 					# shellcheck disable=SC2086
-					if deploy_lock_matches && run_runtime_baseline verify \
+					if deploy_lock_matches && nonroot_restore_if_started && deploy_lock_matches && run_runtime_baseline verify \
 						&& _runtime_override="$SECRETS_DIR/.rollback-baseline-$DEPLOY_LOCK_ID.override.json" \
 						&& run_compose up -d --wait --no-build --pull never $recreate_flag \
 						&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
@@ -539,6 +552,7 @@ case "$cmd" in
 		# 🔴 **기본이 재빌드다.** 이미지가 이미 있으면 compose 의 `up` 은 소스가 바뀌어도 그대로
 		# 재사용한다 — pull 후 배포했는데 **성공 로그를 내면서 이전 릴리스를 계속 서빙**하는,
 		# 가장 알아채기 어려운 종류의 실패다. 명시적으로 건너뛰려면 `--no-build` 를 준다.
+		[ -z "$_nonroot_dir" ] || [ "$cmd" = deploy ] || die "NONROOT_TRANSITION_SNAPSHOT_DIR 는 정규 deploy 트랜잭션에서만 쓴다"
 		if [ "$cmd" = deploy ]; then
 			[ -n "${DEPLOY_REPO_ROOT:-}" ] || die "정규 배포는 checkout 밖에 설치한 controller launcher로 실행해야 한다"
 			case "$CONTROLLER_SCRIPTS/" in "$_repo_real/"*) die "배포 controller가 checkout 안에 있다" ;; esac
@@ -703,8 +717,13 @@ case "$cmd" in
 		}
 		if [ "$cmd" = deploy ]; then deploy_begin; fi
 		log "Caddyfile 사전 검증"
-		run_compose run --rm --no-deps caddy \
-			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile \
+		# 전환 전 볼륨은 entrypoint의 소유권 검사가 거부한다. 전환하는 배포만 검사를 우회해 root로 검증하며,
+		# 이때 생긴 파일은 곧이어 스냅샷과 소유권 전환에 포함된다. 전환하지 않은 배포는 여기서 멈춘다.
+		_validate_flags=""; _validate_cmd=caddy
+		if [ -n "$_nonroot_dir" ]; then _validate_flags="--user 0:0 --entrypoint caddy"; _validate_cmd=""; fi
+		# shellcheck disable=SC2086
+		run_compose run --rm --no-deps $_validate_flags caddy \
+			$_validate_cmd validate --config /etc/caddy/Caddyfile --adapter caddyfile \
 			|| die "Caddyfile 검증 실패 — 스택을 건드리지 않고 중단했다. 위 에러와 $PROD_ENV_FILE 의 Caddy 관련 값(ACME_CA 를 빈 값으로 두지 않았는지)을 확인할 것"
 
 		( umask 077 && rm -rf "$SECRETS_DIR/.staging" && mkdir "$SECRETS_DIR/.staging" ) \
@@ -792,6 +811,12 @@ case "$cmd" in
 			run_compose config --format json | run_runtime_baseline target || die "대상 Compose가 원본 데이터 볼륨 연결을 보존하지 않는다"
 			deploy_lock_held
 			_deploy_stack_started=true
+			if [ -n "$_nonroot_dir" ]; then
+				_nonroot_started=true
+				log "MinIO·Caddy 볼륨 non-root 전환(쓰기 중단 → 스냅샷 → 소유권 전환)"
+				run_nonroot transition || die "non-root 볼륨 전환 실패 — 스냅샷을 복원하고 이전 스택으로 복구한다"
+				deploy_lock_held
+			fi
 		fi
 		if ! run_compose up -d --wait $build_flag $recreate_flag $rest; then
 			if run_compose ps -q postgres >/dev/null 2>&1 \

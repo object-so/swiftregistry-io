@@ -113,7 +113,7 @@ python3 scripts/install-deploy-controller.py "$controller_dir"
 
 스키마 변경 뒤 이전 바이너리를 다시 실행해도 되는지와, 대상 checkout·복구 뒤에도 배포 컨트롤러를 재호출할 수 있는지를 사전에 검증해야 합니다.
 컨트롤러는 `scripts/install-deploy-controller.py`로 검증된 깨끗한 커밋에서 checkout 밖의 새 전용 디렉터리에 설치합니다.
-설치기는 커밋의 배포·스모크·runtime baseline 검증 스크립트와 source-commit 기록을 보관하고, 저장소 경로를 고정한 `deploy` launcher를 만듭니다.
+설치기는 커밋의 배포·스모크·runtime baseline 검증·non-root 전환 스크립트와 source-commit 기록을 보관하고, 저장소 경로를 고정한 `deploy` launcher를 만듭니다.
 기존 디렉터리·심볼릭 링크 경유·안전하지 않은 소유권/권한·dirty checkout은 거부하며 스택은 기동하지 않습니다.
 대상·복구 checkout에 스크립트가 없어도 설치된 같은 컨트롤러와 스모크를 재호출합니다. 업그레이드는 새 디렉터리에 설치하며
 진행 중인 배포가 사용하는 번들을 덮어쓰거나 삭제하지 않습니다. 설치된 번들은 일회용 테스트 자원이 아닌 운영 결과물입니다.
@@ -156,6 +156,43 @@ baseline/override에는 시크릿 값이 없으며 성공 또는 확인된 복�
 
 이 baseline은 새 이미지의 인증·전송·load, 새 볼륨 전환, 업무 쓰기 이후 snapshot 복원 또는 checkpoint v2 전환을 구현하지 않습니다.
 현재 #354의 격리 Compose·프로덕션 실증은 별도 수용 기준입니다. 계약 테스트의 성공을 운영 배포 성공으로 세지 않습니다.
+
+## MinIO·Caddy non-root 전환
+
+기존 root 소유 `miniodata`·`caddydata`·`caddyconfig`를 UID/GID 10001로 **제자리** 전환합니다. 볼륨 이름을 바꾸지 않으므로
+target 검사와 baseline의 volume 대조를 그대로 통과합니다. baseline은 이미지와 볼륨 이름만 복구하므로, 데이터와 소유권은 이 절차의 스냅샷이 복구합니다.
+H1 pin 이후의 compose는 전환되지 않은 볼륨을 entrypoint와 Caddy 사전 검증에서 거부하므로, 그 커밋의 첫 배포는 전환 배포여야 합니다.
+
+```bash
+snapshots="/absolute/private-parent/nonroot-snapshots"   # 저장소·SECRETS_DIR 밖, 0700
+python3 -I scripts/deploy-nonroot-transition.py plan --snapshot-dir "$snapshots"   # 읽기 전용 드라이런
+NONROOT_TRANSITION_SNAPSHOT_DIR="$snapshots" "$controller_dir/deploy" deploy "$DEPLOY_TAG"
+```
+
+전환 배포는 같은 잠금 안에서 baseline 기록과 target 검사 뒤 다음을 수행합니다.
+
+1. 볼륨 소유 상태와 여유 공간을 재조회합니다. `-backup-lock`이나 다른 컨테이너의 마운트가 있으면 아무것도 바꾸지 않고 거부합니다.
+2. 쓰기 중단 경계: caddy → web → api → worker → minio 순으로 중지하고, 볼륨을 마운트한 실행 컨테이너가 0개임을 확인합니다. PostgreSQL·Redis는 유지합니다.
+3. 볼륨별 tar와 내용 해시·숫자 UID/GID·mode·링크 manifest를 `<snapshots>/<lock ID>/`에 0400으로 저장하고, 볼륨을 다시 읽어 일치를 확인합니다.
+4. 하위 항목을 먼저, 최상위를 마지막으로 소유권 전환하고 내용·mode 불변과 UID 10001의 쓰기를 확인합니다.
+5. 일반 배포와 같이 기동·리로드·스모크·checkpoint를 수행합니다.
+
+**실패 시 복원:** 전환이나 그 뒤 단계가 실패하면 이전 스택을 기동하기 전에 스택을 다시 멈추고 스냅샷을 복원해 manifest 일치를 확인합니다.
+옛 root 이미지가 전환된 볼륨에 root 소유 파일을 만드는 혼합 상태를 막기 위한 순서입니다.
+수정 시각은 manifest 대상이 아니며 복원 시 초 단위로만 보존합니다. xattr·ACL은 tar에 담지 않습니다.
+프로세스가 강제 종료되어 복원하지 못했다면 잠금을 확인한 뒤
+`python3 -I scripts/deploy-nonroot-transition.py restore --execute --snapshot-dir "$snapshots" --run-id <lock ID>`로 복원합니다.
+
+**전환 후 업무 쓰기 처리 기준:**
+
+- 스냅샷과 기동 사이에는 2단계의 경계로 쓰기가 없습니다. 공개 경로는 5단계의 기동부터 열립니다.
+- 복원 직전 `.minio.sys` 밖의 MinIO 항목이 스냅샷과 다르면 업무 쓰기로 판단하고 자동 복원을 거부합니다(종료 코드 3). 복원하면 그 객체를 가리키는 PostgreSQL 행이 고아가 되기 때문입니다.
+  이 경우 이전 스택을 기동하지 않고 볼륨과 baseline을 보존하며, 전환된 볼륨 위에서 원인을 고쳐 다시 배포하는 전진 복구만 합니다.
+- `.minio.sys` 변경과 Caddy의 새 인증서는 버려도 복원을 막지 않습니다. 사용자 계정은 복구 기동의 minio-init이 다시 맞추고, 인증서는 재사용 또는 재발급됩니다(주당 발급 한도 소모 가능).
+- checkpoint 확정 뒤에는 스냅샷으로 되돌리지 않습니다. 이 시점 뒤의 쓰기가 사라지기 때문입니다. H1 pin 이전 커밋으로의 배포는 root 소유 파일을 만들므로 금지하며, 이후 배포는 해당 항목을 소유권 검사로 거부합니다.
+
+스냅샷에는 TLS 개인키와 MinIO IAM이 들어 있습니다. 자동 삭제하지 않으며, 배포를 수용한 뒤 운영자가 해당 lock ID 디렉터리만 지웁니다. 필요 공간은 세 볼륨 합의 110%와 1GiB 여유입니다.
+최초 설치는 정규 deploy 범위가 아니며, 비어 있는 볼륨은 helper가 소유권만 준비합니다.
 
 ## 기록
 
