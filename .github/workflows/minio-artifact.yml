@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['.github/workflows/minio-artifact.yml', 'scripts/publish-minio-image.py', 'scripts/tests/test_minio_publication.py', 'scripts/tests/test_minio_publisher.py']
   push:
-    branches: [main]
+    branches: [main, develop]
     paths: ['.github/workflows/minio-artifact.yml', 'scripts/publish-minio-image.py', 'scripts/tests/test_minio_publication.py', 'scripts/tests/test_minio_publisher.py']
   workflow_dispatch:
     inputs:

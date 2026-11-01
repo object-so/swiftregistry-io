@@ -1,3 +1,4 @@
+<!-- 사람의 작업은 PR을 쓰지 않는다(AGENTS.md 5절). 이 템플릿은 Dependabot과 예외 상황에만 쓴다. -->
 <!--
 PR 제목은 반드시 Conventional Commit 형식이어야 합니다.
 

@@ -17,15 +17,9 @@ make dev                      # starts postgres, redis, minio, mailpit, api, wor
 사전 준비물: Swift 6.x, Node 20+ (pnpm), Python 3.11+, Docker + Compose, 그리고 (인프라/배포용으로)
 AWS CLI와 `gh`가 필요합니다. 사용 가능한 작업은 `make help`로 확인하세요.
 
-## 브랜치 전략 — GitHub Flow
+## 브랜치 전략
 
-`main`은 항상 릴리스 가능한 상태를 유지합니다. 작업은 수명이 짧은 브랜치에서 진행하세요:
-
-```
-<type>/p<phase>-<slug>     e.g. feat/p3-publish-pipeline, fix/p2-manifest-fallback
-```
-
-`<type>`는 `feat | fix | chore | docs | refactor | test | ci | build | perf` 중 하나입니다.
+`main`은 릴리스 가능한 상태를 유지합니다. 작업은 `develop`에서 분기한 `feature/<slug>` 브랜치에서 진행하고 `develop`에 머지합니다.
 
 ## 커밋 — Conventional Commits
 
@@ -41,15 +35,11 @@ Refs #<issue>      # or "Closes #<issue>"
 커밋은 작고 논리적인 단위로 유지하세요. 커밋/PR **제목이 릴리스 노트를 만들어 내므로**, 사람이
 읽는다는 점을 염두에 두고 작성하세요.
 
-## 풀 리퀘스트
+## 통합과 승급
 
-1. `main`을 대상으로 PR을 열고, PR 템플릿을 채웁니다(무엇을/왜, 연결된 이슈, 수용 기준
-   체크리스트, 테스트 증거). **PR 제목은 반드시 Conventional Commit 형식**이어야 합니다.
-2. **Codex 코드리뷰 GitHub 앱**이 자동으로 적대적 리뷰를 남깁니다 — 조치가 필요한 모든 코멘트는
-   후속 커밋으로 반영하고 스레드를 해결(resolve)하세요. (CodeRabbit은 사용량 한도 문제로 의도적으로
-   무시합니다.)
-3. CI(`ci-success`)가 통과(green)해야 합니다.
-4. 머지는 **머지 커밋**으로 진행합니다(squash/rebase는 비활성화). 헤드 브랜치는 자동으로 삭제됩니다.
+1. feature 브랜치를 `develop`에 머지하고 push합니다. PR은 Dependabot과 예외 상황에만 씁니다.
+2. CI(`ci-success`)는 변경 필터가 요구한 job이 모두 success일 때만 통과합니다.
+3. 승급은 사용자에게 확인한 뒤 `scripts/promote-develop.sh --execute <SHA>`로 fast-forward합니다.
 
 ## 테스트
 

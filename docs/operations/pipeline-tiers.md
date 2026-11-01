@@ -9,8 +9,8 @@
 
 | 티어 | 어디서 | 무엇을 | 통과 조건 |
 |---|---|---|---|
-| 1. PR | CI(`ci.yml`) | lint, 서버 빌드·테스트, 웹 lint·build·test·e2e, 이미지 빌드 | `ci-success` 성공 + 머지 게이트(`AGENTS.md` §6) |
-| 2. `main` | CI(push 실행) | 1과 같은 검사를 머지된 결과에 다시 | `ci-success` 성공 |
+| 1. `develop` | CI(push 실행) | 변경 필터가 요구한 lint, 서버 빌드·테스트, 웹 lint·build·test·e2e, 이미지 빌드 | 요구 job이 모두 success이고 `ci-success` 성공. 승급은 `scripts/promote-develop.sh`(`AGENTS.md` §6) |
+| 2. `main` | CI(push 실행) | 1과 같은 검사를 승급한 SHA에 다시 | `ci-success` 성공 |
 | 3. 릴리스 | `release.yml`(태그 push, 조직 자체 ARM64 러너) | SemVer 검증, 태그가 `main`에 포함되는지, changelog 절 추출, GitHub Release 생성 | **태그를 푸시하기 전에** 그 커밋에 이름이 `ci-success`인 체크가 있고 성공했음을 확인(워크플로는 이것을 검사하지 않는다. 명령은 `AGENTS.md`의 «Releases») + 워크플로 성공 |
 | 4. 프로덕션 | 온프렘 호스트, `scripts/deploy-prod.sh` | 이미지 빌드, 스택 기동, 스모크 | `deploy <tag|origin/main>` 성공 |
 

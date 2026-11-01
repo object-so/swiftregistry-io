@@ -2,6 +2,7 @@ version: 2
 updates:
   # GitHub Actions 워크플로 (Dependabot은 .github/workflows 를 스캔하므로 directory 는 "/").
   - package-ecosystem: "github-actions"
+    target-branch: "develop"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -10,6 +11,7 @@ updates:
 
   # web — Next.js (npm)
   - package-ecosystem: "npm"
+    target-branch: "develop"
     directory: "/web"
     schedule:
       interval: "weekly"
@@ -43,6 +45,7 @@ updates:
 
   # mcp — TypeScript MCP 서버 (npm)
   - package-ecosystem: "npm"
+    target-branch: "develop"
     directory: "/mcp"
     schedule:
       interval: "weekly"
@@ -52,6 +55,7 @@ updates:
   # infra — Terraform (중첩 루트: cheap-seoul / growth / enterprise-cloud).
   # directory(단수)는 한 디렉터리만 보므로, glob를 지원하는 directories(복수)로 하위 루트를 모두 추적한다.
   - package-ecosystem: "terraform"
+    target-branch: "develop"
     directories:
       - "/infra/aws/terraform/*"
     schedule:

@@ -1,15 +1,15 @@
 name: CI
 
-# PR 및 main 푸시에서 실행한다.
+# Dependabot PR과 develop, main 푸시에서 실행한다.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
 
-# 같은 ref의 이전 실행은 취소한다(중복 빌드 방지).
+# PR만 이전 실행을 취소한다. 승급과 배포는 push한 SHA마다 판정이 필요하다.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # 최소 권한. paths-filter가 PR의 변경 파일 목록을 GitHub API로 읽으려면 pull-requests: read 가 필요하다.
 permissions:
@@ -24,8 +24,7 @@ permissions:
 
 jobs:
   # 변경 영역 감지. server/web/mcp 잡은 해당 영역(또는 이 워크플로 자체)이 바뀐 PR에서만 실행해
-  # 불필요한 풀빌드를 피한다. 안 바뀐 잡은 skip 되고 ci-success가 skip을 통과로 집계하므로
-  # required check는 항상 만족된다.
+  # 불필요한 풀빌드를 피한다. 안 바뀐 잡의 skip만 허용하고, ci-success가 요구 job을 대조한다.
   changes:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, Linux, X64, pr-ci]
@@ -591,8 +590,8 @@ jobs:
           CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
-  # branch protection의 유일한 필수 체크.
-  # 모든 needs가 success 또는 skipped이면 통과, 하나라도 failure/cancelled면 실패한다.
+  # 승급의 유일한 게이트. changes와 lint, 변경 필터가 요구한 job은 success여야 한다.
+  # 요구되지 않은 job만 skipped를 허용한다. 문서 전용 변경의 허용 집합은 changes와 lint다.
   ci-success:
     runs-on: [self-hosted, Linux, ARM64]
     timeout-minutes: 10
@@ -608,6 +607,31 @@ jobs:
         run: |
           echo "::error::이 Dependabot PR의 변경을 검증하는 job이 없다(server·web·mcp 모두 실행되지 않음). 사람이 검토한다."
           exit 1
+      - name: Require the jobs the change filter selected
+        env:
+          CHANGED_SERVER: ${{ needs.changes.outputs.server }}
+          CHANGED_WEB: ${{ needs.changes.outputs.web }}
+          CHANGED_MCP: ${{ needs.changes.outputs.mcp }}
+          RESULT_CHANGES: ${{ needs.changes.result }}
+          RESULT_LINT: ${{ needs.lint.result }}
+          RESULT_SERVER: ${{ needs.server.result }}
+          RESULT_WEB: ${{ needs.web.result }}
+          RESULT_MCP: ${{ needs.mcp.result }}
+          RESULT_DOCKER: ${{ needs.docker-build.result }}
+          RESULT_SCAN: ${{ needs.vulnerability-scan.result }}
+        run: |
+          required="$RESULT_CHANGES $RESULT_LINT"
+          [ "$CHANGED_SERVER" = true ] && required="$required $RESULT_SERVER"
+          [ "$CHANGED_WEB" = true ] && required="$required $RESULT_WEB"
+          [ "$CHANGED_MCP" = true ] && required="$required $RESULT_MCP"
+          if [ "$CHANGED_SERVER" = true ] || [ "$CHANGED_WEB" = true ]; then required="$required $RESULT_DOCKER"; fi
+          if [ "$CHANGED_SERVER" = true ] || [ "$CHANGED_WEB" = true ] || [ "$CHANGED_MCP" = true ]; then required="$required $RESULT_SCAN"; fi
+          for result in $required; do
+            if [ "$result" != success ]; then
+              echo "::error::필수 job이 success가 아니다($required)."
+              exit 1
+            fi
+          done
       - name: Aggregate job results
         run: |
           results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }} ${{ needs.vulnerability-scan.result }}"

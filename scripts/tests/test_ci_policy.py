@@ -94,6 +94,33 @@ def policy_errors(workflow):
     return errors
 
 
+def ci_success_gate(**results):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    step = next(s for s in workflow["jobs"]["ci-success"]["steps"] if s["name"].startswith("Require the jobs"))
+    env = dict.fromkeys(step["env"], "skipped")
+    env.update(CHANGED_SERVER="false", CHANGED_WEB="false", CHANGED_MCP="false", RESULT_CHANGES="success", RESULT_LINT="success")
+    env.update(results)
+    return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True).returncode
+
+
+class CISuccessGateTests(unittest.TestCase):
+    def test_docs_only_needs_changes_and_lint(self):
+        self.assertEqual(ci_success_gate(), 0)
+
+    def test_skipped_lint_or_changes_fails(self):
+        self.assertNotEqual(ci_success_gate(RESULT_LINT="skipped"), 0)
+        self.assertNotEqual(ci_success_gate(RESULT_CHANGES="skipped"), 0)
+
+    def test_selected_job_must_succeed(self):
+        for changed, result in [("CHANGED_SERVER", "RESULT_SERVER"), ("CHANGED_WEB", "RESULT_WEB"), ("CHANGED_MCP", "RESULT_MCP")]:
+            self.assertNotEqual(ci_success_gate(**{changed: "true"}), 0, result)
+            self.assertNotEqual(ci_success_gate(**{changed: "true", result: "success"}), 0, result)
+
+    def test_all_selected_success_passes(self):
+        self.assertEqual(ci_success_gate(CHANGED_SERVER="true", RESULT_SERVER="success", RESULT_DOCKER="success", RESULT_SCAN="success"), 0)
+        self.assertEqual(ci_success_gate(CHANGED_MCP="true", RESULT_MCP="success", RESULT_SCAN="success"), 0)
+
+
 class CIPolicyTests(unittest.TestCase):
     def test_publication_api_preflight_uses_x64_and_rejects_nonmain(self):
         workflow = yaml.load((ROOT / ".github/workflows/minio-artifact.yml").read_text(), Loader=yaml.BaseLoader)
