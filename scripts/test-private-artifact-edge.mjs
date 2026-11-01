@@ -128,6 +128,9 @@ try {
     }
     assert.equal((await request('GET', key + '?debug_canary=EDGE_QUERY_CANARY_ACCESS', Buffer.alloc(0), {Authorization:'Bearer EDGE_HEADER_CANARY',Cookie:'session=EDGE_COOKIE_CANARY'})).status,403);
     assert.deepEqual((await request('GET',signedURL())).body,bytes);
+    const withToken = await request('GET', signedURL(), Buffer.alloc(0), {Authorization:'Bearer EDGE_REGISTRY_TOKEN'});
+    assert.equal(withToken.status, 200, 'Edge must drop a registry token a client forwards across the redirect');
+    assert.deepEqual(withToken.body, bytes);
     console.log('Edge: escaped-path signed GET/HEAD, bytes/no-store, denial reuse, tamper/expiry and seven forbidden routes passed');
   }
 } finally {

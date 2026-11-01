@@ -98,6 +98,8 @@
 	}
 	handle @artifact_download {
 		reverse_proxy minio:9000 {
+			# SwiftPM은 303을 따라갈 때 레지스트리 토큰을 그대로 보낸다. 서명 URL과 함께 오면 MinIO가 400을 반환한다(#535).
+			header_up -Authorization
 			header_down Cache-Control "private, no-store"
 		}
 	}

@@ -31,7 +31,7 @@ export function createServer(
     });
   }
 
-  const server = new Server({ name: "swiftregistry", version: "0.14.1" }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "swiftregistry", version: "0.14.2" }, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: contracts.map((contract) => ({
