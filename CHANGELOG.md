@@ -7,6 +7,32 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-01
+
+`v0.13.0` 이후 `main`에 머지된 변경입니다. 운영 하드닝(Phase 14)을 담습니다. 근거는 머지된 PR의 제목과 본문입니다.
+
+### Added
+- **요청 제한** (#397): Redis 원자 카운터로 레지스트리 요청 한도를 적용합니다.
+- **대시보드 CSRF와 CORS** (#403): 상태 변경 요청에 CSRF 토큰을 요구하고 CORS 출처를 명시 목록으로 제한합니다.
+- **비공개 아카이브 서명 URL** (#418): 운영의 비공개 아카이브를 서명된 S3 URL로 리다이렉트합니다. 별도 호스트 `ARTIFACT_HOST`가 필요합니다.
+- **아티팩트 GC 준비** (#438): 게시를 펜싱하고 삭제 claim을 기록합니다. 운영 활성화는 별도 절차입니다.
+- **감사 결과 기록** (#483): 감사 이벤트에 불변 결과를 남깁니다.
+- **릴리스 철회·복원과 서명자 승인** (#494): 소유자의 철회·복원 경로와 서명자 승인 요청을 추가합니다. 차단된 서명자의 등록 요청을 소유자가 승인하면 해당 키의 CMS 게시가 허용되고, 반려하면 차단이 유지됩니다.
+- **통합 배포** (#443, #527): 기록, 확인, 기동, 스모크, 되돌리기를 한 잠금 안에서 수행하고 이미지 ID와 볼륨 이름을 고정해 복구합니다.
+- **non-root 전환** (#529): 배포 잠금 안에서 MinIO와 Caddy 볼륨을 UID 10001로 전환합니다.
+
+### Changed
+- JFrog 점검이 검증된 HTTP 프록시를 거치고 no-outbound 모드에서 차단됩니다 (#401, #410).
+- 로그 출력 경계에서 자격 증명을 가립니다 (#400).
+- CI에 잠금 파일과 이미지 취약점 스캔을 연결했습니다.
+
+### Fixed
+- 고정한 MinIO의 중복 인가 오류 응답을 패치하고 curl, Go, go-jose, compress를 올렸습니다 (#419, #493, #417).
+
+### 업그레이드 주의
+- 운영 환경에 `ARTIFACT_HOST`가 필요합니다. DNS 레코드를 먼저 준비합니다.
+- 이 버전의 첫 배포는 `NONROOT_TRANSITION_SNAPSHOT_DIR`를 지정한 전환 배포여야 합니다. 전환 뒤 이전 버전으로 되돌리는 배포는 금지합니다.
+
 ## [0.13.0] - 2026-10-14
 
 `v0.12.0` 이후 `main`에 머지된 변경입니다. MCP 서버와 에이전트 스킬(Phase 11)을 담습니다. 근거는 머지된 PR의 제목과 본문입니다.
@@ -480,7 +506,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/object-so/swiftregistry-io/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/object-so/swiftregistry-io/compare/v0.10.0...v0.11.0
