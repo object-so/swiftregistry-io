@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -101,6 +102,150 @@ final class MirrorStoreDBTests: XCTestCase {
                 let events = try await AuditEvent.query(on: app.db).all().map { try $0.requireID() }
                 XCTAssertEqual(Set(events), Set(beforeEvents))
             }
+        }
+    }
+
+    private actor WriteGate {
+        var entered = false
+        private var opened = false
+        private var waiter: CheckedContinuation<Void, Never>?
+        func pause() async {
+            entered = true
+            guard !opened else { return }
+            await withCheckedContinuation { waiter = $0 }
+        }
+        func open() { opened = true; waiter?.resume(); waiter = nil }
+    }
+
+    private actor Completion {
+        var result: String?
+        func finish(_ result: String) { self.result = result }
+    }
+
+    private struct PauseMirrorWrite: AsyncModelMiddleware {
+        let gate: WriteGate
+        func create(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            await gate.pause(); try await next.create(model, on: db)
+        }
+        func update(model: MirrorProfile, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            await gate.pause(); try await next.update(model, on: db)
+        }
+        func delete(model: MirrorProfile, force: Bool, on db: any Database, next: any AnyAsyncModelResponder) async throws {
+            await gate.pause(); try await next.delete(model, force: force, on: db)
+        }
+    }
+
+    private func waitForWrite(_ gate: WriteGate, completion: Completion) async throws -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if await gate.entered { return true }
+            if await completion.result != nil { return false }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    private func demotionWaitsForWrite(_ app: Application, completion: Completion) async throws -> Bool {
+        let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+        struct Count: Decodable { let value: Int }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if await completion.result != nil { return false }
+            let count = try await sql.raw("""
+                SELECT count(*) AS value FROM pg_stat_activity
+                WHERE datname = current_database() AND application_name = 'mirror-owner-ordering-fixture'
+                  AND wait_event_type = 'Lock'
+                """).first(decoding: Count.self)
+            if count?.value == 1 { return true }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    func testWritesCoordinateWithOwnerChanges() async throws {
+        for operation in ["create", "update", "delete"] {
+            try await withDB { app in
+                let owner = try await self.seedUser(app, "owner@example.com")
+                let other = try await self.seedUser(app, "other@example.com")
+                let org = try await self.seedOrg(app, slug: "acme", owners: [owner, other])
+                var mirrorID: UUID?
+                if operation != "create" {
+                    mirrorID = try await FluentMirrorStore(database: app.db).createMirror(org: org, caller: owner,
+                        name: "up", kind: .registry, upstreamURL: "https://mirror.example.com").id
+                }
+                let gate = WriteGate(), writeCompletion = Completion(), demotionCompletion = Completion()
+                app.databases.middleware.use(PauseMirrorWrite(gate: gate), on: .psql)
+                let store = FluentMirrorStore(database: app.db)
+                let id = mirrorID
+                let write = Task {
+                    let result: String
+                    do {
+                        switch operation {
+                        case "create": _ = try await store.createMirror(org: org, caller: owner, name: "up", kind: .registry, upstreamURL: "https://mirror.example.com")
+                        case "update": _ = try await store.updateMirror(org: org, caller: owner, mirrorID: XCTUnwrap(id), upstreamURL: "https://changed.example.com")
+                        default: try await store.deleteMirror(org: org, caller: owner, mirrorID: XCTUnwrap(id))
+                        }
+                        result = "ok"
+                    } catch { result = "unexpected:\(String(reflecting: error))" }
+                    await writeCompletion.finish(result)
+                    return result
+                }
+                let entered: Bool
+                do { entered = try await self.waitForWrite(gate, completion: writeCompletion) }
+                catch { await gate.open(); _ = await write.value; throw error }
+                guard entered else {
+                    await gate.open()
+                    let result = await write.value
+                    XCTFail("Mirror write did not reach its controlled gate: \(result)")
+                    return
+                }
+                let demotion = Task {
+                    let result: String
+                    do {
+                        try await app.db.withConnection { db in
+                            let sql = try XCTUnwrap(db as? any SQLDatabase)
+                            try await sql.raw("SET application_name = 'mirror-owner-ordering-fixture'").run()
+                            do {
+                                _ = try await FluentOrgStore(database: db).changeRole(org: org, caller: other, targetUserID: owner, newRole: .member)
+                                try await sql.raw("RESET application_name").run()
+                            } catch {
+                                try? await sql.raw("RESET application_name").run()
+                                throw error
+                            }
+                        }
+                        result = "ok"
+                    } catch { result = "unexpected:\(String(reflecting: error))" }
+                    await demotionCompletion.finish(result)
+                    return result
+                }
+                let waits: Bool
+                do { waits = try await self.demotionWaitsForWrite(app, completion: demotionCompletion) }
+                catch { await gate.open(); _ = await write.value; _ = await demotion.value; throw error }
+                await gate.open()
+                let writeResult = await write.value, demotionResult = await demotion.value
+                XCTAssertTrue(waits, "Owner changes must coordinate with the in-flight \(operation) transaction")
+                XCTAssertEqual(writeResult, "ok")
+                XCTAssertEqual(demotionResult, "ok")
+                let role = try await Membership.query(on: app.db).filter(\.$organization.$id == org).filter(\.$user.$id == owner).first()?.role
+                XCTAssertEqual(role, .member)
+            }
+        }
+    }
+
+    func testWritesRejectAlreadyChangedOwner() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let other = try await self.seedUser(app, "other@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner, other])
+            let store = FluentMirrorStore(database: app.db)
+            let mirror = try await store.createMirror(org: org, caller: owner, name: "up", kind: .registry, upstreamURL: "https://mirror.example.com")
+            _ = try await FluentOrgStore(database: app.db).changeRole(org: org, caller: other, targetUserID: owner, newRole: .member)
+            await XCTAssertThrowsErrorAsync(try await store.createMirror(org: org, caller: owner, name: "second", kind: .registry, upstreamURL: "https://second.example.com")) { XCTAssertEqual($0 as? MirrorStoreError, .notFound) }
+            await XCTAssertThrowsErrorAsync(try await store.updateMirror(org: org, caller: owner, mirrorID: mirror.id, upstreamURL: "https://changed.example.com")) { XCTAssertEqual($0 as? MirrorStoreError, .notFound) }
+            await XCTAssertThrowsErrorAsync(try await store.deleteMirror(org: org, caller: owner, mirrorID: mirror.id)) { XCTAssertEqual($0 as? MirrorStoreError, .notFound) }
+            let persisted = try await store.listMirrors(org: org, caller: other)
+            XCTAssertEqual(persisted.map(\.id), [mirror.id])
+            XCTAssertEqual(persisted.first?.upstreamURL, "https://mirror.example.com")
         }
     }
 

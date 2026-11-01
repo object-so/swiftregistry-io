@@ -110,12 +110,8 @@ struct FluentMirrorStore: MirrorManaging {
 
     /// caller가 org의 owner인지 권위적으로 확인(아니면 notFound — 비-owner/비-멤버/cross-tenant oracle 없음).
     private static func requireOwner(_ tx: any Database, org: UUID, caller: UUID) async throws {
-        guard try await Membership.query(on: tx)
-            .filter(\.$organization.$id == org)
-            .filter(\.$user.$id == caller)
-            .filter(\.$role == .owner)
-            .first() != nil
-        else { throw MirrorStoreError.notFound }
+        do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: caller) }
+        catch OrgStoreError.notFound { throw MirrorStoreError.notFound }
     }
 
     /// org 스코프 내에서 미러를 찾는다(cross-tenant 조회 방지 — 다른 org의 mirrorID는 notFound).
