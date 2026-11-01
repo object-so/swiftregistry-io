@@ -42,7 +42,7 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 - 실행 전에 `get_goal`을 호출한다. 같은 활성 goal은 재사용하고, 없으면 사용자 확정 목표로
   `create_goal`을 호출한다. 요청하지 않은 token budget이나 다른 goal을 임의 설정하지 않는다.
 - 2026-10-27 채팅 위임의 현재 goal 범위에서는 필요한 구현·문구·CI·추가 감사·control-plane·머지·릴리스·
-  배포 결정을 에이전트가 내리고 종료 시 보고한다. 사용자 질문·12시간 대기·추가 승인 대기를 두지 않는다.
+  배포 결정을 에이전트가 내리고 종료 시 보고한다. 사용자 질문·12시간 대기·추가 승인 대기를 두지 않는다(그 goal에 한정하며 2026-11-01에 해제됨).
   이 위임은 현재 goal에 한정하며 전역 지침이나 다른 프로젝트의 권한으로 확대하지 않는다.
 - 판단과 근거·영향·되돌릴 방법을 해당 GitHub 이슈·PR에 기록한다. 채팅 위임을 대신 기록한 경우
   “에이전트가 채팅 위임을 대신 기록함(미인증)”이라고 명시한다. 에이전트 기록을 사람의 formal approval로
@@ -54,22 +54,22 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 
 ## 2. 작업 선택과 보존
 
-- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 지침·자체 러너 CI 정비 →
-  보안 갱신 → Phase 14 → Phase 15 → 웹 백로그 → Phase 12 → 최종 정합이다.
+- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 `docs/r1-develop-workflow`부터
+  `r7-reconciliation`까지의 순서(운영 → 보안 → 웹 → enterprise → 결제 → 최종 정합)다.
 - 체크리스트가 GitHub보다 오래됐으면 실제 머지·수용 근거로 정정한다. 막힌 선행 작업은 해결을 시도하면서
   독립적인 다음 작업을 진행한다. 기준 삭제나 이연으로 완료를 만들지 않는다.
 - 먼저 `git status --short --branch`, `git branch -vv`, `git worktree list`, `git stash list`를 확인한다.
   기존 사용자 변경과 로컬 전용 커밋을 보존하고 별도 작업에 섞지 않는다. 미병합 브랜치를 삭제하지 않는다.
 - 단일 프로젝트 루트를 사용한다. 강제 전환·stash·reset·restore·추가 체크아웃으로 충돌을 우회하지 않는다.
-- GitHub의 기존 열린 PR을 이어받으며 중복 PR을 만들지 않는다. 다른 세션의 최근 작업을 덮어쓰지 않는다.
+- 기존 열린 PR의 내용은 `docs/r4-web`, `docs/r5-enterprise`의 원장에 따라 develop에 다시 적용한다. 다른 세션의 최근 작업을 덮어쓰지 않는다.
 
 ## 3. 브랜치·구현
 
-- 검증한 최신 `origin/main`에서 `<type>/p<N>-<slug>` 브랜치를 만든다. dirty 상태에서 무조건 pull하지 않는다.
+- 검증한 최신 `origin/develop`에서 `feature/<slug>` 브랜치를 만든다. dirty 상태에서 무조건 pull하지 않는다.
 - 의미 있는 변경은 실패 검증 → 최소 수정 → 관련 검증 순서로 진행한다. 테스트 0건·설정 조회만으로
   실행 성공을 주장하지 않는다. 불필요한 추상화·의존성·기능을 추가하지 않는다.
 - 필요한 hunk만 stage하고 사용자 변경·시크릿·로컬 도구 파일 혼입을 확인한다.
-- Conventional Commit `type(scope): subject`와 이슈 참조를 사용한다. control-plane 변경은 제품 코드와 분리한다.
+- Conventional Commit `type(scope): subject`와 이슈 참조를 사용한다. control-plane 변경은 제품 코드와 다른 커밋으로 분리한다.
 
 ## 4. 검증
 
@@ -92,28 +92,23 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 - timeout·retry·기대값을 통과 목적으로 완화하지 않는다. CI 큐 30분 후 진단·수정, 추가 30분 후 독립 작업을
   진행한다. 동일 원인·입력의 무변경 재실행은 최대 1회다. 폴링은 한 번에 최대 60초다.
 
-## 5. PR·리뷰
+## 5. 통합
 
-- `.github/PULL_REQUEST_TEMPLATE.md`를 채워 `main` 대상 PR을 연다. 제목은 Conventional Commit 형식이다.
-- Codex의 현재 head 코드·보안 리뷰를 확인하고 지적을 검증해 반영하거나 근거로 반론한다.
-- 현재 head 판정이 15분 내 없으면 리뷰 요청을 한 번만 하고 정해진 독립 대체 리뷰를 수행한다.
-  대체 리뷰도 본 SHA·검토 범위·지적 수를 기록해야 한다. 호출·결과를 검증할 수 없으면 통과가 아니다.
-- 추가 감사는 필요성·범위와 기존 횟수를 기록해 결정한다. PR 분할·이름 변경으로 감사 이력을 초기화하지 않는다.
-  페르소나 계획 평가는 독립 코드 감사가 아니다. CodeRabbit 등 다른 봇은 머지 게이트가 아니다.
+**전환 규칙:** 이 절과 6절은 #532의 발효 SHA가 #1에 기록된 때부터 적용한다. 발효 전 전환 작업의 게이트는 해당 SHA의 `ci-success` 성공이다(`docs/r1-develop-workflow/spec.md`). 2026-11-01 사용자 결정으로 PR, Codex 리뷰, 스레드 게이트를 쓰지 않는다. 리뷰 없이 운영에 갈 수 있다는 위험을 알고 내린 결정이다.
 
-## 6. 머지
+- feature 브랜치를 develop에 머지하고 push한다. 강제 push하지 않는다.
+- 추가 리뷰는 필요할 때 SHA, 범위, 지적 수를 기록해 수행한다. 게이트는 아니다.
 
-다음을 모두 확인한 뒤 `gh pr merge <번호> --merge --delete-branch`를 별도로 실행한다.
+## 6. 승급
 
-1. 이름이 정확히 `ci-success`인 체크가 존재하고 success다. skipped·없음은 통과가 아니다.
-2. 체크 실패·진행이 0이다. 변경 영역의 필수 검증이 실제 실행됐다.
-3. Codex 미해결 스레드가 0이다.
-4. 현재 head를 검토한 유효한 리뷰의 actionable 지적이 0이다. 과거 head·침묵·대기 시간만으로 통과시키지 않는다.
+develop → main 승급 전에 사용자에게 묻고, 다음을 모두 확인한 뒤 승급 스크립트로 fast-forward한다.
 
-`--admin`, squash, rebase를 사용하지 않는다. 현재 goal의 control-plane PR도 같은 기술 게이트를 지킨다.
-main에 서버 측 보호가 있든 없든 이 검사를 생략하지 않는다.
-머지 전에 현재 head 브랜치를 base로 사용하는 열린 PR이 있는지 조회해 안전한 base로 옮긴다.
-저장소의 자동 head 삭제도 종속 PR을 닫을 수 있으므로 CLI 삭제 옵션 생략만으로 보호된다고 보지 않는다.
+1. 대상 SHA의 develop push에서 이름이 정확히 `ci-success`인 체크가 success다. 없음은 통과가 아니다.
+2. 변경 필터가 요구한 job이 모두 실행되어 success다. 요구된 job의 skipped와 누락은 실패다.
+3. 원격 develop과 main을 재조회해 검증한 SHA와 같다. 다르면 중단한다.
+
+`--admin`, squash, rebase, 강제 push를 사용하지 않는다. GitHub 보호가 없어도 이 검사를 생략하지 않는다.
+승급 뒤 그 SHA의 main push `ci-success`를 확인한다. 태그와 배포는 이 성공 뒤에만 한다.
 
 ## CI — 조직 자체 러너만 사용
 
@@ -156,7 +151,7 @@ main에 서버 측 보호가 있든 없든 이 검사를 생략하지 않는다.
   복구 실증은 별도 증거다. 원래 운영 데이터·백업·개인키 삭제는 임시 리소스 회수가 아니다.
 - 각 단계 종료 시 연결 이슈·PR·epic 체크리스트를 증거와 맞추고 불필요한 중복·대체된 항목은 사유를 적어 정리한다.
   수용 기준이 남은 이슈·미해결 PR은 닫지 않는다. 이슈 닫힘 자체를 수용 기준 충족으로 역추론하지 않는다.
-- 각 단계 종료 시 로컬·원격 브랜치를 대조한다. 해당 PR의 실제 merged 상태·merge SHA·head와 main 포함을
+- 각 단계 종료 시 로컬·원격 브랜치를 대조한다. head가 develop에 포함됐는지
   확인한 뒤 완료한 작업 브랜치만 삭제하고 원격 추적 ref를 prune한다. 먼저 안전한 기준 브랜치로 이동한다.
   dirty 변경·미푸시 커밋·다른 세션의 진행 중 브랜치·main은 보존하고 남기는 이유를 기록한다.
 - 이슈·마일스톤은 수용 기준과 증거가 모두 있을 때 닫는다. 마지막에 열린 이슈·PR·보안 경고·미릴리스 변경·
@@ -169,7 +164,21 @@ main에 서버 측 보호가 있든 없든 이 검사를 생략하지 않는다.
   `SECURITY.md`를 따른다. 비밀번호·개인키·토큰은 코드·로그·이슈·명령 인자에 노출하지 않는다.
 - control-plane은 `.github/workflows/**`, 지침·훅·스킬(`AGENTS.md`, `CLAUDE.md`, `.claude/**`, `agent-skills/**`),
   `.serena/project.yml`, `.envrc`, `.github/CODEOWNERS`, Dependabot·PR 템플릿, 운영 스크립트·compose·Caddy,
-  `docs/operations/**`, `intent/**`와 같은 역할의 파일이다. 제품 코드 PR과 분리한다.
+  `docs/operations/**`, `intent/**`와 같은 역할의 파일이다. 제품 코드와 다른 커밋으로 분리한다.
 - 저장소 밖의 전역 에이전트 설정·지침·훅·스킬·MCP 설정은 쓰지 않는다. 프로젝트 밖 메모리를 정본으로 삼지 않는다.
 - 디자인은 `.design-reference/`의 Claude Design/Object DS 핸드오프와 해당 이슈가 정본이다. Pretendard Std,
   다크 기본·라이트 토글, accent `#F05138`/`#FF6A4D`, ko/en/ja, 접근성을 유지한다. 지원 없는 수치·기능을 꾸미지 않는다.
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
+
+Rules:
+- When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
