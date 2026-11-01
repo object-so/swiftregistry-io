@@ -110,6 +110,9 @@ final class RegistryAPITests: XCTestCase {
                 XCTAssertNotNil(json["metadata"] as? [String: Any])  // {} 빈 객체.
                 // publishedAt = 픽스처 created_at(ISO 8601).
                 XCTAssertEqual(json["publishedAt"] as? String, RegistryResponseFactory.iso8601String(ReadFixtures.timestamp(0)))
+                // SwiftPM 디코더처럼 소수 초를 받지 않는 파서로 읽혀야 한다(#535).
+                XCTAssertNotNil(ISO8601DateFormatter().date(from: try XCTUnwrap(json["publishedAt"] as? String)))
+                XCTAssertEqual(RegistryResponseFactory.iso8601String(Date(timeIntervalSince1970: 1.742)), "1970-01-01T00:00:01Z")
 
                 let resources = try XCTUnwrap(json["resources"] as? [[String: Any]])
                 let resource = try XCTUnwrap(resources.first)

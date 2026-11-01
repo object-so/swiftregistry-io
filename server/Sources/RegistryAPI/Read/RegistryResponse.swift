@@ -28,11 +28,10 @@ enum RegistryResponseFactory {
         return encoder
     }
 
-    /// SE-0292 §4.2 `publishedAt` 직렬화용 ISO 8601 datetime(소수 초 포함, 예: `2023-02-16T04:00:00.000Z`).
+    /// SE-0292 §4.2 `publishedAt` 직렬화용 ISO 8601 datetime(예: `2023-02-16T04:00:00Z`).
+    /// SwiftPM 6.1의 디코더는 소수 초를 거부해 해소 전체가 실패하므로 초 단위로 쓴다(#535).
     static func iso8601String(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
+        ISO8601DateFormatter().string(from: date)
     }
 
     /// `Encodable` 값을 구체 `application/json` 본문으로 직렬화한 응답. `Content-Version`/`Vary`는
