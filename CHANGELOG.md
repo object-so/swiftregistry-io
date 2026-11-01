@@ -16,7 +16,8 @@
 - **대시보드 CSRF와 CORS** (#403): 상태 변경 요청에 CSRF 토큰을 요구하고 CORS 출처를 명시 목록으로 제한합니다.
 - **비공개 아카이브 서명 URL** (#418): 운영의 비공개 아카이브를 서명된 S3 URL로 리다이렉트합니다. 별도 호스트 `ARTIFACT_HOST`가 필요합니다.
 - **아티팩트 GC 준비** (#438): 게시를 펜싱하고 삭제 claim을 기록합니다. 운영 활성화는 별도 절차입니다.
-- **감사 기록** (#483, #494): 불변 감사 결과와 릴리스 수명 주기, 서명자 승인을 기록합니다.
+- **감사 결과 기록** (#483): 감사 이벤트에 불변 결과를 남깁니다.
+- **릴리스 철회·복원과 서명자 승인** (#494): 소유자의 철회·복원 경로와 서명자 승인 요청을 추가합니다. 승인된 서명만 CMS 게시를 허용합니다.
 - **통합 배포** (#443, #527): 기록, 확인, 기동, 스모크, 되돌리기를 한 잠금 안에서 수행하고 이미지 ID와 볼륨 이름을 고정해 복구합니다.
 - **non-root 전환** (#529): 배포 잠금 안에서 MinIO와 Caddy 볼륨을 UID 10001로 전환합니다.
 
@@ -26,7 +27,7 @@
 - CI에 잠금 파일과 이미지 취약점 스캔을 연결했습니다.
 
 ### Fixed
-- 고정한 MinIO의 중복 인가 오류 응답을 패치했습니다 (#493, #417).
+- 고정한 MinIO의 중복 인가 오류 응답을 패치하고 curl, Go, go-jose, compress를 올렸습니다 (#419, #493, #417).
 
 ### 업그레이드 주의
 - 운영 환경에 `ARTIFACT_HOST`가 필요합니다. DNS 레코드를 먼저 준비합니다.
@@ -505,7 +506,8 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/object-so/swiftregistry-io/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/object-so/swiftregistry-io/compare/v0.10.0...v0.11.0
