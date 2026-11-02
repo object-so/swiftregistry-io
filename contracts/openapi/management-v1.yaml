@@ -794,6 +794,30 @@ paths:
         "422": { $ref: "#/components/responses/UnprocessableEntity" }
 
   /api/orgs/{id}/members:
+    get:
+      tags: [organizations]
+      operationId: listOrgMembers
+      summary: 조직 멤버 목록 조회(owner 전용, #289)
+      description: >
+        세션 인증 owner가 조직 멤버의 이메일·이름·역할을 가입순으로 조회한다. 이메일은 PII이므로 비-owner/비-멤버/
+        cross-tenant는 404이고, 응답은 `Cache-Control: private, no-store`다.
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+      responses:
+        "200":
+          description: 멤버 목록.
+          headers:
+            Cache-Control: { schema: { type: string, example: "private, no-store" } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MemberListing" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [organizations]
       operationId: addOrgMember
@@ -2263,6 +2287,15 @@ components:
       properties:
         role: { $ref: "#/components/schemas/Role" }
       required: [role]
+    MemberListing:
+      type: object
+      properties:
+        userID: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        createdAt: { type: [string, "null"], format: date-time }
+      required: [userID, email, name, role]
     Member:
       type: object
       properties:

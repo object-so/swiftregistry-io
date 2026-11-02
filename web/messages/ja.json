@@ -441,7 +441,8 @@
       "signing": "署名",
       "certificates": "署名証明書",
       "trustRoots": "信頼ルート",
-      "snippets": "CI 連携スニペット"
+      "snippets": "CI 連携スニペット",
+      "team": "チーム"
     },
     "logout": "ログアウト",
     "logoutError": "ログアウトに失敗しました。もう一度お試しください。",
@@ -1350,5 +1351,21 @@
     "manifest": "マニフェスト",
     "artifact": "アーティファクトDL URL",
     "rateLimited": "リクエストが多すぎます。しばらくしてから再試行してください。"
+  },
+  "team": {
+    "title": "チーム",
+    "sub": "組織のメンバーとロールを確認します。メンバー招待はメール送信の準備ができてから提供します。",
+    "orgLabel": "組織",
+    "name": "名前",
+    "email": "メール",
+    "role": "ロール",
+    "roles": {
+      "owner": "オーナー",
+      "admin": "管理者",
+      "member": "メンバー"
+    },
+    "empty": "メンバーがいません。",
+    "noOrg": "所有している組織がありません。",
+    "noOrgLink": "組織を作成"
   }
 }

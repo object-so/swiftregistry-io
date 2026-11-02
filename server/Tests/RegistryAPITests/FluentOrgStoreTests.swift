@@ -777,6 +777,25 @@ final class FluentOrgStoreTests: XCTestCase {
         }
     }
 
+    func testListMembersAsOwnerReturnsUsersOfOrgOnly() async throws {
+        try await withDB { app in
+            let owner = try await self.seedUser(app, "owner@example.com")
+            let member = try await self.seedUser(app, "m@example.com")
+            let org = try await self.seedOrg(app, slug: "acme", owners: [owner], members: [member])
+            let otherOwner = try await self.seedUser(app, "other@example.com")
+            _ = try await self.seedOrg(app, slug: "other", owners: [otherOwner])
+            let store = FluentOrgStore(database: app.db)
+
+            let members = try await store.listMembersAsOwner(org: org, caller: owner)
+            XCTAssertEqual(Set(members.map(\.email)), ["owner@example.com", "m@example.com"], "다른 조직의 멤버가 섞이면 안 된다")
+            XCTAssertEqual(members.first { $0.email == "owner@example.com" }?.role, .owner)
+
+            await XCTAssertThrowsErrorAsync(try await store.listMembersAsOwner(org: org, caller: member)) { error in
+                XCTAssertEqual(error as? OrgStoreError, .notFound)
+            }
+        }
+    }
+
     func testRevokeTokenAsOwnerSoftDeletesRow() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "owner@example.com")

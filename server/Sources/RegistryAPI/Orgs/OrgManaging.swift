@@ -36,6 +36,9 @@ public protocol OrgManaging: Sendable {
     /// 조직의 API 토큰 목록(메타데이터만, 평문/해시 없음) — caller가 **owner일 때만**(아니면 notFound).
     /// `listAuditEvents`와 동일한 owner 전용 읽기 패턴(FOR UPDATE 불필요 — stale 읽기 무해). `GET …/tokens` 백엔드.
     func listTokensAsOwner(org: UUID, caller: UUID) async throws -> [TokenSummary]
+    /// 조직 멤버 목록(이메일·이름 포함) — caller가 **owner일 때만**(아니면 notFound). 이메일은 PII라 감사·토큰 목록과
+    /// 같은 owner 전용 읽기다. `GET …/members` 백엔드(#289 team).
+    func listMembersAsOwner(org: UUID, caller: UUID) async throws -> [MemberListing]
     /// **owner 전용** 인가·토큰 폐기·필수 감사를 하나의 트랜잭션으로 원자적으로 수행한다(`createTokenAsOwner`와 동일하게
     /// TOCTOU 경합 차단 — 인가 확인 중 caller가 강등돼도 그 사이 폐기가 끼어들 수 없다). 멱등(이미 폐기됐어도 성공).
     /// 비owner/비멤버/cross-tenant/미지 org → `OrgStoreError.notFound`. 토큰이 이 조직 소속이 아니면
@@ -71,6 +74,18 @@ public struct OrgMembershipSummary: Sendable, Equatable {
 }
 
 /// 멤버 요약(추가/역할변경 응답).
+public struct MemberListing: Sendable, Equatable {
+    public let userID: UUID
+    public let email: String
+    public let name: String
+    public let role: MembershipRole
+    public let createdAt: Date?
+
+    public init(userID: UUID, email: String, name: String, role: MembershipRole, createdAt: Date?) {
+        self.userID = userID; self.email = email; self.name = name; self.role = role; self.createdAt = createdAt
+    }
+}
+
 public struct MemberSummary: Sendable, Equatable {
     public let userID: UUID
     public let organizationID: UUID

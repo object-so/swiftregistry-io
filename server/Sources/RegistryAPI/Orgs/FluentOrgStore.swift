@@ -232,6 +232,26 @@ struct FluentOrgStore: OrgManaging {
         }
     }
 
+    func listMembersAsOwner(org: UUID, caller: UUID) async throws -> [MemberListing] {
+        // listTokensAsOwner와 동일한 owner 전용 확인(읽기이므로 FOR UPDATE 불필요).
+        guard try await Membership.query(on: database)
+            .filter(\.$organization.$id == org)
+            .filter(\.$user.$id == caller)
+            .filter(\.$role == .owner)
+            .first() != nil
+        else { throw OrgStoreError.notFound }
+
+        // .with(\.$user)로 eager load — user 프로퍼티는 join만으로는 안 채워진다.
+        let memberships = try await Membership.query(on: database)
+            .filter(\.$organization.$id == org)
+            .with(\.$user)
+            .sort(\.$createdAt)
+            .all()
+        return memberships.map { m in
+            MemberListing(userID: m.$user.id, email: m.user.email, name: m.user.name, role: m.role, createdAt: m.createdAt)
+        }
+    }
+
     func revokeTokenAsOwner(org: UUID, caller: UUID, tokenID: UUID) async throws {
         try await database.transaction { tx in
             // createTokenAsOwner와 동일하게 owner 집합을 FOR UPDATE로 잠근 채 폐기까지 마친다(TOCTOU 차단).

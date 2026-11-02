@@ -17,6 +17,7 @@ struct OrgController: RouteCollection {
         orgs.post(":id", "tokens", use: createToken)           // POST   /api/orgs/:id/tokens       201 (owner 전용)
         orgs.get(":id", "tokens", use: listTokens)             // GET    /api/orgs/:id/tokens       200 (owner 전용)
         orgs.delete(":id", "tokens", ":tokenId", use: revokeToken)  // DELETE …/tokens/:tokenId       204 (owner 전용)
+        orgs.get(":id", "members", use: listMembers)
         orgs.post(":id", "members", use: addMember)            // POST   /api/orgs/:id/members      201
         orgs.delete(":id", "members", ":userId", use: removeMember)  // DELETE …/members/:userId    204
         orgs.patch(":id", "members", ":userId", use: changeRole)     // PATCH  …/members/:userId     200
@@ -254,6 +255,23 @@ struct OrgController: RouteCollection {
 
     // MARK: - POST /api/orgs/:id/members
 
+    func listMembers(_ req: Request) async throws -> Response {
+        let path = req.url.path
+        let actor = try Self.actor(req)
+        let store = try Self.store(req)
+        let orgID = try Self.uuidParam(req, "id")
+        do {
+            let members = try await store.listMembersAsOwner(org: orgID, caller: actor.userID)
+            let response = Response(status: .ok)
+            try response.content.encode(members.map(MemberListingResponse.init))
+            // 이메일(PII)을 담으므로 listTokens와 동일하게 no-store.
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+            return response
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
+        }
+    }
+
     func addMember(_ req: Request) async throws -> Response {
         let path = req.url.path
         try AuthController.requireJSON(req)
@@ -464,6 +482,19 @@ struct OrgListItem: Content {
 
     init(_ s: OrgMembershipSummary) {
         self.id = s.id; self.name = s.name; self.slug = s.slug; self.role = s.role.rawValue
+    }
+}
+
+struct MemberListingResponse: Content {
+    let userID: UUID
+    let email: String
+    let name: String
+    let role: String
+    let createdAt: String?
+
+    init(_ m: MemberListing) {
+        self.userID = m.userID; self.email = m.email; self.name = m.name
+        self.role = m.role.rawValue; self.createdAt = TokenController.iso8601(m.createdAt)
     }
 }
 
