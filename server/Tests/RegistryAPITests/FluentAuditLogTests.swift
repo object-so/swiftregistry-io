@@ -96,6 +96,33 @@ final class FluentAuditLogTests: XCTestCase {
         }
     }
 
+    func testFluentCannotUpdateOrDeleteAuditEvent() async throws {
+        try await withDB { app in
+            let event = try AuditEvent(action: "fixture.audit", subject: "original")
+            try await event.create(on: app.db)
+            let id = try event.requireID()
+            event.subject = "mutated"
+            do {
+                try await event.save(on: app.db)
+                XCTFail("Fluent updates must preserve append-only audit records")
+            } catch {}
+            do {
+                try await event.delete(on: app.db)
+                XCTFail("Fluent deletes must preserve append-only audit records")
+            } catch {}
+            do {
+                try await AuditEvent.query(on: app.db).filter(\.$id == id).set(\.$subject, to: "mutated").update()
+                XCTFail("Fluent query updates must preserve append-only audit records")
+            } catch {}
+            do {
+                try await AuditEvent.query(on: app.db).filter(\.$id == id).delete()
+                XCTFail("Fluent query deletes must preserve append-only audit records")
+            } catch {}
+            let persisted = try await AuditEvent.find(id, on: app.db)
+            XCTAssertEqual(try XCTUnwrap(persisted).subject, "original")
+        }
+    }
+
     func testOutcomeMigrationPreservesLegacyRowsAndOlderWriters() async throws {
         try await withDB { app in
             let sql = try XCTUnwrap(app.db as? any SQLDatabase)
