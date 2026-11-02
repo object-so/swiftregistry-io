@@ -42,6 +42,10 @@ public enum RegistryPersistence {
             CreateArtifactStorageClaims(),
             CreateAccountActionToken(),
             CreateAccountEmailVerification(),
+            CreateOrganizationSubscription(),
+            CreateTransferRecord(),
+            CreateJobRun(),
+            CreateUsageRollup(),
         ]
     }
 }

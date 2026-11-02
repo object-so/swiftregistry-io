@@ -25,6 +25,8 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
             try await app.autoMigrate()
             let org = try Organization(name: "Claim test", slug: "claim-test")
             try await org.create(on: app.db)
+            try await OrganizationSubscription(organizationID: org.requireID(), tier: .pro, customerKey: UUID().uuidString,
+                currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
             let scope = PackageScope(organizationID: try org.requireID(), scope: try Scope("acme"))
             try await scope.create(on: app.db)
             let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("tool"), visibility: .private)

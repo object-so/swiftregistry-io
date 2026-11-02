@@ -53,6 +53,7 @@ public enum PublishStoreError: Error, Sendable, Equatable {
     case organizationRequired
     /// 이 스코프에 발행할 권한이 없다(다른 조직 소유) → 403.
     case scopeForbidden
+    case planLimitExceeded
     /// 패키지별 허용 서명자 정책의 reject 위반 → 403.
     case signingPolicyRejected(SigningPolicyReason)
     /// 서명을 검증한 뒤 저장하기 전에 조직의 서명 정책(키 상태·신뢰 루트)이 바뀌었다 → 409. 다시 발행하면 새 정책으로

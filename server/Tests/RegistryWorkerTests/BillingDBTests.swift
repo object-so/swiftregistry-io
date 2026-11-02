@@ -1,0 +1,210 @@
+import Fluent
+import Foundation
+import SQLKit
+import XCTVapor
+@testable import RegistryAPI
+@testable import RegistryCore
+
+final class BillingDBTests: XCTestCase {
+    // 기존 withDB가 RUN_DB_INTEGRATION_TESTS와 일회용 스키마를 관리한다.
+    private func withDB(_ body: (Application, RegistryCore.Package) async throws -> Void) async throws {
+        try await ArtifactStorageClaimDBTests.withDB(body)
+    }
+
+    private func artifact(_ app: Application, package: RegistryCore.Package, bytes: Int = 123) async throws -> Artifact {
+        let release = Release(packageID: try package.requireID(), version: try SemanticVersion("1.0.0"))
+        try await release.create(on: app.db)
+        let artifact = try Artifact(releaseID: release.requireID(), kind: .sourceArchive,
+            checksum: String(repeating: "a", count: 64), byteSize: bytes,
+            storageKey: "acme/tool/1.0.0/source-archive-\(String(repeating: "a", count: 64)).zip")
+        try await artifact.create(on: app.db)
+        return artifact
+    }
+
+    func testTransferBucketsAreIdempotentAndResolvePackageOwner() async throws {
+        try await withDB { app, package in
+            package.visibility = .public
+            try await package.update(on: app.db)
+            let artifact = try await self.artifact(app, package: package)
+            let scope = try await package.$scope.get(on: app.db)
+            let ledger = FluentTransferLedger(database: app.db)
+            let start = Date(timeIntervalSince1970: 1_798_761_600)
+            try await ledger.record(storageKey: artifact.storageKey, requester: "anonymous", at: start)
+            try await ledger.record(storageKey: artifact.storageKey, requester: "anonymous", at: start.addingTimeInterval(599))
+            let first = try await TransferRecord.query(on: app.db).all()
+            XCTAssertEqual(first.count, 1)
+            XCTAssertEqual(first.first?.$organization.id, scope.$organization.id)
+            XCTAssertEqual(first.first?.bytes, 123)
+            try await ledger.record(storageKey: artifact.storageKey, requester: "anonymous", at: start.addingTimeInterval(600))
+            let second = try await TransferRecord.query(on: app.db).count()
+            XCTAssertEqual(second, 2)
+            let token = UUID().uuidString.lowercased()
+            try await ledger.record(storageKey: artifact.storageKey, requester: token, at: start)
+            let third = try await TransferRecord.query(on: app.db).count()
+            XCTAssertEqual(third, 3)
+        }
+    }
+
+    func testUsageRollupCatchesPreviousUTCMonthAndRefreshesWithoutDuplicates() async throws {
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let now = ISO8601DateFormatter().date(from: "2026-11-03T12:00:00Z")!
+            let ledger = FluentTransferLedger(database: app.db)
+            for date in ["2026-10-31T23:59:59Z", "2026-11-01T00:00:00Z", "2026-09-30T23:59:59Z"] {
+                try await ledger.record(storageKey: artifact.storageKey, requester: "anonymous", at: ISO8601DateFormatter().date(from: date)!)
+            }
+            let job = UsageRollupJob(now: { now })
+            let first = try await JobScheduler.run(job, on: app.db, at: now)
+            let repeated = try await JobScheduler.run(job, on: app.db, at: now)
+            XCTAssertTrue(first)
+            XCTAssertFalse(repeated)
+            let rollups = try await UsageRollup.query(on: app.db).sort(\.$period).all()
+            XCTAssertEqual(rollups.map(\.period), ["2026-10", "2026-11"])
+            XCTAssertEqual(rollups.map(\.transferBytes), [123, 123])
+            XCTAssertEqual(rollups.map(\.storageBytes), [123, 123])
+            try await ledger.record(storageKey: artifact.storageKey, requester: "anonymous", at: now)
+            let refreshed = try await JobScheduler.run(job, on: app.db, at: now.addingTimeInterval(3600))
+            XCTAssertTrue(refreshed)
+            let updated = try await UsageRollup.query(on: app.db).sort(\.$period).all()
+            XCTAssertEqual(updated.count, 2)
+            XCTAssertEqual(updated.map(\.transferBytes), [123, 246])
+            let checkpoints = try await JobRun.query(on: app.db).filter(\.$job == job.name).all()
+            XCTAssertEqual(checkpoints.filter { !$0.periodKey.hasPrefix("tick:") }.count, 2)
+        }
+    }
+
+    func testUsageFailureRollsBackRollupsAndCheckpointsThenRetries() async throws {
+        try await withDB { app, package in
+            _ = try await self.artifact(app, package: package)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE job_runs ADD CONSTRAINT reject_usage_test CHECK (job <> 'usage-rollup')").run()
+            let now = ISO8601DateFormatter().date(from: "2026-11-03T12:00:00Z")!
+            do {
+                try await JobScheduler.run(UsageRollupJob(now: { now }), on: app.db, at: now)
+                XCTFail("완료 기록 실패가 전파되어야 한다")
+            } catch {}
+            let rollups = try await UsageRollup.query(on: app.db).count()
+            let checkpoints = try await JobRun.query(on: app.db).count()
+            XCTAssertEqual(rollups, 0)
+            XCTAssertEqual(checkpoints, 0)
+            try await sql.raw("ALTER TABLE job_runs DROP CONSTRAINT reject_usage_test").run()
+            let retried = try await JobScheduler.run(UsageRollupJob(now: { now }), on: app.db, at: now)
+            XCTAssertTrue(retried)
+        }
+    }
+
+    func testConcurrentSchedulersOnlyOneAcquiresLock() async throws {
+        try await withDB { app, _ in
+            let entered = BillingJobGate(), release = BillingJobGate()
+            let job = HoldingJob(entered: entered, release: release)
+            let database = app.db
+            let owner = Task {
+                do { return try await JobScheduler.run(job, on: database) }
+                catch { await release.open(); await entered.open(); throw error }
+            }
+            await entered.wait()
+            do {
+                let contender = try await JobScheduler.run(job, on: database)
+                XCTAssertFalse(contender)
+            } catch {
+                await release.open()
+                _ = try? await owner.value
+                throw error
+            }
+            await release.open()
+            let acquired = try await owner.value
+            XCTAssertTrue(acquired)
+            let count = try await JobRun.query(on: app.db).filter(\.$job == job.name).count()
+            XCTAssertEqual(count, 1)
+        }
+    }
+
+    private func input(org: UUID, name: String, visibility: PackageVisibility = .private) throws -> PublishInput {
+        let coordinates = PublishCoordinates(scope: try Scope("acme"), name: try PackageName(name), version: try SemanticVersion("1.0.0"))
+        let checksum = String(repeating: "b", count: 64)
+        return PublishInput(coordinates: coordinates, identity: PublishIdentity(organizationID: org, actorLabel: "billing-test", scopes: [.write]),
+            checksum: checksum, byteSize: 1, storageKey: PublishController.storageKey(coordinates, checksum: checksum),
+            manifests: ExtractedPackage(defaultManifest: ExtractedManifest(filename: "Package.swift",
+                content: "// swift-tools-version:5.9\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []), visibility: visibility)
+    }
+
+    func testFreePrivatePublishRollsBack() async throws {
+        try await withDB { app, package in
+            let scope = try await package.$scope.get(on: app.db)
+            try await OrganizationSubscription.query(on: app.db).delete()
+            let store = FluentPublishStore(database: app.db)
+            do {
+                try await store.publish(self.input(org: scope.$organization.id, name: "free-private"), storingArchive: {})
+                XCTFail("Free private 게시가 허용됨")
+            } catch {
+                XCTAssertEqual(error as? PublishStoreError, .planLimitExceeded)
+            }
+            let releases = try await Release.query(on: app.db).count()
+            let packages = try await RegistryCore.Package.query(on: app.db).count()
+            XCTAssertEqual(releases, 0)
+            XCTAssertEqual(packages, 1)
+            let problem = PublishController.problem(for: .planLimitExceeded, instance: "/")
+            XCTAssertEqual(problem.detail, "요금제 한도")
+        }
+    }
+
+    func testProAllowsTenthPrivatePackageAndRejectsEleventh() async throws {
+        try await withDB { app, package in
+            let scope = try await package.$scope.get(on: app.db)
+            let store = FluentPublishStore(database: app.db)
+            for index in 2...10 {
+                try await store.publish(self.input(org: scope.$organization.id, name: "private-\(index)"), storingArchive: {})
+            }
+            do {
+                try await store.publish(self.input(org: scope.$organization.id, name: "private-11"), storingArchive: {})
+                XCTFail("11번째 private 게시가 허용됨")
+            } catch { XCTAssertEqual(error as? PublishStoreError, .planLimitExceeded) }
+            let count = try await RegistryCore.Package.query(on: app.db).count()
+            XCTAssertEqual(count, 10)
+        }
+    }
+
+    func testStorageAtOrAboveLimitRejectsNewPublicPublish() async throws {
+        for bytes in [10_000_000_000, 10_000_000_001] {
+            try await withDB { app, package in
+                _ = try await self.artifact(app, package: package, bytes: bytes)
+                let scope = try await package.$scope.get(on: app.db)
+                do {
+                    try await FluentPublishStore(database: app.db).publish(
+                        self.input(org: scope.$organization.id, name: "over-storage", visibility: .public), storingArchive: {})
+                    XCTFail("저장 한도 이상 게시가 허용됨")
+                } catch { XCTAssertEqual(error as? PublishStoreError, .planLimitExceeded) }
+                let count = try await Artifact.query(on: app.db).count()
+                XCTAssertEqual(count, 1)
+            }
+        }
+    }
+}
+
+private struct HoldingJob: ScheduledJob {
+    let name = "billing-lock-test"
+    let interval: TimeInterval = 3600
+    let entered: BillingJobGate
+    let release: BillingJobGate
+
+    func run(_ db: any Database) async throws {
+        await entered.open()
+        await release.wait()
+    }
+}
+
+private actor BillingJobGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}

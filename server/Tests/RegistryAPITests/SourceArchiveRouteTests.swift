@@ -44,6 +44,7 @@ final class SourceArchiveRouteTests: XCTestCase {
             app.packageQueryFactory = { _ in ReadFixtures.query }
             app.registryBaseURL = "https://registry.test"
             app.artifactStoreFactory = { _ in store }
+            app.transferLedgerFactory = { _ in SuccessfulTransferLedger() }
             let registry = RegistryRouting.group(app)
             try registry.register(collection: PackageController())
             try await body(app)
@@ -234,4 +235,8 @@ final class SourceArchiveRouteTests: XCTestCase {
             }
         }
     }
+}
+
+struct SuccessfulTransferLedger: TransferLedger {
+    func record(storageKey: String, requester: String, at: Date) async throws {}
 }

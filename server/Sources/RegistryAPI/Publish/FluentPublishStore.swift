@@ -98,9 +98,16 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let visibility = input.visibility
 
         return try await ArtifactStorageClaims(database: database).withPublishingClaim(claim) { tx in
+            // 같은 조직의 한도 확인과 게시를 직렬화한다.
+            let authorizedScope = try await Self.authorize(coordinates, identity: identity, on: tx)
+            guard let org = authorizedScope?.$organization.id ?? identity.organizationID else {
+                throw PublishStoreError.organizationRequired
+            }
+            guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
+            try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: org) FOR UPDATE").run()
             // 1. scope: 인가 후 기존 사용 또는 생성.
             let scope: PackageScope
-            if let existing = try await Self.authorize(coordinates, identity: identity, on: tx) {
+            if let existing = authorizedScope {
                 scope = existing
             } else {
                 guard let organizationID = identity.organizationID else {
@@ -118,9 +125,11 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             if let existing = try await Package.query(on: tx)
                 .filter(\.$scope.$id == scopeID)
                 .filter(\.$name == coordinates.name.value).first() {
+                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: existing.visibility == .private, isNewPackage: false)
                 package = existing
                 existingPackage = true
             } else {
+                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: visibility == .private, isNewPackage: true)
                 // 신규 패키지만 발행 요청의 visibility로 만든다(기존 패키지는 위 분기에서 그대로 보존).
                 let created = Package(scopeID: scopeID, name: coordinates.name, visibility: visibility)
                 try await created.create(on: tx)
@@ -234,6 +243,28 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 try await warning.create(on: tx)
             }
             return policyResult
+        }
+    }
+
+    private static func checkEntitlement(on db: any Database, organizationID: UUID,
+                                         isPrivate: Bool, isNewPackage: Bool) async throws {
+        guard let sql = db as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
+        let subscription = try await OrganizationSubscription.query(on: db)
+            .filter(\.$organization.$id == organizationID).first()
+        let limits = (subscription.map { $0.status.effectiveTier($0.tier) } ?? .free).limits
+        let row = try await sql.raw("""
+            SELECT (SELECT COUNT(*) FROM packages p JOIN scopes s ON s.id = p.scope_id
+                    WHERE s.organization_id = \(bind: organizationID) AND p.visibility = 'private') AS private_count,
+                   (SELECT COALESCE(SUM(a.byte_size), 0)::bigint FROM artifacts a
+                    JOIN releases r ON r.id = a.release_id JOIN packages p ON p.id = r.package_id
+                    JOIN scopes s ON s.id = p.scope_id WHERE s.organization_id = \(bind: organizationID)) AS storage_bytes
+            """).first()
+        guard let row else { throw BillingPersistenceError.sqlRequired }
+        let count = try row.decode(column: "private_count", as: Int.self)
+        let bytes = try row.decode(column: "storage_bytes", as: Int64.self)
+        guard EntitlementCheck.allowsPublish(limits: limits, isPrivate: isPrivate, isNewPackage: isNewPackage,
+                                            privatePackageCount: count, storageBytes: bytes) else {
+            throw PublishStoreError.planLimitExceeded
         }
     }
 
