@@ -1,0 +1,10 @@
+# 백업(19:30 UTC)과 겹치지 않는 시각에 하루 한 번 실행한다. 겹치면 잠금 때문에 나중 작업이 실패한다.
+[Unit]
+Description=Daily Swift Registry artifact GC
+
+[Timer]
+OnCalendar=*-*-* 07:30:00 UTC
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

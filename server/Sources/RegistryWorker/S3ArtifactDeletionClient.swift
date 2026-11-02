@@ -6,7 +6,7 @@ import SotoS3
 
 /// Collector-only transport. The caller must hold a durable deleting claim before sending a DELETE.
 /// The owner must call shutdown() to release both SDK and HTTP resources.
-/// Versioned GC additionally requires ListBucketVersions/GetObjectVersion/DeleteObjectVersion permissions.
+/// Versioned GC additionally requires ListBucketVersions/GetObjectVersion/DeleteObject/DeleteObjectVersion permissions.
 final class S3ArtifactDeletionClient: Sendable {
     enum ClientError: Error { case missingVersionID }
     private let http: HTTPClient
