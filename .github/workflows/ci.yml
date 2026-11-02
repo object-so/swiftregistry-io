@@ -33,6 +33,7 @@ jobs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
       mcp: ${{ steps.filter.outputs.mcp }}
+      caddy: ${{ steps.filter.outputs.caddy }}
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -81,6 +82,11 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/ci-*.py'
               - 'scripts/ci-*.swift'
+            caddy:
+              - 'infra/caddy/**'
+              - 'docker-compose.prod.yml'
+              - 'infra/docker/web.Dockerfile'
+              - '.github/workflows/ci.yml'
       - name: Remove owned workspace
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         # PR 소스는 데이터로만 읽으며 저장소 스크립트나 의존성을 실행하지 않는다.
@@ -591,12 +597,38 @@ jobs:
           CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
 
+  caddy:
+    needs: changes
+    if: ${{ needs.changes.outputs.caddy == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 15
+    steps:
+      - name: 작업 디렉터리 소유권 복구
+        run: |
+          : "${GITHUB_WORKSPACE:?}" "${RUNNER_TOOL_CACHE:?}" "${RUNNER_TEMP:?}"
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -v "$RUNNER_TOOL_CACHE":/t -v "$RUNNER_TEMP":/r \
+            alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 \
+            chown -R "$(id -u):$(id -g)" /w /t /r
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test fixture lifecycle and Caddy routing
+        run: |
+          python3 -m unittest discover -s infra/caddy/tests -p 'test_*.py'
+          PYTHONOPTIMIZE=1 python3 infra/caddy/tests/run-public-incidents.py
+      - name: Remove owned workspace
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
+        run: bash scripts/ci-cleanup-workspace.sh
+
   # 승급의 유일한 게이트. changes와 lint, 변경 필터가 요구한 job은 success여야 한다.
   # 요구되지 않은 job만 skipped를 허용한다. 문서 전용 변경의 허용 집합은 changes와 lint다.
   ci-success:
     runs-on: [self-hosted, Linux, ARM64]
     timeout-minutes: 10
-    needs: [changes, lint, server, web, mcp, docker-build, vulnerability-scan]
+    needs: [changes, lint, server, web, mcp, docker-build, vulnerability-scan, caddy]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
       - name: 검증 job이 없는 Dependabot PR 차단
@@ -604,20 +636,22 @@ jobs:
         # skip되어 아무 검증 없이 ci-success가 통과한다 — 검증하는 job이 하나도 돌지 않았으면(전부 skip) 실패시킨다.
         # 돌았는데 실패한 경우는 아래 집계가 잡는다(여기서 «검증 job 없음»으로 잘못 알리지 않는다).
         # 그 영역의 검증 job을 추가하면 이 조건에 더한다.
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.server.result == 'skipped' && needs.web.result == 'skipped' && needs.mcp.result == 'skipped' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && needs.server.result == 'skipped' && needs.web.result == 'skipped' && needs.mcp.result == 'skipped' && needs.caddy.result == 'skipped' }}
         run: |
-          echo "::error::이 Dependabot PR의 변경을 검증하는 job이 없다(server·web·mcp 모두 실행되지 않음). 사람이 검토한다."
+          echo "::error::이 Dependabot PR의 변경을 검증하는 job이 없다(server·web·mcp·caddy 모두 실행되지 않음). 사람이 검토한다."
           exit 1
       - name: Require the jobs the change filter selected
         env:
           CHANGED_SERVER: ${{ needs.changes.outputs.server }}
           CHANGED_WEB: ${{ needs.changes.outputs.web }}
           CHANGED_MCP: ${{ needs.changes.outputs.mcp }}
+          CHANGED_CADDY: ${{ needs.changes.outputs.caddy }}
           RESULT_CHANGES: ${{ needs.changes.result }}
           RESULT_LINT: ${{ needs.lint.result }}
           RESULT_SERVER: ${{ needs.server.result }}
           RESULT_WEB: ${{ needs.web.result }}
           RESULT_MCP: ${{ needs.mcp.result }}
+          RESULT_CADDY: ${{ needs.caddy.result }}
           RESULT_DOCKER: ${{ needs.docker-build.result }}
           RESULT_SCAN: ${{ needs.vulnerability-scan.result }}
         run: |
@@ -625,6 +659,7 @@ jobs:
           [ "$CHANGED_SERVER" = true ] && required="$required $RESULT_SERVER"
           [ "$CHANGED_WEB" = true ] && required="$required $RESULT_WEB"
           [ "$CHANGED_MCP" = true ] && required="$required $RESULT_MCP"
+          [ "$CHANGED_CADDY" = true ] && required="$required $RESULT_CADDY"
           if [ "$CHANGED_SERVER" = true ] || [ "$CHANGED_WEB" = true ]; then required="$required $RESULT_DOCKER"; fi
           if [ "$CHANGED_SERVER" = true ] || [ "$CHANGED_WEB" = true ] || [ "$CHANGED_MCP" = true ]; then required="$required $RESULT_SCAN"; fi
           for result in $required; do
@@ -635,7 +670,7 @@ jobs:
           done
       - name: Aggregate job results
         run: |
-          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.docker-build.result }} ${{ needs.vulnerability-scan.result }}"
+          results="${{ needs.changes.result }} ${{ needs.lint.result }} ${{ needs.server.result }} ${{ needs.web.result }} ${{ needs.mcp.result }} ${{ needs.caddy.result }} ${{ needs.docker-build.result }} ${{ needs.vulnerability-scan.result }}"
           echo "results: $results"
           for r in $results; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
