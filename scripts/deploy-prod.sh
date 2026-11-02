@@ -583,9 +583,16 @@ case "$cmd" in
 		done
 		# 빌드가 디스크를 채우면 스택을 바꾸는 도중에 실패한다(#541). 절차는 docs/operations/runbook.md.
 		if [ -n "$build_flag" ]; then
-			_free_kb="$(df -Pk / | awk 'NR == 2 { print $4 }')"
+			free_kb() { df -Pk / | awk 'NR == 2 { print $4 }'; }
+			_free_kb="$(free_kb)"
 			case "$_free_kb" in '' | *[!0-9]*) die "디스크 여유를 확인할 수 없다" ;; esac
-			[ "$_free_kb" -ge 10485760 ] || die "디스크 여유가 10GB 미만이다 — 스택을 건드리지 않고 중단했다. 빌드 캐시만 회수할 것(docker builder prune). 볼륨과 백업은 대상이 아니다"
+			if [ "$_free_kb" -lt 15728640 ]; then
+				# 공유 데몬이라 빌드 캐시만 회수한다. 이미지·볼륨·백업은 대상이 아니다.
+				log "디스크 여유가 15GB 미만이다 — 빌드 캐시를 회수한다"
+				docker builder prune -f >/dev/null || die "빌드 캐시 회수에 실패했다"
+				_free_kb="$(free_kb)"
+				[ "$_free_kb" -ge 15728640 ] 2>/dev/null || die "빌드 캐시 회수 뒤에도 디스크 여유가 15GB 미만이다 — 스택을 건드리지 않고 중단했다. 볼륨과 백업은 대상이 아니다"
+			fi
 		fi
 		# 🔴 **기동 전에 Caddyfile 을 검증한다.** `up` 이 끝난 뒤 reload 에서야 실패를 발견하면
 		# 이미 스택을 건드린 상태이고, 최초 배포라면 Caddy 가 기동조차 못 해 80/443 이 통째로

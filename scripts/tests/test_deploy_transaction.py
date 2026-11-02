@@ -97,6 +97,7 @@ if args[:2] == ['volume','inspect']:
     role=args[-1].removeprefix('swiftregistry-prod_')
     result(json.dumps([{'Name':args[-1], 'CreatedAt':'2026-10-01T00:00:00Z', 'Driver':'local', 'Scope':'local', 'Options':None, 'Labels':{'com.docker.compose.project':'swiftregistry-prod','com.docker.compose.volume':role}}]))
 if args[:1] == ['images']: result()
+if args[:2] == ['builder','prune']: result()
 if args[:1] == ["run"]:
     if state.get("lock"): result(code=1)
     state["lock"] = True
@@ -434,12 +435,15 @@ class DeployTransactionTests(unittest.TestCase):
         with self.fixture() as fixture:
             binary, state_file = fixture[3], fixture[6]
             df = binary / 'df'
-            df.write_text('#!/bin/sh\necho header\necho "fs 1 1 10485759 99% /"\n')
+            df.write_text('#!/bin/sh\necho header\necho "fs 1 1 15728639 99% /"\n')
             df.chmod(0o755)
             result = self.run_deploy(fixture)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('10GB', result.stderr)
-            self.assertFalse(json.loads(state_file.read_text()).get('up_commits'))
+            self.assertIn('15GB', result.stderr)
+            state = json.loads(state_file.read_text())
+            self.assertFalse(state.get('up_commits'))
+            prunes = [call for tool, call in state['calls'] if tool == 'docker' and 'prune' in call]
+            self.assertEqual(prunes, [['builder', 'prune', '-f']])
 
     def test_capture_lost_stdout_preserves_evidence_and_blocks_next_deploy(self):
         with self.fixture() as fixture:
