@@ -51,6 +51,8 @@ export default defineConfig({
         // 서버 전용(빌드타임 인라인 아님) — dashboard 인증 가드(next/headers 쿠키 forward)와
         // next.config.ts rewrites(브라우저 /api/* 프록시) 둘 다 mock-api-server를 가리킨다.
         API_INTERNAL_URL: apiInternalUrl,
+        // e2e는 production 빌드로 돌지만 가입 흐름을 검증하므로 연다.
+        SIGNUP_ENABLED: "true",
       },
     },
   ],
