@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Foundation
 import RegistryCore
 import SotoSESv2
@@ -84,8 +85,10 @@ enum AccountActionCopy {
 }
 
 /// 요청 경로에서는 접수만 하고, 계정 조회와 발송은 백그라운드에서 한다(계정 열거 방지).
+/// 새 토큰은 이전 토큰을 무효화하므로, 익명 재요청이 정상 링크를 계속 깨뜨리지 못하게 발급 간격과 횟수를 제한한다.
 struct RecoveryAdmissionWorker: Sendable {
-    static let cooldown: TimeInterval = 60
+    static let cooldown: TimeInterval = 600
+    static let hourlyLimit = 5
 
     let database: any Database
     let delivery: AccountActionDelivery
@@ -108,19 +111,23 @@ struct RecoveryAdmissionWorker: Sendable {
                 purpose = .emailVerification
             }
             guard let user, let id = user.id else { return }
-            guard try await !Self.recentlyIssued(userID: id, purpose: purpose, on: database) else { return }
-            try await delivery.deliver(userID: id, email: user.email, purpose: purpose, locale: "ko")
+            // 같은 사용자·용도의 검사와 발급을 직렬화한다(다중 인스턴스 포함). 발급 트랜잭션은 사용자 행 잠금만 쓰므로 충돌하지 않는다.
+            try await database.transaction { tx in
+                guard let sql = tx as? any SQLDatabase else { return }
+                try await sql.raw("SELECT pg_advisory_xact_lock(hashtext(\(bind: "account-action:\(id.uuidString):\(purpose.rawValue)")))").run()
+                guard try await Self.allowsIssue(userID: id, purpose: purpose, on: database) else { return }
+                try await delivery.deliver(userID: id, email: user.email, purpose: purpose, locale: "ko")
+            }
         } catch {
             logger.warning("계정 메일 발송 실패: \(String(describing: type(of: error)))")
         }
     }
 
-    /// 같은 사용자와 용도로 60초 안에 발급한 토큰이 있으면 다시 보내지 않는다(DB 기준이라 다중 인스턴스에서도 유지).
-    static func recentlyIssued(userID: UUID, purpose: AccountActionPurpose, on database: any Database, now: Date = Date()) async throws -> Bool {
-        try await AccountActionToken.query(on: database)
-            .filter(\.$user.$id == userID).filter(\.$purpose == purpose)
-            .filter(\.$issuedAt > now.addingTimeInterval(-cooldown))
-            .count() > 0
+    /// 10분 안에 발급했거나 1시간 안에 5번 발급했으면 다시 보내지 않는다(DB 기준).
+    static func allowsIssue(userID: UUID, purpose: AccountActionPurpose, on database: any Database, now: Date = Date()) async throws -> Bool {
+        let recent = AccountActionToken.query(on: database).filter(\.$user.$id == userID).filter(\.$purpose == purpose)
+        let lastHour = try await recent.copy().filter(\.$issuedAt > now.addingTimeInterval(-3600)).all(\.$issuedAt)
+        return lastHour.count < hourlyLimit && !lastHour.contains { $0 > now.addingTimeInterval(-cooldown) }
     }
 }
 
