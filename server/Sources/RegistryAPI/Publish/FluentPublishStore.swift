@@ -251,7 +251,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         guard let sql = db as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
         let subscription = try await OrganizationSubscription.query(on: db)
             .filter(\.$organization.$id == organizationID).first()
-        let limits = (subscription.map { $0.status.effectiveTier($0.tier) } ?? .free).limits
+        let limits = (subscription.map { $0.effectiveTier() } ?? .free).limits
         let row = try await sql.raw("""
             SELECT (SELECT COUNT(*) FROM packages p JOIN scopes s ON s.id = p.scope_id
                     WHERE s.organization_id = \(bind: organizationID) AND p.visibility = 'private') AS private_count,

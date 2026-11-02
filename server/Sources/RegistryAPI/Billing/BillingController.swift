@@ -189,7 +189,7 @@ struct BillingController: RouteCollection {
     func snapshot(_ req: Request) async throws -> Response {
         let org = try await Self.owner(req, on: Self.database(req))
         let subscription = try await Self.subscription(org, on: Self.database(req))
-        let tier = subscription.map { $0.status.effectiveTier($0.tier) } ?? .free
+        let tier = subscription.map { $0.effectiveTier() } ?? .free
         let usage = try await UsageRollup.query(on: Self.database(req)).filter(\.$organization.$id == org)
             .filter(\.$period == Self.period(Date())).first()
         let limits = tier.limits

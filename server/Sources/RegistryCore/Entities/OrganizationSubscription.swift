@@ -4,9 +4,6 @@ import SQLKit
 
 public enum SubscriptionStatus: String, Codable, Sendable {
     case active, pastDue = "past_due", canceled
-
-    /// 해지한 구독은 Free 한도로 돌아간다. 미납(past_due)은 재결제 유예 동안 기존 등급을 유지한다.
-    public func effectiveTier(_ tier: PlanTier) -> PlanTier { self == .canceled ? .free : tier }
 }
 
 public final class OrganizationSubscription: Model, @unchecked Sendable {
@@ -41,6 +38,11 @@ public final class OrganizationSubscription: Model, @unchecked Sendable {
 
     @Timestamp(key: "updated_at", on: .update)
     public var updatedAt: Date?
+
+    /// 결제가 끝난 기간이 지났거나 해지했으면 Free 한도로 본다. 미납(past_due)은 이미 결제한 기간 안에서만 등급을 유지한다.
+    public func effectiveTier(now: Date = Date()) -> PlanTier {
+        status == .canceled || currentPeriodEnd <= now ? .free : tier
+    }
 
     public init() {}
 
