@@ -40,6 +40,8 @@ public enum RegistryPersistence {
             AddAuditEventOutcome(),
             CreateSigningCertificateRequest(),
             CreateArtifactStorageClaims(),
+            CreateAccountActionToken(),
+            CreateAccountEmailVerification(),
         ]
     }
 }

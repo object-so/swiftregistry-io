@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -32,7 +33,7 @@ final class FluentSessionStoreTests: XCTestCase {
     }
 
     private func seedUserWithOrg(_ app: Application) async throws -> UUID {
-        let user = User(email: "u@example.com", name: "U")
+        let user = User(email: "u@example.com", name: "U", passwordHash: "verified-password-hash-fixture")
         try await user.create(on: app.db)
         let org = try Organization(name: "Acme", slug: "acme")
         try await org.create(on: app.db)
@@ -41,13 +42,91 @@ final class FluentSessionStoreTests: XCTestCase {
         return try user.requireID()
     }
 
+    private static func waitForCredentialLock(on database: any Database) async throws -> Bool {
+        let sql = database as! any SQLDatabase
+        struct Count: Decodable { let count: Int }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            let row = try await sql.raw("""
+                SELECT count(*) AS count FROM pg_stat_activity
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock' AND query LIKE '%password_hash%FROM users%FOR UPDATE%'
+                """).first(decoding: Count.self)
+            if row?.count == 1 { return true }
+            await Task.yield()
+        }
+        return false
+    }
+
+    func testLoginWaitsForConcurrentPasswordChangeAndRechecksItsVerifiedHash() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUserWithOrg(app)
+            let store = FluentSessionStore(database: app.db)
+            let hash = try Self.hasher().hash("concurrent-login-fixture")
+            let (login, waited) = try await app.db.transaction { holder in
+                let sql = holder as! any SQLDatabase
+                try await sql.raw("SELECT id FROM users WHERE id = \(bind: userID) FOR UPDATE").run()
+                let login = Task {
+                    do {
+                        _ = try await store.createForLogin(.init(userID: userID, tokenHash: hash,
+                                                                expiresAt: Date().addingTimeInterval(3600)),
+                                                           expectedPasswordHash: "verified-password-hash-fixture")
+                        return "unexpected-success"
+                    } catch { return String(describing: error) }
+                }
+                let waiting: Bool
+                do { waiting = try await Self.waitForCredentialLock(on: app.db) }
+                catch { waiting = false }
+                try await sql.raw("UPDATE users SET password_hash = 'changed-password-hash-fixture' WHERE id = \(bind: userID)").run()
+                return (login, waiting)
+            }
+            let result = await login.value
+            XCTAssertTrue(waited, "The login must be observed waiting on the held PostgreSQL user lock")
+            XCTAssertEqual(result, "credentialsChanged")
+            let sessions = try await Session.query(on: app.db).count()
+            let events = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(sessions, 0)
+            XCTAssertEqual(events, 0)
+        }
+    }
+
+    func testLoginRejectsStalePasswordVerificationWithoutPersistingSessionOrAudit() async throws {
+        try await withDB { app in
+            let userID = try await self.seedUserWithOrg(app)
+            let storedUser = try await User.find(userID, on: app.db)
+            let user = try XCTUnwrap(storedUser)
+            let verifiedHash = "password-hash-before-reset-fixture"
+            user.passwordHash = verifiedHash
+            try await user.update(on: app.db)
+            user.passwordHash = "password-hash-after-reset-fixture"
+            try await user.update(on: app.db)
+            XCTAssertNotEqual(user.passwordHash, verifiedHash)
+            let store = FluentSessionStore(database: app.db)
+            let generated = try Self.hasher().generate()
+            var rejected = false
+            do {
+                _ = try await store.createForLogin(.init(userID: userID, tokenHash: generated.hash,
+                                                        expiresAt: Date().addingTimeInterval(3600)), expectedPasswordHash: verifiedHash)
+            } catch {
+                rejected = true
+                XCTAssertEqual(String(describing: error), "credentialsChanged")
+            }
+            XCTAssertTrue(rejected, "A password verification predating reset must not mint a new session")
+            let sessions = try await Session.query(on: app.db).count()
+            let events = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(sessions, 0)
+            XCTAssertEqual(events, 0)
+        }
+    }
+
     func testLoginSessionRollsBackWhenActorCannotResolve() async throws {
         try await withDB { app in
             let userID = try await self.seedUserWithOrg(app)
             let store = FluentSessionStore(database: app.db)
             let hash = try Self.hasher().hash("expired-login-fixture")
             do {
-                _ = try await store.createForLogin(.init(userID: userID, tokenHash: hash, expiresAt: Date().addingTimeInterval(-3600)))
+                _ = try await store.createForLogin(.init(userID: userID, tokenHash: hash, expiresAt: Date().addingTimeInterval(-3600)),
+                                                   expectedPasswordHash: "verified-password-hash-fixture")
                 XCTFail("A login without a resolved actor must roll back")
             } catch { XCTAssertEqual(error as? SessionStoreError, .actorUnavailable) }
             let sessions = try await Session.query(on: app.db).count()
