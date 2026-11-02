@@ -5,6 +5,7 @@ Phase 15 [#128](https://github.com/object-so/swiftregistry-io/issues/128)의 스
 이후 추가한 artifact HTTPS·Secret 전달·client IP 신뢰 변경은 새 후보의 Helm/Caddy 실행 전이며 이전 결과를 승계하지 않는다.
 실행 SHA·검증 범위·회수 근거는 [준비 PR](https://github.com/object-so/swiftregistry-io/pull/450)에 기록한다.
 아래 명령은 재현 절차이며 Kubernetes 설치·실제 backend·TLS·복구 성공을 뜻하지 않는다.
+kind 합성 설치 결과는 [r5 plan](../../../docs/r5-enterprise/plan.md)에 있다. 공개 HTTPS 다운로드 경로가 없어 API는 Ready가 되지 않았다.
 Phase 14 선행 수용·현재 head 기술 게이트·고객 입력/실증 전에는 운영 준비 완료로 표시하지 않는다.
 
 ## 범위와 전제
@@ -86,7 +87,7 @@ Redis는 비밀번호가 없는 argv로0600 `/tmp/redis-auth.*` 설정 파일을
 
 ## 단계별 시험 설치
 
-다음은 **운영자용 미실행 절차**다. `chart_context`, `chart_namespace`, `chart_values`, `chart_run_id`를
+다음은 **운영자용 절차**다. 사설 이미지 pull 실패 뒤 이미지를 고치면 StatefulSet Pod를 직접 지워야 새 리비전으로 넘어간다. `chart_context`, `chart_namespace`, `chart_values`, `chart_run_id`를
 승인된 시험 context·전용 namespace·저장소 밖의 비밀 없는 고객 values 파일·새 DNS label runID로 먼저 정한다.
 runID는 16자 이하이며 실패/업그레이드/DB 대상 변경마다 새 관측 실행을 구분한다.
 기존 실행이 실패한 이유를 고치지 않고 ID만 바꿔 반복하지 않는다.
