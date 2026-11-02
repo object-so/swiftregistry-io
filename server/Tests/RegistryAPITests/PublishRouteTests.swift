@@ -124,6 +124,25 @@ final class PublishRouteTests: XCTestCase {
         }
     }
 
+    func testZipSlipArchiveIsRejectedBeforeStorage() async throws {
+        // 코어 검증(zipSlipRejected)이 실제 publish route 경계에서도 저장 전에 적용되는지 확인한다(#124 체크리스트).
+        let zip = ZipArchive.make(files: [
+            (name: "Package.swift", content: Array("// swift-tools-version:5.9\n".utf8)),
+            (name: "../evil.txt", content: [1]),
+        ])
+        let artifacts = InMemoryArtifactStore()
+        let store = StubPublishStore()
+        try await withPublishApp(artifactStore: artifacts, publishStore: store) { app in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in self.encodeArchive(&req, bytes: zip) }) { res async in
+                XCTAssertEqual(res.status, .unprocessableEntity)
+            }
+        }
+        let puts = await artifacts.putCount
+        let publishes = await store.callCount
+        XCTAssertEqual(puts, 0)
+        XCTAssertEqual(publishes, 0)
+    }
+
     func testPublishSucceedsWith201AndLocation() async throws {
         let artifactStore = InMemoryArtifactStore()
         let publishStore = StubPublishStore()
