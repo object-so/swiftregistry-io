@@ -5,6 +5,7 @@ import type { components } from "./management";
 export type OrgMembership = components["schemas"]["OrgMembership"];
 export type OrgPackage = components["schemas"]["OrgPackage"];
 export type Scope = components["schemas"]["Scope"];
+export type MemberListing = components["schemas"]["MemberListing"];
 
 /// scope 자체는 조직 소속 자원이지 서버가 개별 visibility/example을 붙여주지 않는다(#232 스코핑
 /// 확인) — 화면에서 "어느 조직 소속인지" 보여주려면 이렇게 조직 컨텍스트를 붙여 반환해야 한다.
@@ -64,4 +65,15 @@ export async function getScopesForOrgs(orgs: OrgMembership[]): Promise<OrgScope[
     }),
   );
   return lists.flat();
+}
+
+/// 조직 멤버 목록(이메일 포함, owner 전용) — getPackagesForOrgs와 동일하게 401만 빈 목록으로 흡수하고
+/// 그 외 non-2xx는 throw한다(백엔드 장애를 빈 상태로 오인 방지).
+export async function getMembersForOrg(orgId: string): Promise<MemberListing[]> {
+  const response = await authenticatedGet(`/api/orgs/${orgId}/members`);
+  if (!response || response.status === 401) return [];
+  if (!response.ok) {
+    throw new Error(`멤버 목록 조회 실패(GET /api/orgs/${orgId}/members → ${response.status})`);
+  }
+  return (await response.json()) as MemberListing[];
 }

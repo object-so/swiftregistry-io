@@ -443,7 +443,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 조직 멤버 목록 조회(owner 전용,
+         * @description 세션 인증 owner가 조직 멤버의 이메일·이름·역할을 가입순으로 조회한다. 이메일은 PII이므로 비-owner/비-멤버/ cross-tenant는 404이고, 응답은 `Cache-Control: private, no-store`다.
+         */
+        get: operations["listOrgMembers"];
         put?: never;
         /**
          * 멤버 추가(owner 전용)
@@ -1250,6 +1254,15 @@ export interface components {
         };
         ChangeRoleRequest: {
             role: components["schemas"]["Role"];
+        };
+        MemberListing: {
+            /** Format: uuid */
+            userID: string;
+            email: string;
+            name: string;
+            role: components["schemas"]["Role"];
+            /** Format: date-time */
+            createdAt?: string | null;
         };
         Member: {
             /** Format: uuid */
@@ -2447,6 +2460,33 @@ export interface operations {
             404: components["responses"]["NotFound"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listOrgMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 멤버 목록. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberListing"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     addOrgMember: {

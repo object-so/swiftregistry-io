@@ -44,6 +44,8 @@ final class OrgRouteTests: XCTestCase {
         var listTokensAuthError: OrgStoreError?
         var revokeTokenAuthError: OrgStoreError?
         var revokeTokenError: TokenStoreError?
+        var listMembersError: OrgStoreError?
+        private(set) var lastListMembers: (org: UUID, caller: UUID)?
         var changeIsNoOp = false
         private(set) var lastCreateOwner: UUID?
         private(set) var lastListUser: UUID?
@@ -58,7 +60,9 @@ final class OrgRouteTests: XCTestCase {
              changeError: OrgStoreError? = nil, scopesError: OrgStoreError? = nil, packagesError: OrgStoreError? = nil,
              auditError: OrgStoreError? = nil, createTokenAuthError: OrgStoreError? = nil,
              listTokensAuthError: OrgStoreError? = nil, revokeTokenAuthError: OrgStoreError? = nil,
-             revokeTokenError: TokenStoreError? = nil, changeIsNoOp: Bool = false) {
+             revokeTokenError: TokenStoreError? = nil, changeIsNoOp: Bool = false,
+             listMembersError: OrgStoreError? = nil) {
+            self.listMembersError = listMembersError
             self.createError = createError; self.addError = addError; self.removeError = removeError
             self.changeError = changeError; self.scopesError = scopesError; self.packagesError = packagesError
             self.auditError = auditError; self.createTokenAuthError = createTokenAuthError; self.changeIsNoOp = changeIsNoOp
@@ -109,6 +113,7 @@ final class OrgRouteTests: XCTestCase {
         var createTokenArgs: (org: UUID, caller: UUID, name: String, tokenHash: String, scopes: [TokenScope], expiresAt: Date?)? { lastCreateToken }
         var listTokensArgs: (org: UUID, caller: UUID)? { lastListTokens }
         var revokeTokenArgs: (org: UUID, caller: UUID, tokenID: UUID)? { lastRevokeToken }
+        var listMembersArgs: (org: UUID, caller: UUID)? { lastListMembers }
 
         func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
                                 scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary {
@@ -122,6 +127,11 @@ final class OrgRouteTests: XCTestCase {
             if let listTokensAuthError { throw listTokensAuthError }
             return [TokenSummary(id: UUID(), name: "ci-publish", scopes: [.packagePublish], lastUsedAt: nil,
                                  lastUsedIP: nil, expiresAt: nil, revokedAt: nil, createdAt: Date())]
+        }
+        func listMembersAsOwner(org: UUID, caller: UUID) async throws -> [MemberListing] {
+            lastListMembers = (org, caller)
+            if let listMembersError { throw listMembersError }
+            return [MemberListing(userID: UUID(), email: "owner@example.com", name: "Owner", role: .owner, createdAt: Date())]
         }
         func revokeTokenAsOwner(org: UUID, caller: UUID, tokenID: UUID) async throws {
             lastRevokeToken = (org, caller, tokenID)
@@ -648,6 +658,42 @@ final class OrgRouteTests: XCTestCase {
             try await app.test(.GET, "api/orgs/\(UUID())/tokens", beforeRequest: { req in
                 Self.withSession(&req)
             }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    // MARK: - GET /api/orgs/:id/members (owner-only 멤버 목록, #289)
+
+    func testListOrgMembersAsOwnerReturns200WithNoStore() async throws {
+        let org = UUID()
+        let store = StubOrgStore()
+        try await withOrgApp(store: store) { app in
+            try await app.test(.GET, "api/orgs/\(org)/members", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("owner@example.com"))
+                XCTAssertTrue(res.body.string.contains("\"role\":\"owner\""))
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+            })
+        }
+        let args = await store.listMembersArgs
+        XCTAssertEqual(args?.org, org)
+        XCTAssertEqual(args?.caller, Self.actorUserID)
+    }
+
+    func testListOrgMembersNonOwnerReturns404() async throws {
+        try await withOrgApp(store: StubOrgStore(listMembersError: .notFound)) { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/members", beforeRequest: { req in
+                Self.withSession(&req)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testListOrgMembersWithoutSessionReturns401() async throws {
+        try await withOrgApp(actor: nil) { app in
+            try await app.test(.GET, "api/orgs/\(UUID())/members") { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+            }
         }
     }
 

@@ -441,7 +441,8 @@
       "signing": "Signing",
       "certificates": "Signing certificates",
       "trustRoots": "Trust roots",
-      "snippets": "CI integration snippets"
+      "snippets": "CI integration snippets",
+      "team": "Team"
     },
     "logout": "Log out",
     "logoutError": "Logout failed. Please try again.",
@@ -1350,5 +1351,21 @@
     "manifest": "Manifest",
     "artifact": "Artifact download URL",
     "rateLimited": "Too many requests. Please try again shortly."
+  },
+  "team": {
+    "title": "Team",
+    "sub": "Review organization members and their roles. Invitations will be available once email delivery is set up.",
+    "orgLabel": "Organization",
+    "name": "Name",
+    "email": "Email",
+    "role": "Role",
+    "roles": {
+      "owner": "Owner",
+      "admin": "Admin",
+      "member": "Member"
+    },
+    "empty": "No members.",
+    "noOrg": "You don't own an organization.",
+    "noOrgLink": "Create an organization"
   }
 }
