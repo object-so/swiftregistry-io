@@ -2,7 +2,11 @@
 
 이 문서는 단일 온프레미스 Docker 데몬을 쓰는 배치에 한정합니다. 구현은 [#438](https://github.com/object-so/swiftregistry-io/pull/438),
 남은 수용 기준은 [#163](https://github.com/object-so/swiftregistry-io/issues/163)에 있습니다.
-문서나 운영 wrapper의 머지 승인은 실제 GC 실행·배포·권한 변경 승인이 아닙니다. 스케줄은 설치하지 않습니다.
+문서나 운영 wrapper의 머지 승인은 실제 GC 실행·배포·권한 변경 승인이 아닙니다.
+
+## 운영 상태
+
+2026-11-02에 v0.14.2 `d0fb72e`에서 활성화했습니다. 최소 나이는 168시간입니다(소유자 결정). 자격 증명은 lilith의 `~/.swiftregistry-gc/`(0700)에 있고, MinIO 사용자와 정책 이름은 `swiftregistry-gc`입니다. 스케줄은 `infra/systemd/swiftregistry-artifact-gc.{service,timer}`입니다. 끄려면 `systemctl --user disable --now swiftregistry-artifact-gc.timer`를 실행합니다. 실패 알림은 별도로 없으며, 실패로 잠금이 남으면 다음 백업이 실패해 백업 감시 메일로 드러납니다.
 
 ## 활성화 전에 남길 근거
 
@@ -20,7 +24,7 @@
 - 소유자가 승인한 양수의 최소 객체 나이를 정합니다. 기본 보존 기간은 없습니다. grace만으로 진행 중인
   publisher나 백업을 보호할 수는 없습니다.
 - 전용 GC 주체에 대상 아티팩트 버킷만의 `s3:ListBucketVersions`, `s3:GetObjectVersion`,
-  `s3:DeleteObjectVersion` 권한을 준비하고 실제 버전별 요청을 확인합니다. API 주체의 삭제 권한은 넓히지 않습니다.
+  `s3:DeleteObjectVersion` 권한을 준비하고 실제 버전별 요청을 확인합니다. MinIO는 versionId가 있는 단건 DELETE에도 `s3:DeleteObject`를 요구합니다(2026-11-02 실측: 없으면 403, 추가 후 204). API 주체의 삭제 권한은 넓히지 않습니다.
   IAM·시크릿 프로비저닝은 이 wrapper가 수행하지 않습니다. 현재 goal의 위임 범위와 기술 게이트를 따르며,
   실제 자격 증명·운영 대상·필요 권한을 추정하거나 만들어내지 않습니다.
 - 호스트 밖 백업과 복구 실증·여유 공간을 확인하고, GC wrapper의 stdout/stderr 수집과 실패 알림을 준비합니다.
@@ -142,4 +146,3 @@ GC를 끄는 것으로 새 삭제는 막을 수 있지만 이미 실행 중인 D
 테스트의 fake Docker/파일·신호 회귀는 실제 DB/S3 삭제·권한·복구 증거가 아닙니다.
 전용 IAM/MinIO 계정 준비, 호스트 최신 백업 사본 대조, GC 포함 릴리스 배포와 writer drain/fence,
 최소 age 결정, 단발 실제 실행·intent/receipt·metric 수집·실패 복구 검증 후에 스케줄을 연결합니다.
-이 변경은 scheduler 설치나 운영 GC 활성화, #163 전체 완료를 수행하지 않습니다.

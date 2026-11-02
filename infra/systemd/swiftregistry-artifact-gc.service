@@ -1,0 +1,10 @@
+# Swift Registry 아티팩트 GC(#163) — systemd **사용자** 유닛. 절차는 docs/operations/artifact-gc.md.
+[Unit]
+Description=Swift Registry artifact GC (168h minimum age)
+
+[Service]
+Type=oneshot
+Environment=GC_ACCESS_KEY_ID_FILE=%h/.swiftregistry-gc/access_key_id
+Environment=GC_SECRET_ACCESS_KEY_FILE=%h/.swiftregistry-gc/secret_access_key
+ExecStart=%h/.local/share/swiftregistry/gc-artifacts-prod.sh --minimum-age-hours 168 --writers-fenced
+TimeoutStartSec=45min
