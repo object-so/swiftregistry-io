@@ -13,6 +13,7 @@ let package = Package(
         .executable(name: "RegistryWorker", targets: ["RegistryWorker"]),
     ],
     dependencies: [
+        .package(url: "https://github.com/swift-server/webauthn-swift.git", from: "1.0.0-alpha"),
         .package(url: "https://github.com/vapor/vapor.git", from: "4.99.0"),
         .package(url: "https://github.com/vapor/fluent.git", from: "4.9.0"),
         // FluentKit(ORM)을 RegistryCore에 직접 의존시킨다 — 엔티티/마이그레이션 정의에 필요하되
@@ -60,6 +61,7 @@ let package = Package(
             dependencies: [
                 "RegistryCore",
                 "CZlib",
+                .product(name: "WebAuthn", package: "webauthn-swift"),
                 .product(name: "Vapor", package: "vapor"),
                 .product(name: "Fluent", package: "fluent"),
                 .product(name: "FluentPostgresDriver", package: "fluent-postgres-driver"),

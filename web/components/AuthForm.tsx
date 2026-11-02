@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { accountRequest } from "@/lib/api/account";
+import { loginReturnPath, loginWithPasskey } from "@/lib/auth/passkeys";
 import { useRouter } from "next/navigation";
 import { Button } from "./Button";
 import { RecoveryLink } from "./AccountRecovery";
@@ -20,6 +22,9 @@ export interface AuthLabels {
   error: string;
   serverError: string;
   forgotPassword?: string;
+  totpCode?: string;
+  recoveryCode?: string;
+  passkey?: string;
   // signup 전용(디자인 hero 컬럼) — mode="signup"일 때만 사용.
   blurb?: string;
   noCard?: string;
@@ -54,6 +59,8 @@ export function AuthForm({
   labels: AuthLabels;
 }) {
   const router = useRouter();
+  const [secondFactor, setSecondFactor] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<"invalid" | "server" | null>(null);
   const [pending, setPending] = useState(false);
@@ -88,12 +95,17 @@ export function AuthForm({
     }
 
     try {
-      await unwrap(
-        createManagementClient(locale).POST("/api/auth/login", {
-          body: { email, password },
-        }),
-      );
-      router.push(`/${locale}/dashboard`);
+      if (secondFactor) {
+        await accountRequest(locale, "/api/auth/login/totp", "POST", useRecovery
+          ? { recoveryCode: String(formData.get("code") ?? "") } : { code: String(formData.get("code") ?? "") });
+      } else {
+        const result: unknown = await unwrap(createManagementClient(locale).POST("/api/auth/login", { body: { email, password } }));
+        if (result && typeof result === "object" && "requiresTOTP" in result && result.requiresTOTP === true) { setSecondFactor(true); setPending(false); return; }
+      }
+      const next = new URLSearchParams(location.search).get("next"); const fragment = location.hash;
+      // Clear the return query and sensitive fragment before navigation.
+      history.replaceState(null, "", location.pathname);
+      router.push(loginReturnPath(locale, next, fragment));
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? "invalid" : "server");
@@ -114,14 +126,18 @@ export function AuthForm({
       {mode === "signup" && labels.name ? (
         <Field id="name" label={labels.name} type="text" autoComplete="name" />
       ) : null}
-      <Field id="email" label={labels.email} type="email" required autoComplete="email" />
+      {!secondFactor && <><Field id="email" label={labels.email} type="email" required autoComplete="email" />
       <Field
         id="password"
         label={labels.password}
         type="password"
         required
         autoComplete={mode === "login" ? "current-password" : "new-password"}
-      />
+      /></>}
+      {secondFactor && <>
+        <Field id="code" label={useRecovery ? labels.recoveryCode ?? "Recovery code" : labels.totpCode ?? "Authentication code"} type="text" autoComplete="one-time-code" autoFocus required inputMode={useRecovery ? "text" : "numeric"} pattern={useRecovery ? undefined : "[0-9]{6}"} />
+        <label className="flex items-center gap-2 text-sm text-ink-2"><input type="checkbox" checked={useRecovery} onChange={event => setUseRecovery(event.target.checked)} />{labels.recoveryCode}</label>
+      </>}
       {error ? (
         <p role="alert" className="text-sm text-error">
           {error === "invalid" ? labels.error : labels.serverError}
@@ -155,6 +171,11 @@ export function AuthForm({
         </h1>
         <Card className="mt-7 flex flex-col gap-5 p-7">
           {form}
+          {!secondFactor && labels.passkey && <Button type="button" disabled={pending || !ready} onClick={async () => {
+            setPending(true); setError(null);
+            try { await loginWithPasskey(locale); const next = new URLSearchParams(location.search).get("next"); const fragment = location.hash; history.replaceState(null, "", location.pathname); router.push(loginReturnPath(locale, next, fragment)); router.refresh(); }
+            catch { setError("invalid"); setPending(false); }
+          }}>{labels.passkey}</Button>}
           {labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
           {altLink}
         </Card>

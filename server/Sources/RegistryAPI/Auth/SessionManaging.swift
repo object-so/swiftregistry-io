@@ -47,5 +47,6 @@ public enum SessionStoreError: Error, Sendable, Equatable {
     /// 생성한 로그인 세션의 주체를 해석할 수 없어 발급을 롤백한다.
     case actorUnavailable
     /// The password changed after verification; the caller must authenticate again.
+    case secondFactorRequired
     case credentialsChanged
 }

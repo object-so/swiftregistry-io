@@ -10,6 +10,7 @@ vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
   return {
     ...actual,
+    authenticatedGet: vi.fn().mockImplementation(async () => new Response("[]", { status: 200 })),
     getSessionUser: vi.fn().mockResolvedValue({
       user: { id: "u1", email: "dev@example.com", name: "Dev" },
       memberships: [],
@@ -46,6 +47,6 @@ describe("TeamPage", () => {
     expect(screen.getByText("Acme")).toBeInTheDocument();
     expect(screen.getByText("m@example.com")).toBeInTheDocument();
     expect(screen.getByText(t.roles.owner)).toBeInTheDocument();
-    expect(screen.getByText(t.roles.member)).toBeInTheDocument();
+    expect(screen.getAllByText(t.roles.member)[0]).toBeInTheDocument();
   });
 });

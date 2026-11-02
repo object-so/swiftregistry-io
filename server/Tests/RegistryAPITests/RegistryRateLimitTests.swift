@@ -57,6 +57,19 @@ final class RegistryRateLimitTests: XCTestCase {
         }
     }
 
+    func testDashboardChallengesShareAnIPBudgetBeforeCredentialDecoding() async throws {
+        try await withLimitedApp { app, _ in
+            app.post("api", "auth", "passkey", "options") { _ in HTTPStatus.ok }
+            app.post("api", "auth", "login", "totp") { _ in HTTPStatus.ok }
+            try await app.test(.POST, "api/auth/passkey/options") { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+            try await app.test(.POST, "api/auth/login/totp") { res async in
+                XCTAssertEqual(res.status, .tooManyRequests)
+            }
+        }
+    }
+
     func testConfiguredRegistryRejectsExcessAnonymousRequestsBeforeHandler() async throws {
         let app = try await Application.make(.testing)
         do {

@@ -1,3 +1,6 @@
+import { TeamInvitations } from "@/components/TeamInvitations";
+import { authenticatedGet } from "@/lib/auth/session";
+import type { Invitation } from "@/lib/api/account";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -31,7 +34,13 @@ export default async function TeamPage({
     orgs
       .filter((o) => o.role === "owner")
       .sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
-  const members = ownerOrg ? await getMembersForOrg(ownerOrg.id) : [];
+  const [members, invitations] = ownerOrg ? await Promise.all([
+    getMembersForOrg(ownerOrg.id),
+    authenticatedGet(`/api/orgs/${ownerOrg.id}/invitations`).then(async response => {
+      if (!response?.ok) throw new Error("Invitation list unavailable");
+      return await response.json() as Invitation[];
+    }),
+  ]) : [[], []];
   const roles = t.roles as Record<string, string | undefined>;
 
   return (
@@ -48,25 +57,15 @@ export default async function TeamPage({
             {members.length === 0 ? (
               <p className="text-sm text-ink-3">{t.empty}</p>
             ) : (
-              <table className="w-full overflow-hidden rounded-lg border border-line bg-surface text-left text-sm">
-                <thead className="border-b border-line text-xs text-ink-3">
-                  <tr>
-                    <th scope="col" className="px-5 py-2 font-semibold">{t.name}</th>
-                    <th scope="col" className="px-5 py-2 font-semibold">{t.email}</th>
-                    <th scope="col" className="px-5 py-2 font-semibold">{t.role}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {members.map((m) => (
-                    <tr key={m.userID}>
-                      <td className="px-5 py-3 text-ink">{m.name}</td>
-                      <td className="px-5 py-3 font-mono text-ink-2">{m.email}</td>
-                      <td className="px-5 py-3 text-ink-2">{roles[m.role] ?? m.role}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <ul className="overflow-hidden rounded-2xl border border-line bg-surface divide-y divide-line">
+                {members.map(m => <li key={m.userID} className="flex items-center gap-3 px-5 py-4 text-sm">
+                  <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent font-bold text-white">{m.name.slice(0, 1).toUpperCase()}</span>
+                  <span className="min-w-0 flex-1"><span className="block font-semibold text-ink">{m.name}</span><span className="block break-all font-mono text-xs text-ink-3">{m.email}</span></span>
+                  <span className="rounded-full bg-elevated px-3 py-1 text-xs font-semibold text-ink-2">{roles[m.role] ?? m.role}</span>
+                </li>)}
+              </ul>
             )}
+            <TeamInvitations locale={locale} orgID={ownerOrg.id} initial={invitations} labels={t} />
           </>
         ) : (
           <p className="text-sm text-ink-3">

@@ -47,6 +47,7 @@ public enum RegistryPersistence {
             CreateJobRun(),
             CreateUsageRollup(),
             CreateBillingWebhookEvent(),
+            CreateAccountTeamSecurity(),
         ]
     }
 }

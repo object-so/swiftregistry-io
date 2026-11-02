@@ -159,6 +159,7 @@ func configureAccountRecovery(_ app: Application) throws {
         app.logger.notice("메일 제공자 비활성(MAIL_PROVIDER=disabled) — 계정 복구 메일을 보내지 않습니다.")
         return
     }
+    app.invitationMailSender = sender
     guard let hasher = app.tokenHasher, let passwords = app.passwordHasher else {
         throw MailConfigurationError.missingSetting("TOKEN_HASH_PEPPER")
     }

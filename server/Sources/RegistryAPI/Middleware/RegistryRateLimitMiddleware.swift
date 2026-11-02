@@ -43,16 +43,23 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         let path = request.route?.path ?? []
         let recovery = path.count >= 3 && path[0] == .constant("api") && path[1] == .constant("auth")
             && [PathComponent.constant("password-reset"), .constant("email-verification")].contains(path[2])
+        let dashboardAuthentication = path.count >= 3 && path[0] == .constant("api") && (
+            (path[1] == .constant("auth") && [PathComponent.constant("login"), .constant("passkey")].contains(path[2])) ||
+            (path[1] == .constant("account") && path[2] == .constant("totp")))
         let publicStatus = (request.method == .GET || request.method == .HEAD) && (
             path == [.constant("api"), .constant("status"), .constant("incidents")] ||
                 path == [.constant("api"), .constant("status"), .constant("incidents"), .parameter("id")])
         switch path.first {
         case .parameter("scope"), .constant("identifiers"), .constant("login"): break
-        case .constant("api") where recovery || publicStatus: break
+        case .constant("api") where recovery || publicStatus || dashboardAuthentication: break
         default: return try await next.respond(to: request)
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
+        if dashboardAuthentication {
+            try await enforce(request, key: "dashboard-auth:\(ipKey)", limit: settings.anonymous)
+            return try await next.respond(to: request)
+        }
         if publicStatus {
             // Public history never borrows a bearer budget or consumes registry/recovery attempts.
             try await enforce(request, key: "public-status:\(ipKey)", limit: settings.anonymous)

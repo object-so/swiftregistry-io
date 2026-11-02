@@ -1,5 +1,5 @@
 {
-  "originHash" : "36addf0dbf522b2e278040d45d97fdd3291b4582546c4c4dd85767fb620416db",
+  "originHash" : "bc7b0699f9542c23e577d582b899a243fbce74c9e1f04f51536efa00103aa522",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -353,12 +353,30 @@
       }
     },
     {
+      "identity" : "swiftcbor",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/unrelentingtech/SwiftCBOR.git",
+      "state" : {
+        "revision" : "fd929a6d8f7651ce0f63fc99397fd5762358cc29",
+        "version" : "0.6.0"
+      }
+    },
+    {
       "identity" : "vapor",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/vapor.git",
       "state" : {
         "revision" : "cfd8f434843ac7850e2d97f46c1aa5ddb906cf1c",
         "version" : "4.121.4"
+      }
+    },
+    {
+      "identity" : "webauthn-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swift-server/webauthn-swift.git",
+      "state" : {
+        "revision" : "909cf4193cde7d64196553c4245ab647a68aaaca",
+        "version" : "1.0.0-beta.1"
       }
     },
     {

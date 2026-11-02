@@ -15,10 +15,14 @@ struct AuthController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
         let auth = routes.grouped("api", "auth")
         try routes.register(collection: AccountRecoveryController())
+        try routes.register(collection: AccountController())
+        try routes.register(collection: InvitationController())
+        try routes.register(collection: PasskeyController())
         auth.get("csrf", use: csrf)
         let protected = auth.grouped(DashboardCSRFGuard())
         protected.post("signup", use: signup)
         protected.post("login", use: login)
+        protected.grouped(AccountSecurityBoundary()).post("login", "totp", use: AccountController().loginTOTP)
         protected.post("logout", use: logout)
         // /me만 세션 인증을 요구한다(signup/login/logout은 세션을 만들거나 지운다).
         auth.grouped(SessionGuard()).get("me", use: me)
@@ -124,8 +128,20 @@ struct AuthController: RouteCollection {
         let expires = Date().addingTimeInterval(SessionCookie.ttl)
         let actor: AuthenticatedActor
         do {
-            actor = try await store.createForLogin(NewSessionRecord(userID: user.id, tokenHash: generated.hash, expiresAt: expires),
-                                                   expectedPasswordHash: storedHash)
+            let record = NewSessionRecord(userID: user.id, tokenHash: generated.hash, expiresAt: expires)
+            if let security = req.accountSecurity {
+                switch try await security.passwordLogin(userID: user.id, expectedHash: storedHash, session: record) {
+                case let .pending(token):
+                    let response = Response(status: .accepted)
+                    try response.content.encode(TwoFactorRequired(requiresTOTP: true))
+                    response.cookies["swr_2fa"] = AccountController.pendingCookie(token, secure: req.application.environment == .production)
+                    response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+                    return response
+                case let .session(value): actor = value
+                }
+            } else {
+                actor = try await store.createForLogin(record, expectedPasswordHash: storedHash)
+            }
         } catch SessionStoreError.credentialsChanged {
             try await Self.recordFailedLogin(req, email: email)
             throw RegistryAbort(.unauthorized(detail: "이메일 또는 비밀번호가 올바르지 않습니다.", instance: path))
@@ -134,15 +150,21 @@ struct AuthController: RouteCollection {
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
+        return try Self.sessionResponse(req, actor: actor, token: generated.plaintext, expires: expires)
+    }
+
+    static func sessionResponse(_ req: Request, actor: AuthenticatedActor, token: String, expires: Date) throws -> Response {
+        guard let hasher = req.application.tokenHasher else { throw Abort(.serviceUnavailable) }
         let response = Response(status: .ok)
         try response.content.encode(Self.meResponse(actor))
         response.cookies[SessionCookie.name] = SessionCookie.make(
-            token: generated.plaintext, expires: expires,
+            token: token, expires: expires,
             secure: req.application.environment == .production)
         let production = req.application.environment == .production
         response.cookies[DashboardCSRF.cookieName(production: production)] = DashboardCSRF.cookie(
-            token: DashboardCSRF.token(hasher: hasher, session: generated.plaintext), production: production)
+            token: DashboardCSRF.token(hasher: hasher, session: token), production: production)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.cookies["swr_2fa"] = AccountController.pendingCookie("", secure: production, clear: true)
         return response
     }
 
@@ -160,6 +182,8 @@ struct AuthController: RouteCollection {
         let response = Response(status: .noContent)
         response.cookies[SessionCookie.name] = SessionCookie.cleared(secure: req.application.environment == .production)
         let production = req.application.environment == .production
+        response.cookies["swr_2fa"] = AccountController.pendingCookie("", secure: production, clear: true)
+        response.cookies["swr_passkey"] = AccountController.pendingCookie("", secure: production, clear: true)
         response.cookies[DashboardCSRF.cookieName(production: production)] = DashboardCSRF.cookie(token: "", production: production, clear: true)
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         return response
@@ -272,3 +296,5 @@ struct MeMembership: Content {
     let name: String
     let role: String
 }
+
+struct TwoFactorRequired: Content { let requiresTOTP: Bool }

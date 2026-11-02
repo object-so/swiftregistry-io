@@ -465,15 +465,18 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 30)
+        #expect(names.count == 36)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
-        #expect(names.dropLast(5).last == "EnforceAuditEventImmutability")
-        #expect(names.dropLast(4).last == "AddAuditEventOutcome")
-        #expect(names.dropLast(3).last == "CreateSigningCertificateRequest")
+        // 결제·계정 보안 테이블(#105 이후)은 기존 끝(CreateAccountEmailVerification) 뒤에 append한다.
+        #expect(Array(names.suffix(6)) == ["CreateOrganizationSubscription", "CreateTransferRecord", "CreateJobRun",
+                                           "CreateUsageRollup", "CreateBillingWebhookEvent", "CreateAccountTeamSecurity"])
+        #expect(names.dropLast(11).last == "EnforceAuditEventImmutability")
+        #expect(names.dropLast(10).last == "AddAuditEventOutcome")
+        #expect(names.dropLast(9).last == "CreateSigningCertificateRequest")
         #expect(index("CreateSigningCertificate") < index("CreateSigningCertificateRequest"))
         #expect(index("CreateSigningCertificateRequest") < index("CreateArtifactStorageClaims"))
-        #expect(names.last == "CreateAccountEmailVerification")
+        #expect(names.dropLast(6).last == "CreateAccountEmailVerification")
         #expect(index("CreateUser") < index("CreateAccountEmailVerification"))
         #expect(index("CreateUser") < index("CreateAccountActionToken"))
         #expect(index("AddAuditEventIP") < index("EnforceAuditEventImmutability"))
@@ -483,7 +486,7 @@ struct EntityTests {
         #expect(index("CreatePackageScope") < index("CreatePackage"))
         #expect(index("CreatePackage") < index("CreateRelease"))
         #expect(index("CreateRelease") < index("CreateArtifact"))
-        #expect(names.dropLast(2).last == "CreateArtifactStorageClaims")
+        #expect(names.dropLast(8).last == "CreateArtifactStorageClaims")
         #expect(index("CreateArtifact") < index("CreateArtifactStorageClaims"))
         #expect(index("CreateRelease") < index("CreateReleaseSignature"))
         #expect(index("CreatePackage") < index("CreatePackageSigningPolicy"))
