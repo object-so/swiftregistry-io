@@ -5,7 +5,7 @@ import ArgumentParser
 import Fluent
 import FluentPostgresDriver
 
-/// 기본 실행은 서비스 수명을 유지하며, 명시적인 gc 하위 명령은 외부 스케줄러용으로 한 번 실행한다.
+/// 기본 실행은 예약 작업을 처리하며, gc 하위 명령은 한 번 실행한다.
 @main
 struct RegistryWorkerMain: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "registry-worker", version: SwiftRegistry.version,
@@ -14,11 +14,23 @@ struct RegistryWorkerMain: AsyncParsableCommand {
     func run() async throws {
         let env = try makeEnvironment(commandName: "registry-worker")
         try await RegistryLogging.bootstrap(environment: env)
-        Logger(label: "RegistryWorker").notice("RegistryWorker started (stub) — version \(SwiftRegistry.version)")
-        // 컨테이너가 중지(SIGTERM/SIGKILL)될 때까지 살아 있는 상태를 유지한다.
-        while true {
-            try await Task.sleep(for: .seconds(3600))
+        let app = try await Application.make(env)
+        do {
+            try configureArtifactGC(app, databaseURL: secretEnv("DATABASE_URL"))
+            let jobs: [any ScheduledJob] = [UsageRollupJob()]
+            while !Task.isCancelled {
+                for job in jobs {
+                    do { try await JobScheduler.run(job, on: app.db) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { app.logger.error("예약 작업 실패; 다음 주기에 재시도합니다.", metadata: ["job": "\(job.name)"]) }
+                }
+                try await Task.sleep(for: .seconds(60))
+            }
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
         }
+        try await app.asyncShutdown()
     }
 }
 

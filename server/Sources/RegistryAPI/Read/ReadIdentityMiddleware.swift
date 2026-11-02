@@ -39,7 +39,7 @@ struct ReadIdentityMiddleware: AsyncMiddleware {
                 identity = try await authenticator.authenticate(bearer: token, clientIP: AuthGuard.clientIP(request))
             }
             // 유효 토큰 → 인증된 요청(감사 actor). actorLabel은 비밀이 아니다(토큰 이름 등).
-            let actor = ReadActor(userID: identity.userID, label: identity.actorLabel)
+            let actor = ReadActor(userID: identity.userID, label: identity.actorLabel, tokenID: identity.tokenID)
             guard let orgID = identity.organizationID,
                   Permission.tokenGrants(identity.scopes, .packageRead) else {
                 // 유효하나 이 org private 미인가(package:read 없음/org 없음) — 권한은 비지만 **인증됨**(deny 감사 대상).

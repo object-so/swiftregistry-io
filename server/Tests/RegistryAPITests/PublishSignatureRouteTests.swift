@@ -86,6 +86,7 @@ final class PublishSignatureRouteTests: XCTestCase {
             app.publishAuthenticatorFactory = { _ in PublishRouteTests.StubAuthenticator(identity: .init(organizationID: Self.org, actorLabel: "ci", organizationLabel: "signing-test", scopes: [.write])) }
             app.publishStoreFactory = { _ in store }
             app.artifactStoreFactory = { _ in artifacts }
+            app.transferLedgerFactory = { _ in SuccessfulTransferLedger() }
             app.auditLogFactory = { _ in audit }
             app.tokenHasher = MirrorRouteTests.testHasher()
             app.sessionStoreFactory = { _ in MirrorRouteTests.StubSession(actor: MirrorRouteTests.actor()) }
@@ -140,6 +141,8 @@ final class PublishSignatureRouteTests: XCTestCase {
                 let org = try Organization(name: "Acme", slug: "acme")
                 org.id = Self.org
                 try await org.create(on: app.db)
+                try await OrganizationSubscription(organizationID: org.requireID(), tier: .pro, customerKey: UUID().uuidString,
+                    currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
                 let hasher = MirrorRouteTests.testHasher()
                 let token = try Token(organizationID: Self.org, name: "ci", tokenHash: hasher.hash("test"), scopes: [.write])
                 try await token.create(on: app.db)
@@ -470,6 +473,8 @@ final class PublishSignatureRouteTests: XCTestCase {
             do {
                 let org = try Organization(name: "Approval", slug: "acme"); org.id = Self.org
                 try await org.create(on: app.db)
+                try await OrganizationSubscription(organizationID: org.requireID(), tier: .pro, customerKey: UUID().uuidString,
+                    currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
                 let owner = User(email: "approval-owner@example.invalid", name: "owner")
                 try await owner.create(on: app.db)
                 let ownerID = try owner.requireID()

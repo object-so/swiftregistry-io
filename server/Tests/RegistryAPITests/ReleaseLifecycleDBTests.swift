@@ -229,6 +229,7 @@ final class ReleaseLifecycleDBTests: XCTestCase {
             app.packageQueryFactory = { req in FluentPackageQuery(database: req.db) }
             app.registryBaseURL = "https://registry.test"
             app.artifactStoreFactory = { _ in storage }
+            configureTransferLedger(app)
             try self.installHTTP(app, caller: owner)
             let path = "api/orgs/\(org)/packages/lifecycle/lib/releases/1.0.0"
             for yanked in [false, true, false] {

@@ -76,6 +76,7 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
     // publish 영속 스토어(요청 DB 바인딩 FluentPublishStore) 팩토리 등록 — 라우트 등록 전에 설치해
     // PublishController가 fail-closed 500이 아니라 실제 스토어로 동작하게 한다.
     configurePublishStore(app)
+    configureTransferLedger(app)
 
     // 감사 기록기(요청 DB 바인딩 FluentAuditLog) 팩토리 등록 — 발행 실패(401/403/409/4xx) 감사용.
     configureAuditLog(app)

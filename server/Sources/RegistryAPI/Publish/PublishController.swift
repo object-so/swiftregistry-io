@@ -382,6 +382,8 @@ struct PublishController: RouteCollection {
             return .conflict(detail: "이 버전은 이미 발행되었습니다(재발행 불가).", instance: instance)
         case .organizationRequired:
             return .forbidden(detail: "토큰이 조직에 속해 있지 않아 새 패키지를 발행할 수 없습니다.", instance: instance)
+        case .planLimitExceeded:
+            return .forbidden(detail: "요금제 한도", instance: instance)
         case .scopeForbidden:
             return .forbidden(detail: "이 스코프에 발행할 권한이 없습니다.", instance: instance)
         case let .signingPolicyRejected(reason):

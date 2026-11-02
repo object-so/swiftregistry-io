@@ -50,6 +50,7 @@ final class PublishE2ETests: XCTestCase {
             // 발행 put과 다운로드 get이 공유하는 인메모리 객체 스토리지(S3 없이).
             app.artifactStoreFactory = { _ in artifactStore }
             app.publishStoreFactory = { request in FluentPublishStore(database: request.db) }
+            configureTransferLedger(app)
             // packageQuery는 기본 팩토리(req.db 바인딩 FluentPackageQuery)를 사용한다.
 
             RegistryRouting.installProblemRenderer(app)
@@ -66,6 +67,8 @@ final class PublishE2ETests: XCTestCase {
             // 발행 대상 조직을 시드하고, 그 조직에 귀속된 신원을 인증기로 주입한다(publish·인증된 read 공용).
             let organization = try Organization(name: "Acme", slug: "acme-org")
             try await organization.create(on: app.db)
+            try await OrganizationSubscription(organizationID: organization.requireID(), tier: .pro, customerKey: UUID().uuidString,
+                currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
             let orgID = try organization.requireID()
             app.publishAuthenticatorFactory = { _ in
                 StubAuth(identity: PublishIdentity(organizationID: orgID, actorLabel: "ci",

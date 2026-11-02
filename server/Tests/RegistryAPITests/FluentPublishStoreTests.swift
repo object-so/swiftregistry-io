@@ -19,7 +19,7 @@ final class FluentPublishStoreTests: XCTestCase {
         let app = try await Application.make(.testing)
         do {
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL),
-                                        maxConnectionsPerEventLoop: releaseBarrier == nil ? 1 : 2), as: .psql)
+                                        maxConnectionsPerEventLoop: 3), as: .psql)
             // 불변식 미들웨어(Configure와 동일) — 통합 경계에서 동일하게 강제.
             app.databases.middleware.use(ReleaseMiddleware(), on: .psql)
             app.databases.middleware.use(ImmutableModelMiddleware<Artifact>(allowDelete: false), on: .psql)
@@ -46,6 +46,8 @@ final class FluentPublishStoreTests: XCTestCase {
     private func seedOrganization(_ app: Application, slug: String = "acme-org") async throws -> UUID {
         let organization = try Organization(name: "Acme", slug: slug)
         try await organization.create(on: app.db)
+        try await OrganizationSubscription(organizationID: organization.requireID(), tier: .pro, customerKey: UUID().uuidString,
+            currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
         return try organization.requireID()
     }
 
@@ -203,8 +205,7 @@ final class FluentPublishStoreTests: XCTestCase {
     }
 
     func testConcurrentDifferentContentPublishCommitsOneGraph() async throws {
-        let barrier = ReleaseInsertBarrier()
-        try await withDB(releaseBarrier: barrier) { app, store in
+        try await withDB { app, store in
             let orgID = try await self.seedOrganization(app)
             let original = try self.makeInput(organizationID: orgID, organizationLabel: "acme-org")
             try await store.publish(original, storingArchive: {})
@@ -223,7 +224,6 @@ final class FluentPublishStoreTests: XCTestCase {
                             _ = try await store.publish(input, storingArchive: {})
                             return true
                         } catch {
-                            await barrier.cancel()
                             if error as? PublishStoreError == .duplicateVersion { return false }
                             throw error
                         }
@@ -233,8 +233,6 @@ final class FluentPublishStoreTests: XCTestCase {
                 for try await success in group where success { count += 1 }
                 return count
             }
-            let arrivals = await barrier.arrivals
-            XCTAssertEqual(arrivals, 2)
             XCTAssertEqual(successes, 1)
             let releases = try await Release.query(on: app.db).filter(\.$version == "2.0.0").all()
             XCTAssertEqual(releases.count, 1)

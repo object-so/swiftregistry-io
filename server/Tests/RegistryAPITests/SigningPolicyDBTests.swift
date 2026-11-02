@@ -22,6 +22,8 @@ final class SigningPolicyDBTests: XCTestCase {
             let org = try Organization(name: "정책 테스트", slug: "policy-test")
             let user = User(email: "policy@example.com", name: "소유자")
             try await org.create(on: app.db)
+            try await OrganizationSubscription(organizationID: org.requireID(), tier: .pro, customerKey: UUID().uuidString,
+                currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
             try await user.create(on: app.db)
             let orgID = try org.requireID(), userID = try user.requireID()
             try await Membership(userID: userID, organizationID: orgID, role: .owner).create(on: app.db)

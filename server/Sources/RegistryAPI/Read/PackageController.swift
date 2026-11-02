@@ -221,6 +221,19 @@ struct PackageController: RouteCollection {
         }
     }
 
+    private func recordTransfer(_ req: Request, descriptor: SourceArchiveDescriptor) async throws {
+        guard let factory = req.application.transferLedgerFactory else {
+            throw RegistryAbort(.internalServerError(instance: req.url.path))
+        }
+        do {
+            let requester = req.readIdentity?.actor?.tokenID?.uuidString.lowercased() ?? "anonymous"
+            try await factory(req).record(storageKey: descriptor.storageKey, requester: requester, at: Date())
+        } catch {
+            req.logger.error("전송 원장 기록 실패")
+            throw RegistryAbort(.internalServerError(instance: req.url.path))
+        }
+    }
+
     /// 스토리지 객체를 열어 Vapor **managed async** 스트리밍 응답으로 흘려보낸다(전체 200/부분 206 공통).
     /// managedAsyncStream은 프레임워크가 태스크/취소를 소유하므로 클라이언트 중단이 업스트림 반복으로
     /// 전파되어 누수 없이 끊긴다(`.end`/`.error`는 프레임워크가 처리 — 클로저에서 호출 금지).
@@ -241,6 +254,7 @@ struct PackageController: RouteCollection {
                   url.user == nil, url.password == nil, url.fragment == nil else {
                 throw RegistryAbort(.internalServerError(instance: req.url.path))
             }
+            try await recordTransfer(req, descriptor: descriptor)
             let response = Response(status: .seeOther)
             response.headers.replaceOrAdd(name: .location, value: url.absoluteString)
             response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
@@ -268,6 +282,7 @@ struct PackageController: RouteCollection {
             req.logger.error("source archive byte-count mismatch (store=\(object.byteCount) expected=\(bodyCount)) for \(descriptor.storageKey)")
             throw RegistryAbort(.internalServerError(instance: req.url.path))
         }
+        try await recordTransfer(req, descriptor: descriptor)
         let response = Response(status: status)
         // Content-Version/Vary는 협상 미들웨어가 응답 경로에서 스탬프 → 여기서 금지.
         response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.zip.responseMediaType)   // application/zip

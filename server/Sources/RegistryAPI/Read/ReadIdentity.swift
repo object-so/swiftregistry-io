@@ -26,10 +26,12 @@ public struct ReadIdentity: Sendable {
 /// read 요청자의 **감사용** 신원(#183 Part1). 유효 토큰을 제시한 요청에만 존재하며, `label`은 토큰 이름 등
 /// **비밀이 아닌** 라벨이다(평문 토큰·비밀 미포함). 인가가 아니라 "누가 거부됐나"를 감사에 남기기 위한 값이다.
 public struct ReadActor: Sendable, Equatable {
+    public let tokenID: UUID?
     public let userID: UUID?
     public let label: String?
 
-    public init(userID: UUID?, label: String?) {
+    public init(userID: UUID?, label: String?, tokenID: UUID? = nil) {
+        self.tokenID = tokenID
         self.userID = userID
         self.label = label
     }

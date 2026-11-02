@@ -60,6 +60,7 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             RegistryRouting.installProblemRenderer(app)
             app.packageQueryFactory = { _ in Self.query }
             app.registryBaseURL = "https://registry.test"
+            app.transferLedgerFactory = { _ in StubTransferLedger() }
             app.artifactStoreFactory = { _ in
                 SourceArchiveRouteTests.StubArtifactStore(objects: ["acme/secret/1.0.0/source-archive.zip": [1, 2, 3]])
             }
@@ -293,6 +294,28 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             if let failure { throw failure }
             return URL(string: downloadURL)!
         }
+    }
+
+    private struct StubTransferLedger: TransferLedger {
+        var fails = false
+        func record(storageKey: String, requester: String, at: Date) async throws {
+            if fails { throw Abort(.internalServerError) }
+        }
+    }
+
+    func testLedgerFailureNeverReturnsSignedURL() async throws {
+        let store = SignedArchiveStore()
+        try await withReadApp(environment: .production, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
+            app.artifactStoreFactory = { _ in store }
+            app.transferLedgerFactory = { _ in StubTransferLedger(fails: true) }
+            try await app.test(.GET, "acme/secret/1.0.0.zip", headers: bearerHeaders("member-tok")) { res async in
+                XCTAssertEqual(res.status, .internalServerError)
+                XCTAssertNil(res.headers.first(name: .location))
+                XCTAssertFalse(res.body.string.contains("signature=fixture"))
+            }
+        }
+        let signs = await store.signs
+        XCTAssertEqual(signs, 1)
     }
 
     func testProductionPrivateArchiveUsesSignedURLWithoutStreaming() async throws {

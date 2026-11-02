@@ -153,6 +153,8 @@ final class PublishAuditTests: XCTestCase {
             let org = try XCTUnwrap(identity.organizationID), user = try XCTUnwrap(identity.userID)
             do {
                 try await Organization(id: org, name: "Acme", slug: "acme").create(on: app.db)
+                try await OrganizationSubscription(organizationID: org, tier: .pro, customerKey: UUID().uuidString,
+                    currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
                 try await User(id: user, email: "publisher@example.com", name: "Publisher").create(on: app.db)
                 try await Membership(userID: user, organizationID: org, role: .owner).create(on: app.db)
                 let scope = PackageScope(organizationID: org, scope: try Scope("acme"))
@@ -370,6 +372,19 @@ final class PublishAuditTests: XCTestCase {
             XCTAssertEqual(records.first?.outcome, .denied)
             XCTAssertEqual(records.first?.actorLabel, "ci-readonly", "scope 거부도 실제 actor에 귀속(anonymous 아님)")
             XCTAssertEqual(records.first?.organizationLabel, "acme")
+        }
+    }
+
+    func testPlanLimitReturns403ProblemAndDeniedAudit() async throws {
+        try await withAuditApp(publishStore: StubPublishStore(error: .planLimitExceeded)) { app, auditLog in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { self.putArchive(&$0) }) { res async in
+                XCTAssertEqual(res.status, .forbidden)
+                let problem = try? JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any]
+                XCTAssertEqual(problem?["detail"] as? String, "요금제 한도")
+            }
+            let records = await auditLog.all
+            XCTAssertEqual(records.first?.action, "package.publish.denied")
+            XCTAssertEqual(records.first?.outcome, .denied)
         }
     }
 
