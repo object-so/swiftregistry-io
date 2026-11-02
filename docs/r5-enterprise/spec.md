@@ -7,7 +7,7 @@
 - kind 검증은 소유 자원만 쓰고 끝나면 회수한다.
 - `FULL_PROFILE_IMPLEMENTED`는 실행 증거가 있을 때만 켠다.
 - SSO는 PR #449의 OIDC 우선 정책을 따른다.
-- 먼저 고칠 지적: `.agent/goal-20261027/helm-kind-stage`의 preload P1(TERM, HUP 핸들러 없음), P2(이미지 삭제 뒤 재시도 불가).
+- `.agent/goal-20261027/helm-kind-stage`의 preload 지적은 저장소 밖의 폐기된 하네스 대상이라 고치지 않는다.
 
 ## 공통 규칙
 
