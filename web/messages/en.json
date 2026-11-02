@@ -1320,5 +1320,13 @@
     "backLogin": "Back to log in",
     "continue": "Go to dashboard",
     "requestAnother": "Request a new verification link"
+  },
+  "releaseDetail": {
+    "available": "Available",
+    "withdrawn": "Withdrawn",
+    "withdrawnBody": "This version is excluded from dependency resolution.",
+    "manifest": "Manifest",
+    "artifact": "Artifact download URL",
+    "rateLimited": "Too many requests. Please try again shortly."
   }
 }

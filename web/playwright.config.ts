@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // E2E 수용 테스트(#70). 백엔드(Vapor) 없이 결정적으로 실행된다 — auth(login/logout/me)는
-// e2e/mock-api-server.mjs(결정적 mock, #222)가 담당하고, 나머지 데이터는 여전히 lib/api/mock.ts.
+// e2e/mock-api-server.mjs(결정적 mock, #222)가 담당하고, 공개 패키지는 registry-fixture.mjs를 서버/브라우저가 공유하고 나머지는 lib/api/mock.ts.
 // - NEXT_PUBLIC_APP_BASE_URL을 self(baseURL)로 고정 → middleware 호스트 게이팅이 켜져도 요청 Host와
 //   일치해 그대로 통과(#206) — 빈 값이면 client.ts의 resolveBaseUrl이 즉시 던지므로(#222 로그인
 //   연동 후) 더 이상 빈 값을 쓸 수 없다. NEXT_PUBLIC_*는 빌드 타임 인라인이므로 로컬은 이 env로
@@ -47,6 +47,7 @@ export default defineConfig({
       env: {
         PORT: String(PORT),
         NEXT_PUBLIC_APP_BASE_URL: baseURL,
+        NEXT_PUBLIC_REGISTRY_BASE_URL: "https://registry.example.test",
         // 서버 전용(빌드타임 인라인 아님) — dashboard 인증 가드(next/headers 쿠키 forward)와
         // next.config.ts rewrites(브라우저 /api/* 프록시) 둘 다 mock-api-server를 가리킨다.
         API_INTERNAL_URL: apiInternalUrl,

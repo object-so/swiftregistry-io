@@ -83,7 +83,7 @@ struct PackageController: RouteCollection {
 
         // `.zip` 표현은 소스 아카이브 다운로드(§4.4) — `:version` 세그먼트 안에 `.zip`이 들어가므로 별도
         // 라우트로 등록할 수 없다. 여기서 분기해 전용 핸들러에 위임한다(메타데이터는 `.zip`을 양도).
-        if rawVersion.hasSuffix(".zip") {
+        if rawVersion.hasSuffix(".zip"), req.registryAccept.accepts(.zip) || (try? SemanticVersion(rawVersion)) == nil {
             return try await serveSourceArchive(req, scope: scope, name: name, version: String(rawVersion.dropLast(".zip".count)))
         }
         try req.requireRegistryRepresentation(.json)

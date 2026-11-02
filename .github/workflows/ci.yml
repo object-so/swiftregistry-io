@@ -404,6 +404,7 @@ jobs:
           # middleware.ts의 host 게이팅(APP_HOST)이 요청 Host와 일치해 /ko/login·/dashboard 가 리다이렉트
           # 없이 그대로 열린다(#70/#206, #222에서 빈 값 방식은 폐기 — client.ts가 빈 baseURL을 거부한다).
           NEXT_PUBLIC_APP_BASE_URL: "http://127.0.0.1:3100"
+          NEXT_PUBLIC_REGISTRY_BASE_URL: "https://registry.example.test"
           # next.config.ts의 rewrites()도 빌드 타임에 평가된다(런타임 재평가 아님) — 이게 없으면
           # /api/* 프록시 규칙 자체가 빈 배열로 굳어져 로그인/로그아웃이 CI에서만 깨진다(#222).
           # playwright.config.ts의 mock-api-server 포트(E2E_API_PORT 기본 3101)와 일치해야 한다.
