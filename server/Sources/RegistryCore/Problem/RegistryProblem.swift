@@ -2,6 +2,11 @@
 /// RegistryCore에 두어(Vapor 비의존) 도메인 오류(``RegistryReadError``)와 API 양쪽이 구성할 수 있다.
 /// nil 멤버(`detail`/`instance`)는 인코딩에서 생략된다(합성 Encoder의 `encodeIfPresent`).
 public struct RegistryProblem: Codable, Sendable, Equatable {
+    // Explicit domain handlers use these identities; HTTP status alone does not establish provenance.
+    public static let resourceNotFoundType = "tag:swiftregistry.io,2026-10-16:registry-resource-not-found"
+    public static let invalidReadRequestType = "tag:swiftregistry.io,2026-10-16:registry-invalid-request"
+    public static let releaseGoneType = "tag:swiftregistry.io,2026-10-16:registry-release-gone"
+
     /// 문제 유형 URI. 특정 유형이 없으면 `about:blank`(상태 코드가 의미를 결정).
     public var type: String
     /// 사람이 읽는 짧은 요약(상태 코드의 표준 사유구).

@@ -507,7 +507,9 @@ export interface components {
          *           }
          *         }
          *       },
-         *       "metadata": {}
+         *       "metadata": {
+         *         "id": "mona.linkedlist"
+         *       }
          *     }
          */
         ReleaseList: {
@@ -519,7 +521,13 @@ export interface components {
                     problem?: components["schemas"]["InlineProblem"];
                 };
             };
-            metadata?: Record<string, never>;
+            metadata?: {
+                /**
+                 * @description Canonical package identity returned by the registry, including when releases is empty.
+                 * @example demo.example
+                 */
+                id?: string;
+            };
         };
         ReleaseMetadata: {
             /** @example mona.LinkedList */
@@ -551,7 +559,12 @@ export interface components {
         Problem: {
             /**
              * Format: uri
+             * @description Stable primary problem identity. Recognized read-domain 404 (including anonymous private denial) uses registry-resource-not-found, 400 uses registry-invalid-request, and 410 uses registry-release-gone under the fixed tag:swiftregistry.io,2026-10-16 namespace. Generic router/HTTP problems retain about:blank. Match status and type, never localized title/detail; clients must continue to decode unknown URI values.
              * @default about:blank
+             * @example about:blank
+             * @example tag:swiftregistry.io,2026-10-16:registry-resource-not-found
+             * @example tag:swiftregistry.io,2026-10-16:registry-invalid-request
+             * @example tag:swiftregistry.io,2026-10-16:registry-release-gone
              */
             type: string;
             title: string;

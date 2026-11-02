@@ -100,6 +100,8 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
     // migrate/seed는 HTTP 요청을 받지 않으므로 라우트·CORS·요청 제한 의존성이 필요 없다.
     if servingHTTP {
         RegistryRouting.installProblemRenderer(app)
+        app.middleware.use(PublicReadCORSMiddleware(origins: try PublicReadCORSMiddleware.origins(
+            Environment.get("PUBLIC_READ_ALLOWED_ORIGINS"), production: app.environment == .production)), at: .beginning)
         app.middleware.use(DashboardCORSMiddleware(origins: try DashboardCORSMiddleware.origins(
             Environment.get("DASHBOARD_ALLOWED_ORIGINS"), production: app.environment == .production)), at: .beginning)
         try configureRegistryRateLimiting(app)
