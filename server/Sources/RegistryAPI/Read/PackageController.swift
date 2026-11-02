@@ -221,9 +221,9 @@ struct PackageController: RouteCollection {
         }
     }
 
-    private func recordTransfer(_ req: Request, descriptor: SourceArchiveDescriptor) async throws {
-        // HEAD는 본문을 보내지 않으므로 전송량에 넣지 않는다.
-        guard req.method != .HEAD else { return }
+    /// `bodyless`는 직접 스트리밍하는 HEAD처럼 본문을 보내지 않는 응답에만 쓴다. 서명 URL은 HEAD여도 내려받기에 쓸 수 있으므로 센다.
+    private func recordTransfer(_ req: Request, descriptor: SourceArchiveDescriptor, bodyless: Bool = false) async throws {
+        guard !bodyless else { return }
         guard let factory = req.application.transferLedgerFactory else {
             throw RegistryAbort(.internalServerError(instance: req.url.path))
         }
@@ -284,7 +284,7 @@ struct PackageController: RouteCollection {
             req.logger.error("source archive byte-count mismatch (store=\(object.byteCount) expected=\(bodyCount)) for \(descriptor.storageKey)")
             throw RegistryAbort(.internalServerError(instance: req.url.path))
         }
-        try await recordTransfer(req, descriptor: descriptor)
+        try await recordTransfer(req, descriptor: descriptor, bodyless: req.method == .HEAD)
         let response = Response(status: status)
         // Content-Version/Vary는 협상 미들웨어가 응답 경로에서 스탬프 → 여기서 금지.
         response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.zip.responseMediaType)   // application/zip
