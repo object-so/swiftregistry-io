@@ -42,8 +42,12 @@ public struct PlanLimits: Sendable, Equatable {
 
 public enum EntitlementCheck {
     public static func allowsPublish(limits: PlanLimits, isPrivate: Bool, isNewPackage: Bool,
-                                     privatePackageCount: Int, storageBytes: Int64) -> Bool {
-        if let limit = limits.storageBytes, storageBytes >= limit { return false }
+                                     privatePackageCount: Int, storageBytes: Int64, incomingBytes: Int64 = 0) -> Bool {
+        // 이번 게시 크기까지 더해 한도를 넘으면 거부한다. 덧셈 오버플로도 거부로 본다.
+        if let limit = limits.storageBytes {
+            let (total, overflow) = storageBytes.addingReportingOverflow(max(incomingBytes, 0))
+            if overflow || total > limit || storageBytes >= limit { return false }
+        }
         if isPrivate, let limit = limits.privatePackages {
             // 기존 private의 버전 추가는 패키지 수를 늘리지 않는다.
             if limit == 0 || (isNewPackage && privatePackageCount >= limit) { return false }

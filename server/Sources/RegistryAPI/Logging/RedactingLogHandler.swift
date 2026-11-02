@@ -74,7 +74,7 @@ public enum RegistryLogging {
         }
         // Only read files consumed by this application; their consumers retain fail-closed validation.
         // shortcut: file discovery covers current secretEnv consumers; extend this list when adding one.
-        for key in ["DATABASE_URL", "TOKEN_HASH_PEPPER", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY"] where environment[key + "_FILE"] != nil {
+        for key in ["DATABASE_URL", "TOKEN_HASH_PEPPER", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "TOSS_SECRET_KEY", "TOSS_WEBHOOK_SECURITY_KEY"] where environment[key + "_FILE"] != nil {
             if let value = try? secretEnv(key, environment: environment) { secrets.append(value) }
         }
         return LogRedactor(secrets: secrets)

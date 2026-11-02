@@ -41,4 +41,14 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(SubscriptionStatus.pastDue.effectiveTier(.pro), .pro)
         XCTAssertEqual(SubscriptionStatus.active.effectiveTier(.enterprise), .enterprise)
     }
+
+    func testIncomingArtifactCountsTowardStorageLimit() {
+        let pro = PlanTier.pro.limits
+        XCTAssertTrue(EntitlementCheck.allowsPublish(limits: pro, isPrivate: false, isNewPackage: false, privatePackageCount: 0,
+                                                     storageBytes: 9_000_000_000, incomingBytes: 1_000_000_000))
+        XCTAssertFalse(EntitlementCheck.allowsPublish(limits: pro, isPrivate: false, isNewPackage: false, privatePackageCount: 0,
+                                                      storageBytes: 9_000_000_000, incomingBytes: 1_000_000_001))
+        XCTAssertFalse(EntitlementCheck.allowsPublish(limits: pro, isPrivate: false, isNewPackage: false, privatePackageCount: 0,
+                                                      storageBytes: 1, incomingBytes: .max))
+    }
 }

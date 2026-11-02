@@ -94,6 +94,7 @@ func routes(_ app: Application) throws {
 
     // 조직·멤버십 관리 API(`/api/orgs/*`)도 세션 인증 관리 API이므로 앱 루트에 등록한다(협상 그룹 밖).
     try app.register(collection: OrgController())
+    try app.register(collection: BillingController())
 
     // 미러 프로필 CRUD(`/api/orgs/:id/mirrors`, #74) — org 하위 세션 인증 관리 API.
     try app.register(collection: MirrorController())

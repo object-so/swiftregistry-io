@@ -1,6 +1,6 @@
 # 결제·사용량·스케줄러: plan
 
-**다음 한 단계:** #106 빌링키 발급(`POST /v1/billing/authorizations/issue`, customerKey는 22~50자 무작위)과 #107 웹훅.
+**다음 한 단계:** 운영 결제 활성화는 사용자 대기(빌링 계약, s3 공개). 테스트 키 실측은 운영 배포 후.
 
 ## 체크리스트
 
@@ -10,8 +10,8 @@
 - [x] 다운로드 전송 기록
 - [x] #109 usage job
 - [x] #108 entitlement 게이팅
-- [ ] #106 빌링키, #107 웹훅
-- [ ] #110, #283 billing 화면, #451 checkout
+- [x] #106 빌링키, #107 웹훅
+- [x] #110, #283 billing 화면, #451 checkout
 - [ ] 운영 결제 활성화(사용자 대기)
 
 ## 대기 항목
@@ -22,3 +22,5 @@
 
 - 2026-11-03 문서 작성.
 - 2026-11-03 핵심 서버(Codex 위임, Claude 검토): 테스트 `PlanTests`(4), `BillingDBTests`(7: 전송 멱등, 스케줄러 경쟁, 집계 따라잡기·멱등·롤백, Free private 거부, Pro 10/11, 저장 초과), 기록 실패 시 URL 미반환(`ReadDenyAuditRouteTests`). mutation: Pro 한도 11로 바꾸면 `testLimits`, `testProAllowsTenthPrivatePackageAndRejectsEleventh` 실패.
+- 2026-11-03 토스 연동(Codex 위임, Claude 검토): `TossSignatureTests`, `TossBillingDBTests`(웹훅 서명 성공·실패·다중 서명·1바이트 변조, eventId 중복, 다른 조직 customerKey 거부, 발급 실패 불변, 같은 기간 orderId 재사용, live 키 거부, 응답에 billing_key 없음), `PlanTests.testIncomingArtifactCountsTowardStorageLimit`, web `billing.spec.ts` 6건(ko/en/ja × 다크 1280×900, 라이트 390×844), 스크린샷 직접 확인. 남은 시각 차이: 초과(101%) 막대가 경고색이 아님.
+- 남은 위험(사용자 결정 필요): 공개 패키지 익명 다운로드도 소유 조직 전송량에 들어가 제3자가 요금을 늘릴 수 있다(10분 버킷 상한).
