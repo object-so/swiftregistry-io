@@ -16,7 +16,7 @@ struct PasskeyController: RouteCollection {
         login.post("options", use: authenticationOptions)
         login.post(use: authenticate)
     }
-    struct Registration: Decodable, Sendable { let name: String; let credential: RegistrationCredential }
+    struct Registration: Decodable, Sendable { let name: String; let currentPassword: String?; let credential: RegistrationCredential }
     struct Assertion: Decodable, Sendable { let credential: AuthenticationCredential }
     struct ClientEnvelope: Decodable {
         struct Response: Decodable { let clientDataJSON: String }
@@ -76,6 +76,12 @@ struct PasskeyController: RouteCollection {
     func registrationOptions(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
         let actor = try OrgController.actor(req)
+        let body = try req.content.decode(AccountController.Reauthentication.self)
+        guard let passwords = req.passwordHasher else { throw Abort(.serviceUnavailable) }
+        try await req.db.transaction { tx in
+            let user = try await AccountSecurityStore.lockUser(actor.userID, on: tx)
+            try await AccountSecurityStore.reauthenticate(user, currentPassword: body.currentPassword, passwords: passwords)
+        }
         let (_, host) = try configuration(req)
         let keys = try await UserPasskey.query(on: req.db).filter(\.$user.$id == actor.userID).all()
         let (challenge, binding) = try await issueChallenge(req, userID: actor.userID, purpose: "register")
@@ -122,8 +128,14 @@ struct PasskeyController: RouteCollection {
     }
     func register(_ req: Request) async throws -> HTTPStatus {
         try AuthController.requireJSON(req)
-        let body = try req.content.decode(Registration.self)
+        let reauthentication = try req.content.decode(AccountController.Reauthentication.self)
         let userID = try OrgController.actor(req).userID
+        guard let passwords = req.passwordHasher else { throw Abort(.serviceUnavailable) }
+        try await req.db.transaction { tx in
+            let user = try await AccountSecurityStore.lockUser(userID, on: tx)
+            try await AccountSecurityStore.reauthenticate(user, currentPassword: reauthentication.currentPassword, passwords: passwords)
+        }
+        let body = try req.content.decode(Registration.self)
         let (envelope, challenge) = try await consume(req, purpose: "register", userID: userID)
         let credentialID = Self.base64(try Self.decode(envelope.id))
         let webAuthn = try manager(req)
@@ -136,13 +148,15 @@ struct PasskeyController: RouteCollection {
                 })
             try await req.db.transaction { tx in
                 let user = try await AccountSecurityStore.lockUser(userID, on: tx)
+                try await AccountSecurityStore.reauthenticate(user, currentPassword: body.currentPassword, passwords: passwords)
                 let key = UserPasskey()
                 key.$user.id = userID; key.credentialID = credentialID; key.publicKey = Data(credential.publicKey)
                 key.signCount = Int64(credential.signCount); key.name = name; key.createdAt = Date()
                 try await key.create(on: tx)
-                try await AccountSecurityStore.audit("account.passkey.registered", user: user, on: tx)
+                try await AccountSecurityStore.audit("account.passkey.added", user: user, on: tx)
             }
         } catch { throw Abort(.unauthorized) }
+        await AccountController.securityNotice(req)
         return .created
     }
     func authenticate(_ req: Request) async throws -> Response {

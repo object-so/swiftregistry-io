@@ -2041,8 +2041,11 @@ paths:
           application/json:
             schema:
               type: object
-              properties: {}
-              required: []
+              properties:
+                currentPassword:
+                  type: string
+              required:
+              - currentPassword
       responses:
         '200':
           description: Success
@@ -2106,10 +2109,13 @@ paths:
             schema:
               type: object
               properties:
+                currentPassword:
+                  type: string
                 code:
                   type: string
                   pattern: ^[0-9]{6}$
               required:
+              - currentPassword
               - code
       responses:
         '200':
@@ -2307,8 +2313,11 @@ paths:
           application/json:
             schema:
               type: object
-              properties: {}
-              required: []
+              properties:
+                currentPassword:
+                  type: string
+              required:
+              - currentPassword
       responses:
         '200':
           description: Success
@@ -2453,6 +2462,8 @@ paths:
             schema:
               type: object
               properties:
+                currentPassword:
+                  type: string
                 name:
                   type: string
                   minLength: 1
@@ -2462,6 +2473,7 @@ paths:
                   description: WebAuthn credential JSON; binary fields are unpadded base64url strings.
                   additionalProperties: true
               required:
+              - currentPassword
               - name
               - credential
       responses:

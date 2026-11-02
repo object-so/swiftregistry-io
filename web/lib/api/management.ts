@@ -1239,7 +1239,9 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": {
+                        currentPassword: string;
+                    };
                 };
             };
             responses: {
@@ -1336,6 +1338,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        currentPassword: string;
                         code: string;
                     };
                 };
@@ -1626,7 +1629,9 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": {
+                        currentPassword: string;
+                    };
                 };
             };
             responses: {
@@ -1752,6 +1757,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        currentPassword: string;
                         name: string;
                         /** @description WebAuthn credential JSON; binary fields are unpadded base64url strings. */
                         credential: {

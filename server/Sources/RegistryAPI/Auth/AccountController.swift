@@ -28,7 +28,8 @@ struct AccountController: RouteCollection {
     struct Profile: Content { let name: String }
     struct Password: Content { let current: String; let new: String }
     struct Delete: Content { let password: String }
-    struct Code: Content { let code: String }
+    struct Code: Content { let code: String; let currentPassword: String? }
+    struct Reauthentication: Content { let currentPassword: String? }
     struct Disable: Content { let password: String; let code: String }
     struct PendingCode: Content { let code: String?; let recoveryCode: String? }
     struct Setup: Content { let otpauthURI: String }
@@ -79,7 +80,9 @@ struct AccountController: RouteCollection {
     }
     func setup(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
-        let uri = try await store(req).setup(userID: OrgController.actor(req).userID)
+        let body = try req.content.decode(Reauthentication.self)
+        guard let passwords = req.passwordHasher else { throw Abort(.serviceUnavailable) }
+        let uri = try await store(req).setup(userID: OrgController.actor(req).userID, currentPassword: body.currentPassword, passwords: passwords)
         let response = Response(status: .ok)
         try response.content.encode(Setup(otpauthURI: uri))
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
@@ -88,7 +91,9 @@ struct AccountController: RouteCollection {
     func confirm(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
         let body = try req.content.decode(Code.self)
-        let codes = try await store(req).confirm(userID: OrgController.actor(req).userID, code: body.code)
+        guard let passwords = req.passwordHasher else { throw Abort(.serviceUnavailable) }
+        let codes = try await store(req).confirm(userID: OrgController.actor(req).userID, code: body.code, currentPassword: body.currentPassword, passwords: passwords)
+        await Self.securityNotice(req)
         let response = try await AuthController().logout(req)
         response.status = .ok
         try response.content.encode(Confirmed(recoveryCodes: codes))
@@ -106,10 +111,20 @@ struct AccountController: RouteCollection {
         let body = try req.content.decode(PendingCode.self)
         let security = try store(req)
         let generated = security.tokens.generate()
-        guard let token = req.cookies["swr_2fa"]?.string, token.utf8.count <= 256,
-              let actor = try await security.finishPending(token: token, code: body.code, recoveryCode: body.recoveryCode, sessionHash: generated.hash)
+        guard let token = req.cookies["swr_2fa"]?.string, token.utf8.count <= 256 else {
+            try await AccountSecurityStore.deniedLogin(email: "", ip: AuthGuard.clientIP(req), on: req.db)
+            throw Abort(.unauthorized)
+        }
+        guard let actor = try await security.finishPending(token: token, code: body.code, recoveryCode: body.recoveryCode, sessionHash: generated.hash, ip: AuthGuard.clientIP(req))
         else { throw Abort(.unauthorized) }
         return try AuthController.sessionResponse(req, actor: actor, token: generated.plaintext, expires: Date().addingTimeInterval(SessionCookie.ttl))
+    }
+    static func securityNotice(_ req: Request) async {
+        guard let sender = req.application.invitationMailSender,
+              let actor = req.authenticatedActor else { return }
+        do { try await sender.send(to: actor.email, subject: "[Swift Registry] 새 보안 수단이 추가되었습니다",
+                                   text: "새 보안 수단이 추가되었습니다. 본인이 등록하지 않았다면 계정 보안 설정을 확인하세요.") }
+        catch { req.logger.warning("Account security notification delivery failed") }
     }
     func store(_ req: Request) throws -> AccountSecurityStore {
         guard let tokens = req.application.tokenHasher else { throw Abort(.serviceUnavailable) }

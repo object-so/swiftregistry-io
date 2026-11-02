@@ -7,7 +7,7 @@ import { ApiError } from "@/lib/api/client";
 export function AcceptInvitation({ locale, labels: t }: { locale: string; labels: { accepting: string; accepted: string; error: string } }) {
   const router = useRouter();
   const started = useRef(false);
-  const [state, setState] = useState<"accepting" | "accepted" | "error">("accepting");
+  const [state, setState] = useState<"accepting" | "accepted" | "error" | "verification">("accepting");
   useEffect(() => {
     if (started.current) return;
     started.current = true;
@@ -23,9 +23,14 @@ export function AcceptInvitation({ locale, labels: t }: { locale: string; labels
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           router.replace(`/${locale}/login?next=${encodeURIComponent(`/${locale}/invite`)}#token=${encodeURIComponent(token)}`);
+        } else if (err instanceof ApiError && err.status === 403 && typeof err.body === "object" && err.body !== null && "detail" in err.body && err.body.detail === "이메일 인증이 필요합니다") {
+          // Keep the invitation fragment so the user can retry after verifying their email.
+          history.replaceState(null, "", `${location.pathname}#token=${encodeURIComponent(token)}`);
+          setState("verification");
         } else { history.replaceState(null, "", location.pathname); setState("error"); }
       }
     })();
   }, [locale, router]);
+  if (state === "verification") return <p role="alert" className="mt-5 text-sm text-ink-2"><a className="text-accent-ink underline" href={`/${locale}/verify-email`}>{locale === "ko" ? "이메일 인증 요청" : locale === "ja" ? "メール認証をリクエスト" : "Request email verification"}</a></p>;
   return <p role={state === "error" ? "alert" : "status"} className="mt-5 text-sm text-ink-2">{t[state]}</p>;
 }

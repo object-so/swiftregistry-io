@@ -22,6 +22,7 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             app.passwordHasher = BcryptPasswordHasher(cost: 4)
             configureSessionStore(app)
             app.userDirectoryFactory = { req in FluentUserDirectory(database: req.db) }
+            RegistryRouting.installProblemRenderer(app)
             try app.register(collection: AuthController())
             try await body(app)
             try await app.autoRevert()
@@ -45,12 +46,12 @@ final class AccountTeamSecurityDBTests: XCTestCase {
     private func enroll(_ app: Application, user: User, now: Date) async throws -> (AccountSecurityStore, Data, [String]) {
         let tokens = try XCTUnwrap(app.tokenHasher)
         let store = AccountSecurityStore(database: app.db, tokens: tokens)
-        _ = try await store.setup(userID: user.requireID())
+        _ = try await store.setup(userID: user.requireID(), currentPassword: "current-password-fixture", passwords: BcryptPasswordHasher(cost: 4))
         let saved = try await UserTOTP.query(on: app.db).filter(\.$user.$id == user.requireID()).first()
         let row = try XCTUnwrap(saved)
         let secret = try tokens.openTOTP(row.encryptedSecret, userID: user.requireID())
         let code = TOTP.code(secret: secret, step: Int64(now.timeIntervalSince1970 / 30))
-        let codes = try await store.confirm(userID: user.requireID(), code: code, now: now)
+        let codes = try await store.confirm(userID: user.requireID(), code: code, currentPassword: "current-password-fixture", passwords: BcryptPasswordHasher(cost: 4), now: now)
         return (store, secret, codes)
     }
     func testInvitationSingleUseExpiryEmailTenantAndRoleIsolation() async throws {
@@ -73,6 +74,23 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             _ = try await store.create(org: orgID, caller: ownerID, email: recipient.email, role: "admin", tokenHash: second.hash, now: now)
             await self.rejects(.notFound) { try await store.accept(userID: recipientID, tokenHash: first.hash, now: now) }
             await self.rejects(.notFound) { try await store.accept(userID: recipientID, tokenHash: second.hash, now: now.addingTimeInterval(7 * 86400)) }
+            let recipientSession = tokens.generate()
+            try await Session(userID: recipientID, tokenHash: recipientSession.hash, expiresAt: now.addingTimeInterval(3600)).create(on: app.db)
+            struct Acceptance: Content { let token: String }
+            try await app.test(.POST, "api/invitations/accept", beforeRequest: { req in
+                try req.content.encode(Acceptance(token: second.plaintext))
+                req.headers.cookie = [SessionCookie.name: .init(string: recipientSession.plaintext)]
+                req.addCSRF(hasher: tokens, production: false)
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .forbidden)
+                let problem = try? JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                XCTAssertEqual(problem?.detail, "이메일 인증이 필요합니다")
+            })
+            let proof = try AccountEmailVerification(userID: recipientID, email: "old@example.com", verifiedAt: now)
+            try await proof.create(on: app.db)
+            await self.rejects(.forbidden) { try await store.accept(userID: recipientID, tokenHash: second.hash, now: now) }
+            proof.email = recipient.email
+            try await proof.update(on: app.db)
             try await store.accept(userID: recipientID, tokenHash: second.hash, now: now)
             await self.rejects(.notFound) { try await store.accept(userID: recipientID, tokenHash: second.hash, now: now) }
             let membership = try await Membership.query(on: app.db).filter(\.$user.$id == recipientID).filter(\.$organization.$id == orgID).first()
@@ -111,11 +129,48 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             XCTAssertNil(row, "Fifth failed attempt must persist deletion")
             let afterFive = try await store.finishPending(token: secondToken, code: nil, recoveryCode: codes[1], sessionHash: tokens.generate().hash, now: now)
             XCTAssertNil(afterFive)
+            let sixthToken = try await pending()
+            let sixth = try await store.finishPending(token: sixthToken, code: nil, recoveryCode: codes[1], sessionHash: tokens.generate().hash, now: now)
+            XCTAssertNil(sixth, "A new challenge must not bypass the user lock")
+            let locked = try await UserTOTP.query(on: app.db).filter(\.$user.$id == id).first()
+            XCTAssertEqual(locked?.failedAttempts, 5)
+            XCTAssertEqual(try XCTUnwrap(locked?.lockedUntil).timeIntervalSince1970, now.addingTimeInterval(900).timeIntervalSince1970, accuracy: 0.001)
+            let unlockedTime = now.addingTimeInterval(901)
+            let fresh = try await AuthenticationChallenge.query(on: app.db).filter(\.$tokenHash == tokens.hash(sixthToken)).first()
+            fresh?.expiresAt = unlockedTime.addingTimeInterval(300)
+            try await fresh?.update(on: app.db)
+            let unlocked = try await store.finishPending(token: sixthToken, code: TOTP.code(secret: secret, step: Int64(unlockedTime.timeIntervalSince1970 / 30)), recoveryCode: nil, sessionHash: tokens.generate().hash, now: unlockedTime)
+            XCTAssertNotNil(unlocked)
+            let reset = try await UserTOTP.query(on: app.db).filter(\.$user.$id == id).first()
+            XCTAssertEqual(reset?.failedAttempts, 0)
+            XCTAssertNil(reset?.lockedUntil)
+            let deniedCount = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.login.failed").filter(\.$outcomeRaw == "denied").count()
+            XCTAssertEqual(deniedCount, 9)
             let expired = try await pending()
             let afterExpiry = try await store.finishPending(token: expired, code: nil, recoveryCode: codes[1], sessionHash: tokens.generate().hash, now: now.addingTimeInterval(301))
             XCTAssertNil(afterExpiry)
         }
     }
+    func testTOTPFailuresSurviveEveryChallengeReissue() async throws {
+        try await withDB { app in
+            let user = try await self.user(app, "reissue@example.com"), tokens = try XCTUnwrap(app.tokenHasher)
+            let now = Date(), id = try user.requireID()
+            let (store, secret, _) = try await self.enroll(app, user: user, now: now)
+            for attempt in 1...6 {
+                let login = try await store.passwordLogin(userID: id, expectedHash: XCTUnwrap(user.passwordHash),
+                    session: .init(userID: id, tokenHash: tokens.generate().hash, expiresAt: now.addingTimeInterval(3600)))
+                guard case let .pending(token) = login else { throw Abort(.internalServerError) }
+                let code = attempt == 6 ? TOTP.code(secret: secret, step: Int64(now.addingTimeInterval(30).timeIntervalSince1970 / 30)) : "invalid"
+                let actor = try await store.finishPending(token: token, code: code, recoveryCode: nil,
+                    sessionHash: tokens.generate().hash, now: now.addingTimeInterval(30))
+                XCTAssertNil(actor)
+            }
+            let row = try await UserTOTP.query(on: app.db).filter(\.$user.$id == id).first()
+            XCTAssertEqual(row?.failedAttempts, 5)
+            XCTAssertEqual(try XCTUnwrap(row?.lockedUntil).timeIntervalSince1970, now.addingTimeInterval(930).timeIntervalSince1970, accuracy: 0.001)
+        }
+    }
+
     func testPasswordOnlyLoginCannotIssueSessionWhenTOTPEnabled() async throws {
         try await withDB { app in
             let user = try await self.user(app, "login@example.com")
@@ -182,6 +237,64 @@ final class AccountTeamSecurityDBTests: XCTestCase {
         }
     }
 
+    func testEnrollmentRequiresCurrentPassword() async throws {
+        try await withDB { app in
+            let user = try await self.user(app, "reauth@example.com")
+            let tokens = try XCTUnwrap(app.tokenHasher), session = tokens.generate()
+            try await Session(userID: user.requireID(), tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            struct PasswordBody: Content { let currentPassword: String?; let code: String }
+            for path in ["api/account/passkeys/options", "api/account/passkeys", "api/account/totp/setup", "api/account/totp/confirm"] {
+                for password in [nil, "wrong-password"] as [String?] {
+                    try await app.test(.POST, path, beforeRequest: { req in
+                        try req.content.encode(PasswordBody(currentPassword: password, code: "123456"))
+                        req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
+                        req.addCSRF(hasher: tokens, production: false)
+                    }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
+                }
+            }
+            let store = AccountSecurityStore(database: app.db, tokens: tokens)
+            _ = try await store.setup(userID: user.requireID(), currentPassword: "current-password-fixture", passwords: BcryptPasswordHasher(cost: 4))
+            for password in [nil, "wrong-password"] as [String?] {
+                await self.rejects(.unauthorized) {
+                    _ = try await store.confirm(userID: user.requireID(), code: "123456", currentPassword: password, passwords: BcryptPasswordHasher(cost: 4))
+                }
+            }
+            user.passwordHash = nil
+            try await user.update(on: app.db)
+            await self.rejects(.unauthorized) {
+                _ = try await store.setup(userID: user.requireID(), currentPassword: "current-password-fixture", passwords: BcryptPasswordHasher(cost: 4))
+            }
+        }
+    }
+
+    func testTOTPMailFailureDoesNotRollBackEnrollment() async throws {
+        try await withDB { app in
+            let user = try await self.user(app, "notice@example.com"), tokens = try XCTUnwrap(app.tokenHasher)
+            let id = try user.requireID(), session = tokens.generate()
+            let sender = FailingSecurityNoticeSender()
+            app.invitationMailSender = sender
+            try await Session(userID: id, tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            let store = AccountSecurityStore(database: app.db, tokens: tokens)
+            _ = try await store.setup(userID: id, currentPassword: "current-password-fixture", passwords: BcryptPasswordHasher(cost: 4))
+            let saved = try await UserTOTP.query(on: app.db).filter(\.$user.$id == id).first()
+            let secret = try tokens.openTOTP(XCTUnwrap(saved).encryptedSecret, userID: id)
+            let code = TOTP.code(secret: secret, step: Int64(Date().timeIntervalSince1970 / 30))
+            struct Confirmation: Content { let code: String; let currentPassword: String }
+            try await app.test(.POST, "api/account/totp/confirm", beforeRequest: { req in
+                try req.content.encode(Confirmation(code: code, currentPassword: "current-password-fixture"))
+                req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
+                req.addCSRF(hasher: tokens, production: false)
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            let attempts = await sender.attempts
+            XCTAssertEqual(attempts, 1)
+            let enabled = try await UserTOTP.query(on: app.db).filter(\.$user.$id == id).first()
+            XCTAssertNotNil(enabled?.confirmedAt)
+            let events = try await AuditEvent.query(on: app.db).filter(\.$action == "account.totp.enabled").all()
+            XCTAssertEqual(events.count, 1)
+            XCTAssertEqual(events.first?.outcome, .success)
+        }
+    }
+
     func testPasskeyChallengeIsBoundAndConsumedOnce() async throws {
         try await withDB { app in
             let tokens = try XCTUnwrap(app.tokenHasher), controller = PasskeyController()
@@ -206,5 +319,13 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             _ = try await controller.consume(request, purpose: "authenticate", userID: nil)
             await self.rejects(.unauthorized) { _ = try await controller.consume(request, purpose: "authenticate", userID: nil) }
         }
+    }
+}
+
+private actor FailingSecurityNoticeSender: MailSending {
+    private(set) var attempts = 0
+    func send(to: String, subject: String, text: String) async throws {
+        attempts += 1
+        throw MailMessageError.unavailable
     }
 }

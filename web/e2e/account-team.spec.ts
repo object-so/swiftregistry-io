@@ -32,6 +32,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       expect(deletes).toBe(0);
       await page.getByRole("button", { name: t.account.cancel, exact: true }).click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.getByLabel(`${t.account.totp}: ${t.account.currentPassword}`, { exact: true }).fill("current-password-fixture");
       await page.getByRole("button", { name: t.account.setup, exact: true }).click();
       await page.getByLabel(t.account.code, { exact: true }).fill("123456");
       await page.getByRole("button", { name: t.account.confirm, exact: true }).click();
@@ -62,4 +63,44 @@ test("unauthenticated invitation returns through login with its fragment", async
   await page.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Invitation accepted. Open your dashboard to view the organization.");
   await expect(page).toHaveURL(/\/en\/invite$/);
+});
+
+
+test("invitation requires verified email and can be retried after verification", async ({ page }) => {
+  await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-unverified-${randomUUID()}`, domain: "127.0.0.1", path: "/" }]);
+  await page.goto("/en/invite#token=fixture-invitation");
+  await expect(page.getByRole("link", { name: "Request email verification" })).toHaveAttribute("href", "/en/verify-email");
+  await expect(page).toHaveURL(/#token=fixture-invitation$/);
+  const csrf = await page.request.get("/api/auth/csrf");
+  const { token } = await csrf.json();
+  const response = await page.request.post("/api/auth/email-verification/confirm", {
+    headers: { "X-CSRF-Token": token }, data: { token: "fixture-verification" },
+  });
+  expect(response.status()).toBe(204);
+  await page.reload();
+  await expect(page.getByRole("status")).toHaveText("Invitation accepted. Open your dashboard to view the organization.");
+});
+
+test("credential enrollment rejects missing and wrong current passwords", async ({ page }) => {
+  await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-${randomUUID()}`, domain: "127.0.0.1", path: "/" }]);
+  const csrf = await page.request.get("/api/auth/csrf");
+  const { token } = await csrf.json();
+  for (const path of ["/api/account/totp/setup", "/api/account/totp/confirm", "/api/account/passkeys/options", "/api/account/passkeys"]) {
+    for (const body of [{}, { currentPassword: "wrong-password" }]) {
+      const response = await page.request.post(path, { headers: { "X-CSRF-Token": token }, data: body });
+      expect(response.status()).toBe(401);
+    }
+  }
+});
+
+
+test("TOTP lock survives password login challenge reissues", async ({ page }) => {
+  const csrf = await page.request.get("/api/auth/csrf");
+  const { token } = await csrf.json();
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    const login = await page.request.post("/api/auth/login", { headers: { "X-CSRF-Token": token }, data: { email: "totp@example.com", password: "test-password-fixture" } });
+    expect(login.status()).toBe(202);
+    const secondFactor = await page.request.post("/api/auth/login/totp", { headers: { "X-CSRF-Token": token }, data: { code: attempt === 6 ? "123456" : "invalid" } });
+    expect(secondFactor.status()).toBe(401);
+  }
 });

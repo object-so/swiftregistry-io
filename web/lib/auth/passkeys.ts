@@ -14,15 +14,15 @@ interface CreationJSON extends Omit<PublicKeyCredentialCreationOptions, "challen
 }
 interface RequestJSON extends Omit<PublicKeyCredentialRequestOptions, "challenge"> { challenge: string }
 
-export async function registerPasskey(locale: string, name: string): Promise<void> {
-  const options = await accountRequest<CreationJSON>(locale, "/api/account/passkeys/options", "POST", {});
+export async function registerPasskey(locale: string, name: string, currentPassword: string): Promise<void> {
+  const options = await accountRequest<CreationJSON>(locale, "/api/account/passkeys/options", "POST", { currentPassword });
   const credential = await navigator.credentials.create({ publicKey: {
     ...options, challenge: decodeBase64URL(options.challenge), user: { ...options.user, id: decodeBase64URL(options.user.id) },
     excludeCredentials: options.excludeCredentials?.map(item => ({ ...item, id: decodeBase64URL(item.id) })),
   } }) as PublicKeyCredential | null;
   if (!credential) throw new Error("Credential creation canceled");
   const response = credential.response as AuthenticatorAttestationResponse;
-  await accountRequest(locale, "/api/account/passkeys", "POST", { name, credential: {
+  await accountRequest(locale, "/api/account/passkeys", "POST", { name, currentPassword, credential: {
     id: credential.id, rawId: encodeBase64URL(credential.rawId), type: credential.type,
     response: { clientDataJSON: encodeBase64URL(response.clientDataJSON), attestationObject: encodeBase64URL(response.attestationObject), transports: response.getTransports?.() ?? [] },
     clientExtensionResults: credential.getClientExtensionResults(),
