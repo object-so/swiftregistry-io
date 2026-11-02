@@ -427,7 +427,8 @@
     "signupSent": "Your signup request has been accepted. You can log in now.",
     "error": "Incorrect email or password.",
     "signupError": "Check that your email is valid and your password is at least 12 characters.",
-    "serverError": "A temporary error occurred. Please try again shortly."
+    "serverError": "A temporary error occurred. Please try again shortly.",
+    "signupClosed": "We are not accepting new sign-ups right now. Contact contact@object.so if you need an account."
   },
   "dash": {
     "nav": {

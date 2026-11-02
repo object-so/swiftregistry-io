@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
 import { AuthForm } from "@/components/AuthForm";
+import { signupEnabled } from "@/lib/signup";
+
+// 가입 허용 여부를 요청 시점 환경변수로 판정한다(빌드 시점 고정 방지).
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,
@@ -19,6 +23,16 @@ export default async function SignupPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
+  if (!signupEnabled(process.env)) {
+    return (
+      <main className="mx-auto max-w-md px-6 py-24">
+        <h1 className="text-2xl font-semibold">{t.auth.signupTitle}</h1>
+        <p role="status" className="mt-4 text-sm opacity-80">
+          {t.auth.signupClosed}
+        </p>
+      </main>
+    );
+  }
   return (
     <AuthForm
       locale={locale}

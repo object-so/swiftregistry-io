@@ -44,6 +44,10 @@ struct AuthController: RouteCollection {
 
     func signup(_ req: Request) async throws -> Response {
         let path = req.url.path
+        guard Self.signupEnabled(production: req.application.environment == .production,
+                                 setting: Environment.get("SIGNUP_ENABLED")) else {
+            throw RegistryAbort(.forbidden(detail: "현재 신규 가입을 받지 않습니다.", instance: path))
+        }
         try Self.requireJSON(req)
         let body: SignupRequest
         do { body = try req.content.decode(SignupRequest.self) }
@@ -188,6 +192,11 @@ struct AuthController: RouteCollection {
         }
     }
 
+
+    /// 운영은 `SIGNUP_ENABLED=true`일 때만 가입을 연다(미승인 가입 차단, #544). 개발·테스트는 `false`가 아니면 연다.
+    static func signupEnabled(production: Bool, setting: String?) -> Bool {
+        production ? setting == "true" : setting != "false"
+    }
 
     /// 상태변경 라우트는 `application/json`만 받는다(415 — `req.content.decode` 이전). SameSite=Lax와 함께 단순
     /// form 기반 CSRF를 차단하는 **명시적·테스트되는** 가드다.

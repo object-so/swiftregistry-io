@@ -57,4 +57,18 @@ final class AuthUnitTests: XCTestCase {
         XCTAssertEqual(cleared.maxAge, 0)
         XCTAssertTrue(cleared.isHTTPOnly)
     }
+
+    // MARK: Signup gate (#544)
+
+    func testSignupIsClosedInProductionUnlessExplicitlyEnabled() {
+        XCTAssertFalse(AuthController.signupEnabled(production: true, setting: nil))
+        XCTAssertFalse(AuthController.signupEnabled(production: true, setting: "false"))
+        XCTAssertFalse(AuthController.signupEnabled(production: true, setting: "1"))
+        XCTAssertTrue(AuthController.signupEnabled(production: true, setting: "true"))
+    }
+
+    func testSignupStaysOpenOutsideProductionUnlessDisabled() {
+        XCTAssertTrue(AuthController.signupEnabled(production: false, setting: nil))
+        XCTAssertFalse(AuthController.signupEnabled(production: false, setting: "false"))
+    }
 }
