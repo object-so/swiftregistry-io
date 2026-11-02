@@ -9,9 +9,11 @@
 (redact_log_fields) {
 	request>headers>Authorization delete
 	request>headers>Cookie delete
+	request>headers>X-Csrf-Token delete
 	resp_headers>Set-Cookie delete
 	# Signed query capabilities must not appear in access or proxy error logs.
 	request>uri regexp "\?.*$" ""
+	resp_headers>Location regexp "\?.*$" ""
 }
 
 {
