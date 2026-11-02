@@ -222,6 +222,8 @@ struct PackageController: RouteCollection {
     }
 
     private func recordTransfer(_ req: Request, descriptor: SourceArchiveDescriptor) async throws {
+        // HEAD는 본문을 보내지 않으므로 전송량에 넣지 않는다.
+        guard req.method != .HEAD else { return }
         guard let factory = req.application.transferLedgerFactory else {
             throw RegistryAbort(.internalServerError(instance: req.url.path))
         }

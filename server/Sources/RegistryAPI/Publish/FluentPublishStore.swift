@@ -125,11 +125,11 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             if let existing = try await Package.query(on: tx)
                 .filter(\.$scope.$id == scopeID)
                 .filter(\.$name == coordinates.name.value).first() {
-                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: existing.visibility == .private, isNewPackage: false)
+                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: existing.visibility == .private, isNewPackage: false, incomingBytes: Int64(byteSize))
                 package = existing
                 existingPackage = true
             } else {
-                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: visibility == .private, isNewPackage: true)
+                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: visibility == .private, isNewPackage: true, incomingBytes: Int64(byteSize))
                 // 신규 패키지만 발행 요청의 visibility로 만든다(기존 패키지는 위 분기에서 그대로 보존).
                 let created = Package(scopeID: scopeID, name: coordinates.name, visibility: visibility)
                 try await created.create(on: tx)
@@ -247,7 +247,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
     }
 
     private static func checkEntitlement(on db: any Database, organizationID: UUID,
-                                         isPrivate: Bool, isNewPackage: Bool) async throws {
+                                         isPrivate: Bool, isNewPackage: Bool, incomingBytes: Int64) async throws {
         guard let sql = db as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
         let subscription = try await OrganizationSubscription.query(on: db)
             .filter(\.$organization.$id == organizationID).first()
@@ -263,7 +263,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let count = try row.decode(column: "private_count", as: Int.self)
         let bytes = try row.decode(column: "storage_bytes", as: Int64.self)
         guard EntitlementCheck.allowsPublish(limits: limits, isPrivate: isPrivate, isNewPackage: isNewPackage,
-                                            privatePackageCount: count, storageBytes: bytes) else {
+                                            privatePackageCount: count, storageBytes: bytes, incomingBytes: incomingBytes) else {
             throw PublishStoreError.planLimitExceeded
         }
     }

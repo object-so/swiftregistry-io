@@ -14,7 +14,7 @@ public struct LogRedactor: Sendable, CustomStringConvertible, CustomDebugStringC
     public static func isSensitiveKey(_ key: String) -> Bool {
         let key = key.lowercased().filter { $0.isLetter || $0.isNumber }
         return ["authorization", "cookie", "token", "password", "secret", "pepper", "privatekey",
-                "accesskey", "apikey", "credential", "signature", "hashinput"].contains { key.contains($0) }
+                "accesskey", "apikey", "billingkey", "authkey", "webhooksecuritykey", "credential", "signature", "hashinput"].contains { key.contains($0) }
     }
 
     public func redact(_ text: String) -> String {
@@ -52,7 +52,7 @@ public struct LogRedactor: Sendable, CustomStringConvertible, CustomDebugStringC
         #"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}"#,
         #"(?i)\b(?:bearer|basic)\s+[^\s,;\"<>]+"#,
         #"(?im)(?:authorization|set-cookie|cookie)\s*[\"']?\s*[:=].*$"#,
-        #"(?i)(?:password(?:[_-]?hash)?|pepper|token(?:[_-]?hash)?|secret(?:[_-]?access[_-]?key)?|private[_-]?key|access[_-]?key(?:[_-]?id)?|api[_-]?key|x-amz-[a-z0-9-]+|signature(?!\s*["']?\s*[:=]\s*(?:true|false)(?:[;,}\s]|$))|credential)\s*[\"']?\s*[:=]\s*(?:\"[^\"]*\"|'[^']*'|[^\s,;&)]+)"#,
+        #"(?i)(?:billing[_-]?key|auth[_-]?key|password(?:[_-]?hash)?|pepper|token(?:[_-]?hash)?|secret(?:[_-]?access[_-]?key)?|private[_-]?key|access[_-]?key(?:[_-]?id)?|api[_-]?key|x-amz-[a-z0-9-]+|signature(?!\s*["']?\s*[:=]\s*(?:true|false)(?:[;,}\s]|$))|credential)\s*[\"']?\s*[:=]\s*(?:\"[^\"]*\"|'[^']*'|[^\s,;&)]+)"#,
         #"(?i)\b[a-z][a-z0-9+.-]*://[^\s/@]+(?::[^\s/@]*)?@"#,
         #"[?&][^\s\"<>]*"#,
     ].map { try! NSRegularExpression(pattern: $0) }

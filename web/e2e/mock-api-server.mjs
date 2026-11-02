@@ -80,6 +80,22 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  const billingMatch = url.match(/^\/api\/orgs\/00000000-0000-0000-0000-0000000000a1\/billing(?:\/(customer-key|authorize|cancel))?$/);
+  if (billingMatch) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const action = billingMatch[1];
+    if (method === "POST" && action === "customer-key") {
+      sendJson(res, 200, { customerKey: "synthetic-customer-key-00000000001" }); return;
+    }
+    if ((method === "GET" && !action) || (method === "POST" && ["cancel", "authorize"].includes(action))) {
+      sendJson(res, 200, { tier: action === "cancel" ? "free" : "pro", status: action === "cancel" ? "canceled" : "active",
+        currentPeriodStart: "2026-11-01T00:00:00Z", currentPeriodEnd: "2026-12-01T00:00:00Z",
+        storageBytes: 2500000000, transferBytes: 101000000000,
+        storageLimitBytes: 10000000000, transferLimitBytes: 100000000000, overageWon: 100 }); return;
+    }
+    sendJson(res, 405, { status: 405 }); return;
+  }
+
   if (method === "POST" && url === "/api/auth/signup") {
     // 실제 서버(`AuthController.signup`)와 동일하게 입력과 무관하게 항상 202 + 고정 메시지
     // (계정 존재 여부를 노출하지 않는 enumeration-safe 계약, #235).
