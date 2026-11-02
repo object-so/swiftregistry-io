@@ -26,29 +26,38 @@ public enum RegistryReadError: Error, Sendable, Equatable {
 
     /// 이 오류의 RFC 9457 표현. `instance`는 호출자(API)가 요청 경로로 채운다.
     public var problem: RegistryProblem {
-        switch self {
+        var result: RegistryProblem = switch self {
         case .invalidScope:
-            return .badRequest(detail: "유효하지 않은 스코프입니다.")
+            .badRequest(detail: "유효하지 않은 스코프입니다.")
         case .invalidName:
-            return .badRequest(detail: "유효하지 않은 패키지 이름입니다.")
+            .badRequest(detail: "유효하지 않은 패키지 이름입니다.")
         case .invalidVersion:
-            return .badRequest(detail: "유효하지 않은 버전입니다.")
+            .badRequest(detail: "유효하지 않은 버전입니다.")
         case .packageNotFound:
-            return .notFound(detail: "패키지를 찾을 수 없습니다.")
+            .notFound(detail: "패키지를 찾을 수 없습니다.")
         case .versionNotFound:
-            return .notFound(detail: "해당 버전의 릴리스를 찾을 수 없습니다.")
+            .notFound(detail: "해당 버전의 릴리스를 찾을 수 없습니다.")
         case .releaseGone:
-            return .gone(detail: "양도된(yanked) 릴리스입니다.")
+            .gone(detail: "양도된(yanked) 릴리스입니다.")
         case .artifactNotFound:
-            return .notFound(detail: "소스 아카이브를 찾을 수 없습니다.")
+            .notFound(detail: "소스 아카이브를 찾을 수 없습니다.")
         case .manifestNotFound:
-            return .notFound(detail: "요청한 매니페스트를 찾을 수 없습니다.")
+            .notFound(detail: "요청한 매니페스트를 찾을 수 없습니다.")
         case .identifierNotFound:
-            return .notFound(detail: "해당 URL에 대한 패키지 식별자가 없습니다.")
+            .notFound(detail: "해당 URL에 대한 패키지 식별자가 없습니다.")
         case .missingURLParameter:
-            return .badRequest(detail: "필수 쿼리 파라미터 'url'이 없습니다.")
+            .badRequest(detail: "필수 쿼리 파라미터 'url'이 없습니다.")
         case .invalidURL:
-            return .badRequest(detail: "유효하지 않은 저장소 URL입니다.")
+            .badRequest(detail: "유효하지 않은 저장소 URL입니다.")
         }
+        result.type = switch self {
+        case .invalidScope, .invalidName, .invalidVersion, .missingURLParameter, .invalidURL:
+            RegistryProblem.invalidReadRequestType
+        case .releaseGone:
+            RegistryProblem.releaseGoneType
+        case .packageNotFound, .versionNotFound, .artifactNotFound, .manifestNotFound, .identifierNotFound:
+            RegistryProblem.resourceNotFoundType
+        }
+        return result
     }
 }

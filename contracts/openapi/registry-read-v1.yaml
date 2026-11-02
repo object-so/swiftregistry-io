@@ -471,7 +471,21 @@ components:
       type: object
       description: RFC 9457 problem details.
       properties:
-        type: { type: string, format: uri, default: "about:blank" }
+        type:
+          type: string
+          format: uri
+          default: "about:blank"
+          description: >-
+            Stable primary problem identity. Recognized read-domain 404 (including anonymous
+            private denial) uses registry-resource-not-found, 400 uses registry-invalid-request,
+            and 410 uses registry-release-gone under the fixed tag:swiftregistry.io,2026-10-16
+            namespace. Generic router/HTTP problems retain about:blank. Match status and type,
+            never localized title/detail; clients must continue to decode unknown URI values.
+          examples:
+            - "about:blank"
+            - "tag:swiftregistry.io,2026-10-16:registry-resource-not-found"
+            - "tag:swiftregistry.io,2026-10-16:registry-invalid-request"
+            - "tag:swiftregistry.io,2026-10-16:registry-release-gone"
         title: { type: string }
         status: { type: integer }
         detail: { type: string }
