@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { registryFixture } from "./registry-fixture.mjs";
 
 // E2E 전용 결정적 auth API mock(#222). playwright.config.ts가 `API_INTERNAL_URL`로 이 서버를 가리켜,
 // 브라우저 fetch(rewrites 경유)와 서버 컴포넌트 fetch(dashboard 인증 가드) 둘 다 실제 쿠키 왕복
@@ -58,6 +59,16 @@ const server = createServer(async (req, res) => {
   const { method, url } = req;
   if (method === "GET" && url === "/api/auth/capabilities") {
     sendJson(res, 200, { passwordReset: false, emailVerification: false }, { "Cache-Control": "no-store" });
+    return;
+  }
+  if (["GET", "HEAD"].includes(method) && url.startsWith("/acme/")) {
+    if (req.headers.cookie || req.headers.authorization) {
+      sendJson(res, 500, { status: 500, title: "Public registry credential leak" });
+      return;
+    }
+    const reply = registryFixture(url);
+    res.writeHead(reply.status, reply.headers);
+    res.end(method === "HEAD" ? undefined : JSON.stringify(reply.body));
     return;
   }
   if (method === "GET" && url === "/api/auth/csrf") {
