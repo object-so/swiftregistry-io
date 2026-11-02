@@ -195,7 +195,7 @@ struct TokenController: RouteCollection {
         }
     }
 
-    /// 날짜 → ISO 8601 문자열(전역 Content date-strategy에 의존하지 않도록 명시 직렬화). 분수초를 포함한다.
+    /// 관리 API 날짜는 분수초를 보존하며, SwiftPM 레지스트리 wire 날짜와 별도로 직렬화한다.
     static func iso8601(_ date: Date?) -> String? {
         guard let date else { return nil }
         let formatter = ISO8601DateFormatter()

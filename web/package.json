@@ -14,7 +14,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
-    "e2e:install": "playwright install --with-deps chromium"
+    "e2e:install": "playwright install --with-deps chromium",
+    "e2e:recovery-live": "node e2e/recovery-live.mjs",
+    "e2e:onboarding-live": "node e2e/onboarding-live.mjs"
   },
   "dependencies": {
     "next": "^16.4.2",

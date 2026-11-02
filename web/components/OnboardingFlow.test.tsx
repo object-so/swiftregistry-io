@@ -1,0 +1,105 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { OnboardingFlow } from "./OnboardingFlow";
+import { getDictionary } from "@/lib/i18n";
+import { ApiError } from "@/lib/api/client";
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }));
+vi.mock("@/lib/api/client", async (original) => ({
+  ...await original<typeof import("@/lib/api/client")>(),
+  createManagementClient: () => ({ GET: mocks.get, POST: mocks.post }),
+}));
+const org = { id: "org-fixture", name: "Fixture team", slug: "fixture", role: "owner" as const };
+const t = getDictionary("en");
+function ok(data: unknown) { return Promise.resolve({ data, response: new Response(null, { status: 200 }) }); }
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.get.mockImplementation((path) => ok(path.endsWith("/scopes") ? [{ name: "fixture" }] : []));
+});
+
+describe("onboarding flow", () => {
+  it("does not reserve scope or create an API token while moving through local steps", async () => {
+    const user = userEvent.setup();
+    render(<OnboardingFlow locale="en" organizations={[]} />);
+    expect(screen.getByRole("radio", { name: /^Import packages from GitHub/ })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "my-team");
+    expect(screen.getByText(t.onboarding.scopePending)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    expect(screen.getByLabelText(t.dash.create.slug)).toHaveValue("my-team");
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid scope without presenting it as available", async () => {
+    const user = userEvent.setup();
+    render(<OnboardingFlow locale="en" organizations={[]} />);
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "team--invalid");
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    expect(screen.getByRole("alert")).toHaveTextContent(t.dash.create.errSlug);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it("resumes only an owner organization and loads real metadata without issuing a token", async () => {
+    const user = userEvent.setup();
+    render(<OnboardingFlow locale="en" organizations={[org, { ...org, id: "other", name: "Member team", role: "member" }]} />);
+    expect(screen.queryByRole("button", { name: /Member team/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Fixture team/ }));
+    expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    expect(mocks.get).toHaveBeenCalledTimes(3);
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Published!/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed resume visible and retries reads instead of another create", async () => {
+    const user = userEvent.setup();
+    mocks.get.mockRejectedValueOnce(new ApiError(503, undefined));
+    render(<OnboardingFlow locale="en" organizations={[org]} />);
+    await user.click(screen.getByRole("button", { name: /Fixture team/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.tokens.errServer);
+    await user.click(screen.getByRole("button", { name: t.onboarding.check }));
+    expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it("redirects an expired session during resume", async () => {
+    const user = userEvent.setup();
+    mocks.get.mockRejectedValueOnce(new ApiError(401, undefined));
+    render(<OnboardingFlow locale="ja" organizations={[org]} />);
+    await user.click(screen.getByRole("button", { name: /Fixture team/ }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/ja/login"));
+  });
+  it("creates the requested organization then uses its returned ID without an automatic token POST", async () => {
+    const user = userEvent.setup();
+    mocks.post.mockImplementation(() => ok({ id: "created-id", name: "New team", slug: "new-team" }));
+    render(<OnboardingFlow locale="en" organizations={[]} />);
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "new-team");
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    await user.type(screen.getByLabelText(t.dash.create.orgName), "New team");
+    await user.click(screen.getByRole("button", { name: t.dash.create.submit }));
+    expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    expect(mocks.post).toHaveBeenCalledExactlyOnceWith("/api/orgs", { body: { name: "New team", slug: "new-team", claimScope: true } });
+    expect(mocks.get).toHaveBeenCalledWith("/api/orgs/{id}/tokens", { params: { path: { id: "created-id" } } });
+  });
+
+  it("reconciles a lost create response by owner slug before displaying publish preparation", async () => {
+    const user = userEvent.setup();
+    mocks.post.mockRejectedValue(new TypeError("fixture network response lost"));
+    mocks.get.mockImplementation((path) => ok(path === "/api/orgs" ? [org] : path.endsWith("/scopes") ? [{ name: "fixture" }] : []));
+    render(<OnboardingFlow locale="en" organizations={[]} />);
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "fixture");
+    await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
+    await user.type(screen.getByLabelText(t.dash.create.orgName), "Fixture team");
+    await user.click(screen.getByRole("button", { name: t.dash.create.submit }));
+    expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.get).toHaveBeenCalledWith("/api/orgs");
+  });
+
+});

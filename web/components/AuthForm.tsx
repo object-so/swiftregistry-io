@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "./Button";
+import { RecoveryLink } from "./AccountRecovery";
 import { Card } from "./Card";
 import { CodeBlock } from "./CodeBlock";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
@@ -18,6 +19,7 @@ export interface AuthLabels {
   altHref: string;
   error: string;
   serverError: string;
+  forgotPassword?: string;
   // signup 전용(디자인 hero 컬럼) — mode="signup"일 때만 사용.
   blurb?: string;
   noCard?: string;
@@ -41,7 +43,7 @@ const TERMINAL = {
 /// 디자인 목업의 GitHub/Google OAuth 버튼·SSO 링크·역할(role) 선택·회사명 필드는 뺐다 — 백엔드가
 /// OAuth/SSO를 구현하지 않았고(`AuthController`는 email/password만), `SignupRequest`에도 role·회사
 /// 필드가 없다. 정직성 규율상 응답 없는 버튼이나 저장되지 않는 입력을 보여줄 수 없다(#230/#222와
-/// 동일 원칙). "비밀번호 찾기" 링크도 같은 이유로 제외(백엔드에 재설정 플로우 없음) — 후속 스코프.
+/// 동일 원칙). 복구 링크는 서버 capability가 활성일 때만 표시한다.
 export function AuthForm({
   locale,
   mode,
@@ -153,6 +155,7 @@ export function AuthForm({
         </h1>
         <Card className="mt-7 flex flex-col gap-5 p-7">
           {form}
+          {labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
           {altLink}
         </Card>
       </main>

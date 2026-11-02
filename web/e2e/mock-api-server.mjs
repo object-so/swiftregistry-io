@@ -56,6 +56,10 @@ function readJsonBody(req) {
 
 const server = createServer(async (req, res) => {
   const { method, url } = req;
+  if (method === "GET" && url === "/api/auth/capabilities") {
+    sendJson(res, 200, { passwordReset: false, emailVerification: false }, { "Cache-Control": "no-store" });
+    return;
+  }
   if (method === "GET" && url === "/api/auth/csrf") {
     sendJson(res, 200, { token: CSRF_TOKEN }, { "Set-Cookie": `swr_csrf=${CSRF_TOKEN}; Path=/; SameSite=Lax`, "Cache-Control": "no-store" });
     return;

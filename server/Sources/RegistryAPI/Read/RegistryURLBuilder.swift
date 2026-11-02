@@ -1,4 +1,5 @@
 import Vapor
+import NIOCore
 
 /// 절대 URL + RFC 8288 `Link` 헤더 구성 헬퍼. SE-0292 §4.1/§4.2의 `releases[v].url`과
 /// latest/successor/predecessor Link는 모두 **절대** URL이며 라우트가 base를 소유한다.
@@ -28,9 +29,20 @@ enum RegistryURLBuilder {
     }
 
     /// 요청 파생 base에 쓰는 Host가 안전한지(RFC 3986 reg-name + 선택 `:port`). 따옴표·꺾쇠·CR/LF·공백
-    /// 등이 Link 헤더 프레이밍이나 JSON URL에 주입되는 것을 막는다. 비어 있지 않은 `host[:digits]`만 허용.
+    /// 등이 Link 헤더 프레이밍이나 JSON URL에 주입되는 것을 막는다. 비어 있지 않은 `host[:digits]` 또는 검증된 `[IPv6][:port]`만 허용.
     static func isSafeHost(_ host: String) -> Bool {
         guard !host.isEmpty, host.count <= 253 else { return false }
+        if host.hasPrefix("[") {
+            guard let closing = host.firstIndex(of: "]") else { return false }
+            let address = String(host[host.index(after: host.startIndex)..<closing])
+            guard address.contains(":"), address.allSatisfy({ $0.isASCII && ($0.isHexDigit || $0 == ":" || $0 == ".") }),
+                  (try? SocketAddress(ipAddress: address, port: 0)) != nil else { return false }
+            let suffix = host[host.index(after: closing)...]
+            if suffix.isEmpty { return true }
+            guard suffix.first == ":", let port = Int(suffix.dropFirst()), (1...65535).contains(port),
+                  suffix.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+            return true
+        }
         let parts = host.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 1 || parts.count == 2 else { return false }
         let name = parts[0]

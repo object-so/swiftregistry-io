@@ -1246,5 +1246,79 @@
       "xcodeSigningEntity": "Signing-subject checks cannot be enforced on Xcode Cloud. Turn the signing verification option off.",
       "input": "The input is not valid. Check the values."
     }
+  },
+  "onboarding": {
+    "onbWelcomeTitle": "What do you want to start with?",
+    "onbWelcomeSub": "Pick a goal and we’ll guide the right setup. You can change this later.",
+    "onbSkip": "Skip to dashboard",
+    "onbContinue": "Continue",
+    "onbBack": "Back",
+    "scopeTitle": "Create your first package scope",
+    "scopeSub": "A scope is the namespace for your package identifiers — e.g. mycompany.design-system",
+    "scopeNameLabel": "Scope name",
+    "scopePreviewLabel": "Package ID preview",
+    "orgTitle": "Create your organization",
+    "orgSub": "An organization holds your scopes, packages, and team members.",
+    "pubTitle": "Publish your first package",
+    "pubSub": "Generate a token and publish your first private package from the CLI.",
+    "resume": "Continue with an existing organization",
+    "check": "Refresh packages",
+    "registered": "Packages registered to this organization",
+    "noPackages": "No packages registered. The example commands are instructions, not proof of a successful publish.",
+    "scopePending": "The scope is claimed when organization creation succeeds. This step does not reserve it.",
+    "importPending": "GitHub App import is not available yet.",
+    "goals": [
+      {
+        "id": "cache",
+        "title": "Use the public registry cache",
+        "description": "Builds that never stall on a GitHub outage."
+      },
+      {
+        "id": "private",
+        "title": "Create a private registry",
+        "description": "Host and deliver internal modules securely."
+      },
+      {
+        "id": "import",
+        "title": "Import packages from GitHub",
+        "description": "Detect repos and create migration PRs."
+      },
+      {
+        "id": "publish",
+        "title": "Publish your first package",
+        "description": "Create a token and publish in one go."
+      },
+      {
+        "id": "ci",
+        "title": "Set up CI",
+        "description": "Accelerate resolution and manage tokens safely."
+      }
+    ]
+  },
+  "recovery": {
+    "forgotTitle": "Reset your password",
+    "forgotBody": "Request a reset link for your account email.",
+    "sendReset": "Send reset link",
+    "accepted": "Request accepted. If the account exists, check your inbox for instructions.",
+    "resetTitle": "Set a new password",
+    "resetBody": "Choose a strong password with at least 12 characters.",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm password",
+    "resetSubmit": "Update password",
+    "resetDone": "Your password was changed. Log in with your new password.",
+    "verifyTitle": "Verify your email",
+    "verifyBody": "Request a link for your current account email, or confirm a link you received.",
+    "verifySubmit": "Verify email",
+    "sendVerification": "Send verification email",
+    "verificationDone": "The email address associated with this link has been verified.",
+    "unavailable": "Email recovery and verification are being prepared. Please check again later.",
+    "invalidLink": "Open a valid email link again or request a new link.",
+    "invalidEmail": "Check the email address format.",
+    "invalidReset": "Check the email link and your new password.",
+    "mismatch": "The two passwords do not match.",
+    "loading": "Checking…",
+    "backLogin": "Back to log in",
+    "continue": "Go to dashboard",
+    "requestAnother": "Request a new verification link"
   }
 }

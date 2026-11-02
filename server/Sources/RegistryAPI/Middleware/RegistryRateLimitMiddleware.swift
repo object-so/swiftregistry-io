@@ -40,15 +40,23 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
 
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         // Vapor가 매칭한 실제 라우트를 보고, 본문 수집·인증 DB 조회보다 먼저 제한한다.
-        switch request.route?.path.first {
+        let path = request.route?.path ?? []
+        let recovery = path.count >= 3 && path[0] == .constant("api") && path[1] == .constant("auth")
+            && [PathComponent.constant("password-reset"), .constant("email-verification")].contains(path[2])
+        switch path.first {
         case .parameter("scope"), .constant("identifiers"), .constant("login"): break
+        case .constant("api") where recovery: break
         default: return try await next.respond(to: request)
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
+        if recovery {
+            // Registry traffic and bearer identities cannot consume or evade this recovery budget.
+            try await enforce(request, key: "recovery:\(ipKey)", limit: settings.anonymous)
+            return try await next.respond(to: request)
+        }
         // 인증 전 IP 상한은 토큰을 바꿔가며 인증 DB를 공격하는 경우도 묶는다.
         try await enforce(request, key: "attempt:\(ipKey)", limit: max(settings.anonymous, settings.authenticated))
-
         let token = request.method == .PUT ? request.headers.bearerAuthorization?.token : ReadIdentityMiddleware.bearerToken(request.headers)
         var identity: PublishIdentity?
         if let token, !token.isEmpty, let authenticator = request.publishAuthenticator {

@@ -6,6 +6,16 @@ const nextConfig: NextConfig = {
   // Dockerfile runtime 스테이지가 그것만 복사한다(전체 node_modules 미동봉).
   output: "standalone",
 
+  async headers() {
+    return [{
+      source: "/:locale(ko|en|ja)/:recovery(forgot-password|reset-password|verify-email)",
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Cache-Control", value: "no-store" },
+      ],
+    }];
+  },
+
   // 브라우저가 `/api/*`를 API 서버(NEXT_PUBLIC_APP_BASE_URL과 별도 오리진일 수 있는 API_INTERNAL_URL)로
   // same-origin처럼 호출하게 하는 프록시(#222). CORS 미들웨어를 서버에 추가하지 않아도 되고,
   // `credentials:"include"`가 그대로 동작한다 — 주의: 이 rewrite는 **브라우저 fetch에만** 적용된다.

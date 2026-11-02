@@ -55,7 +55,8 @@ enum RegistryBaseURL {
         guard let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               // host는 Foundation이 percent-decode하므로(예: `%0d%0a` → CRLF) reg-name 안전성을 강제한다.
-              let host = url.host, RegistryURLBuilder.isSafeHost(host),
+              let host = url.host.map({ $0.contains(":") && !$0.hasPrefix("[") ? "[\($0)]" : $0 }),
+              RegistryURLBuilder.isSafeHost(host),
               // origin만 허용: userinfo(자격증명 누출)·query·fragment·경로 금지.
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.path.isEmpty || url.path == "/" else {
