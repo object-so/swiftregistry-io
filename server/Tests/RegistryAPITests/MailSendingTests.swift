@@ -46,7 +46,7 @@ final class MailSendingTests: XCTestCase {
         XCTAssertNoThrow(try MailMessage.validate(to: "a@example.com", subject: AccountActionCopy.subject(.passwordReset), text: text))
     }
 
-    func testRecentIssuanceSuppressesResendWithinCooldown() async throws {
+    func testIssuanceIsLimitedByCooldownAndHourlyCap() async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
             throw XCTSkip("Mail admission PostgreSQL integration tests are not enabled.")
@@ -61,16 +61,27 @@ final class MailSendingTests: XCTestCase {
             try await user.create(on: app.db)
             let id = try user.requireID()
             let now = Date()
-            let beforeIssue = try await RecoveryAdmissionWorker.recentlyIssued(userID: id, purpose: .passwordReset, on: app.db, now: now)
-            XCTAssertFalse(beforeIssue)
-            try await FluentAccountActionStore(database: app.db).issue(userID: id, purpose: .passwordReset,
-                tokenHash: String(repeating: "a", count: 64), targetEmail: user.email, clock: { now })
-            let withinCooldown = try await RecoveryAdmissionWorker.recentlyIssued(userID: id, purpose: .passwordReset, on: app.db, now: now.addingTimeInterval(59))
-            XCTAssertTrue(withinCooldown)
-            let otherPurpose = try await RecoveryAdmissionWorker.recentlyIssued(userID: id, purpose: .emailVerification, on: app.db, now: now)
-            XCTAssertFalse(otherPurpose)
-            let afterCooldown = try await RecoveryAdmissionWorker.recentlyIssued(userID: id, purpose: .passwordReset, on: app.db, now: now.addingTimeInterval(61))
-            XCTAssertFalse(afterCooldown)
+            let store = FluentAccountActionStore(database: app.db)
+            func allows(_ purpose: AccountActionPurpose, at offset: TimeInterval) async throws -> Bool {
+                try await RecoveryAdmissionWorker.allowsIssue(userID: id, purpose: purpose, on: app.db, now: now.addingTimeInterval(offset))
+            }
+            func issue(at offset: TimeInterval, digit: Character) async throws {
+                try await store.issue(userID: id, purpose: .passwordReset, tokenHash: String(repeating: digit, count: 64),
+                                      targetEmail: user.email, clock: { now.addingTimeInterval(offset) })
+            }
+            let beforeIssue = try await allows(.passwordReset, at: 0)
+            XCTAssertTrue(beforeIssue)
+            try await issue(at: 0, digit: "a")
+            let withinCooldown = try await allows(.passwordReset, at: 599)
+            XCTAssertFalse(withinCooldown)
+            let otherPurpose = try await allows(.emailVerification, at: 0)
+            XCTAssertTrue(otherPurpose)
+            let afterCooldown = try await allows(.passwordReset, at: 601)
+            XCTAssertTrue(afterCooldown)
+            // 1시간에 5번 발급하면 쿨다운이 지나도 막는다.
+            for (step, digit) in zip(1...4, "bcde") { try await issue(at: TimeInterval(step * 601), digit: digit) }
+            let atHourlyLimit = try await allows(.passwordReset, at: 5 * 601)
+            XCTAssertFalse(atHourlyLimit)
             try await app.autoRevert()
             try await app.asyncShutdown()
         } catch {
