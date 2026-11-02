@@ -4,8 +4,8 @@
 #
 # 런타임은 `swift:6.1-slim`(Swift 런타임 libs만, 컴파일러·SDK 제외)을 쓴다. 빌드에 쓰는
 # `swift:6.1`은 컴파일러 전체를 담아 4.48GB이고, 런타임에는 그중 아무것도 필요하지 않다.
-# 두 바이너리를 slim 위에서 직접 실행해 **누락 공유 라이브러리 0 + `--help` 정상 동작**을
-# 실측 확인한 뒤 전환했다(#123).
+# 런타임 검증은 API CLI의 `--help`와 워커의 공유 라이브러리 로딩으로 구분한다.
+# 워커는 `--help`로도 종료하지 않는 장기 실행 스텁이다.
 #
 # 정적 stdlib(`--static-swift-stdlib`) + distroless 조합은 더 줄일 수 있으나, 공유 런타임을
 # 잃고 Foundation 정적 링크의 알려진 제약을 떠안는다 — slim만으로 목표를 달성하므로 하지 않는다.
@@ -37,7 +37,8 @@ RUN swift build --force-resolved-versions -c release --product swiftregistry \
  && swift build --force-resolved-versions -c release --product RegistryWorker \
  && mkdir -p /staging \
  && BIN="$(swift build --force-resolved-versions -c release --show-bin-path)" \
- && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/
+ && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/ \
+ && cp -R "$BIN/swiftregistry_RegistryAPI.resources" /staging/
 
 # 🔴 런타임은 **slim**이다(main 의 #123: 4.87GB → 806MB). 다이제스트 핀을 얹을 때 이 최적화를
 # 되돌리지 않도록 주의할 것 — 태그만 보고 `swift:6.1` 로 되돌리면 이미지가 6배가 된다.

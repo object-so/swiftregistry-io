@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { getDictionary } from "@/lib/i18n";
+import { PublicIncidentHistory } from "@/components/PublicIncidents";
+import { defaultLocale, isLocale, getDictionary } from "@/lib/i18n";
 
 export async function generateMetadata({
   params,
@@ -42,17 +43,8 @@ export default async function StatusPage({
         </span>
       </div>
 
-      {/* 과거 인시던트 — 모니터링 백엔드(#222) 전까지 실제 인시던트 리포트가 없어 빈 상태를 강제한다. */}
-      <h2 className="mt-10 text-sm font-semibold text-ink-2">
-        {t.status.pastIncidents}
-      </h2>
-      <div className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-surface px-5 py-4">
-        <span
-          aria-hidden="true"
-          className="h-2.5 w-2.5 shrink-0 rounded-full bg-success"
-        />
-        <span className="text-sm text-ink-2">{t.status.noIncidents}</span>
-      </div>
+      <h2 className="mt-10 text-sm font-semibold text-ink-2">{t.status.pastIncidents}</h2>
+      <PublicIncidentHistory locale={isLocale(locale) ? locale : defaultLocale} />
     </main>
   );
 }

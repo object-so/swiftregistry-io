@@ -349,7 +349,29 @@
     "title": "システムステータス",
     "monitoringPending": "リアルタイムモニタリングはまだ連携されていません。モニタリングバックエンドが提供され次第、ステータス・稼働率情報がここに表示されます。",
     "pastIncidents": "過去のインシデント",
-    "noIncidents": "報告されたインシデントはありません。"
+    "noIncidents": "報告されたインシデントはありません。",
+    "incident": {
+      "started": "開始",
+      "resolved": "解決",
+      "timeline": "タイムライン",
+      "rootCause": "根本原因",
+      "prevention": "予防策",
+      "severities": {
+        "degraded": "パフォーマンス低下",
+        "partial-outage": "部分的な障害",
+        "major-outage": "全面的な障害"
+      },
+      "updates": {
+        "identified": "検出",
+        "investigating": "調査中",
+        "monitoring": "監視中"
+      },
+      "components": {
+        "package-downloads": "パッケージDL",
+        "cdn": "CDN"
+      },
+      "rateLimited": "リクエストが多すぎます。しばらくしてから再試行してください。"
+    }
   },
   "packages": {
     "title": "パッケージ",
