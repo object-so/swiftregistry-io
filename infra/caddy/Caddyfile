@@ -127,7 +127,7 @@
 	#   OrgController     grouped("api","orgs")         → /api/orgs, /api/orgs/*
 	#   MirrorController·JFrogController·SigningController  → /api/orgs/* 에 포함
 	#   SnippetController on("api","integrations",…)    → /api/integrations, /api/integrations/*
-	#   PublicIncidentController (활성화 전제)          → /api/status/incidents, /api/status/incidents/*
+	#   PublicIncidentController                        → /api/status/incidents, /api/status/incidents/*
 	#
 	# 🔴 **스코프 `api` 는 이 차단과 무관하게 앱에서 이미 통째로 쓸 수 없다**(실측 확인).
 	# Vapor 의 라우터는 **백트래킹하지 않는다** — 루트에서 정적 `api` 노드가 파라미터 `:scope` 를
