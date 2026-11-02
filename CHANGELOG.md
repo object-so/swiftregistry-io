@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Added
+- **계정 메일 제공자** (#545): `MAIL_PROVIDER=ses|mailpit|disabled`(기본 disabled). SES를 고르면 비밀번호 재설정과 이메일 인증 메일이 실제로 발송됩니다. 같은 사용자와 용도로는 60초에 한 번만 보냅니다. `smtp`는 아직 구현되지 않아 설정하면 기동이 거부됩니다(s7).
+
 ### Security
 - **운영 가입 기본 차단** (#544): 운영 환경은 `SIGNUP_ENABLED=true`일 때만 가입 API와 가입 화면을 엽니다. 설정이 없으면 API는 403을, 화면은 안내 문구를 반환합니다. 개발과 테스트 환경은 `false`가 아니면 열려 있습니다.
 

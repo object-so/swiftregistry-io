@@ -65,6 +65,7 @@ let package = Package(
                 .product(name: "FluentPostgresDriver", package: "fluent-postgres-driver"),
                 .product(name: "Redis", package: "redis"),
                 .product(name: "SotoS3", package: "soto"),
+                .product(name: "SotoSESv2", package: "soto"),
             ],
             resources: [.copy("Resources/public-incidents.json")]
         ),

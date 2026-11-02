@@ -88,6 +88,8 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
     configurePasswordHasher(app)
     configureSessionStore(app)
     configureUserDirectory(app)
+    // 계정 복구·이메일 인증 메일(#545). MAIL_PROVIDER가 disabled(기본)면 기존처럼 503으로 남는다.
+    try configureAccountRecovery(app)
 
     // 조직·멤버십 관리 스토어(요청 DB 바인딩 FluentOrgStore) 팩토리 등록 — OrgController용.
     configureOrgStore(app)
