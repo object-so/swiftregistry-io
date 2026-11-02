@@ -21,9 +21,22 @@ struct AccountSecurityStore: Sendable {
                              subject: user.email, outcome: .success).create(on: tx)
     }
 
-    func setup(userID: UUID) async throws -> String {
+    static func reauthenticate(_ user: User, currentPassword: String?, passwords: any PasswordHashing) async throws {
+        guard let currentPassword, let hash = user.passwordHash,
+              try await passwords.verify(currentPassword, against: hash) else { throw Abort(.unauthorized) }
+    }
+
+    static func deniedLogin(email: String, ip: String?, on database: any Database) async throws {
+        let event = try AuditEvent(action: "auth.login.failed", subject: AuthController.loginAuditSubject(email),
+                                   detail: "invalid credentials", outcome: .denied)
+        event.ip = ip
+        try await event.create(on: database)
+    }
+
+    func setup(userID: UUID, currentPassword: String?, passwords: any PasswordHashing) async throws -> String {
         try await database.transaction { tx in
             let user = try await Self.lockUser(userID, on: tx)
+            try await Self.reauthenticate(user, currentPassword: currentPassword, passwords: passwords)
             let existing = try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).first()
             guard existing?.confirmedAt == nil else { throw Abort(.conflict) }
             let secret = TOTP.newSecret()
@@ -44,9 +57,10 @@ struct AccountSecurityStore: Sendable {
         }
     }
 
-    func confirm(userID: UUID, code: String, now: Date = Date()) async throws -> [String] {
+    func confirm(userID: UUID, code: String, currentPassword: String?, passwords: any PasswordHashing, now: Date = Date()) async throws -> [String] {
         try await database.transaction { tx in
             let user = try await Self.lockUser(userID, on: tx)
+            try await Self.reauthenticate(user, currentPassword: currentPassword, passwords: passwords)
             guard let row = try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).first(), row.confirmedAt == nil,
                   let step = TOTP.matchingStep(code: code, secret: try tokens.openTOTP(row.encryptedSecret, userID: userID), now: now, lastUsedStep: nil)
             else { throw Abort(.unauthorized) }
@@ -128,21 +142,41 @@ struct AccountSecurityStore: Sendable {
         return actor
     }
 
-    func finishPending(token: String, code: String?, recoveryCode: String?, sessionHash: String, now: Date = Date()) async throws -> AuthenticatedActor? {
+    func finishPending(token: String, code: String?, recoveryCode: String?, sessionHash: String, ip: String? = nil, now: Date = Date()) async throws -> AuthenticatedActor? {
         guard let candidate = try await AuthenticationChallenge.query(on: database).filter(\.$tokenHash == tokens.hash(token)).first(),
-              let userID = candidate.$user.id else { return nil }
+              let userID = candidate.$user.id else {
+            try await Self.deniedLogin(email: "", ip: ip, on: database)
+            return nil
+        }
         // Return nil on failure inside the transaction: throwing would roll back the attempt counter.
         return try await database.transaction { tx in
             let user = try await Self.lockUser(userID, on: tx)
-            guard let row = try await AuthenticationChallenge.find(candidate.id, on: tx), row.purpose == "totp" else { return nil }
+            func denied() async throws { try await Self.deniedLogin(email: user.email, ip: ip, on: tx) }
+            guard let row = try await AuthenticationChallenge.find(candidate.id, on: tx), row.purpose == "totp" else {
+                try await denied(); return nil
+            }
             guard row.expiresAt > now, row.attempts < 5, row.passwordHash == user.passwordHash else {
-                try await row.delete(on: tx); return nil
+                try await row.delete(on: tx); try await denied(); return nil
+            }
+            guard let totp = try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).first() else {
+                try await denied(); return nil
+            }
+            if let until = totp.lockedUntil {
+                if until > now { try await denied(); return nil }
+                totp.failedAttempts = 0; totp.lockedUntil = nil
             }
             guard try await verifyCode(userID: userID, code: code, recoveryCode: recoveryCode, on: tx, now: now) else {
+                totp.failedAttempts += 1
+                if totp.failedAttempts >= 5 { totp.lockedUntil = now.addingTimeInterval(15 * 60) }
+                try await totp.update(on: tx)
+                try await denied()
                 row.attempts += 1
                 if row.attempts >= 5 { try await row.delete(on: tx) } else { try await row.update(on: tx) }
                 return nil
             }
+            totp.failedAttempts = 0; totp.lockedUntil = nil
+            // verifyCode updates a separately loaded model; only these fields are dirty here.
+            try await totp.update(on: tx)
             try await row.delete(on: tx)
             return try await Self.issue(.init(userID: userID, tokenHash: sessionHash, expiresAt: now.addingTimeInterval(SessionCookie.ttl)), user: user, on: tx)
         }

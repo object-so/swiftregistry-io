@@ -13,7 +13,7 @@ export async function accountRequest<T = void>(locale: string, path: string, met
     headers["Content-Type"] = "application/json";
   }
   const response = await fetch(`${base}${path}`, { method, headers, credentials: "include", cache: "no-store", body: body === undefined ? undefined : JSON.stringify(body) });
-  if (!response.ok) throw new ApiError(response.status, undefined);
+  if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => undefined));
   if (response.status === 204 || response.headers.get("content-length") === "0") return undefined as T;
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;

@@ -77,6 +77,8 @@ struct InvitationStore: Sendable {
             _ = try await sql.raw("SELECT user_id FROM memberships WHERE organization_id = \(bind: candidate.$organization.id) AND role = 'owner' ORDER BY user_id FOR UPDATE").all()
             guard let row = try await OrganizationInvitation.find(candidate.id, on: tx), row.acceptedAt == nil, row.revokedAt == nil,
                   row.expiresAt > now, row.email == user.email, row.role != .owner else { throw Abort(.notFound) }
+            guard try await AccountEmailVerification.query(on: tx).filter(\.$user.$id == userID)
+                .filter(\.$email == user.email).first() != nil else { throw RegistryAbort(.forbidden(detail: "이메일 인증이 필요합니다")) }
             guard try await Membership.query(on: tx).filter(\.$organization.$id == row.$organization.id).filter(\.$user.$id == userID).first() == nil else { throw Abort(.conflict) }
             try await Membership(userID: userID, organizationID: row.$organization.id, role: row.role).create(on: tx)
             row.acceptedAt = now

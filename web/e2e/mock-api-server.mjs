@@ -58,6 +58,7 @@ function readJsonBody(req) {
 
 const accountStates = new Map();
 const acceptedInvitations = new Set();
+const pendingLogins = new Map();
 
 const server = createServer(async (req, res) => {
   const { method, url } = req;
@@ -86,11 +87,24 @@ const server = createServer(async (req, res) => {
 
   // Per-session fixtures keep account/team tests independent when Playwright runs in parallel.
   const fixtureID = (req.headers.cookie ?? "").match(/swr_session=(e2e-account-team-[a-zA-Z0-9-]+)/)?.[1];
-  const state = fixtureID ? accountStates.get(fixtureID) ?? { invitations: [], totpEnabled: false, passkeys: [] } : null;
+  const state = fixtureID ? accountStates.get(fixtureID) ?? { invitations: [], totpEnabled: false, passkeys: [], emailVerified: !fixtureID.includes("unverified") } : null;
   if (fixtureID && state) accountStates.set(fixtureID, state);
+  if (url === "/api/auth/email-verification/confirm" && method === "POST" && state) {
+    const body = await readJsonBody(req);
+    if (body.token !== "fixture-verification") { sendJson(res, 400, { status: 400 }); return; }
+    state.emailVerified = true; res.writeHead(204); res.end(); return;
+  }
   if (url === "/api/auth/login/totp" && method === "POST") {
     const body = await readJsonBody(req);
-    if (!(req.headers.cookie ?? "").includes("swr_2fa=fixture-pending") || (body.code !== "123456" && body.recoveryCode !== "fixture-recovery")) { sendJson(res, 401, { status: 401 }); return; }
+    const pendingToken = (req.headers.cookie ?? "").match(/swr_2fa=([a-zA-Z0-9-]+)/)?.[1];
+    const pending = pendingLogins.get(pendingToken);
+    if (!pending || pending.expiresAt <= Date.now() || pending.lockedUntil > Date.now()) { sendJson(res, 401, { status: 401 }); return; }
+    if (body.code !== "123456" && body.recoveryCode !== "fixture-recovery") {
+      pending.failedAttempts++;
+      if (pending.failedAttempts >= 5) pending.lockedUntil = Date.now() + 15 * 60 * 1000;
+      sendJson(res, 401, { status: 401 }); return;
+    }
+    pendingLogins.delete(pendingToken);
     sendJson(res, 200, ME, { "Set-Cookie": [`swr_session=e2e-account-team-totp-login; Path=/; HttpOnly; SameSite=Lax`, "swr_2fa=; Path=/; HttpOnly; Max-Age=0"] }); return;
   }
   if (url === "/api/auth/passkey/options" && method === "POST") {
@@ -102,6 +116,7 @@ const server = createServer(async (req, res) => {
     const body = await readJsonBody(req);
     const acceptanceKey = fixtureID ?? "default-fixture";
     if (body.token !== "fixture-invitation" || acceptedInvitations.has(acceptanceKey)) { sendJson(res, 404, { status: 404 }); return; }
+    if (state && !state.emailVerified) { sendJson(res, 403, { status: 403, detail: "이메일 인증이 필요합니다" }); return; }
     acceptedInvitations.add(acceptanceKey);
     res.writeHead(204); res.end(); return;
   }
@@ -130,6 +145,9 @@ const server = createServer(async (req, res) => {
     if (!state) { sendJson(res, 401, { status: 401 }); return; }
     if (url === "/api/account" && method === "GET") { sendJson(res, 200, { ...state, hasPassword: true }); return; }
     const body = method === "GET" ? {} : await readJsonBody(req);
+    if (["/api/account/totp/setup", "/api/account/totp/confirm", "/api/account/passkeys/options", "/api/account/passkeys"].includes(url) && method === "POST" && body.currentPassword !== "current-password-fixture") {
+      sendJson(res, 401, { status: 401 }); return;
+    }
     if (url === "/api/account/totp/setup") { sendJson(res, 200, { otpauthURI: "otpauth://totp/Swift%20Registry:dev@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Swift%20Registry" }); return; }
     if (url === "/api/account/totp/confirm") {
       if (body.code !== "123456") { sendJson(res, 401, { status: 401 }); return; }
@@ -173,7 +191,13 @@ const server = createServer(async (req, res) => {
     // 실패 케이스 e2e 검증용 — 이 이메일만 401(그 외는 전부 성공, credential 검증 없음).
     const body = await readJsonBody(req).catch(() => ({}));
     if (body.email === "totp@example.com") {
-      sendJson(res, 202, { requiresTOTP: true }, { "Set-Cookie": "swr_2fa=fixture-pending; Path=/; HttpOnly; SameSite=Lax" }); return;
+      const previousToken = (req.headers.cookie ?? "").match(/swr_2fa=([a-zA-Z0-9-]+)/)?.[1];
+      const pending = pendingLogins.get(previousToken) ?? { failedAttempts: 0, lockedUntil: 0 };
+      if (pending.lockedUntil && pending.lockedUntil <= Date.now()) { pending.failedAttempts = 0; pending.lockedUntil = 0; }
+      pending.expiresAt = Date.now() + 300000;
+      const token = randomUUID();
+      pendingLogins.delete(previousToken); pendingLogins.set(token, pending);
+      sendJson(res, 202, { requiresTOTP: true }, { "Set-Cookie": `swr_2fa=${token}; Path=/; HttpOnly; SameSite=Lax` }); return;
     }
     if (body.email === "wrong@example.com") {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });

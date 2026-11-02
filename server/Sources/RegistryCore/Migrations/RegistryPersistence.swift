@@ -48,6 +48,7 @@ public enum RegistryPersistence {
             CreateUsageRollup(),
             CreateBillingWebhookEvent(),
             CreateAccountTeamSecurity(),
+            AddTOTPLockout(),
         ]
     }
 }

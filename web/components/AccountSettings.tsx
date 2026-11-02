@@ -15,6 +15,7 @@ export function AccountSettings({ locale, user, initial, labels: t }: { locale: 
   const [status, setStatus] = useState(initial);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [failed, setFailed] = useState(false);
   const [uri, setURI] = useState(""), [codes, setCodes] = useState<string[]>([]);
+  const [totpPassword, setTOTPPassword] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   async function run(action: () => Promise<void>) {
@@ -45,9 +46,10 @@ export function AccountSettings({ locale, user, initial, labels: t }: { locale: 
       </form>
       <section className={panelClass} aria-label={t.totp}>
         <h2 className="font-semibold text-ink">{t.totp}</h2><p className="mt-2 text-sm text-ink-3">{status.totpEnabled ? t.enabled : t.disabled}</p>
-        {!status.totpEnabled && !uri && <Button disabled={busy} className="mt-4" onClick={() => run(async () => { const result = await accountRequest<{ otpauthURI: string }>(locale, "/api/account/totp/setup", "POST", {}); setURI(result.otpauthURI); })}>{t.setup}</Button>}
+        {!status.totpEnabled && <label className="mt-4 block text-xs text-ink-2">{t.currentPassword}<input aria-label={`${t.totp}: ${t.currentPassword}`} type="password" autoComplete="current-password" value={totpPassword} onChange={event => setTOTPPassword(event.target.value)} required className={inputClass} /></label>}
+        {!status.totpEnabled && !uri && <Button disabled={busy} className="mt-4" onClick={() => run(async () => { const result = await accountRequest<{ otpauthURI: string }>(locale, "/api/account/totp/setup", "POST", { currentPassword: totpPassword }); setURI(result.otpauthURI); })}>{t.setup}</Button>}
         {uri && <div className="mt-4"><p className="text-sm text-ink-2">{t.setupHelp}</p><a href={uri} className="mt-3 block break-all font-mono text-xs text-accent-ink">{uri}</a>
-          <form onSubmit={event => submit(event, async data => { const result = await accountRequest<{ recoveryCodes: string[] }>(locale, "/api/account/totp/confirm", "POST", { code: data.get("code") }); setCodes(result.recoveryCodes); setURI(""); setStatus(previous => ({ ...previous, totpEnabled: true })); setSignedOut(true); })} className="mt-4">
+          <form onSubmit={event => submit(event, async data => { const result = await accountRequest<{ recoveryCodes: string[] }>(locale, "/api/account/totp/confirm", "POST", { code: data.get("code"), currentPassword: totpPassword }); setTOTPPassword(""); setCodes(result.recoveryCodes); setURI(""); setStatus(previous => ({ ...previous, totpEnabled: true })); setSignedOut(true); })} className="mt-4">
             <label className="text-xs text-ink-2">{t.code}<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required className={inputClass} /></label><Button type="submit" disabled={busy} className="mt-4">{t.confirm}</Button>
           </form>
         </div>}
@@ -61,7 +63,8 @@ export function AccountSettings({ locale, user, initial, labels: t }: { locale: 
         <h2 className="font-semibold text-ink">{t.passkeys}</h2>
         <ul className="mt-3 divide-y divide-line">{status.passkeys.map(key => <li className="flex items-center justify-between gap-3 py-3 text-sm" key={key.id}><span className="min-w-0 break-words text-ink-2">{key.name}</span><button disabled={busy} onClick={() => run(async () => { await accountRequest(locale, `/api/account/passkeys/${key.id}`, "DELETE"); await refreshStatus(); })} className="text-accent-ink">{t.remove}</button></li>)}</ul>
         {status.passkeys.length === 0 && <p className="text-sm text-ink-3">{t.noPasskeys}</p>}
-        <form className="mt-4" onSubmit={event => submit(event, async data => { await registerPasskey(locale, String(data.get("name"))); await refreshStatus(); setMessage(t.saved); })}>
+        <form className="mt-4" onSubmit={event => submit(event, async data => { await registerPasskey(locale, String(data.get("name")), String(data.get("currentPassword"))); await refreshStatus(); setMessage(t.saved); })}>
+          <label className="block text-xs text-ink-2">{t.currentPassword}<input name="currentPassword" type="password" autoComplete="current-password" required className={inputClass} /></label>
           <label className="text-xs text-ink-2">{t.passkeyName}<input name="name" required maxLength={100} className={inputClass} /></label><Button type="submit" disabled={busy} className="mt-4">{t.addPasskey}</Button>
         </form>
       </section>

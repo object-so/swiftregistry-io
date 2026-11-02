@@ -20,3 +20,4 @@
 
 - 2026-11-03 문서 작성. 구현 전.
 - 2026-11-03 s5a(Codex 위임, Claude 검토): `AccountTeamSecurityDBTests`, `TOTPTests`(RFC 6238 벡터), rate limit 공유 예산 테스트, web `account-team.spec.ts` 7건. Linux swift:6.1 전체: XCTest 754(skip 13: MinIO·Mailpit·실 SwiftPM 환경), Swift Testing 534, 실패 0. 마이그레이션 순서 테스트 갱신. 모바일 초대 폼 폭 수정 후 스크린샷 확인. 인계 메모 `docs/s5-dashboard/s5a-implementation.md`.
+- 2026-11-03 보안 리뷰 반영(Codex 위임, Claude 검토): TOTP 사용자 단위 잠금, 등록 재인증, 초대 이메일 인증 필수. Linux XCTest 757(skip 13), Swift Testing 534, web unit 536, e2e 66 모두 실패 0.

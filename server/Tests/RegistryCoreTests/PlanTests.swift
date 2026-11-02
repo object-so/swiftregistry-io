@@ -39,9 +39,8 @@ final class PlanTests: XCTestCase {
     func testEntitlementEndsWithThePaidPeriodOrCancellation() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         func sub(_ status: SubscriptionStatus, endsIn seconds: TimeInterval) -> OrganizationSubscription {
-            let s = OrganizationSubscription(organizationID: UUID(), tier: .pro, status: status, customerKey: String(repeating: "k", count: 32),
+            return OrganizationSubscription(organizationID: UUID(), tier: .pro, status: status, customerKey: String(repeating: "k", count: 32),
                                              currentPeriodStart: now.addingTimeInterval(-86_400), currentPeriodEnd: now.addingTimeInterval(seconds))
-            return s
         }
         XCTAssertEqual(sub(.active, endsIn: 60).effectiveTier(now: now), .pro)
         XCTAssertEqual(sub(.pastDue, endsIn: 60).effectiveTier(now: now), .pro)
