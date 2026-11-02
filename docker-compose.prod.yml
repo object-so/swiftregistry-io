@@ -73,7 +73,7 @@ services:
     # 깨졌다. 인덱스 다이제스트는 `docker buildx imagetools inspect <tag>` 의 최상위 `Digest:`
     # 를 쓴다.
     # (`deploy-prod.sh pull` 은 여기 적힌 다이제스트를 그대로 받는다. 자동 상향은 일어나지 않는다.)
-    image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    image: caddy:2-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
     # MinIO와 같은 UID로 실행한다. 80/443은 이 컨테이너의 네트워크 네임스페이스 sysctl로 연다.
     # 🔴 NET_BIND_SERVICE를 빼면 바이너리의 파일 capability가 bounding set을 넘어 exec가 EPERM으로 실패한다(실측).
     user: "10001:10001"
@@ -159,7 +159,7 @@ services:
   # 새 볼륨은 이미지의 root 소유 /data·/config 디렉터리를 복사해 시작하므로(sachiel 실측) non-root caddy가 쓸 수 없다.
   # 파일이 하나도 없을 때만 소유권을 준비한다. 파일이 있는 root 볼륨은 스냅샷을 거치는 전환 절차의 몫이다.
   caddy-volume-init:
-    image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    image: caddy:2-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
     user: "0:0"
     network_mode: none
     read_only: true
@@ -181,7 +181,7 @@ services:
 
   # ── 데이터 계층 (외부 노출 없음) ─────────────────────────────────────────────
   postgres:
-    image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+    image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
     environment:
       POSTGRES_USER: "${POSTGRES_USER:?}"
       # 공식 이미지의 `*_FILE` 규약 — 비밀번호를 environment 에 싣지 않는다(#320).
@@ -203,7 +203,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
     command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
     volumes:
       - redisdata:/data
@@ -582,7 +582,7 @@ services:
   secrets-init:
     profiles: ["tools"]
     # 이미 쓰고 있는 이미지를 재사용한다(sh·printf·chmod·mv 만 필요하다).
-    image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+    image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
     user: "0:0"
     network_mode: none
     environment:
