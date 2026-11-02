@@ -196,6 +196,33 @@ final class SourceArchiveRouteTests: XCTestCase {
         }
     }
 
+    // MARK: - 보안: 경로 탈출
+
+    /// 저장소에 닿으면 실패하는 스텁. 탈출 입력이 요청→저장소 경계 전에 막히는지 본다.
+    struct UnreachableArtifactStore: ArtifactStore {
+        func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
+            XCTFail("storage reached with key \(storageKey)")
+            throw ArtifactStoreError.objectNotFound
+        }
+        func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {}
+    }
+
+    func testPathTraversalNeverReachesStorage() async throws {
+        let paths = [
+            "demo/example/..%2F..%2F1.0.0.zip", "demo/example/%2e%2e%2f1.0.0.zip",
+            "demo/..%2Fexample/1.0.0.zip", "..%2Fdemo/example/1.0.0.zip",
+            "demo/example/1.0.0%2F..%2F..%2Fsecret.zip", "demo/example/1.0.0%00.zip",
+            "demo/example%5C..%5C/1.0.0.zip",
+        ]
+        try await withArchive(store: UnreachableArtifactStore()) { app in
+            for path in paths {
+                try await app.test(.GET, path) { res async in
+                    XCTAssertTrue((400..<500).contains(res.status.code), "\(path) → \(res.status)")
+                }
+            }
+        }
+    }
+
     // MARK: - 보안: storageKey 비유출
 
     func testStorageKeyNeverLeaks() async throws {
