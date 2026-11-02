@@ -24,7 +24,7 @@ test.describe("인증 세션", () => {
     await page.goto("/ko/login");
     await page.getByLabel("이메일").fill("wrong@example.com");
     await page.getByLabel("비밀번호").fill("wrong-password");
-    await page.getByRole("button", { name: "로그인" }).click();
+    await page.getByRole("button", { name: "로그인", exact: true }).click();
     // getByRole("alert") 단독으로는 Next.js의 route announcer(`#__next-route-announcer__`,
     // 마찬가지로 role=alert)와 매치가 겹쳐 strict mode violation이 날 수 있다(flaky) — 폼 안의
     // alert로 좁힌다.
@@ -41,7 +41,7 @@ test.describe("인증 세션", () => {
     await page.goto("/ko/login");
     await page.getByLabel("이메일").fill("dev@example.com");
     await page.getByLabel("비밀번호").fill("hunter2-secret");
-    await page.getByRole("button", { name: "로그인" }).click();
+    await page.getByRole("button", { name: "로그인", exact: true }).click();
     await expect(page).toHaveURL(/\/ko\/dashboard$/);
 
     // finally 블록은 로그아웃 응답 상태와 무관하게 항상 /login으로 보내므로, URL 확인만으로는

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { registryFixture } from "./registry-fixture.mjs";
 
@@ -32,7 +33,7 @@ function hasSessionCookie(req) {
   return cookieHeader
     .split(";")
     .map((part) => part.trim())
-    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}` || part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`);
+    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}` || part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing` || /^swr_session=e2e-account-team-[a-zA-Z0-9-]+$/.test(part));
 }
 
 function sendJson(res, status, body, headers = {}) {
@@ -54,6 +55,9 @@ function readJsonBody(req) {
     req.on("error", reject);
   });
 }
+
+const accountStates = new Map();
+const acceptedInvitations = new Set();
 
 const server = createServer(async (req, res) => {
   const { method, url } = req;
@@ -78,6 +82,67 @@ const server = createServer(async (req, res) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) {
     sendJson(res, 403, { title: "Forbidden", status: 403 });
     return;
+  }
+
+  // Per-session fixtures keep account/team tests independent when Playwright runs in parallel.
+  const fixtureID = (req.headers.cookie ?? "").match(/swr_session=(e2e-account-team-[a-zA-Z0-9-]+)/)?.[1];
+  const state = fixtureID ? accountStates.get(fixtureID) ?? { invitations: [], totpEnabled: false, passkeys: [] } : null;
+  if (fixtureID && state) accountStates.set(fixtureID, state);
+  if (url === "/api/auth/login/totp" && method === "POST") {
+    const body = await readJsonBody(req);
+    if (!(req.headers.cookie ?? "").includes("swr_2fa=fixture-pending") || (body.code !== "123456" && body.recoveryCode !== "fixture-recovery")) { sendJson(res, 401, { status: 401 }); return; }
+    sendJson(res, 200, ME, { "Set-Cookie": [`swr_session=e2e-account-team-totp-login; Path=/; HttpOnly; SameSite=Lax`, "swr_2fa=; Path=/; HttpOnly; Max-Age=0"] }); return;
+  }
+  if (url === "/api/auth/passkey/options" && method === "POST") {
+    sendJson(res, 200, { challenge: "Y2hhbGxlbmdl", rpId: "127.0.0.1", timeout: 300000, userVerification: "required" }); return;
+  }
+  if (url === "/api/auth/passkey" && method === "POST") { sendJson(res, 401, { status: 401 }); return; }
+  if (url === "/api/invitations/accept" && method === "POST") {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const body = await readJsonBody(req);
+    const acceptanceKey = fixtureID ?? "default-fixture";
+    if (body.token !== "fixture-invitation" || acceptedInvitations.has(acceptanceKey)) { sendJson(res, 404, { status: 404 }); return; }
+    acceptedInvitations.add(acceptanceKey);
+    res.writeHead(204); res.end(); return;
+  }
+  const invitations = url.match(/^\/api\/orgs\/[^/]+\/invitations(?:\/([^/]+))?$/);
+  if (invitations) {
+    if (!state) { sendJson(res, 401, { status: 401 }); return; }
+    if (method === "GET") { sendJson(res, 200, state.invitations); return; }
+    if (method === "POST") {
+      const body = await readJsonBody(req);
+      if (!["member", "admin"].includes(body.role)) { sendJson(res, 422, { status: 422 }); return; }
+      const invitation = { id: randomUUID(), email: body.email, role: body.role, expiresAt: "2026-11-10T00:00:00Z" };
+      state.invitations = [...state.invitations.filter(item => item.email !== body.email), invitation];
+      sendJson(res, 201, { invitation, delivered: true }); return;
+    }
+    if (method === "DELETE") { state.invitations = state.invitations.filter(item => item.id !== invitations[1]); res.writeHead(204); res.end(); return; }
+  }
+  if (/^\/api\/orgs\/[^/]+\/members$/.test(url) && method === "GET") {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    sendJson(res, 200, [{ userID: ME.user.id, name: ME.user.name, email: ME.user.email, role: "owner" }]); return;
+  }
+  if (/^\/api\/orgs\/[^/]+$/.test(url) && ["PATCH", "DELETE"].includes(method)) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    await readJsonBody(req); res.writeHead(204); res.end(); return;
+  }
+  if (url.startsWith("/api/account")) {
+    if (!state) { sendJson(res, 401, { status: 401 }); return; }
+    if (url === "/api/account" && method === "GET") { sendJson(res, 200, { ...state, hasPassword: true }); return; }
+    const body = method === "GET" ? {} : await readJsonBody(req);
+    if (url === "/api/account/totp/setup") { sendJson(res, 200, { otpauthURI: "otpauth://totp/Swift%20Registry:dev@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Swift%20Registry" }); return; }
+    if (url === "/api/account/totp/confirm") {
+      if (body.code !== "123456") { sendJson(res, 401, { status: 401 }); return; }
+      state.totpEnabled = true;
+      sendJson(res, 200, { recoveryCodes: Array.from({ length: 10 }, (_, i) => `fixture-recovery-${i}`) }, { "Set-Cookie": "swr_session=; Path=/; HttpOnly; Max-Age=0" }); return;
+    }
+    if (url === "/api/account/totp" && method === "DELETE") { state.totpEnabled = false; }
+    if (url === "/api/account/passkeys/options") {
+      sendJson(res, 200, { challenge: "Y2hhbGxlbmdl", rp: { id: "127.0.0.1", name: "Swift Registry" }, user: { id: "dXNlcg", name: ME.user.email, displayName: ME.user.name }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "required", userVerification: "required" } }); return;
+    }
+    if (url === "/api/account/passkeys" && method === "POST") { state.passkeys.push({ id: randomUUID(), name: body.name, createdAt: "2026-11-03T00:00:00Z", lastUsedAt: null }); res.writeHead(201); res.end(); return; }
+    if (url.startsWith("/api/account/passkeys/") && method === "DELETE") { state.passkeys = state.passkeys.filter(item => item.id !== url.split("/").at(-1)); }
+    res.writeHead(204); res.end(); return;
   }
 
   const billingMatch = url.match(/^\/api\/orgs\/00000000-0000-0000-0000-0000000000a1\/billing(?:\/(customer-key|authorize|cancel))?$/);
@@ -107,6 +172,9 @@ const server = createServer(async (req, res) => {
   if (method === "POST" && url === "/api/auth/login") {
     // 실패 케이스 e2e 검증용 — 이 이메일만 401(그 외는 전부 성공, credential 검증 없음).
     const body = await readJsonBody(req).catch(() => ({}));
+    if (body.email === "totp@example.com") {
+      sendJson(res, 202, { requiresTOTP: true }, { "Set-Cookie": "swr_2fa=fixture-pending; Path=/; HttpOnly; SameSite=Lax" }); return;
+    }
     if (body.email === "wrong@example.com") {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
       return;
@@ -137,7 +205,7 @@ const server = createServer(async (req, res) => {
   if (method === "GET" && url === "/api/orgs") {
     // 서명 테스트용 세션만 고정 조직을 반환한다. 다른 테스트는 빈 목록을 유지한다.
     if (hasSessionCookie(req)) {
-      sendJson(res, 200, (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`)
+      sendJson(res, 200, (fixtureID || (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`))
         ? [{ id: ME.memberships[0].organizationID, name: "Acme", slug: "acme", role: "owner" }] : []);
     } else {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });

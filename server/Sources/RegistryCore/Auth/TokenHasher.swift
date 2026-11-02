@@ -35,6 +35,24 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
         SHA256.hash(data: Data((plaintext + pepper).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Domain-separated HKDF key; pepper stays private to this type.
+    public func sealTOTP(_ secret: Data, userID: UUID) throws -> Data {
+        let box = try AES.GCM.seal(secret, using: totpKey(), authenticating: Data(userID.uuidString.utf8))
+        guard let combined = box.combined else { throw TokenHasherError.missingPepper }
+        return combined
+    }
+
+    public func openTOTP(_ encrypted: Data, userID: UUID) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: totpKey(),
+                         authenticating: Data(userID.uuidString.utf8))
+    }
+
+    private func totpKey() -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(pepper.utf8)),
+                              salt: Data("swiftregistry.totp.v1".utf8),
+                              info: Data("AES-256-GCM".utf8), outputByteCount: 32)
+    }
+
     /// Domain-separated, session-bound signed double-submit token.
     public func csrfToken(sessionToken: String, nonce: String) -> String {
         let message = "swiftregistry.csrf.v1:\(sessionToken.utf8.count):\(sessionToken):\(nonce)"

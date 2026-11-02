@@ -4,7 +4,8 @@ import { AuthForm } from "./AuthForm";
 
 // dashboard.test.tsx와 동일 패턴 — openapi-fetch가 전역 fetch 참조를 내부 캡처하므로
 // vi.stubGlobal("fetch", ...)는 안 먹는다. 클라이언트 팩토리 자체를 모킹한다.
-const { postCalls } = vi.hoisted(() => ({ postCalls: vi.fn() }));
+const { postCalls, accountCalls } = vi.hoisted(() => ({ postCalls: vi.fn(), accountCalls: vi.fn() }));
+vi.mock("@/lib/api/account", () => ({ accountRequest: accountCalls }));
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client");
   return {
@@ -167,5 +168,25 @@ describe("AuthForm — signup", () => {
     fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "correct-horse-battery-1" } });
     fireEvent.click(screen.getByRole("button", { name: "가입하기" }));
     await waitFor(() => expect(screen.getByText(signupLabels.serverError)).toBeInTheDocument());
+  });
+});
+
+
+describe("AuthForm — TOTP", () => {
+  it("does not navigate until the second factor succeeds", async () => {
+    push.mockReset(); refresh.mockReset();
+    postCalls.mockResolvedValue({ data: { requiresTOTP: true }, response: new Response(null, { status: 202 }) });
+    accountCalls.mockResolvedValue({});
+    render(<AuthForm locale="ko" mode="login" labels={{ ...loginLabels, totpCode: "인증 코드", recoveryCode: "복구 코드" }} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "a@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "current-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    await waitFor(() => expect(screen.getByLabelText("인증 코드")).toBeInTheDocument());
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("비밀번호")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("인증 코드"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    await waitFor(() => expect(accountCalls).toHaveBeenCalledWith("ko", "/api/auth/login/totp", "POST", { code: "123456" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/ko/dashboard"));
   });
 });

@@ -25,6 +25,9 @@ export default async function LoginPage({
       mode="login"
       labels={{
         title: t.auth.loginTitle,
+        totpCode: t.auth.totpCode,
+        recoveryCode: t.auth.recoveryCode,
+        passkey: t.auth.passkey,
         email: t.auth.email,
         password: t.auth.password,
         submit: t.auth.login,

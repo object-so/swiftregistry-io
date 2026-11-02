@@ -1,0 +1,65 @@
+import FluentKit
+import SQLKit
+
+/// Append-only s5a migration. Authentication records cascade only with their owning user.
+public struct CreateAccountTeamSecurity: AsyncMigration {
+    public init() {}
+    public func prepare(on database: any Database) async throws {
+        try await database.schema("organization_invitations").id()
+            .field("organization_id", .uuid, .required, .references(Organization.schema, "id", onDelete: .cascade))
+            .field("email", .string, .required)
+            .field("role", .string, .required)
+            .field("token_hash", .string, .required)
+            .field("invited_by", .uuid, .references(User.schema, "id", onDelete: .setNull))
+            .field("expires_at", .datetime, .required)
+            .field("accepted_at", .datetime)
+            .field("revoked_at", .datetime)
+            .unique(on: "token_hash")
+            .create()
+        try await database.schema("user_totp").id()
+            .field("user_id", .uuid, .required, .references(User.schema, "id", onDelete: .cascade))
+            .field("encrypted_secret", .data, .required)
+            .field("confirmed_at", .datetime)
+            .field("last_used_step", .int64)
+            .unique(on: "user_id")
+            .create()
+        try await database.schema("user_recovery_codes").id()
+            .field("user_id", .uuid, .required, .references(User.schema, "id", onDelete: .cascade))
+            .field("code_hash", .string, .required)
+            .field("used_at", .datetime)
+            .unique(on: "code_hash")
+            .create()
+        try await database.schema("user_passkeys").id()
+            .field("user_id", .uuid, .required, .references(User.schema, "id", onDelete: .cascade))
+            .field("credential_id", .string, .required)
+            .field("public_key", .data, .required)
+            .field("sign_count", .int64, .required)
+            .field("name", .string, .required)
+            .field("created_at", .datetime, .required)
+            .field("last_used_at", .datetime)
+            .unique(on: "credential_id")
+            .create()
+        try await database.schema("authentication_challenges").id()
+            .field("user_id", .uuid, .references(User.schema, "id", onDelete: .cascade))
+            .field("token_hash", .string, .required)
+            .field("binding_hash", .string, .required)
+            .field("purpose", .string, .required)
+            .field("password_hash", .string)
+            .field("expires_at", .datetime, .required)
+            .field("attempts", .int, .required)
+            .unique(on: "token_hash")
+            .create()
+        guard let sql = database as? any SQLDatabase else { return }
+        try await sql.raw("ALTER TABLE organization_invitations ADD CONSTRAINT invitation_role CHECK (role IN ('member', 'admin'))").run()
+        try await sql.raw("CREATE UNIQUE INDEX invitation_open_email ON organization_invitations (organization_id, email) WHERE accepted_at IS NULL AND revoked_at IS NULL").run()
+        try await sql.raw("ALTER TABLE authentication_challenges ADD CONSTRAINT challenge_attempts CHECK (attempts BETWEEN 0 AND 5)").run()
+        try await sql.raw("CREATE INDEX authentication_challenge_expiry ON authentication_challenges (expires_at)").run()
+    }
+    public func revert(on database: any Database) async throws {
+        try await database.schema("authentication_challenges").delete()
+        try await database.schema("user_passkeys").delete()
+        try await database.schema("user_recovery_codes").delete()
+        try await database.schema("user_totp").delete()
+        try await database.schema("organization_invitations").delete()
+    }
+}

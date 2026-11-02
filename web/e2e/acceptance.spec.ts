@@ -19,7 +19,7 @@ test("수용 플로우: 가입→로그인→조직 생성→릴리스→설정 
     await page.goto("/ko/login");
     await page.getByLabel("이메일").fill("dev@example.com");
     await page.getByLabel("비밀번호").fill("hunter2-secret");
-    await page.getByRole("button", { name: "로그인" }).click();
+    await page.getByRole("button", { name: "로그인", exact: true }).click();
     await expect(page).toHaveURL(/\/ko\/dashboard$/);
     await expect(
       page.getByRole("heading", { name: "안녕하세요, Alex님" }),

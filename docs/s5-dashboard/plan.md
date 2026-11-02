@@ -1,11 +1,11 @@
 # 대시보드 잔여 화면: plan
 
-**다음 한 단계:** s5a 초대 API 설계를 `AccountActionToken` 패턴 기준으로 작성한다.
+**다음 한 단계:** s5b pkgManage와 visibility PATCH, CA 발급과 certDetail.
 
 ## 체크리스트
 
-- [ ] s5a 초대(`OrgController`, `FluentOrgStore.authorizeOwnerLocked` 재사용)
-- [ ] s5a account와 settings, TOTP, 패스키
+- [x] s5a 초대(`OrgController`, `FluentOrgStore.authorizeOwnerLocked` 재사용)
+- [x] s5a account와 settings, TOTP, 패스키
 - [ ] s5b pkgManage와 visibility PATCH
 - [ ] s5b CA 발급과 certDetail
 - [ ] s5c analytics, security, OSV 스캔 job
@@ -19,3 +19,4 @@
 ## 진행 기록
 
 - 2026-11-03 문서 작성. 구현 전.
+- 2026-11-03 s5a(Codex 위임, Claude 검토): `AccountTeamSecurityDBTests`, `TOTPTests`(RFC 6238 벡터), rate limit 공유 예산 테스트, web `account-team.spec.ts` 7건. Linux swift:6.1 전체: XCTest 754(skip 13: MinIO·Mailpit·실 SwiftPM 환경), Swift Testing 534, 실패 0. 마이그레이션 순서 테스트 갱신. 모바일 초대 폼 폭 수정 후 스크린샷 확인. 인계 메모 `docs/s5-dashboard/s5a-implementation.md`.

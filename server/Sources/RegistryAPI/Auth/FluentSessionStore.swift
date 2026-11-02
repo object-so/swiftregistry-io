@@ -30,6 +30,8 @@ struct FluentSessionStore: SessionManaging {
             guard !expectedPasswordHash.isEmpty, row?.password_hash == expectedPasswordHash else {
                 throw SessionStoreError.credentialsChanged
             }
+            guard try await UserTOTP.query(on: tx).filter(\.$user.$id == record.userID)
+                .filter(\.$confirmedAt != nil).first() == nil else { throw SessionStoreError.secondFactorRequired }
             let store = FluentSessionStore(database: tx, clientIP: clientIP)
             _ = try await store.create(record)
             guard let actor = try await store.resolveActor(tokenHash: record.tokenHash, now: Date()) else {
