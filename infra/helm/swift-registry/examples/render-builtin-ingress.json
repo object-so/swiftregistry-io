@@ -1,0 +1,47 @@
+{
+  "fullnameOverride": "registry-fixture",
+  "registryHost": "registry.example.invalid",
+  "existingSecret": "fixture-credentials",
+  "images": {
+    "server": "registry.example.invalid/swiftregistry@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "workloads": {
+    "enabled": true
+  },
+  "migration": {
+    "enabled": true,
+    "runID": "fixture-1"
+  },
+  "objectStorage": {
+    "bootstrap": {
+      "enabled": true
+    }
+  },
+  "artifactHost": "artifacts.example.invalid",
+  "ingress": {
+    "enabled": true,
+    "className": "fixture-ingress",
+    "tlsSecretName": "fixture-registry-tls",
+    "artifactTLSSecretName": "fixture-artifact-tls"
+  },
+  "networkPolicy": {
+    "enabled": true,
+    "ingressNamespaceLabels": {
+      "kubernetes.io/metadata.name": "fixture-ingress"
+    },
+    "ingressPodLabels": {
+      "app": "fixture-ingress"
+    },
+    "downloadEgressCIDRs": [
+      "198.51.100.0/24"
+    ]
+  },
+  "gateway": {
+    "trustedProxyCIDRs": [
+      "192.0.2.0/24"
+    ]
+  },
+  "api": {
+    "trustForwardedFor": true
+  }
+}

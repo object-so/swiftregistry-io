@@ -1,0 +1,49 @@
+{{- if .Values.workloads.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-worker
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "swift-registry.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: worker
+          image: {{ include "swift-registry.serverImage" . | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/app/RegistryWorker]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: SWIFTREGISTRY_ENV, value: production}
+            - {name: DATABASE_URL_FILE, value: /run/secrets/database_url}
+            {{- include "swift-registry.redisEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - {name: credentials, mountPath: /run/secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: credentials
+          secret:
+            secretName: {{ include "swift-registry.secretName" . | quote }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .Values.secretKeys.databaseURL | quote }}, path: database_url}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

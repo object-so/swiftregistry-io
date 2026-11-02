@@ -1,0 +1,69 @@
+{{- if and .Values.objectStorage.enabled .Values.objectStorage.bootstrap.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-minio-init-{{ include "swift-registry.runID" . }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+immutable: true
+data:
+  minio-init.sh: |
+    {{- .Files.Get "files/minio-init.sh" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-minio-init-{{ include "swift-registry.runID" . }}
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "swift-registry.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: minio-init
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: minio-init
+          image: {{ .Values.images.mc | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, /bootstrap/minio-init.sh]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: MC_CONFIG_DIR, value: /tmp/mc}
+            - {name: MINIO_ENDPOINT, value: {{ include "swift-registry.s3Endpoint" . | quote }}}
+            - {name: S3_BUCKET_ARTIFACTS, value: {{ .Values.objectStorage.bucket | quote }}}
+            - {name: S3_BUCKET_STATIC, value: {{ .Values.objectStorage.staticBucket | quote }}}
+          resources:
+            {{- toYaml .Values.objectStorage.resources | nindent 12 }}
+          volumeMounts:
+            - {name: script, mountPath: /bootstrap, readOnly: true}
+            - {name: credentials, mountPath: /run/secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: script
+          configMap:
+            name: {{ include "swift-registry.fullname" . }}-minio-init-{{ include "swift-registry.runID" . }}
+        - name: credentials
+          secret:
+            secretName: {{ include "swift-registry.secretName" . | quote }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .Values.secretKeys.minioRootUser | quote }}, path: minio_root_user}
+              - {key: {{ .Values.secretKeys.minioRootPassword | quote }}, path: minio_root_password}
+              - {key: {{ .Values.secretKeys.s3AccessKeyID | quote }}, path: s3_access_key_id}
+              - {key: {{ .Values.secretKeys.s3SecretAccessKey | quote }}, path: s3_secret_access_key}
+        - name: tmp
+          emptyDir: {}
+{{- end }}
