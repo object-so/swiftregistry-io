@@ -54,8 +54,9 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 
 ## 2. 작업 선택과 보존
 
-- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 `docs/r1-develop-workflow`부터
-  `r7-reconciliation`까지의 순서(운영 → 보안 → 웹 → enterprise → 결제 → 최종 정합)다.
+- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 `docs/s0-signup-lockdown`부터
+  `s8-reconciliation`까지의 순서다(2026-11-03 결정, 의존성 표는 `docs/s8-reconciliation`과 각 intent.md).
+  r1~r7은 완료 또는 s 문서로 이관됐다. 코드 리뷰 게이트는 생략하고 6절 승급 조건은 그대로 지킨다.
 - 체크리스트가 GitHub보다 오래됐으면 실제 머지·수용 근거로 정정한다. 막힌 선행 작업은 해결을 시도하면서
   독립적인 다음 작업을 진행한다. 기준 삭제나 이연으로 완료를 만들지 않는다.
 - 먼저 `git status --short --branch`, `git branch -vv`, `git worktree list`, `git stash list`를 확인한다.

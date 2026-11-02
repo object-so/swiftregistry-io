@@ -19,6 +19,9 @@
 | 영업 문의 연락처 | #110 | contact sales |
 | 약관과 개인정보 문구, 시행일 | #454 | 법무 페이지 |
 
+
+2026-11-03 갱신: 위 입력은 AskUserQuestion으로 결정됐고 `docs/s0-signup-lockdown`~`s8-reconciliation`으로 이관했다. 남은 사용자 대기는 법무 공개 승인(s3), 빌링 계약과 운영 결제 활성화(s4)뿐이다.
+
 ## 완료 판정
 
 [spec](spec.md)의 검증을 실제로 실행하고, 실행 수와 실패 수, SHA를 이슈에 기록한다.
