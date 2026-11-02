@@ -430,6 +430,17 @@ class DeployTransactionTests(unittest.TestCase):
             self.assertFalse(any(tool == 'docker' and ('rm' in call or 'up' in call)
                                  for tool, call in state['calls']))
 
+    def test_low_disk_stops_before_stack_change(self):
+        with self.fixture() as fixture:
+            binary, state_file = fixture[3], fixture[6]
+            df = binary / 'df'
+            df.write_text('#!/bin/sh\necho header\necho "fs 1 1 10485759 99% /"\n')
+            df.chmod(0o755)
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('10GB', result.stderr)
+            self.assertFalse(json.loads(state_file.read_text()).get('up_commits'))
+
     def test_capture_lost_stdout_preserves_evidence_and_blocks_next_deploy(self):
         with self.fixture() as fixture:
             root, _, _, binary, _, secrets, state_file, *_ = fixture

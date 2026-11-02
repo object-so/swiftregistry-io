@@ -144,3 +144,7 @@ systemctl --user enable --now swiftregistry-ddns.timer
   값만 넘겨 돌기 때문에 영향이 없지만, 남겨 둔 값은 다른 유닛에 전해집니다.
 
 DDNS가 실패하는 동안에는 따로 알림이 오지 않습니다. 주소가 실제로 바뀐 뒤에 실패하면 서비스가 끊기는 것으로 드러납니다.
+
+## 디스크 기준
+
+배포 빌드 전에 루트 파일시스템 여유가 10GB 미만이면 `deploy-prod.sh`가 스택을 건드리지 않고 중단합니다. 2026-11-02의 빌드 한 번은 약 2GB를 더 썼고, 2026-10-31에는 빌드 뒤 여유가 4.2GB까지 줄었습니다. 회수 범위는 `docker builder prune`의 빌드 캐시까지입니다. 볼륨, 백업, 실행 중인 서비스의 이미지는 회수 대상이 아닙니다. 이 호스트는 다른 저장소의 CI와 Docker 데몬을 공유하므로 `docker image prune`이나 `docker system prune`을 쓰지 않습니다.
