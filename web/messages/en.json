@@ -349,7 +349,29 @@
     "title": "System Status",
     "monitoringPending": "Real-time monitoring is not yet connected. Status and uptime data will appear here once the monitoring backend ships.",
     "pastIncidents": "Past incidents",
-    "noIncidents": "No incidents reported."
+    "noIncidents": "No incidents reported.",
+    "incident": {
+      "started": "Started",
+      "resolved": "Resolved",
+      "timeline": "Timeline",
+      "rootCause": "Root cause",
+      "prevention": "Preventive actions",
+      "severities": {
+        "degraded": "Degraded performance",
+        "partial-outage": "Partial outage",
+        "major-outage": "Major outage"
+      },
+      "updates": {
+        "identified": "Identified",
+        "investigating": "Investigating",
+        "monitoring": "Monitoring"
+      },
+      "components": {
+        "package-downloads": "Package downloads",
+        "cdn": "CDN"
+      },
+      "rateLimited": "Too many requests. Please try again shortly."
+    }
   },
   "packages": {
     "title": "Packages",

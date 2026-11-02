@@ -349,7 +349,29 @@
     "title": "시스템 상태",
     "monitoringPending": "실시간 모니터링이 아직 연동되지 않았습니다. 모니터링 백엔드가 출시되면 상태·가동률 정보가 여기 표시됩니다.",
     "pastIncidents": "과거 인시던트",
-    "noIncidents": "보고된 인시던트가 없습니다."
+    "noIncidents": "보고된 인시던트가 없습니다.",
+    "incident": {
+      "started": "시작",
+      "resolved": "해결됨",
+      "timeline": "타임라인",
+      "rootCause": "근본 원인",
+      "prevention": "예방 조치",
+      "severities": {
+        "degraded": "성능 저하",
+        "partial-outage": "부분 장애",
+        "major-outage": "전체 장애"
+      },
+      "updates": {
+        "identified": "탐지됨",
+        "investigating": "조사 중",
+        "monitoring": "모니터링"
+      },
+      "components": {
+        "package-downloads": "패키지 다운로드",
+        "cdn": "CDN"
+      },
+      "rateLimited": "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
+    }
   },
   "packages": {
     "title": "패키지",
