@@ -45,7 +45,7 @@ enum RegistryResponseFactory {
     /// keyed container는 동적 키 순서를 보존하지 않으므로, 정렬된 (version, entry)에서 version 키 레벨을
     /// 수동 조립한다(각 entry는 JSONEncoder로 인코딩). version 키는 SemVer precedence 정규형이라
     /// `[0-9A-Za-z.-]`뿐이어서 JSON 이스케이프가 불필요하다.
-    static func releaseList(_ releases: [(version: String, entry: ReleaseListEntry)], status: HTTPResponseStatus = .ok) throws -> Response {
+    static func releaseList(_ releases: [(version: String, entry: ReleaseListEntry)], id: String, status: HTTPResponseStatus = .ok) throws -> Response {
         let enc = encoder()
         var json = Data(#"{"releases":{"#.utf8)
         for (index, pair) in releases.enumerated() {
@@ -53,7 +53,9 @@ enum RegistryResponseFactory {
             json.append(Data("\"\(pair.version)\":".utf8))     // "1.0.0":
             json.append(try enc.encode(pair.entry))
         }
-        json.append(Data(#"},"metadata":{}}"#.utf8))
+        json.append(Data(#"},"metadata":"#.utf8))
+        json.append(try enc.encode(["id": id]))
+        json.append(0x7D)
         return try response(body: json, status: status)
     }
 

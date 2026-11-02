@@ -430,14 +430,20 @@ components:
             properties:
               url: { type: string, format: uri }
               problem: { $ref: "#/components/schemas/InlineProblem" }
-        metadata: { type: object }
+        metadata:
+          type: object
+          properties:
+            id:
+              type: string
+              description: Canonical package identity returned by the registry, including when releases is empty.
+              example: demo.example
       example:
         releases:
           "1.1.0": { url: "https://registry.swiftregistry.io/mona/LinkedList/1.1.0" }
           "1.0.0":
             url: "https://registry.swiftregistry.io/mona/LinkedList/1.0.0"
             problem: { status: 410, title: "Gone", detail: "this release was removed from the registry" }
-        metadata: {}
+        metadata: { id: mona.linkedlist }
     ReleaseMetadata:
       type: object
       required: [id, version, resources, metadata]

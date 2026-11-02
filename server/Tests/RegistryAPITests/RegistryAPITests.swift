@@ -71,6 +71,29 @@ final class RegistryAPITests: XCTestCase {
         }
     }
 
+    func testListMetadataReturnsCanonicalIdentityIncludingEmptyAndAlias() async throws {
+        let empty = InMemoryPackageQuery(packages: [
+            .init(scope: "demo", name: "empty", canonicalURL: "https://example.test/empty", releases: [])
+        ])
+        try await withPackageController(query: empty) { app in
+            for path in ["demo/empty", "DeMo/EmPtY", "demo/empty.json"] {
+                try await app.test(.GET, path, headers: ["Accept": Self.registryAccept]) { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    let json = try self.decodeJSON(res.body)
+                    XCTAssertEqual((json["metadata"] as? [String: Any])?["id"] as? String, "demo.empty")
+                    XCTAssertEqual((json["releases"] as? [String: Any])?.count, 0)
+                }
+            }
+        }
+        try await withPackageController { app in
+            try await app.test(.GET, "DeMo/ExAmPlE", headers: ["Accept": Self.registryAccept]) { res async throws in
+                let json = try self.decodeJSON(res.body)
+                XCTAssertEqual((json["metadata"] as? [String: Any])?["id"] as? String, "demo.example")
+                XCTAssertEqual((json["releases"] as? [String: Any])?.count, 4)
+            }
+        }
+    }
+
     func testListReleasesLatestVersionLink() async throws {
         try await withPackageController { app in
             try await app.test(.GET, "demo/example", headers: ["Accept": Self.registryAccept]) { res async in
