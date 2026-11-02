@@ -1,0 +1,95 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "swift-registry.fullname" . }}
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if .Values.networkPolicy.denyExternalEgress }}
+    - Egress
+    {{- end }}
+  ingress:
+    # Includes gateway -> builtin MinIO and API -> backends without public readiness dependencies.
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "swift-registry.selectorLabels" . | nindent 14 }}
+  {{- if .Values.networkPolicy.denyExternalEgress }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "swift-registry.selectorLabels" . | nindent 14 }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- range .Values.networkPolicy.allowedEgressCIDRs }}
+    - to:
+        - ipBlock: {cidr: {{ . | quote }}}
+    {{- end }}
+  {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-gateway
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: gateway
+  policyTypes: [Ingress]
+  # The controller must overwrite forwarded headers and terminate TLS.
+  {{- if .Values.ingress.enabled }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressPodLabels | nindent 14 }}
+      ports: [{protocol: TCP, port: 8081}]
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- if and .Values.workloads.enabled .Values.networkPolicy.denyExternalEgress }}
+{{- if empty .Values.networkPolicy.downloadEgressCIDRs }}
+{{- fail "API signed-download readiness requires explicit public download endpoint egress CIDRs" }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-download-readiness
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range .Values.networkPolicy.downloadEgressCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{protocol: TCP, port: {{ include "swift-registry.downloadPort" . }}}]
+{{- end }}
+{{- end }}

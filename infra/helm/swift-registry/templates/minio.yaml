@@ -1,0 +1,84 @@
+{{- if .Values.objectStorage.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-minio
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "swift-registry.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: minio
+  ports: [{name: s3, port: 9000, targetPort: s3}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-minio
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "swift-registry.fullname" . }}-minio
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: minio
+  template:
+    metadata:
+      labels:
+        {{- include "swift-registry.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: minio
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: minio
+          image: {{ .Values.images.minio | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              MINIO_ROOT_USER="$(cat /run/secrets/minio_root_user)"
+              MINIO_ROOT_PASSWORD="$(cat /run/secrets/minio_root_password)"
+              [ -n "$MINIO_ROOT_USER" ] && [ -n "$MINIO_ROOT_PASSWORD" ] || exit 1
+              export MINIO_ROOT_USER MINIO_ROOT_PASSWORD
+              exec minio server /data --console-address :9001
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports: [{name: s3, containerPort: 9000}]
+          readinessProbe: {httpGet: {path: /minio/health/ready, port: s3}}
+          livenessProbe: {httpGet: {path: /minio/health/live, port: s3}}
+          startupProbe:
+            httpGet: {path: /minio/health/ready, port: s3}
+            periodSeconds: 5
+            failureThreshold: 30
+          resources:
+            {{- toYaml .Values.objectStorage.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: credentials, mountPath: /run/secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: credentials
+          secret:
+            secretName: {{ include "swift-registry.secretName" . | quote }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .Values.secretKeys.minioRootUser | quote }}, path: minio_root_user}
+              - {key: {{ .Values.secretKeys.minioRootPassword | quote }}, path: minio_root_password}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if .Values.objectStorage.storageClassName }}
+        storageClassName: {{ .Values.objectStorage.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests: {storage: {{ .Values.objectStorage.storage | quote }}}
+{{- end }}

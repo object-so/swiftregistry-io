@@ -1,0 +1,93 @@
+{
+  admin off
+  auto_https off
+  servers {
+    trusted_proxies static {$TRUSTED_PROXY_CIDRS}
+    trusted_proxies_strict
+    client_ip_headers X-Forwarded-For
+  }
+  log default {
+    output stdout
+    format filter {
+      wrap json
+      request>headers delete
+      request>uri delete
+      resp_headers delete
+      error delete
+      err_trace delete
+    }
+  }
+}
+:8081 {
+  log {
+    output stdout
+    format filter {
+      wrap json
+      request>headers delete
+      request>uri delete
+      resp_headers delete
+      error delete
+      err_trace delete
+    }
+  }
+  @health path /_gateway/ready
+  handle @health {
+    respond "ok" 200
+  }
+  @artifact {
+    host {$ARTIFACT_HOST}
+    expression {$ARTIFACT_PROXY_ENABLED}
+  }
+  handle @artifact {
+    @not_tls not header X-Forwarded-Proto https
+    respond @not_tls 400
+    header {
+      Cache-Control "private, no-store"
+      Strict-Transport-Security "max-age={$HSTS_MAX_AGE}; includeSubDomains"
+      X-Content-Type-Options nosniff
+      Referrer-Policy strict-origin-when-cross-origin
+      -Server
+    }
+    @artifact_download {
+      method GET HEAD
+      path /{$S3_BUCKET_ARTIFACTS}/*
+      not path /{$S3_BUCKET_ARTIFACTS}/ /minio /minio/*
+      query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Credential=* X-Amz-Date=* X-Amz-Expires=* X-Amz-SignedHeaders=* X-Amz-Signature=*
+    }
+    handle @artifact_download {
+      # Preserve the signed Host, path and query; MinIO verifies the complete signature.
+      reverse_proxy {$MINIO_UPSTREAM} {
+        header_up -Authorization
+        header_up -Cookie
+        header_down Cache-Control "private, no-store"
+      }
+    }
+    handle {
+      respond 404
+    }
+  }
+  @registry host {$REGISTRY_HOST}
+  handle @registry {
+    @management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/*
+    respond @management 404
+    @not_tls not header X-Forwarded-Proto https
+    respond @not_tls 400
+    request_body {
+      max_size {$MAX_REQUEST_BODY}
+    }
+    header {
+      Strict-Transport-Security "max-age={$HSTS_MAX_AGE}; includeSubDomains"
+      X-Content-Type-Options nosniff
+      X-Frame-Options DENY
+      Referrer-Policy strict-origin-when-cross-origin
+      -Server
+    }
+    reverse_proxy {$API_UPSTREAM} {
+      header_up X-Forwarded-For {http.vars.client_ip}
+      header_up -Forwarded
+    }
+  }
+  handle {
+    respond 404
+  }
+}

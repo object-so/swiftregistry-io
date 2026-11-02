@@ -1,0 +1,6 @@
+# 전체 저장소 체크아웃이 필요하다. 서비스 계약의 정본은 루트 production Compose다.
+name: swiftregistry-prod
+include:
+  - path: ../../../docker-compose.prod.yml
+    # 저장소의 개발용 .env를 포함 모델의 기본값으로 읽지 않는다.
+    env_file: /dev/null

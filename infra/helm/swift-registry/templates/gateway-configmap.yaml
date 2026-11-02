@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "swift-registry.gatewayConfigName" . }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+immutable: true
+data:
+  Caddyfile: |
+    {{- .Files.Get "files/Caddyfile" | nindent 4 }}
