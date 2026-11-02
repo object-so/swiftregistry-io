@@ -44,13 +44,17 @@ const IDENT_RE = /^[a-z0-9](?:-?[a-z0-9])*$/;
 export function NewOrgForm({
   locale,
   labels,
+  initialSlug = "",
+  onCreated,
 }: {
   locale: string;
   labels: NewOrgLabels;
+  initialSlug?: string;
+  onCreated?: (organization: { id: string; name: string; slug: string }) => void;
 }) {
   const router = useRouter();
   const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
+  const [slug, setSlug] = useState(initialSlug);
   const [claim, setClaim] = useState(true);
   const [errors, setErrors] = useState<{ name?: string; slug?: string; form?: string }>({});
   const [pending, setPending] = useState(false);
@@ -61,6 +65,7 @@ export function NewOrgForm({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (pending) return;
     const next: { name?: string; slug?: string } = {};
     if (!name.trim()) next.name = labels.errName;
     // 문법은 org slug·scope 공통(연속·꼬리 하이픈 금지) — 길이만 claimScope 여부로 분기(서버와 일치).
@@ -71,12 +76,13 @@ export function NewOrgForm({
 
     setPending(true);
     try {
-      await unwrap(
+      const organization = await unwrap(
         createManagementClient(locale).POST("/api/orgs", {
           body: { name: name.trim(), slug, claimScope: claim },
         }),
       );
-      setCreated({ slug, claimed: claim });
+      if (onCreated) onCreated(organization);
+      else setCreated({ slug, claimed: claim });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         // 세션이 만료/폐기된 상태로 폼에 머물러 있었던 경우 — "일시적 오류" 안내로 재시도를
@@ -92,6 +98,19 @@ export function NewOrgForm({
       if (err instanceof ApiError && isProblemType(err.body, PROBLEM_TYPE_RESERVED_SCOPE)) {
         setErrors({ slug: labels.errReservedScope });
         return;
+      }
+      if (onCreated && (!(err instanceof ApiError) || err.status >= 500)) {
+        try {
+          const organizations = await unwrap(createManagementClient(locale).GET("/api/orgs"));
+          const existing = organizations.find((org) => org.slug === slug && org.role === "owner");
+          if (existing) { onCreated(existing); return; }
+        } catch (reconciliationError) {
+          if (reconciliationError instanceof ApiError && reconciliationError.status === 401) {
+            window.location.assign(`/${locale}/login`);
+            return;
+          }
+          // Keep the failure visible; do not retry a possibly committed create.
+        }
       }
       const message =
         err instanceof ApiError && err.status === 409 ? labels.errConflict : labels.errServer;

@@ -78,9 +78,21 @@ describe("middleware — app 세그먼트 호스트 게이팅", () => {
     }
   });
 
+  it.each(["ko", "en", "ja"])("/%s/onboarding stays on the app host", async (locale) => {
+    process.env.NEXT_PUBLIC_APP_BASE_URL = "https://app.swiftregistry.io";
+    delete process.env.ALLOW_SINGLE_HOST_DEV;
+    const middleware = await loadMiddleware();
+    const path = `/${locale}/onboarding`;
+    for (const host of ["registry.swiftregistry.io", "swiftregistry.io"]) {
+      const response = middleware(makeRequest(path, host));
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(`https://app.swiftregistry.io${path}`);
+    }
+  });
+
   // #232에서 scopes/audit을 APP_SEGMENTS에 추가하지 않아 호스트 게이팅이 통째로 스킵됐던
   // 회귀(Codex 지적) — 신규 앱 세그먼트가 추가될 때마다 이 목록에 실제로 등록됐는지 확인한다.
-  it.each(["dashboard", "scopes", "audit", "tokens", "billing"])(
+  it.each(["dashboard", "scopes", "audit", "tokens", "billing", "onboarding"])(
     "앱 세그먼트 /ko/%s는 APP_HOST 미설정 + opt-in 없음 → 404로 차단한다",
     async (segment) => {
       delete process.env.NEXT_PUBLIC_APP_BASE_URL;
@@ -90,4 +102,22 @@ describe("middleware — app 세그먼트 호스트 게이팅", () => {
       expect(res.status).toBe(404);
     },
   );
+  it.each(["forgot-password", "reset-password", "verify-email"])("recovery %s stays on the app host and fails closed without configuration", async (segment) => {
+    process.env.NEXT_PUBLIC_APP_BASE_URL = "https://app.swiftregistry.io";
+    delete process.env.ALLOW_SINGLE_HOST_DEV;
+    let middleware = await loadMiddleware();
+    for (const locale of ["ko", "en", "ja"]) {
+      const path = `/${locale}/${segment}`;
+      expect(middleware(makeRequest(path, "app.swiftregistry.io")).headers.get("location")).toBeNull();
+      for (const host of ["swiftregistry.io", "registry.swiftregistry.io"]) {
+        const response = middleware(makeRequest(path, host));
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe(`https://app.swiftregistry.io${path}`);
+      }
+    }
+    delete process.env.NEXT_PUBLIC_APP_BASE_URL;
+    middleware = await loadMiddleware();
+    expect(middleware(makeRequest(`/en/${segment}`, "example.com")).status).toBe(404);
+  });
+
 });
