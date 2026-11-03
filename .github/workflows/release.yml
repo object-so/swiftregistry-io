@@ -135,8 +135,16 @@ jobs:
           finally:
               path.unlink(missing_ok=True)
           PY
-          syft version
-          cosign version
+          # Pinned, checksum-verified tools in a job-private directory; runner hosts are not modified.
+          tools="$RUNNER_TEMP/release-tools-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; mkdir -p "$tools"
+          curl -fsSL -o "$tools/syft.tar.gz" https://github.com/anchore/syft/releases/download/v1.56.0/syft_1.56.0_linux_amd64.tar.gz
+          curl -fsSL -o "$tools/cosign" https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign-linux-amd64
+          printf '%s  %s\n' 1c2493cfcf52d3367d6cb25780d9190c111c2219c34c820574c43e8bae15c528 "$tools/syft.tar.gz" \
+            424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa "$tools/cosign" | sha256sum -c -
+          tar -xzf "$tools/syft.tar.gz" -C "$tools" syft && chmod 0755 "$tools/syft" "$tools/cosign" && rm "$tools/syft.tar.gz"
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/syft" version
+          "$tools/cosign" version
       - name: Reconcile interrupted builds
         run: python3 scripts/ci-docker-resources.py stale
       - name: Build push sign and verify images with SPDX SBOM
