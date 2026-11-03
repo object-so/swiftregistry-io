@@ -42,6 +42,37 @@ tags:
     description: CI·통합 스니펫 생성(세션 인증, 저장하지 않는 변환)
 
 paths:
+  /api/orgs/{id}/billing/payments:
+    get:
+      tags: [organizations]
+      operationId: billingPayments
+      summary: 조직 owner의 결제 내역
+      description: 기간 시작 내림차순 최대 24건. orderId와 결제 키는 포함하지 않는다. 결제 비활성 시 인증·DB 조회 전에 503.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 결제 시도 목록(빈 배열 가능)
+          headers:
+            Cache-Control:
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 24
+                items: { $ref: "#/components/schemas/BillingPayment" }
+        "401":
+          description: 세션 인증 필요
+        "404":
+          description: 조직 owner가 아님(일반 멤버도 동일)
+        "503":
+          description: 결제 비활성 또는 사용 불가
+
   /api/status/incidents:
     get:
       tags: [public-status]
@@ -3899,6 +3930,15 @@ components:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   schemas:
+    BillingPayment:
+      type: object
+      additionalProperties: false
+      required: [periodStart, periodEnd, amountWon, status]
+      properties:
+        periodStart: { type: string, format: date-time }
+        periodEnd: { type: string, format: date-time }
+        amountWon: { type: integer, const: 9900 }
+        status: { type: string, enum: [paid, pending] }
     OrganizationSSOSettings:
       type: object
       required: [protocol, enabled, enforced, issuer, client_id, discovery_url, allowed_domains, has_client_secret]

@@ -619,6 +619,13 @@
     "orgLabel": "조직"
   },
   "billing": {
+    "history": "결제 내역",
+    "historyEmpty": "아직 결제 내역이 없습니다.",
+    "historyError": "결제 내역을 불러오지 못했습니다.",
+    "historyPeriod": "기간",
+    "historyAmount": "금액",
+    "historyStatus": "상태",
+    "paymentStatuses": {"paid": "결제 완료", "pending": "처리 중"},
     "ownerOnly": "결제는 조직 소유자만 관리할 수 있습니다.",
     "disabled": "현재 결제가 비활성화되어 있습니다.",
     "upgradePro": "Pro로 업그레이드",

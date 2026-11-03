@@ -35,3 +35,21 @@ export async function billingPost<T>(orgId: string, action: "customer-key" | "au
   if (!response.ok) throw new ApiError(response.status, undefined);
   return response.json() as Promise<T>;
 }
+
+export interface BillingPayment {
+  periodStart: string;
+  periodEnd: string;
+  amountWon: number;
+  status: "paid" | "pending";
+}
+
+/** Inject the snapshot's authenticated GET so server cookies stay on the server. */
+export async function getBillingPayments(
+  orgId: string,
+  get: (path: string) => Promise<Response | null>,
+): Promise<BillingPayment[]> {
+  const response = await get(`/api/orgs/${encodeURIComponent(orgId)}/billing/payments`);
+  if (!response) throw new ApiError(401, undefined);
+  if (!response.ok) throw new ApiError(response.status, undefined);
+  return response.json() as Promise<BillingPayment[]>;
+}

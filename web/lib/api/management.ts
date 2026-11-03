@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/orgs/{id}/billing/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 조직 owner의 결제 내역
+         * @description 기간 시작 내림차순 최대 24건. orderId와 결제 키는 포함하지 않는다. 결제 비활성 시 인증·DB 조회 전에 503.
+         */
+        get: operations["billingPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/status/incidents": {
         parameters: {
             query?: never;
@@ -3014,6 +3034,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        BillingPayment: {
+            /** Format: date-time */
+            periodStart: string;
+            /** Format: date-time */
+            periodEnd: string;
+            /** @constant */
+            amountWon: 9900;
+            /** @enum {string} */
+            status: "paid" | "pending";
+        };
         OrganizationSSOSettings: {
             /** @enum {string} */
             protocol: "oidc" | "saml";
@@ -3819,6 +3849,50 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    billingPayments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 결제 시도 목록(빈 배열 가능) */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPayment"][];
+                };
+            };
+            /** @description 세션 인증 필요 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 조직 owner가 아님(일반 멤버도 동일) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 결제 비활성 또는 사용 불가 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     publicIncidentList: {
         parameters: {
             query?: never;
