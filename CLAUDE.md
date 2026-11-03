@@ -6,6 +6,7 @@ Claude 전용 도구가 없으면 존재한다고 가정하지 않고 사용 가
 현재 작업 순서는 `docs/s14-reconciliation/plan.md`의 s10~s14다(2026-11-04, AGENTS.md 2절). 대체가 확인된 미병합 브랜치만 SHA 기록 후 삭제할 수 있다.
 Claude Design 원본(`design/claude-design/`)은 커밋하지 않고 sha256만 원장에 남긴다(#223).
 결제·해지 동작을 바꾸면 `web/content/legal/refund.ko.md` 문구도 같은 작업에서 맞춘다.
+예약 job의 외부 호출은 `run`(한 트랜잭션)이 아니라 커밋 뒤 `afterRun`에서 별도 트랜잭션으로 한다.
 Claude Design(Playwright로 조작)에 프롬프트를 보낼 때는 Opus 5.5 low로 바꾸고 브라우저 안의 확인 창까지 눌러야 적용된다.
 
 ## graphify
