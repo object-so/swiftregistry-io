@@ -3722,6 +3722,70 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/orgs/{id}/sso:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getOrganizationSSO
+      tags: [organizations]
+      summary: Enterprise owner SSO settings; never returns client_secret
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Settings (disabled defaults when unconfigured)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationSSOSettings' }
+        '403': { description: Owner required or 요금제 한도 }
+    put:
+      operationId: putOrganizationSSO
+      tags: [organizations]
+      summary: Replace OIDC settings; SAML is unsupported
+      description: Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it. Domain verification is read-only and is not asserted from this request.
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrganizationSSOInput' }
+      responses:
+        '200':
+          description: Saved, without client_secret
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationSSOSettings' }
+        '403': { description: Owner required, CSRF failure or 요금제 한도 }
+        '422': { description: Invalid configuration or unsupported SAML }
+  /api/sso/{orgSlug}/start:
+    get:
+      operationId: startOrganizationSSO
+      tags: [auth]
+      summary: Start OIDC authorization code + S256 PKCE
+      parameters:
+        - name: orgSlug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '303': { description: IdP redirect and HttpOnly SameSite=Lax browser binding cookie; ten minute single-use state }
+        '401': { description: Missing or disabled SSO }
+        '403': { description: 요금제 한도 }
+  /api/sso/callback:
+    get:
+      operationId: finishOrganizationSSO
+      tags: [auth]
+      summary: Consume state, verify ID token, issue session and redirect
+      description: Requires swr_sso browser binding. Existing accounts must already belong to the organization. New IdP-verified email accounts join as member, independently of SIGNUP_ENABLED, with a JIT audit event. SSO satisfies 2FA.
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, required: true, schema: { type: string } }
+      responses:
+        '303': { description: Session and CSRF cookies, redirect to /dashboard }
+        '401': { description: Invalid, expired, consumed or unbound state, invalid IdP identity or non-member existing account }
+
 components:
   headers:
     PublicIncidentCacheControl:
@@ -3812,6 +3876,31 @@ components:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   schemas:
+    OrganizationSSOSettings:
+      type: object
+      required: [protocol, enabled, enforced, issuer, client_id, discovery_url, allowed_domains, has_client_secret]
+      properties:
+        protocol: { type: string, enum: [oidc, saml] }
+        enabled: { type: boolean }
+        enforced: { type: boolean }
+        issuer: { type: string }
+        client_id: { type: string }
+        discovery_url: { type: string }
+        allowed_domains: { type: array, items: { type: string } }
+        verified_domain: { type: [string, 'null'], readOnly: true }
+        has_client_secret: { type: boolean, readOnly: true }
+    OrganizationSSOInput:
+      type: object
+      required: [protocol, enabled, enforced, issuer, client_id, discovery_url, allowed_domains]
+      properties:
+        protocol: { type: string, enum: [oidc] }
+        enabled: { type: boolean }
+        enforced: { type: boolean }
+        issuer: { type: string, format: uri }
+        client_id: { type: string, minLength: 1, maxLength: 256 }
+        client_secret: { type: string, maxLength: 8192, writeOnly: true }
+        discovery_url: { type: string, format: uri }
+        allowed_domains: { type: array, minItems: 1, maxItems: 32, items: { type: string } }
     ObservationEvent:
       type: string
       enum:

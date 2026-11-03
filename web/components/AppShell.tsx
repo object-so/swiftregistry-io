@@ -9,7 +9,7 @@ import { LangToggle } from "./LangToggle";
 import { ThemeToggle } from "./ThemeToggle";
 import { LogoutButton } from "./LogoutButton";
 
-type NavKey = "analytics" | "security" | "webhooks" | "notifications" | "packages" | "signing" | "certificates" | "trustRoots" | "home" | "scopes" | "mirrors" | "jfrog" | "snippets" | "audit" | "team" | "tokens" | "billing" | "settings" | "account";
+type NavKey = "sso" | "analytics" | "security" | "webhooks" | "notifications" | "packages" | "signing" | "certificates" | "trustRoots" | "home" | "scopes" | "mirrors" | "jfrog" | "snippets" | "audit" | "team" | "tokens" | "billing" | "settings" | "account";
 
 // 클라이언트 컴포넌트라 여기 담기는 필드는 그대로 JS 번들에 직렬화된다 — Dictionary 전체(로케일당
 // ~34-40KB)를 넘기지 않고 실제로 쓰는 라벨만 서버(layout.tsx)에서 추려 전달한다(#236 PR #257과
@@ -26,9 +26,10 @@ export interface AppShellLabels {
 
 // 디자인 사이드바(sideItems, 15항목)의 상대 순서 중 실제로 존재하는 라우트만 노출한다.
 // 관측·알림·웹훅 화면도 같은 조직 관리 셸을 사용한다.
-const NAV_ORDER: NavKey[] = ["home", "packages", "scopes", "mirrors", "signing", "certificates", "trustRoots", "analytics", "security", "notifications", "webhooks", "audit", "team", "tokens", "billing", "jfrog", "snippets", "settings", "account"];
+const NAV_ORDER: NavKey[] = ["home", "packages", "scopes", "mirrors", "signing", "certificates", "trustRoots", "analytics", "security", "notifications", "webhooks", "audit", "team", "tokens", "billing", "jfrog", "snippets", "sso", "settings", "account"];
 
 const NAV_PATH: Record<NavKey, string> = {
+  sso: "sso",
   analytics: "dashboard/analytics", security: "dashboard/security", webhooks: "dashboard/webhooks", notifications: "dashboard/notifications",
   packages: "dashboard/packages",
   signing: "dashboard/signing",
@@ -48,6 +49,7 @@ const NAV_PATH: Record<NavKey, string> = {
 };
 
 const NAV_ICON: Record<NavKey, ReactNode> = {
+  sso: <KeyIcon />,
   analytics: <GridIcon />, security: <KeyIcon />, webhooks: <PlugIcon />, notifications: <ListIcon />,
   packages: <LayersIcon />,
   signing: <KeyIcon />,
@@ -75,6 +77,7 @@ function activeKeyFor(pathname: string, locale: string): NavKey {
   if (rest.startsWith("dashboard/signing/certificates")) return "certificates";
   if (rest.startsWith("dashboard/signing/trust-roots")) return "trustRoots";
   if (rest.startsWith("dashboard/signing")) return "signing";
+  if (rest.startsWith("sso")) return "sso";
   if (rest.startsWith("settings")) return "settings";
   if (rest.startsWith("account")) return "account";
   if (rest.startsWith("tokens")) return "tokens";

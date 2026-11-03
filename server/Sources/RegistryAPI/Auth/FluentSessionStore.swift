@@ -30,6 +30,8 @@ struct FluentSessionStore: SessionManaging {
             guard !expectedPasswordHash.isEmpty, row?.password_hash == expectedPasswordHash else {
                 throw SessionStoreError.credentialsChanged
             }
+            let emergency = try await SSOLoginPolicy.emergencyOwner(record.userID, on: tx)
+            guard !emergency else { throw SessionStoreError.secondFactorRequired }
             guard try await UserTOTP.query(on: tx).filter(\.$user.$id == record.userID)
                 .filter(\.$confirmedAt != nil).first() == nil else { throw SessionStoreError.secondFactorRequired }
             let store = FluentSessionStore(database: tx, clientIP: clientIP)

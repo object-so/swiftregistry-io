@@ -123,4 +123,10 @@ struct PermissionTests {
         #expect(Permission.allowsAnonymousRead(isPublic: true))
         #expect(Permission.allowsAnonymousRead(isPublic: false) == false)
     }
+
+    @Test("레거시 admin 토큰은 mirror:admin을 부여하지 않는다")
+    func legacyAdminDoesNotWidenToMirrorAdmin() {
+        #expect(Permission.tokenGrants([.admin], .mirrorAdmin) == false)
+        #expect(Permission.tokenGrants([.mirrorAdmin], .mirrorAdmin))
+    }
 }

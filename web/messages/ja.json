@@ -412,6 +412,8 @@
     "addDependency": "Package.swift に依存を追加"
   },
   "auth": {
+    "ssoLogin": "SSOでログイン",
+    "ssoSlug": "組織slug",
     "totpCode": "認証コード",
     "recoveryCode": "リカバリーコード",
     "passkey": "パスキーでログイン",
@@ -533,6 +535,7 @@
       "planLimit": "プラン上限: 非公開パッケージ数をご確認ください。"
     },
     "nav": {
+      "sso": "SSO",
       "analytics": "使用量分析",
       "security": "セキュリティ",
       "webhooks": "Webhook",
@@ -1583,5 +1586,37 @@
     "ownerOnly": "組織オーナーのみ設定を管理できます。",
     "conflict": "組織にパッケージが残っています。",
     "error": "処理できませんでした。入力を確認して再試行してください。"
+  },
+  "sso": {
+    "title": "SSO設定",
+    "sub": "Enterpriseプランの組織認証を設定します。",
+    "unsupported": "未対応",
+    "samlHelp": "安全なXML署名検証が提供されるまでSAMLは利用できません。",
+    "oidcHelp": "OpenID Connectプロバイダーを接続します。",
+    "configure": "設定",
+    "active": "有効",
+    "inactive": "無効",
+    "issuer": "発行者URL",
+    "discovery_url": "Discovery URL",
+    "client_id": "クライアントID",
+    "client_secret": "クライアントシークレット",
+    "secretStored": "保存済み。空欄で既存の値を維持します。",
+    "secretHelp": "公開クライアントは空欄にできます。",
+    "domains": "許可するメールドメイン（カンマ区切り）",
+    "enable": "OIDCを有効化",
+    "enforce": "SSOを強制",
+    "enforceHelp": "メンバーはSSOでログイン",
+    "recovery": "復旧コードと緊急アクセス",
+    "recoveryHelp": "ownerの緊急アクセスにはパスワードとTOTPの両方が必要です。復旧コードではSSO強制を回避できません。",
+    "account": "アカウントのセキュリティ設定",
+    "domainVerification": "ドメイン検証",
+    "unverified": "所有権未検証",
+    "domainHelp": "許可ドメインはIdPが検証したメールに適用されます。DNS所有権検証は未提供です。",
+    "upgrade": "プラン上限：Enterpriseプランが必要です。",
+    "error": "保存できません。設定と権限を確認してください。",
+    "saved": "SSO設定を保存しました。",
+    "saving": "保存中…",
+    "save": "保存",
+    "ownerOnly": "組織ownerのみSSO設定を管理できます。"
   }
 }

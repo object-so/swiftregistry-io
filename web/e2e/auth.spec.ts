@@ -10,10 +10,10 @@ test.describe("인증 세션", () => {
       await page.getByLabel("이메일").fill("native-fixture@example.com");
       await page.getByLabel("비밀번호").fill("native-fixture-password-47");
       await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeDisabled();
-      await expect(page.locator("form")).toHaveAttribute("method", "post");
+      await expect(page.locator("form[method=post]")).toHaveAttribute("method", "post");
       await Promise.all([
         page.waitForEvent("framenavigated"),
-        page.locator("form").evaluate((form: HTMLFormElement) => form.submit()),
+        page.locator("form[method=post]").evaluate((form: HTMLFormElement) => form.submit()),
       ]);
       expect(new URL(page.url()).searchParams.has("password")).toBe(false);
       expect(new URL(page.url()).searchParams.has("email")).toBe(false);
@@ -28,7 +28,7 @@ test.describe("인증 세션", () => {
     // getByRole("alert") 단독으로는 Next.js의 route announcer(`#__next-route-announcer__`,
     // 마찬가지로 role=alert)와 매치가 겹쳐 strict mode violation이 날 수 있다(flaky) — 폼 안의
     // alert로 좁힌다.
-    await expect(page.locator("form").getByRole("alert")).toBeVisible();
+    await expect(page.locator("form[method=post]").getByRole("alert")).toBeVisible();
     await expect(page).toHaveURL(/\/ko\/login$/);
   });
 

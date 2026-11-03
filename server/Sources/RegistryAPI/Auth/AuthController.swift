@@ -18,6 +18,7 @@ struct AuthController: RouteCollection {
         try routes.register(collection: AccountController())
         try routes.register(collection: InvitationController())
         try routes.register(collection: PasskeyController())
+        try routes.register(collection: SSOController())
         auth.get("csrf", use: csrf)
         let protected = auth.grouped(DashboardCSRFGuard())
         protected.post("signup", use: signup)
@@ -142,6 +143,8 @@ struct AuthController: RouteCollection {
             } else {
                 actor = try await store.createForLogin(record, expectedPasswordHash: storedHash)
             }
+        } catch let error as RegistryAbort {
+            throw error
         } catch SessionStoreError.credentialsChanged {
             try await Self.recordFailedLogin(req, email: email)
             throw RegistryAbort(.unauthorized(detail: "이메일 또는 비밀번호가 올바르지 않습니다.", instance: path))

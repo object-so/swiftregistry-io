@@ -1,0 +1,39 @@
+{
+  "realm": "swiftregistry-proof",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "swiftregistry-oidc",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "local-proof-client-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:18080/api/sso/callback"],
+      "attributes": {"pkce.code.challenge.method": "S256"},
+      "defaultClientScopes": ["email", "profile"]
+    },
+    {
+      "clientId": "http://127.0.0.1:18080/api/sso/saml-metadata",
+      "enabled": false,
+      "description": "Reference fixture only. Registry SAML is deliberately unsupported.",
+      "protocol": "saml",
+      "redirectUris": ["http://127.0.0.1:18080/api/sso/acs"],
+      "attributes": {"saml.assertion.signature": "true", "saml.server.signature": "false", "saml.signature.algorithm": "RSA_SHA256"}
+    }
+  ],
+  "users": [
+    {
+      "username": "proof-user",
+      "email": "proof-user@example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Proof",
+      "lastName": "User",
+      "credentials": [{"type": "password", "value": "local-proof-user-password", "temporary": false}]
+    }
+  ]
+}

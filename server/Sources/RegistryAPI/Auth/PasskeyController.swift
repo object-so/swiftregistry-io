@@ -172,6 +172,8 @@ struct PasskeyController: RouteCollection {
         do {
             actor = try await req.db.transaction { tx in
                 let user = try await AccountSecurityStore.lockUser(candidate.$user.id, on: tx)
+                let emergency = try await SSOLoginPolicy.emergencyOwner(user.requireID(), on: tx)
+                guard !emergency else { throw SSOLoginPolicy.denied() }
                 guard let key = try await UserPasskey.find(candidate.id, on: tx), key.credentialID == credentialID,
                       let count = UInt32(exactly: key.signCount) else { throw Abort(.unauthorized) }
                 let verified = try webAuthn.finishAuthentication(credential: body.credential, expectedChallenge: challenge,

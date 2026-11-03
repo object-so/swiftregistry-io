@@ -173,7 +173,8 @@ struct OrgController: RouteCollection {
             }
             requested = parsed
         } else {
-            requested = TokenScope.allCases.filter { $0.rawValue.contains(":") && Permission.roleGrants(.owner, $0) }
+            // 기본 조직 토큰은 mirror:admin을 포함하지 않는다(명시적으로 요청해야 한다).
+            requested = TokenScope.allCases.filter { $0.rawValue.contains(":") && $0 != .mirrorAdmin && Permission.roleGrants(.owner, $0) }
         }
 
         let expiresAt: Date?

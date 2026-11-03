@@ -52,6 +52,8 @@ public enum RegistryPersistence {
             CreateSigningCertificateRevocation(),
             CreateObservation(),
             AddMirrorAdminScope(),
+            CreateOrganizationSSO(),
+            CreateSSOIdentity(),
         ]
     }
 }

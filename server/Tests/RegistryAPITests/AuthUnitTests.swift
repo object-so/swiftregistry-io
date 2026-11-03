@@ -1,3 +1,4 @@
+import RegistryCore
 import XCTVapor
 @testable import RegistryAPI
 

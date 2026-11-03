@@ -412,6 +412,8 @@
     "addDependency": "Add the dependency to Package.swift"
   },
   "auth": {
+    "ssoLogin": "Sign in with SSO",
+    "ssoSlug": "Organization slug",
     "totpCode": "Authentication code",
     "recoveryCode": "Recovery codes",
     "passkey": "Log in with a passkey",
@@ -533,6 +535,7 @@
       "planLimit": "Plan limit: check your private package allowance."
     },
     "nav": {
+      "sso": "SSO",
       "analytics": "Usage analytics",
       "security": "Security dashboard",
       "webhooks": "Webhooks",
@@ -1583,5 +1586,37 @@
     "ownerOnly": "Only organization owners can manage settings.",
     "conflict": "This organization still contains packages.",
     "error": "The action failed. Check your input and try again."
+  },
+  "sso": {
+    "title": "SSO settings",
+    "sub": "Configure organization authentication on Enterprise.",
+    "unsupported": "Unavailable",
+    "samlHelp": "SAML is unavailable until secure XML signature verification is supported.",
+    "oidcHelp": "Connect an OpenID Connect provider.",
+    "configure": "Configure",
+    "active": "Enabled",
+    "inactive": "Disabled",
+    "issuer": "Issuer URL",
+    "discovery_url": "Discovery URL",
+    "client_id": "Client ID",
+    "client_secret": "Client secret",
+    "secretStored": "Stored. Leave blank to keep the existing secret.",
+    "secretHelp": "Public clients may leave this blank.",
+    "domains": "Allowed email domains (comma separated)",
+    "enable": "Enable OIDC",
+    "enforce": "Enforce SSO",
+    "enforceHelp": "Members must sign in through SSO",
+    "recovery": "Recovery codes and emergency access",
+    "recoveryHelp": "Emergency owner access requires both password and TOTP. Recovery codes do not bypass enforced SSO.",
+    "account": "Account security settings",
+    "domainVerification": "Domain verification",
+    "unverified": "Ownership unverified",
+    "domainHelp": "Allowed domains apply to IdP-verified email addresses. DNS ownership verification is not yet available.",
+    "upgrade": "Plan limit: an Enterprise plan is required.",
+    "error": "Could not save settings. Check the configuration and your permissions.",
+    "saved": "SSO settings saved.",
+    "saving": "Saving…",
+    "save": "Save",
+    "ownerOnly": "Only an organization owner can manage SSO."
   }
 }

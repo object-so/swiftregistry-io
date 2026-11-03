@@ -465,18 +465,21 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let names = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(names.count == 40)
+        #expect(names.count == 42)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")
+        #expect(names.last == "CreateSSOIdentity")
+        #expect(index("CreateOrganization") < index("CreateSSOIdentity"))
+        #expect(index("CreateUser") < index("CreateSSOIdentity"))
         // 결제·계정 보안 테이블(#105 이후)은 기존 끝(CreateAccountEmailVerification) 뒤에 append한다.
-        #expect(Array(names.suffix(10)) == ["CreateOrganizationSubscription", "CreateTransferRecord", "CreateJobRun",
-                                           "CreateUsageRollup", "CreateBillingWebhookEvent", "CreateAccountTeamSecurity", "AddTOTPLockout", "CreateSigningCertificateRevocation", "CreateObservation", "AddMirrorAdminScope"])
-        #expect(names.dropLast(15).last == "EnforceAuditEventImmutability")
-        #expect(names.dropLast(14).last == "AddAuditEventOutcome")
-        #expect(names.dropLast(13).last == "CreateSigningCertificateRequest")
+        #expect(Array(names.dropLast().suffix(11)) == ["CreateOrganizationSubscription", "CreateTransferRecord", "CreateJobRun",
+                                           "CreateUsageRollup", "CreateBillingWebhookEvent", "CreateAccountTeamSecurity", "AddTOTPLockout", "CreateSigningCertificateRevocation", "CreateObservation", "AddMirrorAdminScope", "CreateOrganizationSSO"])
+        #expect(names.dropLast(17).last == "EnforceAuditEventImmutability")
+        #expect(names.dropLast(16).last == "AddAuditEventOutcome")
+        #expect(names.dropLast(15).last == "CreateSigningCertificateRequest")
         #expect(index("CreateSigningCertificate") < index("CreateSigningCertificateRequest"))
         #expect(index("CreateSigningCertificateRequest") < index("CreateArtifactStorageClaims"))
-        #expect(names.dropLast(10).last == "CreateAccountEmailVerification")
+        #expect(names.dropLast(12).last == "CreateAccountEmailVerification")
         #expect(index("CreateUser") < index("CreateAccountEmailVerification"))
         #expect(index("CreateUser") < index("CreateAccountActionToken"))
         #expect(index("AddAuditEventIP") < index("EnforceAuditEventImmutability"))
@@ -486,7 +489,7 @@ struct EntityTests {
         #expect(index("CreatePackageScope") < index("CreatePackage"))
         #expect(index("CreatePackage") < index("CreateRelease"))
         #expect(index("CreateRelease") < index("CreateArtifact"))
-        #expect(names.dropLast(12).last == "CreateArtifactStorageClaims")
+        #expect(names.dropLast(14).last == "CreateArtifactStorageClaims")
         #expect(index("CreateArtifact") < index("CreateArtifactStorageClaims"))
         #expect(index("CreateRelease") < index("CreateReleaseSignature"))
         #expect(index("CreatePackage") < index("CreatePackageSigningPolicy"))
