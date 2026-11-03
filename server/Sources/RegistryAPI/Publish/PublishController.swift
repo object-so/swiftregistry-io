@@ -33,13 +33,15 @@ struct PublishController: RouteCollection {
     }
 
     /// 레지스트리 CA는 여러 조직에 발급한다. 그 체인의 서명자는 게시 조직에 등록·승인(active)된 인증서여야 한다.
-    static func registrySignerAllowed(_ signer: SigningCertificate, registryCA: RegistryCA?,
+    static func registrySignerAllowed(_ signer: SigningCertificate, registryCA: RegistryCA?, trustRoots: [TrustRoot],
                                       signature: [UInt8], data: [UInt8], validationTime: Date,
                                       keyStatuses: [String: SigningCertificateStatus]) async throws -> Bool {
-        guard let registryCA else { return true }
-        let roots = try ([registryCA.certificate] + registryCA.previousCertificates).map {
+        // Configured CA certificates plus roots stored by approveCA, so removing the CA config cannot fail open.
+        let configured = try (registryCA.map { [$0.certificate] + $0.previousCertificates } ?? []).map {
             try TrustRoot(name: "Registry CA", certificate: $0)
         }
+        let roots = configured + trustRoots.filter { $0.name.hasPrefix("Registry CA ") }
+        guard !roots.isEmpty else { return true }
         // Validate the CMS chain (including embedded intermediates) against configured certificates only.
         let registryChain = try await PackageSignatureVerifier().verify(format: "cms-1.0.0", signatureBytes: signature,
             dataBytes: data, trustRoots: roots, statusOf: { _ in .active }, validationTime: validationTime, expiryWarningInterval: 0)
@@ -165,7 +167,7 @@ struct PublishController: RouteCollection {
             guard result.isAccepted, let signer = result.signer else {
                 throw RegistryAbort(.unprocessableEntity(detail: result.diagnostic.title, instance: path))
             }
-            guard try await Self.registrySignerAllowed(signer, registryCA: registryCA,
+            guard try await Self.registrySignerAllowed(signer, registryCA: registryCA, trustRoots: material.trustRoots,
                 signature: bytes, data: data, validationTime: time, keyStatuses: material.keyStatuses) else {
                 throw RegistryAbort(.unprocessableEntity(detail: "이 조직에 등록된 서명 인증서가 아닙니다", instance: path))
             }

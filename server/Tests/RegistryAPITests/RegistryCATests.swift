@@ -128,9 +128,14 @@ final class RegistryCASecurityTests: XCTestCase {
             XCTAssertTrue(accepted.isAccepted)
             for status in [nil, .blocked, .revoked, .active] as [SigningCertificateStatus?] {
                 let statuses = status.map { [signer.publicKeyFingerprint: $0] } ?? [:]
-                let allowed = try await PublishController.registrySignerAllowed(signer, registryCA: current.ca,
+                let allowed = try await PublishController.registrySignerAllowed(signer, registryCA: current.ca, trustRoots: [renamed],
                     signature: signature, data: data, validationTime: RegistryCATestFixture.now, keyStatuses: statuses)
                 XCTAssertEqual(allowed, status == .active)
+                // CA config removed: roots stored by approveCA still require an active organization key.
+                let stored = try TrustRoot(name: "Registry CA stored", certificate: issuer.ca.certificate)
+                let withoutConfig = try await PublishController.registrySignerAllowed(signer, registryCA: nil, trustRoots: [stored],
+                    signature: signature, data: data, validationTime: RegistryCATestFixture.now, keyStatuses: statuses)
+                XCTAssertEqual(withoutConfig, status == .active)
             }
         }
     }
