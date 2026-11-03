@@ -3,7 +3,7 @@
 정본은 [AGENTS.md](./AGENTS.md)다. 먼저 해당 런북, 활성 `intent/` 명세·계획과 GitHub 트래킹 이슈 #1을 읽는다.
 모델·goal 선등록·자율 판단·검증·머지·러너·자원 회수는 정본을 따른다. 사용자에게는 한국어로 보고한다.
 Claude 전용 도구가 없으면 존재한다고 가정하지 않고 사용 가능한 동등 경로로 진행한다.
-현재 작업 순서는 `docs/s0-signup-lockdown`부터 `docs/s8-reconciliation`까지다(2026-11-03, AGENTS.md 2절).
+현재 작업 순서는 `docs/s14-reconciliation/plan.md`의 s10~s14다(2026-11-04, AGENTS.md 2절). 대체가 확인된 미병합 브랜치만 SHA 기록 후 삭제할 수 있다.
 Claude Design(Playwright로 조작)에 프롬프트를 보낼 때는 Opus 5.5 low로 바꾸고 브라우저 안의 확인 창까지 눌러야 적용된다.
 
 ## graphify
