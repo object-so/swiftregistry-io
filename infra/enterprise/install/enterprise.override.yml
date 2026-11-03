@@ -1,0 +1,11 @@
+# Enterprise에서는 외부 결제 처리를 환경변수로 켤 수 없다.
+services:
+  api:
+    environment:
+      BILLING_ENABLED: "false"
+  worker:
+    environment:
+      BILLING_ENABLED: "false"
+  migrate:
+    environment:
+      BILLING_ENABLED: "false"

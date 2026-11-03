@@ -475,6 +475,43 @@
       "type": "string",
       "maxLength": 253,
       "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}$"
+        },
+        "appHost": {
+          "type": "string"
+        },
+        "apiInternalURL": {
+          "type": "string"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resources": {
+          "$ref": "#/definitions/resources"
+        }
+      },
+      "required": [
+        "enabled",
+        "image",
+        "appHost",
+        "apiInternalURL",
+        "replicas",
+        "resources"
+      ]
+    },
+    "noOutbound": {
+      "type": "boolean"
     }
   },
   "required": [

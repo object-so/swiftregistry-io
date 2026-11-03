@@ -8,6 +8,8 @@
 ## [Unreleased]
 
 ### Added
+- **Enterprise 자체 설치** (#125, #129, #545): Compose 결제 비활성 고정·설정 전달, 메일 없는 관리자 1회 복구 링크, Helm web workload와 폐기형 kind publish/resolve 스크립트, 태그 릴리스 이미지 OIDC 서명·검증·SPDX SBOM 단계를 추가했습니다. SMTP는 직접 NIO/NIOSSL 의존성이 없어 구현하지 않았으며 빌드·테스트·배포 실측은 실행하지 않았습니다.
+
 - **조직 OIDC SSO** (#546): Enterprise owner 설정, RS256/ES256·PKCE·state·nonce 검증, 조직 JIT 가입, SSO 강제와 owner 비밀번호+TOTP 비상 접근, SSO 화면과 로컬 Keycloak 재현 스크립트를 추가했습니다. SAML은 정확한 XML 서명 검증을 보장할 수 없어 미지원입니다. 빌드·테스트·실측·스크린샷은 실행하지 않았습니다.
 
 - **관측·알림·연동** (#289, #548, #549, #392): UTC 일별 다운로드 링크 집계·보안 현황과 4개 대시보드 화면, 저장된 Package.resolved 기반 OSV 예약 검사(기본 비활성), 서명 웹훅·재시도·이메일 알림 설정, 조직 `mirror:admin` Bearer 인증과 MCP 미러 생성을 추가했습니다. 빌드·테스트·스크린샷 검증은 아직 실행하지 않았습니다.
@@ -32,7 +34,10 @@
 
 - **조직 SSO(OIDC)** (#546): Enterprise 조직은 OIDC(authorization code + PKCE, RS256/ES256 id_token, email_verified 필수)로 로그인할 수 있습니다. 처음 로그인한 사용자는 조직 멤버로 생성되고 `(조직, issuer, sub)`로 연결됩니다. SSO 강제와 owner 비상 경로(비밀번호+TOTP)를 지원합니다. SAML은 안전한 XML 서명 검증을 제공하지 못해 지원하지 않습니다. 로컬 Keycloak 실측 스크립트 `scripts/sso-keycloak-proof.sh`.
 
+- **Enterprise 자체 설치** (#125, #129): Compose 프로파일과 설치 문서, 메일이 없을 때 쓰는 `swiftregistry admin reset-password --email` 관리자 복구, Helm web 워크로드, 태그 릴리스에서 이미지 cosign 서명·검증과 SPDX SBOM 첨부, kind 실측 스크립트 `scripts/enterprise-kind-proof.sh`를 추가했습니다. SMTP 제공자는 아직 없습니다.
+
 ### Security
+- **SSO JIT와 신뢰 설정 강화**: SSO로 만든 계정에 IdP 주장만으로 이메일 인증을 부여하지 않고, SSO를 강제하는 다른 조직의 멤버는 이 조직 IdP로 로그인하지 못하며, IdP 신뢰 설정이 바뀌면 기존 SSO 연결을 지웁니다. 메일이 꺼져 있고 DB가 없는 구성에서 복구 확인 경로는 닫힙니다.
 - **SSO 계정 탈취 방지와 미러 권한 축소**: SSO는 같은 이메일의 기존 로컬 계정에 자동 연결하지 않습니다. 레거시 `admin` 토큰과 기본 조직 토큰은 `mirror:admin`을 포함하지 않습니다.
 - **레지스트리 CA 체인의 조직 경계**: 레지스트리 CA로 이어지는 서명은 게시 조직에 등록·승인된 인증서일 때만 받아들입니다. 공개 CRL에는 레지스트리 CA가 발급한 인증서만 싣고 해석할 수 없는 행은 건너뜁니다.
 - **2단계 인증과 초대 강화** (#547, #289): TOTP 실패 횟수를 사용자 단위로 누적해 5회면 15분 잠그고(대기 로그인을 다시 받아도 유지), 패스키 등록과 TOTP 설정은 현재 비밀번호를 다시 확인하며 추가 시 안내 메일을 보냅니다. 초대 수락은 이메일 인증을 마친 계정만 할 수 있습니다.

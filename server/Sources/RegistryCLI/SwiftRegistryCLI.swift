@@ -14,7 +14,7 @@ struct SwiftRegistryCLI: AsyncParsableCommand {
         abstract: "Swift Registry server CLI",
         version: SwiftRegistry.version,
         subcommands: [
-            Serve.self, Migrate.self, Seed.self, Login.self, Logout.self,
+            Serve.self, Migrate.self, Seed.self, Login.self, Logout.self, AdminCommand.self,
             Setup.self, Doctor.self, Analyze.self, ResolveTest.self, MirrorCommand.self, JFrogCommand.self, SigningCommand.self, TrustCommand.self, CICommand.self,
         ],
         defaultSubcommand: Serve.self
@@ -32,7 +32,7 @@ struct EnvironmentOptions: ParsableArguments {
 }
 
 /// Vapor Application 을 구성해 실행/종료까지 안전하게 처리한다.
-private func withApplication(
+func withApplication(
     environment explicit: String?,
     _ body: (Application) async throws -> Void
 ) async throws {

@@ -1,0 +1,64 @@
+{{- if and .Values.web .Values.web.enabled }}
+{{- if not .Values.workloads.enabled }}{{ fail "web requires workloads.enabled" }}{{ end }}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}$" .Values.web.image) }}
+{{- fail "web.image must be an immutable digest reference" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-web
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{- include "swift-registry.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        {{- include "swift-registry.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}
+      containers:
+        - name: web
+          image: {{ .Values.web.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 3000}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: NODE_ENV, value: production}
+            - {name: API_INTERNAL_URL, value: {{ required "web.apiInternalURL is required" .Values.web.apiInternalURL | quote }}}
+            - {name: APP_HOST, value: {{ required "web.appHost is required" .Values.web.appHost | quote }}}
+            - {name: SIGNUP_ENABLED, value: "false"}
+          readinessProbe: {httpGet: {path: /api/healthz, port: http}}
+          livenessProbe: {httpGet: {path: /api/healthz, port: http}}
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: next-cache, mountPath: /app/.next/cache}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: next-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "swift-registry.fullname" . }}-web
+  labels:
+    {{- include "swift-registry.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swift-registry.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+  ports: [{name: http, port: 3000, targetPort: http}]
+{{- end }}

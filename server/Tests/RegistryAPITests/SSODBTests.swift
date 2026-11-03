@@ -141,7 +141,7 @@ final class SSODBTests: XCTestCase {
             XCTAssertEqual(identities.first?.issuer, "https://idp.example.com")
             XCTAssertEqual(identities.first?.subject, "subject")
             let verification = try await AccountEmailVerification.query(on: app.db).filter(\.$user.$id == user.requireID()).count()
-            XCTAssertEqual(verification, 1)
+            XCTAssertEqual(verification, 0, "IdP 주장만으로 이메일 인증을 만들지 않는다")
             self.stub(app, claims: ["email": "renamed@example.com"])
             let (_, second) = try await self.attempt(app, org: org)
             try await app.test(.GET, "api/sso/callback?state=\(second)&code=fixture", beforeRequest: { req async throws in
@@ -174,6 +174,51 @@ final class SSODBTests: XCTestCase {
             let remainingSessions = try await Session.query(on: app.db).count()
             XCTAssertEqual(remainingSessions, 2)
             try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+        }
+    }
+    func testOtherOrganizationEnforcingSSOBlocksThisIdP() async throws {
+        try await withDB { app, org, _ in
+            self.stub(app)
+            let (_, first) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(first)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .seeOther) })
+            let created = try await User.query(on: app.db).filter(\.$email == "jit@example.com").first()
+            let user = try XCTUnwrap(created)
+            let other = try Organization(name: "Other", slug: "other-sso"); try await other.create(on: app.db)
+            try await Membership(userID: user.requireID(), organizationID: other.requireID(), role: .member).create(on: app.db)
+            let enforced = OrganizationSSO()
+            enforced.$organization.id = try other.requireID(); enforced.protocolName = "oidc"; enforced.enabled = true; enforced.enforced = true
+            enforced.issuer = "https://other-idp.example.com"; enforced.discoveryURL = "https://other-idp.example.com/discovery"; enforced.clientID = "other"
+            enforced.allowedDomains = ["example.com"]; enforced.revision = UUID()
+            try await enforced.create(on: app.db)
+            self.stub(app)
+            let (_, second) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(second)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+        }
+    }
+    func testChangingTrustConfigurationDropsIdentityLinks() async throws {
+        try await withDB { app, org, owner in
+            self.stub(app)
+            let (_, state) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .seeOther) })
+            let before = try await SSOIdentity.query(on: app.db).count()
+            XCTAssertEqual(before, 1)
+            let tokens = try XCTUnwrap(app.tokenHasher), token = tokens.generate()
+            try await Session(userID: owner.requireID(), tokenHash: token.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            struct Put: Content {
+                let `protocol`: String; let enabled: Bool; let enforced: Bool; let issuer: String
+                let client_id: String; let discovery_url: String; let allowed_domains: [String]
+            }
+            try await app.test(.PUT, "api/orgs/\(try org.requireID())/sso", beforeRequest: { req async throws in
+                try req.content.encode(Put(protocol: "oidc", enabled: true, enforced: false, issuer: "https://new-idp.example.com",
+                                           client_id: "registry", discovery_url: "https://new-idp.example.com/discovery", allowed_domains: ["example.com"]))
+                req.headers.cookie = [SessionCookie.name: .init(string: token.plaintext)]
+                req.addCSRF(hasher: tokens, production: false)
+            }, afterResponse: { res async throws in XCTAssertEqual(res.status, .ok) })
+            let after = try await SSOIdentity.query(on: app.db).count()
+            XCTAssertEqual(after, 0, "IdP 신뢰 설정이 바뀌면 이전 연결을 지운다")
         }
     }
     func testInvalidIdentityAndStateAreDenied() async throws {

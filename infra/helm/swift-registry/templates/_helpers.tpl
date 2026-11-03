@@ -143,6 +143,9 @@ secret:
 {{- define "swift-registry.apiEnvData" -}}
 {{- $trusted := include "swift-registry.trustedProxyCIDRs" . -}}
 SWIFTREGISTRY_ENV: production
+REGISTRY_NO_OUTBOUND: {{ .Values.noOutbound | quote }}
+BILLING_ENABLED: "false"
+OSV_SCAN_ENABLED: "false"
 HTTP_HOST: "0.0.0.0"
 HTTP_PORT: "8080"
 DATABASE_URL_FILE: /run/secrets/database_url
