@@ -79,6 +79,8 @@ tmp/
 .codegraph/
 graphify-out/
 .design-reference/
+# Claude Design 원본 내보내기(#223: 커밋 금지, sha256은 작업 원장에 기록)
+design/claude-design/
 # Per-developer AI assistant configs (machine-specific; e.g. hardcoded tool paths) — never commit.
 .codex/
 .claude/

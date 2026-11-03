@@ -168,7 +168,8 @@ develop → main 승급 전에 사용자에게 묻고, 다음을 모두 확인�
   `.serena/project.yml`, `.envrc`, `.github/CODEOWNERS`, Dependabot·PR 템플릿, 운영 스크립트·compose·Caddy,
   `docs/operations/**`, `intent/**`와 같은 역할의 파일이다. 제품 코드와 다른 커밋으로 분리한다.
 - 저장소 밖의 전역 에이전트 설정·지침·훅·스킬·MCP 설정은 쓰지 않는다. 프로젝트 밖 메모리를 정본으로 삼지 않는다.
-- 디자인은 `.design-reference/`의 Claude Design/Object DS 핸드오프와 해당 이슈가 정본이다. Pretendard Std,
+- 디자인은 `.design-reference/`의 Claude Design/Object DS 핸드오프와 해당 이슈가 정본이다. 내보낸 원본(`design/claude-design/`)도
+  gitignore이며 커밋하지 않고 sha256만 원장에 남긴다(#223). Pretendard Std,
   다크 기본·라이트 토글, accent `#F05138`/`#FF6A4D`, ko/en/ja, 접근성을 유지한다. 지원 없는 수치·기능을 꾸미지 않는다.
 
 ## graphify
