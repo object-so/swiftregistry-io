@@ -32,6 +32,12 @@ struct FluentSigningStore: SigningManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw SigningStoreError.conflict }
                 throw error
             }
+            if model.status == "revoked" {
+                let siblings = certificates.filter { $0.publicKeyFingerprint == model.publicKeyFingerprint }.compactMap(\.id)
+                let revocation = try await SigningCertificateRevocation.query(on: tx).filter(\.$certificate.$id ~~ siblings).first()
+                try await SigningCertificateRevocation(certificateID: model.requireID(), reason: revocation?.reason ?? "inherited key revocation",
+                    revokedAt: revocation?.revokedAt ?? Date()).create(on: tx)
+            }
             try await recordAudit(on: tx, org: org, caller: caller, subject: model.fingerprint, action: "signing.certificate.created")
             return (try SigningCertificateResponse(model, signer: signer, result: result), false)
         }
@@ -48,18 +54,35 @@ struct FluentSigningStore: SigningManaging {
             var responses: [SigningCertificateResponse] = []
             for model in selected {
                 let (signer, result) = try await validation.verify(pem: model.pem, kind: model.kind, material: material)
-                responses.append(try SigningCertificateResponse(model, signer: signer, result: result))
+                var response = try SigningCertificateResponse(model, signer: signer, result: result)
+                let pending = try await SigningCertificateRequest.query(on: tx).filter(\.$certificate.$id == model.requireID()).filter(\.$status == .pending).first()
+                if pending != nil, model.status != "revoked" { response.approvalStatus = "pending" }
+                if id != nil {
+                    let signatures = try await ReleaseSignatureRecord.query(on: tx).filter(\.$signerFingerprint == model.fingerprint).with(\.$release).all()
+                    for signature in signatures {
+                        guard let package = try await RegistryCore.Package.find(signature.release.$package.id, on: tx),
+                              let scope = try await PackageScope.find(package.$scope.id, on: tx), scope.$organization.id == org else { continue }
+                        response.signedReleases.append(.init(scope: scope.name, name: package.name, version: signature.release.version))
+                    }
+                }
+                responses.append(response)
             }
             return responses
         }
     }
 
     func updateCertificate(org: UUID, caller: UUID, id: UUID, status: String) async throws -> SigningCertificateResponse {
-        try await database.transaction { tx in
+        if status == "revoked" {
+            try await revoke(org: org, caller: caller, id: id, reason: "owner revocation")
+            guard let response = try await certificates(org: org, caller: caller, id: id).first else { throw SigningStoreError.notFound }
+            return response
+        }
+        return try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, write: true)
             guard SigningCertificateStatus(rawValue: status) != nil else { throw SigningStoreError.invalidInput }
             let (certificates, roots) = try await Self.material(tx, org: org)
             guard let model = certificates.first(where: { $0.id == id }) else { throw SigningStoreError.notFound }
+            guard !certificates.contains(where: { $0.publicKeyFingerprint == model.publicKeyFingerprint && $0.status == "revoked" }) else { throw SigningStoreError.conflict }
             if status == SigningCertificateStatus.active.rawValue {
                 let siblingIDs = certificates.filter { $0.publicKeyFingerprint == model.publicKeyFingerprint }.compactMap(\.id)
                 let pending = try await SigningCertificateRequest.query(on: tx)
@@ -139,7 +162,7 @@ struct FluentSigningStore: SigningManaging {
                 let otherKeys = certificates.filter { $0.publicKeyFingerprint != certificate.publicKeyFingerprint }
                 let (signer, result) = try await validation.verify(pem: certificate.pem, kind: certificate.kind,
                     material: .init(certificates: otherKeys, roots: roots))
-                guard result.isAccepted, PackageSignatureVerifier.supportsSigningKey(signer.certificate),
+                guard result.isAccepted, RegistryCA.supportsSigningKey(signer.certificate),
                       signer.fingerprint == certificate.fingerprint, signer.publicKeyFingerprint == certificate.publicKeyFingerprint else {
                     throw SigningStoreError.invalidInput
                 }
@@ -237,7 +260,7 @@ struct FluentSigningStore: SigningManaging {
         }
     }
 
-    private func recordAudit(on tx: any Database, org: UUID, caller: UUID, subject: String,
+    func recordAudit(on tx: any Database, org: UUID, caller: UUID, subject: String,
                              action: String, detail: String? = nil) async throws {
         guard let organization = try await Organization.find(org, on: tx),
               let actor = try await User.find(caller, on: tx) else { throw SigningStoreError.notFound }
@@ -248,7 +271,7 @@ struct FluentSigningStore: SigningManaging {
         try await event.create(on: tx)
     }
 
-    private static func package(_ tx: any Database, org: UUID, scope: String, name: String) async throws -> RegistryCore.Package {
+    static func package(_ tx: any Database, org: UUID, scope: String, name: String) async throws -> RegistryCore.Package {
         let identifier: PackageIdentifier
         do { identifier = try PackageIdentifier(scope: Scope(scope), name: PackageName(name)) }
         catch { throw SigningStoreError.invalidInput }
@@ -281,13 +304,13 @@ struct FluentSigningStore: SigningManaging {
         }
     }
 
-    private static func material(_ tx: any Database, org: UUID) async throws -> ([SigningCertificateRecord], [SigningTrustRootRecord]) {
+    static func material(_ tx: any Database, org: UUID) async throws -> ([SigningCertificateRecord], [SigningTrustRootRecord]) {
         let certificates = try await SigningCertificateRecord.query(on: tx).filter(\.$organization.$id == org).sort(\.$createdAt).all()
         let roots = try await SigningTrustRootRecord.query(on: tx).filter(\.$organization.$id == org).sort(\.$name).all()
         return (certificates, roots)
     }
 
-    private static func authorize(_ tx: any Database, org: UUID, caller: UUID, write: Bool = false) async throws {
+    static func authorize(_ tx: any Database, org: UUID, caller: UUID, write: Bool = false) async throws {
         if write {
             // owner 집합 잠금은 인증서 업로드·키 상태·루트 변경도 서로 직렬화한다.
             do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: caller) }

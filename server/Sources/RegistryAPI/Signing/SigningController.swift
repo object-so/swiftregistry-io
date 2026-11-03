@@ -166,7 +166,7 @@ struct SigningController: RouteCollection {
             throw RegistryAbort(problem)
         }
     }
-    private static func decode<T: Content>(_ type: T.Type, _ req: Request, maxBytes: Int = 128 * 1024) async throws -> T {
+    static func decode<T: Content>(_ type: T.Type, _ req: Request, maxBytes: Int = 128 * 1024) async throws -> T {
         // 이미 수집된 본문(테스트·내부 전달)은 `collect(max:)` 가 상한을 보지 않고 돌려주므로 크기를 직접 확인한다.
         let tooLarge = RegistryAbort(.payloadTooLarge(detail: "요청 본문이 크기 상한을 초과했습니다.", instance: req.url.path))
         let body: ByteBuffer?
@@ -178,7 +178,7 @@ struct SigningController: RouteCollection {
         catch let error as SigningStoreError { throw error }
         catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: req.url.path)) }
     }
-    private static func response<T: Content>(_ value: T, status: HTTPResponseStatus = .ok) throws -> Response {
+    static func response<T: Content>(_ value: T, status: HTTPResponseStatus = .ok) throws -> Response {
         let response = Response(status: status)
         try response.content.encode(value)
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")

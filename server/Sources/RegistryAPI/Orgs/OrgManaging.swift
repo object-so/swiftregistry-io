@@ -114,6 +114,10 @@ public struct PackageSummary: Sendable, Equatable {
     public let visibility: PackageVisibility
     public let createdAt: Date?
 
+    public var versionCount: Int = 0
+    public var latestVersion: String?
+    public var signed: Bool = false
+
     public init(scope: String, name: String, visibility: PackageVisibility, createdAt: Date?) {
         self.scope = scope; self.name = name
         self.visibility = visibility; self.createdAt = createdAt

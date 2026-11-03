@@ -146,8 +146,10 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             XCTAssertNil(reset?.lockedUntil)
             let deniedCount = try await AuditEvent.query(on: app.db).filter(\.$action == "auth.login.failed").filter(\.$outcomeRaw == "denied").count()
             XCTAssertEqual(deniedCount, 9)
+            // 대기 챌린지는 실제 시각으로 만료를 정하므로, 발급 직후 시각 기준으로 만료를 확인한다(느린 실행에서도 결정적).
             let expired = try await pending()
-            let afterExpiry = try await store.finishPending(token: expired, code: nil, recoveryCode: codes[1], sessionHash: tokens.generate().hash, now: now.addingTimeInterval(301))
+            let issuedAt = Date()
+            let afterExpiry = try await store.finishPending(token: expired, code: nil, recoveryCode: codes[1], sessionHash: tokens.generate().hash, now: issuedAt.addingTimeInterval(301))
             XCTAssertNil(afterExpiry)
         }
     }

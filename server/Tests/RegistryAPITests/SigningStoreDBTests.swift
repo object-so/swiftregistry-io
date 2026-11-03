@@ -50,16 +50,16 @@ final class SigningStoreDBTests: XCTestCase {
             let root = try await store.createTrustRoot(org: org, caller: owner, input: .init(name: "루트", pem: chain.root.pemEncoded, der: nil))
             let first = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.bundled.leafOnly, kind: "publisherSignature")).response
             _ = try await store.createCertificate(org: org, caller: owner, input: .init(pem: chain.bundled.withIntermediate, kind: "publisherSignature"))
-            for status in ["blocked", "revoked", "active"] {
+            for status in ["blocked", "active", "revoked"] {
                 _ = try await store.updateCertificate(org: org, caller: owner, id: first.id, status: status)
             }
             _ = try await store.deleteTrustRoot(org: org, caller: owner, id: root.id)
             let events = try await AuditEvent.query(on: app.db).sort(\.$createdAt).all()
             XCTAssertTrue(events.allSatisfy { $0.outcome == .success })
             XCTAssertEqual(events.map(\.action), ["signing.trust_root.created", "signing.certificate.created", "signing.certificate.bundle_replaced",
-                                                   "signing.certificate.status_changed", "signing.certificate.status_changed", "signing.certificate.status_changed", "signing.trust_root.deleted"])
+                                                   "signing.certificate.status_changed", "signing.certificate.status_changed", "signing.certificate.revoked", "signing.trust_root.deleted"])
             XCTAssertEqual(events.map(\.subject), [root.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, first.fingerprint, root.fingerprint])
-            XCTAssertEqual(events.map(\.detail), ["루트", nil, nil, "blocked", "revoked", "active", "루트"])
+            XCTAssertEqual(events.map(\.detail), ["루트", nil, nil, "blocked", "active", "owner revocation", "루트"])
             for event in events {
                 XCTAssertEqual(event.$organization.id, org)
                 XCTAssertEqual(event.organizationLabel, "signing")
@@ -183,10 +183,14 @@ final class SigningStoreDBTests: XCTestCase {
             XCTAssertNotEqual(first.fingerprint, second.fingerprint)
             XCTAssertEqual(first.publicKeyFingerprint, second.publicKeyFingerprint)
             XCTAssertEqual(second.decision, "revoked")
-            _ = try await store.updateCertificate(org: org, caller: owner, id: second.id, status: "blocked")
+            await XCTAssertThrowsErrorAsync(try await store.updateCertificate(org: org, caller: owner, id: second.id, status: "blocked")) { error in
+                XCTAssertEqual(error as? SigningStoreError, .conflict)
+            }
             let values = try await store.certificates(org: org, caller: owner, id: nil)
-            XCTAssertEqual(values.map(\.status), ["blocked", "blocked"])
-            XCTAssertEqual(values.map(\.decision), ["blocked", "blocked"])
+            XCTAssertEqual(values.map(\.status), ["revoked", "revoked"])
+            XCTAssertEqual(values.map(\.decision), ["revoked", "revoked"])
+            let revocations = try await SigningCertificateRevocation.query(on: app.db).all()
+            XCTAssertEqual(revocations.count, 2)
             let isolated = try await store.createCertificate(org: other, caller: owner, input: .init(pem: chain.second, kind: "publisherSignature")).response
             XCTAssertEqual(isolated.status, "active"); XCTAssertEqual(isolated.decision, "invalidChain")
         }
@@ -637,6 +641,108 @@ final class SigningStoreDBTests: XCTestCase {
                 XCTAssertTrue(audits.contains(owner.uuidString.lowercased()))
                 XCTAssertTrue(audits.contains(request.publicKeyFingerprint))
             }
+        }
+    }
+}
+
+extension SigningStoreDBTests {
+    func testPackageVisibilityAuthorizationQuotaConfirmationAndAudit() async throws {
+        try await withDB { app, org, _, owner, member in
+            try self.installApprovalHTTP(app, caller: owner)
+            try app.register(collection: PackageSigningDashboardController())
+            let scope = try PackageScope(organizationID: org, scope: Scope("signing"))
+            try await scope.create(on: app.db)
+            let package = try Package(scopeID: scope.requireID(), name: PackageName("kit"), visibility: .public)
+            try await package.create(on: app.db)
+            let path = "api/orgs/\(org)/packages/signing/kit/visibility"
+            try await app.test(.PATCH, path, beforeRequest: { req in
+                SigningRouteTests.session(&req)
+                try req.content.encode(PackageVisibilityInput(visibility: .private, confirmName: "signing.wrong"))
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unprocessableEntity)
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(buffer: res.body))
+                XCTAssertEqual(problem.status, 422)
+            })
+            try await app.test(.PATCH, path, beforeRequest: { req in
+                SigningRouteTests.session(&req)
+                try req.content.encode(PackageVisibilityInput(visibility: .private, confirmName: "signing.kit"))
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .forbidden)
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(buffer: res.body))
+                XCTAssertEqual(problem.detail, "요금제 한도")
+            })
+            let store = FluentSigningStore(database: app.db)
+            await XCTAssertThrowsErrorAsync(try await store.changeVisibility(org: org, caller: member, scope: "signing", name: "kit",
+                input: .init(visibility: .public, confirmName: "signing.kit"))) { error in XCTAssertEqual(error as? SigningStoreError, .notFound) }
+            // 공개 전환은 Free에서도 가능하다. DB 초기화로 기존 private 행을 준비한다.
+            package.visibility = .private
+            try await package.update(on: app.db)
+            let changed = try await store.changeVisibility(org: org, caller: owner, scope: "signing", name: "kit",
+                input: .init(visibility: .public, confirmName: "signing.kit"))
+            XCTAssertEqual(changed.visibility, .public)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "package.visibility.changed").all()
+            XCTAssertEqual(audits.count, 1)
+            XCTAssertEqual(audits.first?.subject, "signing.kit")
+            XCTAssertEqual(audits.first?.detail, "public")
+        }
+    }
+
+    func testCAUnavailableReturnsProblemJSON() async throws {
+        try await withDB { app, org, _, owner, _ in
+            try self.installApprovalHTTP(app, caller: owner)
+            try app.register(collection: PackageSigningDashboardController())
+            app.registryCAProvider = { throw RegistryCA.Failure.unavailable }
+            try await app.test(.POST, "api/orgs/\(org)/signing/csr", beforeRequest: { req in
+                SigningRouteTests.session(&req)
+                try req.content.encode(CSRInput(csrPEM: "invalid"))
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .serviceUnavailable)
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(buffer: res.body))
+                XCTAssertEqual(problem.status, 503)
+            })
+        }
+    }
+
+    func testCAIssuanceSeparateApprovalRevocationDetailAndPublicCRL() async throws {
+        try await withDB { app, org, other, owner, member in
+            try self.installApprovalHTTP(app, caller: owner)
+            try app.register(collection: PackageSigningDashboardController())
+            let fixture = try RegistryCATestFixture()
+            let store = FluentSigningStore(database: app.db, validation: .init(now: { RegistryCATestFixture.now }))
+            let csr = try RegistryCATestFixture.csr().serializeAsPEM().pemString
+            await XCTAssertThrowsErrorAsync(try await store.issue(org: org, caller: member, csrPEM: csr, ca: fixture.ca)) { error in
+                XCTAssertEqual(error as? SigningStoreError, .notFound)
+            }
+            let request = try await store.issue(org: org, caller: owner, csrPEM: csr, ca: fixture.ca)
+            XCTAssertEqual(request.status, .pending)
+            XCTAssertEqual(request.certificateStatus, "blocked")
+            let initialRoots = try await store.trustRoots(org: org, caller: owner, id: nil)
+            XCTAssertTrue(initialRoots.isEmpty)
+            await XCTAssertThrowsErrorAsync(try await store.decideCertificateRequest(org: org, caller: owner, id: request.id, decision: .approved)) { error in
+                XCTAssertEqual(error as? SigningStoreError, .invalidInput)
+            }
+            _ = try await store.approveCA(org: org, caller: owner, ca: fixture.ca)
+            _ = try await store.decideCertificateRequest(org: org, caller: owner, id: request.id, decision: .approved)
+            let detail = try await store.certificates(org: org, caller: owner, id: request.certificateID)
+            XCTAssertEqual(detail.first?.approvalStatus, "active")
+            XCTAssertEqual(detail.first?.eku, ["codeSigning"])
+            XCTAssertFalse(detail.first?.serial.isEmpty ?? true)
+            await XCTAssertThrowsErrorAsync(try await store.certificates(org: other, caller: owner, id: request.certificateID)) { error in
+                XCTAssertEqual(error as? SigningStoreError, .notFound)
+            }
+            try await store.revoke(org: org, caller: owner, id: request.certificateID, reason: "key compromise")
+            await XCTAssertThrowsErrorAsync(try await store.updateCertificate(org: org, caller: owner, id: request.certificateID, status: "active")) { error in
+                XCTAssertEqual(error as? SigningStoreError, .conflict)
+            }
+            let revoked = try await store.certificates(org: org, caller: owner, id: request.certificateID)
+            XCTAssertEqual(revoked.first?.status, "revoked")
+            try await app.test(.GET, "api/signing/crl", afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let entries = try JSONDecoder().decode([CRLEntry].self, from: Data(buffer: res.body))
+                XCTAssertEqual(entries.count, 1)
+                XCTAssertEqual(entries.first?.serial, detail.first?.serial)
+                XCTAssertEqual(entries.first?.reason, "key compromise")
+            })
         }
     }
 }

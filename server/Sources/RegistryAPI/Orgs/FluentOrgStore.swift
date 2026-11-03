@@ -159,9 +159,20 @@ struct FluentOrgStore: OrgManaging {
             .with(\.$scope)
             .sort(\.$name)
             .all()
+        let releases = try await Release.query(on: database).filter(\.$package.$id ~~ packages.compactMap(\.id)).all()
+        let signatures = try await ReleaseSignatureRecord.query(on: database).filter(\.$release.$id ~~ releases.compactMap(\.id)).all()
+        let signedIDs = Set(signatures.map { $0.$release.id })
         return packages.map { package in
-            PackageSummary(scope: package.scope.name, name: package.name,
+            let versions = releases.filter { $0.$package.id == package.id }.sorted {
+                guard let lhs = try? SemanticVersion($0.version), let rhs = try? SemanticVersion($1.version) else { return $0.version > $1.version }
+                return lhs > rhs
+            }
+            var summary = PackageSummary(scope: package.scope.name, name: package.name,
                            visibility: package.visibility, createdAt: package.createdAt)
+            summary.versionCount = versions.count
+            summary.latestVersion = versions.first?.version
+            summary.signed = versions.first?.id.map(signedIDs.contains) ?? false
+            return summary
         }
     }
 

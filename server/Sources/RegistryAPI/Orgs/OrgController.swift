@@ -520,12 +520,16 @@ struct ScopeItem: Content {
 }
 
 struct OrgPackageItem: Content {
+    let versionCount: Int
+    let latestVersion: String?
+    let signed: Bool
     let scope: String
     let name: String
     let visibility: String
     let createdAt: String?
 
     init(_ s: PackageSummary) {
+        versionCount = s.versionCount; latestVersion = s.latestVersion; signed = s.signed
         self.scope = s.scope; self.name = s.name
         self.visibility = s.visibility.rawValue; self.createdAt = TokenController.iso8601(s.createdAt)
     }
