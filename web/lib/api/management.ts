@@ -2942,7 +2942,7 @@ export interface paths {
         /** Enterprise owner SSO settings; never returns client_secret */
         get: operations["getOrganizationSSO"];
         /**
-         * Replace OIDC settings; SAML is unsupported
+         * Replace OIDC or pinned-certificate SAML settings
          * @description Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it. Domain verification is read-only and is not asserted from this request.
          */
         put: operations["putOrganizationSSO"];
@@ -2960,7 +2960,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start OIDC authorization code + S256 PKCE */
+        /** Start OIDC code + S256 PKCE or SAML Redirect AuthnRequest */
         get: operations["startOrganizationSSO"];
         put?: never;
         post?: never;
@@ -2990,6 +2990,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sso/saml/acs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Consume SAML request state, verify signed assertion and issue session
+         * @description Requires the Secure HttpOnly SameSite=None swr_saml browser cookie. Only SP-initiated requests and a single assertion signed by the pinned IdP RSA certificate are supported. Decoded XML is capped at 256 KiB. Existing email accounts are never linked automatically; JIT requires a verified organization domain. SP entityID is REGISTRY_BASE_URL, ACS is APP_ORIGIN + /api/sso/saml/acs.
+         */
+        post: operations["finishOrganizationSAML"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3002,23 +3022,43 @@ export interface components {
             issuer: string;
             client_id: string;
             discovery_url: string;
+            /**
+             * Format: uri
+             * @description SAML HTTPS SSO endpoint
+             */
+            sso_url?: string;
+            /** @description Single pinned RSA 2048+ signing certificate */
+            idp_certificate_pem?: string;
             allowed_domains: string[];
             readonly verified_domain?: string | null;
             readonly has_client_secret: boolean;
         };
         OrganizationSSOInput: {
             /** @enum {string} */
-            protocol: "oidc";
+            protocol: "oidc" | "saml";
             enabled: boolean;
             enforced: boolean;
-            /** Format: uri */
+            /** @description OIDC HTTPS issuer or SAML IdP entityID */
             issuer: string;
-            client_id: string;
+            client_id?: string;
             client_secret?: string;
             /** Format: uri */
-            discovery_url: string;
+            discovery_url?: string;
+            /**
+             * Format: uri
+             * @description SAML HTTPS SSO endpoint; no metadata fetching
+             */
+            sso_url?: string;
+            /** @description Exactly one PEM RSA 2048+ signing certificate; required for SAML */
+            idp_certificate_pem?: string;
             allowed_domains: string[];
-        };
+        } & ({
+            /** @constant */
+            protocol?: "oidc";
+        } | {
+            /** @constant */
+            protocol?: "saml";
+        });
         /** @enum {string} */
         ObservationEvent: "release.published" | "token.expiring" | "certificate.expiring" | "usage.limit";
         AnalyticsDay: {
@@ -6882,6 +6922,13 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationSSOSettings"];
                 };
             };
+            /** @description Invalid SAML trust configuration or unsupported protocol */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Owner required */
             403: {
                 headers: {
@@ -6889,7 +6936,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid configuration or unsupported SAML */
+            /** @description Invalid configuration */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6909,7 +6956,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description IdP redirect and HttpOnly SameSite=Lax browser binding cookie; ten minute single-use state */
+            /** @description IdP redirect and HttpOnly browser binding cookie (OIDC Lax */
             303: {
                 headers: {
                     [name: string]: unknown;
@@ -6953,6 +7000,46 @@ export interface operations {
             };
             /** @description Invalid */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    finishOrganizationSAML: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @description Base64 SAML Response XML */
+                    SAMLResponse: string;
+                    RelayState: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Session and CSRF cookies */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid assertion */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Form body too large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

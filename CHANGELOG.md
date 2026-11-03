@@ -8,9 +8,10 @@
 ## [Unreleased]
 
 ### Added
+- **Enterprise SAML SSO** (#546): 고정 RSA 인증서 기반 SP-initiated Redirect/POST 로그인, 제한된 exclusive C14N/XML-DSig 검증, 단일 사용 10분 요청 상태와 OIDC 공통 JIT·세션 처리를 추가했습니다. 회귀 테스트를 작성했으며 빌드·테스트·IdP 상호운용은 미검증입니다. 설정은 API로 제공하며 웹 SAML 폼은 추가하지 않았습니다.
 - **Enterprise 자체 설치** (#125, #129, #545): Compose 결제 비활성 고정·설정 전달, 메일 없는 관리자 1회 복구 링크, Helm web workload와 폐기형 kind publish/resolve 스크립트, 태그 릴리스 이미지 OIDC 서명·검증·SPDX SBOM 단계를 추가했습니다. SMTP 제공자에 STARTTLS/implicit TLS, 인증서·호스트 검증, TLS 이후 PLAIN/LOGIN 인증과 MIME 인코딩을 추가했습니다. 빌드·테스트·배포 실측은 실행하지 않았습니다.
 
-- **조직 OIDC SSO** (#546): Enterprise owner 설정, RS256/ES256·PKCE·state·nonce 검증, 조직 JIT 가입, SSO 강제와 owner 비밀번호+TOTP 비상 접근, SSO 화면과 로컬 Keycloak 재현 스크립트를 추가했습니다. SAML은 정확한 XML 서명 검증을 보장할 수 없어 미지원입니다. 빌드·테스트·실측·스크린샷은 실행하지 않았습니다.
+- **조직 OIDC SSO** (#546): Enterprise owner 설정, RS256/ES256·PKCE·state·nonce 검증, 조직 JIT 가입, SSO 강제와 owner 비밀번호+TOTP 비상 접근, SSO 화면과 로컬 Keycloak 재현 스크립트를 추가했습니다. SAML의 제한된 프로파일 구현은 위 항목을 참고하세요. 빌드·테스트·실측·스크린샷은 실행하지 않았습니다.
 
 - **관측·알림·연동** (#289, #548, #549, #392): UTC 일별 다운로드 링크 집계·보안 현황과 4개 대시보드 화면, 저장된 Package.resolved 기반 OSV 예약 검사(기본 비활성), 서명 웹훅·재시도·이메일 알림 설정, 조직 `mirror:admin` Bearer 인증과 MCP 미러 생성을 추가했습니다. 빌드·테스트·스크린샷 검증은 아직 실행하지 않았습니다.
 
@@ -32,7 +33,7 @@
 
 - **분석, 보안 대시보드, 알림과 조직 웹훅, MCP 미러 요청** (#289, #548, #549, #392): 다운로드 링크 발급 기준 일별 분석, 감사·세션·토큰·미서명 비율·OSV 취약점(기본 꺼짐)을 보는 보안 화면, HMAC 서명·SSRF 차단·지수 백오프 웹훅, 이메일 알림 설정, `mirror:admin` 토큰으로 MCP `import-request`를 추가했습니다.
 
-- **조직 SSO(OIDC)** (#546): Enterprise 조직은 OIDC(authorization code + PKCE, RS256/ES256 id_token, email_verified 필수)로 로그인할 수 있습니다. 처음 로그인한 사용자는 조직 멤버로 생성되고 `(조직, issuer, sub)`로 연결됩니다. SSO 강제와 owner 비상 경로(비밀번호+TOTP)를 지원합니다. SAML은 안전한 XML 서명 검증을 제공하지 못해 지원하지 않습니다. 로컬 Keycloak 실측 스크립트 `scripts/sso-keycloak-proof.sh`.
+- **조직 SSO(OIDC)** (#546): Enterprise 조직은 OIDC(authorization code + PKCE, RS256/ES256 id_token, email_verified 필수)로 로그인할 수 있습니다. 처음 로그인한 사용자는 조직 멤버로 생성되고 `(조직, issuer, sub)`로 연결됩니다. SSO 강제와 owner 비상 경로(비밀번호+TOTP)를 지원합니다. SAML의 제한된 프로파일 구현은 위 항목을 참고하세요. 로컬 Keycloak 실측 스크립트 `scripts/sso-keycloak-proof.sh`.
 
 - **Enterprise 자체 설치** (#125, #129): Compose 프로파일과 설치 문서, 메일이 없을 때 쓰는 `swiftregistry admin reset-password --email` 관리자 복구, Helm web 워크로드, 태그 릴리스에서 이미지 cosign 서명·검증과 SPDX SBOM 첨부, kind 실측 스크립트 `scripts/enterprise-kind-proof.sh`를 추가했습니다. SMTP 제공자는 TLS 전용으로 추가했으며 실행 검증 대기입니다.
 
