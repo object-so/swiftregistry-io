@@ -17,8 +17,8 @@ enum BillingCharge {
     }
 
     static func eligible(_ subscription: OrganizationSubscription, at: Date) -> Bool {
-        subscription.billingKey != nil && subscription.status != .canceled && subscription.currentPeriodEnd <= at &&
-            (subscription.status != .pastDue || at < subscription.currentPeriodEnd.addingTimeInterval(3 * 86_400))
+        subscription.tier == .pro && subscription.billingKey != nil && subscription.status != .canceled &&
+            subscription.currentPeriodEnd <= at && at < subscription.currentPeriodEnd.addingTimeInterval(3 * 86_400)
     }
 
     /// nil means no charge was necessary; false means provider failure or a concurrent state change.
@@ -35,7 +35,7 @@ enum BillingCharge {
             let pending = BillingPaymentAttempt.query(on: tx).filter(\.$organization.$id == org)
                 .filter(\.$completed == false)
             if renewal { pending.filter(\.$periodStart == start) }
-            else { pending.filter(\.$periodEnd > subscription.currentPeriodStart) }
+            else { pending.filter(\.$periodStart <= at).filter(\.$periodEnd > at) }
             let existing = try await pending.sort(\.$periodStart).first()
             let attempt: BillingPaymentAttempt
             if let existing { attempt = existing }
@@ -124,9 +124,7 @@ struct BillingRenewalJob: ScheduledJob {
         let at = now()
         let rows = try await OrganizationSubscription.query(on: tx)
             .filter(\.$currentPeriodEnd <= at).filter(\.$billingKey != nil).filter(\.$status != .canceled)
-            .group(.or) { group in
-                group.filter(\.$status != .pastDue).filter(\.$currentPeriodEnd > at.addingTimeInterval(-3 * 86_400))
-            }
+            .filter(\.$tier == .pro).filter(\.$currentPeriodEnd > at.addingTimeInterval(-3 * 86_400))
             .sort(\.$currentPeriodEnd).sort(\.$id).range(0..<100).all()
         await selection.set(rows.map { ($0.$organization.id, $0.currentPeriodEnd) })
     }

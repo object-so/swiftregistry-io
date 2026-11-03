@@ -5,7 +5,7 @@
 ## 설계
 
 - **트랜잭션 경계:** `JobScheduler.run`은 job 전체를 한 트랜잭션으로 실행한다(`server/Sources/RegistryCore/Billing/ScheduledJob.swift:17`). 그래서 `BillingRenewalJob.run`은 대상 선별만 하고, 조직별 청구는 별도 트랜잭션으로 실행한다. 순서는 ① `BillingController.lock`(조직 잠금)으로 attempt를 커밋, ② `TossClient.charge`(orderId가 Idempotency-Key), ③ 다시 잠금을 잡고 상태·키·기간을 재확인한 뒤 결과 커밋이다. `authorize`의 2단계(`BillingController.swift:127,158`)를 공용 함수로 뽑아 함께 쓴다.
-- **대상:** `currentPeriodEnd <= now`, billingKey 있음, status가 canceled 아님, pastDue는 `currentPeriodEnd + 3일` 이전. 만료 시각·ID 순 100건.
+- **대상:** billingKey가 있고 status가 canceled가 아닌 구독에서 모든 status에 `currentPeriodEnd <= now && now < currentPeriodEnd + 3일`을 적용한다. tier는 pro여야 한다. 만료 시각·ID 순 100건이며, 장기 워커 중단으로 이 창을 지난 구독은 소급 청구하지 않고 사용자가 authorize로 재승인한다.
 - **기간:** 다음 기간 시작은 기존 `currentPeriodEnd`, 끝은 그 날짜에 1개월을 더한 값(`BillingController.calendar`, UTC). orderId는 `orderID(org:start:)`에 다음 기간 시작을 넣는다. 미완료 attempt가 있으면 그 orderId를 재사용한다.
 - **재시도:** 실패 시 `pastDue`. 같은 orderId로 하루 1회, 유예 3일이 지나면 멈춘다.
 - **등급:** `OrganizationSubscription.effectiveTier(now:)`를 바꾼다. canceled는 `currentPeriodEnd`까지, pastDue는 `currentPeriodEnd + 3일`까지 기존 tier, 그 뒤 Free.
