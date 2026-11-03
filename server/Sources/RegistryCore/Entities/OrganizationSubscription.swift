@@ -39,9 +39,10 @@ public final class OrganizationSubscription: Model, @unchecked Sendable {
     @Timestamp(key: "updated_at", on: .update)
     public var updatedAt: Date?
 
-    /// 결제가 끝난 기간이 지났거나 해지했으면 Free 한도로 본다. 미납(past_due)은 이미 결제한 기간 안에서만 등급을 유지한다.
+    /// 해지는 결제 기간까지, 미납은 만료 후 3일까지 기존 등급을 유지한다.
     public func effectiveTier(now: Date = Date()) -> PlanTier {
-        status == .canceled || currentPeriodEnd <= now ? .free : tier
+        let end = status == .pastDue ? currentPeriodEnd.addingTimeInterval(3 * 86_400) : currentPeriodEnd
+        return now < end ? tier : .free
     }
 
     public init() {}
