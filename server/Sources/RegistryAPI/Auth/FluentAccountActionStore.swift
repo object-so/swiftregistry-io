@@ -78,6 +78,7 @@ struct FluentAccountActionStore: Sendable {
                 .filter(\.$user.$id == userID).filter(\.$purpose == .passwordReset).filter(\.$consumedAt == nil)
                 .set(\.$consumedAt, to: now).update()
             try await Session.query(on: tx).filter(\.$user.$id == userID).delete()
+            try await SSOIdentity.query(on: tx).filter(\.$user.$id == userID).delete()
             let event = try AuditEvent(actorID: userID, actorLabel: userID.uuidString,
                                        action: "auth.password.reset", subject: userID.uuidString, outcome: .success)
             event.ip = Self.auditIP(clientIP)

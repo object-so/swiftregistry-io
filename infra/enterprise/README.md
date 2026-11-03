@@ -11,13 +11,13 @@
 `SIGNUP_ENABLED=false`가 기본이며, 가입 허용은 설치 운영자가 명시한다.
 `MAIL_PROVIDER=disabled`는 메일 발송·자가 복구 요청·이메일 인증을 비활성화한다.
 SMTP 설정 계약은 `MAIL_PROVIDER=smtp`, `MAIL_FROM`, `APP_ORIGIN`, `SMTP_HOST`,
-`SMTP_PORT`(587 또는 465), `SMTP_TLS=starttls|implicit`,
+`SMTP_PORT`(587 또는 465), `SMTP_TLS=starttls|tls`,
 `SMTP_USERNAME` 또는 `SMTP_USERNAME_FILE`, `SMTP_PASSWORD_FILE`이다.
 파일 경로는 `MAIL_SECRETS_DIR`를 `/run/mail`에 읽기 전용 마운트한 컨테이너 내부 경로다.
 
-**현재 SMTP는 미구현이다.** `server/Package.swift`에 SwiftNIO·NIOSSL 직접 의존성과 타깃 product가
-없으며 이번 작업은 의존성 추가를 금지했다. `smtp`를 선택하면 서버가 `smtpNotAvailable`로
-시작을 거부한다. 평문 전송으로 대체하지 않는다. 현재 설치에서는 `disabled`를 사용한다.
+SMTP는 STARTTLS 또는 implicit TLS(`SMTP_TLS=tls`)만 허용하며 시스템 신뢰 루트와 호스트 이름을
+검증한다. 인증은 TLS 완료 후 PLAIN/LOGIN으로 수행한다. 연결·응답 제한은 각각 10초다.
+기본값은 `disabled`이며 SMTP 빌드·통합 검증은 별도로 수행해야 한다.
 `SMTP_PASSWORD` 파일 값도 로깅 redactor 목록에 포함한다.
 
 `SIGNING_CA_DIR`를 `/run/signing-ca`에 읽기 전용 마운트하고 `SIGNING_CA_KEY_FILE`,

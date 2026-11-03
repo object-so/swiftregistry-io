@@ -29,6 +29,7 @@ final class SSODBTests: XCTestCase {
             let config = OrganizationSSO()
             config.$organization.id = try org.requireID(); config.protocolName = "oidc"; config.enabled = true; config.enforced = false
             config.issuer = "https://idp.example.com"; config.discoveryURL = "https://idp.example.com/discovery"; config.clientID = "registry"
+            config.verifiedDomain = "example.com"
             config.allowedDomains = ["example.com"]; config.revision = UUID()
             config.clientSecret = try app.tokenHasher!.sealSSO(Data("client-secret-fixture".utf8), organizationID: org.requireID())
             try await config.create(on: app.db)
@@ -67,6 +68,35 @@ final class SSODBTests: XCTestCase {
             let signer = forged ? P256.Signing.PrivateKey() : key
             let token = input + "." + OIDCIdentity.base64(try signer.signature(for: Data(input.utf8)).rawRepresentation)
             return try JSONSerialization.data(withJSONObject: ["id_token": token])
+        }
+    }
+    func testJITRequiresVerifiedDomainAndPasswordResetRemovesLinkedIdentity() async throws {
+        try await withDB { app, org, owner in
+            self.stub(app)
+            let saved = try await OrganizationSSO.query(on: app.db).first()
+            let config = try XCTUnwrap(saved)
+            for domain in [nil, "other.example.com"] as [String?] {
+                config.verifiedDomain = domain; try await config.update(on: app.db)
+                let (_, state) = try await self.attempt(app, org: org)
+                try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in
+                    req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+                }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+                let count = try await User.query(on: app.db).filter(\.$email == "jit@example.com").count()
+                XCTAssertEqual(count, 0)
+            }
+            config.verifiedDomain = nil; try await config.update(on: app.db)
+            try await SSOIdentity(organizationID: org.requireID(), issuer: config.issuer, subject: "subject", userID: owner.requireID()).create(on: app.db)
+            self.stub(app, claims: ["email": owner.email])
+            let (_, state) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in
+                req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+            }, afterResponse: { res async throws in XCTAssertEqual(res.status, .seeOther) })
+            let tokens = try XCTUnwrap(app.tokenHasher), token = tokens.generate()
+            let store = FluentAccountActionStore(database: app.db)
+            try await store.issue(userID: owner.requireID(), purpose: .passwordReset, tokenHash: token.hash, targetEmail: owner.email)
+            _ = try await store.resetPassword(tokenHash: token.hash, password: "recovered-password-fixture", passwordHasher: BcryptPasswordHasher(cost: 4))
+            let count = try await SSOIdentity.query(on: app.db).filter(\.$user.$id == owner.requireID()).count()
+            XCTAssertEqual(count, 0)
         }
     }
     func testStartBindsStateNonceAndPKCE() async throws {
