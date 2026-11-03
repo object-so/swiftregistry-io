@@ -33,7 +33,7 @@ function hasSessionCookie(req) {
   return cookieHeader
     .split(";")
     .map((part) => part.trim())
-    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}` || part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing` || /^swr_session=e2e-account-team-[a-zA-Z0-9-]+$/.test(part));
+    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}` || part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing` || /^swr_session=e2e-(?:account-team|packages-signing)-[a-zA-Z0-9-]+$/.test(part));
 }
 
 function sendJson(res, status, body, headers = {}) {
@@ -59,6 +59,21 @@ function readJsonBody(req) {
 const accountStates = new Map();
 const acceptedInvitations = new Set();
 const pendingLogins = new Map();
+const packageSigningStates = new Map();
+function packageSigningState(req) {
+  const session = (req.headers.cookie ?? "").match(/(?:^|;\s*)swr_session=([^;]+)/)?.[1] ?? "anonymous";
+  if (!packageSigningStates.has(session)) packageSigningStates.set(session, { visibility: "public", revoked: false, issued: false, trusted: false });
+  return packageSigningStates.get(session);
+}
+function signingCertificate(state) {
+  return { id: "ca-cert", organizationID: ME.memberships[0].organizationID,
+    subject: "acme package signing", issuer: "Registry CA", fingerprint: "a".repeat(64), publicKeyFingerprint: "b".repeat(64),
+    serial: "01020304", notBefore: "2026-01-01T00:00:00Z", notAfter: "2027-01-01T00:00:00Z", eku: ["codeSigning"],
+    chain: ["acme package signing", "Registry CA"], status: state.revoked ? "revoked" : "active",
+    approvalStatus: state.revoked ? "revoked" : "active", kind: "publisherSignature", pem: "",
+    decision: state.revoked ? "revoked" : "valid", diagnostic: { severity: "OK", title: "Valid" },
+    signedReleases: [{ scope: "acme", name: "kit", version: "1.0.0" }] };
+}
 
 const server = createServer(async (req, res) => {
   const { method, url } = req;
@@ -229,7 +244,7 @@ const server = createServer(async (req, res) => {
   if (method === "GET" && url === "/api/orgs") {
     // 서명 테스트용 세션만 고정 조직을 반환한다. 다른 테스트는 빈 목록을 유지한다.
     if (hasSessionCookie(req)) {
-      sendJson(res, 200, (fixtureID || (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`))
+      sendJson(res, 200, (fixtureID || (req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") || (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`))
         ? [{ id: ME.memberships[0].organizationID, name: "Acme", slug: "acme", role: "owner" }] : []);
     } else {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
@@ -254,15 +269,43 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (method === "GET" && /^\/api\/orgs\/[^/]+\/packages$/.test(url)) {
-    // GET /api/orgs가 항상 빈 배열이라(#222) 이 mock 자체는 현재 e2e에서 호출되지 않지만,
-    // getPackagesForOrgs()가 org별로 이 경로를 조회하므로 형태를 맞춰둔다.
-    if (hasSessionCookie(req)) {
-      sendJson(res, 200, []);
-    } else {
-      sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
+  const s5b = /^\/api\/orgs\/[^/]+\/(packages|signing)(?:\/.*)?$/.test(url);
+  if (s5b) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const state = packageSigningState(req);
+    if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
+    if (method === "GET" && /\/packages$/.test(url)) {
+      sendJson(res, 200, (req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") ? [{ scope: "acme", name: "kit", visibility: state.visibility, versionCount: 1, latestVersion: "1.0.0", signed: true }] : []); return;
     }
-    return;
+    if (/\/packages\/acme\/kit(?:\/visibility)?$/.test(url)) {
+      if (method === "PATCH") {
+        const body = await readJsonBody(req);
+        if (body.confirmName !== "acme.kit" || !["public", "private"].includes(body.visibility)) { sendJson(res, 422, { status: 422 }); return; }
+        state.visibility = body.visibility;
+      }
+      sendJson(res, 200, { scope: "acme", name: "kit", visibility: state.visibility, versions: [{ version: "1.0.0", isYanked: false, signed: true }] }); return;
+    }
+    if (method === "POST" && /\/signing\/csr$/.test(url)) {
+      const body = await readJsonBody(req);
+      if (!body.csrPEM?.includes("BEGIN CERTIFICATE REQUEST") || body.csrPEM.includes("PRIVATE KEY")) { sendJson(res, 422, { status: 422 }); return; }
+      state.issued = true;
+      sendJson(res, 201, { id: "ca-request", certificateID: "ca-pending", status: "pending", certificateStatus: "blocked" }); return;
+    }
+    if (/\/signing\/certificates\/ca-cert\/revoke$/.test(url) && method === "POST") {
+      const body = await readJsonBody(req);
+      if (!body.reason?.trim()) { sendJson(res, 422, { status: 422 }); return; }
+      state.revoked = true; res.writeHead(204); res.end(); return;
+    }
+    if (/\/signing\/certificates(?:\/ca-cert)?$/.test(url) && method === "GET") {
+      sendJson(res, 200, url.endsWith("/ca-cert") ? signingCertificate(state) : [signingCertificate(state)]); return;
+    }
+    if (/\/signing\/certificate-requests$/.test(url) && method === "GET") {
+      sendJson(res, 200, state.issued ? [{ id: "ca-request", certificateID: "ca-pending", fingerprint: "c".repeat(64), publicKeyFingerprint: "d".repeat(64), status: "pending", certificateStatus: "blocked", createdAt: "2026-11-03T00:00:00Z" }] : []); return;
+    }
+    if (/\/signing\/trust-roots\/registry-ca$/.test(url) && method === "POST") {
+      state.trusted = true; sendJson(res, 201, []); return;
+    }
+    if (/\/signing\/trust-roots$/.test(url) && method === "GET") { sendJson(res, 200, []); return; }
   }
 
   sendJson(res, 404, { type: "about:blank", title: "Not Found", status: 404 });

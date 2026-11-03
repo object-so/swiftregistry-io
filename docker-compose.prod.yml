@@ -714,8 +714,12 @@ services:
       SES_REGION: ${SES_REGION:-ap-northeast-2}
       SES_ACCESS_KEY_ID_FILE: /run/mail/ses_access_key_id
       SES_SECRET_ACCESS_KEY_FILE: /run/mail/ses_secret_access_key
+      SIGNING_CA_KEY_FILE: ${SIGNING_CA_KEY_FILE:-}
+      SIGNING_CA_CERT_FILE: ${SIGNING_CA_CERT_FILE:-}
+      SIGNING_CA_PREVIOUS_CERTS_FILE: ${SIGNING_CA_PREVIOUS_CERTS_FILE:-}
     volumes:
       - "${MAIL_SECRETS_DIR:-./infra/mail/disabled}:/run/mail:ro"
+      - "${SIGNING_CA_DIR:-./infra/mail/disabled}:/run/signing-ca:ro"
     secrets: *server-secrets
     depends_on:
       postgres:

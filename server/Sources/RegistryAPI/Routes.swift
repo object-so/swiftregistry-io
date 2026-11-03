@@ -100,6 +100,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: MirrorController())
     try app.register(collection: JFrogController())
     try app.register(collection: SigningController())
+    try app.register(collection: PackageSigningDashboardController())
     try app.register(collection: ReleaseLifecycleController())
     try app.register(collection: SnippetController())
 

@@ -49,6 +49,7 @@ public enum RegistryPersistence {
             CreateBillingWebhookEvent(),
             CreateAccountTeamSecurity(),
             AddTOTPLockout(),
+            CreateSigningCertificateRevocation(),
         ]
     }
 }

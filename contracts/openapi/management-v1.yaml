@@ -585,6 +585,297 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/packages/{scope}/{name}:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getManagedPackage
+      summary: 조직 패키지와 버전 목록
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: 성공
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedPackageDetail" }
+        "400":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/orgs/{id}/packages/{scope}/{name}/visibility:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: changePackageVisibility
+      summary: owner 공개 범위 변경 — 이름 재입력과 요금제 검사
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visibility, confirmName]
+              properties:
+                visibility: { type: string, enum: [public, private] }
+                confirmName: { type: string, description: "scope.name과 정확히 일치해야 한다." }
+      responses:
+        "200":
+          description: 성공
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedPackageDetail" }
+        "400":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/orgs/{id}/signing/csr:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+    post:
+      operationId: issueSigningCSR
+      summary: CSR 검증 후 365일 인증서 발급 — pending 저장, 신뢰 등록과 별개
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csrPEM]
+              properties:
+                csrPEM: { type: string, maxLength: 65536 }
+      responses:
+        "201":
+          description: 성공
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SigningCertificateRequest" }
+        "400":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/orgs/{id}/signing/trust-roots/registry-ca:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+    post:
+      operationId: approveRegistryCA
+      summary: owner가 현재와 이전 레지스트리 CA 신뢰를 명시 승인
+      security: [{ cookieAuth: [] }]
+      responses:
+        "201":
+          description: 성공
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/SigningTrustRoot" } }
+        "400":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/orgs/{id}/signing/certificates/{certificateId}/revoke:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: certificateId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: revokeSigningCertificate
+      summary: 공개키 단위 영구 폐기와 감사 기록
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 512, description: "공개 CRL에 표시된다." }
+      responses:
+        "204":
+          description: 성공
+        "400":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: 요청 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/signing/crl:
+    get:
+      operationId: getSigningCRL
+      summary: 공개 폐기 serial 목록(JSON, DER CRL 아님)
+      security: []
+      responses:
+        "200":
+          description: 폐기 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [serial, issuer, revokedAt, reason]
+                  properties:
+                    serial: { type: string }
+                    issuer: { type: string }
+                    revokedAt: { type: string, format: date-time }
+                    reason: { type: string }
+
   /api/orgs/{id}/audit:
     get:
       tags: [organizations]
@@ -3389,6 +3680,19 @@ components:
       type: object
       required: [id, organizationID, fingerprint, publicKeyFingerprint, subject, issuer, notBefore, notAfter, status, kind, pem, decision, diagnostic]
       properties:
+        serial: { type: string }
+        eku: { type: array, items: { type: string } }
+        chain: { type: array, items: { type: string } }
+        approvalStatus: { type: string, enum: [active, pending, blocked, revoked] }
+        signedReleases:
+          type: array
+          items:
+            type: object
+            required: [scope, name, version]
+            properties:
+              scope: { type: string }
+              name: { type: string }
+              version: { type: string }
         id: { type: string, format: uuid }
         organizationID: { type: string, format: uuid }
         fingerprint: { type: string, pattern: '^[0-9a-f]{64}$' }
@@ -3673,10 +3977,29 @@ components:
         name: { type: string }
         createdAt: { type: [string, "null"], format: date-time }
       required: [name]
+    ManagedPackageDetail:
+      type: object
+      required: [scope, name, visibility, versions]
+      properties:
+        scope: { type: string }
+        name: { type: string }
+        visibility: { type: string, enum: [public, private] }
+        versions:
+          type: array
+          items:
+            type: object
+            required: [version, isYanked, signed]
+            properties:
+              version: { type: string }
+              isYanked: { type: boolean }
+              signed: { type: boolean }
     OrgPackage:
       type: object
       description: "조직 소유 scope에 속한 패키지(대시보드 전용 — 비공개 포함)."
       properties:
+        versionCount: { type: integer, minimum: 0 }
+        latestVersion: { type: [string, "null"] }
+        signed: { type: boolean, description: "최신 버전의 서명 존재 여부." }
         scope: { type: string }
         name: { type: string }
         visibility: { type: string, enum: [public, private] }

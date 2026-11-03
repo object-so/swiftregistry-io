@@ -5,6 +5,7 @@ import type { Dictionary } from "@/lib/i18n";
 import type { components } from "@/lib/api/management";
 import type { OrgMembership } from "@/lib/api/orgs";
 import { createManagementClient } from "@/lib/api/client";
+import { CertificateIssuance } from "./CertificateIssuance";
 import { ReleaseLifecycle } from "./ReleaseLifecycle";
 import { Card } from "./Card";
 import { Button } from "./Button";
@@ -243,7 +244,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
           {certs.length === 0 && <p>{t.empty}</p>}
           {certs.map((c) => (
             <Card key={c.id} className="space-y-3">
-              <h2 className="font-bold text-ink">{c.subject}</h2>
+              <h2 className="font-bold text-ink"><Link href={`/${locale}/dashboard/signing/certificates/${encodeURIComponent(c.id)}?org=${encodeURIComponent(org.id)}`}>{c.subject}</Link></h2>
               <p className="break-all font-mono text-xs text-ink-2">
                 {t.fingerprint}: {c.fingerprint}
               </p>
@@ -289,6 +290,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
           ))}
         </section>
       )}
+      {!loading && !error && owner && view === "certificates" && <CertificateIssuance orgID={org.id} locale={locale} t={t} refresh={refresh} />}
       {!loading && !error && owner && view === "certificates" && (
         <section className="space-y-4" aria-label={t.requests}>
           <h2 className="font-bold text-ink">{t.requests}</h2>

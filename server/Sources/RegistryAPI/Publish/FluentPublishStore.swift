@@ -246,7 +246,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         }
     }
 
-    private static func checkEntitlement(on db: any Database, organizationID: UUID,
+    static func checkEntitlement(on db: any Database, organizationID: UUID,
                                          isPrivate: Bool, isNewPackage: Bool, incomingBytes: Int64) async throws {
         guard let sql = db as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
         let subscription = try await OrganizationSubscription.query(on: db)

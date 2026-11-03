@@ -70,8 +70,17 @@ struct SigningCertificateResponse: Content, Sendable {
     let createdAt: String?
     let decision: String
     let diagnostic: SigningDiagnostic
+    let serial: String
+    let eku: [String]
+    let chain: [String]
+    var approvalStatus: String
+    struct SignedRelease: Content, Sendable { let scope: String; let name: String; let version: String }
+    var signedReleases: [SignedRelease] = []
 
     init(_ model: SigningCertificateRecord, signer: SigningCertificate, result: CertificateVerificationResult) throws {
+        let metadata = try CertificateMetadata(pem: model.pem)
+        serial = metadata.serial; eku = metadata.eku; chain = metadata.chain
+        approvalStatus = signer.status.rawValue
         id = try model.requireID(); organizationID = model.$organization.id
         fingerprint = signer.fingerprint; publicKeyFingerprint = signer.publicKeyFingerprint
         subject = signer.subject; issuer = signer.issuer
