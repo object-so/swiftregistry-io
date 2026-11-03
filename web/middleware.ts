@@ -10,6 +10,7 @@ const APP_SEGMENTS = new Set([
   "tokens",
   "billing",
   "team",
+  "sso",
   "settings",
   "account",
   "invite",
