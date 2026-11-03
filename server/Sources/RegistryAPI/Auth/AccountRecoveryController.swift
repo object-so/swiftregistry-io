@@ -30,11 +30,21 @@ private struct AccountRecoveryServiceKey: StorageKey {
 
 /// The availability gate precedes session/CSRF/body validation; errors never report service payloads.
 private struct AccountRecoveryBoundary: AsyncMiddleware {
+    var confirmationOnly = false
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         let response: Response
         do {
-            guard request.application.accountRecoveryAvailable, let factory = request.application.accountRecoveryFactory else { throw Abort(.serviceUnavailable) }
-            request.storage[AccountRecoveryServiceKey.self] = factory(request)
+            if request.application.accountRecoveryAvailable, let factory = request.application.accountRecoveryFactory {
+                request.storage[AccountRecoveryServiceKey.self] = factory(request)
+            } else if confirmationOnly, let tokens = request.application.tokenHasher,
+                      let passwords = request.application.passwordHasher,
+                      request.application.sessionStoreFactory != nil,
+                      // DB가 없는 구성에서 request.db에 접근하면 프로세스가 종료된다. 없으면 닫힌 상태로 둔다.
+                      !request.application.databases.ids().isEmpty {
+                request.storage[AccountRecoveryServiceKey.self] = FluentAccountRecoveryService(
+                    actions: .init(database: request.db), tokens: tokens, passwords: passwords,
+                    admit: { _ in throw Abort(.serviceUnavailable) })
+            } else { throw Abort(.serviceUnavailable) }
             response = try await next.respond(to: request)
         } catch {
             let status: HTTPResponseStatus
@@ -60,7 +70,8 @@ struct AccountRecoveryController: RouteCollection {
         auth.get("capabilities") { req throws -> Response in
             let enabled = req.application.accountRecoveryAvailable
             let response = Response(status: .ok)
-            try response.content.encode(AccountRecoveryCapabilities(passwordReset: enabled, emailVerification: enabled))
+            try response.content.encode(AccountRecoveryCapabilities(passwordReset: enabled, emailVerification: enabled,
+                passwordResetConfirmation: enabled || (req.application.tokenHasher != nil && req.application.passwordHasher != nil && req.application.sessionStoreFactory != nil)))
             response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
             return response
         }
@@ -68,7 +79,8 @@ struct AccountRecoveryController: RouteCollection {
         recovery.grouped(SessionGuard()).get("email-verification", use: status)
         let post = recovery.grouped(DashboardCSRFGuard())
         post.post("password-reset", "request", use: requestReset)
-        post.post("password-reset", "confirm", use: confirmReset)
+        auth.grouped(AccountRecoveryBoundary(confirmationOnly: true)).grouped(DashboardCSRFGuard())
+            .post("password-reset", "confirm", use: confirmReset)
         post.grouped(SessionGuard()).post("email-verification", "request", use: requestVerification)
         post.post("email-verification", "confirm", use: confirmVerification)
     }
@@ -131,6 +143,7 @@ struct AccountRecoveryController: RouteCollection {
 struct AccountRecoveryCapabilities: Content {
     let passwordReset: Bool
     let emailVerification: Bool
+    let passwordResetConfirmation: Bool
 }
 
 struct PasswordResetRequest: Content { let email: String }

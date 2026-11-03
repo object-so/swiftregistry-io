@@ -91,3 +91,123 @@ jobs:
         env:
           CI_CHECKOUT_OWNED: "true"
         run: bash scripts/ci-cleanup-workspace.sh
+
+  enterprise-images:
+    if: github.ref_type == 'tag'
+    needs: release
+    runs-on: [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
+    concurrency:
+      group: enterprise-images-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CI_BUILDER: swiftregistry-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_IMAGE_SUFFIX: ci-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify current main push CI and signing tools
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=100" > "$RUNNER_TEMP/release-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          path = Path(os.environ['RUNNER_TEMP']) / ('release-ci-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'] + '.json')
+          try:
+              runs = json.loads(path.read_text())['workflow_runs']
+              run = next(r for r in runs if r['head_sha'] == os.environ['GITHUB_SHA'])
+              assert run['status'] == 'completed' and run['conclusion'] == 'success'
+              jobs = json.loads(subprocess.check_output(['gh', 'api', f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"]))
+              assert jobs['total_count'] == len(jobs['jobs'])
+              gate = [j for j in jobs['jobs'] if j['name'] == 'ci-success']
+              assert len(gate) == 1 and gate[0]['conclusion'] == 'success'
+          finally:
+              path.unlink(missing_ok=True)
+          PY
+          syft version
+          cosign version
+      - name: Reconcile interrupted builds
+        run: python3 scripts/ci-docker-resources.py stale
+      - name: Build push sign and verify images with SPDX SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          owned="$(mktemp -d "$RUNNER_TEMP/enterprise-release.XXXXXXXX")"
+          export DOCKER_CONFIG="$owned/docker" SYFT_CHECK_FOR_APP_UPDATE=false
+          mkdir "$DOCKER_CONFIG"
+          created=false
+          remote_tags=()
+          cleanup() {
+            status=$?
+            trap - EXIT
+            failed=0
+            if "$created"; then docker buildx rm --force "$CI_BUILDER" || failed=1; fi
+            for component in server web; do
+              image="swiftregistry-$component:$CI_IMAGE_SUFFIX"
+              if docker image inspect "$image" >/dev/null 2>&1; then
+                docker image rm "$image" || failed=1
+                if docker image inspect "$image" >/dev/null 2>&1; then failed=1; fi
+              fi
+            done
+            for image in "${remote_tags[@]}"; do
+              if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image" || failed=1; fi
+            done
+            rm -rf "$owned"
+            test "$failed" = 0 || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --name "$CI_BUILDER" --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea \
+            --driver-opt memory=6g --driver-opt cpu-period=100000 --driver-opt cpu-quota="$(( $(nproc) * 75000 ))"
+          created=true
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="${GITHUB_REF_NAME//+/-}"
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+          for component in server web; do
+            local_image="swiftregistry-$component:$CI_IMAGE_SUFFIX"
+            remote_image="$repository-$component:$tag"
+            args=()
+            if [ "$component" = web ]; then
+              args+=(--build-arg API_INTERNAL_URL=http://api:8080
+                --build-arg NEXT_PUBLIC_APP_BASE_URL=https://app.swiftregistry.io
+                --build-arg NEXT_PUBLIC_PUBLIC_BASE_URL=https://swiftregistry.io
+                --build-arg NEXT_PUBLIC_REGISTRY_BASE_URL=https://registry.swiftregistry.io)
+            fi
+            docker buildx build --builder "$CI_BUILDER" --load \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              -f "infra/docker/$component.Dockerfile" "${args[@]}" -t "$local_image" .
+            remote_tags+=("$remote_image")
+            docker tag "$local_image" "$remote_image"
+            docker push "$remote_image" > "$owned/push.log"
+            digest="$(sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' "$owned/push.log" | tail -1)"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            reference="$repository-$component@$digest"
+            syft "registry:$reference" -o "spdx-json=$owned/$component.spdx.json"
+            cosign sign --yes "$reference"
+            cosign verify --certificate-identity "$identity" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$reference" > "$owned/$component.signature.json"
+            gh release upload "$GITHUB_REF_NAME" "$owned/$component.spdx.json" "$owned/$component.signature.json" --clobber
+            docker image rm "$remote_image"
+          done
+      - name: Remove owned build resources
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/ci-docker-resources.py current
+      - name: Remove owned workspace
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          CI_CHECKOUT_OWNED: "true"
+        run: bash scripts/ci-cleanup-workspace.sh

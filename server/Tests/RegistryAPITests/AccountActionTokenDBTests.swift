@@ -38,6 +38,32 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
     }
 
+    func testAdministratorResetWithoutMailPersistsHashAndConsumesOnlyOnce() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "administrator-reset-fixture")
+            app.tokenHasher = tokens
+            let passwords = BcryptPasswordHasher(cost: 4)
+            let user = User(email: "admin-reset@example.com", name: "Administrator reset",
+                            passwordHash: try await passwords.hash("before-reset-secret-fixture"))
+            try await user.create(on: app.db)
+            let link = try await administratorPasswordReset(app, email: " ADMIN-RESET@example.com ",
+                                                            appOrigin: "https://app.example.com")
+            XCTAssertEqual(link.path, "/ko/reset-password")
+            let fragment = try XCTUnwrap(URLComponents(url: link, resolvingAgainstBaseURL: false)?.fragment)
+            let plaintext = String(fragment.dropFirst("token=".count))
+            let issued = try await AccountActionToken.query(on: app.db).first()
+            let row = try XCTUnwrap(issued)
+            XCTAssertEqual(row.tokenHash, tokens.hash(plaintext))
+            XCTAssertNotEqual(row.tokenHash, plaintext)
+            let store = FluentAccountActionStore(database: app.db)
+            _ = try await store.resetPassword(tokenHash: tokens.hash(plaintext), password: "after-reset-secret-fixture", passwordHasher: passwords)
+            do {
+                _ = try await store.resetPassword(tokenHash: tokens.hash(plaintext), password: "again-reset-secret-fixture", passwordHasher: passwords)
+                XCTFail("administrator reset link must be single-use")
+            } catch AccountActionStoreError.invalidToken {}
+        }
+    }
+
     func testReissueAndResetAreSingleUseAndRevokeOnlyTheUsersSessions() async throws {
         try await withDB { app in
             let passwords = BcryptPasswordHasher(cost: 4)

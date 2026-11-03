@@ -84,7 +84,8 @@ export function AccountRecovery({ locale, mode, labels: t }: { locale: string; m
     window.addEventListener("hashchange", capture);
     createManagementClient(locale).GET("/api/auth/capabilities", { cache: "no-store" }).then(({ data, response }) => {
       if (!active || !mounted.current) return;
-      const enabled = mode === "verify" ? data?.emailVerification : data?.passwordReset;
+      const enabled = mode === "verify" ? data?.emailVerification
+        : mode === "reset" ? (data?.passwordResetConfirmation ?? data?.passwordReset) : data?.passwordReset;
       if (!response.ok || typeof enabled !== "boolean") throw new Error();
       availabilityRef.current = enabled ? "ready" : "unavailable";
       setAvailability(availabilityRef.current);

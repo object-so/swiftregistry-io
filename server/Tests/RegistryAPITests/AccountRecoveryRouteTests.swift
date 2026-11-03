@@ -51,6 +51,25 @@ final class AccountRecoveryRouteTests: XCTestCase {
         }
     }
 
+    func testDisabledMailAllowsConfirmationValidationButRejectsMailRequests() async throws {
+        try await withApp { app in
+            app.tokenHasher = AuthRouteTests.testHasher()
+            app.passwordHasher = BcryptPasswordHasher()
+            app.sessionStoreFactory = { _ in AuthRouteTests.StubSessionStore(actor: nil) }
+            try await app.test(.GET, "api/auth/capabilities") { res async throws in
+                XCTAssertEqual(try res.content.decode([String: Bool].self),
+                    ["passwordReset": false, "emailVerification": false, "passwordResetConfirmation": true])
+            }
+            try await app.test(.POST, "api/auth/password-reset/request") { res async in
+                XCTAssertEqual(res.status, .serviceUnavailable)
+            }
+            // 데이터베이스가 없으면 확인 경로도 닫힌다(request.db 접근으로 프로세스가 종료되지 않게).
+            try await app.test(.POST, "api/auth/password-reset/confirm") { res async in
+                XCTAssertEqual(res.status, .serviceUnavailable)
+            }
+        }
+    }
+
     func testUnconfiguredRecoveryClosesBeforeSessionCSRFAndBodyValidation() async throws {
         try await withApp { app in
             for path in ["password-reset/request", "password-reset/confirm", "email-verification/request", "email-verification/confirm"] {
@@ -76,7 +95,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
                 let flags = try res.content.decode([String: Bool].self)
-                XCTAssertEqual(flags, ["passwordReset": false, "emailVerification": false])
+                XCTAssertEqual(flags, ["passwordReset": false, "emailVerification": false, "passwordResetConfirmation": false])
                 XCTAssertNil(res.headers.first(name: .setCookie))
             }
         }
@@ -86,7 +105,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
         try await withApp(service: service) { app in
             app.tokenHasher = nil
             try await app.test(.GET, "api/auth/capabilities") { res async throws in
-                XCTAssertEqual(try res.content.decode([String: Bool].self), ["passwordReset": false, "emailVerification": false])
+                XCTAssertEqual(try res.content.decode([String: Bool].self), ["passwordReset": false, "emailVerification": false, "passwordResetConfirmation": false])
             }
             try await app.test(.POST, "api/auth/password-reset/request") { res async in
                 XCTAssertEqual(res.status, .serviceUnavailable)
@@ -99,7 +118,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
         let service = Service()
         try await withApp(service: service) { app in
             try await app.test(.GET, "api/auth/capabilities") { res async throws in
-                XCTAssertEqual(try res.content.decode([String: Bool].self), ["passwordReset": true, "emailVerification": true])
+                XCTAssertEqual(try res.content.decode([String: Bool].self), ["passwordReset": true, "emailVerification": true, "passwordResetConfirmation": true])
             }
             for email in ["  PERSON@EXAMPLE.COM  ", "missing@example.com"] {
                 try await app.test(.POST, "api/auth/password-reset/request", beforeRequest: { req in

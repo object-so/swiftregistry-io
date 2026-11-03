@@ -212,3 +212,10 @@ it("recovery entry links appear only after an explicit true capability", async (
   render(<RecoveryLink locale="en" kind="passwordReset">Recover</RecoveryLink>);
   expect(await screen.findByRole("link", { name: "Recover" })).toHaveAttribute("href", "/en/forgot-password");
 });
+
+it("allows an administrator-issued reset link while mail requests are disabled", async () => {
+  window.location.hash = "token=administrator-reset-fixture";
+  get.mockResolvedValue(ok({ passwordReset: false, emailVerification: false, passwordResetConfirmation: true }));
+  render(<AccountRecovery locale="en" mode="reset" labels={labels} />);
+  await waitFor(() => expect(document.querySelector('input[type="password"]')).not.toBeNull());
+});

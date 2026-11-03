@@ -77,7 +77,7 @@ final class JFrogRouteTests: XCTestCase {
         func persist(_ record: AuditRecord) async throws { throw Abort(.internalServerError) }
     }
 
-    private func withApp(store: Store = Store(), probe: Probe = Probe(.ok), authenticated: Bool = true, auditMode: AuditMode = .capture, hasOrgLabel: Bool = true,
+    private func withApp(store: Store = Store(), probe: any JFrogConnectionProbing = Probe(.ok), authenticated: Bool = true, auditMode: AuditMode = .capture, hasOrgLabel: Bool = true,
                          _ body: (Application, CapturingAuditLog, Logs) async throws -> Void) async throws {
         let app = try await Application.make(.testing)
         let audit = CapturingAuditLog(); let logs = Logs()
@@ -106,6 +106,25 @@ final class JFrogRouteTests: XCTestCase {
         req.headers.cookie = HTTPCookies(dictionaryLiteral: (SessionCookie.name, .init(string: "swr_valid")))
         req.addCSRF(hasher: MirrorRouteTests.testHasher())
         req.headers.contentType = .json
+    }
+
+    func testNoOutboundAPIProbeNeverResolvesOrRequests() async throws {
+        let probe = JFrogConnectionProbe(resolve: { _, _ in
+            XCTFail("no-outbound must precede DNS")
+            return ["8.8.8.8"]
+        }, request: { _, _, _, _, _ in
+            XCTFail("no-outbound must precede HTTP and proxy CONNECT")
+            return 200
+        }, noOutbound: OutboundPolicy.noOutbound("true"))
+        try await withApp(probe: probe) { app, _, _ in
+            try await app.test(.POST, Self.item + "/test-connection", beforeRequest: { req in
+                Self.session(&req)
+                try req.content.encode(JFrogProbeRequest(token: nil))
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(try res.content.decode(JFrogProbeResult.self).status, .blocked)
+            })
+        }
     }
 
     func testProbeAndSyncRequireTenantBoundAuditPersistence() async throws {

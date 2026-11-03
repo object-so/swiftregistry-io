@@ -3,6 +3,7 @@ fullnameOverride: ""
 registryHost: ""
 artifactHost: ""
 existingSecret: ""
+noOutbound: false
 workloads:
   enabled: false
 migration:
@@ -108,3 +109,14 @@ images:
   minio: ghcr.io/object-so/swiftregistry-io-minio@sha256:105460c93ed1ad6e6f474342bf62cffd14e1f39dbb0aa0289a7db251b812c1f6
   mc: ghcr.io/object-so/swiftregistry-io/mc@sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780
   gateway: caddy:2-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+
+# Web의 호스트·API 주소는 이미지 빌드 인자와 반드시 일치시킨다.
+web:
+  enabled: false
+  image: ""
+  appHost: ""
+  apiInternalURL: ""
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}

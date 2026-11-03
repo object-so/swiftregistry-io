@@ -30,6 +30,9 @@ spec:
             capabilities: {drop: [ALL]}
           env:
             - {name: SWIFTREGISTRY_ENV, value: production}
+            - {name: REGISTRY_NO_OUTBOUND, value: {{ .Values.noOutbound | quote }}}
+            - {name: BILLING_ENABLED, value: "false"}
+            - {name: OSV_SCAN_ENABLED, value: "false"}
             - {name: DATABASE_URL_FILE, value: /run/secrets/database_url}
             {{- include "swift-registry.redisEnv" . | nindent 12 }}
           resources:

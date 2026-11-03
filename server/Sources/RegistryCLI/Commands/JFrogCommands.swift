@@ -81,6 +81,10 @@ struct JFrogTestAuth: AsyncParsableCommand {
     /// - Parameter check: 실제 점검(주입 가능 — 테스트는 네트워크를 쓰지 않는다). 운영에서는 서버의 연결 점검과 같은 구현이다.
     func execute(environment: [String: String], check: (String, String?) async -> JFrogAuthResult,
                  output: (String) -> Void) async throws {
+        guard !OutboundPolicy.noOutbound(environment["REGISTRY_NO_OUTBOUND"]) else {
+            output("blocked")
+            throw ExitCode.failure
+        }
         let token: String?
         if let tokenEnv {
             guard let value = environment[tokenEnv], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

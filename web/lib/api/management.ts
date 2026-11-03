@@ -3883,6 +3883,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         passwordReset: boolean;
+                        passwordResetConfirmation?: boolean;
                         emailVerification: boolean;
                     };
                 };

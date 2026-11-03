@@ -84,6 +84,10 @@ struct SSOController: RouteCollection {
             let existing = try await OrganizationSSO.query(on: db).filter(\.$organization.$id == id).first()
             let row = existing ?? OrganizationSSO()
             row.$organization.id = id; row.protocolName = "oidc"; row.enabled = body.enabled; row.enforced = body.enforced
+            // 신뢰 설정이 바뀌면 이전 IdP로 만든 연결을 지운다(새 IdP가 같은 sub를 재사용해 계정을 가져가지 못하게).
+            if let existing, existing.issuer != body.issuer || existing.clientID != body.clientID || existing.discoveryURL != body.discoveryURL {
+                try await SSOIdentity.query(on: db).filter(\.$organization.$id == id).delete()
+            }
             row.issuer = body.issuer; row.clientID = body.clientID; row.discoveryURL = body.discoveryURL
             row.allowedDomains = Array(Set(body.allowedDomains)).sorted(); row.revision = UUID()
             // Domain ownership is never asserted by a client-supplied boolean/string. No DNS proof service exists yet.
@@ -202,9 +206,14 @@ struct SSOController: RouteCollection {
                     user = User(email: email, name: String(email.split(separator: "@")[0]))
                     try await user.create(on: tx)
                     try await Membership(userID: user.requireID(), organizationID: org, role: .member).create(on: tx)
-                    try await AccountEmailVerification(userID: user.requireID(), email: email, verifiedAt: Date()).create(on: tx)
+                    // IdP 주장만으로 전역 이메일 인증을 만들지 않는다(도메인 소유 증명이 없다). 초대 수락·복구는 별도 인증이 필요하다.
                     try await SSOIdentity(organizationID: org, issuer: config.issuer, subject: identity.sub, userID: user.requireID()).create(on: tx)
                     try await Self.audit("sso.jit.created", org: org, user: user, on: tx)
+                }
+                // 이 사용자가 SSO를 강제하는 다른 조직에도 속해 있으면 이 조직의 IdP만으로는 로그인시키지 않는다.
+                let otherOrgs = try await Membership.query(on: tx).filter(\.$user.$id == user.requireID()).filter(\.$organization.$id != org).all().map { $0.$organization.id }
+                if !otherOrgs.isEmpty, try await OrganizationSSO.query(on: tx).filter(\.$organization.$id ~~ otherOrgs).filter(\.$enabled == true).filter(\.$enforced == true).count() > 0 {
+                    throw Self.denied(req)
                 }
                 try await Self.audit("sso.login.succeeded", org: org, user: user, on: tx)
                 return try await AccountSecurityStore.issue(.init(userID: user.requireID(), tokenHash: generated.hash, expiresAt: expires), user: user, on: tx)

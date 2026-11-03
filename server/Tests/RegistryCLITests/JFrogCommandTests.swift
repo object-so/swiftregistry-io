@@ -5,6 +5,21 @@ import RegistryCore
 @testable import RegistryCLI
 
 final class JFrogCommandTests: XCTestCase {
+    func testNoOutboundEnvironmentBlocksBeforeConnectionOrCredentialLookup() async throws {
+        let command = try JFrogTestAuth.parse(["--url", "https://acme.jfrog.io", "--token-env", "ABSENT"])
+        var calls = 0
+        var output: [String] = []
+        do {
+            try await command.execute(environment: ["REGISTRY_NO_OUTBOUND": "true"], check: { _, _ in
+                calls += 1
+                return JFrogAuthResult.classify(statusCode: 200, hasToken: false)
+            }, output: { output.append($0) })
+            XCTFail("no-outbound must fail")
+        } catch let code as ExitCode { XCTAssertEqual(code, .failure) }
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(output, ["blocked"])
+    }
+
     let baseURL = "https://acme.jfrog.io/artifactory/api/swift/swift-virtual"
     let secret = "jfrog-secret-never-output"
 
