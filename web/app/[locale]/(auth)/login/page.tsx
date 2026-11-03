@@ -28,6 +28,8 @@ export default async function LoginPage({
         totpCode: t.auth.totpCode,
         recoveryCode: t.auth.recoveryCode,
         passkey: t.auth.passkey,
+        ssoLogin: t.auth.ssoLogin,
+        ssoSlug: t.auth.ssoSlug,
         email: t.auth.email,
         password: t.auth.password,
         submit: t.auth.login,

@@ -1,5 +1,6 @@
 "use client";
 
+import { SSOLogin } from "./SSOLogin";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { accountRequest } from "@/lib/api/account";
@@ -25,6 +26,8 @@ export interface AuthLabels {
   totpCode?: string;
   recoveryCode?: string;
   passkey?: string;
+  ssoLogin?: string;
+  ssoSlug?: string;
   // signup 전용(디자인 hero 컬럼) — mode="signup"일 때만 사용.
   blurb?: string;
   noCard?: string;
@@ -177,6 +180,7 @@ export function AuthForm({
             catch { setError("invalid"); setPending(false); }
           }}>{labels.passkey}</Button>}
           {labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
+          {!secondFactor && labels.ssoLogin && labels.ssoSlug && <SSOLogin label={labels.ssoLogin} slugLabel={labels.ssoSlug} />}
           {altLink}
         </Card>
       </main>

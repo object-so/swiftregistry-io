@@ -70,6 +70,22 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
             salt: Data("swiftregistry.webhook.v1".utf8), info: Data("AES-256-GCM".utf8), outputByteCount: 32)
     }
 
+    public func sealSSO(_ secret: Data, organizationID: UUID) throws -> Data {
+        let box = try AES.GCM.seal(secret, using: ssoKey(), authenticating: Data(organizationID.uuidString.utf8))
+        guard let combined = box.combined else { throw TokenHasherError.missingPepper }
+        return combined
+    }
+
+    public func openSSO(_ encrypted: Data, organizationID: UUID) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: ssoKey(),
+                         authenticating: Data(organizationID.uuidString.utf8))
+    }
+
+    private func ssoKey() -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(pepper.utf8)),
+            salt: Data("swiftregistry.sso.v1".utf8), info: Data("AES-256-GCM".utf8), outputByteCount: 32)
+    }
+
     /// Domain-separated, session-bound signed double-submit token.
     public func csrfToken(sessionToken: String, nonce: String) -> String {
         let message = "swiftregistry.csrf.v1:\(sessionToken.utf8.count):\(sessionToken):\(nonce)"

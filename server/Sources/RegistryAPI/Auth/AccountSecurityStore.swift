@@ -120,7 +120,10 @@ struct AccountSecurityStore: Sendable {
         try await database.transaction { tx in
             let user = try await Self.lockUser(userID, on: tx)
             guard user.passwordHash == expectedHash else { throw SessionStoreError.credentialsChanged }
-            if try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).filter(\.$confirmedAt != nil).first() != nil {
+            let emergency = try await SSOLoginPolicy.emergencyOwner(userID, on: tx)
+            let hasTOTP = try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).filter(\.$confirmedAt != nil).first() != nil
+            guard !emergency || hasTOTP else { throw SSOLoginPolicy.denied() }
+            if hasTOTP {
                 let generated = tokens.generate()
                 try await AuthenticationChallenge.query(on: tx).filter(\.$user.$id == userID).filter(\.$purpose == "totp").delete()
                 let row = AuthenticationChallenge()
@@ -165,6 +168,8 @@ struct AccountSecurityStore: Sendable {
                 if until > now { try await denied(); return nil }
                 totp.failedAttempts = 0; totp.lockedUntil = nil
             }
+            let emergency = try await SSOLoginPolicy.emergencyOwner(userID, on: tx)
+            guard !emergency || (code != nil && recoveryCode == nil) else { try await denied(); return nil }
             guard try await verifyCode(userID: userID, code: code, recoveryCode: recoveryCode, on: tx, now: now) else {
                 totp.failedAttempts += 1
                 if totp.failedAttempts >= 5 { totp.lockedUntil = now.addingTimeInterval(15 * 60) }
@@ -178,6 +183,7 @@ struct AccountSecurityStore: Sendable {
             // verifyCode updates a separately loaded model; only these fields are dirty here.
             try await totp.update(on: tx)
             try await row.delete(on: tx)
+            if emergency { try await Self.audit("sso.owner.emergency", user: user, on: tx) }
             return try await Self.issue(.init(userID: userID, tokenHash: sessionHash, expiresAt: now.addingTimeInterval(SessionCookie.ttl)), user: user, on: tx)
         }
     }

@@ -1,0 +1,28 @@
+# Disposable local proof only. No named volumes or production credentials.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.8
+    command: ["start-dev", "--import-realm", "--https-port=8443", "--http-enabled=false", "--hostname=https://127.0.0.1:18443"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: proof-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: local-proof-admin-only
+      KC_HTTPS_CERTIFICATE_FILE: /proof-tls/cert.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /proof-tls/key.pem
+    ports: ["127.0.0.1:18443:8443"]
+    volumes:
+      - ./realm.json:/opt/keycloak/data/import/realm.json:ro
+      - ${SSO_PROOF_TLS_DIR:?run scripts/sso-keycloak-proof.sh}:/proof-tls:ro
+    tmpfs: ["/opt/keycloak/data"]
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_USER: sso_proof
+      POSTGRES_PASSWORD: local-proof-only
+      POSTGRES_DB: sso_proof
+    ports: ["127.0.0.1:15439:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sso_proof -d sso_proof"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

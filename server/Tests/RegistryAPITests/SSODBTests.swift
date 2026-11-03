@@ -1,0 +1,262 @@
+import XCTVapor
+import Fluent
+import FluentPostgresDriver
+import Crypto
+@testable import RegistryAPI
+@testable import RegistryCore
+
+/// Opt-in disposable DB only. HTTP sessions use real time; pure JWT assertions inject a fixed clock.
+final class SSODBTests: XCTestCase {
+    private func withDB(_ body: (Application, Organization, User) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else { throw XCTSkip("Disposable SSO PostgreSQL tests are not enabled") }
+        let app = try await Application.make(.testing)
+        do {
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url), maxConnectionsPerEventLoop: 4), as: .psql)
+            app.migrations.add(CreateBootstrap()); app.migrations.add(RegistryPersistence.migrations())
+            try await app.autoMigrate()
+            app.ssoCallbackOverride = "http://127.0.0.1:8080/api/sso/callback"
+            app.tokenHasher = try TokenHasher(pepper: "sso-fixture")
+            app.passwordHasher = BcryptPasswordHasher(cost: 4); configureSessionStore(app)
+            app.userDirectoryFactory = { req in FluentUserDirectory(database: req.db) }
+            RegistryRouting.installProblemRenderer(app); try app.register(collection: AuthController())
+            let org = try Organization(name: "SSO", slug: "sso-test")
+            try await org.create(on: app.db)
+            let owner = User(email: "owner@example.com", name: "Owner", passwordHash: try await BcryptPasswordHasher(cost: 4).hash("fixture-password"))
+            try await owner.create(on: app.db)
+            try await Membership(userID: owner.requireID(), organizationID: org.requireID(), role: .owner).create(on: app.db)
+            try await OrganizationSubscription(organizationID: org.requireID(), tier: .enterprise, customerKey: String(repeating: "x", count: 24), currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(3600)).create(on: app.db)
+            let config = OrganizationSSO()
+            config.$organization.id = try org.requireID(); config.protocolName = "oidc"; config.enabled = true; config.enforced = false
+            config.issuer = "https://idp.example.com"; config.discoveryURL = "https://idp.example.com/discovery"; config.clientID = "registry"
+            config.allowedDomains = ["example.com"]; config.revision = UUID()
+            config.clientSecret = try app.tokenHasher!.sealSSO(Data("client-secret-fixture".utf8), organizationID: org.requireID())
+            try await config.create(on: app.db)
+            try await body(app, org, owner)
+            try await app.autoRevert(); try await app.asyncShutdown()
+        } catch { try? await app.autoRevert(); try? await app.asyncShutdown(); throw error }
+    }
+    private func attempt(_ app: Application, org: Organization, binding: String = "browser-binding") async throws -> (SSOAttempt, String) {
+        let tokens = try XCTUnwrap(app.tokenHasher), state = tokens.generate()
+        let savedConfig = try await OrganizationSSO.query(on: app.db).first()
+        let config = try XCTUnwrap(savedConfig)
+        let row = SSOAttempt(); row.$organization.id = try org.requireID(); row.revision = config.revision
+        row.stateHash = state.hash; row.bindingHash = tokens.hash(binding); row.nonce = "nonce-fixture"
+        row.verifier = try tokens.sealSSO(Data(String(repeating: "v", count: 43).utf8), organizationID: org.requireID())
+        row.expiresAt = Date().addingTimeInterval(600); try await row.create(on: app.db)
+        return (row, state.plaintext)
+    }
+    private func stub(_ app: Application, claims: [String: String] = [:], omitPKCE: Bool = false, forged: Bool = false) {
+        let key = P256.Signing.PrivateKey(), raw = key.publicKey.x963Representation
+        app.oidcTransport = .init { url, form, authorization in
+            if url.hasSuffix("discovery") {
+                return try JSONEncoder().encode(OIDCDiscovery(issuer: "https://idp.example.com", authorization_endpoint: "https://idp.example.com/authorize", token_endpoint: "https://idp.example.com/token", jwks_uri: "https://idp.example.com/jwks", response_types_supported: ["code"], code_challenge_methods_supported: ["S256"]))
+            }
+            if url.hasSuffix("jwks") {
+                return try JSONEncoder().encode(OIDCJWKS(keys: [OIDCJWK(kty: "EC", kid: "fixture", alg: "ES256", crv: "P-256", x: OIDCIdentity.base64(raw.subdata(in: 1..<33)), y: OIDCIdentity.base64(raw.subdata(in: 33..<65)))]))
+            }
+            guard !omitPKCE, form?["code_verifier"] == String(repeating: "v", count: 43), authorization == "Basic " + Data("registry:client-secret-fixture".utf8).base64EncodedString() else { throw OIDCFailure.invalidIdentity }
+            var payload: [String: Any] = ["iss": "https://idp.example.com", "sub": claims["sub"] ?? "subject", "aud": claims["aud"] ?? "registry", "exp": Date().timeIntervalSince1970 + 300, "iat": Date().timeIntervalSince1970,
+                                          "nonce": claims["nonce"] ?? "nonce-fixture", "email": claims["email"] ?? "jit@example.com", "email_verified": claims["verified"] != "false"]
+            if claims["verified"] == "missing" { payload.removeValue(forKey: "email_verified") }
+            if claims["verified"] == "string" { payload["email_verified"] = "true" }
+            if claims["sub"] == "missing" { payload.removeValue(forKey: "sub") }
+            if claims["expired"] == "true" { payload["exp"] = 0 }
+            let header = OIDCIdentity.base64(try JSONSerialization.data(withJSONObject: ["alg": "ES256", "kid": "fixture"]))
+            let input = header + "." + OIDCIdentity.base64(try JSONSerialization.data(withJSONObject: payload))
+            let signer = forged ? P256.Signing.PrivateKey() : key
+            let token = input + "." + OIDCIdentity.base64(try signer.signature(for: Data(input.utf8)).rawRepresentation)
+            return try JSONSerialization.data(withJSONObject: ["id_token": token])
+        }
+    }
+    func testStartBindsStateNonceAndPKCE() async throws {
+        try await withDB { app, _, _ in
+            self.stub(app)
+            try await app.test(.GET, "api/sso/sso-test/start", afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .seeOther)
+                let location = try XCTUnwrap(res.headers.first(name: .location))
+                let query = try XCTUnwrap(URLComponents(string: location)?.queryItems)
+                let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+                XCTAssertEqual(values["response_type"], "code"); XCTAssertEqual(values["code_challenge_method"], "S256")
+                let stored = try await SSOAttempt.query(on: app.db).first()
+                let row = try XCTUnwrap(stored), tokens = try XCTUnwrap(app.tokenHasher)
+                XCTAssertEqual(values["nonce"], row.nonce)
+                XCTAssertEqual(tokens.hash(try XCTUnwrap(values["state"])), row.stateHash)
+                let verifier = String(decoding: try tokens.openSSO(row.verifier, organizationID: row.$organization.id), as: UTF8.self)
+                XCTAssertEqual(values["code_challenge"], OIDCIdentity.challenge(verifier))
+                XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix("swr_sso=") && $0.lowercased().contains("httponly") })
+            })
+        }
+    }
+    func testExistingNonMemberAndExpiredAttemptDenied() async throws {
+        try await withDB { app, org, _ in
+            let outsider = User(email: "outside@example.com", name: "Outside")
+            try await outsider.create(on: app.db)
+            self.stub(app, claims: ["email": outsider.email])
+            let (_, first) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(first)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+            self.stub(app)
+            let (row, state) = try await self.attempt(app, org: org)
+            row.expiresAt = Date(timeIntervalSince1970: 0); try await row.update(on: app.db)
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+            let count = try await Membership.query(on: app.db).filter(\.$user.$id == outsider.requireID()).count()
+            XCTAssertEqual(count, 0)
+        }
+    }
+    func testExistingMemberEmailIsNeverLinked() async throws {
+        try await withDB { app, org, owner in
+            self.stub(app, claims: ["email": owner.email])
+            let (_, state) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in
+                req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+            let sessions = try await Session.query(on: app.db).count()
+            let identities = try await SSOIdentity.query(on: app.db).count()
+            let denials = try await AuditEvent.query(on: app.db).filter(\.$action == "sso.login.denied_existing_account").filter(\.$outcomeRaw == "denied").count()
+            XCTAssertEqual(sessions, 0); XCTAssertEqual(identities, 0); XCTAssertEqual(denials, 1)
+        }
+    }
+    func testJITSessionAndStateReplay() async throws {
+        try await withDB { app, org, _ in
+            self.stub(app)
+            let (_, state) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .seeOther)
+                XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+                XCTAssertFalse(res.body.string.contains("client-secret-fixture"))
+            })
+            let created = try await User.query(on: app.db).filter(\.$email == "jit@example.com").first()
+            let user = try XCTUnwrap(created)
+            let membership = try await Membership.query(on: app.db).filter(\.$user.$id == user.requireID()).filter(\.$organization.$id == org.requireID()).first()
+            XCTAssertEqual(membership?.role, .member)
+            let audit = try await AuditEvent.query(on: app.db).filter(\.$action == "sso.jit.created").count()
+            XCTAssertEqual(audit, 1)
+            let identities = try await SSOIdentity.query(on: app.db).all()
+            XCTAssertEqual(identities.count, 1)
+            XCTAssertEqual(identities.first?.$user.id, try user.requireID())
+            XCTAssertEqual(identities.first?.$organization.id, try org.requireID())
+            XCTAssertEqual(identities.first?.issuer, "https://idp.example.com")
+            XCTAssertEqual(identities.first?.subject, "subject")
+            let verification = try await AccountEmailVerification.query(on: app.db).filter(\.$user.$id == user.requireID()).count()
+            XCTAssertEqual(verification, 1)
+            self.stub(app, claims: ["email": "renamed@example.com"])
+            let (_, second) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(second)&code=fixture", beforeRequest: { req async throws in
+                req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .seeOther)
+                XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+            self.stub(app, claims: ["sub": "different-subject"])
+            let (_, third) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(third)&code=fixture", beforeRequest: { req async throws in
+                req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+            let sessions = try await Session.query(on: app.db).filter(\.$user.$id == user.requireID()).count()
+            let finalIdentities = try await SSOIdentity.query(on: app.db).count()
+            let creations = try await AuditEvent.query(on: app.db).filter(\.$action == "sso.jit.created").count()
+            XCTAssertEqual(sessions, 2); XCTAssertEqual(finalIdentities, 1); XCTAssertEqual(creations, 1)
+            try await Membership.query(on: app.db).filter(\.$user.$id == user.requireID()).filter(\.$organization.$id == org.requireID()).delete()
+            self.stub(app)
+            let (_, removed) = try await self.attempt(app, org: org)
+            try await app.test(.GET, "api/sso/callback?state=\(removed)&code=fixture", beforeRequest: { req async throws in
+                req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+            let remainingSessions = try await Session.query(on: app.db).count()
+            XCTAssertEqual(remainingSessions, 2)
+            try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+        }
+    }
+    func testInvalidIdentityAndStateAreDenied() async throws {
+        try await withDB { app, org, _ in
+            let cases: [[String: String]] = [["aud": "other"], ["expired": "true"], ["nonce": "wrong"], ["verified": "false"], ["verified": "missing"], ["verified": "string"], ["sub": "missing"], ["sub": ""], ["sub": String(repeating: "s", count: 256)], ["email": "user@evil.example.com"]]
+            for claims in cases {
+                self.stub(app, claims: claims)
+                let (_, state) = try await self.attempt(app, org: org)
+                try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .unauthorized)
+                    let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                    XCTAssertEqual(problem.status, 401)
+                    XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+                })
+            }
+            for mode in ["forged", "pkce"] {
+                self.stub(app, forged: mode == "forged")
+                let (attempt, state) = try await self.attempt(app, org: org)
+                if mode == "pkce" {
+                    attempt.verifier = try app.tokenHasher!.sealSSO(Data(), organizationID: org.requireID())
+                    try await attempt.update(on: app.db)
+                }
+                try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "browser-binding")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+            }
+            self.stub(app)
+            let (_, state) = try await self.attempt(app, org: org)
+            for path in ["api/sso/callback?state=wrong&code=fixture", "api/sso/callback?state=\(state)&code=fixture"] {
+                try await app.test(.GET, path, beforeRequest: { req async throws in req.headers.cookie = ["swr_sso": .init(string: "wrong-browser")] }, afterResponse: { res async throws in XCTAssertEqual(res.status, .unauthorized) })
+            }
+        }
+    }
+    func testOwnerSettingsSecretRedactionAndPlanLimit() async throws {
+        try await withDB { app, org, owner in
+            let tokens = try XCTUnwrap(app.tokenHasher), token = tokens.generate()
+            try await Session(userID: owner.requireID(), tokenHash: token.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            let path = "api/orgs/\(try org.requireID())/sso"
+            try await app.test(.GET, path, beforeRequest: { req async throws in req.headers.cookie = [SessionCookie.name: .init(string: token.plaintext)] }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
+                XCTAssertNil(json["client_secret"]); XCTAssertEqual(json["has_client_secret"] as? Bool, true)
+            })
+            let savedSub = try await OrganizationSubscription.query(on: app.db).first()
+            let sub = try XCTUnwrap(savedSub); sub.tier = .pro; try await sub.update(on: app.db)
+            try await app.test(.GET, path, beforeRequest: { req async throws in req.headers.cookie = [SessionCookie.name: .init(string: token.plaintext)] }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .forbidden)
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                XCTAssertEqual(problem.detail, "요금제 한도")
+            })
+        }
+    }
+    func testEnforcedMemberDeniedAndOwnerRequiresTOTP() async throws {
+        try await withDB { app, org, owner in
+            let savedConfig = try await OrganizationSSO.query(on: app.db).first()
+            let config = try XCTUnwrap(savedConfig); config.enforced = true; try await config.update(on: app.db)
+            let tokens = try XCTUnwrap(app.tokenHasher), security = AccountSecurityStore(database: app.db, tokens: tokens)
+            let member = User(email: "member@example.com", name: "Member", passwordHash: owner.passwordHash)
+            try await member.create(on: app.db)
+            try await Membership(userID: member.requireID(), organizationID: org.requireID(), role: .member).create(on: app.db)
+            for user in [member, owner] {
+                do {
+                    _ = try await security.passwordLogin(userID: user.requireID(), expectedHash: user.passwordHash!, session: .init(userID: user.requireID(), tokenHash: tokens.generate().hash, expiresAt: Date().addingTimeInterval(3600)))
+                    XCTFail("Enforced member and owner without TOTP must be denied")
+                } catch { XCTAssertEqual((error as? any AbortError)?.status, .forbidden) }
+            }
+            struct Login: Content { let email: String; let password: String }
+            try await app.test(.POST, "api/auth/login", beforeRequest: { req async throws in
+                try req.content.encode(Login(email: member.email, password: "fixture-password"))
+                req.addCSRF(hasher: tokens, production: false)
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .forbidden)
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                XCTAssertEqual(problem.status, 403)
+                XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+            let secret = TOTP.newSecret(), totp = UserTOTP(), now = Date()
+            totp.$user.id = try owner.requireID(); totp.encryptedSecret = try tokens.sealTOTP(secret, userID: owner.requireID()); totp.confirmedAt = now
+            try await totp.create(on: app.db)
+            let generated = tokens.generate()
+            let result = try await security.passwordLogin(userID: owner.requireID(), expectedHash: owner.passwordHash!, session: .init(userID: owner.requireID(), tokenHash: generated.hash, expiresAt: now.addingTimeInterval(3600)))
+            guard case let .pending(pending) = result else { return XCTFail("Owner must complete TOTP") }
+            let actor = try await security.finishPending(token: pending, code: TOTP.code(secret: secret, step: Int64(now.timeIntervalSince1970 / 30)), recoveryCode: nil, sessionHash: generated.hash, now: now)
+            XCTAssertNotNil(actor)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "sso.owner.emergency").count(); XCTAssertEqual(audits, 1)
+        }
+    }
+}

@@ -1,3 +1,4 @@
+import RegistryCore
 import AsyncHTTPClient
 import Foundation
 import NIOCore

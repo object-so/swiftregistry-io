@@ -1,0 +1,220 @@
+import Fluent
+import Foundation
+import RegistryCore
+import SQLKit
+import Vapor
+
+struct SSOSettings: Content {
+    var protocolName: String
+    var enabled: Bool
+    var enforced: Bool
+    var issuer: String
+    var clientID: String
+    var clientSecret: String?
+    var discoveryURL: String
+    var verifiedDomain: String?
+    var allowedDomains: [String]
+    var hasClientSecret: Bool?
+    enum CodingKeys: String, CodingKey {
+        case protocolName = "protocol", enabled, enforced, issuer
+        case clientID = "client_id", clientSecret = "client_secret", discoveryURL = "discovery_url"
+        case verifiedDomain = "verified_domain", allowedDomains = "allowed_domains", hasClientSecret = "has_client_secret"
+    }
+    init(_ row: OrganizationSSO?) {
+        protocolName = row?.protocolName ?? "oidc"; enabled = row?.enabled ?? false; enforced = row?.enforced ?? false
+        issuer = row?.issuer ?? ""; clientID = row?.clientID ?? ""; discoveryURL = row?.discoveryURL ?? ""
+        verifiedDomain = row?.verifiedDomain; allowedDomains = row?.allowedDomains ?? []
+        clientSecret = nil; hasClientSecret = row?.clientSecret != nil
+    }
+}
+
+struct SSOController: RouteCollection {
+    func boot(routes: any RoutesBuilder) throws {
+        let settings = routes.grouped(AccountSecurityBoundary(), SessionGuard(), DashboardCSRFGuard()).grouped("api", "orgs", ":id", "sso")
+        settings.get(use: get); settings.put(use: put)
+        let login = routes.grouped(AccountSecurityBoundary()).grouped("api", "sso")
+        login.get(":orgSlug", "start", use: start)
+        login.get("callback", use: callback)
+    }
+    static func denied(_ req: Request) -> RegistryAbort { RegistryAbort(.unauthorized(detail: "SSO 인증을 완료할 수 없습니다.", instance: req.url.path)) }
+    static func entitlement(_ org: UUID, on db: any Database, path: String, now: Date = Date()) async throws {
+        let sub = try await OrganizationSubscription.query(on: db).filter(\.$organization.$id == org).first()
+        guard (sub?.effectiveTier(now: now) ?? .free).limits.sso else { throw RegistryAbort(.forbidden(detail: "요금제 한도", instance: path)) }
+    }
+    static func audit(_ action: String, org: UUID, user: User, on db: any Database) async throws {
+        let organization = try await Organization.find(org, on: db)
+        try await AuditEvent(organizationID: org, organizationLabel: organization?.slug,
+            actorID: user.requireID(), actorLabel: user.email, action: action,
+            subject: user.email, outcome: .success).create(on: db)
+    }
+    static func lock(_ org: UUID, on db: any Database) async throws {
+        guard let sql = db as? any SQLDatabase else { throw RegistryAbort(.serviceUnavailable(instance: "/api/sso")) }
+        // Same owner-row lock as organization management, preventing role-change TOCTOU.
+        try await sql.raw("SELECT id FROM memberships WHERE organization_id = \(bind: org) AND role = 'owner' ORDER BY user_id FOR UPDATE").run()
+    }
+    func owner(_ req: Request, db: any Database) async throws -> UUID {
+        let id = try OrgController.uuidParam(req, "id"), actor = try OrgController.actor(req)
+        try await Self.lock(id, on: db)
+        guard try await Membership.query(on: db).filter(\.$organization.$id == id).filter(\.$user.$id == actor.userID).filter(\.$role == .owner).first() != nil else {
+            throw RegistryAbort(.forbidden(detail: "owner만 SSO를 설정할 수 있습니다.", instance: req.url.path))
+        }
+        try await Self.entitlement(id, on: db, path: req.url.path)
+        return id
+    }
+    func get(_ req: Request) async throws -> Response {
+        try await BillingController.database(req).transaction { db in
+            let id = try await owner(req, db: db)
+            return try BillingController.response(SSOSettings(try await OrganizationSSO.query(on: db).filter(\.$organization.$id == id).first()))
+        }
+    }
+    func put(_ req: Request) async throws -> Response {
+        try AuthController.requireJSON(req)
+        let body: SSOSettings
+        do { body = try req.content.decode(SSOSettings.self) }
+        catch { throw RegistryAbort(.badRequest(detail: "SSO 설정 형식이 올바르지 않습니다.", instance: req.url.path)) }
+        guard body.protocolName == "oidc" else { throw RegistryAbort(.unprocessableEntity(detail: "SAML XML 서명 검증은 지원하지 않습니다. OIDC를 사용하세요.", instance: req.url.path)) }
+        guard let tokens = req.application.tokenHasher else { throw RegistryAbort(.serviceUnavailable(instance: "/api/sso")) }
+        return try await BillingController.database(req).transaction { db in
+            let id = try await owner(req, db: db)
+            guard (try? OIDCIdentity.httpsURL(body.issuer)) != nil, (try? OIDCIdentity.httpsURL(body.discoveryURL)) != nil,
+                  !body.clientID.isEmpty, body.clientID.count <= 256, (body.clientSecret?.utf8.count ?? 0) <= 8192,
+                  !body.allowedDomains.isEmpty, body.allowedDomains.count <= 32,
+                  body.allowedDomains.allSatisfy({ $0 == $0.lowercased() && !$0.contains("@") && EmailNormalization.isValid("sso@" + $0) }),
+                  !body.enforced || body.enabled else { throw RegistryAbort(.unprocessableEntity(detail: "HTTPS URL, 클라이언트 ID와 허용 도메인을 확인하세요.", instance: req.url.path)) }
+            let existing = try await OrganizationSSO.query(on: db).filter(\.$organization.$id == id).first()
+            let row = existing ?? OrganizationSSO()
+            row.$organization.id = id; row.protocolName = "oidc"; row.enabled = body.enabled; row.enforced = body.enforced
+            row.issuer = body.issuer; row.clientID = body.clientID; row.discoveryURL = body.discoveryURL
+            row.allowedDomains = Array(Set(body.allowedDomains)).sorted(); row.revision = UUID()
+            // Domain ownership is never asserted by a client-supplied boolean/string. No DNS proof service exists yet.
+            row.verifiedDomain = existing?.verifiedDomain
+            if let secret = body.clientSecret { row.clientSecret = secret.isEmpty ? nil : try tokens.sealSSO(Data(secret.utf8), organizationID: id) }
+            if existing == nil { try await row.create(on: db) } else { try await row.update(on: db) }
+            try await SSOAttempt.query(on: db).filter(\.$organization.$id == id).delete()
+            let user = try await User.find(OrgController.actor(req).userID, on: db)
+            if let user { try await Self.audit("sso.configuration.updated", org: id, user: user, on: db) }
+            return try BillingController.response(SSOSettings(row))
+        }
+    }
+    func discovery(_ row: OrganizationSSO, req: Request) async throws -> OIDCDiscovery {
+        let doc = try JSONDecoder().decode(OIDCDiscovery.self, from: await req.application.oidcTransport.send(row.discoveryURL, nil, nil))
+        guard doc.issuer == row.issuer, doc.response_types_supported.contains("code"), doc.code_challenge_methods_supported.contains("S256") else { throw Self.denied(req) }
+        for endpoint in [doc.authorization_endpoint, doc.token_endpoint, doc.jwks_uri] { _ = try OIDCIdentity.httpsURL(endpoint) }
+        return doc
+    }
+    func redirectURI(_ req: Request) throws -> String {
+        if req.application.environment == .testing, let override = req.application.ssoCallbackOverride { return override }
+        let (origin, _) = try PasskeyController().configuration(req)
+        return origin + "/api/sso/callback"
+    }
+    func start(_ req: Request) async throws -> Response {
+        guard let slug = req.parameters.get("orgSlug"), let tokens = req.application.tokenHasher else { throw Self.denied(req) }
+        let db = try BillingController.database(req)
+        guard let org = try await Organization.query(on: db).filter(\.$slug == slug).first(),
+              let row = try await OrganizationSSO.query(on: db).filter(\.$organization.$id == org.requireID()).first(), row.enabled, row.protocolName == "oidc" else { throw Self.denied(req) }
+        try await Self.entitlement(org.requireID(), on: db, path: req.url.path)
+        let doc: OIDCDiscovery
+        let redirect: String
+        do { doc = try await discovery(row, req: req); redirect = try redirectURI(req) }
+        catch {
+            // IdP 응답 내용은 남기지 않고 실패 종류만 기록한다.
+            req.logger.warning("SSO 시작 실패: \(String(describing: type(of: error))) \(String(describing: error).prefix(80))")
+            throw Self.denied(req)
+        }
+        let state = tokens.generate(), binding = tokens.generate(), verifier = tokens.generate().plaintext, nonce = tokens.generate().plaintext
+        let attempt = SSOAttempt()
+        attempt.$organization.id = try org.requireID(); attempt.revision = row.revision; attempt.stateHash = state.hash
+        attempt.bindingHash = binding.hash; attempt.nonce = nonce
+        attempt.verifier = try tokens.sealSSO(Data(verifier.utf8), organizationID: org.requireID())
+        attempt.expiresAt = Date().addingTimeInterval(600)
+        try await SSOAttempt.query(on: db).filter(\.$expiresAt < Date()).delete()
+        try await attempt.create(on: db)
+        var url = URLComponents(string: doc.authorization_endpoint)!
+        let reserved = Set(["response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method"])
+        guard !(url.queryItems ?? []).contains(where: { reserved.contains($0.name) }) else { throw Self.denied(req) }
+        url.queryItems = (url.queryItems ?? []) + ["response_type": "code", "client_id": row.clientID, "redirect_uri": redirect, "scope": "openid email", "state": state.plaintext, "nonce": nonce, "code_challenge": OIDCIdentity.challenge(verifier), "code_challenge_method": "S256"].map { URLQueryItem(name: $0.key, value: $0.value) }
+        let response = req.redirect(to: url.string!, redirectType: .normal)
+        response.cookies["swr_sso"] = .init(string: binding.plaintext, maxAge: 600, path: "/api/sso", isSecure: req.application.environment == .production, isHTTPOnly: true, sameSite: .lax)
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: "Referrer-Policy", value: "no-referrer")
+        return response
+    }
+    func callback(_ req: Request) async throws -> Response {
+        struct Query: Decodable { let state: String; let code: String }
+        guard let q = try? req.query.decode(Query.self), q.state.count <= 256, !q.code.isEmpty, q.code.count <= 8192,
+              let binding = req.cookies["swr_sso"]?.string, let tokens = req.application.tokenHasher else { throw Self.denied(req) }
+        let db = try BillingController.database(req)
+        // Consume in a committed transaction BEFORE network/token validation; failures cannot revive a request.
+        let attempt: SSOAttempt? = try await db.transaction { tx in
+            guard let sql = tx as? any SQLDatabase else { throw RegistryAbort(.serviceUnavailable(instance: "/api/sso")) }
+            let hash = tokens.hash(q.state)
+            try await sql.raw("SELECT id FROM sso_attempts WHERE state_hash = \(bind: hash) FOR UPDATE").run()
+            guard let row = try await SSOAttempt.query(on: tx).filter(\.$stateHash == hash).first(),
+                  TokenHasher.constantTimeEquals(row.bindingHash, tokens.hash(binding)) else { return nil }
+            try await row.delete(on: tx)
+            return row.expiresAt > Date() ? row : nil
+        }
+        guard let attempt else { throw Self.denied(req) }
+        do {
+            let org = attempt.$organization.id
+            guard let config = try await OrganizationSSO.query(on: db).filter(\.$organization.$id == org).first(), config.enabled, config.revision == attempt.revision else { throw Self.denied(req) }
+            try await Self.entitlement(org, on: db, path: req.url.path)
+            let doc = try await discovery(config, req: req)
+            let verifier = String(decoding: try tokens.openSSO(attempt.verifier, organizationID: org), as: UTF8.self)
+            guard verifier.count >= 43 else { throw Self.denied(req) }
+            var form = ["grant_type": "authorization_code", "code": q.code, "client_id": config.clientID, "redirect_uri": try redirectURI(req), "code_verifier": verifier]
+            var authorization: String?
+            if let encrypted = config.clientSecret {
+                let secret = String(decoding: try tokens.openSSO(encrypted, organizationID: org), as: UTF8.self)
+                let methods = doc.token_endpoint_auth_methods_supported ?? ["client_secret_basic"]
+                if methods.contains("client_secret_basic") {
+                    authorization = OIDCTransport.basic(clientID: config.clientID, secret: secret)
+                } else if methods.contains("client_secret_post") { form["client_secret"] = secret }
+                else { throw Self.denied(req) }
+            }
+            struct Token: Decodable { let id_token: String }
+            let token = try JSONDecoder().decode(Token.self, from: await req.application.oidcTransport.send(doc.token_endpoint, form, authorization))
+            let jwks = try JSONDecoder().decode(OIDCJWKS.self, from: await req.application.oidcTransport.send(doc.jwks_uri, nil, nil))
+            let identity = try OIDCIdentity.verify(token.id_token, keys: jwks.keys, issuer: config.issuer, clientID: config.clientID, nonce: attempt.nonce, allowedDomains: config.allowedDomains, now: Date())
+            let email = identity.email
+            let generated = tokens.generate(), expires = Date().addingTimeInterval(SessionCookie.ttl)
+            let actor = try await db.transaction { tx -> AuthenticatedActor? in
+                // Serialize SSO configuration updates and JIT creation without locking network calls.
+                try await Self.lock(org, on: tx)
+                guard let current = try await OrganizationSSO.query(on: tx).filter(\.$organization.$id == org).first(), current.enabled, current.revision == attempt.revision else { throw Self.denied(req) }
+                try await Self.entitlement(org, on: tx, path: req.url.path)
+                guard let sql = tx as? any SQLDatabase else { throw RegistryAbort(.serviceUnavailable(instance: "/api/sso")) }
+                try await sql.raw("SELECT pg_advisory_xact_lock(hashtext(\(bind: "sso-email:" + email)))").run()
+                let user: User
+                if let linked = try await SSOIdentity.query(on: tx)
+                    .filter(\.$organization.$id == org).filter(\.$issuer == config.issuer).filter(\.$subject == identity.sub).first() {
+                    guard let existing = try await User.find(linked.$user.id, on: tx),
+                          try await Membership.query(on: tx).filter(\.$user.$id == existing.requireID()).filter(\.$organization.$id == org).first() != nil else { throw Self.denied(req) }
+                    user = existing
+                } else {
+                    if let existing = try await User.query(on: tx).filter(\.$email == email).first() {
+                        let organization = try await Organization.find(org, on: tx)
+                        try await AuditEvent(organizationID: org, organizationLabel: organization?.slug,
+                            action: "sso.login.denied_existing_account", subject: existing.email, outcome: .denied).create(on: tx)
+                        // Commit the denial audit without issuing a session or linking the account.
+                        return nil
+                    }
+                    user = User(email: email, name: String(email.split(separator: "@")[0]))
+                    try await user.create(on: tx)
+                    try await Membership(userID: user.requireID(), organizationID: org, role: .member).create(on: tx)
+                    try await AccountEmailVerification(userID: user.requireID(), email: email, verifiedAt: Date()).create(on: tx)
+                    try await SSOIdentity(organizationID: org, issuer: config.issuer, subject: identity.sub, userID: user.requireID()).create(on: tx)
+                    try await Self.audit("sso.jit.created", org: org, user: user, on: tx)
+                }
+                try await Self.audit("sso.login.succeeded", org: org, user: user, on: tx)
+                return try await AccountSecurityStore.issue(.init(userID: user.requireID(), tokenHash: generated.hash, expiresAt: expires), user: user, on: tx)
+            }
+            guard let actor else { throw Self.denied(req) }
+            let response = try AuthController.sessionResponse(req, actor: actor, token: generated.plaintext, expires: expires)
+            response.status = .seeOther; response.headers.replaceOrAdd(name: .location, value: "/dashboard")
+            response.headers.replaceOrAdd(name: "Referrer-Policy", value: "no-referrer")
+            response.cookies["swr_sso"] = .init(string: "", maxAge: 0, path: "/api/sso", isSecure: req.application.environment == .production, isHTTPOnly: true, sameSite: .lax)
+            return response
+        } catch { throw Self.denied(req) }
+    }
+}

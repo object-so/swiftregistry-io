@@ -56,6 +56,7 @@ function readJsonBody(req) {
   });
 }
 
+const ssoStates = new Map();
 const accountStates = new Map();
 const acceptedInvitations = new Set();
 const pendingLogins = new Map();
@@ -141,6 +142,24 @@ const server = createServer(async (req, res) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) {
     sendJson(res, 403, { title: "Forbidden", status: 403 });
     return;
+  }
+
+  if (method === "GET" && /^\/api\/sso\/[a-z0-9-]+\/start$/.test(url)) {
+    res.writeHead(200, { "Content-Type": "text/plain" }); res.end("SSO IdP fixture"); return;
+  }
+  if (/^\/api\/orgs\/00000000-0000-0000-0000-0000000000a1\/sso$/.test(url)) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    // CSRF 쿠키는 새로고침마다 바뀌므로 세션 쿠키 값으로 상태를 구분한다.
+    const key = (req.headers.cookie ?? "").match(/swr_session=([^;]+)/)?.[1] ?? "";
+    const current = ssoStates.get(key) ?? { protocol: "oidc", enabled: false, enforced: false, issuer: "", client_id: "", discovery_url: "", allowed_domains: [], verified_domain: null, has_client_secret: false };
+    if (method === "PUT") {
+      const body = await readJsonBody(req);
+      if (body.protocol !== "oidc") { sendJson(res, 422, { status: 422 }); return; }
+      const { client_secret, ...safe } = body;
+      const next = { ...current, ...safe, verified_domain: current.verified_domain, has_client_secret: client_secret === undefined ? current.has_client_secret : !!client_secret };
+      ssoStates.set(key, next); sendJson(res, 200, next); return;
+    }
+    sendJson(res, 200, current); return;
   }
 
   // Per-session fixtures keep account/team tests independent when Playwright runs in parallel.

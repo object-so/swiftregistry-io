@@ -9,7 +9,8 @@ public enum Permission {
     /// 토큰 scope 하나가 부여하는 **정규 스코프 집합**(계층·레거시 매핑 포함).
     static func granted(by scope: TokenScope) -> Set<TokenScope> {
         switch scope {
-        case .admin:          return [.packageAdmin, .packagePublish, .packageRead, .orgAdmin, .orgRead, .mirrorAdmin]
+        // 레거시 admin은 mirror:admin을 포함하지 않는다. 미러 관리는 토큰 발급 때 이름으로 골라야 한다.
+        case .admin:          return [.packageAdmin, .packagePublish, .packageRead, .orgAdmin, .orgRead]
         case .write:          return [.packagePublish, .packageRead]
         case .read:           return [.packageRead, .orgRead]
         case .packageAdmin:   return [.packageAdmin, .packagePublish, .packageRead]

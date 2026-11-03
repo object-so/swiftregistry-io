@@ -412,6 +412,8 @@
     "addDependency": "Package.swift에 의존성 추가"
   },
   "auth": {
+    "ssoLogin": "SSO로 로그인",
+    "ssoSlug": "조직 slug",
     "totpCode": "인증 코드",
     "recoveryCode": "복구 코드",
     "passkey": "패스키로 로그인",
@@ -533,6 +535,7 @@
       "planLimit": "요금제 한도: 비공개 패키지 한도를 확인하세요."
     },
     "nav": {
+      "sso": "SSO",
       "analytics": "사용량 분석",
       "security": "보안 대시보드",
       "webhooks": "웹훅",
@@ -1583,5 +1586,37 @@
     "ownerOnly": "조직 소유자만 설정을 관리할 수 있습니다.",
     "conflict": "조직에 패키지가 남아 있습니다.",
     "error": "처리하지 못했습니다. 입력을 확인하고 다시 시도하세요."
+  },
+  "sso": {
+    "title": "SSO 설정",
+    "sub": "Enterprise 플랜의 조직 인증을 구성합니다.",
+    "unsupported": "미지원",
+    "samlHelp": "안전한 XML 서명 검증이 제공되기 전까지 SAML을 사용할 수 없습니다.",
+    "oidcHelp": "OpenID Connect 제공자를 연결합니다.",
+    "configure": "설정",
+    "active": "활성",
+    "inactive": "비활성",
+    "issuer": "발급자 URL",
+    "discovery_url": "Discovery URL",
+    "client_id": "클라이언트 ID",
+    "client_secret": "클라이언트 비밀값",
+    "secretStored": "저장됨. 비워두면 기존 값을 유지합니다.",
+    "secretHelp": "공개 클라이언트는 비워둘 수 있습니다.",
+    "domains": "허용 이메일 도메인 (쉼표로 구분)",
+    "enable": "OIDC 활성화",
+    "enforce": "SSO 강제",
+    "enforceHelp": "멤버는 SSO로 로그인",
+    "recovery": "복구 코드 및 비상 접근",
+    "recoveryHelp": "owner 비상 접근에는 비밀번호와 TOTP가 모두 필요합니다. 복구 코드는 SSO 강제 정책을 우회하지 않습니다.",
+    "account": "계정 보안 설정",
+    "domainVerification": "도메인 검증",
+    "unverified": "소유권 미검증",
+    "domainHelp": "허용 이메일 도메인은 IdP의 검증된 이메일에 적용됩니다. DNS 소유권 검증은 아직 제공하지 않습니다.",
+    "upgrade": "요금제 한도: Enterprise 플랜이 필요합니다.",
+    "error": "설정을 저장할 수 없습니다. 입력과 권한을 확인하세요.",
+    "saved": "SSO 설정을 저장했습니다.",
+    "saving": "저장 중…",
+    "save": "저장",
+    "ownerOnly": "조직 owner만 SSO 설정을 관리할 수 있습니다."
   }
 }
