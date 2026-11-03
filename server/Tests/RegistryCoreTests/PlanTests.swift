@@ -36,7 +36,7 @@ final class PlanTests: XCTestCase {
         }
     }
 
-    func testEntitlementEndsWithThePaidPeriodOrCancellation() throws {
+    func testEntitlementEndsWithPaidPeriodOrPastDueGrace() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         func sub(_ status: SubscriptionStatus, endsIn seconds: TimeInterval) -> OrganizationSubscription {
             return OrganizationSubscription(organizationID: UUID(), tier: .pro, status: status, customerKey: String(repeating: "k", count: 32),
@@ -44,9 +44,12 @@ final class PlanTests: XCTestCase {
         }
         XCTAssertEqual(sub(.active, endsIn: 60).effectiveTier(now: now), .pro)
         XCTAssertEqual(sub(.pastDue, endsIn: 60).effectiveTier(now: now), .pro)
-        XCTAssertEqual(sub(.pastDue, endsIn: 0).effectiveTier(now: now), .free)
+        XCTAssertEqual(sub(.pastDue, endsIn: 0).effectiveTier(now: now), .pro)
         XCTAssertEqual(sub(.active, endsIn: -1).effectiveTier(now: now), .free)
-        XCTAssertEqual(sub(.canceled, endsIn: 60).effectiveTier(now: now), .free)
+        XCTAssertEqual(sub(.canceled, endsIn: 60).effectiveTier(now: now), .pro)
+        XCTAssertEqual(sub(.canceled, endsIn: 0).effectiveTier(now: now), .free)
+        XCTAssertEqual(sub(.pastDue, endsIn: -3 * 86_400 + 1).effectiveTier(now: now), .pro)
+        XCTAssertEqual(sub(.pastDue, endsIn: -3 * 86_400).effectiveTier(now: now), .free)
     }
 
     func testIncomingArtifactCountsTowardStorageLimit() {

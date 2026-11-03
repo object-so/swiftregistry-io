@@ -169,7 +169,10 @@ develop → main 승급 전에 사용자에게 묻고, 다음을 모두 확인�
   `docs/operations/**`, `intent/**`와 같은 역할의 파일이다. 제품 코드와 다른 커밋으로 분리한다.
 - 저장소 밖의 전역 에이전트 설정·지침·훅·스킬·MCP 설정은 쓰지 않는다. 프로젝트 밖 메모리를 정본으로 삼지 않는다.
 - 디자인은 `.design-reference/`의 Claude Design/Object DS 핸드오프와 해당 이슈가 정본이다. 내보낸 원본(`design/claude-design/`)도
-  gitignore이며 커밋하지 않고 sha256만 원장에 남긴다(#223). Pretendard Std,
+  gitignore이며 커밋하지 않고 sha256만 원장에 남긴다(#223).
+- 결제·해지 동작을 바꾸면 `web/content/legal/refund.ko.md` 문구도 같은 작업에서 맞춘다(2026-11-04 s11).
+- `JobScheduler.run`은 job의 `run` 전체를 한 트랜잭션으로 실행한다. 외부 호출은 `run`에서 하지 않고 커밋 뒤 `afterRun`에서
+  별도 트랜잭션으로 한다(2026-11-04 s12, `BillingRenewalJob`). Pretendard Std,
   다크 기본·라이트 토글, accent `#F05138`/`#FF6A4D`, ko/en/ja, 접근성을 유지한다. 지원 없는 수치·기능을 꾸미지 않는다.
 
 ## graphify

@@ -6,6 +6,12 @@ public protocol ScheduledJob: Sendable {
     var name: String { get }
     var interval: TimeInterval { get }
     func run(_ db: any Database) async throws
+    /// Runs only after the selection/work transaction has committed.
+    func afterRun() async throws
+}
+
+public extension ScheduledJob {
+    func afterRun() async throws {}
 }
 
 public enum JobScheduler {
@@ -14,7 +20,7 @@ public enum JobScheduler {
     public static func run(_ job: any ScheduledJob, on database: any Database, at: Date = Date()) async throws -> Bool {
         precondition(job.interval.isFinite && job.interval > 0)
         let periodKey = "tick:\(Int64(floor(at.timeIntervalSince1970 / job.interval)))"
-        return try await database.transaction { tx in
+        let ran = try await database.transaction { tx in
             guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
             let row = try await sql.raw("SELECT pg_try_advisory_xact_lock(hashtext('job:' || \(bind: job.name))) AS acquired").first()
             guard try row?.decode(column: "acquired", as: Bool.self) == true else { return false }
@@ -29,5 +35,7 @@ public enum JobScheduler {
             try await completed.create(on: tx)
             return true
         }
+        if ran { try await job.afterRun() }
+        return ran
     }
 }

@@ -122,67 +122,38 @@ struct BillingController: RouteCollection {
         catch { throw Abort(.badRequest, reason: "Invalid billing authorization") }
         guard !body.authKey.isEmpty, body.authKey.utf8.count <= 4096 else { throw Abort(.badRequest) }
         guard let client = req.application.tossClient else { throw Abort(.serviceUnavailable) }
-        // Phase one persists a stable attempt and the issued key before making a charge.
-        // A failed issue rolls back everything. An ambiguous charge retains the key/order for retry.
-        let org = try await Self.database(req).transaction { db in
-            let org = try await Self.owner(req, on: db)
-            try await Self.lock(org, on: db)
-            guard let subscription = try await Self.subscription(org, on: db), subscription.customerKey == body.customerKey else { throw Abort(.forbidden) }
-            if subscription.tier == .pro, subscription.status == .active, subscription.currentPeriodEnd > Date() { return org }
-            let order = Self.orderID(org: org, start: Date())
-            if let previous = try await BillingPaymentAttempt.query(on: db).filter(\.$orderID == order).first(), previous.completed {
-                throw Abort(.conflict, reason: "This billing period has already been paid")
-            }
-            if subscription.billingKey == nil {
-                do { subscription.billingKey = try await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey }
-                catch { throw Abort(.badGateway, reason: "Billing authorization unavailable") }
-                try await subscription.update(on: db)
-            }
-            let existing = try await BillingPaymentAttempt.query(on: db).filter(\.$organization.$id == org)
-                .filter(\.$completed == false).first()
-            if existing == nil {
-                let start = Date()
-                let attempt = BillingPaymentAttempt()
-                attempt.$organization.id = org
-                attempt.orderID = Self.orderID(org: org, start: start)
-                attempt.periodStart = start
-                attempt.periodEnd = Self.calendar.date(byAdding: .month, value: 1, to: start)!
-                attempt.completed = false
-                // A previously canceled subscription cannot buy the same period twice.
-                if try await BillingPaymentAttempt.query(on: db).filter(\.$orderID == attempt.orderID).first() == nil {
-                    try await attempt.create(on: db)
+        let db = try Self.database(req)
+        let org = try await db.transaction { tx in try await Self.owner(req, on: tx) }
+        let at = Date()
+        let paid = try await BillingCharge.perform(org: org, database: db, client: client, at: at, renewal: false,
+            prepare: { subscription, tx in
+                _ = try await Self.owner(req, on: tx)
+                guard subscription.customerKey == body.customerKey else { throw Abort(.forbidden) }
+                if subscription.tier == .pro, subscription.status == .active, subscription.currentPeriodEnd > at { return false }
+                if subscription.status == .canceled, subscription.currentPeriodEnd > at {
+                    do { subscription.billingKey = try await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey }
+                    catch { throw Abort(.badGateway, reason: "Billing authorization unavailable") }
+                    subscription.status = .active
+                    try await subscription.update(on: tx)
+                    try await Self.audit(req, org: org, action: "authorize", on: tx)
+                    return false
                 }
-            }
-            return org
-        }
-        let paid = try await Self.database(req).transaction { db -> Bool in
-            try await Self.lock(org, on: db)
-            _ = try await Self.owner(req, on: db)
-            guard let subscription = try await Self.subscription(org, on: db), subscription.customerKey == body.customerKey else { throw Abort(.forbidden) }
-            if subscription.tier == .pro, subscription.status == .active, subscription.currentPeriodEnd > Date() { return true }
-            guard let key = subscription.billingKey,
-                  let attempt = try await BillingPaymentAttempt.query(on: db).filter(\.$organization.$id == org)
-                    .filter(\.$completed == false).first() else { throw Abort(.conflict) }
-            do {
-                _ = try await client.charge(billingKey: key, customerKey: subscription.customerKey, amount: 9900,
-                                            orderId: attempt.orderID, orderName: "Swift Registry Pro")
-            } catch {
-                subscription.status = .pastDue
-                try await subscription.update(on: db)
-                try await Self.audit(req, org: org, action: "charge", outcome: .failure, on: db)
-                return false
-            }
-            subscription.tier = .pro
-            subscription.status = .active
-            subscription.currentPeriodStart = attempt.periodStart
-            subscription.currentPeriodEnd = attempt.periodEnd
-            try await subscription.update(on: db)
-            attempt.completed = true
-            try await attempt.update(on: db)
-            try await Self.audit(req, org: org, action: "authorize", on: db)
-            return true
-        }
-        guard paid else { throw Abort(.badGateway, reason: "Billing payment unavailable") }
+                let order = Self.orderID(org: org, start: at)
+                if let previous = try await BillingPaymentAttempt.query(on: tx).filter(\.$orderID == order).first(), previous.completed {
+                    throw Abort(.conflict, reason: "This billing period has already been paid")
+                }
+                if subscription.billingKey == nil {
+                    do { subscription.billingKey = try await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey }
+                    catch { throw Abort(.badGateway, reason: "Billing authorization unavailable") }
+                    try await subscription.update(on: tx)
+                }
+                return true
+            }, audit: { success, tx in
+                _ = try await Self.owner(req, on: tx)
+                try await Self.audit(req, org: org, action: success ? "authorize" : "charge",
+                                     outcome: success ? .success : .failure, on: tx)
+            })
+        guard paid != false else { throw Abort(.badGateway, reason: "Billing payment unavailable") }
         return try await snapshot(req)
     }
 

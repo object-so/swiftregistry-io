@@ -11,7 +11,12 @@ final class TossBillingDBTests: XCTestCase {
         var issueFails = false
         var chargeFails = false
         var orders: [String] = []
+        var settledOrders: Set<String> = []
         var issues = 0
+        var failingCustomers: Set<String> = []
+        var onCharge: (@Sendable () async throws -> Void)?
+        func failCustomer(_ customer: String) { failingCustomers.insert(customer) }
+        func setOnCharge(_ callback: @escaping @Sendable () async throws -> Void) { onCharge = callback }
         func setIssueFails(_ value: Bool) { issueFails = value }
         func setChargeFails(_ value: Bool) { chargeFails = value }
         func issueBillingKey(authKey: String, customerKey: String) async throws -> (billingKey: String, cardSummary: String) {
@@ -21,7 +26,9 @@ final class TossBillingDBTests: XCTestCase {
         }
         func charge(billingKey: String, customerKey: String, amount: Int, orderId: String, orderName: String) async throws -> String {
             orders.append(orderId)
-            if chargeFails { throw TossError.unavailable }
+            try await onCharge?()
+            if chargeFails || failingCustomers.contains(customerKey) { throw TossError.unavailable }
+            settledOrders.insert(orderId)
             return "synthetic-payment-fixture"
         }
     }
@@ -208,6 +215,321 @@ extension TossBillingDBTests {
             membership.role = .member
             try await membership.update(on: app.db)
             try await app.test(.GET, path, beforeRequest: Self.session, afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+}
+
+extension TossBillingDBTests {
+    private static func date(_ value: String) -> Date { ISO8601DateFormatter().date(from: value)! }
+
+    private func renewalSubscription(_ app: Application, org: UUID, end: Date,
+                                     status: SubscriptionStatus = .active) async throws -> OrganizationSubscription {
+        let row = OrganizationSubscription(organizationID: org, tier: .pro, status: status,
+            customerKey: BillingController.newCustomerKey(), billingKey: "synthetic-renewal-key",
+            currentPeriodStart: BillingController.calendar.date(byAdding: .month, value: -1, to: end)!, currentPeriodEnd: end)
+        try await row.create(on: app.db)
+        return row
+    }
+
+    private func renew(_ app: Application, fake: FakeToss, at: Date) async throws {
+        let job = BillingRenewalJob(database: app.db, client: fake, logger: app.logger, now: { at })
+        _ = try await JobScheduler.run(job, on: app.db, at: at)
+    }
+
+    func testRenewalMonthEndSuccessAndRepeatedTickDoesNotCharge() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            try await self.renew(app, fake: fake, at: end)
+            try await self.renew(app, fake: fake, at: end)
+            // A different scheduler tick must also recheck the paid period.
+            try await self.renew(app, fake: fake, at: end.addingTimeInterval(60))
+            let orders = await fake.orders
+            XCTAssertEqual(orders, [BillingController.orderID(org: org, start: end)])
+            let value = try await BillingController.subscription(org, on: app.db)
+            let row = try XCTUnwrap(value)
+            XCTAssertEqual(row.currentPeriodStart, end)
+            XCTAssertEqual(row.currentPeriodEnd, Self.date("2027-02-28T12:00:00Z"))
+            XCTAssertEqual(row.status, .active)
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).all()
+            XCTAssertEqual(attempts.count, 1)
+            XCTAssertEqual(attempts.first?.completed, true)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "billing.renewal").all()
+            XCTAssertEqual(audits.map(\.outcome), [.success])
+        }
+    }
+
+    func testRenewalFailureDailyLimitAndGraceExpiry() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            await fake.setChargeFails(true)
+            for seconds: TimeInterval in [0, 60, 86_399, 86_400, 86_460, 172_800, 259_200, 345_600] {
+                try await self.renew(app, fake: fake, at: end.addingTimeInterval(seconds))
+            }
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 3)
+            XCTAssertEqual(Set(orders), [BillingController.orderID(org: org, start: end)])
+            let value = try await BillingController.subscription(org, on: app.db)
+            let row = try XCTUnwrap(value)
+            XCTAssertEqual(row.status, .pastDue)
+            XCTAssertEqual(row.effectiveTier(now: end.addingTimeInterval(259_199)), .pro)
+            XCTAssertEqual(row.effectiveTier(now: end.addingTimeInterval(259_200)), .free)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "billing.renewal").all()
+            XCTAssertEqual(audits.map(\.outcome), [.failure, .failure, .failure])
+        }
+    }
+
+    func testRenewalRetrySucceedsWithSameDurableOrder() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            await fake.setChargeFails(true)
+            try await self.renew(app, fake: fake, at: end)
+            await fake.setChargeFails(false)
+            try await self.renew(app, fake: fake, at: end.addingTimeInterval(86_400))
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 2)
+            XCTAssertEqual(orders.first, orders.last)
+            let row = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(row?.status, .active)
+            XCTAssertEqual(row?.currentPeriodStart, end)
+        }
+    }
+
+    func testSuccessfulChargeThenCommitFailureRetainsOrderAndDailyLease() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE billing_payment_attempts ADD CONSTRAINT reject_completion_test CHECK (completed = false)").run()
+            try await self.renew(app, fake: fake, at: end)
+            let before = try await BillingPaymentAttempt.query(on: app.db).all()
+            XCTAssertEqual(before.count, 1)
+            XCTAssertEqual(before.first?.completed, false)
+            let old = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(old?.currentPeriodEnd, end)
+            try await sql.raw("ALTER TABLE billing_payment_attempts DROP CONSTRAINT reject_completion_test").run()
+            try await self.renew(app, fake: fake, at: end.addingTimeInterval(60))
+            let once = await fake.orders
+            XCTAssertEqual(once.count, 1)
+            try await self.renew(app, fake: fake, at: end.addingTimeInterval(86_400))
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 2)
+            XCTAssertEqual(orders.first, before.first?.orderID)
+            XCTAssertEqual(orders.last, before.first?.orderID)
+            let settled = await fake.settledOrders
+            XCTAssertEqual(settled.count, 1)
+            let after = try await BillingPaymentAttempt.query(on: app.db).all()
+            XCTAssertEqual(after.count, 1)
+            XCTAssertEqual(after.first?.completed, true)
+        }
+    }
+
+    func testCancellationDuringRenewalCannotBeOverwritten() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            await fake.setOnCharge {
+                try await app.db.transaction { tx in
+                    try await BillingController.lock(org, on: tx)
+                    let value = try await BillingController.subscription(org, on: tx)
+                    let row = try XCTUnwrap(value)
+                    row.status = .canceled
+                    row.billingKey = nil
+                    try await row.update(on: tx)
+                }
+            }
+            try await self.renew(app, fake: fake, at: end)
+            let value = try await BillingController.subscription(org, on: app.db)
+            let row = try XCTUnwrap(value)
+            XCTAssertEqual(row.status, .canceled)
+            XCTAssertNil(row.billingKey)
+            XCTAssertEqual(row.currentPeriodEnd, end)
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).all()
+            XCTAssertEqual(attempts.first?.completed, false)
+            try await self.renew(app, fake: fake, at: end.addingTimeInterval(86_400))
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 1)
+        }
+    }
+
+    func testResubscribeWithinPaidPeriodIssuesNewKeyWithoutCharge() async throws {
+        try await withDB { app, org, fake in
+            let end = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) + 86_400)
+            let row = try await self.renewalSubscription(app, org: org, end: end, status: .canceled)
+            row.billingKey = nil
+            try await row.update(on: app.db)
+            XCTAssertEqual(row.effectiveTier(), .pro)
+            XCTAssertEqual(row.effectiveTier(now: end), .free)
+            try await app.test(.POST, "api/orgs/\(org)/billing/authorize", beforeRequest: { req in
+                Self.session(&req)
+                try req.content.encode(BillingController.Authorization(authKey: "synthetic-auth", customerKey: row.customerKey))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            let updated = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(updated?.status, .active)
+            XCTAssertEqual(updated?.billingKey, "synthetic-billing-fixture")
+            XCTAssertEqual(updated?.currentPeriodStart, row.currentPeriodStart)
+            XCTAssertEqual(updated?.currentPeriodEnd, end)
+            let orders = await fake.orders
+            let issues = await fake.issues
+            XCTAssertEqual(orders.count, 0)
+            XCTAssertEqual(issues, 1)
+        }
+    }
+
+    func testOneOrganizationFailureDoesNotStopNextOrganization() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            let first = try await self.renewalSubscription(app, org: org, end: end)
+            await fake.failCustomer(first.customerKey)
+            let other = try Organization(name: "Next renewal", slug: "next-renewal")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            _ = try await self.renewalSubscription(app, org: otherID, end: end.addingTimeInterval(1))
+            try await self.renew(app, fake: fake, at: end.addingTimeInterval(2))
+            let orders = await fake.orders
+            XCTAssertEqual(orders, [BillingController.orderID(org: org, start: end),
+                BillingController.orderID(org: otherID, start: end.addingTimeInterval(1))])
+            let failed = try await BillingController.subscription(org, on: app.db)
+            let succeeded = try await BillingController.subscription(otherID, on: app.db)
+            XCTAssertEqual(failed?.status, .pastDue)
+            XCTAssertEqual(succeeded?.status, .active)
+            XCTAssertGreaterThan(try XCTUnwrap(succeeded).currentPeriodEnd, end)
+        }
+    }
+
+    func testBillingJobNotRegisteredWithoutConfiguredClient() async throws {
+        let app = try await Application.make(.testing)
+        do {
+            XCTAssertNil(app.tossClient)
+            XCTAssertTrue(try configuredBillingJobs(app).isEmpty)
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
+    }
+}
+
+extension TossBillingDBTests {
+    func testRenewalSelectionTransactionFailureCannotCharge() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE job_runs ADD CONSTRAINT reject_renewal_tick_test CHECK (job <> 'billing-renewal')").run()
+            do {
+                try await self.renew(app, fake: fake, at: end)
+                XCTFail("Selection transaction must commit before charging")
+            } catch {}
+            let orders = await fake.orders
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).count()
+            XCTAssertTrue(orders.isEmpty)
+            XCTAssertEqual(attempts, 0)
+            try await sql.raw("ALTER TABLE job_runs DROP CONSTRAINT reject_renewal_tick_test").run()
+        }
+    }
+
+    func testRenewalExcludesCanceledMissingKeyFutureAndExpiredGrace() async throws {
+        try await withDB { app, org, fake in
+            let at = Self.date("2027-01-31T12:00:00Z")
+            for index in 0..<4 {
+                let target: UUID
+                if index == 0 { target = org }
+                else {
+                    let other = try Organization(name: "Excluded renewal \(index)", slug: "excluded-renewal-\(index)")
+                    try await other.create(on: app.db)
+                    target = try other.requireID()
+                }
+                let end = index == 2 ? at.addingTimeInterval(1) : index == 3 ? at.addingTimeInterval(-259_200) : at
+                let row = try await self.renewalSubscription(app, org: target, end: end,
+                    status: index == 0 ? .canceled : index == 3 ? .pastDue : .active)
+                if index == 1 { row.billingKey = nil; try await row.update(on: app.db) }
+            }
+            try await self.renew(app, fake: fake, at: at)
+            let orders = await fake.orders
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).count()
+            XCTAssertTrue(orders.isEmpty)
+            XCTAssertEqual(attempts, 0)
+        }
+    }
+}
+
+extension TossBillingDBTests {
+    func testLongLapsedActiveSubscriptionNeverBackBillsAcrossTicks() async throws {
+        try await withDB { app, org, fake in
+            let at = Self.date("2027-03-15T12:00:00Z")
+            let end = at.addingTimeInterval(-40 * 86_400)
+            let original = try await self.renewalSubscription(app, org: org, end: end)
+            for days in [0, 1, 2, 5] {
+                let tick = at.addingTimeInterval(TimeInterval(days * 86_400))
+                XCTAssertFalse(BillingCharge.eligible(original, at: tick))
+                try await self.renew(app, fake: fake, at: tick)
+            }
+            let orders = await fake.orders
+            XCTAssertTrue(orders.isEmpty)
+            let value = try await BillingController.subscription(org, on: app.db)
+            let row = try XCTUnwrap(value)
+            XCTAssertEqual(row.status, .active)
+            XCTAssertEqual(row.currentPeriodStart, original.currentPeriodStart)
+            XCTAssertEqual(row.currentPeriodEnd, end)
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).count()
+            XCTAssertEqual(attempts, 0)
+        }
+    }
+
+    func testFreeTierWithBillingKeyNeverRenewsWithinWindow() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            let row = try await self.renewalSubscription(app, org: org, end: end)
+            row.tier = .free
+            for (index, status) in [SubscriptionStatus.active, .pastDue].enumerated() {
+                row.status = status
+                try await row.update(on: app.db)
+                let at = end.addingTimeInterval(TimeInterval(index * 60))
+                XCTAssertFalse(BillingCharge.eligible(row, at: at))
+                try await self.renew(app, fake: fake, at: at)
+                let updated = try await BillingController.subscription(org, on: app.db)
+                XCTAssertEqual(updated?.tier, .free)
+                XCTAssertEqual(updated?.status, status)
+                XCTAssertEqual(updated?.currentPeriodEnd, end)
+            }
+            let orders = await fake.orders
+            XCTAssertTrue(orders.isEmpty)
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).count()
+            XCTAssertEqual(attempts, 0)
+        }
+    }
+
+    func testAuthorizeDoesNotReuseExpiredIncompleteAttempt() async throws {
+        try await withDB { app, org, fake in
+            let at = Self.date("2027-03-15T12:00:00Z")
+            let end = at.addingTimeInterval(-40 * 86_400)
+            _ = try await self.renewalSubscription(app, org: org, end: end, status: .pastDue)
+            let stale = BillingPaymentAttempt()
+            stale.$organization.id = org
+            stale.periodStart = end
+            stale.periodEnd = BillingController.calendar.date(byAdding: .month, value: 1, to: end)!
+            stale.orderID = BillingController.orderID(org: org, start: end)
+            stale.completed = false
+            try await stale.create(on: app.db)
+            let result = try await BillingCharge.perform(org: org, database: app.db, client: fake, at: at,
+                renewal: false, audit: { _, _ in })
+            XCTAssertEqual(result, true)
+            let orders = await fake.orders
+            XCTAssertEqual(orders, [BillingController.orderID(org: org, start: at)])
+            XCTAssertNotEqual(orders.first, stale.orderID)
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).all()
+            XCTAssertEqual(attempts.count, 2)
+            let unchanged = try XCTUnwrap(attempts.first { $0.orderID == stale.orderID })
+            XCTAssertFalse(unchanged.completed)
+            XCTAssertEqual(unchanged.periodStart, stale.periodStart)
+            XCTAssertEqual(unchanged.periodEnd, stale.periodEnd)
+            let fresh = try XCTUnwrap(attempts.first { $0.orderID == orders.first })
+            XCTAssertEqual(fresh.periodStart, at)
+            XCTAssertEqual(fresh.periodEnd, BillingController.calendar.date(byAdding: .month, value: 1, to: at))
+            XCTAssertTrue(fresh.completed)
         }
     }
 }
