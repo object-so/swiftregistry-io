@@ -8,7 +8,7 @@
 ## [Unreleased]
 
 ### Added
-- **Enterprise 자체 설치** (#125, #129, #545): Compose 결제 비활성 고정·설정 전달, 메일 없는 관리자 1회 복구 링크, Helm web workload와 폐기형 kind publish/resolve 스크립트, 태그 릴리스 이미지 OIDC 서명·검증·SPDX SBOM 단계를 추가했습니다. SMTP는 직접 NIO/NIOSSL 의존성이 없어 구현하지 않았으며 빌드·테스트·배포 실측은 실행하지 않았습니다.
+- **Enterprise 자체 설치** (#125, #129, #545): Compose 결제 비활성 고정·설정 전달, 메일 없는 관리자 1회 복구 링크, Helm web workload와 폐기형 kind publish/resolve 스크립트, 태그 릴리스 이미지 OIDC 서명·검증·SPDX SBOM 단계를 추가했습니다. SMTP 제공자에 STARTTLS/implicit TLS, 인증서·호스트 검증, TLS 이후 PLAIN/LOGIN 인증과 MIME 인코딩을 추가했습니다. 빌드·테스트·배포 실측은 실행하지 않았습니다.
 
 - **조직 OIDC SSO** (#546): Enterprise owner 설정, RS256/ES256·PKCE·state·nonce 검증, 조직 JIT 가입, SSO 강제와 owner 비밀번호+TOTP 비상 접근, SSO 화면과 로컬 Keycloak 재현 스크립트를 추가했습니다. SAML은 정확한 XML 서명 검증을 보장할 수 없어 미지원입니다. 빌드·테스트·실측·스크린샷은 실행하지 않았습니다.
 
@@ -18,7 +18,7 @@
 
 - **계정·팀 관리** (#289, #547): 7일 1회 초대, 프로필·비밀번호·조직 설정·삭제 보호, TOTP와 복구 코드, WebAuthn 패스키 API 및 계정·팀 화면을 추가했습니다. TOTP 확정 시 기존 세션을 폐기하며 비밀번호 로그인은 코드 검증 전 세션을 발급하지 않습니다. 이 변경의 빌드·테스트·스크린샷 검증은 아직 실행하지 않았습니다.
 
-- **계정 메일 제공자** (#545): `MAIL_PROVIDER=ses|mailpit|disabled`(기본 disabled). SES를 고르면 비밀번호 재설정과 이메일 인증 메일이 실제로 발송됩니다. 같은 사용자와 용도로는 10분에 한 번, 1시간에 5번까지만 보냅니다(익명 재요청으로 기존 링크를 계속 무효화하지 못하게 함). 검사와 발급은 advisory lock으로 직렬화합니다. `smtp`는 아직 구현되지 않아 설정하면 기동이 거부됩니다(s7).
+- **계정 메일 제공자** (#545): `MAIL_PROVIDER=ses|smtp|mailpit|disabled`(기본 disabled). SES를 고르면 비밀번호 재설정과 이메일 인증 메일이 실제로 발송됩니다. 같은 사용자와 용도로는 10분에 한 번, 1시간에 5번까지만 보냅니다(익명 재요청으로 기존 링크를 계속 무효화하지 못하게 함). 검사와 발급은 advisory lock으로 직렬화합니다. `smtp`는 STARTTLS/implicit TLS와 TLS 이후 PLAIN/LOGIN 인증을 지원합니다(실행 검증 대기).
 
 - **법무 문서 초안** (#454, #237): 이용약관, 개인정보처리방침, 환불 정책 초안을 `/legal/{terms,privacy,refund}`에 두었습니다. `LEGAL_PUBLISHED=true`가 아니면 404이며 운영자 승인 전까지 공개하지 않습니다.
 
@@ -34,7 +34,7 @@
 
 - **조직 SSO(OIDC)** (#546): Enterprise 조직은 OIDC(authorization code + PKCE, RS256/ES256 id_token, email_verified 필수)로 로그인할 수 있습니다. 처음 로그인한 사용자는 조직 멤버로 생성되고 `(조직, issuer, sub)`로 연결됩니다. SSO 강제와 owner 비상 경로(비밀번호+TOTP)를 지원합니다. SAML은 안전한 XML 서명 검증을 제공하지 못해 지원하지 않습니다. 로컬 Keycloak 실측 스크립트 `scripts/sso-keycloak-proof.sh`.
 
-- **Enterprise 자체 설치** (#125, #129): Compose 프로파일과 설치 문서, 메일이 없을 때 쓰는 `swiftregistry admin reset-password --email` 관리자 복구, Helm web 워크로드, 태그 릴리스에서 이미지 cosign 서명·검증과 SPDX SBOM 첨부, kind 실측 스크립트 `scripts/enterprise-kind-proof.sh`를 추가했습니다. SMTP 제공자는 아직 없습니다.
+- **Enterprise 자체 설치** (#125, #129): Compose 프로파일과 설치 문서, 메일이 없을 때 쓰는 `swiftregistry admin reset-password --email` 관리자 복구, Helm web 워크로드, 태그 릴리스에서 이미지 cosign 서명·검증과 SPDX SBOM 첨부, kind 실측 스크립트 `scripts/enterprise-kind-proof.sh`를 추가했습니다. SMTP 제공자는 TLS 전용으로 추가했으며 실행 검증 대기입니다.
 
 ### Security
 - **SSO JIT와 신뢰 설정 강화**: SSO로 만든 계정에 IdP 주장만으로 이메일 인증을 부여하지 않고, SSO를 강제하는 다른 조직의 멤버는 이 조직 IdP로 로그인하지 못하며, IdP 신뢰 설정이 바뀌면 기존 SSO 연결을 지웁니다. 메일이 꺼져 있고 DB가 없는 구성에서 복구 확인 경로는 닫힙니다.

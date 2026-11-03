@@ -29,6 +29,15 @@ final class MailSendingTests: XCTestCase {
         XCTAssertEqual(ses.provider, .ses)
     }
 
+    func testSMTPProviderUsesTheSharedSenderAndOriginRequirements() throws {
+        let smtp = try settings(["MAIL_PROVIDER": "smtp", "MAIL_FROM": "no-reply@swiftregistry.io",
+                                 "APP_ORIGIN": "https://swiftregistry.io"])
+        XCTAssertEqual(smtp.provider, .smtp)
+        XCTAssertThrowsError(try settings(["MAIL_PROVIDER": "smtp", "APP_ORIGIN": "https://swiftregistry.io"])) {
+            XCTAssertEqual($0 as? MailConfigurationError, .missingSetting("MAIL_FROM"))
+        }
+    }
+
     func testMessageValidationRejectsHeaderInjectionAndOversizedBodies() {
         XCTAssertNoThrow(try MailMessage.validate(to: "a@example.com", subject: "제목", text: "본문"))
         XCTAssertThrowsError(try MailMessage.validate(to: "a@example.com", subject: "x\r\nBcc: b@example.com", text: "본문"))

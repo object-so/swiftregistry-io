@@ -6,11 +6,11 @@
 
 ## 구현과 남은 경계
 
-- **SMTP 미구현:** `server/Package.swift`에 SwiftNIO·NIOSSL 직접 package/product 선언이 없다.
-  사용자 조건대로 전이 의존성을 직접 사용하는 구현이나 새 의존성은 추가하지 않았다.
-  기존 `smtpNotAvailable` 동작을 유지하며 NIO SMTP/TLS 테스트도 추가하지 않았다.
+- **SMTP 후속 구현:** 최초 인계의 SMTP 미구현 상태는 `feature/s9-security-followups`에서
+  기존 전이 패키지의 NIOCore/NIOPosix/NIOSSL 제품을 사용하는 TLS 전용 SMTP 구현과 테스트로 대체했다.
+  후속 구현의 빌드·테스트는 실행하지 않았으며 Claude 검증 대기다.
 - Compose는 정본 include를 유지하고 추가 override에서 billing을 false로 고정했다.
-  SMTP는 향후 설정 전달 자리만 제공하며 현재 활성화하면 시작 실패한다.
+  SMTP는 설정 전달을 사용하며 STARTTLS/implicit TLS와 인증서·호스트 검증을 강제한다.
 - 관리자 CLI는 기존 토큰 저장소·만료·단일 사용·세션 폐기 경로를 재사용한다.
   메일 요청 capability와 관리자 링크 확인 capability를 분리했다.
 - kind 스크립트는 합성 DB/토큰/TLS와 별도 kubeconfig·SwiftPM 설정을 사용한다.

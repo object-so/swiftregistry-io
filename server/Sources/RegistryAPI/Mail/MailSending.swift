@@ -1,3 +1,7 @@
+import NIOCore
+import NIOPosix
+import NIOSSL
+import NIOTLS
 import Fluent
 import SQLKit
 import Foundation
@@ -45,7 +49,7 @@ struct SESMailSender: MailSending {
 
 enum MailProvider: String, Sendable { case ses, smtp, mailpit, disabled }
 
-enum MailConfigurationError: Error, Equatable { case unknownProvider, missingSetting(String), smtpNotAvailable }
+enum MailConfigurationError: Error, Equatable { case unknownProvider, missingSetting(String), invalidSetting(String) }
 
 struct MailSettings: Sendable, Equatable {
     let provider: MailProvider
@@ -141,7 +145,7 @@ func makeMailSender(_ app: Application, settings: MailSettings) throws -> (any M
         return try MailpitSender(baseURL: Environment.get("MAILPIT_URL") ?? "http://mailpit:8025",
                                  from: settings.from ?? "", environment: app.environment)
     case .smtp:
-        throw MailConfigurationError.smtpNotAvailable
+        return SMTPMailSender(settings: try SMTPSettings.resolved(), from: settings.from ?? "", group: app.eventLoopGroup)
     case .ses:
         let provider = try S3Settings.resolveCredentialProvider(accessKey: try secretEnv("SES_ACCESS_KEY_ID"),
                                                                 secretKey: try secretEnv("SES_SECRET_ACCESS_KEY"))
@@ -174,4 +178,252 @@ func configureAccountRecovery(_ app: Application) throws {
                                      admit: { worker.admit($0) })
     }
     app.logger.notice("계정 복구 메일 활성화: provider=\(settings.provider.rawValue)")
+}
+
+struct SMTPSettings: Sendable {
+    enum TLS: String, Sendable { case starttls, tls }
+    let host: String
+    let port: Int
+    let tls: TLS
+    let username: String
+    let password: String
+
+    static func resolved(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
+        guard let host = environment["SMTP_HOST"], !host.isEmpty,
+              host.utf8.allSatisfy({ $0 > 32 && $0 < 127 }), !host.contains("/")
+        else { throw MailConfigurationError.missingSetting("SMTP_HOST") }
+        guard let port = Int(environment["SMTP_PORT"] ?? "587"), (1...65535).contains(port) else {
+            throw MailConfigurationError.invalidSetting("SMTP_PORT")
+        }
+        guard let tls = TLS(rawValue: environment["SMTP_TLS"] ?? "starttls") else {
+            throw MailConfigurationError.invalidSetting("SMTP_TLS")
+        }
+        guard let username = try secretEnv("SMTP_USERNAME", environment: environment), !username.contains("\0") else {
+            throw MailConfigurationError.missingSetting("SMTP_USERNAME")
+        }
+        guard environment["SMTP_PASSWORD_FILE"]?.isEmpty == false,
+              let password = try secretEnv("SMTP_PASSWORD", environment: environment), !password.contains("\0") else {
+            throw MailConfigurationError.missingSetting("SMTP_PASSWORD_FILE")
+        }
+        return Self(host: host, port: port, tls: tls, username: username, password: password)
+    }
+}
+
+struct SMTPMailSender: MailSending {
+    let settings: SMTPSettings
+    let from: String
+    let group: any EventLoopGroup
+
+    func send(to: String, subject: String, text: String) async throws {
+        try MailMessage.validate(to: to, subject: subject, text: text)
+        do {
+            try MailMessage.validate(to: from, subject: subject, text: text)
+            var tlsConfiguration = TLSConfiguration.makeClientConfiguration()
+            tlsConfiguration.certificateVerification = .fullVerification
+            let tls = try NIOSSLContext(configuration: tlsConfiguration)
+            let loop = group.next()
+            let completion = loop.makePromise(of: Void.self)
+            let session = SMTPSession(settings: settings, tls: tls, from: from, to: to,
+                                      message: Self.message(from: from, to: to, subject: subject, text: text), completion: completion)
+            let connection = ClientBootstrap(group: loop).connectTimeout(.seconds(10))
+                .channelInitializer { [settings] channel in
+                    do {
+                        if settings.tls == .tls {
+                            try channel.pipeline.syncOperations.addHandler(NIOSSLClientHandler(context: tls, serverHostname: settings.host))
+                        }
+                        try channel.pipeline.syncOperations.addHandler(session)
+                        return channel.eventLoop.makeSucceededVoidFuture()
+                    } catch { return channel.eventLoop.makeFailedFuture(error) }
+                }.connect(host: settings.host, port: settings.port)
+            connection.whenFailure { _ in session.fail() }
+            let channel = try await connection.get()
+            do {
+                try await completion.futureResult.get()
+                try? await channel.close().get()
+            } catch {
+                try? await channel.close().get()
+                throw error
+            }
+        } catch { throw MailMessageError.unavailable }
+    }
+
+    static func data(_ value: String) -> String {
+        let normalized = value.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        return normalized.components(separatedBy: "\n").map { $0.hasPrefix(".") ? "." + $0 : $0 }
+            .joined(separator: "\r\n") + "\r\n.\r\n"
+    }
+
+    static func message(from: String, to: String, subject: String, text: String,
+                        date: Date = Date(), id: String = UUID().uuidString) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        // Each encoded-word stays below RFC 2047's 75-character limit, without splitting UTF-8 scalars.
+        var words: [String] = []
+        var chunk = ""
+        for scalar in subject.unicodeScalars {
+            if chunk.utf8.count + scalar.utf8.count > 42 {
+                words.append("=?UTF-8?B?\(Data(chunk.utf8).base64EncodedString())?="); chunk = ""
+            }
+            chunk.unicodeScalars.append(scalar)
+        }
+        if !chunk.isEmpty { words.append("=?UTF-8?B?\(Data(chunk.utf8).base64EncodedString())?=") }
+        let canonicalText = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+        let body = Data(canonicalText.utf8).base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed])
+        return "From: <\(from)>\r\nTo: <\(to)>\r\nSubject: \(words.joined(separator: "\r\n "))\r\n"
+            + "Date: \(formatter.string(from: date))\r\nMessage-ID: <\(id)@swiftregistry.io>\r\n"
+            + "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n\(body)"
+    }
+}
+
+/// All mutable state is confined to the channel event loop. Replies and credentials never enter errors/logs.
+private final class SMTPSession: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = ByteBuffer
+    typealias OutboundOut = ByteBuffer
+    enum State { case greeting, ehlo, starttls, handshake, secureEHLO, plain, login, username, authenticated, mail, recipient, data, sent, quit }
+    let settings: SMTPSettings
+    let tls: NIOSSLContext
+    let from: String
+    let to: String
+    let message: String
+    let completion: EventLoopPromise<Void>
+    var state: State = .greeting
+    var bytes: [UInt8] = []
+    var lines: [String] = []
+    var replyCode: Int?
+    var timer: Scheduled<Void>?
+    var finished = false
+    var tlsEstablished = false
+
+    init(settings: SMTPSettings, tls: NIOSSLContext, from: String, to: String, message: String, completion: EventLoopPromise<Void>) {
+        self.settings = settings; self.tls = tls; self.from = from; self.to = to
+        self.message = message; self.completion = completion
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        arm(context)
+        context.fireChannelActive()
+    }
+
+    func arm(_ context: ChannelHandlerContext) {
+        timer?.cancel()
+        let channel = context.channel
+        timer = context.eventLoop.scheduleTask(in: .seconds(10)) {
+            self.fail()
+            channel.close(promise: nil)
+        }
+    }
+
+    func fail() {
+        guard !finished else { return }
+        finished = true; timer?.cancel(); completion.fail(MailMessageError.unavailable)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) { fail(); context.fireChannelInactive() }
+    func errorCaught(context: ChannelHandlerContext, error: any Error) { fail(); context.close(promise: nil) }
+    func handlerRemoved(context: ChannelHandlerContext) { timer?.cancel() }
+
+    func write(_ command: String, state: State, context: ChannelHandlerContext) {
+        self.state = state; arm(context)
+        var buffer = context.channel.allocator.buffer(capacity: command.utf8.count)
+        buffer.writeString(command)
+        context.writeAndFlush(wrapOutboundOut(buffer), promise: nil)
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let tlsEvent = event as? TLSUserEvent, case .handshakeCompleted = tlsEvent {
+            tlsEstablished = true
+            if state == .handshake {
+                write("EHLO swiftregistry.io\r\n", state: .secureEHLO, context: context)
+            }
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        guard !finished else { return }
+        bytes.append(contentsOf: unwrapInboundIn(data).readableBytesView)
+        guard bytes.count <= 65_536 else { fail(); context.close(promise: nil); return }
+        while let end = bytes.indices.dropLast().first(where: { bytes[$0] == 13 && bytes[$0 + 1] == 10 }) {
+            let line = Array(bytes[..<end]); bytes.removeFirst(end + 2)
+            guard line.count >= 4, line.count <= 512, line.prefix(3).allSatisfy({ (48...57).contains($0) }),
+                  let code = Int(String(decoding: line.prefix(3), as: UTF8.self)),
+                  replyCode == nil || replyCode == code, line[3] == 32 || line[3] == 45, lines.count < 100 else {
+                fail(); context.close(promise: nil); return
+            }
+            replyCode = code
+            lines.append(String(decoding: line.dropFirst(4), as: UTF8.self).uppercased())
+            if line[3] == 32 {
+                let reply = lines; lines = []; replyCode = nil
+                do { try advance(code: code, lines: reply, context: context) }
+                catch { fail(); context.close(promise: nil); return }
+            }
+        }
+    }
+
+    func advance(code: Int, lines: [String], context: ChannelHandlerContext) throws {
+        func require(_ codes: Int...) throws {
+            guard codes.contains(code) else { throw MailMessageError.unavailable }
+        }
+        switch state {
+        case .greeting:
+            try require(220)
+            write("EHLO swiftregistry.io\r\n", state: settings.tls == .tls ? .secureEHLO : .ehlo, context: context)
+        case .ehlo:
+            try require(250)
+            guard lines.contains("STARTTLS") else { throw MailMessageError.unavailable }
+            write("STARTTLS\r\n", state: .starttls, context: context)
+        case .starttls:
+            try require(220)
+            guard bytes.isEmpty else { throw MailMessageError.unavailable }
+            state = .handshake; arm(context)
+            try context.pipeline.syncOperations.addHandler(NIOSSLClientHandler(context: tls, serverHostname: settings.host), position: .first)
+        case .secureEHLO:
+            try require(250)
+            guard tlsEstablished else { throw MailMessageError.unavailable }
+            let auth = lines.filter { $0.hasPrefix("AUTH ") || $0.hasPrefix("AUTH=") }.joined(separator: " ")
+                .replacingOccurrences(of: "=", with: " ").split(separator: " ")
+            if auth.contains("PLAIN") {
+                let token = Data("\0\(settings.username)\0\(settings.password)".utf8).base64EncodedString()
+                write("AUTH PLAIN \(token)\r\n", state: .plain, context: context)
+            } else if auth.contains("LOGIN") {
+                write("AUTH LOGIN\r\n", state: .login, context: context)
+            } else { throw MailMessageError.unavailable }
+        case .plain:
+            if code == 334 {
+                write(Data("\0\(settings.username)\0\(settings.password)".utf8).base64EncodedString() + "\r\n", state: .authenticated, context: context)
+            } else {
+                try require(235)
+                write("MAIL FROM:<\(from)>\r\n", state: .mail, context: context)
+            }
+        case .login:
+            try require(334)
+            write(Data(settings.username.utf8).base64EncodedString() + "\r\n", state: .username, context: context)
+        case .username:
+            try require(334)
+            write(Data(settings.password.utf8).base64EncodedString() + "\r\n", state: .authenticated, context: context)
+        case .authenticated:
+            try require(235)
+            write("MAIL FROM:<\(from)>\r\n", state: .mail, context: context)
+        case .mail:
+            try require(250)
+            write("RCPT TO:<\(to)>\r\n", state: .recipient, context: context)
+        case .recipient:
+            try require(250, 251)
+            write("DATA\r\n", state: .data, context: context)
+        case .data:
+            try require(354)
+            write(SMTPMailSender.data(message), state: .sent, context: context)
+        case .sent:
+            try require(250)
+            write("QUIT\r\n", state: .quit, context: context)
+        case .quit:
+            try require(221)
+            finished = true; timer?.cancel(); completion.succeed(())
+        case .handshake:
+            throw MailMessageError.unavailable
+        }
+    }
 }
