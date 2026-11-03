@@ -1,0 +1,264 @@
+import Fluent
+import FluentPostgresDriver
+import RegistryTestSupport
+import SQLKit
+import XCTVapor
+@testable import RegistryAPI
+@testable import RegistryCore
+
+final class ObservationDBTests: XCTestCase {
+    private let at = ISO8601DateFormatter().date(from: "2026-11-03T12:00:00Z")!
+    private struct Fixture { let org: UUID; let owner: UUID; let member: UUID; let package: RegistryCore.Package }
+    private func withDB(_ body: (Application, Fixture) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let url = ProcessInfo.processInfo.environment["DATABASE_URL"], !url.isEmpty else {
+            throw XCTSkip("Observation PostgreSQL tests require an explicitly disposable DATABASE_URL.")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url)), as: .psql)
+            app.migrations.add(CreateBootstrap()); app.migrations.add(RegistryPersistence.migrations())
+            try await app.autoMigrate()
+            app.tokenHasher = try TokenHasher(pepper: "observation-db-fixture")
+            configureSessionStore(app)
+            configureMirrorStore(app)
+            app.publishAuthenticatorFactory = { req in PublishTokenAuthenticator(db: req.db, hasher: req.application.tokenHasher, envToken: nil) }
+            RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: ObservationController()); try app.register(collection: MirrorController())
+            let org = try Organization(name: "Observation", slug: "observe-test"); try await org.create(on: app.db)
+            let owner = User(email: "observe-owner@example.com", name: "Owner"); try await owner.create(on: app.db)
+            let member = User(email: "observe-member@example.com", name: "Member"); try await member.create(on: app.db)
+            let orgID = try org.requireID(), ownerID = try owner.requireID(), memberID = try member.requireID()
+            try await Membership(userID: ownerID, organizationID: orgID, role: .owner).create(on: app.db)
+            try await Membership(userID: memberID, organizationID: orgID, role: .member).create(on: app.db)
+            let scope = PackageScope(organizationID: orgID, scope: try Scope("observe")); try await scope.create(on: app.db)
+            let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("tool"), visibility: .public)
+            try await package.create(on: app.db)
+            try await body(app, Fixture(org: orgID, owner: ownerID, member: memberID, package: package))
+            // Revert the scope CHECK before deleting tables; remove test mirror tokens first.
+            try await Token.query(on: app.db).delete()
+            try await app.autoRevert(); try await app.asyncShutdown()
+        } catch { try? await Token.query(on: app.db).delete(); try? await app.autoRevert(); try? await app.asyncShutdown(); throw error }
+    }
+    private func release(_ app: Application, _ fixture: Fixture, version: String = "1.0.0") async throws -> Release {
+        let release = Release(packageID: try fixture.package.requireID(), version: try SemanticVersion(version))
+        try await release.create(on: app.db); return release
+    }
+    private func artifact(_ app: Application, _ release: Release, bytes: Int = 100) async throws -> Artifact {
+        let artifact = try Artifact(releaseID: release.requireID(), kind: .sourceArchive, checksum: String(repeating: "a", count: 64), byteSize: bytes,
+            storageKey: "observe/tool/\(release.version)/source-archive-\(String(repeating: "a", count: 64)).zip")
+        try await artifact.create(on: app.db); return artifact
+    }
+    private func session(_ app: Application, user: UUID) async throws -> String {
+        let tokens = try XCTUnwrap(app.tokenHasher), token = tokens.generate()
+        // HTTP 경로(실제 시각)와 고정 clock 저장소 양쪽에서 유효하도록 둘 중 늦은 시각 기준으로 만료를 둔다.
+        let expiresAt = max(Date(), at).addingTimeInterval(3600)
+        try await Session(userID: user, tokenHash: token.hash, expiresAt: expiresAt).create(on: app.db)
+        return token.plaintext
+    }
+    private func hook(_ app: Application, _ fixture: Fixture) async throws -> WebhookView {
+        let at = at
+        return try await ObservationStore(database: app.db, now: { at }).saveHook(org: fixture.org, caller: fixture.owner, id: nil,
+            input: .init(url: "https://hooks.example.com/registry", events: ObservationEvent.allCases.map(\.rawValue), enabled: true), tokens: XCTUnwrap(app.tokenHasher))
+    }
+    func testAnalyticsUTCWindowsAggregationAndMemberPermission() async throws {
+        let at = at
+        try await withDB { app, f in
+            let release = try await self.release(app, f), artifact = try await self.artifact(app, release)
+            let ledger = FluentTransferLedger(database: app.db)
+            for date in ["2026-11-01T23:59:59Z", "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z", "2026-10-31T23:59:59Z", "2026-11-04T00:00:00Z"] {
+                try await ledger.record(storageKey: artifact.storageKey, requester: "anonymous", at: ISO8601DateFormatter().date(from: date)!)
+            }
+            let store = ObservationStore(database: app.db, now: { at })
+            let result = try await store.analytics(org: f.org, caller: f.member, days: 3)
+            XCTAssertEqual(result.days.map(\.date), ["2026-11-01", "2026-11-02", "2026-11-03"])
+            XCTAssertEqual(result.days.map(\.downloads), [1, 1, 1]); XCTAssertEqual(result.days.map(\.bytes), [100, 100, 100])
+            XCTAssertEqual(result.top.first?.downloads, 3); XCTAssertEqual(result.top.first?.version, "1.0.0")
+            do { _ = try await store.analytics(org: UUID(), caller: f.owner, days: 3); XCTFail("Cross tenant access") } catch { XCTAssertEqual(error as? OrgStoreError, .notFound) }
+            let cookie = try await self.session(app, user: f.member)
+            try await app.test(.GET, "/api/orgs/\(f.org)/analytics?days=0", beforeRequest: { $0.headers.add(name: "Cookie", value: "swr_session=" + cookie) }, afterResponse: { response async throws in
+                XCTAssertEqual(response.status, .badRequest)
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(response.body.readableBytesView))
+                XCTAssertEqual(problem.status, 400)
+            })
+            do { _ = try await store.security(org: f.org, caller: f.member); XCTFail("Member security access") } catch { XCTAssertEqual(error as? OrgStoreError, .notFound) }
+            let security = try await store.security(org: f.org, caller: f.owner)
+            XCTAssertEqual(security.activeSessions, 1)
+            XCTAssertEqual(security.unsignedReleaseRatio, 1)
+            XCTAssertEqual(security.scans.first?.status, "not_scanned")
+        }
+    }
+    func testAnalyticsTopTenIsOrderedByPackageVersionDownloadCounts() async throws {
+        let at = at
+        try await withDB { app, f in
+            let ledger = FluentTransferLedger(database: app.db)
+            for index in 1...12 {
+                let release = try await self.release(app, f, version: "1.0.\(index)")
+                let artifact = try await self.artifact(app, release)
+                for _ in 0..<index { try await ledger.record(storageKey: artifact.storageKey, requester: UUID().uuidString, at: at) }
+            }
+            let result = try await ObservationStore(database: app.db, now: { at }).analytics(org: f.org, caller: f.member, days: 1)
+            XCTAssertEqual(result.top.count, 10)
+            XCTAssertEqual(result.top.map(\.downloads), Array(stride(from: Int64(12), through: 3, by: -1)))
+            XCTAssertEqual(result.top.first?.version, "1.0.12")
+            XCTAssertEqual(result.days.first?.downloads, 78)
+        }
+    }
+
+    func testOSVFakeResponseReplacementIdempotencyAndMissingInformation() async throws {
+        let at = at
+        try await withDB { app, f in
+            let release = try await self.release(app, f)
+            let missing = try await self.release(app, f, version: "2.0.0")
+            let document = ReleaseDependencyDocument(); document.$release.id = try release.requireID()
+            document.content = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio","state":{"version":"2.0.0"}}],"version":2}"#
+            try await document.create(on: app.db)
+            let fake = FakeOSV(), job = OSVScanJob(client: fake, now: { at })
+            try await job.run(app.db); try await job.run(app.db)
+            let rows = try await VulnerabilityFinding.query(on: app.db).all()
+            XCTAssertEqual(rows.count, 1); XCTAssertEqual(rows.first?.osvID, "GHSA-fixture"); XCTAssertEqual(rows.first?.fetchedAt, at)
+            let calls = await fake.calls
+            XCTAssertEqual(calls.count, 2); XCTAssertEqual(calls.first?.first?.url, "https://github.com/apple/swift-nio")
+            let status = try await ReleaseScanStatus.query(on: app.db).filter(\.$release.$id == missing.requireID()).first()
+            XCTAssertEqual(status?.status, "no_dependency_information")
+            XCTAssertFalse(OSVScanJob.enabled { _ in nil })
+        }
+    }
+    func testWebhookSecretOnceQueueSignatureRetriesAndDisable() async throws {
+        let at = at
+        try await withDB { app, f in
+            let created = try await self.hook(app, f), plaintext = try XCTUnwrap(created.secret)
+            let tokens = try XCTUnwrap(app.tokenHasher)
+            XCTAssertEqual(Data(base64Encoded: plaintext)?.count, 32)
+            let persistedRow = try await OrganizationWebhook.find(created.id, on: app.db)
+            let persisted = try XCTUnwrap(persistedRow)
+            XCTAssertNotEqual(persisted.encryptedSecret, Data(plaintext.utf8))
+            XCTAssertEqual(try tokens.openWebhook(persisted.encryptedSecret, webhookID: created.id), Data(base64Encoded: plaintext))
+            let listed = try await ObservationStore(database: app.db).hooks(org: f.org, caller: f.owner)
+            XCTAssertNil(listed.first?.secret)
+            let fake = FakeWebhook(status: 500)
+            for sequence in 0..<2 {
+                try await ObservationEvents.enqueue(org: f.org, event: .releasePublished, key: "release-\(sequence)", payload: "{}", on: app.db, at: at)
+                for attempt in 0..<6 {
+                    let time = at.addingTimeInterval(Double(sequence * 10_000 + attempt * 2_000))
+                    try await WebhookDeliveryJob(sender: fake, tokens: tokens, now: { time }).run(app.db)
+                }
+            }
+            let disabledRow = try await OrganizationWebhook.find(created.id, on: app.db)
+            let disabled = try XCTUnwrap(disabledRow)
+            XCTAssertFalse(disabled.enabled); XCTAssertEqual(disabled.failureCount, 10)
+            let calls = await fake.calls
+            XCTAssertEqual(calls.count, 10)
+            XCTAssertEqual(calls.first?.signature, WebhookSignature.header(body: Data("{}".utf8), secret: try XCTUnwrap(Data(base64Encoded: plaintext))))
+            let deliveries = try await WebhookDelivery.query(on: app.db).all()
+            XCTAssertTrue(deliveries.allSatisfy { $0.status == "failed" && $0.attempts <= 6 })
+        }
+    }
+    func testPublishEnqueuesOnceOnlyAfterSuccessfulPersistence() async throws {
+        try await withDB { app, f in
+            _ = try await self.hook(app, f)
+            let coordinates = PublishCoordinates(scope: try Scope("observe"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0"))
+            let input = PublishInput(coordinates: coordinates, identity: .init(organizationID: f.org, scopes: [.write]), checksum: String(repeating: "a", count: 64), byteSize: 123,
+                storageKey: "observe/tool/1.0.0/source-archive-\(String(repeating: "a", count: 64)).zip",
+                manifests: ExtractedPackage(defaultManifest: .init(filename: "Package.swift", content: "// swift-tools-version: 6.0\nimport PackageDescription", swiftToolsVersion: nil, isDefault: true), versionedManifests: []))
+            let store = FluentPublishStore(database: app.db)
+            _ = try await store.publish(input, storingArchive: {})
+            do { _ = try await store.publish(input, storingArchive: {}); XCTFail("Duplicate publish") } catch {}
+            let events = try await NotificationEvent.query(on: app.db).all(), deliveries = try await WebhookDelivery.query(on: app.db).all()
+            XCTAssertEqual(events.count, 1); XCTAssertEqual(events.first?.event, "release.published")
+            XCTAssertEqual(deliveries.count, 1); XCTAssertTrue(deliveries.first?.payload.contains("releaseID") == true)
+        }
+    }
+    func testDisabledPreferenceSuppressesAlreadyQueuedMail() async throws {
+        let at = at
+        try await withDB { app, f in
+            let store = ObservationStore(database: app.db, now: { at })
+            _ = try await store.setPreferences(org: f.org, caller: f.owner, values: [.init(event: "release.published", email: true)])
+            try await ObservationEvents.enqueue(org: f.org, event: .releasePublished, key: "release", payload: "{}", on: app.db, at: at)
+            _ = try await store.setPreferences(org: f.org, caller: f.owner, values: [.init(event: "release.published", email: false)])
+            let fake = FakeNotificationMail()
+            try await NotificationEmailJob(sender: fake, now: { at }).run(app.db)
+            let sent = await fake.sent
+            XCTAssertEqual(sent, 0)
+            let rows = try await NotificationEmailDelivery.query(on: app.db).all()
+            XCTAssertEqual(rows.map(\.status), ["suppressed"])
+            try await ObservationEvents.enqueue(org: f.org, event: .releasePublished, key: "release-2", payload: "{}", on: app.db, at: at)
+            let count = try await NotificationEmailDelivery.query(on: app.db).count()
+            XCTAssertEqual(count, 1)
+        }
+    }
+    func testExpiryAndUsageEventsDeduplicateByUTCDayAndMonthThreshold() async throws {
+        let at = at
+        try await withDB { app, f in
+            let hasher = try XCTUnwrap(app.tokenHasher)
+            try await Token(organizationID: f.org, name: "expires-soon", tokenHash: hasher.generate().hash,
+                scopes: [.packageRead], expiresAt: at.addingTimeInterval(6 * 86400)).create(on: app.db)
+            try await Token(organizationID: f.org, name: "not-yet", tokenHash: hasher.generate().hash,
+                scopes: [.packageRead], expiresAt: at.addingTimeInterval(40 * 86400)).create(on: app.db)
+            let certificate = SigningCertificateRecord()
+            certificate.$organization.id = f.org; certificate.fingerprint = String(repeating: "a", count: 64)
+            certificate.publicKeyFingerprint = String(repeating: "b", count: 64); certificate.subject = "Fixture"; certificate.issuer = "Fixture"
+            certificate.notBefore = at.addingTimeInterval(-86400); certificate.notAfter = at.addingTimeInterval(20 * 86400)
+            certificate.status = "active"; certificate.kind = "publisherSignature"; certificate.pem = "fixture-only"
+            try await certificate.create(on: app.db)
+            let release = try await self.release(app, f), artifact = try await self.artifact(app, release, bytes: 9_000_000_000)
+            let ledger = FluentTransferLedger(database: app.db)
+            try await ledger.record(storageKey: artifact.storageKey, requester: "anonymous", at: at)
+            let job = ObservationExpiryJob(now: { at })
+            try await job.run(app.db); try await job.run(app.db)
+            let first = try await NotificationEvent.query(on: app.db).all()
+            XCTAssertEqual(first.count, 3)
+            XCTAssertEqual(Set(first.map(\.event)), ["token.expiring", "certificate.expiring", "usage.limit"])
+            try await ledger.record(storageKey: artifact.storageKey, requester: UUID().uuidString, at: at)
+            try await job.run(app.db)
+            let crossed = try await NotificationEvent.query(on: app.db).count()
+            XCTAssertEqual(crossed, 4)
+            let tomorrow = at.addingTimeInterval(86400)
+            try await ObservationExpiryJob(now: { tomorrow }).run(app.db)
+            let nextDay = try await NotificationEvent.query(on: app.db).count()
+            XCTAssertEqual(nextDay, 6)
+        }
+    }
+
+    func testMirrorAdminBearerCreatesAndRejectsOtherOrgAndMissingScope() async throws {
+        try await withDB { app, f in
+            let hasher = try XCTUnwrap(app.tokenHasher)
+            let admin = hasher.generate(), read = hasher.generate()
+            try await Token(organizationID: f.org, name: "mirror", tokenHash: admin.hash, scopes: [.mirrorAdmin]).create(on: app.db)
+            try await Token(organizationID: f.org, name: "read", tokenHash: read.hash, scopes: [.packageRead]).create(on: app.db)
+            for (token, org, expected) in [(admin.plaintext, f.org, HTTPStatus.created), (admin.plaintext, UUID(), .forbidden), (read.plaintext, f.org, .forbidden)] {
+                try await app.test(.POST, "/api/orgs/\(org)/mirrors", beforeRequest: { request in
+                    request.headers.bearerAuthorization = .init(token: token)
+                    request.headers.contentType = .json
+                    try request.content.encode(["name": "nio", "kind": "git", "upstreamURL": "https://github.com/apple/swift-nio"])
+                }, afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, expected)
+                    if expected == .forbidden {
+                        let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(response.body.readableBytesView))
+                        XCTAssertEqual(problem.status, 403)
+                    }
+                })
+            }
+        }
+    }
+}
+private actor FakeOSV: OSVQuerying {
+    private(set) var calls: [[OSVDependency]] = []
+    func query(_ dependencies: [OSVDependency]) async throws -> [[OSVVulnerability]] {
+        calls.append(dependencies)
+        return dependencies.map { _ in [.init(id: "GHSA-fixture", summary: "Fixture advisory", severity: "high")] }
+    }
+}
+private actor FakeWebhook: WebhookSending {
+    struct Call: Sendable { let signature: String }
+    let status: Int
+    private(set) var calls: [Call] = []
+    init(status: Int) { self.status = status }
+    func send(url: String, event: String, body: Data, secret: Data, deliveryID: UUID) async throws -> Int {
+        calls.append(.init(signature: WebhookSignature.header(body: body, secret: secret))); return status
+    }
+}
+private actor FakeNotificationMail: MailSending {
+    private(set) var sent = 0
+    func send(to: String, subject: String, text: String) async throws { sent += 1 }
+}

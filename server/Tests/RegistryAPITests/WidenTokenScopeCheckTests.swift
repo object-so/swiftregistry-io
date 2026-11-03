@@ -148,7 +148,7 @@ final class WidenTokenScopeCheckTests: XCTestCase {
         }
     }
 
-    /// 8개 스코프 전부를 콤마 목록으로 저장할 수 있다(정규식 union 검증).
+    /// 9개 스코프 전부를 콤마 목록으로 저장할 수 있다(정규식 union 검증).
     func testAllKnownScopesPersist() async throws {
         try await withDB { app in
             let userID = try await self.seedUser(app)
@@ -156,7 +156,8 @@ final class WidenTokenScopeCheckTests: XCTestCase {
                                   tokenHash: String(repeating: "b", count: 64),
                                   scopes: TokenScope.allCases)
             try await token.create(on: app.db)
-            XCTAssertEqual(token.scopes.count, 8)
+            XCTAssertEqual(token.scopes.count, TokenScope.allCases.count)
+            XCTAssertEqual(TokenScope.allCases.count, 9)
         }
     }
 

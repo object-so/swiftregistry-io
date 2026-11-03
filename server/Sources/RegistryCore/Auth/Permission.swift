@@ -9,7 +9,7 @@ public enum Permission {
     /// 토큰 scope 하나가 부여하는 **정규 스코프 집합**(계층·레거시 매핑 포함).
     static func granted(by scope: TokenScope) -> Set<TokenScope> {
         switch scope {
-        case .admin:          return [.packageAdmin, .packagePublish, .packageRead, .orgAdmin, .orgRead]
+        case .admin:          return [.packageAdmin, .packagePublish, .packageRead, .orgAdmin, .orgRead, .mirrorAdmin]
         case .write:          return [.packagePublish, .packageRead]
         case .read:           return [.packageRead, .orgRead]
         case .packageAdmin:   return [.packageAdmin, .packagePublish, .packageRead]
@@ -17,6 +17,7 @@ public enum Permission {
         case .packageRead:    return [.packageRead]
         case .orgAdmin:       return [.orgAdmin, .orgRead]
         case .orgRead:        return [.orgRead]
+        case .mirrorAdmin:    return [.mirrorAdmin]
         }
     }
 
@@ -29,7 +30,7 @@ public enum Permission {
     static func actions(for role: MembershipRole) -> Set<TokenScope> {
         switch role {
         case .owner, .admin:
-            return [.packageAdmin, .packagePublish, .packageRead, .orgAdmin, .orgRead]
+            return [.packageAdmin, .packagePublish, .packageRead, .orgAdmin, .orgRead, .mirrorAdmin]
         case .member:
             return [.packagePublish, .packageRead, .orgRead]
         }

@@ -11,6 +11,19 @@ import Testing
         return (try ArchiveValidator.validate(zip), zip)
     }
 
+    @Test func preservesRootResolvedDocumentWithoutTreatingItAsSwiftManifest() throws {
+        let resolved = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio","state":{"version":"2.0.0"}}],"version":2}"#
+        let (archive, bytes) = try validated([
+            ("MyPkg/Package.swift", Array(defaultManifest.utf8)),
+            ("MyPkg/Package.resolved", Array(resolved.utf8)),
+            ("MyPkg/Examples/Demo/Package.resolved", Array("{}".utf8)),
+        ])
+        let package = try ManifestExtractor.extract(from: archive, bytes: bytes)
+        #expect(package.resolvedDocument == resolved)
+        #expect(package.versionedManifests.isEmpty)
+        #expect(try OSVDependencies.parse(package.resolvedDocument!).count == 1)
+    }
+
     @Test func extractsDefaultManifest() throws {
         let (archive, bytes) = try validated([
             ("Package.swift", Array(defaultManifest.utf8)),

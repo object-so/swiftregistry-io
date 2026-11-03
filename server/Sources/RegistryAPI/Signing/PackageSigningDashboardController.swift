@@ -37,7 +37,7 @@ struct PackageSigningDashboardController: RouteCollection {
         } catch RegistryCA.Failure.invalidConfiguration {
             throw RegistryAbort(.serviceUnavailable(detail: "서명 CA 발급 기능을 사용할 수 없습니다.", instance: req.url.path))
         } catch is RegistryCA.Failure {
-            throw RegistryAbort(.unprocessableEntity(detail: "CSR 서명 또는 키가 유효하지 않습니다. P-256 또는 RSA 2048 이상을 사용하세요.", instance: req.url.path))
+            throw RegistryAbort(.unprocessableEntity(detail: "CSR 서명 또는 키가 유효하지 않습니다. P-256 키를 사용하세요.", instance: req.url.path))
         }
     }
 
@@ -79,9 +79,12 @@ struct PackageSigningDashboardController: RouteCollection {
     }
     func crl(_ req: Request) async throws -> Response {
         let rows = try await SigningCertificateRevocation.query(on: req.db).with(\.$certificate).sort(\.$revokedAt).all()
-        let values = try rows.map { row in
-            let metadata = try CertificateMetadata(pem: row.certificate.pem)
-            return CRLEntry(serial: metadata.serial, issuer: metadata.issuer, revokedAt: TokenController.iso8601(row.revokedAt)!, reason: row.reason)
+        // 공개 CRL에는 레지스트리 CA가 발급한 인증서만 싣는다. 해석할 수 없는 행은 건너뛴다.
+        let issuers = Set(((try? Self.ca(req)).map { [$0.certificate] + $0.previousCertificates } ?? []).map { String(describing: $0.subject) })
+        let values = rows.compactMap { row -> CRLEntry? in
+            guard let metadata = try? CertificateMetadata(pem: row.certificate.pem), issuers.contains(metadata.issuer),
+                  let revokedAt = TokenController.iso8601(row.revokedAt) else { return nil }
+            return CRLEntry(serial: metadata.serial, issuer: metadata.issuer, revokedAt: revokedAt, reason: row.reason)
         }
         let response = Response(status: .ok)
         try response.content.encode(values)

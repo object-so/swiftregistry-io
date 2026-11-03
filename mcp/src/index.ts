@@ -15,6 +15,6 @@ await createServer({
   "analyze-graph": analyzeGraph(),
   "signing-doctor": signingDoctor(),
   "package-info": packageInfo(),
-  "import-request": importRequest,
+  "import-request": importRequest(),
 }).connect(new StdioServerTransport());
 console.error("swiftregistry MCP server is running on stdio.");

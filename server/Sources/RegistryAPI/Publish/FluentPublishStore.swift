@@ -213,6 +213,12 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 try await doc.create(on: tx)
             }
 
+            if let content = manifests.resolvedDocument {
+                let document = ReleaseDependencyDocument()
+                document.$release.id = releaseID; document.content = content
+                try await document.create(on: tx)
+            }
+
             // 6. AuditEvent(append-only). 조직 FK는 **해석된 Organization의 slug**(항상 non-blank)를 라벨로
             //    함께 단다 — 토큰의 organizationLabel은 비어 있을 수 있어 그것만 믿으면 테넌트 귀속이 끊긴다.
             //    actor는 identity의 (userID, actorLabel)을 라벨이 있을 때만 함께 단다(label-with-FK 불변식).
@@ -232,6 +238,11 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             )
             audit.ip = clientIP
             try await audit.create(on: tx)
+            struct PublishedEvent: Encodable { let event: String; let releaseID: UUID; let scope: String; let name: String; let version: String }
+            let published = PublishedEvent(event: ObservationEvent.releasePublished.rawValue, releaseID: releaseID,
+                scope: coordinates.scope.value, name: coordinates.name.value, version: coordinates.version.precedenceDescription)
+            try await ObservationEvents.enqueue(org: organizationID, event: .releasePublished, key: releaseID.uuidString,
+                payload: String(decoding: JSONEncoder().encode(published), as: UTF8.self), on: tx)
             if case let .warn(reason) = policyResult {
                 let warning = try AuditEvent(
                     organizationID: audit.$organization.id, organizationLabel: audit.organizationLabel,

@@ -29,6 +29,7 @@ public enum TokenScope: String, Codable, Sendable, CaseIterable {
     case packageAdmin = "package:admin"
     case orgRead = "org:read"
     case orgAdmin = "org:admin"
+    case mirrorAdmin = "mirror:admin"
 }
 
 /// 미러 업스트림 종류.
