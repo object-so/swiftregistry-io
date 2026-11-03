@@ -54,13 +54,14 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 
 ## 2. 작업 선택과 보존
 
-- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 `docs/s0-signup-lockdown`부터
-  `s8-reconciliation`까지의 순서다(2026-11-03 결정, 의존성 표는 `docs/s8-reconciliation`과 각 intent.md).
+- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 `docs/s14-reconciliation/plan.md`의
+  순서(s10 1단계 → s11 → s12 → s13 → s10 2단계 → s14)다(2026-11-04 결정). s0~s9는 완료(v0.16.0).
   r1~r7은 완료 또는 s 문서로 이관됐다. 코드 리뷰 게이트는 생략하고 6절 승급 조건은 그대로 지킨다.
 - 체크리스트가 GitHub보다 오래됐으면 실제 머지·수용 근거로 정정한다. 막힌 선행 작업은 해결을 시도하면서
   독립적인 다음 작업을 진행한다. 기준 삭제나 이연으로 완료를 만들지 않는다.
 - 먼저 `git status --short --branch`, `git branch -vv`, `git worktree list`, `git stash list`를 확인한다.
-  기존 사용자 변경과 로컬 전용 커밋을 보존하고 별도 작업에 섞지 않는다. 미병합 브랜치를 삭제하지 않는다.
+  기존 사용자 변경과 로컬 전용 커밋을 보존하고 별도 작업에 섞지 않는다. 미병합 브랜치를 삭제하지 않는다. 예외: patch-id나 내용 대조로
+  develop에 대체되었음을 확인하고 `브랜치 | SHA | 근거`를 원장에 기록한 브랜치는 삭제할 수 있다(2026-11-04 결정).
 - 단일 프로젝트 루트를 사용한다. 강제 전환·stash·reset·restore·추가 체크아웃으로 충돌을 우회하지 않는다.
 - 기존 열린 PR의 내용은 `docs/r4-web`, `docs/r5-enterprise`의 원장에 따라 develop에 다시 적용한다. 다른 세션의 최근 작업을 덮어쓰지 않는다.
 
