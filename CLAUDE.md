@@ -8,6 +8,7 @@ Claude Design 원본(`design/claude-design/`)은 커밋하지 않고 sha256만 �
 결제·해지 동작을 바꾸면 `web/content/legal/refund.ko.md` 문구도 같은 작업에서 맞춘다.
 예약 job의 외부 호출은 `run`(한 트랜잭션)이 아니라 커밋 뒤 `afterRun`에서 별도 트랜잭션으로 한다.
 웹에 표를 추가하면 390 폭 캡처를 직접 열어 열 간격을 확인한다.
+디자인 대조에서 시안의 예시 수치·기능 차이는 결함이 아니고, 레이아웃 파손만 결함으로 본다.
 Claude Design(Playwright로 조작)에 프롬프트를 보낼 때는 Opus 5.5 low로 바꾸고 브라우저 안의 확인 창까지 눌러야 적용된다.
 
 ## graphify
