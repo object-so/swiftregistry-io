@@ -6,7 +6,7 @@
 
 - [x] 라이브러리 선택(Context7로 확인), 의존성 최소화
 - [x] OIDC 로그인
-- [ ] SAML 로그인: 제한된 XML-DSig 구현·회귀 테스트 작성 완료, 실행 검증 및 IdP 상호운용 확인 대기
+- [x] SAML 로그인: 제한된 XML-DSig 구현, Linux 테스트 통과(e91c44d). 실제 IdP 상호운용은 미실측
 - [x] sso 화면
 - [x] Keycloak 실측 스크립트
 
@@ -31,3 +31,11 @@
 - `SAMLTests.swift`: 실행 시 RSA 키/자체 서명 인증서 생성, 정상 응답, NameID 변조, wrapping, Response-only 서명, SHA1, DOCTYPE, aud/만료/request ID/issuer 거부, C14N 고정 벡터 및 크기 제한. 폐기형 PostgreSQL 테스트는 `RUN_DB_INTEGRATION_TESTS=1`과 테스트 전용 `DATABASE_URL`에서 실제 상태 소진·바인딩·만료·replay를 확인한다.
 - 사용자 지시로 빌드·테스트·커밋은 실행하지 않았다. macOS/Linux 컴파일, DB 테스트, 외부 IdP 상호운용과 브라우저 POST는 미검증이다. 웹 UI는 변경하지 않았다(현재 SAML 미지원 표시는 남아 있음). OpenAPI 설정/ACS 계약과 생성 관리 API 타입은 갱신했다. pnpm 11.5.1/지정 9.15.4 불일치로 `gen:api`가 실패해 설치된 openapi-typescript 7.13.0 CLI로 관리 타입만 생성했다. 서명된 AuthnRequest, IdP-initiated login, SLO, 암호화 Assertion, 다중 인증서 rollover는 지원하지 않는다.
 - 되돌리기: 조직 SSO를 비활성화하거나 owner가 OIDC 설정으로 전환한다. 신뢰 설정 변경 시 연결·진행 요청이 폐기되므로 재로그인이 필요하다. 이 변경에 DB 스키마 변경은 없다.
+
+## 필수 시나리오 테스트 (2026-11-04, v0.16.0 = 749a67c)
+
+전체 결과: Linux swift:6.1(e91c44d, 서버 트리가 749a67c와 같음) XCTest 797(skip 13: MinIO·Mailpit·실 SwiftPM 환경), Swift Testing 550, 실패 0. web unit 547, e2e 85, scripts 267, 실패 0.
+
+- #546 `SAMLTests`: testValidAndTampering, testSignedInvalidClaims, testWrappingAndResponseOnlySignature, testExclusiveCanonicalizationVectorAndLimits, testRequestIDSingleUseAndExpiry
+- #546 `SSODBTests`: testStartBindsStateNonceAndPKCE, testJITSessionAndStateReplay, testJITRequiresVerifiedDomainAndPasswordResetRemovesLinkedIdentity, testExistingMemberEmailIsNeverLinked, testOtherOrganizationEnforcingSSOBlocksThisIdP, testChangingTrustConfigurationDropsIdentityLinks, testEnforcedMemberDeniedAndOwnerRequiresTOTP; `OIDCTransportSecurityTests.testOIDCRejectsAnyNonPublicResolvedAddressBeforeRequest`
+- 남은 위험: 실제 IdP와 SAML 상호운용 미실측, 웹 SAML 설정 폼 없음(API만).

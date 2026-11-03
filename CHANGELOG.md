@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-11-04
+
+0.15.0(2026-11-03, e55ad95)은 별도 섹션 없이 릴리스되어 이 섹션에 함께 적는다. 아래 항목의 "미검증" 표기는 작성 당시 기준이며, 749a67c에서 Linux XCTest 797(skip 13)·Swift Testing 550·web unit 547·e2e 85가 실패 0으로 통과했다. SAML의 실제 IdP 상호운용과 kind 실측은 여전히 미검증이다.
+
 ### Added
 - **Enterprise SAML SSO** (#546): 고정 RSA 인증서 기반 SP-initiated Redirect/POST 로그인, 제한된 exclusive C14N/XML-DSig 검증, 단일 사용 10분 요청 상태와 OIDC 공통 JIT·세션 처리를 추가했습니다. 회귀 테스트를 작성했으며 빌드·테스트·IdP 상호운용은 미검증입니다. 설정은 API로 제공하며 웹 SAML 폼은 추가하지 않았습니다.
 - **Enterprise 자체 설치** (#125, #129, #545): Compose 결제 비활성 고정·설정 전달, 메일 없는 관리자 1회 복구 링크, Helm web workload와 폐기형 kind publish/resolve 스크립트, 태그 릴리스 이미지 OIDC 서명·검증·SPDX SBOM 단계를 추가했습니다. SMTP 제공자에 STARTTLS/implicit TLS, 인증서·호스트 검증, TLS 이후 PLAIN/LOGIN 인증과 MIME 인코딩을 추가했습니다. 빌드·테스트·배포 실측은 실행하지 않았습니다.

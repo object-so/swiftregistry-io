@@ -25,3 +25,11 @@
 - 2026-11-03 토스 연동(Codex 위임, Claude 검토): `TossSignatureTests`, `TossBillingDBTests`(웹훅 서명 성공·실패·다중 서명·1바이트 변조, eventId 중복, 다른 조직 customerKey 거부, 발급 실패 불변, 같은 기간 orderId 재사용, live 키 거부, 응답에 billing_key 없음), `PlanTests.testIncomingArtifactCountsTowardStorageLimit`, web `billing.spec.ts` 6건(ko/en/ja × 다크 1280×900, 라이트 390×844), 스크린샷 직접 확인. 남은 시각 차이: 초과(101%) 막대가 경고색이 아님.
 - 남은 위험(사용자 결정 필요): 공개 패키지 익명 다운로드도 소유 조직 전송량에 들어가 제3자가 요금을 늘릴 수 있다(10분 버킷 상한).
 - 2026-11-03 보안 리뷰 반영: `OrganizationSubscription.effectiveTier(now:)`(기간 만료·해지 → Free), `PlanTests.testEntitlementEndsWithThePaidPeriodOrCancellation`. 남은 작업: 저장된 빌링키로 다음 기간을 결제하는 자동 갱신 job(없어도 기간 만료 시 Free로 떨어져 권한 초과는 없다).
+
+## 필수 시나리오 테스트 (2026-11-04, v0.16.0 = 749a67c)
+
+전체 결과: Linux swift:6.1(e91c44d, 서버 트리가 749a67c와 같음) XCTest 797(skip 13: MinIO·Mailpit·실 SwiftPM 환경), Swift Testing 550, 실패 0. web unit 547, e2e 85, scripts 267, 실패 0.
+
+- #551 `BillingDBTests`: testConcurrentSchedulersOnlyOneAcquiresLock, testUsageRollupCatchesPreviousUTCMonthAndRefreshesWithoutDuplicates, testUsageFailureRollsBackRollupsAndCheckpointsThenRetries
+- #552 `BillingDBTests.testTransferBucketsAreIdempotentAndResolvePackageOwner`, `ReadDenyAuditRouteTests.testLedgerFailureNeverReturnsSignedURL`
+- entitlement `BillingDBTests`: testFreePrivatePublishRollsBack, testProAllowsTenthPrivatePackageAndRejectsEleventh, testStorageAtOrAboveLimitRejectsNewPublicPublish
