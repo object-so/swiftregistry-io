@@ -203,10 +203,12 @@ struct SSOController: RouteCollection {
                         // Commit the denial audit without issuing a session or linking the account.
                         return nil
                     }
+                    guard let verifiedDomain = current.verifiedDomain,
+                          email.split(separator: "@").last.map(String.init) == verifiedDomain else { throw Self.denied(req) }
                     user = User(email: email, name: String(email.split(separator: "@")[0]))
                     try await user.create(on: tx)
                     try await Membership(userID: user.requireID(), organizationID: org, role: .member).create(on: tx)
-                    // IdP 주장만으로 전역 이메일 인증을 만들지 않는다(도메인 소유 증명이 없다). 초대 수락·복구는 별도 인증이 필요하다.
+                    // JIT 허용과 전역 이메일 인증은 별개다. 초대 수락·복구는 별도 인증이 필요하다.
                     try await SSOIdentity(organizationID: org, issuer: config.issuer, subject: identity.sub, userID: user.requireID()).create(on: tx)
                     try await Self.audit("sso.jit.created", org: org, user: user, on: tx)
                 }

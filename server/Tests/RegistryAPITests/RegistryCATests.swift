@@ -1,6 +1,7 @@
 import Crypto
 import Foundation
 import Testing
+import XCTest
 @_spi(CMS) import X509
 @testable import RegistryCore
 @testable import RegistryAPI
@@ -82,18 +83,6 @@ struct RegistryCATests {
         #expect(!RegistryCA.supportsKey(try publicKey(bits: 2048)))
     }
 
-    @Test func registryChainSignerMustBeRegisteredInThePublishingOrganization() throws {
-        let certs = try PackageSignatureTestCertificates()
-        let registryRoot = try TrustRoot(name: "Registry CA abc", certificate: certs.root.certificate)
-        let otherRoot = try TrustRoot(name: "사내 루트", certificate: certs.root.certificate)
-        let key = certs.signer.publicKeyFingerprint
-        #expect(!PublishController.registrySignerAllowed(certs.signer, trustRoots: [registryRoot], keyStatuses: [:]))
-        #expect(!PublishController.registrySignerAllowed(certs.signer, trustRoots: [registryRoot], keyStatuses: [key: .blocked]))
-        #expect(PublishController.registrySignerAllowed(certs.signer, trustRoots: [registryRoot], keyStatuses: [key: .active]))
-        // 조직이 직접 등록한 다른 루트의 체인은 기존 규칙을 따른다.
-        #expect(PublishController.registrySignerAllowed(certs.signer, trustRoots: [otherRoot], keyStatuses: [:]))
-    }
-
     @Test func absentConfigurationDisablesIssuanceWithoutReadingFiles() {
         #expect(throws: RegistryCA.Failure.unavailable) { try RegistryCA.load(environment: [:]) }
         #expect(throws: RegistryCA.Failure.unavailable) { try RegistryCA.load(environment: ["SIGNING_CA_CERT_FILE": "unused"]) }
@@ -118,5 +107,31 @@ struct RegistryCATests {
             trustRoots: roots, statusOf: { _ in .revoked }, validationTime: RegistryCATestFixture.now, expiryWarningInterval: 0)
         #expect(!revoked.isAccepted)
         #expect(revoked.certificateDecision == .revoked)
+    }
+}
+
+final class RegistryCASecurityTests: XCTestCase {
+    func testRenamedCurrentAndPreviousRegistryCARootsRequireActiveOrganizationKey() async throws {
+        let previous = try RegistryCATestFixture()
+        let current = try RegistryCATestFixture(previous: [previous.ca.certificate])
+        for issuer in [previous, current] {
+            let key = P256.Signing.PrivateKey()
+            let csr = try RegistryCATestFixture.csr(key: key)
+            let leaf = try issuer.ca.issue(csrPEM: csr.serializeAsPEM().pemString, orgSlug: "other", orgName: "Other", now: RegistryCATestFixture.now)
+            let signer = try SigningCertificate(certificate: leaf, kind: .publisherSignature, statusOf: { _ in .active })
+            let data: [UInt8] = [1, 2, 3]
+            let signature = try CMS.sign(Data(data), signatureAlgorithm: .ecdsaWithSHA256, additionalIntermediateCertificates: [],
+                certificate: leaf, privateKey: .init(key), signingTime: RegistryCATestFixture.now, detached: true)
+            let renamed = try TrustRoot(name: "Custom root", certificate: issuer.ca.certificate)
+            let accepted = try await PackageSignatureVerifier().verify(format: "cms-1.0.0", signatureBytes: signature, dataBytes: data,
+                trustRoots: [renamed], statusOf: { _ in .active }, validationTime: RegistryCATestFixture.now, expiryWarningInterval: 0)
+            XCTAssertTrue(accepted.isAccepted)
+            for status in [nil, .blocked, .revoked, .active] as [SigningCertificateStatus?] {
+                let statuses = status.map { [signer.publicKeyFingerprint: $0] } ?? [:]
+                let allowed = try await PublishController.registrySignerAllowed(signer, registryCA: current.ca,
+                    signature: signature, data: data, validationTime: RegistryCATestFixture.now, keyStatuses: statuses)
+                XCTAssertEqual(allowed, status == .active)
+            }
+        }
     }
 }

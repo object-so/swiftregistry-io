@@ -33,10 +33,17 @@ struct PublishController: RouteCollection {
     }
 
     /// 레지스트리 CA는 여러 조직에 발급한다. 그 체인의 서명자는 게시 조직에 등록·승인(active)된 인증서여야 한다.
-    static func registrySignerAllowed(_ signer: SigningCertificate, trustRoots: [TrustRoot],
-                                      keyStatuses: [String: SigningCertificateStatus]) -> Bool {
-        let registryIssuers = trustRoots.filter { $0.name.hasPrefix("Registry CA ") }.map(\.certificate.subject)
-        guard registryIssuers.contains(signer.certificate.issuer) else { return true }
+    static func registrySignerAllowed(_ signer: SigningCertificate, registryCA: RegistryCA?,
+                                      signature: [UInt8], data: [UInt8], validationTime: Date,
+                                      keyStatuses: [String: SigningCertificateStatus]) async throws -> Bool {
+        guard let registryCA else { return true }
+        let roots = try ([registryCA.certificate] + registryCA.previousCertificates).map {
+            try TrustRoot(name: "Registry CA", certificate: $0)
+        }
+        // Validate the CMS chain (including embedded intermediates) against configured certificates only.
+        let registryChain = try await PackageSignatureVerifier().verify(format: "cms-1.0.0", signatureBytes: signature,
+            dataBytes: data, trustRoots: roots, statusOf: { _ in .active }, validationTime: validationTime, expiryWarningInterval: 0)
+        guard registryChain.isAccepted else { return true }
         return keyStatuses[signer.publicKeyFingerprint] == .active
     }
 
@@ -146,6 +153,10 @@ struct PublishController: RouteCollection {
         do { material = try await store.signingMaterial(coordinates, identity: identity) }
         catch let error as PublishStoreError { throw RegistryAbort(Self.problem(for: error, instance: path)) }
         let time = signingValidation.now()
+        let registryCA: RegistryCA?
+        do { registryCA = try req.application.registryCAProvider() }
+        catch RegistryCA.Failure.unavailable { registryCA = nil }
+        catch { throw RegistryAbort(.serviceUnavailable(instance: path)) }
         func verify(_ bytes: [UInt8], data: [UInt8]) async throws -> SigningCertificate {
             let result = try await PackageSignatureVerifier().verify(format: formats[0], signatureBytes: bytes, dataBytes: data,
                 trustRoots: material.trustRoots, statusOf: { material.keyStatuses[$0] ?? .active },
@@ -154,7 +165,8 @@ struct PublishController: RouteCollection {
             guard result.isAccepted, let signer = result.signer else {
                 throw RegistryAbort(.unprocessableEntity(detail: result.diagnostic.title, instance: path))
             }
-            guard Self.registrySignerAllowed(signer, trustRoots: material.trustRoots, keyStatuses: material.keyStatuses) else {
+            guard try await Self.registrySignerAllowed(signer, registryCA: registryCA,
+                signature: bytes, data: data, validationTime: time, keyStatuses: material.keyStatuses) else {
                 throw RegistryAbort(.unprocessableEntity(detail: "이 조직에 등록된 서명 인증서가 아닙니다", instance: path))
             }
             return signer
