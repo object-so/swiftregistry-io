@@ -2,12 +2,12 @@ import Foundation
 import Vapor
 import RegistryCore
 
-/// 조직 미러 프로필 CRUD(`/api/orgs/:id/mirrors`, #74). 세션 인증. 인가(쓰기=owner·읽기=멤버)는 스토어가
+/// 조직 미러 프로필 CRUD(`/api/orgs/:id/mirrors`, #74, #392). 세션 또는 조직 mirror:admin 토큰 인증. 인가(쓰기=owner·읽기=멤버)는 스토어가
 /// 트랜잭션 내 권위적 DB 읽기로 강제한다 — 컨트롤러는 caller 신원만 전달하고 결과 오류를 problem+json으로 매핑한다.
 /// cross-tenant/비인가는 404로 흡수(존재/역할 oracle 방지). 403은 쓰지 않는다. (진단 리포트 엔드포인트는 후속 커밋.)
 struct MirrorController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
-        let orgs = routes.grouped(SessionGuard()).grouped("api", "orgs")
+        let orgs = routes.grouped(MirrorAuthentication()).grouped("api", "orgs")
         let mirrors = orgs.grouped(":id", "mirrors")
         mirrors.post(use: create)                    // POST   /api/orgs/:id/mirrors            201 (owner)
         mirrors.get(use: list)                       // GET    /api/orgs/:id/mirrors            200 (멤버)
@@ -19,7 +19,7 @@ struct MirrorController: RouteCollection {
     func create(_ req: Request) async throws -> Response {
         let path = req.url.path
         try AuthController.requireJSON(req)
-        let actor = try OrgController.actor(req)
+        let caller = try Self.caller(req)
         let store = try Self.store(req)
         let orgID = try OrgController.uuidParam(req, "id")
         let body: CreateMirrorRequest
@@ -34,7 +34,7 @@ struct MirrorController: RouteCollection {
             throw RegistryAbort(.unprocessableEntity(detail: "알 수 없는 미러 종류: '\(body.kind)'(git|registry).", instance: path))
         }
         do {
-            let summary = try await store.createMirror(org: orgID, caller: actor.userID,
+            let summary = try await store.createMirror(org: orgID, caller: caller,
                                                        name: body.name, kind: kind, upstreamURL: body.upstreamURL)
             let response = Response(status: .created)
             try response.content.encode(MirrorResponse(summary))
@@ -46,11 +46,11 @@ struct MirrorController: RouteCollection {
 
     func list(_ req: Request) async throws -> Response {
         let path = req.url.path
-        let actor = try OrgController.actor(req)
+        let caller = try Self.caller(req)
         let store = try Self.store(req)
         let orgID = try OrgController.uuidParam(req, "id")
         do {
-            let mirrors = try await store.listMirrors(org: orgID, caller: actor.userID)
+            let mirrors = try await store.listMirrors(org: orgID, caller: caller)
             let response = Response(status: .ok)
             // OpenAPI `Mirror[]` 계약과 일치(organizationID 포함) — MirrorResponse를 그대로 쓴다.
             try response.content.encode(mirrors.map(MirrorResponse.init(_:)))
@@ -63,7 +63,7 @@ struct MirrorController: RouteCollection {
     func update(_ req: Request) async throws -> Response {
         let path = req.url.path
         try AuthController.requireJSON(req)
-        let actor = try OrgController.actor(req)
+        let caller = try Self.caller(req)
         let store = try Self.store(req)
         let orgID = try OrgController.uuidParam(req, "id")
         let mirrorID = try OrgController.uuidParam(req, "mirrorId")
@@ -71,7 +71,7 @@ struct MirrorController: RouteCollection {
         do { body = try req.content.decode(UpdateMirrorRequest.self) }
         catch { throw RegistryAbort(.badRequest(detail: "요청 본문을 디코드할 수 없습니다.", instance: path)) }
         do {
-            let summary = try await store.updateMirror(org: orgID, caller: actor.userID,
+            let summary = try await store.updateMirror(org: orgID, caller: caller,
                                                        mirrorID: mirrorID, upstreamURL: body.upstreamURL)
             let response = Response(status: .ok)
             try response.content.encode(MirrorResponse(summary))
@@ -83,12 +83,12 @@ struct MirrorController: RouteCollection {
 
     func remove(_ req: Request) async throws -> Response {
         let path = req.url.path
-        let actor = try OrgController.actor(req)
+        let caller = try Self.caller(req)
         let store = try Self.store(req)
         let orgID = try OrgController.uuidParam(req, "id")
         let mirrorID = try OrgController.uuidParam(req, "mirrorId")
         do {
-            try await store.deleteMirror(org: orgID, caller: actor.userID, mirrorID: mirrorID)
+            try await store.deleteMirror(org: orgID, caller: caller, mirrorID: mirrorID)
             return Response(status: .noContent)
         } catch let error as MirrorStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
@@ -100,7 +100,7 @@ struct MirrorController: RouteCollection {
     func report(_ req: Request) async throws -> Response {
         let path = req.url.path
         try AuthController.requireJSON(req)
-        let actor = try OrgController.actor(req)
+        let caller = try Self.caller(req)
         let store = try Self.store(req)
         let orgID = try OrgController.uuidParam(req, "id")
         let body: MirrorReportRequest
@@ -113,7 +113,7 @@ struct MirrorController: RouteCollection {
             if let url = try? RepositoryURL(raw) { deps.append(url) } else { invalid.append(Self.redactInvalidURL(raw)) }
         }
         do {
-            let map = try await store.registryMirrorMap(org: orgID, caller: actor.userID, for: deps)
+            let map = try await store.registryMirrorMap(org: orgID, caller: caller, for: deps)
             let diagnoses = MirrorDiagnostics.evaluate(dependencies: deps, map: map)
             let response = Response(status: .ok)
             try response.content.encode(MirrorReportResponse(diagnoses: diagnoses, invalidURLs: invalid))
@@ -143,7 +143,15 @@ struct MirrorController: RouteCollection {
         return s
     }
 
+    static func caller(_ req: Request) throws -> UUID {
+        if let identity = req.publishIdentity, let org = identity.organizationID { return identity.userID ?? org }
+        return try OrgController.actor(req).userID
+    }
+
     static func store(_ req: Request) throws -> any MirrorManaging {
+        if let identity = req.publishIdentity, let tokenID = identity.tokenID {
+            return FluentMirrorStore(database: req.db, clientIP: AuthGuard.clientIP(req), organizationTokenID: tokenID)
+        }
         guard let store = req.mirrorStore else {
             req.logger.error("미러 스토어가 구성되지 않았습니다.")
             throw RegistryAbort(.internalServerError(instance: req.url.path))

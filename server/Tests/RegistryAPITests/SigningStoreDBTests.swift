@@ -736,6 +736,9 @@ extension SigningStoreDBTests {
             }
             let revoked = try await store.certificates(org: org, caller: owner, id: request.certificateID)
             XCTAssertEqual(revoked.first?.status, "revoked")
+            // CRL은 구성된 레지스트리 CA가 발급한 인증서만 싣는다.
+            let configuredCA = fixture.ca
+            app.registryCAProvider = { configuredCA }
             try await app.test(.GET, "api/signing/crl", afterResponse: { res async throws in
                 XCTAssertEqual(res.status, .ok)
                 let entries = try JSONDecoder().decode([CRLEntry].self, from: Data(buffer: res.body))

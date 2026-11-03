@@ -50,6 +50,8 @@ public enum RegistryPersistence {
             CreateAccountTeamSecurity(),
             AddTOTPLockout(),
             CreateSigningCertificateRevocation(),
+            CreateObservation(),
+            AddMirrorAdminScope(),
         ]
     }
 }

@@ -3,6 +3,8 @@ import Foundation
 import Testing
 @_spi(CMS) import X509
 @testable import RegistryCore
+@testable import RegistryAPI
+import RegistryTestSupport
 
 struct RegistryCATestFixture {
     static let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -78,6 +80,18 @@ struct RegistryCATests {
         if let weak = try? publicKey(bits: 1024) { #expect(!RegistryCA.supportsKey(weak)) }
         // 발급은 P-256만 허용한다(게시 서명 검증과 같은 알고리즘).
         #expect(!RegistryCA.supportsKey(try publicKey(bits: 2048)))
+    }
+
+    @Test func registryChainSignerMustBeRegisteredInThePublishingOrganization() throws {
+        let certs = try PackageSignatureTestCertificates()
+        let registryRoot = try TrustRoot(name: "Registry CA abc", certificate: certs.root.certificate)
+        let otherRoot = try TrustRoot(name: "사내 루트", certificate: certs.root.certificate)
+        let key = certs.signer.publicKeyFingerprint
+        #expect(!PublishController.registrySignerAllowed(certs.signer, trustRoots: [registryRoot], keyStatuses: [:]))
+        #expect(!PublishController.registrySignerAllowed(certs.signer, trustRoots: [registryRoot], keyStatuses: [key: .blocked]))
+        #expect(PublishController.registrySignerAllowed(certs.signer, trustRoots: [registryRoot], keyStatuses: [key: .active]))
+        // 조직이 직접 등록한 다른 루트의 체인은 기존 규칙을 따른다.
+        #expect(PublishController.registrySignerAllowed(certs.signer, trustRoots: [otherRoot], keyStatuses: [:]))
     }
 
     @Test func absentConfigurationDisablesIssuanceWithoutReadingFiles() {

@@ -13,6 +13,7 @@ public struct ExtractedManifest: Sendable, Equatable {
 public struct ExtractedPackage: Sendable, Equatable {
     public let defaultManifest: ExtractedManifest
     public let versionedManifests: [ExtractedManifest]
+    public var resolvedDocument: String? = nil
 }
 
 /// 매니페스트 추출 실패 사유(API edge에서 422로 매핑).
@@ -117,7 +118,15 @@ public enum ManifestExtractor {
                 throw ManifestExtractionError.manifestInvariant(error.description)
             }
         }
-        return ExtractedPackage(defaultManifest: defaultManifest, versionedManifests: versioned)
+        var result = ExtractedPackage(defaultManifest: defaultManifest, versionedManifests: versioned)
+        if let entry = archive.entries.first(where: { !$0.isDirectory && $0.path == prefix + "Package.resolved" }),
+           entry.uncompressedSize <= 1_048_576 {
+            // Resolved information is optional. A malformed lockfile is recorded by the scan job,
+            // never guessed from the package's own identity.
+            result.resolvedDocument = try decode(entry, basename: "Package.resolved", bytes: bytes,
+                                                 isDefault: false, inflate: inflate).content
+        }
+        return result
     }
 
     /// 모든 엔트리가 동일한 단일 최상위 디렉터리 아래에 있으면 그 prefix(`"MyPkg/"`)를, 아니면 `""`(루트에

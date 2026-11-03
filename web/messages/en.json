@@ -434,6 +434,79 @@
     "signupClosed": "We are not accepting new sign-ups right now. Contact contact@object.so if you need an account."
   },
   "dash": {
+    "observation": {
+      "titles": {
+        "analytics": "Usage analytics",
+        "security": "Security dashboard",
+        "webhooks": "Webhooks",
+        "notifications": "Notifications"
+      },
+      "descriptions": {
+        "analytics": "Track download link issuance by day, package and version.",
+        "security": "Review audit activity, credentials and dependency vulnerabilities.",
+        "webhooks": "Send signed organization events to external systems.",
+        "notifications": "Choose which organization events arrive by email."
+      },
+      "organization": "Organization",
+      "empty": "No data yet.",
+      "ownerOnly": "Only organization owners can access this screen.",
+      "error": "The request failed. Please try again.",
+      "loading": "Loading…",
+      "downloads": "Download links issued",
+      "bytes": "Transfer bytes",
+      "daily": "Daily download links",
+      "utc": "Last 30 days · UTC · link issuance, not completed downloads",
+      "dailyData": "Daily values",
+      "top": "Top 10 packages and versions",
+      "sessions": "Active sessions",
+      "tokens": "Organization tokens",
+      "unsigned": "Unsigned releases",
+      "vulnerabilities": "Dependency vulnerabilities",
+      "noFindings": "No stored findings. Check the scan statuses below; an unscanned release is not a clean scan.",
+      "manageTokens": "Manage and revoke tokens",
+      "sessionHelp": "Active sessions belonging to current organization members. Manage your own account credentials below.",
+      "manageSessions": "Account security",
+      "audit": "Recent audit events",
+      "email": "Email notifications",
+      "emailHelp": "Email is off until enabled. Preferences apply only to your account in this organization.",
+      "save": "Save",
+      "saved": "Saved.",
+      "url": "HTTPS endpoint URL",
+      "eventLabel": "Events",
+      "create": "Create webhook",
+      "edit": "Edit webhook",
+      "cancel": "Cancel",
+      "secretOnce": "Save this secret now",
+      "secretHelp": "This signing secret is shown once. Base64-decode it to a 32-byte HMAC-SHA256 key and verify the exact request body.",
+      "dismiss": "Hide secret",
+      "queued": "Test delivery queued.",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "failures": "Consecutive failures",
+      "test": "Send test",
+      "disable": "Disable",
+      "enable": "Enable",
+      "deliveries": "Delivery history",
+      "remove": "Delete",
+      "events": {
+        "release.published": "Release published",
+        "token.expiring": "Token expires within 7 days",
+        "certificate.expiring": "Certificate expires within 30 days",
+        "usage.limit": "Transfer usage reaches 80% or 100%"
+      },
+      "scanStatuses": {
+        "no_dependency_information": "No dependency information",
+        "invalid_dependency_information": "Invalid dependency information",
+        "no_versioned_git_dependencies": "No versioned Git dependencies",
+        "not_scanned": "Not scanned",
+        "scanned": "Scanned"
+      },
+      "deliveryStatuses": {
+        "pending": "Pending",
+        "delivered": "Delivered",
+        "failed": "Failed"
+      }
+    },
     "packageManagement": {
       "title": "Packages",
       "manage": "Manage package",
@@ -460,6 +533,10 @@
       "planLimit": "Plan limit: check your private package allowance."
     },
     "nav": {
+      "analytics": "Usage analytics",
+      "security": "Security dashboard",
+      "webhooks": "Webhooks",
+      "notifications": "Notifications",
       "packages": "Packages",
       "settings": "Organization settings",
       "account": "Account settings",

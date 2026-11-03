@@ -33,7 +33,7 @@ function hasSessionCookie(req) {
   return cookieHeader
     .split(";")
     .map((part) => part.trim())
-    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}` || part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing` || /^swr_session=e2e-(?:account-team|packages-signing)-[a-zA-Z0-9-]+$/.test(part));
+    .some((part) => part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}` || part === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing` || /^swr_session=e2e-(?:account-team|packages-signing|observe-integrate)-[a-zA-Z0-9-]+$/.test(part));
 }
 
 function sendJson(res, status, body, headers = {}) {
@@ -75,8 +75,51 @@ function signingCertificate(state) {
     signedReleases: [{ scope: "acme", name: "kit", version: "1.0.0" }] };
 }
 
+const observationStates = new Map();
+const observationEvents = ["release.published", "token.expiring", "certificate.expiring", "usage.limit"];
+function observationState(req) {
+  const key = req.headers.cookie ?? "anonymous";
+  if (!observationStates.has(key)) observationStates.set(key, { hooks: [], preferences: observationEvents.map(event => ({ event, email: false })), deliveries: [] });
+  return observationStates.get(key);
+}
+
 const server = createServer(async (req, res) => {
   const { method, url } = req;
+  const observation = /^\/api\/orgs\/([^/]+)\/(analytics|security|notifications|webhooks)(?:\/([^/?]+)(?:\/(test|deliveries))?)?(?:\?.*)?$/.exec(url);
+  if (observation) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    if (observation[1] !== ME.memberships[0].organizationID) { sendJson(res, 404, { status: 404 }); return; }
+    if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
+    const state = observationState(req), screen = observation[2], id = observation[3], action = observation[4];
+    if (screen === "analytics" && method === "GET") {
+      sendJson(res, 200, { days: Array.from({ length: 30 }, (_, i) => ({ date: `2026-10-${String(i + 1).padStart(2, "0")}`, downloads: 3 + i % 9, bytes: (3 + i % 9) * 1024 })), top: [{ scope: "acme", name: "kit", version: "1.0.0", downloads: 210, bytes: 215040 }] }); return;
+    }
+    if (screen === "security" && method === "GET") {
+      sendJson(res, 200, { audit: [{ id: "audit-observe", action: "package.publish", subject: "acme/kit@1.0.0", createdAt: "2026-11-03T00:00:00Z" }], activeSessions: 2, tokens: [{ id: "token-observe", name: "CI mirror", scopes: ["mirror:admin"], expiresAt: "2026-11-08T00:00:00Z" }], releaseCount: 3, unsignedReleaseCount: 1, unsignedReleaseRatio: 1/3,
+        vulnerabilities: [{ releaseID: "release-observe", package: "acme.kit", version: "1.0.0", osvID: "GHSA-fixture", summary: "Fixture dependency advisory", severity: "CVSS_V3: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", fetchedAt: "2026-11-03T00:00:00Z" }], scans: [{ releaseID: "release-no-deps", status: "no_dependency_information", fetchedAt: "2026-11-03T00:00:00Z" }] }); return;
+    }
+    if (screen === "notifications") {
+      if (method === "PUT") state.preferences = (await readJsonBody(req)).preferences;
+      sendJson(res, 200, state.preferences); return;
+    }
+    if (screen === "webhooks") {
+      if (method === "GET" && !id) { sendJson(res, 200, state.hooks); return; }
+      if (method === "POST" && !id) {
+        const input = await readJsonBody(req);
+        if (!input.url?.startsWith("https://")) { sendJson(res, 422, { status: 422 }); return; }
+        const hook = { id: randomUUID(), ...input, enabled: true, failureCount: 0 };
+        state.hooks.push(hook);
+        sendJson(res, 201, { ...hook, secret: "Zml4dHVyZS1vbmx5LXdlYmhvb2stc2VjcmV0LTAwMDE=" }); return;
+      }
+      const hook = state.hooks.find(item => item.id === id);
+      if (!hook) { sendJson(res, 404, { status: 404 }); return; }
+      if (action === "test" && method === "POST") { state.deliveries.push({ id: randomUUID(), event: "release.published", status: "pending", attempts: 0 }); res.writeHead(202); res.end(); return; }
+      if (action === "deliveries" && method === "GET") { sendJson(res, 200, state.deliveries); return; }
+      if (method === "PATCH") { Object.assign(hook, await readJsonBody(req)); sendJson(res, 200, hook); return; }
+      if (method === "DELETE") { state.hooks = state.hooks.filter(item => item.id !== id); res.writeHead(204); res.end(); return; }
+    }
+    sendJson(res, 405, { status: 405 }); return;
+  }
   if (method === "GET" && url === "/api/auth/capabilities") {
     sendJson(res, 200, { passwordReset: false, emailVerification: false }, { "Cache-Control": "no-store" });
     return;
@@ -244,7 +287,7 @@ const server = createServer(async (req, res) => {
   if (method === "GET" && url === "/api/orgs") {
     // 서명 테스트용 세션만 고정 조직을 반환한다. 다른 테스트는 빈 목록을 유지한다.
     if (hasSessionCookie(req)) {
-      sendJson(res, 200, (fixtureID || (req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") || (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`))
+      sendJson(res, 200, (fixtureID || ((req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") || (req.headers.cookie ?? "").includes("swr_session=e2e-observe-integrate-")) || (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`))
         ? [{ id: ME.memberships[0].organizationID, name: "Acme", slug: "acme", role: "owner" }] : []);
     } else {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
@@ -275,7 +318,7 @@ const server = createServer(async (req, res) => {
     const state = packageSigningState(req);
     if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
     if (method === "GET" && /\/packages$/.test(url)) {
-      sendJson(res, 200, (req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") ? [{ scope: "acme", name: "kit", visibility: state.visibility, versionCount: 1, latestVersion: "1.0.0", signed: true }] : []); return;
+      sendJson(res, 200, ((req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") || (req.headers.cookie ?? "").includes("swr_session=e2e-observe-integrate-")) ? [{ scope: "acme", name: "kit", visibility: state.visibility, versionCount: 1, latestVersion: "1.0.0", signed: true }] : []); return;
     }
     if (/\/packages\/acme\/kit(?:\/visibility)?$/.test(url)) {
       if (method === "PATCH") {

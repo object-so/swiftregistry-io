@@ -4,7 +4,7 @@ AI 에이전트가 Swift Registry 를 다룰 수 있도록 도구를 노출하�
 
 ## 현재 상태
 
-이른 단계(pre-1.0)입니다. 도구 9종의 계약이 있고, 그 가운데 8종이 구현되어 있습니다. `import-request` 하나는 아직 지원하지 않습니다 — 관리 API 가 대시보드 세션으로만 인증하기 때문이며(#392), 부르면 대시보드에서 요청하라는 안내를 돌려줍니다.
+이른 단계(pre-1.0)입니다. 도구 9종을 구현합니다. `import-request`는 조직의 `mirror:admin` 토큰으로 미러 프로필을 만듭니다(#392). 프로필 생성과 실제 패키지 수입 완료는 별개입니다. 관리 API 주소는 `APP_BASE_URL`을 우선하고, 없으면 `REGISTRY_BASE_URL`을 사용합니다.
 
 ## 동작 모드
 
@@ -31,7 +31,7 @@ AI 에이전트가 Swift Registry 를 다룰 수 있도록 도구를 노출하�
 | `signing-doctor` | 오프라인 | 불필요 | 서명 인증서와 신뢰 루트까지의 체인을 진단합니다 | `certificates`, `intermediates`, `trustRoots` | `certificates`, `notice` |
 | `ci-snippet` | 오프라인 | 불필요 | CI 설정 스니펫을 만듭니다(시크릿은 변수 참조로만) | `platform`, `registryURL`, `scope`, `authMode`, `signing`, `tenant`, `packagePath`, `xcodeProjectPath` | `snippets` |
 | `package-info` | 온라인 | 필요 | 패키지의 받을 수 있는 버전 목록이나 릴리스 하나의 메타데이터를 조회합니다 | `scope`, `name`, `version` | `scope`, `name` 과 함께 `versions` 또는 `release` |
-| `import-request` | 온라인 | 필요 | 상류 Git 저장소나 레지스트리의 미러를 요청합니다(**아직 지원하지 않습니다**) | `organizationID`, `name`, `kind`, `upstreamURL` | 지원하지 않는다는 오류 |
+| `import-request` | 온라인 | 필요 | 상류 Git 저장소나 레지스트리의 미러 프로필을 생성합니다(`mirror:admin`) | `organizationID`, `name`, `kind`, `upstreamURL` | 생성한 미러 메타데이터 |
 
 필수 여부와 값의 형식은 계약 파일을 보십시오.
 
@@ -110,3 +110,5 @@ MCP 클라이언트의 설정에 서버를 등록합니다. 클라이언트마�
 | `SWIFTREGISTRY_CLI` | `swiftregistry` CLI 의 경로(`PATH` 에 없을 때) |
 
 루트에서는 `make build-mcp`(설치와 빌드), `make test`, `make lint` 가 이 패키지의 같은 스크립트를 실행합니다. CI 의 `mcp` job 도 같은 순서(설치 → lint → build → test)로 돕니다.
+
+`import-request`용 조직 토큰은 owner 세션으로 `POST /api/orgs/:id/tokens`에 `scopes: ["mirror:admin"]`을 명시해 발급할 수 있습니다. 토큰 평문은 생성 응답에서 한 번만 보관하고 `SWIFTREGISTRY_TOKEN` 환경변수로 전달합니다.

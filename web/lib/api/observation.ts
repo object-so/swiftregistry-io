@@ -1,0 +1,10 @@
+import { accountRequest } from "./account";
+import type { components } from "./management";
+export const observationRequest = accountRequest;
+export type ObservationEvent = components["schemas"]["ObservationEvent"];
+export const observationEvents = ["release.published", "token.expiring", "certificate.expiring", "usage.limit"] as const satisfies readonly ObservationEvent[];
+export type AnalyticsData = components["schemas"]["OrganizationAnalytics"];
+export type SecurityData = components["schemas"]["OrganizationSecurity"];
+export type Webhook = components["schemas"]["OrganizationWebhook"];
+export type NotificationSetting = components["schemas"]["NotificationSetting"];
+export type WebhookDelivery = components["schemas"]["WebhookDeliverySummary"];

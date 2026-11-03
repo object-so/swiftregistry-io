@@ -5,7 +5,7 @@ import { pick, releaseList, releaseMetadata, SEMVER } from "./upstream.js";
 const UNEXPECTED = "The registry returned an unexpected response.";
 
 /** 레지스트리에 보내는 요청 하나. 테스트는 가짜를 넣는다. */
-export type Fetcher = (url: string, init: { headers: Record<string, string>; redirect: "error"; signal: AbortSignal }) => Promise<Pick<Response, "status" | "headers" | "body">>;
+export type Fetcher = (url: string, init: { headers: Record<string, string>; redirect: "error"; signal: AbortSignal; method?: string; body?: string }) => Promise<Pick<Response, "status" | "headers" | "body">>;
 
 const SCOPE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|[-_](?=[A-Za-z0-9])){0,99}$/;
@@ -121,7 +121,43 @@ export const packageInfo =
     };
   };
 
-/** 미러 요청은 아직 지원하지 않는다 — 관리 API 가 세션 인증뿐이다(#392). 무엇을 하면 되는지 알려 준다. */
-export const importRequest: ToolHandler = async () => {
-  throw new Error("import-request is not supported yet: the management API accepts dashboard sessions only. Request the mirror in the dashboard (Mirrors) as an organization owner.");
-};
+/** Creates an organization mirror profile; never follows redirects with credentials. */
+export const importRequest =
+  (fetcher: Fetcher = fetch as unknown as Fetcher, environment: Record<string, string | undefined> = process.env, timeoutMs = TIMEOUT_MS): ToolHandler =>
+  async (input) => {
+    const { organizationID, name, kind, upstreamURL } = input;
+    if (typeof organizationID !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(organizationID) ||
+        typeof name !== "string" || !name.trim() || name.length > 200 || /[\x00-\x1f\x7f]/.test(name) ||
+        (kind !== "git" && kind !== "registry") || typeof upstreamURL !== "string") throw new Error("Invalid mirror request.");
+    let upstream: URL;
+    try { upstream = new URL(upstreamURL); } catch { throw new Error("Invalid upstream URL."); }
+    if (!["https:", "http:", "ssh:"].includes(upstream.protocol) || upstream.username || upstream.password || upstream.search || upstream.hash) throw new Error("Invalid upstream URL.");
+    const base = environment.APP_BASE_URL?.trim() || environment.REGISTRY_BASE_URL?.trim();
+    if (!base) throw new Error("APP_BASE_URL or REGISTRY_BASE_URL is not set.");
+    registryURL(base);
+    const token = environment.SWIFTREGISTRY_TOKEN?.trim();
+    if (!token) throw new Error("SWIFTREGISTRY_TOKEN is not set. Provide an organization mirror:admin token.");
+    const signal = AbortSignal.timeout(timeoutMs);
+    let response;
+    let body: unknown;
+    try {
+      response = await fetcher(`${base.replace(/\/+$/, "")}/api/orgs/${encodeURIComponent(organizationID)}/mirrors`, {
+        method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        redirect: "error", signal, body: JSON.stringify({ name, kind, upstreamURL }),
+      });
+      body = response.status === 201 ? await readJSON(response) : undefined;
+    } catch (error) {
+      if (signal.aborted) throw new Error("The registry did not answer in time.");
+      if (error instanceof Error && error.message === TOO_LARGE) throw error;
+      throw new Error("The registry could not be reached.");
+    } finally { await response?.body?.cancel().catch(() => undefined); }
+    if (response.status === 401) throw new Error("The registry rejected the token (401).");
+    if (response.status === 403) throw new Error("A mirror:admin token for this organization is required (403).");
+    if (response.status !== 201) throw new Error(`The registry answered with status ${response.status}.`);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error(UNEXPECTED);
+    const result = body as Record<string, unknown>;
+    if (typeof result.id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(result.id) ||
+        typeof result.organizationID !== "string" || !same(result.organizationID, organizationID) || result.name !== name || result.kind !== kind || typeof result.upstreamURL !== "string") throw new Error(UNEXPECTED);
+    // Do not echo arbitrary response keys (including credentials or provider errors).
+    return pick(result, ["id", "organizationID", "name", "kind", "upstreamURL"]);
+  };

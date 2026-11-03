@@ -164,11 +164,25 @@ test("package-info 는 상한을 넘는 응답을 다 읽지 않고 끊는다", 
   assert.equal(cancelled, true);
 });
 
-test("import-request 는 아직 지원하지 않는다고 알리고 대시보드를 안내한다", async () => {
-  const result = await call({ "import-request": importRequest }, "import-request",
-    { organizationID: "11111111-1111-1111-1111-111111111111", name: "nio", kind: "git", upstreamURL: "https://github.com/apple/swift-nio" });
-  assert.equal(result.failed, true);
-  assert.match(result.text, /not supported yet.*dashboard/);
+test("import-request creates a mirror with an organization-scoped Bearer", async () => {
+  const input = { organizationID: "11111111-1111-1111-1111-111111111111", name: "nio", kind: "git", upstreamURL: "https://github.com/apple/swift-nio" };
+  const mirror = { ...input, id: "22222222-2222-2222-2222-222222222222" };
+  let seen: Parameters<Fetcher> | undefined;
+  const fetcher: Fetcher = async (...args) => { seen = args; return new Response(JSON.stringify(mirror), { status: 201 }); };
+  const result = await call({ "import-request": importRequest(fetcher, environment) }, "import-request", input);
+  assert.equal(result.failed, false);
+  assert.deepEqual(result.output, mirror);
+  assert.equal(seen?.[0], "https://registry.example.com/api/orgs/11111111-1111-1111-1111-111111111111/mirrors");
+  assert.equal(seen?.[1].method, "POST");
+  assert.equal(seen?.[1].redirect, "error");
+  assert.equal(seen?.[1].headers.Authorization, "Bearer s3cret-token");
+  assert.deepEqual(JSON.parse(seen?.[1].body ?? "{}"), { name: input.name, kind: input.kind, upstreamURL: input.upstreamURL });
+  for (const status of [401, 403, 404, 409, 422, 500]) {
+    const failure = await call({ "import-request": importRequest(respond(status, { secret: "provider-secret" }), environment) }, "import-request", input);
+    assert.equal(failure.failed, true);
+    assert.ok(!failure.text.includes("provider-secret") && !failure.text.includes(environment.SWIFTREGISTRY_TOKEN));
+  }
+  assert.equal((await call({ "import-request": importRequest(respond(201, { ...mirror, organizationID: "other" }), environment) }, "import-request", input)).failed, true);
 });
 
 test("analyze-graph 는 임시 프로젝트와 임시 HOME 에서 CLI 를 부르고 경로를 내보내지 않는다", async () => {

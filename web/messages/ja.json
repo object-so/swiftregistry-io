@@ -434,6 +434,79 @@
     "signupClosed": "現在、新規登録を受け付けていません。アカウントが必要な場合は contact@object.so までお問い合わせください。"
   },
   "dash": {
+    "observation": {
+      "titles": {
+        "analytics": "使用量分析",
+        "security": "セキュリティ",
+        "webhooks": "Webhook",
+        "notifications": "通知"
+      },
+      "descriptions": {
+        "analytics": "日付・パッケージ・バージョン別のダウンロードリンク発行を確認します。",
+        "security": "監査活動、認証情報と依存関係の脆弱性を確認します。",
+        "webhooks": "署名付きの組織イベントを外部システムに送信します。",
+        "notifications": "組織イベントごとのメール通知を設定します。"
+      },
+      "organization": "組織",
+      "empty": "データはまだありません。",
+      "ownerOnly": "組織のオーナーのみアクセスできます。",
+      "error": "リクエストに失敗しました。再試行してください。",
+      "loading": "読み込み中…",
+      "downloads": "ダウンロードリンク発行数",
+      "bytes": "転送バイト",
+      "daily": "日別ダウンロードリンク",
+      "utc": "過去30日 · UTC · ダウンロード完了ではなくリンク発行が基準",
+      "dailyData": "日別の数値",
+      "top": "人気パッケージ・バージョン上位10件",
+      "sessions": "有効なセッション",
+      "tokens": "組織トークン",
+      "unsigned": "未署名リリース",
+      "vulnerabilities": "依存関係の脆弱性",
+      "noFindings": "保存された検出結果はありません。以下のスキャン状態を確認してください。未検査は安全判定ではありません。",
+      "manageTokens": "トークン管理・失効",
+      "sessionHelp": "現在の組織メンバーの有効なセッション数です。自分の認証情報は以下から管理できます。",
+      "manageSessions": "アカウントのセキュリティ",
+      "audit": "最近の監査イベント",
+      "email": "メール通知",
+      "emailHelp": "有効にするまでメールを送信しません。この組織の自分のアカウントにのみ適用されます。",
+      "save": "保存",
+      "saved": "保存しました。",
+      "url": "HTTPSエンドポイントURL",
+      "eventLabel": "イベント",
+      "create": "Webhookを作成",
+      "edit": "Webhookを編集",
+      "cancel": "キャンセル",
+      "secretOnce": "今すぐシークレットを保存してください",
+      "secretHelp": "署名シークレットは一度だけ表示されます。Base64をデコードした32バイトをHMAC-SHA256のキーとしてリクエスト本文を検証します。",
+      "dismiss": "シークレットを隠す",
+      "queued": "テスト送信をキューに追加しました。",
+      "enabled": "有効",
+      "disabled": "無効",
+      "failures": "連続失敗",
+      "test": "テスト送信",
+      "disable": "無効化",
+      "enable": "有効化",
+      "deliveries": "配信履歴",
+      "remove": "削除",
+      "events": {
+        "release.published": "リリース公開",
+        "token.expiring": "トークンの有効期限まで7日以内",
+        "certificate.expiring": "証明書の有効期限まで30日以内",
+        "usage.limit": "転送使用量が80%・100%に到達"
+      },
+      "scanStatuses": {
+        "no_dependency_information": "依存関係の情報なし",
+        "invalid_dependency_information": "依存関係の情報が無効",
+        "no_versioned_git_dependencies": "バージョン付きGit依存関係なし",
+        "not_scanned": "未検査",
+        "scanned": "検査済み"
+      },
+      "deliveryStatuses": {
+        "pending": "待機中",
+        "delivered": "配信済み",
+        "failed": "失敗"
+      }
+    },
     "packageManagement": {
       "title": "パッケージ",
       "manage": "パッケージ管理",
@@ -460,6 +533,10 @@
       "planLimit": "プラン上限: 非公開パッケージ数をご確認ください。"
     },
     "nav": {
+      "analytics": "使用量分析",
+      "security": "セキュリティ",
+      "webhooks": "Webhook",
+      "notifications": "通知",
       "packages": "パッケージ",
       "settings": "組織設定",
       "account": "アカウント設定",

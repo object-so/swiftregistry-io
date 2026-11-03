@@ -32,6 +32,14 @@ struct PublishController: RouteCollection {
                 body: .collect(maxSize: ByteCount(integerLiteral: Self.collectedBodyLimit(maxArchiveBytes: limits.maxArchiveBytes))), use: publish)
     }
 
+    /// 레지스트리 CA는 여러 조직에 발급한다. 그 체인의 서명자는 게시 조직에 등록·승인(active)된 인증서여야 한다.
+    static func registrySignerAllowed(_ signer: SigningCertificate, trustRoots: [TrustRoot],
+                                      keyStatuses: [String: SigningCertificateStatus]) -> Bool {
+        let registryIssuers = trustRoots.filter { $0.name.hasPrefix("Registry CA ") }.map(\.certificate.subject)
+        guard registryIssuers.contains(signer.certificate.issuer) else { return true }
+        return keyStatuses[signer.publicKeyFingerprint] == .active
+    }
+
     func publish(_ req: Request) async throws -> Response {
         let path = req.url.path
         let coordinates = try Self.coordinates(req)
@@ -145,6 +153,9 @@ struct PublishController: RouteCollection {
             req.storage[PublishSignatureAuditKey.self] = "signature=\(result.decision.rawValue)" + (result.signer.map { ";signer=\($0.fingerprint)" } ?? "")
             guard result.isAccepted, let signer = result.signer else {
                 throw RegistryAbort(.unprocessableEntity(detail: result.diagnostic.title, instance: path))
+            }
+            guard Self.registrySignerAllowed(signer, trustRoots: material.trustRoots, keyStatuses: material.keyStatuses) else {
+                throw RegistryAbort(.unprocessableEntity(detail: "이 조직에 등록된 서명 인증서가 아닙니다", instance: path))
             }
             return signer
         }

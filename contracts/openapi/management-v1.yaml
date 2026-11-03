@@ -1003,8 +1003,8 @@ paths:
     post:
       tags: [organizations]
       operationId: createOrgMirror
-      summary: 미러 프로필 생성(owner 전용)
-      security: [{ cookieAuth: [], csrfToken: [] }]
+      summary: 미러 프로필 생성(owner 세션 또는 해당 조직 mirror:admin 토큰)
+      security: [{ cookieAuth: [], csrfToken: [] }, { bearerAuth: [] }]
       parameters: [{ $ref: "#/components/parameters/OrgID" }]
       requestBody:
         required: true
@@ -1040,7 +1040,7 @@ paths:
       tags: [organizations]
       operationId: updateOrgMirror
       summary: 미러 upstream 갱신(owner 전용)
-      security: [{ cookieAuth: [], csrfToken: [] }]
+      security: [{ cookieAuth: [], csrfToken: [] }, { bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/OrgID"
         - { name: mirrorId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1061,7 +1061,7 @@ paths:
       tags: [organizations]
       operationId: deleteOrgMirror
       summary: 미러 삭제(owner 전용)
-      security: [{ cookieAuth: [], csrfToken: [] }]
+      security: [{ cookieAuth: [], csrfToken: [] }, { bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/OrgID"
         - { name: mirrorId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1077,7 +1077,7 @@ paths:
       operationId: orgMirrorReport
       summary: no-github-required 진단 리포트(멤버)
       description: 제출된 의존성 URL 그래프를 레지스트리 미러로 해소해 위반/pass 리포트를 반환한다.
-      security: [{ cookieAuth: [], csrfToken: [] }]
+      security: [{ cookieAuth: [], csrfToken: [] }, { bearerAuth: [] }]
       parameters: [{ $ref: "#/components/parameters/OrgID" }]
       requestBody:
         required: true
@@ -3412,6 +3412,316 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /api/orgs/{id}/analytics:
+    get:
+      tags:
+      - organizations
+      operationId: getOrgAnalytics
+      summary: UTC 일별 다운로드 링크 발급 수·바이트와 상위 10 패키지 버전(조직 멤버)
+      security:
+      - cookieAuth: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      - name: days
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 366
+          default: 30
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationAnalytics'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/orgs/{id}/security:
+    get:
+      tags:
+      - organizations
+      operationId: getOrgSecurity
+      summary: Owner 보안 현황·최신 감사 20건·자격 증명·OSV 검사 상태
+      security:
+      - cookieAuth: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationSecurity'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/orgs/{id}/notifications:
+    get:
+      tags:
+      - organizations
+      operationId: getOrgNotifications
+      summary: 내 조직별 이메일 알림 설정(기본 꺼짐)
+      security:
+      - cookieAuth: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NotificationSetting'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - organizations
+      operationId: putOrgNotifications
+      summary: 내 이메일 알림 설정 저장
+      security:
+      - cookieAuth: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NotificationSetting'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: Request body exceeds the limit.
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferencesInput'
+  /api/orgs/{id}/webhooks:
+    get:
+      tags:
+      - organizations
+      operationId: listOrgWebhooks
+      summary: Owner 웹훅 목록(secret 제외)
+      security:
+      - cookieAuth: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrganizationWebhook'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - organizations
+      operationId: createOrgWebhook
+      summary: Owner 웹훅 생성(secret 1회 반환)
+      security:
+      - cookieAuth: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationWebhook'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: Request body exceeds the limit.
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationWebhookInput'
+  /api/orgs/{id}/webhooks/{webhookId}:
+    patch:
+      tags:
+      - organizations
+      operationId: updateOrgWebhook
+      summary: Owner 웹훅 갱신(secret 반환 없음)
+      security:
+      - cookieAuth: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      - name: webhookId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationWebhook'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: Request body exceeds the limit.
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationWebhookInput'
+    delete:
+      tags:
+      - organizations
+      operationId: deleteOrgWebhook
+      summary: Owner 웹훅 삭제
+      security:
+      - cookieAuth: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      - name: webhookId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Deleted
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/orgs/{id}/webhooks/{webhookId}/test:
+    post:
+      tags:
+      - organizations
+      operationId: testOrgWebhook
+      summary: Owner 테스트 발송 큐 적재
+      security:
+      - cookieAuth: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      - name: webhookId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/orgs/{id}/webhooks/{webhookId}/deliveries:
+    get:
+      tags:
+      - organizations
+      operationId: listOrgWebhookDeliveries
+      summary: Owner 최근 발송 기록 20건
+      security:
+      - cookieAuth: []
+      parameters:
+      - $ref: '#/components/parameters/OrgID'
+      - name: webhookId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WebhookDeliverySummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 components:
   headers:
     PublicIncidentCacheControl:
@@ -3502,6 +3812,227 @@ components:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   schemas:
+    ObservationEvent:
+      type: string
+      enum:
+      - release.published
+      - token.expiring
+      - certificate.expiring
+      - usage.limit
+    AnalyticsDay:
+      type: object
+      required:
+      - date
+      - downloads
+      - bytes
+      properties:
+        date:
+          type: string
+          format: date
+        downloads: &s5cschema001
+          type: integer
+          format: int64
+        bytes: *s5cschema001
+    AnalyticsTop:
+      type: object
+      required:
+      - scope
+      - name
+      - version
+      - downloads
+      - bytes
+      properties:
+        scope: &s5cschema002
+          type: string
+        name: *s5cschema002
+        version: *s5cschema002
+        downloads: *s5cschema001
+        bytes: *s5cschema001
+    OrganizationAnalytics:
+      type: object
+      required:
+      - days
+      - top
+      properties:
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsDay'
+        top:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsTop'
+    OrganizationSecurity:
+      type: object
+      required:
+      - audit
+      - activeSessions
+      - tokens
+      - releaseCount
+      - unsignedReleaseCount
+      - unsignedReleaseRatio
+      - vulnerabilities
+      - scans
+      properties:
+        audit:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - action
+            - subject
+            properties:
+              id: &s5cschema003
+                type: string
+                format: uuid
+              action: *s5cschema002
+              subject: *s5cschema002
+              createdAt: &s5cschema004
+                type: string
+                format: date-time
+        activeSessions: *s5cschema001
+        tokens:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - name
+            - scopes
+            properties:
+              id: *s5cschema003
+              name: *s5cschema002
+              scopes:
+                type: array
+                items: *s5cschema002
+              expiresAt: *s5cschema004
+        releaseCount: *s5cschema001
+        unsignedReleaseCount: *s5cschema001
+        unsignedReleaseRatio:
+          type: number
+          minimum: 0
+          maximum: 1
+        vulnerabilities:
+          type: array
+          items:
+            type: object
+            required:
+            - releaseID
+            - package
+            - version
+            - osvID
+            - summary
+            - severity
+            properties:
+              releaseID: *s5cschema003
+              package: *s5cschema002
+              version: *s5cschema002
+              osvID: *s5cschema002
+              summary: *s5cschema002
+              severity: *s5cschema002
+              fetchedAt: *s5cschema004
+        scans:
+          type: array
+          items:
+            type: object
+            required:
+            - releaseID
+            - status
+            properties:
+              releaseID: *s5cschema003
+              status:
+                type: string
+                enum:
+                - not_scanned
+                - scanned
+                - no_dependency_information
+                - invalid_dependency_information
+                - no_versioned_git_dependencies
+              fetchedAt: *s5cschema004
+    OrganizationWebhook:
+      type: object
+      required:
+      - id
+      - url
+      - events
+      - enabled
+      - failureCount
+      properties:
+        id: *s5cschema003
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObservationEvent'
+        enabled:
+          type: boolean
+        failureCount: *s5cschema001
+        secret:
+          type: string
+          description: Only in the creation response. Base64 encoded 32-byte HMAC key; AES-GCM sealed at rest.
+    OrganizationWebhookInput:
+      type: object
+      required:
+      - url
+      - events
+      properties:
+        url:
+          type: string
+          format: uri
+          pattern: ^https://
+          maxLength: 2048
+        events:
+          type: array
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/ObservationEvent'
+        enabled:
+          type: boolean
+    NotificationSetting:
+      type: object
+      required:
+      - event
+      - email
+      properties:
+        event:
+          $ref: '#/components/schemas/ObservationEvent'
+        email:
+          type: boolean
+    NotificationPreferencesInput:
+      type: object
+      required:
+      - preferences
+      properties:
+        preferences:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/NotificationSetting'
+    WebhookDeliverySummary:
+      type: object
+      required:
+      - id
+      - event
+      - status
+      - attempts
+      properties:
+        id: *s5cschema003
+        event:
+          $ref: '#/components/schemas/ObservationEvent'
+        status:
+          type: string
+          enum:
+          - pending
+          - delivered
+          - failed
+        attempts: *s5cschema001
+        nextAttemptAt: *s5cschema004
+        responseCode: *s5cschema001
     SigningCertificateDecisionInput:
       type: object
       required: [decision]
@@ -3874,7 +4405,7 @@ components:
     TokenScope:
       type: string
       description: canonical 스코프(발급 시) + legacy(인증 호환).
-      enum: [package:read, package:publish, package:admin, org:read, org:admin, read, write, admin]
+      enum: [package:read, package:publish, package:admin, org:read, org:admin, mirror:admin, read, write, admin]
 
     # ---- auth
     SignupRequest:

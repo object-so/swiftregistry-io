@@ -53,6 +53,23 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
                               info: Data("AES-256-GCM".utf8), outputByteCount: 32)
     }
 
+    /// HMAC signing keys must be recoverable; bind ciphertext to this webhook and a separate HKDF domain.
+    public func sealWebhook(_ secret: Data, webhookID: UUID) throws -> Data {
+        let box = try AES.GCM.seal(secret, using: webhookKey(), authenticating: Data(webhookID.uuidString.utf8))
+        guard let combined = box.combined else { throw TokenHasherError.missingPepper }
+        return combined
+    }
+
+    public func openWebhook(_ encrypted: Data, webhookID: UUID) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: webhookKey(),
+                         authenticating: Data(webhookID.uuidString.utf8))
+    }
+
+    private func webhookKey() -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(pepper.utf8)),
+            salt: Data("swiftregistry.webhook.v1".utf8), info: Data("AES-256-GCM".utf8), outputByteCount: 32)
+    }
+
     /// Domain-separated, session-bound signed double-submit token.
     public func csrfToken(sessionToken: String, nonce: String) -> String {
         let message = "swiftregistry.csrf.v1:\(sessionToken.utf8.count):\(sessionToken):\(nonce)"
