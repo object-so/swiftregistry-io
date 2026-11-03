@@ -148,3 +148,16 @@ DDNS가 실패하는 동안에는 따로 알림이 오지 않습니다. 주소�
 ## 디스크 기준
 
 배포 빌드 전에 루트 파일시스템 여유가 15GB 미만이면 `deploy-prod.sh`가 `docker builder prune -f`로 빌드 캐시를 회수하고 다시 잽니다. 그래도 15GB 미만이면 스택을 건드리지 않고 중단합니다(2026-11-03 사용자 결정). 2026-11-02의 빌드 한 번은 약 2GB를 더 썼고, 2026-10-31에는 빌드 뒤 여유가 4.2GB까지 줄었습니다. 회수 범위는 `docker builder prune`의 빌드 캐시까지입니다. 볼륨, 백업, 실행 중인 서비스의 이미지는 회수 대상이 아닙니다. 이 호스트는 다른 저장소의 CI와 Docker 데몬을 공유하므로 `docker image prune`이나 `docker system prune`을 쓰지 않습니다.
+
+## 결제 live 전환 인계
+
+사용자 승인 전에는 API·worker 모두 `BILLING_ENABLED=false`, `BILLING_ALLOW_LIVE` 미설정을 유지한다.
+검증은 테스트 키와 일회용 DB로만 한다. live 전환 전에 테스트 customer/billing key,
+`billing_payment_attempts`, `billing_webhook_events`, `job_runs`의 `billing-renewal-attempt` 기록이
+운영 결제 데이터와 분리되었는지 확인한다. 기존 운영 데이터나 attempt를 일괄 삭제하지 않는다.
+승인 후 API·worker에 같은 결제 환경변수와 시크릿 파일을 연결하고 전환한다.
+갱신 로그의 processed/succeeded/failed, oldest_overdue_period_end와 `billing.renewal` 감사를 확인한다.
+실패는 24시간 간격으로 같은 orderId를 재사용하며 만료 후 3일에 재시도를 멈춘다.
+중지할 때는 두 서비스의 결제를 비활성화하고 재기동한다. 이는 진행 중인 외부 청구를 취소하거나
+이미 성공한 결제를 환불하지 않으므로, 미완료 attempt는 결제사 내역과 대조한 뒤 처리한다.
+키·결제사 응답 본문을 로그나 인계 기록에 남기지 않는다.
