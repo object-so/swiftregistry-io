@@ -86,6 +86,26 @@ function observationState(req) {
 
 const server = createServer(async (req, res) => {
   const { method, url } = req;
+  const requestURL = new URL(url, "http://127.0.0.1");
+  const orgListing = /^\/api\/orgs\/([^/]+)\/(scopes|audit|tokens)$/.exec(requestURL.pathname);
+  if (orgListing && method === "GET") {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    if (orgListing[1] !== ME.memberships[0].organizationID) { sendJson(res, 404, { status: 404 }); return; }
+    if (orgListing[2] === "scopes") {
+      sendJson(res, 200, [{ name: "acme", createdAt: "2026-11-01T00:00:00Z" }]); return;
+    }
+    if (orgListing[2] === "tokens") {
+      sendJson(res, 200, [{ id: "00000000-0000-0000-0000-0000000000b1", name: "Synthetic read-only CI", scopes: ["package:read"], lastUsedAt: null, expiresAt: "2027-01-01T00:00:00Z", revoked: false, createdAt: "2026-11-01T00:00:00Z" }]); return;
+    }
+    const page = Number(requestURL.searchParams.get("page") ?? 1);
+    const perPage = Number(requestURL.searchParams.get("perPage") ?? 50);
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(perPage) || perPage < 1 || perPage > 100) {
+      sendJson(res, 400, { status: 400 }); return;
+    }
+    const events = [{ id: "00000000-0000-0000-0000-0000000000c1", action: "package.publish", subject: "acme/kit@1.0.0", outcome: "success", actorLabel: "synthetic@example.com", detail: "Synthetic E2E audit event", createdAt: "2026-11-03T00:00:00Z" }];
+    const action = requestURL.searchParams.get("action");
+    sendJson(res, 200, events.filter(event => action === null || event.action === action).slice((page - 1) * perPage, page * perPage)); return;
+  }
   const observation = /^\/api\/orgs\/([^/]+)\/(analytics|security|notifications|webhooks)(?:\/([^/?]+)(?:\/(test|deliveries))?)?(?:\?.*)?$/.exec(url);
   if (observation) {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
@@ -197,8 +217,13 @@ const server = createServer(async (req, res) => {
     acceptedInvitations.add(acceptanceKey);
     res.writeHead(204); res.end(); return;
   }
-  const invitations = url.match(/^\/api\/orgs\/[^/]+\/invitations(?:\/([^/]+))?$/);
+  const invitations = url.match(/^\/api\/orgs\/([^/]+)\/invitations(?:\/([^/]+))?$/);
   if (invitations) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    if (invitations[1] !== ME.memberships[0].organizationID) { sendJson(res, 404, { status: 404 }); return; }
+    if (method === "GET" && !invitations[2] && !state) {
+      sendJson(res, 200, [{ id: "00000000-0000-0000-0000-0000000000d1", email: "synthetic-invite@example.com", role: "member", expiresAt: "2027-01-01T00:00:00Z" }]); return;
+    }
     if (!state) { sendJson(res, 401, { status: 401 }); return; }
     if (method === "GET") { sendJson(res, 200, state.invitations); return; }
     if (method === "POST") {
@@ -208,7 +233,7 @@ const server = createServer(async (req, res) => {
       state.invitations = [...state.invitations.filter(item => item.email !== body.email), invitation];
       sendJson(res, 201, { invitation, delivered: true }); return;
     }
-    if (method === "DELETE") { state.invitations = state.invitations.filter(item => item.id !== invitations[1]); res.writeHead(204); res.end(); return; }
+    if (method === "DELETE") { state.invitations = state.invitations.filter(item => item.id !== invitations[2]); res.writeHead(204); res.end(); return; }
   }
   if (/^\/api\/orgs\/[^/]+\/members$/.test(url) && method === "GET") {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
@@ -219,6 +244,10 @@ const server = createServer(async (req, res) => {
     await readJsonBody(req); res.writeHead(204); res.end(); return;
   }
   if (url.startsWith("/api/account")) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    if (url === "/api/account" && method === "GET" && !state) {
+      sendJson(res, 200, { totpEnabled: false, hasPassword: true, passkeys: [{ id: "00000000-0000-0000-0000-0000000000e1", name: "Synthetic E2E passkey", createdAt: "2026-11-01T00:00:00Z", lastUsedAt: null }] }); return;
+    }
     if (!state) { sendJson(res, 401, { status: 401 }); return; }
     if (url === "/api/account" && method === "GET") { sendJson(res, 200, { ...state, hasPassword: true }); return; }
     const body = method === "GET" ? {} : await readJsonBody(req);
