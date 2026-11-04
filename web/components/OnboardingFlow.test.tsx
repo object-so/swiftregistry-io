@@ -22,7 +22,7 @@ beforeEach(() => {
 
 describe("onboarding flow", () => {
   it("does not reserve scope or create an API token while moving through local steps", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<OnboardingFlow locale="en" organizations={[]} />);
     expect(screen.getByRole("radio", { name: /^Import packages from GitHub/ })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
@@ -35,7 +35,7 @@ describe("onboarding flow", () => {
   });
 
   it("rejects invalid scope without presenting it as available", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<OnboardingFlow locale="en" organizations={[]} />);
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
     await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "team--invalid");
@@ -45,7 +45,7 @@ describe("onboarding flow", () => {
   });
 
   it("resumes only an owner organization and loads real metadata without issuing a token", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<OnboardingFlow locale="en" organizations={[org, { ...org, id: "other", name: "Member team", role: "member" }]} />);
     expect(screen.queryByRole("button", { name: /Member team/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Fixture team/ }));
@@ -56,7 +56,7 @@ describe("onboarding flow", () => {
   });
 
   it("keeps a failed resume visible and retries reads instead of another create", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mocks.get.mockRejectedValueOnce(new ApiError(503, undefined));
     render(<OnboardingFlow locale="en" organizations={[org]} />);
     await user.click(screen.getByRole("button", { name: /Fixture team/ }));
@@ -67,14 +67,14 @@ describe("onboarding flow", () => {
   });
 
   it("redirects an expired session during resume", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mocks.get.mockRejectedValueOnce(new ApiError(401, undefined));
     render(<OnboardingFlow locale="ja" organizations={[org]} />);
     await user.click(screen.getByRole("button", { name: /Fixture team/ }));
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/ja/login"));
   });
   it("creates the requested organization then uses its returned ID without an automatic token POST", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mocks.post.mockImplementation(() => ok({ id: "created-id", name: "New team", slug: "new-team" }));
     render(<OnboardingFlow locale="en" organizations={[]} />);
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
@@ -88,7 +88,7 @@ describe("onboarding flow", () => {
   });
 
   it("reconciles a lost create response by owner slug before displaying publish preparation", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mocks.post.mockRejectedValue(new TypeError("fixture network response lost"));
     mocks.get.mockImplementation((path) => ok(path === "/api/orgs" ? [org] : path.endsWith("/scopes") ? [{ name: "fixture" }] : []));
     render(<OnboardingFlow locale="en" organizations={[]} />);
