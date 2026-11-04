@@ -28,6 +28,10 @@ enum BillingCharge {
         let prepared: Prepared? = try await database.transaction { tx in
             try await BillingController.lock(org, on: tx)
             guard let subscription = try await BillingController.subscription(org, on: tx) else { throw Abort(.notFound) }
+            guard subscription.environment == client.environment else {
+                if renewal { return nil }
+                throw Abort(.conflict, reason: "billing.error.environment")
+            }
             if renewal, !eligible(subscription, at: at) { return nil }
             guard try await prepare(subscription, tx) else { return nil }
             guard let key = subscription.billingKey else { throw Abort(.conflict) }
@@ -69,13 +73,15 @@ enum BillingCharge {
         }
         guard let prepared else { return nil }
         let succeeded: Bool
+        let messageKey: String
         do {
-            _ = try await client.charge(billingKey: prepared.key, customerKey: prepared.customer, amount: 9900,
+            _ = try await client.charge(billingKey: try client.cipher.decrypt(prepared.key), customerKey: prepared.customer, amount: 9900,
                                         orderId: prepared.order, orderName: "Swift Registry Pro")
             succeeded = true
+            messageKey = ""
         } catch is CancellationError { throw CancellationError() }
-        catch { succeeded = false }
-        return try await database.transaction { tx in
+        catch { succeeded = false; messageKey = (error as? TossError)?.messageKey ?? "billing.error.unavailable" }
+        let result = try await database.transaction { tx in
             try await BillingController.lock(org, on: tx)
             guard let subscription = try await BillingController.subscription(org, on: tx),
                   subscription.status == prepared.status, subscription.billingKey == prepared.key,
@@ -89,12 +95,16 @@ enum BillingCharge {
                 subscription.currentPeriodStart = prepared.start
                 subscription.currentPeriodEnd = prepared.end
                 attempt.completed = true
+                attempt.paymentStatus = "paid"
+                attempt.balanceWon = 9900
                 try await attempt.update(on: tx)
             } else { subscription.status = .pastDue }
             try await subscription.update(on: tx)
             try await audit(succeeded, tx)
             return succeeded
         }
+        if !renewal, !succeeded { throw Abort(.badGateway, reason: messageKey) }
+        return result
     }
 }
 
@@ -123,7 +133,7 @@ struct BillingRenewalJob: ScheduledJob {
     func run(_ tx: any Database) async throws {
         let at = now()
         let rows = try await OrganizationSubscription.query(on: tx)
-            .filter(\.$currentPeriodEnd <= at).filter(\.$billingKey != nil).filter(\.$status != .canceled)
+            .filter(\.$environment == client.environment).filter(\.$currentPeriodEnd <= at).filter(\.$billingKey != nil).filter(\.$status != .canceled)
             .filter(\.$tier == .pro).filter(\.$currentPeriodEnd > at.addingTimeInterval(-3 * 86_400))
             .sort(\.$currentPeriodEnd).sort(\.$id).range(0..<100).all()
         await selection.set(rows.map { ($0.$organization.id, $0.currentPeriodEnd) })

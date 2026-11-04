@@ -18,7 +18,10 @@ public final class BillingPaymentAttempt: Model, @unchecked Sendable {
     @Field(key: "period_start") public var periodStart: Date
     @Field(key: "period_end") public var periodEnd: Date
     @Field(key: "completed") public var completed: Bool
-    public init() {}
+    @Field(key: "payment_status") public var paymentStatus: String
+    @OptionalField(key: "last_event_at") public var lastEventAt: Date?
+    @OptionalField(key: "balance_won") public var balanceWon: Int?
+    public init() { paymentStatus = "pending" }
 }
 
 public struct CreateBillingWebhookEvent: AsyncMigration {
