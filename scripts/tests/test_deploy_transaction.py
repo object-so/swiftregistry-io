@@ -81,8 +81,13 @@ if args[:2] == ['container', 'inspect']:
               for destination,role in mount_roles.get(service,[])]
     secret_indexes = {'postgres':[0], 'minio':[1,2], 'minio-init':[1,2,3,4], 'api':[3,4,5,6],
                       'migrate':[3,4,5,6], 'worker':[6]}
-    mounts += [{'Type':'bind','Source':state['old_files'][i], 'RW':False,
-                'Destination':'/run/secrets/'+state['secret_names'][i]} for i in secret_indexes.get(service,[])]
+    checkpoint = root / 'env/secrets/.deployment'
+    refs = checkpoint.read_text().splitlines()[1:]
+    names = state['secret_names'] + ['toss_secret_key', 'toss_webhook_security_key', 'billing_key_encryption_key']
+    if service in ('api', 'migrate', 'worker'):
+        secret_indexes[service] += list(range(7, len(refs)))
+    mounts += [{'Type':'bind','Source':refs[i], 'RW':False,
+                'Destination':'/run/secrets/'+names[i]} for i in secret_indexes.get(service,[])]
     if state.get('baseline_bad_mount') == service: mounts[0]['Name']='foreign'
     result(json.dumps([{'Id':args[-1], 'Image':'sha256:'+format(image_roles[service],'064x'),
        'Config':{'Labels':{'com.docker.compose.project':'swiftregistry-prod','com.docker.compose.service':service}},
@@ -128,7 +133,7 @@ if "config" in args:
 if "secrets-init" in args:
     if state.get("secrets_init_exit"): result(code=1)
     staging = pathlib.Path(os.environ["SECRETS_DIR"]) / ".staging"
-    for name in state["secret_names"]:
+    for name in state["secret_names"][:7]:
         (staging / name).write_text(("new-fixture-" if state.get("rotate") else "old-fixture-") + name)
         (staging / name).chmod(0o444)
     result()
@@ -142,7 +147,7 @@ if "up" in args:
         if state.get("lose_lock"): state["lock"] = False
         if state.get("replace_lock"): state["lock_id"] = "replacement-lock-id"
     elif state.get("replace_on_rollback_up"): state["lock_id"] = "replacement-lock-id"
-    state["up_secret_files"] = sorted(v for k,v in os.environ.items() if k.startswith("SECRET_FILE_"))
+    state["up_secret_files"] = sorted(v for k,v in os.environ.items() if k.startswith("SECRET_FILE_") and v)
     result(code=state.get("up_exit", 0) if state["head"] == state["target"] else 0)
 if "build" in args: result(code=state.get("build_exit", 0))
 if "validate" in args: result(code=state.get("validate_exit", 0))
@@ -167,7 +172,7 @@ sys.exit(code)
 
 class DeployTransactionTests(unittest.TestCase):
     @contextmanager
-    def fixture(self, **overrides):
+    def fixture(self, extended=False, **overrides):
         with tempfile.TemporaryDirectory(prefix="deploy-contract-") as directory:
             root = Path(directory).resolve()
             workspace = root / "workspace"
@@ -197,12 +202,14 @@ class DeployTransactionTests(unittest.TestCase):
             secrets.mkdir(parents=True, mode=0o700)
             names = ["postgres_password", "minio_root_user", "minio_root_password",
                      "s3_access_key_id", "s3_secret_access_key", "token_hash_pepper", "database_url"]
+            if extended:
+                names += ["toss_secret_key", "toss_webhook_security_key", "billing_key_encryption_key"]
             key = b"e" * 64
             (secrets / ".rev_key").write_bytes(key)
             (secrets / ".rev_key").chmod(0o600)
             old_files = []
             for name in names:
-                value = "old-fixture-" + name
+                value = "disabled" if name in names[7:] else "old-fixture-" + name
                 fingerprint = hashlib.sha256((hashlib.sha256(key).hexdigest() + "\n" +
                                                hashlib.sha256(value.encode()).hexdigest() + "\n").encode()).hexdigest()[:16]
                 path = secrets / (name + "." + fingerprint)
@@ -552,6 +559,60 @@ runpy.run_path(script,run_name='__main__')
             self.assertFalse(json.loads(state_file.read_text()).get('up_commits'))
         self.assertFalse(root.exists())
 
+    def test_legacy_seven_secret_record_expands_with_billing_disabled(self):
+        with self.fixture() as fixture:
+            self.assertEqual(len(fixture[7].splitlines()), 8)
+            result = self.run_deploy(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = (fixture[5] / '.deployment').read_text().splitlines()
+            self.assertEqual(len(lines), 11)
+            self.assertEqual(lines[1:8], fixture[7].splitlines()[1:])
+            self.assertEqual([Path(p).read_text() for p in lines[8:]], ['disabled'] * 3)
+            result = self.run_deploy(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_configured_billing_secrets_use_revision_files(self):
+        with self.fixture() as fixture:
+            # Initialize new secrets separately on the previous successful commit.
+            state = json.loads(fixture[6].read_text())
+            state['target'] = fixture[7].splitlines()[0]
+            fixture[6].write_text(json.dumps(state))
+            values = ['test_sk_fixture', 'fixture-webhook', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']
+            with fixture[4].open('a') as output:
+                output.write('\nBILLING_ENABLED=true\n')
+                for name, value in zip(['TOSS_SECRET_KEY', 'TOSS_WEBHOOK_SECURITY_KEY', 'BILLING_KEY_ENCRYPTION_KEY'], values):
+                    output.write(name + '=' + value + '\n')
+            result = self.run_deploy(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            refs = (fixture[5] / '.deployment').read_text().splitlines()[8:]
+            self.assertEqual([Path(p).read_text() for p in refs], values)
+            self.assertTrue(all(Path(p).stat().st_mode & 0o777 == 0o444 for p in refs))
+            result = self.run_deploy(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_extended_record_checks_billing_secret_bind_and_restores_on_failure(self):
+        with self.fixture() as fixture:
+            result = self.run_deploy(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            record = (fixture[5] / '.deployment').read_text()
+            state = json.loads(fixture[6].read_text())
+            state['smoke_exit'] = 1
+            fixture[6].write_text(json.dumps(state))
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((fixture[5] / '.deployment').read_text(), record)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(state['up_secret_files'], sorted(record.splitlines()[1:]))
+
+    def test_billing_enabled_missing_secret_rejects_before_stack_start(self):
+        with self.fixture() as fixture:
+            with fixture[4].open('a') as output:
+                output.write('\nBILLING_ENABLED=true\n')
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((fixture[5] / '.deployment').read_text(), fixture[7])
+            self.assertNotIn(fixture[8], json.loads(fixture[6].read_text()).get('up_commits', []))
+
     def test_controller_survives_checkout_and_a_second_deployment(self):
         with self.fixture(remove_checkout_scripts=True) as fixture:
             for _ in range(2):
@@ -695,7 +756,7 @@ runpy.run_path(script,run_name='__main__')
     def test_secret_path_changes_recreate_consumers_on_deploy_and_rollback(self):
         for rotate, smoke_exit in [(False, 0), (True, 0), (True, 1)]:
             with self.subTest(rotate=rotate, smoke_exit=smoke_exit), self.fixture(
-                rotate=rotate, target=("b" if rotate else "a") * 40, smoke_exit=smoke_exit
+                extended=True, rotate=rotate, target=("b" if rotate else "a") * 40, smoke_exit=smoke_exit
             ) as fixture:
                 process = self.run_deploy(fixture)
                 self.assertEqual(process.returncode == 0, smoke_exit == 0)
@@ -707,7 +768,7 @@ runpy.run_path(script,run_name='__main__')
 
     def test_secret_path_changes_recreate_consumers_on_up(self):
         for rotate in [False, True]:
-            with self.subTest(rotate=rotate), self.fixture(rotate=rotate) as fixture:
+            with self.subTest(rotate=rotate), self.fixture(extended=True, rotate=rotate) as fixture:
                 process = self.run_deploy(fixture, command=("up",))
                 self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
                 state = json.loads(fixture[6].read_text())

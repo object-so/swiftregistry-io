@@ -63,7 +63,7 @@
 `deploy`는 같은 Docker 배포 잠금을 쥔 채 다음을 수행합니다.
 
 1. 추적·미추적 변경과 Git 상태 조회 실패를 거부합니다.
-2. `secrets/.deployment`에서 마지막 성공 커밋과 일곱 시크릿 개정판 경로를 읽습니다. `HEAD`를 복구 지점으로
+2. `secrets/.deployment`에서 마지막 성공 커밋과 일곱(기존) 또는 열 개의 시크릿 개정판 경로를 읽습니다. `HEAD`를 복구 지점으로
    추정하지 않습니다. 기록·커밋·개정판을 확인할 수 없으면 스택을 변경하기 전에 멈춥니다.
 3. origin의 ref를 갱신하고 대상 SHA를 해석합니다. 대상 SHA의 `.github/workflows/ci.yml` **main push 실행**과
    해당 시도의 `ci-success`가 모두 완료·성공해야 합니다. PR 실행·다른 커밋·과거 성공 시도로 대체하지 않습니다.
@@ -85,6 +85,20 @@ Caddy 검증·시크릿 준비 등 기동 전 검사에서 실패하면 이전 �
 `minio_root_password`, `s3_access_key_id`, `s3_secret_access_key`, `token_hash_pepper`, `database_url` 순서의
 개정판 절대 경로를 담습니다. 값 자체는 담지 않습니다. 파일은 root 또는 배포 사용자 소유의 0600(또는 0400),
 개정판은 비root 컨테이너도 읽을 수 있도록 같은 소유자의 0444 일반 파일이어야 합니다. 환경 파일과 `secrets/`는 저장소 밖에 두고 보호·백업합니다.
+
+F5부터 기존 일곱 경로 뒤에 `toss_secret_key`, `toss_webhook_security_key`, `billing_key_encryption_key`
+경로를 순서대로 추가합니다(SHA 포함 11줄). 기존 SHA+7경로(8줄)도 읽습니다.
+`BILLING_ENABLED`가 `true`가 아니고 키가 비어 있으면 `disabled`라는 비밀이 아닌 표식을 같은
+0444 개정판 파일로 만듭니다. 서버는 결제 비활성 상태에서 이를 읽지 않습니다. 원본 값은 환경 파일의
+`TOSS_SECRET_KEY`, `TOSS_WEBHOOK_SECURITY_KEY`, `BILLING_KEY_ENCRYPTION_KEY`에서 읽으며,
+컨테이너에는 대응하는 `*_FILE` 경로만 전달합니다. 암호화 키 값은 32바이트의 base64 텍스트입니다.
+결제 활성화 시 세 값 모두 필수이며 누락되면 스택 기동 전에 거부합니다.
+기존 7경로가 모두 같고 결제가 꺼진 최초 10경로 확장만 코드 변경과 함께 허용합니다.
+기존 기록으로 rollback하면 기존 7경로를 복구하고, 확장 기록에서는 10경로와 실제 읽기 전용 bind를 대조합니다.
+확장 뒤 실제 키 설정은 마지막 성공 커밋에서 별도 시크릿 회전으로 수행한 뒤 결제를 활성화합니다.
+설치기는 `deploy-prod.sh`와 `deploy-runtime-baseline.py`를 함께 보관하므로 F5 컨트롤러를 새로 설치해야 합니다.
+`NEXT_PUBLIC_TOSS_CLIENT_KEY`는 공개 빌드 인자이며 변경 시 웹 이미지를 다시 빌드합니다.
+`LEGAL_PUBLISHED`는 웹 런타임에 환경 파일에서 전달합니다.
 
 코드 변경과 시크릿 회전은 같은 배포에서 하지 않습니다. 회전은 마지막 성공 커밋을 대상으로 먼저 수행하고 확인한 뒤
 새 코드 태그를 배포합니다. DB 역할 비밀번호처럼 서비스 내부에도 저장되는 값의 회전·복구는 별도 절차가 필요합니다.

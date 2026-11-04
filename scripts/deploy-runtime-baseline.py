@@ -16,9 +16,9 @@ SERVICES = {'server': ('api', 'worker', 'migrate'), 'web': ('web',), 'mc': ('min
 VOLUMES = {'postgres': {'/var/lib/postgresql/data': 'pgdata'}, 'redis': {'/data': 'redisdata'},
            'minio': {'/data': 'miniodata'}, 'caddy': {'/data': 'caddydata', '/config': 'caddyconfig'}}
 SECRETS = ('postgres_password', 'minio_root_user', 'minio_root_password', 's3_access_key_id',
-           's3_secret_access_key', 'token_hash_pepper', 'database_url')
+           's3_secret_access_key', 'token_hash_pepper', 'database_url', 'toss_secret_key', 'toss_webhook_security_key', 'billing_key_encryption_key')
 SECRET_USERS = {'postgres': SECRETS[:1], 'minio': SECRETS[1:3], 'minio-init': SECRETS[1:5],
-                'api': SECRETS[3:], 'migrate': SECRETS[3:], 'worker': ('database_url',)}
+                'api': SECRETS[3:], 'migrate': SECRETS[3:], 'worker': ('database_url',) + SECRETS[7:]}
 PROJECT = 'swiftregistry-prod'
 
 
@@ -122,7 +122,7 @@ def main():
             checkpoint = private(checkpoint_path, stat.S_IMODE(checkpoint_path.lstat().st_mode))
             need(stat.S_IMODE(checkpoint_path.lstat().st_mode) in (0o400, 0o600))
             lines = checkpoint.decode().splitlines()
-            need(len(lines) == 8 and lines[0] == a.commit)
+            need(len(lines) in (8, 11) and lines[0] == a.commit)
             refs = dict(zip(SECRETS, lines[1:]))
             record = {'commit': a.commit, 'lock': a.lock, 'engine': a.engine,
                       'checkpoint_sha256': hashlib.sha256(checkpoint).hexdigest(),
@@ -147,6 +147,8 @@ def main():
                         need(len(mounts) == 1 and mounts[0]['Type'] == 'volume')
                         record['volumes'][volume_role] = mounts[0]['Name']
                     for secret in SECRET_USERS.get(service, ()):
+                        if secret not in refs:
+                            continue
                         mounts = [m for m in c['Mounts'] if m['Destination'] == '/run/secrets/' + secret]
                         need(len(mounts) == 1 and mounts[0]['Type'] == 'bind' and mounts[0]['RW'] is False
                              and mounts[0]['Source'] == refs[secret])

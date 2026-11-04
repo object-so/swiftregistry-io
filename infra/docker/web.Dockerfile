@@ -15,6 +15,9 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 # NEXT_PUBLIC_* 는 빌드 시점에 클라이언트 번들로 인라인된다 → build arg로 받아 빌드에 반영.
 # 특히 호스트 분리상 auth/대시보드 링크(appHref)는 APP_BASE_URL을 빌드에 주입해야 공개 오리진으로 새지 않는다.
+# 클라이언트 키를 바꾸면 웹 이미지를 다시 빌드해야 한다.
+ARG NEXT_PUBLIC_TOSS_CLIENT_KEY=
+ENV NEXT_PUBLIC_TOSS_CLIENT_KEY=$NEXT_PUBLIC_TOSS_CLIENT_KEY
 ARG NEXT_PUBLIC_DEFAULT_LOCALE=ko
 ARG NEXT_PUBLIC_APP_BASE_URL=
 ARG NEXT_PUBLIC_PUBLIC_BASE_URL=

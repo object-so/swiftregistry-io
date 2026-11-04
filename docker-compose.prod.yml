@@ -640,13 +640,16 @@ services:
     # 영원히 충족되지 않아 스택 전체가 뜨지 않는다.
     environment:
       SWIFTREGISTRY_ENV: production
+      TOSS_SECRET_KEY_FILE: /run/secrets/toss_secret_key
+      TOSS_WEBHOOK_SECURITY_KEY_FILE: /run/secrets/toss_webhook_security_key
+      BILLING_KEY_ENCRYPTION_KEY_FILE: /run/secrets/billing_key_encryption_key
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
       DATABASE_URL_FILE: /run/secrets/database_url
       # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
       # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
-      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}"
+      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}:${SECRET_FILE_TOSS_SECRET_KEY:-}:${SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY:-}:${SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY:-}"
       S3_ENDPOINT: http://minio:9000
       S3_DOWNLOAD_ENDPOINT: "https://${ARTIFACT_HOST:?ARTIFACT_HOST 필요}"
       S3_FORCE_PATH_STYLE: "true"
@@ -656,6 +659,9 @@ services:
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
       TOKEN_HASH_PEPPER_FILE: /run/secrets/token_hash_pepper
     secrets: &server-secrets
+      - toss_secret_key
+      - toss_webhook_security_key
+      - billing_key_encryption_key
       - database_url
       - s3_access_key_id
       - s3_secret_access_key
@@ -679,7 +685,7 @@ services:
       DATABASE_URL_FILE: /run/secrets/database_url
       # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
       # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
-      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}"
+      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_S3_ACCESS_KEY_ID:-}:${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}:${SECRET_FILE_TOSS_SECRET_KEY:-}:${SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY:-}:${SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY:-}"
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_DOWNLOAD_ENDPOINT: "https://${ARTIFACT_HOST:?ARTIFACT_HOST 필요}"
@@ -719,6 +725,9 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_USERNAME_FILE: ${SMTP_USERNAME_FILE:-}
       SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+      TOSS_SECRET_KEY_FILE: /run/secrets/toss_secret_key
+      TOSS_WEBHOOK_SECURITY_KEY_FILE: /run/secrets/toss_webhook_security_key
+      BILLING_KEY_ENCRYPTION_KEY_FILE: /run/secrets/billing_key_encryption_key
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
@@ -758,15 +767,21 @@ services:
     entrypoint: ["/app/RegistryWorker"]
     environment:
       SWIFTREGISTRY_ENV: production
+      TOSS_SECRET_KEY_FILE: /run/secrets/toss_secret_key
+      TOSS_WEBHOOK_SECURITY_KEY_FILE: /run/secrets/toss_webhook_security_key
+      BILLING_KEY_ENCRYPTION_KEY_FILE: /run/secrets/billing_key_encryption_key
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
       DATABASE_URL_FILE: /run/secrets/database_url
       # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
       # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
-      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}"
+      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_TOSS_SECRET_KEY:-}:${SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY:-}:${SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY:-}"
       REDIS_URL: redis://redis:6379
     secrets:
+      - toss_secret_key
+      - toss_webhook_security_key
+      - billing_key_encryption_key
       - database_url
     depends_on:
       migrate:
@@ -785,6 +800,7 @@ services:
       # 빈 채로 굳고 앱 세그먼트가 fail-closed 404가 된다(#222에서 실증).
       # → 호스트명을 바꾸면 **반드시 재빌드**해야 한다. `up -d`만으로는 반영되지 않는다.
       args:
+        NEXT_PUBLIC_TOSS_CLIENT_KEY: ${NEXT_PUBLIC_TOSS_CLIENT_KEY:-}
         NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
         NEXT_PUBLIC_APP_BASE_URL: https://${APP_HOST}
         NEXT_PUBLIC_PUBLIC_BASE_URL: https://${PUBLIC_HOST}
@@ -793,6 +809,7 @@ services:
         # 🔴 반드시 빈 값. 값이 있으면 호스트 게이팅이 꺼져 공개 호스트에서도 앱 세그먼트가 열린다.
         ALLOW_SINGLE_HOST_DEV: ""
     environment:
+      LEGAL_PUBLISHED: ${LEGAL_PUBLISHED:-}
       NODE_ENV: production
       NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
       ALLOW_SINGLE_HOST_DEV: ""
@@ -850,6 +867,12 @@ secrets:
     file: "${SECRET_FILE_TOKEN_HASH_PEPPER:-/nonexistent/token_hash_pepper}"
   database_url:
     file: "${SECRET_FILE_DATABASE_URL:-/nonexistent/database_url}"
+  toss_secret_key:
+    file: "${SECRET_FILE_TOSS_SECRET_KEY:-/nonexistent/toss_secret_key}"
+  toss_webhook_security_key:
+    file: "${SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY:-/nonexistent/toss_webhook_security_key}"
+  billing_key_encryption_key:
+    file: "${SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY:-/nonexistent/billing_key_encryption_key}"
 
 volumes:
   pgdata:
