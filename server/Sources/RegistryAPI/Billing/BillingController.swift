@@ -106,7 +106,7 @@ struct BillingController: RouteCollection {
             }
             let now = Date()
             let subscription = OrganizationSubscription(organizationID: org, tier: .free,
-                customerKey: Self.newCustomerKey(), currentPeriodStart: now,
+                customerKey: Self.newCustomerKey(), environment: req.application.tossClient!.environment, currentPeriodStart: now,
                 currentPeriodEnd: Self.calendar.date(byAdding: .month, value: 1, to: now)!)
             try await subscription.create(on: db)
             try await Self.audit(req, org: org, action: "customer-key", on: db)
@@ -129,11 +129,12 @@ struct BillingController: RouteCollection {
         let paid = try await BillingCharge.perform(org: org, database: db, client: client, at: at, renewal: false,
             prepare: { subscription, tx in
                 _ = try await Self.owner(req, on: tx)
+                guard subscription.environment == client.environment else { throw Abort(.conflict, reason: "billing.error.environment") }
                 guard subscription.customerKey == body.customerKey else { throw Abort(.forbidden) }
                 if subscription.tier == .pro, subscription.status == .active, subscription.currentPeriodEnd > at { return false }
                 if subscription.status == .canceled, subscription.currentPeriodEnd > at {
-                    do { subscription.billingKey = try await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey }
-                    catch { throw Abort(.badGateway, reason: "Billing authorization unavailable") }
+                    do { subscription.billingKey = try client.cipher.encrypt(await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey) }
+                    catch { throw Abort(.badGateway, reason: (error as? TossError)?.messageKey ?? "billing.error.unavailable") }
                     subscription.status = .active
                     try await subscription.update(on: tx)
                     try await Self.audit(req, org: org, action: "authorize", on: tx)
@@ -144,8 +145,8 @@ struct BillingController: RouteCollection {
                     throw Abort(.conflict, reason: "This billing period has already been paid")
                 }
                 if subscription.billingKey == nil {
-                    do { subscription.billingKey = try await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey }
-                    catch { throw Abort(.badGateway, reason: "Billing authorization unavailable") }
+                    do { subscription.billingKey = try client.cipher.encrypt(await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey) }
+                    catch { throw Abort(.badGateway, reason: (error as? TossError)?.messageKey ?? "billing.error.unavailable") }
                     try await subscription.update(on: tx)
                 }
                 return true
@@ -188,21 +189,28 @@ struct BillingController: RouteCollection {
             .sort(\.$id, .descending).limit(24).all()
         return try Self.response(attempts.map {
             PaymentHistoryEntry(periodStart: $0.periodStart, periodEnd: $0.periodEnd,
-                                amountWon: 9900, status: $0.completed ? "paid" : "pending")
+                                amountWon: 9900, status: $0.paymentStatus)
         })
     }
 
     func cancel(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
-        try await Self.database(req).transaction { db in
+        let encryptedKey: String? = try await Self.database(req).transaction { db in
             let org = try await Self.owner(req, on: db)
             try await Self.lock(org, on: db)
+            var key: String?
             if let subscription = try await Self.subscription(org, on: db) {
+                key = subscription.billingKey
                 subscription.status = .canceled
                 subscription.billingKey = nil
                 try await subscription.update(on: db)
             }
             try await Self.audit(req, org: org, action: "cancel", on: db)
+            return key
+        }
+        if let encryptedKey, let client = req.application.tossClient {
+            do { try await client.deleteBillingKey(client.cipher.decrypt(encryptedKey)) }
+            catch { req.logger.error("Billing key deletion failed after cancellation") }
         }
         return try await snapshot(req)
     }
@@ -211,10 +219,17 @@ struct BillingController: RouteCollection {
         let eventId: String
         let eventType: String
         let data: Payment?
-        struct Payment: Decodable { let orderId: String?; let status: String? }
-        private enum CodingKeys: String, CodingKey { case eventId, eventType, data }
+        let createdAt: String?
+        struct Payment: Decodable {
+            let orderId: String?
+            let status: String?
+            let totalAmount: Int?
+            let balanceAmount: Int?
+        }
+        private enum CodingKeys: String, CodingKey { case eventId, eventType, data, createdAt }
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
             eventId = try container.decode(String.self, forKey: .eventId)
             eventType = try container.decode(String.self, forKey: .eventType)
             // Unknown event payloads need not have the payment data shape.
@@ -237,29 +252,58 @@ struct BillingController: RouteCollection {
                 VALUES (\(bind: UUID()), \(bind: event.eventId), \(bind: Date()))
                 ON CONFLICT (event_id) DO NOTHING RETURNING id
                 """).all()
-            guard !inserted.isEmpty else { return }
-            guard ["PAYMENT_STATUS_CHANGED", "BILLING_PAYMENT_STATUS_CHANGED"].contains(event.eventType),
+            guard !inserted.isEmpty,
+                  ["PAYMENT_STATUS_CHANGED", "BILLING_PAYMENT_STATUS_CHANGED"].contains(event.eventType),
                   let order = event.data?.orderId,
                   let attempt = try await BillingPaymentAttempt.query(on: db).filter(\.$orderID == order).first() else { return }
             let org = attempt.$organization.id
             try await Self.lock(org, on: db)
-            guard let subscription = try await Self.subscription(org, on: db), subscription.status != .canceled else { return }
-            // Delayed events from old periods must not overwrite a newer subscription.
-            guard subscription.currentPeriodStart <= attempt.periodStart else { return }
+            // Reload under the organization lock: another event may have committed while waiting.
+            guard let attempt = try await BillingPaymentAttempt.query(on: db).filter(\.$orderID == order).first(),
+                  let subscription = try await Self.subscription(org, on: db),
+                  subscription.environment == req.application.tossClient?.environment,
+                  subscription.currentPeriodStart <= attempt.periodStart,
+                  event.data?.totalAmount == 9900,
+                  let created = event.createdAt,
+                  let at = Self.eventDate(created),
+                  attempt.lastEventAt.map({ at > $0 }) ?? true else { return }
             switch event.data?.status {
             case "DONE":
+                guard subscription.status != .canceled, !["canceled", "partial_canceled"].contains(attempt.paymentStatus) else { return }
                 subscription.status = .active
                 subscription.tier = .pro
                 subscription.currentPeriodStart = attempt.periodStart
                 subscription.currentPeriodEnd = attempt.periodEnd
                 attempt.completed = true
-                try await attempt.update(on: db)
-            case "ABORTED", "EXPIRED": subscription.status = .pastDue
+                attempt.paymentStatus = "paid"
+                attempt.balanceWon = 9900
+            case "CANCELED", "PARTIAL_CANCELED":
+                guard attempt.completed, let balance = event.data?.balanceAmount,
+                      balance >= 0, balance < (attempt.balanceWon ?? 9900),
+                      (event.data?.status == "CANCELED" ? balance == 0 : balance > 0) else { return }
+                attempt.balanceWon = balance
+                attempt.paymentStatus = balance == 0 ? "canceled" : "partial_canceled"
+                subscription.status = .canceled
+                if balance == 0 { subscription.tier = .free }
+            case "ABORTED", "EXPIRED":
+                guard !attempt.completed, subscription.status != .canceled else { return }
+                subscription.status = .pastDue
+                attempt.paymentStatus = "failed"
             default: return
             }
+            attempt.lastEventAt = at
+            try await attempt.update(on: db)
             try await subscription.update(on: db)
         }
         return .ok
+    }
+
+    static func eventDate(_ value: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value) { return date }
+        // Toss timestamps without an offset are KST.
+        return formatter.date(from: value + "+09:00") ?? ISO8601DateFormatter().date(from: value + "+09:00")
     }
 
     static func validSignature(body: Data, time: String?, signatures: String, key: String) -> Bool {

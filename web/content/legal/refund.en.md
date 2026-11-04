@@ -12,6 +12,10 @@ You may request a full refund within seven days of payment if you have not used 
 
 Canceling a subscription does not delete your account. Cancel a paid subscription before requesting account deletion. Cancellation during a billing period stops the next payment. The paid period is not refunded and access continues until it ends.
 
+On cancellation we request deletion of the billing key used for automatic payments. If that request fails, the cancellation still stands and no further recurring payment is charged.
+
+When a full payment cancellation is confirmed, the paid subscription changes to the free plan. When a partial cancellation is confirmed, automatic renewal stops and access for the already paid period continues.
+
 Resubscribing within the same paid period does not incur an additional charge. You can use the remaining period; the next payment is due when that period ends.
 
 ## Automatic payment failure

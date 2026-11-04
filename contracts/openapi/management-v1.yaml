@@ -42,6 +42,147 @@ tags:
     description: CI·통합 스니펫 생성(세션 인증, 저장하지 않는 변환)
 
 paths:
+  /api/orgs/{id}/billing:
+    get:
+      tags: [organizations]
+      operationId: billingSubscription
+      summary: 구독 조회
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 성공. Cache-Control은 private, no-store.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingSnapshot"
+        "400": { description: 잘못된 JSON 또는 입력 }
+        "401": { description: 세션 인증 필요 }
+        "403": { description: CSRF 또는 고객 키 불일치 }
+        "404": { description: 조직 owner가 아님 }
+        "409": { description: 결제 기간 또는 환경 충돌 }
+        "502": { description: 결제 제공자 오류. 원문 대신 billing.error 메시지 키만 반환 }
+        "503": { description: 결제 비활성 또는 사용 불가 }
+
+  /api/orgs/{id}/billing/customer-key:
+    post:
+      tags: [organizations]
+      operationId: billingCustomerKey
+      summary: 결제 고객 키 발급
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: 성공. Cache-Control은 private, no-store.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customerKey]
+                properties:
+                  customerKey: { type: string, minLength: 22, maxLength: 50 }
+        "400": { description: 잘못된 JSON 또는 입력 }
+        "401": { description: 세션 인증 필요 }
+        "403": { description: CSRF 또는 고객 키 불일치 }
+        "404": { description: 조직 owner가 아님 }
+        "409": { description: 결제 기간 또는 환경 충돌 }
+        "502": { description: 결제 제공자 오류. 원문 대신 billing.error 메시지 키만 반환 }
+        "503": { description: 결제 비활성 또는 사용 불가 }
+
+  /api/orgs/{id}/billing/authorize:
+    post:
+      tags: [organizations]
+      operationId: billingAuthorize
+      summary: 자동 결제 승인
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authKey, customerKey]
+              properties:
+                authKey: { type: string, minLength: 1, maxLength: 4096 }
+                customerKey: { type: string }
+      responses:
+        "200":
+          description: 성공. Cache-Control은 private, no-store.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingSnapshot"
+        "400": { description: 잘못된 JSON 또는 입력 }
+        "401": { description: 세션 인증 필요 }
+        "403": { description: CSRF 또는 고객 키 불일치 }
+        "404": { description: 조직 owner가 아님 }
+        "409": { description: 결제 기간 또는 환경 충돌 }
+        "502": { description: 결제 제공자 오류. 원문 대신 billing.error 메시지 키만 반환 }
+        "503": { description: 결제 비활성 또는 사용 불가 }
+
+  /api/orgs/{id}/billing/cancel:
+    post:
+      tags: [organizations]
+      operationId: billingCancel
+      summary: 구독 해지
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: 성공. Cache-Control은 private, no-store.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingSnapshot"
+        "400": { description: 잘못된 JSON 또는 입력 }
+        "401": { description: 세션 인증 필요 }
+        "403": { description: CSRF 또는 고객 키 불일치 }
+        "404": { description: 조직 owner가 아님 }
+        "409": { description: 결제 기간 또는 환경 충돌 }
+        "502": { description: 결제 제공자 오류. 원문 대신 billing.error 메시지 키만 반환 }
+        "503": { description: 결제 비활성 또는 사용 불가 }
+
   /api/orgs/{id}/billing/payments:
     get:
       tags: [organizations]
@@ -3930,6 +4071,20 @@ components:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   schemas:
+    BillingSnapshot:
+      type: object
+      required: [tier, status, storageBytes, transferBytes, overageWon]
+      properties:
+        tier: { type: string, enum: [free, pro, enterprise] }
+        status: { type: string, enum: [active, past_due, canceled] }
+        currentPeriodStart: { type: [string, "null"], format: date-time }
+        currentPeriodEnd: { type: [string, "null"], format: date-time }
+        storageBytes: { type: integer, format: int64 }
+        transferBytes: { type: integer, format: int64 }
+        storageLimitBytes: { type: [integer, "null"], format: int64 }
+        transferLimitBytes: { type: [integer, "null"], format: int64 }
+        overageWon: { type: integer }
+
     BillingPayment:
       type: object
       additionalProperties: false
@@ -3938,7 +4093,7 @@ components:
         periodStart: { type: string, format: date-time }
         periodEnd: { type: string, format: date-time }
         amountWon: { type: integer, const: 9900 }
-        status: { type: string, enum: [paid, pending] }
+        status: { type: string, enum: [paid, pending, failed, canceled, partial_canceled] }
     OrganizationSSOSettings:
       type: object
       required: [protocol, enabled, enforced, issuer, client_id, discovery_url, allowed_domains, has_client_secret]

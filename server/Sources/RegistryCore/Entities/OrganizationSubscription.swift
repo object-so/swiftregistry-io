@@ -15,6 +15,9 @@ public final class OrganizationSubscription: Model, @unchecked Sendable {
     @Parent(key: "organization_id")
     public var organization: Organization
 
+    @Field(key: "environment")
+    public var environment: String
+
     @Field(key: "tier")
     public var tier: PlanTier
 
@@ -48,8 +51,9 @@ public final class OrganizationSubscription: Model, @unchecked Sendable {
     public init() {}
 
     public init(organizationID: UUID, tier: PlanTier, status: SubscriptionStatus = .active,
-                customerKey: String, billingKey: String? = nil, currentPeriodStart: Date, currentPeriodEnd: Date) {
+                customerKey: String, billingKey: String? = nil, environment: String = "test", currentPeriodStart: Date, currentPeriodEnd: Date) {
         self.$organization.id = organizationID
+        self.environment = environment
         self.tier = tier
         self.status = status
         self.customerKey = customerKey

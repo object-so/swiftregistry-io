@@ -54,6 +54,8 @@ public enum RegistryPersistence {
             AddMirrorAdminScope(),
             CreateOrganizationSSO(),
             CreateSSOIdentity(),
+            AddBillingState(),
+            EncryptBillingKeys(),
         ]
     }
 }

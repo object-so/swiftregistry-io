@@ -49,13 +49,18 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         let publicStatus = (request.method == .GET || request.method == .HEAD) && (
             path == [.constant("api"), .constant("status"), .constant("incidents")] ||
                 path == [.constant("api"), .constant("status"), .constant("incidents"), .parameter("id")])
+        let billingWebhook = path == [.constant("api"), .constant("billing"), .constant("toss"), .constant("webhook")]
         switch path.first {
         case .parameter("scope"), .constant("identifiers"), .constant("login"): break
-        case .constant("api") where recovery || publicStatus || dashboardAuthentication: break
+        case .constant("api") where recovery || publicStatus || dashboardAuthentication || billingWebhook: break
         default: return try await next.respond(to: request)
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
+        if billingWebhook {
+            try await enforce(request, key: "billing-webhook:\(ipKey)", limit: settings.anonymous)
+            return try await next.respond(to: request)
+        }
         if dashboardAuthentication {
             try await enforce(request, key: "dashboard-auth:\(ipKey)", limit: settings.anonymous)
             return try await next.respond(to: request)

@@ -8,6 +8,18 @@ import XCTVapor
 
 final class TossBillingDBTests: XCTestCase {
     actor FakeToss: TossClient {
+        nonisolated let environment = "test"
+        nonisolated let cipher = try! BillingKeyCipher(data: Data(repeating: 7, count: 32))
+        var deleted: [String] = []
+        var deleteFails = false
+        var onDelete: (@Sendable () async throws -> Void)?
+        func setOnDelete(_ callback: @escaping @Sendable () async throws -> Void) { onDelete = callback }
+        func setDeleteFails(_ value: Bool) { deleteFails = value }
+        func deleteBillingKey(_ billingKey: String) async throws {
+            deleted.append(billingKey)
+            try await onDelete?()
+            if deleteFails { throw TossError.unavailable }
+        }
         var issueFails = false
         var chargeFails = false
         var orders: [String] = []
@@ -169,6 +181,7 @@ final class TossBillingDBTests: XCTestCase {
                 attempt.periodStart = start.addingTimeInterval(Double(index) * 86_400)
                 attempt.periodEnd = attempt.periodStart.addingTimeInterval(86_400)
                 attempt.completed = index % 2 == 0
+                attempt.paymentStatus = attempt.completed ? "paid" : "pending"
                 try await attempt.create(on: app.db)
             }
             try await app.test(.GET, "api/orgs/\(org)/billing/payments", beforeRequest: Self.session, afterResponse: { res async throws in
@@ -229,7 +242,7 @@ final class TossBillingDBTests: XCTestCase {
             attempt.completed = false
             try await attempt.create(on: app.db)
             func send(status: String, signatureValid: Bool = true) async throws {
-                let body = try JSONSerialization.data(withJSONObject: ["eventId": "synthetic-event", "eventType": "PAYMENT_STATUS_CHANGED", "data": ["orderId": attempt.orderID, "status": status]])
+                let body = try JSONSerialization.data(withJSONObject: ["eventId": "synthetic-event", "eventType": "PAYMENT_STATUS_CHANGED", "createdAt": "2026-11-03T00:00:00Z", "data": ["orderId": attempt.orderID, "status": status, "totalAmount": 9900]])
                 try await app.test(.POST, "api/billing/toss/webhook", beforeRequest: { req in
                     req.headers.add(name: "tosspayments-webhook-transmission-time", value: "2026-11-03T00:00:00Z")
                     req.headers.add(name: "tosspayments-webhook-signature", value: signatureValid ? Self.signature(body) : "v1:invalid")
@@ -286,7 +299,7 @@ extension TossBillingDBTests {
     private func renewalSubscription(_ app: Application, org: UUID, end: Date,
                                      status: SubscriptionStatus = .active) async throws -> OrganizationSubscription {
         let row = OrganizationSubscription(organizationID: org, tier: .pro, status: status,
-            customerKey: BillingController.newCustomerKey(), billingKey: "synthetic-renewal-key",
+            customerKey: BillingController.newCustomerKey(), billingKey: try app.tossClient!.cipher.encrypt("synthetic-renewal-key"),
             currentPeriodStart: BillingController.calendar.date(byAdding: .month, value: -1, to: end)!, currentPeriodEnd: end)
         try await row.create(on: app.db)
         return row
@@ -429,7 +442,7 @@ extension TossBillingDBTests {
             }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
             let updated = try await BillingController.subscription(org, on: app.db)
             XCTAssertEqual(updated?.status, .active)
-            XCTAssertEqual(updated?.billingKey, "synthetic-billing-fixture")
+            XCTAssertEqual(try app.tossClient!.cipher.decrypt(XCTUnwrap(updated?.billingKey)), "synthetic-billing-fixture")
             XCTAssertEqual(updated?.currentPeriodStart, row.currentPeriodStart)
             XCTAssertEqual(updated?.currentPeriodEnd, end)
             let orders = await fake.orders
@@ -591,6 +604,121 @@ extension TossBillingDBTests {
             XCTAssertEqual(fresh.periodStart, at)
             XCTAssertEqual(fresh.periodEnd, BillingController.calendar.date(byAdding: .month, value: 1, to: at))
             XCTAssertTrue(fresh.completed)
+        }
+    }
+}
+
+extension TossBillingDBTests {
+    func testPlaintextMigrationEncryptsOnceAndMissingKeyFails() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            let row = try await self.renewalSubscription(app, org: org, end: end)
+            row.billingKey = "synthetic-legacy-key"
+            try await row.update(on: app.db)
+            let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+            do {
+                try await EncryptBillingKeys(keyPath: missing).prepare(on: app.db)
+                XCTFail("Plaintext migration must fail without a key")
+            } catch {}
+            let legacy = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(legacy?.billingKey, "synthetic-legacy-key")
+            try await EncryptBillingKeys(cipher: fake.cipher).prepare(on: app.db)
+            let first = try await BillingController.subscription(org, on: app.db)
+            let encrypted = try XCTUnwrap(first?.billingKey)
+            XCTAssertTrue(encrypted.hasPrefix("v1:"))
+            XCTAssertEqual(try fake.cipher.decrypt(encrypted), "synthetic-legacy-key")
+            try await EncryptBillingKeys(cipher: fake.cipher).prepare(on: app.db)
+            let second = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(second?.billingKey, encrypted)
+        }
+    }
+
+    func testEnvironmentMismatchAndCorruptCiphertextNeverCharge() async throws {
+        try await withDB { app, org, fake in
+            let at = Self.date("2027-01-31T12:00:00Z")
+            let row = try await self.renewalSubscription(app, org: org, end: at)
+            row.environment = "live"
+            try await row.update(on: app.db)
+            try await self.renew(app, fake: fake, at: at)
+            let excluded = try await BillingPaymentAttempt.query(on: app.db).count()
+            XCTAssertEqual(excluded, 0)
+            row.environment = "test"
+            row.billingKey = "v1:invalid:AAAA"
+            try await row.update(on: app.db)
+            try await self.renew(app, fake: fake, at: at.addingTimeInterval(60))
+            let orders = await fake.orders
+            XCTAssertTrue(orders.isEmpty)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "billing.renewal").all()
+            XCTAssertEqual(audits.map(\.outcome), [.failure])
+        }
+    }
+
+    func testCancelDeletesProviderKeyAfterCommitAndFailureKeepsCancellation() async throws {
+        try await withDB { app, org, fake in
+            let end = Date().addingTimeInterval(86_400)
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            await fake.setOnDelete {
+                let committed = try await BillingController.subscription(org, on: app.db)
+                XCTAssertEqual(committed?.status, .canceled)
+                XCTAssertNil(committed?.billingKey)
+            }
+            await fake.setDeleteFails(true)
+            try await app.test(.POST, "api/orgs/\(org)/billing/cancel", beforeRequest: Self.session,
+                afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            let row = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(row?.status, .canceled)
+            XCTAssertNil(row?.billingKey)
+            let deleted = await fake.deleted
+            XCTAssertEqual(deleted, ["synthetic-renewal-key"])
+            try await self.renew(app, fake: fake, at: end)
+            let orders = await fake.orders
+            XCTAssertTrue(orders.isEmpty)
+        }
+    }
+
+    func testWebhookPartialFullCancellationDuplicateReverseAndMismatches() async throws {
+        try await withDB { app, org, _ in
+            let start = Self.date("2026-11-01T00:00:00Z")
+            let row = try await self.renewalSubscription(app, org: org, end: Self.date("2026-12-01T00:00:00Z"))
+            let attempt = BillingPaymentAttempt()
+            attempt.$organization.id = org
+            attempt.orderID = BillingController.orderID(org: org, start: start)
+            attempt.periodStart = start
+            attempt.periodEnd = row.currentPeriodEnd
+            attempt.completed = true
+            attempt.paymentStatus = "paid"
+            attempt.balanceWon = 9900
+            try await attempt.create(on: app.db)
+            func send(_ id: String, _ status: String, _ time: String, amount: Int = 9900, balance: Int = 0, order: String? = nil) async throws {
+                let body = try JSONSerialization.data(withJSONObject: ["eventId": id, "eventType": "PAYMENT_STATUS_CHANGED", "createdAt": time,
+                    "data": ["orderId": order ?? attempt.orderID, "status": status, "totalAmount": amount, "balanceAmount": balance]])
+                try await app.test(.POST, "api/billing/toss/webhook", beforeRequest: { req in
+                    req.headers.add(name: "tosspayments-webhook-transmission-time", value: "2026-11-03T00:00:00Z")
+                    req.headers.add(name: "tosspayments-webhook-signature", value: Self.signature(body))
+                    req.body.writeBytes(body)
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            }
+            try await send("bad-amount", "CANCELED", "2026-11-03T01:00:00Z", amount: 1)
+            try await send("bad-order", "CANCELED", "2026-11-03T01:00:00Z", order: "unknown")
+            let unchanged = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(unchanged?.status, .active)
+            try await send("partial", "PARTIAL_CANCELED", "2026-11-03T02:00:00Z", balance: 5000)
+            try await send("partial", "CANCELED", "2026-11-03T04:00:00Z")
+            try await send("old", "CANCELED", "2026-11-03T01:00:00Z")
+            let partial = try await BillingPaymentAttempt.find(attempt.id, on: app.db)
+            XCTAssertEqual(partial?.paymentStatus, "partial_canceled")
+            XCTAssertEqual(partial?.balanceWon, 5000)
+            let canceled = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(canceled?.status, .canceled)
+            XCTAssertEqual(canceled?.tier, .pro)
+            try await send("full", "CANCELED", "2026-11-03T03:00:00Z")
+            try await send("late-done", "DONE", "2026-11-03T04:00:00Z", balance: 9900)
+            let full = try await BillingPaymentAttempt.find(attempt.id, on: app.db)
+            let free = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(full?.paymentStatus, "canceled")
+            XCTAssertEqual(full?.balanceWon, 0)
+            XCTAssertEqual(free?.status, .canceled)
+            XCTAssertEqual(free?.tier, .free)
         }
     }
 }
