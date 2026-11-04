@@ -1,8 +1,11 @@
+import Link from "next/link";
 import type { Dictionary } from "@/lib/i18n";
 import { Logo } from "./Logo";
 
-/// 글로벌 푸터 — 워드마크 + 카피라이트/태그라인.
-export function Footer({ dict }: { dict: Dictionary }) {
+const LEGAL_DOCS = ["terms", "privacy", "refund"] as const;
+
+/// 공개 푸터 — 법무 링크와 사업자 정보.
+export function Footer({ dict, locale }: { dict: Dictionary; locale: string }) {
   return (
     <footer className="border-t border-line">
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-10 text-sm text-ink-3 sm:flex-row sm:items-center sm:justify-between">
@@ -10,7 +13,16 @@ export function Footer({ dict }: { dict: Dictionary }) {
           <Logo />
           <p>{dict.footer.tagline}</p>
         </div>
-        <p>{dict.footer.copyright}</p>
+        <div className="space-y-3">
+          <nav className="flex flex-wrap gap-x-5 gap-y-2">
+            {LEGAL_DOCS.map(doc => <Link key={doc} href={`/${locale}/legal/${doc}`} className="underline">{dict.legal[doc]}</Link>)}
+          </nav>
+          <div aria-label={dict.footer.businessLabel} className="space-y-1 break-words">
+            <p>{dict.footer.merchant}</p><p>{dict.footer.registration}</p><p>{dict.footer.address}</p>
+            <a href="mailto:contact@object.so" className="underline">contact@object.so</a>
+          </div>
+          <p>{dict.footer.copyright}</p>
+        </div>
       </div>
     </footer>
   );

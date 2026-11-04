@@ -1,3 +1,4 @@
+import { proPrice } from "../lib/pricing";
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
@@ -33,7 +34,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.getByRole("button", { name: t.confirmCancel, exact: true }).click();
       await expect.poll(() => cancellations).toBe(1);
       await page.goto(`/${locale}/billing/checkout?org=${orgId}`);
-      await expect(page.getByText(t.monthlyPrice, { exact: true })).toBeVisible();
+      await expect(page.getByText(proPrice(t.monthlyPrice), { exact: true })).toBeVisible();
       await expect(page.getByText(t.overageNotice)).toBeVisible();
       await expect(page.getByText(t.merchant)).toBeVisible();
       await expect(page.getByRole("link", { name: t.refundPolicy })).toHaveAttribute("href", new RegExp(`/${locale}/legal/refund$`));

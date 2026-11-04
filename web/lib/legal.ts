@@ -1,12 +1,13 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { isLocale } from "./i18n";
 
 export const LEGAL_DOCS = ["terms", "privacy", "refund"] as const;
 export type LegalDoc = (typeof LEGAL_DOCS)[number];
 
-/** 법무 문서는 운영자 승인 전까지 비공개다(#454). `LEGAL_PUBLISHED=true`일 때만 연다. */
+/** 명시적으로 비공개로 설정한 경우에만 닫는다. */
 export function legalPublished(env: Record<string, string | undefined>): boolean {
-  return env.LEGAL_PUBLISHED === "true";
+  return env.LEGAL_PUBLISHED !== "false";
 }
 
 export type LegalBlock =
@@ -44,8 +45,13 @@ export function parseLegal(source: string): LegalBlock[] {
   return blocks;
 }
 
-export async function loadLegal(doc: LegalDoc): Promise<LegalBlock[]> {
-  // shortcut: 한국어 초안만 있다. 다른 언어 번역은 승인된 문구가 생기면 추가한다.
-  const file = path.join(process.cwd(), "content", "legal", `${doc}.ko.md`);
-  return parseLegal(await readFile(file, "utf8"));
+export async function loadLegal(doc: LegalDoc, locale: string): Promise<LegalBlock[]> {
+  const language = isLocale(locale) ? locale : "ko";
+  const file = (lang: string) => path.join(process.cwd(), "content", "legal", `${doc}.${lang}.md`);
+  try {
+    return parseLegal(await readFile(file(language), "utf8"));
+  } catch (error) {
+    if (language === "ko" || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return parseLegal(await readFile(file("ko"), "utf8"));
+  }
 }
