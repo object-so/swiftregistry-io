@@ -12,6 +12,10 @@
 | 인증서 확인 | 이 문서의 «인증서» |
 | 공인 주소가 바뀌었을 때 | 이 문서의 «공인 주소와 DNS» |
 
+가입이 닫힌 운영에서 심사 계정 생성: `swiftregistry admin create-owner --email reviewer@example.com --org-name "Toss Review" --org-slug toss-review --environment production`
+같은 계정·조직으로 재실행하면 변경하지 않으며, 기존 멤버십이 owner가 아니면 실패합니다.
+비밀번호는 이후 기존 `swiftregistry admin reset-password --email reviewer@example.com --environment production`으로 설정합니다.
+
 ## 배포
 
 검증된 이전 성공 배포가 있는 기존 설치의 정규 배포는 설치된 controller의 `deploy deploy <tag|origin/main>`으로 수행합니다.
