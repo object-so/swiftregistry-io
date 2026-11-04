@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { proPrice } from "@/lib/pricing";
 import { useEffect, useRef, useState } from "react";
 import { billingPost, isTestClientKey } from "@/lib/api/billing";
 import { publicHref } from "@/lib/urls";
@@ -51,7 +52,7 @@ export function BillingCheckout({ locale, orgId }: { locale: string; orgId: stri
     } catch { setFailed(true); setPending(false); }
   }
   return <div className="mt-6 max-w-xl space-y-5 rounded-xl border border-line bg-surface p-6">
-    <p className="text-xl font-bold">{t.monthlyPrice}</p>
+    <p className="text-xl font-bold">{proPrice(t.monthlyPrice)}</p>
     <p>{t.nextPayment}: {nextDate || "—"} (UTC)</p>
     <p>{t.overageNotice}</p>
     <Link className="block text-accent-ink underline" href={publicHref(`/${locale}/legal/refund`)}>{t.refundPolicy}</Link>

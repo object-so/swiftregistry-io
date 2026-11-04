@@ -19,7 +19,11 @@
   },
   "footer": {
     "tagline": "SwiftPM registry + enterprise supply-chain platform.",
-    "copyright": "© 2026 Swift Registry"
+    "copyright": "© 2026 Swift Registry",
+    "businessLabel": "Business information",
+    "merchant": "Business: Object (오브젝트) | Representative: Jaemyeong Jin (진재명)",
+    "registration": "Business registration: 113-59-00420 | Online sales registration: 2019-부산북구-0492",
+    "address": "86 Sangni-ro, Buk-gu, Busan, Republic of Korea"
   },
   "codeBlock": {
     "copy": "Copy",
@@ -85,46 +89,41 @@
   },
   "pricing": {
     "title": "Pricing",
-    "sub": "Start free during the public beta. Enterprise plans are on the way.",
+    "sub": "Choose Free, Pro or Enterprise. Contact us for access and deployment.",
     "plans": [
       {
-        "name": "Cloud",
+        "name": "Free",
         "price": "Free",
-        "period": "public beta",
-        "desc": "Managed registry on swiftregistry.io — start right away.",
+        "period": "",
+        "desc": "Free plan for managing public and private packages.",
         "features": [
           "Public & private packages",
           "Org, scope & token management",
           "Audit logs",
           "Community support"
         ],
-        "cta": "Get started"
+        "cta": "Contact sales"
       },
       {
-        "name": "Enterprise Cloud",
-        "price": "Coming soon",
+        "name": "Pro",
+        "price": "KRW {amount}/month (VAT included)",
         "period": "",
-        "desc": "Managed registry in an isolated, dedicated environment.",
+        "desc": "Pro plan with monthly recurring billing.",
         "features": [
-          "Everything in Cloud",
-          "SSO & fine-grained permissions",
-          "SLA & dedicated support",
-          "Compliance reporting"
+          "Public & private packages",
+          "Org, scope & token management",
+          "Audit logs",
+          "Community support"
         ],
-        "cta": "Contact us"
+        "cta": "Contact sales"
       },
       {
-        "name": "Enterprise Server",
-        "price": "Coming soon",
+        "name": "Enterprise",
+        "price": "Contact us",
         "period": "",
-        "desc": "Self-hosted registry on your own infrastructure.",
-        "features": [
-          "Air-gapped & private networks",
-          "JFrog Artifactory integration (roadmap)",
-          "Mirroring (roadmap)",
-          "Dedicated support"
-        ],
-        "cta": "Contact us"
+        "desc": "Contact us about dedicated cloud or self-hosted Enterprise deployments.",
+        "features": [],
+        "cta": "Contact sales"
       }
     ]
   },
@@ -625,7 +624,10 @@
     "historyPeriod": "Period",
     "historyAmount": "Amount",
     "historyStatus": "Status",
-    "paymentStatuses": {"paid": "Paid", "pending": "Pending"},
+    "paymentStatuses": {
+      "paid": "Paid",
+      "pending": "Pending"
+    },
     "ownerOnly": "Only organization owners can manage billing.",
     "disabled": "Billing is currently disabled.",
     "upgradePro": "Upgrade to Pro",
@@ -641,7 +643,7 @@
     "keepPlan": "Keep subscription",
     "failed": "Payment could not be completed. Please retry from checkout.",
     "nextPayment": "Next payment date",
-    "monthlyPrice": "Pro ₩9,900 per month",
+    "monthlyPrice": "Pro KRW {amount}/month (VAT included)",
     "overageNotice": "₩100 per excess GB (download link issuance basis, rounded up). Includes 10 GB storage and 100 GB transfer.",
     "refundPolicy": "Withdrawal and refund policy",
     "merchant": "Object (오브젝트) · Business registration 113-59-00420 · contact@object.so",
@@ -649,7 +651,11 @@
     "startCheckout": "Register card and pay",
     "processing": "Confirming payment.",
     "authorized": "Your Pro payment is complete.",
-    "statuses": {"active": "Active", "past_due": "Past due", "canceled": "Canceled"},
+    "statuses": {
+      "active": "Active",
+      "past_due": "Past due",
+      "canceled": "Canceled"
+    },
     "title": "Billing",
     "sub": "Your current plan and usage.",
     "plan": "Plan",
@@ -1277,13 +1283,28 @@
     "revokeHelp": "Certificates with the same public key are permanently revoked. The reason appears in the public CRL.",
     "revokeReason": "Revocation reason",
     "cancel": "Cancel",
-    "lifecycle": {"title": "Yank or restore a release", "help": "Yanking blocks registry downloads and preserves artifact bytes and release identity.", "scope": "Release scope", "name": "Release package", "version": "Release version", "load": "Load release", "yank": "Yank release", "restore": "Restore release", "yanked": "Yanked", "available": "Available"},
+    "lifecycle": {
+      "title": "Yank or restore a release",
+      "help": "Yanking blocks registry downloads and preserves artifact bytes and release identity.",
+      "scope": "Release scope",
+      "name": "Release package",
+      "version": "Release version",
+      "load": "Load release",
+      "yank": "Yank release",
+      "restore": "Restore release",
+      "yanked": "Yanked",
+      "available": "Available"
+    },
     "requests": "Signer registration requests",
     "request": "Register for approval",
     "requestHelp": "Requested signers cannot sign until approved. Direct registration remains available.",
     "approveRequest": "Approve",
     "rejectRequest": "Reject",
-    "requestStates": {"pending": "Pending", "approved": "Approved", "rejected": "Rejected"},
+    "requestStates": {
+      "pending": "Pending",
+      "approved": "Approved",
+      "rejected": "Rejected"
+    },
     "title": "Signing",
     "sub": "Manage package signing policies.",
     "certificates": "Signing certificates",
@@ -1625,5 +1646,10 @@
     "saving": "Saving…",
     "save": "Save",
     "ownerOnly": "Only an organization owner can manage SSO."
+  },
+  "legal": {
+    "terms": "Terms of Service",
+    "privacy": "Privacy Policy",
+    "refund": "Refund Policy"
   }
 }

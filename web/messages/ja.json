@@ -19,7 +19,11 @@
   },
   "footer": {
     "tagline": "SwiftPM レジストリ + エンタープライズ供給網基盤。",
-    "copyright": "© 2026 Swift Registry"
+    "copyright": "© 2026 Swift Registry",
+    "businessLabel": "事業者情報",
+    "merchant": "商号: オブジェクト（오브젝트） | 代表: ジン・ジェミョン（진재명）",
+    "registration": "事業者登録番号: 113-59-00420 | 通信販売業届出: 2019-부산북구-0492",
+    "address": "大韓民国 釜山広域市 北区 サンニ路86（부산광역시 북구 상리로 86）"
   },
   "codeBlock": {
     "copy": "コピー",
@@ -85,45 +89,40 @@
   },
   "pricing": {
     "title": "料金",
-    "sub": "公開ベータ期間中は無料で始められます。エンタープライズプランは準備中です。",
+    "sub": "Free・Pro・Enterpriseをご用意しています。ご利用開始や導入はお問い合わせください。",
     "plans": [
       {
-        "name": "Cloud",
+        "name": "Free",
         "price": "無料",
-        "period": "公開ベータ",
-        "desc": "swiftregistry.io ですぐ始められるマネージドレジストリ。",
+        "period": "",
+        "desc": "公開・非公開パッケージを管理する無料プラン。",
         "features": [
           "公開・非公開パッケージ",
           "組織・スコープ・トークン管理",
           "監査ログ",
           "コミュニティサポート"
         ],
-        "cta": "始める"
+        "cta": "お問い合わせ"
       },
       {
-        "name": "Enterprise Cloud",
-        "price": "近日公開",
+        "name": "Pro",
+        "price": "月額 KRW {amount}（VAT込み）",
         "period": "",
-        "desc": "分離された専用環境のマネージドレジストリ。",
+        "desc": "毎月の自動決済で利用するProプラン。",
         "features": [
-          "Cloud の全機能",
-          "SSO・細かな権限",
-          "SLA・専用サポート",
-          "コンプライアンスレポート"
+          "公開・非公開パッケージ",
+          "組織・スコープ・トークン管理",
+          "監査ログ",
+          "コミュニティサポート"
         ],
         "cta": "お問い合わせ"
       },
       {
-        "name": "Enterprise Server",
-        "price": "近日公開",
+        "name": "Enterprise",
+        "price": "お問い合わせ",
         "period": "",
-        "desc": "自社インフラに設置するセルフホスト版。",
-        "features": [
-          "エアギャップ・私設ネットワーク",
-          "JFrog Artifactory 連携（ロードマップ）",
-          "ミラーリング（ロードマップ）",
-          "専用サポート"
-        ],
+        "desc": "専用クラウドや自社設置について相談できるEnterpriseプラン。",
+        "features": [],
         "cta": "お問い合わせ"
       }
     ]
@@ -625,7 +624,10 @@
     "historyPeriod": "期間",
     "historyAmount": "金額",
     "historyStatus": "状態",
-    "paymentStatuses": {"paid": "支払い済み", "pending": "処理中"},
+    "paymentStatuses": {
+      "paid": "支払い済み",
+      "pending": "処理中"
+    },
     "ownerOnly": "請求は組織の所有者のみ管理できます。",
     "disabled": "現在、決済は無効です。",
     "upgradePro": "Proにアップグレード",
@@ -641,7 +643,7 @@
     "keepPlan": "契約を維持",
     "failed": "決済を完了できませんでした。決済画面から再試行してください。",
     "nextPayment": "次回決済日",
-    "monthlyPrice": "Pro 月額₩9,900",
+    "monthlyPrice": "Pro 月額 KRW {amount}（VAT込み）",
     "overageNotice": "超過転送GBあたり₩100（ダウンロードリンク発行基準、切り上げ）。ストレージ10GB、転送100GBを含みます。",
     "refundPolicy": "撤回・返金ポリシー",
     "merchant": "オブジェクト（오브젝트） · 事業者登録番号 113-59-00420 · contact@object.so",
@@ -649,7 +651,11 @@
     "startCheckout": "カード登録と決済",
     "processing": "決済を確認しています。",
     "authorized": "Proの決済が完了しました。",
-    "statuses": {"active": "有効", "past_due": "未払い", "canceled": "解約済み"},
+    "statuses": {
+      "active": "有効",
+      "past_due": "未払い",
+      "canceled": "解約済み"
+    },
     "title": "請求",
     "sub": "現在のプランと使用量です。",
     "plan": "プラン",
@@ -1277,13 +1283,28 @@
     "revokeHelp": "同じ公開鍵の証明書も永久に失効します。理由は公開CRLに表示されます。",
     "revokeReason": "失効理由",
     "cancel": "キャンセル",
-    "lifecycle": {"title": "リリースの撤回・復元", "help": "撤回はレジストリからのダウンロードを停止し、元のバイト列とリリースの識別情報を保持します。", "scope": "リリース scope", "name": "リリースパッケージ", "version": "リリースバージョン", "load": "リリースを取得", "yank": "リリースを撤回", "restore": "リリースを復元", "yanked": "撤回済み", "available": "利用可能"},
+    "lifecycle": {
+      "title": "リリースの撤回・復元",
+      "help": "撤回はレジストリからのダウンロードを停止し、元のバイト列とリリースの識別情報を保持します。",
+      "scope": "リリース scope",
+      "name": "リリースパッケージ",
+      "version": "リリースバージョン",
+      "load": "リリースを取得",
+      "yank": "リリースを撤回",
+      "restore": "リリースを復元",
+      "yanked": "撤回済み",
+      "available": "利用可能"
+    },
     "requests": "署名者登録リクエスト",
     "request": "承認を申請して登録",
     "requestHelp": "申請した署名者は承認されるまで使用できません。直接登録も引き続き利用できます。",
     "approveRequest": "承認",
     "rejectRequest": "却下",
-    "requestStates": {"pending": "承認待ち", "approved": "承認済み", "rejected": "却下済み"},
+    "requestStates": {
+      "pending": "承認待ち",
+      "approved": "承認済み",
+      "rejected": "却下済み"
+    },
     "title": "署名",
     "sub": "パッケージ署名ポリシーを管理します。",
     "certificates": "署名証明書",
@@ -1625,5 +1646,10 @@
     "saving": "保存中…",
     "save": "保存",
     "ownerOnly": "組織ownerのみSSO設定を管理できます。"
+  },
+  "legal": {
+    "terms": "利用規約",
+    "privacy": "プライバシーポリシー",
+    "refund": "返金ポリシー"
   }
 }

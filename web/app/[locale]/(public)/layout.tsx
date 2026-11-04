@@ -17,7 +17,7 @@ export default async function PublicLayout({
     <>
       <Header locale={locale} dict={dict} />
       <div className="flex-1">{children}</div>
-      <Footer dict={dict} />
+      <Footer dict={dict} locale={locale} />
     </>
   );
 }

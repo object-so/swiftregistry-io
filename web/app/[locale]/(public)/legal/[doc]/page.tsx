@@ -1,3 +1,4 @@
+import { getDictionary } from "@/lib/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { LEGAL_DOCS, type LegalDoc, legalPublished, loadLegal } from "@/lib/legal";
@@ -7,15 +8,15 @@ export const dynamic = "force-dynamic";
 
 const isDoc = (value: string): value is LegalDoc => (LEGAL_DOCS as readonly string[]).includes(value);
 
-export async function generateMetadata({ params }: { params: Promise<{ doc: string }> }): Promise<Metadata> {
-  const { doc } = await params;
-  return { title: `${doc} — Swift Registry`, robots: legalPublished(process.env) ? undefined : { index: false } };
+export async function generateMetadata({ params }: { params: Promise<{ locale: string; doc: string }> }): Promise<Metadata> {
+  const { doc, locale } = await params;
+  return { title: `${isDoc(doc) ? getDictionary(locale).legal[doc] : "Swift Registry"} — Swift Registry`, robots: legalPublished(process.env) ? undefined : { index: false } };
 }
 
 export default async function LegalPage({ params }: { params: Promise<{ locale: string; doc: string }> }) {
-  const { doc } = await params;
+  const { doc, locale } = await params;
   if (!isDoc(doc) || !legalPublished(process.env)) notFound();
-  const blocks = await loadLegal(doc);
+  const blocks = await loadLegal(doc, locale);
   return (
     <main className="mx-auto max-w-3xl px-6 py-20 text-ink sm:py-24">
       {blocks.map((block, i) => {

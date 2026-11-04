@@ -23,17 +23,11 @@ describe("PricingPage", () => {
         screen.getByRole("heading", { level: 2, name: plan.name }),
       ).toBeInTheDocument();
     }
-    // 첫 플랜(Cloud)만 지금 가입 가능 — CTA가 가입(signup)으로 연결된다(정직한 가용성).
-    expect(
-      screen
-        .getByRole("link", { name: t.pricing.plans[0].cta })
-        .getAttribute("href"),
-    ).toContain("signup");
-    // 나머지 플랜의 CTA는 영업 문의 페이지로 간다 — 비공개 저장소로 가는 링크는 없다.
+    expect(screen.getByText(/9,900/)).toBeInTheDocument();
     const links = screen.getAllByRole("link");
-    expect(links).toHaveLength(t.pricing.plans.length);
-    for (const link of links.slice(1)) {
-      expect(link.getAttribute("href")).toBe(`/${locale}/contact-sales`);
+    expect(links).toHaveLength(3);
+    for (const link of links) {
+      expect(link).toHaveAttribute("href", `/${locale}/contact-sales`);
     }
     for (const link of links) {
       expect(link.getAttribute("href")).not.toContain("github.com");
