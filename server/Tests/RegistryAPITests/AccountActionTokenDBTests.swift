@@ -92,6 +92,18 @@ final class AccountActionTokenDBTests: XCTestCase {
             XCTAssertNil(intruder, "rolled back transaction must not leave the new user")
             let membershipCount = try await Membership.query(on: app.db).count()
             XCTAssertEqual(membershipCount, 1)
+
+            let unverified = User(email: "unverified@example.com", name: "Unverified")
+            try await unverified.create(on: app.db)
+            do {
+                _ = try await AdminOwnerCreation.run(email: unverified.email,
+                    organizationName: "Fresh", organizationSlug: "fresh", on: app.db)
+                XCTFail("An unverified pre-existing account must not become a verified owner")
+            } catch AdminOwnerCreationError.unverifiedExistingUser {}
+            let freshOrg = try await Organization.query(on: app.db).filter(\.$slug == "fresh").first()
+            XCTAssertNil(freshOrg)
+            let unverifiedProof = try await AccountEmailVerification.query(on: app.db).filter(\.$user.$id == unverified.requireID()).first()
+            XCTAssertNil(unverifiedProof)
         }
     }
 

@@ -5,6 +5,7 @@ public enum AdminOwnerCreationError: Error, Equatable, Sendable {
     case invalidEmail
     case differentMembershipRole
     case organizationOwnedElsewhere
+    case unverifiedExistingUser
 }
 
 /// Administrator-only provisioning; no password or demo artifacts are created.
@@ -18,12 +19,19 @@ public enum AdminOwnerCreation {
         return try await database.transaction { tx in
             var changed = false
             let user: User
+            var createdUser = false
             if let existing = try await User.query(on: tx).filter(\.$email == email).first() {
                 user = existing
             } else {
                 user = User(email: email, name: organizationName)
                 try await user.create(on: tx)
+                createdUser = true
                 changed = true
+            }
+            // A pre-existing account must already prove its email; never mark someone else's signup as verified.
+            if !createdUser, try await AccountEmailVerification.query(on: tx).filter(\.$user.$id == user.requireID())
+                .filter(\.$email == email).first() == nil {
+                throw AdminOwnerCreationError.unverifiedExistingUser
             }
             let organization: Organization
             var createdOrganization = false
@@ -45,18 +53,8 @@ public enum AdminOwnerCreation {
                 try await Membership(userID: userID, organizationID: organizationID, role: .owner).create(on: tx)
                 changed = true
             }
-            // Proofs are unique per user and must match the user's current email.
-            let proof = try AccountEmailVerification(userID: userID, email: email, verifiedAt: Date())
-            if let existing = try await AccountEmailVerification.query(on: tx).filter(\.$user.$id == userID).first() {
-                if existing.email != email {
-                    existing.email = proof.email
-                    existing.verifiedAt = proof.verifiedAt
-                    try await existing.update(on: tx)
-                    changed = true
-                }
-            } else {
-                try await proof.create(on: tx)
-                changed = true
+            if createdUser {
+                try await AccountEmailVerification(userID: userID, email: email, verifiedAt: Date()).create(on: tx)
             }
             if changed {
                 try await AuditEvent(organizationID: organizationID, organizationLabel: organization.slug,
