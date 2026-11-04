@@ -392,6 +392,9 @@ run_compose() {
 		SECRET_FILE_S3_ACCESS_KEY_ID="${SECRET_FILE_S3_ACCESS_KEY_ID:-}" \
 		SECRET_FILE_S3_SECRET_ACCESS_KEY="${SECRET_FILE_S3_SECRET_ACCESS_KEY:-}" \
 		SECRET_FILE_TOKEN_HASH_PEPPER="${SECRET_FILE_TOKEN_HASH_PEPPER:-}" \
+		SECRET_FILE_TOSS_SECRET_KEY="${SECRET_FILE_TOSS_SECRET_KEY:-}" \
+		SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY="${SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY:-}" \
+		SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY="${SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY:-}" \
 		SECRET_FILE_DATABASE_URL="${SECRET_FILE_DATABASE_URL:-}" \
 		RUNTIME_OVERRIDE="$_runtime_override" \
 		COMPOSE_FILE="$COMPOSE_FILE" \
@@ -418,7 +421,7 @@ write_deployed_paths() {
 	fi
 }
 
-# The checkpoint contains a commit and seven immutable secret paths, never secret values.
+# The checkpoint contains a commit and seven legacy or ten immutable secret paths.
 deploy_begin() {
 	_deploy_dirty="$(git -C "$REPO_ROOT" status --porcelain=v1 --untracked-files=all)" || die "작업 트리 상태를 조회할 수 없다"
 	[ -z "$_deploy_dirty" ] || die "작업 트리에 변경이 있어 배포하지 않는다"
@@ -431,14 +434,18 @@ deploy_begin() {
 	case "$_deploy_mode" in 600 | 400) ;; *) die "배포 기록은 0600 또는 0400이어야 한다" ;; esac
 	_deploy_owner="$(stat -c '%u' "$_deploy_record" 2>/dev/null || stat -f '%u' "$_deploy_record")" || die "배포 기록 소유자를 확인할 수 없다"
 	case "$_deploy_owner" in 0 | "$me_uid") ;; *) die "배포 기록 소유자가 올바르지 않다" ;; esac
-	[ "$(wc -l < "$_deploy_record" | tr -d ' ')" = 8 ] || die "이전 배포 기록 형식이 잘못됐다"
+	case "$(wc -l < "$_deploy_record" | tr -d ' ')" in
+		8) _deploy_names="postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url" ;;
+		11) _deploy_names="postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url toss_secret_key toss_webhook_security_key billing_key_encryption_key" ;;
+		*) die "이전 배포 기록 형식이 잘못됐다" ;;
+	esac
 	_deploy_previous="$(head -n 1 "$_deploy_record")"
 	case "$_deploy_previous" in *[!0-9a-f]* | '') die "이전 배포 커밋이 잘못됐다" ;; esac
 	[ "${#_deploy_previous}" = 40 ] || die "이전 배포 커밋 길이가 잘못됐다"
 	git -C "$REPO_ROOT" cat-file -e "$_deploy_previous^{commit}" || die "이전 배포 커밋을 확인할 수 없다"
 	_deploy_previous_paths="$(tail -n +2 "$_deploy_record")"
 	_deploy_i=2
-	for _deploy_name in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
+	for _deploy_name in $_deploy_names; do
 		_deploy_file="$(sed -n "${_deploy_i}p" "$_deploy_record")"
 		_deploy_suffix="${_deploy_file#"$SECRETS_DIR/$_deploy_name."}"
 		[ "$_deploy_file" != "$_deploy_suffix" ] && [ "${#_deploy_suffix}" = 16 ] || die "이전 시크릿 경로가 잘못됐다"
@@ -503,9 +510,12 @@ deploy_finish() {
 				&& [ "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$_deploy_previous" ]; then
 				if "$_deploy_stack_started"; then
 					_deploy_i=1
-					for _deploy_var in SECRET_FILE_POSTGRES_PASSWORD SECRET_FILE_MINIO_ROOT_USER SECRET_FILE_MINIO_ROOT_PASSWORD SECRET_FILE_S3_ACCESS_KEY_ID SECRET_FILE_S3_SECRET_ACCESS_KEY SECRET_FILE_TOKEN_HASH_PEPPER SECRET_FILE_DATABASE_URL; do
+					for _deploy_var in SECRET_FILE_POSTGRES_PASSWORD SECRET_FILE_MINIO_ROOT_USER SECRET_FILE_MINIO_ROOT_PASSWORD SECRET_FILE_S3_ACCESS_KEY_ID SECRET_FILE_S3_SECRET_ACCESS_KEY SECRET_FILE_TOKEN_HASH_PEPPER SECRET_FILE_DATABASE_URL SECRET_FILE_TOSS_SECRET_KEY SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY; do
 						printf -v "$_deploy_var" '%s' "$(printf '%s\n' "$_deploy_previous_paths" | sed -n "${_deploy_i}p")"
 						_deploy_i=$((_deploy_i + 1))
+					done
+					for _deploy_var in SECRET_FILE_TOSS_SECRET_KEY SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY; do
+						[ -n "${!_deploy_var}" ] || unset "$_deploy_var"
 					done
 					# The rollback must also replace mounts from the failed secret revision.
 					# shellcheck disable=SC2086
@@ -799,12 +809,25 @@ case "$cmd" in
 			mv -f "$_src" "$_dst" || die "시크릿 개정판을 공개할 수 없다: $1"
 			printf '%s' "$_dst"
 		}
+		for _billing_name in toss_secret_key toss_webhook_security_key billing_key_encryption_key; do
+			_billing_value="$(env_value "$(printf '%s' "$_billing_name" | tr '[:lower:]' '[:upper:]')")"
+			if [ -z "$_billing_value" ]; then
+				[ "$(env_value BILLING_ENABLED)" != true ] || die "결제 시크릿이 없다: $_billing_name"
+				_billing_value=disabled
+			fi
+			(umask 077; printf '%s' "$_billing_value" > "$SECRETS_DIR/.staging/$_billing_name") || exit 1
+			chmod 0444 "$SECRETS_DIR/.staging/$_billing_name" || exit 1
+		done
+		unset _billing_value
 		SECRET_FILE_POSTGRES_PASSWORD="$(secret_publish postgres_password)" || exit 1
 		SECRET_FILE_MINIO_ROOT_USER="$(secret_publish minio_root_user)" || exit 1
 		SECRET_FILE_MINIO_ROOT_PASSWORD="$(secret_publish minio_root_password)" || exit 1
 		SECRET_FILE_S3_ACCESS_KEY_ID="$(secret_publish s3_access_key_id)" || exit 1
 		SECRET_FILE_S3_SECRET_ACCESS_KEY="$(secret_publish s3_secret_access_key)" || exit 1
 		SECRET_FILE_TOKEN_HASH_PEPPER="$(secret_publish token_hash_pepper)" || exit 1
+		SECRET_FILE_TOSS_SECRET_KEY="$(secret_publish toss_secret_key)" || exit 1
+		SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY="$(secret_publish toss_webhook_security_key)" || exit 1
+		SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY="$(secret_publish billing_key_encryption_key)" || exit 1
 		SECRET_FILE_DATABASE_URL="$(secret_publish database_url)" || exit 1
 		rm -rf "$SECRETS_DIR/.staging"
 		# 🔴 **시크릿이 바뀐 배포는 전체 스택이어야 한다.** `up --no-deps api` 처럼 일부만 올리면 api 는
@@ -814,8 +837,8 @@ case "$cmd" in
 		# 둔다). 방금 파일을 새로 만들었는지로 판단하면, 거부당한 뒤 같은 명령을 다시 실행했을 때
 		# 개정판이 이미 있어서 통과해 버린다.
 		_now="$(printf '%s\n' "$SECRET_FILE_POSTGRES_PASSWORD" "$SECRET_FILE_MINIO_ROOT_USER" "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
-			"$SECRET_FILE_S3_ACCESS_KEY_ID" "$SECRET_FILE_S3_SECRET_ACCESS_KEY" "$SECRET_FILE_TOKEN_HASH_PEPPER" "$SECRET_FILE_DATABASE_URL")"
-		if [ "$cmd" = deploy ] && [ "$_deploy_commit" != "$_deploy_previous" ] && [ "$_now" != "$_deploy_previous_paths" ]; then
+			"$SECRET_FILE_S3_ACCESS_KEY_ID" "$SECRET_FILE_S3_SECRET_ACCESS_KEY" "$SECRET_FILE_TOKEN_HASH_PEPPER" "$SECRET_FILE_DATABASE_URL" "$SECRET_FILE_TOSS_SECRET_KEY" "$SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY" "$SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY")"
+		if [ "$cmd" = deploy ] && [ "$_deploy_commit" != "$_deploy_previous" ] && [ "$_now" != "$_deploy_previous_paths" ] && ! { [ "$(env_value BILLING_ENABLED)" != true ] && [ "$(printf '%s\n' "$_deploy_previous_paths" | wc -l | tr -d ' ')" = 7 ] && [ "$(printf '%s\n' "$_now" | head -n 7)" = "$_deploy_previous_paths" ]; }; then
 			die "코드 변경과 시크릿 회전을 한 배포에 섞지 않는다 — 기존 커밋에서 시크릿만 먼저 회전할 것"
 		fi
 		if [ -n "${rest# }" ] && [ "$(cat "$SECRETS_DIR/.deployed" 2>/dev/null || true)" != "$_now" ]; then
@@ -895,7 +918,7 @@ case "$cmd" in
 		# 🔴 **전체 스택을 올린 경우에만 지운다.** `up api` 처럼 서비스를 골랐거나 `--no-recreate` 같은
 		# 인자를 넘겼으면 다시 만들어지지 않은 컨테이너가 옛 개정판을 계속 보고 있을 수 있다 —
 		# 그 파일을 지우면 그 컨테이너는 다음 재시작에서 마운트할 원본을 잃는다.
-		# 🔴 **이 스크립트가 만든 이름만 지운다**(`<7개 이름>.<16자 지문>`). `SECRETS_DIR` 을 다른 파일이
+		# 🔴 **이 스크립트가 만든 이름만 지운다**(`<10개 이름>.<16자 지문>`). `SECRETS_DIR` 을 다른 파일이
 		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
 		if [ "$cmd" = deploy ]; then
 			deploy_lock_held
@@ -924,13 +947,13 @@ case "$cmd" in
 			if [ "$_unreconciled" -eq 1 ]; then
 				log "옛 시크릿 개정판은 지우지 않았다(미해결 rollback baseline 원장이 남아 있다)"
 			else
-				for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url; do
+				for _n in postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url toss_secret_key toss_webhook_security_key billing_key_encryption_key; do
 					for _f in "$SECRETS_DIR/$_n".[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; do
 						[ -f "$_f" ] || continue
 						case "$_f" in
 							"$SECRET_FILE_POSTGRES_PASSWORD" | "$SECRET_FILE_MINIO_ROOT_USER" | "$SECRET_FILE_MINIO_ROOT_PASSWORD" \
 								| "$SECRET_FILE_S3_ACCESS_KEY_ID" | "$SECRET_FILE_S3_SECRET_ACCESS_KEY" | "$SECRET_FILE_TOKEN_HASH_PEPPER" \
-								| "$SECRET_FILE_DATABASE_URL") ;;
+								| "$SECRET_FILE_DATABASE_URL" | "$SECRET_FILE_TOSS_SECRET_KEY" | "$SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY" | "$SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY" ) ;;
 							*) rm -f "$_f" ;;
 						esac
 					done
