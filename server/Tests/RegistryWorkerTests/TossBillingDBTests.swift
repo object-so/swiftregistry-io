@@ -150,6 +150,67 @@ final class TossBillingDBTests: XCTestCase {
             })
         }
     }
+    func testPaymentsOwnerGetsNewest24RowsWithoutKeysOrOrderIDs() async throws {
+        try await withDB { app, org, _ in
+            _ = try await self.customer(app, org: org)
+            let subscriptionValue = try await OrganizationSubscription.query(on: app.db)
+                .filter(\.$organization.$id == org).first()
+            let subscription = try XCTUnwrap(subscriptionValue)
+            subscription.billingKey = "synthetic-billing-fixture"
+            try await subscription.update(on: app.db)
+            let other = try Organization(name: "Other payments", slug: "other-payments")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            let start = Date(timeIntervalSince1970: 1_700_000_000)
+            for index in 0..<26 {
+                let attempt = BillingPaymentAttempt()
+                attempt.$organization.id = index == 25 ? otherID : org
+                attempt.orderID = "synthetic-private-order-\(index)"
+                attempt.periodStart = start.addingTimeInterval(Double(index) * 86_400)
+                attempt.periodEnd = attempt.periodStart.addingTimeInterval(86_400)
+                attempt.completed = index % 2 == 0
+                try await attempt.create(on: app.db)
+            }
+            try await app.test(.GET, "api/orgs/\(org)/billing/payments", beforeRequest: Self.session, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
+                let rows = try res.content.decode([BillingController.PaymentHistoryEntry].self)
+                XCTAssertEqual(rows.count, 24)
+                for (index, row) in rows.enumerated() {
+                    let expected = 24 - index
+                    XCTAssertEqual(row.periodStart, start.addingTimeInterval(Double(expected) * 86_400))
+                    XCTAssertEqual(row.periodEnd, row.periodStart.addingTimeInterval(86_400))
+                    XCTAssertEqual(row.amountWon, 9900)
+                    XCTAssertEqual(row.status, expected % 2 == 0 ? "paid" : "pending")
+                }
+                let text = res.body.string
+                for secret in ["billingKey", "billing_key", "customerKey", "orderId", "orderID", "order_id", "synthetic-private-order", "synthetic-billing-fixture", subscription.customerKey] {
+                    XCTAssertFalse(text.contains(secret))
+                }
+            })
+        }
+    }
+
+    func testPaymentsMemberGets404() async throws {
+        try await withDB { app, org, _ in
+            let membershipValue = try await Membership.query(on: app.db)
+                .filter(\.$organization.$id == org).filter(\.$role == .owner).first()
+            let membership = try XCTUnwrap(membershipValue)
+            membership.role = .member
+            try await membership.update(on: app.db)
+            try await app.test(.GET, "api/orgs/\(org)/billing/payments", beforeRequest: Self.session,
+                               afterResponse: { res async in XCTAssertEqual(res.status, .notFound) })
+        }
+    }
+
+    func testPaymentsDisabledGets503() async throws {
+        try await withDB { app, org, _ in
+            app.tossClient = nil
+            try await app.test(.GET, "api/orgs/\(org)/billing/payments", beforeRequest: Self.session,
+                               afterResponse: { res async in XCTAssertEqual(res.status, .serviceUnavailable) })
+        }
+    }
+
     static func signature(_ data: Data) -> String {
         var message = data
         message.append(contentsOf: ":2026-11-03T00:00:00Z".utf8)

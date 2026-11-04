@@ -240,10 +240,16 @@ const server = createServer(async (req, res) => {
     res.writeHead(204); res.end(); return;
   }
 
-  const billingMatch = url.match(/^\/api\/orgs\/00000000-0000-0000-0000-0000000000a1\/billing(?:\/(customer-key|authorize|cancel))?$/);
+  const billingMatch = url.match(/^\/api\/orgs\/00000000-0000-0000-0000-0000000000a1\/billing(?:\/(customer-key|authorize|cancel|payments))?$/);
   if (billingMatch) {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
     const action = billingMatch[1];
+    if (method === "GET" && action === "payments") {
+      sendJson(res, 200, [
+        { periodStart: "2026-11-01T00:00:00Z", periodEnd: "2026-12-01T00:00:00Z", amountWon: 9900, status: "pending" },
+        { periodStart: "2026-10-01T00:00:00Z", periodEnd: "2026-11-01T00:00:00Z", amountWon: 9900, status: "paid" },
+      ]); return;
+    }
     if (method === "POST" && action === "customer-key") {
       sendJson(res, 200, { customerKey: "synthetic-customer-key-00000000001" }); return;
     }

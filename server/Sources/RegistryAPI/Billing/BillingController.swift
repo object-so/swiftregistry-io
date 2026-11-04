@@ -34,6 +34,7 @@ struct BillingController: RouteCollection {
         billing.post("customer-key", use: customerKey)
         billing.post("authorize", use: authorize)
         billing.get(use: snapshot)
+        billing.get("payments", use: payments)
         billing.post("cancel", use: cancel)
         routes.grouped(BillingPrivacyGuard()).on(.POST, "api", "billing", "toss", "webhook", body: .collect(maxSize: "64kb"), use: webhook)
     }
@@ -170,6 +171,25 @@ struct BillingController: RouteCollection {
             storageBytes: usage?.storageBytes ?? 0, transferBytes: usage?.transferBytes ?? 0,
             storageLimitBytes: limits.storageBytes, transferLimitBytes: limits.transferBytes,
             overageWon: PlanTier.overageWon(transferBytes: usage?.transferBytes ?? 0, limits: limits)))
+    }
+
+    struct PaymentHistoryEntry: Content {
+        let periodStart: Date
+        let periodEnd: Date
+        let amountWon: Int
+        let status: String
+    }
+
+    func payments(_ req: Request) async throws -> Response {
+        let db = try Self.database(req)
+        let org = try await Self.owner(req, on: db)
+        let attempts = try await BillingPaymentAttempt.query(on: db)
+            .filter(\.$organization.$id == org).sort(\.$periodStart, .descending)
+            .sort(\.$id, .descending).limit(24).all()
+        return try Self.response(attempts.map {
+            PaymentHistoryEntry(periodStart: $0.periodStart, periodEnd: $0.periodEnd,
+                                amountWon: 9900, status: $0.completed ? "paid" : "pending")
+        })
     }
 
     func cancel(_ req: Request) async throws -> Response {

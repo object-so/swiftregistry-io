@@ -619,6 +619,13 @@
     "orgLabel": "組織"
   },
   "billing": {
+    "history": "支払い履歴",
+    "historyEmpty": "支払い履歴はまだありません。",
+    "historyError": "支払い履歴を読み込めませんでした。",
+    "historyPeriod": "期間",
+    "historyAmount": "金額",
+    "historyStatus": "状態",
+    "paymentStatuses": {"paid": "支払い済み", "pending": "処理中"},
     "ownerOnly": "請求は組織の所有者のみ管理できます。",
     "disabled": "現在、決済は無効です。",
     "upgradePro": "Proにアップグレード",

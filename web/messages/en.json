@@ -619,6 +619,13 @@
     "orgLabel": "Organization"
   },
   "billing": {
+    "history": "Payment history",
+    "historyEmpty": "No payments yet.",
+    "historyError": "Could not load payment history.",
+    "historyPeriod": "Period",
+    "historyAmount": "Amount",
+    "historyStatus": "Status",
+    "paymentStatuses": {"paid": "Paid", "pending": "Pending"},
     "ownerOnly": "Only organization owners can manage billing.",
     "disabled": "Billing is currently disabled.",
     "upgradePro": "Upgrade to Pro",

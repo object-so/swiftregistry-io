@@ -15,6 +15,8 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await expect(page.getByText("101%", { exact: true })).toBeVisible();
       await expect(page.getByText(t.linkBasis)).toBeVisible();
       await expect(page.getByText(`${t.overage}: ₩100`, { exact: true })).toBeVisible();
+      await expect(page.getByRole("table", { name: t.history })).toBeVisible();
+      await expect(page.getByRole("cell", { name: t.paymentStatuses.paid, exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("billing.png"), fullPage: true });
       let cancellations = 0;
       await page.route(`**/api/orgs/${orgId}/billing/cancel`, async route => {
