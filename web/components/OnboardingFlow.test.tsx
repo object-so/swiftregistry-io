@@ -26,7 +26,8 @@ describe("onboarding flow", () => {
     render(<OnboardingFlow locale="en" organizations={[]} />);
     expect(screen.getByRole("radio", { name: /^Import packages from GitHub/ })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
-    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "my-team");
+    await user.click(screen.getByLabelText(t.onboarding.scopeNameLabel));
+    await user.paste("my-team");
     expect(screen.getByText(t.onboarding.scopePending)).toBeVisible();
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
     expect(screen.getByLabelText(t.dash.create.slug)).toHaveValue("my-team");
@@ -38,7 +39,8 @@ describe("onboarding flow", () => {
     const user = userEvent.setup({ delay: null });
     render(<OnboardingFlow locale="en" organizations={[]} />);
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
-    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "team--invalid");
+    await user.click(screen.getByLabelText(t.onboarding.scopeNameLabel));
+    await user.paste("team--invalid");
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
     expect(screen.getByRole("alert")).toHaveTextContent(t.dash.create.errSlug);
     expect(mocks.post).not.toHaveBeenCalled();
@@ -78,9 +80,11 @@ describe("onboarding flow", () => {
     mocks.post.mockImplementation(() => ok({ id: "created-id", name: "New team", slug: "new-team" }));
     render(<OnboardingFlow locale="en" organizations={[]} />);
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
-    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "new-team");
+    await user.click(screen.getByLabelText(t.onboarding.scopeNameLabel));
+    await user.paste("new-team");
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
-    await user.type(screen.getByLabelText(t.dash.create.orgName), "New team");
+    await user.click(screen.getByLabelText(t.dash.create.orgName));
+    await user.paste("New team");
     await user.click(screen.getByRole("button", { name: t.dash.create.submit }));
     expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
     expect(mocks.post).toHaveBeenCalledExactlyOnceWith("/api/orgs", { body: { name: "New team", slug: "new-team", claimScope: true } });
@@ -93,9 +97,11 @@ describe("onboarding flow", () => {
     mocks.get.mockImplementation((path) => ok(path === "/api/orgs" ? [org] : path.endsWith("/scopes") ? [{ name: "fixture" }] : []));
     render(<OnboardingFlow locale="en" organizations={[]} />);
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
-    await user.type(screen.getByLabelText(t.onboarding.scopeNameLabel), "fixture");
+    await user.click(screen.getByLabelText(t.onboarding.scopeNameLabel));
+    await user.paste("fixture");
     await user.click(screen.getByRole("button", { name: t.onboarding.onbContinue }));
-    await user.type(screen.getByLabelText(t.dash.create.orgName), "Fixture team");
+    await user.click(screen.getByLabelText(t.dash.create.orgName));
+    await user.paste("Fixture team");
     await user.click(screen.getByRole("button", { name: t.dash.create.submit }));
     expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
     expect(mocks.post).toHaveBeenCalledTimes(1);
