@@ -28,6 +28,73 @@ final class AccountActionTokenDBTests: XCTestCase {
         }
     }
 
+    func testAdminOwnerCreationIsIdempotentAndRejectsDifferentRole() async throws {
+        try await withDB { app in
+            let created = try await AdminOwnerCreation.run(email: " REVIEWER@example.com ",
+                organizationName: "Review", organizationSlug: "review", on: app.db)
+            XCTAssertTrue(created)
+            let users = try await User.query(on: app.db).all()
+            let user = try XCTUnwrap(users.first)
+            XCTAssertEqual(users.count, 1)
+            XCTAssertEqual(user.email, "reviewer@example.com")
+            XCTAssertNil(user.passwordHash)
+            let organizations = try await Organization.query(on: app.db).all()
+            XCTAssertEqual(organizations.count, 1)
+            let organization = try XCTUnwrap(organizations.first)
+            XCTAssertEqual(organization.name, "Review")
+            let memberships = try await Membership.query(on: app.db).all()
+            XCTAssertEqual(memberships.count, 1)
+            let membership = try XCTUnwrap(memberships.first)
+            XCTAssertEqual(membership.role, .owner)
+            let proofs = try await AccountEmailVerification.query(on: app.db).all()
+            XCTAssertEqual(proofs.count, 1)
+            let proof = try XCTUnwrap(proofs.first)
+            XCTAssertEqual(proof.email, user.email)
+            let events = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(events.count, 1)
+            XCTAssertEqual(events.first?.action, "admin.owner.created")
+            let repeated = try await AdminOwnerCreation.run(email: user.email,
+                organizationName: "Ignored rename", organizationSlug: "review", on: app.db)
+            XCTAssertFalse(repeated)
+            let usersAfter = try await User.query(on: app.db).all()
+            let orgsAfter = try await Organization.query(on: app.db).all()
+            let membersAfter = try await Membership.query(on: app.db).all()
+            let proofsAfter = try await AccountEmailVerification.query(on: app.db).all()
+            let eventsAfter = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(usersAfter.map(\.id), users.map(\.id))
+            XCTAssertEqual(usersAfter.first?.updatedAt, user.updatedAt)
+            XCTAssertEqual(orgsAfter.map(\.id), organizations.map(\.id))
+            XCTAssertEqual(orgsAfter.first?.name, "Review")
+            XCTAssertEqual(orgsAfter.first?.updatedAt, organization.updatedAt)
+            XCTAssertEqual(membersAfter.map(\.id), memberships.map(\.id))
+            XCTAssertEqual(proofsAfter.map(\.id), proofs.map(\.id))
+            XCTAssertEqual(proofsAfter.first?.verifiedAt, proof.verifiedAt)
+            XCTAssertEqual(eventsAfter.map(\.id), events.map(\.id))
+
+            membership.role = .member
+            try await membership.update(on: app.db)
+            do {
+                _ = try await AdminOwnerCreation.run(email: user.email,
+                    organizationName: "Review", organizationSlug: "review", on: app.db)
+                XCTFail("Existing non-owner membership must fail")
+            } catch AdminOwnerCreationError.differentMembershipRole {}
+            let unchanged = try await Membership.find(try membership.requireID(), on: app.db)
+            XCTAssertEqual(unchanged?.role, .member)
+            let auditCount = try await AuditEvent.query(on: app.db).count()
+            XCTAssertEqual(auditCount, 1)
+
+            do {
+                _ = try await AdminOwnerCreation.run(email: "intruder@example.com",
+                    organizationName: "Review", organizationSlug: "review", on: app.db)
+                XCTFail("An existing organization must not gain a new owner")
+            } catch AdminOwnerCreationError.organizationOwnedElsewhere {}
+            let intruder = try await User.query(on: app.db).filter(\.$email == "intruder@example.com").first()
+            XCTAssertNil(intruder, "rolled back transaction must not leave the new user")
+            let membershipCount = try await Membership.query(on: app.db).count()
+            XCTAssertEqual(membershipCount, 1)
+        }
+    }
+
     private enum AccountAuditFailure: Error { case injected }
     private struct RejectAccountActionAudit: AsyncModelMiddleware {
         func create(model: AuditEvent, on database: any Database, next: any AnyAsyncModelResponder) async throws {

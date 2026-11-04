@@ -5,6 +5,19 @@ import RegistryCore
 /// CLI 골격 단계 테스트. 본격적인 명령 파싱/동작 테스트는 Phase 5 후속 이슈(#59~#63)에서 추가한다.
 /// 여기서는 `--version` 버전 소스와, `--help`가 Phase 5 개발자 하위 명령을 나열함을 검증한다(#55 골격).
 final class RegistryCLITests: XCTestCase {
+    func testAdminCreateOwnerParsing() throws {
+        let help = try runCLI(["admin", "create-owner", "--email", "reviewer@example.com",
+                               "--org-name", "Review", "--org-slug", "review",
+                               "--environment", "testing", "--help"])
+        XCTAssertEqual(help.code, 0, help.output)
+        for option in ["--email", "--org-name", "--org-slug", "--environment"] {
+            XCTAssertTrue(help.output.contains(option), help.output)
+        }
+        let missing = try runCLI(["admin", "create-owner", "--email", "reviewer@example.com"])
+        XCTAssertNotEqual(missing.code, 0)
+        XCTAssertTrue(missing.output.contains("--org-name"), missing.output)
+    }
+
     func testCLIVersionSource() {
         XCTAssertTrue(SwiftRegistry.version.hasPrefix("0."))
     }
