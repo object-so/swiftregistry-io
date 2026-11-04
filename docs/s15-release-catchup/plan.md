@@ -1,6 +1,6 @@
 # s15 Toss 심사 준비와 v0.17.0 배포: plan
 
-**다음 한 단계:** F0 사전 점검(시크릿 3종, 운영 checkpoint, 웹훅 프록시).
+**다음 한 단계:** F7 승급·배포(진행 상태는 .agent/s15/ledger.md).
 
 ## 순서와 의존성
 
@@ -30,13 +30,14 @@
 
 ## 대기 항목 (완료 조건 예외)
 
-| 항목 | 이슈 | 재개 조건 |
-|---|---|---|
-| live 키·계약 | #104 | Toss 심사 통과 |
-| 가입 재개 | #544 후속 | 사용자 결정 |
-| 고객 게이트웨이 2행 | #124 | 고객 또는 테스트 게이트웨이 |
-| Compose 실호스트 | #125 | DNS/TLS 호스트 |
-| SAML 실제 IdP, Linux kind | #125 | 외부 환경 |
+| 항목 | 이슈 | 선행 조건 | 담당 | 필요한 설정 | 재개 명령 | 성공 증거 |
+|---|---|---|---|---|---|---|
+| live 키·계약 | #104 | Toss 심사 통과, live 상점 계약 | 사용자 | live_sk·live_ck·웹훅 보안 키, `BILLING_ALLOW_LIVE=true` | 시크릿 회전 후 `deploy deploy <tag>`(웹 이미지 재빌드 포함) | live 결제 1건·해지, 웹훅 수신, 구독 environment=live |
+| 가입 재개 | #544 후속 | 사용자 결정 | 사용자 | `SIGNUP_ENABLED=true` | prod.env 수정 후 재배포 | 운영 가입→이메일 인증→로그인 |
+| 고객 게이트웨이 2행 | #124 | 자체 설치 고객 또는 승인된 테스트 gateway | 사용자 | gateway 주소·CA, `REGISTRY_NO_OUTBOUND` | security-checklist 40·41행 절차 | no-outbound 차단 로그, CONNECT TLS 성공·인증 실패·인증서 실패 3건 |
+| Compose 실호스트 | #125 | DNS·TLS가 있는 별도 호스트 | 사용자 | 호스트명, 인증서, `.env.prod` | infra/enterprise/install/README.md 절차 | 기동 후 healthz·readyz 200, 스모크 통과 |
+| SAML 실제 IdP | #125 | IdP 테넌트 | 사용자 | IdP 메타데이터, ACS URL | 조직 SSO 설정 화면에서 연결 | 실제 IdP 로그인 1회와 감사 로그 |
+| Linux kind | #125 | Linux 호스트(kind 실행 가능) | 에이전트 | kind, helm | `helm install`과 스모크 | 파드 Ready, healthz 200 |
 
 ## 진행 기록
 

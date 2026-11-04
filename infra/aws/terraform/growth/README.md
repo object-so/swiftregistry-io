@@ -1,4 +1,4 @@
-# Growth — 관리형 서비스로 확장하는 설계
+# Growth: 관리형 서비스로 확장하는 설계
 
 이 디렉터리는 #126의 아키텍처 문서와 Terraform 스켈레톤입니다. **배포 가능한 스택이 아닙니다.**
 `main.tf`는 일곱 서비스의 설계 목록만 표현합니다. AWS provider, resource, data source, module,
