@@ -3,7 +3,7 @@
 정본은 [AGENTS.md](./AGENTS.md)다. 먼저 해당 런북, 활성 `intent/` 명세·계획과 GitHub 트래킹 이슈 #1을 읽는다.
 모델·goal 선등록·자율 판단·검증·머지·러너·자원 회수는 정본을 따른다. 사용자에게는 한국어로 보고한다.
 Claude 전용 도구가 없으면 존재한다고 가정하지 않고 사용 가능한 동등 경로로 진행한다.
-현재 작업 순서는 `docs/s14-reconciliation/plan.md`의 s10~s14다(2026-11-04, AGENTS.md 2절). 대체가 확인된 미병합 브랜치만 SHA 기록 후 삭제할 수 있다.
+현재 작업 순서는 `docs/s15-release-catchup/plan.md`의 F0~F8이다(2026-11-04, AGENTS.md 2절). 대체가 확인된 미병합 브랜치만 SHA 기록 후 삭제할 수 있다.
 Claude Design 원본(`design/claude-design/`)은 커밋하지 않고 sha256만 원장에 남긴다(#223).
 결제·해지 동작을 바꾸면 `web/content/legal/refund.ko.md` 문구도 같은 작업에서 맞춘다.
 예약 job의 외부 호출은 `run`(한 트랜잭션)이 아니라 커밋 뒤 `afterRun`에서 별도 트랜잭션으로 한다.
