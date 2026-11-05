@@ -13,6 +13,7 @@
 - metadata의 모든 객체에서 중복 키를 거부하고, 서명된 아카이브에 첨부하는 metadata의 서명 누락을 차단합니다(#556).
 
 ### Added
+- 패키지 목록 응답에 등록 저장소와 최신 비-yank metadata 기반 canonical·alternate Link를 추가합니다(#561).
 - `Prefer: respond-async` 게시에 영속 큐·상태 조회·취소와 worker 재개·재시도·스테이징 정리를 추가합니다(#560).
 - 게시와 AuthGuard 보호 경로에 Basic password의 publish 토큰 인증을 추가합니다(#559).
 - 권한을 반영한 패키지 검색 `GET /search`와 쿼리 파서·pg_trgm 유사 검색·페이지네이션을 추가합니다(#558).
