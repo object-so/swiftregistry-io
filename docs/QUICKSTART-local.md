@@ -2,7 +2,7 @@
 
 이 문서는 클린 체크아웃에서 Swift Registry를 로컬로 띄우고, 패키지를 발행(publish)한 뒤
 소비 패키지에서 해소(resolve)하는 전 과정을 실제로 재현한 로그를 바탕으로 작성했습니다
-(2026-07-16 실증, macOS·Swift 6.3.3). 트러블슈팅 섹션에는 이 과정에서 실제로 부딪힌 마찰과
+(2026-07-16 실증, macOS·Swift 6.3.3. metadata·검색·availability는 2026-11-05 macOS·Swift 6.4.2로 재실증). 트러블슈팅 섹션에는 이 과정에서 실제로 부딪힌 마찰과
 그 근본 원인을 그대로 남겼습니다.
 
 **필요 도구**: `docker`, `curl`, `jq`(§2 CSRF 토큰·조직 ID 추출과 §5-1 dry-run 인증 토글에 사용 — macOS는 기본 미설치,
@@ -47,6 +47,10 @@ docker compose up -d api worker
 ```bash
 curl -s http://localhost:8080/readyz
 # {"status":"ready","checks":{"database":"ok","redis":"ok","s3":"ok"}}
+
+# SE-0536 capability 확인. search가 보이면 §5-4의 검색 API를 쓸 수 있습니다.
+curl -s http://localhost:8080/availability
+# {"capabilities":{"search":{}}}
 ```
 
 ## 2. 가입 → 로그인 → 조직 생성(스코프 클레임)
@@ -175,11 +179,20 @@ let package = Package(
 PKG
 echo 'public func greet() -> String { "Hello from Swift Registry!" }' > Sources/DemoPackage/DemoPackage.swift
 
+# 패키지 릴리스 metadata(Registry 명세 Appendix B). 검색과 릴리스 정보 응답에 쓰입니다.
+cat > package-metadata.json <<'JSON'
+{"author":{"name":"Demo Org"},
+ "description":"Networking greeter for the quickstart",
+ "licenseURL":"https://example.com/LICENSE",
+ "repositoryURLs":["https://github.com/demo-org/demo-package"]}
+JSON
+
 cp "$REGISTRIES_JSON" "$WORK/registries.json.bak"
 jq 'del(.authentication["localhost:8080"])' "$REGISTRIES_JSON" > "$WORK/registries.json.tmp" && mv "$WORK/registries.json.tmp" "$REGISTRIES_JSON"
 
 swift package-registry publish demo-org.demo-package 1.0.0 \
   --dry-run --url http://localhost:8080 --allow-insecure-http \
+  --metadata-path package-metadata.json \
   --scratch-directory "$WORK/publish-out"
 # demo-org.demo-package@1.0.0 was successfully prepared for publishing but was not
 # published due to dry run flag. Artifacts available at '$WORK/publish-out'.
@@ -193,10 +206,42 @@ cp "$WORK/registries.json.bak" "$REGISTRIES_JSON"
 curl -s -i -X PUT "http://localhost:8080/demo-org/demo-package/1.0.0" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Accept: application/vnd.swift.registry.v1+json" \
-  -F "source-archive=@${WORK}/publish-out/demo-org.demo-package-1.0.0.zip;type=application/zip"
+  -H "X-Swift-Registry-Visibility: public" \
+  -F "source-archive=@${WORK}/publish-out/demo-org.demo-package-1.0.0.zip;type=application/zip" \
+  -F "metadata=@${WORK}/demo-package/package-metadata.json;type=application/json"
 # HTTP/1.1 201 Created
 # location: http://localhost:8080/demo-org/demo-package/1.0.0
 ```
+
+새 조직은 Free 요금제라 비공개 패키지를 발행할 수 없습니다(`403 요금제 한도`). 그래서 이 문서는
+`X-Swift-Registry-Visibility: public`으로 공개 발행합니다. 헤더를 빼면 비공개로 발행을 시도합니다.
+
+`Authorization: Basic base64(<아무 이름>:<토큰>)`도 발행에 쓸 수 있습니다(비밀번호 칸에는 토큰만,
+계정 비밀번호는 거부). `Prefer: respond-async`를 붙이면 `202 Accepted`와 상태 URL(`Location`)을 받고,
+그 URL을 조회하면 처리 중 `202`, 완료 시 `301`(릴리스 URL)을 돌려줍니다.
+
+`metadata` 파트는 Appendix B 스키마를 검사합니다. 잘못된 URL이나 형식, 중복 키는 `422`,
+64 KiB 초과는 `413`입니다. 서명된 소스 아카이브에 metadata를 붙이려면 `metadata-signature`도 함께 보내야 합니다.
+
+**5-3. 릴리스 metadata 확인**:
+
+```bash
+curl -s -H "Accept: application/vnd.swift.registry.v1+json" \
+  http://localhost:8080/demo-org/demo-package/1.0.0 | jq -c '{id, metadata}'
+# {"id":"demo-org.demo-package","metadata":{"author":{"name":"Demo Org"},...}}
+```
+
+**5-4. 검색**(SE-0536 `GET /search`). Swift 6.4.2 정식 릴리스의 SwiftPM에는 아직
+`swift package-registry search`가 없어서 API를 직접 호출합니다. 자유어·`name:`·`description:`은
+오타를 허용하고, `scope:`·`author:`는 대소문자를 무시한 부분 일치, `pkg:`는 purl로 찾습니다.
+`OR`는 `AND`보다 먼저 묶입니다.
+
+```bash
+curl -s -G http://localhost:8080/search --data-urlencode 'q=netwrking scope:demo-org' | jq -c '{total, ids: [.results[].identity]}'
+# {"total":1,"ids":["demo-org.demo-package"]}
+```
+
+검색 결과는 읽기 권한을 따릅니다. 익명 요청은 공개 패키지만, 토큰을 보내면 그 조직의 비공개 패키지도 보입니다.
 
 ## 6. 소비 패키지에서 해소(resolve)
 
@@ -256,7 +301,7 @@ rm -rf "$WORK"
 | `swift package-registry set` → `invalid URL` | SwiftPM은 HTTPS가 기본, http는 명시적 허용 필요 | `--allow-insecure-http` 추가 |
 | `swift package-registry login` → `invalid URL` | 서버의 `POST /login`은 이미 열려 있음 — `login` 서브커맨드에 `--allow-insecure-http` 옵션 자체가 없어 http를 항상 거부(클라이언트 제약) | 자체 `swiftregistry login`(netrc+registries.json) 사용 |
 | `swift package-registry publish` → `invalid URL`(`--allow-insecure-http`를 줘도) | **결정적**(재현 100%): registries.json에 해당 호스트의 `authentication` 항목이 있으면 SwiftPM이 HTTP publish 자체를 거부(업스트림 보안 정책, [#7170](https://github.com/swiftlang/swift-package-manager/issues/7170)) — 자격증명 평문 유출 방지가 목적 | 로컬은 §5처럼 `curl PUT`으로 직접 발행. 프로덕션(HTTPS)은 이 제약이 없어 stock `publish`가 정상 동작 |
-| `publish` → `401 유효한 Bearer 토큰이 필요합니다` | `.env`에 `PUBLISH_TOKEN` 미설정(compose 기본 빈값=비활성) 또는 DB 토큰 미저장/불일치 | §3처럼 세션 기반 `POST /api/orgs/:id/tokens`로 실제 DB 토큰 발급 |
+| `publish` → `401 유효한 레지스트리 토큰이 필요합니다` | `.env`에 `PUBLISH_TOKEN` 미설정(compose 기본 빈값=비활성) 또는 DB 토큰 미저장/불일치 | §3처럼 세션 기반 `POST /api/orgs/:id/tokens`로 실제 DB 토큰 발급 |
 | `swift package resolve`가 발행된 비공개 패키지를 "not found"로 못 찾음 | macOS SwiftPM이 netrc보다 Keychain 우선 조회 — Keychain엔 토큰이 없어 무인증 요청 전송 | `--netrc` 플래그로 강제 |
 | releases 응답의 `url`이 `https://`로 나와 후속 요청이 실패 | `REGISTRY_BASE_URL` 미설정 시 `X-Forwarded-Proto`가 정확히 `http`가 아니면 https로 파생(리버스 프록시 없이 직접 접속하면 이 헤더 자체가 없음) | `docker-compose.yml`의 `api` 서비스에 `REGISTRY_BASE_URL: http://localhost:8080`을 전달(이 저장소는 이미 반영됨) |
 | 포트 충돌 회피로 `.env`의 `API_PORT`만 바꿨는데 여전히 `:8080`을 가리키는 URL이 응답에 나옴 | `.env.example`의 `REGISTRY_BASE_URL=http://localhost:8080`이 고정값이라 `API_PORT`를 따라가지 않음(다른 `*_URL` 값들도 동일 — §0 상단 주석 참고) | `.env`에서 `REGISTRY_BASE_URL`도 새 포트로 함께 수정 |
