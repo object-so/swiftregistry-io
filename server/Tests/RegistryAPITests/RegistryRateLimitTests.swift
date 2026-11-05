@@ -46,7 +46,7 @@ final class RegistryRateLimitTests: XCTestCase {
             app.publishAuthenticatorFactory = { _ in auth }
             try configureRegistryRateLimiting(app, settings: .init(anonymous: 1, authenticated: 3, windowSeconds: 60))
             app.grouped(ReadIdentityMiddleware()).get(":scope", "probe") { _ in HTTPStatus.ok }
-            app.grouped(AuthGuard()).on(.PUT, ":scope", "probe", ":version") { _ in HTTPStatus.ok }
+            app.grouped(AuthGuard(allowBasic: true)).on(.PUT, ":scope", "probe", ":version") { _ in HTTPStatus.ok }
             app.get("healthz") { _ in HTTPStatus.ok }
             try app.register(collection: LoginController())
             try await body(app, auth)
@@ -54,6 +54,23 @@ final class RegistryRateLimitTests: XCTestCase {
         } catch {
             try await app.asyncShutdown()
             throw error
+        }
+    }
+
+    func testManagementBasicDoesNotAuthenticateOrPopulateRateLimitIdentity() async throws {
+        try await withLimitedApp { app, auth in
+            app.grouped(AuthGuard()).get("api", "tokens") { _ in HTTPStatus.ok }
+            try await app.test(.GET, "api/tokens", headers: ["Authorization": "Basic dXNlcjpnb29k"]) { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer")
+            }
+            let basicCalls = await auth.calls
+            XCTAssertEqual(basicCalls, 0)
+            try await app.test(.GET, "api/tokens", headers: ["Authorization": "Bearer good"]) { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+            let bearerCalls = await auth.calls
+            XCTAssertEqual(bearerCalls, 1)
         }
     }
 

@@ -50,8 +50,14 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
             path == [.constant("api"), .constant("status"), .constant("incidents")] ||
                 path == [.constant("api"), .constant("status"), .constant("incidents"), .parameter("id")])
         let billingWebhook = path == [.constant("api"), .constant("billing"), .constant("toss"), .constant("webhook")]
+        let registryProtocol: Bool
         switch path.first {
-        case .parameter("scope"), .constant("identifiers"), .constant("login"), .constant("search"): break
+        case .parameter("scope"), .constant("identifiers"), .constant("login"), .constant("search"), .constant("publish-jobs"):
+            registryProtocol = true
+        default: registryProtocol = false
+        }
+        switch path.first {
+        case .parameter("scope"), .constant("identifiers"), .constant("login"), .constant("search"), .constant("publish-jobs"): break
         case .constant("api") where recovery || publicStatus || dashboardAuthentication || billingWebhook: break
         default: return try await next.respond(to: request)
         }
@@ -82,7 +88,8 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         }
         // 인증 전 IP 상한은 토큰을 바꿔가며 인증 DB를 공격하는 경우도 묶는다.
         try await enforce(request, key: "attempt:\(ipKey)", limit: max(settings.anonymous, settings.authenticated))
-        let token = ReadIdentityMiddleware.bearerToken(request.headers)
+        // 관리 경로에서는 브라우저가 자동 첨부한 Basic 자격증명을 신원으로 사용하지 않는다.
+        let token = registryProtocol ? ReadIdentityMiddleware.bearerToken(request.headers) : request.headers.bearerAuthorization?.token
         var identity: PublishIdentity?
         if let token, !token.isEmpty, let authenticator = request.publishAuthenticator {
             let result: Result<PublishIdentity, any Error>

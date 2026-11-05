@@ -72,7 +72,7 @@ enum PublishJobs {
         try await sql(db).raw("SELECT pg_advisory_xact_lock(hashtext('publish-queue'))").run()
     }
     static func boot(routes: any RoutesBuilder) throws {
-        let authenticated = routes.grouped(AuthGuard(require: .packagePublish))
+        let authenticated = routes.grouped(AuthGuard(require: .packagePublish, allowBasic: true))
         authenticated.get("publish-jobs", ":jobID", use: status)
         authenticated.delete("publish-jobs", ":jobID", use: cancel)
     }
