@@ -1,0 +1,63 @@
+import Fluent
+import RegistryCore
+import Vapor
+
+struct SearchController: RouteCollection {
+    func boot(routes: any RoutesBuilder) throws { routes.get("search", use: search) }
+
+    func search(_ req: Request) async throws -> Response {
+        try req.requireRegistryRepresentation(.json)
+        let query: SearchQuery?
+        let limit: Int
+        let offset: Int
+        do {
+            let rawQuery: String = req.query[String.self, at: "q"] ?? ""
+            query = try SearchQuery.parse(rawQuery)
+            let rawLimit = req.query[String.self, at: "limit"] ?? "20"
+            let rawOffset = req.query[String.self, at: "offset"] ?? "0"
+            guard let l = Int(rawLimit), (1...100).contains(l) else { throw SearchQueryError("limit must be an integer from 1 to 100") }
+            guard let o = Int(rawOffset), o >= 0 else { throw SearchQueryError("offset must be a nonnegative integer") }
+            limit = l; offset = o
+        } catch let error as SearchQueryError {
+            throw RegistryAbort(.badRequest(detail: error.description, instance: req.url.path))
+        }
+        let page: PackageSearchPage
+        do {
+            if let query {
+                let authorizedOrgIDs: Set<UUID> = req.readIdentity?.authorizedOrgIDs ?? []
+                let searcher: FluentPackageSearch = FluentPackageSearch(database: req.db)
+                page = try await searcher.search(query,
+                    authorizedOrgIDs: authorizedOrgIDs, limit: limit, offset: offset)
+            } else { page = PackageSearchPage(results: [], total: 0) }
+        } catch {
+            throw RegistryAbort(.serviceUnavailable(detail: "search temporarily unavailable", instance: req.url.path))
+        }
+        let base = try req.registryBaseURL()
+        let results: [SearchBody.Result] = page.results.map { row -> SearchBody.Result in
+            let identity: String = row.scope + "." + row.name
+            let url: String = RegistryURLBuilder.packageURL(base: base, scope: row.scope, name: row.name)
+            return SearchBody.Result(identity: identity, summary: row.summary,
+                latestVersion: row.latestVersion, author: row.author, licenseURL: row.licenseURL,
+                url: url)
+        }
+        let body: SearchBody = SearchBody(results: results, total: page.total, offset: offset, limit: limit)
+        let response: Response = try RegistryResponseFactory.json(body)
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicMutable)
+        return response
+    }
+}
+
+struct SearchBody: Content {
+    struct Result: Content {
+        let identity: String
+        let summary: String?
+        let latestVersion: String?
+        let author: String?
+        let licenseURL: String?
+        let url: String?
+    }
+    let results: [Result]
+    let total: Int
+    let offset: Int
+    let limit: Int
+}

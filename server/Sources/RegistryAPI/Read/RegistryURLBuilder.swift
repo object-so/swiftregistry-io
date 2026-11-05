@@ -10,6 +10,10 @@ enum RegistryURLBuilder {
         base.hasSuffix("/") ? String(base.dropLast()) : base
     }
 
+    static func packageURL(base: String, scope: String, name: String) -> String {
+        "\(trimmingTrailingSlash(base))/\(scope)/\(name)"
+    }
+
     /// `base + "/" + scope + "/" + name + "/" + version` 절대 릴리스 URL.
     /// scope/name은 canonical 소문자, version은 `precedenceDescription`(URL path segment와 일치).
     static func releaseURL(base: String, scope: String, name: String, version: String) -> String {

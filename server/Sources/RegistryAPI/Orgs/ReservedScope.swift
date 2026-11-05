@@ -26,6 +26,7 @@ enum ReservedScope {
         "identifiers",
         "login",
         "readyz",
+        "search",
     ]
 
     /// RFC 9457 `type` URI. **클라이언트가 문자열 매칭 없이 이 사유를 구별**할 수 있게 한다 —

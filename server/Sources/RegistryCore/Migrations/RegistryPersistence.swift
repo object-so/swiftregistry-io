@@ -57,6 +57,7 @@ public enum RegistryPersistence {
             AddBillingState(),
             EncryptBillingKeys(),
             AddReleaseMetadata(),
+            AddPackageSearch(),
         ]
     }
 }

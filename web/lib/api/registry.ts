@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * 레지스트리 가용성 및 지원 기능 (SE-0536)
-         * @description 익명 및 선택적 읽기 토큰 요청을 허용한다. Accept 누락, application/vnd.swift.registry.v1+json, application/json 모두 200이다. 현재 capabilities는 빈 객체이며 search 구현 후 해당 키를 광고한다.
+         * @description 익명 및 선택적 읽기 토큰 요청을 허용한다. Accept 누락, application/vnd.swift.registry.v1+json, application/json 모두 200이다. capabilities.search 빈 객체로 검색 지원을 광고한다.
          */
         get: {
             parameters: {
@@ -38,11 +38,17 @@ export interface paths {
                     content: {
                         /**
                          * @example {
-                         *       "capabilities": {}
+                         *       "capabilities": {
+                         *         "search": {}
+                         *       }
                          *     }
                          */
                         "application/json": {
-                            /** @example {} */
+                            /**
+                             * @example {
+                             *       "search": {}
+                             *     }
+                             */
                             capabilities: {
                                 [key: string]: Record<string, never>;
                             };
@@ -54,6 +60,83 @@ export interface paths {
                 415: components["responses"]["UnsupportedMediaType"];
                 429: components["responses"]["RateLimited"];
                 503: components["responses"]["RateLimitUnavailable"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 패키지 검색 (SE-0536)
+         * @description 읽기 권한으로 제한한 고유 패키지를 검색한다. 빈 q는 빈 결과다. 자유어·따옴표·scope/name/description/author/pkg qualifier와 NOT > OR > AND 우선순위를 지원한다. q는 UTF-8 256바이트, 토큰 32개, 명시·암묵 연산자 16개까지 허용한다. fuzzy는 자유어·name·description에만 적용한다. scope·author는 대소문자 무시 부분 일치, pkg는 swift/scope/name[@version] 결정적 매칭이다. 관련도 내림차순, identity 오름차순이다.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    q?: string;
+                    limit?: number;
+                    offset?: number;
+                };
+                header?: {
+                    /** @description 레지스트리 미디어 타입(예: `application/vnd.swift.registry.v1+json`). 미지원 버전 → 415, 형식 오류 → 400. */
+                    Accept?: components["parameters"]["AcceptRegistry"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 권한 있는 고유 패키지와 전체 고유 개수. */
+                200: {
+                    headers: {
+                        "Content-Version": components["headers"]["ContentVersion"];
+                        "Cache-Control": components["headers"]["CacheControl"];
+                        Vary: components["headers"]["VaryAuthorization"];
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                /** @example mona.linkedlist */
+                                identity: string;
+                                summary?: string;
+                                latestVersion?: string;
+                                author?: string;
+                                /** Format: uri */
+                                licenseURL?: string;
+                                /** Format: uri */
+                                url?: string;
+                            }[];
+                            total: number;
+                            offset: number;
+                            limit: number;
+                        };
+                    };
+                };
+                400: components["responses"]["Problem"];
+                406: components["responses"]["NotAcceptable"];
+                415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                /** @description 검색 시간 제한 초과 또는 검색 백엔드 일시 장애. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
             };
         };
         put?: never;
