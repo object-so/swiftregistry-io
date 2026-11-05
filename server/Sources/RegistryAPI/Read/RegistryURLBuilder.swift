@@ -71,11 +71,10 @@ struct LinkHeaderBuilder {
         members.append("<\(url)>; rel=\"\(rel)\"")
     }
 
-    /// 서버 저장값을 그대로 출력할 뿐 metadata URL을 신뢰 판정에 사용하지 않는다.
+    /// 게시자 metadata가 저장소 신원을 주장하지 못하도록 canonical은 서버 관리 RepositoryMapping에서만 출력한다.
     mutating func addRepositories(canonicalURL: String?, repositoryURLs: [String]) {
         let urls = repositoryURLs.filter(Self.isSafeRepositoryURL)
         let canonical = canonicalURL.flatMap { Self.isSafeRepositoryURL($0) ? $0 : nil }
-            ?? (canonicalURL == nil ? urls.first { $0.lowercased().hasPrefix("https://") } : nil)
         if let canonical { add(url: canonical, rel: "canonical") }
         var seen = Set<String>()
         if let canonical { seen.insert(canonical) }
