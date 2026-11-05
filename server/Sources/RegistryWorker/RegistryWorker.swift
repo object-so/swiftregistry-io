@@ -17,7 +17,7 @@ struct RegistryWorkerMain: AsyncParsableCommand {
         let app = try await Application.make(env)
         do {
             try configureArtifactGC(app, databaseURL: secretEnv("DATABASE_URL"))
-            let jobs: [any ScheduledJob] = [UsageRollupJob()] + (try observationJobs(app)) + (try billingJobs(app))
+            let jobs: [any ScheduledJob] = [UsageRollupJob()] + (try observationJobs(app)) + (try billingJobs(app)) + (try asyncPublishJobs(app))
             while !Task.isCancelled {
                 for job in jobs {
                     do { try await JobScheduler.run(job, on: app.db) }

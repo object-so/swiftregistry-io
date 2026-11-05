@@ -23,6 +23,34 @@ struct S3ArtifactStore: ArtifactStore {
     let logger: Logger
     var downloadEndpoint: String? = nil
 
+    /// Staging keys are random, single-owner objects. Delete versions explicitly: an unversioned DELETE
+    /// on a versioned bucket only adds a marker and would retain the upload bytes indefinitely.
+    /// Runtime IAM needs ListBucketVersions and DeleteObjectVersion for publish-staging/* only.
+    func deleteStaging(storageKey: String) async throws {
+        guard PublishStagingKey.isValid(storageKey) else {
+            throw ArtifactStoreError.storageUnavailable
+        }
+        do {
+            var keyMarker: String?, versionMarker: String?
+            repeat {
+                let page = try await s3.listObjectVersions(.init(bucket: bucket, keyMarker: keyMarker,
+                    prefix: storageKey, versionIdMarker: versionMarker))
+                for version in page.versions ?? [] where version.key == storageKey {
+                    guard let id = version.versionId, !id.isEmpty else { throw ArtifactStoreError.storageUnavailable }
+                    _ = try await s3.deleteObject(.init(bucket: bucket, key: storageKey, versionId: id))
+                }
+                for marker in page.deleteMarkers ?? [] where marker.key == storageKey {
+                    guard let id = marker.versionId, !id.isEmpty else { throw ArtifactStoreError.storageUnavailable }
+                    _ = try await s3.deleteObject(.init(bucket: bucket, key: storageKey, versionId: id))
+                }
+                guard page.isTruncated == true else { break }
+                guard let next = page.nextKeyMarker,
+                      next != keyMarker || page.nextVersionIdMarker != versionMarker else { throw ArtifactStoreError.storageUnavailable }
+                keyMarker = next; versionMarker = page.nextVersionIdMarker
+            } while true
+        } catch { throw ArtifactStoreError.storageUnavailable }
+    }
+
     func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
         guard expectedByteCount >= 0 else { throw ArtifactStoreError.storageUnavailable }
         let head: S3.HeadObjectOutput

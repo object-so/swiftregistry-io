@@ -38,12 +38,16 @@ public protocol ArtifactStore: Sendable {
 
     /// 스토리지 준비 상태 점검(`/readyz`). 자격증명·엔드포인트·리전이 잘못됐으면 throw 한다. 기본 구현은
     /// no-op(인메모리 스텁); 운영 S3 구현이 object-level 점검(headObject)을 한다.
+    /// Only temporary publish-job objects may be deleted through this API.
+    func deleteStaging(storageKey: String) async throws
+
     func checkReady() async throws
 
     func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL
 }
 
 public extension ArtifactStore {
+    func deleteStaging(storageKey: String) async throws { throw ArtifactStoreError.storageUnavailable }
     func checkReady() async throws {}
     func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
         throw ArtifactStoreError.storageUnavailable
@@ -126,4 +130,14 @@ public enum ArtifactStoreError: Error, Sendable, Equatable {
     /// 자격증명 유출·잘못된 수동 복원 등으로 선점된 경우다. 발행을 **실패시켜야** 한다 —
     /// 그대로 두면 201 을 주면서 다운로드는 남의 바이트를 서빙한다(#318 리뷰).
     case objectContentMismatch
+}
+
+/// Cannot overlap a published archive's scope/name/version key, even for scope publish-staging.
+enum PublishStagingKey {
+    static func isValid(_ key: String) -> Bool {
+        let components = key.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count == 2, components[0] == "publish-staging", components[1].hasSuffix(".zip"),
+              let id = UUID(uuidString: String(components[1].dropLast(4))) else { return false }
+        return key == "publish-staging/\(id.uuidString.lowercased()).zip"
+    }
 }

@@ -250,4 +250,313 @@ final class PublishE2ETests: XCTestCase {
             XCTAssertTrue(res.body.string.contains("swift-tools-version:5.9"))
         }
     }
+    // F5 reuses the DB, multipart fixture, authenticated routes and required audit recorder above.
+    private func requestPublish(_ app: Application, version: String = "1.0.0", asynchronous: Bool = true,
+                                bytes: [UInt8] = PublishE2ETests.archiveBytes, metadata: String? = nil,
+                                expected: HTTPResponseStatus = .accepted, detail: String? = nil) async throws {
+        try await app.test(.PUT, "acme/tool/\(version)", beforeRequest: { req in
+            req.headers.bearerAuthorization = .init(token: "e2e")
+            req.headers.contentType = HTTPMediaType(type: "multipart", subType: "form-data", parameters: ["boundary": Self.boundary])
+            if asynchronous { req.headers.replaceOrAdd(name: "Prefer", value: "respond-async, wait=300") }
+            var body = ByteBuffer()
+            body.writeString("--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"source-archive\"\r\n\r\n")
+            body.writeBytes(bytes)
+            if let metadata {
+                body.writeString("\r\n--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\r\n\(metadata)")
+            }
+            body.writeString("\r\n--\(Self.boundary)--\r\n")
+            req.body = body
+        }) { res async throws in
+            XCTAssertEqual(res.status, expected, res.body.string)
+            if let detail {
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                XCTAssertEqual(problem.detail, detail)
+            }
+            if expected == .accepted {
+                XCTAssertTrue(res.headers.first(name: .location)?.hasPrefix("https://registry.test/publish-jobs/") == true)
+                XCTAssertEqual(res.headers.first(name: .retryAfter), "60")
+            }
+            if expected == .serviceUnavailable { XCTAssertEqual(res.headers.first(name: .retryAfter), "60") }
+        }
+    }
+    private func queued(_ app: Application) async throws -> PublishJob {
+        let job = try await PublishJob.query(on: app.db).sort(\.$createdAt, .descending).first()
+        return try XCTUnwrap(job)
+    }
+    private func stagingStore(_ app: Application) throws -> any ArtifactStore {
+        try XCTUnwrap(app.artifactStoreFactory?(Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())))
+    }
+    private func tick(_ app: Application, store: (any ArtifactStore)? = nil) async throws {
+        let worker = AsyncPublishJob(database: app.db, store: try store ?? stagingStore(app), limits: app.publishQueueLimits)
+        try await app.db.transaction { tx in try await worker.run(tx) }
+        try await worker.afterRun()
+    }
+    private func status(_ app: Application, job: PublishJob, expected: HTTPResponseStatus,
+                        method: HTTPMethod = .GET, detail: String? = nil) async throws {
+        let id = try job.requireID()
+        try await app.test(method, "publish-jobs/\(id)", headers: ["Authorization": "Bearer e2e"]) { res async throws in
+            XCTAssertEqual(res.status, expected, res.body.string)
+            if expected == .accepted { XCTAssertEqual(res.headers.first(name: .retryAfter), "60") }
+            if expected == .movedPermanently { XCTAssertEqual(res.headers.first(name: .location), job.releaseURL) }
+            if let detail {
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                XCTAssertEqual(problem.detail, detail)
+            }
+        }
+    }
+    func testAsyncAcceptedThenRedirectAndSynchronousDefaultRemains201() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app, version: "2.0.0", asynchronous: false, expected: .created)
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            try await self.status(app, job: job, expected: .accepted)
+            try await self.tick(app)
+            try await self.status(app, job: job, expected: .movedPermanently)
+            let store = try self.stagingStore(app)
+            do { _ = try await store.open(storageKey: try XCTUnwrap(job.stagingKey), range: nil); XCTFail("staging retained") }
+            catch let error as ArtifactStoreError { XCTAssertEqual(error, .objectNotFound) }
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish").count()
+            XCTAssertEqual(audits, 2)
+            try await self.status(app, job: job, expected: .conflict, method: .DELETE)
+        }
+    }
+    func testAsyncArchiveFailureMatchesSynchronousStatusAndDetail() async throws {
+        try await withE2EApp { app, _ in
+            let bytes: [UInt8] = [0, 1, 2]
+            let expected: RegistryProblem
+            do {
+                _ = try ArchiveValidator.validate(bytes, inflate: ZlibInflate.zipInflate)
+                return XCTFail("invalid fixture accepted")
+            } catch let error as ArchiveValidationError { expected = PublishErrorMapper.problem(for: error) }
+            try await self.requestPublish(app, asynchronous: false, bytes: bytes, expected: HTTPResponseStatus(statusCode: expected.status), detail: expected.detail)
+            try await self.requestPublish(app, bytes: bytes)
+            let job = try await self.queued(app)
+            try await self.tick(app)
+            try await self.status(app, job: job, expected: HTTPResponseStatus(statusCode: expected.status), detail: expected.detail)
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "package.publish.rejected").count()
+            XCTAssertEqual(audits, 2)
+            let attempts = try await PublishJob.find(job.requireID(), on: app.db)?.attempts
+            XCTAssertEqual(attempts, 1)
+            try await self.requestPublish(app)
+        }
+    }
+    func testAsyncMetadataIsRejectedImmediatelyAndWorkerUsesSameValidation() async throws {
+        try await withE2EApp { app, _ in
+            let invalid = #"{"author":"invalid"}"#
+            try await self.requestPublish(app, asynchronous: false, metadata: invalid, expected: .unprocessableEntity)
+            try await self.requestPublish(app, metadata: invalid, expected: .unprocessableEntity)
+            let count = try await PublishJob.query(on: app.db).count()
+            XCTAssertEqual(count, 0)
+            try await self.requestPublish(app, metadata: "{}")
+            let job = try await self.queued(app)
+            // Persistence-corruption fixture checks defensive validation in the worker too.
+            var payload = try JSONSerialization.jsonObject(with: Data(job.inputJSON.utf8)) as! [String: Any]
+            payload["metadata"] = invalid
+            job.inputJSON = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+            try await job.update(on: app.db)
+            let expected: String
+            do { _ = try ReleaseMetadata.validate(Array(invalid.utf8)); return XCTFail("invalid fixture accepted") }
+            catch let error as ReleaseMetadata.ValidationError { expected = error.detail }
+            try await self.tick(app)
+            try await self.status(app, job: job, expected: .unprocessableEntity, detail: expected)
+        }
+    }
+    func testAsyncCancelQueuedDeletesStagingAndRetainsGoneTombstone() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            let job = try await self.queued(app), key = try XCTUnwrap(job.stagingKey)
+            try await self.status(app, job: job, expected: .noContent, method: .DELETE)
+            try await self.status(app, job: job, expected: .gone)
+            let store = try self.stagingStore(app)
+            do { _ = try await store.open(storageKey: key, range: nil); XCTFail("staging retained") }
+            catch let error as ArtifactStoreError { XCTAssertEqual(error, .objectNotFound) }
+            try await self.tick(app)
+            let releases = try await Release.query(on: app.db).count()
+            XCTAssertEqual(releases, 0)
+            // Cancellation frees the active-version uniqueness slot.
+            try await self.requestPublish(app)
+        }
+    }
+    func testAsyncDuplicateAndSynchronousPublishDuringQueueReturn409() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            try await self.requestPublish(app, expected: .conflict)
+            try await self.requestPublish(app, asynchronous: false, expected: .conflict)
+            let count = try await PublishJob.query(on: app.db).count()
+            XCTAssertEqual(count, 1)
+        }
+    }
+    func testAsyncOrganizationQueueLimitDoesNotAffectSynchronousPublish() async throws {
+        try await withE2EApp { app, _ in
+            app.publishQueueLimits.organization = 1
+            try await self.requestPublish(app)
+            try await self.requestPublish(app, version: "2.0.0", expected: .serviceUnavailable)
+            try await self.requestPublish(app, version: "2.0.0", asynchronous: false, expected: .created)
+        }
+    }
+    func testAsyncGlobalQueueLimitReturns503() async throws {
+        try await withE2EApp { app, _ in
+            app.publishQueueLimits.total = 1
+            try await self.requestPublish(app)
+            try await self.requestPublish(app, version: "2.0.0", expected: .serviceUnavailable)
+        }
+    }
+    func testAsyncProcessingStatusAndCancelConflictThenRestartRecovery() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            let worker = AsyncPublishJob(database: app.db, store: try self.stagingStore(app))
+            try await app.db.transaction { tx in try await worker.run(tx) }
+            let job = try await self.queued(app)
+            XCTAssertEqual(job.state, "processing")
+            try await self.status(app, job: job, expected: .accepted)
+            try await self.status(app, job: job, expected: .conflict, method: .DELETE)
+            job.updatedAt = Date().addingTimeInterval(-1800)
+            try await job.update(on: app.db)
+            try await self.tick(app)
+            // Old worker cannot overwrite the recovered success or recreate its release.
+            try await worker.afterRun()
+            try await self.status(app, job: job, expected: .movedPermanently)
+            let releases = try await Release.query(on: app.db).count()
+            XCTAssertEqual(releases, 1)
+        }
+    }
+    func testAsyncOtherOrganizationCannotReadOrCancelStatus() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            let other = try Organization(name: "Other", slug: "other")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            app.publishAuthenticatorFactory = { _ in StubAuth(identity: PublishIdentity(organizationID: otherID,
+                actorLabel: "other-ci", organizationLabel: "other", scopes: [.read, .write])) }
+            try await self.status(app, job: job, expected: .notFound)
+            try await self.status(app, job: job, expected: .notFound, method: .DELETE)
+        }
+    }
+    private struct UnavailableQueueStore: ArtifactStore {
+        let base: any ArtifactStore
+        func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject { throw ArtifactStoreError.storageUnavailable }
+        func put(storageKey: String, bytes: [UInt8], contentType: String) async throws { try await base.put(storageKey: storageKey, bytes: bytes, contentType: contentType) }
+        func deleteStaging(storageKey: String) async throws { try await base.deleteStaging(storageKey: storageKey) }
+    }
+    func testAsyncTransientStorageFailureStopsAtRetryLimitAndCleansStaging() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            let failing = UnavailableQueueStore(base: try self.stagingStore(app))
+            for attempt in 1...3 {
+                try await self.tick(app, store: failing)
+                let current = try await PublishJob.find(job.requireID(), on: app.db)
+                XCTAssertEqual(current?.attempts, attempt)
+                XCTAssertEqual(current?.state, attempt < 3 ? "queued" : "failed")
+                if attempt < 3, let current {
+                    current.availableAt = Date().addingTimeInterval(-1)
+                    try await current.update(on: app.db)
+                }
+            }
+            try await self.status(app, job: job, expected: .internalServerError)
+            try await self.tick(app, store: failing)
+            let current = try await PublishJob.find(job.requireID(), on: app.db)
+            XCTAssertEqual(current?.attempts, 3)
+            XCTAssertNil(current?.stagingKey)
+        }
+    }
+    func testAsyncConcurrencyLimitAndExpiredRowsCleanup() async throws {
+        try await withE2EApp { app, _ in
+            app.publishQueueLimits.concurrency = 1
+            try await self.requestPublish(app)
+            try await self.requestPublish(app, version: "2.0.0")
+            let worker = AsyncPublishJob(database: app.db, store: try self.stagingStore(app), limits: app.publishQueueLimits)
+            try await app.db.transaction { tx in try await worker.run(tx) }
+            let processing = try await PublishJob.query(on: app.db).filter(\.$state == "processing").count()
+            XCTAssertEqual(processing, 1)
+            try await worker.afterRun()
+            let terminal = try await PublishJob.query(on: app.db).filter(\.$state == "succeeded").first()
+            let job = try XCTUnwrap(terminal)
+            job.expiresAt = Date().addingTimeInterval(-1)
+            try await job.update(on: app.db)
+            try await self.tick(app)
+            let deleted = try await PublishJob.find(job.requireID(), on: app.db)
+            XCTAssertNil(deleted)
+        }
+    }
+
+    func testAsyncStaleFinalAttemptFailsWithoutAnotherPublish() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            job.state = "processing"; job.attempts = 3; job.lease = UUID()
+            job.updatedAt = Date().addingTimeInterval(-1800)
+            try await job.update(on: app.db)
+            try await self.tick(app)
+            try await self.status(app, job: job, expected: .internalServerError)
+            let current = try await PublishJob.find(job.requireID(), on: app.db)
+            XCTAssertEqual(current?.attempts, 3)
+            let releases = try await Release.query(on: app.db).count()
+            XCTAssertEqual(releases, 0)
+        }
+    }
+    private struct UndeletableQueueStore: ArtifactStore {
+        let base: any ArtifactStore
+        func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject { try await base.open(storageKey: storageKey, range: range) }
+        func put(storageKey: String, bytes: [UInt8], contentType: String) async throws { try await base.put(storageKey: storageKey, bytes: bytes, contentType: contentType) }
+        func deleteStaging(storageKey: String) async throws { throw ArtifactStoreError.storageUnavailable }
+    }
+    func testAsyncCleanupFailureRetainsOwnerUntilReaperConfirmsDeletion() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            let original = try await self.queued(app)
+            do {
+                try await self.tick(app, store: UndeletableQueueStore(base: try self.stagingStore(app)))
+                XCTFail("cleanup must report failure")
+            } catch let error as ArtifactStoreError { XCTAssertEqual(error, .storageUnavailable) }
+            let persisted = try await PublishJob.find(original.requireID(), on: app.db)
+            let job = try XCTUnwrap(persisted)
+            XCTAssertEqual(job.state, "succeeded")
+            XCTAssertNotNil(job.stagingKey)
+            job.updatedAt = Date().addingTimeInterval(-1800)
+            job.expiresAt = Date().addingTimeInterval(-1)
+            try await job.update(on: app.db)
+            try await self.tick(app)
+            let deleted = try await PublishJob.find(job.requireID(), on: app.db)
+            XCTAssertNil(deleted)
+        }
+    }
+    func testAsyncPublishJobMigrationRevertsAndRecreates() async throws {
+        try await withE2EApp { app, _ in
+            let migration = CreatePublishJob()
+            try await migration.revert(on: app.db)
+            let row = try await PublishJobs.sql(app.db).raw("SELECT to_regclass('publish_jobs') IS NULL AS absent").first()
+            XCTAssertEqual(try row?.decode(column: "absent", as: Bool.self), true)
+            try await migration.prepare(on: app.db)
+            try await self.requestPublish(app)
+        }
+    }
+
+    func testAsyncRestartWaitsForPreviousArtifactClaimThenResumes() async throws {
+        try await withE2EApp { app, _ in
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            let input = try JSONDecoder().decode(QueuedPublishInput.self, from: Data(job.inputJSON.utf8))
+            let coordinates = PublishCoordinates(scope: try Scope(job.scope), name: try PackageName(job.name), version: try SemanticVersion(job.version))
+            let key = PublishController.storageKey(coordinates, checksum: input.archiveChecksum)
+            let claims = try ArtifactStorageClaims(database: app.db)
+            let claim = try await claims.beginPublishing(storageKey: key)
+            XCTAssertNotNil(claim)
+            job.state = "processing"; job.lease = UUID(); job.attempts = 1
+            job.updatedAt = Date().addingTimeInterval(-1800)
+            try await job.update(on: app.db)
+            try await self.tick(app)
+            let pending = try await PublishJob.find(job.requireID(), on: app.db)
+            XCTAssertEqual(pending?.state, "queued")
+            XCTAssertEqual(pending?.attempts, 1)
+            guard let pending else { return XCTFail("missing pending job") }
+            try await PublishJobs.sql(app.db).raw("UPDATE artifact_storage_claims SET lease_expires_at = clock_timestamp() - INTERVAL '1 second' WHERE storage_key = \(bind: key)").run()
+            pending.availableAt = Date().addingTimeInterval(-1)
+            try await pending.update(on: app.db)
+            try await self.tick(app)
+            try await self.status(app, job: job, expected: .movedPermanently)
+        }
+    }
+
 }

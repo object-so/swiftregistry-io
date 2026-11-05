@@ -26,6 +26,7 @@ enum ReservedScope {
         "identifiers",
         "login",
         "readyz",
+        "publish-jobs",
         "search",
     ]
 

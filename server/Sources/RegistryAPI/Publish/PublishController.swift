@@ -21,6 +21,7 @@ struct PublishController: RouteCollection {
     }
 
     func boot(routes: any RoutesBuilder) throws {
+        try PublishJobs.boot(routes: routes)
         // body 수집 상한을 limits.maxArchiveBytes(기본 200 MiB)와 정렬한다 — 초과 업로드는 핸들러 진입 전에
         // 413으로 끊긴다(스트리밍 조기 차단). 세밀한 구조 한도(파일 수·압축비 등)는 ArchiveValidator가 강제.
         // PublishAuditMiddleware는 AuthGuard **바깥**에 둬 인증 실패(401)까지 실패 감사 대상에 포함시킨다.
@@ -92,6 +93,38 @@ struct PublishController: RouteCollection {
             throw RegistryAbort(Self.problem(for: error, instance: path))
         }
 
+        guard archiveBytes.count <= limits.maxArchiveBytes else {
+            throw RegistryAbort(PublishErrorMapper.problem(for: ArchiveValidationError.archiveTooLarge(archiveBytes.count), instance: path))
+        }
+        let visibility = Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility"))
+        if req.headers["Prefer"].flatMap({ $0.split(separator: ",") }).contains(where: {
+            $0.trimmingCharacters(in: .whitespaces).lowercased() == "respond-async"
+        }) {
+            return try await PublishJobs.enqueue(req, coordinates: coordinates, identity: identity,
+                archive: archiveBytes, metadata: metadata, signature: signature, visibility: visibility, base: base)
+        }
+        try await Self.complete(coordinates: coordinates, identity: identity, archiveBytes: archiveBytes,
+            metadata: metadata, signature: signature, visibility: visibility, limits: limits,
+            publishStore: publishStore, artifactStore: artifactStore, path: path, logger: req.logger,
+            onStoreError: { Self.recordPolicyRejection(req, error: $0, signer: signature?.signer) })
+
+        // 201 Created + Location(절대 릴리스 URL — base는 위에서 부수효과 전에 미리 해소).
+        let location = RegistryURLBuilder.releaseURL(
+            base: base,
+            scope: coordinates.scope.value,
+            name: coordinates.name.value,
+            version: coordinates.version.precedenceDescription
+        )
+        let response = Response(status: .created)
+        response.headers.replaceOrAdd(name: .location, value: location)
+        return response
+    }
+
+    /// Single archive validation/extraction/persistence pipeline for synchronous and queued publication.
+    static func complete(coordinates: PublishCoordinates, identity: PublishIdentity, archiveBytes: [UInt8],
+                         metadata: ReleaseMetadata?, signature: PublishSignature?, visibility: PackageVisibility,
+                         limits: ArchiveLimits, publishStore: any PublishStore, artifactStore: any ArtifactStore,
+                         path: String, logger: Logger, onStoreError: (PublishStoreError) -> Void = { _ in }) async throws {
         // 구조 검증(무압축해제) + 매니페스트 추출 — deflate는 실 zlib으로 inflate-verify한다.
         let validated: ValidatedArchive
         do {
@@ -119,31 +152,23 @@ struct PublishController: RouteCollection {
                 storageKey: storageKey,
                 manifests: manifests,
                 // 신규 패키지의 공개 범위(기존 패키지 재발행 시 영속 계층이 무시). 미지정/미지의 값 → private(fail-safe).
-                visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility")),
+                visibility: visibility,
                 signature: signature, metadata: metadata
             ), storingArchive: {
                 try await artifactStore.put(storageKey: storageKey, bytes: archiveBytes, contentType: "application/zip")
             })
         } catch let error as PublishStoreError {
-            Self.recordPolicyRejection(req, error: error, signer: signature?.signer)
+            onStoreError(error)
             throw RegistryAbort(Self.problem(for: error, instance: path))
+        } catch ArtifactStoreError.storageUnavailable {
+            throw TemporaryPublishFailure(problem: .internalServerError(instance: path))
         } catch {
             // 업로드·영속의 예기치 못한 오류는 내부 정보 노출 없이 일관된 500으로 매핑한다
             // (계약상 모든 발행 실패는 problem+json). 원 오류는 진단용으로만 로깅한다.
-            req.logger.error("발행 저장 실패 (\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)): \(String(reflecting: error))")
+            logger.error("발행 저장 실패 (\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)): \(String(reflecting: error))")
             throw RegistryAbort(.internalServerError(instance: path))
         }
 
-        // 201 Created + Location(절대 릴리스 URL — base는 위에서 부수효과 전에 미리 해소).
-        let location = RegistryURLBuilder.releaseURL(
-            base: base,
-            scope: coordinates.scope.value,
-            name: coordinates.name.value,
-            version: coordinates.version.precedenceDescription
-        )
-        let response = Response(status: .created)
-        response.headers.replaceOrAdd(name: .location, value: location)
-        return response
     }
 
     private func verifySignature(_ req: Request, parts: [(headers: [(String, String)], body: ByteBuffer)], archive: [UInt8], metadata: [UInt8]?,
