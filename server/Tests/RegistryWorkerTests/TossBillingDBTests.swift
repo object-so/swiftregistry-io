@@ -229,6 +229,49 @@ final class TossBillingDBTests: XCTestCase {
         message.append(contentsOf: ":2026-11-03T00:00:00Z".utf8)
         return "v1:" + Data(HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: Data("synthetic-security-fixture".utf8)))).base64EncodedString()
     }
+    func testWebhookWithoutEventIDUsesTransmissionIDAndRejectsMissingIdentity() async throws {
+        try await withDB { app, org, _ in
+            let start = Self.date("2026-11-01T00:00:00Z")
+            let row = try await self.renewalSubscription(app, org: org, end: Self.date("2026-12-01T00:00:00Z"))
+            let attempt = BillingPaymentAttempt()
+            attempt.$organization.id = org
+            attempt.orderID = BillingController.orderID(org: org, start: start)
+            attempt.periodStart = start
+            attempt.periodEnd = row.currentPeriodEnd
+            attempt.completed = true
+            attempt.paymentStatus = "paid"
+            attempt.balanceWon = 9900
+            try await attempt.create(on: app.db)
+            let body = try JSONSerialization.data(withJSONObject: ["eventType": "PAYMENT_STATUS_CHANGED", "createdAt": "2026-11-03T01:00:00Z",
+                "data": ["orderId": attempt.orderID, "status": "CANCELED", "totalAmount": 9900, "balanceAmount": 0]])
+            func send(transmissionID: String? = nil) async throws {
+                try await app.test(.POST, "api/billing/toss/webhook", beforeRequest: { req in
+                    req.headers.add(name: "tosspayments-webhook-transmission-time", value: "2026-11-03T00:00:00Z")
+                    req.headers.add(name: "tosspayments-webhook-signature", value: Self.signature(body))
+                    if let transmissionID {
+                        req.headers.add(name: "tosspayments-webhook-transmission-id", value: transmissionID)
+                    }
+                    req.body.writeBytes(body)
+                }, afterResponse: { res async in XCTAssertEqual(res.status, transmissionID == nil ? .badRequest : .ok) })
+            }
+            try await send()
+            let zero = try await BillingWebhookEvent.query(on: app.db).count()
+            XCTAssertEqual(zero, 0)
+            try await send(transmissionID: "synthetic-transmission")
+            let firstCount = try await BillingWebhookEvent.query(on: app.db).count()
+            XCTAssertEqual(firstCount, 1)
+            try await send(transmissionID: "synthetic-transmission")
+            let count = try await BillingWebhookEvent.query(on: app.db).count()
+            XCTAssertEqual(count, 1)
+            let canceled = try await BillingController.subscription(org, on: app.db)
+            let payment = try await BillingPaymentAttempt.find(attempt.id, on: app.db)
+            XCTAssertEqual(canceled?.status, .canceled)
+            XCTAssertEqual(canceled?.tier, .free)
+            XCTAssertEqual(payment?.paymentStatus, "canceled")
+            XCTAssertEqual(payment?.balanceWon, 0)
+        }
+    }
+
     func testWebhookDuplicateIsProcessedOnceAndBadSignatureCannotInsert() async throws {
         try await withDB { app, org, _ in
             _ = try await self.customer(app, org: org)
