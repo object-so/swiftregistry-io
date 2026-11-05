@@ -58,6 +58,7 @@ jobs:
               # 한다 — 없으면 이 필터를 안 타 job이 skip되고 ci-success가 skip을 통과로
               # 집계해 설정 변경이 검증 없이 머지될 수 있다(Codex 지적, PR #290, #271).
               - '.swiftformat'
+              - '.trivyignore.yaml'
               - '.github/workflows/ci.yml'
               - 'scripts/ci-*.py'
               - 'scripts/ci-*.swift'
@@ -70,6 +71,7 @@ jobs:
               - 'contracts/openapi/**'
               - 'infra/docker/web.Dockerfile'
               - '.dockerignore'
+              - '.trivyignore.yaml'
               - '.github/workflows/ci.yml'
               - 'scripts/ci-*.py'
               - 'scripts/ci-*.swift'
