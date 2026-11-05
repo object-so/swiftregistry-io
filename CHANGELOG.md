@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### Security
+- Basic 토큰 인증을 SwiftPM 프로토콜 경로로 제한하고 관리 API는 Bearer만 허용해 브라우저 자동 자격증명에 의한 CSRF를 차단합니다.
 - metadata의 모든 객체에서 중복 키를 거부하고, 서명된 아카이브에 첨부하는 metadata의 서명 누락을 차단합니다(#556).
 
 ### Added
