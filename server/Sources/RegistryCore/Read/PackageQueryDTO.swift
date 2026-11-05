@@ -125,24 +125,12 @@ public struct ReleaseResource: Sendable, Equatable {
     }
 }
 
-/// 자유형 패키지 메타데이터. Phase 2는 전부 비어 있다. 라우트는 키를 생략하지 않고 빈 객체 `{}`로
-/// emit한다(SE-0292 `metadata` 키 유지 규약 — 옵션 필드 nil은 null이 아니라 키 누락으로 직렬화).
+/// 검증된 JSON 객체 원문. 재인코딩하지 않아 키 순서·숫자·추가 필드를 보존한다.
 public struct ReleaseMetadata: Sendable, Equatable {
-    public let author: String?
-    public let description: String?
-    public let licenseURL: String?
-    public let readmeURL: String?
-    public let repositoryURLs: [String]
-
-    public static let empty = ReleaseMetadata(author: nil, description: nil, licenseURL: nil, readmeURL: nil, repositoryURLs: [])
-
-    public init(author: String?, description: String?, licenseURL: String?, readmeURL: String?, repositoryURLs: [String]) {
-        self.author = author
-        self.description = description
-        self.licenseURL = licenseURL
-        self.readmeURL = readmeURL
-        self.repositoryURLs = repositoryURLs
-    }
+    public let rawJSON: String
+    public static let empty = ReleaseMetadata(rawJSON: "{}")
+    // 영속 계층은 검증된 게시 원문만 저장한다.
+    init(rawJSON: String) { self.rawJSON = rawJSON }
 }
 
 /// 소스 아카이브 무결성. hex와 base64를 모두 노출해 `Digest`(base64)·`resources.checksum`(hex)을

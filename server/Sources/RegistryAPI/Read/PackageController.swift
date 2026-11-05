@@ -125,11 +125,11 @@ struct PackageController: RouteCollection {
             id: detail.id.value,
             version: versionString,
             resources: detail.resources.map(ReleaseResourceBody.init),
-            metadata: EmptyObject(),
+            metadata: detail.metadata,
             // SE-0292 §4.2 publishedAt(ISO 8601). 레지스트리가 기록한 발행 시각(Release.created_at). 없으면 생략.
             publishedAt: detail.publishedAt.map(RegistryResponseFactory.iso8601String)
         )
-        let response = try RegistryResponseFactory.json(body)
+        let response = try RegistryResponseFactory.releaseMetadata(body)
 
         // 주의: `Digest` 헤더는 표현(이 응답 본문)의 다이제스트이므로 소스 아카이브 체크섬을 여기 달지
         // 않는다(범용 검증기가 JSON 본문과 대조해 실패). 아카이브 Digest는 §4.4 zip 다운로드 응답에

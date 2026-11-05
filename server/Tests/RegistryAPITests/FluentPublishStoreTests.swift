@@ -108,6 +108,34 @@ final class FluentPublishStoreTests: XCTestCase {
         }
     }
 
+    func testReleaseMetadataMigrationPreservesLegacyNullAndReverts() async throws {
+        try await withDB { app, store in
+            let orgID = try await self.seedOrganization(app)
+            try await store.publish(try self.makeInput(organizationID: orgID, organizationLabel: "acme-org"), storingArchive: {})
+            guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL required") }
+            // 컬럼 추가 전의 릴리스를 재현하고 다시 마이그레이션한다.
+            let migration = AddReleaseMetadata()
+            try await migration.revert(on: app.db)
+            struct ColumnCount: Decodable { let count: Int }
+            let absent = try await sql.raw("""
+                SELECT count(*)::int AS count FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'releases'
+                    AND column_name IN ('metadata', 'metadata_raw')
+                """).first(decoding: ColumnCount.self)
+            XCTAssertEqual(absent?.count, 0)
+            try await migration.prepare(on: app.db)
+            struct State: Decodable { let empty: Bool; let kind: String }
+            let state = try await sql.raw("""
+                SELECT metadata IS NULL AND metadata_raw IS NULL AS empty,
+                    pg_typeof(metadata)::text AS kind FROM releases
+                """).first(decoding: State.self)
+            XCTAssertEqual(state?.empty, true)
+            XCTAssertEqual(state?.kind, "jsonb")
+            let releaseCount = try await Release.query(on: app.db).count()
+            XCTAssertEqual(releaseCount, 1)
+        }
+    }
+
     func testDuplicateVersionThrows() async throws {
         try await withDB { app, store in
             let orgID = try await self.seedOrganization(app)

@@ -152,6 +152,12 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
+            if let metadata = input.metadata {
+                try await sql.raw("""
+                    UPDATE releases SET metadata = CAST(\(bind: metadata.rawJSON) AS jsonb),
+                        metadata_raw = \(bind: metadata.rawJSON) WHERE id = \(bind: releaseID)
+                    """).run()
+            }
             // 이 트랜잭션이 만든 패키지에는 정책이 있을 수 없다(커밋 전에는 owner 에게 보이지 않는다). 기존 패키지는
             // 정책이 **아직 없어 보여도** 잠근다 — 첫 정책을 만드는 쓰기가 커밋 전이면 여기서는 보이지 않는데, 잠그지
             // 않으면 그 정책이 먼저 커밋된 뒤에도 미서명 릴리스가 저장된다.

@@ -29,11 +29,12 @@ public struct PublishInput: Sendable {
     /// **신규** 패키지 생성 시 공개 범위(`X-Swift-Registry-Visibility` 헤더에서 해석). 기존 패키지에 새 버전을
     /// 발행할 때는 영속 계층이 이 값을 무시하고 기존 패키지의 visibility를 보존한다. 기본 ``.private``(fail-safe).
     public let visibility: PackageVisibility
+    public let metadata: ReleaseMetadata?
     public let signature: PublishSignature?
 
     public init(coordinates: PublishCoordinates, identity: PublishIdentity, checksum: String,
                 byteSize: Int, storageKey: String, manifests: ExtractedPackage,
-                visibility: PackageVisibility = .private, signature: PublishSignature? = nil) {
+                visibility: PackageVisibility = .private, signature: PublishSignature? = nil, metadata: ReleaseMetadata? = nil) {
         self.coordinates = coordinates
         self.identity = identity
         self.checksum = checksum
@@ -41,6 +42,7 @@ public struct PublishInput: Sendable {
         self.storageKey = storageKey
         self.manifests = manifests
         self.visibility = visibility
+        self.metadata = metadata
         self.signature = signature
     }
 }

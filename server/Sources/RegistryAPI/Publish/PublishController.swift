@@ -75,7 +75,13 @@ struct PublishController: RouteCollection {
 
         let parts = try Self.multipartParts(req)
         let archiveBytes = try Self.partBytes(parts, name: "source-archive", path: path, required: true)!
-        let signature = try await verifySignature(req, parts: parts, archive: archiveBytes, coordinates: coordinates,
+        let metadataBytes = try Self.partBytes(parts, name: "metadata", path: path, limit: ReleaseMetadata.maxBytes)
+        let metadata: ReleaseMetadata?
+        do { metadata = try metadataBytes.map { try ReleaseMetadata.validate($0) } }
+        catch let error as ReleaseMetadata.ValidationError {
+            throw RegistryAbort(.unprocessableEntity(detail: error.detail, instance: path))
+        }
+        let signature = try await verifySignature(req, parts: parts, archive: archiveBytes, metadata: metadataBytes, coordinates: coordinates,
                                                   identity: identity, store: publishStore)
 
         // 서명 검증 직후 인가·중복·정책을 사전 점검한다. 아티팩트 put 전에 대부분의 거부를 끝낸다.
@@ -114,7 +120,7 @@ struct PublishController: RouteCollection {
                 manifests: manifests,
                 // 신규 패키지의 공개 범위(기존 패키지 재발행 시 영속 계층이 무시). 미지정/미지의 값 → private(fail-safe).
                 visibility: Self.visibility(req.headers.first(name: "X-Swift-Registry-Visibility")),
-                signature: signature
+                signature: signature, metadata: metadata
             ), storingArchive: {
                 try await artifactStore.put(storageKey: storageKey, bytes: archiveBytes, contentType: "application/zip")
             })
@@ -140,7 +146,7 @@ struct PublishController: RouteCollection {
         return response
     }
 
-    private func verifySignature(_ req: Request, parts: [(headers: [(String, String)], body: ByteBuffer)], archive: [UInt8],
+    private func verifySignature(_ req: Request, parts: [(headers: [(String, String)], body: ByteBuffer)], archive: [UInt8], metadata: [UInt8]?,
                                  coordinates: PublishCoordinates, identity: PublishIdentity, store: any PublishStore) async throws -> PublishSignature? {
         let path = req.url.path
         let formats = req.headers["X-Swift-Package-Signature-Format"]
@@ -175,7 +181,7 @@ struct PublishController: RouteCollection {
         }
         let signer = try await verify(archiveSignature, data: archive)
         if let metadataSignature {
-            guard !metadataSignature.isEmpty, let metadata = try Self.partBytes(parts, name: "metadata", path: path) else {
+            guard !metadataSignature.isEmpty, let metadata else {
                 throw RegistryAbort(.unprocessableEntity(detail: "메타데이터 서명에는 메타데이터 파트가 필요합니다.", instance: path))
             }
             // 두 서명은 **같은 인증서**의 것이어야 한다. 저장하는 서명자 정보(지문·subject)는 하나이므로, 같은 키로 다시
@@ -301,11 +307,11 @@ struct PublishController: RouteCollection {
         // 인코딩된 크기의 사전 검사. 가장 크게 불어나는 인코딩은 quoted-printable(바이트마다 `=XX` 3배 + 76자마다
         // 소프트 줄바꿈)이므로 4배까지 받는다. 디코드한 크기의 상한은 아래에서 따로 본다.
         if let limit, part.body.readableBytes > limit * 4 {
-            throw RegistryAbort(.payloadTooLarge(detail: "서명 파트의 크기 상한을 초과했습니다.", instance: path))
+            throw RegistryAbort(.payloadTooLarge(detail: "\(name) 파트의 크기 상한을 초과했습니다.", instance: path))
         }
         let bytes = try decodePart(part, name: name, path: path)
         if let limit, bytes.count > limit {
-            throw RegistryAbort(.payloadTooLarge(detail: "서명 파트의 크기 상한을 초과했습니다.", instance: path))
+            throw RegistryAbort(.payloadTooLarge(detail: "\(name) 파트의 크기 상한을 초과했습니다.", instance: path))
         }
         return bytes
     }

@@ -43,16 +43,18 @@ public struct InMemoryPackageQuery: PackageQuery {
         public let sourceArchive: ArtifactDigest?
         /// source_archive 객체 스토리지 키(있으면 §4.4 다운로드 가능; 없으면 `.artifactNotFound`).
         public let sourceArchiveStorageKey: String?
+        public let metadata: ReleaseMetadata
         public let signing: ResourceSigning?
         public let manifests: [ManifestDocFixture]
 
         public init(version: String, isYanked: Bool, createdAt: Date, sourceArchive: ArtifactDigest?,
-                    sourceArchiveStorageKey: String? = nil, manifests: [ManifestDocFixture], signing: ResourceSigning? = nil) {
+                    sourceArchiveStorageKey: String? = nil, manifests: [ManifestDocFixture], signing: ResourceSigning? = nil, metadata: ReleaseMetadata = .empty) {
             self.version = version
             self.isYanked = isYanked
             self.createdAt = createdAt
             self.sourceArchive = sourceArchive
             self.sourceArchiveStorageKey = sourceArchiveStorageKey
+            self.metadata = metadata
             self.signing = signing
             self.manifests = manifests
         }
@@ -107,7 +109,7 @@ public struct InMemoryPackageQuery: PackageQuery {
         return ReleaseDetail(
             id: PackageIdentifier(scope: scope, name: name),
             version: match.version, isYanked: match.isYanked, publishedAt: match.createdAt,
-            resources: resources, metadata: .empty, sourceArchiveDigest: fixture.sourceArchive,
+            resources: resources, metadata: fixture.metadata, sourceArchiveDigest: fixture.sourceArchive,
             siblings: items, latestVersion: ReleaseOrdering.selectLatest(items)
         )
     }
