@@ -419,7 +419,8 @@ jobs:
           pnpm --dir web install --frozen-lockfile --ignore-scripts
           pnpm --dir web run lint
           pnpm --dir web run build
-          pnpm --dir web run test
+          # 공유 러너 CPU 경합으로 jsdom 테스트가 5초 제한을 넘던 문제(#553): timeout 대신 병렬도를 낮춘다.
+          pnpm --dir web run test --maxWorkers=2
       - name: OpenAPI 생성 타입 drift 체크
         run: |
           # 계약(contracts/openapi)과 커밋된 생성 타입(web/lib/api)이 어긋나면 실패 —
