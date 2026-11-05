@@ -29,6 +29,8 @@ struct ProblemErrorMiddleware: AsyncMiddleware {
 
     static func problem(for error: any Error, path: String) -> RegistryProblem {
         switch error {
+        case let temporary as TemporaryPublishFailure:
+            return temporary.problem
         case let abort as RegistryAbort:
             return abort.problem
         case let abort as any AbortError:

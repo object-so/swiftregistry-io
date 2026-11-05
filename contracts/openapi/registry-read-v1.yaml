@@ -212,6 +212,11 @@ paths:
           in: header
           schema: { type: string, enum: [cms-1.0.0] }
           description: 서명 업로드 시 필수. 소스 아카이브 서명 파트와 함께 제공한다.
+        - name: Prefer
+          in: header
+          required: false
+          description: respond-async 토큰이 있을 때만 영속 큐로 처리한다. wait 선호는 대기하지 않는다. 미지정은 동기 201.
+          schema: { type: string, example: "respond-async, wait=300" }
       requestBody:
         required: true
         description: >
@@ -232,7 +237,19 @@ paths:
                 contentType: application/json
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
-        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
+        "503":
+          description: 비동기 큐 조직별·전체 상한 초과 또는 rate limit 서비스 일시 불가. 동기 게시는 큐 상한 영향 없음.
+          headers:
+            Retry-After: { schema: { type: integer, example: 60 } }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "202":
+          description: 비동기 게시 접수
+          headers:
+            Content-Version: { $ref: "#/components/headers/ContentVersion" }
+            Location: { schema: { type: string, format: uri }, description: "상태 URL /publish-jobs/{id}" }
+            Retry-After: { schema: { type: integer, example: 60 } }
         "201":
           description: 발행 완료. 라우트가 협상 그룹에 등록되어 다른 registry 성공 응답과 동일하게 Content-Version을 단다.
           headers:
@@ -255,7 +272,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "406": { $ref: "#/components/responses/NotAcceptable" }
         "409":
-          description: 이 버전은 이미 발행됨(재발행 불가).
+          description: 이미 발행됐거나 비동기 처리 중인 버전. 실패·취소 후 재접수 가능.
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -274,6 +291,57 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+
+  /publish-jobs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [publish]
+      summary: 비동기 게시 상태 (§4.6.3.2)
+      description: package:publish 인증과 조직 범위 확인. 타 조직은 404. 모든 상태는 private, no-store. 실패는 동기 게시와 같은 status·detail의 저장된 problem을 반환한다.
+      security:
+        - BearerToken: []
+        - basicAuth: []
+      responses:
+        "202":
+          description: queued 또는 processing
+          headers:
+            Retry-After: { schema: { type: integer, example: 60 } }
+        "301":
+          description: 발행 완료
+          headers:
+            Location: { schema: { type: string, format: uri }, description: 릴리스 URL }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "410": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "500": { $ref: "#/components/responses/Problem" }
+        default:
+          description: 동기 게시와 동일한 실패
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      tags: [publish]
+      summary: 처리 전 게시 취소
+      description: queued만 취소. 스테이징 삭제 확인 뒤 204, 이후 상태는 410. processing·완료·기취소는 409.
+      security:
+        - BearerToken: []
+        - basicAuth: []
+      responses:
+        "204": { description: 취소와 스테이징 삭제 완료 }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "500": { $ref: "#/components/responses/Problem" }
 
   /{scope}/{name}/{version}/Package.swift:
     get:

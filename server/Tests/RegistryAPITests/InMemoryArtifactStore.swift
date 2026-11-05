@@ -30,5 +30,10 @@ actor InMemoryArtifactStore: ArtifactStore {
         return ArtifactObject(stream: ArtifactByteStream(buffers: [ByteBuffer(bytes: slice)]), byteCount: Int64(slice.count))
     }
 
+    func deleteStaging(storageKey: String) async throws {
+        guard PublishStagingKey.isValid(storageKey) else { throw ArtifactStoreError.storageUnavailable }
+        objects.removeValue(forKey: storageKey)
+    }
+
     func stored(_ key: String) -> [UInt8]? { objects[key] }
 }

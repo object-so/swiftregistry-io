@@ -172,4 +172,29 @@ final class S3ArtifactStoreTests: XCTestCase {
         XCTAssertEqual(stored, original, "조건부 PUT 이 빠지면 여기서 DIFFERENT-BYTES 가 나온다")
     }
 
+    func testDeleteStagingRemovesObjectVersionsAndRejectsPublishedKeys() async throws {
+        let config = try loadConfig()
+        let client = AWSClient(credentialProvider: .static(accessKeyId: config.accessKey, secretAccessKey: config.secretKey))
+        let key = "publish-staging/\(UUID().uuidString.lowercased()).zip"
+        let s3 = S3(client: client, region: Region(rawValue: config.region), endpoint: config.endpoint)
+        let store = S3ArtifactStore(s3: s3, bucket: config.bucket, logger: Logger(label: "test.staging"))
+        do {
+            try await store.put(storageKey: key, bytes: [1, 2, 3], contentType: "application/zip")
+            try await store.deleteStaging(storageKey: key)
+            let versions = try await s3.listObjectVersions(.init(bucket: config.bucket, prefix: key))
+            XCTAssertTrue((versions.versions ?? []).filter { $0.key == key }.isEmpty)
+            XCTAssertTrue((versions.deleteMarkers ?? []).filter { $0.key == key }.isEmpty)
+            try await store.deleteStaging(storageKey: key) // idempotent reaper retry
+            do {
+                try await store.deleteStaging(storageKey: "publish-staging/tool/1.0.0/source-archive.zip")
+                XCTFail("published keys must never reach DELETE")
+            } catch let error as ArtifactStoreError { XCTAssertEqual(error, .storageUnavailable) }
+        } catch {
+            try? await store.deleteStaging(storageKey: key)
+            try? await client.shutdown()
+            throw error
+        }
+        try await client.shutdown()
+    }
+
 }

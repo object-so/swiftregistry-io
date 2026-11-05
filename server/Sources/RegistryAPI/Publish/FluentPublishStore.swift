@@ -13,10 +13,13 @@ import SQLKit
 struct FluentPublishStore: PublishStore, @unchecked Sendable {
     let database: any Database
     let clientIP: String?
+    let jobID: UUID?
+    let jobLease: UUID?
 
-    init(database: any Database, clientIP: String? = nil) {
+    init(database: any Database, clientIP: String? = nil, jobID: UUID? = nil, jobLease: UUID? = nil) {
         self.database = database
         self.clientIP = clientIP
+        self.jobID = jobID; self.jobLease = jobLease
     }
 
     func reserve(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws {
@@ -26,6 +29,11 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
     private func reservedPackage(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> Package? {
         // 1. 인가(읽기 전용) — 미소유 scope/조직 부재면 여기서 403(put 이전). publish가 트랜잭션에서 재검사.
         let scope = try await Self.authorize(coordinates, identity: identity, on: database)
+        let active = PublishJob.query(on: database).filter(\.$scope == coordinates.scope.value)
+            .filter(\.$name == coordinates.name.value).filter(\.$version == coordinates.version.precedenceDescription)
+            .filter(\.$state ~~ ["queued", "processing"])
+        if let jobID { active.filter(\.$id != jobID) }
+        if try await active.first() != nil { throw PublishStoreError.duplicateVersion }
         // 2. 중복(읽기 전용) — scope가 이미 있을 때만 package→release 체인을 확인.
         guard let scope, let scopeID = try? scope.requireID(),
               let package = try await Package.query(on: database)
@@ -98,6 +106,18 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let visibility = input.visibility
 
         return try await ArtifactStorageClaims(database: database).withPublishingClaim(claim) { tx in
+            try await PublishJobs.lock(tx)
+            if let jobID {
+                try await PublishJobs.sql(tx).raw("SELECT id FROM publish_jobs WHERE id = \(bind: jobID) FOR UPDATE").run()
+                guard let job = try await PublishJob.find(jobID, on: tx), job.state == "processing", job.lease == jobLease else {
+                    throw PublishStoreError.artifactBusy
+                }
+            } else {
+                let active = try await PublishJob.query(on: tx).filter(\.$scope == coordinates.scope.value)
+                    .filter(\.$name == coordinates.name.value).filter(\.$version == coordinates.version.precedenceDescription)
+                    .filter(\.$state ~~ ["queued", "processing"]).first()
+                if active != nil { throw PublishStoreError.duplicateVersion }
+            }
             // 같은 조직의 한도 확인과 게시를 직렬화한다.
             let authorizedScope = try await Self.authorize(coordinates, identity: identity, on: tx)
             guard let org = authorizedScope?.$organization.id ?? identity.organizationID else {
@@ -258,6 +278,9 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                     outcome: .warning)
                 warning.ip = clientIP
                 try await warning.create(on: tx)
+            }
+            if let jobID {
+                try await PublishJobs.sql(tx).raw("UPDATE publish_jobs SET state = 'succeeded', lease = NULL, updated_at = now() WHERE id = \(bind: jobID)").run()
             }
             return policyResult
         }

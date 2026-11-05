@@ -274,6 +274,8 @@ export interface paths {
                     "X-Swift-Registry-Visibility"?: string;
                     /** @description 서명 업로드 시 필수. 소스 아카이브 서명 파트와 함께 제공한다. */
                     "X-Swift-Package-Signature-Format"?: "cms-1.0.0";
+                    /** @description respond-async 토큰이 있을 때만 영속 큐로 처리한다. wait 선호는 대기하지 않는다. 미지정은 동기 201. */
+                    Prefer?: string;
                 };
                 path: {
                     /** @description 대소문자 무시 — 서버가 소문자로 정규화한다. */
@@ -316,6 +318,17 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description 비동기 게시 접수 */
+                202: {
+                    headers: {
+                        "Content-Version": components["headers"]["ContentVersion"];
+                        /** @description 상태 URL /publish-jobs/{id} */
+                        Location?: string;
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 400: components["responses"]["Problem"];
                 /** @description Bearer 또는 Basic password의 publish 토큰 누락/무효. 계정 비밀번호는 허용하지 않는다. */
                 401: {
@@ -337,7 +350,7 @@ export interface paths {
                     };
                 };
                 406: components["responses"]["NotAcceptable"];
-                /** @description 이 버전은 이미 발행됨(재발행 불가). */
+                /** @description 이미 발행됐거나 비동기 처리 중인 버전. 실패·취소 후 재접수 가능. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -374,11 +387,117 @@ export interface paths {
                     };
                 };
                 429: components["responses"]["RateLimited"];
-                503: components["responses"]["RateLimitUnavailable"];
+                /** @description 비동기 큐 조직별·전체 상한 초과 또는 rate limit 서비스 일시 불가. 동기 게시는 큐 상한 영향 없음. */
+                503: {
+                    headers: {
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
             };
         };
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/publish-jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 비동기 게시 상태 (§4.6.3.2)
+         * @description package:publish 인증과 조직 범위 확인. 타 조직은 404. 모든 상태는 private, no-store. 실패는 동기 게시와 같은 status·detail의 저장된 problem을 반환한다.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description queued 또는 processing */
+                202: {
+                    headers: {
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description 발행 완료 */
+                301: {
+                    headers: {
+                        /** @description 릴리스 URL */
+                        Location?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Problem"];
+                401: components["responses"]["Problem"];
+                403: components["responses"]["Problem"];
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                410: components["responses"]["Problem"];
+                413: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+                500: components["responses"]["Problem"];
+                /** @description 동기 게시와 동일한 실패 */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * 처리 전 게시 취소
+         * @description queued만 취소. 스테이징 삭제 확인 뒤 204, 이후 상태는 410. processing·완료·기취소는 409.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 취소와 스테이징 삭제 완료 */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Problem"];
+                403: components["responses"]["Problem"];
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                500: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
