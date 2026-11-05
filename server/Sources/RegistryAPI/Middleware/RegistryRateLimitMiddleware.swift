@@ -51,12 +51,17 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
                 path == [.constant("api"), .constant("status"), .constant("incidents"), .parameter("id")])
         let billingWebhook = path == [.constant("api"), .constant("billing"), .constant("toss"), .constant("webhook")]
         switch path.first {
-        case .parameter("scope"), .constant("identifiers"), .constant("login"): break
+        case .parameter("scope"), .constant("identifiers"), .constant("login"), .constant("search"): break
         case .constant("api") where recovery || publicStatus || dashboardAuthentication || billingWebhook: break
         default: return try await next.respond(to: request)
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
+        if path == [.constant("search")] {
+            // A separate, lower IP budget bounds search work before authentication/DB queries.
+            try await enforce(request, key: "search:\(ipKey)", limit: max(1, min(settings.anonymous, settings.authenticated) / 5))
+            return try await next.respond(to: request)
+        }
         if billingWebhook {
             try await enforce(request, key: "billing-webhook:\(ipKey)", limit: settings.anonymous)
             return try await next.respond(to: request)

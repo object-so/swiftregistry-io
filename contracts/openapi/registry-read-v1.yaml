@@ -43,7 +43,7 @@ paths:
       description: >
         익명 및 선택적 읽기 토큰 요청을 허용한다. Accept 누락,
         application/vnd.swift.registry.v1+json, application/json 모두 200이다.
-        현재 capabilities는 빈 객체이며 search 구현 후 해당 키를 광고한다.
+        capabilities.search 빈 객체로 검색 지원을 광고한다.
       parameters:
         - $ref: "#/components/parameters/AcceptRegistry"
       responses:
@@ -64,13 +64,71 @@ paths:
                     type: object
                     additionalProperties:
                       type: object
-                    example: {}
-              example: { capabilities: {} }
+                    example: { search: {} }
+              example: { capabilities: { search: {} } }
         "400": { $ref: "#/components/responses/Problem" }
         "406": { $ref: "#/components/responses/NotAcceptable" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/RateLimitUnavailable" }
+
+  /search:
+    get:
+      summary: 패키지 검색 (SE-0536)
+      description: >
+        읽기 권한으로 제한한 고유 패키지를 검색한다. 빈 q는 빈 결과다.
+        자유어·따옴표·scope/name/description/author/pkg qualifier와 NOT > OR > AND 우선순위를 지원한다.
+        q는 UTF-8 256바이트, 토큰 32개, 명시·암묵 연산자 16개까지 허용한다.
+        fuzzy는 자유어·name·description에만 적용한다. scope·author는 대소문자 무시 부분 일치,
+        pkg는 swift/scope/name[@version] 결정적 매칭이다. 관련도 내림차순, identity 오름차순이다.
+      parameters:
+        - $ref: "#/components/parameters/AcceptRegistry"
+        - name: q
+          in: query
+          schema: { type: string, default: "", maxLength: 256 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: 권한 있는 고유 패키지와 전체 고유 개수.
+          headers:
+            Content-Version: { $ref: "#/components/headers/ContentVersion" }
+            Cache-Control: { $ref: "#/components/headers/CacheControl" }
+            Vary: { $ref: "#/components/headers/VaryAuthorization" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, total, offset, limit]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [identity]
+                      properties:
+                        identity: { type: string, example: mona.linkedlist }
+                        summary: { type: string }
+                        latestVersion: { type: string }
+                        author: { type: string }
+                        licenseURL: { type: string, format: uri }
+                        url: { type: string, format: uri }
+                  total: { type: integer, minimum: 0 }
+                  offset: { type: integer, minimum: 0 }
+                  limit: { type: integer, minimum: 1, maximum: 100 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/NotAcceptable" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: 검색 시간 제한 초과 또는 검색 백엔드 일시 장애.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 
   /{scope}/{name}:
     get:

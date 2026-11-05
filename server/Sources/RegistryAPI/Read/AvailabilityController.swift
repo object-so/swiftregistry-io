@@ -1,10 +1,10 @@
 import Vapor
 
-/// SE-0536 capability 선언의 단일 설정 지점. F3에서 search를 구현한 뒤 활성화한다.
+/// SE-0536 capability 선언의 단일 설정 지점.
 struct RegistryCapabilities: Content, StorageKey {
     typealias Value = RegistryCapabilities
 
-    var capabilities: [String: [String: String]] = [:]
+    var capabilities: [String: [String: String]] = ["search": [:]]
 }
 
 extension Application {

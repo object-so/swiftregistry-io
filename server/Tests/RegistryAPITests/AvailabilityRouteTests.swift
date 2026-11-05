@@ -35,7 +35,7 @@ final class AvailabilityRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertEqual(res.headers.first(name: .contentType), "application/json")
                 XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
-                XCTAssertEqual(res.body.string, #"{"capabilities":{}}"#)
+                XCTAssertEqual(res.body.string, #"{"capabilities":{"search":{}}}"#)
             }
         }
     }
