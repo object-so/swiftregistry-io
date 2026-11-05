@@ -197,6 +197,7 @@ paths:
       description: "패키지별 허용 서명자 정책은 검증된 서명자의 공개키 지문으로 평가한다. reject 위반은 403(unsigned 또는 signerNotAllowed). warn 위반은 201로 발행하고 publish.signing_policy.warned 감사만 남긴다(SE-0391 응답은 그대로). put 전 사전 점검과 owner 행 FOR SHARE 아래 저장 트랜잭션의 최종 평가를 함께 수행한다."
       security:
         - BearerToken: []
+        - basicAuth: []
       parameters:
         - $ref: "#/components/parameters/Scope"
         - $ref: "#/components/parameters/Name"
@@ -241,9 +242,9 @@ paths:
               schema: { type: string, format: uri }
         "400": { $ref: "#/components/responses/Problem" }
         "401":
-          description: Bearer 토큰 누락/무효.
+          description: Bearer 또는 Basic password의 publish 토큰 누락/무효. 계정 비밀번호는 허용하지 않는다.
           headers:
-            WWW-Authenticate: { schema: { type: string, example: "Bearer" } }
+            WWW-Authenticate: { schema: { type: string, example: 'Bearer, Basic realm="swift-registry"' } }
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -425,6 +426,10 @@ paths:
 
 components:
   securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: '게시 토큰을 password로 전달한다. username은 무시하며 계정 비밀번호는 허용하지 않는다.'
     BearerToken:
       type: http
       scheme: bearer

@@ -39,7 +39,7 @@ final class AuthGuardTests: XCTestCase {
         try await withGuardedApp(authenticator: StubPublishAuthenticator()) { app in
             try await app.test(.GET, "guarded") { res async in
                 XCTAssertEqual(res.status, .unauthorized)
-                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer")
+                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer, Basic realm=\"swift-registry\"")
                 XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
             }
         }
@@ -49,7 +49,7 @@ final class AuthGuardTests: XCTestCase {
         try await withGuardedApp(authenticator: StubPublishAuthenticator(error: .invalidToken)) { app in
             try await app.test(.GET, "guarded", headers: ["Authorization": "Bearer bad"]) { res async in
                 XCTAssertEqual(res.status, .unauthorized)
-                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer")
+                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer, Basic realm=\"swift-registry\"")
             }
         }
     }
@@ -89,6 +89,18 @@ final class AuthGuardTests: XCTestCase {
             try await app.test(.GET, "guarded", headers: ["Authorization": "Bearer good"]) { res async in
                 XCTAssertEqual(res.status, .ok)
                 XCTAssertEqual(res.headers.first(name: "X-Actor"), "pub")
+            }
+        }
+    }
+
+    func testBasicTokenProtectsOtherGuardedRoutesAndRetains403() async throws {
+        for (scopes, status) in [([TokenScope.packagePublish], HTTPStatus.ok), ([TokenScope.packageRead], HTTPStatus.forbidden)] {
+            let auth = StubPublishAuthenticator(identity: PublishIdentity(actorLabel: "basic-actor", scopes: scopes))
+            try await withGuardedApp(authenticator: auth) { app in
+                try await app.test(.GET, "guarded", headers: ["Authorization": "Basic dXNlcjp0b2tlbg=="]) { res async in
+                    XCTAssertEqual(res.status, status)
+                    if status == .ok { XCTAssertEqual(res.headers.first(name: "X-Actor"), "basic-actor") }
+                }
             }
         }
     }

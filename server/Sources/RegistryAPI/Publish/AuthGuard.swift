@@ -2,7 +2,7 @@ import Foundation
 import Vapor
 import RegistryCore
 
-/// publish 요청 인증 가드. `Authorization: Bearer <token>`를 읽어 ``PublishAuthenticator``로 신원을
+/// publish 요청 인증 가드. Bearer 또는 Basic password 토큰을 읽어 ``PublishAuthenticator``로 신원을
 /// 해석하고, 필요한 동작(기본 `package:publish`)을 ``Permission/tokenGrants(_:_:)``로 강제한 뒤 신원을
 /// `req.publishIdentity`에 둔다. scope 검사는 단순 멤버십이 아니라 **스코프 계층·레거시 매핑**을 거치므로
 /// 레거시 `write` 토큰도 `package:publish`를 부여받는다(read-only 토큰은 거부). 역할(role) 기반 인가와 대상
@@ -23,7 +23,7 @@ struct AuthGuard: AsyncMiddleware {
             request.logger.error("publish 인증기가 구성되지 않았습니다.")
             throw RegistryAbort(.internalServerError(instance: request.url.path))
         }
-        guard let bearer = request.headers.bearerAuthorization?.token, !bearer.isEmpty else {
+        guard let bearer = ReadIdentityMiddleware.bearerToken(request.headers), !bearer.isEmpty else {
             throw Self.unauthorized(request.url.path)
         }
         let identity: PublishIdentity
@@ -81,8 +81,8 @@ struct AuthGuard: AsyncMiddleware {
     }
 
     private static func unauthorized(_ path: String) -> RegistryAbort {
-        RegistryAbort(.unauthorized(detail: "유효한 Bearer 토큰이 필요합니다.", instance: path),
-                      headers: ["WWW-Authenticate": "Bearer"])
+        RegistryAbort(.unauthorized(detail: "유효한 레지스트리 토큰이 필요합니다.", instance: path),
+                      headers: ["WWW-Authenticate": "Bearer, Basic realm=\"swift-registry\""])
     }
 }
 

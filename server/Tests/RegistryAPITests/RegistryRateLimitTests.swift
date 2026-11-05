@@ -148,6 +148,23 @@ final class RegistryRateLimitTests: XCTestCase {
         }
     }
 
+    func testBasicAndBearerPublishShareBudgetAndCachedIdentity() async throws {
+        try await withLimitedApp { app, auth in
+            for authorization in ["Basic dXNlcjpnb29k", "Bearer good", "Basic b3RoZXI6Z29vZA=="] {
+                try await app.test(.PUT, "acme/probe/1.0.0", headers: ["Authorization": authorization]) { res async in
+                    XCTAssertEqual(res.status, .ok)
+                }
+            }
+            let calls = await auth.calls
+            XCTAssertEqual(calls, 3)
+            try await app.test(.PUT, "acme/probe/1.0.0", headers: ["Authorization": "Basic dXNlcjpnb29k"]) { res async in
+                XCTAssertEqual(res.status, .tooManyRequests)
+            }
+            let blockedCalls = await auth.calls
+            XCTAssertEqual(blockedCalls, 3)
+        }
+    }
+
     func testPublishRetainsScopeAuthorizationAndUsesOneAuthentication() async throws {
         try await withLimitedApp { app, _ in
             let readOnly = Authenticator(scopes: [.read])

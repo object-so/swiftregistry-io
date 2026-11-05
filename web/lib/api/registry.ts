@@ -317,7 +317,7 @@ export interface paths {
                     content?: never;
                 };
                 400: components["responses"]["Problem"];
-                /** @description Bearer 토큰 누락/무효. */
+                /** @description Bearer 또는 Basic password의 publish 토큰 누락/무효. 계정 비밀번호는 허용하지 않는다. */
                 401: {
                     headers: {
                         "WWW-Authenticate"?: string;

@@ -93,6 +93,98 @@ final class PublishAuditTests: XCTestCase {
         req.body = buffer
     }
 
+    func testBasicPublishAcceptsArbitraryUsernameAndBearerStillWorks() async throws {
+        for authorization in ["Basic " + Data("ignored-user:publish-token".utf8).base64EncodedString(), "Bearer publish-token"] {
+            try await withAuditApp { app, _ in
+                app.publishAuthenticatorFactory = { _ in TokenOnlyAuth(identity: Self.publisherIdentity()) }
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.putArchive(&req, bearer: nil)
+                    req.headers.replaceOrAdd(name: "Authorization", value: authorization)
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .created)
+                })
+            }
+        }
+    }
+
+    private struct TokenOnlyAuth: PublishAuthenticator {
+        let identity: PublishIdentity
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
+            guard bearer == "publish-token" else { throw AuthError.invalidToken }
+            return identity
+        }
+    }
+
+    func testBasicEmptyPasswordAndMalformedBase64Return401WithChallenges() async throws {
+        for authorization in ["Basic " + Data("user:".utf8).base64EncodedString(), "Basic !!!"] {
+            try await withAuditApp { app, audit in
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.putArchive(&req, bearer: nil)
+                    req.headers.replaceOrAdd(name: "Authorization", value: authorization)
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .unauthorized)
+                    XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer, Basic realm=\"swift-registry\"")
+                })
+                let records = await audit.all
+                XCTAssertEqual(records.count, 1)
+                XCTAssertEqual(records.first?.outcome, .denied)
+                XCTAssertNil(records.first?.actorUserID)
+            }
+        }
+    }
+
+    func testBasicPublishRejectsRealAccountPasswordAndPreservesTokenAudit() async throws {
+        try await withAuditDatabase { app, identity, _, _ in
+            let foundUser = try await User.find(identity.userID, on: app.db)
+            let user = try XCTUnwrap(foundUser)
+            let password = "account-password-fixture"
+            let passwords = BcryptPasswordHasher(cost: 4)
+            user.passwordHash = try await passwords.hash(password)
+            try await user.save(on: app.db)
+            let passwordHash = try XCTUnwrap(user.passwordHash)
+            let matches = try await passwords.verify(password, against: passwordHash)
+            XCTAssertTrue(matches)
+            let hasher = try TokenHasher(pepper: "basic-publish-fixture-pepper")
+            let secret = "swr_basic-publish-fixture"
+            try await Token(organizationID: identity.organizationID, userID: identity.userID, name: "basic-token",
+                            tokenHash: hasher.hash(secret), scopes: [.packageRead]).create(on: app.db)
+            app.publishAuthenticatorFactory = { PublishTokenAuthenticator(db: $0.db, hasher: hasher, envToken: nil) }
+            for (credential, status) in [(user.email + ":" + password, HTTPStatus.unauthorized),
+                                          ("arbitrary:" + secret, HTTPStatus.forbidden)] {
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.putArchive(&req, bearer: nil)
+                    req.headers.replaceOrAdd(name: "Authorization", value: "Basic " + Data(credential.utf8).base64EncodedString())
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, status)
+                    XCTAssertFalse(res.body.string.contains(password))
+                    XCTAssertFalse(res.body.string.contains(secret))
+                    if status == .unauthorized {
+                        XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer, Basic realm=\"swift-registry\"")
+                    }
+                })
+            }
+            let rows = try await AuditEvent.query(on: app.db).all()
+            XCTAssertEqual(rows.count, 2)
+            let attributed = try XCTUnwrap(rows.first { $0.actorLabel == "basic-token" })
+            XCTAssertEqual(attributed.$actor.id, identity.userID)
+            XCTAssertEqual(attributed.$organization.id, identity.organizationID)
+            XCTAssertEqual(attributed.outcome, .denied)
+            let publishSecret = "swr_basic-publisher-fixture"
+            try await Token(organizationID: identity.organizationID, userID: identity.userID, name: "basic-publisher",
+                            tokenHash: hasher.hash(publishSecret), scopes: [.packagePublish]).create(on: app.db)
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.putArchive(&req, bearer: nil)
+                req.headers.replaceOrAdd(name: "Authorization", value: "Basic " + Data(("ignored:" + publishSecret).utf8).base64EncodedString())
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .created)
+            })
+            let successRows = try await AuditEvent.query(on: app.db).all()
+            let success = try XCTUnwrap(successRows.first { $0.actorLabel == "basic-publisher" && $0.outcome == .success })
+            XCTAssertEqual(success.$actor.id, identity.userID)
+            XCTAssertEqual(success.$organization.id, identity.organizationID)
+        }
+    }
+
     func testDenialRequiresAuditPersistence() async throws {
         for mode in [AuditMode.failing, .missing, .legacy] {
             for error in [PublishStoreError.scopeForbidden, .duplicateVersion] {
