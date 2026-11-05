@@ -167,10 +167,13 @@ final class FluentTokenStoreTests: XCTestCase {
         struct Count: Decodable { let count: Int }
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while ContinuousClock.now < deadline {
+            // Queue advisory precedes the token row lock, so the second revoker can wait at either lock.
             let row = try await sql.raw("""
                 SELECT count(*) AS count FROM pg_stat_activity
                 WHERE datname = current_database() AND pid <> pg_backend_pid()
-                  AND wait_event_type = 'Lock' AND query LIKE '%tokens%'
+                  AND wait_event_type = 'Lock'
+                  AND ((wait_event = 'advisory' AND query LIKE '%publish-queue%')
+                    OR (wait_event IN ('tuple', 'transactionid') AND query LIKE '%tokens%'))
                 """).first(decoding: Count.self)
             if row?.count == 2 { return true }
             await Task.yield()
