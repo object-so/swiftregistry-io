@@ -339,6 +339,18 @@ final class TokenRouteTests: XCTestCase {
 
     // MARK: - 가드(인증/scope)
 
+    func testBasicAdminTokenIsRejectedWhileBearerCanListTokens() async throws {
+        try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher()) { app, _ in
+            try await app.test(.GET, "api/tokens", headers: ["Authorization": "Basic dXNlcjp0b2s="]) { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer")
+            }
+            try await app.test(.GET, "api/tokens", headers: ["Authorization": "Bearer tok"]) { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+        }
+    }
+
     func testNoBearerReturns401() async throws {
         try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher()) { app, _ in
             try await app.test(.GET, "api/tokens", afterResponse: { res async in

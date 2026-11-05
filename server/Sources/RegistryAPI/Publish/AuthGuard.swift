@@ -2,7 +2,7 @@ import Foundation
 import Vapor
 import RegistryCore
 
-/// publish 요청 인증 가드. Bearer 또는 Basic password 토큰을 읽어 ``PublishAuthenticator``로 신원을
+/// publish 요청 인증 가드. Bearer(명시적 허용 시 Basic password) 토큰을 읽어 ``PublishAuthenticator``로 신원을
 /// 해석하고, 필요한 동작(기본 `package:publish`)을 ``Permission/tokenGrants(_:_:)``로 강제한 뒤 신원을
 /// `req.publishIdentity`에 둔다. scope 검사는 단순 멤버십이 아니라 **스코프 계층·레거시 매핑**을 거치므로
 /// 레거시 `write` 토큰도 `package:publish`를 부여받는다(read-only 토큰은 거부). 역할(role) 기반 인가와 대상
@@ -13,7 +13,10 @@ struct AuthGuard: AsyncMiddleware {
     /// ``Permission/tokenGrants(_:_:)``가 부여 집합에 넣지 않아 항상 거부되므로 `required`로 쓰지 않는다.
     let requiredScope: TokenScope
 
-    init(require requiredScope: TokenScope = .packagePublish) {
+    let allowBasic: Bool
+
+    init(require requiredScope: TokenScope = .packagePublish, allowBasic: Bool = false) {
+        self.allowBasic = allowBasic
         self.requiredScope = requiredScope
     }
 
@@ -23,8 +26,9 @@ struct AuthGuard: AsyncMiddleware {
             request.logger.error("publish 인증기가 구성되지 않았습니다.")
             throw RegistryAbort(.internalServerError(instance: request.url.path))
         }
-        guard let bearer = ReadIdentityMiddleware.bearerToken(request.headers), !bearer.isEmpty else {
-            throw Self.unauthorized(request.url.path)
+        let token = allowBasic ? ReadIdentityMiddleware.bearerToken(request.headers) : request.headers.bearerAuthorization?.token
+        guard let bearer = token, !bearer.isEmpty else {
+            throw unauthorized(request.url.path)
         }
         let identity: PublishIdentity
         do {
@@ -35,7 +39,7 @@ struct AuthGuard: AsyncMiddleware {
             }
         } catch is AuthError {
             // 토큰 부재/무효/만료를 구분하지 않고 일반 401(자격증명 enumeration 방지).
-            throw Self.unauthorized(request.url.path)
+            throw unauthorized(request.url.path)
         }
         // 신원은 **인증 성공 즉시**(scope 검사 전) 저장한다 — scope 부족 403도 실패 감사가 actor/org에 귀속할 수
         // 있도록(미저장 시 PublishAuditMiddleware가 anonymous로 기록). 핸들러는 가드 통과(아래 return) 후에만
@@ -80,9 +84,9 @@ struct AuthGuard: AsyncMiddleware {
         return peer
     }
 
-    private static func unauthorized(_ path: String) -> RegistryAbort {
+    private func unauthorized(_ path: String) -> RegistryAbort {
         RegistryAbort(.unauthorized(detail: "유효한 레지스트리 토큰이 필요합니다.", instance: path),
-                      headers: ["WWW-Authenticate": "Bearer, Basic realm=\"swift-registry\""])
+                      headers: ["WWW-Authenticate": allowBasic ? "Bearer, Basic realm=\"swift-registry\"" : "Bearer"])
     }
 }
 
