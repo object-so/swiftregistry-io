@@ -137,10 +137,11 @@ final class RegistryAPITests: XCTestCase {
         ])
     }
 
-    func testListRepositoryMetadataCanonicalAndAlternate() async throws {
+    func testListRepositoryMetadataOnlyAlternatesWithoutCanonical() async throws {
+        // 게시자 metadata는 신뢰된 매핑이 아니므로 HTTPS도 canonical로 승격하지 않는다.
         try await assertRepositoryLinks(urls: ["ssh://git@github.com:mona/LinkedList.git", "https://example.com/source", "git://example.com/source", "http://example.com/source"], expected: [
-            "<https://example.com/source>; rel=\"canonical\"",
             "<ssh://git@github.com:mona/LinkedList.git>; rel=\"alternate\"",
+            "<https://example.com/source>; rel=\"alternate\"",
             "<git://example.com/source>; rel=\"alternate\"",
             "<http://example.com/source>; rel=\"alternate\""
         ])
@@ -156,16 +157,18 @@ final class RegistryAPITests: XCTestCase {
     }
 
     func testListRepositoryIgnoresYankedLatestMetadata() async throws {
+        // 안전한 metadata도 서버 관리 매핑이 아니므로 alternate로만 출력한다.
         try await assertRepositoryLinks(urls: ["https://example.com/live"], yankedURLs: ["https://example.com/yanked"], expected: [
-            "<https://example.com/live>; rel=\"canonical\""
+            "<https://example.com/live>; rel=\"alternate\""
         ])
     }
 
     func testListRepositoryRejectsUnsafeURLs() async throws {
         let forbidden = ["<", ">", ",", ";", " ", "\t", "\r", "\n", "\u{7f}", "\u{85}", "\u{a0}"]
         let invalid = forbidden.map { "https://example.com/a" + $0 + "b" }
+        // 안전한 metadata도 서버 관리 매핑이 아니므로 alternate로만 출력한다.
         try await assertRepositoryLinks(urls: invalid + ["file:///tmp/repo", "javascript:alert(1)", "https://", "https://example.com/safe"], expected: [
-            "<https://example.com/safe>; rel=\"canonical\""
+            "<https://example.com/safe>; rel=\"alternate\""
         ])
         try await assertRepositoryLinks(mapping: "https://example.com/a\r\nInjected:yes", expected: [])
     }
