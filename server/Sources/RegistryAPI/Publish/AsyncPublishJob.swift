@@ -16,11 +16,16 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
     let store: any ArtifactStore
     let limits: PublishQueueLimits
     let archiveLimits: ArchiveLimits
+    let signingValidation: SigningValidation
+    let registryCAProvider: @Sendable () throws -> RegistryCA
     let workerID = UUID()
     var now: @Sendable () -> Date = { Date() }
 
     init(database: any Database, store: any ArtifactStore, limits: PublishQueueLimits = .init(),
-         archiveLimits: ArchiveLimits = .resolved { Environment.get($0) }) {
+         archiveLimits: ArchiveLimits = .resolved { Environment.get($0) },
+         signingValidation: SigningValidation = .init(),
+         registryCAProvider: @escaping @Sendable () throws -> RegistryCA = { throw RegistryCA.Failure.unavailable }) {
+        self.signingValidation = signingValidation; self.registryCAProvider = registryCAProvider
         self.database = database; self.store = store; self.limits = limits; self.archiveLimits = archiveLimits
     }
     func run(_ db: any Database) async throws {
@@ -98,8 +103,15 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
                 throw PublishLeasePending(until: try row.decode(column: "lease_expires_at", as: Date.self))
             }
             let publish = FluentPublishStore(database: database, clientIP: input.clientIP, jobID: id, jobLease: workerID)
+            let signature = try await PublishController.verifySignature(
+                formats: input.signatureFormat.map { [$0] } ?? [],
+                archiveSignature: input.archiveSignature.map { Array($0) },
+                metadataSignature: input.metadataSignature.map { Array($0) }, archive: bytes,
+                metadata: input.metadata.map { Array($0.utf8) }, coordinates: coordinates,
+                identity: input.identity, store: publish, path: path, signingValidation: signingValidation,
+                registryCAProvider: registryCAProvider)
             try await PublishController.complete(coordinates: coordinates, identity: input.identity, archiveBytes: bytes,
-                metadata: metadata, signature: input.signature(), visibility: PackageVisibility(rawValue: input.visibility) ?? .private,
+                metadata: metadata, signature: signature, visibility: PackageVisibility(rawValue: input.visibility) ?? .private,
                 limits: archiveLimits, publishStore: publish, artifactStore: store, path: path, logger: database.logger)
             // Success was committed atomically with the release by FluentPublishStore.
         } catch let pending as PublishLeasePending {
@@ -150,5 +162,5 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
 public func asyncPublishJobs(_ app: Application) throws -> [any ScheduledJob] {
     try configureArtifactStorage(app)
     guard let store = app.artifactStoreFactory?(Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())) else { return [] }
-    return [AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits)]
+    return [AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits, registryCAProvider: app.registryCAProvider)]
 }

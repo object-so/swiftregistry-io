@@ -112,6 +112,9 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 guard let job = try await PublishJob.find(jobID, on: tx), job.state == "processing", job.lease == jobLease else {
                     throw PublishStoreError.artifactBusy
                 }
+                let queued = try JSONDecoder().decode(QueuedPublishInput.self, from: Data(job.inputJSON.utf8))
+                try await PublishJobs.reauthorize(queued, on: tx,
+                    path: "/\(coordinates.scope.value)/\(coordinates.name.value)/\(coordinates.version.precedenceDescription)")
             } else {
                 let active = try await PublishJob.query(on: tx).filter(\.$scope == coordinates.scope.value)
                     .filter(\.$name == coordinates.name.value).filter(\.$version == coordinates.version.precedenceDescription)

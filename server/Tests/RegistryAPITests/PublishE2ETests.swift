@@ -3,6 +3,7 @@ import Fluent
 import FluentPostgresDriver
 import SQLKit
 import NIOCore
+import RegistryTestSupport
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -47,6 +48,7 @@ final class PublishE2ETests: XCTestCase {
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
             app.registryBaseURL = "https://registry.test"
+            app.registryCAProvider = { throw RegistryCA.Failure.unavailable }
 
             // 발행 put과 다운로드 get이 공유하는 인메모리 객체 스토리지(S3 없이).
             app.artifactStoreFactory = { _ in artifactStore }
@@ -62,7 +64,7 @@ final class PublishE2ETests: XCTestCase {
             let readRoutes = registry.grouped(ReadCachePolicyMiddleware(), ReadIdentityMiddleware())
             try readRoutes.register(collection: PackageController())
             try readRoutes.register(collection: ManifestController())
-            try registry.register(collection: PublishController())
+            try registry.register(collection: PublishController(signingValidation: .init(now: { PackageSignatureTestCertificates.time })))
 
             try? await app.autoRevert()
             try await app.autoMigrate()
@@ -73,8 +75,11 @@ final class PublishE2ETests: XCTestCase {
             try await OrganizationSubscription(organizationID: organization.requireID(), tier: .pro, customerKey: UUID().uuidString,
                 currentPeriodStart: Date(), currentPeriodEnd: Date().addingTimeInterval(2_592_000)).create(on: app.db)
             let orgID = try organization.requireID()
+            let token = try Token(organizationID: orgID, name: "ci", tokenHash: String(repeating: "e", count: 64), scopes: [.read, .write])
+            try await token.create(on: app.db)
+            let tokenID = try token.requireID()
             app.publishAuthenticatorFactory = { _ in
-                StubAuth(identity: PublishIdentity(organizationID: orgID, actorLabel: "ci",
+                StubAuth(identity: PublishIdentity(tokenID: tokenID, organizationID: orgID, actorLabel: "ci",
                                                    organizationLabel: "acme-org", scopes: [.read, .write]))
             }
 
@@ -253,7 +258,9 @@ final class PublishE2ETests: XCTestCase {
     // F5 reuses the DB, multipart fixture, authenticated routes and required audit recorder above.
     private func requestPublish(_ app: Application, version: String = "1.0.0", asynchronous: Bool = true,
                                 bytes: [UInt8] = PublishE2ETests.archiveBytes, metadata: String? = nil,
-                                expected: HTTPResponseStatus = .accepted, detail: String? = nil) async throws {
+                                expected: HTTPResponseStatus = .accepted, detail: String? = nil,
+                                signingWith chain: PackageSignatureTestCertificates? = nil,
+                                inspectProblem: (RegistryProblem) -> Void = { _ in }) async throws {
         try await app.test(.PUT, "acme/tool/\(version)", beforeRequest: { req in
             req.headers.bearerAuthorization = .init(token: "e2e")
             req.headers.contentType = HTTPMediaType(type: "multipart", subType: "form-data", parameters: ["boundary": Self.boundary])
@@ -264,10 +271,22 @@ final class PublishE2ETests: XCTestCase {
             if let metadata {
                 body.writeString("\r\n--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\r\n\(metadata)")
             }
+            if let chain {
+                req.headers.replaceOrAdd(name: "X-Swift-Package-Signature-Format", value: "cms-1.0.0")
+                body.writeString("\r\n--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"source-archive-signature\"\r\n\r\n")
+                body.writeBytes(try chain.sign(bytes))
+                if let metadata {
+                    body.writeString("\r\n--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"metadata-signature\"\r\n\r\n")
+                    body.writeBytes(try chain.sign(Array(metadata.utf8)))
+                }
+            }
             body.writeString("\r\n--\(Self.boundary)--\r\n")
             req.body = body
         }) { res async throws in
             XCTAssertEqual(res.status, expected, res.body.string)
+            if res.status.code >= 400 {
+                inspectProblem(try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView)))
+            }
             if let detail {
                 let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
                 XCTAssertEqual(problem.detail, detail)
@@ -287,7 +306,8 @@ final class PublishE2ETests: XCTestCase {
         try XCTUnwrap(app.artifactStoreFactory?(Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())))
     }
     private func tick(_ app: Application, store: (any ArtifactStore)? = nil) async throws {
-        let worker = AsyncPublishJob(database: app.db, store: try store ?? stagingStore(app), limits: app.publishQueueLimits)
+        let worker = AsyncPublishJob(database: app.db, store: try store ?? stagingStore(app), limits: app.publishQueueLimits,
+            signingValidation: .init(now: { PackageSignatureTestCertificates.time }), registryCAProvider: app.registryCAProvider)
         try await app.db.transaction { tx in try await worker.run(tx) }
         try await worker.afterRun()
     }
@@ -304,6 +324,220 @@ final class PublishE2ETests: XCTestCase {
             }
         }
     }
+    private enum QueuedSigningChange { case revokeCertificate, removeRoot, replaceSignerPolicy }
+
+    private func assertQueuedSigningChange(_ change: QueuedSigningChange) async throws {
+        try await withE2EApp { app, org in
+            let chain = try PackageSignatureTestCertificates(intermediate: true)
+            let root = SigningTrustRootRecord(organizationID: org, root: chain.root)
+            try await root.create(on: app.db)
+            let certificate = try SigningCertificateRecord(organizationID: org, signer: chain.signer, pem: chain.pemBundle)
+            try await certificate.create(on: app.db)
+            if case .replaceSignerPolicy = change {
+                try await self.requestPublish(app, version: "0.9.0", asynchronous: false, expected: .created)
+            }
+            let metadata = #"{ "description": "original signed bytes" }"#
+            try await self.requestPublish(app, metadata: metadata, signingWith: chain)
+            let job = try await self.queued(app)
+            switch change {
+            case .revokeCertificate:
+                certificate.status = "revoked"
+                try await certificate.update(on: app.db)
+            case .removeRoot:
+                try await root.delete(on: app.db)
+            case .replaceSignerPolicy:
+                let packageResult = try await Package.query(on: app.db).first()
+                let package = try XCTUnwrap(packageResult)
+                let other = try PackageSignatureTestCertificates()
+                try await PackageSigningPolicyRecord(packageID: package.requireID(), policy: .init(
+                    requireSignature: true, allowedSigners: [other.signer.fingerprint], enforcement: .reject)).create(on: app.db)
+            }
+            var synchronousProblem: RegistryProblem?
+            let status: HTTPResponseStatus
+            if case .replaceSignerPolicy = change { status = .forbidden } else { status = .unprocessableEntity }
+            try await self.requestPublish(app, version: "2.0.0", asynchronous: false, metadata: metadata,
+                expected: status, signingWith: chain, inspectProblem: { synchronousProblem = $0 })
+            let expected = try XCTUnwrap(synchronousProblem)
+            try await self.tick(app)
+            try await self.assertFailedUnpublished(app, job: job, status: expected.status, detail: expected.detail)
+        }
+    }
+
+    private func assertFailedUnpublished(_ app: Application, job: PublishJob, status: Int, detail: String? = nil) async throws {
+        let currentResult = try await PublishJob.find(job.requireID(), on: app.db)
+        let current = try XCTUnwrap(currentResult)
+        XCTAssertEqual(current.state, "failed")
+        let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(try XCTUnwrap(current.problemJSON).utf8))
+        XCTAssertEqual(problem.status, status)
+        if let detail { XCTAssertEqual(problem.detail, detail) }
+        let releases = try await Release.query(on: app.db).filter(\.$version == job.version).count()
+        XCTAssertEqual(releases, 0)
+        XCTAssertNil(current.stagingKey)
+    }
+
+    func testAsyncRevokedCertificateMatchesSynchronousFailure() async throws {
+        try await assertQueuedSigningChange(.revokeCertificate)
+    }
+    func testAsyncRemovedTrustRootMatchesSynchronousFailure() async throws {
+        try await assertQueuedSigningChange(.removeRoot)
+    }
+    func testAsyncChangedSignerPolicyMatchesSynchronousFailure() async throws {
+        try await assertQueuedSigningChange(.replaceSignerPolicy)
+    }
+    func testAsyncSignedArchiveAndMetadataStillPublish() async throws {
+        try await withE2EApp { app, org in
+            let chain = try PackageSignatureTestCertificates(intermediate: true)
+            try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
+            let metadata = #"{ "description": "preserve exact metadata bytes" }"#
+            try await self.requestPublish(app, metadata: metadata, signingWith: chain)
+            let job = try await self.queued(app)
+            try await self.tick(app)
+            try await self.status(app, job: job, expected: .movedPermanently)
+            let signatures = try await ReleaseSignatureRecord.query(on: app.db).all()
+            XCTAssertEqual(signatures.count, 1)
+            let input = try JSONDecoder().decode(QueuedPublishInput.self, from: Data(job.inputJSON.utf8))
+            XCTAssertEqual(signatures.first?.archiveSignature, input.archiveSignature)
+            XCTAssertEqual(signatures.first?.metadataSignature, input.metadataSignature)
+            let releaseResult = try await Release.query(on: app.db).first()
+            let release = try XCTUnwrap(releaseResult)
+            XCTAssertEqual(release.metadataRaw, metadata)
+        }
+    }
+    func testAsyncRevokedTokenCancelsQueuedJobAndReaperCleansStaging() async throws {
+        try await withE2EApp { app, org in
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            let tokenResult = try await Token.query(on: app.db).first()
+            let token = try XCTUnwrap(tokenResult)
+            let identity = PublishIdentity(tokenID: try token.requireID(), organizationID: org,
+                actorLabel: "ci", organizationLabel: "acme-org", scopes: [.admin])
+            try await FluentTokenStore(database: app.db, identity: identity).revoke(id: token.requireID(), organizationID: org)
+            let canceledResult = try await PublishJob.find(job.requireID(), on: app.db)
+            let canceled = try XCTUnwrap(canceledResult)
+            XCTAssertEqual(canceled.state, "canceled")
+            XCTAssertNotNil(canceled.stagingKey)
+            try await self.status(app, job: job, expected: .gone)
+            let worker = AsyncPublishJob(database: app.db, store: try self.stagingStore(app),
+                limits: .init(staleAfter: 0))
+            try await worker.afterRun()
+            let cleanedResult = try await PublishJob.find(job.requireID(), on: app.db)
+            let cleaned = try XCTUnwrap(cleanedResult)
+            XCTAssertNil(cleaned.stagingKey)
+            let releases = try await Release.query(on: app.db).count()
+            XCTAssertEqual(releases, 0)
+        }
+    }
+    private struct MutatingPublishStore: ArtifactStore {
+        let base: any ArtifactStore
+        let mutate: @Sendable () async throws -> Void
+        func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
+            try await base.open(storageKey: storageKey, range: range)
+        }
+        func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {
+            try await base.put(storageKey: storageKey, bytes: bytes, contentType: contentType)
+            try await mutate()
+        }
+        func deleteStaging(storageKey: String) async throws {
+            try await base.deleteStaging(storageKey: storageKey)
+        }
+    }
+    private enum QueuedTokenChange { case revoke, expire, remove, narrowScopes, removeMembership }
+    private func assertQueuedTokenChange(_ change: QueuedTokenChange, status: Int, duringUpload: Bool = false) async throws {
+        try await withE2EApp { app, org in
+            let tokenResult = try await Token.query(on: app.db).first()
+            let token = try XCTUnwrap(tokenResult)
+            if case .removeMembership = change {
+                let user = User(email: "publisher@example.com", name: "Publisher")
+                try await user.create(on: app.db)
+                let userID = try user.requireID()
+                try await Membership(userID: userID, organizationID: org, role: .admin).create(on: app.db)
+                token.$user.id = userID
+                try await token.update(on: app.db)
+                let identity = PublishIdentity(tokenID: try token.requireID(), userID: userID, organizationID: org,
+                    actorLabel: "ci", organizationLabel: "acme-org", scopes: [.write])
+                app.publishAuthenticatorFactory = { _ in StubAuth(identity: identity) }
+            }
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            let mutate: @Sendable () async throws -> Void = {
+                switch change {
+                case .revoke: token.revokedAt = Date(); try await token.update(on: app.db)
+                case .expire: token.expiresAt = Date().addingTimeInterval(-1); try await token.update(on: app.db)
+                case .remove: try await token.delete(on: app.db)
+                case .narrowScopes: token.scopes = [.read]; try await token.update(on: app.db)
+                case .removeMembership: try await Membership.query(on: app.db).delete()
+                }
+            }
+            if duringUpload {
+                let store = MutatingPublishStore(base: try self.stagingStore(app), mutate: mutate)
+                try await self.tick(app, store: store)
+            } else {
+                try await mutate()
+                try await self.tick(app)
+            }
+            try await self.assertFailedUnpublished(app, job: job, status: status)
+        }
+    }
+    func testAsyncProcessingRejectsRevokedToken() async throws {
+        try await assertQueuedTokenChange(.revoke, status: 401)
+    }
+    func testAsyncProcessingRejectsExpiredToken() async throws {
+        try await assertQueuedTokenChange(.expire, status: 401)
+    }
+    func testAsyncProcessingRejectsDeletedToken() async throws {
+        try await assertQueuedTokenChange(.remove, status: 401)
+    }
+    func testAsyncProcessingRejectsNarrowedTokenScopes() async throws {
+        try await assertQueuedTokenChange(.narrowScopes, status: 403)
+    }
+    func testAsyncProcessingRejectsRemovedMembership() async throws {
+        try await assertQueuedTokenChange(.removeMembership, status: 403)
+    }
+
+    func testAsyncFinalTransactionRejectsTokenRevokedDuringUpload() async throws {
+        try await assertQueuedTokenChange(.revoke, status: 401, duringUpload: true)
+    }
+    func testAsyncFinalTransactionRejectsMembershipRemovedDuringUpload() async throws {
+        try await assertQueuedTokenChange(.removeMembership, status: 403, duringUpload: true)
+    }
+    func testAsyncRoleDemotionToMemberPreservesPublishPermission() async throws {
+        try await withE2EApp { app, org in
+            let user = User(email: "member@example.com", name: "Member")
+            try await user.create(on: app.db)
+            let userID = try user.requireID()
+            let membership = Membership(userID: userID, organizationID: org, role: .admin)
+            try await membership.create(on: app.db)
+            let tokenResult = try await Token.query(on: app.db).first()
+            let token = try XCTUnwrap(tokenResult)
+            token.$user.id = userID
+            try await token.update(on: app.db)
+            let identity = PublishIdentity(tokenID: try token.requireID(), userID: userID, organizationID: org,
+                actorLabel: "ci", organizationLabel: "acme-org", scopes: [.write])
+            app.publishAuthenticatorFactory = { _ in StubAuth(identity: identity) }
+            try await self.requestPublish(app)
+            let job = try await self.queued(app)
+            membership.role = .member
+            try await membership.update(on: app.db)
+            XCTAssertTrue(Permission.roleGrants(.member, .packagePublish))
+            try await self.tick(app)
+            try await self.status(app, job: job, expected: .movedPermanently)
+        }
+    }
+    func testAsyncChangedMetadataBytesFailSignatureReverification() async throws {
+        try await withE2EApp { app, org in
+            let chain = try PackageSignatureTestCertificates(intermediate: true)
+            try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
+            try await self.requestPublish(app, metadata: #"{"description":"original"}"#, signingWith: chain)
+            let job = try await self.queued(app)
+            var input = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(job.inputJSON.utf8)) as? [String: Any])
+            input["metadata"] = #"{"description":"changed"}"#
+            job.inputJSON = String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self)
+            try await job.update(on: app.db)
+            try await self.tick(app)
+            try await self.assertFailedUnpublished(app, job: job, status: 422)
+        }
+    }
+
     func testAsyncAcceptedThenRedirectAndSynchronousDefaultRemains201() async throws {
         try await withE2EApp { app, _ in
             try await self.requestPublish(app, version: "2.0.0", asynchronous: false, expected: .created)

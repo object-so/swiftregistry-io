@@ -265,10 +265,12 @@ struct FluentOrgStore: OrgManaging {
 
     func revokeTokenAsOwner(org: UUID, caller: UUID, tokenID: UUID) async throws {
         try await database.transaction { tx in
+            try await PublishJobs.lock(tx)
             // createTokenAsOwner와 동일하게 owner 집합을 FOR UPDATE로 잠근 채 폐기까지 마친다(TOCTOU 차단).
             _ = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
             guard let token = try await FluentTokenStore.lockedToken(id: tokenID, organizationID: org, on: tx)
             else { throw TokenStoreError.notFound }
+            try await PublishJobs.cancelQueued(tokenID: tokenID, organizationID: org, on: tx)
             // 멱등: 이미 폐기됐으면 그대로 성공(timestamp 보존) — FluentTokenStore.revoke와 동일 계약.
             guard token.revokedAt == nil else { return }
             token.revokedAt = Date()

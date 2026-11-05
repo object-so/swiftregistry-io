@@ -43,8 +43,11 @@ struct FluentTokenStore: TokenManaging {
     func revoke(id: UUID, organizationID: UUID) async throws {
         guard let identity, identity.organizationID == organizationID else { throw TokenStoreError.notFound }
         try await database.transaction { tx in
+            // Same queue -> token lock order as the worker's final persistence transaction.
+            try await PublishJobs.lock(tx)
             guard let token = try await Self.lockedToken(id: id, organizationID: organizationID, on: tx)
             else { throw TokenStoreError.notFound }
+            try await PublishJobs.cancelQueued(tokenID: id, organizationID: organizationID, on: tx)
             guard token.revokedAt == nil else { return }
             token.revokedAt = Date()
             try await token.update(on: tx)

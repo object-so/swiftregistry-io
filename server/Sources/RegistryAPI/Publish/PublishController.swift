@@ -160,6 +160,8 @@ struct PublishController: RouteCollection {
         } catch let error as PublishStoreError {
             onStoreError(error)
             throw RegistryAbort(Self.problem(for: error, instance: path))
+        } catch let error as RegistryAbort {
+            throw error
         } catch ArtifactStoreError.storageUnavailable {
             throw TemporaryPublishFailure(problem: .internalServerError(instance: path))
         } catch {
@@ -177,8 +179,22 @@ struct PublishController: RouteCollection {
         let formats = req.headers["X-Swift-Package-Signature-Format"]
         let archiveSignature = try Self.partBytes(parts, name: "source-archive-signature", path: path, limit: Self.maxSignatureBytes)
         let metadataSignature = try Self.partBytes(parts, name: "metadata-signature", path: path, limit: Self.maxSignatureBytes)
+        return try await Self.verifySignature(formats: formats, archiveSignature: archiveSignature,
+            metadataSignature: metadataSignature, archive: archive, metadata: metadata, coordinates: coordinates,
+            identity: identity, store: store, path: path, signingValidation: signingValidation,
+            registryCAProvider: req.application.registryCAProvider,
+            audit: { req.storage[PublishSignatureAuditKey.self] = $0 })
+    }
+
+    /// HTTP and workers verify the original bytes against current organization signing material.
+    static func verifySignature(formats: [String], archiveSignature: [UInt8]?, metadataSignature: [UInt8]?,
+                                archive: [UInt8], metadata: [UInt8]?, coordinates: PublishCoordinates,
+                                identity: PublishIdentity, store: any PublishStore, path: String,
+                                signingValidation: SigningValidation = .init(),
+                                registryCAProvider: @Sendable () throws -> RegistryCA,
+                                audit: (String) -> Void = { _ in }) async throws -> PublishSignature? {
         guard !formats.isEmpty || archiveSignature != nil || metadataSignature != nil else { return nil }
-        req.storage[PublishSignatureAuditKey.self] = "signature=invalid"
+        audit("signature=invalid")
         guard formats.count == 1, formats[0] == "cms-1.0.0", let archiveSignature, !archiveSignature.isEmpty else {
             throw RegistryAbort(.unprocessableEntity(detail: "서명 형식 헤더와 소스 아카이브 서명이 함께 필요합니다(cms-1.0.0).", instance: path))
         }
@@ -190,14 +206,14 @@ struct PublishController: RouteCollection {
         catch let error as PublishStoreError { throw RegistryAbort(Self.problem(for: error, instance: path)) }
         let time = signingValidation.now()
         let registryCA: RegistryCA?
-        do { registryCA = try req.application.registryCAProvider() }
+        do { registryCA = try registryCAProvider() }
         catch RegistryCA.Failure.unavailable { registryCA = nil }
         catch { throw RegistryAbort(.serviceUnavailable(instance: path)) }
         func verify(_ bytes: [UInt8], data: [UInt8]) async throws -> SigningCertificate {
             let result = try await PackageSignatureVerifier().verify(format: formats[0], signatureBytes: bytes, dataBytes: data,
                 trustRoots: material.trustRoots, statusOf: { material.keyStatuses[$0] ?? .active },
                 validationTime: time, expiryWarningInterval: signingValidation.expiryWarningInterval)
-            req.storage[PublishSignatureAuditKey.self] = "signature=\(result.decision.rawValue)" + (result.signer.map { ";signer=\($0.fingerprint)" } ?? "")
+            audit("signature=\(result.decision.rawValue)" + (result.signer.map { ";signer=\($0.fingerprint)" } ?? ""))
             guard result.isAccepted, let signer = result.signer else {
                 throw RegistryAbort(.unprocessableEntity(detail: result.diagnostic.title, instance: path))
             }
@@ -215,7 +231,7 @@ struct PublishController: RouteCollection {
             // 두 서명은 **같은 인증서**의 것이어야 한다. 저장하는 서명자 정보(지문·subject)는 하나이므로, 같은 키로 다시
             // 발급받은 다른 인증서의 메타데이터 서명을 받아도 그 서명이 아카이브 쪽 인증서의 것으로 기록된다.
             guard try await verify(metadataSignature, data: metadata).fingerprint == signer.fingerprint else {
-                req.storage[PublishSignatureAuditKey.self] = "signature=signerMismatch;signer=\(signer.fingerprint)"
+                audit("signature=signerMismatch;signer=\(signer.fingerprint)")
                 throw RegistryAbort(.unprocessableEntity(detail: "소스 아카이브 서명과 메타데이터 서명의 서명자가 다릅니다.", instance: path))
             }
         }

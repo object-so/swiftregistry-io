@@ -7,6 +7,7 @@ import Vapor
 /// Snapshot of already authorized inputs, never credentials. Final publication rechecks ownership and signing policy.
 struct QueuedPublishInput: Codable, Sendable {
     let organizationID: UUID
+    let tokenID: UUID?
     let actorID: UUID?
     let actorLabel: String?
     let organizationLabel: String?
@@ -15,33 +16,22 @@ struct QueuedPublishInput: Codable, Sendable {
     let signatureFormat: String?
     let archiveSignature: Data?
     let metadataSignature: Data?
-    let signerPEM: String?
-    let signerKind: String?
-    let verifiedRoots: Set<String>?
     let clientIP: String?
     let archiveChecksum: String
 
     init(identity: PublishIdentity, metadata: ReleaseMetadata?, visibility: PackageVisibility,
          signature: PublishSignature?, archive: [UInt8], clientIP: String?) throws {
         guard let org = identity.organizationID else { throw PublishStoreError.organizationRequired }
+        tokenID = identity.tokenID
         organizationID = org; actorID = identity.userID; actorLabel = identity.actorLabel
         organizationLabel = identity.organizationLabel; self.metadata = metadata?.rawJSON
         self.visibility = visibility.rawValue; signatureFormat = signature?.format
         archiveSignature = signature?.archive; metadataSignature = signature?.metadata
-        signerPEM = try signature?.signer.certificate.serializeAsPEM().pemString
-        signerKind = signature?.signer.kind.rawValue; verifiedRoots = signature?.verifiedAgainstRoots
         self.clientIP = clientIP; archiveChecksum = SourceArchiveChecksum.sha256Hex(archive)
     }
     var identity: PublishIdentity {
-        PublishIdentity(userID: actorID, organizationID: organizationID, actorLabel: actorLabel,
+        PublishIdentity(tokenID: tokenID, userID: actorID, organizationID: organizationID, actorLabel: actorLabel,
                         organizationLabel: organizationLabel, scopes: [.packagePublish])
-    }
-    func signature() throws -> PublishSignature? {
-        guard let signatureFormat, let archiveSignature, let signerPEM, let signerKind,
-              let kind = SignatureKind(rawValue: signerKind), let verifiedRoots else { return nil }
-        let signer = try SigningCertificate(pemEncoded: signerPEM, kind: kind, statusOf: { _ in .active })
-        return PublishSignature(format: signatureFormat, archive: archiveSignature, metadata: metadataSignature,
-                                signer: signer, verifiedAgainstRoots: verifiedRoots)
     }
 }
 
@@ -71,6 +61,38 @@ enum PublishJobs {
     static func lock(_ db: any Database) async throws {
         try await sql(db).raw("SELECT pg_advisory_xact_lock(hashtext('publish-queue'))").run()
     }
+    /// Hold the token and membership locks through the release commit. Missing legacy token IDs fail closed.
+    static func reauthorize(_ input: QueuedPublishInput, on db: any Database, path: String) async throws {
+        guard let tokenID = input.tokenID,
+              let token = try await FluentTokenStore.lockedToken(id: tokenID, organizationID: input.organizationID, on: db),
+              token.revokedAt == nil, token.expiresAt.map({ $0 > Date() }) ?? true else {
+            throw RegistryAbort(.unauthorized(detail: "유효한 레지스트리 토큰이 필요합니다.", instance: path))
+        }
+        guard token.$user.id == input.actorID, Permission.tokenGrants(token.scopes, .packagePublish) else {
+            throw RegistryAbort(.forbidden(instance: path))
+        }
+        if let userID = token.$user.id {
+            try await sql(db).raw("""
+                SELECT id FROM memberships WHERE user_id = \(bind: userID)
+                AND organization_id = \(bind: input.organizationID) FOR SHARE
+                """).run()
+            guard let membership = try await Membership.query(on: db).filter(\.$user.$id == userID)
+                .filter(\.$organization.$id == input.organizationID).first(),
+                Permission.roleGrants(membership.role, .packagePublish) else {
+                throw RegistryAbort(.forbidden(instance: path))
+            }
+        }
+    }
+
+    /// Retaining staging_key schedules repeatable cleanup by AsyncPublishJob's terminal-row reaper.
+    static func cancelQueued(tokenID: UUID, organizationID: UUID, on db: any Database) async throws {
+        try await sql(db).raw("""
+            UPDATE publish_jobs SET state = 'canceled', lease = NULL, updated_at = now()
+            WHERE organization_id = \(bind: organizationID) AND state = 'queued'
+              AND lower(CAST(input_json AS jsonb)->>'tokenID') = \(bind: tokenID.uuidString.lowercased())
+            """).run()
+    }
+
     static func boot(routes: any RoutesBuilder) throws {
         let authenticated = routes.grouped(AuthGuard(require: .packagePublish, allowBasic: true))
         authenticated.get("publish-jobs", ":jobID", use: status)
