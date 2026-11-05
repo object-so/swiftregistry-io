@@ -59,6 +59,16 @@ enum RegistryResponseFactory {
         return try response(body: json, status: status)
     }
 
+    /// metadata는 검증한 객체 원문을 그대로 삽입한다(서명된 바이트 보존).
+    static func releaseMetadata(_ body: ReleaseMetadataBody) throws -> Response {
+        var data = try encoder().encode(body)
+        data.removeLast() // 최상위 객체 닫는 중괄호
+        data.append(Data(",\"metadata\":".utf8))
+        data.append(Data(body.metadata.rawJSON.utf8))
+        data.append(0x7D)
+        return try response(body: data, status: .ok)
+    }
+
     private static func response(body: Data, status: HTTPResponseStatus) throws -> Response {
         let response = Response(status: status)
         response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.json.responseMediaType)
@@ -127,14 +137,13 @@ struct ReleaseMetadataBody: Encodable {
     let id: String
     let version: String
     let resources: [ReleaseResourceBody]
-    let metadata: EmptyObject
+    let metadata: ReleaseMetadata
     let publishedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id
         case version
         case resources
-        case metadata
         case publishedAt
     }
 }

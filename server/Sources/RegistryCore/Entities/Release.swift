@@ -23,6 +23,10 @@ public final class Release: Model, @unchecked Sendable {
     @Field(key: "is_yanked")
     public var isYanked: Bool
 
+    /// JSONB와 동일한 객체의 원문(서명·키 순서·숫자 표현 보존).
+    @OptionalField(key: "metadata_raw")
+    public var metadataRaw: String?
+
     @Timestamp(key: "created_at", on: .create)
     public var createdAt: Date?
 

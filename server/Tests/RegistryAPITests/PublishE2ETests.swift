@@ -1,6 +1,7 @@
 import XCTVapor
 import Fluent
 import FluentPostgresDriver
+import SQLKit
 import NIOCore
 @testable import RegistryAPI
 @testable import RegistryCore
@@ -51,6 +52,8 @@ final class PublishE2ETests: XCTestCase {
             app.artifactStoreFactory = { _ in artifactStore }
             app.publishStoreFactory = { request in FluentPublishStore(database: request.db) }
             configureTransferLedger(app)
+            // 발행 4xx는 필수 감사 저장을 거친다. 운영과 같은 DB 기록기를 연결한다.
+            configureAuditLog(app, redactor: .init())
             // packageQuery는 기본 팩토리(req.db 바인딩 FluentPackageQuery)를 사용한다.
 
             RegistryRouting.installProblemRenderer(app)
@@ -86,7 +89,7 @@ final class PublishE2ETests: XCTestCase {
     }
 
     /// PUT /acme/tool/1.0.0 발행. `visibility`가 있으면 `X-Swift-Registry-Visibility` 헤더로 보낸다(없으면 기본 private).
-    private func publish(_ app: Application, visibility: String?) async throws {
+    private func publish(_ app: Application, visibility: String?, metadata: String? = nil) async throws {
         try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
             req.headers.bearerAuthorization = .init(token: "e2e")
             req.headers.contentType = HTTPMediaType(type: "multipart", subType: "form-data", parameters: ["boundary": Self.boundary])
@@ -94,11 +97,100 @@ final class PublishE2ETests: XCTestCase {
             var body = ByteBuffer()
             body.writeString("--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"source-archive\"; filename=\"a.zip\"\r\nContent-Type: application/zip\r\n\r\n")
             body.writeBytes(Self.archiveBytes)
+            if let metadata {
+                body.writeString("\r\n--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n")
+                body.writeString(metadata)
+            }
             body.writeString("\r\n--\(Self.boundary)--\r\n")
             req.body = body
         }) { res async in
             XCTAssertEqual(res.status, .created)
             XCTAssertEqual(res.headers.first(name: .location), "https://registry.test/acme/tool/1.0.0")
+        }
+    }
+
+    func testMetadataPersistsAndReturnsOriginalObjectIncludingAdditionalFields() async throws {
+        try await withE2EApp { app, _ in
+            let raw = #"{ "z":1.2300,"author":{"name":"Mona","email":"mona@example.com","organization":{"name":"Org","url":"https://example.com"}},"description":"설명","licenseURL":"https://example.com/license","originalPublicationTime":"2024-02-29T12:30:00.123Z","readmeURL":"https://example.com/readme","repositoryURLs":["https://example.com/repo"],"extra":{"enabled":true,"values":[null,42,"x"]} }"#
+            try await self.publish(app, visibility: "public", metadata: raw)
+            let storedRelease = try await Release.query(on: app.db).first()
+            let release = try XCTUnwrap(storedRelease)
+            XCTAssertEqual(release.metadataRaw, raw)
+            try await app.test(.GET, "acme/tool/1.0.0", headers: Self.jsonAccept) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertTrue(res.body.string.contains("\"metadata\":" + raw), res.body.string)
+                let json = try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as! [String: Any]
+                let actual = try XCTUnwrap(json["metadata"] as? NSDictionary)
+                let expected = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as! NSDictionary
+                XCTAssertEqual(actual, expected)
+            }
+            guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL required") }
+            struct Row: Decodable { let matches: Bool }
+            let row = try await sql.raw("SELECT metadata = CAST(\(bind: raw) AS jsonb) AS matches FROM releases").first(decoding: Row.self)
+            XCTAssertEqual(row?.matches, true)
+        }
+    }
+
+    func testMetadataSchemaViolationsReturn422WithoutPersisting() async throws {
+        try await assertMetadataRejected([
+            #"{"readmeURL":"file:///etc/passwd"}"#,
+            #"{"author":"Mona"}"#,
+            #"{"originalPublicationTime":"yesterday"}"#,
+            #"{"author":{"organization":{"name":"Org"}}}"#,
+            "[]", "null", "{invalid"
+        ], status: .unprocessableEntity)
+    }
+
+    func testOversizedMetadataReturns413WithoutPersisting() async throws {
+        try await assertMetadataRejected(["{\"extra\":\"" + String(repeating: "x", count: ReleaseMetadata.maxBytes) + "\"}"], status: .payloadTooLarge)
+    }
+
+    private func assertMetadataRejected(_ values: [String], status: HTTPResponseStatus) async throws {
+        try await withE2EApp { app, orgID in
+            for (index, raw) in values.enumerated() {
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    req.headers.bearerAuthorization = .init(token: "e2e")
+                    req.headers.contentType = HTTPMediaType(type: "multipart", subType: "form-data", parameters: ["boundary": Self.boundary])
+                    var body = ByteBuffer()
+                    body.writeString("--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"source-archive\"\r\n\r\n")
+                    body.writeBytes(Self.archiveBytes)
+                    body.writeString("\r\n--\(Self.boundary)\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n\(raw)\r\n--\(Self.boundary)--\r\n")
+                    req.body = body
+                }) { res async throws in
+                    XCTAssertEqual(res.status, status, res.body.string)
+                    XCTAssertTrue(res.headers.contentType?.serialize().contains("problem+json") == true)
+                    let problem = try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as! [String: Any]
+                    XCTAssertFalse((problem["detail"] as? String ?? "").isEmpty)
+                }
+                let releases = try await Release.query(on: app.db).count()
+                let artifacts = try await Artifact.query(on: app.db).count()
+                let packages = try await Package.query(on: app.db).count()
+                XCTAssertEqual(releases, 0)
+                XCTAssertEqual(artifacts, 0)
+                XCTAssertEqual(packages, 0)
+                let audits = try await AuditEvent.query(on: app.db)
+                    .filter(\.$action == "package.publish.rejected").all()
+                XCTAssertEqual(audits.count, index + 1)
+                XCTAssertTrue(audits.allSatisfy {
+                    $0.$organization.id == orgID && $0.organizationLabel == "acme-org"
+                        && $0.actorLabel == "ci" && $0.subject == "acme/tool@1.0.0"
+                        && $0.outcome == .failure && $0.detail == "http=\(status.code)"
+                })
+            }
+        }
+    }
+
+    func testPublishWithoutMetadataReturnsEmptyObject() async throws {
+        try await withE2EApp { app, _ in
+            try await self.publish(app, visibility: "public")
+            let storedRelease = try await Release.query(on: app.db).first()
+            let release = try XCTUnwrap(storedRelease)
+            XCTAssertNil(release.metadataRaw)
+            try await app.test(.GET, "acme/tool/1.0.0", headers: Self.jsonAccept) { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                let json = try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as! [String: Any]
+                XCTAssertEqual(json["metadata"] as? NSDictionary, NSDictionary())
+            }
         }
     }
 

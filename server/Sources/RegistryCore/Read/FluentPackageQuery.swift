@@ -71,7 +71,7 @@ public struct FluentPackageQuery: PackageQuery {
         return ReleaseDetail(
             id: PackageIdentifier(scope: scope, name: name),
             version: match.version, isYanked: match.isYanked, publishedAt: match.createdAt,
-            resources: resources, metadata: .empty, sourceArchiveDigest: digest,
+            resources: resources, metadata: releaseRow?.metadataRaw.map { ReleaseMetadata(rawJSON: $0) } ?? .empty, sourceArchiveDigest: digest,
             siblings: items, latestVersion: latest
         )
     }

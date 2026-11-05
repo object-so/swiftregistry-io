@@ -56,6 +56,7 @@ public enum RegistryPersistence {
             CreateSSOIdentity(),
             AddBillingState(),
             EncryptBillingKeys(),
+            AddReleaseMetadata(),
         ]
     }
 }

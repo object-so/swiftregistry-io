@@ -153,8 +153,7 @@ export interface paths {
                          * @description CMS 분리 서명. 최대 8 KiB.
                          */
                         "source-archive-signature"?: string;
-                        /** Format: binary */
-                        metadata?: string;
+                        metadata?: components["schemas"]["PackageReleaseMetadata"];
                         /**
                          * Format: binary
                          * @description 메타데이터 파트의 CMS 분리 서명. 최대 8 KiB.
@@ -204,7 +203,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description 아카이브·매니페스트 크기/개수/압축비 한도 초과(`PUBLISH_MAX_*`). */
+                /** @description 아카이브·매니페스트 크기/개수/압축비 한도 초과(`PUBLISH_MAX_*`) 또는 metadata의 디코드 크기 64 KiB 초과. */
                 413: {
                     headers: {
                         [name: string]: unknown;
@@ -222,7 +221,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효·CMS 서명/인증서 검증 실패(차단·폐기·신뢰 체인 등). */
+                /** @description 본문 비어있음·`source-archive` 파트 누락·지원하지 않는 CTE·아카이브/매니페스트 구조 무효·CMS 서명/인증서 검증 실패(차단·폐기·신뢰 체인 등)·metadata JSON/스키마/URL/date-time 무효·깊이 또는 값 개수 상한 초과. detail에 원인을 반환. */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -548,10 +547,41 @@ export interface components {
                     signatureFormat: "cms-1.0.0";
                 };
             }[];
-            metadata: Record<string, never>;
+            metadata: components["schemas"]["PackageReleaseMetadata"];
             /** Format: date-time */
             publishedAt?: string;
         };
+        /** @description Appendix B 객체. 알려진 필드 타입과 email·http/https 절대 URL·RFC 3339 date-time을 검증한다. 추가 필드는 중첩을 포함해 원문 그대로 보존한다. metadata 미제공 시 응답은 {}. 디코드 후 최대 64 KiB(초과 413), 중첩 최대 16, JSON 값 최대 2048(초과 422). 검증·metadata-signature·저장·응답에 동일한 디코드 원문 바이트를 사용한다. */
+        PackageReleaseMetadata: {
+            author?: {
+                name: string;
+                /** Format: email */
+                email?: string;
+                description?: string;
+                url?: components["schemas"]["MetadataHTTPURL"];
+                organization?: {
+                    name: string;
+                    /** Format: email */
+                    email?: string;
+                    description?: string;
+                    url?: components["schemas"]["MetadataHTTPURL"];
+                } & {
+                    [key: string]: unknown;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            description?: string;
+            licenseURL?: components["schemas"]["MetadataHTTPURL"];
+            /** Format: date-time */
+            originalPublicationTime?: string;
+            readmeURL?: components["schemas"]["MetadataHTTPURL"];
+            repositoryURLs?: components["schemas"]["MetadataHTTPURL"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** Format: uri */
+        MetadataHTTPURL: string;
         Identifiers: {
             identifiers: string[];
         };

@@ -273,6 +273,7 @@ final class PublishSignatureRouteTests: XCTestCase {
             let input = try XCTUnwrap(last)
             XCTAssertEqual(input.signature?.archive, Data(signature))
             XCTAssertEqual(input.signature?.metadata, Data(metadataSignature))
+            XCTAssertEqual(input.metadata?.rawJSON, String(bytes: metadata, encoding: .utf8))
             XCTAssertEqual(input.signature?.signer.fingerprint, chain.signer.fingerprint)
             try await app.test(.GET, "api/orgs/\(Self.org)/packages/acme/tool/releases/1.0.0/signature", beforeRequest: SigningRouteTests.session) { res async throws in
                 XCTAssertEqual(res.status, .ok)
@@ -285,11 +286,12 @@ final class PublishSignatureRouteTests: XCTestCase {
             let signing = ResourceSigning(signatureBase64Encoded: Data(signature).base64EncodedString(), signatureFormat: "cms-1.0.0")
             let query = InMemoryPackageQuery(packages: [.init(scope: "acme", name: "tool", canonicalURL: "https://github.com/acme/tool",
                 releases: [.init(version: "1.0.0", isYanked: false, createdAt: PackageSignatureTestCertificates.time,
-                    sourceArchive: .init(sha256Hex: input.checksum, byteSize: Int64(input.byteSize)), sourceArchiveStorageKey: input.storageKey, manifests: [], signing: signing)])])
+                    sourceArchive: .init(sha256Hex: input.checksum, byteSize: Int64(input.byteSize)), sourceArchiveStorageKey: input.storageKey, manifests: [], signing: signing, metadata: try XCTUnwrap(input.metadata))])])
             app.packageQueryFactory = { _ in query }
             try await app.test(.GET, "acme/tool/1.0.0") { res async throws in
                 XCTAssertEqual(res.status, .ok)
                 let json = try JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as! [String: Any]
+                XCTAssertTrue(res.body.string.contains("\"metadata\":" + String(decoding: metadata, as: UTF8.self)))
                 let resources = json["resources"] as! [[String: Any]]
                 let returned = resources[0]["signing"] as! [String: String]
                 XCTAssertEqual(returned["signatureBase64Encoded"], signing.signatureBase64Encoded)
@@ -438,6 +440,7 @@ final class PublishSignatureRouteTests: XCTestCase {
             }) { res async in XCTAssertEqual(res.status, .created) }
             let stored = await store.last
             XCTAssertNotNil(stored?.signature?.metadata)
+            XCTAssertEqual(stored?.metadata?.rawJSON, String(decoding: metadata, as: UTF8.self))
         }
     }
 
@@ -504,9 +507,21 @@ final class PublishSignatureRouteTests: XCTestCase {
                 try await app.test(.POST, "api/orgs/\(Self.org)/signing/certificate-requests/\(request.id)/decision", beforeRequest: { req in
                     SigningRouteTests.session(&req); try req.content.encode(["decision": "approve"])
                 }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+                let metadata = Array(#"{ "extra":{"signed":true},"description":"서명된 원문" }"#.utf8)
+                let metadataSignature = try chain.sign(metadata)
                 try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
-                    self.encode(&req, format: "cms-1.0.0", signature: signature)
+                    self.encode(&req, format: "cms-1.0.0", signature: signature, metadata: metadata, metadataSignature: metadataSignature)
+                    req.headers.replaceOrAdd(name: "X-Swift-Registry-Visibility", value: "public")
                 }, afterResponse: { res async in XCTAssertEqual(res.status, .created) })
+                let storedRelease = try await Release.query(on: app.db).first()
+                let published = try XCTUnwrap(storedRelease)
+                XCTAssertEqual(published.metadataRaw, String(decoding: metadata, as: UTF8.self))
+                let persistedSignature = try await ReleaseSignatureRecord.query(on: app.db).first()
+                XCTAssertEqual(persistedSignature?.metadataSignature, Data(metadataSignature))
+                try await app.test(.GET, "acme/tool/1.0.0") { res async in
+                    XCTAssertEqual(res.status, .ok)
+                    XCTAssertTrue(res.body.string.contains("\"metadata\":" + String(decoding: metadata, as: UTF8.self)))
+                }
                 let rejectedChain = try PackageSignatureTestCertificates(intermediate: true)
                 _ = try await signing.createTrustRoot(org: Self.org, caller: ownerID, input: .init(name: "Other root", pem: rejectedChain.root.pemEncoded, der: nil))
                 let rejected = try await signing.createCertificateRequest(org: Self.org, caller: ownerID, input: .init(pem: rejectedChain.pemBundle, kind: "publisherSignature"))
