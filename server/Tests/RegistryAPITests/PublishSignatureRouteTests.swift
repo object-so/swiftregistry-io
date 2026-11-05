@@ -464,6 +464,37 @@ final class PublishSignatureRouteTests: XCTestCase {
             XCTAssertTrue(records.contains { $0.detail?.contains("signature=signerMismatch") == true })
         }
     }
+    func testSignedArchiveRequiresMetadataSignatureBeforeStorage() async throws {
+        try await withApp { app, store, artifacts, chain, _ in
+            try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                self.encode(&req, format: "cms-1.0.0", signature: try chain.sign(Self.archive), metadata: Array("{}".utf8))
+            }) { res async in
+                XCTAssertEqual(res.status, .unprocessableEntity)
+                XCTAssertTrue(res.body.string.contains("metadata-signature"))
+            }
+            let count = await store.count
+            let puts = await artifacts.putCount
+            XCTAssertEqual(count, 0)
+            XCTAssertEqual(puts, 0)
+        }
+    }
+
+    func testSignedAndUnsignedArchivesAcceptAppropriateMetadataSignatures() async throws {
+        for signed in [true, false] {
+            try await withApp { app, store, _, chain, _ in
+                let metadata = Array(#"{"description":"metadata"}"#.utf8)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: signed ? "cms-1.0.0" : nil,
+                                signature: signed ? try chain.sign(Self.archive) : nil, metadata: metadata,
+                                metadataSignature: signed ? try chain.sign(metadata) : nil)
+                }) { res async in XCTAssertEqual(res.status, .created, res.body.string) }
+                let stored = await store.last
+                XCTAssertEqual(stored?.metadata?.rawJSON, String(decoding: metadata, as: UTF8.self))
+                XCTAssertEqual(stored?.signature?.metadata != nil, signed)
+            }
+        }
+    }
+
     func testDatabaseApprovalDecisionControlsRealCMSSignedPublish() async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let databaseURL = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
@@ -508,6 +539,18 @@ final class PublishSignatureRouteTests: XCTestCase {
                     SigningRouteTests.session(&req); try req.content.encode(["decision": "approve"])
                 }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
                 let metadata = Array(#"{ "extra":{"signed":true},"description":"서명된 원문" }"#.utf8)
+                try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
+                    self.encode(&req, format: "cms-1.0.0", signature: signature, metadata: metadata)
+                }, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .unprocessableEntity)
+                    XCTAssertTrue(res.body.string.contains("metadata-signature"))
+                })
+                let rejectedReleases = try await Release.query(on: app.db).count()
+                let rejectedSignatures = try await ReleaseSignatureRecord.query(on: app.db).count()
+                let rejectedPuts = await artifacts.putCount
+                XCTAssertEqual(rejectedReleases, 0)
+                XCTAssertEqual(rejectedSignatures, 0)
+                XCTAssertEqual(rejectedPuts, 0)
                 let metadataSignature = try chain.sign(metadata)
                 try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
                     self.encode(&req, format: "cms-1.0.0", signature: signature, metadata: metadata, metadataSignature: metadataSignature)
@@ -537,6 +580,17 @@ final class PublishSignatureRouteTests: XCTestCase {
                 let releases = try await Release.query(on: app.db).count()
                 let puts = await artifacts.putCount
                 XCTAssertEqual(releases, 1); XCTAssertEqual(puts, 1)
+                try await app.test(.PUT, "acme/tool/1.0.2", beforeRequest: { req in
+                    self.encode(&req, metadata: metadata)
+                }, afterResponse: { res async in XCTAssertEqual(res.status, .created, res.body.string) })
+                let unsignedRelease = try await Release.query(on: app.db).filter(\.$version == "1.0.2").first()
+                XCTAssertEqual(unsignedRelease?.metadataRaw, String(decoding: metadata, as: UTF8.self))
+                let finalReleases = try await Release.query(on: app.db).count()
+                let finalSignatures = try await ReleaseSignatureRecord.query(on: app.db).count()
+                let finalPuts = await artifacts.putCount
+                XCTAssertEqual(finalReleases, 2)
+                XCTAssertEqual(finalSignatures, 1)
+                XCTAssertEqual(finalPuts, 2)
                 let decisions = try await AuditEvent.query(on: app.db).filter(\.$action ~~ ["signing.certificate_request.approved", "signing.certificate_request.rejected"]).all()
                 XCTAssertEqual(decisions.count, 2)
             } catch { try? await app.autoRevert(); throw error }
