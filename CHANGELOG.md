@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Security
+- metadata의 모든 객체에서 중복 키를 거부하고, 서명된 아카이브에 첨부하는 metadata의 서명 누락을 차단합니다(#556).
+
 ### Added
 - 레지스트리 가용성과 지원 기능(현재 빈 객체)을 알리는 `GET /availability`를 추가합니다(#557).
 - 게시 metadata의 스키마 검증·JSONB 저장과 원문 릴리스 메타데이터 반환을 추가합니다(#556).
