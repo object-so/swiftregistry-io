@@ -77,6 +77,7 @@ func routes(_ app: Application) throws {
     // (자격증명 제시 시 no-store)로 감싼다. 둘 다 **비-거부**라 public read는 그대로 익명 200을 받는다.
     // 발행 라우트는 자체 AuthGuard(write)를 가지며 read 신원이 무관하므로 이 그룹 밖에 둔다.
     let readRoutes = registry.grouped(ReadCachePolicyMiddleware(), ReadIdentityMiddleware())
+    try readRoutes.register(collection: AvailabilityController())
     try readRoutes.register(collection: PackageController())
     try readRoutes.register(collection: ManifestController())
     try readRoutes.register(collection: IdentifiersController())

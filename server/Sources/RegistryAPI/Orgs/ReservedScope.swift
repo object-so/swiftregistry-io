@@ -21,6 +21,7 @@ enum ReservedScope {
     /// 쓰는 대신 **기계가 확인하게** 한 것이다 — 사람이 지키는 동기화는 지켜지지 않는다.
     static let names: Set<String> = [
         "api",
+        "availability",
         "healthz",
         "identifiers",
         "login",

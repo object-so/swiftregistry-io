@@ -68,7 +68,7 @@ struct PackageController: RouteCollection {
         }
 
         // 목록은 publish/yank로 바뀌므로 MUTABLE — immutable 금지, 짧은 revalidation만.
-        response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=60")
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicMutable)
         return response
     }
 
