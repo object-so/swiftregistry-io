@@ -12,7 +12,7 @@ public struct InMemoryPackageQuery: PackageQuery {
         public let scope: String
         public let name: String
         /// ``RepositoryURL/canonical`` 정규형(역방향 조회 키).
-        public let canonicalURL: String
+        public let canonicalURL: String?
         public let releases: [ReleaseFixture]
         /// 공개 범위. 기본 **public** — 기존 픽스처가 익명 read 가능하도록(테스트 회귀 방지).
         public let visibility: PackageVisibility
@@ -21,7 +21,7 @@ public struct InMemoryPackageQuery: PackageQuery {
         /// 소유 조직 slug(#183 Part1 deny 감사 귀속 라벨). private 픽스처에서 설정. 기본은 빈 문자열.
         public let ownerOrganizationSlug: String
 
-        public init(scope: String, name: String, canonicalURL: String, releases: [ReleaseFixture],
+        public init(scope: String, name: String, canonicalURL: String? = nil, releases: [ReleaseFixture],
                     visibility: PackageVisibility = .public, ownerOrganizationID: UUID = UUID(),
                     ownerOrganizationSlug: String = "") {
             self.scope = scope
@@ -83,7 +83,10 @@ public struct InMemoryPackageQuery: PackageQuery {
         let name = try ReadParse.name(name)
         let package = try locate(scope, name, authorization)
         let items = try sortedItems(package)
-        return ReleaseListResult(scope: scope.value, name: name.value, releases: items, latestVersion: ReleaseOrdering.selectLatest(items))
+        let latest = ReleaseOrdering.selectLatest(items)
+        let metadata = package.releases.first { $0.version == latest?.precedenceDescription }?.metadata
+        return ReleaseListResult(scope: scope.value, name: name.value, releases: items, latestVersion: latest,
+                                 canonicalRepositoryURL: package.canonicalURL, repositoryURLs: metadata?.repositoryURLs ?? [])
     }
 
 

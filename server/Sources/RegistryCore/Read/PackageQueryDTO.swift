@@ -15,10 +15,18 @@ public struct ReleaseListResult: Sendable, Equatable {
     /// 데이터에서만 nil — 라우트는 그때 latest Link를 생략한다.
     public let latestVersion: SemanticVersion?
 
-    public init(scope: String, name: String, releases: [ReleaseListItem], latestVersion: SemanticVersion?) {
+    /// 인가된 패키지의 서버 관리 저장소 매핑.
+    public let canonicalRepositoryURL: String?
+    /// 최신 비-yank 릴리스 metadata에 저장된 원문 URL 목록.
+    public let repositoryURLs: [String]
+
+    public init(scope: String, name: String, releases: [ReleaseListItem], latestVersion: SemanticVersion?,
+                canonicalRepositoryURL: String? = nil, repositoryURLs: [String] = []) {
         self.scope = scope
         self.name = name
         self.releases = releases
+        self.canonicalRepositoryURL = canonicalRepositoryURL
+        self.repositoryURLs = repositoryURLs
         self.latestVersion = latestVersion
     }
 }
@@ -129,6 +137,11 @@ public struct ReleaseResource: Sendable, Equatable {
 public struct ReleaseMetadata: Sendable, Equatable {
     public let rawJSON: String
     public static let empty = ReleaseMetadata(rawJSON: "{}")
+
+    public var repositoryURLs: [String] {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(rawJSON.utf8)) as? [String: Any] else { return [] }
+        return object["repositoryURLs"] as? [String] ?? []
+    }
     // 영속 계층은 검증된 게시 원문만 저장한다.
     init(rawJSON: String) { self.rawJSON = rawJSON }
 }

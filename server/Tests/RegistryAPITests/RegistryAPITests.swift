@@ -1,6 +1,6 @@
 import XCTVapor
 @testable import RegistryAPI
-import RegistryCore
+@testable import RegistryCore
 import RegistryTestSupport
 
 /// SE-0292 §4.1/§4.2 읽기 라우트를 DB 없이 검증한다(InMemoryPackageQuery + ReadFixtures + 고정 base URL).
@@ -99,13 +99,84 @@ final class RegistryAPITests: XCTestCase {
             try await app.test(.GET, "demo/example", headers: ["Accept": Self.registryAccept]) { res async in
                 // latest = non-yanked 최고 precedence(prerelease 포함) = 2.0.0-rc.1.
                 let link = res.headers.first(name: .link)
-                XCTAssertEqual(link, "<https://registry.test/demo/example/2.0.0-rc.1>; rel=\"latest-version\"")
+                XCTAssertEqual(link, "<https://github.com/demo/example>; rel=\"canonical\", <https://registry.test/demo/example/2.0.0-rc.1>; rel=\"latest-version\"")
                 // 목록은 MUTABLE — immutable 금지.
                 let cacheControl = res.headers.first(name: .cacheControl) ?? ""
                 XCTAssertFalse(cacheControl.contains("immutable"))
                 XCTAssertTrue(cacheControl.contains("max-age=60"))
             }
         }
+    }
+
+    private func assertRepositoryLinks(mapping: String? = nil, urls: [String] = [], yankedURLs: [String] = [],
+                                       expected: [String], file: StaticString = #filePath, line: UInt = #line) async throws {
+        func metadata(_ urls: [String]) throws -> ReleaseMetadata {
+            let data = try JSONSerialization.data(withJSONObject: ["repositoryURLs": urls])
+            return ReleaseMetadata(rawJSON: String(decoding: data, as: UTF8.self))
+        }
+        let query = InMemoryPackageQuery(packages: [
+            .init(scope: "demo", name: "links", canonicalURL: mapping, releases: [
+                .init(version: "1.0.0", isYanked: false, createdAt: .distantPast, sourceArchive: nil,
+                      manifests: [], metadata: try metadata(urls)),
+                .init(version: "2.0.0", isYanked: true, createdAt: .distantPast, sourceArchive: nil,
+                      manifests: [], metadata: try metadata(yankedURLs))
+            ])
+        ])
+        try await withPackageController(query: query) { app in
+            try await app.test(.GET, "demo/links", headers: ["Accept": Self.registryAccept]) { res async in
+                XCTAssertEqual(res.status, .ok, file: file, line: line)
+                let members = expected + ["<https://registry.test/demo/links/1.0.0>; rel=\"latest-version\""]
+                XCTAssertEqual(res.headers[.link], [members.joined(separator: ", ")], file: file, line: line)
+            }
+        }
+    }
+
+    func testListRepositoryMappingOnlyCanonical() async throws {
+        try await assertRepositoryLinks(mapping: "https://example.com/source", expected: [
+            "<https://example.com/source>; rel=\"canonical\""
+        ])
+    }
+
+    func testListRepositoryMetadataCanonicalAndAlternate() async throws {
+        try await assertRepositoryLinks(urls: ["ssh://git@github.com:mona/LinkedList.git", "https://example.com/source", "git://example.com/source", "http://example.com/source"], expected: [
+            "<https://example.com/source>; rel=\"canonical\"",
+            "<ssh://git@github.com:mona/LinkedList.git>; rel=\"alternate\"",
+            "<git://example.com/source>; rel=\"alternate\"",
+            "<http://example.com/source>; rel=\"alternate\""
+        ])
+    }
+
+    func testListRepositoryMappingWinsAndDeduplicates() async throws {
+        try await assertRepositoryLinks(mapping: "https://example.com/source", urls: [
+            "https://example.com/other", "https://example.com/source", "https://example.com/other"
+        ], expected: [
+            "<https://example.com/source>; rel=\"canonical\"",
+            "<https://example.com/other>; rel=\"alternate\""
+        ])
+    }
+
+    func testListRepositoryIgnoresYankedLatestMetadata() async throws {
+        try await assertRepositoryLinks(urls: ["https://example.com/live"], yankedURLs: ["https://example.com/yanked"], expected: [
+            "<https://example.com/live>; rel=\"canonical\""
+        ])
+    }
+
+    func testListRepositoryRejectsUnsafeURLs() async throws {
+        let forbidden = ["<", ">", ",", ";", " ", "\t", "\r", "\n", "\u{7f}", "\u{85}", "\u{a0}"]
+        let invalid = forbidden.map { "https://example.com/a" + $0 + "b" }
+        try await assertRepositoryLinks(urls: invalid + ["file:///tmp/repo", "javascript:alert(1)", "https://", "https://example.com/safe"], expected: [
+            "<https://example.com/safe>; rel=\"canonical\""
+        ])
+        try await assertRepositoryLinks(mapping: "https://example.com/a\r\nInjected:yes", expected: [])
+    }
+
+    func testListRepositoryAbsentPreservesLatestVersion() async throws {
+        try await assertRepositoryLinks(expected: [])
+    }
+
+    func testListRepositoryAlternatesLimitedToEight() async throws {
+        let urls = (0..<10).map { "ssh://example.com/repo\($0)" }
+        try await assertRepositoryLinks(urls: urls, expected: urls.prefix(8).map { "<\($0)>; rel=\"alternate\"" })
     }
 
     func testListReleasesPackageNotFound() async throws {
@@ -324,7 +395,7 @@ func testReleaseMetadataYankedReturns410() async throws {
         try await withPackageController(query: allYanked) { app in
             try await app.test(.GET, "demo/gone", headers: ["Accept": Self.registryAccept]) { res async in
                 XCTAssertEqual(res.status, .ok)
-                XCTAssertNil(res.headers.first(name: .link))  // latestVersion == nil → Link 생략.
+                XCTAssertEqual(res.headers[.link], ["<https://github.com/demo/gone>; rel=\"canonical\""])  // latest-version은 생략, 매핑은 유지.
             }
         }
     }

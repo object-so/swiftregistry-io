@@ -28,7 +28,13 @@ public struct FluentPackageQuery: PackageQuery {
             .map { row in ReleaseListItem(version: try SemanticVersion(row.version), isYanked: row.isYanked, createdAt: row.createdAt) }
             .sorted { ReleaseOrdering.precedenceDescending($0.version, $1.version, $0.createdAt, $1.createdAt) }
 
-        return ReleaseListResult(scope: scope.value, name: name.value, releases: items, latestVersion: ReleaseOrdering.selectLatest(items))
+        let latest = ReleaseOrdering.selectLatest(items)
+        let mapping = try await RepositoryMapping.query(on: database)
+            .filter(\.$package.$id == package.requireID()).first()
+        let metadata = rows.first { $0.version == latest?.precedenceDescription }?.metadataRaw
+        return ReleaseListResult(scope: scope.value, name: name.value, releases: items, latestVersion: latest,
+                                 canonicalRepositoryURL: mapping?.canonicalURL,
+                                 repositoryURLs: metadata.map { ReleaseMetadata(rawJSON: $0).repositoryURLs } ?? [])
     }
 
     // MARK: release
