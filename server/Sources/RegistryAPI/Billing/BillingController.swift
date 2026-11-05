@@ -216,7 +216,7 @@ struct BillingController: RouteCollection {
     }
 
     struct Webhook: Decodable {
-        let eventId: String
+        let eventId: String?
         let eventType: String
         let data: Payment?
         let createdAt: String?
@@ -230,7 +230,7 @@ struct BillingController: RouteCollection {
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
-            eventId = try container.decode(String.self, forKey: .eventId)
+            eventId = try container.decodeIfPresent(String.self, forKey: .eventId)
             eventType = try container.decode(String.self, forKey: .eventType)
             // Unknown event payloads need not have the payment data shape.
             data = try? container.decode(Payment.self, forKey: .data)
@@ -244,12 +244,13 @@ struct BillingController: RouteCollection {
                                   signatures: req.headers["tosspayments-webhook-signature"].joined(separator: ","), key: key) else { throw Abort(.unauthorized) }
         let event: Webhook
         do { event = try JSONDecoder().decode(Webhook.self, from: bytes) } catch { throw Abort(.badRequest) }
-        guard !event.eventId.isEmpty, event.eventId.utf8.count <= 255 else { throw Abort(.badRequest) }
+        guard let eventID = event.eventId ?? req.headers.first(name: "tosspayments-webhook-transmission-id"),
+              !eventID.isEmpty, eventID.utf8.count <= 255 else { throw Abort(.badRequest) }
         try await Self.database(req).transaction { db in
             guard let sql = db as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
             let inserted = try await sql.raw("""
                 INSERT INTO billing_webhook_events (id, event_id, received_at)
-                VALUES (\(bind: UUID()), \(bind: event.eventId), \(bind: Date()))
+                VALUES (\(bind: UUID()), \(bind: eventID), \(bind: Date()))
                 ON CONFLICT (event_id) DO NOTHING RETURNING id
                 """).all()
             guard !inserted.isEmpty,
