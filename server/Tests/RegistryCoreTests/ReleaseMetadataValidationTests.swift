@@ -32,6 +32,20 @@ struct ReleaseMetadataValidationTests {
         #expect(throws: ReleaseMetadata.ValidationError.self) { try ReleaseMetadata.validate(Array(raw.utf8)) }
     }
 
+    @Test(arguments: [
+        #"{"a":1,"a":2}"#, #"{"x":{"a":1,"a":2}}"#,
+        #"{"x":[{"a":1,"\u0061":2}]}"#, #"{"a":1,"\u0061":2}"#,
+        #"{"\uD83D\uDE00":1,"😀":2}"#
+    ])
+    func duplicateDecodedKeysAreRejected(_ raw: String) {
+        #expect(throws: ReleaseMetadata.ValidationError.self) { try ReleaseMetadata.validate(Array(raw.utf8)) }
+    }
+
+    @Test func sameKeysInDifferentObjectsAndUnnormalizedKeysAreAllowed() throws {
+        let raw = #"{"a":{"key":1},"b":[{"key":2}],"é":1,"e\u0301":2}"#
+        #expect(try ReleaseMetadata.validate(Array(raw.utf8)).rawJSON == raw)
+    }
+
     @Test func byteDepthAndNodeLimitsAreEnforced() throws {
         let prefix = "{\"extra\":\""
         let suffix = "\"}"

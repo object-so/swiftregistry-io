@@ -157,6 +157,9 @@ struct PublishController: RouteCollection {
         guard formats.count == 1, formats[0] == "cms-1.0.0", let archiveSignature, !archiveSignature.isEmpty else {
             throw RegistryAbort(.unprocessableEntity(detail: "서명 형식 헤더와 소스 아카이브 서명이 함께 필요합니다(cms-1.0.0).", instance: path))
         }
+        guard metadata == nil || metadataSignature != nil else {
+            throw RegistryAbort(.unprocessableEntity(detail: "서명된 소스 아카이브에 metadata를 포함하면 metadata-signature가 필요합니다.", instance: path))
+        }
         let material: PublishSigningMaterial
         do { material = try await store.signingMaterial(coordinates, identity: identity) }
         catch let error as PublishStoreError { throw RegistryAbort(Self.problem(for: error, instance: path)) }

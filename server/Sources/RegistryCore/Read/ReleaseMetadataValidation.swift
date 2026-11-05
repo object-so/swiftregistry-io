@@ -40,6 +40,39 @@ extension ReleaseMetadata {
         do { parsed = try JSONSerialization.jsonObject(with: Data(bytes), options: [.fragmentsAllowed]) }
         catch { throw invalid("유효한 JSON 객체여야 합니다.") }
         guard let object = parsed as? [String: Any] else { throw invalid("최상위 값은 JSON 객체여야 합니다.") }
+        // 문법·깊이 검증 뒤 문자열 토큰을 읽어 객체별 중복 키를 검사한다.
+        // String의 정규화 동등성 대신 디코드된 Unicode scalar를 그대로 비교한다.
+        var objectKeys: [Set<[UInt32]>?] = []
+        var index = 0
+        while index < bytes.count {
+            switch bytes[index] {
+            case 0x7B: objectKeys.append([])
+            case 0x5B: objectKeys.append(nil)
+            case 0x7D, 0x5D: objectKeys.removeLast()
+            case 0x22:
+                let start = index
+                index += 1
+                while index < bytes.count {
+                    if bytes[index] == 0x5C { index += 2; continue }
+                    if bytes[index] == 0x22 { break }
+                    index += 1
+                }
+                var next = index + 1
+                while next < bytes.count, whitespace.contains(bytes[next]) { next += 1 }
+                if next < bytes.count, bytes[next] == 0x3A {
+                    let key: String
+                    do { key = try JSONDecoder().decode(String.self, from: Data(bytes[start...index])) }
+                    catch { throw invalid("유효한 JSON 키여야 합니다.") }
+                    let scalars = key.unicodeScalars.map(\.value)
+                    let container = objectKeys.count - 1
+                    guard objectKeys[container]!.insert(scalars).inserted else {
+                        throw invalid("같은 객체의 중복 키는 허용하지 않습니다.")
+                    }
+                }
+            default: break
+            }
+            index += 1
+        }
         var nodes = 0
         func walk(_ value: Any) throws {
             nodes += 1
