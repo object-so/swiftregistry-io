@@ -61,7 +61,7 @@ final class LoginRouteTests: XCTestCase {
                 req.headers.bearerAuthorization = .init(token: "wrong-token")
             }, afterResponse: { res async in
                 XCTAssertEqual(res.status, .unauthorized)
-                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer")
+                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer, Basic realm=\"swift-registry\"")
             })
         }
     }

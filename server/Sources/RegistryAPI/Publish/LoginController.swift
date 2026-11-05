@@ -34,13 +34,11 @@ struct LoginController: RouteCollection {
     /// SE-0378: `Authorization: Bearer <token>` 또는 `Basic base64(user:<token>)`(토큰 기반이라 password를
     /// 토큰으로 해석, username 무시) — read 경로(``ReadIdentityMiddleware``)와 동일 패턴.
     static func extractToken(_ headers: HTTPHeaders) -> String? {
-        if let bearer = headers.bearerAuthorization?.token, !bearer.isEmpty { return bearer }
-        if let basic = headers.basicAuthorization, !basic.password.isEmpty { return basic.password }
-        return nil
+        ReadIdentityMiddleware.bearerToken(headers)
     }
 
     private static func unauthorized(_ path: String) -> RegistryAbort {
         RegistryAbort(.unauthorized(detail: "유효한 자격증명이 필요합니다.", instance: path),
-                      headers: ["WWW-Authenticate": "Bearer"])
+                      headers: ["WWW-Authenticate": "Bearer, Basic realm=\"swift-registry\""])
     }
 }

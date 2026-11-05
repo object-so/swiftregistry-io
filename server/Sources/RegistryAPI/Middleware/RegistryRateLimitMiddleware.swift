@@ -82,7 +82,7 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         }
         // 인증 전 IP 상한은 토큰을 바꿔가며 인증 DB를 공격하는 경우도 묶는다.
         try await enforce(request, key: "attempt:\(ipKey)", limit: max(settings.anonymous, settings.authenticated))
-        let token = request.method == .PUT ? request.headers.bearerAuthorization?.token : ReadIdentityMiddleware.bearerToken(request.headers)
+        let token = ReadIdentityMiddleware.bearerToken(request.headers)
         var identity: PublishIdentity?
         if let token, !token.isEmpty, let authenticator = request.publishAuthenticator {
             let result: Result<PublishIdentity, any Error>

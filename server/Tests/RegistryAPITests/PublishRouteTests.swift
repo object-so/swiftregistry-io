@@ -267,7 +267,7 @@ final class PublishRouteTests: XCTestCase {
                 self.encodeArchive(&req, bearer: nil)   // Authorization 없음
             }) { res async in
                 XCTAssertEqual(res.status, .unauthorized)
-                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer")
+                XCTAssertEqual(res.headers.first(name: "WWW-Authenticate"), "Bearer, Basic realm=\"swift-registry\"")
             }
         }
     }
