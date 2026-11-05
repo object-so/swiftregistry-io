@@ -4,6 +4,66 @@
  */
 
 export interface paths {
+    "/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 레지스트리 가용성 및 지원 기능 (SE-0536)
+         * @description 익명 및 선택적 읽기 토큰 요청을 허용한다. Accept 누락, application/vnd.swift.registry.v1+json, application/json 모두 200이다. 현재 capabilities는 빈 객체이며 search 구현 후 해당 키를 광고한다.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description 레지스트리 미디어 타입(예: `application/vnd.swift.registry.v1+json`). 미지원 버전 → 415, 형식 오류 → 400. */
+                    Accept?: components["parameters"]["AcceptRegistry"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 레지스트리가 사용 가능하며 선택 기능을 광고한다. */
+                200: {
+                    headers: {
+                        "Content-Version": components["headers"]["ContentVersion"];
+                        "Cache-Control": components["headers"]["CacheControl"];
+                        Vary: components["headers"]["VaryAuthorization"];
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        /**
+                         * @example {
+                         *       "capabilities": {}
+                         *     }
+                         */
+                        "application/json": {
+                            /** @example {} */
+                            capabilities: {
+                                [key: string]: Record<string, never>;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["Problem"];
+                406: components["responses"]["NotAcceptable"];
+                415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/{scope}/{name}": {
         parameters: {
             query?: never;

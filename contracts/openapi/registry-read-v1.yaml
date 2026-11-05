@@ -37,6 +37,41 @@ tags:
   - name: publish
 
 paths:
+  /availability:
+    get:
+      summary: 레지스트리 가용성 및 지원 기능 (SE-0536)
+      description: >
+        익명 및 선택적 읽기 토큰 요청을 허용한다. Accept 누락,
+        application/vnd.swift.registry.v1+json, application/json 모두 200이다.
+        현재 capabilities는 빈 객체이며 search 구현 후 해당 키를 광고한다.
+      parameters:
+        - $ref: "#/components/parameters/AcceptRegistry"
+      responses:
+        "200":
+          description: 레지스트리가 사용 가능하며 선택 기능을 광고한다.
+          headers:
+            Content-Version: { $ref: "#/components/headers/ContentVersion" }
+            Cache-Control: { $ref: "#/components/headers/CacheControl" }
+            Vary: { $ref: "#/components/headers/VaryAuthorization" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [capabilities]
+                additionalProperties: false
+                properties:
+                  capabilities:
+                    type: object
+                    additionalProperties:
+                      type: object
+                    example: {}
+              example: { capabilities: {} }
+        "400": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/NotAcceptable" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/RateLimitUnavailable" }
+
   /{scope}/{name}:
     get:
       tags: [releases]

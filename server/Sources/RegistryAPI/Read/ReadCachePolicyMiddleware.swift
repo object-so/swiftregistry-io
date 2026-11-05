@@ -10,6 +10,9 @@ import Vapor
 /// (``ProblemErrorMiddleware``가 던져진 오류를 렌더할 때)에서 같은 정책을 적용한다 — 에러 응답(404/410 등)이
 /// 정책을 우회하지 않도록.
 struct ReadCachePolicy: Sendable {
+    /// 변경 가능한 공개 읽기 응답의 공통 캐시 정책.
+    static let publicMutable = "public, max-age=60"
+
     /// 요청이 read 자격증명(`Authorization`)을 제시했는가. true면 응답을 공유 캐시 금지로 만든다.
     let credentialed: Bool
 
