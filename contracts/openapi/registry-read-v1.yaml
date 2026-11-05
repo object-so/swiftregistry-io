@@ -146,7 +146,7 @@ paths:
           headers:
             Content-Version: { $ref: "#/components/headers/ContentVersion" }
             Link:
-              description: '`latest-version`(non-yanked 최고 precedence) 관계.'
+              description: '`latest-version`(non-yanked 최고 precedence), 저장소 `canonical`(등록 매핑 우선, 없으면 최신 non-yanked metadata의 첫 https URL), `alternate`(중복·canonical 제외 최대 8개)를 콤마로 결합. 저장소는 http/https/ssh/git만 허용하고 헤더 구분자·공백·제어문자가 있는 URL은 제외.'
               schema: { type: string }
             Cache-Control: { $ref: "#/components/headers/CacheControl" }
             Vary: { $ref: "#/components/headers/VaryAuthorization" }

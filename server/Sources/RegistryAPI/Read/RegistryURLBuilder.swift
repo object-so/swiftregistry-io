@@ -71,6 +71,34 @@ struct LinkHeaderBuilder {
         members.append("<\(url)>; rel=\"\(rel)\"")
     }
 
+    /// 서버 저장값을 그대로 출력할 뿐 metadata URL을 신뢰 판정에 사용하지 않는다.
+    mutating func addRepositories(canonicalURL: String?, repositoryURLs: [String]) {
+        let urls = repositoryURLs.filter(Self.isSafeRepositoryURL)
+        let canonical = canonicalURL.flatMap { Self.isSafeRepositoryURL($0) ? $0 : nil }
+            ?? (canonicalURL == nil ? urls.first { $0.lowercased().hasPrefix("https://") } : nil)
+        if let canonical { add(url: canonical, rel: "canonical") }
+        var seen = Set<String>()
+        if let canonical { seen.insert(canonical) }
+        var count = 0
+        for url in urls where seen.insert(url).inserted {
+            guard count < 8 else { break }
+            add(url: url, rel: "alternate")
+            count += 1
+        }
+    }
+
+    private static func isSafeRepositoryURL(_ value: String) -> Bool {
+        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+            .union(CharacterSet(charactersIn: "<>,;\"\\"))
+        guard value.rangeOfCharacter(from: forbidden) == nil,
+              let separator = value.range(of: "://"),
+              ["http", "https", "ssh", "git"].contains(value[..<separator.lowerBound].lowercased()),
+              separator.upperBound < value.endIndex else { return false }
+        // SE-0292의 ssh colon-form authority도 원문 그대로 허용한다.
+        let authority = value[separator.upperBound...].prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        return !authority.isEmpty
+    }
+
     /// 멤버가 하나도 없으면 nil(헤더 자체를 생략), 있으면 콤마로 결합한 단일 `Link` 값.
     var headerValue: String? {
         members.isEmpty ? nil : members.joined(separator: ", ")

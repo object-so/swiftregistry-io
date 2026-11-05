@@ -42,6 +42,41 @@ final class ReleaseLifecycleDBTests: XCTestCase {
         try await app.autoRevert(); try await app.asyncShutdown()
     }
 
+    func testListRepositoryLinksFromPersistedMappingAndLatestLiveMetadata() async throws {
+        try await withDB { app, org, _, _, _ in
+            let scope = PackageScope(organizationID: org, scope: try Scope("links"))
+            try await scope.create(on: app.db)
+            let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("source"), visibility: .public)
+            try await package.create(on: app.db)
+            let packageID = try package.requireID()
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let metadata = #"{"repositoryURLs":["https://example.com/repository","https://github.com/mona/canonical","https://example.com/repository"]}"#
+            for version in ["1.0.0", "2.0.0"] {
+                let release = Release(packageID: packageID, version: try SemanticVersion(version))
+                try await release.create(on: app.db)
+                let releaseID = try release.requireID()
+                try await sql.raw("UPDATE releases SET metadata = \(bind: metadata)::jsonb, metadata_raw = \(bind: metadata) WHERE id = \(bind: releaseID)").run()
+            }
+            app.registryBaseURL = "https://registry.test"
+            RegistryRouting.installProblemRenderer(app)
+            try RegistryRouting.group(app).register(collection: PackageController())
+            let mapping = RepositoryMapping(packageID: packageID, repositoryURL: try RepositoryURL("https://github.com/mona/canonical"))
+            try await mapping.create(on: app.db)
+            let newestRow = try await Release.query(on: app.db)
+                .filter(\.$package.$id == packageID).filter(\.$version == "2.0.0").first()
+            let newest = try XCTUnwrap(newestRow)
+            newest.isYanked = true
+            try await newest.update(on: app.db)
+            let yankedMetadata = #"{"repositoryURLs":["https://example.com/yanked"]}"#
+            let newestID = try newest.requireID()
+            try await sql.raw("UPDATE releases SET metadata = \(bind: yankedMetadata)::jsonb, metadata_raw = \(bind: yankedMetadata) WHERE id = \(bind: newestID)").run()
+            try await app.test(.GET, "links/source", headers: ["Accept": "application/vnd.swift.registry.v1+json"]) { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.headers[.link], ["<https://github.com/mona/canonical>; rel=\"canonical\", <https://example.com/repository>; rel=\"alternate\", <https://registry.test/links/source/1.0.0>; rel=\"latest-version\""])
+            }
+        }
+    }
+
     func testYankAndRestorePersistOneAuditPerActualTransition() async throws {
         try await withDB { app, org, _, owner, _ in
             let store = FluentReleaseLifecycleStore(database: app.db, clientIP: "203.0.113.9")

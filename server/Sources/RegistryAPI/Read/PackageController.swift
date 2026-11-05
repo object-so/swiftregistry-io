@@ -24,7 +24,7 @@ struct PackageController: RouteCollection {
     // MARK: - §4.1 GET /{scope}/{name}
 
     /// 한 패키지의 모든 릴리스를 버전 키 OBJECT로 렌더한다. yanked 행도 유지하되 inline `problem`(410)을
-    /// 달고, latest-version Link만 emit한다(목록은 MUTABLE → 짧은 revalidation 캐시).
+    /// 달고, 저장소와 latest-version Link를 emit한다(목록은 MUTABLE → 짧은 revalidation 캐시).
     func listReleases(_ req: Request) async throws -> Response {
         try req.requireRegistryRepresentation(.json)
         let scope = try req.parameters.require("scope")
@@ -55,8 +55,9 @@ struct PackageController: RouteCollection {
 
         let response = try RegistryResponseFactory.releaseList(entries, id: "\(result.scope).\(result.name)")
 
-        // Link: latest-version만(§4.1). 전부 yanked면 latestVersion == nil → Link 생략.
+        // §4.1 저장소 Link와 latest-version을 단일 헤더에 결합한다.
         var links = LinkHeaderBuilder()
+        links.addRepositories(canonicalURL: result.canonicalRepositoryURL, repositoryURLs: result.repositoryURLs)
         if let latest = result.latestVersion {
             links.add(
                 url: RegistryURLBuilder.releaseURL(base: base, scope: result.scope, name: result.name, version: latest.precedenceDescription),
