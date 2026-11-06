@@ -1,3 +1,4 @@
+import { selectOption } from "../test/select-option";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
@@ -92,7 +93,7 @@ describe("signing UI", () => {
   it("registers PEM, clears input and preserves server kind", async () => {
     await mount();
     fireEvent.change(screen.getByLabelText(t.pem), { target: { value: "public PEM" } });
-    fireEvent.change(screen.getByLabelText(t.kind), { target: { value: "registryAttestation" } });
+    selectOption(screen.getByLabelText(t.kind), t.registryAttestation);
     fireEvent.click(screen.getByRole("button", { name: t.create }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/orgs/{id}/signing/certificates", {
@@ -164,7 +165,7 @@ describe("signing UI", () => {
     await screen.findByText(t.noPolicy);
     fireEvent.click(screen.getByLabelText(`${cert.subject} · ${cert.publicKeyFingerprint}`));
     fireEvent.click(screen.getByLabelText(t.requireSignature));
-    fireEvent.change(screen.getByLabelText(t.enforcement), { target: { value: "reject" } });
+    selectOption(screen.getByLabelText(t.enforcement), t.reject);
     fireEvent.click(screen.getByRole("button", { name: t.save }));
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith("/api/orgs/{id}/packages/{scope}/{name}/signing-policy", {
@@ -174,7 +175,7 @@ describe("signing UI", () => {
     );
     await screen.findByText(t.saved);
     // 저장 뒤에 값을 고치면 «저장됨» 표시는 사라진다.
-    fireEvent.change(screen.getByLabelText(t.enforcement), { target: { value: "warn" } });
+    selectOption(screen.getByLabelText(t.enforcement), t.warn);
     expect(screen.queryByText(t.saved)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: t.remove }));
     await screen.findByText(t.noPolicy);
@@ -220,7 +221,7 @@ it("organization switch discards stale response and PEM", async () => {
   render(
     <SigningManager locale="ko" labels={t} orgs={[org, { ...org, id: "org2", name: "Other" }]} view="certificates" />,
   );
-  fireEvent.change(screen.getByLabelText(t.organization), { target: { value: "org2" } });
+  selectOption(screen.getByLabelText(t.organization), "Other");
   await screen.findByRole("region", { name: t.certificates });
   expect(screen.getByRole("region", { name: t.certificates })).toHaveTextContent(t.empty);
   finish(result([cert]));
@@ -257,7 +258,8 @@ it("restores the last selected organization when the URL carries none", async ()
   get.mockImplementation(() => Promise.resolve(result([])));
   const orgs = [org, { ...org, id: "org2", name: "Other" }];
   render(<SigningManager locale="ko" labels={getDictionary("ko").signingUI} orgs={orgs} view="certificates" />);
-  await waitFor(() => expect(screen.getByLabelText(getDictionary("ko").signingUI.organization)).toHaveValue("org2"));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: getDictionary("ko").signingUI.organization })).toHaveTextContent("Other"));
+  expect(get.mock.calls.some(([, options]) => options.params.path.id === "org2")).toBe(true);
   // 주소의 조직이 저장된 값보다 먼저다.
   cleanup();
   render(
@@ -269,7 +271,7 @@ it("restores the last selected organization when the URL carries none", async ()
       initialOrg="org1"
     />,
   );
-  expect(screen.getByLabelText(getDictionary("ko").signingUI.organization)).toHaveValue("org1");
+  expect(screen.getByRole("combobox", { name: getDictionary("ko").signingUI.organization })).toHaveTextContent("Acme");
   // 주소로 정해진 조직도 저장된다 — 이어지는 조직 없는 진입이 옛 값으로 돌아가지 않게.
   await waitFor(() => expect(sessionStorage.getItem("signing.org")).toBe("org1"));
   sessionStorage.clear();

@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "./Select";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { getDictionary, type Locale } from "@/lib/i18n";
@@ -43,11 +44,9 @@ function PackageReleases({ locale, scope, name, initialOutcome }: Props) {
       <CodeBlock code="swift package-registry set https://registry.swiftregistry.io" language="bash" className="mt-2"
         copyLabel={t.codeBlock.copy} copiedLabel={t.codeBlock.copied} failedLabel={t.codeBlock.failed} regionLabel={t.codeBlock.region} />
       <label htmlFor={selectID} className="mt-4 block text-xs font-semibold text-ink-2">2. {t.package.addDependency}</label>
-      <select id={selectID} value={selectedVersion} onChange={event => setSelectedVersion(event.target.value)}
-        className={`mt-2 max-w-full rounded-lg border border-line bg-surface p-2 text-sm text-ink ${focus}`}>
-        <option value="">{t.package.releases}</option>
-        {found.releases.filter(release => !release.withdrawn).map(release => <option key={release.version} value={release.version}>{release.version}</option>)}
-      </select>
+      <Select locale={locale} label={`2. ${t.package.addDependency}`} id={selectID} value={selectedVersion} onValueChange={setSelectedVersion}
+        options={[{ value: "", label: t.package.releases }, ...found.releases.filter(release => !release.withdrawn).map(release => ({ value: release.version, label: release.version }))]}
+        className={`mt-2 max-w-full rounded-lg border border-line bg-surface p-2 text-sm text-ink ${focus}`} />
       {found.releases.some(release => release.version === selectedVersion && !release.withdrawn) && <CodeBlock
         code={`.package(id: "${found.id}", from: "${selectedVersion}")`} language="swift" className="mt-2"
         copyLabel={t.codeBlock.copy} copiedLabel={t.codeBlock.copied} failedLabel={t.codeBlock.failed} regionLabel={t.codeBlock.region} />}

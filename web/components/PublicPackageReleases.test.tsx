@@ -14,8 +14,9 @@ it("links actual canonical versions and retains withdrawal without sample claims
   expect(screen.getByText("Withdrawn")).toBeVisible();
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("acme.widgets");
   expect(screen.queryByText(/\.package\(id:/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("combobox"));
   expect(screen.queryByRole("option", { name: "1.1.0" })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "1.2.0" } });
+  fireEvent.click(screen.getByRole("option", { name: "1.2.0" }));
   expect(screen.getByText('.package(id: "acme.widgets", from: "1.2.0")')).toBeVisible();
   expect(screen.queryByText(/Latest|Verified|downloads|Alamofire/)).not.toBeInTheDocument();
 });

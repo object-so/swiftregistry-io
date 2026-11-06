@@ -16,12 +16,14 @@ test.describe("테마·로케일·a11y 스모크", () => {
   test("언어 전환이 경로와 html[lang]을 바꾼다", async ({ page }) => {
     await page.goto("/ko");
     await expect(page.locator("html")).toHaveAttribute("lang", "ko");
-    // LangToggle <select>는 로케일마다 aria-label이 바뀌므로 combobox 롤로 잡는다(로케일 무관).
+    // LangToggle 커스텀 combobox는 로케일마다 aria-label이 바뀌므로 combobox 롤로 잡는다(로케일 무관).
     const langSelect = page.getByRole("combobox");
-    await langSelect.selectOption("en");
+    await langSelect.click();
+    await page.getByRole("option", { name: "English", exact: true }).click();
     await expect(page).toHaveURL(/\/en(\/|$)/);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await page.getByRole("combobox").selectOption("ja");
+    await page.getByRole("combobox").click();
+    await page.getByRole("option", { name: "日本語", exact: true }).click();
     await expect(page).toHaveURL(/\/ja(\/|$)/);
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   });

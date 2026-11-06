@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "./Select";
 
 import { useEffect, useRef, useState } from "react";
 import type { Dictionary } from "@/lib/i18n";
@@ -36,9 +37,7 @@ export function JFrogManager({ locale, labels, copyLabels, orgs }: {
   if (!org) return <p className="mt-8 text-sm text-ink-2">{labels.noOrg}</p>;
   return <div className="mt-8 space-y-6">
     <label className="block max-w-md text-sm text-ink-2" htmlFor="jfrog-org">{labels.organization}</label>
-    <select id="jfrog-org" className={`${inputClass} max-w-md`} value={orgID} onChange={(e) => setOrgID(e.target.value)}>
-      {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-    </select>
+    <Select locale={locale} label={labels.organization} id="jfrog-org" className={`${inputClass} max-w-md`} value={orgID} onValueChange={setOrgID} options={orgs.map(o => ({ value: o.id, label: o.name }))} />
     {/* 조직 변경 시 요청 결과·폼·토큰 입력을 함께 폐기한다. */}
     <Workspace key={orgID} org={org} locale={locale} labels={labels} copyLabels={copyLabels} />
   </div>;
@@ -108,9 +107,9 @@ function Workspace({ org, locale, labels: t, copyLabels }: {
             <input id={`jfrog-${field}`} name={field} required className={inputClass} aria-describedby={field === "identifier" ? "jfrog-reference-hint" : undefined} />
           </div>)}
           <div><label htmlFor="jfrog-storeType" className="mb-1.5 block text-xs font-semibold text-ink-2">{t.fields.storeType}</label>
-            <select id="jfrog-storeType" name="storeType" className={inputClass}>{(["virtual", "remote", "local"] as const).map((type) => <option key={type} value={type}>{t.storeTypes[type]}</option>)}</select></div>
+            <Select locale={locale} label={t.fields.storeType} id="jfrog-storeType" name="storeType" disabled={!owner || pending || loading} className={inputClass} options={(["virtual", "remote", "local"] as const).map(type => ({ value: type, label: t.storeTypes[type] }))} /></div>
           <div><label htmlFor="jfrog-kind" className="mb-1.5 block text-xs font-semibold text-ink-2">{t.fields.kind}</label>
-            <select id="jfrog-kind" name="kind" className={inputClass}>{(["environmentVariable", "keychainReference"] as const).map((kind) => <option key={kind} value={kind}>{t.authKinds[kind]}</option>)}</select></div>
+            <Select locale={locale} label={t.fields.kind} id="jfrog-kind" name="kind" disabled={!owner || pending || loading} className={inputClass} options={(["environmentVariable", "keychainReference"] as const).map(kind => ({ value: kind, label: t.authKinds[kind] }))} /></div>
           <p id="jfrog-reference-hint" className="text-xs text-ink-3 sm:col-span-2">{t.referenceHint}</p>
           <Button type="submit" disabled={!owner || pending || loading}>{t.create}</Button>
         </fieldset>
