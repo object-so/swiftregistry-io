@@ -9,6 +9,7 @@ export function Logo({ iconOnly = false }: { iconOnly?: boolean } = {}) {
         alt={iconOnly ? "Swift Registry" : ""}
         width={28}
         height={28}
+        unoptimized
         className="size-7 shrink-0 object-contain"
       />
       {iconOnly ? null : (

@@ -26,9 +26,14 @@ Claude Design 프로젝트는 `47e0cba6-fcc4-4336-a601-efe4b49abe11`이다. 최�
 
 ## 심볼 원본과 배포
 
-Codex ImageGen의 채택된 v2와 배포 입력 `web/public/brand/swift-registry-symbol.png`는 같은 바이트다.
-SHA-256은 `c5fab980322c62fb3b8c4ce6d4aaac5f94431b8ace2b42e3f25634273d6bd96b`다.
-Next Image가 화면 크기에 맞게 최적화하므로 실제 응답 파일의 해시는 이 입력 파일과 다를 수 있다.
+Codex ImageGen의 채택된 v2 원본 SHA-256은
+`c5fab980322c62fb3b8c4ce6d4aaac5f94431b8ace2b42e3f25634273d6bd96b`다.
+사용자 결정에 따라 기존 Sharp로 가로 192px·비례 높이 189px의 배포 사본을 내보냈다.
+원본은 유지하고 crop·팔레트 양자화 없이 RGBA PNG로 압축했다. 최대 승인 크기 52px의 DPR 3 표시를 지원한다.
+`web/public/brand/swift-registry-symbol.png`는 23,701바이트이며 SHA-256은
+`3187d9e5544dff85f16e43e4ca98cb91ec9aa26f3ff9716f0d828b07a66dcd7d`다.
+공통 Logo는 이 정적 파일을 직접 제공한다. Next Image의 unoptimized는 이미 최적화한 사본에 대한
+추가 런타임 변환을 생략해 읽기 전용 서버에서 이미지 캐시 쓰기가 필요 없게 한다.
 28×28 영역을 예약하고 object-contain으로 원본 비율을 유지한다. 인접 워드마크가 있으면 이미지는
 장식용 alt를 사용하고 iconOnly는 Swift Registry라는 이름을 제공한다.
 

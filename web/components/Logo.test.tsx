@@ -7,6 +7,7 @@ describe("Logo", () => {
     const { container } = render(<Logo />);
     expect(screen.getByText("Swift Registry")).toBeVisible();
     expect(container.querySelector("img")).toHaveAttribute("alt", "");
+    expect(container.querySelector("img")).toHaveAttribute("src", "/brand/swift-registry-symbol.png");
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 

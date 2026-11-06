@@ -18,6 +18,7 @@ for (const locale of ["ko", "en", "ja"]) {
           await page.goto(`/${locale}`);
           const symbol = page.locator("header img:visible").first();
           await expect(symbol).toBeVisible();
+          await expect(symbol).toHaveAttribute("src", "/brand/swift-registry-symbol.png");
           await expect.poll(() => symbol.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
           const bounds = await symbol.boundingBox();
           expect(bounds?.width).toBe(28);
