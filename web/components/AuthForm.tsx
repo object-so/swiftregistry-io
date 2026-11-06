@@ -188,8 +188,8 @@ export function AuthForm({
   }
 
   return (
-    <main className="mx-auto grid max-w-4xl items-center gap-12 px-6 py-16 md:grid-cols-2">
-      <div>
+    <main className="mx-auto grid w-full max-w-4xl grid-cols-1 items-center gap-12 px-6 py-16 md:grid-cols-2">
+      <div className="min-w-0">
         <h1 className="text-3xl font-extrabold tracking-tight text-ink">{labels.title}</h1>
         {labels.blurb ? (
           <p className="mt-3 text-sm leading-relaxed text-ink-2">{labels.blurb}</p>
