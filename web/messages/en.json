@@ -7,7 +7,12 @@
     "faq": "FAQ",
     "pricing": "Pricing",
     "status": "Status",
-    "enterprise": "Enterprise"
+    "enterprise": "Enterprise",
+    "console": "Console",
+    "userConsole": "User console",
+    "operatorConsole": "Operator console",
+    "operatorUnavailable": "For service operators · not yet available",
+    "docs": "Docs"
   },
   "cta": {
     "login": "Log in",
@@ -32,39 +37,39 @@
     "region": "Code"
   },
   "home": {
-    "eyebrow": "SWIFTPM PACKAGE REGISTRY",
-    "title1": "Turn Git-clone dependency resolution",
-    "title2": "into immutable, auditable artifacts",
-    "sub": "Swift Registry is a package registry and delivery platform for SwiftPM. Replace slow Git-based dependency resolution with fast, immutable, auditable package artifacts.",
-    "ctaPrimary": "Get started",
+    "eyebrow": "SWIFT PACKAGE SUPPLY CHAIN",
+    "title1": "Verify the Swift packages entering your build",
+    "title2": "with signatures and policy.",
+    "sub": "Check package signatures and certificate trust policies, and manage your team’s package delivery with releases that can’t be overwritten and a record of access.",
+    "ctaPrimary": "Create free account",
     "ctaSecondary": "Read the docs",
-    "terminalLabel": "Terminal — one-command setup",
-    "terminalDone": "Resolved dependencies from registry",
-    "examplesLabel": "Example public packages",
+    "terminalLabel": "Terminal — register the registry",
+    "terminalDone": "Resolve packages from the registry",
+    "examplesLabel": "Example package identifiers",
     "examples": [
       "apple.swift-log",
       "vapor.vapor",
       "pointfreeco.swift-composable-architecture"
     ],
     "problemEy": "The problem",
-    "problemTitle": "At scale, Git-based SwiftPM dependencies are slow, mutable, and hard to audit",
-    "p1t": "Slow resolution",
-    "p1d": "Every dependency is a full Git clone. With many packages, CI spends minutes just resolving.",
+    "problemTitle": "Check versions and delivery paths for Git dependencies",
+    "p1t": "Git-based resolution",
+    "p1d": "Git-based dependencies fetch the repository and then resolve a version. How long it takes depends on your cache and repository size.",
     "p2t": "Mutable tags",
     "p2d": "Git tags can move, be deleted, or rewritten. No guarantee yesterday’s 1.2.0 equals today’s.",
-    "p3t": "No audit trail",
-    "p3d": "No central record of what was published or changed, or by whom. Supply-chain verification is hard.",
+    "p3t": "Review delivery records",
+    "p3d": "Delivery paths are easier to check when you can see in one place who pulled what and when.",
     "solEy": "The solution",
     "solTitle": "Registry-based immutable source archives",
-    "solSub": "Immutable, checksum-verified releases with access control and CI acceleration.",
+    "solSub": "Immutable releases with checksum verification and access control. Signature checks apply to signed releases.",
     "s1t": "Immutable releases",
     "s1d": "Once published, a version never changes. Sealed with a SHA-256 checksum.",
     "s2t": "CI acceleration",
-    "s2d": "Cached artifact downloads instead of full Git clones speed up resolution in CI.",
+    "s2d": "Downloads source archives cached in the registry instead of cloning Git repositories.",
     "s3t": "Access control",
-    "s3d": "Access tokens with read and publish scopes secure your private packages. RBAC and SSO are on the roadmap.",
-    "s4t": "Audit trail",
-    "s4d": "Every publish, token, and permission change is logged. Built for regulated environments.",
+    "s3d": "Limit access with organization roles and scoped tokens.",
+    "s4t": "Key activity log",
+    "s4d": "Publishes, yanks, token creation, and permission changes are written to the audit log.",
     "howEy": "How it works",
     "howTitle": "Three lines is all it takes",
     "h1t": "Set the registry",
@@ -74,18 +79,71 @@
     "h3t": "Resolve & build as usual",
     "h3d": "SwiftPM handles the rest. Works in Xcode and the CLI.",
     "howDone": "immutable · checksum verified",
-    "secEy": "Supply-chain security",
-    "secTitle": "Verifiable by default",
-    "sec1t": "Immutable releases",
-    "sec1d": "Published versions can’t be overwritten or moved.",
-    "sec2t": "Checksum verification",
-    "sec2d": "Every artifact is verified with a SHA-256 checksum.",
-    "sec3t": "Hashed credentials",
-    "sec3d": "Tokens are stored only as hashes, never in plaintext.",
-    "sec4t": "Audit log",
-    "sec4d": "Every publish, token, and permission change is recorded.",
-    "ctaTitle": "Adopt it in a single afternoon",
-    "ctaSub": "Start free. No credit card required."
+    "secEy": "Supply-chain verification",
+    "secTitle": "A verifiable Swift package supply chain, built on signed packages",
+    "sec1t": "Signature verification",
+    "sec1d": "Checks release signatures and certificate chains. Set, per package, whether a signature is required and which signers are allowed, and choose to warn or reject at publish time on violation. With no policy, publishing is allowed; warn allows the publish and records a warning; only reject refuses it. Checksum and signature checks at install time are handled separately by the SwiftPM client’s trust settings.",
+    "sec2t": "Publisher policy",
+    "sec2d": "Manage allowed signers and trust roots as package policy (requireSignature · allowed signers · enforcement warn/reject). Organization admins set it per package.",
+    "sec3t": "Immutable releases",
+    "sec3d": "A published version can’t be overwritten, and downloaded archives are verified by checksum.",
+    "sec4t": "Access & audit",
+    "sec4d": "Limit permissions with organization roles and token scopes, and record key actions such as publishing, token creation, and permission changes.",
+    "ctaTitle": "Register the registry and resolve your first package",
+    "ctaSub": "Sign up on the free plan. No payment details are collected at sign-up.",
+    "terminalExample": "Example command",
+    "terminalOutput": "Example output",
+    "pillarsEy": "Product",
+    "pillarsTitle": "Built for serious engineering teams",
+    "benchEy": "Measure",
+    "benchTitle": "Measure resolve time before and after",
+    "benchSub": "On the same runner, run both setups in throwaway copies with isolated cache paths and compare. Results depend on your dependency count and network.",
+    "pillars": [
+      {
+        "ic": "box",
+        "t": "Private Swift package registry",
+        "d": "Host private packages per scope and deliver them safely to your team."
+      },
+      {
+        "ic": "layers",
+        "t": "Public package cache",
+        "d": "Cache public dependencies in the registry to reduce direct reliance on origin repositories."
+      },
+      {
+        "ic": "chart",
+        "t": "CI acceleration",
+        "d": "Download source archives instead of cloning. Measure the effect before and after adoption."
+      },
+      {
+        "ic": "shield",
+        "t": "Package signing & audit logs",
+        "d": "Sign releases and review key actions in the audit log."
+      },
+      {
+        "ic": "box",
+        "t": "Binary target delivery (planned)",
+        "d": "Support for binary targets such as XCFrameworks is planned after validation. (planned)"
+      },
+      {
+        "ic": "plug",
+        "t": "GitHub import (planned)",
+        "d": "Connect repositories to register packages. Automatic migration PRs are planned."
+      }
+    ],
+    "measureSteps": [
+      {
+        "t": "1. Measure the current setup in a throwaway copy",
+        "d": "Copy the project to a temp folder and keep the cache and build paths inside it. The global cache is left untouched.",
+        "code": "time swift package resolve \\\n  --cache-path ./.spm-cache --scratch-path ./.build"
+      },
+      {
+        "t": "2. Measure with the registry in a separate copy",
+        "d": "In a fresh copy, switch to .package(id:), set the registry for that project only, and run with the same options.",
+        "code": "time swift package resolve \\\n  --cache-path ./.spm-cache --scratch-path ./.build"
+      }
+    ],
+    "securityWhy": "Recently disclosed Trivy and npm supply-chain incidents involved stolen credentials and tampered distribution paths. Check signatures, checksums, and allowed-signer policies on what you distribute, and protect your keys and CI permissions as well.",
+    "securityLimit": "A signature is a way to check a release’s integrity and trust policy. It does not guarantee the absence of malicious code, and signing keys and CI permissions must be protected as well."
   },
   "pricing": {
     "title": "Pricing",

@@ -4,26 +4,25 @@ import { appHref } from "@/lib/urls";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { LangToggle } from "./LangToggle";
+import { ConsoleMenu } from "./ConsoleMenu";
 
 const NAV_KEYS = [
   "products",
-  "packages",
   "enterprise",
-  "faq",
+  "packages",
+  "docs",
   "pricing",
-  "status",
 ] as const;
 
 /// 모든 페이지에 노출되는 글로벌 크롬 헤더.
-/// 로고 · 네비(제품/패키지/엔터프라이즈/FAQ/가격/상태) · 언어/테마 토글 · 로그인/시작하기 CTA.
+/// 로고 · 제품/엔터프라이즈/패키지/문서/가격 · 언어/테마 · 콘솔 진입과 가입.
 export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
   const navHref: Record<(typeof NAV_KEYS)[number], string> = {
     products: `/${locale}/product`,
     packages: `/${locale}/packages`,
     enterprise: `/${locale}/enterprise`,
-    faq: `/${locale}/faq`,
+    docs: `/${locale}/docs/quickstart`,
     pricing: `/${locale}/pricing`,
-    status: `/${locale}/status`,
   };
 
   return (
@@ -50,15 +49,10 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
           <LangToggle locale={locale} label={dict.actions.language} />
           <ThemeToggle label={dict.actions.theme} />
           {/* 인증/대시보드는 app 호스트(app.swiftregistry.io)로 — 공개 오리진에서 서빙하지 않도록 절대 URL. */}
-          <a
-            href={appHref(`/${locale}/login`)}
-            className="hidden rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink sm:inline-flex"
-          >
-            {dict.cta.login}
-          </a>
+          <ConsoleMenu href={appHref(`/${locale}/dashboard`)} labels={dict.nav} />
           <a
             href={appHref(`/${locale}/signup`)}
-            className="inline-flex whitespace-nowrap rounded-lg bg-accent px-3 py-2 sm:px-4 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+            className="hidden whitespace-nowrap rounded-lg bg-accent px-3 py-2 sm:inline-flex sm:px-4 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
           >
             {dict.cta.start}
           </a>

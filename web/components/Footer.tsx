@@ -14,7 +14,11 @@ export function Footer({ dict, locale }: { dict: Dictionary; locale: string }) {
           <p>{dict.footer.tagline}</p>
         </div>
         <div className="space-y-3">
-          <nav className="flex flex-wrap gap-x-5 gap-y-2">
+          <nav aria-label={`${dict.nav.faq} · ${dict.nav.status}`} className="flex flex-wrap gap-x-5 gap-y-2">
+            <Link href={`/${locale}/faq`} className="hover:text-ink">{dict.nav.faq}</Link>
+            <Link href={`/${locale}/status`} className="hover:text-ink">{dict.nav.status}</Link>
+          </nav>
+          <nav aria-label={`${dict.legal.terms} · ${dict.legal.privacy} · ${dict.legal.refund}`} className="flex flex-wrap gap-x-5 gap-y-2">
             {LEGAL_DOCS.map(doc => <Link key={doc} href={`/${locale}/legal/${doc}`} className="underline">{dict.legal[doc]}</Link>)}
           </nav>
           <div aria-label={dict.footer.businessLabel} className="space-y-1 break-words">

@@ -34,7 +34,9 @@ for (const locale of ["ko", "en", "ja"] as const) {
 
 test("SSO login uses the organization slug", async ({ page }) => {
   await page.goto("/en/login");
-  await page.getByLabel("Organization slug", { exact: true }).fill("acme");
   await page.getByRole("button", { name: "Sign in with SSO", exact: true }).click();
+  const slug = page.getByLabel("Organization slug", { exact: true });
+  await slug.fill("acme");
+  await page.locator("form").filter({ has: slug }).getByRole("button", { name: "Sign in with SSO", exact: true }).click();
   await expect(page).toHaveURL(/\/api\/sso\/acme\/start$/);
 });

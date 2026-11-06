@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@layer components {
+  .sr-public-home :is(h1, h2) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+}
+
 /* ============================================================
    Swift Registry — 디자인 토큰
    Object Design System의 구조(타입 스케일·gray 중립·status·라운드)를

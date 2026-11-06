@@ -3,6 +3,15 @@ import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
 import { appHref } from "@/lib/urls";
 import { Card } from "@/components/Card";
+import { CodeBlock } from "@/components/CodeBlock";
+
+const PILLAR_PATHS: Record<string, string> = {
+  box: "M12 2 3 7v10l9 5 9-5V7l-9-5ZM3 7l9 5 9-5M12 12v10",
+  layers: "m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5",
+  chart: "M3 3v18h18M7 16v-5M12 16V7M17 16v-9",
+  shield: "M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7l-9-4Zm-5 9 3 3 7-7",
+  plug: "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0V8Zm7 10v4",
+};
 
 export async function generateMetadata({
   params,
@@ -55,7 +64,7 @@ export default async function LandingPage({
   ];
 
   return (
-    <main>
+    <main className="sr-public-home">
       {/* ---------- HERO ---------- */}
       <section className="relative overflow-hidden border-b border-line">
         {/* 우상단 오렌지 라디얼 글로우 — 장식이므로 aria-hidden. */}
@@ -63,12 +72,12 @@ export default async function LandingPage({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_78%_0%,rgba(240,81,56,0.14),transparent_65%)]"
         />
-        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-6 py-20 sm:py-24 lg:grid-cols-2">
+        <div className="relative mx-auto grid max-w-6xl items-center gap-14 px-6 pb-20 pt-[84px] lg:grid-cols-[minmax(0,1.05fr)_minmax(0,.95fr)]">
           <div>
             <span className="inline-flex items-center rounded-full border border-line bg-[rgba(240,81,56,0.10)] px-3 py-1 font-mono text-2xs font-bold uppercase tracking-wider text-accent-ink">
               {h.eyebrow}
             </span>
-            <h1 className="mt-5 max-w-xl text-4xl font-extrabold leading-none tracking-tighter text-ink sm:text-5xl">
+            <h1 className="mt-5 max-w-xl text-[clamp(32px,4.6vw,52px)] font-extrabold leading-[1.12] tracking-[-0.04em] text-ink [text-wrap:balance]">
               {h.title1}
               <br />
               <span className="text-accent-ink">{h.title2}</span>
@@ -108,53 +117,28 @@ export default async function LandingPage({
             </div>
           </div>
 
-          {/* 예시용 터미널 목업 — 실제 swift 명령. 조작된 지표(패키지 수·시간)는 넣지 않는다. */}
-          <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
-            <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-              <span
-                aria-hidden="true"
-                className="h-2.5 w-2.5 rounded-full bg-line-strong"
-              />
-              <span
-                aria-hidden="true"
-                className="h-2.5 w-2.5 rounded-full bg-line-strong"
-              />
-              <span
-                aria-hidden="true"
-                className="h-2.5 w-2.5 rounded-full bg-line-strong"
-              />
-              <span className="ml-2 font-mono text-2xs text-ink-3">
-                {h.terminalLabel}
-              </span>
+          <div className="min-w-0" data-testid="hero-terminal">
+            <div className="overflow-hidden rounded-[14px] border border-[#2C3442] bg-[#0D1117] text-[#C8CFDB] shadow-[0_0_0_1px_rgba(240,81,56,.18),0_12px_44px_rgba(240,81,56,.12)]">
+              <div className="flex items-center gap-2 border-b border-[#2C3442] bg-white/[.02] px-3.5 py-3">
+                <span aria-hidden="true" className="size-[11px] shrink-0 rounded-full bg-[#FF5F57]" />
+                <span aria-hidden="true" className="size-[11px] shrink-0 rounded-full bg-[#FEBC2E]" />
+                <span aria-hidden="true" className="size-[11px] shrink-0 rounded-full bg-[#28C840]" />
+                <span className="ml-2 min-w-0 flex-1 truncate font-mono text-xs text-[#A4ADBC]">{h.terminalLabel}</span>
+                <span className="shrink-0 rounded-full border border-[#2C3442] px-2 py-0.5 text-[11px] font-semibold text-[#A4ADBC]">{h.terminalExample}</span>
+              </div>
+              <pre tabIndex={0} role="region" aria-label={`${t.codeBlock.region} (${h.terminalLabel})`} className="overflow-x-auto px-[18px] py-5 font-mono text-[13.5px] leading-[2]">
+                <code>
+                  <span className="text-[#5A93E8]">$</span>{" swift package-registry set "}{"\\"}{"\n"}
+                  <span className="text-[#7ED4A6]">{"  https://registry.swiftregistry.io"}</span>{"\n\n"}
+                  <span className="text-[#A4ADBC]">{"// Package.swift"}</span>{"\n"}
+                  <span className="text-[#E879A6]">.package</span>(<span className="text-[#E8B04B]">id</span>: <span className="text-[#7ED4A6]">{`"mycompany.design-system"`}</span>, <span className="text-[#E8B04B]">from</span>: <span className="text-[#7ED4A6]">{`"1.2.0"`}</span>){"\n\n"}
+                  <span className="text-[#5A93E8]">$</span>{" swift package resolve\n"}
+                  <span className="text-[#A4ADBC]">… {h.terminalDone}</span>{" "}<span className="rounded-full border border-dashed border-[#2C3442] px-2 py-0.5 font-sans text-[11px] font-semibold text-[#A4ADBC]">{h.terminalOutput}</span>{"\n"}
+                  <span aria-hidden="true" className="inline-block h-[15px] w-2 bg-accent motion-safe:animate-pulse" />
+                </code>
+              </pre>
             </div>
-            <div className="overflow-x-auto px-4 py-4 font-mono text-xs leading-relaxed">
-              <div className="whitespace-nowrap text-ink-2">
-                <span className="text-accent-ink">$</span> swift
-                package-registry set \
-              </div>
-              <div className="whitespace-nowrap pl-4 text-ink-2">
-                https://registry.swiftregistry.io
-              </div>
-              <div className="mt-2 whitespace-nowrap text-ink-3">
-                // Package.swift
-              </div>
-              <div className="whitespace-nowrap text-ink-2">
-                .package(id: &quot;mycompany.design-system&quot;, from:
-                &quot;1.2.0&quot;)
-              </div>
-              <div className="mt-2 whitespace-nowrap text-ink-2">
-                <span className="text-accent-ink">$</span> swift package resolve
-              </div>
-              <div className="mt-1 flex items-center gap-2 whitespace-nowrap text-success">
-                <span>
-                  <span aria-hidden="true">✓</span> {h.terminalDone}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-3.5 w-2 bg-accent motion-safe:animate-pulse"
-                />
-              </div>
-            </div>
+            <CodeBlock compact code="swift package-registry set https://registry.swiftregistry.io" copyLabel={t.codeBlock.copy} copiedLabel={t.codeBlock.copied} failedLabel={t.codeBlock.failed} className="mt-3" />
           </div>
         </div>
       </section>
@@ -167,7 +151,7 @@ export default async function LandingPage({
         </h2>
         <div className="mt-9 grid gap-4 sm:grid-cols-3">
           {problems.map((p) => (
-            <Card key={p.t}>
+            <Card key={p.t} className="rounded-[14px]">
               <h3 className="text-base font-bold text-ink">{p.t}</h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-2">{p.d}</p>
             </Card>
@@ -189,7 +173,7 @@ export default async function LandingPage({
             {solutions.map((s) => (
               <div
                 key={s.n}
-                className="rounded-lg border border-line bg-canvas p-5"
+                className="rounded-[14px] border border-line bg-canvas p-6"
               >
                 <div className="font-mono text-xl font-extrabold text-accent-ink">
                   {s.n}
@@ -255,18 +239,55 @@ export default async function LandingPage({
         </div>
       </section>
 
-      {/* ---------- SUPPLY-CHAIN SECURITY ---------- */}
       <section className="border-t border-line bg-surface">
         <div className="mx-auto max-w-6xl px-6 py-20">
+          <Eyebrow>{h.pillarsEy}</Eyebrow>
+          <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-ink [text-wrap:balance] sm:text-[34px]">{h.pillarsTitle}</h2>
+          <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {h.pillars.map(p => <Card key={p.t} className="rounded-[14px]">
+              <span aria-hidden="true" className="grid size-10 place-items-center rounded-[11px] bg-accent-soft text-accent-ink">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round"><path d={PILLAR_PATHS[p.ic]} /></svg>
+              </span>
+              <h3 className="mt-4 text-base font-bold text-ink">{p.t}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-ink-2">{p.d}</p>
+            </Card>)}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-6 py-20">
+        <Eyebrow>{h.benchEy}</Eyebrow>
+        <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-ink [text-wrap:balance] sm:text-[34px]">{h.benchTitle}</h2>
+        <p className="mt-2.5 text-sm leading-relaxed text-ink-2">{h.benchSub}</p>
+        <div className="mt-8 grid gap-4 md:grid-cols-2">
+          {h.measureSteps.map(step => <Card key={step.t} className="min-w-0 rounded-[14px]">
+            <h3 className="text-[15px] font-bold text-ink">{step.t}</h3>
+            <p className="mb-3 mt-3 text-sm leading-relaxed text-ink-2">{step.d}</p>
+            <CodeBlock code={step.code} copyLabel={t.codeBlock.copy} copiedLabel={t.codeBlock.copied} failedLabel={t.codeBlock.failed} regionLabel={t.codeBlock.region} />
+          </Card>)}
+        </div>
+      </section>
+
+      {/* ---------- SUPPLY-CHAIN SECURITY ---------- */}
+      <section className="border-t border-line bg-surface">
+        <div className="mx-auto grid max-w-6xl gap-12 px-6 py-20 lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]">
+          <div>
           <Eyebrow>{h.secEy}</Eyebrow>
           <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
             {h.secTitle}
           </h2>
-          <div className="mt-9 grid gap-4 sm:grid-cols-2">
+          <p className="mt-4 text-[15px] leading-relaxed text-ink-2">{h.securityWhy}</p>
+          <p className="mt-4 text-sm leading-relaxed text-ink-2">{h.securityLimit}</p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Link href={`/${locale}/docs/quickstart`} className="rounded-[10px] bg-accent px-4 py-3 text-sm font-semibold text-on-accent hover:bg-accent-hover">{h.ctaSecondary}</Link>
+            <Link href={`/${locale}/trust`} className="rounded-[10px] border border-line px-4 py-3 text-sm font-semibold text-ink hover:border-line-strong">{h.secEy}</Link>
+          </div>
+          </div>
+          <div className="grid gap-3.5 sm:grid-cols-2">
             {secItems.map((s) => (
               <div
                 key={s.t}
-                className="rounded-lg border border-line bg-canvas p-5"
+                className="rounded-[14px] border border-line bg-canvas p-6"
               >
                 <h3 className="text-sm font-bold text-ink">{s.t}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-ink-2">{s.d}</p>
