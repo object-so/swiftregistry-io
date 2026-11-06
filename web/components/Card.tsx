@@ -8,7 +8,7 @@ export function Card({
   return (
     <div
       {...props}
-      className={`rounded-lg border border-line bg-surface p-5 ${className}`}
+      className={`sr-card rounded-lg border border-line bg-surface ${className}`}
     />
   );
 }

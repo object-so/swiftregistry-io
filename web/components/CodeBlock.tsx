@@ -60,7 +60,7 @@ export function CodeBlock({
 
   return (
     <div
-      className={`overflow-hidden rounded-lg border border-line bg-surface ${className}`}
+      className={`min-w-0 max-w-full overflow-hidden rounded-lg border border-line bg-surface ${className}`}
     >
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-1.5">
         <span className="text-2xs font-medium uppercase tracking-wider text-ink-3">

@@ -197,7 +197,7 @@ export function AppShell({
             <LangToggle locale={locale} label={labels.language} />
           </div>
         </div>
-        <main className="flex-1 px-4 py-8 md:px-7">
+        <main className="min-w-0 flex-1 px-4 py-8 md:px-8">
           {/* 로그인/로그아웃/조직/패키지/토큰은 실연동, 나머지(지표·미러·빌링 세부)는 여전히
               예시 데이터 — 예전 DashboardShell이 모든 앱 화면에 렌더하던 고지를 그대로 유지한다
               (셸 교체로 빠질 뻔했던 고지, Codex #287 지적). */}

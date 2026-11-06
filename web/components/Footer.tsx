@@ -8,7 +8,7 @@ const LEGAL_DOCS = ["terms", "privacy", "refund"] as const;
 export function Footer({ dict, locale }: { dict: Dictionary; locale: string }) {
   return (
     <footer className="border-t border-line">
-      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-10 text-sm text-ink-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 text-sm text-ink-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div className="flex flex-col gap-2">
           <Logo />
           <p>{dict.footer.tagline}</p>

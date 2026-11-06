@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### Changed
+- **웹 공통 디자인 기반 정렬** (#572): 승인된 Swift·Registry 심볼, 모바일/데스크톱 카드 여백, 공통 본문 폭과 행간을 적용합니다. 링크 색상 레이어와 CTA 대비를 바로잡고 가입 화면의 코드 블록이 좁은 화면을 밀어내지 않도록 합니다.
 - **로컬 빠른 시작 문서 보강** (#562, s16): metadata 작성·발행, 릴리스 metadata 확인, 검색 API, availability 확인과 Free 요금제의 비공개 발행 한도를 추가하고 macOS·Swift 6.4.2로 처음부터 끝까지 다시 실행했습니다. Swift 6.4.2에는 `swift package-registry search`가 없어 검색은 API로 안내합니다.
 
 ### Security
