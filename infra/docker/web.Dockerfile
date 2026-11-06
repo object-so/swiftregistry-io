@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.20.0@sha256:26147acbda4f14c5add9946e2fd2ed543fc402884fd75146bd342a7f6271dc1d
+# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # Next.js 웹 프로덕션 빌드. build.context 는 저장소 루트.
 # packageManager(pnpm@9.15.4)는 corepack이 자동 사용한다.
 

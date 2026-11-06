@@ -27,7 +27,7 @@ Node 24 빌드 이미지와 바이너리는 유지한다. 런타임은 공식 di
 최종 OS 패키지 집합에 포함하지 않는다. 새 배포판이나 Alpine으로 바꾸지 않으며 쉘·패키지 관리자를 추가하지 않는다.
 
 `COPY --parents`는 [Dockerfile 1.20](https://docs.docker.com/reference/dockerfile/)부터 정식 지원한다.
-frontend도 1.20.0과 조회한 index digest로 고정한다. 경로를 평탄화하지 않아 라이브러리와 패키지 정보가
+기존 frontend digest의 실제 버전은 1.27.1이며 이를 유지한다. 경로를 평탄화하지 않아 라이브러리와 패키지 정보가
 서로 다른 위치를 가리키지 않도록 한다.
 
 ## 검증과 남은 경계
