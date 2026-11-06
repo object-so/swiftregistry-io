@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "./Select";
 
 import { useState } from "react";
 import type { Dictionary } from "@/lib/i18n";
@@ -109,35 +110,20 @@ export function IntegrationSnippetManager({
           <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm text-ink-2">
               {t.platform}
-              <select
-                className={inputClass}
-                value={platform}
-                onChange={(event) => {
-                  const next = event.target.value as Input["platform"];
+              <Select locale={locale} label={t.platform} className={inputClass} value={platform} disabled={pending}
+                onValueChange={value => {
+                  const next = value as Input["platform"];
                   setPlatform(next);
-                  if (next === "xcodeCloud") {
-                    setVerificationEnabled(false);
-                  }
+                  setResult(null);
+                  if (next === "xcodeCloud") setVerificationEnabled(false);
                 }}
-              >
-                {platforms.map((value) => (
-                  <option key={value} value={value}>
-                    {t.platforms[value]}
-                  </option>
-                ))}
-              </select>
+                options={platforms.map(value => ({ value, label: t.platforms[value] }))} />
             </label>
             <label className="block text-sm text-ink-2">
               {t.authMode}
-              <select
-                className={inputClass}
-                value={authMode}
-                aria-describedby="snippet-secrets"
-                onChange={(event) => setAuthMode(event.target.value as Input["authMode"])}
-              >
-                <option value="registryToken">SWIFTPM_REGISTRY_TOKEN</option>
-                <option value="netrcData">SWIFTPM_NETRC_DATA</option>
-              </select>
+              <Select locale={locale} label={t.authMode} className={inputClass} value={authMode} disabled={pending}
+                aria-describedby="snippet-secrets" onValueChange={value => { setAuthMode(value as Input["authMode"]); setResult(null); }}
+                options={[{ value: "registryToken", label: "SWIFTPM_REGISTRY_TOKEN" }, { value: "netrcData", label: "SWIFTPM_NETRC_DATA" }]} />
             </label>
             <p id="snippet-secrets" className="text-sm text-ink-2 sm:col-span-2">
               {t.secrets}

@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "./Select";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Dictionary } from "@/lib/i18n";
@@ -18,7 +19,7 @@ export function ObservationDashboard({ screen, locale, orgs, initialOrg, t }: {
   const org = orgs.find(org => org.id === orgID);
   return <div className="mt-3 space-y-6">
     <p className="text-sm text-ink-3">{t.descriptions[screen]}</p>
-    <label className="block text-sm text-ink-2">{t.organization}<select className={`${field} mt-2 max-w-sm block`} value={orgID} onChange={event => setOrgID(event.target.value)}>{orgs.map(org => <option key={org.id} value={org.id}>{org.name}</option>)}</select></label>
+    <label className="block text-sm text-ink-2">{t.organization}<Select locale={locale} label={t.organization} className={`${field} mt-2 max-w-sm block`} value={orgID} onValueChange={setOrgID} options={orgs.map(org => ({ value: org.id, label: org.name }))} /></label>
     {!org ? <p>{t.empty}</p> : (screen === "security" || screen === "webhooks") && org.role !== "owner" ? <Card>{t.ownerOnly}</Card> :
       <Workspace key={`${orgID}/${screen}`} screen={screen} orgID={orgID} locale={locale} t={t} />}
   </div>;

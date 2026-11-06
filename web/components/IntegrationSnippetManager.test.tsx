@@ -1,3 +1,4 @@
+import { selectOption } from "../test/select-option";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
@@ -47,12 +48,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("integration snippets", () => {
-  it.each(["gitHubActions", "ghes", "jenkins", "gitLabCI", "bitrise", "fastlane", "xcodeCloud"])(
+  it.each(["gitHubActions", "ghes", "jenkins", "gitLabCI", "bitrise", "fastlane", "xcodeCloud"] as const)(
     "sends selected platform %s and authentication reference",
     async (platform) => {
       mount();
-      fireEvent.change(screen.getByLabelText(t.platform), { target: { value: platform } });
-      fireEvent.change(screen.getByLabelText(t.authMode), { target: { value: "netrcData" } });
+      selectOption(screen.getByLabelText(t.platform), t.platforms[platform]);
+      selectOption(screen.getByLabelText(t.authMode), "SWIFTPM_NETRC_DATA");
       fireEvent.change(screen.getByLabelText(t.fields.registryURL), {
         target: { value: "https://registry.example.com" },
       });
@@ -134,7 +135,7 @@ describe("integration snippets", () => {
     mount();
     expect(screen.queryByLabelText(t.fields.xcodeProjectPath)).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(t.verification));
-    fireEvent.change(screen.getByLabelText(t.platform), { target: { value: "xcodeCloud" } });
+    selectOption(screen.getByLabelText(t.platform), t.platforms.xcodeCloud);
     expect(screen.getByLabelText(t.verification)).toBeDisabled();
     expect(screen.getByLabelText(t.verification)).not.toBeChecked();
     expect(screen.getByText(t.xcodeReason)).toBeVisible();
@@ -151,7 +152,7 @@ describe("integration snippets", () => {
         }),
       }),
     );
-    fireEvent.change(screen.getByLabelText(t.platform), { target: { value: "jenkins" } });
+    selectOption(screen.getByLabelText(t.platform), t.platforms.jenkins);
     expect(screen.getByLabelText(t.verification)).not.toBeDisabled();
     expect(screen.queryByLabelText(t.fields.xcodeProjectPath)).not.toBeInTheDocument();
     expect(screen.getByLabelText(t.fields.packagePath)).toBeInTheDocument();

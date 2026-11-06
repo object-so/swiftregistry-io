@@ -201,8 +201,65 @@
   }
 }
 
+@layer utilities {
+  .sr-select[aria-invalid="true"] { border-color: var(--status-error); }
+}
+
 /* Utilities such as form p-7 and compact row py-3 must override card defaults. */
 @layer components {
+  .sr-select {
+    min-width: 0;
+    min-height: 44px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .sr-select:focus-visible, .sr-select-list:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  .sr-select:disabled { opacity: .5; cursor: not-allowed; }
+  .sr-select-popup, .sr-select-sheet {
+    margin: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--ink);
+    padding: 4px;
+    overflow: auto;
+    z-index: 100;
+    box-shadow: 0 12px 32px #0003;
+  }
+  .sr-select-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 14px;
+    cursor: pointer;
+    scroll-margin-block: 2px;
+  }
+  .sr-select-option[data-active="true"] { background: color-mix(in srgb, var(--color-accent) 12%, var(--surface)); }
+  .sr-select-option[aria-disabled="true"] { color: var(--ink-3); opacity: .6; cursor: not-allowed; }
+  .sr-select-sheet {
+    position: fixed;
+    inset: auto 8px 8px;
+    width: calc(100% - 16px);
+    max-width: none;
+    max-height: calc(100dvh - 16px);
+    padding: 16px;
+  }
+  .sr-select-sheet::backdrop { background: #0008; }
+  /* Leave real scroll room for fractional row heights at the bottom edge. */
+  .sr-select-sheet .sr-select-list { max-height: min(420px, calc(100dvh - 112px)); overflow: auto; padding-block: 2px; }
+  .sr-select-sheet .sr-select-option { min-height: 48px; }
   .sr-card {
     min-width: 0;
     padding: 16px;

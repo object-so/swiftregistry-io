@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "./Select";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Dictionary } from "@/lib/i18n";
@@ -31,7 +32,7 @@ export function CertificateDetail({ id, orgs, orgID, locale, t }: { id: string; 
   }
   return <div className="mt-6 space-y-6">
     <Link className="text-sm text-ink-3" href={`/${locale}/dashboard/signing/certificates?org=${encodeURIComponent(selected)}`}>← {t.certificates}</Link>
-    <label className="block text-sm">{t.organization}<select disabled={pending} value={selected} onChange={event => setSelected(event.target.value)} className="mt-2 w-full rounded-lg border border-line bg-surface p-2">{orgs.map(org => <option key={org.id} value={org.id}>{org.name}</option>)}</select></label>
+    <label className="block text-sm">{t.organization}<Select locale={locale} label={t.organization} disabled={pending} value={selected} onValueChange={setSelected} className="mt-2 w-full rounded-lg border border-line bg-surface p-2" options={orgs.map(org => ({ value: org.id, label: org.name }))} /></label>
     {error && !confirm && <p role="alert" className="text-error">{error}</p>}
     {!certificate && !error && <p role="status">{t.loading}</p>}
     {certificate && <>

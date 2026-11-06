@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "./Select";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Dictionary } from "@/lib/i18n";
@@ -31,7 +32,7 @@ export function PackagesManager({ orgs, locale, t, target, initialOrg }: {
   const [orgID, setOrgID] = useState(orgs.find(org => org.id === initialOrg)?.id ?? orgs[0]?.id ?? "");
   const org = orgs.find(org => org.id === orgID);
   return <div className="mt-6 space-y-6">
-    <label className="block text-sm text-ink-2">{t.organization}<select className={`${field} mt-2`} value={orgID} onChange={event => setOrgID(event.target.value)}>{orgs.map(org => <option key={org.id} value={org.id}>{org.name}</option>)}</select></label>
+    <label className="block text-sm text-ink-2">{t.organization}<Select locale={locale} label={t.organization} className={`${field} mt-2`} value={orgID} onValueChange={setOrgID} options={orgs.map(org => ({ value: org.id, label: org.name }))} /></label>
     {org ? <Workspace key={`${orgID}/${target?.scope}/${target?.name}`} org={org} locale={locale} t={t} target={target} /> : <p>{t.empty}</p>}
   </div>;
 }

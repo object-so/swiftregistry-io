@@ -1,3 +1,4 @@
+import { selectOption } from "@/test/select-option";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDictionary, locales } from "@/lib/i18n";
@@ -80,8 +81,8 @@ describe("JFrog dashboard", () => {
   it("참조 종류와 저장소 유형을 전송하고 생성 결과를 표시한다", async () => {
     await mount(); fill();
     post.mockResolvedValue(result({ ...item, id: "j2", name: "New integration" }, 201));
-    fireEvent.change(screen.getByLabelText(t.fields.kind), { target: { value: "keychainReference" } });
-    fireEvent.change(screen.getByLabelText(t.fields.storeType), { target: { value: "remote" } }); create();
+    selectOption(screen.getByLabelText(t.fields.kind), t.authKinds.keychainReference);
+    selectOption(screen.getByLabelText(t.fields.storeType), t.storeTypes.remote); create();
     expect(await screen.findByText(t.created)).toBeInTheDocument();
     expect(screen.getByText("New integration")).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/api/orgs/{id}/integrations/jfrog", expect.objectContaining({
@@ -141,7 +142,7 @@ describe("JFrog dashboard", () => {
   it("다른 조직 선택 시 이전 조직의 입력과 응답을 폐기한다", async () => {
     await mount("ko", [org, { ...org, id: "o2", name: "Other", slug: "other" }]);
     fireEvent.change(screen.getByLabelText(t.token), { target: { value: "old-org-secret" } });
-    get.mockResolvedValue(result([])); fireEvent.change(screen.getByLabelText(t.organization), { target: { value: "o2" } });
+    get.mockResolvedValue(result([])); selectOption(screen.getByLabelText(t.organization), "Other");
     await screen.findByText(t.empty); expect(document.body.innerHTML).not.toContain("old-org-secret");
     expect(get).toHaveBeenLastCalledWith("/api/orgs/{id}/integrations/jfrog", { params: { path: { id: "o2" } } });
   });

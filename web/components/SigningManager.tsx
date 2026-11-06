@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Dictionary } from "@/lib/i18n";
@@ -91,13 +92,8 @@ export function SigningManager({
     <div className="mt-8 space-y-6">
       <label className="block text-sm text-ink-2">
         {t.organization}
-        <select className={inputClass} value={orgID} onChange={(e) => setOrgID(e.target.value)}>
-          {orgs.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </select>
+        <Select locale={locale} label={t.organization} className={inputClass} value={orgID} onValueChange={setOrgID}
+          options={orgs.map(o => ({ value: o.id, label: o.name }))} />
       </label>
       <Workspace key={orgID} org={org} locale={locale} t={t} view={view} />
     </div>
@@ -356,13 +352,8 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
               ) : (
                 <label className="block">
                   {t.kind}
-                  <select name="kind" className={inputClass}>
-                    {(["publisherSignature", "registryAttestation"] as const).map((k) => (
-                      <option key={k} value={k}>
-                        {t[k]}
-                      </option>
-                    ))}
-                  </select>
+                  <Select locale={locale} label={t.kind} name="kind" className={inputClass} disabled={!owner || pending || loading || !ready}
+                    options={(["publisherSignature", "registryAttestation"] as const).map(k => ({ value: k, label: t[k] }))} />
                 </label>
               )}
               {view === "certificates" && <label className="block">
@@ -505,10 +496,9 @@ function PackagePolicy({
               </label>
               <label className="block">
                 {t.enforcement}
-                <select name="enforcement" defaultValue={policy?.enforcement ?? "warn"} className={inputClass}>
-                  <option value="warn">{t.warn}</option>
-                  <option value="reject">{t.reject}</option>
-                </select>
+                <Select locale={locale} label={t.enforcement} name="enforcement" defaultValue={policy?.enforcement ?? "warn"} className={inputClass}
+                  disabled={!owner || pending} onValueChange={() => setSaved(false)}
+                  options={[{ value: "warn", label: t.warn }, { value: "reject", label: t.reject }]} />
               </label>
               <fieldset>
                 <legend>{t.allowedSigners}</legend>
