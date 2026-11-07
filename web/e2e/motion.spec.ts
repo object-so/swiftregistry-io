@@ -11,7 +11,15 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
     await expect(terminal).toBeVisible();
     expect(await page.locator("h1").evaluate(node => getComputedStyle(node).opacity)).toBe("1");
     expect(await terminal.locator("code").evaluate(node => getComputedStyle(node).opacity)).toBe("1");
+    const themeControl = page.locator('header button[aria-pressed]');
+    const controlBox = await themeControl.boundingBox();
+    expect(controlBox).not.toBeNull();
+    await page.mouse.move(controlBox!.x + controlBox!.width / 2, controlBox!.y + controlBox!.height / 2);
+    await page.mouse.down();
+    await expect.poll(() => themeControl.evaluate(node => getComputedStyle(node).scale)).toBe("0.98");
+    await page.mouse.move(0, 0); await page.mouse.up();
     await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await themeControl.evaluate(node => getComputedStyle(node).scale)).toBe("1");
     await expect(page.locator("html")).not.toHaveAttribute("data-hero-motion");
     expect(await terminal.evaluate(node => getComputedStyle(node).animationName)).toBe("none");
     await page.screenshot({ path: info.outputPath("reduced-home.png"), fullPage: true });
