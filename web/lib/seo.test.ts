@@ -15,6 +15,8 @@ describe("public metadata", () => {
       },
     });
     expect(meta.openGraph).toMatchObject({ title: "Product", description: "Description", url: `https://swiftregistry.io/${locale}/product` });
+    const sharingLocales = { ko: "ko_KR", en: "en_US", ja: "ja_JP" };
+    expect(meta.openGraph).toMatchObject({ locale: sharingLocales[locale], alternateLocale: locales.filter(language => language !== locale).map(language => sharingLocales[language]) });
     expect(meta.twitter).toMatchObject({ card: "summary", title: "Product" });
   });
   it("does not add a trailing slash to the locale homepage", () => {

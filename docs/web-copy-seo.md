@@ -28,6 +28,7 @@
 | 별칭 도메인 | 인프라의 정본 redirect | 해당 없음 | P2에서 실제 DNS/HTTP 이관 검증 |
 
 `robots.txt`는 크롤링을 허용해 인증 화면의 noindex를 읽을 수 있게 한다. robots/noindex는 접근 제어가 아니며 기존 세션·호스트 가드를 대체하지 않는다. 사이트맵에는 수정 시각을 추정해서 넣지 않는다.
+Open Graph의 언어는 규격에 맞는 `ko_KR/en_US/ja_JP`이며 검색용 hreflang `ko/en/ja`와 구분한다.
 공유 메타데이터는 각 페이지의 실제 제목·설명·주소와 기존 심볼 PNG를 사용한다. 로컬 미리보기에서도 정본은 운영 공개 주소를 선언한다.
 
 ## 초기 메뉴 상호작용
@@ -47,6 +48,7 @@ Linux E2E에서 초기 HTML의 메뉴 버튼이 활성화돼 있지만 아직 �
 - [Next.js Metadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata)
 - [Google 다국어 페이지](https://developers.google.com/search/docs/specialty/international/localized-versions)
 - [Google noindex](https://developers.google.com/search/docs/crawling-indexing/block-indexing)
+- [Open Graph protocol](https://ogp.me/)
 - [Apple HIG Writing](https://developer.apple.com/design/human-interface-guidelines/writing)
 
 변경은 문구·메타데이터·정적 검색 안내뿐이며 데이터 마이그레이션이 없다. 해당 커밋을 역변경하면 되돌릴 수 있다. 기존 인증·결제·서명 정책의 동작은 변경하지 않는다.
