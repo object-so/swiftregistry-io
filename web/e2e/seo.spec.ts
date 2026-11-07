@@ -13,6 +13,9 @@ for (const locale of ["ko", "en", "ja"]) {
         expect(html, path).toContain(`<link rel="alternate" hrefLang="${language}" href="https://swiftregistry.io/${language}${path}"`);
       }
       expect(html, path).toContain(`<meta property="og:url" content="${canonical}"`);
+      const sharingLocale: Record<string, string> = { ko: "ko_KR", en: "en_US", ja: "ja_JP" };
+      expect(html, path).toContain(`<meta property="og:locale" content="${sharingLocale[locale]}"`);
+      for (const language of ["ko", "en", "ja"].filter(language => language !== locale)) expect(html, path).toContain(`<meta property="og:locale:alternate" content="${sharingLocale[language]}"`);
       expect(html, path).toContain('name="twitter:card" content="summary"');
       expect(html, path).not.toContain('name="robots" content="noindex');
     }
