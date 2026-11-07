@@ -617,7 +617,7 @@
       "certificates": "서명 인증서",
       "trustRoots": "신뢰 루트",
       "snippets": "CI 통합 스니펫",
-      "team": "팀"
+      "team": "멤버"
     },
     "logout": "로그아웃",
     "logoutError": "로그아웃에 실패했습니다. 다시 시도해 주세요.",
@@ -661,6 +661,18 @@
       "uptime90": "가동률 (90일)",
       "downloads30": "다운로드 (30일)",
       "publishes30": "퍼블리시 (30일)"
+    },
+    "navigation": "콘솔 메뉴",
+    "closeMenu": "닫기",
+    "memberships": "소속 조직",
+    "noMemberships": "소속 조직이 없습니다",
+    "sections": {
+      "overview": "개요",
+      "delivery": "패키지 · 배포",
+      "observation": "관측 · 보안",
+      "integrations": "연동",
+      "organization": "조직 관리",
+      "personal": "개인 계정"
     }
   },
   "tokens": {

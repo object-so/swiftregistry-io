@@ -1,10 +1,25 @@
 @import "tailwindcss";
 
 @layer components {
-  .sr-public-content :is(h1, h2) {
+  .sr-public-content :is(h1, h2),
+  .sr-console-content :is(h1, h2) {
     word-break: keep-all;
     overflow-wrap: anywhere;
     text-wrap: balance;
+  }
+  .sr-console-content input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], .sr-only) {
+    min-height: 44px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .sr-console-content textarea {
+    min-width: 0;
+    min-height: 112px;
+    max-width: 100%;
+  }
+  .sr-console-navigation {
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
   }
 }
 

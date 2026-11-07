@@ -617,7 +617,7 @@
       "certificates": "署名証明書",
       "trustRoots": "信頼ルート",
       "snippets": "CI 連携スニペット",
-      "team": "チーム"
+      "team": "メンバー"
     },
     "logout": "ログアウト",
     "logoutError": "ログアウトに失敗しました。もう一度お試しください。",
@@ -661,6 +661,18 @@
       "uptime90": "稼働率 (90日)",
       "downloads30": "ダウンロード (30日)",
       "publishes30": "公開 (30日)"
+    },
+    "navigation": "コンソールメニュー",
+    "closeMenu": "閉じる",
+    "memberships": "所属組織",
+    "noMemberships": "所属組織がありません",
+    "sections": {
+      "overview": "概要",
+      "delivery": "パッケージ・配信",
+      "observation": "可観測性・セキュリティ",
+      "integrations": "連携",
+      "organization": "組織管理",
+      "personal": "個人アカウント"
     }
   },
   "tokens": {
