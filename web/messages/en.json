@@ -617,7 +617,7 @@
       "certificates": "Signing certificates",
       "trustRoots": "Trust roots",
       "snippets": "CI integration snippets",
-      "team": "Team"
+      "team": "Members"
     },
     "logout": "Log out",
     "logoutError": "Logout failed. Please try again.",
@@ -661,6 +661,18 @@
       "uptime90": "Uptime (90d)",
       "downloads30": "Downloads (30d)",
       "publishes30": "Publishes (30d)"
+    },
+    "navigation": "Console menu",
+    "closeMenu": "Close",
+    "memberships": "Memberships",
+    "noMemberships": "No organization memberships",
+    "sections": {
+      "overview": "Overview",
+      "delivery": "Packages & delivery",
+      "observation": "Observability & security",
+      "integrations": "Integrations",
+      "organization": "Organization",
+      "personal": "Personal"
     }
   },
   "tokens": {

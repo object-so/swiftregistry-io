@@ -52,12 +52,10 @@ export function LogoutButton({
         onClick={handleLogout}
         disabled={pending}
         aria-label={label}
-        className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-ink-2 transition-colors hover:text-ink disabled:opacity-60"
+        className="flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-ink-2 transition-colors hover:text-ink disabled:opacity-60"
       >
         <LogoutIcon />
-        {/* 아이콘 전용으로 축소되는 좁은 사이드바(#230 AppShell)에서도 aria-label로 이름은
-            유지된다 — 라벨 텍스트만 넓은 화면에서 추가로 보인다. */}
-        <span className="hidden md:inline">{label}</span>
+        <span>{label}</span>
       </button>
     </div>
   );

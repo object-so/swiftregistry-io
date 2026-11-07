@@ -35,6 +35,13 @@ export default async function AppLayout({
         preview: t.dash.preview,
         theme: t.actions.theme,
         language: t.actions.language,
+        consoleName: t.nav.userConsole,
+        navigation: t.dash.navigation,
+        closeMenu: t.dash.closeMenu,
+        memberships: t.dash.memberships,
+        noMemberships: t.dash.noMemberships,
+        createOrg: t.dash.create.newTitle,
+        sections: t.dash.sections,
       }}
     >
       {children}

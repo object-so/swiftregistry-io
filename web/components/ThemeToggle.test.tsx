@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeToggle } from "./ThemeToggle";
 afterEach(() => { cleanup(); localStorage.clear(); document.documentElement.removeAttribute("data-theme"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -16,4 +16,16 @@ it("restores the system preference without a stored selection", () => {
 it("retains the document selection if storage is unavailable", () => {
   document.documentElement.setAttribute("data-theme", "light");vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("unavailable"); });
   render(<ThemeToggle label="Theme" />);expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true");
+});
+it("keeps desktop and mobile controls synchronized with the same document theme", async () => {
+  localStorage.setItem("theme", "dark");
+  render(<><ThemeToggle label="Desktop theme" /><ThemeToggle label="Mobile theme" /></>);
+  const desktop = screen.getByRole("button", { name: "Desktop theme" });
+  const mobile = screen.getByRole("button", { name: "Mobile theme" });
+  fireEvent.click(mobile);
+  await waitFor(() => expect(desktop).toHaveAttribute("aria-pressed", "true"));
+  expect(mobile).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(desktop);
+  await waitFor(() => expect(mobile).toHaveAttribute("aria-pressed", "false"));
+  expect(document.documentElement).toHaveAttribute("data-theme", "dark");
 });

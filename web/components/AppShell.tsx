@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Me } from "@/lib/auth/session";
@@ -10,6 +10,7 @@ import { ThemeToggle } from "./ThemeToggle";
 import { LogoutButton } from "./LogoutButton";
 
 type NavKey = "sso" | "analytics" | "security" | "webhooks" | "notifications" | "packages" | "signing" | "certificates" | "trustRoots" | "home" | "scopes" | "mirrors" | "jfrog" | "snippets" | "audit" | "team" | "tokens" | "billing" | "settings" | "account";
+type NavSection = "overview" | "delivery" | "observation" | "integrations" | "organization" | "personal";
 
 // 클라이언트 컴포넌트라 여기 담기는 필드는 그대로 JS 번들에 직렬화된다 — Dictionary 전체(로케일당
 // ~34-40KB)를 넘기지 않고 실제로 쓰는 라벨만 서버(layout.tsx)에서 추려 전달한다(#236 PR #257과
@@ -22,11 +23,23 @@ export interface AppShellLabels {
   preview: string;
   theme: string;
   language: string;
+  consoleName: string;
+  navigation: string;
+  closeMenu: string;
+  memberships: string;
+  noMemberships: string;
+  createOrg: string;
+  sections: Record<NavSection, string>;
 }
 
-// 디자인 사이드바(sideItems, 15항목)의 상대 순서 중 실제로 존재하는 라우트만 노출한다.
-// 관측·알림·웹훅 화면도 같은 조직 관리 셸을 사용한다.
-const NAV_ORDER: NavKey[] = ["home", "packages", "scopes", "mirrors", "signing", "certificates", "trustRoots", "analytics", "security", "notifications", "webhooks", "audit", "team", "tokens", "billing", "jfrog", "snippets", "sso", "settings", "account"];
+const NAV_SECTIONS: { key: NavSection; items: NavKey[] }[] = [
+  { key: "overview", items: ["home"] },
+  { key: "delivery", items: ["packages", "scopes", "mirrors", "signing", "certificates", "trustRoots"] },
+  { key: "observation", items: ["analytics", "security", "audit"] },
+  { key: "integrations", items: ["jfrog", "snippets", "tokens", "webhooks"] },
+  { key: "organization", items: ["team", "sso", "billing", "settings"] },
+  { key: "personal", items: ["account", "notifications"] },
+];
 
 const NAV_PATH: Record<NavKey, string> = {
   sso: "sso",
@@ -91,124 +104,142 @@ function activeKeyFor(pathname: string, locale: string): NavKey {
 
 /// 인증된 앱 화면 공통 셸(#230) — 사이드바 네비 + 유저 정보 + 톱바.
 ///
-/// 디자인 목업의 알림 벨과 "operational" 상태 필은 뺐다 — 알림 시스템(#232)도 헬스체크 연동도
-/// 백엔드에 없어 항상 고정된 가짜 상태만 보여주게 된다(정직성 규율, #222/#235와 동일 원칙).
+/// 실제 상태를 확인하지 않은 알림 배지·"operational" 표시는 추가하지 않는다.
 /// 계정 설정은 내비게이션에서 연다.
-export function AppShell({
-  locale,
-  labels,
-  me,
-  children,
-}: {
-  locale: string;
-  labels: AppShellLabels;
-  me: Me;
-  children: ReactNode;
+export function AppShell({ locale, labels, me, children }: {
+  locale: string; labels: AppShellLabels; me: Me; children: ReactNode;
 }) {
   const pathname = usePathname();
   const active = activeKeyFor(pathname, locale);
-  // 여러 조직 소속이어도 매 렌더 같은 조직이 뜨도록 slug 정렬로 결정적 선택한다
-  // (getMyOrgs가 순서를 보장하지 않는 것과 동일 이유로 membership도 정렬 필요, #285 패턴).
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuID = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const desktop = useRef<HTMLElement>(null);
+  // This is the existing membership preview, not a selected organization context.
   const org = [...me.memberships].sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
   const initial = me.user.name.trim().charAt(0).toUpperCase() || "?";
 
-  return (
-    <div className="flex min-h-screen">
-      {/* 좁은 화면(md 미만)에서는 아이콘 전용으로 축소한다 — 항상 248px를 예약하면 폰/좁은
-          split-screen에서 본문이 찌부러진다(Codex #287 지적). */}
-      <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-line bg-surface p-2.5 md:w-[248px] md:p-3.5">
-        <Link
-          href={`/${locale}/dashboard`}
-          className="flex items-center justify-center px-1 pb-4 pt-1 md:justify-start md:px-2"
-          aria-label={labels.wordmark}
-        >
-          {/* 좁은 사이드바(w-16)엔 풀 워드마크가 넘친다 — 타일만, md 이상에서 풀 로고로 전환. */}
-          <span className="md:hidden">
-            <Logo iconOnly />
-          </span>
-          <span className="hidden md:inline">
-            <Logo />
-          </span>
+  function closeMenu(restore = true) {
+    if (dialog.current?.open) dialog.current.close();
+    setMenuOpen(false);
+    if (restore) trigger.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => { closeMenu(false); }, [pathname]);
+  useEffect(() => {
+    if (desktop.current?.getClientRects().length) {
+      desktop.current.querySelector<HTMLElement>('a[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+    }
+  }, [active, locale]);
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    const panel = dialog.current;
+    if (!panel) return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panel.showModal();
+    const current = panel.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
+    current?.focus({ preventScroll: true });
+    current?.scrollIntoView({ block: "nearest" });
+    return () => { if (panel.open) panel.close(); document.body.style.overflow = overflow; };
+  }, [menuOpen]);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const wide = matchMedia("(min-width: 1024px)");
+    const resize = () => {
+      if (wide.matches && dialog.current?.open) {
+        closeMenu(false);
+        requestAnimationFrame(() => desktop.current?.querySelector<HTMLAnchorElement>('a[aria-current="page"]')?.focus());
+      }
+    };
+    wide.addEventListener("change", resize);
+    return () => wide.removeEventListener("change", resize);
+  }, []);
+
+  function navigation(mobile: boolean) {
+    const Heading = mobile ? "h3" : "h2";
+    return <nav aria-label={labels.navigation} className="sr-console-navigation min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain">
+      {NAV_SECTIONS.map(group => <section key={group.key} aria-labelledby={menuID + (mobile ? "-m-" : "-d-") + group.key}>
+        <Heading id={menuID + (mobile ? "-m-" : "-d-") + group.key}
+          className={group.key === "overview" ? "sr-only" : "px-2.5 pb-1.5 text-[11.5px] font-bold tracking-wide text-ink-3"}>{labels.sections[group.key]}</Heading>
+        <ul className="space-y-0.5">{group.items.map(key => <li key={key}>
+          <Link href={"/" + locale + "/" + NAV_PATH[key]} aria-current={key === active ? "page" : undefined}
+            onClick={mobile ? () => closeMenu() : undefined}
+            className={"flex items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors " + (mobile ? "min-h-11 " : "min-h-9 ") + (key === active ? "bg-elevated font-semibold text-ink" : "font-medium text-ink-2 hover:bg-elevated hover:text-ink")}>
+            <span aria-hidden="true" className={"shrink-0 " + (key === active ? "text-accent-ink" : "text-ink-3")}>{NAV_ICON[key]}</span>
+            <span className="min-w-0 flex-1 truncate">{labels.nav[key]}</span>
+          </Link>
+        </li>)}</ul>
+      </section>)}
+    </nav>;
+  }
+  function profile(withTheme: boolean) {
+    return <div className="shrink-0 space-y-2 border-t border-line pt-3">
+      <div className="flex items-center gap-2.5">
+        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-elevated text-xs font-bold text-ink">{initial}</span>
+        <Link href={"/" + locale + "/account"} onClick={menuOpen ? () => closeMenu() : undefined} className="min-w-0 flex-1" title={me.user.email}>
+          <span className="block truncate text-[13px] font-semibold text-ink">{me.user.name}</span>
+          <span className="block truncate font-mono text-[11.5px] text-ink-3">{me.user.email}</span>
         </Link>
-
-        <nav className="flex flex-1 flex-col gap-0.5 overflow-auto">
-          {NAV_ORDER.map((key) => {
-            const isActive = key === active;
-            return (
-              <Link
-                key={key}
-                href={`/${locale}/${NAV_PATH[key]}`}
-                aria-current={isActive ? "page" : undefined}
-                title={labels.nav[key]}
-                className={`flex items-center justify-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors md:justify-start ${
-                  isActive
-                    ? "bg-elevated font-semibold text-ink"
-                    : "font-medium text-ink-2 hover:bg-elevated hover:text-ink"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={isActive ? "text-accent" : "text-ink-3"}
-                >
-                  {NAV_ICON[key]}
-                </span>
-                <span className="hidden md:inline">{labels.nav[key]}</span>
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="mt-2 flex flex-col gap-2 border-t border-line pt-3">
-          {/* md 미만(w-16 rail, 내부 폭 ~44px)에선 아바타+ThemeToggle을 한 줄에 못 담아
-              넘친다 — 세로로 쌓아 각자 44px 안에 들어가게 한다(Codex #287 3라운드 지적). */}
-          <div className="flex flex-col items-center gap-2 md:flex-row md:justify-start md:gap-2.5">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-sm font-bold text-on-accent"
-            >
-              {initial}
-            </span>
-            <div className="hidden min-w-0 flex-1 md:block">
-              <div className="truncate text-sm font-semibold text-ink">
-                {me.user.name}
-              </div>
-              {org ? (
-                <div className="truncate font-mono text-2xs text-ink-3">
-                  {org.slug}
-                </div>
-              ) : null}
-            </div>
-            <ThemeToggle label={labels.theme} />
-          </div>
-          <div className="flex justify-center md:justify-start">
-            <LogoutButton
-              locale={locale}
-              label={labels.logout}
-              errorLabel={labels.logoutError}
-            />
-          </div>
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-20 flex h-[60px] items-center gap-4 border-b border-line bg-canvas/85 px-4 backdrop-blur md:px-7">
-          <div className="text-[15px] font-bold text-ink">{labels.nav[active]}</div>
-          <div className="ml-auto flex items-center gap-2">
-            <LangToggle locale={locale} label={labels.language} />
-          </div>
-        </div>
-        <main className="min-w-0 flex-1 px-4 py-8 md:px-8">
-          {/* 로그인/로그아웃/조직/패키지/토큰은 실연동, 나머지(지표·미러·빌링 세부)는 여전히
-              예시 데이터 — 예전 DashboardShell이 모든 앱 화면에 렌더하던 고지를 그대로 유지한다
-              (셸 교체로 빠질 뻔했던 고지, Codex #287 지적). */}
-          <p className="mb-6 rounded-lg border border-line bg-surface px-4 py-2 text-xs text-ink-2">
-            {labels.preview}
-          </p>
-          {children}
-        </main>
+        {withTheme && <ThemeToggle label={labels.theme} />}
       </div>
+      <LogoutButton locale={locale} label={labels.logout} errorLabel={labels.logoutError} />
+    </div>;
+  }
+  const membership = <Link href={"/" + locale + (org ? "/dashboard" : "/dashboard/new")} title={org ? labels.memberships : labels.createOrg}
+    className="block min-w-0 rounded-xl border border-line bg-canvas px-3 py-1.5 transition-colors hover:border-line-strong lg:py-2.5">
+    <span className="flex items-center justify-between gap-2 text-[11.5px] font-semibold leading-4 text-ink-3"><span>{labels.memberships}</span><span>{me.memberships.length}</span></span>
+    <span className="mt-0.5 block truncate text-sm font-semibold leading-5 text-ink">{org?.name ?? labels.noMemberships}</span>
+    {org ? <span className="hidden truncate font-mono text-xs text-ink-3 lg:block">{org.slug}</span> : <span className="mt-1 block text-xs font-semibold text-accent-ink">{labels.createOrg}</span>}
+  </Link>;
+
+  return <div className="flex min-h-screen">
+    <aside ref={desktop} className="sticky top-0 hidden h-dvh w-[264px] shrink-0 flex-col gap-4 border-r border-line bg-surface p-4 lg:flex">
+      <Link href={"/" + locale + "/dashboard"} aria-label={labels.wordmark} className="flex items-center gap-2 px-1">
+        <Logo iconOnly /><span className="flex min-w-0 flex-col"><span className="text-base font-extrabold tracking-tight text-ink">{labels.wordmark}<span className="text-accent">.</span></span><span className="font-mono text-[11.5px] text-ink-3">{labels.consoleName}</span></span>
+      </Link>
+      {membership}
+      {navigation(false)}
+      {profile(true)}
+    </aside>
+    <div className="flex min-w-0 flex-1 flex-col">
+      <div className="sticky top-0 z-20 flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-canvas/85 px-4 backdrop-blur lg:gap-4 lg:px-7">
+        <Link href={"/" + locale + "/dashboard"} aria-label={labels.wordmark} className="shrink-0 lg:hidden"><Logo iconOnly /></Link>
+        <div className="min-w-0 truncate text-[15px] font-bold text-ink">{labels.nav[active]}</div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <LangToggle locale={locale} label={labels.language} /><span className="lg:hidden"><ThemeToggle label={labels.theme} /></span>
+        </div>
+      </div>
+      <div className="space-y-2 border-b border-line bg-surface px-4 py-3 lg:hidden">
+        {membership}
+        <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls={menuOpen ? menuID : undefined}
+          aria-label={labels.navigation + ": " + labels.nav[active]} onClick={() => setMenuOpen(true)}
+          onKeyDown={event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMenuOpen(true); } }}
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-[10px] border border-line bg-canvas px-3 text-left text-sm font-semibold text-ink hover:border-line-strong">
+          <span className="min-w-0 truncate">{labels.nav[active]}</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+      </div>
+      <main className="sr-console-content min-w-0 flex-1 px-4 py-8 lg:px-8 lg:pb-20">
+        <p className="mb-6 rounded-lg border border-line bg-surface px-4 py-2 text-xs text-ink-2">{labels.preview}</p>
+        {children}
+      </main>
     </div>
-  );
+    {menuOpen && <dialog ref={dialog} id={menuID} aria-label={labels.navigation}
+      onKeyDown={event => {
+        if (event.key !== "Tab") return;
+        const items = [...event.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), [tabindex="0"]')].filter(item => item.getClientRects().length > 0);
+        const target = event.shiftKey && document.activeElement === items[0] ? items.at(-1)
+          : !event.shiftKey && document.activeElement === items.at(-1) ? items[0] : undefined;
+        if (target) { event.preventDefault(); target.focus(); }
+      }}
+      onCancel={event => { event.preventDefault(); closeMenu(); }}
+      onClick={event => { const box = event.currentTarget.getBoundingClientRect(); if (event.target === event.currentTarget && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) closeMenu(); }}
+      className="fixed inset-x-2 bottom-2 top-auto z-50 mx-auto my-0 flex max-h-[calc(100dvh-16px)] w-auto max-w-[440px] flex-col gap-4 overflow-hidden rounded-2xl border border-line bg-surface p-4 text-ink backdrop:bg-black/60">
+      <div className="flex shrink-0 items-center justify-between gap-3"><h2 className="text-base font-bold">{labels.navigation}</h2><button type="button" onClick={() => closeMenu()} className="min-h-11 rounded-lg px-3 text-sm text-ink-2 hover:text-ink">{labels.closeMenu}</button></div>
+      {navigation(true)}
+      {profile(false)}
+    </dialog>}
+  </div>;
 }
 
 function GridIcon() {

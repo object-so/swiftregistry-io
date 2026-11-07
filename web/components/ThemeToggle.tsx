@@ -20,6 +20,9 @@ export function ThemeToggle({ label }: { label: string }) {
     const selected = current === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", selected);
     setTheme(selected);
+    const observer = new MutationObserver(() => setTheme(document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
   }, []);
 
   function toggle() {
