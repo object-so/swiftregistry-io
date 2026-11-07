@@ -89,13 +89,13 @@ export default async function LandingPage({
             <div className="mt-7 flex flex-wrap gap-3">
               <a
                 href={appHref(`/${locale}/signup`)}
-                className="rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+                className="sr-control rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
               >
                 {h.ctaPrimary}
               </a>
               <Link
                 href={`/${locale}/docs/quickstart`}
-                className="rounded-lg border border-line px-5 py-3 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+                className="sr-control rounded-lg border border-line px-5 py-3 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
               >
                 {h.ctaSecondary}
               </Link>
@@ -135,7 +135,7 @@ export default async function LandingPage({
                   <span className="block whitespace-nowrap"><span className="text-[#E879A6]">.package</span>(<span className="text-[#E8B04B]">id</span>: <span className="text-[#7ED4A6]">{`"mycompany.design-system"`}</span>, <span className="text-[#E8B04B]">from</span>: <span className="text-[#7ED4A6]">{`"1.2.0"`}</span>)</span>{"\n"}
                   <span className="mt-2.5 block whitespace-nowrap"><span className="text-[#5A93E8]">$</span>{" swift package resolve"}</span>{"\n"}
                   <span className="flex w-max items-center gap-2.5 whitespace-nowrap"><span className="text-[#A4ADBC]">… {h.terminalDone}</span><span className="rounded-full border border-dashed border-[#2C3442] px-2 font-sans text-[11px] font-semibold leading-5 text-[#A4ADBC]">{h.terminalOutput}</span></span>
-                  <span aria-hidden="true" className="block h-[18px]"><span className="inline-block h-[15px] w-2 bg-accent motion-safe:animate-pulse" /></span>
+                  <span aria-hidden="true" className="block h-[18px]"><span className="inline-block h-[15px] w-2 bg-accent sr-terminal-cursor" /></span>
                 </code>
               </div>
             </div>
@@ -308,13 +308,13 @@ export default async function LandingPage({
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <a
               href={appHref(`/${locale}/signup`)}
-              className="rounded-lg bg-accent px-6 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+              className="sr-control rounded-lg bg-accent px-6 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
             >
               {h.ctaPrimary}
             </a>
             <Link
               href={`/${locale}/docs/quickstart`}
-              className="rounded-lg border border-line px-5 py-3 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+              className="sr-control rounded-lg border border-line px-5 py-3 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
             >
               {h.ctaSecondary}
             </Link>

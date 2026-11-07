@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import "../globals.css";
+import { HERO_MOTION_INIT } from "@/lib/hero-motion";
 import { locales, isLocale } from "@/lib/i18n";
 
 export const metadata: Metadata = {
@@ -38,7 +39,7 @@ export default async function LocaleLayout({
   return (
     <html lang={locale} data-theme="dark" suppressHydrationWarning>
       <body className="flex min-h-screen flex-col">
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT + HERO_MOTION_INIT }} />
         {children}
       </body>
     </html>
