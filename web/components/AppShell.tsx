@@ -112,6 +112,8 @@ export function AppShell({ locale, labels, me, children }: {
   const pathname = usePathname();
   const active = activeKeyFor(pathname, locale);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The SSR trigger must stay disabled until its keyboard handlers are ready.
+  const [interactive, setInteractive] = useState(false);
   const menuID = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -125,7 +127,7 @@ export function AppShell({ locale, labels, me, children }: {
     setMenuOpen(false);
     if (restore) trigger.current?.focus({ preventScroll: true });
   }
-  useEffect(() => { closeMenu(false); }, [pathname]);
+  useEffect(() => { closeMenu(false); setInteractive(true); }, [pathname]);
   useEffect(() => {
     if (desktop.current?.getClientRects().length) {
       desktop.current.querySelector<HTMLElement>('a[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
@@ -212,7 +214,7 @@ export function AppShell({ locale, labels, me, children }: {
       </div>
       <div className="space-y-2 border-b border-line bg-surface px-4 py-3 lg:hidden">
         {membership}
-        <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls={menuOpen ? menuID : undefined}
+        <button ref={trigger} type="button" disabled={!interactive} aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls={menuOpen ? menuID : undefined}
           aria-label={labels.navigation + ": " + labels.nav[active]} onClick={() => setMenuOpen(true)}
           onKeyDown={event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMenuOpen(true); } }}
           className="flex min-h-11 w-full items-center justify-between gap-3 rounded-[10px] border border-line bg-canvas px-3 text-left text-sm font-semibold text-ink hover:border-line-strong">
