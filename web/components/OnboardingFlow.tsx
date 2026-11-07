@@ -91,26 +91,28 @@ export function OnboardingFlow({ locale, organizations }: { locale: string; orga
   }
 
   const codeLabels = { copyLabel: t.codeBlock.copy, copiedLabel: t.codeBlock.copied, failedLabel: t.codeBlock.failed, regionLabel: t.codeBlock.region };
-  const stepNames = [o.onbWelcomeTitle, o.scopeTitle, o.orgTitle, o.pubTitle];
+  const stepNames = o.progressSteps;
   const index = ["welcome", "scope", "organization", "publish"].indexOf(step);
 
   return (
     <main className={`mx-auto px-6 pt-12 pb-20 ${step === "welcome" ? "max-w-[760px]" : "max-w-[680px]"}`}>
-      <ol className="mb-8 flex flex-wrap gap-3 text-xs text-ink-2">
-        {stepNames.map((name, n) => <li key={name} aria-current={index === n ? "step" : undefined} className={index === n ? "font-bold text-accent-ink" : ""}>
-          <span className="mr-2 inline-grid h-7 w-7 place-items-center rounded-full border border-line font-mono">{n + 1}</span>{name}
+      <ol className="mb-8 flex max-w-[600px] items-center text-xs text-ink-2">
+        {stepNames.map((name, n) => <li key={name} aria-current={index === n ? "step" : undefined} className={`flex min-w-0 items-center gap-2 ${n < stepNames.length - 1 ? "flex-1" : ""}`}>
+          <span className={`inline-grid size-[26px] shrink-0 place-items-center rounded-full border font-mono ${index === n ? "border-accent bg-accent font-bold text-on-accent" : "border-line"}`}>{n + 1}</span>
+          <span className={`whitespace-nowrap ${index === n ? "font-bold text-ink" : "max-sm:sr-only"}`}>{name}</span>
+          {n < stepNames.length - 1 && <span aria-hidden="true" className="mx-2 h-px min-w-2 flex-1 bg-line" />}
         </li>)}
       </ol>
-      <h1 ref={heading} tabIndex={-1} className={`font-extrabold text-ink focus:outline-none ${step === "welcome" || step === "scope" ? "text-3xl tracking-[-0.03em]" : "text-[28px] tracking-[-0.035em]"}`}>{title}</h1>
+      <h1 ref={heading} tabIndex={-1} className={`font-extrabold text-ink focus:outline-none ${step === "welcome" || step === "scope" ? "text-[30px] tracking-[-0.03em]" : "text-[28px] tracking-[-0.035em]"}`}>{title}</h1>
       <p className="mt-2.5 text-[15px] leading-[1.6] text-ink-2">{sub}</p>
       {error && <p role="alert" className="mt-4 text-sm text-error">{error}</p>}
 
       {step === "welcome" && <>
-        <fieldset className="mt-7 flex flex-col gap-3">
+        <fieldset className="mt-7 flex flex-col gap-2.5">
           <legend className="sr-only">{o.onbWelcomeTitle}</legend>
-          {o.goals.map((item) => <label key={item.id} className={`flex cursor-pointer items-center gap-4 rounded-xl border p-5 ${goal === item.id ? "border-accent bg-accent/10" : "border-line bg-surface"}`}>
-            <input type="radio" name="goal" value={item.id} checked={goal === item.id} disabled={item.id === "import"} onChange={() => setGoal(item.id)} />
-            <span><span className="block text-sm font-bold text-ink">{item.title}</span><span className="mt-1 block text-xs text-ink-2">{item.id === "import" ? o.importPending : item.description}</span></span>
+          {o.goals.map((item) => <label key={item.id} className={`flex cursor-pointer items-center gap-4 rounded-[13px] border px-5 py-[18px] ${goal === item.id ? "border-accent bg-accent/10" : "border-line bg-surface"}`}>
+            <input type="radio" name="goal" value={item.id} checked={goal === item.id} disabled={item.id === "import"} onChange={() => setGoal(item.id)} className="size-[22px] shrink-0 accent-accent" />
+            <span className="min-w-0"><span className="block text-[15.5px] font-bold text-ink">{item.title}</span><span className="mt-1 block text-[13.5px] leading-relaxed text-ink-2">{item.id === "import" ? o.importPending : item.description}</span></span>
           </label>)}
         </fieldset>
         <div className="mt-7 flex items-center justify-between gap-4">

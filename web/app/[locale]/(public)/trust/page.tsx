@@ -10,18 +10,10 @@ const EYEBROW = "SECURITY & TRUST";
 const CTA_PRIMARY =
   "inline-flex items-center justify-center rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover";
 
-// ponytail: 이 라우트는 아직 Header 상단 내비에 연결하지 않는다(디자인상 trust는 top-nav 항목이
-// 아니며, 교차 링크는 이후 슬라이스에서 footer/cross-link로 추가). 의도된 미연결이지 버그가 아니다.
-
 // 신뢰 항목 아이콘 — GREEN 틴트(bg-success/10 text-success), 장식용(aria-hidden). 번역 대상이
 // 아니므로 위치 인덱스로 매핑한다(디자인 ic() 원본 path). 번역만으로 항목이 추가돼도 빈 아이콘
 // 상자를 그리지 않도록 렌더 시 가드한다.
 const TRUST_ICONS = [
-  // shield
-  <>
-    <path d="M12 3l8 3v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z" />
-    <path d="M9 12l2 2 4-4" />
-  </>,
   // shield
   <>
     <path d="M12 3l8 3v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z" />
@@ -42,11 +34,6 @@ const TRUST_ICONS = [
     key="list"
     d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"
   />,
-  // gear
-  <>
-    <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 7 19.4a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7H1a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 2.6 7a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 2.7-1.1V1a2 2 0 1 1 4 0v.1A1.6 1.6 0 0 0 17 2.6a1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H23a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z" />
-  </>,
 ];
 
 // 컴플라이언스 배지 점 색 — 디자인 원본(green/yellow/green/green), 장식용(aria-hidden). 상태 의미는
@@ -76,31 +63,46 @@ export default async function TrustPage({
   params: Promise<{ locale: string }>;
 }) {
   const { locale } = await params;
-  const t = getDictionary(locale).trust;
+  const dict = getDictionary(locale);
+  const t = dict.trust;
+  const h = dict.home;
+  const items = [
+    { title: h.sec1t, desc: h.sec1d }, { title: h.sec2t, desc: h.sec2d },
+    { title: h.sec3t, desc: h.sec3d }, { title: h.sec4t, desc: h.sec4d },
+  ];
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-14 sm:py-20">
+    <main className="mx-auto max-w-[1000px] px-6 pb-20 pt-14">
       {/* Trust 인트로 — 밴드 없는 plain 블록, 좌측 정렬(밴드형 hero는 Enterprise 전용, 디자인 1607). */}
-      <div className="max-w-2xl">
+      <div className="max-w-[660px]">
         <p className="font-mono text-2xs font-bold uppercase tracking-wider text-accent-ink">
           {EYEBROW}
         </p>
-        <h1 className="mt-3 text-4xl font-extrabold leading-tight tracking-tighter text-ink">
+        <h1 className="mt-3 text-[clamp(28px,4vw,38px)] font-extrabold leading-[1.2] tracking-[-0.04em] text-ink">
           {t.trustTitle}
         </h1>
-        <p className="mt-4 text-md leading-relaxed text-ink-2">{t.trustSub}</p>
+        <p className="mt-4 text-base leading-[1.7] text-ink-2">{t.trustSub}</p>
+      </div>
+
+      <aside role="note" className="mt-6 rounded-[14px] border border-line bg-surface px-6 py-4">
+        <h2 className="text-sm font-bold text-ink">{t.limitTitle}</h2>
+        <p className="mt-1 text-sm leading-relaxed text-ink-2">{t.limit}</p>
+      </aside>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <Link href={`/${locale}/docs/quickstart`} className={CTA_PRIMARY}>{t.ctaCli}</Link>
+        <a href="#trust-policy" className="inline-flex items-center rounded-[10px] border border-line px-5 py-2.5 text-sm font-semibold text-ink hover:border-line-strong">{t.ctaPolicyDoc}</a>
       </div>
 
       {/* Trust item — 2열 그리드, GREEN 틴트 아이콘 */}
-      <div className="mt-10 grid gap-4 md:grid-cols-2">
-        {t.items.map((it, i) => {
+      <section id="trust-policy" aria-label={h.secTitle} tabIndex={-1} className="mt-10 grid scroll-mt-24 gap-4 md:grid-cols-2">
+        {items.map((it, i) => {
           const icon = TRUST_ICONS[i];
           return (
-            <Card key={it.title}>
+            <Card key={it.title} className="rounded-[14px]">
               {icon ? (
                 <span
                   aria-hidden="true"
-                  className="grid size-10 place-items-center rounded-lg bg-success/10 text-success"
+                  className="grid size-[38px] place-items-center rounded-[10px] bg-success/10 text-success"
                 >
                   <svg
                     width="18"
@@ -114,16 +116,30 @@ export default async function TrustPage({
                   </svg>
                 </span>
               ) : null}
-              <h2 className="mt-3.5 text-md font-extrabold tracking-snug text-ink">
+              <h2 className="mt-3.5 text-base font-bold text-ink">
                 {it.title}
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-ink-2">
+              <p className="mt-[7px] text-[13.5px] leading-[1.65] text-ink-2">
                 {it.desc}
               </p>
             </Card>
           );
         })}
-      </div>
+      </section>
+
+      <Card className="mt-6 rounded-[14px]">
+        <h2 className="text-base font-bold text-ink">{t.whyTitle}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-2">{t.whyLong}</p>
+        <h3 className="mt-4 text-xs font-bold text-ink-2">{t.refTitle}</h3>
+        <ul className="mt-2 divide-y divide-line">
+          {t.refs.map(ref => <li key={ref.url} className="py-4">
+            <a href={ref.url} className="text-sm font-semibold text-accent-ink underline">{ref.title}</a>
+            <p className="mt-1 text-xs text-ink-3">{ref.dates}</p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-2">{ref.d}</p>
+          </li>)}
+        </ul>
+        <p className="mt-2 text-xs leading-relaxed text-ink-3">{t.refNote}</p>
+      </Card>
 
       {/* 컴플라이언스 로드맵 — 배지는 중립 라벨 + 장식용 점. Badge 컴포넌트는 점 색을 라벨 색(bg-current)에
           묶으므로 디자인(중립 라벨 + 독립 점)과 달라 여기선 로컬 pill을 쓴다(Card는 그대로 재사용). */}
@@ -131,6 +147,7 @@ export default async function TrustPage({
         <h2 className="text-md font-extrabold tracking-snug text-ink">
           {t.complianceTitle}
         </h2>
+        <p className="mt-2 text-sm text-ink-2">{t.complianceNote}</p>
         <div className="mt-4 flex flex-wrap gap-2.5">
           {t.badges.map((b, i) => (
             <span

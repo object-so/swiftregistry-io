@@ -189,11 +189,12 @@ export function AuthForm({
   }
 
   return (
-    <main className="mx-auto grid w-full max-w-4xl grid-cols-1 items-center gap-12 px-6 py-16 md:grid-cols-2">
+    <main className="mx-auto grid w-full max-w-[1000px] grid-cols-1 items-center gap-14 px-6 pb-20 pt-14 md:grid-cols-2">
       <div className="min-w-0">
-        <h1 className="text-3xl font-extrabold tracking-tight text-ink">{labels.title}</h1>
+        <div className="mb-4"><Logo iconOnly size={52} /></div>
+        <h1 className="text-[34px] font-extrabold tracking-[-0.035em] text-ink">{labels.title}</h1>
         {labels.blurb ? (
-          <p className="mt-3 text-sm leading-relaxed text-ink-2">{labels.blurb}</p>
+          <p className="mt-3 text-[15px] leading-relaxed text-ink-2">{labels.blurb}</p>
         ) : null}
         <div className="mt-6">
           <CodeBlock

@@ -51,5 +51,21 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`/${locale}$`));
     await expect(page.getByRole("heading", { level: 1 })).toContainText(t.home.title1);
+
+    await page.goto(`/${locale}/pricing`);
+    const pro = page.locator(".sr-card").filter({ has: page.getByRole("heading", { name: "Pro", exact: true }) });
+    const free = page.locator(".sr-card").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
+    await expect(pro.getByText("₩9,900", { exact: true })).toBeVisible();
+    await expect(pro).toContainText(t.pricing.plans[1].period);
+    expect(await pro.evaluate(element => getComputedStyle(element).borderTopColor)).not.toBe(await free.evaluate(element => getComputedStyle(element).borderTopColor));
+    await page.screenshot({ path: info.outputPath("pricing.png"), fullPage: true });
+
+    await page.goto(`/${locale}/trust`);
+    await expect(page.getByRole("note")).toContainText(t.trust.limit);
+    for (const ref of t.trust.refs) await expect(page.getByRole("link", { name: ref.title, exact: true })).toHaveAttribute("href", ref.url);
+    await page.screenshot({ path: info.outputPath("trust.png"), fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.goto(`/${locale}/signup`);
+    await expect(page.getByRole("main").getByRole("img", { name: "Swift Registry" })).toHaveAttribute("width", "52");
   });
 }

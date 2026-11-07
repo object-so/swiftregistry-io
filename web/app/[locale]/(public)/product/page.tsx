@@ -67,13 +67,13 @@ export default async function ProductPage({
   const docsHref = `/${locale}/docs`;
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-14 sm:py-20">
+    <main className="mx-auto max-w-[1100px] px-6 pb-20 pt-14">
       {/* Product 인트로 — 밴드 없는 plain 블록(밴드형 hero는 Enterprise 전용, 디자인 1573) */}
-      <div className="max-w-2xl">
+      <div className="max-w-[680px]">
         <p className="font-mono text-2xs font-bold uppercase tracking-wider text-accent-ink">
           {EYEBROW}
         </p>
-        <h1 className="mt-3 text-4xl font-extrabold leading-tight tracking-tighter text-ink">
+        <h1 className="mt-3 text-[clamp(28px,4.2vw,40px)] font-extrabold leading-[1.18] tracking-[-0.04em] text-ink">
           {p.prodTitle}
         </h1>
         <p className="mt-4 text-md leading-relaxed text-ink-2">
@@ -82,13 +82,13 @@ export default async function ProductPage({
       </div>
 
       {/* Module list */}
-      <div className="mt-10 flex flex-col gap-4">
+      <div className="mt-10 flex flex-col gap-[18px]">
         {p.modules.map((m, i) => {
           const icon = MODULE_ICONS[i];
           return (
             <Card
               key={m.title}
-              className="grid items-center gap-6 md:grid-cols-[1.1fr_1fr]"
+              className="grid items-center gap-7 rounded-2xl md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] md:p-7"
             >
               <div>
                 {icon ? (
@@ -108,7 +108,7 @@ export default async function ProductPage({
                     </svg>
                   </span>
                 ) : null}
-                <h2 className="mt-3.5 text-lg font-extrabold tracking-snug text-ink">
+                <h2 className="mt-3.5 text-xl font-extrabold tracking-tight text-ink">
                   {m.title}
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-ink-2">
