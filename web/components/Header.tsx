@@ -38,7 +38,7 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
             <Link
               key={key}
               href={navHref[key]}
-              className="transition-colors hover:text-ink"
+              className="sr-control transition-colors hover:text-ink"
             >
               {dict.nav[key]}
             </Link>
@@ -52,7 +52,7 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
           <ConsoleMenu href={appHref(`/${locale}/dashboard`)} labels={dict.nav} />
           <a
             href={appHref(`/${locale}/signup`)}
-            className="hidden whitespace-nowrap rounded-lg bg-accent px-3 py-2 sm:inline-flex sm:px-4 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+            className="sr-control hidden whitespace-nowrap rounded-lg bg-accent px-3 py-2 sm:inline-flex sm:px-4 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
           >
             {dict.cta.start}
           </a>
