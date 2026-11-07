@@ -1,4 +1,29 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+
+async function assertContrastStates(page: Page, cta: Locator, label: string) {
+  await page.mouse.move(0, 0);
+  for (const state of ["normal", "hover", "focus"]) {
+    if (state === "hover") await cta.hover();
+    if (state === "focus") { await page.mouse.move(0, 0); await cta.focus(); }
+    await cta.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+    const contrast = await cta.evaluate(element => {
+      const luminance = (color: string) => {
+        const channels = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(value => {
+          const channel = value / 255;
+          return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+        });
+        return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+      };
+      const style = getComputedStyle(element);
+      const background = style.backgroundColor === "rgba(0, 0, 0, 0)"
+        ? getComputedStyle(element.closest(".sr-card") ?? document.body).backgroundColor
+        : style.backgroundColor;
+      const foreground = luminance(style.color), surface = luminance(background);
+      return (Math.max(foreground, surface) + .05) / (Math.min(foreground, surface) + .05);
+    });
+    expect(contrast, `${label} ${state} ${await cta.innerText()}`).toBeGreaterThanOrEqual(4.5);
+  }
+}
 
 const paths = ["", "/product", "/enterprise", "/pricing", "/trust", "/deployment", "/use-cases", "/jfrog", "/contact-sales", "/faq", "/status", "/docs/basics", "/docs/quickstart", "/docs/setup", "/docs/xcode", "/docs/ci", "/docs/migration", "/docs/api", "/docs/troubleshooting", "/legal/terms", "/legal/privacy", "/legal/refund"];
 for (const locale of ["ko", "en", "ja"]) {
@@ -50,30 +75,20 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
       await page.goto(`/${locale}${path}`);
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-      const ctas = page.locator("a.bg-accent,button.bg-accent");
+      const ctas = page.locator("a.bg-accent,button.bg-accent,main a.text-accent-ink");
       for (const cta of await ctas.all()) {
         if (!await cta.isVisible() || !await cta.isEnabled()) continue;
-        for (const state of ["normal", "hover", "focus"]) {
-          if (state === "hover") await cta.hover();
-          if (state === "focus") await cta.focus();
-          const contrast = await cta.evaluate(element => {
-            const luminance = (color: string) => {
-              const channels = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(value => {
-                const channel = value / 255;
-                return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
-              });
-              return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
-            };
-            const style = getComputedStyle(element);
-            const foreground = luminance(style.color), background = luminance(style.backgroundColor);
-            return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
-          });
-          expect(contrast, `${path} ${state} ${await cta.innerText()}`).toBeGreaterThanOrEqual(4.5);
-        }
+        await assertContrastStates(page, cta, path);
       }
       await page.screenshot({ path: info.outputPath(`${path.replaceAll("/", "-") || "home"}.png`), fullPage: true });
     }
     await expect(page.getByRole("main")).not.toContainText(/minutes|数分|몇 분/);
+    await page.context().addCookies([{ name: "swr_session", value: "e2e-observe-integrate-contrast-576", domain: "127.0.0.1", path: "/" }]);
+    await page.goto(`/${locale}/dashboard/security`);
+    const links = page.locator("main .sr-card a");
+    await expect(links).toHaveCount(2);
+    for (const link of await links.all()) await assertContrastStates(page, link, "security text link");
+    await page.screenshot({ path: info.outputPath("security-text-links.png"), fullPage: true });
   });
 }
 

@@ -117,7 +117,7 @@ export default async function ProductPage({
                 </p>
                 <Link
                   href={docsHref}
-                  className="mt-3 inline-block text-sm font-bold text-accent-ink transition-colors hover:text-accent"
+                  className="mt-3 inline-block text-sm font-bold text-accent-ink hover:underline"
                 >
                   {p.prodLearn}
                   <span aria-hidden="true"> →</span>
