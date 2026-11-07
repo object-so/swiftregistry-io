@@ -43,7 +43,7 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
   test(`${locale} ${theme}: CTA contrast and revised copy at 390px`, async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(value => localStorage.setItem("theme", value), theme);
-    for (const path of ["", "/product", "/docs/quickstart"]) {
+    for (const path of ["", "/product", "/use-cases", "/docs/quickstart"]) {
       await page.goto(`/${locale}${path}`);
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

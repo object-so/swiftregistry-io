@@ -42,3 +42,13 @@ describe("translated dictionary contract", () => {
     }
   });
 });
+
+
+it("does not market unsupported measured outcomes or retired plan names in use cases", async () => {
+  const { getDictionary } = await import("./i18n");
+  for (const locale of locales) {
+    const cases = getDictionary(locale).useCases.cases;
+    expect(cases.map(item => item.impact).join(" ")).not.toMatch(/60%|21h|21時間|21시간|full traceability|完全な追跡性|완전한 추적성/);
+    expect(cases.some(item => ["Team", "Business"].includes(item.plan))).toBe(false);
+  }
+});

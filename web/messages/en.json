@@ -930,8 +930,8 @@
     }
   },
   "product": {
-    "prodTitle": "A complete registry platform for SwiftPM teams",
-    "prodSub": "From private hosting to supply-chain security, manage every stage of package delivery in one place.",
+    "prodTitle": "A package registry for SwiftPM",
+    "prodSub": "Manage publishing, delivery, access permissions, and signing policies for private packages.",
     "prodLearn": "Learn more",
     "modules": [
       {
@@ -972,7 +972,7 @@
     ]
   },
   "useCases": {
-    "ucTitle": "There is a fit for every team",
+    "ucTitle": "Workflows for your team",
     "ucSub": "See the value Swift Registry brings by team size and goal.",
     "ucPain": "Pain",
     "ucFlow": "Workflow",
@@ -980,38 +980,38 @@
     "cases": [
       {
         "title": "Large iOS app with many packages",
-        "plan": "Team",
+        "plan": "Example workflow",
         "pain": "Cloning dozens of Git deps is slow to resolve.",
-        "flow": "Switch all deps to registry IDs.",
-        "impact": "60% faster resolves."
+        "flow": "Reference dependencies published in the registry by package ID.",
+        "impact": "Compare dependency resolution times before and after adoption in your project."
       },
       {
         "title": "Mobile platform team with internal modules",
-        "plan": "Business",
+        "plan": "Example workflow",
         "pain": "Internal module versioning and delivery is fragmented.",
         "flow": "Publish and sign modules in a private scope.",
-        "impact": "Consistent versions + audit trail."
+        "impact": "Inspect versioned releases and audit records of key actions."
       },
       {
         "title": "SDK company distributing private packages",
-        "plan": "Business",
+        "plan": "Example workflow",
         "pain": "Hard to deliver SDKs to customers securely.",
         "flow": "Distribute private packages with token-based access.",
-        "impact": "Per-customer access + usage tracking."
+        "impact": "Manage access by granting or revoking token permissions."
       },
       {
         "title": "Regulated enterprise needing auditability",
-        "plan": "Enterprise",
+        "plan": "Example workflow",
         "pain": "Lacks package change history and governance.",
         "flow": "Enforce immutable releases, signing, audit logs.",
-        "impact": "Compliance + full traceability."
+        "impact": "Use signing policies and key action records in audit reviews. Compliance requires separate assessment."
       },
       {
         "title": "CI team reducing resolve time",
-        "plan": "Team",
+        "plan": "Example workflow",
         "pain": "CI spends too long cloning dependencies.",
         "flow": "Download cached artifacts with a CI token.",
-        "impact": "21h+ CI time saved monthly."
+        "impact": "Compare CI durations on the same runner and network."
       }
     ]
   },
