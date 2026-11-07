@@ -220,7 +220,7 @@
   "docsLabel": "문서",
   "setup": {
     "title": "설정 도우미",
-    "sub": "명령 하나로 어떤 프로젝트든 레지스트리에 맞게 구성합니다.",
+    "sub": "설치된 swiftregistry CLI로 SwiftPM 패키지나 Xcode 작업 공간을 설정합니다.",
     "steps": [
       {
         "title": "프로젝트 자동 구성",
@@ -235,7 +235,7 @@
         "lang": "bash"
       }
     ],
-    "note": "이후 swiftregistry doctor로 설정을 읽기 전용으로 검증하세요."
+    "note": "별도로 설치한 swiftregistry CLI의 --help에 setup과 doctor가 있는지 확인하세요. 공개 설치 경로를 전제하지 않습니다. CLI가 없다면 빠른 시작의 표준 SwiftPM 명령을 사용하세요."
   },
   "api": {
     "title": "레지스트리 HTTP API",
@@ -309,12 +309,12 @@
       },
       {
         "title": "해석",
-        "body": "평소대로 해석합니다. SwiftPM이 Git clone 대신 레지스트리에서 캐시된·체크섬 검증된 아티팩트를 내려받습니다.",
-        "code": "swift package resolve",
+        "body": "swiftregistry login이 기록한 자격 증명을 사용할 때는 macOS에서도 netrc를 명시적으로 선택합니다. 공개 패키지에는 인증이 필요하지 않습니다. 자격 증명 파일은 일회용 CI 환경에 두고 작업이 끝나면 제거하세요.",
+        "code": "swift package --netrc resolve",
         "lang": "bash"
       }
     ],
-    "note": "토큰은 명령 인자가 아니라 stdin(또는 SWIFTREGISTRY_TOKEN)으로 전달해 CI 로그·프로세스 목록에 노출되지 않게 합니다."
+    "note": "swiftregistry login은 로컬 자격 증명 파일을 기록하며 서버에서 토큰을 검증하지는 않습니다. 일회용 CI 환경을 사용하고 시크릿을 다룰 때 셸 추적을 끄세요. 토큰을 명령 인자로 전달하지 마세요. 로컬 자격 증명을 지워도 서버 토큰은 폐기되지 않습니다."
   },
   "basics": {
     "title": "패키지 레지스트리란?",
@@ -364,13 +364,13 @@
     "steps": [
       {
         "title": "레지스트리 등록",
-        "body": "프로젝트(또는 --global로 전역)에 SwiftPM 레지스트리를 등록합니다.",
+        "body": "현재 프로젝트에 레지스트리를 등록합니다. 다른 프로젝트의 설정을 바꾸지 않으려면 --global을 사용하지 마세요.",
         "code": "swift package-registry set https://registry.swiftregistry.io",
         "lang": "bash"
       },
       {
         "title": "URL을 패키지 식별자로 교체",
-        "body": "Package.swift에서 각 Git URL 의존성을 레지스트리 식별자(scope.name)로 바꿉니다 — 예: github.com/acme/networkkit → acme.networkkit (swift-tools-version 5.7 이상 필요). 타깃의 .product(name:package:) 참조도 새 식별자로 갱신하세요:",
+        "body": "발행자가 등록한 패키지 식별자를 확인하세요. Git URL에서 scope.name이 자동으로 결정되는 것은 아닙니다. Package.swift의 의존성을 바꾸고(Swift tools 5.7 이상), target의 .product(name:package:)도 수정합니다. 실제 product 이름은 유지하고 package에 레지스트리 식별자를 지정하세요.",
         "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
@@ -395,18 +395,18 @@
       },
       {
         "title": "의존성 추가",
-        "body": "Package.swift에 스코프.이름 식별자로 의존성을 선언합니다.",
-        "code": ".package(id: \"mona.LinkedList\", from: \"1.0.0\")",
+        "body": "Package.swift의 dependencies에 게시된 scope.name 식별자와 버전을 지정합니다. 아래 코드는 전체 manifest가 아닌 의존성 선언 일부입니다. product 이름은 패키지 식별자와 다를 수 있습니다.",
+        "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
       {
-        "title": "해석·빌드",
+        "title": "의존성 해결",
         "body": "이제 SwiftPM이 Git 클론 없이 레지스트리에서 의존성을 받아옵니다.",
         "code": "swift package resolve",
         "lang": "bash"
       }
     ],
-    "note": "비공개 패키지 사용과 프로젝트 자동 구성·진단은 swiftregistry CLI(setup·doctor·analyze)가 도와줍니다."
+    "note": "패키지 식별자와 버전은 예시입니다. 접근 가능한 게시 릴리스로 바꿔 사용하세요. 레지스트리 의존성에는 Swift tools 5.7 이상이 필요합니다. 비공개 패키지 인증은 CI 문서를 참고하세요."
   },
   "status": {
     "title": "시스템 상태",
@@ -1762,5 +1762,18 @@
     "terms": "이용약관",
     "privacy": "개인정보처리방침",
     "refund": "환불정책"
+  },
+  "docsHome": {
+    "title": "문서",
+    "intro": "주제별 문서 목록입니다.",
+    "start": "시작하기",
+    "operate": "운영",
+    "tools": "도구",
+    "security": "보안",
+    "developerTools": "개발자 도구 (SwiftPM, CLI, MCP, skills)",
+    "securityLink": "보안 정책과 서명",
+    "contents": "문서 목차",
+    "allDocs": "문서 목록",
+    "toolsIntro": "SwiftPM은 Swift 툴체인에 포함됩니다. 별도 swiftregistry CLI는 설정과 진단을 돕습니다. 사용 전에 swiftregistry --help와 swiftregistry --version을 확인하세요. MCP와 스킬은 에이전트 연동 도구이며 SwiftPM 하위 명령이 아닙니다. 공개 설치 경로와 호환성 안내는 검증 중입니다. 현재는 SwiftPM 빠른 시작을 사용하세요."
   }
 }

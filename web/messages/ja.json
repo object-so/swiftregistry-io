@@ -220,7 +220,7 @@
   "docsLabel": "ドキュメント",
   "setup": {
     "title": "セットアップアシスタント",
-    "sub": "コマンド1つでどんなプロジェクトもレジストリ用に構成します。",
+    "sub": "インストール済みのswiftregistry CLIでSwiftPMパッケージやXcodeワークスペースを設定します。",
     "steps": [
       {
         "title": "プロジェクトを自動構成",
@@ -235,7 +235,7 @@
         "lang": "bash"
       }
     ],
-    "note": "その後 swiftregistry doctor で設定を読み取り専用で検証してください。"
+    "note": "別途インストールしたswiftregistry CLIの--helpにsetupとdoctorがあることを確認してください。公開インストーラーの存在は前提にしません。CLIがない場合はクイックスタートの標準SwiftPMコマンドを使ってください。"
   },
   "api": {
     "title": "レジストリ HTTP API",
@@ -309,12 +309,12 @@
       },
       {
         "title": "解決",
-        "body": "通常どおり解決します。SwiftPM は Git clone の代わりにレジストリからキャッシュ済み・チェックサム検証済みのアーティファクトを取得します。",
-        "code": "swift package resolve",
+        "body": "swiftregistry loginが保存した認証情報を使う場合、macOSでもnetrcを明示的に選択します。公開パッケージに認証は不要です。認証ファイルは一時的なCI環境に置き、ジョブ終了後に削除してください。",
+        "code": "swift package --netrc resolve",
         "lang": "bash"
       }
     ],
-    "note": "トークンはコマンド引数ではなく stdin（または SWIFTREGISTRY_TOKEN）で渡し、CI ログやプロセス一覧に露出しないようにします。"
+    "note": "swiftregistry loginはローカル認証ファイルを保存するだけで、サーバーでトークンを検証しません。一時的なCI環境を使い、シークレットを扱う間はシェルトレースを無効にしてください。トークンをコマンド引数に渡さないでください。ローカル認証情報の削除ではサーバートークンは失効しません。"
   },
   "basics": {
     "title": "パッケージレジストリとは？",
@@ -364,13 +364,13 @@
     "steps": [
       {
         "title": "レジストリを登録",
-        "body": "プロジェクト（または --global で全体）に SwiftPM レジストリを登録します。",
+        "body": "このプロジェクトにレジストリを登録します。他のプロジェクトの設定を変更しない場合は--globalを付けないでください。",
         "code": "swift package-registry set https://registry.swiftregistry.io",
         "lang": "bash"
       },
       {
         "title": "URL をパッケージ識別子に置換",
-        "body": "Package.swift で各 Git URL 依存をレジストリ識別子（scope.name）に置き換えます — 例: github.com/acme/networkkit → acme.networkkit（swift-tools-version 5.7 以降が必要）。ターゲットの .product(name:package:) 参照も新しい識別子に更新してください:",
+        "body": "発行者が登録したIDを確認してください。Git URLからscope.nameが自動的に決まるわけではありません。Package.swiftの依存関係（Swift tools 5.7以降）と、targetの.product(name:package:)を更新します。実際のproduct名を保ち、packageにはレジストリIDを指定してください。",
         "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
@@ -395,18 +395,18 @@
       },
       {
         "title": "依存を追加",
-        "body": "Package.swift に scope.name 識別子で依存を宣言します。",
-        "code": ".package(id: \"mona.LinkedList\", from: \"1.0.0\")",
+        "body": "Package.swiftのdependenciesに、公開済みのscope.nameとバージョンを指定します。以下は依存関係の宣言部分であり、完全なmanifestではありません。product名はパッケージIDと異なる場合があります。",
+        "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
       {
-        "title": "解決・ビルド",
+        "title": "依存関係を解決",
         "body": "SwiftPM が Git クローンなしでレジストリから依存を取得します。",
         "code": "swift package resolve",
         "lang": "bash"
       }
     ],
-    "note": "非公開パッケージの利用やプロジェクトの自動構成・診断は swiftregistry CLI（setup・doctor・analyze）が支援します。"
+    "note": "パッケージIDとバージョンは例です。アクセスできる公開済みリリースに置き換えてください。レジストリ依存関係にはSwift tools 5.7以降が必要です。非公開パッケージの認証はCIガイドを参照してください。"
   },
   "status": {
     "title": "システムステータス",
@@ -1762,5 +1762,18 @@
     "terms": "利用規約",
     "privacy": "プライバシーポリシー",
     "refund": "返金ポリシー"
+  },
+  "docsHome": {
+    "title": "ドキュメント",
+    "intro": "トピック別のドキュメント一覧です。",
+    "start": "はじめに",
+    "operate": "運用",
+    "tools": "ツール",
+    "security": "セキュリティ",
+    "developerTools": "開発者ツール（SwiftPM、CLI、MCP、skills）",
+    "securityLink": "セキュリティポリシーと署名",
+    "contents": "ドキュメントの目次",
+    "allDocs": "ドキュメント一覧",
+    "toolsIntro": "SwiftPMはSwiftツールチェーンに含まれます。別のswiftregistry CLIは設定と診断を支援します。使用前にswiftregistry --helpとswiftregistry --versionを確認してください。MCPとスキルはエージェント連携用で、SwiftPMのサブコマンドではありません。公開インストール手順と互換性は検証中です。現在はSwiftPMクイックスタートを使ってください。"
   }
 }

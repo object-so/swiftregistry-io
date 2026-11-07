@@ -20,7 +20,7 @@
 | --- | --- | --- | --- |
 | 홈·제품·Enterprise·가격·신뢰·배포·사용 사례·JFrog·영업 문의·FAQ·상태 | 각 `/{locale}{path}` | ko/en/ja 자기 참조와 상호 참조, x-default는 설정된 기본 언어 | index 허용, 포함 |
 | 문서 8개 본문 | 각 본문 주소 | 같은 언어 집합 | index 허용, 포함 |
-| `/docs` | 현재 basics로 redirect | 별도 선언 없음 | redirect 주소 제외, 허브 구현은 #577 |
+| `/docs` | 각 locale의 문서 허브 주소 | ko/en/ja 자기·상호 참조와 x-default | #577에서 실제 허브로 반영하고 사이트맵 포함 |
 | 이용약관·개인정보·환불 | 문서별 locale 주소 | 실제 9개 번역 파일에 대응 | 공개 시 포함, `LEGAL_PUBLISHED=false`이면 404/noindex·사이트맵 제외 |
 | 패키지 카탈로그와 검색·페이지 쿼리 | 선언 없음 | 선언 없음 | 예시 데이터이므로 noindex, follow; 사이트맵 제외. 실제 검색 연결은 #577/P4 |
 | 공개 패키지·릴리스·인시던트 상세 | 식별자를 URL 인코딩한 자기 주소 | 동일 리소스의 ko/en/ja UI 주소 | 동적 존재 판정 유지, 404는 Next noindex. 임의 ID를 사이트맵에 생성하지 않음 |
