@@ -61,4 +61,15 @@ describe("CodeBlock", () => {
     render(<CodeBlock code={CODE} copyLabel="Copy" />);
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
   });
+
+  it.each([true, false])("단일 명령 복사의 성공/실패를 알린다: %s", async (success) => {
+    const writeText = success ? vi.fn().mockResolvedValue(undefined) : vi.fn().mockRejectedValue(new Error("denied"));
+    stubClipboard(writeText);
+    render(<CodeBlock compact code={CODE} />);
+    const button = screen.getByRole("button", { name: `${CODE} 복사` });
+    fireEvent.click(button);
+    await vi.waitFor(() => expect(button).toHaveTextContent(success ? "복사됨" : "복사 실패"));
+    expect(writeText).toHaveBeenCalledWith(CODE);
+    expect(button).toHaveAttribute("aria-live", "polite");
+  });
 });

@@ -16,6 +16,7 @@ export function CodeBlock({
   regionLabel = "코드",
   className = "",
   lineClassName,
+  compact = false,
 }: {
   code: string;
   /** 헤더에 표시할 언어/종류 라벨(예: "bash", "json"). 생략 시 표시하지 않는다. */
@@ -28,6 +29,8 @@ export function CodeBlock({
   className?: string;
   /// 줄마다 클래스를 붙인다(강조용). 본문은 항상 텍스트 노드로만 렌더한다.
   lineClassName?: (line: string) => string;
+  /** 터미널 아래의 단일 명령 복사 막대. 동일한 복사·실패 피드백을 사용한다. */
+  compact?: boolean;
 }) {
   const [state, setState] = useState<CopyState>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -57,6 +60,11 @@ export function CodeBlock({
       : state === "failed"
         ? failedLabel
         : copyLabel;
+
+  if (compact) return <button type="button" onClick={copy} aria-live="polite"
+    className={`flex h-11 w-full min-w-0 items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-3.5 text-left text-sm text-ink-2 transition-colors hover:border-line-strong ${className}`}>
+    <span className="min-w-0 truncate font-mono">{code}</span>{" "}<span className="shrink-0 font-semibold">{label}</span>
+  </button>;
 
   return (
     <div

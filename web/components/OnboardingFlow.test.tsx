@@ -68,6 +68,17 @@ describe("onboarding flow", () => {
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
+  it("resumes the chosen owner organization among several and focuses the new step", async () => {
+    const user = userEvent.setup({ delay: null });
+    const second = { ...org, id: "second-org", name: "Second team", slug: "second" };
+    render(<OnboardingFlow locale="en" organizations={[org, second]} />);
+    await user.click(screen.getByRole("button", { name: /Second team/ }));
+    expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    expect(mocks.get).toHaveBeenCalledWith("/api/orgs/{id}/packages", { params: { path: { id: "second-org" } } });
+    expect(screen.getByRole("heading", { name: t.onboarding.pubTitle })).toHaveFocus();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
   it("redirects an expired session during resume", async () => {
     const user = userEvent.setup({ delay: null });
     mocks.get.mockRejectedValueOnce(new ApiError(401, undefined));

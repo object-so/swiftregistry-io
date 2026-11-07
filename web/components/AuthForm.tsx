@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo } from "./Logo";
 import { SSOLogin } from "./SSOLogin";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -43,15 +44,13 @@ export interface AuthLabels {
 
 const TERMINAL = {
   file: "first-resolve.sh",
-  code: "$ swift package resolve\n✓ Resolved 72 packages · registry · 2.1s",
+  code: "$ swift package-registry set https://registry.swiftregistry.io\n$ swift package resolve",
 };
 
 /// 로그인/가입 진입 폼(#222 로그인 실연동, #235 signup 실연동+디자인 반영).
 ///
-/// 디자인 목업의 GitHub/Google OAuth 버튼·SSO 링크·역할(role) 선택·회사명 필드는 뺐다 — 백엔드가
-/// OAuth/SSO를 구현하지 않았고(`AuthController`는 email/password만), `SignupRequest`에도 role·회사
-/// 필드가 없다. 정직성 규율상 응답 없는 버튼이나 저장되지 않는 입력을 보여줄 수 없다(#230/#222와
-/// 동일 원칙). 복구 링크는 서버 capability가 활성일 때만 표시한다.
+/// GitHub/Google OAuth·가입 역할·회사명은 후속 구현 범위다. 현재 API가 지원하는
+/// 비밀번호·패스키·SSO를 유지하고 복구 링크는 서버 capability가 활성일 때만 표시한다.
 export function AuthForm({
   locale,
   mode,
@@ -125,7 +124,7 @@ export function AuthForm({
       {labels.sentMessage}
     </p>
   ) : (
-    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-3.5">
       {mode === "signup" && labels.name ? (
         <Field id="name" label={labels.name} type="text" autoComplete="name" />
       ) : null}
@@ -146,7 +145,7 @@ export function AuthForm({
           {error === "invalid" ? labels.error : labels.serverError}
         </p>
       ) : null}
-      <Button type="submit" disabled={!ready || pending} className="mt-1 w-full">
+      <Button type="submit" disabled={!ready || pending} className="mt-1 h-12 w-full rounded-[10px] text-[15px]">
         {labels.submit}
       </Button>
       {mode === "signup" && labels.terms ? (
@@ -168,17 +167,19 @@ export function AuthForm({
 
   if (mode === "login") {
     return (
-      <main className="mx-auto flex min-h-[70vh] max-w-sm flex-col justify-center px-6 py-16">
-        <h1 className="text-center text-2xl font-extrabold tracking-tight text-ink">
+      <main className="mx-auto w-full max-w-[420px] px-6 pb-20 pt-16">
+        <div className="mb-4 flex justify-center"><Logo iconOnly size={52} /></div>
+        <h1 className="text-center text-[28px] font-extrabold tracking-[-0.035em] text-ink">
           {labels.title}
         </h1>
-        <Card className="mt-7 flex flex-col gap-5 p-7">
-          {form}
-          {!secondFactor && labels.passkey && <Button type="button" disabled={pending || !ready} onClick={async () => {
+        <Card className="mt-7 flex flex-col gap-5 rounded-2xl p-6 sm:p-7">
+          {!secondFactor && labels.passkey && <Button type="button" variant="secondary" className="h-12 w-full rounded-[10px]" disabled={pending || !ready} onClick={async () => {
             setPending(true); setError(null);
             try { await loginWithPasskey(locale); const next = new URLSearchParams(location.search).get("next"); const fragment = location.hash; history.replaceState(null, "", location.pathname); router.push(loginReturnPath(locale, next, fragment)); router.refresh(); }
             catch { setError("invalid"); setPending(false); }
           }}>{labels.passkey}</Button>}
+          {form}
+
           {labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
           {!secondFactor && labels.ssoLogin && labels.ssoSlug && <SSOLogin label={labels.ssoLogin} slugLabel={labels.ssoSlug} />}
           {altLink}
@@ -223,7 +224,7 @@ export function AuthForm({
           </p>
         ) : null}
       </div>
-      <Card className="flex flex-col gap-5 p-7">
+      <Card className="flex flex-col gap-5 rounded-2xl p-6 sm:p-7">
         {form}
         {altLink}
       </Card>
@@ -237,13 +238,13 @@ function Field({
   ...props
 }: { id: string; label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
-    <label htmlFor={id} className="flex flex-col gap-1.5">
+    <label htmlFor={id} className="flex flex-col gap-2">
       <span className="text-xs font-semibold text-ink-2">{label}</span>
       <input
         id={id}
         name={id}
         {...props}
-        className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-line-strong focus:outline-none"
+        className="h-11 min-w-0 rounded-[10px] border border-line bg-canvas px-3 text-sm text-ink focus:border-line-strong focus:outline-none"
       />
     </label>
   );
