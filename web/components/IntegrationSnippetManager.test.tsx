@@ -152,6 +152,8 @@ describe("integration snippets", () => {
         }),
       }),
     );
+    // A recorded request does not mean the async form has finished.
+    await waitFor(() => expect(screen.getByLabelText(t.platform)).toBeEnabled());
     selectOption(screen.getByLabelText(t.platform), t.platforms.jenkins);
     expect(screen.getByLabelText(t.verification)).not.toBeDisabled();
     expect(screen.queryByLabelText(t.fields.xcodeProjectPath)).not.toBeInTheDocument();
