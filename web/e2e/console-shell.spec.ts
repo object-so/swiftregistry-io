@@ -13,6 +13,7 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
     await page.goto(`/${locale}/dashboard`);
     if (width < 1024) {
       const trigger = page.getByRole("button", { name: `${t.dash.navigation}: ${t.dash.nav.home}`, exact: true });
+      await expect(trigger).toBeEnabled();
       await trigger.focus(); await page.keyboard.press(width === 768 ? "ArrowDown" : "Enter");
       const dialog = page.getByRole("dialog", { name: t.dash.navigation });
       await expect(dialog).toBeVisible();
@@ -79,4 +80,26 @@ test("unauthenticated detail entry keeps the localized session guard", async ({ 
   await page.goto("/ja/dashboard/signing/certificates/ca-cert");
   await expect(page).toHaveURL(/\/ja\/login$/);
   await expect(page.getByRole("navigation", { name: t.dash.navigation })).toHaveCount(0);
+});
+
+test("mobile menu remains disabled until its keyboard handlers are hydrated", async ({ page }) => {
+  const t: Dictionary = JSON.parse(readFileSync(new URL("../messages/en.json", import.meta.url), "utf8"));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.context().addCookies([{ name: "swr_session", value: "e2e-packages-signing-hydration", domain: "127.0.0.1", path: "/" }]);
+  let releaseScripts!: () => void;
+  const scriptsReady = new Promise<void>(resolve => { releaseScripts = resolve; });
+  await page.route("**/_next/static/**/*.js", async route => { await scriptsReady; await route.continue(); });
+  try {
+    await page.goto("/en/dashboard", { waitUntil: "commit" });
+    const trigger = page.getByRole("button", { name: `${t.dash.navigation}: ${t.dash.nav.home}`, exact: true });
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toBeDisabled();
+    releaseScripts();
+    await expect(trigger).toBeEnabled();
+    await trigger.focus(); await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: t.dash.navigation })).toBeVisible();
+  } finally {
+    releaseScripts();
+    await page.unrouteAll({ behavior: "wait" });
+  }
 });
