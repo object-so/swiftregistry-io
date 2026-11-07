@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
@@ -9,10 +10,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return {
+  return publicMetadata(locale, "/docs/api", {
     title: `${t.api.title} — Swift Registry`,
     description: t.api.sub,
-  };
+  });
 }
 
 export default async function ApiPage({

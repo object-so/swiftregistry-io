@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
@@ -20,7 +21,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: t.wordmark, description: t.tagline };
+  return publicMetadata(locale, "", { title: t.wordmark, description: t.tagline });
 }
 
 // eyebrow(모노 소형 라벨) — 섹션마다 재사용. 브랜드 오렌지는 텍스트로 쓰므로 accent-ink.

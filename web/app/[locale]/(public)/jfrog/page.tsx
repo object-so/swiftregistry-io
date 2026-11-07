@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import { Fragment } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -26,10 +27,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return {
+  return publicMetadata(locale, "/jfrog", {
     title: `${t.jfrog.jfTitle} — Swift Registry`,
     description: `${t.jfrog.jfRoadmapNote} ${t.jfrog.jfSub}`,
-  };
+  });
 }
 
 export default async function JfrogPage({

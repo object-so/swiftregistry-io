@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
 
@@ -8,7 +9,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.faq.title} — Swift Registry`, description: t.tagline };
+  return publicMetadata(locale, "/faq", { title: `${t.faq.title} — Swift Registry`, description: t.tagline });
 }
 
 export default async function FaqPage({

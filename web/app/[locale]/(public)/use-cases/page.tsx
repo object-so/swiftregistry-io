@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
 import { Card } from "@/components/Card";
@@ -43,10 +44,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return {
+  return publicMetadata(locale, "/use-cases", {
     title: `${t.useCases.ucTitle} — Swift Registry`,
     description: t.useCases.ucSub,
-  };
+  });
 }
 
 export default async function UseCasesPage({
