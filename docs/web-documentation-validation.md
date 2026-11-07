@@ -62,8 +62,8 @@ SwiftRegistry CLI 0.17.1로 검사했다. 초기 로컬 CLI 0.14.2의 결과는 
 
 실제 fixture에서는 합성 토큰으로 `demo.example` 1.1.0을 게시(201)하고,
 목록·메타데이터·manifest·ZIP·저장소 식별자·availability·검색의 200 응답을 확인했다.
-내려받은 ZIP의 SHA-256이 업로드한 바이트와 같음을 확인했다. 별도 소비자 패키지에서
-SwiftPM의 실제 다운로드·Package.resolved 생성과 CLI analyze를 실행했다.
+내려받은 ZIP의 SHA-256이 업로드한 바이트와 같음을 확인했다. 비공개 전환 후 익명404·유효 토큰200도 확인했다. 별도 소비자 패키지에서
+SwiftPM의 실제 비공개 다운로드·Package.resolved 생성과 CLI analyze를 실행했다.
 설정·dry-run·Xcode 설정 생성·doctor·로그인·로그아웃은 파일 단위 결과와 회수를 확인했다.
 Xcode GUI의 패키지 추가·검색·인증·빌드 성공으로 확대 해석하지 않는다.
 
@@ -72,8 +72,9 @@ fixture의 URL·토큰·DB·S3·설정·캐시·보안 경로는 모두 일회�
 이는 신뢰한 fixture의 실행 조건이며 사용자 명령이나 운영 설정에 적용하는 안내가 아니다.
 서명·checksum 검증을 비활성화하지 않았다.
 
-로컬 기본 Xcode 빌드 백엔드의 dependency scan 실패와 native 테스트 번들의 공개 상태
-리소스 탐색 실패는 성공으로 기록하지 않는다. 정리된 환경의 XCTest 899개는 340개
+서버와 SAML 테스트의 플랫폼 import를 모두 정리한 뒤 기본 Xcode 백엔드의
+`swift build --package-path server --build-tests`가 성공했다. 초기 dependency scan 실패와
+후속 성공을 구분한다. 기본·native 테스트 번들의 공개 상태 리소스 탐색 실패는 성공으로 기록하지 않는다. 정리된 환경의 XCTest 899개는 340개
 조건부 skip, 실패 0개이며 Swift Testing 555개에는 번들 리소스 실패 1개가 있다.
 DOC-DARWIN-BUNDLE-001로 운영/도구 호환성 후속 검증에 연결한다.
 로컬 SwiftFormat 0.64.5의 repeatedGuard 지적 9개 파일은 기준 SHA에도 존재한다.

@@ -235,7 +235,7 @@
         "lang": "bash"
       }
     ],
-    "note": "These examples require a separately installed swiftregistry CLI that exposes setup and doctor in --help. No public installer is assumed. Without that CLI, use the standard SwiftPM commands in Quickstart."
+    "note": "These CLI examples were verified with version 0.17.1. These examples require a separately installed swiftregistry CLI that exposes setup and doctor in --help. No public installer is assumed. Without that CLI, use the standard SwiftPM commands in Quickstart."
   },
   "api": {
     "title": "Registry HTTP API",
@@ -314,7 +314,7 @@
         "lang": "bash"
       }
     ],
-    "note": "swiftregistry login writes local credential files; it does not verify the token with the server. Use an ephemeral CI environment, disable shell tracing around secrets, and never pass tokens as command arguments. Removing local credentials does not revoke a server token."
+    "note": "This authentication example requires Swift 5.8 or later and was verified with Swift 6.4.2. swiftregistry login writes local credential files; it does not verify the token with the server. Use an ephemeral CI environment, disable shell tracing around secrets, and never pass tokens as command arguments. Removing local credentials does not revoke a server token."
   },
   "basics": {
     "title": "What is a package registry?",
