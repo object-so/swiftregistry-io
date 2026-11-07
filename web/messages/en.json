@@ -220,7 +220,7 @@
   "docsLabel": "Documentation",
   "setup": {
     "title": "Setup assistant",
-    "sub": "Configure any project for the registry with a single command.",
+    "sub": "Configure a SwiftPM package or Xcode workspace with an installed swiftregistry CLI.",
     "steps": [
       {
         "title": "Auto-configure the project",
@@ -235,7 +235,7 @@
         "lang": "bash"
       }
     ],
-    "note": "Run swiftregistry doctor afterward to verify the configuration read-only."
+    "note": "These examples require a separately installed swiftregistry CLI that exposes setup and doctor in --help. No public installer is assumed. Without that CLI, use the standard SwiftPM commands in Quickstart."
   },
   "api": {
     "title": "Registry HTTP API",
@@ -309,12 +309,12 @@
       },
       {
         "title": "Resolve",
-        "body": "Resolve as usual. SwiftPM downloads cached, checksum-verified artifacts from the registry instead of cloning Git repositories.",
-        "code": "swift package resolve",
+        "body": "When using credentials written by swiftregistry login, select netrc explicitly, including on macOS. Public packages do not require credentials. Keep the token file in an ephemeral CI environment and remove it after the job.",
+        "code": "swift package --netrc resolve",
         "lang": "bash"
       }
     ],
-    "note": "Pass the token through stdin (or SWIFTREGISTRY_TOKEN), never as a command argument, so it never appears in CI logs or the process list."
+    "note": "swiftregistry login writes local credential files; it does not verify the token with the server. Use an ephemeral CI environment, disable shell tracing around secrets, and never pass tokens as command arguments. Removing local credentials does not revoke a server token."
   },
   "basics": {
     "title": "What is a package registry?",
@@ -364,13 +364,13 @@
     "steps": [
       {
         "title": "Register the registry",
-        "body": "Point SwiftPM at the registry for your project (or globally with --global).",
+        "body": "Register the registry for this project. Omit --global to avoid changing other projects.",
         "code": "swift package-registry set https://registry.swiftregistry.io",
         "lang": "bash"
       },
       {
         "title": "Swap URLs for package identifiers",
-        "body": "In Package.swift, replace each Git-URL dependency with its registry identifier (scope.name) — for example github.com/acme/networkkit becomes acme.networkkit (requires swift-tools-version 5.7 or later). Also update any target .product(name:package:) references to the new identifier:",
+        "body": "Use the identity registered by the publisher; a Git URL does not automatically imply a scope.name mapping. Replace the dependency in Package.swift (Swift tools 5.7+) and update target .product(name:package:) references. Keep the actual product name; set package to the registry identity.",
         "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
@@ -395,18 +395,18 @@
       },
       {
         "title": "Add a dependency",
-        "body": "Declare dependencies in Package.swift using scope.name identifiers.",
-        "code": ".package(id: \"mona.LinkedList\", from: \"1.0.0\")",
+        "body": "In Package.swift, use the published scope.name identity and version. This snippet belongs inside dependencies; it is not a complete manifest. Product names can differ from the package identity.",
+        "code": ".package(id: \"acme.networkkit\", from: \"1.0.0\")",
         "lang": "swift"
       },
       {
-        "title": "Resolve & build",
+        "title": "Resolve dependencies",
         "body": "SwiftPM now fetches dependencies from the registry — no Git clones.",
         "code": "swift package resolve",
         "lang": "bash"
       }
     ],
-    "note": "For private packages and automated project setup/diagnosis, the swiftregistry CLI (setup · doctor · analyze) has you covered."
+    "note": "Examples use placeholder package identities and versions. Replace them with a published release you can access. Registry dependencies require Swift tools 5.7 or later. For private packages, see the CI authentication guide."
   },
   "status": {
     "title": "System Status",
@@ -1762,5 +1762,18 @@
     "terms": "Terms of Service",
     "privacy": "Privacy Policy",
     "refund": "Refund Policy"
+  },
+  "docsHome": {
+    "title": "Documentation",
+    "intro": "Documentation by topic.",
+    "start": "Get started",
+    "operate": "Operate",
+    "tools": "Tools",
+    "security": "Security",
+    "developerTools": "Developer tools (SwiftPM, CLI, MCP, skills)",
+    "securityLink": "Security policy and signing",
+    "contents": "Documentation contents",
+    "allDocs": "All documentation",
+    "toolsIntro": "SwiftPM is included with the Swift toolchain. The separate swiftregistry CLI provides setup and diagnostics; check swiftregistry --help and swiftregistry --version before using it. MCP and skills are agent integrations, not SwiftPM subcommands. Their public installation and compatibility guidance is being verified; use the SwiftPM quickstart as the supported alternative."
   }
 }

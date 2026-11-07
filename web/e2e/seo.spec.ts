@@ -25,7 +25,7 @@ async function assertContrastStates(page: Page, cta: Locator, label: string) {
   }
 }
 
-const paths = ["", "/product", "/enterprise", "/pricing", "/trust", "/deployment", "/use-cases", "/jfrog", "/contact-sales", "/faq", "/status", "/docs/basics", "/docs/quickstart", "/docs/setup", "/docs/xcode", "/docs/ci", "/docs/migration", "/docs/api", "/docs/troubleshooting", "/legal/terms", "/legal/privacy", "/legal/refund"];
+const paths = ["", "/product", "/enterprise", "/pricing", "/trust", "/deployment", "/use-cases", "/jfrog", "/contact-sales", "/faq", "/status", "/docs", "/docs/basics", "/docs/quickstart", "/docs/setup", "/docs/xcode", "/docs/ci", "/docs/migration", "/docs/api", "/docs/troubleshooting", "/legal/terms", "/legal/privacy", "/legal/refund"];
 for (const locale of ["ko", "en", "ja"]) {
   test(`${locale}: public canonical, reciprocal languages and sharing metadata`, async ({ request }) => {
     for (const path of paths) {
@@ -63,7 +63,7 @@ test("robots and sitemap serve only canonical published URLs", async ({ request 
   expect(xml).not.toContain("localhost");
   expect(xml).not.toContain("/dashboard");
   expect(xml).not.toContain("/login");
-  expect(xml).not.toContain("/ko/docs</loc>");
+  expect(xml).toContain("/ko/docs</loc>");
   expect(xml).toContain('hreflang="x-default"');
 });
 

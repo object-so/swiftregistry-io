@@ -1,3 +1,5 @@
+import { DocSectionHeading } from "@/components/DocSectionHeading";
+import { DOC_SECTION_IDS } from "@/lib/docs";
 import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -26,8 +28,9 @@ export default async function SetupPage({
   const t = getDictionary(locale);
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-20 sm:py-24">
-      <h1 className="text-3xl font-extrabold tracking-tight text-ink">
+    <main className="min-w-0 w-full">
+      <p className="font-mono text-xs font-bold tracking-wider text-accent-ink">SETUP</p>
+      <h1 className="mt-2 text-[clamp(26px,3.2vw,32px)] font-extrabold leading-tight tracking-tight text-ink">
         {t.setup.title}
       </h1>
       <p className="mt-3 text-md leading-relaxed text-ink-2">{t.setup.sub}</p>
@@ -35,15 +38,7 @@ export default async function SetupPage({
       <ol className="mt-10 flex flex-col gap-8">
         {t.setup.steps.map((step, index) => (
           <li key={step.title} className="flex flex-col gap-3">
-            <h2 className="flex items-center gap-3 text-md font-bold tracking-snug text-ink">
-              <span
-                aria-hidden="true"
-                className="grid size-7 shrink-0 place-items-center rounded-full border border-line text-sm font-semibold text-accent-ink"
-              >
-                {index + 1}
-              </span>
-              {step.title}
-            </h2>
+            <DocSectionHeading id={DOC_SECTION_IDS.setup[index]} step={index + 1}>{step.title}</DocSectionHeading>
             <p className="text-sm leading-relaxed text-ink-2">{step.body}</p>
             <CodeBlock
               code={step.code}
@@ -60,6 +55,11 @@ export default async function SetupPage({
       <p className="mt-10 rounded-lg border border-line bg-surface px-5 py-4 text-sm leading-relaxed text-ink-2">
         {t.setup.note}
       </p>
+
+      <section className="mt-10 space-y-3 rounded-xl border border-line bg-surface p-5">
+        <DocSectionHeading id="developer-tools">{t.docsHome.developerTools}</DocSectionHeading>
+        <p className="text-sm leading-relaxed text-ink-2">{t.docsHome.toolsIntro}</p>
+      </section>
 
       <Link
         href={`/${locale}/docs/api`}

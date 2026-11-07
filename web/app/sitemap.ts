@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const paths = ["", "/product", "/enterprise", "/pricing", "/trust", "/deployment", "/use-cases", "/jfrog", "/contact-sales", "/faq", "/status",
-    "/docs/basics", "/docs/quickstart", "/docs/setup", "/docs/xcode", "/docs/ci", "/docs/migration", "/docs/api", "/docs/troubleshooting"];
+    "/docs", "/docs/basics", "/docs/quickstart", "/docs/setup", "/docs/xcode", "/docs/ci", "/docs/migration", "/docs/api", "/docs/troubleshooting"];
   if (legalPublished(process.env)) paths.push("/legal/terms", "/legal/privacy", "/legal/refund");
   // Dynamic records require authoritative enumeration; never invent package or incident URLs.
   return paths.flatMap((path) => {

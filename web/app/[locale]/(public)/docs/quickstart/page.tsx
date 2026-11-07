@@ -1,3 +1,5 @@
+import { DocSectionHeading } from "@/components/DocSectionHeading";
+import { DOC_SECTION_IDS } from "@/lib/docs";
 import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -26,8 +28,9 @@ export default async function QuickstartPage({
   const t = getDictionary(locale);
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-20 sm:py-24">
-      <h1 className="text-3xl font-extrabold tracking-tight text-ink">
+    <main className="min-w-0 w-full">
+      <p className="font-mono text-xs font-bold tracking-wider text-accent-ink">QUICKSTART</p>
+      <h1 className="mt-2 text-[clamp(26px,3.2vw,32px)] font-extrabold leading-tight tracking-tight text-ink">
         {t.quickstart.title}
       </h1>
       <p className="mt-3 text-md leading-relaxed text-ink-2">
@@ -37,15 +40,7 @@ export default async function QuickstartPage({
       <ol className="mt-10 flex flex-col gap-8">
         {t.quickstart.steps.map((step, index) => (
           <li key={step.title} className="flex flex-col gap-3">
-            <h2 className="flex items-center gap-3 text-md font-bold tracking-snug text-ink">
-              <span
-                aria-hidden="true"
-                className="grid size-7 shrink-0 place-items-center rounded-full border border-line text-sm font-semibold text-accent-ink"
-              >
-                {index + 1}
-              </span>
-              {step.title}
-            </h2>
+            <DocSectionHeading id={DOC_SECTION_IDS.quickstart[index]} step={index + 1}>{step.title}</DocSectionHeading>
             <p className="text-sm leading-relaxed text-ink-2">{step.body}</p>
             <CodeBlock
               code={step.code}

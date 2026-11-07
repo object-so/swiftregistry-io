@@ -1,3 +1,5 @@
+import { DocSectionHeading } from "@/components/DocSectionHeading";
+import { DOC_SECTION_IDS } from "@/lib/docs";
 import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -25,18 +27,17 @@ export default async function BasicsPage({
   const t = getDictionary(locale);
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-20 sm:py-24">
-      <h1 className="text-3xl font-extrabold tracking-tight text-ink">
+    <main className="min-w-0 w-full">
+      <p className="font-mono text-xs font-bold tracking-wider text-accent-ink">BASICS</p>
+      <h1 className="mt-2 text-[clamp(26px,3.2vw,32px)] font-extrabold leading-tight tracking-tight text-ink">
         {t.basics.title}
       </h1>
       <p className="mt-3 text-md leading-relaxed text-ink-2">{t.basics.sub}</p>
 
       <div className="mt-10 flex flex-col gap-8">
-        {t.basics.sections.map((section) => (
+        {t.basics.sections.map((section, index) => (
           <section key={section.title} className="flex flex-col gap-2">
-            <h2 className="text-md font-bold tracking-snug text-ink">
-              {section.title}
-            </h2>
+            <DocSectionHeading id={DOC_SECTION_IDS.basics[index]}>{section.title}</DocSectionHeading>
             <p className="text-sm leading-relaxed text-ink-2">{section.body}</p>
           </section>
         ))}
