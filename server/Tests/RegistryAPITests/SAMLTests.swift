@@ -4,7 +4,9 @@ import FluentPostgresDriver
 import RegistryCore
 import XCTVapor
 import Foundation
+#if canImport(FoundationXML)
 import FoundationXML
+#endif
 import X509
 import _CryptoExtras
 import XCTest

@@ -1,6 +1,8 @@
 import Crypto
 import Foundation
+#if canImport(FoundationXML)
 import FoundationXML
+#endif
 import RegistryCore
 import X509
 import _CryptoExtras
