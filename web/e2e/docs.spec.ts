@@ -5,7 +5,10 @@ for (const locale of ["ko", "en", "ja"]) {
   for (const width of [390, 1280]) {
     test(`documentation navigation and stable fragments ${locale} ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`/${locale}/docs`);
+      await page.goto(`/${locale}`);
+      const entry = page.locator(width === 390 ? "footer" : "header");
+      await entry.locator(`a[href="/${locale}/docs"]`).click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/docs$`));
       await expect(page.locator("main h1")).toBeVisible();
       for (const topic of DOC_TOPICS) {
         await expect(page.locator(`main a[href="/${locale}/docs/${topic}"]`)).toBeVisible();

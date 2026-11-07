@@ -21,7 +21,7 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
     products: `/${locale}/product`,
     packages: `/${locale}/packages`,
     enterprise: `/${locale}/enterprise`,
-    docs: `/${locale}/docs/quickstart`,
+    docs: `/${locale}/docs`,
     pricing: `/${locale}/pricing`,
   };
 
