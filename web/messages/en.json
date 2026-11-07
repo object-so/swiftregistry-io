@@ -385,7 +385,7 @@
   },
   "quickstart": {
     "title": "Quickstart",
-    "sub": "Get going in minutes with standard SwiftPM commands.",
+    "sub": "Configure your registry and fetch packages with standard SwiftPM commands.",
     "steps": [
       {
         "title": "Register the registry",
@@ -942,32 +942,32 @@
       {
         "title": "Public registry cache",
         "desc": "Cache public Swift packages as immutable artifacts to accelerate resolves.",
-        "shot": "cache · hit rate 87%"
+        "shot": "Package cache · reuse downloads"
       },
       {
         "title": "CI acceleration",
-        "desc": "Replace Git clones with artifact downloads to cut resolve time.",
-        "shot": "21.4h saved / mo"
+        "desc": "Download release archives instead of cloning Git history. Compare resolution times in your own project and build environment.",
+        "shot": "Compare Git clones and archive downloads"
       },
       {
         "title": "Supply-chain security",
-        "desc": "Package signing, checksum verification, secret scanning, and audit logs.",
+        "desc": "Inspect releases and changes with package signing policies, checksums, and audit logs. Signatures do not guarantee the absence of malicious code.",
         "shot": "signing · audit trail"
       },
       {
-        "title": "Binary artifact hosting",
-        "desc": "Distribute XCFrameworks and binary targets reliably.",
-        "shot": "binaryTarget · xcframework"
+        "title": "Binary artifact hosting (planned)",
+        "desc": "Separate hosting for XCFrameworks and binary targets is planned. This is distinct from the source archive distribution available today.",
+        "shot": "binaryTarget · planned"
       },
       {
-        "title": "GitHub import & migration",
-        "desc": "Detect repos, register packages, and open migration PRs automatically.",
-        "shot": "import · migration PR bot"
+        "title": "GitHub import & migration (planned)",
+        "desc": "Automatic repository import and migration PR generation are planned. Publish prepared package archives today.",
+        "shot": "GitHub import · planned"
       },
       {
-        "title": "Team & enterprise admin",
-        "desc": "Manage large orgs with SSO, RBAC, SCIM, and IP allowlists.",
-        "shot": "sso · rbac · scim"
+        "title": "Organization & access management",
+        "desc": "Manage organization members, roles, and SSO policies. Confirm SCIM and IP allowlist requirements separately.",
+        "shot": "Organization members · roles · SSO"
       }
     ]
   },

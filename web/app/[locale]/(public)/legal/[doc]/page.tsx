@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import { getDictionary } from "@/lib/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -10,7 +11,9 @@ const isDoc = (value: string): value is LegalDoc => (LEGAL_DOCS as readonly stri
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string; doc: string }> }): Promise<Metadata> {
   const { doc, locale } = await params;
-  return { title: `${isDoc(doc) ? getDictionary(locale).legal[doc] : "Swift Registry"} — Swift Registry`, robots: legalPublished(process.env) ? undefined : { index: false } };
+  if (!isDoc(doc) || !legalPublished(process.env)) return { robots: { index: false } };
+  const t = getDictionary(locale);
+  return publicMetadata(locale, `/legal/${doc}`, { title: `${t.legal[doc]} — Swift Registry`, description: t.legal[doc] });
 }
 
 export default async function LegalPage({ params }: { params: Promise<{ locale: string; doc: string }> }) {

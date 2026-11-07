@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
@@ -9,8 +10,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 type Props = { params: Promise<{ locale: string; scope: string; name: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { locale } = await params;
-  return { title: `${getDictionary(locale).package.releases} — Swift Registry` };
+  const { locale, scope, name } = await params;
+  return publicMetadata(locale, `/packages/${encodeURIComponent(scope)}/${encodeURIComponent(name)}`, { title: `${scope}.${name} — Swift Registry`, description: getDictionary(locale).package.releases });
 }
 export default async function PackageDetailPage({ params }: Props) {
   const { locale, scope, name } = await params;

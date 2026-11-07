@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { PublicIncidentHistory } from "@/components/PublicIncidents";
 import { defaultLocale, isLocale, getDictionary } from "@/lib/i18n";
@@ -9,10 +10,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return {
+  return publicMetadata(locale, "/status", {
     title: `${t.status.title} — Swift Registry`,
     description: t.status.monitoringPending,
-  };
+  });
 }
 
 export default async function StatusPage({

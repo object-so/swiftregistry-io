@@ -1,3 +1,4 @@
+import { publicMetadata } from "@/lib/seo";
 import { Fragment } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -95,10 +96,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return {
+  return publicMetadata(locale, "/enterprise", {
     title: `${t.enterprise.heroTitle} — Swift Registry`,
     description: t.enterprise.heroSub,
-  };
+  });
 }
 
 const CTA_PRIMARY =

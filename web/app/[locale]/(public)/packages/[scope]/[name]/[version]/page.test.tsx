@@ -19,7 +19,10 @@ beforeEach(() => {
 afterEach(cleanup);
 it("is a dynamic Node document and never probes from metadata generation", async () => {
   expect(dynamic).toBe("force-dynamic"); expect(runtime).toBe("nodejs");
-  expect(await generateMetadata({ params: params() })).toEqual({ title: "Releases — Swift Registry" });
+  const metadata = await generateMetadata({ params: params() });
+  expect(metadata.title).toBe("ACME.Widgets 1.2.0+ios — Swift Registry");
+  expect(metadata.alternates?.canonical).toBe("https://swiftregistry.io/en/packages/ACME/Widgets/1.2.0%2Bios");
+  expect(metadata.alternates?.languages).toMatchObject({ ja: "https://swiftregistry.io/ja/packages/ACME/Widgets/1.2.0%2Bios" });
   expect(checkReleaseDocument).not.toHaveBeenCalled();
 });
 it("uses registered metadata before declaring a missing document", async () => {

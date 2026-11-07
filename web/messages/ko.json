@@ -385,7 +385,7 @@
   },
   "quickstart": {
     "title": "빠른 시작",
-    "sub": "SwiftPM 표준 명령만으로 몇 분 안에 시작할 수 있습니다.",
+    "sub": "SwiftPM 표준 명령으로 레지스트리를 설정하고 패키지를 가져옵니다.",
     "steps": [
       {
         "title": "레지스트리 등록",
@@ -942,32 +942,32 @@
       {
         "title": "공개 레지스트리 캐시",
         "desc": "공개 Swift 패키지를 불변 아티팩트로 캐싱해 resolve를 가속합니다.",
-        "shot": "cache · hit rate 87%"
+        "shot": "패키지 캐시 · 다운로드 재사용"
       },
       {
         "title": "CI 가속",
-        "desc": "Git clone을 아티팩트 다운로드로 대체해 의존성 해석 시간을 단축합니다.",
-        "shot": "21.4h saved / mo"
+        "desc": "Git 이력 복제 대신 릴리스 아카이브를 다운로드합니다. 의존성 해석 시간은 프로젝트와 실행 환경에서 비교해 보세요.",
+        "shot": "Git 클론과 아카이브 다운로드 비교"
       },
       {
         "title": "공급망 보안",
-        "desc": "패키지 서명, 체크섬 검증, 시크릿 스캔, 감사 로그를 제공합니다.",
+        "desc": "패키지 서명 정책, 체크섬, 감사 로그로 배포물과 변경 이력을 확인합니다. 서명이 악성 코드의 부재를 보장하지는 않습니다.",
         "shot": "signing · audit trail"
       },
       {
-        "title": "바이너리 아티팩트 호스팅",
-        "desc": "XCFramework와 바이너리 타깃을 안정적으로 배포합니다.",
-        "shot": "binaryTarget · xcframework"
+        "title": "바이너리 아티팩트 호스팅 (계획)",
+        "desc": "XCFramework와 바이너리 타깃의 별도 호스팅은 계획 중입니다. 현재 소스 아카이브 배포와 구분합니다.",
+        "shot": "binaryTarget · 계획 중"
       },
       {
-        "title": "GitHub 가져오기 및 마이그레이션",
-        "desc": "저장소를 감지해 패키지를 등록하고 마이그레이션 PR을 자동 생성합니다.",
-        "shot": "import · migration PR bot"
+        "title": "GitHub 가져오기 및 마이그레이션 (계획)",
+        "desc": "저장소 자동 가져오기와 마이그레이션 PR 자동 생성은 계획 중입니다. 현재는 준비한 패키지 아카이브를 발행합니다.",
+        "shot": "GitHub 가져오기 · 계획 중"
       },
       {
-        "title": "팀 및 엔터프라이즈 관리",
-        "desc": "SSO, RBAC, SCIM, IP 허용 목록으로 대규모 조직을 관리합니다.",
-        "shot": "sso · rbac · scim"
+        "title": "조직 및 접근 권한 관리",
+        "desc": "조직 구성원과 역할, SSO 정책을 관리합니다. SCIM과 IP 허용 목록은 도입 요구사항을 별도로 확인합니다.",
+        "shot": "조직 구성원 · 역할 · SSO"
       }
     ]
   },
@@ -1746,7 +1746,7 @@
     "enforce": "SSO 강제",
     "enforceHelp": "멤버는 SSO로 로그인",
     "recovery": "복구 코드 및 비상 접근",
-    "recoveryHelp": "owner 비상 접근에는 비밀번호와 TOTP가 모두 필요합니다. 복구 코드는 SSO 강제 정책을 우회하지 않습니다.",
+    "recoveryHelp": "조직 소유자의 비상 접근에는 비밀번호와 TOTP가 모두 필요합니다. 복구 코드는 SSO 강제 정책을 우회하지 않습니다.",
     "account": "계정 보안 설정",
     "domainVerification": "도메인 검증",
     "unverified": "소유권 미검증",
@@ -1756,7 +1756,7 @@
     "saved": "SSO 설정을 저장했습니다.",
     "saving": "저장 중…",
     "save": "저장",
-    "ownerOnly": "조직 owner만 SSO 설정을 관리할 수 있습니다."
+    "ownerOnly": "조직 소유자만 SSO 설정을 관리할 수 있습니다."
   },
   "legal": {
     "terms": "이용약관",

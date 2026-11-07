@@ -19,7 +19,8 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.packages.title} — Swift Registry`, description: t.packages.sub };
+  // The catalogue is explicitly a demo until the real search source is connected (#577/P4).
+  return { title: `${t.packages.title} — Swift Registry`, description: t.packages.sub, robots: { index: false, follow: true } };
 }
 
 // 검색·페이지네이션은 URL 쿼리(?q,?page)로 SSR — GET 폼·링크라 JS 없이 동작하고 공유 가능.

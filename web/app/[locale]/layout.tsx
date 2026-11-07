@@ -5,6 +5,7 @@ import { locales, isLocale } from "@/lib/i18n";
 
 export const metadata: Metadata = {
   title: "Swift Registry",
+  icons: { icon: "/brand/swift-registry-symbol.png", apple: "/brand/swift-registry-symbol.png" },
   description:
     "Build Swift packages without slow Git clones or direct GitHub access.",
 };
