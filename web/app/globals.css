@@ -294,3 +294,53 @@
     }
   }
 }
+
+/* Motion changes paint only; values, focus and requests never wait for it. */
+:root {
+  --motion-ease: cubic-bezier(.22, 1, .36, 1);
+  --motion-hover: 180ms;
+  --motion-press: 140ms;
+  --motion-menu: 180ms;
+  --motion-sheet: 320ms;
+}
+.sr-control, .sr-select {
+  transition: color var(--motion-hover) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease),
+    border-color var(--motion-hover) var(--motion-ease),
+    scale var(--motion-press) var(--motion-ease);
+}
+.sr-control:active:not(:disabled):not([aria-disabled="true"]), .sr-select:active:not(:disabled) { scale: .98; }
+.sr-control:focus-visible, .sr-select:focus-visible { transition: none; }
+.sr-menu-enter, .sr-select-popup { animation: sr-menu-enter var(--motion-menu) var(--motion-ease); }
+.sr-select-sheet[open], .sr-sheet-enter[open] { animation: sr-sheet-enter var(--motion-sheet) var(--motion-ease); }
+.sr-select-sheet[open]::backdrop, .sr-sheet-enter[open]::backdrop { animation: sr-backdrop-enter var(--motion-sheet) var(--motion-ease); }
+[data-copy-state="copied"], [data-copy-state="failed"] { animation: sr-feedback 200ms var(--motion-ease); }
+@keyframes sr-menu-enter { from { opacity: .75; translate: 0 3px; } to { opacity: 1; translate: 0 0; } }
+/* The final bottom inset is 8px: keep the moving sheet inside it from frame one. */
+@keyframes sr-sheet-enter { from { translate: 0 6px; } to { translate: 0 0; } }
+@keyframes sr-backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sr-feedback { from { translate: 0 1px; } to { translate: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .sr-control, .sr-select { transition: none; scale: 1 !important; }
+  .sr-menu-enter, .sr-select-popup, .sr-select-sheet[open], .sr-sheet-enter[open], .sr-sheet-enter[open]::backdrop,
+  .sr-select-sheet[open]::backdrop, [data-copy-state] { animation: none; }
+}
+
+/* Only the first public-home visit moves; all terminal text is readable at frame one. */
+html[data-hero-motion="intro"] .sr-public-home h1 { animation: sr-hero-enter 600ms var(--motion-ease); }
+html[data-hero-motion="intro"] [data-testid="hero-terminal"] { animation: sr-hero-enter 600ms var(--motion-ease) 70ms backwards; }
+html[data-hero-motion="intro"] .sr-terminal-cursor { animation: sr-terminal-cursor 400ms steps(1) 3; }
+@keyframes sr-hero-enter { from { translate: 0 6px; } to { translate: 0 0; } }
+@keyframes sr-terminal-cursor { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-hero-motion="intro"] .sr-public-home h1,
+  html[data-hero-motion="intro"] [data-testid="hero-terminal"],
+  html[data-hero-motion="intro"] .sr-terminal-cursor { animation: none; }
+}
+
+/* Discrete overlay/display transitions retain the top layer without retaining input. */
+.sr-select-popup {
+  transition: opacity 120ms var(--motion-ease), display 120ms allow-discrete, overlay 120ms allow-discrete;
+}
+.sr-select-popup[data-closing="true"] { opacity: 0; pointer-events: none; animation: none; }
+@media (prefers-reduced-motion: reduce) { .sr-select-popup { transition: none; } }

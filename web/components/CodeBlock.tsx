@@ -62,7 +62,7 @@ export function CodeBlock({
         : copyLabel;
 
   if (compact) return <button type="button" onClick={copy} aria-live="polite"
-    className={`flex h-11 w-full min-w-0 items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-3.5 text-left text-sm text-ink-2 transition-colors hover:border-line-strong ${className}`}>
+    data-copy-state={state} className={`sr-control flex h-11 w-full min-w-0 items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-3.5 text-left text-sm text-ink-2 transition-colors hover:border-line-strong ${className}`}>
     <span className="min-w-0 truncate font-mono">{code}</span>{" "}<span className="shrink-0 font-semibold">{label}</span>
   </button>;
 
@@ -79,7 +79,8 @@ export function CodeBlock({
           type="button"
           onClick={copy}
           aria-live="polite"
-          className="rounded-md px-2 py-1 text-xs font-semibold text-ink-2 transition-colors hover:text-ink"
+          data-copy-state={state}
+          className="sr-control rounded-md px-2 py-1 text-xs font-semibold text-ink-2 transition-colors hover:text-ink"
         >
           {label}
         </button>

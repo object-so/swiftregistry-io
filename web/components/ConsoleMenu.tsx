@@ -19,10 +19,10 @@ export function ConsoleMenu({ href, labels }: { href: string; labels: { console:
     <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuID : undefined}
       onClick={() => setOpen(!open)} onKeyDown={event => {
         if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) { event.preventDefault(); setOpen(true); }
-      }} className="inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink">
+      }} className="sr-control inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink">
       {labels.console}<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>
     </button>
-    {open && <div id={menuID} role="menu" aria-label={labels.console} className="absolute right-0 top-full z-50 mt-2 w-[min(320px,calc(100vw-32px))] rounded-xl border border-line bg-surface p-1.5 shadow-xl"
+    {open && <div id={menuID} role="menu" aria-label={labels.console} className="sr-menu-enter absolute right-0 top-full z-50 mt-2 w-[min(320px,calc(100vw-32px))] rounded-xl border border-line bg-surface p-1.5 shadow-xl"
       onKeyDown={event => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
         else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) { event.preventDefault(); entry.current?.focus(); }

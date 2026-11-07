@@ -35,6 +35,9 @@ export function Select({ options, label, locale, value, defaultValue, onValueCha
   const [internal, setInternal] = useState(initial.current);
   const selected = options.find(option => option.value === (value ?? internal)) ?? (value === undefined ? options.find(option => !option.disabled) : undefined);
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (exitTimer.current) clearTimeout(exitTimer.current); }, []);
   const [sheet, setSheet] = useState(false);
   const [activeValue, setActiveValue] = useState<string | null>(null);
   const [position, setPosition] = useState<CSSProperties | null>(null);
@@ -49,6 +52,11 @@ export function Select({ options, label, locale, value, defaultValue, onValueCha
   function close(restore: boolean) {
     // Release the modal focus boundary before returning focus to its trigger.
     if (sheet && (popup.current as HTMLDialogElement | null)?.open) (popup.current as HTMLDialogElement).close();
+    if (exitTimer.current) clearTimeout(exitTimer.current);
+    // Keep only the inert desktop surface for its visual exit; release semantics now.
+    const exit = !sheet && open && typeof window.matchMedia === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setClosing(exit);
+    if (exit) exitTimer.current = setTimeout(() => setClosing(false), 120);
     setOpen(false);
     search.current = { text: "", time: 0 };
     if (restore && !trigger.current?.matches(":disabled")) trigger.current?.focus({ preventScroll: true });
@@ -72,6 +80,8 @@ export function Select({ options, label, locale, value, defaultValue, onValueCha
       right: "auto", maxHeight: Math.max(44, Math.min(320, flip ? above : below)) });
   }
   function show(edge?: "first" | "last") {
+    if (exitTimer.current) clearTimeout(exitTimer.current);
+    setClosing(false);
     if (trigger.current?.matches(":disabled")) return;
     const option = edge === "first" ? enabled[0] : edge === "last" ? enabled.at(-1)
       : enabled.find(option => option.value === selected?.value) ?? enabled[0];
@@ -175,7 +185,7 @@ export function Select({ options, label, locale, value, defaultValue, onValueCha
     return () => { observer.disconnect(); document.removeEventListener("pointerdown", outside); document.removeEventListener("focusin", focus); document.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", place); };
   }, [open, sheet]);
 
-  const choices = open ? <div ref={list} id={listID} role="listbox" aria-label={label} tabIndex={sheet ? 0 : -1}
+  const choices = open || closing ? <div ref={list} id={listID} role="listbox" aria-label={label} tabIndex={sheet ? 0 : -1}
     aria-activedescendant={sheet ? activeID : undefined} className="sr-select-list">
     {options.length === 0 && <p role="status" className="p-3 text-sm text-ink-2">{text.empty}</p>}
     {options.map((option, index) => <div key={option.value} id={listID + "-" + index} role="option"
@@ -187,7 +197,7 @@ export function Select({ options, label, locale, value, defaultValue, onValueCha
       {option.value === selected?.value && <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0"><path d="m5 12 4 4L19 6" /></svg>}
     </div>)}
   </div> : null;
-  const portalHost = open ? trigger.current?.closest("dialog") ?? document.body : null;
+  const portalHost = open || closing ? trigger.current?.closest("dialog") ?? document.body : null;
   return <>
     <button ref={trigger} id={triggerID} type="button" role="combobox" aria-label={label} aria-expanded={open && !disabled}
       aria-haspopup={sheet ? "dialog" : "listbox"} aria-controls={open ? sheet ? dialogID : listID : undefined}
@@ -197,13 +207,14 @@ export function Select({ options, label, locale, value, defaultValue, onValueCha
         <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0"><path d="m6 9 6 6 6-6" /></svg></span>
     </button>
     {name && <input type="hidden" name={name} value={selected?.value ?? ""} disabled={disabled || !selected || selected.disabled} />}
-    {open && !disabled && portalHost && createPortal(sheet
+    {(open || closing) && !disabled && portalHost && createPortal(sheet
       ? <dialog ref={node => { popup.current = node; }} id={dialogID} aria-label={label} className="sr-select-sheet" onKeyDown={keyDown}
           onCancel={event => { event.preventDefault(); event.stopPropagation(); close(true); }}
           onClick={event => { const r = event.currentTarget.getBoundingClientRect(); if (event.target === event.currentTarget && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)) close(true); }}>
           <div className="mb-3 flex items-center justify-between gap-3"><span className="font-semibold">{label}</span><button type="button" className="min-h-9 rounded-md px-3 text-sm text-ink-2" onClick={() => close(true)}>{text.close}</button></div>{choices}
         </dialog>
       : <div ref={node => { popup.current = node; }} {...(typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype ? { popover: "manual" as const } : {})}
+          aria-hidden={closing || undefined} inert={closing || undefined} data-closing={closing || undefined}
           className="sr-select-popup" style={position ?? { visibility: "hidden" }}>{choices}</div>, portalHost)}
   </>;
 }

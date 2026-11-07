@@ -217,9 +217,16 @@ export function AppShell({ locale, labels, me, children }: {
         <button ref={trigger} type="button" disabled={!interactive} aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls={menuOpen ? menuID : undefined}
           aria-label={labels.navigation + ": " + labels.nav[active]} onClick={() => setMenuOpen(true)}
           onKeyDown={event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMenuOpen(true); } }}
-          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-[10px] border border-line bg-canvas px-3 text-left text-sm font-semibold text-ink hover:border-line-strong">
+          className="sr-control sr-console-menu-trigger flex min-h-11 w-full items-center justify-between gap-3 rounded-[10px] border border-line bg-canvas px-3 text-left text-sm font-semibold text-ink hover:border-line-strong">
           <span className="min-w-0 truncate">{labels.nav[active]}</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>
         </button>
+        <noscript>
+          <style>{`.sr-console-menu-trigger { display: none; }`}</style>
+          <details className="rounded-[10px] border border-line bg-canvas p-3">
+            <summary className="min-h-11 cursor-pointer text-sm font-semibold text-ink">{labels.navigation}</summary>
+            {navigation(true)}
+          </details>
+        </noscript>
       </div>
       <main className="sr-console-content min-w-0 flex-1 px-4 py-8 lg:px-8 lg:pb-20">
         <p className="mb-6 rounded-lg border border-line bg-surface px-4 py-2 text-xs text-ink-2">{labels.preview}</p>
@@ -236,7 +243,7 @@ export function AppShell({ locale, labels, me, children }: {
       }}
       onCancel={event => { event.preventDefault(); closeMenu(); }}
       onClick={event => { const box = event.currentTarget.getBoundingClientRect(); if (event.target === event.currentTarget && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) closeMenu(); }}
-      className="fixed inset-x-2 bottom-2 top-auto z-50 mx-auto my-0 flex max-h-[calc(100dvh-16px)] w-auto max-w-[440px] flex-col gap-4 overflow-hidden rounded-2xl border border-line bg-surface p-4 text-ink backdrop:bg-black/60">
+      className="sr-sheet-enter fixed inset-x-2 bottom-2 top-auto z-50 mx-auto my-0 flex max-h-[calc(100dvh-16px)] w-auto max-w-[440px] flex-col gap-4 overflow-hidden rounded-2xl border border-line bg-surface p-4 text-ink backdrop:bg-black/60">
       <div className="flex shrink-0 items-center justify-between gap-3"><h2 className="text-base font-bold">{labels.navigation}</h2><button type="button" onClick={() => closeMenu()} className="min-h-11 rounded-lg px-3 text-sm text-ink-2 hover:text-ink">{labels.closeMenu}</button></div>
       {navigation(true)}
       {profile(false)}

@@ -101,3 +101,25 @@ for (const width of [390, 1280]) {
     expect(await page.getByRole("combobox").evaluate(element => getComputedStyle(element).borderTopColor)).toBe("rgb(250, 82, 82)");
   });
 }
+
+for (const width of [390, 768, 1280]) {
+  test(`motion preserves immediate close, rapid reopen and reduced preference ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(`${origin}/?locale=en&theme=dark`);
+    const combo = page.getByRole("combobox");
+    await combo.click(); await page.keyboard.press("End"); await page.keyboard.press("Escape");
+    await expect(combo).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("listbox")).toHaveCount(0); await expect(combo).toBeFocused();
+    await combo.click(); await expect(page.getByRole("listbox")).toBeVisible();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const panel = page.locator(width <= 640 ? ".sr-select-sheet" : ".sr-select-popup");
+    expect(await panel.evaluate(element => getComputedStyle(element).animationName)).toBe("none");
+    await page.keyboard.press("Escape"); await combo.click();
+    await expect(page.getByRole("listbox")).toBeVisible();
+    expect(await panel.evaluate(element => getComputedStyle(element).animationName)).toBe("none");
+    await page.keyboard.press("Home"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+    await expect(combo).toBeFocused();
+    expect(await page.getByRole("form").evaluate(form => new FormData(form as HTMLFormElement).get("selection"))).toBe("v2");
+  });
+}
