@@ -930,8 +930,8 @@
     }
   },
   "product": {
-    "prodTitle": "SwiftPM 팀을 위한 완전한 레지스트리 플랫폼",
-    "prodSub": "비공개 호스팅부터 공급망 보안까지, 패키지 전달의 모든 단계를 한 곳에서 관리합니다.",
+    "prodTitle": "SwiftPM을 위한 패키지 레지스트리",
+    "prodSub": "비공개 패키지의 발행, 배포, 접근 권한과 서명 정책을 관리합니다.",
     "prodLearn": "자세히",
     "modules": [
       {
@@ -972,7 +972,7 @@
     ]
   },
   "useCases": {
-    "ucTitle": "어떤 팀이든 맞는 방식이 있습니다",
+    "ucTitle": "팀별 활용 예시",
     "ucSub": "규모와 목표에 따라 Swift Registry가 제공하는 가치를 확인하세요.",
     "ucPain": "문제",
     "ucFlow": "워크플로",

@@ -930,8 +930,8 @@
     }
   },
   "product": {
-    "prodTitle": "A complete registry platform for SwiftPM teams",
-    "prodSub": "From private hosting to supply-chain security, manage every stage of package delivery in one place.",
+    "prodTitle": "A package registry for SwiftPM",
+    "prodSub": "Manage publishing, delivery, access permissions, and signing policies for private packages.",
     "prodLearn": "Learn more",
     "modules": [
       {
@@ -972,7 +972,7 @@
     ]
   },
   "useCases": {
-    "ucTitle": "There is a fit for every team",
+    "ucTitle": "Workflows for your team",
     "ucSub": "See the value Swift Registry brings by team size and goal.",
     "ucPain": "Pain",
     "ucFlow": "Workflow",
