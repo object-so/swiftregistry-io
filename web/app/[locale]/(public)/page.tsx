@@ -126,17 +126,17 @@ export default async function LandingPage({
                 <span className="ml-2 min-w-0 flex-1 truncate font-mono text-xs text-[#A4ADBC]">{h.terminalLabel}</span>
                 <span className="shrink-0 rounded-full border border-[#2C3442] px-2 py-0.5 text-[11px] font-semibold text-[#A4ADBC]">{h.terminalExample}</span>
               </div>
-              <pre tabIndex={0} role="region" aria-label={`${t.codeBlock.region} (${h.terminalLabel})`} className="overflow-x-auto px-[18px] py-5 font-mono text-[13.5px] leading-[2]">
-                <code>
-                  <span className="text-[#5A93E8]">$</span>{" swift package-registry set "}{"\\"}{"\n"}
-                  <span className="text-[#7ED4A6]">{"  https://registry.swiftregistry.io"}</span>{"\n\n"}
-                  <span className="text-[#A4ADBC]">{"// Package.swift"}</span>{"\n"}
-                  <span className="text-[#E879A6]">.package</span>(<span className="text-[#E8B04B]">id</span>: <span className="text-[#7ED4A6]">{`"mycompany.design-system"`}</span>, <span className="text-[#E8B04B]">from</span>: <span className="text-[#7ED4A6]">{`"1.2.0"`}</span>){"\n\n"}
-                  <span className="text-[#5A93E8]">$</span>{" swift package resolve\n"}
-                  <span className="text-[#A4ADBC]">… {h.terminalDone}</span>{" "}<span className="rounded-full border border-dashed border-[#2C3442] px-2 py-0.5 font-sans text-[11px] font-semibold text-[#A4ADBC]">{h.terminalOutput}</span>{"\n"}
-                  <span aria-hidden="true" className="inline-block h-[15px] w-2 bg-accent motion-safe:animate-pulse" />
+              <div tabIndex={0} role="region" aria-label={`${t.codeBlock.region} (${h.terminalLabel})`} className="overflow-x-auto px-[18px] py-5 font-mono text-[13.5px] leading-[2]">
+                <code className="block">
+                  <span className="block whitespace-nowrap"><span className="text-[#5A93E8]">$</span>{" swift package-registry set "}{"\\"}</span>{"\n"}
+                  <span className="block whitespace-pre text-[#7ED4A6]">{"  https://registry.swiftregistry.io"}</span>{"\n"}
+                  <span className="my-1.5 block whitespace-nowrap text-[#A4ADBC]">{"// Package.swift"}</span>{"\n"}
+                  <span className="block whitespace-nowrap"><span className="text-[#E879A6]">.package</span>(<span className="text-[#E8B04B]">id</span>: <span className="text-[#7ED4A6]">{`"mycompany.design-system"`}</span>, <span className="text-[#E8B04B]">from</span>: <span className="text-[#7ED4A6]">{`"1.2.0"`}</span>)</span>{"\n"}
+                  <span className="mt-2.5 block whitespace-nowrap"><span className="text-[#5A93E8]">$</span>{" swift package resolve"}</span>{"\n"}
+                  <span className="flex w-max items-center gap-2.5 whitespace-nowrap"><span className="text-[#A4ADBC]">… {h.terminalDone}</span><span className="rounded-full border border-dashed border-[#2C3442] px-2 font-sans text-[11px] font-semibold leading-5 text-[#A4ADBC]">{h.terminalOutput}</span></span>
+                  <span aria-hidden="true" className="block h-[18px]"><span className="inline-block h-[15px] w-2 bg-accent motion-safe:animate-pulse" /></span>
                 </code>
-              </pre>
+              </div>
             </div>
             <CodeBlock compact code="swift package-registry set https://registry.swiftregistry.io" copyLabel={t.codeBlock.copy} copiedLabel={t.codeBlock.copied} failedLabel={t.codeBlock.failed} className="mt-3" />
           </div>

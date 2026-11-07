@@ -26,36 +26,36 @@ export default async function PricingPage({
   const t = getDictionary(locale);
 
   return (
-    <main className="mx-auto max-w-6xl px-6 py-20 sm:py-24">
+    <main className="mx-auto max-w-[1140px] px-6 pb-20 pt-12">
 
       <div className="text-center">
-        <h1 className="text-4xl font-extrabold tracking-tight text-ink">
+        <h1 className="text-[34px] font-extrabold tracking-[-0.035em] text-ink">
           {t.pricing.title}
         </h1>
-        <p className="mx-auto mt-3 max-w-xl text-md leading-relaxed text-ink-2">
+        <p className="mx-auto mt-3 max-w-[620px] text-[15.5px] leading-relaxed text-ink-2">
           {t.pricing.sub}
         </p>
       </div>
 
-      <div className="mt-12 grid gap-4 lg:grid-cols-3">
+      <div className="mt-8 grid gap-4 lg:grid-cols-3">
         {t.pricing.plans.map((plan) => {
           return (
-            <Card key={plan.name} className="flex flex-col">
+            <Card key={plan.name} className="flex flex-col rounded-2xl" style={plan.name === "Pro" ? { borderColor: "var(--color-accent)" } : undefined}>
               <h2 className="text-md font-bold tracking-snug text-ink">
                 {plan.name}
               </h2>
-              <p className="mt-3 flex items-baseline gap-1.5">
-                <span className="font-mono text-3xl font-extrabold tracking-tight text-ink">
+              <p className="mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                <span className="font-mono text-[32px] font-extrabold tracking-tight text-ink">
                   {proPrice(plan.price)}
                 </span>
                 {plan.period ? (
-                  <span className="text-sm text-ink-3">{plan.period}</span>
+                  <span className="text-xs text-ink-3">{plan.period}</span>
                 ) : null}
               </p>
               <p className="mt-2 text-sm leading-relaxed text-ink-2">
                 {plan.desc}
               </p>
-              <Link href={`/${locale}/contact-sales`} className="mt-5 inline-flex justify-center rounded-lg border border-line px-4 py-2.5 text-sm font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-ink">{plan.cta}</Link>
+              <Link href={`/${locale}/contact-sales`} className={`mt-5 inline-flex min-h-11 items-center justify-center rounded-[10px] border px-4 py-2.5 text-sm font-semibold transition-colors ${plan.name === "Pro" ? "border-accent bg-accent text-on-accent hover:bg-accent-hover" : "border-line text-ink-2 hover:border-line-strong hover:text-ink"}`}>{plan.cta}</Link>
               <ul className="mt-5 flex flex-col gap-2.5 text-sm text-ink-2">
                 {plan.features.map((feature) => (
                   <li key={feature} className="flex items-start gap-2">

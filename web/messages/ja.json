@@ -28,7 +28,13 @@
     "businessLabel": "事業者情報",
     "merchant": "商号: オブジェクト（오브젝트） | 代表: ジン・ジェミョン（진재명）",
     "registration": "事業者登録番号: 113-59-00420 | 通信販売業届出: 2019-부산북구-0492",
-    "address": "大韓民国 釜山広域市 北区 サンニ路86（부산광역시 북구 상리로 86）"
+    "address": "大韓民国 釜山広域市 北区 サンニ路86（부산광역시 북구 상리로 86）",
+    "productGroup": "製品",
+    "supportGroup": "サポート",
+    "deploymentLink": "導入モデル",
+    "useCasesLink": "活用例",
+    "trustLink": "セキュリティと信頼",
+    "contactLink": "お問い合わせ"
   },
   "codeBlock": {
     "copy": "コピー",
@@ -84,7 +90,7 @@
     "sec1t": "署名検証",
     "sec1d": "配布物の署名と証明書チェーンを確認します。パッケージごとに署名の必須有無と許可する署名者を定め、公開時に違反があれば警告または拒否するよう設定します。ポリシーがなければ公開は許可され、warn は公開を許可して警告を記録し、reject の場合のみ公開を拒否します。インストール時のチェックサム・署名の確認は SwiftPM クライアントの信頼設定が別に担います。",
     "sec2t": "発行者ポリシー",
-    "sec2d": "許可する署名者と信頼ルートをパッケージポリシー（requireSignature・許可署名者・enforcement warn/reject）で管理します。組織管理者がパッケージごとに設定します。",
+    "sec2d": "許可する署名者と信頼ルートをパッケージポリシー（requireSignature・許可署名者・enforcement warn/reject）で管理します。組織の所有者（Owner）がパッケージごとに設定します。",
     "sec3t": "不変リリース",
     "sec3d": "公開済みの同一バージョンは上書きできず、取得したアーカイブは checksum で検証します。",
     "sec4t": "アクセス・監査",
@@ -164,8 +170,8 @@
       },
       {
         "name": "Pro",
-        "price": "月額 KRW {amount}（VAT込み）",
-        "period": "",
+        "price": "₩{amount}",
+        "period": "/月 · KRW · VAT込み",
         "desc": "毎月の自動決済で利用するProプラン。",
         "features": [
           "公開・非公開パッケージ",
@@ -998,8 +1004,8 @@
     ]
   },
   "trust": {
-    "trustTitle": "本格的なエンジニアリングチームのための信頼",
-    "trustSub": "Swift Registry は不変性・検証・アクセス制御でサプライチェーンの完全性を保証します。",
+    "trustTitle": "検証可能な Swift パッケージサプライチェーン",
+    "trustSub": "Swift Registry は署名検証・発行者ポリシー・不変リリース・アクセス記録で、ビルドに入るパッケージを確認できるようにします。各機能の適用条件は以下のとおりです。",
     "complianceTitle": "コンプライアンスロードマップ",
     "contactTitle": "セキュリティレビューが必要ですか？",
     "contactSub": "エンタープライズセキュリティチーム向けの詳細資料とレビュー支援を提供します。",
@@ -1043,7 +1049,36 @@
       {
         "label": "責任ある開示"
       }
-    ]
+    ],
+    "limitTitle": "限界",
+    "limit": "署名は配布物の完全性と信頼ポリシーを確認する手段です。悪意あるコードがないことを保証するものではなく、署名鍵と CI 権限もあわせて保護する必要があります。",
+    "ctaCli": "CLI 設定ガイド",
+    "ctaPolicyDoc": "セキュリティポリシー文書",
+    "whyTitle": "信頼境界が重要な理由",
+    "whyLong": "以下の最近の事故は他のエコシステム（GitHub Actions、npm）で発生したもので、Swift パッケージの被害事例ではありません。共通点は、アカウントやトークンの窃取、既存タグの書き換えなどにより、利用者が既に信頼していた配布経路が変わったことです。Swift Registry がこれらの事故を防いだという意味ではありません。",
+    "refTitle": "参考資料",
+    "refs": [
+      {
+        "title": "Aqua Security — Trivy サプライチェーン攻撃",
+        "url": "https://www.aquasec.com/blog/trivy-supply-chain-attack-what-you-need-to-know/",
+        "dates": "発生 2026-03-19 · 初回公開 2026-03-22 · 更新 2026-04-01",
+        "d": "窃取された認証情報で悪意あるリリースが公開され、GitHub Action の既存バージョンタグが悪意あるコミットを指すよう変更されました。"
+      },
+      {
+        "title": "Red Hat — RHSB-2026-006",
+        "url": "https://access.redhat.com/security/vulnerabilities/RHSB-2026-006",
+        "dates": "発生 2026-05-29 · 公開 2026-06-01",
+        "d": "侵害された GitHub アカウントにより npm パッケージに悪意あるコードが混入しました。Red Hat は該当バージョンでビルド・出荷された製品はないとしています。"
+      },
+      {
+        "title": "シンガポール CSA — AD-2026-009",
+        "url": "https://www.csa.gov.sg/alerts-and-advisories/advisories/ad-2026-009/",
+        "dates": "勧告公開 2026-08-06",
+        "d": "Keyv 関連の npm パッケージで開発者の認証情報を窃取し、他のパッケージへ拡散するマルウェア（Shai-Hulud 系）に関する勧告です。"
+      }
+    ],
+    "refNote": "日付は各出典に記載された発生日と公開日です。詳細は原文を確認してください。",
+    "complianceNote": "以下は計画であり、認証を取得したという意味ではありません。"
   },
   "contactSales": {
     "csTitle": "エンタープライズ導入のご相談",
@@ -1556,6 +1591,12 @@
         "title": "CI を設定",
         "description": "解決を加速し、トークンを安全に管理。"
       }
+    ],
+    "progressSteps": [
+      "目的",
+      "スコープ",
+      "組織",
+      "公開"
     ]
   },
   "recovery": {

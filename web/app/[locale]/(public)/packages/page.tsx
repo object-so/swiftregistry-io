@@ -51,7 +51,7 @@ export default async function PackagesPage({
     `/${locale}/packages?${new URLSearchParams({ ...(q ? { q } : {}), page: String(n) })}`;
 
   return (
-    <main className="mx-auto max-w-6xl px-6 py-16 sm:py-20">
+    <main className="mx-auto max-w-[1100px] px-6 pb-20 pt-12">
       <h1 className="text-3xl font-extrabold tracking-tight text-ink">
         {t.packages.title}
       </h1>
@@ -61,7 +61,7 @@ export default async function PackagesPage({
         <MockDataNotice text={t.packages.mockNotice} />
       </div>
 
-      <form method="get" className="mt-8 max-w-md">
+      <form method="get" className="mt-6">
         <label htmlFor="q" className="sr-only">
           {t.packages.search}
         </label>
@@ -71,7 +71,7 @@ export default async function PackagesPage({
           type="search"
           defaultValue={q}
           placeholder={t.packages.search}
-          className="w-full rounded-lg border border-line bg-surface px-4 py-2.5 text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+          className="h-[50px] w-full rounded-xl border border-line bg-surface px-4 font-mono text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
         />
       </form>
 
@@ -82,15 +82,15 @@ export default async function PackagesPage({
       {shown.length === 0 ? (
         <p className="mt-10 text-sm text-ink-2">{t.packages.empty}</p>
       ) : (
-        <ul className="mt-8 grid gap-4 sm:grid-cols-2">
+        <ul className="mt-4 grid gap-4 sm:grid-cols-2">
           {shown.map((p) => (
             <li key={`${p.scope}.${p.name}`}>
               <Link
                 href={`/${locale}/packages/${p.scope}/${p.name}`}
-                className="block h-full rounded-xl border border-line bg-surface p-5 transition-colors hover:border-line-strong"
+                className="block h-full min-w-0 rounded-[14px] border border-line bg-surface p-5 transition-colors hover:border-line-strong"
               >
                 <div className="flex items-baseline justify-between gap-3">
-                  <h2 className="text-md font-bold tracking-snug text-ink">
+                  <h2 className="min-w-0 break-words font-mono text-sm font-bold text-ink">
                     <span className="text-ink-3">{p.scope}.</span>
                     {p.name}
                   </h2>

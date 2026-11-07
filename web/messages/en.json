@@ -28,7 +28,13 @@
     "businessLabel": "Business information",
     "merchant": "Business: Object (오브젝트) | Representative: Jaemyeong Jin (진재명)",
     "registration": "Business registration: 113-59-00420 | Online sales registration: 2019-부산북구-0492",
-    "address": "86 Sangni-ro, Buk-gu, Busan, Republic of Korea"
+    "address": "86 Sangni-ro, Buk-gu, Busan, Republic of Korea",
+    "productGroup": "Product",
+    "supportGroup": "Support",
+    "deploymentLink": "Deployment",
+    "useCasesLink": "Use cases",
+    "trustLink": "Security & trust",
+    "contactLink": "Contact"
   },
   "codeBlock": {
     "copy": "Copy",
@@ -84,7 +90,7 @@
     "sec1t": "Signature verification",
     "sec1d": "Checks release signatures and certificate chains. Set, per package, whether a signature is required and which signers are allowed, and choose to warn or reject at publish time on violation. With no policy, publishing is allowed; warn allows the publish and records a warning; only reject refuses it. Checksum and signature checks at install time are handled separately by the SwiftPM client’s trust settings.",
     "sec2t": "Publisher policy",
-    "sec2d": "Manage allowed signers and trust roots as package policy (requireSignature · allowed signers · enforcement warn/reject). Organization admins set it per package.",
+    "sec2d": "Manage allowed signers and trust roots as package policy (requireSignature · allowed signers · enforcement warn/reject). Organization owners set it per package.",
     "sec3t": "Immutable releases",
     "sec3d": "A published version can’t be overwritten, and downloaded archives are verified by checksum.",
     "sec4t": "Access & audit",
@@ -164,8 +170,8 @@
       },
       {
         "name": "Pro",
-        "price": "KRW {amount}/month (VAT included)",
-        "period": "",
+        "price": "₩{amount}",
+        "period": "/month · KRW · VAT included",
         "desc": "Pro plan with monthly recurring billing.",
         "features": [
           "Public & private packages",
@@ -998,8 +1004,8 @@
     ]
   },
   "trust": {
-    "trustTitle": "Trust built for serious engineering teams",
-    "trustSub": "Swift Registry guarantees supply-chain integrity with immutability, verification, and access control.",
+    "trustTitle": "A verifiable Swift package supply chain",
+    "trustSub": "Swift Registry lets you check what enters your build with signature verification, publisher policy, immutable releases, and access records. The conditions for each are listed below.",
     "complianceTitle": "Compliance roadmap",
     "contactTitle": "Need a security review?",
     "contactSub": "We provide detailed materials and review support for enterprise security teams.",
@@ -1043,7 +1049,36 @@
       {
         "label": "Responsible disclosure"
       }
-    ]
+    ],
+    "limitTitle": "Limits",
+    "limit": "A signature is a way to check a release’s integrity and trust policy. It does not guarantee the absence of malicious code, and signing keys and CI permissions must be protected as well.",
+    "ctaCli": "CLI setup guide",
+    "ctaPolicyDoc": "Security policy docs",
+    "whyTitle": "Why trust boundaries matter",
+    "whyLong": "The recent incidents below happened in other ecosystems (GitHub Actions, npm) and are not cases of harm to Swift packages. What they share is that a delivery path users already trusted changed, through stolen accounts or tokens or rewritten tags. Swift Registry did not prevent these incidents.",
+    "refTitle": "References",
+    "refs": [
+      {
+        "title": "Aqua Security — Trivy supply chain attack",
+        "url": "https://www.aquasec.com/blog/trivy-supply-chain-attack-what-you-need-to-know/",
+        "dates": "Incident 2026-03-19 · First published 2026-03-22 · Updated 2026-04-01",
+        "d": "Stolen credentials were used to publish malicious releases, and existing GitHub Action version tags were repointed to malicious commits."
+      },
+      {
+        "title": "Red Hat — RHSB-2026-006",
+        "url": "https://access.redhat.com/security/vulnerabilities/RHSB-2026-006",
+        "dates": "Incident 2026-05-29 · Disclosed 2026-06-01",
+        "d": "A compromised GitHub account was used to inject malicious code into npm packages. Red Hat states no products were built or shipped with the affected versions."
+      },
+      {
+        "title": "Singapore CSA — AD-2026-009",
+        "url": "https://www.csa.gov.sg/alerts-and-advisories/advisories/ad-2026-009/",
+        "dates": "Advisory published 2026-08-06",
+        "d": "An advisory on Shai-Hulud-family malware in Keyv-related npm packages that steals developer credentials and spreads to other packages."
+      }
+    ],
+    "refNote": "Dates are the incident and publication dates stated by each source. See the originals for details.",
+    "complianceNote": "These items are plans, not certifications obtained."
   },
   "contactSales": {
     "csTitle": "Let us talk enterprise",
@@ -1556,6 +1591,12 @@
         "title": "Set up CI",
         "description": "Accelerate resolution and manage tokens safely."
       }
+    ],
+    "progressSteps": [
+      "Goal",
+      "Scope",
+      "Organization",
+      "Publish"
     ]
   },
   "recovery": {

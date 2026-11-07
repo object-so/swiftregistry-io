@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @layer components {
-  .sr-public-home :is(h1, h2) {
+  .sr-public-content :is(h1, h2) {
     word-break: keep-all;
     overflow-wrap: anywhere;
     text-wrap: balance;
