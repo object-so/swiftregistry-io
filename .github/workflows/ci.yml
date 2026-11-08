@@ -309,11 +309,12 @@ jobs:
           SWIFTFORMAT_SHA256_ARM64: 374b1975082970ac17c9b307639dbc0a148656434cd612cff06957e279020f34
         run: |
           apt-get update -qq && apt-get install -y -qq curl unzip
+          # 고정된 0.62.1 공식 자산 ID를 사용하고 HTTP 오류는 체크섬 검사 전에 중단한다 (#237).
           case "$(uname -m)" in
-            aarch64|arm64) ASSET=swiftformat_linux_aarch64.zip; BIN=swiftformat_linux_aarch64; SWIFTFORMAT_SHA256="$SWIFTFORMAT_SHA256_ARM64" ;;
-            *) ASSET=swiftformat_linux.zip; BIN=swiftformat_linux; SWIFTFORMAT_SHA256="$SWIFTFORMAT_SHA256_AMD64" ;;
+            aarch64|arm64) ASSET_ID=469280453; BIN=swiftformat_linux_aarch64; SWIFTFORMAT_SHA256="$SWIFTFORMAT_SHA256_ARM64" ;;
+            *) ASSET_ID=469280423; BIN=swiftformat_linux; SWIFTFORMAT_SHA256="$SWIFTFORMAT_SHA256_AMD64" ;;
           esac
-          curl -sSL "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/${ASSET}" -o /tmp/swiftformat.zip
+          curl -fsSL -H "Accept: application/octet-stream" "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/${ASSET_ID}" -o /tmp/swiftformat.zip
           echo "${SWIFTFORMAT_SHA256}  /tmp/swiftformat.zip" | sha256sum -c -
           unzip -q /tmp/swiftformat.zip -d /usr/local/bin
           mv "/usr/local/bin/${BIN}" /usr/local/bin/swiftformat
