@@ -22,7 +22,8 @@ import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CADDY_URL = 'https://github.com/caddyserver/caddy/releases/download/v2.11.4/caddy_2.11.4_linux_amd64.tar.gz'
+# v2.11.4 Linux amd64 asset API avoids the failing browser download gateway (#237).
+CADDY_URL = 'https://api.github.com/repos/caddyserver/caddy/releases/assets/436912315'
 CADDY_SIZE = 17238873
 CADDY_SHA256 = '527fbf917c39189a1e3b31d34fa955601680b2d5c8055d2a87b8b9588dec7bb9'
 HOSTS = ['PUBLIC_HOST', 'APP_HOST', 'ARTIFACT_HOST', 'REGISTRY_HOST', 'REDIRECT_HOSTS']
@@ -257,7 +258,8 @@ def main():
         }))
         try:
             archive = directory / 'caddy.tar.gz'
-            command(['curl', '--fail', '--location', '--proto', '=https', '--proto-redir', '=https',
+            command(['curl', '--fail', '--location', '--header', 'Accept: application/octet-stream',
+                     '--proto', '=https', '--proto-redir', '=https',
                      '--connect-timeout', '10', '--max-time', '120', '--max-filesize', str(CADDY_SIZE),
                      '--output', str(archive), CADDY_URL], timeout=130)
             binary = directory / 'caddy'
