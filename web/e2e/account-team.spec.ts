@@ -6,10 +6,13 @@ for (const locale of ["ko", "en", "ja"] as const) {
   for (const theme of ["dark", "light"] as const) {
     test(`${locale} account/team/settings ${theme}`, async ({ page }, testInfo) => {
       const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8"));
+      const membersTitle = { ko: "조직 멤버", en: "Organization members", ja: "組織メンバー" }[locale];
       await page.setViewportSize(theme === "dark" ? { width: 1280, height: 900 } : { width: 390, height: 844 });
       await page.addInitScript(value => localStorage.setItem("theme", value), theme);
       await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-${randomUUID()}`, domain: "127.0.0.1", path: "/" }]);
       await page.goto(`/${locale}/team`);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(membersTitle);
+      await expect(page).toHaveTitle(`${membersTitle} — Swift Registry`);
       await page.getByLabel(t.team.email, { exact: true }).fill("invite@example.com");
       await page.getByRole("button", { name: t.team.invite, exact: true }).click();
       await expect(page.getByText("invite@example.com", { exact: true })).toBeVisible();
