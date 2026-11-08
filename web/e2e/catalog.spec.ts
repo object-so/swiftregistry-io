@@ -49,6 +49,8 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
     expect(await cards.first().evaluate(node => getComputedStyle(node.parentElement!.parentElement!).gap)).toBe("14px");
     await expect(main.locator("form svg")).toHaveAttribute("aria-hidden", "true");
     await main.getByRole("searchbox").focus(); await expect(main.getByRole("searchbox")).toBeFocused();
+    await expect(main.getByRole("searchbox")).toHaveCSS("outline-style", "solid");
+    await expect(main.getByRole("searchbox")).toHaveCSS("outline-width", "2px");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: info.outputPath("catalog.png"), animations: "disabled", fullPage: true });
   });
