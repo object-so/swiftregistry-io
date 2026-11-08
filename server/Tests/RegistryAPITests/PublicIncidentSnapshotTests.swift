@@ -6,7 +6,7 @@ import RegistryCore
 @Suite struct PublicIncidentSnapshotTests {
     @Test func packagedHistoryStartsEmpty() {
         guard case let .available(feed) = PublicIncidentSnapshot.bundled else {
-            Issue.record("The declared public incident resource was not loaded")
+            Issue.record("The declared public incident resource was not loaded (main: \(Bundle.main.bundleURL.path), executable: \(Bundle.main.executableURL?.path ?? "none"))")
             return
         }
         #expect(feed.incidents.isEmpty)
