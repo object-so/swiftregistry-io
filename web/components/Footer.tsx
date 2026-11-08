@@ -14,6 +14,7 @@ export function Footer({ dict, locale }: { dict: Dictionary; locale: string }) {
       { label: dict.nav.docs, href: `/${locale}/docs` },
       { label: dict.nav.pricing, href: `/${locale}/pricing` },
       { label: dict.nav.faq, href: `/${locale}/faq` },
+      { label: dict.sponsorship.title, href: `/${locale}/sponsor` },
     ] },
     { title: dict.nav.enterprise, links: [
       { label: dict.nav.enterprise, href: `/${locale}/enterprise` },

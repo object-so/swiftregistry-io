@@ -10,6 +10,7 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.addInitScript(value => localStorage.setItem("theme", value), theme);
     await page.goto(`/${locale}`);
+    if (width === 1280) await expect(page.getByRole("navigation", { name: t.nav.primaryNavigation, exact: true })).toBeVisible();
     await expect(page.locator("footer").getByRole("link", { name: t.nav.faq, exact: true })).toHaveAttribute("href", `/${locale}/faq`);
     await expect(page.locator("footer").getByRole("link", { name: t.nav.status, exact: true })).toHaveAttribute("href", `/${locale}/status`);
     const terminal = page.getByTestId("hero-terminal");

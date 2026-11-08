@@ -33,7 +33,7 @@ export function Header({ locale, dict }: { locale: string; dict: Dictionary }) {
           <span aria-hidden="true" className="hidden sm:inline"><Logo /></span>
         </Link>
 
-        <nav className="hidden items-center gap-4 text-sm text-ink-2 md:flex lg:gap-6">
+        <nav aria-label={dict.nav.primaryNavigation} className="hidden items-center gap-4 text-sm text-ink-2 md:flex lg:gap-6">
           {NAV_KEYS.map((key) => (
             <Link
               key={key}

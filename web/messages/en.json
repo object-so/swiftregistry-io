@@ -12,7 +12,8 @@
     "userConsole": "User console",
     "operatorConsole": "Operator console",
     "operatorUnavailable": "For service operators · not yet available",
-    "docs": "Docs"
+    "docs": "Docs",
+    "primaryNavigation": "Main menu"
   },
   "cta": {
     "login": "Log in",
@@ -1477,7 +1478,8 @@
       "notFound": "Item not found or inaccessible.",
       "invalid": "Check the input format and size.",
       "conflict": "Item already registered."
-    }
+    },
+    "certificateDetailTitle": "Certificate details"
   },
   "integrationSnippets": {
     "title": "CI integration snippets",
@@ -1776,5 +1778,12 @@
     "contents": "Documentation contents",
     "allDocs": "All documentation",
     "toolsIntro": "SwiftPM is included with the Swift toolchain. The separate swiftregistry CLI provides setup and diagnostics; check swiftregistry --help and swiftregistry --version before using it. MCP and skills are agent integrations, not SwiftPM subcommands. Their public installation and compatibility guidance is being verified; use the SwiftPM quickstart as the supported alternative."
+  },
+  "sponsorship": {
+    "title": "Sponsorship",
+    "status": "Coming soon",
+    "body": "Sponsorship payments are not available on this site.",
+    "help": "Use the contact page for sponsorship inquiries.",
+    "contact": "Sponsorship inquiries"
   }
 }
