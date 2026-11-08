@@ -437,6 +437,7 @@
     }
   },
   "packages": {
+    "emptyHint": "Try a different search term.",
     "title": "Packages",
     "sub": "Browse Swift packages published to the registry.",
     "mockNotice": "Example data. Package names and download counts will reflect the real registry once backend integration is complete.",

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { registryFixture } from "./registry-fixture.mjs";
+import { incidentFixture } from "./incident-fixture.mjs";
 
 // E2E 전용 결정적 auth API mock(#222). playwright.config.ts가 `API_INTERNAL_URL`로 이 서버를 가리켜,
 // 브라우저 fetch(rewrites 경유)와 서버 컴포넌트 fetch(dashboard 인증 가드) 둘 다 실제 쿠키 왕복
@@ -87,6 +88,13 @@ function observationState(req) {
 const server = createServer(async (req, res) => {
   const { method, url } = req;
   const requestURL = new URL(url, "http://127.0.0.1");
+  if (method === "GET" && requestURL.pathname.startsWith("/api/status/incidents")) {
+    const headers = { "Content-Version": "1", "Cache-Control": "no-store" };
+    if (req.headers.cookie || req.headers.authorization) { sendJson(res, 400, { status: 400 }, headers); return; }
+    if (requestURL.pathname === "/api/status/incidents") { sendJson(res, 200, { incidents: [incidentFixture] }, headers); return; }
+    if (requestURL.pathname === `/api/status/incidents/${incidentFixture.id}`) { sendJson(res, 200, incidentFixture, headers); return; }
+    sendJson(res, 404, { status: 404, type: "tag:swiftregistry.io,2026-10-16:registry-resource-not-found", title: "Not Found" }, { ...headers, "Content-Type": "application/problem+json" }); return;
+  }
   const orgListing = /^\/api\/orgs\/([^/]+)\/(scopes|audit|tokens)$/.exec(requestURL.pathname);
   if (orgListing && method === "GET") {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }

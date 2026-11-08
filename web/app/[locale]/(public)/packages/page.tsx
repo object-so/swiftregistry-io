@@ -53,58 +53,58 @@ export default async function PackagesPage({
 
   return (
     <main className="mx-auto max-w-[1100px] px-6 pb-20 pt-12">
-      <h1 className="text-3xl font-extrabold tracking-tight text-ink">
+      <h1 className="text-[32px] font-extrabold leading-[1.25] tracking-[-0.035em] text-ink">
         {t.packages.title}
       </h1>
-      <p className="mt-3 text-md leading-relaxed text-ink-2">{t.packages.sub}</p>
+      <p className="mt-2.5 text-[15px] leading-relaxed text-ink-2">{t.packages.sub}</p>
 
-      <div className="mt-6">
-        <MockDataNotice text={t.packages.mockNotice} />
-      </div>
-
-      <form method="get" className="mt-6">
+      <form method="get" className="relative mt-6">
         <label htmlFor="q" className="sr-only">
           {t.packages.search}
         </label>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+          className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-3"><circle cx="11" cy="11" r="7" /><path d="m21 21-4-4" /></svg>
         <input
           id="q"
           name="q"
           type="search"
           defaultValue={q}
           placeholder={t.packages.search}
-          className="h-[50px] w-full rounded-xl border border-line bg-surface px-4 font-mono text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+          className="h-[50px] w-full rounded-xl border border-line bg-surface pl-11 pr-4 font-mono text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
         />
       </form>
 
-      <p className="mt-6 text-2xs tabular-nums text-ink-3">
+      <div className="mt-3.5">
+        <MockDataNotice text={t.packages.mockNotice} />
+      </div>
+      <p className="mt-2.5 text-[13px] tabular-nums text-ink-3">
         {t.packages.count.replace("{n}", filtered.length.toLocaleString(locale))}
       </p>
 
       {shown.length === 0 ? (
-        <p className="mt-10 text-sm text-ink-2">{t.packages.empty}</p>
+        <div className="mt-10 rounded-[14px] border border-dashed border-line-strong bg-surface p-8 text-center sm:p-14">
+          <p className="text-[17px] font-bold text-ink">{t.packages.empty}</p>
+          <p className="mt-2 text-sm text-ink-3">{t.packages.emptyHint}</p>
+        </div>
       ) : (
-        <ul className="mt-4 grid gap-4 sm:grid-cols-2">
+        <ul className="mt-3.5 grid gap-3.5 sm:grid-cols-2">
           {shown.map((p) => (
             <li key={`${p.scope}.${p.name}`}>
               <Link
                 href={`/${locale}/packages/${p.scope}/${p.name}`}
-                className="block h-full min-w-0 rounded-[14px] border border-line bg-surface p-5 transition-colors hover:border-line-strong"
+                className="block h-full min-w-0 rounded-[14px] border border-line bg-surface p-6 transition-colors hover:border-line-strong"
               >
-                <div className="flex items-baseline justify-between gap-3">
-                  <h2 className="min-w-0 break-words font-mono text-sm font-bold text-ink">
-                    <span className="text-ink-3">{p.scope}.</span>
+                  <h2 className="min-w-0 break-words font-mono text-[15px] font-semibold text-ink">
+                    <span>{p.scope}.</span>
                     {p.name}
                   </h2>
-                  <span className="shrink-0 text-2xs tabular-nums text-ink-3">
-                    {t.packages.latest} {p.latestVersion}
-                  </span>
-                </div>
-                <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-ink-2">
+                <p className="mt-2.5 line-clamp-2 text-[13.5px] leading-[1.55] text-ink-2">
                   {p.summary}
                 </p>
-                <p className="mt-3 text-2xs tabular-nums text-ink-3">
-                  {p.downloads30d.toLocaleString(locale)} · {t.packages.downloads}
-                </p>
+                <div className="mt-3.5 flex flex-wrap items-center gap-3.5 border-t border-line pt-3.5 text-[12.5px] tabular-nums text-ink-3">
+                  <span className="font-mono text-ink-2">{t.packages.latest} {p.latestVersion}</span>
+                  <span className="ml-auto">{p.downloads30d.toLocaleString(locale)} · {t.packages.downloads}</span>
+                </div>
               </Link>
             </li>
           ))}
