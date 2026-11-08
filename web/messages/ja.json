@@ -12,7 +12,8 @@
     "userConsole": "ユーザーコンソール",
     "operatorConsole": "運営者コンソール",
     "operatorUnavailable": "サービス運営者専用・準備中",
-    "docs": "ドキュメント"
+    "docs": "ドキュメント",
+    "primaryNavigation": "メインメニュー"
   },
   "cta": {
     "login": "ログイン",
@@ -1477,7 +1478,8 @@
       "notFound": "項目がないかアクセスできません。",
       "invalid": "入力形式とサイズを確認してください。",
       "conflict": "登録済みの項目です。"
-    }
+    },
+    "certificateDetailTitle": "証明書の詳細"
   },
   "integrationSnippets": {
     "title": "CI 連携スニペット",
@@ -1776,5 +1778,12 @@
     "contents": "ドキュメントの目次",
     "allDocs": "ドキュメント一覧",
     "toolsIntro": "SwiftPMはSwiftツールチェーンに含まれます。別のswiftregistry CLIは設定と診断を支援します。使用前にswiftregistry --helpとswiftregistry --versionを確認してください。MCPとスキルはエージェント連携用で、SwiftPMのサブコマンドではありません。公開インストール手順と互換性は検証中です。現在はSwiftPMクイックスタートを使ってください。"
+  },
+  "sponsorship": {
+    "title": "スポンサー案内",
+    "status": "準備中",
+    "body": "このサイトでは現在、スポンサー支援の決済を提供していません。",
+    "help": "スポンサー支援については、お問い合わせページをご利用ください。",
+    "contact": "スポンサー支援のお問い合わせ"
   }
 }

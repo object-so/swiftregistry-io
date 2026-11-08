@@ -12,7 +12,8 @@
     "userConsole": "사용자 콘솔",
     "operatorConsole": "운영자 콘솔",
     "operatorUnavailable": "운영자 전용 · 준비 중",
-    "docs": "문서"
+    "docs": "문서",
+    "primaryNavigation": "주요 메뉴"
   },
   "cta": {
     "login": "로그인",
@@ -1477,7 +1478,8 @@
       "notFound": "항목이 없거나 접근할 수 없습니다.",
       "invalid": "입력 형식이나 크기를 확인하십시오.",
       "conflict": "이미 등록된 항목입니다."
-    }
+    },
+    "certificateDetailTitle": "인증서 상세"
   },
   "integrationSnippets": {
     "title": "CI 통합 스니펫",
@@ -1776,5 +1778,12 @@
     "contents": "문서 목차",
     "allDocs": "문서 목록",
     "toolsIntro": "SwiftPM은 Swift 툴체인에 포함됩니다. 별도 swiftregistry CLI는 설정과 진단을 돕습니다. 사용 전에 swiftregistry --help와 swiftregistry --version을 확인하세요. MCP와 스킬은 에이전트 연동 도구이며 SwiftPM 하위 명령이 아닙니다. 공개 설치 경로와 호환성 안내는 검증 중입니다. 현재는 SwiftPM 빠른 시작을 사용하세요."
+  },
+  "sponsorship": {
+    "title": "후원 안내",
+    "status": "준비 중",
+    "body": "현재 이 사이트에서는 후원 결제를 제공하지 않습니다.",
+    "help": "후원과 관련된 문의는 문의 페이지를 이용해 주세요.",
+    "contact": "후원 문의"
   }
 }

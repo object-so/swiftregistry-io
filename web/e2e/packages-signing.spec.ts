@@ -41,7 +41,14 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.screenshot({ path: testInfo.outputPath("certificates.png"), fullPage: true });
       await page.getByRole("button", { name: t.signingUI.approveCA, exact: true }).click();
       await expect(page.getByRole("status")).toHaveText(t.signingUI.caApproved);
+      const certificateResponse = page.waitForResponse(response => response.request().method() === "GET"
+        && /^\/api\/orgs\/[^/]+\/signing\/certificates\/[^/]+$/.test(new URL(response.url()).pathname));
       await page.getByRole("link", { name: "acme package signing", exact: true }).click();
+      const detail = await (await certificateResponse).json();
+      expect(typeof detail.subject).toBe("string");
+      expect(detail.subject.trim()).not.toBe("");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(detail.subject);
       await expect(page.getByText("01020304", { exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("certDetail.png"), fullPage: true });
       await page.getByRole("tab", { name: t.signingUI.chain, exact: true }).click();

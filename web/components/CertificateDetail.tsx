@@ -30,13 +30,14 @@ export function CertificateDetail({ id, orgs, orgID, locale, t }: { id: string; 
     } catch { setError(t.errors.server); }
     finally { setPending(false); }
   }
-  return <div className="mt-6 space-y-6">
-    <Link className="text-sm text-ink-3" href={`/${locale}/dashboard/signing/certificates?org=${encodeURIComponent(selected)}`}>← {t.certificates}</Link>
+  return <div className="space-y-6">
+    <h1 className="break-all text-2xl font-extrabold text-ink">{certificate?.subject || t.certificateDetailTitle}</h1>
+    <Link className="block text-sm text-ink-3" href={`/${locale}/dashboard/signing/certificates?org=${encodeURIComponent(selected)}`}>← {t.certificates}</Link>
     <label className="block text-sm">{t.organization}<Select locale={locale} label={t.organization} disabled={pending} value={selected} onValueChange={setSelected} className="mt-2 w-full rounded-lg border border-line bg-surface p-2" options={orgs.map(org => ({ value: org.id, label: org.name }))} /></label>
     {error && !confirm && <p role="alert" className="text-error">{error}</p>}
     {!certificate && !error && <p role="status">{t.loading}</p>}
     {certificate && <>
-      <div className="flex flex-wrap items-center gap-3"><h2 className="break-all text-2xl font-extrabold text-ink">{certificate.subject}</h2><span className={`rounded-full px-3 py-1 text-xs ${certificate.status === "revoked" ? "text-error" : "text-success"}`}>{certificate.approvalStatus === "pending" ? t.requestStates.pending : t.statuses[certificate.status as keyof typeof t.statuses] ?? certificate.status}</span></div>
+      <div className="flex flex-wrap items-center gap-3"><span className={`rounded-full px-3 py-1 text-xs ${certificate.status === "revoked" ? "text-error" : "text-success"}`}>{certificate.approvalStatus === "pending" ? t.requestStates.pending : t.statuses[certificate.status as keyof typeof t.statuses] ?? certificate.status}</span></div>
       <div className="flex gap-5 border-b border-line" role="tablist">{(["overview", "chain", "signedReleases"] as const).map(value => <button key={value} role="tab" tabIndex={tab === value ? 0 : -1} onKeyDown={event => {
         const tabs = ["overview", "chain", "signedReleases"];
         const index = tabs.indexOf(value);

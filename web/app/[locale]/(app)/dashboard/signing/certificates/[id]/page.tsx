@@ -12,6 +12,5 @@ export default async function Page({ params, searchParams }: {
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const t = getDictionary(locale).signingUI;
   const orgs = [...await getMyOrgs()].sort((a, b) => a.slug.localeCompare(b.slug));
-  return <><h1 className="text-2xl font-extrabold text-ink">{t.detail}</h1>
-    <CertificateDetail locale={locale} t={t} orgs={orgs} id={id} orgID={org}  /></>;
+  return <CertificateDetail locale={locale} t={t} orgs={orgs} id={id} orgID={org} />;
 }
