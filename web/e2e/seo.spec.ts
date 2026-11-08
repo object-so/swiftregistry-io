@@ -100,3 +100,23 @@ test("demo catalogue and search results remain out of the search index", async (
     expect(html).not.toContain('rel="alternate"');
   }
 });
+
+for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) {
+  test(`${locale} ${theme}: published legal documents link to each other at 390px`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(value => localStorage.setItem("theme", value), theme);
+    await page.goto(`/${locale}/legal/terms`);
+    for (const doc of ["privacy", "refund", "terms"]) {
+      const links = page.getByRole("main").getByRole("link");
+      await expect(links).toHaveCount(3);
+      for (const target of ["terms", "privacy", "refund"]) {
+        await expect(page.getByRole("main").locator(`a[href="/${locale}/legal/${target}"]`)).toBeVisible();
+      }
+      await page.getByRole("main").locator(`a[href="/${locale}/legal/${doc}"]`).click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/legal/${doc}$`));
+      await expect(page.getByRole("main").locator('a[aria-current="page"]')).toHaveAttribute("href", `/${locale}/legal/${doc}`);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    }
+  });
+}
