@@ -70,7 +70,7 @@ export default async function PackagesPage({
           type="search"
           defaultValue={q}
           placeholder={t.packages.search}
-          className="h-[50px] w-full rounded-xl border border-line bg-surface pl-11 pr-4 font-mono text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+          className="h-[50px] w-full rounded-xl border border-line bg-surface pl-11 pr-4 font-mono text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         />
       </form>
 
