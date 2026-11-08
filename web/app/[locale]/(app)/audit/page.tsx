@@ -62,8 +62,8 @@ export default async function AuditPage({
             ) : (
               <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
                 {events.map((e) => (
-                  <li key={e.id} className="flex flex-wrap items-start gap-3 px-5 py-3">
-                    <div className="min-w-0 flex-1">
+                  <li key={e.id} className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-start sm:gap-3">
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                       <p className="text-sm text-ink">
                         <span className="font-semibold">{e.actorLabel ?? "—"}</span>{" "}
                         {actionLabels[e.action] ?? e.action}{" "}
