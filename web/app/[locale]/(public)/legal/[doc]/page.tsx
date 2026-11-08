@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { publicMetadata } from "@/lib/seo";
 import { getDictionary } from "@/lib/i18n";
 import type { Metadata } from "next";
@@ -20,8 +21,21 @@ export default async function LegalPage({ params }: { params: Promise<{ locale: 
   const { doc, locale } = await params;
   if (!isDoc(doc) || !legalPublished(process.env)) notFound();
   const blocks = await loadLegal(doc, locale);
+  const t = getDictionary(locale);
   return (
     <main className="mx-auto max-w-3xl px-6 py-20 text-ink sm:py-24">
+      <div className="mb-10 flex flex-wrap gap-2">
+        {LEGAL_DOCS.map((item) => (
+          <Link
+            key={item}
+            href={`/${locale}/legal/${item}`}
+            aria-current={item === doc ? "page" : undefined}
+            className={`rounded-md border px-3.5 py-2 text-sm font-medium ${item === doc ? "border-accent text-accent-ink" : "border-line bg-surface text-ink-2 hover:text-ink"}`}
+          >
+            {t.legal[item]}
+          </Link>
+        ))}
+      </div>
       {blocks.map((block, i) => {
         switch (block.kind) {
           case "h1":

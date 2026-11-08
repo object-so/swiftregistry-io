@@ -1,12 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { resolveBaseUrl } from "@/lib/api/client";
 
 export function SSOLogin({ label, slugLabel }: { label: string; slugLabel: string }) {
   const [slug, setSlug] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const [ready, setReady] = useState(false);
+  useEffect(() => { setReady(true); }, []);
   return <div className="border-t border-line pt-4">
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="min-h-11 w-full text-sm font-semibold text-ink-2 hover:text-ink">{label}</button>
+    <button type="button" disabled={!ready} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="min-h-11 w-full text-sm font-semibold text-ink-2 hover:text-ink">{label}</button>
     {expanded && <form onSubmit={event => {
     event.preventDefault();
     if (!/^[a-z0-9](-?[a-z0-9]){0,62}$/.test(slug)) return;
