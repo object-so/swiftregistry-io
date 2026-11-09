@@ -32,11 +32,16 @@ for (const locale of ["ko", "en", "ja"] as const) {
   }
 }
 
-test("SSO login uses the organization slug", async ({ page }) => {
-  await page.goto("/en/login");
-  await page.getByRole("button", { name: "Sign in with SSO", exact: true }).click();
-  const slug = page.getByLabel("Organization slug", { exact: true });
-  await slug.fill("acme");
-  await page.locator("form").filter({ has: slug }).getByRole("button", { name: "Sign in with SSO", exact: true }).click();
-  await expect(page).toHaveURL(/\/api\/sso\/acme\/start$/);
-});
+for (const locale of ["ko", "en", "ja"] as const) {
+  test(`${locale}: SSO login uses the organization slug and preserves locale`, async ({ page }) => {
+    const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")).auth;
+    await page.goto(`/${locale}/login`);
+    const expected = new URL("/api/sso/acme/start", page.url());
+    if (locale !== "ko") expected.searchParams.set("locale", locale);
+    await page.getByRole("button", { name: t.ssoLogin, exact: true }).click();
+    const slug = page.getByLabel(t.ssoSlug, { exact: true });
+    await slug.fill("acme");
+    await page.locator("form").filter({ has: slug }).getByRole("button", { name: t.ssoLogin, exact: true }).click();
+    await expect(page).toHaveURL(expected.toString());
+  });
+}
