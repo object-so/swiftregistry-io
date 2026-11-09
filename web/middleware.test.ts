@@ -11,12 +11,42 @@ async function loadMiddleware() {
   return mod.middleware;
 }
 
-function makeRequest(path: string, host: string) {
-  return new NextRequest(`http://${host}${path}`, { headers: { host } });
+function makeRequest(path: string, host: string, method = "GET") {
+  return new NextRequest(`http://${host}${path}`, { headers: { host }, method });
 }
 
+const MIGRATION_ENV = {
+  NEXT_PUBLIC_APP_BASE_URL: "https://console.fixture.invalid",
+  NEXT_PUBLIC_LEGACY_APP_ORIGIN: "https://app.fixture.invalid",
+  NEXT_PUBLIC_LEGACY_APP_ORIGIN_UNTIL: "2030-01-01T00:00:00Z",
+};
+
 describe("middleware — app 세그먼트 호스트 게이팅", () => {
+  it("keeps billing return credentials on the original host only during recovery", async () => {
+    Object.assign(process.env, MIGRATION_ENV);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2029-12-31T23:59:59Z"));
+    const middleware = await loadMiddleware();
+    for (const locale of ["ko", "en", "ja"]) {
+      for (const outcome of ["success", "fail"]) {
+        const path = `/${locale}/billing/checkout/${outcome}?authKey=dummy&customerKey=dummy&state=dummy&org=dummy`;
+        for (const method of ["GET", "HEAD"]) {
+          expect(middleware(makeRequest(path, "app.fixture.invalid", method)).headers.get("location")).toBeNull();
+        }
+        vi.mocked(Date.now).mockReturnValue(Date.parse("2030-01-01T00:00:00Z"));
+        const expired = middleware(makeRequest(path, "app.fixture.invalid"));
+        expect(expired.headers.get("location")).toBe(`https://console.fixture.invalid/${locale}/billing/checkout/fail`);
+        expect(expired.headers.get("referrer-policy")).toBe("no-referrer");
+        vi.mocked(Date.now).mockReturnValue(Date.parse("2029-12-31T23:59:59Z"));
+        const wrongPort = middleware(makeRequest(path, "app.fixture.invalid:444"));
+        expect(wrongPort.status).toBe(409);
+        expect(wrongPort.headers.get("location")).toBeNull();
+        expect(middleware(makeRequest(path, "app.fixture.invalid", "POST")).status).toBe(409);
+      }
+    }
+  });
+
   afterEach(() => {
+    vi.restoreAllMocks();
     process.env = { ...ORIGINAL_ENV };
   });
 
@@ -120,4 +150,47 @@ describe("middleware — app 세그먼트 호스트 게이팅", () => {
     expect(middleware(makeRequest(`/en/${segment}`, "example.com")).status).toBe(404);
   });
 
+  it("keeps only legacy login GET/HEAD local during the explicit recovery window", async () => {
+    Object.assign(process.env, MIGRATION_ENV);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2029-01-01T00:00:00Z"));
+    const middleware = await loadMiddleware();
+    for (const locale of ["ko", "en", "ja"]) {
+      for (const method of ["GET", "HEAD"]) {
+        expect(middleware(makeRequest(`/${locale}/login`, "app.fixture.invalid", method)).headers.get("location")).toBeNull();
+      }
+      for (const segment of ["dashboard", "account", "signup", "invite", "reset-password", "verify-email"]) {
+        const path = `/${locale}/${segment}`;
+        expect(middleware(makeRequest(path, "app.fixture.invalid")).headers.get("location")).toBe(`https://console.fixture.invalid${path}`);
+      }
+    }
+  });
+
+  it("retires the legacy login at the deadline while preserving a safe return query", async () => {
+    Object.assign(process.env, MIGRATION_ENV);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(MIGRATION_ENV.NEXT_PUBLIC_LEGACY_APP_ORIGIN_UNTIL));
+    const middleware = await loadMiddleware();
+    const path = "/ja/login?next=%2Fja%2Faccount";
+    const response = middleware(makeRequest(path, "app.fixture.invalid"));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(`https://console.fixture.invalid${path}`);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(middleware(makeRequest("/ja/login", "console.fixture.invalid")).headers.get("location")).toBeNull();
+  });
+
+  it("does not redirect a legacy HTML write body to the new host", async () => {
+    Object.assign(process.env, MIGRATION_ENV);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2029-01-01T00:00:00Z"));
+    const middleware = await loadMiddleware();
+    const response = middleware(makeRequest("/ko/login", "app.fixture.invalid", "POST"));
+    expect(response.status).toBe(409);
+    expect(response.headers.get("location")).toBeNull();
+  });
+
+  it("gates encoded app segments and rejects a missing Host", async () => {
+    Object.assign(process.env, MIGRATION_ENV);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2029-01-01T00:00:00Z"));
+    const middleware = await loadMiddleware();
+    expect(middleware(makeRequest("/ko/%6cogin", "app.fixture.invalid")).headers.get("location")).toBe("https://console.fixture.invalid/ko/%6cogin");
+    expect(middleware(new NextRequest("https://console.fixture.invalid/ko/login")).status).toBe(404);
+  });
 });

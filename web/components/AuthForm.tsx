@@ -12,6 +12,7 @@ import { RecoveryLink } from "./AccountRecovery";
 import { Card } from "./Card";
 import { CodeBlock } from "./CodeBlock";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
+import { configuredHostMigration, legacyLoginURL } from "@/lib/host-migration";
 
 export interface AuthLabels {
   title: string;
@@ -29,6 +30,7 @@ export interface AuthLabels {
   passkey?: string;
   ssoLogin?: string;
   ssoSlug?: string;
+  migration?: { title: string; body: string; deadline: string; continue: string };
   // signup 전용(디자인 hero 컬럼) — mode="signup"일 때만 사용.
   blurb?: string;
   noCard?: string;
@@ -55,10 +57,12 @@ export function AuthForm({
   locale,
   mode,
   labels,
+  legacyRecovery,
 }: {
   locale: string;
   mode: "login" | "signup";
   labels: AuthLabels;
+  legacyRecovery?: { until: string; loginURL: string };
 }) {
   const router = useRouter();
   const [secondFactor, setSecondFactor] = useState(false);
@@ -68,6 +72,20 @@ export function AuthForm({
   const [pending, setPending] = useState(false);
   const [ready, setReady] = useState(false);
   useEffect(() => { setReady(true); }, []);
+
+  function primaryLoginURL() {
+    return legacyLoginURL(configuredHostMigration(), location.host, locale,
+      loginReturnPath(locale, new URLSearchParams(location.search).get("next"), location.hash));
+  }
+
+  function finishLogin() {
+    const path = loginReturnPath(locale, new URLSearchParams(location.search).get("next"), location.hash);
+    const primary = primaryLoginURL();
+    history.replaceState(null, "", location.pathname);
+    if (primary) { location.assign(primary); return; }
+    router.push(path);
+    router.refresh();
+  }
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,11 +122,7 @@ export function AuthForm({
         const result: unknown = await unwrap(createManagementClient(locale).POST("/api/auth/login", { body: { email, password } }));
         if (result && typeof result === "object" && "requiresTOTP" in result && result.requiresTOTP === true) { setSecondFactor(true); setPending(false); return; }
       }
-      const next = new URLSearchParams(location.search).get("next"); const fragment = location.hash;
-      // Clear the return query and sensitive fragment before navigation.
-      history.replaceState(null, "", location.pathname);
-      router.push(loginReturnPath(locale, next, fragment));
-      router.refresh();
+      finishLogin();
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? "invalid" : "server");
       setPending(false);
@@ -172,16 +186,27 @@ export function AuthForm({
         <h1 className="text-center text-[28px] font-extrabold tracking-[-0.035em] text-ink">
           {labels.title}
         </h1>
-        <Card className="mt-7 flex flex-col gap-5 rounded-2xl p-6 sm:p-7">
+        <Card className={`mt-7 flex flex-col gap-5 rounded-2xl ${legacyRecovery ? "p-7" : "p-6 sm:p-7"}`}>
+          {legacyRecovery && labels.migration && <section role="note" aria-labelledby="host-migration-title" className="flex min-w-0 flex-col gap-2 rounded-[10px] border border-line bg-surface p-4 text-sm text-ink-2">
+            <h2 id="host-migration-title" className="break-keep text-[15px] font-bold leading-[1.4] text-ink [overflow-wrap:anywhere]">{labels.migration.title}</h2>
+            <p className="break-keep leading-[1.7] [overflow-wrap:anywhere]">{labels.migration.body}</p>
+            <p className="flex flex-wrap gap-x-2 gap-y-1 text-[13px] leading-[1.7]"><span>{labels.migration.deadline}</span><time className="font-mono text-ink" dateTime={legacyRecovery.until}>{new Date(legacyRecovery.until).toISOString().slice(0, 16).replace("T", " ")} UTC</time></p>
+            <a href={legacyRecovery.loginURL} className="self-start text-left font-semibold leading-[normal] text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" onClick={event => {
+              event.preventDefault();
+              const primary = primaryLoginURL() ?? legacyRecovery.loginURL;
+              history.replaceState(null, "", location.pathname);
+              location.assign(primary);
+            }}>{labels.migration.continue}</a>
+          </section>}
           {!secondFactor && labels.passkey && <Button type="button" variant="secondary" className="h-12 w-full rounded-[10px]" disabled={pending || !ready} onClick={async () => {
             setPending(true); setError(null);
-            try { await loginWithPasskey(locale); const next = new URLSearchParams(location.search).get("next"); const fragment = location.hash; history.replaceState(null, "", location.pathname); router.push(loginReturnPath(locale, next, fragment)); router.refresh(); }
+            try { await loginWithPasskey(locale); finishLogin(); }
             catch { setError("invalid"); setPending(false); }
           }}>{labels.passkey}</Button>}
           {form}
 
           {labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
-          {!secondFactor && labels.ssoLogin && labels.ssoSlug && <SSOLogin label={labels.ssoLogin} slugLabel={labels.ssoSlug} />}
+          {!secondFactor && labels.ssoLogin && labels.ssoSlug && <SSOLogin locale={locale} label={labels.ssoLogin} slugLabel={labels.ssoSlug} errorLabel={labels.serverError} />}
           {altLink}
         </Card>
       </main>

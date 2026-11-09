@@ -47,12 +47,15 @@ struct SSOSettings: Content {
     }
 }
 
+private struct SSOStartReturnKey: StorageKey { typealias Value = String }
+
 struct SSOController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
         let settings = routes.grouped(AccountSecurityBoundary(), SessionGuard(), DashboardCSRFGuard()).grouped("api", "orgs", ":id", "sso")
         settings.get(use: get); settings.put(use: put)
         let login = routes.grouped(AccountSecurityBoundary()).grouped("api", "sso")
         login.get(":orgSlug", "start", use: start)
+        login.grouped(DashboardCSRFGuard()).on(.POST, ":orgSlug", "start", body: .collect(maxSize: "4kb"), use: startWithReturn)
         login.get("callback", use: callback)
         login.on(.POST, "saml", "acs", body: .collect(maxSize: "1mb"), use: samlACS)
     }
@@ -138,6 +141,40 @@ struct SSOController: RouteCollection {
         let (origin, _) = try PasskeyController().configuration(req)
         return origin + "/api/sso/callback"
     }
+    struct InvitationStart: Content { let returnTo: String }
+    struct AuthorizationStart: Content { let authorizationURL: String }
+
+    func startWithReturn(_ req: Request) async throws -> Response {
+        try AuthController.requireJSON(req)
+        let body = try req.content.decode(InvitationStart.self)
+        do { req.storage[SSOStartReturnKey.self] = try SSOLoginContext.validatedReturn(body.returnTo) }
+        catch { throw RegistryAbort(.unprocessableEntity(detail: "Invalid SSO return path.", instance: req.url.path)) }
+        let response = try await start(req)
+        guard let destination = response.headers.first(name: .location) else { throw Self.denied(req) }
+        response.status = .ok
+        response.headers.remove(name: .location)
+        try response.content.encode(AuthorizationStart(authorizationURL: destination))
+        return response
+    }
+
+    func sealLoginContext(_ req: Request, organizationID: UUID, protocolName: String, verifier: String) throws -> Data {
+        guard let tokens = req.application.tokenHasher else { throw Self.denied(req) }
+        let (origin, _) = try PasskeyController().configuration(req)
+        let locale: String? = req.method == .GET ? req.query["locale"] : nil
+        let preferred: String?
+        do { preferred = try SSOLoginContext.validatedLocale(locale) }
+        catch { throw RegistryAbort(.badRequest(detail: "Unsupported SSO locale.", instance: req.url.path)) }
+        return try SSOLoginContext.seal(verifier: verifier, protocolName: protocolName, origin: origin,
+            returnTo: req.storage[SSOStartReturnKey.self], locale: preferred, tokens: tokens, organizationID: organizationID)
+    }
+
+    func openLoginContext(_ req: Request, attempt: SSOAttempt, protocolName: String) throws -> SSOLoginContext {
+        guard let tokens = req.application.tokenHasher else { throw Self.denied(req) }
+        let (origin, _) = try PasskeyController().configuration(req)
+        return try SSOLoginContext.open(attempt.verifier, protocolName: protocolName, origin: origin,
+            tokens: tokens, organizationID: attempt.$organization.id)
+    }
+
     func start(_ req: Request) async throws -> Response {
         guard let slug = req.parameters.get("orgSlug"), let tokens = req.application.tokenHasher else { throw Self.denied(req) }
         let db = try BillingController.database(req)
@@ -147,7 +184,7 @@ struct SSOController: RouteCollection {
         if row.protocolName == "saml" { return try await samlStart(req, org: org, config: row) }
         let doc: OIDCDiscovery
         let redirect: String
-        do { doc = try await discovery(row, req: req); redirect = try redirectURI(req) }
+        do { redirect = try redirectURI(req); doc = try await discovery(row, req: req) }
         catch {
             // IdP 응답 내용은 남기지 않고 실패 종류만 기록한다.
             req.logger.warning("SSO 시작 실패: \(String(describing: type(of: error))) \(String(describing: error).prefix(80))")
@@ -157,7 +194,7 @@ struct SSOController: RouteCollection {
         let attempt = SSOAttempt()
         attempt.$organization.id = try org.requireID(); attempt.revision = row.revision; attempt.stateHash = state.hash
         attempt.bindingHash = binding.hash; attempt.nonce = nonce
-        attempt.verifier = try tokens.sealSSO(Data(verifier.utf8), organizationID: org.requireID())
+        attempt.verifier = try sealLoginContext(req, organizationID: org.requireID(), protocolName: "oidc", verifier: verifier)
         attempt.expiresAt = Date().addingTimeInterval(600)
         try await SSOAttempt.query(on: db).filter(\.$expiresAt < Date()).delete()
         try await attempt.create(on: db)
@@ -191,9 +228,9 @@ struct SSOController: RouteCollection {
             let org = attempt.$organization.id
             guard let config = try await OrganizationSSO.query(on: db).filter(\.$organization.$id == org).first(), config.enabled, config.protocolName == "oidc", config.revision == attempt.revision else { throw Self.denied(req) }
             try await Self.entitlement(org, on: db, path: req.url.path)
+            let context = try openLoginContext(req, attempt: attempt, protocolName: "oidc")
+            let verifier = context.verifier
             let doc = try await discovery(config, req: req)
-            let verifier = String(decoding: try tokens.openSSO(attempt.verifier, organizationID: org), as: UTF8.self)
-            guard verifier.count >= 43 else { throw Self.denied(req) }
             var form = ["grant_type": "authorization_code", "code": q.code, "client_id": config.clientID, "redirect_uri": try redirectURI(req), "code_verifier": verifier]
             var authorization: String?
             if let encrypted = config.clientSecret {
@@ -208,13 +245,16 @@ struct SSOController: RouteCollection {
             let token = try JSONDecoder().decode(Token.self, from: await req.application.oidcTransport.send(doc.token_endpoint, form, authorization))
             let jwks = try JSONDecoder().decode(OIDCJWKS.self, from: await req.application.oidcTransport.send(doc.jwks_uri, nil, nil))
             let identity = try OIDCIdentity.verify(token.id_token, keys: jwks.keys, issuer: config.issuer, clientID: config.clientID, nonce: attempt.nonce, allowedDomains: config.allowedDomains, now: Date())
-            return try await finish(req, attempt: attempt, config: config, email: identity.email, subject: identity.sub)
+            return try await finish(req, attempt: attempt, config: config, email: identity.email, subject: identity.sub,
+                returnTo: context.returnTo, locale: context.locale)
         } catch { throw Self.denied(req) }
     }
 
     /// Shared with OIDC: identical JIT, enforcement, audit and session rules.
-    func finish(_ req: Request, attempt: SSOAttempt, config: OrganizationSSO, email: String, subject: String) async throws -> Response {
+    func finish(_ req: Request, attempt: SSOAttempt, config: OrganizationSSO, email: String, subject: String,
+                returnTo: String? = nil, locale: String? = nil) async throws -> Response {
         guard let tokens = req.application.tokenHasher else { throw Self.denied(req) }
+        let destination = try SSOLoginContext.destination(returnTo: returnTo, locale: locale)
         let db = try BillingController.database(req), org = attempt.$organization.id
         let generated = tokens.generate(), expires = Date().addingTimeInterval(SessionCookie.ttl)
         let actor = try await db.transaction { tx -> AuthenticatedActor? in
@@ -257,7 +297,7 @@ struct SSOController: RouteCollection {
         }
         guard let actor else { throw Self.denied(req) }
         let response = try AuthController.sessionResponse(req, actor: actor, token: generated.plaintext, expires: expires)
-        response.status = .seeOther; response.headers.replaceOrAdd(name: .location, value: "/dashboard")
+        response.status = .seeOther; response.headers.replaceOrAdd(name: .location, value: destination)
         response.headers.replaceOrAdd(name: "Referrer-Policy", value: "no-referrer")
         response.cookies["swr_sso"] = .init(string: "", maxAge: 0, path: "/api/sso", isSecure: req.application.environment == .production, isHTTPOnly: true, sameSite: .lax)
         return response

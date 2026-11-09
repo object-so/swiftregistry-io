@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, createManagementClient, resolveBaseUrl, unwrap } from "./client";
+import * as management from "./client";
 
 describe("management CSRF", () => {
   it("상태 변경 전에 토큰을 받아 헤더로 전달한다", async () => {
@@ -32,6 +33,37 @@ describe("management CSRF", () => {
 });
 
 describe("resolveBaseUrl", () => {
+  it("keeps a legacy recovery client on its own origin, including after expiry", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://console.fixture.invalid");
+    vi.stubEnv("NEXT_PUBLIC_LEGACY_APP_ORIGIN", "https://app.fixture.invalid");
+    vi.stubEnv("NEXT_PUBLIC_LEGACY_APP_ORIGIN_UNTIL", "2000-01-01T00:00:00Z");
+    try {
+      vi.stubGlobal("window", { location: { origin: "https://app.fixture.invalid" } });
+      expect(management.resolveManagementBaseUrl()).toBe("https://app.fixture.invalid");
+      for (const origin of ["https://console.fixture.invalid", "https://attacker.invalid", "http://app.fixture.invalid"]) {
+        vi.stubGlobal("window", { location: { origin } });
+        expect(management.resolveManagementBaseUrl()).toBe("https://console.fixture.invalid");
+      }
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
+  it("uses the legacy origin for both the CSRF handshake and generated mutation", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://console.fixture.invalid");
+    vi.stubEnv("NEXT_PUBLIC_LEGACY_APP_ORIGIN", "https://app.fixture.invalid");
+    vi.stubEnv("NEXT_PUBLIC_LEGACY_APP_ORIGIN_UNTIL", "2030-01-01T00:00:00Z");
+    vi.stubGlobal("window", { location: { origin: "https://app.fixture.invalid" } });
+    const token = "n".repeat(32) + "." + "a".repeat(64), seen: (Request | string)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: Request | string) => {
+      seen.push(input);
+      return typeof input === "string" ? Response.json({ token }) : new Response(null, { status: 204 });
+    }));
+    try {
+      await createManagementClient().POST("/api/auth/logout", {});
+      expect(seen[0]).toBe("https://app.fixture.invalid/api/auth/csrf");
+      expect((seen[1] as Request).url).toBe("https://app.fixture.invalid/api/auth/logout");
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
   it("끝 슬래시를 제거한다(이중 슬래시 URL 방지)", () => {
     expect(resolveBaseUrl("X", "https://app.example.com/")).toBe(
       "https://app.example.com",

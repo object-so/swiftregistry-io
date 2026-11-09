@@ -19,7 +19,8 @@ final class FluentSessionStoreTests: XCTestCase {
         }
         let app = try await Application.make(.testing)
         do {
-            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
+            // Lock holders, competing transactions and observers need independent connections.
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL), maxConnectionsPerEventLoop: 4), as: .psql)
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
             try? await app.autoRevert()

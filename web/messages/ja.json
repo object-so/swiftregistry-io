@@ -477,6 +477,12 @@
     "addDependency": "Package.swift に依存を追加"
   },
   "auth": {
+    "migration": {
+      "title": "ユーザーコンソールのアドレス変更",
+      "body": "新しいコンソールに再度ログインし、アカウント設定でパスキーを登録してください。既存のパスキーは以前のアドレスでのみ利用できます。",
+      "deadline": "以前のアドレスでの復旧期限（UTC）",
+      "continue": "新しいコンソールにログイン"
+    },
     "ssoLogin": "SSOでログイン",
     "ssoSlug": "組織slug",
     "totpCode": "認証コード",

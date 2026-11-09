@@ -1,4 +1,4 @@
-import { ApiError, resolveBaseUrl } from "./client";
+import { ApiError, resolveManagementBaseUrl } from "./client";
 
 import type { components } from "./management";
 
@@ -11,7 +11,7 @@ export type CertificateDetail = Required<Pick<components["schemas"]["SigningCert
 
 /** s5b API는 동일한 관리 호스트·세션·CSRF 경계를 사용한다. */
 export async function dashboardRequest<T>(locale: string, path: string, body?: unknown, method = "POST"): Promise<T> {
-  const base = resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", process.env.NEXT_PUBLIC_APP_BASE_URL);
+  const base = resolveManagementBaseUrl();
   const headers: Record<string, string> = { "Accept-Language": locale };
   if (body !== undefined) {
     const csrf = await fetch(`${base}/api/auth/csrf`, { credentials: "include", cache: "no-store", headers });
