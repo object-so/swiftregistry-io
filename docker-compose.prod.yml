@@ -643,6 +643,7 @@ services:
     # 영원히 충족되지 않아 스택 전체가 뜨지 않는다.
     environment:
       SWIFTREGISTRY_ENV: production
+      PASSKEY_EXISTING_RP_ID: ${PASSKEY_EXISTING_RP_ID:-}
       TOSS_SECRET_KEY_FILE: /run/secrets/toss_secret_key
       TOSS_WEBHOOK_SECURITY_KEY_FILE: /run/secrets/toss_webhook_security_key
       BILLING_KEY_ENCRYPTION_KEY_FILE: /run/secrets/billing_key_encryption_key
@@ -682,6 +683,7 @@ services:
       dockerfile: infra/docker/server.Dockerfile
     command: ["serve"]
     environment:
+      PASSKEY_EXISTING_RP_ID: ${PASSKEY_EXISTING_RP_ID:-}
       SWIFTREGISTRY_ENV: production
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: "8080"
@@ -736,6 +738,8 @@ services:
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
       APP_ORIGIN: https://${APP_HOST:?}
+      LEGACY_APP_ORIGIN: ${LEGACY_APP_ORIGIN:-}
+      LEGACY_APP_ORIGIN_UNTIL: ${LEGACY_APP_ORIGIN_UNTIL:-}
       SES_REGION: ${SES_REGION:-ap-northeast-2}
       SES_ACCESS_KEY_ID_FILE: /run/mail/ses_access_key_id
       SES_SECRET_ACCESS_KEY_FILE: /run/mail/ses_secret_access_key
@@ -807,6 +811,8 @@ services:
         NEXT_PUBLIC_TOSS_CLIENT_KEY: ${NEXT_PUBLIC_TOSS_CLIENT_KEY:-}
         NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-ko}
         NEXT_PUBLIC_APP_BASE_URL: https://${APP_HOST}
+        NEXT_PUBLIC_LEGACY_APP_ORIGIN: ${LEGACY_APP_ORIGIN:-}
+        NEXT_PUBLIC_LEGACY_APP_ORIGIN_UNTIL: ${LEGACY_APP_ORIGIN_UNTIL:-}
         NEXT_PUBLIC_PUBLIC_BASE_URL: https://${PUBLIC_HOST}
         NEXT_PUBLIC_REGISTRY_BASE_URL: https://${REGISTRY_HOST}
         API_INTERNAL_URL: http://api:8080

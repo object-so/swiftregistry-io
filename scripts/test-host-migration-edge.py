@@ -61,6 +61,12 @@ def main():
                      'authorization': self.headers.get('Authorization'),
                      'body': self.rfile.read(length).decode('utf-8', errors='replace')}
             events.append(event)
+            if self.server.kind == 'api' and self.path == '/api/sso/callback':
+                self.send_response(303)
+                self.send_header('Location', '/ko/invite#token=fixture-fragment-secret')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
             data = json.dumps(event).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -169,6 +175,10 @@ def main():
 
                     check('public', HOSTS['PUBLIC_HOST'], '/ko/docs', 200, backend='web')
                     check('console', HOSTS['APP_HOST'], '/ko/login', 200, backend='web')
+                    check('console-api-host', HOSTS['APP_HOST'], '/api/auth/csrf', 200, backend='api')
+                    check('console-next-health', HOSTS['APP_HOST'], '/api/healthz', 200, backend='web')
+                    check('invitation-return-location', HOSTS['APP_HOST'], '/api/sso/callback', 303,
+                          destination='/ko/invite#token=fixture-fragment-secret')
                     for plain in [False, True]:
                         suffix = 'http' if plain else 'https'
                         check('alias-get-' + suffix, HOSTS['REDIRECT_HOSTS'], '/ko/docs?q=fixture-query-secret', 301,
@@ -198,6 +208,21 @@ def main():
                         check('legacy-unrouted', HOSTS['LEGACY_APP_HOST'], '/ko/login', 200, no_upstream=True)
                         check('admin-unrouted', HOSTS['ADMIN_HOST'], '/ko', 200, no_upstream=True)
                     else:
+                        assets = ['/_next/static/chunks/fixture.js', '/_next/static/media/font.woff2',
+                                  '/brand/swift-registry-symbol.png', '/favicon.ico',
+                                  '/fonts/PretendardStd-Regular.woff2',
+                                  '/_next/static/chunks/app/%5Blocale%5D/login.js']
+                        for index, asset in enumerate(assets):
+                            check('legacy-static-' + str(index), HOSTS['LEGACY_APP_HOST'], asset, 200, backend='web')
+                        before = len(events)
+                        check('legacy-static-head', HOSTS['LEGACY_APP_HOST'], assets[0], 200, method='HEAD')
+                        assert len(events) == before + 1 and events[-1]['backend'] == 'web'
+                        for index, unsafe in enumerate(['/_next/static/../../api/auth/me',
+                                                        '/_next/static/%2e%2e/%2e%2e/api/auth/me',
+                                                        '/_next/static/%252e%252e/api/auth/me',
+                                                        '/brand/..\\..\\api/auth/me']):
+                            check('legacy-static-unsafe-' + str(index), HOSTS['LEGACY_APP_HOST'], unsafe,
+                                  400, no_upstream=True)
                         check('legacy-recovery-ui-edge-only', HOSTS['LEGACY_APP_HOST'], '/ko/invite', 200, backend='web')
                         check('legacy-oidc-edge-only', HOSTS['LEGACY_APP_HOST'], '/api/sso/callback?state=fixture-query-secret&code=fixture-code', 200, backend='api')
                         check('legacy-saml-edge-only', HOSTS['LEGACY_APP_HOST'], '/api/sso/saml/acs', 200,
@@ -219,13 +244,21 @@ def main():
                               method='POST', body='fixture-body-secret', no_upstream=True)
                         check('legacy-new-sso-start', HOSTS['LEGACY_APP_HOST'], '/api/sso/acme/start', 307,
                               destination='https://' + environment['APP_HOST'] + '/api/sso/acme/start')
+                        for locale in ['en', 'ja']:
+                            check('legacy-sso-locale-' + locale, HOSTS['LEGACY_APP_HOST'],
+                                  '/api/sso/acme/start?locale=' + locale + '&ignored=discard', 307,
+                                  destination='https://' + environment['APP_HOST'] + '/api/sso/acme/start?locale=' + locale)
+                        check('legacy-sso-locale-invalid', HOSTS['LEGACY_APP_HOST'], '/api/sso/acme/start?locale=xx', 307,
+                              destination='https://' + environment['APP_HOST'] + '/api/sso/acme/start')
+                        check('legacy-sso-post-denied', HOSTS['LEGACY_APP_HOST'], '/api/sso/acme/start', 409,
+                              method='POST', body='{"returnTo":"/ko/invite#token=fixture-body-secret"}', no_upstream=True)
                         check('admin-closed', HOSTS['ADMIN_HOST'], '/ko', 404, no_upstream=True)
                         check('admin-user-login-denied', HOSTS['ADMIN_HOST'], '/api/auth/login', 404,
                               method='POST', no_upstream=True)
                 finally:
                     tls.stop(process)
             text = log.read_text()
-            for marker in ['fixture-query-secret', 'fixture-header-secret', 'fixture-body-secret']:
+            for marker in ['fixture-query-secret', 'fixture-header-secret', 'fixture-body-secret', 'fixture-fragment-secret']:
                 assert marker not in text, ('credential log leak', profile, marker)
     finally:
         for server in servers:

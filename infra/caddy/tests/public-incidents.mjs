@@ -38,7 +38,8 @@ for (const host of ["public.example.test", "app.example.test"]) {
   for (const path of ["/api/status/incidents", "/api/status/incidents/fixture-1"]) {
     const res = await read(host, path);
     assert.equal(res.status, 200);
-    assert.deepEqual(JSON.parse(res.body), { upstream: "web", host, path });
+    const upstream = host === "app.example.test" ? "api" : "web";
+    assert.deepEqual(JSON.parse(res.body), { upstream, host, path });
     checked++;
   }
 }

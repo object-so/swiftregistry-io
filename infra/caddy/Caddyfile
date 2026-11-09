@@ -11,9 +11,9 @@
 	request>headers>Cookie delete
 	request>headers>X-Csrf-Token delete
 	resp_headers>Set-Cookie delete
-	# Signed query capabilities must not appear in access or proxy error logs.
+	# Redirect fragments can also carry one-time invitation capabilities.
 	request>uri regexp "\?.*$" ""
-	resp_headers>Location regexp "\?.*$" ""
+	resp_headers>Location delete
 }
 
 {
@@ -106,7 +106,17 @@
 {$APP_HOST} {
 	import security_headers
 	import access_log
-	reverse_proxy web:3000
+	# Preserve the browser Host for WebAuthn/SSO; Next rewrites replace it with the API target.
+	@dashboard_api {
+		path /api /api/*
+		not path /api/healthz
+	}
+	handle @dashboard_api {
+		reverse_proxy api:8080
+	}
+	handle {
+		reverse_proxy web:3000
+	}
 }
 
 # Exact imports fail when a selected profile is missing. The default adds no hosts.
