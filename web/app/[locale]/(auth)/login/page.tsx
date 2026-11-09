@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { getDictionary } from "@/lib/i18n";
 import { AuthForm } from "@/components/AuthForm";
+import { headers } from "next/headers";
+import { configuredHostMigration, isLegacyHost } from "@/lib/host-migration";
 
 export async function generateMetadata({
   params,
@@ -19,12 +21,18 @@ export default async function LoginPage({
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
+  const migration = configuredHostMigration();
+  const legacyRecovery = migration && isLegacyHost(migration, (await headers()).get("host"))
+    ? { until: new Date(migration.until).toISOString().replace(".000Z", "Z"), loginURL: new URL(`/${locale}/login`, migration.primary).toString() }
+    : undefined;
   return (
     <AuthForm
       locale={locale}
       mode="login"
+      legacyRecovery={legacyRecovery}
       labels={{
         title: t.auth.loginTitle,
+        migration: t.auth.migration,
         totpCode: t.auth.totpCode,
         recoveryCode: t.auth.recoveryCode,
         passkey: t.auth.passkey,

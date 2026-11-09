@@ -3943,21 +3943,64 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: locale
+          in: query
+          required: false
+          schema: { type: string, enum: [ko, en, ja] }
+          description: Preserve this locale for the dashboard return. Omit for the legacy /dashboard destination.
       responses:
         '303': { description: IdP redirect and HttpOnly browser binding cookie (OIDC Lax, SAML Secure/None); ten minute single-use state }
+        '400': { description: Unsupported locale }
         '401': { description: Missing or disabled SSO }
         '403': { description: 요금제 한도 }
+    post:
+      operationId: startOrganizationSSOWithReturn
+      tags: [auth]
+      summary: Start SSO with an encrypted invitation return context
+      description: Requires the signed CSRF cookie and X-CSRF-Token header, but no authenticated session. The invitation token stays out of the IdP URL and is encrypted in the ten-minute single-use, browser-bound transaction. New transactions bind the selected dashboard origin and protocol. No session exchange or automatic invitation acceptance occurs.
+      security: [{ csrfToken: [] }]
+      parameters:
+        - { name: orgSlug, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [returnTo]
+              properties:
+                returnTo:
+                  type: string
+                  maxLength: 273
+                  pattern: '^/(ko|en|ja)/invite#token=[A-Za-z0-9_-]{1,256}$'
+                  description: Supported-locale invitation path with a real token fragment. Absolute URLs and other destinations are rejected.
+      responses:
+        '200':
+          description: Authorization URL and HttpOnly browser-binding cookie; no Location header. No session or invitation membership is issued at this step.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationURL]
+                properties:
+                  authorizationURL: { type: string, format: uri }
+        '400': { description: Invalid JSON }
+        '401': { description: Missing or disabled SSO }
+        '403': { description: Invalid CSRF cookie/header or 요금제 한도 }
+        '413': { description: JSON body exceeds 4 KiB }
+        '415': { description: JSON Content-Type required }
+        '422': { description: Invalid invitation return path }
   /api/sso/callback:
     get:
       operationId: finishOrganizationSSO
       tags: [auth]
       summary: Consume state, verify ID token, issue session and redirect
-      description: Requires swr_sso browser binding. Existing accounts must already belong to the organization. New IdP-verified email accounts join as member, independently of SIGNUP_ENABLED, with a JIT audit event. SSO satisfies 2FA.
+      description: Requires swr_sso browser binding. Existing accounts require an existing SSO identity link and organization membership; matching email alone never links an account. New IdP-verified email accounts join as member, independently of SIGNUP_ENABLED, with a JIT audit event. SSO satisfies 2FA. New encrypted transactions bind the original dashboard origin and protocol; legacy unexpired transactions retain their original validation rules.
       parameters:
         - { name: state, in: query, required: true, schema: { type: string } }
         - { name: code, in: query, required: true, schema: { type: string } }
       responses:
-        '303': { description: Session and CSRF cookies, redirect to /dashboard }
+        '303': { description: Session and CSRF cookies; validated invitation fragment return, selected-locale dashboard or legacy /dashboard }
         '401': { description: Invalid, expired, consumed or unbound state, invalid IdP identity or non-member existing account }
 
   /api/sso/saml/acs:
@@ -3977,7 +4020,7 @@ paths:
                 SAMLResponse: { type: string, maxLength: 349528, description: Base64 SAML Response XML }
                 RelayState: { type: string, maxLength: 256 }
       responses:
-        '303': { description: Session and CSRF cookies, redirect to /dashboard }
+        '303': { description: Session and CSRF cookies; validated invitation fragment return, selected-locale dashboard or legacy /dashboard }
         '401': { description: Invalid assertion, expired/replayed/unbound request or disallowed identity }
         '413': { description: Form body too large }
 

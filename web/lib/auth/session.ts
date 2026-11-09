@@ -1,6 +1,10 @@
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { components } from "@/lib/api/management";
+import { configuredHostMigration } from "@/lib/host-migration";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { Readable } from "node:stream";
 
 export type Me = components["schemas"]["Me"];
 
@@ -21,8 +25,39 @@ export async function authenticatedGet(path: string): Promise<Response | null> {
     );
   }
 
+  const requestHeaders: Record<string, string> = { Cookie: `${SESSION_COOKIE_NAME}=${session.value}` };
+  const migration = configuredHostMigration();
+  if (migration) {
+    const host = (await headers()).get("host")?.toLowerCase();
+    const origin = [migration.primary, migration.legacy].find(url => host === url.host
+      || (!url.port && host === `${url.hostname}:${url.protocol === "https:" ? "443" : "80"}`));
+    if (!origin) throw new Error("Unrecognized management request host");
+    // Preserve the validated realm so the API enforces the legacy deadline and route boundary.
+    requestHeaders.Host = origin.host;
+    const target = new URL(`${base.replace(/\/+$/, "")}${path}`);
+    if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) throw new Error("Invalid internal management URL");
+    // Node fetch discards Host; use the native transport for this explicit authority boundary.
+    return new Promise<Response>((resolve, reject) => {
+      const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+      const outgoing = send(target, { method: "GET", headers: requestHeaders, timeout: 300_000 }, incoming => {
+        try {
+          const responseHeaders = new Headers();
+          for (const [name, value] of Object.entries(incoming.headers)) {
+            if (value !== undefined) for (const entry of Array.isArray(value) ? value : [value]) responseHeaders.append(name, entry);
+          }
+          const status = incoming.statusCode ?? 502;
+          const body = [204, 205, 304].includes(status) ? null : Readable.toWeb(incoming);
+          if (!body) incoming.resume();
+          resolve(new Response(body as BodyInit | null, { status, headers: responseHeaders }));
+        } catch (error) { incoming.destroy(); reject(error); }
+      });
+      outgoing.once("error", reject);
+      outgoing.once("timeout", () => outgoing.destroy(new Error("Internal management request timed out")));
+      outgoing.end();
+    });
+  }
   return fetch(`${base.replace(/\/+$/, "")}${path}`, {
-    headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.value}` },
+    headers: requestHeaders,
     cache: "no-store",
   });
 }

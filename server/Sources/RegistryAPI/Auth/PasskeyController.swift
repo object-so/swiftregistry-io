@@ -41,16 +41,32 @@ struct PasskeyController: RouteCollection {
     }
     struct AuthenticationOptions: Content { let challenge: String; let rpId: String; let timeout: Int; let userVerification: String }
 
-    func configuration(_ req: Request) throws -> (String, String) {
-        guard let origin = Environment.get("APP_ORIGIN"),
-              let validated = try? RegistryBaseURL.validated(origin, requireHTTPS: req.application.environment == .production),
-              let components = URLComponents(string: validated), let host = components.host,
-              components.path.isEmpty || components.path == "/" else { throw Abort(.serviceUnavailable) }
-        if components.scheme != "https", !["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) { throw Abort(.serviceUnavailable) }
-        return (validated.trimmingCharacters(in: CharacterSet(charactersIn: "/")), host)
+    func configuration(_ req: Request, registering: Bool = false) throws -> (String, String) {
+        do {
+            let origins: DashboardOrigins
+            if let configured = req.application.dashboardOrigins {
+                origins = configured
+            } else {
+                guard let configured = try DashboardOrigins.configured(production: req.application.environment == .production) else { throw Abort(.serviceUnavailable) }
+                origins = configured
+            }
+            let hosts = req.headers[.host]
+            guard hosts.count <= 1 else { throw Abort(.badRequest) }
+            let origin = try origins.select(host: hosts.first, registering: registering)
+            guard let host = URLComponents(string: origin.absoluteString)?.host else { throw Abort(.serviceUnavailable) }
+            return (origin.absoluteString, host.lowercased())
+        } catch DashboardOrigins.Failure.unknownHost {
+            throw Abort(.forbidden)
+        } catch DashboardOrigins.Failure.legacyExpired, DashboardOrigins.Failure.legacyRegistration {
+            throw Abort(.conflict)
+        } catch let abort as any AbortError {
+            throw abort
+        } catch {
+            throw Abort(.serviceUnavailable)
+        }
     }
-    func manager(_ req: Request) throws -> WebAuthnManager {
-        let (origin, host) = try configuration(req)
+    func manager(_ req: Request, registering: Bool = false) throws -> WebAuthnManager {
+        let (origin, host) = try configuration(req, registering: registering)
         return WebAuthnManager(configuration: .init(relyingPartyID: host, relyingPartyName: "Swift Registry", relyingPartyOrigin: origin))
     }
     static func base64(_ data: Data) -> String {
@@ -75,6 +91,7 @@ struct PasskeyController: RouteCollection {
     }
     func registrationOptions(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
+        let (_, host) = try configuration(req, registering: true)
         let actor = try OrgController.actor(req)
         let body = try req.content.decode(AccountController.Reauthentication.self)
         guard let passwords = req.passwordHasher else { throw Abort(.serviceUnavailable) }
@@ -82,8 +99,7 @@ struct PasskeyController: RouteCollection {
             let user = try await AccountSecurityStore.lockUser(actor.userID, on: tx)
             try await AccountSecurityStore.reauthenticate(user, currentPassword: body.currentPassword, passwords: passwords)
         }
-        let (_, host) = try configuration(req)
-        let keys = try await UserPasskey.query(on: req.db).filter(\.$user.$id == actor.userID).all()
+        let keys = try await UserPasskey.query(on: req.db).filter(\.$user.$id == actor.userID).filter(\.$relyingPartyID == host).all()
         let (challenge, binding) = try await issueChallenge(req, userID: actor.userID, purpose: "register")
         let options = RegistrationOptions(challenge: challenge, rp: .init(id: host, name: "Swift Registry"),
             user: .init(id: Self.base64(Data(actor.userID.uuidString.utf8)), name: actor.email, displayName: actor.name),
@@ -128,6 +144,8 @@ struct PasskeyController: RouteCollection {
     }
     func register(_ req: Request) async throws -> HTTPStatus {
         try AuthController.requireJSON(req)
+        let webAuthn = try manager(req, registering: true)
+        let (_, relyingPartyID) = try configuration(req, registering: true)
         let reauthentication = try req.content.decode(AccountController.Reauthentication.self)
         let userID = try OrgController.actor(req).userID
         guard let passwords = req.passwordHasher else { throw Abort(.serviceUnavailable) }
@@ -138,7 +156,6 @@ struct PasskeyController: RouteCollection {
         let body = try req.content.decode(Registration.self)
         let (envelope, challenge) = try await consume(req, purpose: "register", userID: userID)
         let credentialID = Self.base64(try Self.decode(envelope.id))
-        let webAuthn = try manager(req)
         let name = body.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 100, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw Abort(.unprocessableEntity) }
         do {
@@ -151,6 +168,7 @@ struct PasskeyController: RouteCollection {
                 try await AccountSecurityStore.reauthenticate(user, currentPassword: body.currentPassword, passwords: passwords)
                 let key = UserPasskey()
                 key.$user.id = userID; key.credentialID = credentialID; key.publicKey = Data(credential.publicKey)
+                key.relyingPartyID = relyingPartyID
                 key.signCount = Int64(credential.signCount); key.name = name; key.createdAt = Date()
                 try await key.create(on: tx)
                 try await AccountSecurityStore.audit("account.passkey.added", user: user, on: tx)
@@ -164,7 +182,8 @@ struct PasskeyController: RouteCollection {
         let body = try req.content.decode(Assertion.self)
         let (envelope, challenge) = try await consume(req, purpose: "authenticate", userID: nil)
         let credentialID = Self.base64(try Self.decode(envelope.id))
-        guard let candidate = try await UserPasskey.query(on: req.db).filter(\.$credentialID == credentialID).first(),
+        let (_, relyingPartyID) = try configuration(req)
+        guard let candidate = try await UserPasskey.query(on: req.db).filter(\.$credentialID == credentialID).filter(\.$relyingPartyID == relyingPartyID).first(),
               let tokens = req.application.tokenHasher else { throw Abort(.unauthorized) }
         let generated = tokens.generate(), expires = Date().addingTimeInterval(SessionCookie.ttl)
         let webAuthn = try manager(req)
@@ -174,7 +193,7 @@ struct PasskeyController: RouteCollection {
                 let user = try await AccountSecurityStore.lockUser(candidate.$user.id, on: tx)
                 let emergency = try await SSOLoginPolicy.emergencyOwner(user.requireID(), on: tx)
                 guard !emergency else { throw SSOLoginPolicy.denied() }
-                guard let key = try await UserPasskey.find(candidate.id, on: tx), key.credentialID == credentialID,
+                guard let key = try await UserPasskey.find(candidate.id, on: tx), key.credentialID == credentialID, key.relyingPartyID == relyingPartyID,
                       let count = UInt32(exactly: key.signCount) else { throw Abort(.unauthorized) }
                 let verified = try webAuthn.finishAuthentication(credential: body.credential, expectedChallenge: challenge,
                     credentialPublicKey: Array(key.publicKey), credentialCurrentSignCount: count, requireUserVerification: true)

@@ -11,6 +11,7 @@ final class SSODBTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else { throw XCTSkip("Disposable SSO PostgreSQL tests are not enabled") }
         let app = try await Application.make(.testing)
+        app.dashboardOrigins = try DashboardOrigins(primary: URL(string: "https://console.fixture.invalid")!)
         do {
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url), maxConnectionsPerEventLoop: 4), as: .psql)
             app.migrations.add(CreateBootstrap()); app.migrations.add(RegistryPersistence.migrations())
@@ -99,23 +100,154 @@ final class SSODBTests: XCTestCase {
             XCTAssertEqual(count, 0)
         }
     }
+    func testInvitationStartKeepsTheReturnEncryptedAndOutOfTheIdPURL() async throws {
+        try await withDB { app, _, _ in
+            self.stub(app)
+            let tokens = try XCTUnwrap(app.tokenHasher)
+            struct Body: Content { let returnTo: String }
+            struct Authorization: Content { let authorizationURL: String }
+            let target = "/ko/invite#token=dummy-invitation"
+            try await app.test(.POST, "api/sso/sso-test/start", beforeRequest: { req in
+                req.headers.replaceOrAdd(name: .host, value: "console.fixture.invalid")
+                try req.content.encode(Body(returnTo: target))
+                req.addCSRF(hasher: tokens, production: false)
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .ok)
+                guard res.status == .ok else { return }
+                XCTAssertNil(res.headers.first(name: .location))
+                let result = try res.content.decode(Authorization.self)
+                XCTAssertTrue(result.authorizationURL.hasPrefix("https://idp.example.com/authorize?"))
+                XCTAssertFalse(result.authorizationURL.contains("dummy-invitation"))
+                let stored = try await SSOAttempt.query(on: app.db).first()
+                let attempt = try XCTUnwrap(stored)
+                XCTAssertNil(attempt.verifier.range(of: Data("dummy-invitation".utf8)))
+                let clear = try tokens.openSSO(attempt.verifier, organizationID: attempt.$organization.id)
+                let context = try XCTUnwrap(JSONSerialization.jsonObject(with: clear) as? [String: Any])
+                XCTAssertEqual(context["returnTo"] as? String, target)
+                XCTAssertEqual(context["origin"] as? String, "https://console.fixture.invalid")
+                XCTAssertEqual(context["protocolName"] as? String, "oidc")
+                let verifier = try XCTUnwrap(context["verifier"] as? String)
+                let query = try XCTUnwrap(URLComponents(string: result.authorizationURL)?.queryItems)
+                XCTAssertEqual(query.first { $0.name == "code_challenge" }?.value, OIDCIdentity.challenge(verifier))
+                XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix("swr_sso=") && $0.lowercased().contains("httponly") })
+            })
+        }
+    }
+
+    func testEncryptedInvitationReturnSurvivesCallbackAndRemainsSingleUse() async throws {
+        try await withDB { app, org, _ in
+            self.stub(app)
+            let (attempt, state) = try await self.attempt(app, org: org)
+            let tokens = try XCTUnwrap(app.tokenHasher), target = "/ja/invite#token=dummy-invitation"
+            attempt.verifier = try SSOLoginContext.seal(verifier: String(repeating: "v", count: 43),
+                protocolName: "oidc", origin: "https://console.fixture.invalid", returnTo: target,
+                locale: nil, tokens: tokens, organizationID: org.requireID())
+            try await attempt.update(on: app.db)
+            let path = "api/sso/callback?state=\(state)&code=fixture"
+            try await app.test(.GET, path, beforeRequest: { req in
+                req.headers.replaceOrAdd(name: .host, value: "console.fixture.invalid")
+                req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .seeOther)
+                XCTAssertEqual(res.headers.first(name: .location), target)
+                XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+                XCTAssertEqual(res.headers.first(name: "Referrer-Policy"), "no-referrer")
+            })
+            let attempts = try await SSOAttempt.query(on: app.db).count()
+            let sessions = try await Session.query(on: app.db).count()
+            let verifications = try await AccountEmailVerification.query(on: app.db).count()
+            let memberships = try await Membership.query(on: app.db).count()
+            XCTAssertEqual(attempts, 0); XCTAssertEqual(sessions, 1)
+            XCTAssertEqual(verifications, 0); XCTAssertEqual(memberships, 2)
+            try await app.test(.GET, path, beforeRequest: { req in
+                req.headers.replaceOrAdd(name: .host, value: "console.fixture.invalid")
+                req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+            }, afterResponse: { res async throws in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertNil(res.headers.first(name: .location))
+                XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+        }
+    }
+
+    func testNewSSOContextRejectsAnotherHostButPreservesAnOldHostCallback() async throws {
+        try await withDB { app, org, _ in
+            self.stub(app)
+            app.dashboardOrigins = try DashboardOrigins(primary: URL(string: "https://console.fixture.invalid")!,
+                legacy: URL(string: "https://app.fixture.invalid")!, legacyUntil: Date().addingTimeInterval(300))
+            let tokens = try XCTUnwrap(app.tokenHasher)
+            for (host, status) in [("console.fixture.invalid", HTTPStatus.unauthorized), ("app.fixture.invalid", .seeOther)] {
+                let (attempt, state) = try await self.attempt(app, org: org)
+                attempt.verifier = try SSOLoginContext.seal(verifier: String(repeating: "v", count: 43),
+                    protocolName: "oidc", origin: "https://app.fixture.invalid", returnTo: nil,
+                    locale: "en", tokens: tokens, organizationID: org.requireID())
+                try await attempt.update(on: app.db)
+                try await app.test(.GET, "api/sso/callback?state=\(state)&code=fixture", beforeRequest: { req in
+                    req.headers.replaceOrAdd(name: .host, value: host)
+                    req.headers.cookie = ["swr_sso": .init(string: "browser-binding")]
+                }, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, status)
+                    if status == .seeOther { XCTAssertEqual(res.headers.first(name: .location), "/en/dashboard") }
+                    else {
+                        XCTAssertNil(res.headers.first(name: .location))
+                        XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+                    }
+                })
+                let sessions = try await Session.query(on: app.db).count()
+                XCTAssertEqual(sessions, status == .seeOther ? 1 : 0)
+            }
+        }
+    }
+
+    func testInvitationStartRequiresCSRFAndRejectsUnsafeDestinationsBeforeCreatingState() async throws {
+        try await withDB { app, _, _ in
+            self.stub(app)
+            let tokens = try XCTUnwrap(app.tokenHasher)
+            struct Body: Content { let returnTo: String }
+            try await app.test(.POST, "api/sso/sso-test/start", beforeRequest: { req in
+                try req.content.encode(Body(returnTo: "/ko/invite#token=dummy"))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .forbidden) })
+            for target in ["https://attacker.invalid", "//attacker.invalid", "/ko/dashboard#token=dummy",
+                           "/xx/invite#token=dummy", "/ko/invite#token=dummy&session=other"] {
+                try await app.test(.POST, "api/sso/sso-test/start", beforeRequest: { req in
+                    try req.content.encode(Body(returnTo: target))
+                    req.addCSRF(hasher: tokens, production: false)
+                }, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .unprocessableEntity)
+                    XCTAssertNil(res.headers.first(name: .location))
+                    XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix("swr_sso=") })
+                })
+            }
+            let attempts = try await SSOAttempt.query(on: app.db).count()
+            let sessions = try await Session.query(on: app.db).count()
+            XCTAssertEqual(attempts, 0); XCTAssertEqual(sessions, 0)
+        }
+    }
+
     func testStartBindsStateNonceAndPKCE() async throws {
         try await withDB { app, _, _ in
             self.stub(app)
-            try await app.test(.GET, "api/sso/sso-test/start", afterResponse: { res async throws in
-                XCTAssertEqual(res.status, .seeOther)
-                let location = try XCTUnwrap(res.headers.first(name: .location))
-                let query = try XCTUnwrap(URLComponents(string: location)?.queryItems)
-                let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
-                XCTAssertEqual(values["response_type"], "code"); XCTAssertEqual(values["code_challenge_method"], "S256")
-                let stored = try await SSOAttempt.query(on: app.db).first()
-                let row = try XCTUnwrap(stored), tokens = try XCTUnwrap(app.tokenHasher)
-                XCTAssertEqual(values["nonce"], row.nonce)
-                XCTAssertEqual(tokens.hash(try XCTUnwrap(values["state"])), row.stateHash)
-                let verifier = String(decoding: try tokens.openSSO(row.verifier, organizationID: row.$organization.id), as: UTF8.self)
-                XCTAssertEqual(values["code_challenge"], OIDCIdentity.challenge(verifier))
-                XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix("swr_sso=") && $0.lowercased().contains("httponly") })
-            })
+            for locale in [nil, "en", "ja"] as [String?] {
+                let suffix = locale.map { "?locale=\($0)" } ?? ""
+                try await app.test(.GET, "api/sso/sso-test/start" + suffix, afterResponse: { res async throws in
+                    XCTAssertEqual(res.status, .seeOther)
+                    let location = try XCTUnwrap(res.headers.first(name: .location))
+                    let query = try XCTUnwrap(URLComponents(string: location)?.queryItems)
+                    let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+                    XCTAssertEqual(values["response_type"], "code"); XCTAssertEqual(values["code_challenge_method"], "S256")
+                    let tokens = try XCTUnwrap(app.tokenHasher)
+                    let hash = tokens.hash(try XCTUnwrap(values["state"]))
+                    let stored = try await SSOAttempt.query(on: app.db).filter(\.$stateHash == hash).first()
+                    let row = try XCTUnwrap(stored)
+                    XCTAssertEqual(values["nonce"], row.nonce)
+                    let context = try JSONDecoder().decode(SSOLoginContext.self, from: tokens.openSSO(row.verifier, organizationID: row.$organization.id))
+                    XCTAssertEqual(context.version, 1)
+                    XCTAssertEqual(context.origin, "https://console.fixture.invalid")
+                    XCTAssertEqual(context.locale, locale)
+                    XCTAssertEqual(values["code_challenge"], OIDCIdentity.challenge(context.verifier))
+                    XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix("swr_sso=") && $0.lowercased().contains("httponly") })
+                })
+            }
         }
     }
     func testExistingNonMemberAndExpiredAttemptDenied() async throws {

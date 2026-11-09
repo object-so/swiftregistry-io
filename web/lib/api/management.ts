@@ -3051,7 +3051,11 @@ export interface paths {
         /** Start OIDC code + S256 PKCE or SAML Redirect AuthnRequest */
         get: operations["startOrganizationSSO"];
         put?: never;
-        post?: never;
+        /**
+         * Start SSO with an encrypted invitation return context
+         * @description Requires the signed CSRF cookie and X-CSRF-Token header, but no authenticated session. The invitation token stays out of the IdP URL and is encrypted in the ten-minute single-use, browser-bound transaction. New transactions bind the selected dashboard origin and protocol. No session exchange or automatic invitation acceptance occurs.
+         */
+        post: operations["startOrganizationSSOWithReturn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3067,7 +3071,7 @@ export interface paths {
         };
         /**
          * Consume state, verify ID token, issue session and redirect
-         * @description Requires swr_sso browser binding. Existing accounts must already belong to the organization. New IdP-verified email accounts join as member, independently of SIGNUP_ENABLED, with a JIT audit event. SSO satisfies 2FA.
+         * @description Requires swr_sso browser binding. Existing accounts require an existing SSO identity link and organization membership; matching email alone never links an account. New IdP-verified email accounts join as member, independently of SIGNUP_ENABLED, with a JIT audit event. SSO satisfies 2FA. New encrypted transactions bind the original dashboard origin and protocol; legacy unexpired transactions retain their original validation rules.
          */
         get: operations["finishOrganizationSSO"];
         put?: never;
@@ -7415,7 +7419,10 @@ export interface operations {
     };
     startOrganizationSSO: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Preserve this locale for the dashboard return. Omit for the legacy /dashboard destination. */
+                locale?: "ko" | "en" | "ja";
+            };
             header?: never;
             path: {
                 orgSlug: string;
@@ -7426,6 +7433,13 @@ export interface operations {
         responses: {
             /** @description IdP redirect and HttpOnly browser binding cookie (OIDC Lax */
             303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unsupported locale */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7447,6 +7461,80 @@ export interface operations {
             };
         };
     };
+    startOrganizationSSOWithReturn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgSlug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Supported-locale invitation path with a real token fragment. Absolute URLs and other destinations are rejected. */
+                    returnTo: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Authorization URL and HttpOnly browser-binding cookie; no Location header. No session or invitation membership is issued at this step. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri */
+                        authorizationURL: string;
+                    };
+                };
+            };
+            /** @description Invalid JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or disabled SSO */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid CSRF cookie/header or 요금제 한도 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description JSON body exceeds 4 KiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description JSON Content-Type required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid invitation return path */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     finishOrganizationSSO: {
         parameters: {
             query: {
@@ -7459,7 +7547,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session and CSRF cookies */
+            /** @description Session and CSRF cookies; validated invitation fragment return */
             303: {
                 headers: {
                     [name: string]: unknown;
@@ -7492,7 +7580,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Session and CSRF cookies */
+            /** @description Session and CSRF cookies; validated invitation fragment return */
             303: {
                 headers: {
                     [name: string]: unknown;

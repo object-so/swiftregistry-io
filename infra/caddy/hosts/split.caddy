@@ -32,21 +32,34 @@
 		method GET HEAD
 		path_regexp legacyRecovery ^/(ko|en|ja)/(login|forgot-password|reset-password|verify-email|invite|migrate)/?$
 	}
+	@legacy_assets {
+		method GET HEAD
+		path /_next/static/* /brand/* /fonts/*.woff2 /favicon.ico
+	}
+	# Keep ambiguous legacy paths from being normalized into a different upstream route.
+	@legacy_unsafe_path expression `{http.request.orig_uri.path}.matches(r'(^|/)\.{1,2}(/|$)|[%\\]')`
 	@legacy_sso_start {
 		method GET HEAD
 		path_regexp legacySSOStart ^/api/sso/[^/]+/start$
 	}
+	map {query.locale} {legacy_sso_locale} {
+		en "?locale=en"
+		ja "?locale=ja"
+		default ""
+	}
 	@legacy_api path /api /api/*
 	@legacy_navigation method GET HEAD
 	route {
+		respond @legacy_unsafe_path 400
 		reverse_proxy @legacy_oidc api:8080
 		reverse_proxy @legacy_billing_return web:3000
 		respond @sensitive_query 400
+		reverse_proxy @legacy_assets web:3000
 		reverse_proxy @legacy_read api:8080
 		reverse_proxy @legacy_confirm api:8080
 		reverse_proxy @legacy_billing_authorize api:8080
 		reverse_proxy @legacy_recovery web:3000
-		redir @legacy_sso_start https://{$APP_HOST}{path} 307
+		redir @legacy_sso_start https://{$APP_HOST}{path}{legacy_sso_locale} 307
 		handle @legacy_api {
 			header Content-Type application/problem+json
 			respond `{"type":"urn:swiftregistry:problem:migration_required","title":"Console migration required","status":409}` 409

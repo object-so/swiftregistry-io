@@ -1,8 +1,8 @@
-import { ApiError, resolveBaseUrl } from "./client";
+import { ApiError, resolveManagementBaseUrl } from "./client";
 
 /** Dashboard mutations share the same signed CSRF handshake as the generated client. */
 export async function accountRequest<T = void>(locale: string, path: string, method = "GET", body?: unknown): Promise<T> {
-  const base = resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", process.env.NEXT_PUBLIC_APP_BASE_URL);
+  const base = resolveManagementBaseUrl();
   const headers: Record<string, string> = { "Accept-Language": locale };
   if (method !== "GET") {
     const csrf = await fetch(`${base}/api/auth/csrf`, { credentials: "include", cache: "no-store" });

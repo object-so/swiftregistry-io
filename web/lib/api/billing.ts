@@ -1,4 +1,4 @@
-import { ApiError, resolveBaseUrl } from "./client";
+import { ApiError, resolveManagementBaseUrl } from "./client";
 
 export interface BillingSnapshot {
   tier: "free" | "pro" | "enterprise";
@@ -22,7 +22,7 @@ export function isTestClientKey(key: string | undefined): key is string {
 
 /** Same credential, locale, and signed-CSRF boundary as createManagementClient. */
 export async function billingPost<T>(orgId: string, action: "customer-key" | "authorize" | "cancel", locale: string, body: object = {}): Promise<T> {
-  const base = resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", process.env.NEXT_PUBLIC_APP_BASE_URL);
+  const base = resolveManagementBaseUrl();
   const csrf = await fetch(`${base}/api/auth/csrf`, { credentials: "include", cache: "no-store", headers: { "Accept-Language": locale } });
   if (!csrf.ok) throw new ApiError(csrf.status, undefined);
   const { token } = await csrf.json() as { token?: unknown };

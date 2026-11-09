@@ -16,7 +16,8 @@ final class ReleaseLifecycleDBTests: XCTestCase {
         }
         let app = try await Application.make(.testing)
         do {
-            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url)), as: .psql)
+            // Lock holders, competing transactions and observers need independent connections.
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url), maxConnectionsPerEventLoop: 4), as: .psql)
             app.migrations.add(CreateBootstrap()); app.migrations.add(RegistryPersistence.migrations())
             try await app.autoMigrate()
             let owner = User(email: "lifecycle-owner@example.invalid", name: "owner")

@@ -34,7 +34,7 @@ extension SSOController {
         let attempt = SSOAttempt()
         attempt.$organization.id = try org.requireID(); attempt.revision = config.revision
         attempt.stateHash = state.hash; attempt.bindingHash = binding.hash; attempt.nonce = requestID
-        attempt.verifier = try tokens.sealSSO(Data("saml".utf8), organizationID: org.requireID())
+        attempt.verifier = try sealLoginContext(req, organizationID: org.requireID(), protocolName: "saml", verifier: "saml")
         attempt.expiresAt = Date().addingTimeInterval(600)
         let db = try BillingController.database(req)
         try await SSOAttempt.query(on: db).filter(\.$expiresAt < Date()).delete()
@@ -72,10 +72,12 @@ extension SSOController {
                   config.enabled, config.protocolName == "saml", config.revision == attempt.revision,
                   let pem = config.idpCertificatePEM else { throw Self.denied(req) }
             try await Self.entitlement(attempt.$organization.id, on: db, path: req.url.path)
+            let context = try openLoginContext(req, attempt: attempt, protocolName: "saml")
             let urls = try samlURLs(req)
             let identity = try SAMLIdentity.verify(bytes, certificatePEM: pem, issuer: config.issuer, acs: urls.acs,
                 entityID: urls.entityID, requestID: attempt.nonce, allowedDomains: config.allowedDomains, now: Date())
-            let response = try await finish(req, attempt: attempt, config: config, email: identity.email, subject: identity.sub)
+            let response = try await finish(req, attempt: attempt, config: config, email: identity.email, subject: identity.sub,
+                returnTo: context.returnTo, locale: context.locale)
             response.cookies["swr_saml"] = .init(string: "", maxAge: 0, path: "/api/sso/saml", isSecure: true, isHTTPOnly: true, sameSite: .some(.none))
             return response
         } catch { throw Self.denied(req) }

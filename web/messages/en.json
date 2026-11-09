@@ -477,6 +477,12 @@
     "addDependency": "Add the dependency to Package.swift"
   },
   "auth": {
+    "migration": {
+      "title": "User console address change",
+      "body": "Sign in again on the new console, then register a passkey in account settings. Existing passkeys work only at the previous address.",
+      "deadline": "Previous address recovery deadline (UTC)",
+      "continue": "Sign in on the new console"
+    },
     "ssoLogin": "Sign in with SSO",
     "ssoSlug": "Organization slug",
     "totpCode": "Authentication code",

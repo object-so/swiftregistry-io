@@ -2,6 +2,7 @@ import XCTVapor
 import Fluent
 import FluentPostgresDriver
 import SQLKit
+import Crypto
 @testable import RegistryAPI
 @testable import RegistryCore
 
@@ -13,6 +14,7 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             throw XCTSkip("Account/team PostgreSQL integration tests are not enabled.")
         }
         let app = try await Application.make(.testing)
+        app.dashboardOrigins = try DashboardOrigins(primary: URL(string: "https://console.fixture.invalid")!)
         do {
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url), maxConnectionsPerEventLoop: 4), as: .psql)
             app.migrations.add(CreateBootstrap())
@@ -294,6 +296,125 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             let events = try await AuditEvent.query(on: app.db).filter(\.$action == "account.totp.enabled").all()
             XCTAssertEqual(events.count, 1)
             XCTAssertEqual(events.first?.outcome, .success)
+        }
+    }
+
+    func testPasskeyMigrationRequiresExplicitOriginalRPAndPreservesLegacyWriters() async throws {
+        try await withDB { app in
+            let user = try await self.user(app, "passkey-backfill@example.invalid")
+            let userID = try user.requireID(), id = UUID(), bytes = Data([1, 2, 3])
+            let created = Date(timeIntervalSince1970: 1_700_000_000)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await AddPasskeyRelyingParty().revert(on: app.db)
+            try await sql.raw("""
+                INSERT INTO user_passkeys (id,user_id,credential_id,public_key,sign_count,name,created_at)
+                VALUES (\(bind: id),\(bind: userID),'legacy-key',\(bind: bytes),37,'Legacy fixture',\(bind: created))
+                """).run()
+            do {
+                try await AddPasskeyRelyingParty().prepare(on: app.db)
+                XCTFail("Existing credentials must not inherit the new application RP")
+            } catch { XCTAssertEqual(error as? PasskeyRelyingPartyMigrationError, .originalRPRequired) }
+            do {
+                try await AddPasskeyRelyingParty(originalRPID: "app.fixture.invalid/path").prepare(on: app.db)
+                XCTFail("The explicit original RP must be a host, not a URL or path")
+            } catch { XCTAssertEqual(error as? PasskeyRelyingPartyMigrationError, .invalidOriginalRP) }
+            let column = try await sql.raw("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='user_passkeys' AND column_name='relying_party_id'").first()
+            XCTAssertEqual(try column?.decode(column: "count", as: Int.self), 0)
+            try await AddPasskeyRelyingParty(originalRPID: "app.fixture.invalid").prepare(on: app.db)
+            let row = try await UserPasskey.find(id, on: app.db)
+            XCTAssertEqual(row?.relyingPartyID, "app.fixture.invalid")
+            XCTAssertEqual(row?.publicKey, bytes)
+            XCTAssertEqual(row?.signCount, 37)
+            XCTAssertEqual(row?.name, "Legacy fixture")
+            XCTAssertEqual(row?.createdAt, created)
+            let oldWriterID = UUID()
+            try await sql.raw("""
+                INSERT INTO user_passkeys (id,user_id,credential_id,public_key,sign_count,name,created_at)
+                VALUES (\(bind: oldWriterID),\(bind: userID),'legacy-writer-key',\(bind: bytes),0,'Old writer',\(bind: created))
+                """).run()
+            let oldWriter = try await UserPasskey.find(oldWriterID, on: app.db)
+            XCTAssertEqual(oldWriter?.relyingPartyID, "app.fixture.invalid")
+        }
+    }
+
+    func testPasskeyRegistrationCannotBeReusedInANewRPWithoutReregistration() async throws {
+        try await withDB { app in
+            let user = try await self.user(app, "passkey-realm@example.invalid")
+            let userID = try user.requireID(), controller = PasskeyController()
+            let actor = AuthenticatedActor(userID: userID, email: user.email, name: user.name, memberships: [])
+            let oldOrigin = URL(string: "https://app.fixture.invalid")!, newOrigin = URL(string: "https://console.fixture.invalid")!
+            app.dashboardOrigins = try DashboardOrigins(primary: oldOrigin)
+            let softwareKey = P256.Signing.PrivateKey(), credentialID = Data("old-rp-fixture".utf8)
+            func request(_ origin: URL, binding: String? = nil) -> Request {
+                let req = Request(application: app, on: app.eventLoopGroup.next())
+                req.headers.replaceOrAdd(name: .host, value: origin.host!)
+                req.authenticatedActor = actor
+                var cookies: HTTPCookies = [SessionCookie.name: .init(string: "fixture-registration-session")]
+                if let binding { cookies["swr_passkey"] = .init(string: binding) }
+                req.headers.cookie = cookies
+                return req
+            }
+            let optionsRequest = request(oldOrigin)
+            try optionsRequest.content.encode(EmptyPasskeyFixture())
+            let optionsResponse = try await controller.registrationOptions(optionsRequest)
+            let options = try optionsResponse.content.decode(PasskeyController.RegistrationOptions.self)
+            let binding = try XCTUnwrap(optionsResponse.cookies["swr_passkey"]?.string)
+            let registration = request(oldOrigin, binding: binding)
+            try registration.content.encode(PasskeyRealmFixture.registration(key: softwareKey, credentialID: credentialID,
+                challenge: options.challenge, origin: oldOrigin))
+            let registered = try await controller.register(registration)
+            XCTAssertEqual(registered, .created)
+            let savedRow = try await UserPasskey.query(on: app.db).first()
+            let saved = try XCTUnwrap(savedRow)
+            let originalPublicKey = saved.publicKey
+
+            app.dashboardOrigins = try DashboardOrigins(primary: newOrigin, legacy: oldOrigin,
+                legacyUntil: Date().addingTimeInterval(300))
+            func assertion(_ origin: URL, counter: UInt32, key: P256.Signing.PrivateKey, id: Data) async throws -> Request {
+                let req = request(origin)
+                try req.content.encode(EmptyPasskeyFixture())
+                let response = try await controller.authenticationOptions(req)
+                let options = try response.content.decode(PasskeyController.AuthenticationOptions.self)
+                let bound = try XCTUnwrap(response.cookies["swr_passkey"]?.string)
+                let result = request(origin, binding: bound)
+                try result.content.encode(PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                    challenge: options.challenge, origin: origin, counter: counter))
+                return result
+            }
+            // The software authenticator can sign either RP hash; the server must enforce registration provenance.
+            let oldAssertion = try await assertion(oldOrigin, counter: 1, key: softwareKey, id: credentialID)
+            let oldLogin = try await controller.authenticate(oldAssertion)
+            XCTAssertEqual(oldLogin.status, .ok)
+            let sessionsBefore = try await RegistryCore.Session.query(on: app.db).count()
+            let newAssertion = try await assertion(newOrigin, counter: 2, key: softwareKey, id: credentialID)
+            await self.rejects(.unauthorized) { _ = try await controller.authenticate(newAssertion) }
+            let sessionsAfter = try await RegistryCore.Session.query(on: app.db).count()
+            XCTAssertEqual(sessionsAfter, sessionsBefore)
+            let preservedRow = try await UserPasskey.find(saved.id, on: app.db)
+            let preserved = try XCTUnwrap(preservedRow)
+            XCTAssertEqual(preserved.publicKey, originalPublicKey)
+            XCTAssertEqual(preserved.signCount, 1)
+            XCTAssertEqual(preserved.name, "Realm fixture")
+            XCTAssertEqual(preserved.relyingPartyID, "app.fixture.invalid")
+
+            let newKey = P256.Signing.PrivateKey(), newID = Data("new-rp-fixture".utf8)
+            let newOptionsRequest = request(newOrigin)
+            try newOptionsRequest.content.encode(EmptyPasskeyFixture())
+            let newOptionsResponse = try await controller.registrationOptions(newOptionsRequest)
+            let newOptions = try newOptionsResponse.content.decode(PasskeyController.RegistrationOptions.self)
+            XCTAssertFalse(newOptions.excludeCredentials.contains { $0.id == saved.credentialID })
+            let newBinding = try XCTUnwrap(newOptionsResponse.cookies["swr_passkey"]?.string)
+            let newRegistration = request(newOrigin, binding: newBinding)
+            try newRegistration.content.encode(PasskeyRealmFixture.registration(key: newKey, credentialID: newID,
+                challenge: newOptions.challenge, origin: newOrigin))
+            let newRegistered = try await controller.register(newRegistration)
+            XCTAssertEqual(newRegistered, .created)
+            let primaryAssertion = try await assertion(newOrigin, counter: 1, key: newKey, id: newID)
+            let primaryLogin = try await controller.authenticate(primaryAssertion)
+            XCTAssertEqual(primaryLogin.status, .ok)
+            let keys = try await UserPasskey.query(on: app.db).all()
+            XCTAssertEqual(keys.count, 2)
+            XCTAssertEqual(Set(keys.map(\.relyingPartyID)), ["app.fixture.invalid", "console.fixture.invalid"])
         }
     }
 

@@ -27,7 +27,8 @@ final class FluentTokenStoreTests: XCTestCase {
             try? await app.autoRevert()
         }
         do {
-            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL)), as: .psql)
+            // Lock holders, competing transactions and observers need independent connections.
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: dbURL), maxConnectionsPerEventLoop: 4), as: .psql)
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
             // 비파괴적 정리: 다른 표준 하니스와 동일하게 시작 시 revert(토큰 먼저 비워 narrowing-revert 실패 회피).

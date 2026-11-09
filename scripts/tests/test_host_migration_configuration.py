@@ -1,0 +1,40 @@
+"""Keep the optional legacy recovery window aligned across API and web builds."""
+from pathlib import Path
+import unittest
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class HostMigrationConfigurationTests(unittest.TestCase):
+    def test_original_passkey_rp_reaches_both_migration_and_api(self):
+        services = yaml.safe_load((ROOT / 'docker-compose.prod.yml').read_text())['services']
+        for service in ['migrate', 'api']:
+            self.assertEqual(services[service]['environment']['PASSKEY_EXISTING_RP_ID'], '${PASSKEY_EXISTING_RP_ID:-}')
+
+    def test_runtime_and_build_receive_the_same_explicit_window(self):
+        services = yaml.safe_load((ROOT / 'docker-compose.prod.yml').read_text())['services']
+        dockerfile = (ROOT / 'infra/docker/web.Dockerfile').read_text()
+        for key in ['LEGACY_APP_ORIGIN', 'LEGACY_APP_ORIGIN_UNTIL']:
+            value = '${' + key + ':-}'
+            self.assertEqual(services['api']['environment'][key], value)
+            self.assertEqual(services['web']['build']['args']['NEXT_PUBLIC_' + key], value)
+            self.assertIn('ARG NEXT_PUBLIC_' + key + '=', dockerfile)
+            self.assertIn('ENV NEXT_PUBLIC_' + key + '=$NEXT_PUBLIC_' + key, dockerfile)
+
+    def test_examples_do_not_activate_recovery_or_change_the_current_primary(self):
+        for name in ['.env.prod.example', 'infra/enterprise/install/.env.prod.example']:
+            with self.subTest(name=name):
+                values = dict(line.split('=', 1) for line in (ROOT / name).read_text().splitlines()
+                              if '=' in line and not line.lstrip().startswith('#'))
+                self.assertEqual(values['LEGACY_APP_ORIGIN'], '')
+                self.assertEqual(values['LEGACY_APP_ORIGIN_UNTIL'], '')
+                self.assertEqual(values['PASSKEY_EXISTING_RP_ID'], '')
+                self.assertEqual(values['HOST_MIGRATION_PROFILE'], 'disabled')
+                self.assertEqual(values['APP_HOST'], 'app.swiftregistry.io')
+
+
+if __name__ == '__main__':
+    unittest.main()

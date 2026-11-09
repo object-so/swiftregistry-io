@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { locales, defaultLocale } from "@/lib/i18n";
+import { configuredHostMigration, isLegacyHost, usesLegacyHostname, isBillingReturnPath, legacyRecoveryPageAllowed } from "@/lib/host-migration";
 
 // 인증 대시보드 세그먼트 — app 호스트(app.swiftregistry.io)에서만 노출한다. 공개 호스트로 직접 접근하면
 // private mock 데이터가 새지 않도록 app 호스트로 redirect 한다(호스트 분리, web/README).
@@ -48,11 +49,29 @@ export function middleware(request: NextRequest) {
   }
 
   // /{locale}/{segment}/... 에서 segment가 앱 전용이면 호스트를 검사한다.
-  const segment = pathname.split("/")[2];
+  let segment: string;
+  try {
+    segment = decodeURIComponent(pathname.split("/")[2] ?? "");
+  } catch {
+    return new NextResponse(null, { status: 404 });
+  }
   if (segment && APP_SEGMENTS.has(segment)) {
     if (APP_HOST) {
       const reqHost = request.headers.get("host");
-      if (reqHost && reqHost !== APP_HOST) {
+      if (!reqHost) return new NextResponse(null, { status: 404 });
+      if (reqHost !== APP_HOST) {
+        const migration = configuredHostMigration();
+        if (legacyRecoveryPageAllowed(migration, reqHost, pathname, request.method)) return NextResponse.next();
+        if (usesLegacyHostname(migration, reqHost) && (!isLegacyHost(migration, reqHost) || !["GET", "HEAD"].includes(request.method))) {
+          return new NextResponse(null, { status: 409, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+        }
+        if (isLegacyHost(migration, reqHost) && isBillingReturnPath(pathname)) {
+          // Provider credentials belong to the original transaction origin, including after expiry.
+          const response = NextResponse.redirect(`${APP_BASE}/${pathname.split("/")[1]}/billing/checkout/fail`);
+          response.headers.set("Cache-Control", "no-store");
+          response.headers.set("Referrer-Policy", "no-referrer");
+          return response;
+        }
         return NextResponse.redirect(
           `${APP_BASE}${pathname}${request.nextUrl.search}`,
         );

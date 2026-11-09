@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 import type { paths as ManagementPaths } from "./management";
 import type { paths as RegistryPaths } from "./registry";
+import { configuredHostMigration } from "../host-migration";
 
 // 호스트 분리(에픽 #64): 관리 API(auth/org/token)는 app 호스트, SwiftPM read API는 registry 호스트.
 // NEXT_PUBLIC_* 는 빌드타임 인라인이며, 끝 슬래시는 이중 슬래시를 만들 수 있어 제거한다.
@@ -19,6 +20,13 @@ export function resolveBaseUrl(name: string, raw: string | undefined): string {
   );
 }
 
+export function resolveManagementBaseUrl(): string {
+  const migration = configuredHostMigration();
+  // An open legacy tab must keep its recovery and CSRF handshake on the retiring origin.
+  if (migration && typeof window !== "undefined" && window.location.origin === migration.legacy.origin) return migration.legacy.origin;
+  return resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", process.env.NEXT_PUBLIC_APP_BASE_URL);
+}
+
 /// 모든 요청에 현재 로케일을 Accept-Language로 붙이는 미들웨어.
 function localeMiddleware(locale: string) {
   return {
@@ -32,7 +40,7 @@ function localeMiddleware(locale: string) {
 /// 관리 API(가입·로그인·조직·토큰) 클라이언트 — app 호스트, 세션 쿠키 동봉.
 /// 주의: 호출 오리진이 app 호스트와 다르면 credentialed CORS 구성이 서버에 선행돼야 한다(#69).
 export function createManagementClient(locale = "ko") {
-  const baseUrl = resolveBaseUrl("NEXT_PUBLIC_APP_BASE_URL", process.env.NEXT_PUBLIC_APP_BASE_URL);
+  const baseUrl = resolveManagementBaseUrl();
   const client = createClient<ManagementPaths>({
     baseUrl,
     credentials: "include",

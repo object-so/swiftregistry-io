@@ -64,7 +64,7 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
     // 마이그레이션 등록(실행은 `swiftregistry migrate`). 부트스트랩 다음에 Phase 1 도메인 스키마를
     // 의존(FK) 순서대로 등록한다. 스키마/마이그레이션 정의는 RegistryCore가 소유한다.
     app.migrations.add(CreateBootstrap())
-    app.migrations.add(RegistryPersistence.migrations())
+    app.migrations.add(RegistryPersistence.migrations(existingPasskeyRPID: Environment.get("PASSKEY_EXISTING_RP_ID")))
 
     // 소스 아카이브 스토리지(S3/MinIO) — env가 있으면 S3ArtifactStore 주입 + AWSClient lifecycle 등록.
     try configureArtifactStorage(app)
@@ -103,11 +103,22 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
 
     // migrate/seed는 HTTP 요청을 받지 않으므로 라우트·CORS·요청 제한 의존성이 필요 없다.
     if servingHTTP {
+        let origins = try DashboardOrigins.configured(production: app.environment == .production)
+        app.dashboardOrigins = origins
+        let rawDashboardCORS = Environment.get("DASHBOARD_ALLOWED_ORIGINS")
+        let dashboardCORS = rawDashboardCORS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? rawDashboardCORS : origins?.primary.absoluteString
+        var allowedDashboardOrigins = try DashboardCORSMiddleware.origins(dashboardCORS, production: app.environment == .production)
+        if let legacy = origins?.legacy {
+            allowedDashboardOrigins += try DashboardCORSMiddleware.origins(legacy.absoluteString, production: app.environment == .production)
+        }
         RegistryRouting.installProblemRenderer(app)
         app.middleware.use(PublicReadCORSMiddleware(origins: try PublicReadCORSMiddleware.origins(
             Environment.get("PUBLIC_READ_ALLOWED_ORIGINS"), production: app.environment == .production)), at: .beginning)
-        app.middleware.use(DashboardCORSMiddleware(origins: try DashboardCORSMiddleware.origins(
-            Environment.get("DASHBOARD_ALLOWED_ORIGINS"), production: app.environment == .production)), at: .beginning)
+        app.middleware.use(DashboardCORSMiddleware(origins: Array(Set(allowedDashboardOrigins)).sorted()), at: .beginning)
+        if let origins, origins.legacy != nil {
+            app.middleware.use(LegacyDashboardMiddleware(origins: origins), at: .beginning)
+        }
         try configureRegistryRateLimiting(app)
         try routes(app)
     }
