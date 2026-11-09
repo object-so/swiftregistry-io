@@ -122,6 +122,13 @@ def project(source, cert, key):
     return result
 
 
+def copy_disabled_host_profile(directory, root=ROOT):
+    contents = (root / 'infra/caddy/hosts/disabled.caddy').read_bytes()
+    target = directory / 'hosts'
+    target.mkdir(mode=0o700)
+    (target / 'disabled.caddy').write_bytes(contents)
+
+
 def command(args, *, env=None, timeout=30, input=None):
     result = subprocess.run(args, env=env, input=input, capture_output=True,
                             text=True, timeout=timeout)
@@ -277,6 +284,7 @@ def main():
                 redirect_port = redirect.getsockname()[1]
             endpoint = 'https://localhost:' + str(port)
             source = (ROOT / 'infra/caddy/Caddyfile').read_text()
+            copy_disabled_host_profile(directory)
             config = directory / 'Caddyfile'
             config.write_text(project(source, directory / 'public.crt', directory / 'private.key'))
             environment = {key: os.environ[key] for key in ['PATH', 'LANG', 'LC_ALL'] if key in os.environ}

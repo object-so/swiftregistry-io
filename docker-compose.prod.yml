@@ -101,7 +101,7 @@ services:
       # 🔴 **파일이 아니라 디렉터리를 마운트한다.** 파일 하나를 bind mount 하면 컨테이너는 경로가 아니라 마운트
       # 시점의 inode 를 본다. `git checkout` 은 파일을 새로 만들어(inode 가 바뀐다) 컨테이너에는 옛 내용이 남고,
       # `caddy reload` 는 그 옛 내용을 다시 읽고 성공한다 — v0.12.0 배포에서 레지스트리 호스트의 차단 규칙이
-      # 이렇게 빠졌다. 디렉터리를 마운트하면 교체된 파일이 그대로 보인다. 이 디렉터리에는 Caddyfile 만 둔다.
+      # 이렇게 빠졌다. 디렉터리를 마운트하면 교체된 Caddyfile과 hosts/ 설정이 그대로 보인다.
       - ./infra/caddy:/etc/caddy:ro
       # 🔴 caddydata에 발급받은 인증서가 들어간다. 이 볼륨을 잃으면 재발급이 필요하고
       # Let's Encrypt의 "주당 동일 SAN 5회" 한도를 소모한다 — 절대 `docker volume prune` 대상에
@@ -113,6 +113,9 @@ services:
       ACME_EMAIL: "${ACME_EMAIL:?ACME_EMAIL 필요 — 인증서 만료 알림 수신 주소}"
       PUBLIC_HOST: "${PUBLIC_HOST:?PUBLIC_HOST 필요 — 예 swiftregistry.io}"
       APP_HOST: "${APP_HOST:?APP_HOST 필요 — 예 app.swiftregistry.io}"
+      HOST_MIGRATION_PROFILE: ${HOST_MIGRATION_PROFILE:-disabled}
+      LEGACY_APP_HOST: ${LEGACY_APP_HOST:-}
+      ADMIN_HOST: ${ADMIN_HOST:-}
       REGISTRY_HOST: "${REGISTRY_HOST:?REGISTRY_HOST 필요 — 예 registry.swiftregistry.io}"
       ARTIFACT_HOST: "${ARTIFACT_HOST:?ARTIFACT_HOST 필요 — 비공개 다운로드용 별도 HTTPS 호스트}"
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
@@ -700,6 +703,7 @@ services:
       # 공개 오리진을 명시한다. 미설정 시 X-Forwarded-Proto에서 파생되는데, 프록시 구성이 바뀌면
       # releases/Location URL이 틀어져 SwiftPM 클라이언트의 후속 요청이 깨진다.
       REGISTRY_BASE_URL: https://${REGISTRY_HOST}
+      DASHBOARD_ALLOWED_ORIGINS: ${DASHBOARD_ALLOWED_ORIGINS:-https://${APP_HOST:?}}
       PUBLIC_READ_ALLOWED_ORIGINS: ${PUBLIC_READ_ALLOWED_ORIGINS:-https://${APP_HOST:?},https://${PUBLIC_HOST:?}}
       # 🔴 이 토폴로지에서 api는 **published 포트가 없고** 모든 외부 요청이 caddy를 거쳐 들어온다.
       # 즉 소켓 peer 주소는 언제나 caddy 컨테이너의 내부 IP다. 이 opt-in이 없으면 토큰

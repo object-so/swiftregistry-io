@@ -217,6 +217,12 @@ env_value() {
 	printf '%s' "$_ev_raw" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
+# shortcut: split hosts remain isolated fixtures until #583/#585/#587 verify authentication, billing and rollback.
+case "$(env_value HOST_MIGRATION_PROFILE)" in
+	"" | disabled) ;;
+	*) die "HOST_MIGRATION_PROFILE activation requires the #583/#585/#587 transition gates; only disabled is deployable now" ;;
+esac
+
 # 🔴 **MinIO 루트 자격증명과 API 자격증명이 같으면 안 된다.** 같으면 api 컨테이너가 **루트로**
 # 인증하므로 `minio-init` 이 붙인 제한 정책(아티팩트 버킷 전용·삭제 불가)이 통째로 무의미해진다 —
 # 컨테이너가 뚫렸을 때 불변이어야 할 아티팩트를 지우고 static 버킷까지 열 수 있다.
