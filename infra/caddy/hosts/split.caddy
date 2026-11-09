@@ -1,0 +1,69 @@
+# Prepared edge policy only. The deployment wrapper rejects activation until the transition gates pass.
+{$LEGACY_APP_HOST} {
+	import security_headers
+	import access_log
+	import credential_query
+	header {
+		Cache-Control "no-store"
+		Referrer-Policy "no-referrer"
+		X-Robots-Tag "noindex, nofollow"
+	}
+	@legacy_oidc {
+		method GET HEAD
+		path /api/sso/callback
+	}
+	@legacy_billing_return {
+		method GET HEAD
+		path_regexp legacyBillingReturn ^/(ko|en|ja)/billing/checkout/(success|fail)/?$
+	}
+	@legacy_read {
+		method GET HEAD
+		path /api/auth/csrf /api/auth/me /api/auth/capabilities /api/auth/email-verification
+	}
+	@legacy_confirm {
+		method POST
+		path /api/auth/login /api/auth/login/totp /api/auth/passkey/options /api/auth/passkey /api/auth/logout /api/auth/password-reset/request /api/auth/password-reset/confirm /api/auth/email-verification/request /api/auth/email-verification/confirm /api/invitations/accept /api/sso/saml/acs
+	}
+	@legacy_billing_authorize {
+		method POST
+		path_regexp legacyBillingAuthorize ^/api/orgs/[0-9a-fA-F-]{36}/billing/authorize$
+	}
+	@legacy_recovery {
+		method GET HEAD
+		path_regexp legacyRecovery ^/(ko|en|ja)/(login|forgot-password|reset-password|verify-email|invite|migrate)/?$
+	}
+	@legacy_sso_start {
+		method GET HEAD
+		path_regexp legacySSOStart ^/api/sso/[^/]+/start$
+	}
+	@legacy_api path /api /api/*
+	@legacy_navigation method GET HEAD
+	route {
+		reverse_proxy @legacy_oidc api:8080
+		reverse_proxy @legacy_billing_return web:3000
+		respond @sensitive_query 400
+		reverse_proxy @legacy_read api:8080
+		reverse_proxy @legacy_confirm api:8080
+		reverse_proxy @legacy_billing_authorize api:8080
+		reverse_proxy @legacy_recovery web:3000
+		redir @legacy_sso_start https://{$APP_HOST}{path} 307
+		handle @legacy_api {
+			header Content-Type application/problem+json
+			respond `{"type":"urn:swiftregistry:problem:migration_required","title":"Console migration required","status":409}` 409
+		}
+		redir @legacy_navigation https://{$APP_HOST}{uri} 307
+		header Content-Type application/problem+json
+		respond `{"type":"urn:swiftregistry:problem:migration_required","title":"Console migration required","status":409}` 409
+	}
+}
+
+# P3 must install operator-only authentication and routes before this host can serve an operator UI/API.
+{$ADMIN_HOST} {
+	import security_headers
+	import access_log
+	header {
+		Cache-Control "no-store"
+		X-Robots-Tag "noindex, nofollow"
+	}
+	respond 404
+}

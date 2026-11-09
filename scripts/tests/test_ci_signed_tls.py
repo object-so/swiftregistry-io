@@ -22,6 +22,20 @@ class SignedTLSCITests(unittest.TestCase):
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
 
+    def test_fixture_copies_only_explicit_disabled_host_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'repository'
+            fixture = Path(directory) / 'fixture'
+            fixture.mkdir()
+            profile = root / 'infra/caddy/hosts/disabled.caddy'
+            profile.parent.mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                self.module.copy_disabled_host_profile(fixture, root)
+            profile.write_text('# explicitly disabled\n')
+            self.module.copy_disabled_host_profile(fixture, root)
+            self.assertEqual((fixture / 'hosts/disabled.caddy').read_bytes(), profile.read_bytes())
+            self.assertEqual(list((fixture / 'hosts').iterdir()), [fixture / 'hosts/disabled.caddy'])
+
     def test_feature_and_test_must_arrive_together(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -16,6 +16,7 @@ if not re.fullmatch(r"[a-z0-9-]+", label):
 out = root / ".agent" / label
 out.mkdir(parents=True, exist_ok=False)
 source = (root / "infra/caddy/Caddyfile").read_text()
+disabled_profile = (root / "infra/caddy/hosts/disabled.caddy").read_text()
 client = (root / "infra/caddy/tests/public-incidents.mjs").read_text()
 caddy = re.search(r"(?m)^\s*image:\s*(caddy:\S+)", (root / "docker-compose.prod.yml").read_text()).group(1)
 node = re.search(r"(?m)^FROM\s+(node:\S+)", (root / "infra/docker/web.Dockerfile").read_text()).group(1)
@@ -41,8 +42,11 @@ version = run(["run", "--rm", "--network", "none", *locked, *clear, "--cap-add",
                "--entrypoint", "caddy", caddy, "version"]).stdout.strip()
 
 for command in ["adapt", "validate"]:
-    r = run(["run", "--rm", "-i", "--network", "none", *locked, "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-             *clear, *flags, "--cap-add", "NET_BIND_SERVICE", "--entrypoint", "/bin/sh", caddy, "-c",
+    r = run(["run", "--rm", "-i", "--network", "none", *locked,
+             "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", *clear, *flags,
+             "--env", "DISABLED_HOST_PROFILE=" + disabled_profile,
+             "--cap-add", "NET_BIND_SERVICE", "--entrypoint", "/bin/sh", caddy, "-c",
+             "mkdir /tmp/hosts; printf '%s' \"$DISABLED_HOST_PROFILE\" > /tmp/hosts/disabled.caddy; "
              "cat > /tmp/Caddyfile; exec caddy " + command + " --config /tmp/Caddyfile --adapter caddyfile"], input=source)
     (out / (command + ".log")).write_text(r.stderr)
     if command == "adapt":

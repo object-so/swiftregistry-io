@@ -171,6 +171,16 @@ sys.exit(code)
 
 
 class DeployTransactionTests(unittest.TestCase):
+    def test_prepared_host_profiles_cannot_activate_production(self):
+        for profile in ('split', '../other'):
+            with self.subTest(profile=profile), self.fixture() as fixture:
+                with fixture[4].open('a') as output:
+                    output.write('HOST_MIGRATION_PROFILE=' + profile + '\n')
+                result = self.run_deploy(fixture)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('HOST_MIGRATION_PROFILE', result.stderr)
+                self.assertEqual(json.loads(fixture[6].read_text())['calls'], [])
+
     @contextmanager
     def fixture(self, extended=False, **overrides):
         with tempfile.TemporaryDirectory(prefix="deploy-contract-") as directory:
