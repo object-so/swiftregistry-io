@@ -148,6 +148,7 @@ BILLING_ENABLED: "false"
 OSV_SCAN_ENABLED: "false"
 HTTP_HOST: "0.0.0.0"
 HTTP_PORT: "8080"
+PASSKEY_EXISTING_RP_ID: {{ .Values.api.existingPasskeyRPID | quote }}
 DATABASE_URL_FILE: /run/secrets/database_url
 TOKEN_HASH_PEPPER_FILE: /run/secrets/token_hash_pepper
 S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id

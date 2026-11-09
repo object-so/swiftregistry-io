@@ -72,6 +72,7 @@ Caddy 접근 로그에서는 Location 전체를 제거해 query뿐 아니라 fra
 | OpenAPI·생성 타입 | SSO POST 시작·언어·오류·복귀 계약과 management 타입 재생성 |
 | 웹 | 로그인 안내, 새 로그인 이동, SSO 초대 복귀, SSR 요청의 Host 보존, 결제 복귀 owner 확인 |
 | 프록시·환경·이미지 | Caddy Host 전달·로그 필터·안전 경로, 공개 빌드 입력, 원래 RP 입력 |
+| Helm | `api.existingPasskeyRPID`를 공용 불변 API ConfigMap에 포함해 API·migration Job에 동일 전달; 인증 호스트 전체 전환은 #587에서 환경별 검증 |
 | CLI·MCP | SwiftPM registry 인증 경로와 도구 계약은 변경 없음; 대시보드 세션 교환 기능도 추가하지 않음 |
 | 시안 | 기존 72화면에 loginMigration 변형 1개; 실제 라우트 추가 없음 |
 | 운영 | DNS·TLS·IdP·메일 실전환은 미수행; #587 및 배포 게이트 대상 |

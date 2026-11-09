@@ -22,6 +22,8 @@ secretKeys:
 
 api:
   replicas: 1
+  # Confirm the original RP before migrating an existing passkey database; not the target console RP.
+  existingPasskeyRPID: ""
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
