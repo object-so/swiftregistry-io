@@ -1,5 +1,6 @@
 """Keep the optional legacy recovery window aligned across API and web builds."""
 from pathlib import Path
+import json
 import unittest
 
 import yaml
@@ -9,6 +10,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class HostMigrationConfigurationTests(unittest.TestCase):
+    def test_helm_original_rp_is_shared_by_api_and_migration(self):
+        chart = ROOT / 'infra/helm/swift-registry'
+        values = yaml.safe_load((chart / 'values.yaml').read_text())
+        self.assertEqual(values['api']['existingPasskeyRPID'], '')
+        schema = json.loads((chart / 'values.schema.json').read_text())['properties']['api']
+        self.assertEqual(schema['properties']['existingPasskeyRPID']['type'], 'string')
+        self.assertEqual(schema['properties']['existingPasskeyRPID']['maxLength'], 253)
+        self.assertIn('existingPasskeyRPID', schema['required'])
+        helpers = (chart / 'templates/_helpers.tpl').read_text()
+        self.assertIn('PASSKEY_EXISTING_RP_ID: {{ .Values.api.existingPasskeyRPID | quote }}', helpers)
+        for name in ['deployment-api.yaml', 'job-migrate.yaml']:
+            self.assertIn('swift-registry.apiConfigName', (chart / 'templates' / name).read_text())
+
     def test_original_passkey_rp_reaches_both_migration_and_api(self):
         services = yaml.safe_load((ROOT / 'docker-compose.prod.yml').read_text())['services']
         for service in ['migrate', 'api']:

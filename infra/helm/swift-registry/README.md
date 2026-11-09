@@ -10,6 +10,14 @@ Phase 14 선행 수용·현재 head 기술 게이트·고객 입력/실증 전�
 
 ## 범위와 전제
 
+기존 패스키 DB를 새 서버 이미지로 이관할 때는 원래 등록 RP를 확인해
+`api.existingPasskeyRPID`에 호스트명만 지정한다(예: `previous-console.example.test`).
+새 console RP나 URL을 추측해서 넣지 않는다. API와 migration Job은 같은 불변 ConfigMap에서
+`PASSKEY_EXISTING_RP_ID`를 읽는다. 기본값은 빈 문자열이며, 기존 키가 있는데 값을 생략하면
+서버 마이그레이션이 해당 키를 변경하기 전에 실패한다. 혼합·불명확한 RP 이력은 별도 조사한다.
+이 값은 기존 키의 출처를 보존하기 위한 입력이다. Helm의 인증 호스트·IdP·웹 빌드 전체 전환이나
+실제 Kubernetes 업그레이드 성공을 뜻하지 않으며, #587의 환경별 전환·복구 검증을 따른다.
+
 API·Worker, 선택적 단일 인스턴스 PostgreSQL/Redis/MinIO, migration/bootstrap Job,
 registry·내장 artifact 호스트를 분리한 gateway·선택적 TLS Ingress와 NetworkPolicy를 정의한다.
 각 데이터 서비스의 `enabled: false`는 외부 관리형 서비스를 사용하는 모드다.

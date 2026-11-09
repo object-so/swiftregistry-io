@@ -121,6 +121,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "existingPasskeyRPID": {
+          "type": "string",
+          "maxLength": 253
+        },
         "replicas": {
           "type": "integer",
           "minimum": 1
@@ -149,6 +153,7 @@
         }
       },
       "required": [
+        "existingPasskeyRPID",
         "replicas",
         "resources",
         "publishMaxArchiveBytes",
