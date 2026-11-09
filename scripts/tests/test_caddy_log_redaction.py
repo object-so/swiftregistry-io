@@ -10,8 +10,9 @@ class CaddyLogRedactionTests(unittest.TestCase):
         snippet = re.search(r'^\(redact_log_fields\) \{\n(.*?)^\}', CADDYFILE.read_text(), re.S | re.M).group(1)
         for line in ['request>headers>Authorization delete', 'request>headers>Cookie delete',
                      'request>headers>X-Csrf-Token delete', 'resp_headers>Set-Cookie delete',
-                     'request>uri regexp "\\?.*$" ""', 'resp_headers>Location regexp "\\?.*$" ""']:
+                     'request>uri regexp "\\?.*$" ""', 'resp_headers>Location delete']:
             self.assertIn(line, snippet)
+        self.assertNotIn('resp_headers>Location regexp', snippet)
 
 
 if __name__ == '__main__':
