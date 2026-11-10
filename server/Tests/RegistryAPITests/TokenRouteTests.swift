@@ -191,7 +191,7 @@ final class TokenRouteTests: XCTestCase {
         try await withTokenApp(identity: Self.admin(), hasher: Self.testHasher()) { app, _ in
             try await self.post(app, scopes: ["org:admin"]) { res async in
                 XCTAssertEqual(res.status, .created)
-                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             }
         }
     }

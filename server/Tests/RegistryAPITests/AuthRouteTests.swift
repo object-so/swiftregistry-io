@@ -107,7 +107,7 @@ final class AuthRouteTests: XCTestCase {
                 XCTAssertEqual(res.status, .accepted)
                 XCTAssertNil(res.headers.setCookie?[SessionCookie.name], "signup은 쿠키를 발급하지 않는다")
                 XCTAssertFalse(res.body.string.contains("new@example.com"), "응답에 사용자 데이터 없음")
-                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             })
         }
     }
@@ -177,7 +177,7 @@ final class AuthRouteTests: XCTestCase {
                 XCTAssertEqual(cookie?.path, "/")
                 XCTAssertEqual(cookie?.isSecure, false)
                 cookieToken = cookie?.string
-                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                 XCTAssertFalse(res.body.string.contains(password), "본문에 비밀번호 없음")
                 XCTAssertFalse(res.body.string.contains("swr_"), "본문에 평문 토큰 없음")
                 XCTAssertTrue(res.body.string.contains("acme"), "MeResponse에 멤버십 포함")

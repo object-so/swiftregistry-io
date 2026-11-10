@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { CodeBlock } from "./CodeBlock";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 import { PROBLEM_TYPE_RESERVED_SCOPE, isProblemType } from "@/lib/api/problem-types";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 export interface NewOrgLabels {
   orgName: string;
@@ -52,16 +52,17 @@ export function NewOrgForm({
   initialSlug?: string;
   onCreated?: (organization: { id: string; name: string; slug: string }) => void;
 }) {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState(initialSlug);
   const [claim, setClaim] = useState(true);
   const [errors, setErrors] = useState<{ name?: string; slug?: string; form?: string }>({});
   const [pending, setPending] = useState(false);
   const [created, setCreated] = useState<{
+    id: string;
     slug: string;
     claimed: boolean;
   } | null>(null);
+  useOrganizationDraft(pending || (!created && (Boolean(name) || slug !== initialSlug || !claim)));
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -82,7 +83,7 @@ export function NewOrgForm({
         }),
       );
       if (onCreated) onCreated(organization);
-      else setCreated({ slug, claimed: claim });
+      else setCreated({ id: organization.id, slug, claimed: claim });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         // 세션이 만료/폐기된 상태로 폼에 머물러 있었던 경우 — "일시적 오류" 안내로 재시도를
@@ -120,15 +121,6 @@ export function NewOrgForm({
     }
   }
 
-  /// 성공 화면의 "대시보드로" 링크 — router.refresh()는 현재 라우트(/dashboard/new)만
-  /// 재검증하므로, 이동 직후 refresh해야 /dashboard의 캐시된 RSC payload가 새 조직 없이
-  /// 재사용되는 걸 막는다(#222 Codex 지적).
-  function goToDashboard(event: React.MouseEvent) {
-    event.preventDefault();
-    router.push(`/${locale}/${labels.backHref}`);
-    router.refresh();
-  }
-
   if (created) {
     const publishCode = `swift package-registry publish ${created.slug}.MyPackage 1.0.0`;
     return (
@@ -158,13 +150,12 @@ export function NewOrgForm({
           <p className="mt-2 text-sm text-ink-2">{labels.noScopeBody}</p>
         )}
         <p className="mt-4 text-sm">
-          <Link
-            href={`/${locale}/${labels.backHref}`}
-            onClick={goToDashboard}
+          <a
+            href={`/${locale}/${labels.backHref}${labels.backHref === "dashboard" ? `?org=${encodeURIComponent(created.id)}` : ""}`}
             className="font-semibold text-accent-ink hover:underline"
           >
             {labels.backLabel} →
-          </Link>
+          </a>
         </p>
       </Card>
     );
@@ -179,6 +170,7 @@ export function NewOrgForm({
         </label>
         <input
           id="orgName"
+          disabled={pending}
           value={name}
           onChange={(e) => setName(e.target.value)}
           aria-invalid={errors.name ? true : undefined}
@@ -198,6 +190,7 @@ export function NewOrgForm({
         </label>
         <input
           id="slug"
+          disabled={pending}
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
           aria-invalid={errors.slug ? true : undefined}
@@ -217,6 +210,7 @@ export function NewOrgForm({
       <label className="flex items-start gap-2">
         <input
           type="checkbox"
+          disabled={pending}
           checked={claim}
           onChange={(e) => setClaim(e.target.checked)}
           className="mt-0.5"

@@ -8,6 +8,7 @@ import type { OrgMembership } from "@/lib/api/orgs";
 import { createManagementClient } from "@/lib/api/client";
 import { Card } from "./Card";
 import { Button } from "./Button";
+import { useOrganizationDraft } from "./OrganizationDraft";
 import { Badge, type BadgeStatus } from "./Badge";
 import { CodeBlock } from "./CodeBlock";
 
@@ -43,6 +44,8 @@ export function JFrogManager({ locale, labels, copyLabels, orgs }: {
   </div>;
 }
 
+const emptyDraft = { name: "", baseURL: "", repositoryKey: "", identifier: "", storeType: "virtual", kind: "environmentVariable" };
+
 function Workspace({ org, locale, labels: t, copyLabels }: {
   org: OrgMembership; locale: string; labels: Labels; copyLabels: CopyLabels;
 }) {
@@ -51,6 +54,8 @@ function Workspace({ org, locale, labels: t, copyLabels }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState(false);
+  const [draft, setDraft] = useState(emptyDraft);
+  useOrganizationDraft(pending || JSON.stringify(draft) !== JSON.stringify(emptyDraft));
   const owner = org.role === "owner";
 
   useEffect(() => {
@@ -100,16 +105,16 @@ function Workspace({ org, locale, labels: t, copyLabels }: {
     <Card>
       <h2 className="mb-4 text-md font-bold text-ink">{t.create}</h2>
       {!owner && <p className="mb-4 text-sm text-ink-2">{t.ownerOnly}</p>}
-      <form onSubmit={create} noValidate>
+      <form onSubmit={create} onReset={() => setDraft(emptyDraft)} noValidate>
         <fieldset disabled={!owner || pending || loading} className="grid gap-4 sm:grid-cols-2">
           {(["name", "baseURL", "repositoryKey", "identifier"] as const).map((field) => <div key={field}>
             <label htmlFor={`jfrog-${field}`} className="mb-1.5 block text-xs font-semibold text-ink-2">{t.fields[field]}</label>
-            <input id={`jfrog-${field}`} name={field} required className={inputClass} aria-describedby={field === "identifier" ? "jfrog-reference-hint" : undefined} />
+            <input id={`jfrog-${field}`} name={field} required value={draft[field]} onChange={event => setDraft(previous => ({ ...previous, [field]: event.target.value }))} className={inputClass} aria-describedby={field === "identifier" ? "jfrog-reference-hint" : undefined} />
           </div>)}
           <div><label htmlFor="jfrog-storeType" className="mb-1.5 block text-xs font-semibold text-ink-2">{t.fields.storeType}</label>
-            <Select locale={locale} label={t.fields.storeType} id="jfrog-storeType" name="storeType" disabled={!owner || pending || loading} className={inputClass} options={(["virtual", "remote", "local"] as const).map(type => ({ value: type, label: t.storeTypes[type] }))} /></div>
+            <Select locale={locale} label={t.fields.storeType} id="jfrog-storeType" name="storeType" value={draft.storeType} onValueChange={storeType => setDraft(previous => ({ ...previous, storeType }))} disabled={!owner || pending || loading} className={inputClass} options={(["virtual", "remote", "local"] as const).map(type => ({ value: type, label: t.storeTypes[type] }))} /></div>
           <div><label htmlFor="jfrog-kind" className="mb-1.5 block text-xs font-semibold text-ink-2">{t.fields.kind}</label>
-            <Select locale={locale} label={t.fields.kind} id="jfrog-kind" name="kind" disabled={!owner || pending || loading} className={inputClass} options={(["environmentVariable", "keychainReference"] as const).map(kind => ({ value: kind, label: t.authKinds[kind] }))} /></div>
+            <Select locale={locale} label={t.fields.kind} id="jfrog-kind" name="kind" value={draft.kind} onValueChange={kind => setDraft(previous => ({ ...previous, kind }))} disabled={!owner || pending || loading} className={inputClass} options={(["environmentVariable", "keychainReference"] as const).map(kind => ({ value: kind, label: t.authKinds[kind] }))} /></div>
           <p id="jfrog-reference-hint" className="text-xs text-ink-3 sm:col-span-2">{t.referenceHint}</p>
           <Button type="submit" disabled={!owner || pending || loading}>{t.create}</Button>
         </fieldset>
@@ -126,6 +131,8 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
   const [probe, setProbe] = useState<Probe | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [tokenDirty, setTokenDirty] = useState(false);
+  useOrganizationDraft(pending || tokenDirty);
   const tokenInput = useRef<HTMLInputElement>(null);
   const path = { id: item.organizationID, integrationId: item.id };
   useEffect(() => {
@@ -153,12 +160,13 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
         params: { path }, body: withToken ? { token: tokenInput.current!.value } : {},
       });
       if (tokenInput.current) tokenInput.current.value = "";
+      setTokenDirty(false);
       const { data, response } = await request;
       // 2xx 는 «토큰이 거부되지 않음»일 뿐이다. 토큰을 보냈는데 서버가 유효성을 확인해 주지 않았으면 성공으로 보이지 않게 한다.
       if (response.ok && data) setProbe({ status: data.status, unverified: withToken && data.status === "ok" && data.authenticated !== true });
       else setError(errorMessage(response.status, t, locale));
     } catch { setError(t.errors.server); }
-    finally { if (tokenInput.current) tokenInput.current.value = ""; setPending(false); }
+    finally { if (tokenInput.current) tokenInput.current.value = ""; setTokenDirty(false); setPending(false); }
   }
 
   async function remove() {
@@ -178,7 +186,7 @@ function IntegrationCard({ item, owner, locale, labels: t, copyLabels, onDelete 
     <p className="break-all text-xs text-ink-2">{t.authKinds[item.authReference.kind]}: {item.authReference.identifier}</p>
     <form onSubmit={testConnection} className="flex flex-wrap items-end gap-3">
       <div className="min-w-0 flex-1"><label htmlFor={`token-${item.id}`} className="mb-1.5 block text-xs font-semibold text-ink-2">{t.token}</label>
-        <input ref={tokenInput} id={`token-${item.id}`} type="password" autoComplete="off" disabled={!owner || pending} className={inputClass} aria-describedby={`token-hint-${item.id}`} />
+        <input ref={tokenInput} id={`token-${item.id}`} type="password" autoComplete="off" onChange={event => setTokenDirty(event.target.value !== "")} disabled={!owner || pending} className={inputClass} aria-describedby={`token-hint-${item.id}`} />
         <p id={`token-hint-${item.id}`} className="mt-1 text-xs text-ink-3">{t.tokenHint}</p></div>
       <Button type="submit" disabled={!owner || pending}>{t.test}</Button>
     </form>

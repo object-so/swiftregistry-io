@@ -23,13 +23,13 @@ vi.mock("@/lib/api/orgs", async (importOriginal) => {
   return {
     ...actual,
     getMyOrgs: vi.fn().mockResolvedValue([
-      { id: "org1", name: "Acme", slug: "acme", role: "owner" },
+      { id: "00000000-0000-0000-0000-0000000000a1", name: "Acme", slug: "acme", role: "owner" },
     ]),
     getScopesForOrgs: vi.fn().mockResolvedValue([
       {
         name: "acme",
         createdAt: "2026-01-01T00:00:00Z",
-        organizationID: "org1",
+        organizationID: "00000000-0000-0000-0000-0000000000a1",
         organizationName: "Acme",
       },
     ]),
@@ -40,7 +40,7 @@ vi.mock("@/lib/api/orgs", async (importOriginal) => {
 });
 
 async function renderPage(locale: string) {
-  render(await ScopesPage({ params: Promise.resolve({ locale }) }));
+  render(await ScopesPage({ params: Promise.resolve({ locale }), searchParams: Promise.resolve({ org: "00000000-0000-0000-0000-0000000000a1" }) }));
 }
 
 describe("ScopesPage", () => {

@@ -24,9 +24,9 @@ vi.mock("@/lib/api/orgs", async (importOriginal) => {
   return {
     ...actual,
     getMyOrgs: vi.fn().mockResolvedValue([
-      { id: "org2", name: "Zeta", slug: "zeta", role: "owner" },
-      { id: "org1", name: "Acme", slug: "acme", role: "owner" },
-      { id: "org0", name: "Aaa", slug: "aaa", role: "member" },
+      { id: "00000000-0000-0000-0000-0000000000b1", name: "Zeta", slug: "zeta", role: "owner" },
+      { id: "00000000-0000-0000-0000-0000000000a1", name: "Acme", slug: "acme", role: "owner" },
+      { id: "00000000-0000-0000-0000-0000000000c1", name: "Aaa", slug: "aaa", role: "member" },
     ]),
     getMembersForOrg: (id: string) => getMembersForOrg(id),
   };
@@ -39,11 +39,11 @@ describe("TeamPage", () => {
       { userID: "u1", email: "dev@example.com", name: "Dev", role: "owner", createdAt: null },
       { userID: "u2", email: "m@example.com", name: "Mia", role: "member", createdAt: null },
     ]);
-    render(await TeamPage({ params: Promise.resolve({ locale }) }));
+    render(await TeamPage({ params: Promise.resolve({ locale }), searchParams: Promise.resolve({ org: "00000000-0000-0000-0000-0000000000a1" }) }));
 
     expect(screen.getByRole("heading", { level: 1, name: t.title })).toBeInTheDocument();
-    // member 역할 조직(aaa)은 건너뛰고 owner 조직 중 slug 순 첫 번째를 고른다.
-    expect(getMembersForOrg).toHaveBeenLastCalledWith("org1");
+    // URL에서 선택한 조직의 멤버와 역할을 표시한다.
+    expect(getMembersForOrg).toHaveBeenLastCalledWith("00000000-0000-0000-0000-0000000000a1");
     expect(screen.getByText("Acme")).toBeInTheDocument();
     expect(screen.getByText("m@example.com")).toBeInTheDocument();
     expect(screen.getByText(t.roles.owner)).toBeInTheDocument();

@@ -5,6 +5,7 @@ import { accountRequest } from "@/lib/api/account";
 import { ApiError } from "@/lib/api/client";
 import type { components } from "@/lib/api/management";
 import { Button } from "./Button";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 export type SSOConfiguration = components["schemas"]["OrganizationSSOSettings"];
 type Labels = Record<string, string>;
@@ -15,6 +16,8 @@ export function SSOSettings({ locale, orgID, initial, labels: t, limited = false
 }) {
   const [config, setConfig] = useState(initial), [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useOrganizationDraft(busy || (editing && dirty));
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); const data = new FormData(event.currentTarget);
     setBusy(true); setError(""); setSaved(false);
@@ -26,7 +29,7 @@ export function SSOSettings({ locale, orgID, initial, labels: t, limited = false
         allowed_domains: String(data.get("allowed_domains") ?? "").split(",").map(v => v.trim().toLowerCase()).filter(Boolean),
         ...(secret ? { client_secret: secret } : {}),
       });
-      setConfig(next); setSaved(true); setEditing(false);
+      setConfig(next); setSaved(true); setEditing(false); setDirty(false);
     } catch (err) { setError(err instanceof ApiError && err.status === 403 ? t.upgrade : t.error); }
     finally { setBusy(false); }
   }
@@ -36,9 +39,9 @@ export function SSOSettings({ locale, orgID, initial, labels: t, limited = false
     {saved && <p role="status" className="mb-4 text-sm text-ink-2">{t.saved}</p>}
     <div className="grid gap-3.5 md:grid-cols-2">
       <section className="rounded-2xl border border-line bg-surface p-5"><div className="flex justify-between gap-3"><h2 className="text-sm font-bold text-ink">SAML 2.0</h2><span className="text-xs text-ink-3">{t.unsupported}</span></div><p className="mt-2 text-xs leading-relaxed text-ink-2">{t.samlHelp}</p></section>
-      <section className="rounded-2xl border border-line bg-surface p-5"><div className="flex justify-between gap-3"><h2 className="text-sm font-bold text-ink">OIDC</h2><span className="text-xs text-ink-3">{config.enabled ? t.active : t.inactive}</span></div><p className="mt-2 text-xs text-ink-2">{t.oidcHelp}</p><button type="button" disabled={limited} onClick={() => setEditing(!editing)} aria-expanded={editing} className="mt-4 rounded-lg border border-line px-3.5 py-2 text-xs text-ink hover:bg-elevated disabled:opacity-50">{t.configure}</button></section>
+      <section className="rounded-2xl border border-line bg-surface p-5"><div className="flex justify-between gap-3"><h2 className="text-sm font-bold text-ink">OIDC</h2><span className="text-xs text-ink-3">{config.enabled ? t.active : t.inactive}</span></div><p className="mt-2 text-xs text-ink-2">{t.oidcHelp}</p><button type="button" disabled={limited} onClick={() => { setEditing(!editing); setDirty(false); }} aria-expanded={editing} className="mt-4 rounded-lg border border-line px-3.5 py-2 text-xs text-ink hover:bg-elevated disabled:opacity-50">{t.configure}</button></section>
     </div>
-    {editing && <form onSubmit={save} className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5">
+    {editing && <form onSubmit={save} onChange={() => setDirty(true)} className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5">
       <h2 className="font-semibold text-ink">{t.configure}</h2>
       {(["issuer", "discovery_url", "client_id"] as const).map(name => <label key={name} className="block text-xs text-ink-2">{t[name]}<input className={field} name={name} defaultValue={config[name]} type={name === "client_id" ? "text" : "url"} required maxLength={4096} /></label>)}
       <label className="block text-xs text-ink-2">{t.client_secret}<input className={field} name="client_secret" type="password" autoComplete="new-password" maxLength={8192} /><span className="mt-1 block text-ink-3">{config.has_client_secret ? t.secretStored : t.secretHelp}</span></label>

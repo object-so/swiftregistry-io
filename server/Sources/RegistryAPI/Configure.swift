@@ -112,13 +112,14 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
         if let legacy = origins?.legacy {
             allowedDashboardOrigins += try DashboardCORSMiddleware.origins(legacy.absoluteString, production: app.environment == .production)
         }
-        RegistryRouting.installProblemRenderer(app)
         app.middleware.use(PublicReadCORSMiddleware(origins: try PublicReadCORSMiddleware.origins(
             Environment.get("PUBLIC_READ_ALLOWED_ORIGINS"), production: app.environment == .production)), at: .beginning)
         app.middleware.use(DashboardCORSMiddleware(origins: Array(Set(allowedDashboardOrigins)).sorted()), at: .beginning)
         if let origins, origins.legacy != nil {
             app.middleware.use(LegacyDashboardMiddleware(origins: origins), at: .beginning)
         }
+        // Keep problem rendering inside Vapor's error handler and outside rate-limit throws.
+        RegistryRouting.installProblemRenderer(app)
         try configureRegistryRateLimiting(app)
         try routes(app)
     }

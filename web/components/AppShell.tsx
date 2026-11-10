@@ -1,13 +1,18 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import type { Me } from "@/lib/auth/session";
 import { Logo } from "./Logo";
 import { LangToggle } from "./LangToggle";
 import { ThemeToggle } from "./ThemeToggle";
 import { LogoutButton } from "./LogoutButton";
+import { Select } from "./Select";
+import { organizationSwitchHref } from "@/lib/organization-navigation";
+import { OrganizationDraftContext } from "./OrganizationDraft";
+import { OrganizationSwitchDialog } from "./OrganizationSwitchDialog";
+import { SessionVerification } from "./SessionVerification";
 
 type NavKey = "sso" | "analytics" | "security" | "webhooks" | "notifications" | "packages" | "signing" | "certificates" | "trustRoots" | "home" | "scopes" | "mirrors" | "jfrog" | "snippets" | "audit" | "team" | "tokens" | "billing" | "settings" | "account";
 type NavSection = "overview" | "delivery" | "observation" | "integrations" | "organization" | "personal";
@@ -106,10 +111,16 @@ function activeKeyFor(pathname: string, locale: string): NavKey {
 ///
 /// 실제 상태를 확인하지 않은 알림 배지·"operational" 표시는 추가하지 않는다.
 /// 계정 설정은 내비게이션에서 연다.
-export function AppShell({ locale, labels, me, children }: {
+export function AppShell({ locale, labels, me: serverMe, children }: {
   locale: string; labels: AppShellLabels; me: Me; children: ReactNode;
 }) {
+  const [verified, setVerified] = useState<{ source: Me; value: Me } | null>(null);
+  const me = verified?.source === serverMe ? verified.value : serverMe;
+  const onVerified = useCallback((value: Me) => setVerified({ source: serverMe, value }), [serverMe]);
+  const leaving = useRef(false);
+  const reloadSession = useCallback(() => { leaving.current = true; window.location.reload(); }, []);
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const active = activeKeyFor(pathname, locale);
   const [menuOpen, setMenuOpen] = useState(false);
   // The SSR trigger must stay disabled until its keyboard handlers are ready.
@@ -118,9 +129,39 @@ export function AppShell({ locale, labels, me, children }: {
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const desktop = useRef<HTMLElement>(null);
-  // This is the existing membership preview, not a selected organization context.
-  const org = [...me.memberships].sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
+  const drafts = useRef(new Set<string>());
+  const unloadDrafts = useRef(new Set<string>());
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (!leaving.current && unloadDrafts.current.size) { event.preventDefault(); event.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, []);
+  const registerDraft = useCallback((id: string, active: boolean, warnOnUnload = true) => {
+    if (active) drafts.current.add(id); else drafts.current.delete(id);
+    if (active && warnOnUnload) unloadDrafts.current.add(id); else unloadDrafts.current.delete(id);
+  }, []);
+  const [pendingOrganization, setPendingOrganization] = useState<string | null>(null);
+  const pendingTarget = me.memberships.find(item => item.organizationID === pendingOrganization);
+  const query = searchParams.getAll("org");
+  const org = query.length === 1 ? me.memberships.find(item => item.organizationID.toLowerCase() === query[0].toLowerCase()) ?? null : null;
   const initial = me.user.name.trim().charAt(0).toUpperCase() || "?";
+  const hrefFor = (path: string) => `/${locale}/${path}${org ? `?org=${encodeURIComponent(org.organizationID)}` : ""}`;
+
+  function switchOrganization(id: string) {
+    const target = me.memberships.find(item => item.organizationID === id);
+    if (!target || target.organizationID === org?.organizationID) return;
+    if (drafts.current.size) { setPendingOrganization(id); return; }
+    navigateOrganization(id);
+  }
+  function navigateOrganization(id: string) {
+    const target = me.memberships.find(item => item.organizationID === id);
+    if (!target) return;
+    // A document navigation discards the old Router Cache and mounted form state.
+    leaving.current = true;
+    window.location.assign(organizationSwitchHref(pathname, locale, target.organizationID, target.role));
+  }
 
   function closeMenu(restore = true) {
     if (dialog.current?.open) dialog.current.close();
@@ -165,7 +206,7 @@ export function AppShell({ locale, labels, me, children }: {
         <Heading id={menuID + (mobile ? "-m-" : "-d-") + group.key}
           className={group.key === "overview" ? "sr-only" : "px-2.5 pb-1.5 text-[11.5px] font-bold tracking-wide text-ink-3"}>{labels.sections[group.key]}</Heading>
         <ul className="space-y-0.5">{group.items.map(key => <li key={key}>
-          <Link href={"/" + locale + "/" + NAV_PATH[key]} aria-current={key === active ? "page" : undefined}
+          <Link href={hrefFor(NAV_PATH[key])} aria-current={key === active ? "page" : undefined}
             onClick={mobile ? () => closeMenu() : undefined}
             className={"flex items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors " + (mobile ? "min-h-11 " : "min-h-9 ") + (key === active ? "bg-elevated font-semibold text-ink" : "font-medium text-ink-2 hover:bg-elevated hover:text-ink")}>
             <span aria-hidden="true" className={"shrink-0 " + (key === active ? "text-accent-ink" : "text-ink-3")}>{NAV_ICON[key]}</span>
@@ -179,7 +220,7 @@ export function AppShell({ locale, labels, me, children }: {
     return <div className="shrink-0 space-y-2 border-t border-line pt-3">
       <div className="flex items-center gap-2.5">
         <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-elevated text-xs font-bold text-ink">{initial}</span>
-        <Link href={"/" + locale + "/account"} onClick={menuOpen ? () => closeMenu() : undefined} className="min-w-0 flex-1" title={me.user.email}>
+        <Link href={hrefFor("account")} onClick={menuOpen ? () => closeMenu() : undefined} className="min-w-0 flex-1" title={me.user.email}>
           <span className="block truncate text-[13px] font-semibold text-ink">{me.user.name}</span>
           <span className="block truncate font-mono text-[11.5px] text-ink-3">{me.user.email}</span>
         </Link>
@@ -188,16 +229,22 @@ export function AppShell({ locale, labels, me, children }: {
       <LogoutButton locale={locale} label={labels.logout} errorLabel={labels.logoutError} />
     </div>;
   }
-  const membership = <Link href={"/" + locale + (org ? "/dashboard" : "/dashboard/new")} title={org ? labels.memberships : labels.createOrg}
+  const membership = me.memberships.length ? <div className="min-w-0 rounded-xl border border-line bg-canvas p-3">
+    <p className="mb-2 flex items-center justify-between text-[11.5px] font-semibold text-ink-3"><span>{labels.memberships}</span><span>{me.memberships.length}</span></p>
+    <Select locale={locale} label={labels.memberships} placeholder={labels.memberships} value={org?.organizationID ?? ""}
+      options={[...me.memberships].sort((a, b) => a.slug.localeCompare(b.slug)).map(item => ({ value: item.organizationID, label: `${item.name} · ${item.slug}` }))}
+      onValueChange={switchOrganization} className="w-full" />
+  </div> : <Link href={`/${locale}/dashboard/new`} title={labels.createOrg}
     className="block min-w-0 rounded-xl border border-line bg-canvas px-3 py-1.5 transition-colors hover:border-line-strong lg:py-2.5">
     <span className="flex items-center justify-between gap-2 text-[11.5px] font-semibold leading-4 text-ink-3"><span>{labels.memberships}</span><span>{me.memberships.length}</span></span>
     <span className="mt-0.5 block truncate text-sm font-semibold leading-5 text-ink">{org?.name ?? labels.noMemberships}</span>
     {org ? <span className="hidden truncate font-mono text-xs text-ink-3 lg:block">{org.slug}</span> : <span className="mt-1 block text-xs font-semibold text-accent-ink">{labels.createOrg}</span>}
   </Link>;
 
-  return <div className="flex min-h-screen">
+  return <OrganizationDraftContext.Provider value={registerDraft}><div className="flex min-h-screen">
+    <SessionVerification locale={locale} me={serverMe} organizationID={org?.organizationID} onVerified={onVerified} onReload={reloadSession} />
     <aside ref={desktop} className="sticky top-0 hidden h-dvh w-[264px] shrink-0 flex-col gap-4 border-r border-line bg-surface p-4 lg:flex">
-      <Link href={"/" + locale + "/dashboard"} aria-label={labels.wordmark} className="flex items-center gap-2 px-1">
+      <Link href={hrefFor("dashboard")} aria-label={labels.wordmark} className="flex items-center gap-2 px-1">
         <Logo iconOnly /><span className="flex min-w-0 flex-col"><span className="text-base font-extrabold tracking-tight text-ink">{labels.wordmark}<span className="text-accent">.</span></span><span className="font-mono text-[11.5px] text-ink-3">{labels.consoleName}</span></span>
       </Link>
       {membership}
@@ -206,7 +253,7 @@ export function AppShell({ locale, labels, me, children }: {
     </aside>
     <div className="flex min-w-0 flex-1 flex-col">
       <div className="sticky top-0 z-20 flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-canvas/85 px-4 backdrop-blur lg:gap-4 lg:px-7">
-        <Link href={"/" + locale + "/dashboard"} aria-label={labels.wordmark} className="shrink-0 lg:hidden"><Logo iconOnly /></Link>
+        <Link href={hrefFor("dashboard")} aria-label={labels.wordmark} className="shrink-0 lg:hidden"><Logo iconOnly /></Link>
         <div className="min-w-0 truncate text-[15px] font-bold text-ink">{labels.nav[active]}</div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <LangToggle locale={locale} label={labels.language} /><span className="lg:hidden"><ThemeToggle label={labels.theme} /></span>
@@ -248,7 +295,9 @@ export function AppShell({ locale, labels, me, children }: {
       {navigation(true)}
       {profile(false)}
     </dialog>}
-  </div>;
+    {pendingTarget && <OrganizationSwitchDialog locale={locale} organizationName={pendingTarget.name}
+      onCancel={() => setPendingOrganization(null)} onConfirm={() => navigateOrganization(pendingTarget.organizationID)} />}
+  </div></OrganizationDraftContext.Provider>;
 }
 
 function GridIcon() {

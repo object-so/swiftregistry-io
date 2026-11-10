@@ -1,11 +1,49 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getDictionary } from "@/lib/i18n";
 import { CertificateIssuance } from "./CertificateIssuance";
+import { OrganizationDraftContext } from "./OrganizationDraft";
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("@/lib/api/dashboard-signing", () => ({ dashboardRequest: request }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("CSR issuance", () => {
+  it("P2-D-CSR registers unsaved CSR and a pending approval with the organization guard", async () => {
+    const register = vi.fn(), t = getDictionary("en").signingUI;
+    let finish!: (value: unknown) => void;
+    request.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    render(<OrganizationDraftContext.Provider value={register}><CertificateIssuance orgID="org1" locale="en" t={t} refresh={async () => {}} /></OrganizationDraftContext.Provider>);
+    fireEvent.change(screen.getByLabelText(t.csrPEM), { target: { value: "draft" } });
+    expect(register).toHaveBeenLastCalledWith(expect.any(String), true);
+    fireEvent.change(screen.getByLabelText(t.csrPEM), { target: { value: "" } });
+    expect(register).toHaveBeenLastCalledWith(expect.any(String), false);
+    fireEvent.click(screen.getByRole("button", { name: t.approveCA }));
+    expect(register).toHaveBeenLastCalledWith(expect.any(String), true);
+    await act(async () => { finish({}); });
+    await waitFor(() => expect(register).toHaveBeenLastCalledWith(expect.any(String), false));
+  });
+  it("P2-D-CSR a late file read cannot replace newer typed CSR", async () => {
+    const t = getDictionary("en").signingUI;
+    let finish!: (value: string) => void;
+    const file = new File(["fixture"], "fixture.csr");
+    Object.defineProperty(file, "text", { value: () => new Promise<string>(resolve => { finish = resolve; }) });
+    render(<CertificateIssuance orgID="org1" locale="en" t={t} refresh={async () => {}} />);
+    fireEvent.change(screen.getByLabelText(t.csrFile), { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText(t.csrPEM), { target: { value: "newer draft" } });
+    await act(async () => { finish("-----BEGIN CERTIFICATE REQUEST-----\nold file"); });
+    expect(screen.getByLabelText(t.csrPEM)).toHaveValue("newer draft");
+  });
+  it("P2-D-CSR a late request completion cannot erase a newer draft", async () => {
+    const t = getDictionary("en").signingUI;
+    let finish!: (value: unknown) => void;
+    request.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    render(<CertificateIssuance orgID="org1" locale="en" t={t} refresh={async () => {}} />);
+    const input = screen.getByLabelText(t.csrPEM);
+    fireEvent.change(input, { target: { value: "-----BEGIN CERTIFICATE REQUEST-----\nsubmitted" } });
+    fireEvent.click(screen.getByRole("button", { name: t.csrSubmit }));
+    fireEvent.change(input, { target: { value: "newer draft" } });
+    await act(async () => { finish({}); });
+    expect(input).toHaveValue("newer draft");
+  });
   it("blocks private key content and does not implicitly approve CA trust", async () => {
     request.mockResolvedValue({});
     const t = getDictionary("en").signingUI, refresh = vi.fn().mockResolvedValue(undefined);

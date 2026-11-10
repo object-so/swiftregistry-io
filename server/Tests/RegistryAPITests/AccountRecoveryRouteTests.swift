@@ -78,13 +78,13 @@ final class AccountRecoveryRouteTests: XCTestCase {
                     req.body = ByteBuffer(string: "not-json")
                 }, afterResponse: { res async in
                     XCTAssertEqual(res.status, .serviceUnavailable)
-                    XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                     XCTAssertNil(res.headers.first(name: .setCookie))
                 })
             }
             try await app.test(.GET, "api/auth/email-verification") { res async in
                 XCTAssertEqual(res.status, .serviceUnavailable)
-                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             }
         }
     }
@@ -93,7 +93,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
         try await withApp { app in
             try await app.test(.GET, "api/auth/capabilities") { res async throws in
                 XCTAssertEqual(res.status, .ok)
-                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                 let flags = try res.content.decode([String: Bool].self)
                 XCTAssertEqual(flags, ["passwordReset": false, "emailVerification": false, "passwordResetConfirmation": false])
                 XCTAssertNil(res.headers.first(name: .setCookie))
@@ -128,7 +128,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
                     XCTAssertEqual(res.status, .accepted)
                     XCTAssertEqual(res.body.readableBytes, 0)
                     XCTAssertNil(res.headers.first(name: .setCookie))
-                    XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                 })
             }
         }
@@ -141,7 +141,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
             for path in ["password-reset/request", "password-reset/confirm", "email-verification/request", "email-verification/confirm"] {
                 try await app.test(.POST, "api/auth/" + path) { res async in
                     XCTAssertEqual(res.status, .forbidden)
-                    XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                 }
             }
             for (contentType, body, expected): (HTTPMediaType, String, HTTPResponseStatus) in [
@@ -253,7 +253,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
                         try req.content.encode(["token": "synthetic-action-token", "newPassword": "synthetic-new-password-fixture"])
                     }, afterResponse: { res async throws in
                         XCTAssertEqual(res.status, mode == .invalid ? .unprocessableEntity : .internalServerError)
-                        XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                        XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                         XCTAssertNil(res.headers.first(name: .setCookie))
                         XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
                         let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
@@ -311,7 +311,7 @@ final class AccountRecoveryRouteTests: XCTestCase {
                     if expected == .tooManyRequests {
                         XCTAssertNotNil(res.headers.first(name: "Retry-After"))
                         XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
-                        XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                        XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                     }
                 })
             }

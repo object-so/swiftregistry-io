@@ -208,7 +208,7 @@ describe("signing UI", () => {
   });
 });
 
-it("organization switch discards stale response and PEM", async () => {
+it("a new page organization context discards stale response and PEM", async () => {
   let finish: (value: unknown) => void = () => {};
   get.mockImplementation((path: string, opts) =>
     opts.params.path.id === org.id
@@ -218,10 +218,11 @@ it("organization switch discards stale response and PEM", async () => {
         })
       : Promise.resolve(result([])),
   );
-  render(
-    <SigningManager locale="ko" labels={t} orgs={[org, { ...org, id: "org2", name: "Other" }]} view="certificates" />,
+  const orgs = [org, { ...org, id: "org2", name: "Other" }];
+  const { rerender } = render(
+    <SigningManager locale="ko" labels={t} orgs={orgs} initialOrg="org1" view="certificates" />,
   );
-  selectOption(screen.getByLabelText(t.organization), "Other");
+  rerender(<SigningManager locale="ko" labels={t} orgs={orgs} initialOrg="org2" view="certificates" />);
   await screen.findByRole("region", { name: t.certificates });
   expect(screen.getByRole("region", { name: t.certificates })).toHaveTextContent(t.empty);
   finish(result([cert]));
@@ -253,14 +254,13 @@ it("unsigned release is distinct from unavailable attestation", async () => {
   expect(await screen.findByText(getDictionary("ja").signingUI.absent)).toBeInTheDocument();
   expect(screen.getByText(getDictionary("ja").signingUI.unavailable)).toBeInTheDocument();
 });
-it("restores the last selected organization when the URL carries none", async () => {
+it("requires page selection rather than restoring tab storage", async () => {
   sessionStorage.setItem("signing.org", "org2");
   get.mockImplementation(() => Promise.resolve(result([])));
   const orgs = [org, { ...org, id: "org2", name: "Other" }];
   render(<SigningManager locale="ko" labels={getDictionary("ko").signingUI} orgs={orgs} view="certificates" />);
-  await waitFor(() => expect(screen.getByRole("combobox", { name: getDictionary("ko").signingUI.organization })).toHaveTextContent("Other"));
-  expect(get.mock.calls.some(([, options]) => options.params.path.id === "org2")).toBe(true);
-  // 주소의 조직이 저장된 값보다 먼저다.
+  expect(screen.getByText(t.noOrg)).toBeInTheDocument();
+  expect(get).not.toHaveBeenCalled();
   cleanup();
   render(
     <SigningManager
@@ -271,9 +271,9 @@ it("restores the last selected organization when the URL carries none", async ()
       initialOrg="org1"
     />,
   );
-  expect(screen.getByRole("combobox", { name: getDictionary("ko").signingUI.organization })).toHaveTextContent("Acme");
-  // 주소로 정해진 조직도 저장된다 — 이어지는 조직 없는 진입이 옛 값으로 돌아가지 않게.
-  await waitFor(() => expect(sessionStorage.getItem("signing.org")).toBe("org1"));
+  await screen.findByRole("region", { name: t.certificates });
+  expect(get.mock.calls.every(([, options]) => options.params.path.id === "org1")).toBe(true);
+  expect(sessionStorage.getItem("signing.org")).toBe("org2");
   sessionStorage.clear();
 });
 

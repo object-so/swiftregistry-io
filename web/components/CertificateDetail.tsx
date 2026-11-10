@@ -7,11 +7,13 @@ import type { OrgMembership } from "@/lib/api/orgs";
 import { dashboardRequest, type CertificateDetail as Detail } from "@/lib/api/dashboard-signing";
 import { Button } from "./Button";
 import { Card } from "./Card";
+import { useOrganizationDraft } from "./OrganizationDraft";
 export function CertificateDetail({ id, orgs, orgID, locale, t }: { id: string; orgs: OrgMembership[]; orgID?: string; locale: string; t: Dictionary["signingUI"] }) {
   const [selected, setSelected] = useState(orgs.find(org => org.id === orgID)?.id ?? orgs[0]?.id ?? "");
   const [certificate, setCertificate] = useState<Detail | null>(null), [error, setError] = useState("");
   const [tab, setTab] = useState("overview"), [confirm, setConfirm] = useState(false), [pending, setPending] = useState(false);
   const [reason, setReason] = useState("");
+  useOrganizationDraft(confirm || pending);
   const dialog = useRef<HTMLDialogElement>(null);
   const path = `/api/orgs/${encodeURIComponent(selected)}/signing/certificates/${encodeURIComponent(id)}`;
   useEffect(() => {
@@ -47,7 +49,7 @@ export function CertificateDetail({ id, orgs, orgID, locale, t }: { id: string; 
       <section role="tabpanel" id={`certificate-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === "overview" && <Card><dl>{[[t.subject, certificate.subject], [t.fingerprint, certificate.fingerprint], [t.issuer, certificate.issuer], [t.serial, certificate.serial], [t.validity, `${certificate.notBefore} → ${certificate.notAfter}`], ["EKU", certificate.eku.join(", ")]].map(([label, value]) => <div key={label} className="flex flex-col justify-between gap-2 border-b border-line py-3 text-sm sm:flex-row"><dt className="text-ink-3">{label}</dt><dd className="break-all font-mono text-ink-2 sm:max-w-[70%] sm:text-right">{value}</dd></div>)}</dl></Card>}
         {tab === "chain" && <Card><ol className="space-y-4">{certificate.chain.map((subject, index) => <li key={index} className="break-all text-sm text-ink-2">{index + 1}. {subject}</li>)}</ol></Card>}
-        {tab === "signedReleases" && <Card>{certificate.signedReleases.length === 0 ? <p>{t.empty}</p> : <ul className="space-y-3">{certificate.signedReleases.map(release => <li key={`${release.scope}.${release.name}@${release.version}`}><Link className="break-all font-mono text-sm text-accent-ink" href={`/${locale}/dashboard/signing/releases/${encodeURIComponent(selected)}/${encodeURIComponent(release.scope)}/${encodeURIComponent(release.name)}?version=${encodeURIComponent(release.version)}`}>{release.scope}.{release.name} {release.version}</Link></li>)}</ul>}</Card>}
+        {tab === "signedReleases" && <Card>{certificate.signedReleases.length === 0 ? <p>{t.empty}</p> : <ul className="space-y-3">{certificate.signedReleases.map(release => <li key={`${release.scope}.${release.name}@${release.version}`}><Link className="break-all font-mono text-sm text-accent-ink" href={`/${locale}/dashboard/signing/releases/${encodeURIComponent(selected)}/${encodeURIComponent(release.scope)}/${encodeURIComponent(release.name)}?org=${encodeURIComponent(selected)}&version=${encodeURIComponent(release.version)}`}>{release.scope}.{release.name} {release.version}</Link></li>)}</ul>}</Card>}
       </section>
       <Button variant="secondary" className="border-error text-error" disabled={pending || orgs.find(org => org.id === selected)?.role !== "owner" || certificate.status === "revoked"} onClick={() => setConfirm(true)}>{t.revokeCertificate}</Button>
       {confirm && <dialog ref={dialog} aria-label={t.revokeConfirm} onCancel={event => { event.preventDefault(); if (!pending) setConfirm(false); }} className="w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60"><h2 className="font-bold">{t.revokeConfirm}</h2><p className="my-4 text-sm text-ink-2">{t.revokeHelp}</p>{error && <p role="alert" className="text-error">{error}</p>}<form onSubmit={event => { event.preventDefault(); void revoke(); }}><label className="block">{t.revokeReason}<input autoFocus required maxLength={128} className="my-3 w-full rounded-lg border border-line bg-surface p-2" value={reason} onChange={event => setReason(event.target.value)} /></label><div className="flex gap-2"><Button type="submit" disabled={pending || !reason.trim()}>{t.revokeCertificate}</Button><Button variant="secondary" disabled={pending} onClick={() => setConfirm(false)}>{t.cancel}</Button></div></form></dialog>}

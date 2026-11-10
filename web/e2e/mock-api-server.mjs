@@ -29,6 +29,18 @@ const ME = {
   ],
 };
 
+const createdOrganizations = new Map();
+const sessionValue = req => (req.headers.cookie ?? "").match(/(?:^|;\s*)swr_session=([^;]+)/)?.[1] ?? "";
+function organizationsForSession(session) {
+  // shortcut: synthetic sessions model one created org; extend when multi-org mock E2E is added.
+  if (createdOrganizations.has(session)) return [createdOrganizations.get(session)];
+  const seeded = session === `${FAKE_SESSION_VALUE}-signing` || /^e2e-(?:account-team|packages-signing|observe-integrate)-[a-zA-Z0-9-]+$/.test(session);
+  return seeded ? [{ id: ME.memberships[0].organizationID, name: "Acme", slug: "acme", role: "owner", claimedScope: "acme" }] : [];
+}
+function meForSession(session) {
+  return { ...ME, memberships: organizationsForSession(session).map(org => ({ organizationID: org.id, name: org.name, slug: org.slug, role: org.role })) };
+}
+
 function hasSessionCookie(req) {
   const cookieHeader = req.headers.cookie ?? "";
   return cookieHeader
@@ -98,9 +110,10 @@ const server = createServer(async (req, res) => {
   const orgListing = /^\/api\/orgs\/([^/]+)\/(scopes|audit|tokens)$/.exec(requestURL.pathname);
   if (orgListing && method === "GET") {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
-    if (orgListing[1] !== ME.memberships[0].organizationID) { sendJson(res, 404, { status: 404 }); return; }
+    const organization = organizationsForSession(sessionValue(req)).find(org => org.id === orgListing[1]);
+    if (!organization) { sendJson(res, 404, { status: 404 }); return; }
     if (orgListing[2] === "scopes") {
-      sendJson(res, 200, [{ name: "acme", createdAt: "2026-11-01T00:00:00Z" }]); return;
+      sendJson(res, 200, organization.claimedScope ? [{ name: organization.claimedScope, createdAt: "2026-11-01T00:00:00Z" }] : []); return;
     }
     if (orgListing[2] === "tokens") {
       sendJson(res, 200, [{ id: "00000000-0000-0000-0000-0000000000b1", name: "Synthetic read-only CI", scopes: ["package:read"], lastUsedAt: null, expiresAt: "2027-01-01T00:00:00Z", revoked: false, createdAt: "2026-11-01T00:00:00Z" }]); return;
@@ -323,8 +336,10 @@ const server = createServer(async (req, res) => {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
       return;
     }
-    sendJson(res, 200, ME, {
-      "Set-Cookie": `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}${body.email === "signing@example.com" ? "-signing" : ""}; Path=/; HttpOnly; SameSite=Lax`,
+    const session = `${FAKE_SESSION_VALUE}${body.email === "signing@example.com" ? "-signing" : ""}`;
+    createdOrganizations.delete(session);
+    sendJson(res, 200, meForSession(session), {
+      "Set-Cookie": `${SESSION_COOKIE}=${session}; Path=/; HttpOnly; SameSite=Lax`,
     });
     return;
   }
@@ -339,7 +354,7 @@ const server = createServer(async (req, res) => {
 
   if (method === "GET" && url === "/api/auth/me") {
     if (hasSessionCookie(req)) {
-      sendJson(res, 200, ME);
+      sendJson(res, 200, meForSession(sessionValue(req)));
     } else {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
     }
@@ -347,10 +362,8 @@ const server = createServer(async (req, res) => {
   }
 
   if (method === "GET" && url === "/api/orgs") {
-    // 서명 테스트용 세션만 고정 조직을 반환한다. 다른 테스트는 빈 목록을 유지한다.
     if (hasSessionCookie(req)) {
-      sendJson(res, 200, (fixtureID || ((req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") || (req.headers.cookie ?? "").includes("swr_session=e2e-observe-integrate-")) || (req.headers.cookie ?? "").split(";").some(part => part.trim() === `${SESSION_COOKIE}=${FAKE_SESSION_VALUE}-signing`))
-        ? [{ id: ME.memberships[0].organizationID, name: "Acme", slug: "acme", role: "owner" }] : []);
+      sendJson(res, 200, organizationsForSession(sessionValue(req)).map(({ id, name, slug, role }) => ({ id, name, slug, role })));
     } else {
       sendJson(res, 401, { type: "about:blank", title: "Unauthorized", status: 401 });
     }
@@ -363,14 +376,16 @@ const server = createServer(async (req, res) => {
       return;
     }
     const body = await readJsonBody(req).catch(() => ({}));
-    sendJson(res, 201, {
+    const organization = {
       id: "00000000-0000-0000-0000-0000000000a1",
       name: body.name ?? "",
       slug: body.slug ?? "",
       role: "owner",
       claimedScope: body.claimScope ? body.slug : null,
       createdAt: "2026-07-14T00:00:00Z",
-    });
+    };
+    createdOrganizations.set(sessionValue(req), organization);
+    sendJson(res, 201, organization);
     return;
   }
 

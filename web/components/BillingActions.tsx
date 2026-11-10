@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { billingPost } from "@/lib/api/billing";
 import { getDictionary } from "@/lib/i18n";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 export function BillingActions({ orgId, locale }: { orgId: string; locale: string }) {
   const t = getDictionary(locale).billing;
@@ -11,6 +12,7 @@ export function BillingActions({ orgId, locale }: { orgId: string; locale: strin
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
+  useOrganizationDraft(confirm || pending);
   async function cancel() {
     if (pending) return;
     setPending(true);

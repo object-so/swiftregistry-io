@@ -12,6 +12,7 @@ enum RegistryRouting {
     /// 보다 안쪽이 되도록 **append**한다 — 그래야 기본 렌더러 대신 problem+json이 적용된다.
     static func installProblemRenderer(_ app: Application) {
         app.middleware.use(ProblemErrorMiddleware())
+        app.middleware.use(DashboardCachePolicyMiddleware(), at: .beginning)
     }
 
     /// 협상 미들웨어를 적용한 레지스트리 라우트 그룹.

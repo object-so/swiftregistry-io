@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { getMyOrgs, getPackagesForOrgs, getScopesForOrgs } from "@/lib/api/orgs";
 import { getSessionUser } from "@/lib/auth/session";
+import { organizationForPage, type OrganizationQuery } from "@/lib/auth/organization";
 
 export async function generateMetadata({
   params,
@@ -17,8 +18,10 @@ export async function generateMetadata({
 
 export default async function ScopesPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ org?: OrganizationQuery }>;
 }) {
   const { locale } = await params;
   const t = getDictionary(locale).scopes;
@@ -26,10 +29,11 @@ export default async function ScopesPage({
   // 사이드바로 이 페이지에 진입해도 안전하도록 페이지 자신도 재확인한다(#230 패턴).
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
 
-  const orgs = await getMyOrgs();
+  const selected = organizationForPage(await getMyOrgs(locale), (await searchParams).org, locale, "scopes");
+  const orgs = selected ? [selected] : [];
   const [scopes, packages] = await Promise.all([
-    getScopesForOrgs(orgs),
-    getPackagesForOrgs(orgs),
+    getScopesForOrgs(orgs, locale),
+    getPackagesForOrgs(orgs, locale),
   ]);
   // scope 자체엔 visibility/example이 없다(서버 도메인상 patch가 아니라 패키지 단위 속성) —
   // 패키지 수만 실데이터로 유도한다(#232 스코핑에서 확인).

@@ -674,6 +674,7 @@
     "closeMenu": "閉じる",
     "memberships": "所属組織",
     "noMemberships": "所属組織がありません",
+    "chooseOrganization": "組織を選択してください",
     "sections": {
       "overview": "概要",
       "delivery": "パッケージ・配信",
@@ -751,6 +752,7 @@
   },
   "mirrors": {
     "title": "Gitミラー",
+    "sampleNote": "表示例です。選択した組織の実際のミラー設定や点検結果ではありません。",
     "sub": "SwiftPMミラープロファイルを管理します。ミラーはレジストリではなく、Git URLを内部ホストに書き換えます。",
     "create": "プロファイル作成",
     "report": {

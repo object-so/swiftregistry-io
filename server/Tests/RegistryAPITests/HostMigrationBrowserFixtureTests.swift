@@ -56,6 +56,13 @@ final class HostMigrationBrowserFixtureTests: XCTestCase {
                 let org = try Organization(name: "Host fixture", slug: "host-" + run)
                 try await org.create(on: app.db)
                 try await Membership(userID: user.requireID(), organizationID: org.requireID(), role: .owner).create(on: app.db)
+                let coOwner = User(email: "co-owner-" + run + "@example.test", name: "Co-owner fixture",
+                                   passwordHash: try await passwords.hash("co-owner-fixture-password"))
+                try await coOwner.create(on: app.db)
+                try await Membership(userID: coOwner.requireID(), organizationID: org.requireID(), role: .owner).create(on: app.db)
+                let ownerCount = try await Membership.query(on: app.db).filter(\.$organization.$id == org.requireID())
+                    .filter(\.$role == .owner).count()
+                XCTAssertEqual(ownerCount, 2)
             }
             let savedUser = try await User.query(on: app.db).filter(\.$email == email).first()
             let user = try XCTUnwrap(savedUser)

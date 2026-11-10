@@ -6,6 +6,7 @@ import { getMyOrgs } from "@/lib/api/orgs";
 import { getTokensForOrg } from "@/lib/api/tokens";
 import { getSessionUser } from "@/lib/auth/session";
 import { TokenManager } from "@/components/TokenManager";
+import { ownerOrganizationForPage, type OrganizationQuery } from "@/lib/auth/organization";
 
 export async function generateMetadata({
   params,
@@ -19,25 +20,19 @@ export async function generateMetadata({
 
 export default async function TokensPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ org?: OrganizationQuery }>;
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
-  // (app)/layout.tsx의 가드는 클라이언트 네비게이션에서 재실행되지 않는다 — 세션 만료 후
-  // 사이드바로 이 페이지에 진입하면 getMyOrgs()가 401을 조용히 빈 배열로 흡수해 "조직 없음"처럼
-  // 보이므로, 페이지 자신이 재확인한다(billing/dashboard와 동일 패턴, Codex #287 지적).
+  // 클라이언트 이동에서도 페이지가 현재 세션을 확인한다.
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
 
-  // 토큰 발급/관리는 owner 전용(#277) — 여러 조직을 소유해도 이 페이지는 owner 조직 중 하나만
-  // 다룬다(다중 조직 선택 UI는 이 슬라이스 범위 밖, YAGNI). 어느 조직이 골라졌는지 화면에 명시하고,
-  // slug 기준 정렬로 매 렌더 같은 조직이 선택되게 한다(getMyOrgs는 순서를 보장하지 않음 — Codex #285 지적).
-  const orgs = await getMyOrgs();
-  const ownerOrg =
-    orgs
-      .filter((o) => o.role === "owner")
-      .sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
-  const tokens = ownerOrg ? await getTokensForOrg(ownerOrg.id) : [];
+  const orgs = await getMyOrgs(locale);
+  const ownerOrg = ownerOrganizationForPage(orgs, (await searchParams).org, locale, "tokens");
+  const tokens = ownerOrg ? await getTokensForOrg(ownerOrg.id, locale) : [];
 
   return (
     <>
@@ -53,6 +48,7 @@ export default async function TokensPage({
               {t.tokens.orgLabel}: <span className="font-semibold text-ink-2">{ownerOrg.name}</span>
             </p>
             <TokenManager
+              key={ownerOrg.id}
               locale={locale}
               orgId={ownerOrg.id}
               initial={tokens.map((tok) => ({

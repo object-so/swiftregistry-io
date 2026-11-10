@@ -13,6 +13,6 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 export default async function OnboardingPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
-  const organizations = await getMyOrgs();
+  const organizations = await getMyOrgs(locale);
   return <OnboardingFlow locale={locale} organizations={organizations} />;
 }

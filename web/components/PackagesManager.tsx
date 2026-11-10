@@ -8,6 +8,7 @@ import { ApiError } from "@/lib/api/client";
 import { dashboardRequest, type ManagedPackage, type PackageDetail } from "@/lib/api/dashboard-signing";
 import { Button } from "./Button";
 import { Card } from "./Card";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 type Labels = Dictionary["dash"]["packageManagement"];
 const field = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-ink";
@@ -15,6 +16,7 @@ export function VisibilityDialog({ identity, t, pending, onCancel, onConfirm, er
   identity: string; t: Labels; pending: boolean; onCancel: () => void; onConfirm: (name: string) => void; error?: string;
 }) {
   const [name, setName] = useState("");
+  useOrganizationDraft(pending || name !== "");
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   return <dialog ref={dialog} aria-label={t.changeVisibility} onCancel={event => { event.preventDefault(); if (!pending) onCancel(); }} className="w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
@@ -42,6 +44,7 @@ function Workspace({ org, locale, t, target }: { org: OrgMembership; locale: str
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [dialog, setDialog] = useState(false), [pending, setPending] = useState(false);
+  useOrganizationDraft(pending);
   const path = `/api/orgs/${encodeURIComponent(org.id)}/packages`;
   const targetPath = target ? `${path}/${encodeURIComponent(target.scope)}/${encodeURIComponent(target.name)}` : "";
   useEffect(() => {
@@ -71,7 +74,7 @@ function Workspace({ org, locale, t, target }: { org: OrgMembership; locale: str
     {detail && <>
       <Link className="text-sm text-ink-3" href={`/${locale}/dashboard/packages?org=${encodeURIComponent(org.id)}`}>← {t.title}</Link>
       <div className="flex flex-wrap items-center gap-3"><h2 className="break-all font-mono text-2xl font-bold text-ink">{detail.scope}.{detail.name}</h2><span className="rounded-full bg-surface-2 px-3 py-1 text-xs">{t[detail.visibility]}</span></div>
-      <Card><h3 className="mb-4 font-bold">{t.versions} · {detail.versions.length}</h3>{detail.versions.map(version => <div key={version.version} className="flex flex-wrap justify-between gap-2 border-t border-line py-3"><Link className="font-mono text-accent-ink" href={`/${locale}/dashboard/signing/releases/${encodeURIComponent(org.id)}/${encodeURIComponent(detail.scope)}/${encodeURIComponent(detail.name)}?version=${encodeURIComponent(version.version)}`}>{version.version}</Link><span className="text-sm text-ink-2">{version.isYanked ? t.yanked : version.signed ? t.signed : t.unsigned}</span></div>)}</Card>
+      <Card><h3 className="mb-4 font-bold">{t.versions} · {detail.versions.length}</h3>{detail.versions.map(version => <div key={version.version} className="flex flex-wrap justify-between gap-2 border-t border-line py-3"><Link className="font-mono text-accent-ink" href={`/${locale}/dashboard/signing/releases/${encodeURIComponent(org.id)}/${encodeURIComponent(detail.scope)}/${encodeURIComponent(detail.name)}?org=${encodeURIComponent(org.id)}&version=${encodeURIComponent(version.version)}`}>{version.version}</Link><span className="text-sm text-ink-2">{version.isYanked ? t.yanked : version.signed ? t.signed : t.unsigned}</span></div>)}</Card>
       <Card className="space-y-4"><h3 className="font-bold">{t.visibility}</h3><p className="text-sm text-ink-2">{t[detail.visibility]} → {t[detail.visibility === "private" ? "public" : "private"]}</p><Button variant="secondary" disabled={org.role !== "owner"} onClick={() => { setError(""); setDialog(true); }}>{t.changeVisibility}</Button></Card>
       {dialog && <VisibilityDialog error={error} identity={`${detail.scope}.${detail.name}`} t={t} pending={pending} onCancel={() => setDialog(false)} onConfirm={change} />}
     </>}

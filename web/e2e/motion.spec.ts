@@ -39,9 +39,11 @@ test("no JavaScript keeps public content and mobile console navigation reachable
     await expect(page.locator("h1")).toBeVisible(); await expect(page.getByTestId("hero-terminal").locator("code")).toBeVisible();
     await context.addCookies([{ name: "swr_session", value: "e2e-packages-signing-foundation-575", domain: "127.0.0.1", path: "/" }]);
     await page.goto(baseURL + "/ko/dashboard");
+    await expect(page).toHaveURL(url => url.pathname === "/ko/dashboard" && url.searchParams.get("org") === "00000000-0000-0000-0000-0000000000a1");
     await page.locator("noscript details summary").click();
     await expect(page.locator("noscript nav a")).toHaveCount(20);
-    await page.locator('noscript a[href="/ko/account"]').click(); await expect(page).toHaveURL(/\/ko\/account$/);
+    await page.locator('noscript a[href="/ko/account?org=00000000-0000-0000-0000-0000000000a1"]').click();
+    await expect(page).toHaveURL(url => url.pathname === "/ko/account" && url.searchParams.get("org") === "00000000-0000-0000-0000-0000000000a1");
   } finally { await context.close(); }
 });
 
