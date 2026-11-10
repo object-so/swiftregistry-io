@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { getMembersForOrg, getMyOrgs } from "@/lib/api/orgs";
 import { getSessionUser } from "@/lib/auth/session";
+import { ownerOrganizationForPage, type OrganizationQuery } from "@/lib/auth/organization";
 
 export async function generateMetadata({
   params,
@@ -20,22 +21,20 @@ export async function generateMetadata({
 
 export default async function TeamPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ org?: OrganizationQuery }>;
 }) {
   const { locale } = await params;
   const t = getDictionary(locale).team;
   // 클라이언트 네비게이션에서는 (app)/layout.tsx 가드가 재실행되지 않으므로 페이지가 재확인한다(#230 패턴).
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
 
-  // 멤버 이메일은 owner 전용(#289) — audit/tokens와 같은 slug 정렬로 결정적으로 조직을 고른다.
-  const orgs = await getMyOrgs();
-  const ownerOrg =
-    orgs
-      .filter((o) => o.role === "owner")
-      .sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
+  const orgs = await getMyOrgs(locale);
+  const ownerOrg = ownerOrganizationForPage(orgs, (await searchParams).org, locale, "team");
   const [members, invitations] = ownerOrg ? await Promise.all([
-    getMembersForOrg(ownerOrg.id),
+    getMembersForOrg(ownerOrg.id, locale),
     authenticatedGet(`/api/orgs/${ownerOrg.id}/invitations`).then(async response => {
       if (!response?.ok) throw new Error("Invitation list unavailable");
       return await response.json() as Invitation[];
@@ -65,7 +64,7 @@ export default async function TeamPage({
                 </li>)}
               </ul>
             )}
-            <TeamInvitations locale={locale} orgID={ownerOrg.id} initial={invitations} labels={t} />
+            <TeamInvitations key={ownerOrg.id} locale={locale} orgID={ownerOrg.id} initial={invitations} labels={t} />
           </>
         ) : (
           <p className="text-sm text-ink-3">

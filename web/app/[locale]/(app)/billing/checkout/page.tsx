@@ -8,7 +8,7 @@ export default async function CheckoutPage({ params, searchParams }: { params: P
   const { locale } = await params;
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const { org: id } = await searchParams;
-  const org = (await getMyOrgs()).find(o => o.id === id && o.role === "owner");
+  const org = (await getMyOrgs(locale)).find(o => o.id === id && o.role === "owner");
   if (!org) redirect(`/${locale}/billing`);
   return <><h1 className="text-2xl font-bold">{getDictionary(locale).billing.upgradePro}</h1><BillingCheckout locale={locale} orgId={org.id} /></>;
 }

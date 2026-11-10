@@ -5,6 +5,7 @@ import { getDictionary } from "@/lib/i18n";
 import { getMyOrgs } from "@/lib/api/orgs";
 import { AUDIT_PER_PAGE, getAuditEventsForOrg } from "@/lib/api/audit";
 import { getSessionUser } from "@/lib/auth/session";
+import { ownerOrganizationForPage, type OrganizationQuery } from "@/lib/auth/organization";
 
 export async function generateMetadata({
   params,
@@ -21,7 +22,7 @@ export default async function AuditPage({
   searchParams,
 }: {
   params: Promise<{ locale: string }>;
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; org?: OrganizationQuery }>;
 }) {
   const { locale } = await params;
   const t = getDictionary(locale).audit;
@@ -34,13 +35,9 @@ export default async function AuditPage({
   const rawPage = Number((await searchParams).page);
   const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
 
-  // 감사 로그는 owner 전용(#277/#285와 동일 이유) — 여러 조직을 소유해도 slug 정렬로 결정적 선택.
-  const orgs = await getMyOrgs();
-  const ownerOrg =
-    orgs
-      .filter((o) => o.role === "owner")
-      .sort((a, b) => a.slug.localeCompare(b.slug))[0] ?? null;
-  const events = ownerOrg ? await getAuditEventsForOrg(ownerOrg.id, page) : [];
+  const orgs = await getMyOrgs(locale);
+  const ownerOrg = ownerOrganizationForPage(orgs, (await searchParams).org, locale, "audit");
+  const events = ownerOrg ? await getAuditEventsForOrg(ownerOrg.id, locale, page) : [];
   const actionLabels = t.action as Record<string, string | undefined>;
   const hasNextPage = events.length === AUDIT_PER_PAGE;
 
@@ -86,7 +83,7 @@ export default async function AuditPage({
               <div className="mt-4 flex items-center justify-between gap-3">
                 {page > 1 ? (
                   <Link
-                    href={`/${locale}/audit?page=${page - 1}`}
+                    href={`/${locale}/audit?org=${ownerOrg.id}&page=${page - 1}`}
                     className="text-sm font-semibold text-accent-ink hover:underline"
                   >
                     ← {t.prevPage}
@@ -96,7 +93,7 @@ export default async function AuditPage({
                 )}
                 {hasNextPage ? (
                   <Link
-                    href={`/${locale}/audit?page=${page + 1}`}
+                    href={`/${locale}/audit?org=${ownerOrg.id}&page=${page + 1}`}
                     className="text-sm font-semibold text-accent-ink hover:underline"
                   >
                     {t.nextPage} →

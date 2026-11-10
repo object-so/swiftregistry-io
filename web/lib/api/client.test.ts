@@ -2,6 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError, createManagementClient, resolveBaseUrl, unwrap } from "./client";
 import * as management from "./client";
 
+it.each([200, 401, 404])("P2-D-CACHE management GET bypasses cached responses (%s)", async status => {
+  vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://console.fixture.invalid");
+  const fetcher = vi.fn(async (input: Request) => {
+    expect(input.url).toBe("https://console.fixture.invalid/api/orgs");
+    return Response.json([], { status });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await createManagementClient("en").GET("/api/orgs");
+    const request = fetcher.mock.calls[0]?.[0] as Request | undefined;
+    expect(request?.cache).toBe("no-store");
+    expect(request?.credentials).toBe("include");
+  } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+});
+
 describe("management CSRF", () => {
   it("상태 변경 전에 토큰을 받아 헤더로 전달한다", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://app.example.com");

@@ -12,6 +12,7 @@ import { Card } from "./Card";
 import { CodeBlock } from "./CodeBlock";
 import { NewOrgForm } from "./NewOrgForm";
 import { TokenManager } from "./TokenManager";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 type Organization = Pick<OrgMembership, "id" | "name" | "slug">;
 type Workspace = { organization: Organization; scopes: Scope[]; tokens: TokenMetadata[]; packages: OrgPackage[] };
@@ -29,6 +30,7 @@ export function OnboardingFlow({ locale, organizations }: { locale: string; orga
   const [selected, setSelected] = useState<Organization | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  useOrganizationDraft(pending || (!workspace && Boolean(scope)));
   const heading = useRef<HTMLHeadingElement>(null);
   const loading = useRef(false);
   const title = { welcome: o.onbWelcomeTitle, scope: o.scopeTitle, organization: o.orgTitle, publish: o.pubTitle }[step];
@@ -170,7 +172,7 @@ export function OnboardingFlow({ locale, organizations }: { locale: string; orga
             <Button className="mt-4" variant="secondary" disabled={pending} onClick={() => void refreshPackages()}>{o.check}</Button>
           </section>
         </>}
-        <Link href={`/${locale}/dashboard`} className="text-sm font-semibold text-accent-ink underline">{t.dash.nav.home} →</Link>
+        <Link href={`/${locale}/dashboard${selected ? `?org=${encodeURIComponent(selected.id)}` : ""}`} className="text-sm font-semibold text-accent-ink underline">{t.dash.nav.home} →</Link>
       </div>}
     </main>
   );

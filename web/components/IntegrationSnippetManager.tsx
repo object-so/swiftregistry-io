@@ -8,6 +8,7 @@ import { createManagementClient } from "@/lib/api/client";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { CodeBlock } from "./CodeBlock";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 type Input = components["schemas"]["IntegrationSnippetRequest"];
 type Result = components["schemas"]["IntegrationSnippetResponse"];
@@ -57,6 +58,8 @@ export function IntegrationSnippetManager({
   const [result, setResult] = useState<Result | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [draft, setDraft] = useState(false);
+  useOrganizationDraft(draft || pending);
 
   async function generate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,6 +93,7 @@ export function IntegrationSnippetManager({
       }
       if (response.ok && data) {
         setResult(data);
+        setDraft(false);
       } else {
         // 422 의 `type` 마지막 마디가 틀린 입력의 식별자다. 모르는 식별자면 일반 문구를 보여 준다.
         const field = response.status === 422 ? problem?.type?.split(":").pop() : undefined;
@@ -106,7 +110,7 @@ export function IntegrationSnippetManager({
     <div className="mt-8 space-y-6">
       <Card>
         <h2 className="mb-4 text-md font-bold text-ink">{t.options}</h2>
-        <form onSubmit={generate} noValidate onChange={() => setResult(null)}>
+        <form onSubmit={generate} noValidate onChange={() => { setResult(null); setDraft(true); }}>
           <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm text-ink-2">
               {t.platform}
@@ -114,6 +118,7 @@ export function IntegrationSnippetManager({
                 onValueChange={value => {
                   const next = value as Input["platform"];
                   setPlatform(next);
+                  setDraft(true);
                   setResult(null);
                   if (next === "xcodeCloud") setVerificationEnabled(false);
                 }}
@@ -122,7 +127,7 @@ export function IntegrationSnippetManager({
             <label className="block text-sm text-ink-2">
               {t.authMode}
               <Select locale={locale} label={t.authMode} className={inputClass} value={authMode} disabled={pending}
-                aria-describedby="snippet-secrets" onValueChange={value => { setAuthMode(value as Input["authMode"]); setResult(null); }}
+                aria-describedby="snippet-secrets" onValueChange={value => { setAuthMode(value as Input["authMode"]); setResult(null); setDraft(true); }}
                 options={[{ value: "registryToken", label: "SWIFTPM_REGISTRY_TOKEN" }, { value: "netrcData", label: "SWIFTPM_NETRC_DATA" }]} />
             </label>
             <p id="snippet-secrets" className="text-sm text-ink-2 sm:col-span-2">

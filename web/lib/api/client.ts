@@ -44,6 +44,7 @@ export function createManagementClient(locale = "ko") {
   const client = createClient<ManagementPaths>({
     baseUrl,
     credentials: "include",
+    cache: "no-store",
   });
   client.use(localeMiddleware(locale));
   client.use({

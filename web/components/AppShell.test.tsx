@@ -4,7 +4,7 @@ import { getDictionary, locales } from "@/lib/i18n";
 import { AppShell, type AppShellLabels } from "./AppShell";
 
 const { pathname } = vi.hoisted(() => ({ pathname: vi.fn() }));
-vi.mock("next/navigation", () => ({ usePathname: pathname }));
+vi.mock("next/navigation", () => ({ usePathname: pathname, useSearchParams: () => new URLSearchParams() }));
 vi.mock("./LangToggle", () => ({ LangToggle: () => null }));
 vi.mock("./ThemeToggle", () => ({ ThemeToggle: () => null }));
 vi.mock("./LogoutButton", () => ({ LogoutButton: () => null }));
@@ -66,17 +66,17 @@ it("zero memberships points to organization creation without a fake selector", (
   expect(side.queryByRole("combobox")).not.toBeInTheDocument();
 });
 
-it("several memberships retain the existing slug-sorted preview and personal identity", () => {
+it("several memberships require a selection and retain personal identity", () => {
   const t = getDictionary("en"); pathname.mockReturnValue("/en/account");
   render(<AppShell locale="en" me={{ user: { id: "u1", name: "Dev", email: "dev@example.com" }, memberships: [
     { organizationID: "org-z", name: "Vapor Labs", slug: "zeta-team", role: "owner" },
     { organizationID: "org-a", name: "Acme iOS", slug: "alpha-team", role: "member" },
   ] }} labels={labelsFor("en")}>content</AppShell>);
   const side = within(screen.getByRole("complementary"));
-  const preview = side.getByTitle(t.dash.memberships);
-  expect(preview).toHaveTextContent("Acme iOS"); expect(preview).toHaveTextContent("2");
-  expect(preview).toHaveAttribute("href", "/en/dashboard");
-  expect(preview).not.toHaveAttribute("aria-haspopup");
+  const selector = side.getByRole("combobox", { name: t.dash.memberships });
+  expect(selector).toHaveTextContent(t.dash.memberships);
+  expect(selector).not.toHaveTextContent("Acme iOS");
+  expect(selector).toHaveAttribute("aria-haspopup");
   expect(side.getByText("dev@example.com")).toBeInTheDocument();
   expect(side.queryByRole("link", { name: t.nav.operatorConsole })).not.toBeInTheDocument();
 });

@@ -854,7 +854,7 @@ final class AccountActionTokenDBTests: XCTestCase {
                 }, afterResponse: { res async in
                     XCTAssertEqual(res.status, .internalServerError)
                     XCTAssertNil(res.headers.first(name: .setCookie))
-                    XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
                     XCTAssertFalse(res.body.string.contains(action.plaintext))
                 })
                 let saved = try await User.find(id, on: app.db)

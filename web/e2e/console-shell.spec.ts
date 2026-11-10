@@ -11,6 +11,7 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
     await page.context().addCookies([{ name: "swr_session", value: "e2e-packages-signing-foundation-575", domain: "127.0.0.1", path: "/" }]);
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
     await page.goto(`/${locale}/dashboard`);
+    await expect(page).toHaveURL(url => url.pathname === `/${locale}/dashboard` && url.searchParams.get("org") === "00000000-0000-0000-0000-0000000000a1");
     if (width < 1024) {
       const trigger = page.getByRole("button", { name: `${t.dash.navigation}: ${t.dash.nav.home}`, exact: true });
       await expect(trigger).toBeEnabled();
@@ -35,7 +36,9 @@ for (const locale of ["ko", "en", "ja"]) for (const theme of ["dark", "light"]) 
       await trigger.tap(); await dialog.getByRole("link", { name: t.dash.nav.certificates, exact: true }).tap();
       await expect(page).toHaveURL(new RegExp(`/${locale}/dashboard/signing/certificates\\?org=00000000-0000-0000-0000-0000000000a1$`));
       await expect(dialog).toHaveCount(0);
-      await page.goBack(); await expect(page).toHaveURL(new RegExp(`/${locale}/dashboard$`));
+      await page.goBack();
+      await expect(page).toHaveURL(url => url.pathname === `/${locale}/dashboard` && url.searchParams.get("org") === "00000000-0000-0000-0000-0000000000a1");
+      await expect(page.getByRole("combobox", { name: t.dash.memberships, exact: true })).toContainText("Acme");
       await trigger.tap();
       await page.setViewportSize({ width: 1280, height: 900 });
       await expect(dialog).toHaveCount(0);

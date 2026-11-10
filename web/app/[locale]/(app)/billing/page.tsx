@@ -8,6 +8,7 @@ import { getBillingPayments, usagePercent, type BillingPayment, type BillingSnap
 import { ApiError } from "@/lib/api/client";
 import { BillingActions } from "@/components/BillingActions";
 import { Card } from "@/components/Card";
+import { ownerOrganizationForPage, type OrganizationQuery } from "@/lib/auth/organization";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale } = await params;
@@ -15,11 +16,11 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   return { title: `${t.title} — Swift Registry`, description: t.sub };
 }
 
-export default async function BillingPage({ params }: { params: Promise<{ locale: string }> }) {
+export default async function BillingPage({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ org?: OrganizationQuery }> }) {
   const { locale } = await params;
   const t = getDictionary(locale).billing;
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
-  const org = (await getMyOrgs()).filter(o => o.role === "owner").sort((a, b) => a.slug.localeCompare(b.slug))[0];
+  const org = ownerOrganizationForPage(await getMyOrgs(locale), (await searchParams).org, locale, "billing");
   let billing: BillingSnapshot | null = null;
   let disabled = false;
   let payments: BillingPayment[] = [];
@@ -77,7 +78,7 @@ export default async function BillingPage({ params }: { params: Promise<{ locale
             </tr>)}</tbody>
           </table>
         </div>}
-      {billing.tier === "pro" && billing.status !== "canceled" && <BillingActions orgId={org.id} locale={locale} />}
+      {billing.tier === "pro" && billing.status !== "canceled" && <BillingActions key={org.id} orgId={org.id} locale={locale} />}
     </>}
   </>;
 }

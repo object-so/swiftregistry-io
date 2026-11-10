@@ -11,6 +11,7 @@ import { ReleaseLifecycle } from "./ReleaseLifecycle";
 import { Card } from "./Card";
 import { Button } from "./Button";
 import { Badge, type BadgeStatus } from "./Badge";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 type Certificate = components["schemas"]["SigningCertificate"];
 type Approval = components["schemas"]["SigningCertificateRequest"];
@@ -30,7 +31,6 @@ const severityColor: Record<Certificate["diagnostic"]["severity"], BadgeStatus> 
   경고: "warning",
   오류: "error",
 };
-const orgStorageKey = "signing.org";
 export function signingError(status: number, t: Labels, locale: string) {
   if (status === 401) window.location.assign(`/${locale}/login`);
   return status === 404
@@ -54,48 +54,14 @@ export function SigningManager({
   view: View;
   initialOrg?: string;
 }) {
-  // 지금 보는 조직은 항상 URL(?org=)과 탭 저장소에 적혀 있다 — 어떤 경로로 정해졌든(주소, 선택, 복원) 아래의 한
-  // effect 가 맞춘다. 주소에 조직이 없는 진입(사이드바 링크 등)에서 첫 조직으로 조용히 바뀌면 다른 조직의 서명
-  // 자료를 고치게 되므로, 그때는 저장된 조직을 먼저 되살린다. 저장소는 마운트 뒤에만 읽는다.
-  const valid = (id?: string | null) => (orgs.some((o) => o.id === id) ? id! : null);
-  const [orgID, setOrgID] = useState(valid(initialOrg) ?? (orgs.length === 1 ? orgs[0].id : ""));
-  useEffect(() => {
-    if (!orgID) {
-      if (orgs.length === 0) return;
-      let stored: string | null = null;
-      try {
-        stored = sessionStorage.getItem(orgStorageKey);
-      } catch {
-        // 저장소 비활성
-      }
-      setOrgID(valid(stored) ?? orgs[0].id);
-      return;
-    }
-    try {
-      sessionStorage.setItem(orgStorageKey, orgID);
-    } catch {
-      // 저장소 비활성 — 선택은 주소로만 유지된다.
-    }
-    window.history.replaceState(null, "", `?org=${encodeURIComponent(orgID)}`);
-    // orgs 는 서버가 준 목록이라 렌더 사이에 바뀌지 않는다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgID]);
-  const org = orgs.find((o) => o.id === orgID);
-  if (orgs.length > 0 && !orgID)
-    return (
-      <p role="status" className="mt-8 text-ink-2">
-        {t.loading}
-      </p>
-    );
+  // Pages validate URL membership; only the shell may change the selected organization.
+  const org = initialOrg ? orgs.find(o => o.id.toLowerCase() === initialOrg.toLowerCase())
+    : orgs.length === 1 ? orgs[0] : undefined;
   if (!org) return <p className="mt-8 text-ink-2">{t.noOrg}</p>;
   return (
     <div className="mt-8 space-y-6">
-      <label className="block text-sm text-ink-2">
-        {t.organization}
-        <Select locale={locale} label={t.organization} className={inputClass} value={orgID} onValueChange={setOrgID}
-          options={orgs.map(o => ({ value: o.id, label: o.name }))} />
-      </label>
-      <Workspace key={orgID} org={org} locale={locale} t={t} view={view} />
+      <p className="text-sm text-ink-2">{t.organization}: <span className="font-semibold text-ink">{org.name}</span></p>
+      <Workspace key={org.id} org={org} locale={locale} t={t} view={view} />
     </div>
   );
 }
@@ -103,10 +69,12 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
   const [certs, setCerts] = useState<Certificate[]>([]),
     [roots, setRoots] = useState<Root[]>([]);
   const [requests, setRequests] = useState<Approval[]>([]);
+  const [draft, setDraft] = useState(false);
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(true),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
+  useOrganizationDraft(draft || pending);
   const owner = org.role === "owner";
   // 화면에 필요한 목록만 읽는다 — 인증서 화면이 신뢰 루트 조회의 실패 때문에 가려지지 않게.
   async function load(): Promise<number | null> {
@@ -342,7 +310,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
         <Card>
           <h2 className="mb-4 font-bold text-ink">{t.create}</h2>
           {!owner && <p>{t.ownerOnly}</p>}
-          <form onSubmit={create}>
+          <form onSubmit={create} onChange={() => setDraft(true)} onReset={() => setDraft(false)}>
             <fieldset disabled={!owner || pending || loading || !ready} className="space-y-4">
               {view === "trustRoots" ? (
                 <label className="block">
@@ -353,6 +321,7 @@ function Workspace({ org, locale, t, view }: { org: OrgMembership; locale: strin
                 <label className="block">
                   {t.kind}
                   <Select locale={locale} label={t.kind} name="kind" className={inputClass} disabled={!owner || pending || loading || !ready}
+                    onValueChange={() => setDraft(true)}
                     options={(["publisherSignature", "registryAttestation"] as const).map(k => ({ value: k, label: t[k] }))} />
                 </label>
               )}
@@ -389,6 +358,8 @@ function PackagePolicy({
     [pending, setPending] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
+  const [lookupDraft, setLookupDraft] = useState(false), [policyDraft, setPolicyDraft] = useState(false), [versionDraft, setVersionDraft] = useState(false);
+  useOrganizationDraft(lookupDraft || policyDraft || versionDraft || pending);
   const owner = org.role === "owner";
   async function lookup(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -408,6 +379,7 @@ function PackagePolicy({
         setTarget(next);
         setPolicy(data.policy);
         setLoaded(true);
+        setLookupDraft(false); setPolicyDraft(false); setVersionDraft(false);
       } else setError(signingError(response.status, t, locale));
     } catch {
       setError(t.errors.server);
@@ -439,6 +411,7 @@ function PackagePolicy({
       if (response.ok) {
         setPolicy(data?.policy ?? null);
         setSaved(true);
+        setPolicyDraft(false);
       } else {
         setLoaded(false);
         setError(signingError(response.status, t, locale));
@@ -453,7 +426,7 @@ function PackagePolicy({
   return (
     <Card className="space-y-4">
       <h2 className="font-bold text-ink">{t.policy}</h2>
-      <form onSubmit={lookup} className="space-y-3">
+      <form onSubmit={lookup} onChange={() => setLookupDraft(true)} className="space-y-3">
         <fieldset disabled={pending} className="space-y-3">
           <label className="block">
             {t.scope}
@@ -487,7 +460,7 @@ function PackagePolicy({
           <form
             key={`${target.scope}/${target.name}/${JSON.stringify(policy)}`}
             onSubmit={update}
-            onChange={() => setSaved(false)}
+            onChange={() => { setSaved(false); setPolicyDraft(true); }}
           >
             <fieldset disabled={!owner || pending} className="space-y-4">
               <label className="block">
@@ -497,7 +470,7 @@ function PackagePolicy({
               <label className="block">
                 {t.enforcement}
                 <Select locale={locale} label={t.enforcement} name="enforcement" defaultValue={policy?.enforcement ?? "warn"} className={inputClass}
-                  disabled={!owner || pending} onValueChange={() => setSaved(false)}
+                  disabled={!owner || pending} onValueChange={() => { setSaved(false); setPolicyDraft(true); }}
                   options={[{ value: "warn", label: t.warn }, { value: "reject", label: t.reject }]} />
               </label>
               <fieldset>
@@ -530,7 +503,9 @@ function PackagePolicy({
           </form>
           <form
             action={`/${locale}/dashboard/signing/releases/${encodeURIComponent(org.id)}/${encodeURIComponent(target.scope)}/${encodeURIComponent(target.name)}`}
+            onChange={() => setVersionDraft(true)}
           >
+            <input type="hidden" name="org" value={org.id} />
             <label className="block">
               {t.version}
               <input name="version" required className={inputClass} />

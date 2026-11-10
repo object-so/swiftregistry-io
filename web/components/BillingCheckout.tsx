@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { billingPost, isTestClientKey } from "@/lib/api/billing";
 import { publicHref } from "@/lib/urls";
 import { getDictionary } from "@/lib/i18n";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 type TossSDK = (key: string) => { payment(options: { customerKey: string }): { requestBillingAuth(options: { method: "CARD"; successUrl: string; failUrl: string }): Promise<void> } };
 declare global { interface Window { TossPayments?: TossSDK } }
@@ -30,6 +31,8 @@ export function BillingCheckout({ locale, orgId }: { locale: string; orgId: stri
   const [failed, setFailed] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [nextDate, setNextDate] = useState("");
+  // The provider must be able to redirect after the user starts checkout.
+  useOrganizationDraft(agreed || pending, false);
   const key = process.env.NEXT_PUBLIC_TOSS_CLIENT_KEY;
   useEffect(() => {
     const now = new Date();
@@ -68,15 +71,16 @@ export function BillingAuthorization({ locale, orgId }: { locale: string; orgId:
   const t = getDictionary(locale).billing;
   const started = useRef(false);
   const [state, setState] = useState<"pending" | "success" | "failed">("pending");
+  useOrganizationDraft(state === "pending", false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     const query = new URLSearchParams(window.location.search);
     const authKey = query.get("authKey"), customerKey = query.get("customerKey");
     // Remove provider credentials before making requests or rendering navigation links.
-    window.history.replaceState(null, "", window.location.pathname);
+    window.history.replaceState(null, "", `${window.location.pathname}?org=${encodeURIComponent(orgId)}`);
     if (!authKey || !customerKey) { setState("failed"); return; }
     billingPost(orgId, "authorize", locale, { authKey, customerKey }).then(() => setState("success"), () => setState("failed"));
   }, [locale, orgId]);
-  return <div className="space-y-5"><p role="status">{state === "pending" ? t.processing : state === "success" ? t.authorized : t.failed}</p><Link className="text-accent-ink underline" href={`/${locale}/billing`}>{t.title}</Link></div>;
+  return <div className="space-y-5"><p role="status">{state === "pending" ? t.processing : state === "success" ? t.authorized : t.failed}</p><Link className="text-accent-ink underline" href={`/${locale}/billing?org=${encodeURIComponent(orgId)}`}>{t.title}</Link></div>;
 }

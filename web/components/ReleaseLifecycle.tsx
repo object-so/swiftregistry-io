@@ -5,6 +5,7 @@ import type { components } from "@/lib/api/management";
 import { createManagementClient } from "@/lib/api/client";
 import { Card } from "./Card";
 import { Button } from "./Button";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 type State = components["schemas"]["ReleaseLifecycleState"];
 const inputClass = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink";
@@ -14,6 +15,8 @@ export function ReleaseLifecycle({ orgID, owner, locale, labels: t }: {
   const [release, setRelease] = useState<State | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [draft, setDraft] = useState(false);
+  useOrganizationDraft(draft || pending);
   function failure(status: number) {
     if (status === 401) window.location.assign(`/${locale}/login`);
     return status === 404 ? t.errors.notFound : status === 409 ? t.errors.conflict
@@ -27,7 +30,7 @@ export function ReleaseLifecycle({ orgID, owner, locale, labels: t }: {
     setRelease(null); setError(""); setPending(true);
     try {
       const { data, response } = await createManagementClient(locale).GET("/api/orgs/{id}/packages/{scope}/{name}/releases/{version}", { params: { path } });
-      if (response.ok && data) setRelease(data);
+      if (response.ok && data) { setRelease(data); setDraft(false); }
       else setError(failure(response.status));
     } catch { setError(t.errors.server); }
     finally { setPending(false); }
@@ -50,7 +53,7 @@ export function ReleaseLifecycle({ orgID, owner, locale, labels: t }: {
     <p className="text-sm text-ink-2">{t.lifecycle.help}</p>
     {!owner && <p>{t.ownerOnly}</p>}
     {error && <p role="alert" className="text-error">{error}</p>}
-    <form onSubmit={lookup}>
+    <form onSubmit={lookup} onChange={() => setDraft(true)}>
       <fieldset disabled={!owner || pending} className="space-y-3">
         {(["scope", "name", "version"] as const).map(field => <label key={field} className="block">
           {t.lifecycle[field]}<input name={field} required className={inputClass} />

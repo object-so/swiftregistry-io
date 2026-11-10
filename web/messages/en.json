@@ -674,6 +674,7 @@
     "closeMenu": "Close",
     "memberships": "Memberships",
     "noMemberships": "No organization memberships",
+    "chooseOrganization": "Choose an organization",
     "sections": {
       "overview": "Overview",
       "delivery": "Packages & delivery",
@@ -751,6 +752,7 @@
   },
   "mirrors": {
     "title": "Git mirrors",
+    "sampleNote": "Example view. These are not the selected organization's actual mirror settings or check results.",
     "sub": "Manage SwiftPM mirror profiles. A mirror is not a registry — it rewrites Git URLs to internal hosts.",
     "create": "Create profile",
     "report": {

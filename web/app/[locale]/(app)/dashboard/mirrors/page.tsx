@@ -7,6 +7,8 @@ import { getSessionUser } from "@/lib/auth/session";
 import { Card } from "@/components/Card";
 import { Badge, type BadgeStatus } from "@/components/Badge";
 import { CodeBlock } from "@/components/CodeBlock";
+import { getMyOrgs } from "@/lib/api/orgs";
+import { organizationForPage, type OrganizationQuery } from "@/lib/auth/organization";
 
 type DepStatus = components["schemas"]["MirrorReportItem"]["status"];
 
@@ -30,8 +32,10 @@ export async function generateMetadata({
 
 export default async function MirrorsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ org?: OrganizationQuery }>;
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
@@ -39,6 +43,12 @@ export default async function MirrorsPage({
   // 사이드바로 이 페이지에 진입해도 안전하도록 페이지 자신도 재확인한다(Codex #287 지적).
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
   const m = t.mirrors;
+  const selected = organizationForPage(await getMyOrgs(locale), (await searchParams).org, locale, "dashboard/mirrors");
+  if (!selected) return <>
+    <h1 className="text-2xl font-extrabold tracking-tight text-ink">{m.title}</h1>
+    <p className="mt-4 text-sm text-ink-2">{t.dash.noMemberships}</p>
+    <a href={`/${locale}/dashboard/new`} className="mt-3 inline-block text-sm font-semibold text-accent-ink underline">{t.dash.create.newTitle}</a>
+  </>;
   const report = mockMirrorReport;
 
   // SwiftPM mirrors.json — 붙여넣기 가능하도록 프롬프트 없이 저장소별 매핑에서 생성한다.
@@ -62,6 +72,7 @@ export default async function MirrorsPage({
             {m.title}
           </h1>
           <p className="mt-2 text-sm text-ink-2">{m.sub}</p>
+          <p className="mt-2 text-sm font-semibold text-ink">{selected.name}</p>
         </div>
         {/* GUI 생성 플로우는 아직 없다(현재 미러 구성은 CLI/mirrors.json). 백엔드는 #230 —
             죽은 액티브 컨트롤 대신 disabled로 '미제공'을 정직하게 표시한다. */}
@@ -74,6 +85,8 @@ export default async function MirrorsPage({
           + {m.create}
         </button>
       </div>
+
+      <p role="status" className="mt-4 rounded-lg border border-line bg-surface p-4 text-sm text-ink-2">{m.sampleNote}</p>
 
       {/* (a) Mirror pass/fail 리포트 — no-github-required 진단(#77) */}
       <section className="mt-8" aria-labelledby="mir-report-h">

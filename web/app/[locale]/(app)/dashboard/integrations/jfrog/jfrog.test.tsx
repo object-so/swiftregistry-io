@@ -18,8 +18,8 @@ vi.mock("@/lib/api/orgs", () => ({ getMyOrgs: orgs }));
 vi.mock("next/navigation", () => ({ redirect }));
 const assign = vi.fn();
 Object.defineProperty(window, "location", { value: { assign }, writable: true });
-const org: OrgMembership = { id: "o1", name: "Acme", slug: "acme", role: "owner" };
-const item = { id: "j1", organizationID: "o1", name: "Acme Swift", baseURL: "https://acme.jfrog.io/swift", repositoryKey: "swift-virtual", storeType: "virtual", authReference: { kind: "environmentVariable", identifier: "JFROG_TOKEN" } };
+const org: OrgMembership = { id: "00000000-0000-0000-0000-0000000000a1", name: "Acme", slug: "acme", role: "owner" };
+const item = { id: "j1", organizationID: org.id, name: "Acme Swift", baseURL: "https://acme.jfrog.io/swift", repositoryKey: "swift-virtual", storeType: "virtual", authReference: { kind: "environmentVariable", identifier: "JFROG_TOKEN" } };
 const preview = { registries: '{"registries":{"[default]":{"url":"https://acme.jfrog.io/swift"}}}', credentialHint: "Use JFROG_TOKEN" };
 const t = getDictionary("ko").jfrogIntegration;
 const result = (data: unknown, status = 200) => ({ data: status < 400 ? data : undefined, error: status >= 400 ? data : undefined, response: { ok: status < 400, status } });
@@ -46,7 +46,7 @@ function create() { fireEvent.click(screen.getByRole("button", { name: t.create 
 describe("JFrog dashboard", () => {
   it.each(locales)("%s 페이지·미리보기·동기화 상태를 렌더한다", async (locale) => {
     const dictionary = getDictionary(locale);
-    render(await JFrogPage({ params: Promise.resolve({ locale }) }));
+    render(await JFrogPage({ params: Promise.resolve({ locale }), searchParams: Promise.resolve({ org: org.id }) }));
     expect(screen.getByRole("heading", { level: 1, name: dictionary.jfrogIntegration.title })).toBeInTheDocument();
     expect(await screen.findByText(preview.registries)).toBeInTheDocument();
     // 안내 문구는 API 의 (한국어 고정) 문자열이 아니라 화면 언어의 문구로 만든다.
@@ -59,7 +59,7 @@ describe("JFrog dashboard", () => {
 
   it("페이지 진입 시 세션을 다시 확인한다", async () => {
     session.mockResolvedValue(null); redirect.mockImplementationOnce(() => { throw new Error("redirect"); });
-    await expect(JFrogPage({ params: Promise.resolve({ locale: "ja" }) })).rejects.toThrow("redirect");
+    await expect(JFrogPage({ params: Promise.resolve({ locale: "ja" }), searchParams: Promise.resolve({ org: org.id }) })).rejects.toThrow("redirect");
     expect(redirect).toHaveBeenCalledWith("/ja/login"); expect(orgs).not.toHaveBeenCalled();
   });
 

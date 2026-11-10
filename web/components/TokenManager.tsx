@@ -6,6 +6,7 @@ import { Button } from "./Button";
 import { Card } from "./Card";
 import { Badge } from "./Badge";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 export interface TokenRow {
   id: string;
@@ -55,6 +56,7 @@ export function TokenManager({
   const [pending, setPending] = useState(false);
   const [revokingID, setRevokingID] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useOrganizationDraft(name !== "" || pending || revokingID !== null || created !== null);
 
   function handleUnauthorized(err: unknown): boolean {
     if (err instanceof ApiError && err.status === 401) {

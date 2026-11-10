@@ -4389,7 +4389,7 @@ export interface operations {
             /** @description 가용 여부. 현재 기본 구성에서는 false. */
             200: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4414,7 +4414,7 @@ export interface operations {
             /** @description 현재 이메일과 인증 시각. 인증 이력이 없으면 verifiedAt은 생략 또는 null. */
             200: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4430,7 +4430,7 @@ export interface operations {
             /** @description 출처 IP 요청 제한. Retry-After 제공. */
             429: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -4441,7 +4441,7 @@ export interface operations {
             /** @description 일반 내부 오류. 사용자·토큰·전송 상세 비노출. */
             500: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4451,7 +4451,7 @@ export interface operations {
             /** @description 미설정. 세션·CSRF·본문 처리보다 먼저 거부. no-store. */
             503: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4479,7 +4479,7 @@ export interface operations {
             /** @description 접수. 응답 본문·쿠키 없음. */
             202: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -4490,7 +4490,7 @@ export interface operations {
             /** @description 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출. */
             422: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4500,7 +4500,7 @@ export interface operations {
             /** @description 출처 IP 요청 제한. Retry-After 제공. */
             429: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -4511,7 +4511,7 @@ export interface operations {
             /** @description 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출. */
             500: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4521,7 +4521,7 @@ export interface operations {
             /** @description 복구 구성 미완료. no-store. */
             503: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4549,7 +4549,7 @@ export interface operations {
             /** @description 확인 완료. 응답 본문 없음. */
             204: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     /** @description swr_session 및 운영 __Host-swr_csrf(개발 swr_csrf)를 빈 값·Max-Age=0으로 제거. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
@@ -4562,7 +4562,7 @@ export interface operations {
             /** @description 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출. */
             422: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4572,7 +4572,7 @@ export interface operations {
             /** @description 출처 IP 요청 제한. Retry-After 제공. */
             429: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -4583,7 +4583,7 @@ export interface operations {
             /** @description 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출. */
             500: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4593,7 +4593,7 @@ export interface operations {
             /** @description 복구 구성 미완료. no-store. */
             503: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4618,7 +4618,7 @@ export interface operations {
             /** @description 접수. 응답 본문·쿠키 없음. */
             202: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -4630,7 +4630,7 @@ export interface operations {
             /** @description 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출. */
             422: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4640,7 +4640,7 @@ export interface operations {
             /** @description 출처 IP 요청 제한. Retry-After 제공. */
             429: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -4651,7 +4651,7 @@ export interface operations {
             /** @description 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출. */
             500: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4661,7 +4661,7 @@ export interface operations {
             /** @description 복구 구성 미완료. no-store. */
             503: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4688,7 +4688,7 @@ export interface operations {
             /** @description 확인 완료. 응답 본문 없음. */
             204: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -4699,7 +4699,7 @@ export interface operations {
             /** @description 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출. */
             422: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4709,7 +4709,7 @@ export interface operations {
             /** @description 출처 IP 요청 제한. Retry-After 제공. */
             429: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -4720,7 +4720,7 @@ export interface operations {
             /** @description 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출. */
             500: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4730,7 +4730,7 @@ export interface operations {
             /** @description 복구 구성 미완료. no-store. */
             503: {
                 headers: {
-                    "Cache-Control"?: "no-store";
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {

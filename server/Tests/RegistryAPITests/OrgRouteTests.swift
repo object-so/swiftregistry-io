@@ -543,7 +543,7 @@ final class OrgRouteTests: XCTestCase {
                 XCTAssertTrue(body.contains("\"token\":\"swr_"))
                 XCTAssertTrue(body.contains("org:admin"))
                 XCTAssertTrue(body.contains("package:publish"))
-                XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "private, no-store")
             })
         }
         // 인가 확인(org/caller)이 store에 원자적으로 전달됐는지(Codex #281 P1 — 별도 사전 체크가 아니라

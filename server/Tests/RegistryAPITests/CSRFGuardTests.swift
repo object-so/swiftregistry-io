@@ -56,7 +56,7 @@ final class CSRFGuardTests: XCTestCase {
                 XCTAssertTrue(cookie.lowercased().contains("samesite=lax"))
                 XCTAssertTrue(cookie.contains("Path=/"))
                 XCTAssertFalse(cookie.lowercased().contains("domain="))
-                XCTAssertEqual(response.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store")
             })
         } catch {
             try await app.asyncShutdown()

@@ -8,13 +8,13 @@ test(`authenticated signer approval and release lifecycle (${width}px)`, async (
   await page.getByLabel("이메일").fill("signing@example.com");
   await page.getByLabel("비밀번호").fill("hunter2-secret");
   await page.getByRole("button", { name: "로그인", exact: true }).click();
-  await expect(page).toHaveURL(/\/ko\/dashboard$/);
+  await expect(page).toHaveURL(url => url.pathname === "/ko/dashboard" && url.searchParams.get("org") === "00000000-0000-0000-0000-0000000000a1");
   await page.route("**/api/orgs/*/signing/certificates", (route) =>
     route.fulfill({
       json: [
         {
           id: "c1",
-          organizationID: "o1",
+          organizationID: "00000000-0000-0000-0000-0000000000a1",
           subject: "Acme signing",
           issuer: "Acme CA",
           fingerprint: "cert-sha256",

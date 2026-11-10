@@ -23,6 +23,11 @@ info:
     토큰은 현재 세션에 결속되며 로그인 성공 시 회전하고 로그아웃 시 지운다. CSRF 실패는 403이다.
 
     계정 열거 방지: 로그인은 미존재/오류/NULL 비밀번호를 동일 401로, signup은 신규/중복을 동일 202(쿠키 없음)로 응답한다.
+
+    HTTP 캐시: 공개 장애 이력 `/api/status/incidents` 계열을 제외한 관리 API의 성공·오류·앞단 응답은
+    `Cache-Control: private, no-store`와 `Vary: Cookie, Authorization`을 포함한다. 기존 Origin Vary는 보존한다.
+    익명으로 접근 가능한 인증 가용성 응답도 저장하지 않는다. 공개 장애 이력의 no-store 및 별도 SwiftPM
+    레지스트리의 Authorization 기반 캐시 정책은 유지한다. 이 정책은 요청별 인증·조직 인가를 대신하지 않는다.
 servers:
   - url: https://app.swiftregistry.io
     description: 운영(관리 API는 app 호스트 — registry 호스트는 SE-0292 read/publish 전용)
@@ -273,8 +278,8 @@ paths:
           description: 서명된 CSRF Cookie와 헤더에 넣을 token. 응답을 캐시하지 않는다.
           headers:
             Set-Cookie: { schema: { type: string }, description: "운영은 __Host-swr_csrf, Secure, SameSite=Lax, Path=/; 개발은 swr_csrf." }
-            Cache-Control: { schema: { type: string, example: "no-store" } }
-            Vary: { schema: { type: string, example: "Cookie, Origin" } }
+            Cache-Control: { schema: { type: string, example: "private, no-store" } }
+            Vary: { schema: { type: string, example: "Cookie, Origin, Authorization" } }
           content:
             application/json:
               schema:
@@ -299,7 +304,7 @@ paths:
         "200":
           description: 가용 여부. 현재 기본 구성에서는 false.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/json:
               schema:
@@ -322,7 +327,7 @@ paths:
         "200":
           description: 현재 이메일과 인증 시각. 인증 이력이 없으면 verifiedAt은 생략 또는 null.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/json:
               schema:
@@ -336,20 +341,20 @@ paths:
         "429":
           description: 출처 IP 요청 제한. Retry-After 제공.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
             Retry-After: { schema: { type: integer, minimum: 1 } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "503":
           description: 미설정. 세션·CSRF·본문 처리보다 먼저 거부. no-store.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "500":
           description: 일반 내부 오류. 사용자·토큰·전송 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
@@ -375,33 +380,33 @@ paths:
         "202":
           description: 접수. 응답 본문·쿠키 없음.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422":
           description: 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "429":
           description: 출처 IP 요청 제한. Retry-After 제공.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
             Retry-After: { schema: { type: integer, minimum: 1 } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "503":
           description: 복구 구성 미완료. no-store.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "500":
           description: 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
@@ -428,7 +433,7 @@ paths:
         "204":
           description: 확인 완료. 응답 본문 없음.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
             Set-Cookie: { schema: { type: string }, description: "swr_session 및 운영 __Host-swr_csrf(개발 swr_csrf)를 빈 값·Max-Age=0으로 제거." }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -436,26 +441,26 @@ paths:
         "422":
           description: 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "429":
           description: 출처 IP 요청 제한. Retry-After 제공.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
             Retry-After: { schema: { type: integer, minimum: 1 } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "503":
           description: 복구 구성 미완료. no-store.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "500":
           description: 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
@@ -479,7 +484,7 @@ paths:
         "202":
           description: 접수. 응답 본문·쿠키 없음.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
@@ -487,26 +492,26 @@ paths:
         "422":
           description: 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "429":
           description: 출처 IP 요청 제한. Retry-After 제공.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
             Retry-After: { schema: { type: integer, minimum: 1 } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "503":
           description: 복구 구성 미완료. no-store.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "500":
           description: 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
@@ -531,33 +536,33 @@ paths:
         "204":
           description: 확인 완료. 응답 본문 없음.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422":
           description: 입력 정책 위반 또는 사용할 수 없는 토큰. 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "429":
           description: 출처 IP 요청 제한. Retry-After 제공.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
             Retry-After: { schema: { type: integer, minimum: 1 } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "503":
           description: 복구 구성 미완료. no-store.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "500":
           description: 필수 감사 또는 저장소 오류. 비밀·전송 상세 비노출.
           headers:
-            Cache-Control: { schema: { type: string, const: no-store } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
@@ -622,7 +627,7 @@ paths:
             Set-Cookie:
               description: "`swr_session=…; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800`(운영은 `Secure` 추가)."
               schema: { type: string }
-            Cache-Control: { schema: { type: string, example: "no-store" } }
+            Cache-Control: { schema: { type: string, example: "private, no-store" } }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
@@ -1112,7 +1117,7 @@ paths:
         "201":
           description: 발급된 토큰(평문 `token` 1회 노출 — 해시 미포함).
           headers:
-            Cache-Control: { schema: { type: string, example: "no-store" } }
+            Cache-Control: { schema: { type: string, example: "private, no-store" } }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CreatedToken" }
@@ -1399,7 +1404,7 @@ paths:
         "201":
           description: 발급된 토큰(평문 `token` 1회 노출 — 해시 미포함).
           headers:
-            Cache-Control: { schema: { type: string, example: "no-store" } }
+            Cache-Control: { schema: { type: string, example: "private, no-store" } }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CreatedToken" }

@@ -8,6 +8,7 @@ import { observationEvents, observationRequest, type AnalyticsData, type Securit
 import { Card } from "./Card";
 import { Button } from "./Button";
 import { MetricCard } from "./MetricCard";
+import { useOrganizationDraft } from "./OrganizationDraft";
 
 type Labels = Dictionary["dash"]["observation"];
 export type ObservationScreen = "analytics" | "security" | "webhooks" | "notifications";
@@ -72,9 +73,11 @@ function Security({ data, t, locale, orgID }: { data: SecurityData; t: Labels; l
 }
 function Notifications({ initial, path, locale, t }: { initial: NotificationSetting[]; path: string; locale: string; t: Labels }) {
   const [settings, setSettings] = useState(initial), [pending, setPending] = useState(false), [status, setStatus] = useState(""), [error, setError] = useState("");
+  const [savedSettings, setSavedSettings] = useState(initial);
+  useOrganizationDraft(pending || observationEvents.some(event => (settings.find(row => row.event === event)?.email ?? false) !== (savedSettings.find(row => row.event === event)?.email ?? false)));
   async function save() {
     setPending(true); setStatus(""); setError("");
-    try { setSettings(await observationRequest<NotificationSetting[]>(locale, path, "PUT", { preferences: settings })); setStatus(t.saved); }
+    try { const saved = await observationRequest<NotificationSetting[]>(locale, path, "PUT", { preferences: settings }); setSettings(saved); setSavedSettings(saved); setStatus(t.saved); }
     catch { setError(t.error); } finally { setPending(false); }
   }
   return <Card><h2 className="font-bold">{t.email}</h2><p className="mt-2 text-sm text-ink-3">{t.emailHelp}</p><div className="my-5 divide-y divide-line">{observationEvents.map(event => <label key={event} className="flex items-center justify-between gap-4 py-4 text-sm"><span>{t.events[event]}</span><input type="checkbox" className="size-5 shrink-0 accent-accent" disabled={pending} checked={settings.find(row => row.event === event)?.email ?? false} onChange={e => { setStatus(""); setSettings(rows => [...rows.filter(row => row.event !== event), { event, email: e.target.checked }]); }} /></label>)}</div>
@@ -83,6 +86,8 @@ function Notifications({ initial, path, locale, t }: { initial: NotificationSett
 function WebhookDialog({ initial, onClose, onSave, pending, error, t }: { initial?: Webhook; onClose: () => void; onSave: (body: { url: string; events: ObservationEvent[]; enabled: boolean }) => void; pending: boolean; error: string; t: Labels }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [url, setURL] = useState(initial?.url ?? ""), [events, setEvents] = useState<ObservationEvent[]>(initial?.events ?? [...observationEvents]);
+  const initialEvents = initial?.events ?? observationEvents;
+  useOrganizationDraft(pending || url !== (initial?.url ?? "") || events.length !== initialEvents.length || initialEvents.some(event => !events.includes(event)));
   useEffect(() => { ref.current?.showModal(); }, []);
   return <dialog ref={ref} aria-label={initial ? t.edit : t.create} onCancel={event => { event.preventDefault(); if (!pending) onClose(); }} className="w-[calc(100%-2rem)] max-w-lg rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
     <h2 className="mb-5 text-lg font-bold">{initial ? t.edit : t.create}</h2><form className="space-y-4" onSubmit={event => { event.preventDefault(); onSave({ url, events, enabled: initial?.enabled ?? true }); }}>
@@ -95,6 +100,7 @@ function Webhooks({ initial, path, locale, t }: { initial: Webhook[]; path: stri
   const [hooks, setHooks] = useState(initial), [dialog, setDialog] = useState<Webhook | "new" | null>(null);
   const [secret, setSecret] = useState(""), [pending, setPending] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   const [deliveries, setDeliveries] = useState<WebhookDelivery[] | null>(null);
+  useOrganizationDraft(pending || secret !== "");
   async function save(body: { url: string; events: ObservationEvent[]; enabled: boolean }) {
     setPending(true); setError(""); setStatus("");
     try {

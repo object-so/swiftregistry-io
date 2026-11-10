@@ -25,9 +25,13 @@ vi.mock("@/lib/auth/session", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/api/orgs", () => ({ getMyOrgs: vi.fn(async () => [
+  { id: "00000000-0000-0000-0000-0000000000a1", name: "Acme", slug: "acme", role: "owner" },
+]) }));
+
 // 서버 컴포넌트(async)는 await로 해석한 JSX를 render한다.
 async function renderPage(locale: string) {
-  render(await MirrorsPage({ params: Promise.resolve({ locale }) }));
+  render(await MirrorsPage({ params: Promise.resolve({ locale }), searchParams: Promise.resolve({ org: "00000000-0000-0000-0000-0000000000a1" }) }));
 }
 
 describe("MirrorsPage", () => {
@@ -39,6 +43,7 @@ describe("MirrorsPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: m.title }),
     ).toBeInTheDocument();
+    expect(screen.getByText(m.sampleNote)).toBeInTheDocument();
 
     // (a) pass/fail 리포트 — 픽스처는 FAIL이므로 상태를 색이 아니라 "실패" 텍스트 라벨로 전달한다(WCAG 1.4.1).
     expect(screen.getByText(m.report.heading)).toBeInTheDocument();

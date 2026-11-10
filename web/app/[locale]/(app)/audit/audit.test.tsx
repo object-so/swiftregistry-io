@@ -23,7 +23,7 @@ vi.mock("@/lib/api/orgs", async (importOriginal) => {
   return {
     ...actual,
     getMyOrgs: vi.fn().mockResolvedValue([
-      { id: "org1", name: "Acme", slug: "acme", role: "owner" },
+      { id: "00000000-0000-0000-0000-0000000000a1", name: "Acme", slug: "acme", role: "owner" },
     ]),
   };
 });
@@ -50,7 +50,7 @@ async function renderPage(locale: string) {
   render(
     await AuditPage({
       params: Promise.resolve({ locale }),
-      searchParams: Promise.resolve({}),
+      searchParams: Promise.resolve({ org: "00000000-0000-0000-0000-0000000000a1" }),
     }),
   );
 }

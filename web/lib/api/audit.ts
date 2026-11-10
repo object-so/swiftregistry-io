@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { authenticatedGet } from "@/lib/auth/session";
 import type { components } from "./management";
 
@@ -10,12 +11,13 @@ export const AUDIT_PER_PAGE = 50;
 /// 명시적으로 전달한다(Codex #288 지적 — 파라미터 없이 호출하면 항상 최신 첫 페이지에 갇힘).
 export async function getAuditEventsForOrg(
   orgId: string,
+  locale: string,
   page = 1,
 ): Promise<AuditEvent[]> {
   const response = await authenticatedGet(
     `/api/orgs/${orgId}/audit?page=${page}&perPage=${AUDIT_PER_PAGE}`,
   );
-  if (!response || response.status === 401) return [];
+  if (!response || response.status === 401) redirect(`/${locale}/login`);
   if (!response.ok) {
     throw new Error(`감사 로그 조회 실패(GET /api/orgs/${orgId}/audit → ${response.status})`);
   }
