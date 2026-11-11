@@ -52,6 +52,7 @@ describe("onboarding flow", () => {
     expect(screen.queryByRole("button", { name: /Member team/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Fixture team/ }));
     expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    expect(screen.queryByText(t.dash.create.noScopeBody)).not.toBeInTheDocument();
     expect(mocks.get).toHaveBeenCalledTimes(3);
     expect(mocks.get.mock.calls.map(([path]) => path)).toEqual([
       "/api/orgs/{id}/scopes", "/api/orgs/{id}/tokens", "/api/orgs/{id}/packages",
