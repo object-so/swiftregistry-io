@@ -60,6 +60,8 @@ public enum RegistryPersistence {
             AddPackageSearch(),
             CreatePublishJob(),
             AddPasskeyRelyingParty(originalRPID: existingPasskeyRPID),
+            CreateTeams(),
+            CreatePackageAccess(),
         ]
     }
 }

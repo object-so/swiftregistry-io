@@ -157,7 +157,7 @@ export function OnboardingFlow({ locale, organizations }: { locale: string; orga
         {selected && <p className="text-sm font-bold text-ink">{selected.name} ({selected.slug})</p>}
         {!workspace && selected && <Button disabled={pending} onClick={() => void load(selected)}>{o.check}</Button>}
         {workspace && <>
-          <TokenManager key={workspace.organization.id} locale={locale} orgId={workspace.organization.id} initial={workspace.tokens} labels={{
+          <TokenManager key={workspace.organization.id} locale={locale} orgId={workspace.organization.id} initial={workspace.tokens} initialPackages={workspace.packages} labels={{
             ...t.tokens, copy: t.codeBlock.copy, copied: t.codeBlock.copied, failed: t.codeBlock.failed, region: t.codeBlock.region,
           }} />
           {workspace.scopes.length ? workspace.scopes.map((claimed) => <section key={claimed.name}>

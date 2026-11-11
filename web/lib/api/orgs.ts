@@ -7,6 +7,7 @@ export type OrgMembership = components["schemas"]["OrgMembership"];
 export type OrgPackage = components["schemas"]["OrgPackage"];
 export type Scope = components["schemas"]["Scope"];
 export type MemberListing = components["schemas"]["MemberListing"];
+export type Team = components["schemas"]["Team"];
 
 /// scope 자체는 조직 소속 자원이지 서버가 개별 visibility/example을 붙여주지 않는다(#232 스코핑
 /// 확인) — 화면에서 "어느 조직 소속인지" 보여주려면 이렇게 조직 컨텍스트를 붙여 반환해야 한다.
@@ -66,4 +67,11 @@ export async function getMembersForOrg(orgId: string, locale: string): Promise<M
     throw new Error(`멤버 목록 조회 실패(GET /api/orgs/${orgId}/members → ${response.status})`);
   }
   return (await response.json()) as MemberListing[];
+}
+
+export async function getTeamsForOrg(orgId: string, locale: string): Promise<Team[]> {
+  const response = await authenticatedGet(`/api/orgs/${orgId}/teams`);
+  if (!response || response.status === 401) redirect(`/${locale}/login`);
+  if (!response.ok) throw new Error(`팀 목록 조회 실패(GET /api/orgs/${orgId}/teams → ${response.status})`);
+  return (await response.json()) as Team[];
 }

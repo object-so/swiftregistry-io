@@ -117,10 +117,13 @@ extension FluentSigningStore {
     func changeVisibility(org: UUID, caller: UUID, scope: String, name: String, input: PackageVisibilityInput) async throws -> PackageDetailResponse {
         try await database.transaction { tx in
             guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
-            // 게시와 같은 순서: 조직 행 → owner 행. 한도와 공개 범위 변경 경합을 막는다.
-            try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: org) FOR UPDATE").run()
+            guard try await sql.raw("SELECT id FROM users WHERE id = \(bind: caller) FOR KEY SHARE").first() != nil else {
+                throw SigningStoreError.notFound
+            }
+            // Same parent/owner -> organization order as final publication; the reverse can deadlock.
             try await Self.authorize(tx, org: org, caller: caller, write: true)
-            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: org) FOR UPDATE").run()
+            let package = try await Self.package(tx, org: org, caller: caller, scope: scope, name: name)
             let canonicalScope = try Scope(scope).value
             let identity = "\(canonicalScope).\(package.name)"
             guard input.confirmName == identity else { throw SigningStoreError.invalidInput }
@@ -140,7 +143,7 @@ extension FluentSigningStore {
     func packageDetail(org: UUID, caller: UUID, scope: String, name: String) async throws -> PackageDetailResponse {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller)
-            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            let package = try await Self.package(tx, org: org, caller: caller, scope: scope, name: name)
             return try await Self.detail(tx, package: package, scope: scope)
         }
     }

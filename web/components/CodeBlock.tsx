@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 
 type CopyState = "idle" | "copied" | "failed";
 
@@ -17,6 +17,7 @@ export function CodeBlock({
   className = "",
   lineClassName,
   compact = false,
+  copyButtonRef,
 }: {
   code: string;
   /** 헤더에 표시할 언어/종류 라벨(예: "bash", "json"). 생략 시 표시하지 않는다. */
@@ -31,6 +32,7 @@ export function CodeBlock({
   lineClassName?: (line: string) => string;
   /** 터미널 아래의 단일 명령 복사 막대. 동일한 복사·실패 피드백을 사용한다. */
   compact?: boolean;
+  copyButtonRef?: Ref<HTMLButtonElement>;
 }) {
   const [state, setState] = useState<CopyState>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -61,7 +63,7 @@ export function CodeBlock({
         ? failedLabel
         : copyLabel;
 
-  if (compact) return <button type="button" onClick={copy} aria-live="polite"
+  if (compact) return <button ref={copyButtonRef} type="button" onClick={copy} aria-live="polite"
     data-copy-state={state} className={`sr-control flex h-11 w-full min-w-0 items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-3.5 text-left text-sm text-ink-2 transition-colors hover:border-line-strong ${className}`}>
     <span className="min-w-0 truncate font-mono">{code}</span>{" "}<span className="shrink-0 font-semibold">{label}</span>
   </button>;
@@ -76,6 +78,7 @@ export function CodeBlock({
         </span>
         {/* 버튼의 보이는 텍스트 자체가 상태를 전달하고, aria-live로 변경이 낭독된다. */}
         <button
+          ref={copyButtonRef}
           type="button"
           onClick={copy}
           aria-live="polite"

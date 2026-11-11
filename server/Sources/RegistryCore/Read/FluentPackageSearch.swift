@@ -26,7 +26,7 @@ public struct FluentPackageSearch: Sendable {
     private let database: any Database
     public init(database: any Database) { self.database = database }
 
-    public func search(_ query: SearchQuery?, authorizedOrgIDs: Set<UUID>, limit: Int, offset: Int) async throws -> PackageSearchPage {
+    public func search(_ query: SearchQuery?, authorizedOrgIDs: Set<UUID> = [], principal: PackagePrincipal? = nil, limit: Int, offset: Int) async throws -> PackageSearchPage {
         guard (1...100).contains(limit), offset >= 0 else { throw SearchQueryError("invalid search pagination") }
         guard let query else { return PackageSearchPage(results: [], total: 0) }
         do {
@@ -37,7 +37,7 @@ public struct FluentPackageSearch: Sendable {
                 try await sql.raw("SET LOCAL statement_timeout = '2s'").run()
                 try await sql.raw("SET LOCAL pg_trgm.similarity_threshold = '0.3'").run()
                 try await sql.raw("SET LOCAL pg_trgm.word_similarity_threshold = '0.6'").run()
-                let statement: SQLQueryString = Self.statement(query, orgs: authorizedOrgIDs, limit: limit, offset: offset)
+                let statement: SQLQueryString = Self.statement(query, orgs: authorizedOrgIDs, principal: principal, limit: limit, offset: offset)
                 let rows: [any SQLRow] = try await sql.raw(statement).all()
                 guard let row = rows.first else { throw PackageSearchError.unavailable }
                 let total = try row.decode(column: "total", as: Int.self)
@@ -51,16 +51,18 @@ public struct FluentPackageSearch: Sendable {
     }
 
     /// Shared with the opt-in EXPLAIN harness so it measures the production query, including ranking.
-    public static func statement(_ query: SearchQuery, orgs: Set<UUID>, limit: Int, offset: Int) -> SQLQueryString {
+    public static func statement(_ query: SearchQuery, orgs: Set<UUID>, principal: PackagePrincipal? = nil, limit: Int, offset: Int) -> SQLQueryString {
         let sortedOrgIDs: [UUID] = orgs.sorted { $0.uuidString < $1.uuidString }
         let organizationBinds: [any SQLExpression] = sortedOrgIDs.map { SQLBind($0) }
         let organizations: SQLList = SQLList(organizationBinds, separator: SQLRaw(", "))
+        let privateAccess: SQLQueryString = principal.map { PackageAuthorization.predicate($0, required: .packageRead) }
+            ?? "s.organization_id = ANY(ARRAY[\(organizations)]::uuid[])"
         let predicate = SearchPredicate(query: query, rank: false)
         let rank = SearchPredicate(query: query, rank: true)
         return """
         WITH visible AS MATERIALIZED (
             SELECT p.id, p.name, s.name AS scope FROM packages p JOIN scopes s ON s.id = p.scope_id
-            WHERE p.visibility = 'public' OR s.organization_id = ANY(ARRAY[\(organizations)]::uuid[])
+            WHERE p.visibility = 'public' OR (\(privateAccess))
         ), candidates AS (
             SELECT p.*, r.metadata, r.version,
                 COALESCE(r.metadata->>'description', '') AS description,

@@ -384,6 +384,209 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** 조직 소유 서비스 계정 목록(owner 전용) */
+        get: operations["listServiceAccounts"];
+        put?: never;
+        /**
+         * 조직 소유 서비스 계정 생성(owner 전용)
+         * @description 인간 로그인/조직 역할/operator 권한을 만들지 않는다. 이름은 앞뒤 공백·제어문자 없이 1~100자이며 본문은 1024 UTF-8 byte 이하.
+         */
+        post: operations["createServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/service-accounts/{accountID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 서비스 계정 이름·정지 상태 변경(owner 전용)
+         * @description 정지는 해당 계정의 queued 작업을 취소한다. 재활성화는 폐기/만료 key를 복원하지 않는다. 본문 상한 1024 byte.
+         */
+        patch: operations["updateServiceAccount"];
+        trace?: never;
+    };
+    "/api/orgs/{id}/service-accounts/{accountID}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * credential 메타데이터·package cap 목록(owner 전용)
+         * @description 평문이나 hash를 반환하지 않는다. 발급자 탈퇴는 계정/credential의 조직 소유권을 바꾸지 않는다.
+         */
+        get: operations["listServiceCredentials"];
+        put?: never;
+        /**
+         * 제한된 서비스 credential 발급(owner 전용)
+         * @description 기본 30일·최대 90일. canonical package scope만 허용하고 현재 서비스 계정 grant 안의 명시 package cap을 요구한다. package ID 중복은 거부한다. 평문은 이 성공 응답에서 한 번만 반환하고 hash만 저장한다. 발급과 필수 감사는 원자적이며 본문 상한은 16384 byte이다.
+         */
+        post: operations["issueServiceCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/service-accounts/{accountID}/credentials/{credentialID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+                credentialID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * credential 폐기(owner 전용)
+         * @description 같은 조직/계정의 credential만 허용한다. 폐기와 queued 작업 취소·필수 감사는 원자적이고 반복 폐기는 감사 중복 없는 204다.
+         */
+        delete: operations["revokeServiceCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/service-accounts/{accountID}/credentials/{credentialID}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+                credentialID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 기존 상한 안에서 credential 회전(owner 전용)
+         * @description 생략한 scope/cap은 부모를 복사하고 지정한 값은 부모의 부분집합이어야 한다. 현재 계정 grant 상한도 다시 검사한다. 새 key 기본 수명 30일·최대 90일. overlapSeconds 생략은 0(부모 즉시 폐기), 허용 범위는 0~86400초이며 원래 부모 expiry보다 늘리지 않는다. 부모 하나의 회전 successor는 하나다. 이미 폐기/만료/회전한 부모나 정지 계정은 거부한다. 원문 일회 응답, 상태/queued 취소/필수 감사는 원자적이다. 본문 상한 16384 byte.
+         */
+        post: operations["rotateServiceCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/package-grant-subjects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * package 권한 주체 목록(owner/admin)
+         * @description 현재 조직의 membership ID·Team·서비스 계정만 반환한다. 사용자 이메일이나 credential 정보는 포함하지 않는다.
+         */
+        get: operations["listPackageGrantSubjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 명시적 package grant 목록(owner/admin)
+         * @description 조직 역할 상속이나 credential cap과 구별되는 명시 grant 목록이다. 다른 조직·미인가·부재는 동일한 404다.
+         */
+        get: operations["listPackageGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/grants/{subjectType}/{subjectID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                subjectType: components["schemas"]["PackageGrantKind"];
+                /** @description member는 전역 user ID가 아니라 현재 조직 membership ID. */
+                subjectID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * package grant 생성·변경(owner/admin)
+         * @description 같은 조직의 현재 주체만 허용한다. 동일 permission은 감사 중복 없는 멱등 응답이다. 변경과 필수 감사는 원자적이며 package 행에서 동시 upsert와 게시를 직렬화한다. admin grant도 member의 조직 역할 상한을 올리지 않으며 credential scope/cap을 확대하지 않는다. 본문 상한은 1024 UTF-8 byte이다.
+         */
+        put: operations["setPackageGrant"];
+        post?: never;
+        /**
+         * package grant 회수(owner/admin)
+         * @description 같은 조직에 주체가 존재하면 이미 grant가 없어도 204다. 변경과 필수 감사는 원자적이다. 역할 상속이나 다른 Team의 allow까지 회수하지 않는다.
+         */
+        delete: operations["removePackageGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/packages": {
         parameters: {
             query?: never;
@@ -392,12 +595,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 조직이 소유한 scope에 속한 패키지 목록(멤버만)
-         * @description 조직이 점유한 모든 패키지 scope에 속한 패키지를 나열한다(비공개 포함 — 대시보드는 인증된 소유자용이라 SwiftPM 표준 read API의 공개 전용 제약과 다르다). caller가 멤버가 아니면 404(존재/역할 oracle 방지).
+         * 현재 권한으로 볼 수 있는 조직 패키지 목록(멤버만)
+         * @description 현재 조직의 공개 패키지와 package grant/owner-admin 상속으로 허용된 비공개 패키지만 반환한다. 권한 필터를 릴리스·서명 메타데이터 조회 전에 적용하고 영속 package UUID를 포함한다. caller가 멤버가 아니면 404(존재/역할 oracle 방지).
          */
         get: operations["listOrgPackages"];
         put?: never;
-        post?: never;
+        /**
+         * package 등록과 namespace 점유(owner/admin)
+         * @description 현재 조직의 owner/admin만 등록한다. scope와 name은 정규화하고 다른 조직의 namespace는 사용할 수 없다. 기본 공개 범위는 private이며 요금제 한도를 적용한다. 생성과 감사 기록은 원자적이다. 기존 member, Team, token, service credential에 package grant나 cap을 자동 부여하지 않는다. 본문은 1024 UTF-8 byte 이하여야 하며 서명된 세션 CSRF를 요구한다.
+         */
+        post: operations["bootstrapOrgPackage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -416,7 +623,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 조직 패키지와 버전 목록 */
+        /**
+         * 조직 패키지와 버전 목록
+         * @description 조직 멤버 전용. 비공개 패키지는 현재 package:read 권한이 필요하다. 없는 패키지·다른 조직·비인가는 404. 응답은 private, no-store.
+         */
         get: operations["getManagedPackage"];
         put?: never;
         post?: never;
@@ -691,6 +901,106 @@ export interface paths {
         patch: operations["changeOrgMemberRole"];
         trace?: never;
     };
+    "/api/orgs/{id}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 독립 Team 목록(owner 전용)
+         * @description 현재 조직 owner만 조회한다. 조직 구성원 목록과 별개이며 다른 조직·비-owner는 404다.
+         */
+        get: operations["listOrgTeams"];
+        put?: never;
+        /**
+         * 독립 Team 생성(owner 전용)
+         * @description 팀 생성은 구성원 추가나 패키지 권한을 자동 부여하지 않는다.
+         */
+        post: operations["createOrgTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/teams/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Team과 팀 소속 삭제(owner 전용) */
+        delete: operations["deleteOrgTeam"];
+        options?: never;
+        head?: never;
+        /** Team 이름 변경(owner 전용) */
+        patch: operations["renameOrgTeam"];
+        trace?: never;
+    };
+    "/api/orgs/{id}/teams/{teamId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+            };
+            cookie?: never;
+        };
+        /** Team 소속 목록(owner 전용) */
+        get: operations["listOrgTeamMembers"];
+        put?: never;
+        /**
+         * 같은 조직의 현재 멤버를 Team에 추가(owner 전용)
+         * @description 조직 역할을 변경하지 않는다. 이미 같은 팀에 소속돼 있으면 감사 중복 없이 204다.
+         */
+        post: operations["addOrgTeamMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/teams/{teamId}/members/{membershipId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+                /** @description 현재 조직 멤버십 UUID. 전역 user UUID가 아님. */
+                membershipId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Team 소속 제거(owner 전용) */
+        delete: operations["removeOrgTeamMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tokens": {
         parameters: {
             query?: never;
@@ -872,7 +1182,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 조직 멤버 전용. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        /** @description 조직 멤버 전용. signedReleases에는 공개 패키지와 현재 package:read 권한이 있는 비공개 패키지만 포함한다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
         get: operations["signingCertificateGet"];
         put?: never;
         post?: never;
@@ -1026,7 +1336,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 조직 멤버 전용. scope·이름·버전의 형식이 틀리면 422. 검증 후 저장된 발행자 서명과 서명자 정보를 반환한다. 레지스트리 증명은 present false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
+        /** @description 조직 멤버 전용. 비공개 패키지는 현재 package:read 권한이 필요하다. scope·이름·버전의 형식이 틀리면 422. 검증 후 저장된 발행자 서명과 서명자 정보를 반환한다. 레지스트리 증명은 present false다. 비인가·다른 조직 리소스는 404. 응답은 private, no-store. */
         get: operations["releaseSignatureGet"];
         put?: never;
         post?: never;
@@ -1048,7 +1358,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 조직 멤버 전용. 정책이 없어도 200과 policy null. 없는 패키지·다른 조직·비인가는 404. 응답은 private, no-store. */
+        /** @description 조직 멤버 전용. 비공개 패키지는 현재 package:read 권한이 필요하다. 정책이 없어도 200과 policy null. 없는 패키지·다른 조직·비인가는 404. 응답은 private, no-store. */
         get: operations["packageSigningPolicyGet"];
         /** @description 조직 owner 전용 전체 교체(upsert). 권한과 패키지 존재를 본문 해석보다 먼저 확인한다. 본문 최대 16 KiB, 허용 서명자 최대 100개. 공개키 지문은 CertificateVerifier로 정규화·검증한다. 알 수 없는 enforcement·잘못된 지문·개수 상한 초과는 422. 응답은 private, no-store. 감사에는 지문 목록 대신 개수만 기록한다. */
         put: operations["packageSigningPolicyUpdate"];
@@ -3412,6 +3722,7 @@ export interface components {
             chain?: string[];
             /** @enum {string} */
             approvalStatus?: "active" | "pending" | "blocked" | "revoked";
+            /** @description 공개 패키지와 호출자의 현재 package:read 권한이 있는 비공개 패키지의 릴리스만 포함한다. */
             signedReleases?: {
                 scope: string;
                 name: string;
@@ -3679,6 +3990,114 @@ export interface components {
         ChangeRoleRequest: {
             role: components["schemas"]["Role"];
         };
+        ManagedServiceAccount: {
+            /** Format: uuid */
+            id: string;
+            /** @description 활성 계정의 이름은 조직 안에서 고유하다. 정지된 계정의 이름은 재사용할 수 있으며 계정의 식별자는 UUID다. */
+            name: string;
+            disabled: boolean;
+            /** Format: uuid */
+            createdBy?: string | null;
+            /** Format: date-time */
+            createdAt?: string | null;
+        };
+        /** @enum {string} */
+        ServiceCredentialScope: "package:read" | "package:publish" | "package:admin";
+        ServicePackageCapability: {
+            /** Format: uuid */
+            packageID: string;
+            permission: components["schemas"]["PackageGrantPermission"];
+        };
+        ServiceCredentialRequest: {
+            scopes: components["schemas"]["ServiceCredentialScope"][];
+            /** @description package ID는 중복될 수 없다. */
+            packages: components["schemas"]["ServicePackageCapability"][];
+            /** Format: date-time */
+            expiresAt?: string | null;
+        };
+        ServiceCredential: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            serviceAccountID: string;
+            scopes: components["schemas"]["ServiceCredentialScope"][];
+            packages: components["schemas"]["ServicePackageCapability"][];
+            /** @description 후속 credential을 발급한 회전 감사 기록이 있으면 true. 이 credential은 다시 회전할 수 없으며 원문은 포함하지 않는다. */
+            hasSuccessor: boolean;
+            /** Format: uuid */
+            issuedBy?: string | null;
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+            lastUsedIP?: string | null;
+        };
+        IssuedServiceCredential: {
+            credential: components["schemas"]["ServiceCredential"];
+            /** @description 이 성공 응답에서만 반환하는 평문. 저장/로그/목록에 포함하지 않는다. */
+            token: string;
+        };
+        /** @enum {string} */
+        PackageGrantKind: "member" | "team" | "service-account";
+        /** @enum {string} */
+        PackageGrantPermission: "read" | "publish" | "admin";
+        PackageGrant: {
+            /** Format: uuid */
+            id: string;
+            subjectType: components["schemas"]["PackageGrantKind"];
+            /** Format: uuid */
+            subjectID: string;
+            permission: components["schemas"]["PackageGrantPermission"];
+        };
+        PackageGrantSubject: {
+            subjectType: components["schemas"]["PackageGrantKind"];
+            /** Format: uuid */
+            subjectID: string;
+            name: string;
+            role?: components["schemas"]["Role"] | null;
+            disabled: boolean;
+        };
+        PackageBootstrapRequest: {
+            scope: string;
+            name: string;
+            /**
+             * @description 생략하거나 null이면 private.
+             * @enum {string|null}
+             */
+            visibility?: "public" | "private" | null;
+        };
+        PackageBootstrap: {
+            /** Format: uuid */
+            id: string;
+            scope: string;
+            name: string;
+            /** @enum {string} */
+            visibility: "public" | "private";
+        };
+        TeamInput: {
+            /** @description 앞뒤 공백·제어문자·개행 불가. 조직 내 이름 유일. */
+            name: string;
+        };
+        Team: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+        };
+        TeamMember: {
+            /** Format: uuid */
+            membershipID: string;
+            /** Format: uuid */
+            userID: string;
+            name: string;
+            email: string;
+            role: components["schemas"]["Role"];
+        };
         MemberListing: {
             /** Format: uuid */
             userID: string;
@@ -3713,8 +4132,10 @@ export interface components {
                 signed: boolean;
             }[];
         };
-        /** @description 조직 소유 scope에 속한 패키지(대시보드 전용 — 비공개 포함). */
+        /** @description 조직 멤버에게 보이는 패키지. 공개 패키지 및 현재 grant/owner-admin 상속으로 허용된 비공개만 반환한다. id는 cap 선택에 사용하는 영속 UUID다. */
         OrgPackage: {
+            /** Format: uuid */
+            id: string;
             versionCount?: number;
             latestVersion?: string | null;
             /** @description 최신 버전의 서명 존재 여부. */
@@ -3790,11 +4211,19 @@ export interface components {
             pass: boolean;
             invalidURLs: string[];
         };
+        TokenPackageCapability: {
+            /** Format: uuid */
+            packageID: string;
+            permission: components["schemas"]["PackageGrantPermission"];
+        };
+        /** @description 명시 package UUID와 read/publish/admin 상한. package ID는 중복될 수 없고 현재 조직 및 요청 scope 안이어야 한다. Bearer 위임은 현재 부모 token의 package cap 안이어야 한다. 생략/null/빈 배열은 package 접근 권한 없음이며 현재 또는 미래의 모든 패키지로 확대하지 않는다. token과 cap 및 필수 감사는 같은 transaction이다. */
+        TokenPackageSelection: components["schemas"]["TokenPackageCapability"][] | null;
         CreateTokenRequest: {
             name: string;
             scopes: string[];
             /** Format: date-time */
             expiresAt?: string | null;
+            packages?: components["schemas"]["TokenPackageSelection"];
         };
         /** @description `scopes` 필드 자체를 생략하면 owner 역할이 허용하는 canonical 전체를 기본 발급(#277 부트스트랩). 지정 시 canonical(`package:*`/`org:*`)만 허용하고 caller 역할을 벗어나면 403. **필드는 있지만 값이 빈 배열이거나 명시적 `null`이면 둘 다 422로 거부** — "미지정"과 다른 잘못된 명시 지정으로 간주해 조용히 기본값으로 새지 않는다. */
         CreateOrgTokenRequest: {
@@ -3802,6 +4231,7 @@ export interface components {
             scopes?: string[];
             /** Format: date-time */
             expiresAt?: string | null;
+            packages?: components["schemas"]["TokenPackageSelection"];
         };
         /** @description 발급 응답. **`token` 평문은 1회만** 노출되고 다시 조회할 수 없다. */
         CreatedToken: {
@@ -3815,6 +4245,7 @@ export interface components {
             expiresAt?: string | null;
             /** Format: date-time */
             createdAt?: string | null;
+            packages: components["schemas"]["TokenPackageCapability"][];
         };
         /** @description 토큰 메타데이터(평문·해시 미포함). */
         TokenMetadata: {
@@ -3832,6 +4263,7 @@ export interface components {
             revokedAt?: string | null;
             /** Format: date-time */
             createdAt?: string | null;
+            packages: components["schemas"]["TokenPackageCapability"][];
         };
     };
     responses: {
@@ -3924,8 +4356,55 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 발급용 hasher 미설정 */
+        ServiceManagementUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description CSRF 검증 또는 회전 scope/cap 상한 위반 */
+        ServiceManagementForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 이름 중복 또는 정지/만료/폐기/회전/중첩 기간 상태 충돌 */
+        ServiceManagementConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 본문 byte 상한 초과 */
+        ServiceManagementPayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description application/json 필요 */
+        ServiceManagementMediaType: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
+        /** @description 해당 조직에 속한 Team UUID. */
+        TeamID: string;
         /** @description 조직 UUID. */
         OrgID: string;
         /** @description 사용자 UUID. */
@@ -4954,6 +5433,416 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listServiceAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedServiceAccount"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createServiceAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 생성 완료. private, no-store. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedServiceAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ServiceManagementForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ServiceManagementConflict"];
+            413: components["responses"]["ServiceManagementPayloadTooLarge"];
+            415: components["responses"]["ServiceManagementMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    updateServiceAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string | null;
+                    disabled?: boolean | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 현재 계정. private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedServiceAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ServiceManagementForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ServiceManagementConflict"];
+            413: components["responses"]["ServiceManagementPayloadTooLarge"];
+            415: components["responses"]["ServiceManagementMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listServiceCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceCredential"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    issueServiceCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description 평문 일회 반환. private, no-store. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedServiceCredential"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ServiceManagementForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ServiceManagementConflict"];
+            413: components["responses"]["ServiceManagementPayloadTooLarge"];
+            415: components["responses"]["ServiceManagementMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            503: components["responses"]["ServiceManagementUnavailable"];
+        };
+    };
+    revokeServiceCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+                credentialID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 폐기 완료. private, no-store. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ServiceManagementForbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    rotateServiceCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                accountID: string;
+                credentialID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    scopes?: components["schemas"]["ServiceCredentialScope"][] | null;
+                    packages?: components["schemas"]["ServicePackageCapability"][] | null;
+                    /** Format: date-time */
+                    expiresAt?: string | null;
+                    overlapSeconds?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 새 평문 일회 반환. private, no-store. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedServiceCredential"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ServiceManagementForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ServiceManagementConflict"];
+            413: components["responses"]["ServiceManagementPayloadTooLarge"];
+            415: components["responses"]["ServiceManagementMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            503: components["responses"]["ServiceManagementUnavailable"];
+        };
+    };
+    listPackageGrantSubjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageGrantSubject"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listPackageGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageGrant"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    setPackageGrant: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                subjectType: components["schemas"]["PackageGrantKind"];
+                /** @description member는 전역 user ID가 아니라 현재 조직 membership ID. */
+                subjectID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    permission: components["schemas"]["PackageGrantPermission"];
+                };
+            };
+        };
+        responses: {
+            /** @description 저장된 grant. private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageGrant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF 검증 실패 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description 본문 상한 초과 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description application/json 필요 */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    removePackageGrant: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                subjectType: components["schemas"]["PackageGrantKind"];
+                /** @description member는 전역 user ID가 아니라 현재 조직 membership ID. */
+                subjectID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 회수 완료 또는 기존 grant 없음. private, no-store. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF 검증 실패 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
     listOrgPackages: {
         parameters: {
             query?: never;
@@ -4978,6 +5867,75 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    bootstrapOrgPackage: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageBootstrapRequest"];
+            };
+        };
+        responses: {
+            /** @description 버전이나 credential 권한이 없는 새 package. private, no-store. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageBootstrap"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF 또는 요금제 제한 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description 다른 조직의 namespace 또는 중복 package */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 본문 상한 초과 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description application/json 필요 */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["UnprocessableEntity"];
         };
     };
     getManagedPackage: {
@@ -5893,6 +6851,239 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listOrgTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 이름과 UUID 순서의 팀 목록. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createOrgTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamInput"];
+            };
+        };
+        responses: {
+            /** @description 생성된 팀. */
+            201: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description 같은 조직에 팀 이름이 이미 존재함. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    deleteOrgTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 삭제 완료. 같은 이름으로 생성해도 과거 팀 소속은 복원하지 않음. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    renameOrgTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamInput"];
+            };
+        };
+        responses: {
+            /** @description 변경된 팀. UUID와 소속은 유지함. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description 같은 조직에 팀 이름이 이미 존재함. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listOrgTeamMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 현재 조직 멤버십에 연결된 팀 구성원. 이메일을 포함하므로 private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMember"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addOrgTeamMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    userID: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 추가 완료 또는 이미 팀에 소속됨. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
+        };
+    };
+    removeOrgTeamMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                /** @description 해당 조직에 속한 Team UUID. */
+                teamId: components["parameters"]["TeamID"];
+                /** @description 현재 조직 멤버십 UUID. 전역 user UUID가 아님. */
+                membershipId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 팀 소속 제거. 조직 소속은 유지함. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listTokens: {

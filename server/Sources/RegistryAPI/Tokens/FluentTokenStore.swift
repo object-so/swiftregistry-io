@@ -19,6 +19,8 @@ struct FluentTokenStore: TokenManaging {
     func create(_ record: NewTokenRecord) async throws -> TokenSummary {
         guard let identity, identity.organizationID == record.organizationID else { throw TokenStoreError.organizationRequired }
         return try await database.transaction { tx in
+            try await PublishJobs.lock(tx)
+            try await Self.authorizeIssuer(identity, requested: record.scopes, on: tx)
             let token = try Token(organizationID: record.organizationID, name: record.name,
                                   tokenHash: record.tokenHash, scopes: record.scopes, expiresAt: record.expiresAt)
             do { try await token.create(on: tx) }
@@ -26,9 +28,32 @@ struct FluentTokenStore: TokenManaging {
                 if Self.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
                 throw error
             }
+            try await TokenPackagePolicy.store(record.packages, for: token, issuer: identity.packagePrincipal, on: tx)
             try await recordAudit(token, identity: identity, action: "token.issued",
                                   detail: "scopes=\(token.scopes.map(\.rawValue).joined(separator: ","))", on: tx)
-            return try Self.summary(token)
+            return try Self.summary(token, packages: record.packages)
+        }
+    }
+
+    private static func authorizeIssuer(_ identity: PublishIdentity, requested: [TokenScope], on tx: any Database) async throws {
+        guard tx.inTransaction, let sql = tx as? any SQLDatabase else { throw TokenStoreConfigurationError.transactionalSQLRequired }
+        guard let org = identity.organizationID, let id = identity.tokenID,
+              identity.serviceAccountID == nil, identity.serviceCredentialID == nil,
+              Permission.tokenGrants(identity.scopes, .orgAdmin) else { throw TokenStoreError.notFound }
+        if let user = identity.userID {
+            guard try await sql.raw("SELECT id FROM users WHERE id = \(bind: user) FOR KEY SHARE").first() != nil else {
+                throw TokenStoreError.notFound
+            }
+            do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: user) }
+            catch OrgStoreError.notFound { throw TokenStoreError.notFound }
+        }
+        try await sql.raw("SELECT id FROM tokens WHERE id = \(bind: id) AND organization_id = \(bind: org) FOR SHARE").run()
+        guard let issuer = try await Token.query(on: tx).filter(\.$id == id).filter(\.$organization.$id == org).first(),
+              issuer.$user.id == identity.userID, issuer.revokedAt == nil,
+              issuer.expiresAt.map({ $0 > Date() }) ?? true,
+              Permission.tokenGrants(issuer.scopes, .orgAdmin),
+              requested.allSatisfy({ Permission.tokenGrants(identity.scopes, $0) && Permission.tokenGrants(issuer.scopes, $0) }) else {
+            throw TokenStoreError.notFound
         }
     }
 
@@ -37,7 +62,8 @@ struct FluentTokenStore: TokenManaging {
             .filter(\.$organization.$id == organizationID)
             .sort(\.$createdAt, .descending)
             .all()
-        return try tokens.map(Self.summary)
+        let caps = try await TokenPackagePolicy.list(tokenIDs: tokens.map { try $0.requireID() }, org: organizationID, on: database)
+        return try tokens.map { try Self.summary($0, packages: caps[$0.requireID()] ?? []) }
     }
 
     func revoke(id: UUID, organizationID: UUID) async throws {
@@ -79,7 +105,7 @@ struct FluentTokenStore: TokenManaging {
             actorUserID: identity.userID, actorLabel: label, ip: clientIP, outcome: .success))
     }
 
-    private static func summary(_ token: Token) throws -> TokenSummary {
+    private static func summary(_ token: Token, packages: [TokenPackageCapability] = []) throws -> TokenSummary {
         TokenSummary(
             id: try token.requireID(),
             name: token.name,
@@ -88,7 +114,8 @@ struct FluentTokenStore: TokenManaging {
             lastUsedIP: token.lastUsedIP,
             expiresAt: token.expiresAt,
             revokedAt: token.revokedAt,
-            createdAt: token.createdAt
+            createdAt: token.createdAt,
+            packages: packages
         )
     }
 

@@ -11,18 +11,20 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.context().addCookies([{ name: "swr_session", value: "e2e-fake-session", domain: "127.0.0.1", path: "/" }]);
       let createdTokens = 0;
       let packagesRead = 0;
+      const packageID = "00000000-0000-0000-0000-000000000101";
+      const packages = [{ packageID, permission: "publish" }];
       await page.route(/\/api\/orgs\/[^/]+\/(scopes|tokens|packages)$/, async (route) => {
         const request = route.request();
         if (request.url().endsWith("/scopes")) return route.fulfill({ json: [{ name: "onboarding-fixture" }] });
         if (request.url().endsWith("/packages")) {
           packagesRead++;
-          return route.fulfill({ json: packagesRead > 1 ? [{ scope: "onboarding-fixture", name: "MyPackage", visibility: "private" }] : [] });
+          return route.fulfill({ json: packagesRead > 1 ? [{ id: packageID, scope: "onboarding-fixture", name: "MyPackage", visibility: "private" }] : [] });
         }
         if (request.method() === "POST") {
-          expect(request.postDataJSON()).toEqual({ name: "fixture-token", scopes: ["package:read", "package:publish"] });
+          expect(request.postDataJSON()).toEqual({ name: "fixture-token", scopes: ["package:read", "package:publish"], packages });
           expect(request.headers()["x-csrf-token"]).toBeTruthy();
           createdTokens++;
-          return route.fulfill({ status: 201, json: { id: "fixture-token-id", name: "fixture-token", token: "synthetic-onboarding-token-not-a-credential", scopes: ["package:read", "package:publish"], expiresAt: null, createdAt: "2026-01-01T00:00:00Z" } });
+          return route.fulfill({ status: 201, json: { id: "fixture-token-id", name: "fixture-token", token: "synthetic-onboarding-token-not-a-credential", scopes: ["package:read", "package:publish"], packages, expiresAt: null, createdAt: "2026-01-01T00:00:00Z" } });
         }
         return route.fulfill({ json: [] });
       });
@@ -47,11 +49,17 @@ for (const locale of ["ko", "en", "ja"] as const) {
       expect(createdTokens).toBe(0);
       await page.screenshot({ path: testInfo.outputPath("publish.png"), fullPage: true });
       await page.getByRole("textbox", { name: t.tokens.nameLabel }).fill("fixture-token");
+      await expect(page.getByRole("button", { name: t.tokens.create, exact: true })).toBeDisabled();
+      await page.getByRole("button", { name: o.check, exact: true }).click();
+      await page.getByRole("checkbox", { name: "onboarding-fixture.MyPackage", exact: true }).check();
+      await expect(page.getByRole("textbox", { name: t.tokens.nameLabel })).toHaveValue("fixture-token");
+      await page.getByRole("combobox", { name: `${t.tokens.packageAccess}: onboarding-fixture.MyPackage` }).click();
+      await page.getByRole("option", { name: t.tokens.publish, exact: true }).click();
       await page.getByRole("button", { name: t.tokens.create, exact: true }).click();
       await expect(page.getByText("synthetic-onboarding-token-not-a-credential", { exact: true })).toBeVisible();
       expect(createdTokens).toBe(1);
       await page.getByRole("button", { name: o.check, exact: true }).click();
-      await expect(page.getByText("onboarding-fixture.MyPackage", { exact: true })).toBeVisible();
+      await expect(page.locator("section").filter({ has: page.getByRole("heading", { name: o.registered, exact: true }) }).getByRole("listitem")).toHaveText("onboarding-fixture.MyPackage");
       expect(new URL(page.url()).search).toBe("");
       expect(await page.evaluate(() => Object.values(localStorage).some((value) => String(value).includes("synthetic-onboarding-token")))).toBe(false);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

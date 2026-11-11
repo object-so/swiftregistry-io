@@ -79,7 +79,7 @@ struct TokenController: RouteCollection {
         do {
             summary = try await store.create(NewTokenRecord(
                 organizationID: orgID, name: body.name, tokenHash: generated.hash,
-                scopes: requested, expiresAt: expiresAt))
+                scopes: requested, expiresAt: expiresAt, packages: body.packages ?? []))
         } catch let error as TokenStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
         } catch {
@@ -90,7 +90,7 @@ struct TokenController: RouteCollection {
         let dto = CreatedTokenResponse(
             id: summary.id, token: generated.plaintext, name: summary.name,
             scopes: summary.scopes.map(\.rawValue),
-            expiresAt: Self.iso8601(summary.expiresAt), createdAt: Self.iso8601(summary.createdAt))
+            expiresAt: Self.iso8601(summary.expiresAt), createdAt: Self.iso8601(summary.createdAt), packages: summary.packages)
         let response = Response(status: .created)
         try response.content.encode(dto)
         // 평문 토큰을 담은 응답은 절대 캐시하지 않는다(브라우저·중간 캐시에 시크릿 잔존 방지).
@@ -192,6 +192,8 @@ struct TokenController: RouteCollection {
             return .notFound(detail: "토큰을 찾을 수 없습니다.", instance: instance)
         case .hashCollision:
             return .internalServerError(instance: instance)
+        case .invalidCapabilities:
+            return .unprocessableEntity(detail: "패키지는 현재 조직·scope·발급자 권한 안에서 중복 없이 최대 128개까지 선택해야 합니다.", instance: instance)
         }
     }
 
@@ -220,6 +222,11 @@ struct CreateTokenRequest: Content {
     let name: String
     let scopes: [String]
     let expiresAt: String?
+    let packages: [TokenPackageCapability]?
+
+    init(name: String, scopes: [String], expiresAt: String?, packages: [TokenPackageCapability]? = nil) {
+        self.name = name; self.scopes = scopes; self.expiresAt = expiresAt; self.packages = packages
+    }
 }
 
 /// 발급 응답(201). **`token` 평문은 1회만** 노출되고 어디에도 저장되지 않는다. 해시는 포함하지 않는다.
@@ -230,6 +237,7 @@ struct CreatedTokenResponse: Content {
     let scopes: [String]
     let expiresAt: String?
     let createdAt: String?
+    var packages: [TokenPackageCapability] = []
 }
 
 /// 토큰 메타데이터(목록/개별). **평문·해시를 절대 포함하지 않는다**(별도 DTO로 누설을 구조적으로 차단).
@@ -243,6 +251,7 @@ struct TokenMetadataResponse: Content {
     let revoked: Bool
     let revokedAt: String?
     let createdAt: String?
+    let packages: [TokenPackageCapability]
 
     init(from summary: TokenSummary) {
         self.id = summary.id
@@ -254,5 +263,6 @@ struct TokenMetadataResponse: Content {
         self.revoked = summary.revokedAt != nil
         self.revokedAt = TokenController.iso8601(summary.revokedAt)
         self.createdAt = TokenController.iso8601(summary.createdAt)
+        self.packages = summary.packages
     }
 }

@@ -2,8 +2,8 @@ import Foundation
 import Vapor
 import RegistryCore
 
-/// (#50) read 요청의 인가 신원을 **비-거부**로 해석해 ``Request/readIdentity``를 채운다. `Authorization` 헤더의
-/// 토큰을 ``PublishAuthenticator``로 해석해 `package:read` scope를 부여하면 그 토큰의 org를 권한 집합에 넣는다.
+/// Read credentials resolve non-rejectingly to a principal. Package access is checked in the DAL,
+/// not inferred from the credential's organization or scope alone.
 /// SE-0378이 정의한 두 방식을 모두 받는다:
 /// - **Bearer**(`Authorization: Bearer <token>`) — `swift package-registry login --token`의 기본 흐름.
 /// - **Basic**(`Authorization: Basic base64(user:pass)`) — `--username/--password` 흐름. 우리 레지스트리는
@@ -41,11 +41,11 @@ struct ReadIdentityMiddleware: AsyncMiddleware {
             // 유효 토큰 → 인증된 요청(감사 actor). actorLabel은 비밀이 아니다(토큰 이름 등).
             let actor = ReadActor(userID: identity.userID, label: identity.actorLabel, tokenID: identity.tokenID)
             guard let orgID = identity.organizationID,
-                  Permission.tokenGrants(identity.scopes, .packageRead) else {
+                  Permission.tokenGrants(identity.scopes, .packageRead), let principal = identity.packagePrincipal else {
                 // 유효하나 이 org private 미인가(package:read 없음/org 없음) — 권한은 비지만 **인증됨**(deny 감사 대상).
                 return ReadIdentity(authorizedOrgIDs: [], actor: actor)
             }
-            return ReadIdentity(authorizedOrgIDs: [orgID], actor: actor)
+            return ReadIdentity(authorizedOrgIDs: [orgID], actor: actor, principal: principal)
         } catch {
             return .anonymous   // 비-거부: 무효/만료/폐기 토큰은 익명으로(public만, 감사 actor 없음).
         }

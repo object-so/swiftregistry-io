@@ -4,7 +4,7 @@ const session = vi.hoisted(() => ({ present: true }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => session.present ? { value: "fixture-session" } : undefined }), headers: async () => new Headers() }));
 vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error(`REDIRECT:${url}`); } }));
 import { getSessionUser } from "@/lib/auth/session";
-import { getMyOrgs, getPackagesForOrgs, getScopesForOrgs, getMembersForOrg } from "./orgs";
+import { getMyOrgs, getPackagesForOrgs, getScopesForOrgs, getMembersForOrg, getTeamsForOrg } from "./orgs";
 import { getTokensForOrg } from "./tokens";
 import { getAuditEventsForOrg } from "./audit";
 
@@ -14,6 +14,7 @@ const getters = [
   ["packages", (locale: string) => getPackagesForOrgs([organization], locale)],
   ["scopes", (locale: string) => getScopesForOrgs([organization], locale)],
   ["members", (locale: string) => getMembersForOrg(organization.id, locale)],
+  ["teams", (locale: string) => getTeamsForOrg(organization.id, locale)],
   ["tokens", (locale: string) => getTokensForOrg(organization.id, locale)],
   ["audit", (locale: string) => getAuditEventsForOrg(organization.id, locale, 2)],
 ] as const;

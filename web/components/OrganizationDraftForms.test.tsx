@@ -10,6 +10,7 @@ import { OrganizationDraftContext } from "./OrganizationDraft";
 
 vi.mock("@/lib/api/observation", async original => ({ ...await original<typeof import("@/lib/api/observation")>(), observationRequest: vi.fn() }));
 vi.mock("@/lib/api/dashboard-signing", async original => ({ ...await original<typeof import("@/lib/api/dashboard-signing")>(), dashboardRequest: vi.fn() }));
+vi.mock("@/lib/api/account", () => ({ accountRequest: vi.fn(async () => []) }));
 
 const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 beforeAll(() => Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } }));

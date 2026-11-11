@@ -69,8 +69,16 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
     private func process(_ job: PublishJob) async throws {
         let id = try job.requireID()
         let path = "/\(job.scope)/\(job.name)/\(job.version)"
+        var actorBindingMatches = false
         do {
             let input = try JSONDecoder().decode(QueuedPublishInput.self, from: Data(job.inputJSON.utf8))
+            guard input.organizationID == job.organizationID, input.actorID == job.actorID else {
+                throw RegistryAbort(.forbidden(instance: path))
+            }
+            actorBindingMatches = true
+            let coordinates = PublishCoordinates(scope: try Scope(job.scope), name: try PackageName(job.name), version: try SemanticVersion(job.version))
+            do { _ = try await PublishAuthorization.package(coordinates, identity: input.identity, on: database) }
+            catch let error as PublishStoreError { throw RegistryAbort(PublishController.problem(for: error, instance: path)) }
             guard let key = job.stagingKey else { throw ArtifactStoreError.objectNotFound }
             let object = try await store.open(storageKey: key, range: nil)
             guard object.byteCount >= 0, object.byteCount <= Int64(archiveLimits.maxArchiveBytes) else {
@@ -91,7 +99,6 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
             catch let error as ReleaseMetadata.ValidationError {
                 throw RegistryAbort(.unprocessableEntity(detail: error.detail, instance: path))
             }
-            let coordinates = PublishCoordinates(scope: try Scope(job.scope), name: try PackageName(job.name), version: try SemanticVersion(job.version))
             // A crashed worker may have created its artifact claim after taking the queue lease.
             // Wait for that DB-clock lease rather than turning restart recovery into a terminal 409.
             let targetKey = PublishController.storageKey(coordinates, checksum: input.archiveChecksum)
@@ -133,18 +140,29 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
             let transient = (error as? ArtifactStoreError) == .storageUnavailable ||
                 error is TemporaryPublishFailure
             let retry = transient && job.attempts < limits.attempts
+            let useSnapshotActor = actorBindingMatches
             try await database.transaction { tx in
                 let sql = try PublishJobs.sql(tx)
+                // Lock surviving FK parents before the job row, matching account/org cascade deletion.
+                let actorID: UUID?
+                if useSnapshotActor, let id = job.actorID {
+                    let row = try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR KEY SHARE").first()
+                    actorID = try row?.decode(column: "id", as: UUID.self)
+                } else { actorID = nil }
+                guard try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: job.organizationID) FOR KEY SHARE").first() != nil else { return }
                 try await sql.raw("SELECT id FROM publish_jobs WHERE id = \(bind: id) FOR UPDATE").run()
-                guard let current = try await PublishJob.find(id, on: tx), current.state == "processing", current.lease == workerID else { return }
+                guard let current = try await PublishJob.find(id, on: tx), current.state == "processing",
+                      current.lease == workerID, current.actorID == job.actorID,
+                      current.organizationID == job.organizationID, current.inputJSON == job.inputJSON else { return }
                 current.state = retry ? "queued" : "failed"; current.lease = nil; current.updatedAt = now()
                 // An ambiguous final PUT retains its artifact claim for 15 minutes. Do not retry into its live lease.
                 current.availableAt = now().addingTimeInterval(error is TemporaryPublishFailure ? 900 : 60)
                 current.problemJSON = retry ? nil : String(decoding: try JSONEncoder().encode(problem), as: UTF8.self)
                 if !retry, (400..<500).contains(problem.status) {
                     let input = try JSONDecoder().decode(QueuedPublishInput.self, from: Data(current.inputJSON.utf8))
+                    let actorLabel = useSnapshotActor ? input.actorLabel : "queued-job:\(id.uuidString)"
                     let audit = try AuditEvent(organizationID: current.organizationID, organizationLabel: try await Organization.find(current.organizationID, on: tx)?.slug,
-                        actorID: input.actorLabel == nil ? nil : current.actorID, actorLabel: input.actorLabel,
+                        actorID: actorLabel == nil ? nil : actorID, actorLabel: actorLabel,
                         action: problem.status == 403 ? "package.publish.denied" : "package.publish.rejected",
                         subject: "\(current.scope)/\(current.name)@\(current.version)", detail: "http=\(problem.status)",
                         outcome: problem.status == 403 ? .denied : .failure)

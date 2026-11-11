@@ -71,6 +71,43 @@ function readJsonBody(req) {
 
 const ssoStates = new Map();
 const accountStates = new Map();
+const teamStates = new Map();
+const tokenStates = new Map();
+const packageGrantStates = new Map();
+const serviceAccountStates = new Map();
+function serviceAccountsForSession(req, orgID) {
+  const key = sessionValue(req) + ":" + orgID;
+  if (!serviceAccountStates.has(key)) serviceAccountStates.set(key, []);
+  return serviceAccountStates.get(key);
+}
+function serviceAccountSummary(account) {
+  return { id: account.id, name: account.name, disabled: account.disabled, createdBy: account.createdBy, createdAt: account.createdAt };
+}
+function packageGrantSubjects(req, orgID) {
+  // Synthetic wire fixtures only; the PostgreSQL suite proves actual authorization and membership identity.
+  return [
+    { subjectType: "member", subjectID: "00000000-0000-0000-0000-0000000000e1", name: ME.user.name, role: "owner", disabled: false },
+    { subjectType: "team", subjectID: "00000000-0000-0000-0000-0000000000e2", name: "Release engineers", disabled: false },
+    { subjectType: "team", subjectID: "00000000-0000-0000-0000-0000000000e4", name: "Release engineers " + "long-name-".repeat(8), disabled: false },
+    { subjectType: "service-account", subjectID: "00000000-0000-0000-0000-0000000000e3", name: "Suspended CI", disabled: true },
+    ...serviceAccountsForSession(req, orgID).map(account => ({ subjectType: "service-account", subjectID: account.id, name: account.name, disabled: account.disabled })),
+  ];
+}
+const TOKEN_PACKAGE_ID = "00000000-0000-0000-0000-0000000000d1";
+function tokensForSession(req, organizationID) {
+  const key = sessionValue(req) + ":" + organizationID;
+  if (!tokenStates.has(key)) tokenStates.set(key, [{
+    id: "00000000-0000-0000-0000-0000000000b1", name: "Synthetic read-only CI",
+    scopes: ["package:read"], packages: [], lastUsedAt: null, expiresAt: "2027-01-01T00:00:00Z",
+    revoked: false, createdAt: "2026-11-01T00:00:00Z",
+  }]);
+  return tokenStates.get(key);
+}
+function teamMemberFixtures(req) {
+  const members = [{ userID: ME.user.id, name: ME.user.name, email: ME.user.email, role: "owner" }];
+  if (sessionValue(req).startsWith("e2e-account-team-teams-")) members.push({ userID: "00000000-0000-0000-0000-000000000002", name: "Mina", email: "mina@example.invalid", role: "member" });
+  return members;
+}
 const acceptedInvitations = new Set();
 const pendingLogins = new Map();
 const packageSigningStates = new Map();
@@ -116,7 +153,7 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, organization.claimedScope ? [{ name: organization.claimedScope, createdAt: "2026-11-01T00:00:00Z" }] : []); return;
     }
     if (orgListing[2] === "tokens") {
-      sendJson(res, 200, [{ id: "00000000-0000-0000-0000-0000000000b1", name: "Synthetic read-only CI", scopes: ["package:read"], lastUsedAt: null, expiresAt: "2027-01-01T00:00:00Z", revoked: false, createdAt: "2026-11-01T00:00:00Z" }]); return;
+      sendJson(res, 200, tokensForSession(req, organization.id), { "Cache-Control": "private, no-store" }); return;
     }
     const page = Number(requestURL.searchParams.get("page") ?? 1);
     const perPage = Number(requestURL.searchParams.get("perPage") ?? 50);
@@ -126,6 +163,131 @@ const server = createServer(async (req, res) => {
     const events = [{ id: "00000000-0000-0000-0000-0000000000c1", action: "package.publish", subject: "acme/kit@1.0.0", outcome: "success", actorLabel: "synthetic@example.com", detail: "Synthetic E2E audit event", createdAt: "2026-11-03T00:00:00Z" }];
     const action = requestURL.searchParams.get("action");
     sendJson(res, 200, events.filter(event => action === null || event.action === action).slice((page - 1) * perPage, page * perPage)); return;
+  }
+  const tokenWrite = /^\/api\/orgs\/([^/]+)\/tokens(?:\/([^/]+))?$/.exec(requestURL.pathname);
+  if (tokenWrite && ["POST", "DELETE"].includes(method)) {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const organization = organizationsForSession(sessionValue(req)).find(org => org.id === tokenWrite[1]);
+    if (!organization || organization.role !== "owner") { sendJson(res, 404, { status: 404 }); return; }
+    if (req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
+    if ((method === "POST" && tokenWrite[2]) || (method === "DELETE" && !tokenWrite[2])) {
+      sendJson(res, 405, { status: 405 }); return;
+    }
+    const tokens = tokensForSession(req, organization.id);
+    if (method === "POST" && !tokenWrite[2]) {
+      const body = await readJsonBody(req);
+      // Synthetic wire responses only; PostgreSQL tests prove actual cap and scope enforcement.
+      const row = { id: randomUUID(), name: body.name, scopes: body.scopes, packages: body.packages ?? [],
+        lastUsedAt: null, expiresAt: body.expiresAt ?? null, revoked: false, createdAt: "2026-11-03T00:00:00Z" };
+      tokens.unshift(row);
+      sendJson(res, 201, { ...row, token: "swr_fixture_token_" + randomUUID() }, { "Cache-Control": "private, no-store" }); return;
+    }
+    const token = tokens.find(item => item.id === tokenWrite[2]);
+    if (!token) { sendJson(res, 404, { status: 404 }); return; }
+    token.revoked = true; token.revokedAt = "2026-11-03T00:00:00Z";
+    res.writeHead(204); res.end(); return;
+  }
+  const serviceRoute = /^\/api\/orgs\/([^/]+)\/service-accounts(?:\/([^/]+)(?:\/credentials(?:\/([^/]+)(?:\/(rotate))?)?)?)?$/.exec(requestURL.pathname);
+  if (serviceRoute) {
+    // In-memory wire fixtures, never a substitute for the real PostgreSQL authorization tests.
+    res.setHeader("Cache-Control", "private, no-store"); res.setHeader("Vary", "Cookie, Authorization");
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const [, orgID, accountID, credentialID, rotation] = serviceRoute;
+    const org = organizationsForSession(sessionValue(req)).find(item => item.id === orgID && item.role === "owner");
+    if (!org) { sendJson(res, 404, { status: 404 }); return; }
+    if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
+    const accounts = serviceAccountsForSession(req, orgID);
+    const validName = value => typeof value === "string" && value === value.trim() && [...value].length > 0 && [...value].length <= 100 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+    if (!accountID) {
+      if (method === "GET") { sendJson(res, 200, accounts.map(serviceAccountSummary)); return; }
+      if (method === "POST") {
+        const { name } = await readJsonBody(req);
+        if (!validName(name)) { sendJson(res, 422, { status: 422 }); return; }
+        if (accounts.some(account => !account.disabled && account.name === name)) { sendJson(res, 409, { status: 409 }); return; }
+        const account = { id: randomUUID(), name, disabled: false, createdBy: ME.user.id, createdAt: new Date().toISOString(), credentials: [] };
+        accounts.push(account); sendJson(res, 201, serviceAccountSummary(account)); return;
+      }
+      sendJson(res, 405, { status: 405 }); return;
+    }
+    const account = accounts.find(item => item.id === accountID);
+    if (!account) { sendJson(res, 404, { status: 404 }); return; }
+    if (!requestURL.pathname.includes("/credentials")) {
+      if (method !== "PATCH") { sendJson(res, 405, { status: 405 }); return; }
+      const body = await readJsonBody(req);
+      if (body.name !== undefined) {
+        if (!validName(body.name)) { sendJson(res, 422, { status: 422 }); return; }
+      }
+      const nextName = body.name ?? account.name, nextDisabled = typeof body.disabled === "boolean" ? body.disabled : account.disabled;
+      if (!nextDisabled && accounts.some(item => item.id !== accountID && !item.disabled && item.name === nextName)) { sendJson(res, 409, { status: 409 }); return; }
+      account.name = nextName; account.disabled = nextDisabled;
+      sendJson(res, 200, serviceAccountSummary(account)); return;
+    }
+    if (!credentialID && method === "GET") { sendJson(res, 200, account.credentials); return; }
+    const old = credentialID ? account.credentials.find(item => item.id === credentialID) : null;
+    if (credentialID && !old) { sendJson(res, 404, { status: 404 }); return; }
+    if (old && !rotation && method === "DELETE") {
+      old.revokedAt ??= new Date().toISOString(); res.writeHead(204); res.end(); return;
+    }
+    if (method !== "POST" || (old && !rotation)) { sendJson(res, 405, { status: 405 }); return; }
+    const now = Date.now(), body = await readJsonBody(req), overlapSeconds = body.overlapSeconds ?? 0;
+    if (account.disabled || (old && (old.hasSuccessor || old.revokedAt || Date.parse(old.expiresAt) <= now || !Number.isInteger(overlapSeconds) || overlapSeconds < 0 || overlapSeconds > 86400))) { sendJson(res, 409, { status: 409 }); return; }
+    const scopes = body.scopes ?? old?.scopes, caps = body.packages ?? old?.packages;
+    const permissions = ["read", "publish", "admin"], canonical = permissions.map(value => "package:" + value);
+    const grants = packageGrantStates.get(sessionValue(req) + ":" + orgID + ":" + org.claimedScope + ":kit") ?? [];
+    const grant = grants.find(item => item.subjectType === "service-account" && item.subjectID === accountID);
+    const expires = body.expiresAt == null ? now + 30 * 86400000 : Date.parse(body.expiresAt);
+    if (!Array.isArray(scopes) || !scopes.length || scopes.some(scope => !canonical.includes(scope)) ||
+        !Array.isArray(caps) || !caps.length || caps.length > 128 || new Set(caps.map(cap => cap.packageID)).size !== caps.length ||
+        caps.some(cap => cap.packageID !== TOKEN_PACKAGE_ID || !permissions.includes(cap.permission) || !grant ||
+          permissions.indexOf(cap.permission) > permissions.indexOf(grant.permission) ||
+          permissions.indexOf(cap.permission) > Math.max(...scopes.map(scope => canonical.indexOf(scope)))) ||
+        !Number.isFinite(expires) || expires <= now || expires > now + 90 * 86400000) { sendJson(res, 422, { status: 422 }); return; }
+    if (old && (scopes.some(scope => Math.max(...old.scopes.map(item => canonical.indexOf(item))) < canonical.indexOf(scope)) ||
+        caps.some(cap => !old.packages.some(item => item.packageID === cap.packageID && permissions.indexOf(item.permission) >= permissions.indexOf(cap.permission))))) { sendJson(res, 403, { status: 403 }); return; }
+    const credential = { id: randomUUID(), serviceAccountID: accountID, scopes, packages: caps, hasSuccessor: false,
+      issuedBy: ME.user.id, createdAt: new Date(now).toISOString(), expiresAt: new Date(expires).toISOString(),
+      revokedAt: null, lastUsedAt: null, lastUsedIP: null };
+    if (old) {
+      old.hasSuccessor = true;
+      if (overlapSeconds === 0) old.revokedAt = new Date(now).toISOString();
+      else old.expiresAt = new Date(Math.min(Date.parse(old.expiresAt), now + overlapSeconds * 1000)).toISOString();
+    }
+    account.credentials.unshift(credential);
+    const token = "swr_sa_" + randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "").slice(0, 11);
+    sendJson(res, 201, { credential, token }); return;
+  }
+  const grantSubjects = /^\/api\/orgs\/([^/]+)\/package-grant-subjects$/.exec(requestURL.pathname);
+  const packageGrants = /^\/api\/orgs\/([^/]+)\/packages\/([^/]+)\/([^/]+)\/grants(?:\/(member|team|service-account)\/([^/]+))?$/.exec(requestURL.pathname);
+  if (grantSubjects || packageGrants) {
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const orgID = (grantSubjects ?? packageGrants)[1];
+    const org = organizationsForSession(sessionValue(req)).find(item => item.id === orgID && ["owner", "admin"].includes(item.role));
+    if (!org) { sendJson(res, 404, { status: 404 }); return; }
+    if (grantSubjects) {
+      if (method !== "GET") { sendJson(res, 405, { status: 405 }); return; }
+      sendJson(res, 200, packageGrantSubjects(req, orgID)); return;
+    }
+    const [, , scope, name, subjectType, subjectID] = packageGrants;
+    if (scope !== org.claimedScope || name !== "kit") { sendJson(res, 404, { status: 404 }); return; }
+    const stateKey = sessionValue(req) + ":" + orgID + ":" + scope + ":" + name;
+    if (!packageGrantStates.has(stateKey)) packageGrantStates.set(stateKey, []);
+    const grants = packageGrantStates.get(stateKey);
+    if (method === "GET" && !subjectID) { sendJson(res, 200, grants); return; }
+    if (!subjectID || !["PUT", "DELETE"].includes(method)) { sendJson(res, 405, { status: 405 }); return; }
+    if (req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
+    const subject = packageGrantSubjects(req, orgID).find(item => item.subjectType === subjectType && item.subjectID === subjectID);
+    if (!subject) { sendJson(res, 404, { status: 404 }); return; }
+    const index = grants.findIndex(item => item.subjectType === subjectType && item.subjectID === subjectID);
+    if (method === "DELETE") {
+      if (index >= 0) grants.splice(index, 1);
+      res.writeHead(204); res.end(); return;
+    }
+    const { permission } = await readJsonBody(req);
+    if (subject.disabled || !["read", "publish", "admin"].includes(permission)) { sendJson(res, 422, { status: 422 }); return; }
+    const grant = { id: index >= 0 ? grants[index].id : randomUUID(), subjectType, subjectID, permission };
+    if (index >= 0) grants[index] = grant; else grants.push(grant);
+    sendJson(res, 200, grant); return;
   }
   const observation = /^\/api\/orgs\/([^/]+)\/(analytics|security|notifications|webhooks)(?:\/([^/?]+)(?:\/(test|deliveries))?)?(?:\?.*)?$/.exec(url);
   if (observation) {
@@ -256,9 +418,57 @@ const server = createServer(async (req, res) => {
     }
     if (method === "DELETE") { state.invitations = state.invitations.filter(item => item.id !== invitations[2]); res.writeHead(204); res.end(); return; }
   }
+  // Synthetic Team state is isolated by both session and organization; real authorization is tested in PostgreSQL.
+  const teamRoute = /^\/api\/orgs\/([^/]+)\/teams(?:\/([^/]+)(?:\/members(?:\/([^/]+))?)?)?$/.exec(requestURL.pathname);
+  if (teamRoute) {
+    res.setHeader("Cache-Control", "private, no-store"); res.setHeader("Vary", "Cookie, Authorization");
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const session = sessionValue(req), org = organizationsForSession(session).find(item => item.id === teamRoute[1] && item.role === "owner");
+    if (!org) { sendJson(res, 404, { status: 404 }); return; }
+    const key = session + ":" + org.id, teams = teamStates.get(key) ?? [];
+    teamStates.set(key, teams);
+    const teamID = teamRoute[2], membershipID = teamRoute[3];
+    const summary = ({ id, name, createdAt }) => ({ id, name, createdAt });
+    const validName = name => typeof name === "string" && name === name.trim() && [...name].length > 0 && [...name].length <= 100 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name);
+    if (!teamID) {
+      if (method === "GET") { sendJson(res, 200, teams.map(summary)); return; }
+      if (method === "POST") {
+        const { name } = await readJsonBody(req);
+        if (!validName(name)) { sendJson(res, 422, { status: 422 }); return; }
+        if (teams.some(team => team.name === name)) { sendJson(res, 409, { status: 409 }); return; }
+        const team = { id: randomUUID(), name, createdAt: "2026-11-01T00:00:00Z", members: [] };
+        teams.push(team); sendJson(res, 201, summary(team)); return;
+      }
+    } else {
+      const team = teams.find(item => item.id === teamID);
+      if (!team) { sendJson(res, 404, { status: 404 }); return; }
+      if (requestURL.pathname.endsWith("/members") || membershipID) {
+        if (method === "GET" && !membershipID) { sendJson(res, 200, team.members); return; }
+        if (method === "POST" && !membershipID) {
+          const { userID } = await readJsonBody(req), member = teamMemberFixtures(req).find(item => item.userID === userID);
+          if (!member) { sendJson(res, 404, { status: 404 }); return; }
+          if (!team.members.some(item => item.userID === userID)) team.members.push({ ...member, membershipID: randomUUID() });
+          res.writeHead(204); res.end(); return;
+        }
+        if (method === "DELETE" && membershipID) {
+          const index = team.members.findIndex(item => item.membershipID === membershipID);
+          if (index < 0) { sendJson(res, 404, { status: 404 }); return; }
+          team.members.splice(index, 1); res.writeHead(204); res.end(); return;
+        }
+      } else if (method === "PATCH") {
+        const { name } = await readJsonBody(req);
+        if (!validName(name)) { sendJson(res, 422, { status: 422 }); return; }
+        if (teams.some(item => item.id !== team.id && item.name === name)) { sendJson(res, 409, { status: 409 }); return; }
+        team.name = name; sendJson(res, 200, summary(team)); return;
+      } else if (method === "DELETE") {
+        teams.splice(teams.indexOf(team), 1); res.writeHead(204); res.end(); return;
+      }
+    }
+    sendJson(res, 405, { status: 405 }); return;
+  }
   if (/^\/api\/orgs\/[^/]+\/members$/.test(url) && method === "GET") {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
-    sendJson(res, 200, [{ userID: ME.user.id, name: ME.user.name, email: ME.user.email, role: "owner" }]); return;
+    sendJson(res, 200, teamMemberFixtures(req)); return;
   }
   if (/^\/api\/orgs\/[^/]+$/.test(url) && ["PATCH", "DELETE"].includes(method)) {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
@@ -395,7 +605,10 @@ const server = createServer(async (req, res) => {
     const state = packageSigningState(req);
     if (!["GET", "HEAD"].includes(method) && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
     if (method === "GET" && /\/packages$/.test(url)) {
-      sendJson(res, 200, ((req.headers.cookie ?? "").includes("swr_session=e2e-packages-signing-") || (req.headers.cookie ?? "").includes("swr_session=e2e-observe-integrate-")) ? [{ scope: "acme", name: "kit", visibility: state.visibility, versionCount: 1, latestVersion: "1.0.0", signed: true }] : []); return;
+      const seeded = sessionValue(req).startsWith("e2e-packages-signing-") || sessionValue(req).startsWith("e2e-observe-integrate-") ||
+        sessionValue(req).startsWith("e2e-account-team-tokens-") || sessionValue(req).startsWith("e2e-account-team-service-");
+      sendJson(res, 200, seeded ? [{ id: TOKEN_PACKAGE_ID, scope: "acme", name: "kit", visibility: state.visibility,
+        versionCount: 1, latestVersion: "1.0.0", signed: true }] : []); return;
     }
     if (/\/packages\/acme\/kit(?:\/visibility)?$/.test(url)) {
       if (method === "PATCH") {

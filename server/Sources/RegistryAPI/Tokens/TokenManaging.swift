@@ -1,6 +1,15 @@
 import Foundation
 import RegistryCore
 
+public struct TokenPackageCapability: Codable, Sendable, Equatable {
+    public let packageID: UUID
+    public let permission: PackageAccessLevel
+
+    public init(packageID: UUID, permission: PackageAccessLevel) {
+        self.packageID = packageID; self.permission = permission
+    }
+}
+
 /// 토큰 관리 영속 계층의 추상화(발급/조회/폐기). 운영은 요청 DB에 바인딩된 ``FluentTokenStore``를, 테스트는
 /// 스텁을 주입한다(CI엔 DB 없음). 모든 질의는 **발급자 조직으로 스코프**되어 교차 테넌트 접근·열거를 구조적으로
 /// 차단한다. ``PublishStore``와 동형의 seam.
@@ -24,9 +33,10 @@ public struct TokenSummary: Sendable, Equatable {
     public let expiresAt: Date?
     public let revokedAt: Date?
     public let createdAt: Date?
+    public let packages: [TokenPackageCapability]
 
     public init(id: UUID, name: String, scopes: [TokenScope], lastUsedAt: Date?,
-                lastUsedIP: String?, expiresAt: Date?, revokedAt: Date?, createdAt: Date?) {
+                lastUsedIP: String?, expiresAt: Date?, revokedAt: Date?, createdAt: Date?, packages: [TokenPackageCapability] = []) {
         self.id = id
         self.name = name
         self.scopes = scopes
@@ -35,6 +45,7 @@ public struct TokenSummary: Sendable, Equatable {
         self.expiresAt = expiresAt
         self.revokedAt = revokedAt
         self.createdAt = createdAt
+        self.packages = packages
     }
 }
 
@@ -45,14 +56,16 @@ public struct NewTokenRecord: Sendable {
     public let tokenHash: String
     public let scopes: [TokenScope]
     public let expiresAt: Date?
+    public let packages: [TokenPackageCapability]
 
     public init(organizationID: UUID, name: String, tokenHash: String,
-                scopes: [TokenScope], expiresAt: Date?) {
+                scopes: [TokenScope], expiresAt: Date?, packages: [TokenPackageCapability] = []) {
         self.organizationID = organizationID
         self.name = name
         self.tokenHash = tokenHash
         self.scopes = scopes
         self.expiresAt = expiresAt
+        self.packages = packages
     }
 }
 
@@ -64,4 +77,5 @@ public enum TokenStoreError: Error, Sendable, Equatable {
     case notFound
     /// token_hash UNIQUE 위반(사실상 불가능한 해시 충돌) → 500(중복 확인 oracle 없이 일반 메시지).
     case hashCollision
+    case invalidCapabilities
 }

@@ -44,4 +44,17 @@ import Testing
         #expect(!TokenHasher.constantTimeEquals("abc123", "abc124"))
         #expect(!TokenHasher.constantTimeEquals("abc", "abcd"))
     }
+
+    @Test func serviceCredentialsHaveADistinctRedactedFormat() throws {
+        let hasher = try TokenHasher(pepper: "fixture-pepper")
+        let first = hasher.generateServiceCredential(), second = hasher.generateServiceCredential()
+        #expect(first.plaintext.hasPrefix(TokenHasher.serviceCredentialPrefix))
+        #expect(first.plaintext.utf8.count == 50)
+        #expect(hasher.generate().plaintext.utf8.count == 47)
+        #expect(first.plaintext != second.plaintext)
+        #expect(first.hash == hasher.hash(first.plaintext))
+        #expect(Checksum.isSHA256Hex(first.hash))
+        #expect(LogRedactor().redact(first.plaintext) == LogRedactor.replacement)
+        #expect(LogRedactor().redactAuditPayload(first.plaintext) == LogRedactor.replacement)
+    }
 }

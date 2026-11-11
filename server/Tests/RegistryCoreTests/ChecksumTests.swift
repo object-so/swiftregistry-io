@@ -14,6 +14,17 @@ struct ChecksumTests {
         #expect(!Checksum.isSHA256Hex(String(repeating: "g", count: 64)))    // 비-hex
     }
 
+    @Test("Unicode grapheme clusters are not ASCII hexadecimal bytes")
+    func rejectsUnicodeGraphemeClusters() {
+        for suffix in ["a\u{FE0F}", "a\u{0301}", "b\u{FE0E}"] {
+            let value = String(repeating: "a", count: 63) + suffix
+            #expect(value.count == 64)
+            #expect(value.utf8.count > 64)
+            #expect(!Checksum.isSHA256Hex(value))
+            #expect(Checksum.sha256HexToBase64(value) == nil)
+        }
+    }
+
     @Test("hex SHA-256를 원시 다이제스트의 base64로 변환한다(재해시 없음)")
     func convertsHexToBase64() {
         // 빈 문자열의 SHA-256 → 잘 알려진 base64.

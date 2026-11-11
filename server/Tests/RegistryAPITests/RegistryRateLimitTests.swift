@@ -57,6 +57,51 @@ final class RegistryRateLimitTests: XCTestCase {
         }
     }
 
+    private struct ServiceAuthenticator: PublishAuthenticator {
+        let organizationID: UUID, accountID: UUID, first: UUID, second: UUID
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
+            guard ["service-one-fixture", "service-two-fixture"].contains(bearer) else { throw AuthError.invalidToken }
+            return PublishIdentity(organizationID: organizationID, serviceAccountID: accountID,
+                                   serviceCredentialID: bearer == "service-one-fixture" ? first : second, scopes: [.packageRead])
+        }
+    }
+
+    private actor CapturedKeys {
+        var values: [String] = []
+        func consume(_ key: String) -> Int { values.append(key); return 0 }
+        func all() -> [String] { values }
+    }
+
+    func testServiceCredentialsHaveDistinctStableBucketsForBearerAndBasic() async throws {
+        let app = try await Application.make(.testing)
+        let first = UUID(), second = UUID(), keys = CapturedKeys()
+        let auth = ServiceAuthenticator(organizationID: UUID(), accountID: UUID(), first: first, second: second)
+        do {
+            app.publishAuthenticatorFactory = { _ in auth }
+            app.middleware.use(RegistryRateLimitMiddleware(settings: .init(anonymous: 10, authenticated: 20, windowSeconds: 60)) {
+                _, key, _, _ in await keys.consume(key)
+            })
+            app.get(":scope", "probe") { _ in HTTPStatus.ok }
+            for (token, basic) in [("service-one-fixture", false), ("service-one-fixture", true),
+                                   ("service-one-fixture", false), ("service-two-fixture", false)] {
+                var headers = HTTPHeaders()
+                if basic { headers.basicAuthorization = .init(username: "token", password: token) }
+                else { headers.bearerAuthorization = .init(token: token) }
+                try await app.test(.GET, "fixture/probe", headers: headers) { response async in XCTAssertEqual(response.status, .ok) }
+            }
+            let values = await keys.all()
+            let serviceKeys = values.filter { $0.contains(":service-credential:") }
+            XCTAssertEqual(serviceKeys, [
+                "swr:rate-limit:service-credential:" + first.uuidString,
+                "swr:rate-limit:service-credential:" + first.uuidString,
+                "swr:rate-limit:service-credential:" + first.uuidString,
+                "swr:rate-limit:service-credential:" + second.uuidString
+            ])
+            XCTAssertFalse(values.contains { $0.contains("service-one-fixture") || $0.contains("service-two-fixture") || $0.contains("local-token") })
+            try await app.asyncShutdown()
+        } catch { try? await app.asyncShutdown(); throw error }
+    }
+
     func testManagementBasicDoesNotAuthenticateOrPopulateRateLimitIdentity() async throws {
         try await withLimitedApp { app, auth in
             app.grouped(AuthGuard()).get("api", "tokens") { _ in HTTPStatus.ok }

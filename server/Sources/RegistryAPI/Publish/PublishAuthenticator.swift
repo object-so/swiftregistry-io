@@ -6,6 +6,8 @@ import RegistryCore
 /// 사용자/조직/권한 모델은 Phase 4가 이 신원 경계를 이어받는다.
 public struct PublishIdentity: Sendable, Equatable {
     public let tokenID: UUID?
+    public let serviceAccountID: UUID?
+    public let serviceCredentialID: UUID?
     public let userID: UUID?
     public let organizationID: UUID?
     /// 감사용 actor 라벨(예: 토큰 이름). **시크릿/평문 토큰을 담지 않는다.**
@@ -14,13 +16,25 @@ public struct PublishIdentity: Sendable, Equatable {
     public let scopes: [TokenScope]
 
     public init(tokenID: UUID? = nil, userID: UUID? = nil, organizationID: UUID? = nil,
+                serviceAccountID: UUID? = nil, serviceCredentialID: UUID? = nil,
                 actorLabel: String? = nil, organizationLabel: String? = nil, scopes: [TokenScope]) {
         self.tokenID = tokenID
+        self.serviceAccountID = serviceAccountID
+        self.serviceCredentialID = serviceCredentialID
         self.userID = userID
         self.organizationID = organizationID
         self.actorLabel = actorLabel
         self.organizationLabel = organizationLabel
         self.scopes = scopes
+    }
+
+    public var packagePrincipal: PackagePrincipal? {
+        guard let organizationID else { return nil }
+        if serviceAccountID != nil || serviceCredentialID != nil {
+            guard serviceAccountID != nil, let serviceCredentialID, tokenID == nil, userID == nil else { return nil }
+            return .serviceCredential(credentialID: serviceCredentialID, organizationID: organizationID)
+        }
+        return tokenID.map { .token(tokenID: $0, organizationID: organizationID) }
     }
 
     /// 주어진 scope를 **그대로** 보유하는가(평면 멤버십 — 계층·레거시 매핑 없음).

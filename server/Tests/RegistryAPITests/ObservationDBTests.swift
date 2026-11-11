@@ -158,7 +158,13 @@ final class ObservationDBTests: XCTestCase {
         try await withDB { app, f in
             _ = try await self.hook(app, f)
             let coordinates = PublishCoordinates(scope: try Scope("observe"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0"))
-            let input = PublishInput(coordinates: coordinates, identity: .init(organizationID: f.org, scopes: [.write]), checksum: String(repeating: "a", count: 64), byteSize: 123,
+            let token = try Token(organizationID: f.org, userID: f.owner, name: "publish",
+                                  tokenHash: XCTUnwrap(app.tokenHasher).generate().hash, scopes: [.write])
+            try await token.create(on: app.db)
+            try await TokenPackageAccess(organizationID: f.org, scopeID: f.package.$scope.id,
+                                         packageID: f.package.requireID(), tokenID: token.requireID(), permission: .publish).create(on: app.db)
+            let input = try PublishInput(coordinates: coordinates, identity: .init(tokenID: token.requireID(), userID: f.owner,
+                organizationID: f.org, scopes: [.write]), checksum: String(repeating: "a", count: 64), byteSize: 123,
                 storageKey: "observe/tool/1.0.0/source-archive-\(String(repeating: "a", count: 64)).zip",
                 manifests: ExtractedPackage(defaultManifest: .init(filename: "Package.swift", content: "// swift-tools-version: 6.0\nimport PackageDescription", swiftToolsVersion: nil, isDefault: true), versionedManifests: []))
             let store = FluentPublishStore(database: app.db)
