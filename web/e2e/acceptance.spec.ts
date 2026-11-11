@@ -32,19 +32,19 @@ test("수용 플로우: 가입→로그인→조직 생성→릴리스→설정 
     await expect(page.getByText("99.98%", { exact: true })).toHaveCount(0);
   });
 
-  await test.step("조직·scope 생성 — 성공 시 발행 명령 안내", async () => {
+  await test.step("조직·scope 생성 — 패키지 준비로 연결", async () => {
     await page.goto("/ko/dashboard/new");
     await page.getByRole("textbox", { name: "조직 이름" }).fill("Acme");
     // 'slug' 라벨은 체크박스 힌트("…슬러그와 같은…")에도 등장하므로 textbox 롤로 좁힌다.
     await page.getByRole("textbox", { name: "슬러그" }).fill("acme");
-    // scope 점유 체크박스는 기본 ON — 성공 화면에 발행 CLI 안내가 뜬다.
+    // 조직 생성만으로 게시하지 않고 선택 조직의 패키지 준비로 연결한다.
     const createdResponse = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/orgs");
     await page.getByRole("button", { name: "만들기" }).click();
     createdOrgID = (await (await createdResponse).json()).id;
     await expect(page.getByText("조직을 만들었습니다")).toBeVisible();
-    await expect(
-      page.getByText(/swift package-registry publish acme\./),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: `${dictionary.dash.packageManagement.prepare.title} →`, exact: true }))
+      .toHaveAttribute("href", `/ko/dashboard/packages/new?org=${createdOrgID}`);
+    await expect(page.getByText(/swift package-registry publish acme\./)).toHaveCount(0);
     await expect(page.getByRole("link", { name: "대시보드 →", exact: true })).toHaveAttribute("href", `/ko/dashboard?org=${createdOrgID}`);
   });
 
