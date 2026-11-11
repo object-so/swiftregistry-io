@@ -71,7 +71,7 @@ describe("TokenManager explicit package access", () => {
     api.GET.mockResolvedValue({ data: [], response: new Response(null, { status: 200 }) });
     render(<TokenManager locale="ko" orgId={orgID} initial={[]} labels={labels} />);
     expect(await screen.findByText(labels.noPackages)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /패키지 추가/ })).toHaveAttribute("href", "/ko/dashboard/new?org=" + orgID);
+    expect(screen.getByRole("link", { name: /패키지 추가/ })).toHaveAttribute("href", "/ko/dashboard/packages/new?org=" + orgID);
     fireEvent.change(screen.getByRole("textbox", { name: labels.nameLabel }), { target: { value: "No wildcard" } });
     expect(screen.getByRole("button", { name: labels.create })).toBeDisabled();
     expect(api.POST).not.toHaveBeenCalled();

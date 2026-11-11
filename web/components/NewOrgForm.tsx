@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CodeBlock } from "./CodeBlock";
+import { getDictionary } from "@/lib/i18n";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
@@ -40,7 +40,7 @@ export interface NewOrgLabels {
 const IDENT_RE = /^[a-z0-9](?:-?[a-z0-9])*$/;
 
 /// 조직 생성 폼(#222) — `POST /api/orgs`를 호출해 계약(CreateOrgRequest)대로 조직을 생성한다.
-/// 성공 시 점유한 scope로 발행하는 CLI 명령을 안내한다(패키지는 폼이 아니라 발행으로 생성되므로).
+/// 조직 생성 후 패키지 준비 화면으로 연결한다. 게시에는 별도 패키지 권한이 필요하다.
 export function NewOrgForm({
   locale,
   labels,
@@ -122,33 +122,14 @@ export function NewOrgForm({
   }
 
   if (created) {
-    const publishCode = `swift package-registry publish ${created.slug}.MyPackage 1.0.0`;
+    const prepare = getDictionary(locale).dash.packageManagement.prepare;
     return (
       <Card className="border-accent/40">
         <h2 className="text-md font-bold tracking-snug text-ink">
           {labels.successTitle}
         </h2>
-        {/* scope를 점유한 경우에만 그 이름으로 발행할 수 있으므로 발행 명령을 안내한다. */}
-        {created.claimed ? (
-          <>
-            <p className="mt-2 text-sm text-ink-2">{labels.successBody}</p>
-            <p className="mt-4 text-xs font-semibold text-ink-2">
-              {labels.publishHint}
-            </p>
-            <div className="mt-2">
-              <CodeBlock
-                code={publishCode}
-                language="bash"
-                copyLabel={labels.copy}
-                copiedLabel={labels.copied}
-                failedLabel={labels.failed}
-                regionLabel={labels.region}
-              />
-            </div>
-          </>
-        ) : (
-          <p className="mt-2 text-sm text-ink-2">{labels.noScopeBody}</p>
-        )}
+        <p className="mt-2 text-sm text-ink-2">{prepare.help}</p>
+        <Link href={`/${locale}/dashboard/packages/new?org=${encodeURIComponent(created.id)}`} className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent-ink underline">{prepare.title} →</Link>
         <p className="mt-4 text-sm">
           <a
             href={`/${locale}/${labels.backHref}${labels.backHref === "dashboard" ? `?org=${encodeURIComponent(created.id)}` : ""}`}

@@ -36,6 +36,7 @@ export function PackagesManager({ orgs, locale, t, target, initialOrg }: {
   const org = orgs.find(org => org.id === orgID);
   return <div className="mt-6 space-y-6">
     <label className="block text-sm text-ink-2">{t.organization}<Select locale={locale} label={t.organization} className={`${field} mt-2`} value={orgID} onValueChange={setOrgID} options={orgs.map(org => ({ value: org.id, label: org.name }))} /></label>
+    {org && !target && (org.role === "owner" || org.role === "admin") && <Link className="inline-flex min-h-11 items-center font-semibold text-accent-ink underline" href={`/${locale}/dashboard/packages/new?org=${encodeURIComponent(org.id)}`}>{t.prepare.title} →</Link>}
     {org ? <Workspace key={`${locale}/${orgID}/${org.role}/${target?.scope}/${target?.name}`} org={org} locale={locale} t={t} target={target} /> : <p>{t.empty}</p>}
   </div>;
 }

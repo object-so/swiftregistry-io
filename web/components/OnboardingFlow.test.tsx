@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { OnboardingFlow } from "./OnboardingFlow";
 import { getDictionary } from "@/lib/i18n";
@@ -134,6 +134,47 @@ describe("onboarding flow", () => {
     expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
     expect(mocks.post).toHaveBeenCalledTimes(1);
     expect(mocks.get).toHaveBeenCalledWith("/api/orgs");
+  });
+
+  it("prepares the first package before explicitly issuing a publish token", async () => {
+    const user = userEvent.setup({ delay: null });
+    let prepared: { id: string; scope: string; name: string; visibility: "public" } | null = null;
+    mocks.get.mockImplementation((path) => ok(path.endsWith("/scopes") ? [{ name: "fixture" }]
+      : path.endsWith("/packages") && prepared ? [prepared] : []));
+    mocks.post.mockImplementation((path, options) => {
+      expect(options.params.path.id).toBe(org.id);
+      if (path.endsWith("/packages")) {
+        expect(options.body).toEqual({ scope: "fixture", name: "network-kit", visibility: "public" });
+        prepared = { id: "00000000-0000-0000-0000-000000000101", ...options.body };
+        return Promise.resolve({ data: prepared, response: new Response(null, { status: 201 }) });
+      }
+      expect(path).toBe("/api/orgs/{id}/tokens");
+      expect(options.body).toEqual({ name: "prepared-token", scopes: ["package:read", "package:publish"],
+        packages: [{ packageID: prepared!.id, permission: "publish" }] });
+      return Promise.resolve({ data: { id: "token-fixture", name: "prepared-token", token: "synthetic-first-package-token",
+        scopes: options.body.scopes, packages: options.body.packages }, response: new Response(null, { status: 201 }) });
+    });
+    render(<OnboardingFlow locale="en" organizations={[org]} />);
+    await user.click(screen.getByRole("button", { name: /Fixture team/ }));
+    expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    await user.type(screen.getByRole("textbox", { name: t.tokens.nameLabel }), "prepared-token");
+    expect(screen.getByRole("button", { name: t.tokens.create })).toBeDisabled();
+    const form = await screen.findByRole("form", { name: "Create a package" });
+    expect(within(form).getByRole("textbox", { name: "Scope" })).toHaveValue("fixture");
+    await user.type(within(form).getByRole("textbox", { name: "Package name" }), "network-kit");
+    await user.click(within(form).getByRole("combobox", { name: "Visibility" }));
+    await user.click(screen.getByRole("option", { name: "Public" }));
+    await user.click(within(form).getByRole("button", { name: "Create package" }));
+    const choice = await screen.findByRole("checkbox", { name: "fixture.network-kit" });
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox", { name: t.tokens.nameLabel })).toHaveValue("prepared-token");
+    await user.click(choice);
+    await user.click(screen.getByRole("combobox", { name: `${t.tokens.packageAccess}: fixture.network-kit` }));
+    await user.click(screen.getByRole("option", { name: t.tokens.publish }));
+    await user.click(screen.getByRole("button", { name: t.tokens.create }));
+    expect(await screen.findByText("synthetic-first-package-token")).toBeVisible();
+    expect(mocks.post).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/swift package-registry publish fixture\.network-kit 1\.0\.0/)).toBeVisible();
   });
 
 });

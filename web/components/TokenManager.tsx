@@ -76,8 +76,8 @@ export interface TokenLabels {
 /// 토큰 관리(#222) — 목록·발급(원본 1회 표시+복사)·폐기를 `POST/GET/DELETE /api/orgs/:orgId/tokens`(#277)로
 /// 실연동한다. 원본 토큰은 발급 응답에만 담기고(CreatedToken 계약) 재조회 불가 — 로컬 state에도 별도
 /// 보관하지 않고 발급 직후 한 번만 보여준다.
-export function TokenManager({ locale, orgId, initial, initialPackages, labels, serviceAccountLabels }: {
-  locale: string; orgId: string; initial: TokenRow[]; initialPackages?: PackageChoice[]; labels: TokenLabels; serviceAccountLabels?: ServiceAccountLabels;
+export function TokenManager({ locale, orgId, initial, initialPackages, labels, serviceAccountLabels, preparePackageHref }: {
+  locale: string; orgId: string; initial: TokenRow[]; initialPackages?: PackageChoice[]; labels: TokenLabels; serviceAccountLabels?: ServiceAccountLabels; preparePackageHref?: string;
 }) {
   const [tokens, setTokens] = useState<TokenRow[]>(initial);
   const instanceID = useId();
@@ -270,7 +270,7 @@ export function TokenManager({ locale, orgId, initial, initialPackages, labels, 
               <Button type="button" variant="secondary" className="min-h-11" onClick={() => void loadPackages()}>{labels.retry}</Button>
             </div> : packages.length === 0 ? <div className="space-y-3">
               <p className="text-sm text-ink-2">{labels.noPackages}</p>
-              <Link href={`/${locale}/dashboard/new?org=${encodeURIComponent(orgId)}`} className="inline-flex min-h-11 items-center font-semibold text-accent-ink hover:underline">{labels.addPackage} →</Link>
+              <Link href={preparePackageHref ?? `/${locale}/dashboard/packages/new?org=${encodeURIComponent(orgId)}`} className="inline-flex min-h-11 items-center font-semibold text-accent-ink hover:underline">{labels.addPackage} →</Link>
             </div> : <ul className="max-h-96 divide-y divide-line overflow-y-auto rounded-lg border border-line">
               {packages.map(pkg => {
                 const packageName = `${pkg.scope}.${pkg.name}`;

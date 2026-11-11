@@ -264,7 +264,7 @@
       },
       {
         "title": "PUT /{scope}/{name}/{version}",
-        "body": "Publish a release by uploading a multipart/form-data body with a source-archive part. Requires a token. (SE-0391)"
+        "body": "Before the first publish, an organization owner or admin must create the package identity in the console. An owner then issues a token with explicit publish permission for that package. Creating an organization or claiming a scope alone does not permit publishing. Publish a release by uploading a multipart/form-data body with a source-archive part. Requires a token. (SE-0391)"
       }
     ],
     "note": "Responses follow the SE-0292 media types; errors are generally problem+json (RFC 7807). Authenticate direct API calls with an Authorization: Bearer token."
@@ -638,6 +638,22 @@
         "formTitle": "Grant or change permission",
         "listTitle": "Direct grants",
         "listHelp": "These are grants on this package, not a calculation of effective access from roles and team membership."
+      },
+      "prepare": {
+        "title": "Create a package",
+        "scope": "Scope",
+        "name": "Package name",
+        "visibility": "Visibility",
+        "submit": "Create package",
+        "help": "Reserve a package identity before selecting its token permissions. No release is uploaded by this form.",
+        "success": "Package created. No release has been uploaded.",
+        "error": "Could not create the package. Check the identity, permissions and plan limits.",
+        "uncertain": "The result could not be confirmed. Check existing packages before trying again.",
+        "check": "Check existing packages",
+        "accessLost": "Your access is no longer available. Sign in again or select an organization.",
+        "tokens": "Select token permissions",
+        "packages": "View packages",
+        "ownerHelp": "Ask an organization owner to issue a token for this package."
       }
     },
     "nav": {
