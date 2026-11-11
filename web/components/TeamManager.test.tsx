@@ -106,7 +106,7 @@ it("confirms deletion, supports Escape without writing and restores focus after 
   fireEvent.click(trigger);
   fireEvent.click(within(screen.getByRole("group", { name: t.delete })).getByRole("button", { name: t.delete }));
   await screen.findByText(t.empty);
-  expect(screen.getByRole("heading", { name: t.title })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("heading", { name: t.title })).toHaveFocus());
   expect(request).toHaveBeenCalledExactlyOnceWith("en", "/api/orgs/org-a/teams/team-a", "DELETE");
 });
 

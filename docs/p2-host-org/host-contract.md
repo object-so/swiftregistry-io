@@ -52,7 +52,7 @@ GET과 HEAD는 안전한 탐색이다. POST·PUT·PATCH·DELETE는 상태 변경
 
 locale 정규화는 공개·사용자·운영자의 HTML 페이지에만 적용한다. API·정적 asset·registry·artifact 경로에는 적용하지 않는다. HTML의 `/`와 locale 없는 경로는 ko 기본값으로 한 번 정규화한다. ko/en/ja를 유지하며 이미 locale이 있으면 바꾸지 않는다. `console`의 locale root는 해당 locale dashboard로 이동한다. 공개 별칭·locale·인증 가드를 포함한 지원 탐색은 최대 네 번의 redirect 이내여야 하며, console→public→console 같은 host 순환을 허용하지 않는다. 실패 시 세션이나 요청 본문을 다른 host로 재전송하지 않는다.
 
-현재 60개 page 패턴의 목표 host·소스 해시·안정 ID는 [routes.csv](routes.csv)에 있다. 별도 프로토콜·API·오류 경로는 이 표와 아래 검증 ID가 담당한다. route 파일 존재를 신규 host의 제공·인가 성공으로 세지 않는다.
+현재 61개 page 패턴의 목표 host·소스 해시·안정 ID는 [routes.csv](routes.csv)에 있다. 별도 프로토콜·API·오류 경로는 이 표와 아래 검증 ID가 담당한다. route 파일 존재를 신규 host의 제공·인가 성공으로 세지 않는다. #586에서 추가한 `dashboard/packages/new`는 조직 생성과 분리된 패키지 준비 화면이며 선택 조직의 owner/admin만 허용한다. 기존 60개 행의 해시는 최초 계약 기준이고 새 행은 추가 시점 기준이다.
 
 ## app 호환 경로와 인증 거래
 

@@ -11,6 +11,7 @@ import { Button } from "./Button";
 import { Card } from "./Card";
 import { CodeBlock } from "./CodeBlock";
 import { NewOrgForm } from "./NewOrgForm";
+import { PackageBootstrapForm } from "./PackageBootstrapForm";
 import { TokenManager } from "./TokenManager";
 import { useOrganizationDraft } from "./OrganizationDraft";
 
@@ -157,12 +158,15 @@ export function OnboardingFlow({ locale, organizations }: { locale: string; orga
         {selected && <p className="text-sm font-bold text-ink">{selected.name} ({selected.slug})</p>}
         {!workspace && selected && <Button disabled={pending} onClick={() => void load(selected)}>{o.check}</Button>}
         {workspace && <>
-          <TokenManager key={workspace.organization.id} locale={locale} orgId={workspace.organization.id} initial={workspace.tokens} initialPackages={workspace.packages} labels={{
+          {workspace.packages.length === 0 && <section id="prepare-package" className="scroll-mt-24">
+            <PackageBootstrapForm key={workspace.organization.id} locale={locale} orgId={workspace.organization.id} initialScope={workspace.scopes[0]?.name ?? workspace.organization.slug} owner onCreated={() => void refreshPackages()} />
+          </section>}
+          <TokenManager preparePackageHref="#prepare-package" key={workspace.organization.id} locale={locale} orgId={workspace.organization.id} initial={workspace.tokens} initialPackages={workspace.packages} labels={{
             ...t.tokens, copy: t.codeBlock.copy, copied: t.codeBlock.copied, failed: t.codeBlock.failed, region: t.codeBlock.region,
           }} />
-          {workspace.scopes.length ? workspace.scopes.map((claimed) => <section key={claimed.name}>
-            <h2 className="mb-3 text-sm font-bold text-ink">{claimed.name}</h2>
-            <CodeBlock code={`swift package-registry login "<REGISTRY_URL>" --token "$TOKEN"\nswift package-registry publish ${claimed.name}.MyPackage 1.0.0 --url "<REGISTRY_URL>"`} language="bash" {...codeLabels} />
+          {workspace.packages.length ? workspace.packages.map((pkg) => <section key={pkg.id}>
+            <h2 className="mb-3 text-sm font-bold text-ink">{pkg.scope}.{pkg.name}</h2>
+            <CodeBlock code={`swift package-registry login "<REGISTRY_URL>" --token "$TOKEN"\nswift package-registry publish ${pkg.scope}.${pkg.name} 1.0.0 --url "<REGISTRY_URL>"`} language="bash" {...codeLabels} />
           </section>) : <p className="text-sm text-ink-2">{c.noScopeBody}</p>}
           <section>
             <h2 className="text-sm font-bold text-ink">{o.registered}</h2>

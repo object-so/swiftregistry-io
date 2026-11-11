@@ -174,10 +174,10 @@ curl -fsS localhost:8080/api/auth/me -b "$WORK/cookies.txt"
 Bearer 인증 요청에는 이 CSRF 쿠키·헤더가 필요하지 않습니다.
 
 ```bash
-# API 토큰 발급 — 발급 토큰은 org:admin(토큰 관리) + 발급 대상 package 스코프를 모두 가져야 한다
-# (레거시 `admin` 토큰이 둘 다 포함). 평문은 1회만 → 발행에 사용.
-curl -sX POST localhost:8080/api/tokens -H "authorization: Bearer $SWR_ADMIN_TOKEN" \
-  -H 'content-type: application/json' -d '{"name":"ci","scopes":["package:publish"]}'
+# 첫 게시: 콘솔에서 owner/admin이 패키지 식별자를 먼저 만든다.
+# owner가 해당 패키지의 publish 권한을 선택해 토큰을 발급한다.
+# 평문 토큰은 발급 응답에서 한 번만 확인할 수 있다.
+# CLI 게시에는 package:publish 스코프와 해당 packageID의 publish 상한이 모두 필요하다.
 ```
 
 > 운영에서는 `TOKEN_HASH_PEPPER`를 반드시 설정해야 합니다(토큰·세션 해시 pepper — 없으면 부팅이 fail-closed).

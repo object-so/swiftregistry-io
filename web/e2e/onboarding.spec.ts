@@ -10,15 +10,20 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.addInitScript((value) => localStorage.setItem("theme", value), theme);
       await page.context().addCookies([{ name: "swr_session", value: "e2e-fake-session", domain: "127.0.0.1", path: "/" }]);
       let createdTokens = 0;
-      let packagesRead = 0;
+      let createdPackages = 0;
       const packageID = "00000000-0000-0000-0000-000000000101";
       const packages = [{ packageID, permission: "publish" }];
       await page.route(/\/api\/orgs\/[^/]+\/(scopes|tokens|packages)$/, async (route) => {
         const request = route.request();
         if (request.url().endsWith("/scopes")) return route.fulfill({ json: [{ name: "onboarding-fixture" }] });
         if (request.url().endsWith("/packages")) {
-          packagesRead++;
-          return route.fulfill({ json: packagesRead > 1 ? [{ id: packageID, scope: "onboarding-fixture", name: "MyPackage", visibility: "private" }] : [] });
+          if (request.method() === "POST") {
+            expect(request.postDataJSON()).toEqual({ scope: "onboarding-fixture", name: "MyPackage", visibility: "public" });
+            expect(request.headers()["x-csrf-token"]).toBeTruthy();
+            createdPackages++;
+            return route.fulfill({ status: 201, json: { id: packageID, scope: "onboarding-fixture", name: "MyPackage", visibility: "public" } });
+          }
+          return route.fulfill({ json: createdPackages ? [{ id: packageID, scope: "onboarding-fixture", name: "MyPackage", visibility: "public" }] : [] });
         }
         if (request.method() === "POST") {
           expect(request.postDataJSON()).toEqual({ name: "fixture-token", scopes: ["package:read", "package:publish"], packages });
@@ -50,7 +55,14 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.screenshot({ path: testInfo.outputPath("publish.png"), fullPage: true });
       await page.getByRole("textbox", { name: t.tokens.nameLabel }).fill("fixture-token");
       await expect(page.getByRole("button", { name: t.tokens.create, exact: true })).toBeDisabled();
-      await page.getByRole("button", { name: o.check, exact: true }).click();
+      const prepare = t.dash.packageManagement.prepare;
+      const form = page.getByRole("form", { name: prepare.title });
+      await expect(form.getByLabel(prepare.scope, { exact: true })).toHaveValue("onboarding-fixture");
+      await form.getByLabel(prepare.name, { exact: true }).fill("MyPackage");
+      await form.getByRole("combobox", { name: prepare.visibility }).click();
+      await page.getByRole("option", { name: t.dash.packageManagement.public, exact: true }).click();
+      await form.getByRole("button", { name: prepare.submit, exact: true }).click();
+      expect(createdTokens).toBe(0);
       await page.getByRole("checkbox", { name: "onboarding-fixture.MyPackage", exact: true }).check();
       await expect(page.getByRole("textbox", { name: t.tokens.nameLabel })).toHaveValue("fixture-token");
       await page.getByRole("combobox", { name: `${t.tokens.packageAccess}: onboarding-fixture.MyPackage` }).click();
@@ -58,6 +70,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.getByRole("button", { name: t.tokens.create, exact: true }).click();
       await expect(page.getByText("synthetic-onboarding-token-not-a-credential", { exact: true })).toBeVisible();
       expect(createdTokens).toBe(1);
+      expect(createdPackages).toBe(1);
       await page.getByRole("button", { name: o.check, exact: true }).click();
       await expect(page.locator("section").filter({ has: page.getByRole("heading", { name: o.registered, exact: true }) }).getByRole("listitem")).toHaveText("onboarding-fixture.MyPackage");
       expect(new URL(page.url()).search).toBe("");

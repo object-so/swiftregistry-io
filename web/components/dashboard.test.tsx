@@ -102,14 +102,15 @@ describe("NewOrgForm", () => {
   });
 
   describe("POST /api/orgs 연동", () => {
-    it("성공 시 성공 화면과 발행 명령을 보인다", async () => {
+    it("성공 시 패키지 준비 화면으로 연결하며 게시 완료로 표시하지 않는다", async () => {
       postOrgs.mockResolvedValue({
         data: { id: "1", name: "Acme", slug: "acme" },
         response: new Response(null, { status: 201 }),
       });
       fill("Acme", "acme");
       await waitFor(() => expect(screen.getByText("생성됨")).toBeInTheDocument());
-      expect(screen.getByText(/package-registry publish acme\./)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /패키지 만들기/ })).toHaveAttribute("href", "/ko/dashboard/packages/new?org=1");
+      expect(screen.queryByText(/package-registry publish/)).not.toBeInTheDocument();
     });
 
     it("409 충돌이면 구체적 오류를 보인다", async () => {
