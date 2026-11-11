@@ -85,6 +85,30 @@ async function main() {
     await page.getByText(t.onboarding.noPackages, { exact: true }).waitFor();
     phase = "explicit minimum permission token";
     await page.getByRole("textbox", { name: t.tokens.nameLabel }).fill("fixture-token");
+    requireTrue(await page.getByRole("button", { name: t.tokens.create, exact: true }).isDisabled());
+    phase = "real package preparation";
+    const prepare = t.dash.packageManagement.prepare;
+    const form = page.getByRole("form", { name: prepare.title });
+    requireTrue(await form.getByLabel(prepare.scope, { exact: true }).inputValue() === scope);
+    await form.getByLabel(prepare.name, { exact: true }).fill("mypackage");
+    await form.getByRole("combobox", { name: prepare.visibility }).click();
+    await page.getByRole("option", { name: t.dash.packageManagement.public, exact: true }).click();
+    const [prepared] = await Promise.all([
+      page.waitForResponse(response => /\/api\/orgs\/[^/]+\/packages$/.test(response.url()) && response.request().method() === "POST"),
+      form.getByRole("button", { name: prepare.submit, exact: true }).click(),
+    ]);
+    requireTrue(prepared.status() === 201 && Boolean(prepared.request().headers()["x-csrf-token"]));
+    const pkg = await prepared.json();
+    requireTrue(pkg.scope === scope && pkg.name === "mypackage" && pkg.visibility === "public" && typeof pkg.id === "string");
+    const packageChoice = page.getByRole("checkbox", { name: `${scope}.mypackage`, exact: true });
+    await packageChoice.waitFor();
+    requireTrue(!(await packageChoice.isChecked()));
+    requireTrue(await page.getByRole("textbox", { name: t.tokens.nameLabel }).inputValue() === "fixture-token");
+    requireTrue(await page.getByRole("button", { name: t.tokens.create, exact: true }).isDisabled());
+    await packageChoice.check();
+    await page.getByRole("combobox", { name: `${t.tokens.packageAccess}: ${scope}.mypackage` }).click();
+    await page.getByRole("option", { name: t.tokens.publish, exact: true }).click();
+    phase = "explicit minimum permission token";
     const [created] = await Promise.all([
       page.waitForResponse((response) => /\/api\/orgs\/[^/]+\/tokens$/.test(response.url()) && response.request().method() === "POST"),
       page.getByRole("button", { name: t.tokens.create, exact: true }).click(),
@@ -94,6 +118,8 @@ async function main() {
     requireTrue(typeof data.token === "string" && /^swr_[A-Za-z0-9_-]{43}$/.test(data.token));
     requireTrue(Array.isArray(data.scopes) && data.scopes.length === 2
       && data.scopes.includes("package:read") && data.scopes.includes("package:publish"));
+    requireTrue(Array.isArray(data.packages) && data.packages.length === 1
+      && data.packages[0].packageID === pkg.id && data.packages[0].permission === "publish");
     phase = "real S3 publish and SwiftPM consumer";
     const published = await fetch(`${fixture}/publish`, { method: "POST", redirect: "error",
       headers: { "Content-Type": "application/json", "X-Onboarding-Fixture": runID },
@@ -102,7 +128,8 @@ async function main() {
     phase = "real package refresh without retained secret";
     await page.reload();
     await page.getByRole("button", { name: `Onboarding fixture (${scope})`, exact: true }).click();
-    await page.getByText(`${scope}.mypackage`, { exact: true }).waitFor();
+    const registered = page.locator("section").filter({ has: page.getByRole("heading", { name: t.onboarding.registered, exact: true }) });
+    await registered.getByText(`${scope}.mypackage`, { exact: true }).waitFor();
     requireTrue(await page.evaluate((secret) => !location.search && !location.hash && ![
       document.body.textContent, document.cookie, ...Object.values(localStorage), ...Object.values(sessionStorage),
     ].some((value) => value?.includes(secret)), data.token));
@@ -119,6 +146,6 @@ async function main() {
       } finally { await api.dispose(); }
     }
   }
-  console.log("PASS real browser organization/token → S3 publish → fresh SwiftPM resolve/run → real package list; external requests0");
+  console.log("PASS real browser organization/package/token → S3 publish → fresh SwiftPM resolve/run → real package list; external requests0");
 }
 main().catch(() => { console.error(`Live onboarding failed during fixed phase: ${phase}`); process.exitCode = 1; });

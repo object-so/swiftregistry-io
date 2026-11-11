@@ -4,7 +4,8 @@ These opt-in scripts use the real server product target (debug build, testing
 environment), production Next
 standalone output, PostgreSQL, MinIO, and a private TLS reverse proxy. There is no
 mock API response or injected authentication service. The browser creates an
-organization and an explicit `package:read`/`package:publish` token; SwiftPM uses
+organization, prepares a public package identity, and explicitly selects its
+`publish` capability for a `package:read`/`package:publish` token; SwiftPM uses
 that token to publish, resolve, and build/run a fresh registry consumer. The
 browser then reloads and verifies the real package list without retaining the
 token in the address, DOM, cookies, or browser storage.
@@ -43,6 +44,9 @@ server snapshot with frozen dependencies before running the fixture.
    `ONBOARDING_LIVE_MODE=desktop-dark|mobile-light` (default `desktop-dark`).
    The viewports are 1280×900 and 390×844 respectively. Use a fresh database/run
    ID and private output directory for each of the six combinations.
+
+The browser checks that preparation preserves the typed token name, never selects
+a package automatically, and requires an explicit publish permission before issuance.
 
 The browser arranges a synthetic account through the actual signup API, then
 uses the real login and onboarding UI. No real account or mail service is used.
