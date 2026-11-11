@@ -3,7 +3,7 @@
 이 문서는 클린 체크아웃에서 Swift Registry를 로컬로 띄우고, 패키지를 발행(publish)한 뒤
 소비 패키지에서 해소(resolve)하는 전 과정을 실제로 재현한 로그를 바탕으로 작성했습니다
 (2026-07-16 실증, macOS·Swift 6.3.3. metadata·검색·availability는 2026-11-05 macOS·Swift 6.4.2로 재실증). 트러블슈팅 섹션에는 이 과정에서 실제로 부딪힌 마찰과
-그 근본 원인을 그대로 남겼습니다.
+그 근본 원인을 그대로 남겼습니다. #586의 패키지 사전 준비·명시적 토큰 권한은 현행 API 계약에 맞춰 개정했으며, 이 문서 전체의 신규 왕복 실행 증거와 과거 실증은 구분합니다.
 
 **필요 도구**: `docker`, `curl`, `jq`(§2 CSRF 토큰·조직 ID 추출과 §5-1 dry-run 인증 토글에 사용 — macOS는 기본 미설치,
 `brew install jq`), Swift 6.3.3+.
@@ -88,24 +88,35 @@ ORG_ID="$(curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" -X POST http:/
 `claimScope: true`를 지정하면 조직 slug와 동일한 패키지 scope(`demo-org`)를 이 조직이
 소유하게 됩니다 — 이 scope 아래로만 발행할 수 있습니다.
 
-## 3. 최초 API 토큰 발급 (세션 기반)
+## 3. 패키지 준비와 최초 API 토큰 발급 (세션 기반)
 
-세션 인증만으로 owner가 최초 Bearer 토큰을 발급받습니다(`POST /api/orgs/:id/tokens` — #277):
+게시 전에 owner/admin이 패키지 식별자를 준비하고, owner가 해당 패키지의 게시 권한을
+명시해 토큰을 발급합니다. Free 요금제 예제이므로 준비할 때 `public`을 직접 선택합니다.
+조직 생성이나 scope 점유만으로는 새 패키지를 게시할 수 없습니다.
 
 ```bash
-# §2에서 저장한 ORG_ID와 로그인 후 갱신한 CSRF_TOKEN을 사용합니다.
-curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens" \
+# §2의 ORG_ID와 로그인 후 갱신한 CSRF_TOKEN을 사용합니다.
+PACKAGE_ID="$(curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" \
+  -X POST "http://localhost:8080/api/orgs/${ORG_ID}/packages" \
   -H "x-csrf-token: $CSRF_TOKEN" -H "Content-Type: application/json" \
-  -d '{"name":"quickstart-publish"}'
-# {"token":"swr_...","scopes":["package:read","package:publish","package:admin","org:read","org:admin"],...}
+  -d '{"scope":"demo-org","name":"demo-package","visibility":"public"}' | jq -er '.id')"
+# 패키지 식별자만 준비됐으며 릴리스는 아직 없습니다.
+
+curl -fsS -b "$WORK/cookies.txt" -c "$WORK/cookies.txt" \
+  -X POST "http://localhost:8080/api/orgs/${ORG_ID}/tokens" \
+  -H "x-csrf-token: $CSRF_TOKEN" -H "Content-Type: application/json" \
+  -d "$(jq -nc --arg packageID "$PACKAGE_ID" \
+    '{name:"quickstart-publish",scopes:["package:read","package:publish"],packages:[{packageID:$packageID,permission:"publish"}]}')"
+# {"token":"swr_...","scopes":["package:read","package:publish"],"packages":[...],...}
 ```
 
-`scopes`를 생략하면 owner 역할이 허용하는 canonical 전체가 기본 발급됩니다(`org:admin` 포함 —
-이 토큰만으로 이후 팀원 초대·추가 토큰 발급까지 이어갈 수 있어야 하기 때문입니다). **`token`
-필드는 이 응답에서만 평문으로 노출되고 이후 다시 조회할 수 없습니다.**
+이 토큰은 선택한 패키지에만 접근하며 이후 만든 패키지의 권한은 자동으로 추가되지 않습니다.
+`org:admin`·`package:admin`은 발급하지 않습니다. **`token` 필드는 이 응답에서만 평문으로
+노출되고 이후 다시 조회할 수 없습니다.** 응답 유실·409가 발생하면 기존 패키지를 조회해
+식별자와 공개 범위를 확인하고, 기존 객체를 다시 만들거나 공개 범위를 바꾸지 마세요.
 
-응답의 `token` 값을 아래 명령으로 셸에 저장하세요. 이 토큰은 `org:admin`을 포함한 강력한
-자격증명이라, 커맨드라인에 직접 타이핑하면 대부분의 인터랙티브 셸 히스토리(`~/.bash_history`
+응답의 `token` 값을 아래 명령으로 셸에 저장하세요. 이 토큰은 패키지 게시에 쓰는
+자격 증명이므로, 커맨드라인에 직접 타이핑하면 대부분의 인터랙티브 셸 히스토리(`~/.bash_history`
 등)에 그대로 남습니다 — `read -rs`(에코 없음, 히스토리 미기록)로 붙여넣으세요:
 
 ```bash
@@ -206,15 +217,15 @@ cp "$WORK/registries.json.bak" "$REGISTRIES_JSON"
 curl -s -i -X PUT "http://localhost:8080/demo-org/demo-package/1.0.0" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Accept: application/vnd.swift.registry.v1+json" \
-  -H "X-Swift-Registry-Visibility: public" \
   -F "source-archive=@${WORK}/publish-out/demo-org.demo-package-1.0.0.zip;type=application/zip" \
   -F "metadata=@${WORK}/demo-package/package-metadata.json;type=application/json"
 # HTTP/1.1 201 Created
 # location: http://localhost:8080/demo-org/demo-package/1.0.0
 ```
 
-새 조직은 Free 요금제라 비공개 패키지를 발행할 수 없습니다(`403 요금제 한도`). 그래서 이 문서는
-`X-Swift-Registry-Visibility: public`으로 공개 발행합니다. 헤더를 빼면 비공개로 발행을 시도합니다.
+새 조직은 Free 요금제라 비공개 패키지를 준비할 수 없습니다(`403 요금제 한도`). §3에서
+패키지를 명시적으로 public으로 준비했습니다. 게시는 기존 패키지의 공개 범위를 유지하며
+발행 헤더로 기존 패키지를 자동 공개 전환하지 않습니다.
 
 `Authorization: Basic base64(<아무 이름>:<토큰>)`도 발행에 쓸 수 있습니다(비밀번호 칸에는 토큰만,
 계정 비밀번호는 거부). `Prefer: respond-async`를 붙이면 `202 Accepted`와 상태 URL(`Location`)을 받고,
