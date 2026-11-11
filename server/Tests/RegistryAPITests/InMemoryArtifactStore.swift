@@ -6,6 +6,7 @@ import NIOCore
 actor InMemoryArtifactStore: ArtifactStore {
     private(set) var objects: [String: [UInt8]]
     private(set) var putCount = 0
+    private(set) var openCount = 0
     private let failPut: Bool
 
     init(objects: [String: [UInt8]] = [:], failPut: Bool = false) {
@@ -20,6 +21,7 @@ actor InMemoryArtifactStore: ArtifactStore {
     }
 
     func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
+        openCount += 1
         guard let full = objects[storageKey] else { throw ArtifactStoreError.objectNotFound }
         let slice: [UInt8]
         if let range {

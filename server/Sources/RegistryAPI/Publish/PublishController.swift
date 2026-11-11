@@ -151,7 +151,7 @@ struct PublishController: RouteCollection {
                 byteSize: archiveBytes.count,
                 storageKey: storageKey,
                 manifests: manifests,
-                // 신규 패키지의 공개 범위(기존 패키지 재발행 시 영속 계층이 무시). 미지정/미지의 값 → private(fail-safe).
+                // 레거시 요청/큐 호환 필드. 실제 공개 범위는 선행 생성한 패키지의 저장값을 따른다.
                 visibility: visibility,
                 signature: signature, metadata: metadata
             ), storingArchive: {

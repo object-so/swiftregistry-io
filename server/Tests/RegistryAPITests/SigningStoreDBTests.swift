@@ -217,6 +217,11 @@ final class SigningStoreDBTests: XCTestCase {
             let scope = PackageScope(organizationID: org, scope: try Scope("signing")); try await scope.create(on: app.db)
             let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("lib"), visibility: .private)
             try await package.create(on: app.db)
+            let membership = try await Membership.query(on: app.db).filter(\.$organization.$id == org)
+                .filter(\.$user.$id == member).first()
+            let membershipID = try XCTUnwrap(membership).requireID()
+            try await PackageGrant(organizationID: org, scopeID: scope.requireID(), packageID: package.requireID(),
+                                   subject: .member(membershipID), permission: .read).create(on: app.db)
             let release = Release(packageID: try package.requireID(), version: try SemanticVersion("1.0.0")); try await release.create(on: app.db)
             let store = FluentSigningStore(database: app.db)
             let result = try await store.releaseSignature(org: org, caller: member, scope: "signing", name: "lib", version: "1.0.0")

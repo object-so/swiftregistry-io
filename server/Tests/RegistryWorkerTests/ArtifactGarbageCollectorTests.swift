@@ -454,7 +454,7 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
             throw XCTSkip("S3 integration tests are not enabled")
         }
         for publisherFirst in [true, false] {
-            try await ArtifactStorageClaimDBTests.withDB { app, _ in
+            try await ArtifactStorageClaimDBTests.withDB { app, package in
                 let settings = try XCTUnwrap(S3Settings.build())
                 let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["S3_ENDPOINT"])
                 let access = try XCTUnwrap(ProcessInfo.processInfo.environment["S3_ACCESS_KEY_ID"])
@@ -478,8 +478,14 @@ final class ArtifactGarbageCollectorTests: XCTestCase {
                     let writer = S3ArtifactStore(s3: settings.s3, bucket: bucket, logger: Logger(label: "test.gc.race"))
                     let organizationValue = try await Organization.query(on: app.db).first()
                     let organization = try XCTUnwrap(organizationValue)
+                    let org = try organization.requireID()
+                    let token = try Token(organizationID: org, name: "gc-race",
+                                          tokenHash: TokenHasher(pepper: "gc-race-fixture").generate().hash, scopes: [.write])
+                    try await token.create(on: app.db)
+                    try await TokenPackageAccess(organizationID: org, scopeID: package.$scope.id, packageID: package.requireID(),
+                                                 tokenID: token.requireID(), permission: .publish).create(on: app.db)
                     let input = PublishInput(coordinates: coordinates,
-                        identity: PublishIdentity(organizationID: try organization.requireID(), actorLabel: "gc-race", scopes: [.write]),
+                        identity: PublishIdentity(tokenID: try token.requireID(), organizationID: org, actorLabel: "gc-race", scopes: [.write]),
                         checksum: checksum, byteSize: bytes.count, storageKey: key,
                         manifests: ExtractedPackage(defaultManifest: ExtractedManifest(filename: "Package.swift",
                             content: "// swift-tools-version:5.9\nimport PackageDescription\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []))

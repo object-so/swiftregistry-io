@@ -147,7 +147,8 @@ public struct FluentPackageQuery: PackageQuery {
             .filter(\.$id == mapping.$package.id)
             .with(\.$scope)
             .first(),
-              authorization.isAllowed(package.visibility, package.scope.$organization.id) else {
+              try await authorization.allows(visibility: package.visibility, ownerOrgID: package.scope.$organization.id,
+                                             packageID: package.requireID(), on: database) else {
             // 미인가 private은 매핑 부재와 동일한 404(.identifierNotFound) — 존재/소유 노출 방지.
             throw RegistryReadError.identifierNotFound
         }
@@ -165,7 +166,8 @@ public struct FluentPackageQuery: PackageQuery {
             .filter(\.$scope.$id == scopeRow.requireID())
             .filter(\.$name == name.value)
             .first(),
-              authorization.isAllowed(package.visibility, scopeRow.$organization.id) else {
+              try await authorization.allows(visibility: package.visibility, ownerOrgID: scopeRow.$organization.id,
+                                             packageID: package.requireID(), on: database) else {
             // 미인가 private은 부재와 동일한 404(.packageNotFound) — 존재 노출 방지(anti-enumeration).
             throw RegistryReadError.packageNotFound
         }

@@ -13,6 +13,7 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
     public var debugDescription: String { description }
     /// 토큰 평문 접두사(식별·실수 노출 시 스캐너가 잡기 쉽도록). 예: `swr_AbC...`.
     public static let plaintextPrefix = "swr_"
+    public static let serviceCredentialPrefix = "swr_sa_"
 
     private let pepper: String
 
@@ -27,6 +28,12 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
         // swift-crypto의 SymmetricKey는 시스템 CSPRNG로 256비트(32바이트) 무작위를 만든다.
         let randomBytes = SymmetricKey(size: .bits256).withUnsafeBytes { Array($0) }
         let plaintext = Self.plaintextPrefix + Self.base64URL(randomBytes)
+        return (plaintext, hash(plaintext))
+    }
+
+    public func generateServiceCredential() -> (plaintext: String, hash: String) {
+        let randomBytes = SymmetricKey(size: .bits256).withUnsafeBytes { Array($0) }
+        let plaintext = Self.serviceCredentialPrefix + Self.base64URL(randomBytes)
         return (plaintext, hash(plaintext))
     }
 

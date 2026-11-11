@@ -24,10 +24,9 @@ struct SearchController: RouteCollection {
         let page: PackageSearchPage
         do {
             if let query {
-                let authorizedOrgIDs: Set<UUID> = req.readIdentity?.authorizedOrgIDs ?? []
                 let searcher: FluentPackageSearch = FluentPackageSearch(database: req.db)
                 page = try await searcher.search(query,
-                    authorizedOrgIDs: authorizedOrgIDs, limit: limit, offset: offset)
+                    principal: req.readIdentity?.principal, limit: limit, offset: offset)
             } else { page = PackageSearchPage(results: [], total: 0) }
         } catch {
             throw RegistryAbort(.serviceUnavailable(detail: "search temporarily unavailable", instance: req.url.path))

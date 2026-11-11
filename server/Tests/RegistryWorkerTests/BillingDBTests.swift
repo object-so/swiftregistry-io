@@ -8,7 +8,13 @@ import XCTVapor
 final class BillingDBTests: XCTestCase {
     // 기존 withDB가 RUN_DB_INTEGRATION_TESTS와 일회용 스키마를 관리한다.
     private func withDB(_ body: (Application, RegistryCore.Package) async throws -> Void) async throws {
-        try await ArtifactStorageClaimDBTests.withDB(body)
+        try await ArtifactStorageClaimDBTests.withDB { app, package in
+            let scope = try await package.$scope.get(on: app.db)
+            let owner = User(email: "billing-owner@fixture.invalid", name: "Billing owner")
+            try await owner.create(on: app.db)
+            try await Membership(userID: owner.requireID(), organizationID: scope.$organization.id, role: .owner).create(on: app.db)
+            try await body(app, package)
+        }
     }
 
     private func artifact(_ app: Application, package: RegistryCore.Package, bytes: Int = 123) async throws -> Artifact {
@@ -119,10 +125,22 @@ final class BillingDBTests: XCTestCase {
         }
     }
 
-    private func input(org: UUID, name: String, visibility: PackageVisibility = .private) throws -> PublishInput {
+    private func input(_ app: Application, org: UUID, name: String, visibility: PackageVisibility = .private) async throws -> PublishInput {
         let coordinates = PublishCoordinates(scope: try Scope("acme"), name: try PackageName(name), version: try SemanticVersion("1.0.0"))
         let checksum = String(repeating: "b", count: 64)
-        return PublishInput(coordinates: coordinates, identity: PublishIdentity(organizationID: org, actorLabel: "billing-test", scopes: [.write]),
+        let row = try await Membership.query(on: app.db).filter(\.$organization.$id == org).filter(\.$role == .owner).first()
+        let owner = try XCTUnwrap(row).$user.id
+        let package = try await FluentOrgStore(database: app.db).bootstrapPackage(org: org, caller: owner,
+            scope: "acme", name: name, visibility: visibility)
+        let token = try Token(organizationID: org, userID: owner, name: "billing-test",
+                              tokenHash: TokenHasher(pepper: "billing-fixture").generate().hash, scopes: [.write])
+        try await token.create(on: app.db)
+        let scopeRow = try await PackageScope.query(on: app.db).filter(\.$name == "acme").first()
+        let scope = try XCTUnwrap(scopeRow)
+        try await TokenPackageAccess(organizationID: org, scopeID: scope.requireID(), packageID: package.id,
+                                     tokenID: token.requireID(), permission: .publish).create(on: app.db)
+        return try PublishInput(coordinates: coordinates, identity: PublishIdentity(tokenID: token.requireID(), userID: owner,
+            organizationID: org, actorLabel: "billing-test", scopes: [.write]),
             checksum: checksum, byteSize: 1, storageKey: PublishController.storageKey(coordinates, checksum: checksum),
             manifests: ExtractedPackage(defaultManifest: ExtractedManifest(filename: "Package.swift",
                 content: "// swift-tools-version:5.9\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []), visibility: visibility)
@@ -134,7 +152,7 @@ final class BillingDBTests: XCTestCase {
             try await OrganizationSubscription.query(on: app.db).delete()
             let store = FluentPublishStore(database: app.db)
             do {
-                try await store.publish(self.input(org: scope.$organization.id, name: "free-private"), storingArchive: {})
+                try await store.publish(try await self.input(app, org: scope.$organization.id, name: "free-private"), storingArchive: {})
                 XCTFail("Free private 게시가 허용됨")
             } catch {
                 XCTAssertEqual(error as? PublishStoreError, .planLimitExceeded)
@@ -153,10 +171,10 @@ final class BillingDBTests: XCTestCase {
             let scope = try await package.$scope.get(on: app.db)
             let store = FluentPublishStore(database: app.db)
             for index in 2...10 {
-                try await store.publish(self.input(org: scope.$organization.id, name: "private-\(index)"), storingArchive: {})
+                try await store.publish(try await self.input(app, org: scope.$organization.id, name: "private-\(index)"), storingArchive: {})
             }
             do {
-                try await store.publish(self.input(org: scope.$organization.id, name: "private-11"), storingArchive: {})
+                try await store.publish(try await self.input(app, org: scope.$organization.id, name: "private-11"), storingArchive: {})
                 XCTFail("11번째 private 게시가 허용됨")
             } catch { XCTAssertEqual(error as? PublishStoreError, .planLimitExceeded) }
             let count = try await RegistryCore.Package.query(on: app.db).count()
@@ -171,7 +189,7 @@ final class BillingDBTests: XCTestCase {
                 let scope = try await package.$scope.get(on: app.db)
                 do {
                     try await FluentPublishStore(database: app.db).publish(
-                        self.input(org: scope.$organization.id, name: "over-storage", visibility: .public), storingArchive: {})
+                        try await self.input(app, org: scope.$organization.id, name: "over-storage", visibility: .public), storingArchive: {})
                     XCTFail("저장 한도 이상 게시가 허용됨")
                 } catch { XCTAssertEqual(error as? PublishStoreError, .planLimitExceeded) }
                 let count = try await Artifact.query(on: app.db).count()

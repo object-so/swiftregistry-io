@@ -18,8 +18,8 @@ public protocol OrgManaging: Sendable {
     func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool)
     /// 조직이 소유한 scope 목록 — caller가 **멤버일 때만**(아니면 notFound). `GET …/scopes` 백엔드.
     func listScopes(org: UUID, caller: UUID) async throws -> [ScopeSummary]
-    /// 조직이 소유한 모든 scope에 속한 패키지 목록(비공개 포함) — caller가 **멤버일 때만**(아니면 notFound).
-    /// SwiftPM 표준 read API(``PackageController``)와 달리 인증된 소유자 전용이라 visibility 무관 전부 노출한다.
+    /// 조직 멤버의 패키지 목록. 공개 패키지는 표시하고 비공개는 현재 package grant/owner-admin 상속을 적용한다.
+    /// 비멤버는 notFound이며 반환 UUID는 cap 선택에 사용하는 영속 package ID다.
     /// `GET …/packages` 백엔드.
     func listPackages(org: UUID, caller: UUID) async throws -> [PackageSummary]
     /// 조직의 감사 이벤트를 최신순으로 페이지네이션해 반환한다 — caller가 **owner일 때만**(아니면 notFound).
@@ -32,7 +32,7 @@ public protocol OrgManaging: Sendable {
     /// 처리한다. 비owner/비멤버/cross-tenant/미지 org → `OrgStoreError.notFound`(존재/역할 oracle 없음).
     /// `tokenHash` UNIQUE 위반(사실상 불가능)은 `TokenStoreError.hashCollision`.
     func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
-                            scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary
+                            scopes: [TokenScope], expiresAt: Date?, packages: [TokenPackageCapability]) async throws -> TokenSummary
     /// 조직의 API 토큰 목록(메타데이터만, 평문/해시 없음) — caller가 **owner일 때만**(아니면 notFound).
     /// `listAuditEvents`와 동일한 owner 전용 읽기 패턴(FOR UPDATE 불필요 — stale 읽기 무해). `GET …/tokens` 백엔드.
     func listTokensAsOwner(org: UUID, caller: UUID) async throws -> [TokenSummary]
@@ -44,6 +44,14 @@ public protocol OrgManaging: Sendable {
     /// 비owner/비멤버/cross-tenant/미지 org → `OrgStoreError.notFound`. 토큰이 이 조직 소속이 아니면
     /// `TokenStoreError.notFound`. `DELETE …/tokens/:tokenId` 백엔드.
     func revokeTokenAsOwner(org: UUID, caller: UUID, tokenID: UUID) async throws
+}
+
+public extension OrgManaging {
+    func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
+                            scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary {
+        try await createTokenAsOwner(org: org, caller: caller, name: name, tokenHash: tokenHash,
+                                     scopes: scopes, expiresAt: expiresAt, packages: [])
+    }
 }
 
 /// 조직 요약(생성 응답 + 목록). `role`은 호출자 기준(생성 시 owner).
@@ -109,6 +117,7 @@ public struct ScopeSummary: Sendable, Equatable {
 
 /// 조직 소유 scope에 속한 패키지 요약(대시보드 전용 — 비공개 포함).
 public struct PackageSummary: Sendable, Equatable {
+    public let id: UUID
     public let scope: String
     public let name: String
     public let visibility: PackageVisibility
@@ -118,8 +127,8 @@ public struct PackageSummary: Sendable, Equatable {
     public var latestVersion: String?
     public var signed: Bool = false
 
-    public init(scope: String, name: String, visibility: PackageVisibility, createdAt: Date?) {
-        self.scope = scope; self.name = name
+    public init(id: UUID, scope: String, name: String, visibility: PackageVisibility, createdAt: Date?) {
+        self.id = id; self.scope = scope; self.name = name
         self.visibility = visibility; self.createdAt = createdAt
     }
 }

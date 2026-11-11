@@ -513,9 +513,18 @@ final class PublishSignatureRouteTests: XCTestCase {
                 try await owner.create(on: app.db)
                 let ownerID = try owner.requireID()
                 try await Membership(userID: ownerID, organizationID: Self.org, role: .owner).create(on: app.db)
-                try await PackageScope(organizationID: Self.org, scope: Scope("acme")).create(on: app.db)
+                let scope = PackageScope(organizationID: Self.org, scope: try Scope("acme"))
+                try await scope.create(on: app.db)
+                let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("tool"), visibility: .public)
+                try await package.create(on: app.db)
+                let token = try Token(organizationID: Self.org, userID: ownerID, name: "approval-publisher",
+                                      tokenHash: TokenHasher(pepper: "approval-fixture").generate().hash, scopes: [.write])
+                try await token.create(on: app.db)
+                let tokenID = try token.requireID()
+                try await TokenPackageAccess(organizationID: Self.org, scopeID: scope.requireID(), packageID: package.requireID(),
+                                             tokenID: tokenID, permission: .publish).create(on: app.db)
                 app.publishAuthenticatorFactory = { _ in
-                    PublishRouteTests.StubAuthenticator(identity: .init(userID: ownerID, organizationID: Self.org,
+                    PublishRouteTests.StubAuthenticator(identity: .init(tokenID: tokenID, userID: ownerID, organizationID: Self.org,
                         actorLabel: "approval-owner@example.invalid", organizationLabel: "acme", scopes: [.write]))
                 }
                 app.publishStoreFactory = { req in FluentPublishStore(database: req.db) }

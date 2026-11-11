@@ -9,3 +9,7 @@ extension Token {
 extension Session {
     public var description: String { "Session([REDACTED])" }
 }
+
+extension ServiceAccountCredential {
+    public var description: String { "ServiceAccountCredential([REDACTED])" }
+}

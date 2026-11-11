@@ -1,18 +1,20 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NewOrgForm } from "./NewOrgForm";
 import { TokenManager } from "./TokenManager";
+import { getDictionary } from "@/lib/i18n";
+import { selectOption } from "@/test/select-option";
 
 // POST /api/orgs를 openapi-fetch 결과 형태({data,error,response})로 흉내낸다 — fetch 자체를
 // stub하면 openapi-fetch가 내부에서 캡처한 참조를 우회 못 해 실제 네트워크 요청을 시도한다.
 // vi.mock 팩토리는 import보다 앞으로 호이스팅되므로 일반 top-level 변수를 클로저로 참조하면
 // 초기화 순서 오류가 날 수 있다 — vi.hoisted()로 감싸 팩토리와 같은 시점에 끌어올린다(#222 Codex 지적).
-const { postOrgs, deleteOrgs } = vi.hoisted(() => ({ postOrgs: vi.fn(), deleteOrgs: vi.fn() }));
+const { postOrgs, deleteOrgs, getOrgs } = vi.hoisted(() => ({ postOrgs: vi.fn(), deleteOrgs: vi.fn(), getOrgs: vi.fn() }));
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client");
   return {
     ...actual,
-    createManagementClient: () => ({ POST: postOrgs, DELETE: deleteOrgs }),
+    createManagementClient: () => ({ POST: postOrgs, DELETE: deleteOrgs, GET: getOrgs }),
   };
 });
 
@@ -149,7 +151,27 @@ describe("NewOrgForm", () => {
 });
 
 describe("TokenManager", () => {
+  const dialogMethods = ["showModal", "close"] as const;
+  const originalDialogs = dialogMethods.map(name => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name));
+  beforeAll(() => {
+    // shortcut: jsdom models open/close only; modal focus isolation requires Playwright.
+    if (!HTMLDialogElement.prototype.showModal) Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true, value: function (this: HTMLDialogElement) { this.setAttribute("open", ""); },
+    });
+    if (!HTMLDialogElement.prototype.close) Object.defineProperty(HTMLDialogElement.prototype, "close", {
+      configurable: true, value: function (this: HTMLDialogElement) { this.removeAttribute("open"); },
+    });
+  });
+  afterAll(() => dialogMethods.forEach((name, index) => {
+    const descriptor = originalDialogs[index];
+    if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+  }));
+  const dictionary = getDictionary("ko");
+  const packageID = "58600000-0000-0000-0000-000000000004";
   const labels = {
+    ...dictionary.tokens,
+    ...dictionary.codeBlock,
     create: "토큰 발급",
     nameLabel: "토큰 이름",
     namePlaceholder: "ci",
@@ -168,26 +190,38 @@ describe("TokenManager", () => {
   };
 
   beforeEach(() => {
+    getOrgs.mockReset();
+    getOrgs.mockResolvedValue({
+      data: [{ id: packageID, scope: "acme", name: "networkkit", visibility: "private" }],
+      response: new Response(null, { status: 200 }),
+    });
     postOrgs.mockReset();
     deleteOrgs.mockReset();
     assignSpy.mockReset();
   });
 
+  async function selectPackage(publish = false) {
+    fireEvent.click(await screen.findByRole("checkbox", { name: "acme.networkkit" }));
+    if (publish) selectOption(screen.getByRole("combobox", { name: /acme.networkkit/ }), labels.publish);
+  }
+
   it("토큰을 발급하면 원본을 1회 표시한다", async () => {
     postOrgs.mockResolvedValue({
-      data: { id: "t1", name: "ci-publish", token: "swr_abc123", scopes: ["package:publish"] },
+      data: { id: "t1", name: "ci-publish", token: "swr_abc123", scopes: ["package:read", "package:publish"],
+        packages: [{ packageID, permission: "publish" }] },
       response: new Response(null, { status: 201 }),
     });
     render(<TokenManager locale="ko" orgId="org1" initial={[]} labels={labels} />);
     fireEvent.change(screen.getByLabelText("토큰 이름"), {
       target: { value: "ci-publish" },
     });
+    await selectPackage(true);
     fireEvent.click(screen.getByRole("button", { name: "토큰 발급" }));
     await waitFor(() => expect(screen.getByText("한 번만 표시")).toBeInTheDocument());
     expect(screen.getByText("swr_abc123")).toBeInTheDocument();
     expect(postOrgs).toHaveBeenCalledWith("/api/orgs/{id}/tokens", {
       params: { path: { id: "org1" } },
-      body: { name: "ci-publish", scopes: ["package:read", "package:publish"] },
+      body: { name: "ci-publish", scopes: ["package:read", "package:publish"], packages: [{ packageID, permission: "publish" }] },
     });
   });
 
@@ -195,6 +229,7 @@ describe("TokenManager", () => {
     postOrgs.mockResolvedValue({ error: undefined, response: new Response(null, { status: 503 }) });
     render(<TokenManager locale="ko" orgId="org1" initial={[]} labels={labels} />);
     fireEvent.change(screen.getByLabelText("토큰 이름"), { target: { value: "ci" } });
+    await selectPackage();
     fireEvent.click(screen.getByRole("button", { name: "토큰 발급" }));
     await waitFor(() => expect(screen.getByText("서버 오류")).toBeInTheDocument());
   });
@@ -203,6 +238,7 @@ describe("TokenManager", () => {
     postOrgs.mockResolvedValue({ error: undefined, response: new Response(null, { status: 401 }) });
     render(<TokenManager locale="ko" orgId="org1" initial={[]} labels={labels} />);
     fireEvent.change(screen.getByLabelText("토큰 이름"), { target: { value: "ci" } });
+    await selectPackage();
     fireEvent.click(screen.getByRole("button", { name: "토큰 발급" }));
     await waitFor(() => expect(assignSpy).toHaveBeenCalledWith("/ko/login"));
   });
@@ -221,6 +257,7 @@ describe("TokenManager", () => {
     );
     // revoke 버튼은 토큰명으로 구분되는 접근명을 가진다("폐기: old").
     fireEvent.click(screen.getByRole("button", { name: "폐기: old" }));
+    fireEvent.click(screen.getByRole("button", { name: /^폐기$/ }));
     await waitFor(() => expect(screen.getByText("폐기됨")).toBeInTheDocument());
     expect(deleteOrgs).toHaveBeenCalledWith("/api/orgs/{id}/tokens/{tokenId}", {
       params: { path: { id: "org1", tokenId: "t1" } },
@@ -240,6 +277,7 @@ describe("TokenManager", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "폐기: old" }));
+    fireEvent.click(screen.getByRole("button", { name: /^폐기$/ }));
     await waitFor(() => expect(screen.getByText("서버 오류")).toBeInTheDocument());
     expect(screen.queryByText("폐기됨")).not.toBeInTheDocument();
   });

@@ -20,10 +20,12 @@ public struct InMemoryPackageQuery: PackageQuery {
         public let ownerOrganizationID: UUID
         /// 소유 조직 slug(#183 Part1 deny 감사 귀속 라벨). private 픽스처에서 설정. 기본은 빈 문자열.
         public let ownerOrganizationSlug: String
+        /// Explicit fixture grants; unlike the DB implementation this is a fixed test snapshot.
+        public let authorizedPrincipals: [PackagePrincipal]
 
         public init(scope: String, name: String, canonicalURL: String? = nil, releases: [ReleaseFixture],
                     visibility: PackageVisibility = .public, ownerOrganizationID: UUID = UUID(),
-                    ownerOrganizationSlug: String = "") {
+                    ownerOrganizationSlug: String = "", authorizedPrincipals: [PackagePrincipal] = []) {
             self.scope = scope
             self.name = name
             self.canonicalURL = canonicalURL
@@ -31,6 +33,7 @@ public struct InMemoryPackageQuery: PackageQuery {
             self.visibility = visibility
             self.ownerOrganizationID = ownerOrganizationID
             self.ownerOrganizationSlug = ownerOrganizationSlug
+            self.authorizedPrincipals = authorizedPrincipals
         }
     }
 
@@ -155,7 +158,7 @@ public struct InMemoryPackageQuery: PackageQuery {
         let canonical: String
         do { canonical = try RepositoryURL(url).canonical } catch { throw RegistryReadError.invalidURL }
         guard let package = packages.first(where: { $0.canonicalURL == canonical }),
-              authorization.isAllowed(package.visibility, package.ownerOrganizationID) else {
+              allows(package, authorization) else {
             // 미인가 private은 매핑 부재와 동일한 404(.identifierNotFound) — 존재/소유 노출 방지.
             throw RegistryReadError.identifierNotFound
         }
@@ -166,11 +169,19 @@ public struct InMemoryPackageQuery: PackageQuery {
 
     private func locate(_ scope: Scope, _ name: PackageName, _ authorization: ReadAuthorization) throws -> PackageFixture {
         guard let package = packages.first(where: { $0.scope == scope.value && $0.name == name.value }),
-              authorization.isAllowed(package.visibility, package.ownerOrganizationID) else {
+              allows(package, authorization) else {
             // 미인가 private은 부재와 동일한 404(.packageNotFound) — 존재 노출 방지(anti-enumeration).
             throw RegistryReadError.packageNotFound
         }
         return package
+    }
+
+    private func allows(_ package: PackageFixture, _ authorization: ReadAuthorization) -> Bool {
+        if package.visibility == .public { return true }
+        if let principal = authorization.principal {
+            return package.ownerOrganizationID == principal.organizationID && package.authorizedPrincipals.contains(principal)
+        }
+        return authorization.isAllowed(package.visibility, package.ownerOrganizationID)
     }
 
     /// 픽스처 릴리스를 precedence 내림차순 `ReleaseListItem`으로 변환·정렬한다(버전 파싱 throw 가능).

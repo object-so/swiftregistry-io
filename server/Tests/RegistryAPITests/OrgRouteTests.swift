@@ -97,7 +97,8 @@ final class OrgRouteTests: XCTestCase {
         }
         func listPackages(org: UUID, caller: UUID) async throws -> [PackageSummary] {
             if let packagesError { throw packagesError }
-            return [PackageSummary(scope: "acme", name: "networkkit", visibility: .public, createdAt: Date())]
+            return [PackageSummary(id: UUID(uuidString: "58600000-0000-0000-0000-000000000001")!,
+                                   scope: "acme", name: "networkkit", visibility: .public, createdAt: Date())]
         }
         func listAuditEvents(org: UUID, caller: UUID, action: String?, page: Int, perPage: Int) async throws -> [AuditSummary] {
             lastAudit = (org, caller, action, page, perPage)
@@ -116,11 +117,11 @@ final class OrgRouteTests: XCTestCase {
         var listMembersArgs: (org: UUID, caller: UUID)? { lastListMembers }
 
         func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
-                                scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary {
+                                scopes: [TokenScope], expiresAt: Date?, packages: [TokenPackageCapability]) async throws -> TokenSummary {
             lastCreateToken = (org, caller, name, tokenHash, scopes, expiresAt)
             if let createTokenAuthError { throw createTokenAuthError }
             return TokenSummary(id: UUID(), name: name, scopes: scopes, lastUsedAt: nil, lastUsedIP: nil,
-                                expiresAt: expiresAt, revokedAt: nil, createdAt: Date())
+                                expiresAt: expiresAt, revokedAt: nil, createdAt: Date(), packages: packages)
         }
         func listTokensAsOwner(org: UUID, caller: UUID) async throws -> [TokenSummary] {
             lastListTokens = (org, caller)

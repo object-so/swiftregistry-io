@@ -134,7 +134,7 @@ final class PublishAuditTests: XCTestCase {
     }
 
     func testBasicPublishRejectsRealAccountPasswordAndPreservesTokenAudit() async throws {
-        try await withAuditDatabase { app, identity, _, _ in
+        try await withAuditDatabase { app, identity, package, _ in
             let foundUser = try await User.find(identity.userID, on: app.db)
             let user = try XCTUnwrap(foundUser)
             let password = "account-password-fixture"
@@ -170,8 +170,11 @@ final class PublishAuditTests: XCTestCase {
             XCTAssertEqual(attributed.$organization.id, identity.organizationID)
             XCTAssertEqual(attributed.outcome, .denied)
             let publishSecret = "swr_basic-publisher-fixture"
-            try await Token(organizationID: identity.organizationID, userID: identity.userID, name: "basic-publisher",
-                            tokenHash: hasher.hash(publishSecret), scopes: [.packagePublish]).create(on: app.db)
+            let publisher = try Token(organizationID: identity.organizationID, userID: identity.userID, name: "basic-publisher",
+                                      tokenHash: hasher.hash(publishSecret), scopes: [.packagePublish])
+            try await publisher.create(on: app.db)
+            try await TokenPackageAccess(organizationID: XCTUnwrap(identity.organizationID), scopeID: package.$scope.id,
+                                         packageID: package.requireID(), tokenID: publisher.requireID(), permission: .publish).create(on: app.db)
             try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
                 self.putArchive(&req, bearer: nil)
                 req.headers.replaceOrAdd(name: "Authorization", value: "Basic " + Data(("ignored:" + publishSecret).utf8).base64EncodedString())
@@ -253,6 +256,11 @@ final class PublishAuditTests: XCTestCase {
                 try await scope.create(on: app.db)
                 let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("tool"))
                 try await package.create(on: app.db)
+                let token = try Token(id: identity.tokenID, organizationID: org, userID: user, name: "ci-token",
+                                      tokenHash: TokenHasher(pepper: "audit-fixture").generate().hash, scopes: identity.scopes)
+                try await token.create(on: app.db)
+                try await TokenPackageAccess(organizationID: org, scopeID: scope.requireID(), packageID: package.requireID(),
+                                             tokenID: token.requireID(), permission: .publish).create(on: app.db)
                 let artifacts = InMemoryArtifactStore()
                 app.artifactStoreFactory = { _ in artifacts }
                 configurePublishStore(app)

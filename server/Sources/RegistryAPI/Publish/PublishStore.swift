@@ -26,8 +26,7 @@ public struct PublishInput: Sendable {
     public let storageKey: String
     /// 추출된 패키지 매니페스트(기본 Package.swift + 버전별).
     public let manifests: ExtractedPackage
-    /// **신규** 패키지 생성 시 공개 범위(`X-Swift-Registry-Visibility` 헤더에서 해석). 기존 패키지에 새 버전을
-    /// 발행할 때는 영속 계층이 이 값을 무시하고 기존 패키지의 visibility를 보존한다. 기본 ``.private``(fail-safe).
+    /// 레거시 요청·큐 스냅샷의 공개 범위. 패키지는 관리 API로 먼저 생성하며, 발행은 저장된 visibility를 보존한다.
     public let visibility: PackageVisibility
     public let metadata: ReleaseMetadata?
     public let signature: PublishSignature?
@@ -51,7 +50,7 @@ public struct PublishInput: Sendable {
 public enum PublishStoreError: Error, Sendable, Equatable {
     /// 같은 (scope, name, version)이 이미 존재한다(불변 — 재발행 금지) → 409.
     case duplicateVersion
-    /// 토큰이 조직에 속하지 않아 새 scope/package를 만들 수 없다 → 403.
+    /// 토큰에 발행 대상 조직이 없다 → 403.
     case organizationRequired
     /// 이 스코프에 발행할 권한이 없다(다른 조직 소유) → 403.
     case scopeForbidden
@@ -65,8 +64,8 @@ public enum PublishStoreError: Error, Sendable, Equatable {
     case artifactBusy
 }
 
-/// 검증된 발행의 claim·업로드를 조정하고 **한 DB 트랜잭션**으로 영속하는 추상화(scope→package→release→
-/// artifact+manifests + 감사). 운영 구현은 `FluentPublishStore`, 라우트 테스트는 스텁을 주입한다
+/// 명시적으로 생성된 패키지의 발행 claim·업로드를 조정하고 **한 DB 트랜잭션**으로
+/// release·artifact·manifests·감사를 영속한다. 운영 구현은 `FluentPublishStore`, 라우트 테스트는 스텁을 주입한다
 /// (`app.publishStoreFactory`로 주입, `artifactStoreFactory`와 동형). 중복 버전은
 /// ``PublishStoreError/duplicateVersion``으로 던진다.
 public protocol PublishStore: Sendable {

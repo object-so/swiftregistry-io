@@ -8,13 +8,6 @@ import XCTVapor
 
 /// Destructive migrations are confined to the caller's disposable integration database.
 final class SearchDBTests: XCTestCase {
-    private struct Reader: PublishAuthenticator {
-        let org: UUID
-        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
-            guard bearer == "search-reader" else { throw AuthError.invalidToken }
-            return PublishIdentity(userID: UUID(), organizationID: org, actorLabel: "search", scopes: [.packageRead])
-        }
-    }
     private func withDB(_ body: (Application, UUID, UUID) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"], !url.isEmpty else {
@@ -30,7 +23,14 @@ final class SearchDBTests: XCTestCase {
             let b = try Organization(name: "Search B", slug: "search-b")
             try await a.create(on: app.db); try await b.create(on: app.db)
             let org = try a.requireID(), other = try b.requireID()
-            app.publishAuthenticatorFactory = { _ in Reader(org: org) }
+            let user = User(email: "search-owner@fixture.invalid", name: "Search reader")
+            try await user.create(on: app.db)
+            let userID = try user.requireID()
+            try await Membership(userID: userID, organizationID: org, role: .owner).create(on: app.db)
+            let hasher = try TokenHasher(pepper: "search-fixture")
+            let token = try Token(organizationID: org, userID: userID, name: "search", tokenHash: hasher.hash("search-reader"), scopes: [.read])
+            try await token.create(on: app.db)
+            app.publishAuthenticatorFactory = { req in PublishTokenAuthenticator(db: req.db, hasher: hasher, envToken: nil) }
             app.registryBaseURL = "https://registry.test"
             RegistryRouting.installProblemRenderer(app)
             try routes(app)
@@ -51,6 +51,10 @@ final class SearchDBTests: XCTestCase {
         let package = Package(scopeID: try scopeRow.requireID(), name: try PackageName(name), visibility: visibility)
         try await package.create(on: app.db)
         let id = try package.requireID()
+        if let token = try await Token.query(on: app.db).filter(\.$organization.$id == org).first() {
+            try await TokenPackageAccess(organizationID: org, scopeID: scopeRow.requireID(), packageID: id,
+                                         tokenID: token.requireID(), permission: .read).create(on: app.db)
+        }
         let sql = try XCTUnwrap(app.db as? any SQLDatabase)
         let metadataObject: [String: Any] = [
             "description": description, "author": ["name": author],

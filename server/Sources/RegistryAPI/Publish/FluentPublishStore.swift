@@ -26,21 +26,14 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         _ = try await reservedPackage(coordinates, identity: identity)
     }
 
-    private func reservedPackage(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> Package? {
-        // 1. 인가(읽기 전용) — 미소유 scope/조직 부재면 여기서 403(put 이전). publish가 트랜잭션에서 재검사.
-        let scope = try await Self.authorize(coordinates, identity: identity, on: database)
+    private func reservedPackage(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> Package {
+        let package = try await PublishAuthorization.package(coordinates, identity: identity, on: database)
+        let packageID = try package.requireID()
         let active = PublishJob.query(on: database).filter(\.$scope == coordinates.scope.value)
             .filter(\.$name == coordinates.name.value).filter(\.$version == coordinates.version.precedenceDescription)
             .filter(\.$state ~~ ["queued", "processing"])
         if let jobID { active.filter(\.$id != jobID) }
         if try await active.first() != nil { throw PublishStoreError.duplicateVersion }
-        // 2. 중복(읽기 전용) — scope가 이미 있을 때만 package→release 체인을 확인.
-        guard let scope, let scopeID = try? scope.requireID(),
-              let package = try await Package.query(on: database)
-                .filter(\.$scope.$id == scopeID)
-                .filter(\.$name == coordinates.name.value).first(),
-              let packageID = try? package.requireID()
-        else { return nil }
         let existing = try await Release.query(on: database)
             .filter(\.$package.$id == packageID)
             .filter(\.$version == coordinates.version.precedenceDescription)
@@ -50,7 +43,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
     }
 
     func checkSigningPolicy(_ coordinates: PublishCoordinates, identity: PublishIdentity, signer: SigningCertificate?) async throws -> SigningPolicyEvaluation {
-        guard let package = try await reservedPackage(coordinates, identity: identity) else { return .allow }
+        let package = try await reservedPackage(coordinates, identity: identity)
         let policy = try await PackageSigningPolicyRecord.query(on: database).filter(\.$package.$id == package.requireID()).first()?.policy()
         let result = AllowedSignerPolicyEvaluator.evaluate(policy, signer: signer)
         if case let .reject(reason) = result { throw PublishStoreError.signingPolicyRejected(reason) }
@@ -58,8 +51,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
     }
 
     func signingMaterial(_ coordinates: PublishCoordinates, identity: PublishIdentity) async throws -> PublishSigningMaterial {
-        let scope = try await Self.authorize(coordinates, identity: identity, on: database)
-        guard let org = scope?.$organization.id ?? identity.organizationID else { throw PublishStoreError.organizationRequired }
+        _ = try await PublishAuthorization.package(coordinates, identity: identity, on: database)
+        guard let org = identity.organizationID else { throw PublishStoreError.organizationRequired }
         let certificates = try await SigningCertificateRecord.query(on: database).filter(\.$organization.$id == org).all()
         let roots = try await SigningTrustRootRecord.query(on: database).filter(\.$organization.$id == org).all()
         let material = try SigningValidation.Material(certificates: certificates, roots: roots)
@@ -74,23 +67,11 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         // Upload errors/cancellation can hide a late PUT; retain the lease until its DB-clock expiry.
         try await storingArchive()
         do {
-            // Retry only rolled-back scope/package uniqueness races; never repeat the storage callback.
-            let maxAttempts = 3
-            for attempt in 1...maxAttempts {
-                do {
-                    return try await persist(input, claim: claim)
-                } catch let error as PublishStoreError {
-                    throw error
-                } catch ArtifactStorageClaims.ClaimError.staleClaim {
-                    throw PublishStoreError.artifactBusy
-                } catch {
-                    guard Self.isUniqueViolation(error), attempt < maxAttempts else { throw error }
-                }
-            }
-            throw PublishStoreError.duplicateVersion
+            return try await persist(input, claim: claim)
         } catch {
             do { try await claims.releasePublishing(claim) }
             catch { database.logger.error("아티팩트 발행 claim 정리 실패; lease 만료까지 보존합니다.") }
+            if case .staleClaim? = error as? ArtifactStorageClaims.ClaimError { throw PublishStoreError.artifactBusy }
             throw error
         }
     }
@@ -103,7 +84,6 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let byteSize = input.byteSize
         let storageKey = input.storageKey
         let manifests = input.manifests
-        let visibility = input.visibility
 
         return try await ArtifactStorageClaims(database: database).withPublishingClaim(claim) { tx in
             try await PublishJobs.lock(tx)
@@ -113,52 +93,25 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                     throw PublishStoreError.artifactBusy
                 }
                 let queued = try JSONDecoder().decode(QueuedPublishInput.self, from: Data(job.inputJSON.utf8))
-                try await PublishJobs.reauthorize(queued, on: tx,
-                    path: "/\(coordinates.scope.value)/\(coordinates.name.value)/\(coordinates.version.precedenceDescription)")
+                guard job.organizationID == queued.organizationID, job.actorID == queued.actorID,
+                      queued.identity == identity, job.scope == coordinates.scope.value, job.name == coordinates.name.value,
+                      job.version == coordinates.version.precedenceDescription, queued.archiveChecksum == checksum else {
+                    throw PublishStoreError.scopeForbidden
+                }
             } else {
                 let active = try await PublishJob.query(on: tx).filter(\.$scope == coordinates.scope.value)
                     .filter(\.$name == coordinates.name.value).filter(\.$version == coordinates.version.precedenceDescription)
                     .filter(\.$state ~~ ["queued", "processing"]).first()
                 if active != nil { throw PublishStoreError.duplicateVersion }
             }
-            // 같은 조직의 한도 확인과 게시를 직렬화한다.
-            let authorizedScope = try await Self.authorize(coordinates, identity: identity, on: tx)
-            guard let org = authorizedScope?.$organization.id ?? identity.organizationID else {
-                throw PublishStoreError.organizationRequired
-            }
+            let package = try await PublishAuthorization.package(coordinates, identity: identity, on: tx, locking: true)
+            let scope = try await PackageScope.find(package.$scope.id, on: tx)
+            guard let scope else { throw PublishStoreError.scopeForbidden }
+            let org = scope.$organization.id
             guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
             try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: org) FOR UPDATE").run()
-            // 1. scope: 인가 후 기존 사용 또는 생성.
-            let scope: PackageScope
-            if let existing = authorizedScope {
-                scope = existing
-            } else {
-                guard let organizationID = identity.organizationID else {
-                    throw PublishStoreError.organizationRequired   // authorize가 보장하지만 force-unwrap 회피.
-                }
-                let created = PackageScope(organizationID: organizationID, scope: coordinates.scope)
-                try await created.create(on: tx)
-                scope = created
-            }
-            let scopeID = try scope.requireID()
-
-            // 2. find-or-create Package.
-            let package: Package
-            let existingPackage: Bool
-            if let existing = try await Package.query(on: tx)
-                .filter(\.$scope.$id == scopeID)
-                .filter(\.$name == coordinates.name.value).first() {
-                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: existing.visibility == .private, isNewPackage: false, incomingBytes: Int64(byteSize))
-                package = existing
-                existingPackage = true
-            } else {
-                try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: visibility == .private, isNewPackage: true, incomingBytes: Int64(byteSize))
-                // 신규 패키지만 발행 요청의 visibility로 만든다(기존 패키지는 위 분기에서 그대로 보존).
-                let created = Package(scopeID: scopeID, name: coordinates.name, visibility: visibility)
-                try await created.create(on: tx)
-                package = created
-                existingPackage = false
-            }
+            try await Self.checkEntitlement(on: tx, organizationID: org, isPrivate: package.visibility == .private,
+                                           isNewPackage: false, incomingBytes: Int64(byteSize))
             let packageID = try package.requireID()
 
             // 3. Release — 중복 게이트(in-tx 사전 점검 + 23505 백스톱).
@@ -181,29 +134,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                         metadata_raw = \(bind: metadata.rawJSON) WHERE id = \(bind: releaseID)
                     """).run()
             }
-            // 이 트랜잭션이 만든 패키지에는 정책이 있을 수 없다(커밋 전에는 owner 에게 보이지 않는다). 기존 패키지는
-            // 정책이 **아직 없어 보여도** 잠근다 — 첫 정책을 만드는 쓰기가 커밋 전이면 여기서는 보이지 않는데, 잠그지
-            // 않으면 그 정책이 먼저 커밋된 뒤에도 미서명 릴리스가 저장된다.
-            var policy: AllowedSignerPolicy?
-            if input.signature != nil || existingPackage {
-                // 🔴 서명은 이 트랜잭션 밖에서 검증됐고, 패키지의 서명 정책도 사전 점검에서 한 번 평가됐다. 그 뒤에 owner 가
-                // 키를 폐기·차단하거나 신뢰 루트를 지우거나 정책을 바꿨을 수 있으므로 저장 직전에 다시 확인한다. 서명 관리의 쓰기는 조직의 owner 행을 `FOR UPDATE` 로 잠그므로, 같은 행을
-                // `FOR SHARE` 로 잡으면 그 쓰기와 직렬화된다(publish 끼리는 서로 막지 않는다). 잠그는 **순서도 같아야 한다**
-                // (`ORDER BY user_id`, ``FluentOrgStore/authorizeOwnerLocked``) — owner 가 여럿일 때 순서가 다르면 두
-                // 트랜잭션이 서로의 행을 기다리다 교착으로 하나가 중단된다. 바뀌었으면 저장하지 않고
-                // 409 로 돌려보낸다 — 다시 발행하면 새 정책으로 검증한다.
-                let organizationID = scope.$organization.id
-                if let sql = tx as? any SQLDatabase {
-                    try await sql.raw("""
-                        SELECT user_id FROM memberships
-                        WHERE organization_id = \(bind: organizationID) AND role = \(bind: MembershipRole.owner.rawValue)
-                        ORDER BY user_id
-                        FOR SHARE
-                        """).run()
-                }
-                // 잠금을 기다리는 동안 정책이 교체·삭제됐을 수 있으므로 잠금 뒤에 다시 읽는다.
-                policy = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == packageID).first()?.policy()
-            }
+            // PublishAuthorization holds the ordered owner locks through this policy recheck and commit.
+            let policy = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == packageID).first()?.policy()
             let policyResult = AllowedSignerPolicyEvaluator.evaluate(policy, signer: input.signature?.signer)
             if case let .reject(reason) = policyResult { throw PublishStoreError.signingPolicyRejected(reason) }
             if let signature = input.signature {

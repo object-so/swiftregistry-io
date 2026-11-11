@@ -100,7 +100,8 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         }
         if let identity {
             // 운영 토큰은 불변 UUID로 묶고, 로컬 정적 토큰은 하나의 버킷을 공유한다. 평문 토큰은 저장하지 않는다.
-            let key = identity.tokenID.map { "token:\($0.uuidString)" } ?? "local-token"
+            let key = identity.serviceCredentialID.map { "service-credential:\($0.uuidString)" }
+                ?? identity.tokenID.map { "token:\($0.uuidString)" } ?? "local-token"
             try await enforce(request, key: key, limit: settings.authenticated)
         } else {
             try await enforce(request, key: "anonymous:\(ipKey)", limit: settings.anonymous)

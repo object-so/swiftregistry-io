@@ -61,7 +61,8 @@ struct FluentSigningStore: SigningManaging {
                     let signatures = try await ReleaseSignatureRecord.query(on: tx).filter(\.$signerFingerprint == model.fingerprint).with(\.$release).all()
                     for signature in signatures {
                         guard let package = try await RegistryCore.Package.find(signature.release.$package.id, on: tx),
-                              let scope = try await PackageScope.find(package.$scope.id, on: tx), scope.$organization.id == org else { continue }
+                              let scope = try await PackageScope.find(package.$scope.id, on: tx), scope.$organization.id == org,
+                              try await Self.canReadPackage(tx, org: org, caller: caller, package: package) else { continue }
                         response.signedReleases.append(.init(scope: scope.name, name: package.name, version: signature.release.version))
                     }
                 }
@@ -224,7 +225,7 @@ struct FluentSigningStore: SigningManaging {
     func signingPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller)
-            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            let package = try await Self.package(tx, org: org, caller: caller, scope: scope, name: name)
             return try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == package.requireID()).first()?.policy()
         }
     }
@@ -232,7 +233,7 @@ struct FluentSigningStore: SigningManaging {
     func updateSigningPolicy(org: UUID, caller: UUID, scope: String, name: String, input: SigningPolicyInput) async throws -> AllowedSignerPolicy {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, write: true)
-            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            let package = try await Self.package(tx, org: org, caller: caller, scope: scope, name: name)
             let policy = try input.policy()
             let packageID = try package.requireID()
             if let model = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == packageID).first() {
@@ -250,7 +251,7 @@ struct FluentSigningStore: SigningManaging {
     func deleteSigningPolicy(org: UUID, caller: UUID, scope: String, name: String) async throws -> AllowedSignerPolicy? {
         try await database.transaction { tx in
             try await Self.authorize(tx, org: org, caller: caller, write: true)
-            let package = try await Self.package(tx, org: org, scope: scope, name: name)
+            let package = try await Self.package(tx, org: org, caller: caller, scope: scope, name: name)
             guard let model = try await PackageSigningPolicyRecord.query(on: tx).filter(\.$package.$id == package.requireID()).first() else { return nil }
             let policy = try model.policy()
             try await model.delete(on: tx)
@@ -271,14 +272,21 @@ struct FluentSigningStore: SigningManaging {
         try await event.create(on: tx)
     }
 
-    static func package(_ tx: any Database, org: UUID, scope: String, name: String) async throws -> RegistryCore.Package {
+    static func canReadPackage(_ tx: any Database, org: UUID, caller: UUID, package: RegistryCore.Package) async throws -> Bool {
+        if package.visibility == .public { return true }
+        return try await PackageAuthorization(database: tx).allows(.user(userID: caller, organizationID: org),
+                                                                   packageID: package.requireID(), required: .packageRead)
+    }
+
+    static func package(_ tx: any Database, org: UUID, caller: UUID, scope: String, name: String) async throws -> RegistryCore.Package {
         let identifier: PackageIdentifier
         do { identifier = try PackageIdentifier(scope: Scope(scope), name: PackageName(name)) }
         catch { throw SigningStoreError.invalidInput }
         guard let scope = try await PackageScope.query(on: tx).filter(\.$organization.$id == org)
             .filter(\.$name == identifier.scope.value).first(),
               let package = try await RegistryCore.Package.query(on: tx).filter(\.$scope.$id == scope.requireID())
-            .filter(\.$name == identifier.name.value).first() else { throw SigningStoreError.notFound }
+            .filter(\.$name == identifier.name.value).first(),
+              try await canReadPackage(tx, org: org, caller: caller, package: package) else { throw SigningStoreError.notFound }
         return package
     }
 
@@ -293,11 +301,9 @@ struct FluentSigningStore: SigningManaging {
                 identifier = try PackageIdentifier(scope: Scope(scope), name: PackageName(name))
                 releaseVersion = try SemanticVersion(version)
             } catch { throw SigningStoreError.invalidInput }
-            guard let scope = try await PackageScope.query(on: tx).filter(\.$organization.$id == org)
-                .filter(\.$name == identifier.scope.value).first(),
-                let package = try await RegistryCore.Package.query(on: tx).filter(\.$scope.$id == scope.requireID())
-                .filter(\.$name == identifier.name.value).first(),
-                let release = try await Release.query(on: tx).filter(\.$package.$id == package.requireID())
+            let package = try await Self.package(tx, org: org, caller: caller,
+                                                 scope: identifier.scope.value, name: identifier.name.value)
+            guard let release = try await Release.query(on: tx).filter(\.$package.$id == package.requireID())
                 .filter(\.$version == releaseVersion.precedenceDescription).first() else { throw SigningStoreError.notFound }
             let signature = try await ReleaseSignatureRecord.query(on: tx).filter(\.$release.$id == release.requireID()).first()
             return ReleaseSignatureResponse(signature)

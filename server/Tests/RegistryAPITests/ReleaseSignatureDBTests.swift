@@ -28,15 +28,26 @@ final class ReleaseSignatureDBTests: XCTestCase {
             let orgID = try org.requireID()
             let userID = try user.requireID()
             try await Membership(userID: userID, organizationID: orgID, role: .owner).create(on: app.db)
+            let scope = PackageScope(organizationID: orgID, scope: try Scope("acme"))
+            try await scope.create(on: app.db)
+            let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("tool"), visibility: .public)
+            try await package.create(on: app.db)
+            let token = try Token(organizationID: orgID, userID: userID, name: "ci",
+                                  tokenHash: TokenHasher(pepper: "signature-fixture").generate().hash, scopes: [.write])
+            try await token.create(on: app.db)
+            try await TokenPackageAccess(organizationID: orgID, scopeID: scope.requireID(), packageID: package.requireID(),
+                                         tokenID: token.requireID(), permission: .publish).create(on: app.db)
             try await body(app, FluentPublishStore(database: app.db), orgID, userID)
         } catch { try? await app.autoRevert(); try? await app.asyncShutdown(); throw error }
         try await app.autoRevert()
         try await app.asyncShutdown()
     }
 
-    private func input(org: UUID, user: UUID, chain: PackageSignatureTestCertificates, checksum: String = String(repeating: "a", count: 64), byteSize: Int = 3) throws -> PublishInput {
-        PublishInput(coordinates: .init(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0")),
-            identity: .init(userID: user, organizationID: org, actorLabel: "ci", scopes: [.write]),
+    private func input(_ app: Application, org: UUID, user: UUID, chain: PackageSignatureTestCertificates, checksum: String = String(repeating: "a", count: 64), byteSize: Int = 3) async throws -> PublishInput {
+        let row = try await Token.query(on: app.db).filter(\.$organization.$id == org).first()
+        let token = try XCTUnwrap(row)
+        return try PublishInput(coordinates: .init(scope: try Scope("acme"), name: try PackageName("tool"), version: try SemanticVersion("1.0.0")),
+            identity: .init(tokenID: token.requireID(), userID: user, organizationID: org, actorLabel: "ci", scopes: [.write]),
             checksum: checksum, byteSize: byteSize, storageKey: "acme/tool/1.0.0/source-archive-\(checksum).zip",
             manifests: .init(defaultManifest: .init(filename: "Package.swift", content: "// swift-tools-version:5.9\n", swiftToolsVersion: nil, isDefault: true), versionedManifests: []),
             visibility: .public,
@@ -48,7 +59,7 @@ final class ReleaseSignatureDBTests: XCTestCase {
         try await withDB { app, store, org, user in
             let chain = try PackageSignatureTestCertificates(intermediate: true)
             try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
-            let request = try self.input(org: org, user: user, chain: chain)
+            let request = try await self.input(app, org: org, user: user, chain: chain)
             let material = try await store.signingMaterial(request.coordinates, identity: request.identity)
             XCTAssertEqual(material.trustRoots, [chain.root])
             let started = Date()
@@ -99,7 +110,9 @@ final class ReleaseSignatureDBTests: XCTestCase {
             try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
             let sql = try XCTUnwrap(app.db as? any SQLDatabase)
             try await sql.raw("ALTER TABLE audit_events ADD CONSTRAINT reject_publish_audit_fixture CHECK (action <> 'package.publish')").run()
-            await XCTAssertThrowsErrorAsync(try await store.publish(self.input(org: org, user: user, chain: chain), storingArchive: {})) { error in
+            let scopesBefore = try await PackageScope.query(on: app.db).count()
+            let packagesBefore = try await Package.query(on: app.db).count()
+            await XCTAssertThrowsErrorAsync(try await store.publish(try await self.input(app, org: org, user: user, chain: chain), storingArchive: {})) { error in
                 XCTAssertTrue(String(reflecting: error).contains("23514"), "Actual PostgreSQL CHECK rejection must reach the caller")
             }
             let scopes = try await PackageScope.query(on: app.db).count()
@@ -109,8 +122,8 @@ final class ReleaseSignatureDBTests: XCTestCase {
             let artifacts = try await Artifact.query(on: app.db).count()
             let manifests = try await ManifestDocument.query(on: app.db).count()
             let audits = try await AuditEvent.query(on: app.db).count()
-            XCTAssertEqual(scopes, 0)
-            XCTAssertEqual(packages, 0)
+            XCTAssertEqual(scopes, scopesBefore)
+            XCTAssertEqual(packages, packagesBefore)
             XCTAssertEqual(releases, 0)
             XCTAssertEqual(signatures, 0)
             XCTAssertEqual(artifacts, 0)
@@ -127,7 +140,7 @@ final class ReleaseSignatureDBTests: XCTestCase {
             // 서명 정책의 재확인을 통과해야 서명 레코드를 만드는 데까지 간다(신뢰 루트가 없으면 그 앞에서 거부된다).
             try await SigningTrustRootRecord(organizationID: org, root: chain.root).create(on: app.db)
             // 서명 레코드를 만든 뒤 아티팩트 검증에서 실패시켜 전체 트랜잭션을 되돌린다.
-            await XCTAssertThrowsErrorAsync(try await store.publish(self.input(org: org, user: user, chain: chain, byteSize: -1), storingArchive: {}))
+            await XCTAssertThrowsErrorAsync(try await store.publish(try await self.input(app, org: org, user: user, chain: chain, byteSize: -1), storingArchive: {}))
             let releases = try await Release.query(on: app.db).count()
             let signatures = try await ReleaseSignatureRecord.query(on: app.db).count()
             let audits = try await AuditEvent.query(on: app.db).count()
@@ -142,7 +155,7 @@ final class ReleaseSignatureDBTests: XCTestCase {
         for status in [SigningCertificateStatus.revoked, .blocked] {
             try await withDB { app, store, org, user in
                 let chain = try PackageSignatureTestCertificates(intermediate: true)
-                let request = try self.input(org: org, user: user, chain: chain)
+                let request = try await self.input(app, org: org, user: user, chain: chain)
                 // (1) 검증에 쓴 신뢰 루트가 지금은 없다.
                 await XCTAssertThrowsErrorAsync(try await store.publish(request, storingArchive: {})) { error in
                     XCTAssertEqual(error as? PublishStoreError, .signingPolicyChanged)

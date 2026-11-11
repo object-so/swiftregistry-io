@@ -147,19 +147,26 @@ struct FluentOrgStore: OrgManaging {
             .first() != nil
         else { throw OrgStoreError.notFound }
 
-        let scopeIDs = try await PackageScope.query(on: database)
-            .filter(\.$organization.$id == org)
-            .all()
-            .map { try $0.requireID() }
-        guard !scopeIDs.isEmpty else { return [] }
-
-        // .with(\.$scope)로 eager load — scope 프로퍼티는 join만으로는 안 채워진다.
-        let packages = try await Package.query(on: database)
-            .filter(\.$scope.$id ~~ scopeIDs)
-            .with(\.$scope)
-            .sort(\.$name)
-            .all()
-        let releases = try await Release.query(on: database).filter(\.$package.$id ~~ packages.compactMap(\.id)).all()
+        struct PackageRow: Decodable {
+            let id: UUID
+            let scope: String
+            let name: String
+            let visibility: PackageVisibility
+            let created_at: Date?
+        }
+        let sql = try PublishJobs.sql(database)
+        let access = PackageAuthorization.predicate(.user(userID: caller, organizationID: org), required: .packageRead)
+        // Filter before loading releases/signatures so unauthorized package metadata never enters the response.
+        let packages = try await sql.raw("""
+            SELECT p.id, s.name AS scope, p.name, p.visibility, p.created_at
+            FROM packages p JOIN scopes s ON s.id = p.scope_id
+            WHERE s.organization_id = \(bind: org)
+              AND EXISTS (SELECT 1 FROM memberships m WHERE m.organization_id = \(bind: org) AND m.user_id = \(bind: caller))
+              AND (p.visibility = 'public' OR \(access))
+            ORDER BY p.name, p.id
+            """).all(decoding: PackageRow.self)
+        guard !packages.isEmpty else { return [] }
+        let releases = try await Release.query(on: database).filter(\.$package.$id ~~ packages.map(\.id)).all()
         let signatures = try await ReleaseSignatureRecord.query(on: database).filter(\.$release.$id ~~ releases.compactMap(\.id)).all()
         let signedIDs = Set(signatures.map { $0.$release.id })
         return packages.map { package in
@@ -167,8 +174,8 @@ struct FluentOrgStore: OrgManaging {
                 guard let lhs = try? SemanticVersion($0.version), let rhs = try? SemanticVersion($1.version) else { return $0.version > $1.version }
                 return lhs > rhs
             }
-            var summary = PackageSummary(scope: package.scope.name, name: package.name,
-                           visibility: package.visibility, createdAt: package.createdAt)
+            var summary = PackageSummary(id: package.id, scope: package.scope, name: package.name,
+                           visibility: package.visibility, createdAt: package.created_at)
             summary.versionCount = versions.count
             summary.latestVersion = versions.first?.version
             summary.signed = versions.first?.id.map(signedIDs.contains) ?? false
@@ -202,8 +209,13 @@ struct FluentOrgStore: OrgManaging {
     }
 
     func createTokenAsOwner(org: UUID, caller: UUID, name: String, tokenHash: String,
-                            scopes: [TokenScope], expiresAt: Date?) async throws -> TokenSummary {
+                            scopes: [TokenScope], expiresAt: Date?, packages: [TokenPackageCapability]) async throws -> TokenSummary {
         try await database.transaction { tx in
+            try await PublishJobs.lock(tx)
+            let sql = try PublishJobs.sql(tx)
+            guard try await sql.raw("SELECT id FROM users WHERE id = \(bind: caller) FOR KEY SHARE").first() != nil else {
+                throw OrgStoreError.notFound
+            }
             // authorizeOwnerLocked가 owner 집합을 FOR UPDATE로 잠그고 caller가 그 안에 있는지 확인한다 —
             // 이 잠금이 유지되는 동안 삽입까지 마쳐야 "확인 후 강등"(TOCTOU) 경합을 차단한다(Codex #281 P1).
             _ = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
@@ -215,11 +227,12 @@ struct FluentOrgStore: OrgManaging {
                 if FluentTokenStore.isUniqueViolation(error) { throw TokenStoreError.hashCollision }
                 throw error
             }
+            try await TokenPackagePolicy.store(packages, for: token, on: tx)
             try await recordAudit(on: tx, org: org, caller: caller, subject: token.requireID().uuidString,
                                   action: "token.issued", detail: "scopes=\(token.scopes.map(\.rawValue).joined(separator: ",")),via=session")
             return TokenSummary(id: try token.requireID(), name: token.name, scopes: token.scopes,
                                 lastUsedAt: nil, lastUsedIP: nil, expiresAt: token.expiresAt,
-                                revokedAt: nil, createdAt: token.createdAt)
+                                revokedAt: nil, createdAt: token.createdAt, packages: packages)
         }
     }
 
@@ -236,10 +249,13 @@ struct FluentOrgStore: OrgManaging {
             .filter(\.$organization.$id == org)
             .sort(\.$createdAt, .descending)
             .all()
+        let caps = try await TokenPackagePolicy.list(tokenIDs: tokens.map { try $0.requireID() }, org: org, on: database)
         return try tokens.map { token in
-            TokenSummary(id: try token.requireID(), name: token.name, scopes: token.scopes,
+            let id = try token.requireID()
+            return TokenSummary(id: id, name: token.name, scopes: token.scopes,
                         lastUsedAt: token.lastUsedAt, lastUsedIP: token.lastUsedIP,
-                        expiresAt: token.expiresAt, revokedAt: token.revokedAt, createdAt: token.createdAt)
+                        expiresAt: token.expiresAt, revokedAt: token.revokedAt, createdAt: token.createdAt,
+                        packages: caps[id] ?? [])
         }
     }
 
@@ -313,7 +329,7 @@ struct FluentOrgStore: OrgManaging {
         return owners.count
     }
 
-    private func recordAudit(on tx: any Database, org: UUID, caller: UUID, subject: String,
+    func recordAudit(on tx: any Database, org: UUID, caller: UUID, subject: String,
                                        action: String, detail: String? = nil) async throws {
         guard let organization = try await Organization.find(org, on: tx),
               let actor = try await User.find(caller, on: tx) else { throw OrgStoreError.notFound }

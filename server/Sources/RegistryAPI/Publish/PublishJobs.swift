@@ -8,6 +8,8 @@ import Vapor
 struct QueuedPublishInput: Codable, Sendable {
     let organizationID: UUID
     let tokenID: UUID?
+    let serviceAccountID: UUID?
+    let serviceCredentialID: UUID?
     let actorID: UUID?
     let actorLabel: String?
     let organizationLabel: String?
@@ -23,6 +25,7 @@ struct QueuedPublishInput: Codable, Sendable {
          signature: PublishSignature?, archive: [UInt8], clientIP: String?) throws {
         guard let org = identity.organizationID else { throw PublishStoreError.organizationRequired }
         tokenID = identity.tokenID
+        serviceAccountID = identity.serviceAccountID; serviceCredentialID = identity.serviceCredentialID
         organizationID = org; actorID = identity.userID; actorLabel = identity.actorLabel
         organizationLabel = identity.organizationLabel; self.metadata = metadata?.rawJSON
         self.visibility = visibility.rawValue; signatureFormat = signature?.format
@@ -30,7 +33,8 @@ struct QueuedPublishInput: Codable, Sendable {
         self.clientIP = clientIP; archiveChecksum = SourceArchiveChecksum.sha256Hex(archive)
     }
     var identity: PublishIdentity {
-        PublishIdentity(tokenID: tokenID, userID: actorID, organizationID: organizationID, actorLabel: actorLabel,
+        PublishIdentity(tokenID: tokenID, userID: actorID, organizationID: organizationID,
+                        serviceAccountID: serviceAccountID, serviceCredentialID: serviceCredentialID, actorLabel: actorLabel,
                         organizationLabel: organizationLabel, scopes: [.packagePublish])
     }
 }
@@ -61,29 +65,6 @@ enum PublishJobs {
     static func lock(_ db: any Database) async throws {
         try await sql(db).raw("SELECT pg_advisory_xact_lock(hashtext('publish-queue'))").run()
     }
-    /// Hold the token and membership locks through the release commit. Missing legacy token IDs fail closed.
-    static func reauthorize(_ input: QueuedPublishInput, on db: any Database, path: String) async throws {
-        guard let tokenID = input.tokenID,
-              let token = try await FluentTokenStore.lockedToken(id: tokenID, organizationID: input.organizationID, on: db),
-              token.revokedAt == nil, token.expiresAt.map({ $0 > Date() }) ?? true else {
-            throw RegistryAbort(.unauthorized(detail: "유효한 레지스트리 토큰이 필요합니다.", instance: path))
-        }
-        guard token.$user.id == input.actorID, Permission.tokenGrants(token.scopes, .packagePublish) else {
-            throw RegistryAbort(.forbidden(instance: path))
-        }
-        if let userID = token.$user.id {
-            try await sql(db).raw("""
-                SELECT id FROM memberships WHERE user_id = \(bind: userID)
-                AND organization_id = \(bind: input.organizationID) FOR SHARE
-                """).run()
-            guard let membership = try await Membership.query(on: db).filter(\.$user.$id == userID)
-                .filter(\.$organization.$id == input.organizationID).first(),
-                Permission.roleGrants(membership.role, .packagePublish) else {
-                throw RegistryAbort(.forbidden(instance: path))
-            }
-        }
-    }
-
     /// Retaining staging_key schedules repeatable cleanup by AsyncPublishJob's terminal-row reaper.
     static func cancelQueued(tokenID: UUID, organizationID: UUID, on db: any Database) async throws {
         try await sql(db).raw("""
@@ -117,7 +98,10 @@ enum PublishJobs {
         // Persist first (not ready): interrupted/late uploads always have a durable cleanup owner.
         try await req.db.transaction { tx in
             try await lock(tx)
-            do { try await FluentPublishStore(database: tx).reserve(coordinates, identity: identity) }
+            do {
+                _ = try await PublishAuthorization.package(coordinates, identity: identity, on: tx, locking: true)
+                try await FluentPublishStore(database: tx).reserve(coordinates, identity: identity)
+            }
             catch let error as PublishStoreError { throw RegistryAbort(PublishController.problem(for: error, instance: req.url.path)) }
             let active = PublishJob.query(on: tx).filter(\.$state ~~ ["queued", "processing"])
             let total = try await active.count()
@@ -146,11 +130,22 @@ enum PublishJobs {
         }
         return accepted(location: location)
     }
-    static func owned(_ req: Request, on db: any Database) async throws -> PublishJob {
-        guard let org = req.publishIdentity?.organizationID,
+    static func owned(_ req: Request, on db: any Database, locking: Bool = false) async throws -> PublishJob {
+        guard let identity = req.publishIdentity, let org = identity.organizationID,
               let id = req.parameters.get("jobID", as: UUID.self),
               let job = try await PublishJob.find(id, on: db), job.organizationID == org else {
             throw RegistryAbort(.notFound(instance: req.url.path))
+        }
+        let coordinates = PublishCoordinates(scope: try Scope(job.scope), name: try PackageName(job.name), version: try SemanticVersion(job.version))
+        do { _ = try await PublishAuthorization.package(coordinates, identity: identity, on: db, locking: locking) }
+        catch let error as RegistryAbort {
+            guard [401, 403].contains(error.problem.status) else { throw error }
+            throw RegistryAbort(.notFound(instance: req.url.path))
+        } catch let error as PublishStoreError {
+            switch error {
+            case .scopeForbidden, .organizationRequired: throw RegistryAbort(.notFound(instance: req.url.path))
+            default: throw error
+            }
         }
         return job
     }
@@ -174,10 +169,11 @@ enum PublishJobs {
     }
     static func cancel(_ req: Request) async throws -> Response {
         let id = try await req.db.transaction { tx in
+            try await lock(tx)
             let candidate = try await owned(req, on: tx)
             let id = try candidate.requireID()
             try await sql(tx).raw("SELECT id FROM publish_jobs WHERE id = \(bind: id) FOR UPDATE").run()
-            let job = try await owned(req, on: tx)
+            let job = try await owned(req, on: tx, locking: true)
             guard job.state == "queued", job.ready else { throw RegistryAbort(.conflict(instance: req.url.path)) }
             job.state = "canceled"; job.updatedAt = Date()
             try await job.update(on: tx)

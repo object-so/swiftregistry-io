@@ -4,8 +4,8 @@ import Foundation
 public enum Checksum {
     /// 소문자 SHA-256 hex 문자열(정확히 64자, `[0-9a-f]`)인가.
     public static func isSHA256Hex(_ value: String) -> Bool {
-        value.count == 64 && value.allSatisfy { character in
-            (character.isASCII && character.isNumber) || ("a"..."f").contains(character)
+        value.utf8.count == 64 && value.utf8.allSatisfy { byte in
+            (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
         }
     }
 

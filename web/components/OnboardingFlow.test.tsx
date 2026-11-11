@@ -53,8 +53,25 @@ describe("onboarding flow", () => {
     await user.click(screen.getByRole("button", { name: /Fixture team/ }));
     expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
     expect(mocks.get).toHaveBeenCalledTimes(3);
+    expect(mocks.get.mock.calls.map(([path]) => path)).toEqual([
+      "/api/orgs/{id}/scopes", "/api/orgs/{id}/tokens", "/api/orgs/{id}/packages",
+    ]);
     expect(mocks.post).not.toHaveBeenCalled();
     expect(screen.queryByText(/Published!/)).not.toBeInTheDocument();
+  });
+
+  it("refreshes token package choices without losing the entered token name", async () => {
+    const user = userEvent.setup({ delay: null });
+    render(<OnboardingFlow locale="en" organizations={[org]} />);
+    await user.click(screen.getByRole("button", { name: /Fixture team/ }));
+    expect(await screen.findByText(t.onboarding.noPackages)).toBeVisible();
+    await user.type(screen.getByRole("textbox", { name: t.tokens.nameLabel }), "prepared-token");
+    mocks.get.mockImplementation((path) => ok(path.endsWith("/packages")
+      ? [{ id: "package-fixture", scope: "fixture", name: "kit", visibility: "private" }] : []));
+    await user.click(screen.getByRole("button", { name: t.onboarding.check }));
+    expect(await screen.findByRole("checkbox", { name: "fixture.kit" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: t.tokens.nameLabel })).toHaveValue("prepared-token");
+    expect(mocks.post).not.toHaveBeenCalled();
   });
 
   it("keeps a failed resume visible and retries reads instead of another create", async () => {

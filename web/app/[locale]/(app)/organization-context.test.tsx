@@ -16,6 +16,7 @@ vi.mock("@/lib/auth/session", () => ({
 vi.mock("@/lib/api/orgs", () => ({
   getMyOrgs: vi.fn(),
   getMembersForOrg: async (id: string) => { requests(`/api/orgs/${id}/members`); return []; },
+  getTeamsForOrg: async (id: string) => { requests(`/api/orgs/${id}/teams`); return []; },
 }));
 vi.mock("@/lib/api/audit", () => ({
   AUDIT_PER_PAGE: 50,
@@ -25,6 +26,7 @@ vi.mock("@/components/AccountSettings", () => ({
   OrganizationSettings: ({ org }: { org: { id: string } }) => { requests(`/api/orgs/${org.id}/settings`); return null; },
 }));
 vi.mock("@/components/TeamInvitations", () => ({ TeamInvitations: () => null }));
+vi.mock("@/components/TeamManager", () => ({ TeamManager: () => null }));
 vi.mock("@/components/SSOSettings", () => ({ SSOSettings: () => null }));
 
 import { getSessionUser } from "@/lib/auth/session";

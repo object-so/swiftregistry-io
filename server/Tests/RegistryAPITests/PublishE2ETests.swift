@@ -78,6 +78,12 @@ final class PublishE2ETests: XCTestCase {
             let token = try Token(organizationID: orgID, name: "ci", tokenHash: String(repeating: "e", count: 64), scopes: [.read, .write])
             try await token.create(on: app.db)
             let tokenID = try token.requireID()
+            let scope = PackageScope(organizationID: orgID, scope: try Scope("acme"))
+            try await scope.create(on: app.db)
+            let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("tool"))
+            try await package.create(on: app.db)
+            try await TokenPackageAccess(organizationID: orgID, scopeID: scope.requireID(), packageID: package.requireID(),
+                                         tokenID: tokenID, permission: .publish).create(on: app.db)
             app.publishAuthenticatorFactory = { _ in
                 StubAuth(identity: PublishIdentity(tokenID: tokenID, organizationID: orgID, actorLabel: "ci",
                                                    organizationLabel: "acme-org", scopes: [.read, .write]))
@@ -95,6 +101,11 @@ final class PublishE2ETests: XCTestCase {
 
     /// PUT /acme/tool/1.0.0 발행. `visibility`가 있으면 `X-Swift-Registry-Visibility` 헤더로 보낸다(없으면 기본 private).
     private func publish(_ app: Application, visibility: String?, metadata: String? = nil) async throws {
+        // Visibility belongs to explicit package creation, not a later release upload.
+        let row = try await RegistryCore.Package.query(on: app.db).first()
+        let package = try XCTUnwrap(row)
+        package.visibility = visibility == "public" ? .public : .private
+        try await package.update(on: app.db)
         try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
             req.headers.bearerAuthorization = .init(token: "e2e")
             req.headers.contentType = HTTPMediaType(type: "multipart", subType: "form-data", parameters: ["boundary": Self.boundary])
@@ -152,6 +163,7 @@ final class PublishE2ETests: XCTestCase {
 
     private func assertMetadataRejected(_ values: [String], status: HTTPResponseStatus) async throws {
         try await withE2EApp { app, orgID in
+            let packagesBefore = try await Package.query(on: app.db).count()
             for (index, raw) in values.enumerated() {
                 try await app.test(.PUT, "acme/tool/1.0.0", beforeRequest: { req in
                     req.headers.bearerAuthorization = .init(token: "e2e")
@@ -172,7 +184,7 @@ final class PublishE2ETests: XCTestCase {
                 let packages = try await Package.query(on: app.db).count()
                 XCTAssertEqual(releases, 0)
                 XCTAssertEqual(artifacts, 0)
-                XCTAssertEqual(packages, 0)
+                XCTAssertEqual(packages, packagesBefore)
                 let audits = try await AuditEvent.query(on: app.db)
                     .filter(\.$action == "package.publish.rejected").all()
                 XCTAssertEqual(audits.count, index + 1)
@@ -416,7 +428,8 @@ final class PublishE2ETests: XCTestCase {
             let canceled = try XCTUnwrap(canceledResult)
             XCTAssertEqual(canceled.state, "canceled")
             XCTAssertNotNil(canceled.stagingKey)
-            try await self.status(app, job: job, expected: .gone)
+            // A revoked credential cannot inspect even its retained cancellation tombstone.
+            try await self.status(app, job: job, expected: .notFound)
             let worker = AsyncPublishJob(database: app.db, store: try self.stagingStore(app),
                 limits: .init(staleAfter: 0))
             try await worker.afterRun()
@@ -507,6 +520,10 @@ final class PublishE2ETests: XCTestCase {
             let userID = try user.requireID()
             let membership = Membership(userID: userID, organizationID: org, role: .admin)
             try await membership.create(on: app.db)
+            let packageRow = try await RegistryCore.Package.query(on: app.db).first()
+            let package = try XCTUnwrap(packageRow)
+            try await PackageGrant(organizationID: org, scopeID: package.$scope.id, packageID: package.requireID(),
+                                   subject: .member(membership.requireID()), permission: .publish).create(on: app.db)
             let tokenResult = try await Token.query(on: app.db).first()
             let token = try XCTUnwrap(tokenResult)
             token.$user.id = userID

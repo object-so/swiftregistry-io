@@ -1,17 +1,29 @@
+import FluentKit
 import Foundation
 
-/// 패키지 read 인가 **순수 predicate**(RegistryCore가 Vapor-free 유지). `(visibility, ownerOrgID) -> Bool`로
-/// "이 요청자가 이 패키지를 읽을 수 있는가"만 판정한다. 라우트 계층(RegistryAPI)이 요청 신원에서 이 값을 만들어
-/// ``PackageQuery``의 단일 chokepoint(`findPackage`/`findIdentifiers`)에 주입한다 — DAL은 요청·신원을 모른다.
-///
-/// **불변식**: public은 항상 허용, private는 predicate가 허용할 때만. 익명(``anonymous``)은 public만 — 따라서
-/// 신원이 없거나 미구성이면 자동으로 public-only로 fail-safe하게 좁혀진다.
+/// Registry read context. Production principals are reauthorized against the current package in the DB.
+/// The pure predicate initializer supports internal tools and in-memory fixtures.
 public struct ReadAuthorization: Sendable {
-    /// `(패키지 visibility, 소유 organization id) -> 읽기 허용 여부`.
+    public let principal: PackagePrincipal?
+    /// Principal private reads fail closed here; DB callers use `allows` with the package UUID.
     public let isAllowed: @Sendable (PackageVisibility, UUID) -> Bool
 
     public init(isAllowed: @escaping @Sendable (PackageVisibility, UUID) -> Bool) {
+        principal = nil
         self.isAllowed = isAllowed
+    }
+
+    public init(principal: PackagePrincipal) {
+        self.principal = principal
+        isAllowed = { visibility, _ in visibility == .public }
+    }
+
+    public func allows(visibility: PackageVisibility, ownerOrgID: UUID, packageID: UUID, on database: any Database) async throws -> Bool {
+        if visibility == .public { return true }
+        if let principal {
+            return try await PackageAuthorization(database: database).allows(principal, packageID: packageID, required: .packageRead)
+        }
+        return isAllowed(visibility, ownerOrgID)
     }
 
     /// 익명(무인증): public만 허용.

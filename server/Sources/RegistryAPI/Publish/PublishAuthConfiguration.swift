@@ -52,6 +52,9 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
             throw AuthError.invalidToken
         }
         let hash = hasher.hash(bearer)
+        if bearer.hasPrefix(TokenHasher.serviceCredentialPrefix) {
+            return try await authenticateServiceCredential(bearer: bearer, hash: hash, clientIP: clientIP)
+        }
         // 조직(slug)을 함께 적재한다 — 실패 감사의 테넌트 귀속에 organizationLabel이 필요하며, 누락 시
         // ``FluentAuditLog``가 "FK↔라벨" 불변식 때문에 org FK를 떨궈 거부/검증 실패가 테넌트 미귀속으로 남는다.
         guard let token = try await Token.query(on: db).filter(\.$tokenHash == hash)
@@ -80,6 +83,31 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
         )
         // last-used 기록은 **best-effort 텔레메트리** — 실패해도 인증을 깨지 않는다(이미 검증 완료).
         await recordUsage(token, clientIP: clientIP, now: Date())
+        return identity
+    }
+
+    private func authenticateServiceCredential(bearer: String, hash: String, clientIP: String?) async throws -> PublishIdentity {
+        let suffix = bearer.utf8.dropFirst(TokenHasher.serviceCredentialPrefix.utf8.count)
+        guard suffix.count == 43, suffix.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }),
+              let credential = try await ServiceAccountCredential.query(on: db).filter(\.$tokenHash == hash)
+            .with(\.$organization).with(\.$serviceAccount).first() else { throw AuthError.invalidToken }
+        let now = Date()
+        guard credential.revokedAt == nil, credential.serviceAccount.disabledAt == nil,
+              credential.serviceAccount.$organization.id == credential.$organization.id,
+              credential.createdAt <= now, !credential.scopes.isEmpty else { throw AuthError.invalidToken }
+        guard credential.expiresAt > now else { throw AuthError.expired }
+        let credentialID = try credential.requireID()
+        let accountID = credential.$serviceAccount.id
+        let identity = PublishIdentity(organizationID: credential.$organization.id,
+            serviceAccountID: accountID, serviceCredentialID: credentialID,
+            actorLabel: "service-account:\(accountID.uuidString):credential-id:\(credentialID.uuidString)",
+            organizationLabel: credential.organization.slug, scopes: credential.scopes)
+        if credential.lastUsedAt.map({ now.timeIntervalSince($0) >= Self.usageThrottle }) ?? true {
+            credential.lastUsedAt = now
+            if let clientIP { credential.lastUsedIP = clientIP }
+            do { try await credential.update(on: db) }
+            catch { db.logger.debug("서비스 credential 사용 기록 갱신 실패(무시)") }
+        }
         return identity
     }
 

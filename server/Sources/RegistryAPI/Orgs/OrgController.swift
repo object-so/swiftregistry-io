@@ -7,12 +7,19 @@ import RegistryCore
 /// 강제한다 — 컨트롤러는 caller 신원(`actor.userID`)만 전달하고 결과 오류를 problem+json으로 매핑한다.
 /// cross-tenant/비-owner는 **404**로 흡수한다(존재/역할 oracle 방지). 403은 쓰지 않는다.
 struct OrgController: RouteCollection {
+    private struct PackageBootstrapInput: Content {
+        let scope: String
+        let name: String
+        let visibility: PackageVisibility?
+    }
+
     func boot(routes: any RoutesBuilder) throws {
         let orgs = routes.grouped(SessionGuard()).grouped("api", "orgs")
         orgs.post(use: create)                                 // POST   /api/orgs                  201
         orgs.get(use: listMine)                                // GET    /api/orgs                  200
         orgs.get(":id", "scopes", use: listScopes)             // GET    /api/orgs/:id/scopes       200
         orgs.get(":id", "packages", use: listPackages)         // GET    /api/orgs/:id/packages     200
+        orgs.on(.POST, ":id", "packages", body: .stream, use: bootstrapPackage)
         orgs.get(":id", "audit", use: listAudit)               // GET    /api/orgs/:id/audit        200 (owner 전용)
         orgs.post(":id", "tokens", use: createToken)           // POST   /api/orgs/:id/tokens       201 (owner 전용)
         orgs.get(":id", "tokens", use: listTokens)             // GET    /api/orgs/:id/tokens       200 (owner 전용)
@@ -21,6 +28,29 @@ struct OrgController: RouteCollection {
         orgs.post(":id", "members", use: addMember)            // POST   /api/orgs/:id/members      201
         orgs.delete(":id", "members", ":userId", use: removeMember)  // DELETE …/members/:userId    204
         orgs.patch(":id", "members", ":userId", use: changeRole)     // PATCH  …/members/:userId     200
+    }
+
+    func bootstrapPackage(_ req: Request) async throws -> Response {
+        let org = try Self.uuidParam(req, "id"), caller = try Self.actor(req).userID
+        let store = FluentOrgStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+        do {
+            try await store.requirePackageAdministrator(org: org, caller: caller)
+            let input = try await SigningController.decode(PackageBootstrapInput.self, req, maxBytes: 1024)
+            let package = try await store.bootstrapPackage(org: org, caller: caller, scope: input.scope,
+                                                          name: input.name, visibility: input.visibility ?? .private)
+            let response = Response(status: .created)
+            try response.content.encode(package)
+            response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+            return response
+        } catch let error as OrgStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: req.url.path))
+        } catch PackageBootstrapError.invalidIdentifier {
+            throw RegistryAbort(.unprocessableEntity(detail: "패키지 식별자가 유효하지 않습니다.", instance: req.url.path))
+        } catch PackageBootstrapError.alreadyExists {
+            throw RegistryAbort(.conflict(detail: "이미 등록된 패키지입니다.", instance: req.url.path))
+        } catch PublishStoreError.planLimitExceeded {
+            throw RegistryAbort(.forbidden(detail: "요금제 한도", instance: req.url.path))
+        }
     }
 
     // MARK: - POST /api/orgs
@@ -196,7 +226,7 @@ struct OrgController: RouteCollection {
         let summary: TokenSummary
         do {
             summary = try await store.createTokenAsOwner(org: orgID, caller: actor.userID, name: body.name,
-                                                          tokenHash: generated.hash, scopes: requested, expiresAt: expiresAt)
+                                                          tokenHash: generated.hash, scopes: requested, expiresAt: expiresAt, packages: body.packages)
         } catch let error as OrgStoreError {
             throw RegistryAbort(Self.problem(for: error, instance: path))
         } catch let error as TokenStoreError {
@@ -209,7 +239,8 @@ struct OrgController: RouteCollection {
         let dto = CreatedTokenResponse(
             id: summary.id, token: generated.plaintext, name: summary.name,
             scopes: summary.scopes.map(\.rawValue),
-            expiresAt: TokenController.iso8601(summary.expiresAt), createdAt: TokenController.iso8601(summary.createdAt))
+            expiresAt: TokenController.iso8601(summary.expiresAt), createdAt: TokenController.iso8601(summary.createdAt),
+            packages: summary.packages)
         let response = Response(status: .created)
         try response.content.encode(dto)
         // 평문 토큰을 담은 응답은 절대 캐시하지 않는다(TokenController.create와 동일 계약).
@@ -423,16 +454,18 @@ struct CreateOrgTokenRequest: Content {
     let scopes: [String]?
     let scopesExplicitlyProvided: Bool
     let expiresAt: String?
+    let packages: [TokenPackageCapability]
 
     private enum CodingKeys: String, CodingKey {
-        case name, scopes, expiresAt
+        case name, scopes, expiresAt, packages
     }
 
-    init(name: String, scopes: [String]?, expiresAt: String?) {
+    init(name: String, scopes: [String]?, expiresAt: String?, packages: [TokenPackageCapability] = []) {
         self.name = name
         self.scopes = scopes
         self.scopesExplicitlyProvided = scopes != nil
         self.expiresAt = expiresAt
+        self.packages = packages
     }
 
     init(from decoder: any Decoder) throws {
@@ -441,6 +474,7 @@ struct CreateOrgTokenRequest: Content {
         scopesExplicitlyProvided = container.contains(.scopes)
         scopes = try container.decodeIfPresent([String].self, forKey: .scopes)
         expiresAt = try container.decodeIfPresent(String.self, forKey: .expiresAt)
+        packages = try container.decodeIfPresent([TokenPackageCapability].self, forKey: .packages) ?? []
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -448,6 +482,7 @@ struct CreateOrgTokenRequest: Content {
         try container.encode(name, forKey: .name)
         try container.encodeIfPresent(scopes, forKey: .scopes)
         try container.encodeIfPresent(expiresAt, forKey: .expiresAt)
+        try container.encode(packages, forKey: .packages)
     }
 }
 
@@ -521,6 +556,7 @@ struct ScopeItem: Content {
 }
 
 struct OrgPackageItem: Content {
+    let id: UUID
     let versionCount: Int
     let latestVersion: String?
     let signed: Bool
@@ -530,6 +566,7 @@ struct OrgPackageItem: Content {
     let createdAt: String?
 
     init(_ s: PackageSummary) {
+        id = s.id
         versionCount = s.versionCount; latestVersion = s.latestVersion; signed = s.signed
         self.scope = s.scope; self.name = s.name
         self.visibility = s.visibility.rawValue; self.createdAt = TokenController.iso8601(s.createdAt)
@@ -553,3 +590,5 @@ struct AuditItem: Content {
         self.createdAt = TokenController.iso8601(s.createdAt)
     }
 }
+
+extension PackageBootstrapSummary: Content {}

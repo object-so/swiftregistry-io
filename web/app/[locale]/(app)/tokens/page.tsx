@@ -48,7 +48,7 @@ export default async function TokensPage({
               {t.tokens.orgLabel}: <span className="font-semibold text-ink-2">{ownerOrg.name}</span>
             </p>
             <TokenManager
-              key={ownerOrg.id}
+              key={`${locale}:${ownerOrg.id}`}
               locale={locale}
               orgId={ownerOrg.id}
               initial={tokens.map((tok) => ({
@@ -57,24 +57,12 @@ export default async function TokensPage({
                 scopes: tok.scopes,
                 lastUsedAt: tok.lastUsedAt,
                 revoked: tok.revoked,
+                packages: tok.packages,
+                expiresAt: tok.expiresAt,
+                revokedAt: tok.revokedAt,
               }))}
-              labels={{
-                create: t.tokens.create,
-                nameLabel: t.tokens.nameLabel,
-                namePlaceholder: t.tokens.namePlaceholder,
-                createdOnce: t.tokens.createdOnce,
-                revoke: t.tokens.revoke,
-                revoked: t.tokens.revoked,
-                lastUsed: t.tokens.lastUsed,
-                never: t.tokens.never,
-                empty: t.tokens.empty,
-                scopes: t.tokens.scopes,
-                errServer: t.tokens.errServer,
-                copy: t.codeBlock.copy,
-                copied: t.codeBlock.copied,
-                failed: t.codeBlock.failed,
-                region: t.codeBlock.region,
-              }}
+              labels={{ ...t.tokens, ...t.codeBlock }}
+              serviceAccountLabels={t.serviceAccounts}
             />
           </>
         ) : (

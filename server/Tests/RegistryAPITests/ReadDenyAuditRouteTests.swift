@@ -16,6 +16,8 @@ final class ReadDenyAuditRouteTests: XCTestCase {
     private static let ownerOrg = UUID()
     private static let otherOrg = UUID()
     private static let otherUser = UUID()
+    private static let ownerToken = UUID()
+    private static let otherToken = UUID()
     /// 감사 actorLabel — 토큰 **이름**(비밀 아님)을 모델링한다. bearer 시크릿 문자열과 무관해야 누출 검증이 유효하다.
     private static let tokenLabel = "acme-ci-token"
     /// private 패키지 소유 org slug(감사 귀속 라벨) — deny 이벤트가 이 org 감사 피드에 노출되도록.
@@ -28,7 +30,8 @@ final class ReadDenyAuditRouteTests: XCTestCase {
         var userID: UUID? = ReadDenyAuditRouteTests.otherUser
         func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
             guard let org = tokenToOrg[bearer] else { throw AuthError.invalidToken }
-            return PublishIdentity(tokenID: UUID(), userID: userID,
+            let tokenID = org == ReadDenyAuditRouteTests.ownerOrg ? ReadDenyAuditRouteTests.ownerToken : ReadDenyAuditRouteTests.otherToken
+            return PublishIdentity(tokenID: tokenID, userID: userID,
                                    organizationID: org, actorLabel: actorLabel,
                                    scopes: [.packageRead])
         }
@@ -48,7 +51,7 @@ final class ReadDenyAuditRouteTests: XCTestCase {
                   releases: [release], visibility: .public),
             .init(scope: "acme", name: "secret", canonicalURL: "github.com/acme/secret",
                   releases: [release], visibility: .private, ownerOrganizationID: ownerOrg,
-                  ownerOrganizationSlug: ownerSlug),
+                  ownerOrganizationSlug: ownerSlug, authorizedPrincipals: [.token(tokenID: ownerToken, organizationID: ownerOrg)]),
         ])
     }
 
@@ -366,7 +369,8 @@ final class ReadDenyAuditRouteTests: XCTestCase {
                 .init(version: "1.0.0", isYanked: true, createdAt: Date(),
                       sourceArchive: ArtifactDigest(sha256Hex: String(repeating: "a", count: 64), byteSize: 3),
                       sourceArchiveStorageKey: "fixture.zip", manifests: []),
-            ], visibility: .private, ownerOrganizationID: Self.ownerOrg),
+            ], visibility: .private, ownerOrganizationID: Self.ownerOrg,
+               authorizedPrincipals: [.token(tokenID: Self.ownerToken, organizationID: Self.ownerOrg)]),
         ])
         try await withReadApp(environment: .production, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
             app.packageQueryFactory = { _ in query }

@@ -13,6 +13,8 @@ final class ReadAuthorizationRouteTests: XCTestCase {
     private static let ownerOrg = UUID()
     private static let otherOrg = UUID()
     private static let reader = UUID()
+    private static let ownerToken = UUID()
+    private static let otherToken = UUID()
     private static let privateCanonical = (try? RepositoryURL("https://github.com/acme/secret").canonical) ?? "github.com/acme/secret"
 
     /// org 토큰 → `package:read` 신원으로 매핑하는 스텁(무등록 토큰은 invalidToken → 미들웨어가 익명 처리).
@@ -20,7 +22,8 @@ final class ReadAuthorizationRouteTests: XCTestCase {
         let tokenToOrg: [String: UUID]
         func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
             guard let org = tokenToOrg[bearer] else { throw AuthError.invalidToken }
-            return PublishIdentity(userID: ReadAuthorizationRouteTests.reader, organizationID: org, actorLabel: "read-test-token", scopes: [.packageRead])
+            let tokenID = org == ReadAuthorizationRouteTests.ownerOrg ? ReadAuthorizationRouteTests.ownerToken : ReadAuthorizationRouteTests.otherToken
+            return PublishIdentity(tokenID: tokenID, userID: ReadAuthorizationRouteTests.reader, organizationID: org, actorLabel: "read-test-token", scopes: [.packageRead])
         }
     }
 
@@ -35,7 +38,10 @@ final class ReadAuthorizationRouteTests: XCTestCase {
             .init(scope: "demo", name: "public-pkg", canonicalURL: "github.com/demo/public-pkg",
                   releases: [release], visibility: .public),
             .init(scope: "acme", name: "secret", canonicalURL: privateCanonical,
-                  releases: [release], visibility: .private, ownerOrganizationID: ownerOrg, ownerOrganizationSlug: "owner-org"),
+                  releases: [release], visibility: .private, ownerOrganizationID: ownerOrg, ownerOrganizationSlug: "owner-org",
+                  authorizedPrincipals: [.token(tokenID: ownerToken, organizationID: ownerOrg)]),
+            .init(scope: "acme", name: "ungranted", releases: [release], visibility: .private,
+                  ownerOrganizationID: ownerOrg, ownerOrganizationSlug: "owner-org"),
         ])
     }
 
@@ -125,6 +131,14 @@ final class ReadAuthorizationRouteTests: XCTestCase {
         }
     }
 
+    func testSameOrganizationCredentialDoesNotReadAnUngrantedPackage() async throws {
+        try await withReadApp(tokenToOrg: ["member-tok": Self.ownerOrg]) { app in
+            try await app.test(.GET, "acme/ungranted", headers: bearerHeaders("member-tok")) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
+        }
+    }
+
     func testOtherOrgTokenReadsPrivate404() async throws {
         // 다른 org 토큰은 이 org의 private를 못 본다(404).
         let audit = CapturingAuditLog()
@@ -168,6 +182,24 @@ final class ReadAuthorizationRouteTests: XCTestCase {
             // 소유 org 토큰: 식별자 노출(200).
             try await app.test(.GET, "identifiers?url=\(encoded)", headers: bearerHeaders("member-tok")) { res async in
                 XCTAssertEqual(res.status, .ok)
+            }
+        }
+    }
+
+    private struct UnboundReadAuthenticator: PublishAuthenticator {
+        func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
+            PublishIdentity(organizationID: ReadAuthorizationRouteTests.ownerOrg, actorLabel: "unbound-fixture", scopes: [.packageRead])
+        }
+    }
+
+    func testOrganizationAndScopeWithoutCredentialPrincipalCannotAuthorizePrivateRead() async throws {
+        try await withReadApp { app in
+            app.publishAuthenticatorFactory = { _ in UnboundReadAuthenticator() }
+            try await app.test(.GET, "acme/secret", headers: bearerHeaders("unbound")) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
+            try await app.test(.GET, "demo/public-pkg", headers: bearerHeaders("unbound")) { response async in
+                XCTAssertEqual(response.status, .ok)
             }
         }
     }
