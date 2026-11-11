@@ -164,10 +164,10 @@ export function OnboardingFlow({ locale, organizations }: { locale: string; orga
           <TokenManager preparePackageHref="#prepare-package" key={workspace.organization.id} locale={locale} orgId={workspace.organization.id} initial={workspace.tokens} initialPackages={workspace.packages} labels={{
             ...t.tokens, copy: t.codeBlock.copy, copied: t.codeBlock.copied, failed: t.codeBlock.failed, region: t.codeBlock.region,
           }} />
-          {workspace.packages.length ? workspace.packages.map((pkg) => <section key={pkg.id}>
+          {workspace.packages.map((pkg) => <section key={pkg.id}>
             <h2 className="mb-3 text-sm font-bold text-ink">{pkg.scope}.{pkg.name}</h2>
             <CodeBlock code={`swift package-registry login "<REGISTRY_URL>" --token "$TOKEN"\nswift package-registry publish ${pkg.scope}.${pkg.name} 1.0.0 --url "<REGISTRY_URL>"`} language="bash" {...codeLabels} />
-          </section>) : <p className="text-sm text-ink-2">{c.noScopeBody}</p>}
+          </section>)}
           <section>
             <h2 className="text-sm font-bold text-ink">{o.registered}</h2>
             {workspace.packages.length ? <ul className="mt-3 space-y-2">{workspace.packages.map((pkg) =>
