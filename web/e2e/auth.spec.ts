@@ -41,7 +41,15 @@ test.describe("인증 세션", () => {
     await page.goto("/ko/login");
     await page.getByLabel("이메일").fill("dev@example.com");
     await page.getByLabel("비밀번호").fill("hunter2-secret");
-    await page.getByRole("button", { name: "로그인", exact: true }).click();
+    const [loginResponse] = await Promise.all([
+      page.waitForResponse((res) => res.url().endsWith("/api/auth/login") && res.request().method() === "POST"),
+      page.getByRole("button", { name: "로그인", exact: true }).click(),
+    ]);
+    expect(loginResponse.ok()).toBe(true);
+    expect(Object.hasOwn(await loginResponse.allHeaders(), "x-middleware-set-cookie")).toBe(false);
+    const sessionCookie = (await page.context().cookies()).find(cookie => cookie.name === "swr_session");
+    expect(sessionCookie?.httpOnly).toBe(true);
+    expect(await page.evaluate(() => document.cookie.includes("swr_session="))).toBe(false);
     await expect(page).toHaveURL(/\/ko\/dashboard$/);
 
     // finally 블록은 로그아웃 응답 상태와 무관하게 항상 /login으로 보내므로, URL 확인만으로는
