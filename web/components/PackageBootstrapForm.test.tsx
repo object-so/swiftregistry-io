@@ -20,6 +20,18 @@ async function fill() {
   return user;
 }
 describe("package bootstrap", () => {
+  it("shows a visible visibility label for the custom selector", () => {
+    render(<PackageBootstrapForm locale="en" orgId="org-fixture" initialScope="fixture" owner />);
+    expect(screen.getByText(c.visibility)).toBeVisible();
+    expect(screen.getByRole("combobox", { name: c.visibility })).toHaveAccessibleName(c.visibility);
+  });
+  it("links a standalone owner to the canonical token route for the same organization", async () => {
+    mocks.post.mockImplementation(() => ok({ ...pkg, visibility: "private" }));
+    render(<PackageBootstrapForm locale="en" orgId="org-fixture" initialScope="fixture" owner />);
+    await fill();
+    expect(await screen.findByRole("link", { name: `${c.tokens} →` })).toHaveAttribute("href", "/en/tokens?org=org-fixture");
+    expect(screen.getByRole("link", { name: `${c.packages} →` })).toHaveAttribute("href", "/en/dashboard/packages?org=org-fixture");
+  });
   it("reconciles a lost response without issuing another mutation or changing actual visibility", async () => {
     mocks.post.mockRejectedValue(new TypeError("network"));
     mocks.get.mockImplementation(() => ok([pkg]));
