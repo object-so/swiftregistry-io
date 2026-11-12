@@ -70,7 +70,7 @@ export function PackageBootstrapForm({ locale, orgId, initialScope, owner, onCre
     <h2 className="text-lg font-bold text-ink">{c.title}</h2>
     {created ? <div role="status" className="space-y-4">
       <p>{c.success}</p><p className="break-all font-mono">{created.scope}.{created.name} · {t[created.visibility]}</p>
-      {!onCreated && <>{owner ? <Link className="inline-flex min-h-11 items-center text-accent-ink underline" href={`/${locale}/dashboard/tokens?org=${encodeURIComponent(orgId)}`}>{c.tokens} →</Link> : <p>{c.ownerHelp}</p>}</>}
+      {!onCreated && <>{owner ? <Link className="inline-flex min-h-11 items-center text-accent-ink underline" href={`/${locale}/tokens?org=${encodeURIComponent(orgId)}`}>{c.tokens} →</Link> : <p>{c.ownerHelp}</p>}</>}
       <Link className="inline-flex min-h-11 items-center text-accent-ink underline" href={`/${locale}/dashboard/packages?org=${encodeURIComponent(orgId)}`}>{c.packages} →</Link>
     </div> : <form aria-label={c.title} onSubmit={event => void submit(event)} className="space-y-4" aria-busy={pending}>
       <p id={`${id}-help`} className="text-sm leading-relaxed text-ink-2">{c.help}</p>
@@ -78,10 +78,13 @@ export function PackageBootstrapForm({ locale, orgId, initialScope, owner, onCre
       <fieldset disabled={pending || lost || uncertain} className="space-y-4">
         <label className="block text-sm font-semibold">{c.scope}<input required maxLength={39} autoCapitalize="none" autoComplete="off" value={scope} onChange={event => setScope(event.target.value)} className={field} /></label>
         <label className="block text-sm font-semibold">{c.name}<input required maxLength={100} autoCapitalize="none" autoComplete="off" value={name} onChange={event => setName(event.target.value)} className={field} /></label>
-        <Select locale={locale} label={c.visibility} value={visibility} disabled={pending || lost || uncertain} onValueChange={value => setVisibility(value as "private" | "public")} options={[{ value: "private", label: t.private }, { value: "public", label: t.public }]} />
-        <Button type="submit" disabled={!scope.trim() || !name.trim()} aria-describedby={`${id}-help`}>{c.submit}</Button>
+        <div className="space-y-2">
+          <label htmlFor={`${id}-visibility`} className="block text-sm font-semibold">{c.visibility}</label>
+          <Select id={`${id}-visibility`} locale={locale} label={c.visibility} value={visibility} disabled={pending || lost || uncertain} onValueChange={value => setVisibility(value as "private" | "public")} options={[{ value: "private", label: t.private }, { value: "public", label: t.public }]} />
+        </div>
+        <Button className="min-h-11" type="submit" disabled={!scope.trim() || !name.trim()} aria-describedby={`${id}-help`}>{c.submit}</Button>
       </fieldset>
-      {uncertain && <Button variant="secondary" disabled={pending || lost} onClick={() => void checkExisting()}>{c.check}</Button>}
+      {uncertain && <Button className="min-h-11" variant="secondary" disabled={pending || lost} onClick={() => void checkExisting()}>{c.check}</Button>}
     </form>}
   </Card>;
 }

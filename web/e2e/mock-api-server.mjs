@@ -30,6 +30,7 @@ const ME = {
 };
 
 const createdOrganizations = new Map();
+const createdPackages = new Map();
 const sessionValue = req => (req.headers.cookie ?? "").match(/(?:^|;\s*)swr_session=([^;]+)/)?.[1] ?? "";
 function organizationsForSession(session) {
   // shortcut: synthetic sessions model one created org; extend when multi-org mock E2E is added.
@@ -599,6 +600,28 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  const packageBootstrap = /^\/api\/orgs\/([^/]+)\/packages$/.exec(requestURL.pathname);
+  if (packageBootstrap && method === "POST") {
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const org = organizationsForSession(sessionValue(req)).find(item => item.id === packageBootstrap[1] && ["owner", "admin"].includes(item.role));
+    if (!org) { sendJson(res, 404, { status: 404 }); return; }
+    if (req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }); return; }
+    const body = await readJsonBody(req).catch(() => ({}));
+    const scope = typeof body.scope === "string" ? body.scope.toLowerCase() : "";
+    const name = typeof body.name === "string" ? body.name.toLowerCase() : "";
+    if (scope !== org.claimedScope || !/^[a-z0-9](?:[-_]?[a-z0-9])*$/.test(name) || name.length > 100 || !["public", "private"].includes(body.visibility)) {
+      sendJson(res, 422, { status: 422 }); return;
+    }
+    // Synthetic stateful wire fixture; real scope, quota and grant enforcement is tested against PostgreSQL.
+    const key = sessionValue(req) + ":" + org.id;
+    const packages = createdPackages.get(key) ?? [];
+    if (packages.some(pkg => pkg.scope === scope && pkg.name === name)) { sendJson(res, 409, { status: 409 }); return; }
+    const pkg = { id: randomUUID(), scope, name, visibility: body.visibility };
+    packages.push({ ...pkg, versionCount: 0, latestVersion: null, signed: false });
+    createdPackages.set(key, packages);
+    sendJson(res, 201, pkg, { "Cache-Control": "private, no-store" }); return;
+  }
+
   const s5b = /^\/api\/orgs\/[^/]+\/(packages|signing)(?:\/.*)?$/.test(url);
   if (s5b) {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
@@ -607,8 +630,10 @@ const server = createServer(async (req, res) => {
     if (method === "GET" && /\/packages$/.test(url)) {
       const seeded = sessionValue(req).startsWith("e2e-packages-signing-") || sessionValue(req).startsWith("e2e-observe-integrate-") ||
         sessionValue(req).startsWith("e2e-account-team-tokens-") || sessionValue(req).startsWith("e2e-account-team-service-");
-      sendJson(res, 200, seeded ? [{ id: TOKEN_PACKAGE_ID, scope: "acme", name: "kit", visibility: state.visibility,
-        versionCount: 1, latestVersion: "1.0.0", signed: true }] : []); return;
+      const orgID = /^\/api\/orgs\/([^/]+)\/packages$/.exec(requestURL.pathname)?.[1];
+      const created = createdPackages.get(sessionValue(req) + ":" + orgID) ?? [];
+      sendJson(res, 200, [...(seeded ? [{ id: TOKEN_PACKAGE_ID, scope: "acme", name: "kit", visibility: state.visibility,
+        versionCount: 1, latestVersion: "1.0.0", signed: true }] : []), ...created]); return;
     }
     if (/\/packages\/acme\/kit(?:\/visibility)?$/.test(url)) {
       if (method === "PATCH") {
