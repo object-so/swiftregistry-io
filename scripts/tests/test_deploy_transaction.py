@@ -3,6 +3,7 @@
 import json
 import hashlib
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -12,9 +13,12 @@ import tempfile
 import unittest
 
 
-MOCK = r'''import json, os, pathlib, sys, signal
+MOCK = r'''import fcntl, json, os, pathlib, sys, signal
 root = pathlib.Path(__file__).resolve().parent.parent
 state_file = root / "state.json"
+# Compose output and baseline queries run concurrently in the deployment pipeline.
+state_lock = (root / "state.lock").open("a")
+fcntl.flock(state_lock, fcntl.LOCK_EX)
 state = json.loads(state_file.read_text())
 tool, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 if tool == "smoke-prod.sh": tool = "smoke"
@@ -22,6 +26,7 @@ state["calls"].append([tool, args])
 def save(): state_file.write_text(json.dumps(state))
 def result(value="", code=0):
     save()
+    fcntl.flock(state_lock, fcntl.LOCK_UN)
     if value: print(value)
     sys.exit(code)
 if tool == "mv":
@@ -171,6 +176,22 @@ sys.exit(code)
 
 
 class DeployTransactionTests(unittest.TestCase):
+    def test_fixture_parallel_docker_queries_preserve_every_call(self):
+        with self.fixture() as fixture:
+            state = json.loads(fixture[6].read_text())
+            state["calls"] = [["docker", ["info", "--format", "{{.ID}}"]] for _ in range(256)]
+            fixture[6].write_text(json.dumps(state))
+            def query(_):
+                return subprocess.run(
+                    [str(fixture[3] / "docker"), "info", "--format", "{{.ID}}"],
+                    env={"PATH": os.environ["PATH"]}, text=True, capture_output=True, timeout=10)
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = list(pool.map(query, range(32)))
+            for result in results:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "fixture-daemon")
+            self.assertEqual(len(json.loads(fixture[6].read_text())["calls"]), 288)
+
     def test_prepared_host_profiles_cannot_activate_production(self):
         for profile in ('split', '../other'):
             with self.subTest(profile=profile), self.fixture() as fixture:
