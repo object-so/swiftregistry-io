@@ -26,7 +26,7 @@ public struct EncryptBillingKeys: AsyncMigration {
     }
     public func prepare(on database: any Database) async throws {
         // A silent driver prevents query bind values from reaching logs on failures.
-        let rows = try await OrganizationSubscription.query(on: database).all()
+        let rows = try await OrganizationSubscription.query(on: database).field(\.$id).field(\.$billingKey).all()
         let plaintext = rows.filter { $0.billingKey.map { !$0.hasPrefix("v1:") } ?? false }
         guard !plaintext.isEmpty else { return }
         let cipher = try self.cipher ?? BillingKeyCipher.load(path: keyPath)

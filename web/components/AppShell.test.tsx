@@ -54,6 +54,8 @@ for (const locale of locales) it.each(routeCases)(locale + " %s keeps exactly on
   const nav = screen.getByRole("navigation", { name: t.dash.navigation });
   expect(within(nav).getAllByRole("link")).toHaveLength(20);
   expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  if (key === "billing") expect(screen.queryByText(t.dash.preview)).not.toBeInTheDocument();
+  else expect(screen.getByText(t.dash.preview)).toBeInTheDocument();
   expect(within(nav).getByRole("link", { name: t.dash.nav[key] })).toHaveAttribute("aria-current", "page");
 });
 

@@ -62,6 +62,9 @@ public enum RegistryPersistence {
             AddPasskeyRelyingParty(originalRPID: existingPasskeyRPID),
             CreateTeams(),
             CreatePackageAccess(),
+            CreateBillingConfirmation(),
+            AddBillingRequestIdentity(),
+            CreateBillingUsageInvoices(),
         ]
     }
 }
