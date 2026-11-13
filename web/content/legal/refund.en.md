@@ -20,6 +20,8 @@ Resubscribing within the same paid period does not incur an additional charge. Y
 
 ## Automatic payment failure
 
+If a payment confirmed to start a subscription is definitively rejected or expired, the automatic payment authorization linked to that confirmation ends. Starting again requires registering a payment method and confirming new payment details. When a payment outcome is unknown, we check the existing order instead of creating another order.
+
 If a recurring subscription fee payment fails, paid access continues for three days after the paid period ends while payment is retried once a day. If payment does not succeed within three days, the plan changes to Free.
 
 ## Duplicate or incorrect charges

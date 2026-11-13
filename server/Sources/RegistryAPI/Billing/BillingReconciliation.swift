@@ -246,11 +246,16 @@ enum BillingReconciliation {
                     subscription.status = .canceled
                     if receipt.balanceAmount == 0 { subscription.tier = .free }
                     try await subscription.update(on: tx)
+                } else if rejected, let id = frozen.confirmationID,
+                          subscription.usageAuthorizationID == id, subscription.billingKey == frozen.encryptedKey {
+                    _ = try await BillingConfirmations.detachKey(subscription, client: client, on: tx)
+                    if subscription.status != .canceled { subscription.status = .pastDue }
+                    try await subscription.update(on: tx)
                 }
             }
             if let id = frozen.confirmationID, let confirmation = try await BillingConfirmation.find(id, on: tx),
-               confirmation.state == "processing", row.completed {
-                if frozen.invoiceID != nil { confirmation.state = "cleanup" }
+               confirmation.state == "processing", row.completed || rejected {
+                if frozen.invoiceID != nil || rejected { confirmation.state = "cleanup" }
                 else { confirmation.state = "completed"; confirmation.billingKey = nil }
                 try await confirmation.update(on: tx)
             }

@@ -3159,3 +3159,81 @@ extension TossBillingDBTests {
         }
     }
 }
+
+extension TossBillingDBTests {
+    func testCanonicalRejectionReleasesConfirmationWithoutChargingAgain() async throws {
+        for status in ["ABORTED", "EXPIRED"] {
+            for (usage, canceled) in [(false, false), (true, false), (false, true)] {
+                try await withDB { app, org, fake in
+                    let at = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+                    let end = at.addingTimeInterval(usage ? 86_400 : -60)
+                    let initial = try await self.renewalSubscription(app, org: org, end: end, status: canceled ? .canceled : .active)
+                    let quote: BillingConfirmation
+                    if usage {
+                        let invoice = try await self.unpaidUsageInvoice(app, org: org)
+                        guard let prepared = try await self.preparedInvoice(app, org: org, invoice: invoice.requireID(), fake: fake) else { return }
+                        quote = prepared
+                    } else {
+                        quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+                    }
+                    let id = try quote.requireID()
+                    await fake.setChargeFails(true)
+                    try await app.test(.POST, "api/orgs/\(org)/billing/confirm", beforeRequest: { req in
+                        Self.session(&req)
+                        try req.content.encode(ConfirmationRequest(confirmationID: id))
+                    }, afterResponse: { res async in XCTAssertEqual(res.status, .badGateway) })
+                    let attempts = try await BillingPaymentAttempt.query(on: app.db).all()
+                    let attempt = try XCTUnwrap(attempts.first)
+                    XCTAssertEqual(attempts.count, 1)
+                    await fake.setLookupOverride(TossPayment(paymentKey: "synthetic-rejected-payment", orderId: attempt.orderID,
+                        mId: "synthetic-merchant", currency: "KRW", type: "BILLING", method: "카드", totalAmount: usage ? 100 : 9900,
+                        balanceAmount: 0, status: status))
+                    try await Self.usageReconcile(app, fake: fake, at: at.addingTimeInterval(61))
+                    let rejected = try await BillingPaymentAttempt.find(attempt.id, on: app.db)
+                    XCTAssertEqual(rejected?.paymentStatus, "failed")
+                    XCTAssertEqual(rejected?.reconciliationPending, false)
+                    let confirmation = try await BillingConfirmation.find(id, on: app.db)
+                    XCTAssertEqual(confirmation?.state, "cleanup", "A canonical rejection must release processing state")
+                    let subscription = try await BillingController.subscription(org, on: app.db)
+                    XCTAssertEqual(subscription?.currentPeriodEnd, end)
+                    XCTAssertEqual(subscription?.status, canceled ? .canceled : usage ? .active : .pastDue)
+                    if usage { XCTAssertEqual(subscription?.billingKey, initial.billingKey) }
+                    else { XCTAssertNil(subscription?.billingKey, "Rejected consent cannot authorize another automatic order") }
+                    let closed = try await BillingConfirmations.recoverCleanup(id: id, database: app.db, client: fake, at: at.addingTimeInterval(62))
+                    XCTAssertTrue(closed)
+                    try await app.test(.GET, "api/orgs/\(org)/billing/confirmations/\(id)", beforeRequest: Self.session,
+                                       afterResponse: { res async in XCTAssertEqual(res.status, usage ? .ok : .conflict) })
+                    try await app.test(.POST, "api/orgs/\(org)/billing/confirm", beforeRequest: { req in
+                        Self.session(&req)
+                        try req.content.encode(ConfirmationRequest(confirmationID: id))
+                    }, afterResponse: { res async in XCTAssertEqual(res.status, usage ? .ok : .conflict) })
+                    try await self.renew(app, fake: fake, at: at.addingTimeInterval(63))
+                    let orders = await fake.orders
+                    XCTAssertEqual(orders, [attempt.orderID])
+                    if let invoiceID = try BillingConfirmations.input(quote).invoiceID {
+                        let invoice = try await BillingUsageInvoice.find(invoiceID, on: app.db)
+                        XCTAssertEqual(invoice?.collectedWon, 0)
+                        XCTAssertEqual(invoice?.creditedWon, 0)
+                    }
+                    let cleanup = try await BillingConfirmation.query(on: app.db).filter(\.$state == "cleanup").all()
+                    for row in cleanup {
+                        let recovered = try await BillingConfirmations.recoverCleanup(id: row.requireID(), database: app.db,
+                            client: fake, at: at.addingTimeInterval(65))
+                        XCTAssertTrue(recovered)
+                    }
+                    let invoiceID = try BillingConfirmations.input(quote).invoiceID
+                    let path = invoiceID.map { "api/orgs/\(org)/billing/invoices/\($0)/prepare" } ?? "api/orgs/\(org)/billing/prepare"
+                    try await app.test(.POST, path, beforeRequest: { req in
+                        Self.session(&req)
+                        try req.content.encode(BillingController.Authorization(authKey: "synthetic-new-after-rejection", customerKey: initial.customerKey))
+                    }, afterResponse: { res async throws in
+                        XCTAssertEqual(res.status, .ok)
+                        if res.status == .ok { XCTAssertNotEqual(try res.content.decode(ConfirmationRequest.self).confirmationID, id) }
+                    })
+                    let afterRegistration = await fake.orders
+                    XCTAssertEqual(afterRegistration, [attempt.orderID], "A fresh registration still requires a new explicit confirmation")
+                }
+            }
+        }
+    }
+}
