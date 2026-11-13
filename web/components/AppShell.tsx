@@ -276,7 +276,7 @@ export function AppShell({ locale, labels, me: serverMe, children }: {
         </noscript>
       </div>
       <main className="sr-console-content min-w-0 flex-1 px-4 py-8 lg:px-8 lg:pb-20">
-        <p className="mb-6 rounded-lg border border-line bg-surface px-4 py-2 text-xs text-ink-2">{labels.preview}</p>
+        {active !== "billing" && <p className="mb-6 rounded-lg border border-line bg-surface px-4 py-2 text-xs text-ink-2">{labels.preview}</p>}
         {children}
       </main>
     </div>

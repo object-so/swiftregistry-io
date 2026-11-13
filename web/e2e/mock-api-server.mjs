@@ -70,6 +70,7 @@ function readJsonBody(req) {
   });
 }
 
+const billingStates = new Map();
 const ssoStates = new Map();
 const accountStates = new Map();
 const teamStates = new Map();
@@ -501,26 +502,78 @@ const server = createServer(async (req, res) => {
     res.writeHead(204); res.end(); return;
   }
 
-  const billingMatch = url.match(/^\/api\/orgs\/00000000-0000-0000-0000-0000000000a1\/billing(?:\/(customer-key|authorize|cancel|payments))?$/);
+  const billingMatch = /^\/api\/orgs\/([^/]+)\/billing(?:\/(.*))?$/.exec(requestURL.pathname);
   if (billingMatch) {
-    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
-    const action = billingMatch[1];
+    const headers = { "Cache-Control": "private, no-store" };
+    if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }, headers); return; }
+    const organization = organizationsForSession(sessionValue(req)).find(org => org.id.toLowerCase() === billingMatch[1].toLowerCase() && org.role === "owner");
+    if (!organization) { sendJson(res, 404, { status: 404 }, headers); return; }
+    const action = billingMatch[2] ?? "";
+    if (method === "POST" && req.headers["x-csrf-token"] !== CSRF_TOKEN) { sendJson(res, 403, { status: 403 }, headers); return; }
+    const key = sessionValue(req) + ":" + organization.id;
+    if (!billingStates.has(key)) billingStates.set(key, {
+      snapshot: { tier: "pro", status: "active", currentPeriodStart: "2026-11-01T00:00:00Z", currentPeriodEnd: "2026-12-01T00:00:00Z",
+        storageBytes: 2500000000, transferBytes: 101000000000, storageLimitBytes: 10000000000, transferLimitBytes: 100000000000, overageWon: 100 },
+      customerKey: "synthetic-" + randomUUID(), quotes: new Map(),
+      invoice: { id: randomUUID(), organizationID: organization.id, environment: "test", period: "2026-10", revision: 1,
+        periodStart: "2026-10-01T00:00:00Z", periodEnd: "2026-11-01T00:00:00Z", transferBytes: 101000000000,
+        includedBytes: 100000000000, ratePerGBWon: 100, previousAmountWon: 0, issuedAt: "2026-11-01T00:00:01Z",
+        usageTransferBytes: 101000000000, firstUsageAt: "2026-10-02T09:00:00Z", lastUsageAt: "2026-10-30T10:00:00Z",
+        amountWon: 100, collectedWon: 0, creditedWon: 0, balanceWon: 100, status: "open", reconciling: false, settlementMode: "confirmation_required" },
+    });
+    const state = billingStates.get(key), reply = body => sendJson(res, 200, body, headers);
+    if (method === "GET" && !action) { reply(state.snapshot); return; }
     if (method === "GET" && action === "payments") {
-      sendJson(res, 200, [
-        { periodStart: "2026-11-01T00:00:00Z", periodEnd: "2026-12-01T00:00:00Z", amountWon: 9900, status: "pending" },
-        { periodStart: "2026-10-01T00:00:00Z", periodEnd: "2026-11-01T00:00:00Z", amountWon: 9900, status: "paid" },
-      ]); return;
+      reply([{ periodStart: "2026-11-01T00:00:00Z", periodEnd: "2026-12-01T00:00:00Z", amountWon: 9900, status: "pending" },
+        { periodStart: "2026-10-01T00:00:00Z", periodEnd: "2026-11-01T00:00:00Z", amountWon: 9900, status: "paid" }]); return;
     }
-    if (method === "POST" && action === "customer-key") {
-      sendJson(res, 200, { customerKey: "synthetic-customer-key-00000000001" }); return;
+    if (method === "GET" && action === "invoices") {
+      const page = Number(requestURL.searchParams.get("page") ?? 1), perPage = Number(requestURL.searchParams.get("perPage") ?? 24);
+      if (!Number.isInteger(page) || page < 1 || !Number.isInteger(perPage) || perPage < 1 || perPage > 100) { sendJson(res, 400, { status: 400 }, headers); return; }
+      reply({ items: page === 1 ? [state.invoice] : [], page, perPage, hasMore: false }); return;
     }
-    if ((method === "GET" && !action) || (method === "POST" && ["cancel", "authorize"].includes(action))) {
-      sendJson(res, 200, { tier: action === "cancel" ? "free" : "pro", status: action === "cancel" ? "canceled" : "active",
-        currentPeriodStart: "2026-11-01T00:00:00Z", currentPeriodEnd: "2026-12-01T00:00:00Z",
-        storageBytes: 2500000000, transferBytes: 101000000000,
-        storageLimitBytes: 10000000000, transferLimitBytes: 100000000000, overageWon: 100 }); return;
+    const invoice = /^invoices\/([^/]+)(\/prepare)?$/.exec(action);
+    if (invoice && invoice[1].toLowerCase() !== state.invoice.id.toLowerCase()) { sendJson(res, 404, { status: 404 }, headers); return; }
+    if (method === "GET" && invoice && !invoice[2]) { reply(state.invoice); return; }
+    const status = /^confirmations\/([^/]+)$/.exec(action);
+    if (method === "GET" && status) {
+      const entry = state.quotes.get(status[1].toLowerCase());
+      if (!entry) { sendJson(res, 404, { status: 404 }, headers); return; }
+      reply(entry.result ?? entry.quote); return;
     }
-    sendJson(res, 405, { status: 405 }); return;
+    if (method !== "POST") { sendJson(res, 405, { status: 405 }, headers); return; }
+    const body = await readJsonBody(req).catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) { sendJson(res, 400, { status: 400 }, headers); return; }
+    if (action === "customer-key") { reply({ customerKey: state.customerKey }); return; }
+    if (action === "cancel") { state.snapshot.status = "canceled"; reply(state.snapshot); return; }
+    if (action === "prepare" || (invoice && invoice[2])) {
+      if (body.authKey !== "synthetic-auth-key" || body.customerKey !== state.customerKey) { sendJson(res, 400, { status: 400 }, headers); return; }
+      if (invoice && state.invoice.balanceWon === 0) { sendJson(res, 409, { status: 409 }, headers); return; }
+      const confirmationID = randomUUID(), purpose = invoice ? "usage" : state.snapshot.status === "canceled" ? "resume" : "start";
+      const quote = { confirmationID, organizationID: organization.id, organizationName: organization.name, purpose, tier: "pro",
+        amountWon: purpose === "usage" ? 100 : purpose === "resume" ? 0 : 9900, paymentMethod: "CARD •••• 1234",
+        currentPeriodStart: invoice ? state.invoice.periodStart : state.snapshot.currentPeriodStart,
+        currentPeriodEnd: invoice ? state.invoice.periodEnd : state.snapshot.currentPeriodEnd, expiresAt: new Date(Date.now() + 300000).toISOString(),
+        ...(invoice ? { invoiceID: state.invoice.id, invoiceRevision: state.invoice.revision, firstUsageAt: state.invoice.firstUsageAt, lastUsageAt: state.invoice.lastUsageAt, usageTransferBytes: state.invoice.usageTransferBytes } : {}) };
+      state.quotes.set(confirmationID, { quote }); reply(quote); return;
+    }
+    if (action === "confirm") {
+      const entry = typeof body.confirmationID === "string" && state.quotes.get(body.confirmationID.toLowerCase());
+      if (!entry) { sendJson(res, 404, { status: 404 }, headers); return; }
+      if (!entry.result) {
+        if (entry.quote.purpose === "usage" && sessionValue(req).endsWith("-pending")) {
+          state.invoice.reconciling = true; state.invoice.settlementMode = "processing";
+          entry.result = { state: "processing", confirmationID: entry.quote.confirmationID };
+        } else if (entry.quote.purpose === "usage") {
+          Object.assign(state.invoice, { collectedWon: 100, balanceWon: 0, status: "paid", settlementMode: "settled" });
+          entry.result = { ...state.invoice };
+        } else {
+          state.snapshot.status = "active"; entry.result = { ...state.snapshot };
+        }
+      }
+      reply(entry.result); return;
+    }
+    sendJson(res, 405, { status: 405 }, headers); return;
   }
 
   if (method === "POST" && url === "/api/auth/signup") {

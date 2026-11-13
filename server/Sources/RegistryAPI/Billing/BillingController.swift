@@ -32,9 +32,15 @@ struct BillingController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
         let billing = routes.grouped(BillingPrivacyGuard()).grouped(SessionGuard()).grouped("api", "orgs", ":id", "billing")
         billing.post("customer-key", use: customerKey)
-        billing.post("authorize", use: authorize)
+        billing.post("authorize", use: legacyAuthorize)
+        billing.post("prepare", use: authorize)
+        billing.post("confirm", use: confirm)
+        billing.get("confirmations", ":confirmationID", use: confirmationStatus)
         billing.get(use: snapshot)
         billing.get("payments", use: payments)
+        billing.get("invoices", use: invoices)
+        billing.get("invoices", ":invoiceID", use: invoice)
+        billing.post("invoices", ":invoiceID", "prepare", use: prepareInvoice)
         billing.post("cancel", use: cancel)
         routes.grouped(BillingPrivacyGuard()).on(.POST, "api", "billing", "toss", "webhook", body: .collect(maxSize: "64kb"), use: webhook)
     }
@@ -71,7 +77,7 @@ struct BillingController: RouteCollection {
         guard req.application.tossClient != nil else { throw Abort(.serviceUnavailable) }
         let actor = try OrgController.actor(req)
         let org = try OrgController.uuidParam(req, "id")
-        // Authoritative role lookup inside the same transaction as the change.
+        // Fast precheck; business operations use BillingConfirmations.owner for locked revalidation.
         guard try await Membership.query(on: db).filter(\.$organization.$id == org)
             .filter(\.$user.$id == actor.userID).filter(\.$role == .owner).first() != nil else { throw Abort(.notFound) }
         return org
@@ -98,8 +104,7 @@ struct BillingController: RouteCollection {
         try AuthController.requireJSON(req)
         struct Customer: Content { let customerKey: String }
         let key = try await Self.database(req).transaction { db in
-            let org = try await Self.owner(req, on: db)
-            try await Self.lock(org, on: db)
+            let org = try await BillingConfirmations.owner(req, on: db)
             if let existing = try await Self.subscription(org, on: db) {
                 try await Self.audit(req, org: org, action: "customer-key", on: db)
                 return existing.customerKey
@@ -116,62 +121,59 @@ struct BillingController: RouteCollection {
     }
 
     struct Authorization: Content { let authKey: String; let customerKey: String }
+    func legacyAuthorize(_ req: Request) async throws -> Response {
+        try AuthController.requireJSON(req)
+        _ = try await Self.owner(req, on: Self.database(req))
+        throw Abort(.conflict, reason: "billing.error.confirmationRequired")
+    }
     func authorize(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
         let body: Authorization
         do { body = try req.content.decode(Authorization.self) }
         catch { throw Abort(.badRequest, reason: "Invalid billing authorization") }
-        guard !body.authKey.isEmpty, body.authKey.utf8.count <= 4096 else { throw Abort(.badRequest) }
-        guard let client = req.application.tossClient else { throw Abort(.serviceUnavailable) }
-        let db = try Self.database(req)
-        let org = try await db.transaction { tx in try await Self.owner(req, on: tx) }
-        let at = Date()
-        let paid = try await BillingCharge.perform(org: org, database: db, client: client, at: at, renewal: false,
-            prepare: { subscription, tx in
-                _ = try await Self.owner(req, on: tx)
-                guard subscription.environment == client.environment else { throw Abort(.conflict, reason: "billing.error.environment") }
-                guard subscription.customerKey == body.customerKey else { throw Abort(.forbidden) }
-                if subscription.tier == .pro, subscription.status == .active, subscription.currentPeriodEnd > at { return false }
-                if subscription.status == .canceled, subscription.currentPeriodEnd > at {
-                    do { subscription.billingKey = try client.cipher.encrypt(await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey) }
-                    catch { throw Abort(.badGateway, reason: (error as? TossError)?.messageKey ?? "billing.error.unavailable") }
-                    subscription.status = .active
-                    try await subscription.update(on: tx)
-                    try await Self.audit(req, org: org, action: "authorize", on: tx)
-                    return false
-                }
-                let order = Self.orderID(org: org, start: at)
-                if let previous = try await BillingPaymentAttempt.query(on: tx).filter(\.$orderID == order).first(), previous.completed {
-                    throw Abort(.conflict, reason: "This billing period has already been paid")
-                }
-                if subscription.billingKey == nil {
-                    do { subscription.billingKey = try client.cipher.encrypt(await client.issueBillingKey(authKey: body.authKey, customerKey: body.customerKey).billingKey) }
-                    catch { throw Abort(.badGateway, reason: (error as? TossError)?.messageKey ?? "billing.error.unavailable") }
-                    try await subscription.update(on: tx)
-                }
-                return true
-            }, audit: { success, tx in
-                _ = try await Self.owner(req, on: tx)
-                try await Self.audit(req, org: org, action: success ? "authorize" : "charge",
-                                     outcome: success ? .success : .failure, on: tx)
-            })
-        guard paid != false else { throw Abort(.badGateway, reason: "Billing payment unavailable") }
-        return try await snapshot(req)
+        guard !body.authKey.isEmpty, body.authKey.utf8.count <= 4096,
+              (22...50).contains(body.customerKey.utf8.count) else { throw Abort(.badRequest) }
+        return try await BillingConfirmations.authorize(req, body: body)
     }
 
     func snapshot(_ req: Request) async throws -> Response {
-        let org = try await Self.owner(req, on: Self.database(req))
-        let subscription = try await Self.subscription(org, on: Self.database(req))
-        let tier = subscription.map { $0.effectiveTier() } ?? .free
-        let usage = try await UsageRollup.query(on: Self.database(req)).filter(\.$organization.$id == org)
-            .filter(\.$period == Self.period(Date())).first()
-        let limits = tier.limits
-        try await Self.audit(req, org: org, action: "read", on: Self.database(req))
-        return try Self.response(BillingSnapshot(tier: tier, status: subscription?.status ?? .active,
-            currentPeriodStart: subscription?.currentPeriodStart, currentPeriodEnd: subscription?.currentPeriodEnd,
-            storageBytes: usage?.storageBytes ?? 0, transferBytes: usage?.transferBytes ?? 0,
-            storageLimitBytes: limits.storageBytes, transferLimitBytes: limits.transferBytes,
-            overageWon: PlanTier.overageWon(transferBytes: usage?.transferBytes ?? 0, limits: limits)))
+        guard let client = req.application.tossClient else { throw Abort(.serviceUnavailable) }
+        let now = Date(), month = Self.calendar.dateInterval(of: .month, for: now)!
+        let snapshot = try await Self.database(req).transaction { db in
+            let org = try await BillingConfirmations.owner(req, on: db)
+            let subscription = try await Self.subscription(org, on: db)
+            let tier = subscription.map { $0.effectiveTier(now: now) } ?? .free
+            let usage = try await UsageRollup.query(on: db).filter(\.$organization.$id == org)
+                .filter(\.$period == Self.period(now)).first()
+            guard let sql = db as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
+            struct BillableUsage: Decodable { let bytes: Int64 }
+            guard let billable = try await sql.raw("""
+                SELECT COALESCE(SUM(bytes), 0)::bigint AS bytes FROM billing_usage_entries
+                WHERE organization_id = \(bind: org) AND environment = \(bind: client.environment)
+                  AND bucket_start >= \(bind: month.start) AND bucket_start < \(bind: month.end)
+                """).first(decoding: BillableUsage.self) else { throw Abort(.serviceUnavailable) }
+            let limits = tier.limits
+            try await Self.audit(req, org: org, action: "read", on: db)
+            return BillingSnapshot(tier: tier, status: subscription?.status ?? .active,
+                currentPeriodStart: subscription?.currentPeriodStart, currentPeriodEnd: subscription?.currentPeriodEnd,
+                storageBytes: usage?.storageBytes ?? 0, transferBytes: usage?.transferBytes ?? 0,
+                storageLimitBytes: limits.storageBytes, transferLimitBytes: limits.transferBytes,
+                overageWon: PlanTier.overageWon(transferBytes: billable.bytes, limits: PlanTier.pro.limits))
+        }
+        return try Self.response(snapshot)
+    }
+
+    func confirm(_ req: Request) async throws -> Response {
+        try AuthController.requireJSON(req)
+        let body: BillingConfirmations.Confirm
+        do { body = try req.content.decode(BillingConfirmations.Confirm.self) }
+        catch { throw Abort(.badRequest) }
+        return try await BillingConfirmations.confirm(req, id: body.confirmationID)
+    }
+
+    func confirmationStatus(_ req: Request) async throws -> Response {
+        let id = try OrgController.uuidParam(req, "confirmationID")
+        return try await BillingConfirmations.status(req, id: id)
     }
 
     struct PaymentHistoryEntry: Content {
@@ -182,35 +184,40 @@ struct BillingController: RouteCollection {
     }
 
     func payments(_ req: Request) async throws -> Response {
-        let db = try Self.database(req)
-        let org = try await Self.owner(req, on: db)
-        let attempts = try await BillingPaymentAttempt.query(on: db)
-            .filter(\.$organization.$id == org).sort(\.$periodStart, .descending)
-            .sort(\.$id, .descending).limit(24).all()
-        return try Self.response(attempts.map {
-            PaymentHistoryEntry(periodStart: $0.periodStart, periodEnd: $0.periodEnd,
-                                amountWon: 9900, status: $0.paymentStatus)
-        })
+        let entries = try await Self.database(req).transaction { db in
+            let org = try await BillingConfirmations.owner(req, on: db)
+            let attempts = try await BillingPaymentAttempt.query(on: db)
+                .filter(\.$organization.$id == org).sort(\.$periodStart, .descending)
+                .sort(\.$id, .descending).limit(24).all()
+            return attempts.map {
+                PaymentHistoryEntry(periodStart: $0.periodStart, periodEnd: $0.periodEnd,
+                    amountWon: $0.amountWon, status: $0.paymentStatus)
+            }
+        }
+        return try Self.response(entries)
     }
 
     func cancel(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
-        let encryptedKey: String? = try await Self.database(req).transaction { db in
-            let org = try await Self.owner(req, on: db)
-            try await Self.lock(org, on: db)
-            var key: String?
-            if let subscription = try await Self.subscription(org, on: db) {
-                key = subscription.billingKey
+        guard let client = req.application.tossClient else { throw Abort(.serviceUnavailable) }
+        let cleanupID: UUID? = try await Self.database(req).transaction { db in
+            let org = try await BillingConfirmations.owner(req, on: db)
+            let subscription = try await Self.subscription(org, on: db)
+            try await BillingConfirmations.revokeDrafts(org: org, environment: subscription?.environment ?? client.environment, on: db)
+            var cleanupID: UUID?
+            if let subscription {
+                cleanupID = try await BillingConfirmations.detachKey(subscription, client: client, on: db)
                 subscription.status = .canceled
-                subscription.billingKey = nil
                 try await subscription.update(on: db)
             }
             try await Self.audit(req, org: org, action: "cancel", on: db)
-            return key
+            return cleanupID
         }
-        if let encryptedKey, let client = req.application.tossClient {
-            do { try await client.deleteBillingKey(client.cipher.decrypt(encryptedKey)) }
-            catch { req.logger.error("Billing key deletion failed after cancellation") }
+        if let cleanupID {
+            do {
+                let closed = try await BillingConfirmations.recoverCleanup(id: cleanupID, database: Self.database(req), client: client, at: Date())
+                if !closed { req.logger.error("Billing key cleanup remains pending after cancellation") }
+            } catch { req.logger.error("Billing key cleanup remains pending after cancellation") }
         }
         return try await snapshot(req)
     }
@@ -236,16 +243,39 @@ struct BillingController: RouteCollection {
             data = try? container.decode(Payment.self, forKey: .data)
         }
     }
+    static func webhookIdentity(_ event: Webhook, environment: String, transmissionID: String?) throws -> String {
+        if let id = event.eventId {
+            guard !id.isEmpty, id.utf8.count <= 255 else { throw Abort(.badRequest) }
+            return BillingConfirmations.hash(environment + ":event:" + id)
+        }
+        guard let transmissionID, !transmissionID.isEmpty, transmissionID.utf8.count <= 255 else { throw Abort(.badRequest) }
+        // Delivery IDs change on retries; identify the logical payment transition instead.
+        struct Transition: Encodable {
+            let environment: String
+            let eventType: String
+            let createdAt: Date?
+            let orderID: String?
+            let status: String?
+            let amount: Int?
+            let balance: Int?
+        }
+        let value = Transition(environment: environment, eventType: event.eventType,
+            createdAt: event.createdAt.flatMap(eventDate), orderID: event.data?.orderId,
+            status: event.data?.status, amount: event.data?.totalAmount, balance: event.data?.balanceAmount)
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        return BillingConfirmations.hash("transition:" + String(decoding: try encoder.encode(value), as: UTF8.self))
+    }
+
     func webhook(_ req: Request) async throws -> HTTPStatus {
-        guard req.application.tossClient != nil, let key = req.application.tossWebhookSecurityKey else { throw Abort(.serviceUnavailable) }
+        guard let client = req.application.tossClient, let key = req.application.tossWebhookSecurityKey else { throw Abort(.serviceUnavailable) }
         guard let buffer = req.body.data, buffer.readableBytes <= 65_536 else { throw Abort(.payloadTooLarge) }
         let bytes = Data(buffer.readableBytesView)
         guard Self.validSignature(body: bytes, time: req.headers.first(name: "tosspayments-webhook-transmission-time"),
                                   signatures: req.headers["tosspayments-webhook-signature"].joined(separator: ","), key: key) else { throw Abort(.unauthorized) }
         let event: Webhook
         do { event = try JSONDecoder().decode(Webhook.self, from: bytes) } catch { throw Abort(.badRequest) }
-        guard let eventID = event.eventId ?? req.headers.first(name: "tosspayments-webhook-transmission-id"),
-              !eventID.isEmpty, eventID.utf8.count <= 255 else { throw Abort(.badRequest) }
+        let eventID = try Self.webhookIdentity(event, environment: client.environment,
+            transmissionID: req.headers.first(name: "tosspayments-webhook-transmission-id"))
         try await Self.database(req).transaction { db in
             guard let sql = db as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
             let inserted = try await sql.raw("""
@@ -261,13 +291,19 @@ struct BillingController: RouteCollection {
             try await Self.lock(org, on: db)
             // Reload under the organization lock: another event may have committed while waiting.
             guard let attempt = try await BillingPaymentAttempt.query(on: db).filter(\.$orderID == order).first(),
-                  let subscription = try await Self.subscription(org, on: db),
-                  subscription.environment == req.application.tossClient?.environment,
-                  subscription.currentPeriodStart <= attempt.periodStart,
-                  event.data?.totalAmount == 9900,
+                  attempt.environment.map({ $0 == client.environment }) ?? true,
+                  event.data?.totalAmount == attempt.amountWon,
                   let created = event.createdAt,
                   let at = Self.eventDate(created),
                   attempt.lastEventAt.map({ at > $0 }) ?? true else { return }
+            if attempt.requestJSON != nil, try BillingReconciliation.request(attempt).invoiceID != nil {
+                guard ["DONE", "CANCELED", "PARTIAL_CANCELED", "ABORTED", "EXPIRED"].contains(event.data?.status ?? "") else { return }
+                attempt.lastEventAt = at; attempt.reconciliationPending = true
+                try await attempt.update(on: db)
+                return
+            }
+            guard let subscription = try await Self.subscription(org, on: db), subscription.environment == client.environment,
+                  subscription.currentPeriodStart <= attempt.periodStart else { return }
             switch event.data?.status {
             case "DONE":
                 guard subscription.status != .canceled, !["canceled", "partial_canceled"].contains(attempt.paymentStatus) else { return }
@@ -277,13 +313,14 @@ struct BillingController: RouteCollection {
                 subscription.currentPeriodEnd = attempt.periodEnd
                 attempt.completed = true
                 attempt.paymentStatus = "paid"
-                attempt.balanceWon = 9900
+                attempt.balanceWon = attempt.amountWon
             case "CANCELED", "PARTIAL_CANCELED":
                 guard attempt.completed, let balance = event.data?.balanceAmount,
-                      balance >= 0, balance < (attempt.balanceWon ?? 9900),
+                      balance >= 0, balance < (attempt.balanceWon ?? attempt.amountWon),
                       (event.data?.status == "CANCELED" ? balance == 0 : balance > 0) else { return }
                 attempt.balanceWon = balance
                 attempt.paymentStatus = balance == 0 ? "canceled" : "partial_canceled"
+                _ = try await BillingConfirmations.detachKey(subscription, client: client, on: db)
                 subscription.status = .canceled
                 if balance == 0 { subscription.tier = .free }
             case "ABORTED", "EXPIRED":
@@ -293,6 +330,8 @@ struct BillingController: RouteCollection {
             default: return
             }
             attempt.lastEventAt = at
+            attempt.environment = client.environment
+            attempt.reconciliationPending = true
             try await attempt.update(on: db)
             try await subscription.update(on: db)
         }

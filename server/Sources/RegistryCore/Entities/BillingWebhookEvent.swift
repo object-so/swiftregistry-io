@@ -21,7 +21,16 @@ public final class BillingPaymentAttempt: Model, @unchecked Sendable {
     @Field(key: "payment_status") public var paymentStatus: String
     @OptionalField(key: "last_event_at") public var lastEventAt: Date?
     @OptionalField(key: "balance_won") public var balanceWon: Int?
-    public init() { paymentStatus = "pending" }
+    @Field(key: "amount_won") public var amountWon: Int
+    @OptionalField(key: "environment") public var environment: String?
+    @OptionalField(key: "request_json") public var requestJSON: String?
+    @OptionalField(key: "provider_receipt") public var providerReceipt: String?
+    @OptionalField(key: "lease_token") public var leaseToken: UUID?
+    @OptionalField(key: "lease_until") public var leaseUntil: Date?
+    @OptionalField(key: "last_lookup_at") public var lastLookupAt: Date?
+    @OptionalField(key: "last_charge_at") public var lastChargeAt: Date?
+    @Field(key: "reconciliation_pending") public var reconciliationPending: Bool
+    public init() { paymentStatus = "pending"; amountWon = 9900; reconciliationPending = true }
 }
 
 public struct CreateBillingWebhookEvent: AsyncMigration {

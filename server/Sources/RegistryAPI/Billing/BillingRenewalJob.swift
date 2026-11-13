@@ -1,21 +1,19 @@
 import Fluent
 import Foundation
 import RegistryCore
+import SQLKit
 import Vapor
 
 /// Both entry points commit the durable identity before contacting the provider.
 enum BillingCharge {
-    struct Prepared: Sendable {
-        let order: String
-        let key: String
-        let customer: String
+    struct Confirmation: Sendable {
+        let id: UUID
         let start: Date
         let end: Date
-        let oldStart: Date
-        let oldEnd: Date
-        let status: SubscriptionStatus
+        let actorID: UUID?
+        let merchantID: String?
+        var orderID: String { "sr_" + id.uuidString.lowercased().replacingOccurrences(of: "-", with: "") }
     }
-
     static func eligible(_ subscription: OrganizationSubscription, at: Date) -> Bool {
         subscription.tier == .pro && subscription.billingKey != nil && subscription.status != .canceled &&
             subscription.currentPeriodEnd <= at && at < subscription.currentPeriodEnd.addingTimeInterval(3 * 86_400)
@@ -23,9 +21,10 @@ enum BillingCharge {
 
     /// nil means no charge was necessary; false means provider failure or a concurrent state change.
     static func perform(org: UUID, database: any Database, client: any TossClient, at: Date, renewal: Bool,
+                        confirmation: Confirmation? = nil,
                         prepare: @escaping @Sendable (OrganizationSubscription, any Database) async throws -> Bool = { _, _ in true },
                         audit: @escaping @Sendable (Bool, any Database) async throws -> Void) async throws -> Bool? {
-        let prepared: Prepared? = try await database.transaction { tx in
+        let dispatch: BillingReconciliation.Dispatch? = try await database.transaction { tx in
             try await BillingController.lock(org, on: tx)
             guard let subscription = try await BillingController.subscription(org, on: tx) else { throw Abort(.notFound) }
             guard subscription.environment == client.environment else {
@@ -34,17 +33,30 @@ enum BillingCharge {
             }
             if renewal, !eligible(subscription, at: at) { return nil }
             guard try await prepare(subscription, tx) else { return nil }
-            guard let key = subscription.billingKey else { throw Abort(.conflict) }
-            let start = renewal ? subscription.currentPeriodEnd : at
+            if let confirmation {
+                let inflight = try await BillingPaymentAttempt.query(on: tx).filter(\.$organization.$id == org)
+                    .filter(\.$orderID != confirmation.orderID).filter(\.$reconciliationPending == true)
+                    .group(.or) { $0.filter(\.$environment == client.environment).filter(\.$environment == nil) }
+                    .group(.or) { $0.filter(\.$requestJSON != nil).filter(\.$periodEnd > confirmation.start) }.all()
+                for attempt in inflight {
+                    guard attempt.requestJSON != nil, try BillingReconciliation.request(attempt).invoiceID != nil else {
+                        throw Abort(.conflict)
+                    }
+                }
+            }
+            guard subscription.billingKey != nil else { throw Abort(.conflict) }
+            let start = confirmation?.start ?? (renewal ? subscription.currentPeriodEnd : at)
             let pending = BillingPaymentAttempt.query(on: tx).filter(\.$organization.$id == org)
                 .filter(\.$completed == false)
-            if renewal { pending.filter(\.$periodStart == start) }
+            if let confirmation { pending.filter(\.$orderID == confirmation.orderID) }
+            else if renewal { pending.filter(\.$periodStart == start) }
             else { pending.filter(\.$periodStart <= at).filter(\.$periodEnd > at) }
             let existing = try await pending.sort(\.$periodStart).first()
             let attempt: BillingPaymentAttempt
+            let initial = existing == nil
             if let existing { attempt = existing }
             else {
-                let order = BillingController.orderID(org: org, start: start)
+                let order = confirmation?.orderID ?? BillingController.orderID(org: org, start: start)
                 guard try await BillingPaymentAttempt.query(on: tx).filter(\.$orderID == order).first() == nil else {
                     throw Abort(.conflict, reason: "This billing period has already been paid")
                 }
@@ -52,7 +64,7 @@ enum BillingCharge {
                 attempt.$organization.id = org
                 attempt.orderID = order
                 attempt.periodStart = start
-                attempt.periodEnd = BillingController.calendar.date(byAdding: .month, value: 1, to: start)!
+                attempt.periodEnd = confirmation?.end ?? BillingController.calendar.date(byAdding: .month, value: 1, to: start)!
                 attempt.completed = false
                 try await attempt.create(on: tx)
             }
@@ -67,44 +79,22 @@ enum BillingCharge {
                 record.completedAt = at
                 try await record.save(on: tx)
             }
-            return Prepared(order: attempt.orderID, key: key, customer: subscription.customerKey,
-                            start: attempt.periodStart, end: attempt.periodEnd,
-                            oldStart: subscription.currentPeriodStart, oldEnd: subscription.currentPeriodEnd, status: subscription.status)
+            // Freeze database-normalized dates, so retries compare the same persisted period.
+            guard let persisted = try await BillingPaymentAttempt.find(attempt.id, on: tx) else { throw Abort(.conflict) }
+            return try await BillingReconciliation.reserve(persisted, subscription: subscription, client: client,
+                confirmation: confirmation, renewal: renewal, initial: initial, at: at, on: tx)
         }
-        guard let prepared else { return nil }
-        let succeeded: Bool
-        let messageKey: String
+        guard let dispatch else { return nil }
         do {
-            _ = try await client.charge(billingKey: try client.cipher.decrypt(prepared.key), customerKey: prepared.customer, amount: 9900,
-                                        orderId: prepared.order, orderName: "Swift Registry Pro")
-            succeeded = true
-            messageKey = ""
+            return try await BillingReconciliation.execute(dispatch, database: database, client: client, at: at, audit: audit)
         } catch is CancellationError { throw CancellationError() }
-        catch { succeeded = false; messageKey = (error as? TossError)?.messageKey ?? "billing.error.unavailable" }
-        let result = try await database.transaction { tx in
-            try await BillingController.lock(org, on: tx)
-            guard let subscription = try await BillingController.subscription(org, on: tx),
-                  subscription.status == prepared.status, subscription.billingKey == prepared.key,
-                  subscription.customerKey == prepared.customer,
-                  subscription.currentPeriodStart == prepared.oldStart, subscription.currentPeriodEnd == prepared.oldEnd,
-                  let attempt = try await BillingPaymentAttempt.query(on: tx).filter(\.$orderID == prepared.order).first(),
-                  !attempt.completed else { return false }
-            if succeeded {
-                subscription.tier = .pro
-                subscription.status = .active
-                subscription.currentPeriodStart = prepared.start
-                subscription.currentPeriodEnd = prepared.end
-                attempt.completed = true
-                attempt.paymentStatus = "paid"
-                attempt.balanceWon = 9900
-                try await attempt.update(on: tx)
-            } else { subscription.status = .pastDue }
-            try await subscription.update(on: tx)
-            try await audit(succeeded, tx)
-            return succeeded
+        catch {
+            if !renewal {
+                if let provider = error as? TossError { throw Abort(.badGateway, reason: provider.messageKey) }
+                throw error
+            }
+            return false
         }
-        if !renewal, !succeeded { throw Abort(.badGateway, reason: messageKey) }
-        return result
     }
 }
 
@@ -169,11 +159,68 @@ public func billingJobs(_ app: Application) throws -> [any ScheduledJob] {
     return try configuredBillingJobs(app)
 }
 
+struct BillingCleanupJob: ScheduledJob {
+    let name = "billing-cleanup"
+    let interval: TimeInterval = 60
+    let database: any Database
+    let client: any TossClient
+    let logger: Logger
+    var now: @Sendable () -> Date = { Date() }
+    private let selection = RenewalSelection()
+
+    init(database: any Database, client: any TossClient, logger: Logger, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.database = database; self.client = client; self.logger = logger; self.now = now
+    }
+
+    func run(_ tx: any Database) async throws {
+        guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
+        struct Candidate: Decodable { let id: UUID; let expires_at: Date }
+        let at = now()
+        let detached = try await OrganizationSubscription.query(on: tx).filter(\.$environment == client.environment)
+            .filter(\.$status == .canceled).filter(\.$billingKey != nil).sort(\.$id).range(0..<100).all()
+        for candidate in detached {
+            try await BillingController.lock(candidate.$organization.id, on: tx)
+            if let subscription = try await BillingController.subscription(candidate.$organization.id, on: tx),
+               subscription.environment == client.environment, subscription.status == .canceled, subscription.billingKey != nil {
+                if try await BillingReconciliation.hasConfirmedCanceledStart(subscription, on: tx) { continue }
+                _ = try await BillingConfirmations.detachKey(subscription, client: client, on: tx, at: at)
+                try await subscription.update(on: tx)
+            }
+        }
+        let rows = try await sql.raw("""
+            SELECT id, expires_at FROM billing_confirmations
+            WHERE state IN ('issuing', 'ready', 'cleanup')
+              AND input_json::jsonb->>'environment' = \(bind: client.environment)
+              AND (state = 'cleanup' OR expires_at <= \(bind: at))
+              AND (cleanup_attempted_at IS NULL OR cleanup_attempted_at <= \(bind: at.addingTimeInterval(-60)))
+            ORDER BY cleanup_attempted_at NULLS FIRST, expires_at, id
+            LIMIT 100
+            """).all(decoding: Candidate.self)
+        await selection.set(rows.map { ($0.id, $0.expires_at) })
+    }
+
+    func afterRun() async throws {
+        let targets = await selection.get(), at = now()
+        var closed = 0, pending = 0
+        for (id, _) in targets {
+            do {
+                if try await BillingConfirmations.recoverCleanup(id: id, database: database, client: client, at: at) { closed += 1 }
+                else { pending += 1 }
+            } catch is CancellationError { throw CancellationError() }
+            catch { pending += 1 }
+        }
+        logger.notice("Billing cleanup completed", metadata: ["closed": "\(closed)", "pending": "\(pending)"])
+    }
+}
+
 func configuredBillingJobs(_ app: Application) throws -> [any ScheduledJob] {
     guard let client = app.tossClient else { return [] }
     let logger = Logger(label: "billing-persistence") { _ in SwiftLogNoOpLogHandler() }
     guard let database = app.databases.database(logger: logger, on: app.eventLoopGroup.next(), withTracing: false) else {
         throw Abort(.serviceUnavailable)
     }
-    return [BillingRenewalJob(database: database, client: client, logger: app.logger)]
+    return [BillingUsageInvoiceJob(), BillingUsageCollectionJob(database: database, client: client, logger: app.logger),
+            BillingReconciliationJob(database: database, client: client, logger: app.logger),
+            BillingCleanupJob(database: database, client: client, logger: app.logger),
+            BillingRenewalJob(database: database, client: client, logger: app.logger)]
 }

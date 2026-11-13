@@ -1,4 +1,5 @@
 import { ApiError, resolveManagementBaseUrl } from "./client";
+import type { components } from "./management";
 
 export interface BillingSnapshot {
   tier: "free" | "pro" | "enterprise";
@@ -9,6 +10,7 @@ export interface BillingSnapshot {
   transferBytes: number;
   storageLimitBytes: number | null;
   transferLimitBytes: number | null;
+  /** Current UTC month estimate from billable Pro usage, retained after entitlement expiry. */
   overageWon: number;
 }
 
@@ -21,7 +23,11 @@ export function isTestClientKey(key: string | undefined): key is string {
 }
 
 /** Same credential, locale, and signed-CSRF boundary as createManagementClient. */
-export async function billingPost<T>(orgId: string, action: "customer-key" | "authorize" | "cancel", locale: string, body: object = {}): Promise<T> {
+export async function billingPost<T>(orgId: string, action: "customer-key" | "prepare" | "confirm" | "cancel", locale: string, body: object = {}): Promise<T> {
+  return billingWrite<T>(orgId, action, locale, body);
+}
+
+async function billingWrite<T>(orgId: string, action: string, locale: string, body: object): Promise<T> {
   const base = resolveManagementBaseUrl();
   const csrf = await fetch(`${base}/api/auth/csrf`, { credentials: "include", cache: "no-store", headers: { "Accept-Language": locale } });
   if (!csrf.ok) throw new ApiError(csrf.status, undefined);
@@ -36,11 +42,20 @@ export async function billingPost<T>(orgId: string, action: "customer-key" | "au
   return response.json() as Promise<T>;
 }
 
-export interface BillingPayment {
-  periodStart: string;
-  periodEnd: string;
-  amountWon: number;
-  status: "paid" | "pending";
+export type BillingInvoice = components["schemas"]["BillingInvoice"];
+export type BillingInvoicePage = components["schemas"]["BillingInvoicePage"];
+
+export type BillingPayment = components["schemas"]["BillingPayment"];
+export type BillingConfirmation = components["schemas"]["BillingConfirmation"];
+export type BillingConfirmationProgress = components["schemas"]["BillingConfirmationProgress"];
+
+export async function getBillingConfirmation(orgId: string, id: string, locale: string): Promise<BillingConfirmation | BillingConfirmationProgress | BillingSnapshot | BillingInvoice> {
+  const base = resolveManagementBaseUrl();
+  const response = await fetch(`${base}/api/orgs/${encodeURIComponent(orgId)}/billing/confirmations/${encodeURIComponent(id)}`, {
+    credentials: "include", cache: "no-store", headers: { "Accept-Language": locale },
+  });
+  if (!response.ok) throw new ApiError(response.status, undefined);
+  return response.json();
 }
 
 /** Inject the snapshot's authenticated GET so server cookies stay on the server. */
@@ -52,4 +67,45 @@ export async function getBillingPayments(
   if (!response) throw new ApiError(401, undefined);
   if (!response.ok) throw new ApiError(response.status, undefined);
   return response.json() as Promise<BillingPayment[]>;
+}
+
+
+/** Uses the same server-side authenticated GET as the billing snapshot. */
+export async function getBillingInvoices(
+  orgId: string,
+  get: (path: string) => Promise<Response | null>,
+  page = 1,
+  perPage = 24,
+): Promise<BillingInvoicePage> {
+  const query = new URLSearchParams({ page: String(page), perPage: String(perPage) });
+  const response = await get(`/api/orgs/${encodeURIComponent(orgId)}/billing/invoices?${query}`);
+  if (!response) throw new ApiError(401, undefined);
+  if (!response.ok) throw new ApiError(response.status, undefined);
+  return response.json() as Promise<BillingInvoicePage>;
+}
+
+export async function getBillingInvoice(
+  orgId: string,
+  invoiceId: string,
+  get: (path: string) => Promise<Response | null>,
+): Promise<BillingInvoice> {
+  const response = await get(`/api/orgs/${encodeURIComponent(orgId)}/billing/invoices/${encodeURIComponent(invoiceId)}`);
+  if (!response) throw new ApiError(401, undefined);
+  if (!response.ok) throw new ApiError(response.status, undefined);
+  return response.json() as Promise<BillingInvoice>;
+}
+
+
+/** Registration only; the returned quote still needs an explicit confirmation. */
+export async function prepareBillingInvoice(
+  orgId: string,
+  invoiceId: string,
+  locale: string,
+  body: { authKey: string; customerKey: string },
+): Promise<BillingConfirmation> {
+  return billingWrite(orgId, `invoices/${encodeURIComponent(invoiceId)}/prepare`, locale, body);
+}
+
+export async function confirmBillingInvoice(orgId: string, confirmationID: string, locale: string): Promise<BillingInvoice | BillingConfirmationProgress> {
+  return billingPost(orgId, "confirm", locale, { confirmationID });
 }

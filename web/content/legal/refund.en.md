@@ -14,13 +14,13 @@ Canceling a subscription does not delete your account. Cancel a paid subscriptio
 
 On cancellation we request deletion of the billing key used for automatic payments. If that request fails, the cancellation still stands and no further recurring payment is charged.
 
-When a full payment cancellation is confirmed, the paid subscription changes to the free plan. When a partial cancellation is confirmed, automatic renewal stops and access for the already paid period continues.
+When a full cancellation of the subscription fee is confirmed, the paid subscription changes to the free plan. When a partial cancellation of that fee is confirmed, automatic renewal stops and access for the already paid period continues.
 
 Resubscribing within the same paid period does not incur an additional charge. You can use the remaining period; the next payment is due when that period ends.
 
 ## Automatic payment failure
 
-After the paid period ends, paid access continues for three days while payment is retried once a day. If payment does not succeed within three days, the plan changes to Free.
+If a recurring subscription fee payment fails, paid access continues for three days after the paid period ends while payment is retried once a day. If payment does not succeed within three days, the plan changes to Free.
 
 ## Duplicate or incorrect charges
 
@@ -28,7 +28,13 @@ Verified duplicate charges for the same period and incorrect charges are refunde
 
 ## Transfer overage fees
 
-Transfer overage fees are charged for actual usage and are not refundable.
+Pro transfer usage is measured by UTC calendar month. Usage above 100 GB per month is rounded up to the next decimal GB and charged at KRW 100 per GB. After the month closes, overage is settled separately from the subscription fee. Usage that was not previously recorded for billing is not charged retroactively.
+
+If you resume after cancellation, outstanding billable usage incurred before resumption requires separate confirmation and payment. Only usage incurred after resumption is eligible for automatic settlement with the newly registered payment method. Segments in the same UTC calendar month share the 100 GB allowance and cumulative GB rounding. Issued invoices remain unchanged; usage recorded later is settled in an additional revision.
+
+Cancellation does not erase unsettled usage already incurred. We do not initiate new automatic payments with a billing key deleted on cancellation; any outstanding amount is confirmed and settled separately. Overage payments and cancellations do not change the subscription period.
+
+Transfer overage fees reflect actual usage and are not refundable. The exceptions above for duplicate or incorrect charges and statutory refunds still apply.
 
 ## Requests
 

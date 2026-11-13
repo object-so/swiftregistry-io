@@ -29,6 +29,13 @@ public final class OrganizationSubscription: Model, @unchecked Sendable {
 
     @OptionalField(key: "billing_key")
     public var billingKey: String?
+    @OptionalField(key: "billing_merchant_id") public var merchantID: String?
+    @OptionalField(key: "billing_credential_id") public var credentialID: String?
+
+    @OptionalField(key: "usage_authorization_id") public var usageAuthorizationID: UUID?
+    @OptionalField(key: "usage_authorized_at") public var usageAuthorizedAt: Date?
+
+    @Timestamp(key: "overage_enabled_at", on: .create) public var overageEnabledAt: Date?
 
     @Field(key: "current_period_start")
     public var currentPeriodStart: Date
@@ -58,6 +65,9 @@ public final class OrganizationSubscription: Model, @unchecked Sendable {
         self.status = status
         self.customerKey = customerKey
         self.billingKey = billingKey
+        let authorized = tier == .pro && status != .canceled && billingKey != nil
+        usageAuthorizationID = authorized ? UUID() : nil
+        usageAuthorizedAt = authorized ? currentPeriodStart : nil
         self.currentPeriodStart = currentPeriodStart
         self.currentPeriodEnd = currentPeriodEnd
     }

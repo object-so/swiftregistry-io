@@ -1,4 +1,5 @@
 import FluentKit
+import Crypto
 import Foundation
 import SQLKit
 
@@ -37,11 +38,25 @@ public struct FluentTransferLedger: TransferLedger, @unchecked Sendable {
 
     public func record(organizationID: UUID, artifactID: UUID, requester: String, bytes: Int64, at: Date) async throws {
         guard let sql = database as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
+        let bucket = Self.bucketStart(at)
+        let source = "\(organizationID):\(artifactID):\(requester):\(Int64(bucket.timeIntervalSince1970))"
+        let fingerprint = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
         try await sql.raw("""
-            INSERT INTO transfer_records (id, organization_id, artifact_id, requester, bucket_start, bytes, created_at)
-            VALUES (\(bind: UUID()), \(bind: organizationID), \(bind: artifactID), \(bind: requester),
-                    \(bind: Self.bucketStart(at)), \(bind: bytes), \(bind: at))
-            ON CONFLICT (organization_id, artifact_id, requester, bucket_start) DO NOTHING
+            WITH recorded AS (
+              INSERT INTO transfer_records (id, organization_id, artifact_id, requester, bucket_start, bytes, created_at)
+              VALUES (\(bind: UUID()), \(bind: organizationID), \(bind: artifactID), \(bind: requester),
+                      \(bind: bucket), \(bind: bytes), \(bind: at))
+              ON CONFLICT (organization_id, artifact_id, requester, bucket_start) DO NOTHING
+              RETURNING id, organization_id, bucket_start, bytes, created_at
+            )
+            INSERT INTO billing_usage_entries (id, source_key, organization_id, environment, bucket_start, bytes, created_at, usage_authorization_id)
+            SELECT r.id, \(bind: fingerprint), r.organization_id, s.environment, r.bucket_start, r.bytes, r.created_at,
+                   CASE WHEN s.status <> 'canceled' AND s.billing_key IS NOT NULL AND s.usage_authorized_at <= \(bind: at)
+                     THEN s.usage_authorization_id ELSE NULL END
+            FROM recorded r JOIN organization_subscriptions s ON s.organization_id = r.organization_id
+            WHERE s.tier = 'pro' AND s.overage_enabled_at <= \(bind: at) AND s.current_period_start <= \(bind: at)
+              AND \(bind: at) < s.current_period_end + CASE WHEN s.status = 'past_due' THEN INTERVAL '3 days' ELSE INTERVAL '0 days' END
+            ON CONFLICT (source_key) DO NOTHING
             """).run()
     }
 }

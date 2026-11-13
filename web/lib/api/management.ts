@@ -47,8 +47,82 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 자동 결제 승인 */
+        /**
+         * 자동 승인 종료 — prepare와 confirm으로 이전 필요 (청구 없음)
+         * @deprecated
+         */
         post: operations["billingAuthorize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/billing/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 결제 수단 등록 후 서버 확정 구독 내용 반환 (청구 없음) */
+        post: operations["billingPrepare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/billing/invoices/{invoiceID}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 미정산 청구서의 결제 수단 등록과 확인 내용 생성 (청구 없음)
+         * @description 기존 구독 키/기간/등급을 변경하지 않는다. 다른 미확정 결제나 잔액 변경이 있으면 거부한다.
+         */
+        post: operations["billingInvoicePrepare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/billing/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 확인한 조직의 구독 또는 청구서 결제를 명시적으로 적용 */
+        post: operations["billingConfirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/billing/confirmations/{confirmationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 승인 또는 재청구 없이 현재 확인 상태 조회 */
+        get: operations["billingConfirmationStatus"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -84,6 +158,46 @@ export interface paths {
          * @description 기간 시작 내림차순 최대 24건. orderId와 결제 키는 포함하지 않는다. 결제 비활성 시 인증·DB 조회 전에 503.
          */
         get: operations["billingPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/billing/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 조직 owner의 사용량 청구서 목록
+         * @description 현재 결제 환경만 조회한다. 발행 금액·수금액·취소액을 구분하며 조회로 결제하지 않는다.
+         */
+        get: operations["billingInvoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/billing/invoices/{invoiceID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 조직 owner의 사용량 청구서 직접 조회
+         * @description 타 조직·다른 결제 환경·없는 청구서는 모두 404다. 결제 키와 고객 키를 반환하지 않는다.
+         */
+        get: operations["billingInvoice"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3416,6 +3530,57 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        BillingConfirmation: {
+            /** Format: uuid */
+            confirmationID: string;
+            /** Format: uuid */
+            organizationID: string;
+            organizationName: string;
+            /** @constant */
+            tier: "pro";
+            /** @enum {string} */
+            purpose: "start" | "resume" | "usage";
+            amountWon: number;
+            /** Format: date-time */
+            currentPeriodStart: string;
+            /** Format: date-time */
+            currentPeriodEnd: string;
+            paymentMethod: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            invoiceID?: string;
+            invoiceRevision?: number;
+            /** Format: date-time */
+            firstUsageAt?: string | null;
+            /** Format: date-time */
+            lastUsageAt?: string | null;
+            /** Format: int64 */
+            usageTransferBytes?: number | null;
+        } & ({
+            /** @constant */
+            purpose: "start";
+            /** @constant */
+            amountWon: 9900;
+        } | {
+            /** @constant */
+            purpose: "resume";
+            /** @constant */
+            amountWon: 0;
+        } | {
+            /** @constant */
+            purpose: "usage";
+            amountWon: number;
+            /** Format: uuid */
+            invoiceID: string;
+            invoiceRevision: number;
+        });
+        BillingConfirmationProgress: {
+            /** Format: uuid */
+            confirmationID: string;
+            /** @constant */
+            state: "processing";
+        };
         BillingSnapshot: {
             /** @enum {string} */
             tier: "free" | "pro" | "enterprise";
@@ -3433,15 +3598,78 @@ export interface components {
             storageLimitBytes?: number | null;
             /** Format: int64 */
             transferLimitBytes?: number | null;
+            /** @description 현재 UTC 달력 월의 동일 조직·결제 환경에 기록된 Pro 청구 대상 전송량의 예상 초과요금. 무료 이용분·청구 적용 전 사용량은 제외하며, 이용 종료 후에도 기록된 대상분은 포함한다. 미정산 총액이 아니며 조회로 결제하지 않는다. */
             overageWon: number;
+        };
+        BillingInvoice: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            /** @enum {string} */
+            environment: "test" | "live";
+            period: string;
+            revision: number;
+            /** Format: date-time */
+            periodStart: string;
+            /** Format: date-time */
+            periodEnd: string;
+            /**
+             * Format: int64
+             * @description 해당 차수까지 누적한 월 전송량
+             */
+            transferBytes: number;
+            /** Format: int64 */
+            includedBytes: number;
+            ratePerGBWon: number;
+            /** @description 이전 차수까지 발행한 누적 금액 */
+            previousAmountWon: number;
+            /** @description 이번 차수에 추가 발행한 금액 */
+            amountWon: number;
+            /** @description 제공자 조회로 확인한 결제 잔액 */
+            collectedWon: number;
+            /** @description 확인된 취소액이며 다시 자동 청구하지 않음 */
+            creditedWon: number;
+            balanceWon: number;
+            /** @enum {string} */
+            status: "open" | "processing" | "paid" | "credited" | "partial_credited" | "no_charge";
+            /** @description 제공자의 최종 상태 재확인 중 */
+            reconciling: boolean;
+            /** Format: date-time */
+            issuedAt: string;
+            /**
+             * @description 현재 동의 구간과 정산 상태에 따른 안내. automatic은 자동 정산 대상이며 결제 완료를 뜻하지 않는다.
+             * @enum {string}
+             */
+            settlementMode: "automatic" | "confirmation_required" | "processing" | "settled";
+            /**
+             * Format: date-time
+             * @description 청구서에 연결된 최초 사용 기록의 UTC 시각. 원본 연결이 없는 과거 내역은 생략한다.
+             */
+            firstUsageAt?: string | null;
+            /**
+             * Format: date-time
+             * @description 청구서에 연결된 최종 사용 기록의 UTC 시각.
+             */
+            lastUsageAt?: string | null;
+            /**
+             * Format: int64
+             * @description 이 청구서 구간에 연결된 사용량 합계. 월 누적 transferBytes와 구별한다.
+             */
+            usageTransferBytes?: number | null;
+        };
+        BillingInvoicePage: {
+            items: components["schemas"]["BillingInvoice"][];
+            page: number;
+            perPage: number;
+            hasMore: boolean;
         };
         BillingPayment: {
             /** Format: date-time */
             periodStart: string;
             /** Format: date-time */
             periodEnd: string;
-            /** @constant */
-            amountWon: 9900;
+            amountWon: number;
             /** @enum {string} */
             status: "paid" | "pending" | "failed" | "canceled" | "partial_canceled";
         };
@@ -4583,6 +4811,69 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description 잘못된 조직 ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 세션 인증 필요 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF 검증 실패 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 현재 조직 owner가 아님 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description prepare와 confirm의 명시 확인 흐름 필요. 키 발급·청구 없음 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 결제 비활성 또는 사용 불가 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    billingPrepare: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
                     authKey: string;
                     customerKey: string;
                 };
@@ -4595,7 +4886,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BillingSnapshot"];
+                    "application/json": components["schemas"]["BillingConfirmation"];
                 };
             };
             /** @description 잘못된 JSON 또는 입력 */
@@ -4635,6 +4926,250 @@ export interface operations {
             };
             /** @description 결제 제공자 오류. 원문 대신 billing.error 메시지 키만 반환 */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 결제 비활성 또는 사용 불가 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    billingInvoicePrepare: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                id: string;
+                invoiceID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    authKey: string;
+                    customerKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description purpose=usage인 서버 확정 청구서 결제 확인. private,no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingConfirmation"];
+                };
+            };
+            /** @description 잘못된 입력 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 세션 인증 필요 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF 또는 고객 키 불일치 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 현재 owner가 아니거나 다른 조직/환경의 청구서 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 미정산 금액 또는 확인 상태 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 제공자 결과 확인 불가 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 결제 비활성 또는 사용 불가 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    billingConfirm: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    confirmationID: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 적용 완료 또는 동일 확인의 완료 결과. private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSnapshot"] | components["schemas"]["BillingInvoice"];
+                };
+            };
+            /** @description 결과 확인 중. 새 청구 요청을 만들지 않는다. private, no-store. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingConfirmationProgress"];
+                };
+            };
+            /** @description 잘못된 JSON 또는 확인 ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 세션 인증 필요 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF 검증 실패 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 현재 owner가 아니거나 다른 조직 또는 사용자의 확인 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 만료되었거나 구독 상태가 달라진 확인 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 제공자 결과를 확인할 수 없음. 재결제하지 않고 상태 확인 필요 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 결제 비활성 또는 사용 불가 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    billingConfirmationStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                confirmationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 유효한 준비 내용 또는 이미 완료된 구독의 현재 상태. private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingConfirmation"] | components["schemas"]["BillingSnapshot"] | components["schemas"]["BillingInvoice"];
+                };
+            };
+            /** @description 처리 결과 확인 중. 조회는 추가 청구를 요청하지 않는다. private, no-store. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingConfirmationProgress"];
+                };
+            };
+            /** @description 잘못된 조직 또는 확인 ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 세션 인증 필요 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 접근 정책 거부 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 현재 owner가 아니거나 다른 조직 또는 사용자의 확인 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 만료되었거나 구독 상태가 달라진 확인 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4755,6 +5290,112 @@ export interface operations {
                 content?: never;
             };
             /** @description 조직 owner가 아님(일반 멤버도 동일) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 결제 비활성 또는 사용 불가 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    billingInvoices: {
+        parameters: {
+            query?: {
+                page?: number;
+                perPage?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 발행 시각·수정 차수·ID 내림차순의 페이지 */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingInvoicePage"];
+                };
+            };
+            /** @description 올바르지 않은 페이지 값 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 세션 인증 필요 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 조직 owner가 아님 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 결제 비활성 또는 사용 불가 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    billingInvoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                invoiceID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 마지막 확인된 정산 내역과 재확인 상태 */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingInvoice"];
+                };
+            };
+            /** @description 올바르지 않은 식별자 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 세션 인증 필요 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 접근할 수 있는 청구서가 없음 */
             404: {
                 headers: {
                     [name: string]: unknown;
