@@ -3113,3 +3113,49 @@ extension TossBillingDBTests {
         }
     }
 }
+
+
+extension TossBillingDBTests {
+    func testAutomaticRenewalCannotAddAnOrderWhileExplicitBasePaymentIsUnresolved() async throws {
+        try await withDB { app, org, fake in
+            let at = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+            let end = at.addingTimeInterval(-3600)
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            let quote = try await self.preparedConfirmation(app, org: org, fake: fake)
+            let input = try BillingConfirmations.input(quote)
+            XCTAssertEqual(input.purpose, "start")
+            await fake.setLoseResponse(true)
+            try await app.test(.POST, "api/orgs/\(org)/billing/confirm", beforeRequest: { req in
+                Self.session(&req)
+                try req.content.encode(ConfirmationRequest(confirmationID: quote.requireID()))
+            }, afterResponse: { res async in XCTAssertEqual(res.status, .badGateway) })
+            let attempts = try await BillingPaymentAttempt.query(on: app.db).all()
+            let explicit = try XCTUnwrap(attempts.first)
+            XCTAssertEqual(attempts.count, 1)
+            XCTAssertTrue(explicit.reconciliationPending)
+            await fake.setLookupOverride(TossPayment(paymentKey: "synthetic-payment-fixture", orderId: explicit.orderID,
+                mId: "synthetic-merchant", currency: "KRW", type: "BILLING", method: "카드", totalAmount: 9900,
+                balanceAmount: 0, status: "IN_PROGRESS"))
+            try await Self.usageReconcile(app, fake: fake, at: at.addingTimeInterval(61))
+            try await self.renew(app, fake: fake, at: at.addingTimeInterval(62))
+            let before = await fake.orders, charged = await fake.chargedAmounts
+            XCTAssertEqual(before, [explicit.orderID], "An unresolved base payment must exclude another automatic base order")
+            XCTAssertEqual(charged.values.sorted(), [9900])
+            let pending = try await BillingPaymentAttempt.query(on: app.db).all()
+            XCTAssertEqual(pending.count, 1)
+            let unchanged = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(unchanged?.currentPeriodEnd, end)
+            XCTAssertEqual(unchanged?.status, .pastDue)
+            await fake.setLookupOverride(nil)
+            try await Self.usageReconcile(app, fake: fake, at: at.addingTimeInterval(123))
+            try await self.renew(app, fake: fake, at: at.addingTimeInterval(124))
+            let after = await fake.orders, refunds = await fake.refunds
+            XCTAssertEqual(after, [explicit.orderID])
+            XCTAssertTrue(refunds.isEmpty)
+            let active = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(active?.status, .active)
+            let final = try XCTUnwrap(active)
+            XCTAssertEqual(final.currentPeriodEnd.timeIntervalSince1970, input.end.timeIntervalSince1970, accuracy: 0.001)
+        }
+    }
+}
