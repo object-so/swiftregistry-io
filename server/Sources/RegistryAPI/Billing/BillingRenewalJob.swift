@@ -33,17 +33,6 @@ enum BillingCharge {
             }
             if renewal, !eligible(subscription, at: at) { return nil }
             guard try await prepare(subscription, tx) else { return nil }
-            if let confirmation {
-                let inflight = try await BillingPaymentAttempt.query(on: tx).filter(\.$organization.$id == org)
-                    .filter(\.$orderID != confirmation.orderID).filter(\.$reconciliationPending == true)
-                    .group(.or) { $0.filter(\.$environment == client.environment).filter(\.$environment == nil) }
-                    .group(.or) { $0.filter(\.$requestJSON != nil).filter(\.$periodEnd > confirmation.start) }.all()
-                for attempt in inflight {
-                    guard attempt.requestJSON != nil, try BillingReconciliation.request(attempt).invoiceID != nil else {
-                        throw Abort(.conflict)
-                    }
-                }
-            }
             guard subscription.billingKey != nil else { throw Abort(.conflict) }
             let start = confirmation?.start ?? (renewal ? subscription.currentPeriodEnd : at)
             let pending = BillingPaymentAttempt.query(on: tx).filter(\.$organization.$id == org)
@@ -52,11 +41,23 @@ enum BillingCharge {
             else if renewal { pending.filter(\.$periodStart == start) }
             else { pending.filter(\.$periodStart <= at).filter(\.$periodEnd > at) }
             let existing = try await pending.sort(\.$periodStart).first()
+            let order = existing?.orderID ?? confirmation?.orderID ?? BillingController.orderID(org: org, start: start)
+            if confirmation != nil || renewal {
+                // Different base orders must not overlap while the provider outcome is unknown.
+                let inflight = try await BillingPaymentAttempt.query(on: tx).filter(\.$organization.$id == org)
+                    .filter(\.$orderID != order).filter(\.$reconciliationPending == true)
+                    .group(.or) { $0.filter(\.$environment == client.environment).filter(\.$environment == nil) }
+                    .group(.or) { $0.filter(\.$requestJSON != nil).filter(\.$periodEnd > start) }.all()
+                for attempt in inflight {
+                    guard attempt.requestJSON != nil, try BillingReconciliation.request(attempt).invoiceID != nil else {
+                        throw Abort(.conflict)
+                    }
+                }
+            }
             let attempt: BillingPaymentAttempt
             let initial = existing == nil
             if let existing { attempt = existing }
             else {
-                let order = confirmation?.orderID ?? BillingController.orderID(org: org, start: start)
                 guard try await BillingPaymentAttempt.query(on: tx).filter(\.$orderID == order).first() == nil else {
                     throw Abort(.conflict, reason: "This billing period has already been paid")
                 }
