@@ -113,6 +113,36 @@ describe("AuthForm — login", () => {
     await act(async () => { complete({ data: {}, response: new Response(null, { status: 200 }) }); });
     expect(push).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
   });
+
+  it("SSO와 비밀번호 요청 중 다른 로그인 수단을 함께 잠그고 실패하면 복원한다", async () => {
+    let rejectSSO!: (reason: Error) => void;
+    accountCalls.mockReset();
+    accountCalls.mockImplementation((_locale: string, path: string) => path === "/api/auth/social/providers"
+      ? Promise.resolve({ providers: ["github"] }) : new Promise((_resolve, reject) => { rejectSSO = reject; }));
+    history.replaceState(null, "", "/ko/login?next=%2Fko%2Finvite#token=dummy-invitation");
+    try {
+      render(<AuthForm locale="ko" mode="login" labels={{ ...loginLabels, social: ko.auth.social, passkey: "패스키로 로그인", ssoLogin: "SSO로 로그인", ssoSlug: "조직 식별자" }} />);
+      const github = await screen.findByRole("button", { name: "GitHub 계정으로 로그인" });
+      fireEvent.click(screen.getByRole("button", { name: "SSO로 로그인" }));
+      const slug = screen.getByRole("textbox", { name: "조직 식별자" });
+      fireEvent.change(slug, { target: { value: "my-team" } }); fireEvent.submit(slug.closest("form")!);
+      expect(screen.getByRole("button", { name: /^로그인$/ })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "패스키로 로그인" })).toBeDisabled();
+      expect(github).toBeDisabled();
+      await act(async () => { rejectSSO(new Error("fixture failure")); });
+      expect(github).toBeEnabled();
+      let finishPassword!: (value: { response: Response }) => void;
+      postCalls.mockImplementation(() => new Promise(resolve => { finishPassword = resolve; }));
+      fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "a@b.com" } });
+      fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "current-password" } });
+      fireEvent.click(screen.getByRole("button", { name: /^로그인$/ }));
+      for (const button of screen.getAllByRole("button", { name: "SSO로 로그인" })) expect(button).toBeDisabled();
+      expect(github).toBeDisabled();
+      await act(async () => { finishPassword({ response: new Response(null, { status: 401 }) }); });
+      for (const button of screen.getAllByRole("button", { name: "SSO로 로그인" })) expect(button).toBeEnabled();
+      expect(github).toBeEnabled();
+    } finally { history.replaceState(null, "", "/"); }
+  });
 });
 
 describe("AuthForm — signup", () => {
