@@ -477,6 +477,18 @@
     "addDependency": "Add the dependency to Package.swift"
   },
   "auth": {
+    "social": {
+      "github": "GitHub",
+      "google": "Google",
+      "continueWith": "Log in with {provider}",
+      "or": "or",
+      "unavailable": "Social login could not be loaded. Use another login method.",
+      "failed": "Social login could not be completed. Try again or use another login method.",
+      "canceled": "Login was canceled. Try again or choose another method.",
+      "mfa": "Enter an authentication or recovery code.",
+      "mfaError": "Check your authentication or recovery code and try again.",
+      "otherMethods": "Use another login method"
+    },
     "migration": {
       "title": "User console address change",
       "body": "Sign in again on the new console, then register a passkey in account settings. Existing passkeys work only at the previous address.",

@@ -105,6 +105,7 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
     if servingHTTP {
         let origins = try DashboardOrigins.configured(production: app.environment == .production)
         app.dashboardOrigins = origins
+        try configureSocialLogin(app)
         let rawDashboardCORS = Environment.get("DASHBOARD_ALLOWED_ORIGINS")
         let dashboardCORS = rawDashboardCORS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? rawDashboardCORS : origins?.primary.absoluteString

@@ -132,6 +132,21 @@ final class RegistryRateLimitTests: XCTestCase {
         }
     }
 
+    func testSocialProvidersAndCallbacksShareTheDashboardBudgetWithoutBearerUpgrade() async throws {
+        try await withLimitedApp { app, auth in
+            app.middleware.use(DashboardCachePolicyMiddleware(), at: .beginning)
+            app.post("api", "auth", "social", ":provider", "start") { _ in HTTPStatus.ok }
+            app.get("api", "auth", "social", ":provider", "callback") { _ in HTTPStatus.ok }
+            try await app.test(.POST, "api/auth/social/github/start") { res async in XCTAssertEqual(res.status, .ok) }
+            try await app.test(.GET, "api/auth/social/google/callback", headers: ["Authorization": "Bearer good"]) { res async in
+                XCTAssertEqual(res.status, .tooManyRequests)
+                XCTAssertEqual(res.headers.first(name: "Referrer-Policy"), "no-referrer")
+            }
+            let calls = await auth.calls
+            XCTAssertEqual(calls, 0)
+        }
+    }
+
     func testConfiguredRegistryRejectsExcessAnonymousRequestsBeforeHandler() async throws {
         let app = try await Application.make(.testing)
         do {

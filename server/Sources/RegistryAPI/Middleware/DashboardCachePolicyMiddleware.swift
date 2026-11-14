@@ -12,6 +12,7 @@ struct DashboardCachePolicyMiddleware: AsyncMiddleware {
         // This outer boundary also covers errors and short-circuit responses from CORS/rate limits.
         let response = try await ProblemErrorMiddleware().respond(to: request, chainingTo: next)
         response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
+        response.headers.replaceOrAdd(name: "Referrer-Policy", value: "no-referrer")
         response.headers.add(name: .vary, value: "Cookie")
         response.headers.add(name: .vary, value: "Authorization")
         return response

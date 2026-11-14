@@ -11,6 +11,7 @@ struct AccountSecurityBoundary: AsyncMiddleware {
             response = ProblemErrorMiddleware.makeResponse(problem, preserving: (error as? any AbortError)?.headers)
         }
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: "Referrer-Policy", value: "no-referrer")
         response.headers.replaceOrAdd(name: .vary, value: "Cookie")
         return response
     }

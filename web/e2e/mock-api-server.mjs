@@ -330,6 +330,9 @@ const server = createServer(async (req, res) => {
     sendJson(res, 200, { passwordReset: false, emailVerification: false }, { "Cache-Control": "no-store" });
     return;
   }
+  if (method === "GET" && url === "/api/auth/social/providers") {
+    sendJson(res, 200, { providers: [] }, { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" }); return;
+  }
   if (["GET", "HEAD"].includes(method) && url.startsWith("/acme/")) {
     if (req.headers.cookie || req.headers.authorization) {
       sendJson(res, 500, { status: 500, title: "Public registry credential leak" });

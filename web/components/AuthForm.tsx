@@ -2,7 +2,7 @@
 
 import { Logo } from "./Logo";
 import { SSOLogin } from "./SSOLogin";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { accountRequest } from "@/lib/api/account";
 import { loginReturnPath, loginWithPasskey } from "@/lib/auth/passkeys";
@@ -13,6 +13,8 @@ import { Card } from "./Card";
 import { CodeBlock } from "./CodeBlock";
 import { ApiError, createManagementClient, unwrap } from "@/lib/api/client";
 import { configuredHostMigration, legacyLoginURL } from "@/lib/host-migration";
+import { SocialLogin, type SocialLoginLabels } from "./SocialLogin";
+import type { SocialLoginState } from "@/lib/auth/social-login";
 
 export interface AuthLabels {
   title: string;
@@ -30,6 +32,7 @@ export interface AuthLabels {
   passkey?: string;
   ssoLogin?: string;
   ssoSlug?: string;
+  social?: SocialLoginLabels;
   migration?: { title: string; body: string; deadline: string; continue: string };
   // signup 전용(디자인 hero 컬럼) — mode="signup"일 때만 사용.
   blurb?: string;
@@ -51,27 +54,33 @@ const TERMINAL = {
 
 /// 로그인/가입 진입 폼(#222 로그인 실연동, #235 signup 실연동+디자인 반영).
 ///
-/// GitHub/Google OAuth·가입 역할·회사명은 후속 구현 범위다. 현재 API가 지원하는
-/// 비밀번호·패스키·SSO를 유지하고 복구 링크는 서버 capability가 활성일 때만 표시한다.
+/// 공급자·복구 기능은 서버 capability가 활성일 때만 표시한다.
 export function AuthForm({
   locale,
   mode,
   labels,
   legacyRecovery,
+  socialState: initialSocialState,
 }: {
   locale: string;
   mode: "login" | "signup";
   labels: AuthLabels;
   legacyRecovery?: { until: string; loginURL: string };
+  socialState?: SocialLoginState | null;
 }) {
   const router = useRouter();
-  const [secondFactor, setSecondFactor] = useState(false);
+  const [secondFactor, setSecondFactor] = useState(mode === "login" && initialSocialState === "totp");
+  const [socialState, setSocialState] = useState(initialSocialState ?? null);
   const [useRecovery, setUseRecovery] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<"invalid" | "server" | null>(null);
   const [pending, setPending] = useState(false);
   const [ready, setReady] = useState(false);
-  useEffect(() => { setReady(true); }, []);
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current++; setReady(true);
+    return () => { generation.current++; };
+  }, []);
 
   function primaryLoginURL() {
     return legacyLoginURL(configuredHostMigration(), location.host, locale,
@@ -90,7 +99,9 @@ export function AuthForm({
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setSocialState(null);
     setPending(true);
+    const ticket = generation.current;
     const formData = new FormData(event.currentTarget);
     const email = String(formData.get("email") ?? "");
     const password = String(formData.get("password") ?? "");
@@ -103,13 +114,13 @@ export function AuthForm({
             body: { email, password, name: name || undefined },
           }),
         );
-        setSent(true);
+        if (ticket === generation.current) setSent(true);
       } catch (err) {
         // 422(이메일 형식·비밀번호 정책 위반)만 구체 안내, 그 외(5xx 등 실 장애)는 일반 서버 오류로
         // 뭉친다 — 로그인 폼과 동일 패턴(#222 Codex 지적)으로 실 장애를 입력 오류로 오인시키지 않는다.
-        setError(err instanceof ApiError && err.status === 422 ? "invalid" : "server");
+        if (ticket === generation.current) setError(err instanceof ApiError && err.status === 422 ? "invalid" : "server");
       } finally {
-        setPending(false);
+        if (ticket === generation.current) setPending(false);
       }
       return;
     }
@@ -120,12 +131,14 @@ export function AuthForm({
           ? { recoveryCode: String(formData.get("code") ?? "") } : { code: String(formData.get("code") ?? "") });
       } else {
         const result: unknown = await unwrap(createManagementClient(locale).POST("/api/auth/login", { body: { email, password } }));
+        if (ticket !== generation.current) return;
         if (result && typeof result === "object" && "requiresTOTP" in result && result.requiresTOTP === true) { setSecondFactor(true); setPending(false); return; }
       }
-      finishLogin();
+      if (ticket === generation.current) finishLogin();
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 401 ? "invalid" : "server");
-      setPending(false);
+      if (ticket === generation.current) {
+        setError(err instanceof ApiError && err.status === 401 ? "invalid" : "server"); setPending(false);
+      }
     }
   }
 
@@ -156,7 +169,7 @@ export function AuthForm({
       </>}
       {error ? (
         <p role="alert" className="text-sm text-error">
-          {error === "invalid" ? labels.error : labels.serverError}
+          {error === "invalid" ? secondFactor ? labels.social?.mfaError ?? labels.error : labels.error : labels.serverError}
         </p>
       ) : null}
       <Button type="submit" disabled={!ready || pending} className="mt-1 h-12 w-full rounded-[10px] text-[15px]">
@@ -198,12 +211,23 @@ export function AuthForm({
               location.assign(primary);
             }}>{labels.migration.continue}</a>
           </section>}
+          {socialState && labels.social && <p role={socialState === "failed" ? "alert" : "status"} className="text-sm leading-relaxed text-ink-2">
+            {socialState === "totp" ? labels.social.mfa : labels.social[socialState]}
+          </p>}
           {!secondFactor && labels.passkey && <Button type="button" variant="secondary" className="h-12 w-full rounded-[10px]" disabled={pending || !ready} onClick={async () => {
+            const ticket = generation.current;
             setPending(true); setError(null);
-            try { await loginWithPasskey(locale); finishLogin(); }
-            catch { setError("invalid"); setPending(false); }
+            try { await loginWithPasskey(locale); if (ticket === generation.current) finishLogin(); }
+            catch { if (ticket === generation.current) { setError("invalid"); setPending(false); } }
           }}>{labels.passkey}</Button>}
+          {!secondFactor && !legacyRecovery && labels.social && <SocialLogin locale={locale} labels={labels.social} pending={pending} onPending={setPending} className={labels.passkey ? "-mt-2" : undefined} />}
           {form}
+          {secondFactor && labels.social && <Button type="button" variant="secondary" disabled={pending} className="h-12 w-full rounded-[10px]" onClick={() => {
+            setSecondFactor(false); setUseRecovery(false); setSocialState(null); setError(null);
+            const query = new URLSearchParams(location.search); query.delete("social");
+            const search = query.toString();
+            history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
+          }}>{labels.social.otherMethods}</Button>}
 
           {labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
           {!secondFactor && labels.ssoLogin && labels.ssoSlug && <SSOLogin locale={locale} label={labels.ssoLogin} slugLabel={labels.ssoSlug} errorLabel={labels.serverError} />}

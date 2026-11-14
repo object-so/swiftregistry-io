@@ -124,17 +124,23 @@ struct AccountSecurityStore: Sendable {
             let hasTOTP = try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).filter(\.$confirmedAt != nil).first() != nil
             guard !emergency || hasTOTP else { throw SSOLoginPolicy.denied() }
             if hasTOTP {
-                let generated = tokens.generate()
-                try await AuthenticationChallenge.query(on: tx).filter(\.$user.$id == userID).filter(\.$purpose == "totp").delete()
-                let row = AuthenticationChallenge()
-                row.$user.id = userID; row.tokenHash = generated.hash; row.bindingHash = generated.hash
-                row.purpose = "totp"; row.passwordHash = expectedHash
-                row.expiresAt = Date().addingTimeInterval(300); row.attempts = 0
-                try await row.create(on: tx)
-                return .pending(generated.plaintext)
+                return .pending(try await Self.pendingTOTP(user: user, social: false, tokens: tokens, on: tx))
             }
             return .session(try await Self.issue(session, user: user, on: tx))
         }
+    }
+
+    /// The caller already holds the user lock and has verified the first factor.
+    static func pendingTOTP(user: User, social: Bool, tokens: TokenHasher, on tx: any Database) async throws -> String {
+        let userID = try user.requireID(), generated = tokens.generate()
+        try await AuthenticationChallenge.query(on: tx).filter(\.$user.$id == userID)
+            .filter(\.$purpose ~~ ["totp", "social_totp"]).delete()
+        let row = AuthenticationChallenge()
+        row.$user.id = userID; row.tokenHash = generated.hash; row.bindingHash = generated.hash
+        row.purpose = social ? "social_totp" : "totp"; row.passwordHash = user.passwordHash
+        row.expiresAt = Date().addingTimeInterval(300); row.attempts = 0
+        try await row.create(on: tx)
+        return generated.plaintext
     }
 
     static func issue(_ session: NewSessionRecord, user: User, on tx: any Database) async throws -> AuthenticatedActor {
@@ -155,7 +161,7 @@ struct AccountSecurityStore: Sendable {
         return try await database.transaction { tx in
             let user = try await Self.lockUser(userID, on: tx)
             func denied() async throws { try await Self.deniedLogin(email: user.email, ip: ip, on: tx) }
-            guard let row = try await AuthenticationChallenge.find(candidate.id, on: tx), row.purpose == "totp" else {
+            guard let row = try await AuthenticationChallenge.find(candidate.id, on: tx), ["totp", "social_totp"].contains(row.purpose) else {
                 try await denied(); return nil
             }
             guard row.expiresAt > now, row.attempts < 5, row.passwordHash == user.passwordHash else {
@@ -169,6 +175,9 @@ struct AccountSecurityStore: Sendable {
                 totp.failedAttempts = 0; totp.lockedUntil = nil
             }
             let emergency = try await SSOLoginPolicy.emergencyOwner(userID, on: tx)
+            guard row.purpose != "social_totp" || !emergency else {
+                try await row.delete(on: tx); try await denied(); return nil
+            }
             guard !emergency || (code != nil && recoveryCode == nil) else { try await denied(); return nil }
             guard try await verifyCode(userID: userID, code: code, recoveryCode: recoveryCode, on: tx, now: now) else {
                 totp.failedAttempts += 1

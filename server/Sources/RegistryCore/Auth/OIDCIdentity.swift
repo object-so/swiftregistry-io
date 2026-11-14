@@ -60,8 +60,9 @@ public enum OIDCIdentity {
         }
     }
     /// Returns the subject and normalized, verified email only after signature and all identity bindings pass.
+    /// Organization SSO supplies its domain allowlist; nil is reserved for a social identity provider.
     public static func verify(_ token: String, keys: [OIDCJWK], issuer: String, clientID: String,
-                              nonce: String, allowedDomains: [String], now: Date) throws -> (email: String, sub: String) {
+                              nonce: String, allowedDomains: [String]?, now: Date) throws -> (email: String, sub: String) {
         let parts = token.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard token.utf8.count <= 65_536, parts.count == 3 else { throw OIDCFailure.invalidIdentity }
         let header = try JSONDecoder().decode(Header.self, from: decode(parts[0]))
@@ -96,7 +97,7 @@ public enum OIDCIdentity {
               claims.iat >= time - 600, claims.exp > claims.iat, (claims.nbf ?? 0) <= time,
               TokenHasher.constantTimeEquals(claims.nonce, nonce), claims.email_verified,
               EmailNormalization.isValid(email), let domain = email.split(separator: "@").last,
-              allowedDomains.contains(String(domain)) else { throw OIDCFailure.invalidIdentity }
+              (allowedDomains?.contains(String(domain)) ?? true) else { throw OIDCFailure.invalidIdentity }
         return (email: email, sub: claims.sub)
     }
 }

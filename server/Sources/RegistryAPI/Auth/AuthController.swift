@@ -19,6 +19,7 @@ struct AuthController: RouteCollection {
         try routes.register(collection: InvitationController())
         try routes.register(collection: PasskeyController())
         try routes.register(collection: SSOController())
+        try routes.register(collection: SocialLoginController())
         auth.get("csrf", use: csrf)
         let protected = auth.grouped(DashboardCSRFGuard())
         protected.post("signup", use: signup)
