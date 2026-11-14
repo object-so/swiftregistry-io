@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthForm } from "./AuthForm";
+import ko from "@/messages/ko.json";
 
 // dashboard.test.tsx와 동일 패턴 — openapi-fetch가 전역 fetch 참조를 내부 캡처하므로
 // vi.stubGlobal("fetch", ...)는 안 먹는다. 클라이언트 팩토리 자체를 모킹한다.
@@ -56,7 +57,7 @@ describe("AuthForm — login", () => {
     refresh.mockReset();
   });
 
-  it("OAuth·SSO 버튼을 렌더하지 않는다(백엔드 미지원 — 정직성)", () => {
+  it("공급자 라벨이나 SSO 구성이 없으면 버튼을 표시하지 않는다", () => {
     render(<AuthForm locale="ko" mode="login" labels={loginLabels} />);
     expect(screen.queryByText("GitHub")).not.toBeInTheDocument();
     expect(screen.queryByText("Google")).not.toBeInTheDocument();
@@ -99,6 +100,18 @@ describe("AuthForm — login", () => {
     fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "로그인" }));
     await waitFor(() => expect(screen.getByText("일시적인 오류가 발생했습니다.")).toBeInTheDocument());
+  });
+
+  it("떠난 로그인 폼의 늦은 응답으로 다른 화면을 이동시키지 않는다", async () => {
+    let complete!: (value: { data: object; response: Response }) => void;
+    postCalls.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
+    const view = render(<AuthForm locale="ko" mode="login" labels={loginLabels} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "a@b.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "current-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    view.unmount();
+    await act(async () => { complete({ data: {}, response: new Response(null, { status: 200 }) }); });
+    expect(push).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
   });
 });
 
@@ -188,5 +201,18 @@ describe("AuthForm — TOTP", () => {
     fireEvent.click(screen.getByRole("button", { name: "로그인" }));
     await waitFor(() => expect(accountCalls).toHaveBeenCalledWith("ko", "/api/auth/login/totp", "POST", { code: "123456" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/ko/dashboard"));
+  });
+
+  it("소셜 callback의 MFA 화면에서 비밀번호를 다시 요구하지 않는다", async () => {
+    push.mockReset(); refresh.mockReset(); accountCalls.mockReset(); accountCalls.mockResolvedValue({});
+    history.replaceState(null, "", "/ko/login?social=totp");
+    render(<AuthForm locale="ko" mode="login" socialState="totp" labels={{ ...loginLabels, social: ko.auth.social, totpCode: "인증 코드", recoveryCode: "복구 코드" }} />);
+    expect(screen.queryByLabelText("비밀번호")).not.toBeInTheDocument();
+    expect(screen.getByText(ko.auth.social.mfa)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("인증 코드"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    await waitFor(() => expect(accountCalls).toHaveBeenCalledWith("ko", "/api/auth/login/totp", "POST", { code: "123456" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/ko/dashboard"));
+    history.replaceState(null, "", "/");
   });
 });

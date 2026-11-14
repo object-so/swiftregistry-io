@@ -383,6 +383,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/social/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 활성화된 소셜 로그인 공급자
+         * @description 명시적으로 구성한 공급자 이름만 반환한다. client ID, secret 또는 계정 정보는 반환하지 않는다.
+         */
+        get: operations["socialLoginProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/social/{provider}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 브라우저에 결합된 공급자 인증 시작
+         * @description CSRF 검증 후 600초 동안 유효한 state와 브라우저 binding을 생성한다. PKCE S256을 사용하며 Google은 nonce도 검증한다. returnTo는 같은 locale의 초대 fragment만 허용하며 공급자 URL에 넣지 않는다.
+         */
+        post: operations["startSocialLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/social/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 일회성 외부 인증 확인과 세션 또는 MFA 복귀
+         * @description state, browser binding, provider, origin, client revision과 만료를 확인한다. code와 error 중 하나만 허용하며 중복 query를 거부한다. 외부 요청 전에 state를 커밋해 소비한다. email 일치로 계정을 연결하지 않고 신규 생성에는 SIGNUP_ENABLED를 적용한다. 조직 SSO 강제와 기존 local MFA를 유지한다. code, error_description, 외부 token은 복귀 Location이나 응답 본문에 복사하지 않는다.
+         */
+        get: operations["finishSocialLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/signup": {
         parameters: {
             query?: never;
@@ -3530,6 +3590,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        SocialLoginProvider: "github" | "google";
+        SocialLoginProviders: {
+            providers: components["schemas"]["SocialLoginProvider"][];
+        };
+        SocialLoginStart: {
+            /** @enum {string} */
+            locale: "ko" | "en" | "ja";
+            /** @description locale과 같은 언어의 초대 fragment. 생략하면 해당 언어의 dashboard로 복귀한다. */
+            returnTo?: string;
+        };
+        SocialLoginAuthorization: {
+            /** Format: uri */
+            authorizationURL: string;
+        };
         BillingConfirmation: {
             /** Format: uuid */
             confirmationID: string;
@@ -5856,6 +5931,168 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    socialLoginProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 비활성 기본 구성에서는 빈 목록 */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    "Referrer-Policy"?: "no-referrer";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialLoginProviders"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description 이전 콘솔에서는 새 소셜 로그인을 시작할 수 없음 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 로그인 IP 요청 한도 초과 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startSocialLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["SocialLoginProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SocialLoginStart"];
+            };
+        };
+        responses: {
+            /** @description 검증할 HTTPS authorization URL과 host-only HttpOnly binding Cookie */
+            200: {
+                headers: {
+                    /** @description 운영은 __Host-swr_social; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=600. 개발은 swr_social. */
+                    "Set-Cookie"?: string;
+                    "Cache-Control"?: "private, no-store";
+                    "Referrer-Policy"?: "no-referrer";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialLoginAuthorization"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            /** @description 이전 콘솔에서는 새 소셜 로그인을 시작할 수 없음 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 4 KiB 본문 상한 초과 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            /** @description 허용하지 않는 locale 또는 초대 복귀 경로 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 로그인 IP 요청 한도 초과 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 공급자 또는 인증 구성이 비활성/누락됨 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    finishSocialLogin: {
+        parameters: {
+            query: {
+                state: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path: {
+                provider: components["schemas"]["SocialLoginProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공은 검증된 콘솔 복귀 경로. MFA는 login?social=totp와 swr_2fa만 발급하며 세션은 미발급. 실패/취소는 일반 안내 경로. */
+            303: {
+                headers: {
+                    Location?: string;
+                    "Set-Cookie"?: string;
+                    "Cache-Control"?: "private, no-store";
+                    "Referrer-Policy"?: "no-referrer";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description 이전 콘솔/잘못된 인증 호스트 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 로그인 IP 요청 한도 초과 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 감사 또는 영속 저장 실패. 세션을 발급하지 않는다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 인증/DB 구성 누락 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

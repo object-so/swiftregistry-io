@@ -3,6 +3,7 @@ import { getDictionary } from "@/lib/i18n";
 import { AuthForm } from "@/components/AuthForm";
 import { headers } from "next/headers";
 import { configuredHostMigration, isLegacyHost } from "@/lib/host-migration";
+import { socialLoginState } from "@/lib/auth/social-login";
 
 export async function generateMetadata({
   params,
@@ -11,13 +12,15 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  return { title: `${t.auth.loginTitle} — Swift Registry` };
+  return { title: `${t.auth.loginTitle} — Swift Registry`, referrer: "no-referrer" };
 }
 
 export default async function LoginPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams?: Promise<{ social?: string | string[] }>;
 }) {
   const { locale } = await params;
   const t = getDictionary(locale);
@@ -25,11 +28,14 @@ export default async function LoginPage({
   const legacyRecovery = migration && isLegacyHost(migration, (await headers()).get("host"))
     ? { until: new Date(migration.until).toISOString().replace(".000Z", "Z"), loginURL: new URL(`/${locale}/login`, migration.primary).toString() }
     : undefined;
+  const state = legacyRecovery ? null : socialLoginState((await searchParams)?.social);
   return (
     <AuthForm
+      key={`${locale}:${state ?? "password"}:${Boolean(legacyRecovery)}`}
       locale={locale}
       mode="login"
       legacyRecovery={legacyRecovery}
+      socialState={state}
       labels={{
         title: t.auth.loginTitle,
         migration: t.auth.migration,
@@ -38,6 +44,7 @@ export default async function LoginPage({
         passkey: t.auth.passkey,
         ssoLogin: t.auth.ssoLogin,
         ssoSlug: t.auth.ssoSlug,
+        social: legacyRecovery ? undefined : t.auth.social,
         email: t.auth.email,
         password: t.auth.password,
         submit: t.auth.login,

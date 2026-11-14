@@ -764,6 +764,88 @@ paths:
 
 
   # ---------------------------------------------------------------- Auth (#46)
+  /api/auth/social/providers:
+    get:
+      tags: [auth]
+      operationId: socialLoginProviders
+      summary: 활성화된 소셜 로그인 공급자
+      description: 명시적으로 구성한 공급자 이름만 반환한다. client ID, secret 또는 계정 정보는 반환하지 않는다.
+      security: []
+      responses:
+        "200":
+          description: 비활성 기본 구성에서는 빈 목록
+          headers:
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
+            Referrer-Policy: { schema: { type: string, const: "no-referrer" } }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/SocialLoginProviders" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: 이전 콘솔에서는 새 소셜 로그인을 시작할 수 없음 }
+        "429": { description: 로그인 IP 요청 한도 초과 }
+
+  /api/auth/social/{provider}/start:
+    post:
+      tags: [auth]
+      operationId: startSocialLogin
+      summary: 브라우저에 결합된 공급자 인증 시작
+      description: >
+        CSRF 검증 후 600초 동안 유효한 state와 브라우저 binding을 생성한다. PKCE S256을 사용하며
+        Google은 nonce도 검증한다. returnTo는 같은 locale의 초대 fragment만 허용하며 공급자 URL에 넣지 않는다.
+      security: [{ csrfToken: [] }]
+      parameters:
+        - { name: provider, in: path, required: true, schema: { $ref: "#/components/schemas/SocialLoginProvider" } }
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/SocialLoginStart" } }
+      responses:
+        "200":
+          description: 검증할 HTTPS authorization URL과 host-only HttpOnly binding Cookie
+          headers:
+            Set-Cookie: { schema: { type: string }, description: "운영은 __Host-swr_social; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=600. 개발은 swr_social." }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
+            Referrer-Policy: { schema: { type: string, const: "no-referrer" } }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/SocialLoginAuthorization" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: 이전 콘솔에서는 새 소셜 로그인을 시작할 수 없음 }
+        "413": { description: 4 KiB 본문 상한 초과 }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { description: 허용하지 않는 locale 또는 초대 복귀 경로 }
+        "429": { description: 로그인 IP 요청 한도 초과 }
+        "503": { description: 공급자 또는 인증 구성이 비활성/누락됨 }
+
+  /api/auth/social/{provider}/callback:
+    get:
+      tags: [auth]
+      operationId: finishSocialLogin
+      summary: 일회성 외부 인증 확인과 세션 또는 MFA 복귀
+      description: >
+        state, browser binding, provider, origin, client revision과 만료를 확인한다. code와 error 중 하나만
+        허용하며 중복 query를 거부한다. 외부 요청 전에 state를 커밋해 소비한다. email 일치로 계정을
+        연결하지 않고 신규 생성에는 SIGNUP_ENABLED를 적용한다. 조직 SSO 강제와 기존 local MFA를 유지한다.
+        code, error_description, 외부 token은 복귀 Location이나 응답 본문에 복사하지 않는다.
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { $ref: "#/components/schemas/SocialLoginProvider" } }
+        - { name: state, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 256 } }
+        - { name: code, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 8192 } }
+        - { name: error, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
+      responses:
+        "303":
+          description: 성공은 검증된 콘솔 복귀 경로. MFA는 login?social=totp와 swr_2fa만 발급하며 세션은 미발급. 실패/취소는 일반 안내 경로.
+          headers:
+            Location: { schema: { type: string, format: uri } }
+            Set-Cookie: { schema: { type: string } }
+            Cache-Control: { schema: { type: string, const: "private, no-store" } }
+            Referrer-Policy: { schema: { type: string, const: "no-referrer" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: 이전 콘솔/잘못된 인증 호스트 }
+        "429": { description: 로그인 IP 요청 한도 초과 }
+        "500": { description: 감사 또는 영속 저장 실패. 세션을 발급하지 않는다. }
+        "503": { description: 인증/DB 구성 누락 }
+
   /api/auth/signup:
     post:
       tags: [auth]
@@ -4862,6 +4944,36 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
 
   schemas:
+    SocialLoginProvider:
+      type: string
+      enum: [github, google]
+    SocialLoginProviders:
+      type: object
+      additionalProperties: false
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          uniqueItems: true
+          maxItems: 2
+          items: { $ref: "#/components/schemas/SocialLoginProvider" }
+    SocialLoginStart:
+      type: object
+      additionalProperties: false
+      required: [locale]
+      properties:
+        locale: { type: string, enum: [ko, en, ja] }
+        returnTo:
+          type: string
+          maxLength: 276
+          pattern: '^/(ko|en|ja)/invite#token=[A-Za-z0-9_-]{1,256}$'
+          description: locale과 같은 언어의 초대 fragment. 생략하면 해당 언어의 dashboard로 복귀한다.
+    SocialLoginAuthorization:
+      type: object
+      additionalProperties: false
+      required: [authorizationURL]
+      properties:
+        authorizationURL: { type: string, format: uri, maxLength: 8192 }
     BillingConfirmation:
       type: object
       additionalProperties: false

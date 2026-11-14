@@ -44,7 +44,7 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         let recovery = path.count >= 3 && path[0] == .constant("api") && path[1] == .constant("auth")
             && [PathComponent.constant("password-reset"), .constant("email-verification")].contains(path[2])
         let dashboardAuthentication = path.count >= 3 && path[0] == .constant("api") && (
-            (path[1] == .constant("auth") && [PathComponent.constant("login"), .constant("passkey")].contains(path[2])) ||
+            (path[1] == .constant("auth") && [PathComponent.constant("login"), .constant("passkey"), .constant("social")].contains(path[2])) ||
             (path[1] == .constant("account") && path[2] == .constant("totp")))
         let publicStatus = (request.method == .GET || request.method == .HEAD) && (
             path == [.constant("api"), .constant("status"), .constant("incidents")] ||

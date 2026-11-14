@@ -20,6 +20,7 @@ struct OIDCJWKS: Codable, Sendable { let keys: [OIDCJWK] }
 struct OIDCTransport: Sendable {
     let send: @Sendable (String, [String: String]?, String?) async throws -> Data
     static func live(allowedAuthorities: Set<String>, localCACertificate: String? = nil,
+                     additionalHeaders: [String: String] = [:],
                      resolve: @escaping @Sendable (String, NIODeadline) async throws -> [String]) -> Self {
         Self { url, form, authorization in
             let parsed = try OIDCIdentity.httpsURL(url)
@@ -40,6 +41,7 @@ struct OIDCTransport: Sendable {
             let client = HTTPClient(eventLoopGroup: MultiThreadedEventLoopGroup.singleton, configuration: configuration)
             do {
                 var request = HTTPClientRequest(url: url)
+                for (name, value) in additionalHeaders { request.headers.add(name: name, value: value) }
                 if let authorization { request.headers.add(name: "Authorization", value: authorization) }
                 if let form {
                     request.method = .POST

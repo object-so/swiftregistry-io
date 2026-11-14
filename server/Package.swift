@@ -127,6 +127,7 @@ let package = Package(
                 // 서명 API 테스트가 테스트용 인증서를 직접 만든다(전이 의존성에 기대지 않는다).
                 .product(name: "X509", package: "swift-certificates"),
                 .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
             ]
         ),
         .testTarget(

@@ -65,6 +65,7 @@ public enum RegistryPersistence {
             CreateBillingConfirmation(),
             AddBillingRequestIdentity(),
             CreateBillingUsageInvoices(),
+            CreateSocialLogin(),
         ]
     }
 }

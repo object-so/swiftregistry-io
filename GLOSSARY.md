@@ -4,6 +4,12 @@
 
 **사용자(User)**: Swift Registry에 로그인하는 사람의 계정이다. 한 사용자는 여러 조직에 가입할 수 있다.
 
+**외부 계정(External Account)**: GitHub 또는 Google처럼 Swift Registry 밖의 서비스에서 사용하는 사람의 계정이다. Swift Registry 사용자나 조직 멤버십과 구분한다.
+
+**소셜 로그인(Social Login)**: 외부 계정으로 신원을 확인해 Swift Registry에 로그인하는 방법이다. 조직의 SSO 정책을 충족했다는 뜻은 아니다.
+
+**계정 연결(Account Linking)**: 같은 사람이 관리함을 확인한 외부 계정을 Swift Registry 사용자의 로그인 수단으로 연결하는 관계다. 이메일 주소가 같다는 사실만으로 연결하지 않는다.
+
 **조직(Organization)**: 패키지·정책·구독을 독립적으로 관리하는 경계다. 조직의 소유자는 사용자 계정 자체를 소유하지 않는다.
 
 **멤버십(Membership)**: 사용자의 조직 소속과 해당 조직에서 맡은 역할이다.
