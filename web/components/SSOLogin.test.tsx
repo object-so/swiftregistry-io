@@ -95,3 +95,31 @@ it("rejects a non-HTTPS authorization response without navigating or clearing th
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(extra.errorLabel));
   expect(assign).not.toHaveBeenCalled(); expect(replace).not.toHaveBeenCalled();
 });
+
+it("blocks SSO submission while another login method is pending", () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", Object.assign(new URL("https://console.fixture.invalid/ko/login?next=%2Fko%2Finvite#token=dummy-invitation"), { assign }));
+  const view = render(<SSOLogin label="SSO로 로그인" slugLabel="조직 식별자" {...extra} />);
+  fireEvent.click(screen.getByRole("button", { name: "SSO로 로그인" }));
+  const input = screen.getByRole("textbox", { name: "조직 식별자" });
+  fireEvent.change(input, { target: { value: "my-team" } });
+  view.rerender(<SSOLogin label="SSO로 로그인" slugLabel="조직 식별자" {...extra} disabled />);
+  expect(input).toBeDisabled();
+  fireEvent.submit(input.closest("form")!);
+  expect(account).not.toHaveBeenCalled(); expect(assign).not.toHaveBeenCalled();
+});
+
+it("shares SSO pending state and ignores a response after unmount", async () => {
+  const assign = vi.fn(), onPending = vi.fn();
+  vi.stubGlobal("location", Object.assign(new URL("https://console.fixture.invalid/ko/login?next=%2Fko%2Finvite#token=dummy-invitation"), { assign }));
+  let finish!: (value: { authorizationURL: string }) => void;
+  account.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(<SSOLogin label="SSO로 로그인" slugLabel="조직 식별자" {...extra} onPending={onPending} />);
+  fireEvent.click(screen.getByRole("button", { name: "SSO로 로그인" }));
+  const input = screen.getByRole("textbox", { name: "조직 식별자" });
+  fireEvent.change(input, { target: { value: "my-team" } }); fireEvent.submit(input.closest("form")!);
+  expect(onPending).toHaveBeenCalledWith(true);
+  view.unmount(); finish({ authorizationURL: "https://idp.fixture.invalid/authorize?state=dummy" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(assign).not.toHaveBeenCalled(); expect(onPending).not.toHaveBeenCalledWith(false);
+});

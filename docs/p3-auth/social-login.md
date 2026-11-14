@@ -62,11 +62,45 @@ XCTest 98건 중 Mailpit 1건은 생략, 실패 0건이며 Swift Testing 39건�
 공급자 0/1/2개·44px 버튼·10px 간격·가로 넘침, 악성 URL 거부와 기존 세션 왕복 등 14건이 통과했다.
 실행별 컨테이너·임시 소스·브라우저 캐시는 회수했다. 이 결과는 실제 IdP 인증이나 전체 CI 증거가 아니다.
 
-라이트 테마·1280×900/390×844 위험 상태, 실제 메일·공급자 로그인, 정식 전체 CI와 운영 배포는 남았다.
-Claude Design은 Opus 5.5 Low 선택과 변경 확인만 완료했으며 주간 한도로 시안 개정은 미수행이다.
-유료 크레딧을 활성화하지 않았다. 로컬 상세 원장은 `.agent/all-issues-execution/589-phase3-result.json`,
+추가로 SSO와 다른 로그인 수단의 대기 상태를 연결하고 떠난 화면의 늦은 SSO 응답을 무시한다.
+회귀 테스트에서 새 2건의 실패를 확인한 뒤 수정했으며, 통합 사례를 포함한 관련 43건과
+lint·타입 생성을 격리 환경에서 통과했다. 이 보완의 제품 커밋은 `360e331`이다.
+초회 의존성 복사 단계의 시간 초과와 검증 도구 설정 오류는 제품 테스트 실패·성공으로 세지 않았다.
+후속 검사는 같은 고정 SDK를 읽기 전용으로 참조하고 캐시만 임시 경로에 뒀으며 자원 회수를 확인했다.
+
+develop `6a64804`의 CI에서는 XCTest 1,111건 중 명시적 fixture 6건이 생략됐고 실패는 0건이다.
+Swift Testing 575건과 추가 S3 TLS 1건, 웹 E2E 575건이 통과했다. 다만 Enterprise 환경 예제 사본
+누락으로 lint가 실패했고, Docker 빌드는 러너 서비스 중단으로 취소돼 전체 CI 수용으로 세지 않는다.
+예제는 `6d4608c`에서 동기화하고 관련 3건을 격리 재검증했다. 그 통합 SHA `9f06aa1`의
+CI 43575967777은 별도로 판정하며, `360e331`까지 포함한 최종 CI·제품 시각 대조·실제 메일·
+공급자 로그인·운영 배포는 아직 남았다.
+
+로컬 상세 원장은 `.agent/all-issues-execution/589-phase3-result.json`,
 공개 검증 기록은 [서버·웹](https://github.com/object-so/swiftregistry-io/issues/589#issuecomment-6872622211),
 [브라우저](https://github.com/object-so/swiftregistry-io/issues/589#issuecomment-6872669136)다.
+
+## 개정 시안과 재현
+
+Claude Design을 Playwright로 직접 제어해 Opus 5.5 Low에서 로그인 상태를 개정했다.
+주간 한도 초기화 후 무료 범위에서 수행했으며 유료 크레딧을 켜지 않았다. Object DS와
+다른 페이지·DS 파일은 보존했다. #585 billing v6c와 비교해 변경 파일은 주 HTML과 thumbnail뿐이며,
+주 HTML은 로그인 템플릿·상태·문구·해당 카드의 반응형 여백 범위로 대조한다.
+
+원본은 `.design-reference/589-social-login/claude-design-v2.zip`에 보존하며 SHA-256은
+`bfd28ecdaf6772e1ac502d4d62504fca9e25cc103ca6b7447f1733bcbf9845e6`이다.
+원본과 시안 자체는 커밋하지 않는다. 3개 언어·두 테마·390×844/1280×900에서 상태 84건을
+측정하고 캡처 72장을 확보했다. 이는 기존 사이트 전체 72개 화면을 다시 검증했다는 뜻이 아니다.
+공급자 버튼 44px·열 간격 10px, 모바일 카드 24px·데스크톱 28px, 가로 넘침 없음,
+대기 중 비활성화, 공급자 0/1/2개, MFA 코드/복구 코드 모드와 빈 값·잘못된 형식 차단을 확인했다.
+639px/640px 경계의 카드 여백도 각각 24px/28px로 측정했다.
+
+오프라인 동반 번들은 원본 HTML을 바꾸지 않고 이전에 검증한 support·React·ReactDOM·Babel
+4개 런타임을 해시 대조해 함께 둔다. 네트워크 없는 격리 컨테이너의 새 브라우저 컨텍스트에서
+12개 언어·테마·화면 크기 조합, 캡처 24장, 폰트 로드와 MFA 형식 검사를 확인했다.
+Playwright 1.64.1과 공용 SDK 내 Chromium 153.0.8010.12를 사용했으며 외부 통신 성공은 0건이다.
+원본 ZIP, 런타임 동반 번들, 실서비스 OAuth 인증 증거를 서로 구분한다. 로컬 원장은
+`589-design-live-v2-result.json`, `589-design-padding-breakpoint.json`,
+`589-design-offline-v2-companion.json`, `589-prototype-offline-result.json`이다.
 
 ## 운영 연동 준비
 
@@ -103,6 +137,8 @@ Claude Design은 Opus 5.5 Low 선택과 변경 확인만 완료했으며 주간 
 - [Vapor Client](https://github.com/vapor/docs/blob/main/docs/4.0/basics/client.md): 비동기 요청과 redirect 비허용 구성. 실제 SSRF/DNS/TLS 경계는 저장소 `OIDCTransport`를 대조한다.
 - Sosumi·Xcode의 `ASWebAuthenticationSession` 문서는 native 클라이언트 참고다. 웹 서버 OAuth나 실제 공급자 검증으로 확대하지 않는다.
 
-실제 OAuth app 관리권·허용 테스트 사용자·등록 callback·client ID·consent·시크릿 전달 경로는 아직
-확인하지 않았다. 기존 자격을 다른 제품에서 가져오거나 외부 등록 상태를 만들어내지 않는다.
+GitHub 개인·object-so 조직의 OAuth 앱 목록을 읽기 전용으로 확인했지만 전용 앱은 없었다.
+Google Cloud는 로그인 화면이었으며 사용자는 지금 로그인할 수 없다고 답했다. 따라서 전용 프로젝트·
+허용 테스트 사용자·등록 callback·client ID·consent·시크릿 전달 경로는 미확인이다.
+기존 자격을 다른 제품에서 가져오거나 외부 등록 상태를 만들어내지 않는다.
 실제 등록이나 설정 변경이 필요하면 구체적인 준비 결과를 제시하고 필요한 결정을 받는다.

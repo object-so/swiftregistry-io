@@ -230,7 +230,7 @@ export function AuthForm({
           }}>{labels.social.otherMethods}</Button>}
 
           {labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
-          {!secondFactor && labels.ssoLogin && labels.ssoSlug && <SSOLogin locale={locale} label={labels.ssoLogin} slugLabel={labels.ssoSlug} errorLabel={labels.serverError} />}
+          {!secondFactor && labels.ssoLogin && labels.ssoSlug && <SSOLogin locale={locale} label={labels.ssoLogin} slugLabel={labels.ssoSlug} errorLabel={labels.serverError} disabled={pending} onPending={setPending} />}
           {altLink}
         </Card>
       </main>
