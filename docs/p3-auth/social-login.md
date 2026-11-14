@@ -4,7 +4,7 @@
 해당 push CI 43486084696의 필수 9개 작업과 `ci-success`는 모두 성공했다.
 이 문서는 제품 구현·실제 공급자 로그인·운영 배포의 완료 증거가 아니다.
 
-## 현재 실측
+## 착수 시점 실측
 
 `AuthController.boot`에는 비밀번호·패스키·조직 SSO가 등록돼 있지만 소셜 로그인 경로는 없다.
 `AuthForm`도 GitHub·Google을 후속 구현으로 명시한다. 2026-11-14 익명 격리 Playwright에서
@@ -48,7 +48,48 @@ callback은 고정된 사용자 콘솔의 로케일 경로로만 복귀하며 �
 필수 거부 사례는 state/code 재사용, 다른 브라우저·provider·origin·client 설정, 중복 query,
 nonce·서명·audience 불일치, 가입 닫힘, email 충돌·부족, SSO 강제, MFA 미완료, 감사 저장 실패다.
 각각 사용자 안내→재시도/기존 로그인→도착 경로를 격리 fixture와 브라우저에서 확인한다.
-전체 서버·웹·생성 타입·E2E·Linux CI와 실제 공급자 검증은 아직 미실행이다.
+## 구현·검증 경계
+
+구현은 `/api/auth/social/providers`, 공급자별 `start`·`callback`, 54번째 migration의
+`social_identities`·`social_login_attempts`, 웹 capability 표시와 실패·취소·추가 인증 안내에 걸친다.
+기본 비활성에서는 공급자 버튼이 나타나지 않는다. 비밀번호 복구 시 기존 세션·자격 회수 트랜잭션에서
+해당 사용자의 소셜 연결도 삭제하며 다른 사용자의 연결은 보존한다. 연결 추가·해제 UI는 #590 범위다.
+
+2026-11-14 격리 Linux Swift 6.1에서 전체 테스트 빌드와 선택 인증·DB 검사에 성공했다.
+XCTest 98건 중 Mailpit 1건은 생략, 실패 0건이며 Swift Testing 39건은 통과했다.
+웹 전체 단위 테스트 1,137건과 생성 타입·lint·프로덕션 빌드가 통과했고, 최신 간격 변경 후 관련
+31건을 재검증했다. Playwright 1.64.1 Chromium에서 ko/en/ja × 390/768/1440 다크 테마의
+공급자 0/1/2개·44px 버튼·10px 간격·가로 넘침, 악성 URL 거부와 기존 세션 왕복 등 14건이 통과했다.
+실행별 컨테이너·임시 소스·브라우저 캐시는 회수했다. 이 결과는 실제 IdP 인증이나 전체 CI 증거가 아니다.
+
+라이트 테마·1280×900/390×844 위험 상태, 실제 메일·공급자 로그인, 정식 전체 CI와 운영 배포는 남았다.
+Claude Design은 Opus 5.5 Low 선택과 변경 확인만 완료했으며 주간 한도로 시안 개정은 미수행이다.
+유료 크레딧을 활성화하지 않았다. 로컬 상세 원장은 `.agent/all-issues-execution/589-phase3-result.json`,
+공개 검증 기록은 [서버·웹](https://github.com/object-so/swiftregistry-io/issues/589#issuecomment-6872622211),
+[브라우저](https://github.com/object-so/swiftregistry-io/issues/589#issuecomment-6872669136)다.
+
+## 운영 연동 준비
+
+기본 compose는 두 공급자를 비활성화한다. HTTP API만 `SOCIAL_{GITHUB,GOOGLE}_ENABLED`,
+`_CLIENT_ID`, `_CLIENT_SECRET_FILE`을 받으며 worker·migration·web에는 공급자 비밀을 전달하지 않는다.
+`SOCIAL_SECRETS_DIR`은 저장소 밖 전용 디렉터리를 지정하고 `/run/social`에 읽기 전용으로 연결한다.
+사용할 파일은 각각 `/run/social/github_client_secret`, `/run/social/google_client_secret`이다.
+원문 환경변수 대신 파일 경로를 설정하고, 파일 회전 후 API를 재생성한다. 기존 시도는 설정 revision이
+달라지면 거부된다. 비활성으로 되돌리면 새 소셜 로그인만 중단하며 기존 세션·연결 레코드를 삭제하지 않는다.
+
+실제 활성화 전 다음 값을 공급자 관리 화면에서 확인하고 비밀을 제외한 근거를 남긴다.
+
+| 준비물 | GitHub | Google |
+|---|---|---|
+| 전용 애플리케이션 | Swift Registry 소유 OAuth App과 관리권 | Swift Registry 전용 프로젝트·Web OAuth client와 관리권 |
+| callback | `https://<현재 사용자 콘솔>/api/auth/social/github/callback` | `https://<현재 사용자 콘솔>/api/auth/social/google/callback` |
+| 권한 | `read:user user:email` | `openid email` |
+| 동의·실행자 | 허용 테스트 사용자·소유자 정책 확인 | consent 게시/테스트 상태·허용 테스트 사용자 확인 |
+| 비밀 전달 | 저장소 밖 파일, API만 읽기 허용 | 저장소 밖 파일, API만 읽기 허용 |
+| 회수 | 테스트 승인·연결·세션 및 실행별 fixture 목록 | 테스트 승인·연결·세션 및 실행별 fixture 목록 |
+
+현재 기본 호스트는 app이며 console 전환 전 callback을 console로 임의 등록·활성화하지 않는다.
+전환 시 새 origin·callback·재로그인을 함께 검증한다. 다른 제품의 클라이언트나 비밀을 재사용하지 않는다.
 
 ## 1차 자료
 
