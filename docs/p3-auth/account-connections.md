@@ -1,4 +1,4 @@
-# 계정 연결·해제와 마지막 로그인 수단 — #590 조사·실행 계약
+# 계정 연결·해제와 마지막 로그인 수단: #590 조사·실행 계약
 
 기준: develop `0b1182888dfcb93ebf39e91295639ec6a73bc0ee`, 2026-11-15 KST.
 server/contracts/mcp는 CI 수용된 d795657과 동일한 바이트임을 git diff로 확인했다.
@@ -192,7 +192,7 @@ revert는 challenge 행을 보존하지만 context 값은 삭제한다. 새 목�
 계정 화면 복귀 URL은 서버의 고정 allowlist로 추가하며 임의 returnTo나 외부 URL을 받지 않는다.
 새 연결·제거·실패 안내는 ko/en/ja로 같은 의미를 유지하고, 상태 변경에 초점·라이브 안내를 맞춘다.
 
-## 계정 시안 후보 v2 — 2026-11-15
+## 계정 시안 후보 v2: 2026-11-15
 
 Playwright로 Claude Design을 직접 제어했다. Opus 5.5 Low를 확인하고 모델 변경 창의
 Change effort를 눌렀다. 현재 계정 화면에 로그인 수단 카드와 확인·연결·해제·거부 상태를 추가했다.
@@ -225,3 +225,128 @@ ZIP·캡처·로컬 원장은 커밋하지 않는다. 이 후보의 오프라인
 확인 UI의 후속 경계: 비밀번호/기존 provider 증명에 현재 계정의 TOTP가 필요한 경우를 실제 서버
 계약과 맞춰 추가해야 한다. UV 패스키·강제 SSO/owner 긴급 조건을 동일하게 취급하지 않는다.
 현재 후보의 모의 확인 버튼을 기존 MFA를 생략해도 된다는 인증 정책으로 사용하지 않는다.
+
+## 동작 증명 구현 초안과 SSO 후속 경계
+
+저장소 확장 뒤 작업 중인 코드에는 별도 account-challenge HKDF/AES-GCM 영역,
+사용자·challenge·목적 AAD, 4KB 이하 context, intent·동작·세션·브라우저·origin과
+최대 300초 기한을 검증하는 codec을 추가했다. 현재 비밀번호/TOTP 증명과 공통 증명 소비·
+수단 보호·세션 회전·감사 트랜잭션을 구현 중이며 아직 HTTP 진입점은 연결하지 않았다.
+이 초안의 Linux 테스트 포함 빌드·선택 DB/인증 회귀는 별도로 실행 중이고,
+SwiftFormat 0.62.1 서버 전체/변경 10개 파일 검사는 exit 0이다. 이 상태를 실행 수용으로 세지 않는다.
+
+재인증·로그인·TOTP 비활성화는 실패 횟수·잠금을 공유하도록 수정 중이다.
+일반 실패는 카운터와 거부 감사를 커밋한 뒤 응답한다. 강제 SSO owner의 긴급 로그인에
+필요한 TOTP는 제거하지 않으며 정책 거부는 403으로 유효한 세션과 구분한다.
+복구 시 user별 challenge도 삭제하도록 보완하고, 다른 사용자 및 소비 표시된 시도의
+보존/회수 범위를 테스트에 추가했다. 경합·감사 실패·세션 생성 실패·동작 중 만료 테스트도 작성했다.
+
+다음 항목은 같은 #590의 미완료 범위다. 수용 기준에서 빼거나 별도 완료로 이연하지 않는다.
+
+- 구체 동작별 감사 이름과 안전한 대상 ID, 공개 API/생성 타입·쿠키·CSRF·메일·웹 호출부.
+- 실제 UV 패스키 및 기존 provider 신원 검증을 통한 증명 발급, source와 새 연결 대상 증명 분리.
+- provider callback 전에 삭제하는 대신 한 번만 claim한 행을 남기고, callback 최종 커밋 때
+  아직 존재하는지 확인하는 흐름. 외부 요청 중 복구/자격 변경의 일괄 삭제가 이미 메모리에 읽은
+  요청까지 무효화해야 하므로 이 생존 확인을 생략하지 않는다.
+- 유효한 SSO 증명의 처리. SSOIdentity 행만 세거나 강제 SSO를 일률적으로 제외하는 방식으로
+  마지막 수단 보호를 수용 완료하지 않는다. 기존 전체 조직 강제 정책과 owner 긴급 경로를 지킨다.
+
+[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest)는
+`max_age`와 `auth_time`을 연결한다. SSO 재인증에서는 새 토큰 발행 시각만으로 실제 인증 시각을
+대체하지 않는다. [SAML 2.0 Core](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf)의
+ForceAuthn과 AuthnInstant도 함께 대조한다. 이는 #590 후속 적용 근거이며 현재 로그인 코드를
+그대로 재인증으로 인정하거나, 정상 SSO 세션 재사용 자체를 취약점으로 판정하는 근거가 아니다.
+
+현재 OIDC callback은 로그인 시도를 소비한 뒤 login finish로 진행한다.
+SAML ACS는 전용 `swr_saml` 쿠키와 서명을 검증한 뒤 로그인하며, 이 쿠키는 SameSite=None이다.
+계정 재인증에서 기존 host-only Lax 세션 쿠키까지 완화하지 않는다. SAML POST 검증 후 안전한
+GET 완료 단계에서 현재 계정·세션·브라우저와 생존하는 claim을 확인하는 방법을 검증한다.
+상대 IdP에서 돌아온 사실만으로 현재 브라우저의 계정 변경 여부를 추정하지 않는다.
+
+## 증명 코드 첫 실행과 재검증
+
+첫 실행 `sr590-proof-native-35133bb810f3`의 테스트 포함 빌드는 exit 0,
+Swift Testing 48개는 통과했다. XCTest는 115개 중 1개 skip, 실패 19건(예상 밖 14건)으로
+exit 1이므로 수용하지 않았다. 성공 근거인 저장소 확장 `2fac0a3`과 구분한다.
+
+감사 실패 fixture는 시험할 Database context를 만든 뒤 middleware를 등록해 의도한 실패가
+주입되지 않았다. 설치된 FluentKit의 Databases 구성/context 생성 코드를 확인하고 시험 저장소를
+주입 뒤 생성하도록 수정했다. rollback 기대값은 유지한다. 성공 감사도 link/unlink·비밀번호·
+패스키 동작별 이름과 안전 식별자로 구분하고, mutation 중 예외는 rollback 뒤 별도 거부 감사로 남긴다.
+
+검토 중 proof보다 현재 세션이 먼저 만료되는 경계를 추가했다. mutation 뒤 세션도 다시 검사하고,
+세션 50초·proof 300초·작업 중 clock 100초 전진의 결정적 회귀로 만료 세션 회전을 차단한다.
+이 변경과 fixture 수정은 재검증 중이며 아직 통과했다고 표시하지 않는다.
+
+마지막 14건은 PostgreSQL `57P03 / recovery mode`가 관찰됐다. 보조 DB 로그·메모리 상태를
+삭제 전에 보존하지 못해 원인은 아직 확정하지 못했다. journal 조회는 timeout,
+비대화형 dmesg는 권한 부족, 남은 Docker event에는 관련 항목이 없었다.
+원인을 OOM이나 제품 오류로 단정하지 않는다. 다음 실행은 기존 PostgreSQL 384MiB 한도와
+테스트 기준을 유지하며, 정리 전에 DB 로그·cgroup memory events/peak·파일시스템을 보존한다.
+첫 실패 실행의 소유 컨테이너·임시 root/stage 부재는 확인했다.
+
+## MFA 정렬 시안 후보 v3
+
+원본: `.design-reference/590-account-connections/claude-design-v3.zip`.
+SHA-256: `bfb3cf6734e460595b83594233f90ebb02f3aa19902844e94a38fd4d0a9c4f92`.
+v2 대비 파일 추가·삭제는 없고 thumbnail과 주 HTML의 계정 영역만 변경했다.
+기존 provider 확인 뒤 별도 계정 MFA, 비밀번호와 등록 MFA 조합, UV 패스키·MFA 미등록을 구분한다.
+OTP는 required·숫자 6자리·one-time-code이고 잘못된 문자를 자동 삭제하지 않는다.
+복구 코드에는 숫자 패턴을 적용하지 않으며 autocomplete off와 입력 정리를 확인했다.
+
+[W3C radio 패턴](https://www.w3.org/WAI/ARIA/apg/patterns/radio/)을 대조해 방향키가 동작하지
+않던 확인 수단 그룹을 교정했다. Home/End·4방향키의 선택/초점 이동, 한 개 tab stop,
+source 변경 시 입력 정리를 실제 확인했다. 처음의 잘못된 XPath 및 초점 갱신 전 측정은
+측정 코드 문제로 분리하고 선택과 초점이 모두 갱신된 뒤 확인했다.
+
+3언어·2테마·1280×900/390×844의 6개 상태, 72개 조합을 다시 통과했고
+v2 캡처를 덮지 않고 `captures-v3/`에 보존했다. 별도로 한국어 desktop에서
+기존 GitHub 모의 확인→필수 MFA→새 Google 확인을 점검했으며 차단한 OAuth 경로 요청은 0개였다.
+일본어 라이트 모바일 MFA 캡처를 직접 열어 확인했다. 근거는 `590-design-export-v3.json`과
+`590-prototype-{ko,en,ja}-matrix-v3.json`이다. 실제 IdP·인증기·전체 여정·오프라인 재현 및
+제품 API 적용 완료를 뜻하지 않는다. 계정 시안과 서버 모두 최종 #590 수용은 미완료다.
+
+## 소유자 긴급 로그인 수단 보존 정책 확정
+
+사용자는 비동기 질문에 ‘긴급 로그인 수단 유지’를 선택했다. SSO를 강제하는 조직의 소유자는
+비밀번호와 인증 앱을 제거할 수 없다. 다른 로그인 수단이 있어도 이 정책을 우회하지 않는다.
+기존 비밀번호 변경과 인증 앱 교체는 긴급 접근이 끊기지 않는 별도 검증 절차로 구분한다.
+정책 거부를 마지막 수단 부족이나 세션 만료와 혼동하지 않도록 API와 화면에서 안내한다.
+질문 직후 최대 12시간 sleep을 호출했고, 실제 답변으로 대기가 끝났다. 무응답 승인은 없었다.
+
+두 번째 증명 실행은 빌드 exit 0, Swift Testing 48개 통과였지만 XCTest 116개 중
+1개 skip, 예상 밖 실패 15건으로 exit 1이다. 수정한 감사 rollback 검사는 통과했다.
+PostgreSQL 로그에서 `pg_wal/xlogtemp` 쓰기 중 `No space left on device`와 PANIC을 확인했다.
+cgroup의 oom/oom_kill은 0이므로 OOM 종료로 기록하지 않는다. 일회용 tmpfs는 정리 전 96%였다.
+테스트 기대값과 메모리 한도를 유지하고 WAL 보관 크기를 제한한 fixture로 재검증한다.
+정리 명령 관찰 timeout 뒤 다시 조회해 남은 소유 자원을 회수한다. 확인 전 완료로 세지 않는다.
+
+## 다섯 번째 격리 실행 중간 결과
+
+Linux Swift 6.1의 고정 소스 테스트 빌드는 exit 0으로 끝났다. 이어 실행한 선택 XCTest는
+123개, skip 1개, 실패 2건(예상 밖 1건)으로 exit 1이다. 두 실패는 같은 HTTP 테스트에서
+`application/problem+json` 응답을 미등록 Content 디코더로 읽을 때 발생했다. 응답을 JSON으로
+직접 읽도록 고쳤으며, 예상 상태 코드와 마지막 로그인 수단 문제 유형은 유지한다.
+Swift Testing 48개는 통과했다. 전체 서버 스위트나 실메일 전달의 성공으로 확대하지 않는다.
+
+증명 저장소 8개, 패스키 증명 2개, 강제 SSO 소유자의 비밀번호·인증 앱 유지와 긴급 로그인
+검사는 통과했다. 소셜 재인증에는 사용자·브라우저·세션·공급자·설정 revision·동작·시도 바인딩,
+현재 연결된 subject 확인, 일회용 claim과 MFA 단계를 추가했다. 기존 로그인과 공급자 토큰·서명
+검증 코드를 공유한다. 계정 재인증 경로에서 신규 사용자 생성·이메일 병합·로그인 세션 발급은 하지 않는다.
+
+새 소셜 테스트는 이메일만 같은 미연결 subject, 다른 브라우저·공급자, 재사용 콜백,
+공급자 응답 중 시도 폐기, 필수 MFA와 기한 연장 금지를 포함한다. 이 추가분을 포함한 수정본의
+Linux 테스트 빌드는 exit 0이다. 영향 범위 재검증은 XCTest 28개와 Swift Testing 11개 모두
+실패·skip 없이 exit 0으로 끝났다. 앞선 실패 실행은 그대로 보존한다. 이를 전체 스위트 통과로
+합산하지 않는다. 현재 수정본의 SwiftFormat 0.62.1 검사는 서버 501개 후보 중 설정상 제외 2개,
+변경 파일 사본 21개에서 수정 필요 0개로 끝났다.
+
+실행별 로그와 소스 해시를 보존한 뒤 소유 컨테이너 3개, 원격 실행 디렉터리와 로컬 준비 디렉터리를
+회수하고 부재를 재조회했다. 기존 공용 SDK·pnpm 도구 자원은 보존했다. 근거는 로컬의
+`590-proof-validation-acceptance.json`, `590-proof5-native-state.json`, `590-proof5-test4.log`다.
+
+후속 수용에는 새 identity 연결, 기존 자격 변경 호출부와 화면, SSO 재인증, 정책 변경과 자격 삭제의
+경합, 전체 계약·CI·실제 공급자·운영 검증이 남아 있다. 라우트는 아직 서비스 부팅에 등록하지 않았다.
+SSO 로그인 성공이나 최신 `iat`만으로 새 인증을 증명하지 않는다. OIDC 재인증은
+[OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest)의
+`max_age`와 서명된 `auth_time` 검증을 기준으로 구현한다.
