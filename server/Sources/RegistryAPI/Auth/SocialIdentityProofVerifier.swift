@@ -3,6 +3,15 @@ import RegistryCore
 import Vapor
 
 enum SocialIdentityProofVerifier {
+    static func authorizationURL(client: SocialLoginClient, origin: String, state: String, verifier: String, nonce: String) -> String {
+        var url = URLComponents(string: client.provider.authorizationEndpoint)!
+        url.queryItems = ["response_type": "code", "client_id": client.clientID,
+            "redirect_uri": origin + "/api/auth/social/\(client.provider.rawValue)/callback", "scope": client.provider.scope,
+            "state": state, "nonce": nonce, "code_challenge": OIDCIdentity.challenge(verifier),
+            "code_challenge_method": "S256", "prompt": "select_account"].map { URLQueryItem(name: $0.key, value: $0.value) }
+        return url.string!
+    }
+
     static func verify(_ req: Request, client: SocialLoginClient, code: String,
                        origin: String, verifier: String, nonce: String) async throws -> (email: String, sub: String) {
         let transport = req.application.socialLoginTransport

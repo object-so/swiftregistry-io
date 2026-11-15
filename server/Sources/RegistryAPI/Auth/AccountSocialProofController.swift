@@ -56,13 +56,9 @@ struct AccountSocialProofController: RouteCollection {
             row.context = try context.seal(tokens: store.tokens, id: id, userID: userID, now: now)
             try await row.create(on: tx)
         }
-        var url = URLComponents(string: provider.authorizationEndpoint)!
-        url.queryItems = ["response_type": "code", "client_id": client.clientID,
-            "redirect_uri": binding.origin + "/api/auth/social/\(provider.rawValue)/callback", "scope": provider.scope,
-            "state": state.plaintext, "nonce": nonce, "code_challenge": OIDCIdentity.challenge(verifier),
-            "code_challenge_method": "S256", "prompt": "select_account"].map { URLQueryItem(name: $0.key, value: $0.value) }
         let response = Response(status: .ok), production = req.application.environment == .production
-        try response.content.encode(SocialLoginController.Authorization(authorizationURL: url.string!))
+        try response.content.encode(SocialLoginController.Authorization(authorizationURL: SocialIdentityProofVerifier.authorizationURL(
+            client: client, origin: binding.origin, state: state.plaintext, verifier: verifier, nonce: nonce)))
         response.cookies[AccountCredentialController.Cookie.bindingName(production: production)] =
             AccountCredentialController.Cookie.make(browser.plaintext, expires: Date(timeIntervalSince1970: Double(context.expiresAt)), production: production, now: now)
         return response

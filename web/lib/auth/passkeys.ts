@@ -12,7 +12,10 @@ interface CreationJSON extends Omit<PublicKeyCredentialCreationOptions, "challen
   user: Omit<PublicKeyCredentialUserEntity, "id"> & { id: string };
   excludeCredentials?: { type: "public-key"; id: string }[];
 }
-interface RequestJSON extends Omit<PublicKeyCredentialRequestOptions, "challenge"> { challenge: string }
+export interface RequestJSON extends Omit<PublicKeyCredentialRequestOptions, "challenge" | "allowCredentials"> {
+  challenge: string;
+  allowCredentials?: { type: "public-key"; id: string; transports?: AuthenticatorTransport[] }[];
+}
 
 export async function registerPasskey(locale: string, name: string, currentPassword: string): Promise<void> {
   const options = await accountRequest<CreationJSON>(locale, "/api/account/passkeys/options", "POST", { currentPassword });
@@ -30,14 +33,24 @@ export async function registerPasskey(locale: string, name: string, currentPassw
 }
 export async function loginWithPasskey(locale: string): Promise<void> {
   const options = await accountRequest<RequestJSON>(locale, "/api/auth/passkey/options", "POST", {});
-  const credential = await navigator.credentials.get({ publicKey: { ...options, challenge: decodeBase64URL(options.challenge) } }) as PublicKeyCredential | null;
+  await accountRequest(locale, "/api/auth/passkey", "POST", { credential: await requestPasskeyAssertion(options) });
+}
+
+export async function requestPasskeyAssertion(options: RequestJSON, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const { allowCredentials, ...request } = options;
+  const credential = await navigator.credentials.get({ publicKey: {
+    ...request, challenge: decodeBase64URL(options.challenge),
+    ...(allowCredentials ? { allowCredentials: allowCredentials.map(item => ({ ...item, id: decodeBase64URL(item.id) })) } : {}),
+  }, ...(signal ? { signal } : {}) }) as PublicKeyCredential | null;
+  signal?.throwIfAborted();
   if (!credential) throw new Error("Credential request canceled");
   const response = credential.response as AuthenticatorAssertionResponse;
-  await accountRequest(locale, "/api/auth/passkey", "POST", { credential: {
+  return {
     id: credential.id, rawId: encodeBase64URL(credential.rawId), type: credential.type,
     response: { clientDataJSON: encodeBase64URL(response.clientDataJSON), authenticatorData: encodeBase64URL(response.authenticatorData), signature: encodeBase64URL(response.signature), userHandle: response.userHandle ? encodeBase64URL(response.userHandle) : null },
     clientExtensionResults: credential.getClientExtensionResults(),
-  } });
+  };
 }
 
 export function loginReturnPath(locale: string, value: string | null, fragment = ""): string {

@@ -44,12 +44,13 @@ struct AccountActionProofStore: Sendable {
             subject: userID.uuidString, outcome: denied ? .denied : .success).create(on: db)
     }
 
-    private func sessionIsCurrent(userID: UUID, hash: String, on tx: any Database, clock: @Sendable () -> Date) async throws -> Bool {
-        guard Checksum.isSHA256Hex(hash), let sql = tx as? any SQLDatabase else { return false }
+    private func currentSessionExpiry(userID: UUID, hash: String, on tx: any Database, clock: @Sendable () -> Date) async throws -> Date? {
+        guard Checksum.isSHA256Hex(hash), let sql = tx as? any SQLDatabase else { return nil }
         try await sql.raw("SELECT id FROM sessions WHERE user_id = \(bind: userID) AND token_hash = \(bind: hash) FOR UPDATE").run()
         guard let row = try await Session.query(on: tx).filter(\.$user.$id == userID).filter(\.$tokenHash == hash).first()
-        else { return false }
-        return row.revokedAt == nil && row.expiresAt > clock()
+        else { return nil }
+        guard row.revokedAt == nil, row.expiresAt > clock() else { return nil }
+        return row.expiresAt
     }
 
     func sourceIsUsable(_ source: AccountCredentialSource, user: User, on tx: any Database, now: Date) async throws -> Bool {
@@ -87,7 +88,7 @@ struct AccountActionProofStore: Sendable {
         return try await database.transaction { tx in
             let user = try await AccountSecurityStore.lockUser(userID, on: tx)
             let source = AccountCredentialSource.password(revision: Self.passwordRevision(expected, tokens: tokens))
-            guard try await sessionIsCurrent(userID: userID, hash: binding.sessionHash, on: tx, clock: clock),
+            guard try await currentSessionExpiry(userID: userID, hash: binding.sessionHash, on: tx, clock: clock) != nil,
                   try await sourceIsUsable(source, user: user, on: tx, now: clock()) else {
                 try await Self.audit("account.reauthentication.failed", userID: userID, denied: true, on: tx)
                 return nil
@@ -111,7 +112,7 @@ struct AccountActionProofStore: Sendable {
                        verifiedAt: Date, on tx: any Database, clock: @Sendable () -> Date = { Date() }) async throws -> String {
         let user = try await AccountSecurityStore.lockUser(userID, on: tx)
         guard verifiedAt.timeIntervalSince1970.isFinite, (0...253_402_300_499).contains(verifiedAt.timeIntervalSince1970),
-              try await sessionIsCurrent(userID: userID, hash: binding.sessionHash, on: tx, clock: clock),
+              try await currentSessionExpiry(userID: userID, hash: binding.sessionHash, on: tx, clock: clock) != nil,
               try await sourceIsUsable(source, user: user, on: tx, now: clock()) else { throw Failure.invalidProof }
         let issued = Int64(verifiedAt.timeIntervalSince1970.rounded(.down)), id = UUID(), token = tokens.generate()
         let context = AccountActionContext(version: 1, intentID: binding.intentID, action: binding.action, source: source,
@@ -151,6 +152,23 @@ struct AccountActionProofStore: Sendable {
         }
     }
 
+    /// Read under the user lock; a pending provider check must not consume a proof before its callback.
+    func proofContext(token: String, userID: UUID, binding: AccountActionBinding, on tx: any Database,
+                      clock: @Sendable () -> Date) async throws -> (row: AuthenticationChallenge, context: AccountActionContext) {
+        guard (1...256).contains(token.utf8.count),
+              try await currentSessionExpiry(userID: userID, hash: binding.sessionHash, on: tx, clock: clock) != nil,
+              let row = try await AuthenticationChallenge.query(on: tx).filter(\.$tokenHash == tokens.hash(token)).first(),
+              row.$user.id == userID, row.purpose == AccountChallengePurpose.proof.rawValue, row.attempts == 0,
+              TokenHasher.constantTimeEquals(row.bindingHash, binding.bindingHash), let encrypted = row.context else { throw Failure.invalidProof }
+        let context: AccountActionContext
+        do {
+            context = try AccountActionContext.open(encrypted, tokens: tokens, challengeID: row.requireID(), userID: userID,
+                intentID: binding.intentID, action: binding.action, sessionHash: binding.sessionHash, bindingHash: binding.bindingHash,
+                origin: binding.origin, now: clock())
+        } catch { throw Failure.invalidProof }
+        return (row, context)
+    }
+
     /// Credential mutation, proof retirement, session rotation and audit either all commit or all roll back.
     func withProof<Value: Sendable>(token: String, userID: UUID, binding: AccountActionBinding, newSessionHash: String,
                                    clock: @escaping @Sendable () -> Date = { Date() },
@@ -166,18 +184,11 @@ struct AccountActionProofStore: Sendable {
                     try await Self.audit("account.credential.change.denied", userID: userID, denied: true, on: tx)
                     return .failure(failure)
                 }
-                guard try await sessionIsCurrent(userID: userID, hash: binding.sessionHash, on: tx, clock: clock),
-                      let row = try await AuthenticationChallenge.query(on: tx).filter(\.$tokenHash == tokens.hash(token)).first(),
-                      row.$user.id == userID, row.purpose == AccountChallengePurpose.proof.rawValue, row.attempts == 0,
-                      TokenHasher.constantTimeEquals(row.bindingHash, binding.bindingHash), let encrypted = row.context else {
-                    return try await denied(.invalidProof)
-                }
-                let context: AccountActionContext
+                let checked: (row: AuthenticationChallenge, context: AccountActionContext)
                 do {
-                    context = try AccountActionContext.open(encrypted, tokens: tokens, challengeID: row.requireID(), userID: userID,
-                        intentID: binding.intentID, action: binding.action, sessionHash: binding.sessionHash, bindingHash: binding.bindingHash,
-                        origin: binding.origin, now: clock())
-                } catch { return try await denied(.invalidProof) }
+                    checked = try await proofContext(token: token, userID: userID, binding: binding, on: tx, clock: clock)
+                } catch let failure as Failure { return try await denied(failure) }
+                let (row, context) = checked
                 guard row.expiresAt.timeIntervalSince1970 == Double(context.expiresAt), row.expiresAt > clock(),
                       try await sourceIsUsable(context.source, user: user, on: tx, now: clock()),
                       try await targetIsOwned(binding.action, user: user, on: tx) else { return try await denied(.invalidProof, retire: row) }
@@ -188,7 +199,7 @@ struct AccountActionProofStore: Sendable {
                 guard !removesSource(binding.action, source: context.source) else { return try await denied(.lastCredential, retire: row) }
                 let value = try await mutate(user, tx)
                 guard row.expiresAt > clock(),
-                      try await sessionIsCurrent(userID: userID, hash: binding.sessionHash, on: tx, clock: clock) else { throw Failure.invalidProof }
+                      let sourceSessionExpiry = try await currentSessionExpiry(userID: userID, hash: binding.sessionHash, on: tx, clock: clock) else { throw Failure.invalidProof }
                 try await AuthenticationChallenge.query(on: tx).filter(\.$user.$id == userID).delete()
                 try await Session.query(on: tx).filter(\.$user.$id == userID).delete()
                 let sessions = FluentSessionStore(database: tx)
@@ -196,6 +207,7 @@ struct AccountActionProofStore: Sendable {
                 guard let actor = try await sessions.resolveActor(tokenHash: newSessionHash, now: clock()) else { throw Failure.invalidProof }
                 try await AuditEvent(actorID: userID, actorLabel: userID.uuidString, action: binding.action.auditAction,
                     subject: binding.action.auditSubject(userID: userID, intentID: binding.intentID), outcome: .success).create(on: tx)
+                guard min(row.expiresAt, sourceSessionExpiry) > clock() else { throw Failure.invalidProof }
                 return .success(Completion(value: value, actor: actor))
             }
         } catch {

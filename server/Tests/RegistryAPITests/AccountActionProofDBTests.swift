@@ -273,4 +273,48 @@ final class AccountActionProofDBTests: XCTestCase {
             XCTAssertEqual(newSessions, 0)
         }
     }
+
+    private struct ExpireAfterCredentialAudit: AsyncModelMiddleware {
+        let clock: Clock
+        let elapsed: TimeInterval
+        func create(model: AuditEvent, on database: any Database, next: any AnyAsyncModelResponder) async throws {
+            try await next.create(model, on: database)
+            if model.action == "account.identity.unlinked" { clock.advance(elapsed) }
+        }
+    }
+
+    func testProofAndSessionExpiryAfterCredentialAuditCannotCommit() async throws {
+        for shortSession in [false, true] {
+            try await withDB { app, tokens, user, session in
+                let userID = try user.requireID(), store = self.store(app, tokens)
+                if shortSession {
+                    let saved = try await Session.query(on: app.db).filter(\.$tokenHash == session).first()
+                    let row = try XCTUnwrap(saved); row.expiresAt = Date().addingTimeInterval(50)
+                    try await row.update(on: app.db)
+                }
+                let identity = SocialIdentity(provider: .github, subject: "123", userID: userID)
+                try await identity.create(on: app.db)
+                let id = try identity.requireID(), binding = self.binding(session, tokens: tokens, action: .unlink(id))
+                let token = try await self.proof(store, userID, binding), rotated = tokens.generate(), clock = Clock(Date())
+                app.databases.middleware.use(ExpireAfterCredentialAudit(clock: clock, elapsed: shortSession ? 100 : 400), on: .psql)
+                let tested = self.store(app, tokens)
+                do {
+                    _ = try await tested.withProof(token: token, userID: userID, binding: binding,
+                        newSessionHash: rotated.hash, clock: { clock.now() }) { _, tx in
+                        guard let row = try await SocialIdentity.find(id, on: tx) else { throw Abort(.notFound) }
+                        try await row.delete(on: tx); return true
+                    }
+                    XCTFail("Expired authority committed after the credential success audit")
+                } catch { XCTAssertEqual(error as? AccountActionProofStore.Failure, .invalidProof) }
+                let retained = try await SocialIdentity.find(id, on: app.db)
+                XCTAssertNotNil(retained)
+                let proof = try await AuthenticationChallenge.query(on: app.db).filter(\.$tokenHash == tokens.hash(token)).first()
+                XCTAssertNotNil(proof)
+                let replacement = try await Session.query(on: app.db).filter(\.$tokenHash == rotated.hash).count()
+                XCTAssertEqual(replacement, 0)
+                let successes = try await AuditEvent.query(on: app.db).filter(\.$action == "account.identity.unlinked").count()
+                XCTAssertEqual(successes, 0)
+            }
+        }
+    }
 }

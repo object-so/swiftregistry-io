@@ -16,6 +16,7 @@ struct AccountSocialProofContext: Codable, Sendable, CustomStringConvertible, Cu
     let issuedAt: Int64
     let expiresAt: Int64
     let payload: Payload
+    var proofHash: String? = nil
     var description: String { "AccountSocialProofContext([REDACTED])" }
     var debugDescription: String { description }
 
@@ -29,6 +30,10 @@ struct AccountSocialProofContext: Codable, Sendable, CustomStringConvertible, Cu
               url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(url.host ?? ""))
         else { throw AccountActionProofStore.Failure.invalidProof }
         _ = try intent.action()
+        if let proofHash {
+            guard Checksum.isSHA256Hex(proofHash), try intent.action() == .link(provider),
+                  case .authorization = payload else { throw AccountActionProofStore.Failure.invalidProof }
+        }
         switch payload {
         case let .authorization(verifier, nonce):
             for value in [verifier, nonce] {
@@ -45,20 +50,25 @@ struct AccountSocialProofContext: Codable, Sendable, CustomStringConvertible, Cu
         }
     }
 
-    func seal(tokens: TokenHasher, id: UUID, userID: UUID, now: Date) throws -> Data {
+    func seal(tokens: TokenHasher, id: UUID, userID: UUID, now: Date,
+              purpose: AccountChallengePurpose = .socialReauthentication) throws -> Data {
+        guard [.socialReauthentication, .socialLink].contains(purpose),
+              (proofHash != nil) == (purpose == .socialLink) else { throw AccountActionProofStore.Failure.invalidProof }
         try validate(now: now)
         let data = try JSONEncoder().encode(self)
         guard data.count <= 4068 else { throw AccountActionProofStore.Failure.invalidProof }
-        return try tokens.sealAccountChallenge(data, challengeID: id, userID: userID, purpose: .socialReauthentication)
+        return try tokens.sealAccountChallenge(data, challengeID: id, userID: userID, purpose: purpose)
     }
 
     static func open(_ row: AuthenticationChallenge, tokens: TokenHasher, userID: UUID,
-                     provider: SocialLoginProvider, revision: String, binding: AccountActionBinding, now: Date) throws -> Self {
-        guard let encrypted = row.context, encrypted.count <= 4096 else { throw AccountActionProofStore.Failure.invalidProof }
-        let data = try tokens.openAccountChallenge(encrypted, challengeID: row.requireID(), userID: userID, purpose: .socialReauthentication)
+                     provider: SocialLoginProvider, revision: String, binding: AccountActionBinding, now: Date,
+                     purpose: AccountChallengePurpose = .socialReauthentication) throws -> Self {
+        guard [.socialReauthentication, .socialLink].contains(purpose),
+              let encrypted = row.context, encrypted.count <= 4096 else { throw AccountActionProofStore.Failure.invalidProof }
+        let data = try tokens.openAccountChallenge(encrypted, challengeID: row.requireID(), userID: userID, purpose: purpose)
         let value = try JSONDecoder().decode(Self.self, from: data)
         try value.validate(now: now)
-        guard row.purpose == AccountChallengePurpose.socialReauthentication.rawValue, row.$user.id == userID,
+        guard (value.proofHash != nil) == (purpose == .socialLink), row.purpose == purpose.rawValue, row.$user.id == userID,
               row.expiresAt.timeIntervalSince1970 == Double(value.expiresAt), value.provider == provider,
               value.intent.id == binding.intentID, try value.intent.action() == binding.action,
               value.origin == binding.origin, TokenHasher.constantTimeEquals(value.revision, revision),

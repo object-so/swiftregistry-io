@@ -3029,6 +3029,179 @@ paths:
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/UnprocessableEntity" }
 
+  /api/account/reauth/password:
+    x-implementation-status: pending-handler-registration
+    post:
+      tags: [auth]
+      operationId: accountPasswordProof
+      summary: Verify the current account for one credential action
+      description: >
+        Requires the current password and the account's enrolled MFA when applicable.
+        Sets separate host-only HttpOnly action-proof and browser-binding cookies.
+        The proof is bound to the account, current session, intent, action, target and origin,
+        and expires within 300 seconds of credential verification. No proof token is returned in JSON.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountPasswordProofRequest" }
+      responses:
+        "200":
+          description: Action proof issued; private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountActionReady" }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "429": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
+  /api/account/reauth/social/{provider}:
+    x-implementation-status: pending-handler-registration
+    post:
+      tags: [auth]
+      operationId: accountSocialProofStart
+      summary: Verify an existing social connection for one account action
+      description: >
+        Starts a separate PKCE and nonce-bound authorization attempt for a provider identity already
+        linked to the current account. This is not a login, signup, email merge or target-connection operation.
+        The shared provider callback requires the same current session and host-only browser binding.
+        Enrolled MFA must complete before an action proof is issued. The safe account return values are
+        reauth=ready, mfa, canceled or failed, with the public intent UUID; no proof token is placed in the URL.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/SocialLoginProvider" }
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountActionIntent" }
+      responses:
+        "200":
+          description: Bounded provider authorization URL; private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SocialLoginAuthorization" }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "429": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
+  /api/account/reauth/mfa:
+    x-implementation-status: pending-handler-registration
+    post:
+      tags: [auth]
+      operationId: accountSocialMFAProof
+      summary: Complete enrolled MFA for current-account social verification
+      description: >
+        Requires the live claimed social reauthentication attempt, the same session and browser,
+        unchanged source identity and provider configuration, and a matching public intent UUID.
+        Shares the account-wide authenticator lockout and recovery-code single-use rules.
+        Completing MFA does not reset the source-verification time. Sets the action-proof cookie
+        without issuing a login session; the token is never returned in JSON.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionBinding: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountMFAProofRequest" }
+      responses:
+        "200":
+          description: Action proof issued; private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountActionReady" }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "429": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
+  /api/account/connections/{provider}/start:
+    x-implementation-status: pending-handler-registration
+    post:
+      tags: [auth]
+      operationId: startAccountSocialConnection
+      summary: Verify a new provider identity after current-account reauthentication
+      description: >
+        Requires a fresh action proof whose intent kind is link and target equals the provider path value.
+        The proof is preserved until the target callback so cancellation or a failed provider request
+        cannot install an identity. The callback rechecks the proof, source, policy, session, browser,
+        provider revision and deadline before inserting the globally unique provider/issuer/subject.
+        Linking never merges users by email and does not verify the local email address.
+        Identity insertion, audit, proof retirement and rotation of all current-user sessions commit together.
+        The account return values use connection=linked, canceled, conflict, reauthentication-required or failed.
+        Proof values and provider subject/token values are never placed in the return URL.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/SocialLoginProvider" }
+      security: [{ cookieAuth: [], csrfToken: [], accountActionProof: [], accountActionBinding: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/AccountActionIntent" }
+                - properties:
+                    kind: { const: link }
+                    target: { $ref: "#/components/schemas/SocialLoginProvider" }
+                  required: [target]
+      responses:
+        "200":
+          description: Target-provider authorization URL; private, no-store. No new proof or session cookie is issued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SocialLoginAuthorization" }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "429": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
+  /api/account/connections/{identityID}:
+    x-implementation-status: pending-handler-registration
+    delete:
+      tags: [auth]
+      operationId: unlinkAccountIdentity
+      summary: Remove an owned provider connection after proving a remaining method
+      description: >
+        The intent must authorize unlink of this exact owned identity. A still-usable,
+        freshly verified different credential must remain. Identity deletion, proof retirement,
+        session rotation and the action audit commit atomically. Local unlink does not revoke
+        a remote provider grant or delete the account.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionProof: [], accountActionBinding: [] }]
+      parameters:
+        - name: identityID
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountActionConfirmation" }
+      responses:
+        "204": { description: Connection removed and session cookies rotated; private, no-store. }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "404": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
   /api/account:
     get:
       tags:
@@ -3228,6 +3401,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
   /api/account/password:
+    delete:
+      tags: [auth]
+      operationId: removeAccountPassword
+      x-implementation-status: pending-handler-registration
+      summary: Remove a password after freshly proving another usable sign-in method
+      description: >
+        Requires a proof for removePassword and the same intent. Enforced-SSO owners
+        must retain their emergency password and enrolled authenticator. A policy denial
+        is distinct from an expired proof and from a last-method conflict.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionProof: [], accountActionBinding: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountActionConfirmation" }
+      responses:
+        "204": { description: Password removed and session cookies rotated; private, no-store. }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
     post:
       tags:
       - auth
@@ -3965,6 +4161,83 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/account/reauth/passkey/options:
+    x-implementation-status: pending-handler-registration
+    post:
+      tags: [auth]
+      operationId: accountPasskeyProofOptions
+      summary: Create an account-bound passkey verification challenge
+      description: >
+        The allowlist includes only usable credentials owned by the current account on
+        the current console RP. A passkey being removed is excluded. This is neither
+        a public login ceremony nor a passkey registration ceremony.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountActionIntent" }
+      responses:
+        "200":
+          description: Single-use challenge and host-only HttpOnly browser binding; private, no-store.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge, rpId, timeout, userVerification, allowCredentials]
+                properties:
+                  challenge: { type: string }
+                  rpId: { type: string }
+                  timeout: { type: integer, const: 300000 }
+                  userVerification: { type: string, const: required }
+                  allowCredentials:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      required: [type, id]
+                      properties:
+                        type: { type: string, const: public-key }
+                        id: { type: string }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
+  /api/account/reauth/passkey:
+    x-implementation-status: pending-handler-registration
+    post:
+      tags: [auth]
+      operationId: accountPasskeyProof
+      summary: Verify a registered UV passkey for the same account action
+      description: >
+        Validates the account, current session, browser binding, intent, action, origin,
+        RP, registered key, signature, counter and required user verification. A successful
+        proof does not create a login session. Claimed attempts cannot be replayed.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionBinding: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [intentID, credential]
+              properties:
+                intentID: { type: string, format: uuid }
+                credential: *id001
+      responses:
+        "200":
+          description: HttpOnly action proof cookie issued; no proof token in JSON, no login session cookie.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountActionReady" }
+        "400": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "401": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "403": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "409": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "415": { $ref: "#/components/responses/AccountCredentialProblem" }
+        "503": { $ref: "#/components/responses/AccountCredentialProblem" }
   /api/orgs/{id}/invitations:
     get:
       tags:
@@ -4832,6 +5105,16 @@ components:
       schema: { type: string, enum: ["1"] }
 
   securitySchemes:
+    accountActionProof:
+      type: apiKey
+      in: cookie
+      name: __Host-swr_account_proof
+      description: Host-only, HttpOnly, Secure production cookie. Development uses swr_account_proof. Never a session or registry API token.
+    accountActionBinding:
+      type: apiKey
+      in: cookie
+      name: __Host-swr_account_binding
+      description: Host-only, HttpOnly, Secure production browser binding. Development uses swr_account_binding.
     csrfToken:
       type: apiKey
       in: header
@@ -4867,6 +5150,15 @@ components:
       schema: { type: string, format: uuid }
 
   responses:
+    AccountCredentialProblem:
+      description: >
+        RFC 9457 error; no credential, proof or provider subject is disclosed.
+        Problem type reauthentication-required asks for a new account proof;
+        last-sign-in-method is a 409 conflict; emergency-sign-in-required is a 403 policy denial.
+        Errors do not clear a newer tab's action cookies.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     PublicIncidentNotFound:
       description: >-
         공개 ID 없음 또는 잘못된 ID. 본문의 status=404와
@@ -4944,6 +5236,64 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
 
   schemas:
+    AccountActionIntent:
+      type: object
+      required: [id, kind, locale]
+      properties:
+        id: { type: string, format: uuid, description: Public form intent identifier; not an authorization token. }
+        kind: { type: string, enum: [link, unlink, setPassword, removePassword, registerPasskey, removePasskey] }
+        target: { type: [string, "null"] }
+        locale: { type: string, enum: [ko, en, ja] }
+      oneOf:
+        - properties:
+            kind: { const: link }
+            target: { $ref: "#/components/schemas/SocialLoginProvider" }
+          required: [target]
+        - properties:
+            kind: { enum: [unlink, removePasskey] }
+            target: { type: string, format: uuid }
+          required: [target]
+        - properties:
+            kind: { enum: [setPassword, removePassword, registerPasskey] }
+            target: { type: "null" }
+    AccountPasswordProofRequest:
+      type: object
+      required: [intent, currentPassword]
+      properties:
+        intent: { $ref: "#/components/schemas/AccountActionIntent" }
+        currentPassword:
+          type: string
+          maxLength: 4096
+          description: At most 4096 UTF-8 bytes; no new-password minimum is imposed on an existing credential.
+        code: { type: [string, "null"], maxLength: 64, description: Enrolled authenticator code. Mutually exclusive with recoveryCode when MFA is required. }
+        recoveryCode: { type: [string, "null"], maxLength: 256 }
+    AccountMFAProofRequest:
+      type: object
+      required: [intentID]
+      properties:
+        intentID: { type: string, format: uuid }
+        code: { type: [string, "null"], maxLength: 64 }
+        recoveryCode: { type: [string, "null"], maxLength: 256 }
+      oneOf:
+        - required: [code]
+          properties:
+            code: { type: string, minLength: 1 }
+            recoveryCode: { type: "null" }
+        - required: [recoveryCode]
+          properties:
+            code: { type: "null" }
+            recoveryCode: { type: string, minLength: 1 }
+    AccountActionConfirmation:
+      type: object
+      required: [intentID]
+      properties:
+        intentID: { type: string, format: uuid }
+    AccountActionReady:
+      type: object
+      required: [intentID, expiresAt]
+      properties:
+        intentID: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
     SocialLoginProvider:
       type: string
       enum: [github, google]

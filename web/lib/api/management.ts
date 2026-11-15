@@ -1561,6 +1561,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/reauth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify the current account for one credential action
+         * @description Requires the current password and the account's enrolled MFA when applicable. Sets separate host-only HttpOnly action-proof and browser-binding cookies. The proof is bound to the account, current session, intent, action, target and origin, and expires within 300 seconds of credential verification. No proof token is returned in JSON.
+         */
+        post: operations["accountPasswordProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/social/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify an existing social connection for one account action
+         * @description Starts a separate PKCE and nonce-bound authorization attempt for a provider identity already linked to the current account. This is not a login, signup, email merge or target-connection operation. The shared provider callback requires the same current session and host-only browser binding. Enrolled MFA must complete before an action proof is issued. The safe account return values are reauth=ready, mfa, canceled or failed, with the public intent UUID; no proof token is placed in the URL.
+         */
+        post: operations["accountSocialProofStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete enrolled MFA for current-account social verification
+         * @description Requires the live claimed social reauthentication attempt, the same session and browser, unchanged source identity and provider configuration, and a matching public intent UUID. Shares the account-wide authenticator lockout and recovery-code single-use rules. Completing MFA does not reset the source-verification time. Sets the action-proof cookie without issuing a login session; the token is never returned in JSON.
+         */
+        post: operations["accountSocialMFAProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/connections/{provider}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a new provider identity after current-account reauthentication
+         * @description Requires a fresh action proof whose intent kind is link and target equals the provider path value. The proof is preserved until the target callback so cancellation or a failed provider request cannot install an identity. The callback rechecks the proof, source, policy, session, browser, provider revision and deadline before inserting the globally unique provider/issuer/subject. Linking never merges users by email and does not verify the local email address. Identity insertion, audit, proof retirement and rotation of all current-user sessions commit together. The account return values use connection=linked, canceled, conflict, reauthentication-required or failed. Proof values and provider subject/token values are never placed in the return URL.
+         */
+        post: operations["startAccountSocialConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/connections/{identityID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an owned provider connection after proving a remaining method
+         * @description The intent must authorize unlink of this exact owned identity. A still-usable, freshly verified different credential must remain. Identity deletion, proof retirement, session rotation and the action audit commit atomically. Local unlink does not revoke a remote provider grant or delete the account.
+         */
+        delete: operations["unlinkAccountIdentity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account": {
         parameters: {
             query?: never;
@@ -1908,7 +2008,11 @@ export interface paths {
                 };
             };
         };
-        delete?: never;
+        /**
+         * Remove a password after freshly proving another usable sign-in method
+         * @description Requires a proof for removePassword and the same intent. Enforced-SSO owners must retain their emergency password and enrolled authenticator. A policy denial is distinct from an expired proof and from a last-method conflict.
+         */
+        delete: operations["removeAccountPassword"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2819,6 +2923,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/reauth/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an account-bound passkey verification challenge
+         * @description The allowlist includes only usable credentials owned by the current account on the current console RP. A passkey being removed is excluded. This is neither a public login ceremony nor a passkey registration ceremony.
+         */
+        post: operations["accountPasskeyProofOptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a registered UV passkey for the same account action
+         * @description Validates the account, current session, browser binding, intent, action, origin, RP, registered key, signature, counter and required user verification. A successful proof does not create a login session. Claimed attempts cannot be replayed.
+         */
+        post: operations["accountPasskeyProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/invitations": {
         parameters: {
             query?: never;
@@ -3590,6 +3734,61 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountActionIntent: {
+            /**
+             * Format: uuid
+             * @description Public form intent identifier; not an authorization token.
+             */
+            id: string;
+            /** @enum {string} */
+            kind: "link" | "unlink" | "setPassword" | "removePassword" | "registerPasskey" | "removePasskey";
+            target?: string | null;
+            /** @enum {string} */
+            locale: "ko" | "en" | "ja";
+        } & ({
+            /** @constant */
+            kind?: "link";
+            target: components["schemas"]["SocialLoginProvider"];
+        } | {
+            /** @enum {unknown} */
+            kind?: "unlink" | "removePasskey";
+            /** Format: uuid */
+            target: string;
+        } | {
+            /** @enum {unknown} */
+            kind?: "setPassword" | "removePassword" | "registerPasskey";
+            target?: null;
+        });
+        AccountPasswordProofRequest: {
+            intent: components["schemas"]["AccountActionIntent"];
+            /** @description At most 4096 UTF-8 bytes; no new-password minimum is imposed on an existing credential. */
+            currentPassword: string;
+            /** @description Enrolled authenticator code. Mutually exclusive with recoveryCode when MFA is required. */
+            code?: string | null;
+            recoveryCode?: string | null;
+        };
+        AccountMFAProofRequest: {
+            /** Format: uuid */
+            intentID: string;
+            code?: string | null;
+            recoveryCode?: string | null;
+        } & ({
+            code: string;
+            recoveryCode?: null;
+        } | {
+            code?: null;
+            recoveryCode: string;
+        });
+        AccountActionConfirmation: {
+            /** Format: uuid */
+            intentID: string;
+        };
+        AccountActionReady: {
+            /** Format: uuid */
+            intentID: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
         /** @enum {string} */
         SocialLoginProvider: "github" | "google";
         SocialLoginProviders: {
@@ -4570,6 +4769,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description RFC 9457 error; no credential, proof or provider subject is disclosed. Problem type reauthentication-required asks for a new account proof; last-sign-in-method is a 409 conflict; emergency-sign-in-required is a 403 policy denial. Errors do not clear a newer tab's action cookies. */
+        AccountCredentialProblem: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 공개 ID 없음 또는 잘못된 ID. 본문의 status=404와 type=tag:swiftregistry.io,2026-10-16:registry-resource-not-found로 도메인 부재를 식별한다. 일반 라우터의 about:blank 404는 공개 장애 기록 부재를 증명하지 않는다. */
         PublicIncidentNotFound: {
             headers: {
@@ -9102,6 +9310,276 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    accountPasswordProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountPasswordProofRequest"];
+            };
+        };
+        responses: {
+            /** @description Action proof issued; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSocialProofStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["SocialLoginProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Bounded provider authorization URL; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialLoginAuthorization"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSocialMFAProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountMFAProofRequest"];
+            };
+        };
+        responses: {
+            /** @description Action proof issued; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    startAccountSocialConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["SocialLoginProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"] & {
+                    /** @constant */
+                    kind?: "link";
+                    target: components["schemas"]["SocialLoginProvider"];
+                };
+            };
+        };
+        responses: {
+            /** @description Target-provider authorization URL; private, no-store. No new proof or session cookie is issued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialLoginAuthorization"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    unlinkAccountIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identityID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Connection removed and session cookies rotated; private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            404: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    removeAccountPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Password removed and session cookies rotated; private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountPasskeyProofOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Single-use challenge and host-only HttpOnly browser binding; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        challenge: string;
+                        rpId: string;
+                        /** @constant */
+                        timeout: 300000;
+                        /** @constant */
+                        userVerification: "required";
+                        allowCredentials: {
+                            /** @constant */
+                            type: "public-key";
+                            id: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountPasskeyProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    intentID: string;
+                    /** @description WebAuthn credential JSON; binary fields are unpadded base64url strings. */
+                    credential: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description HttpOnly action proof cookie issued; no proof token in JSON, no login session cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
         };
     };
     getOrgAnalytics: {
