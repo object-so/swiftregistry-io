@@ -487,7 +487,9 @@
       "canceled": "Login was canceled. Try again or choose another method.",
       "mfa": "Enter an authentication or recovery code.",
       "mfaError": "Check your authentication or recovery code and try again.",
-      "otherMethods": "Use another login method"
+      "otherMethods": "Use another login method",
+      "pending": "Processing your login request…",
+      "retry": "Try again"
     },
     "migration": {
       "title": "User console address change",
@@ -500,6 +502,7 @@
     "totpCode": "Authentication code",
     "recoveryCode": "Recovery codes",
     "passkey": "Log in with a passkey",
+    "passkeyError": "Passkey login could not be completed. Try again or use another login method.",
     "loginTitle": "Log in",
     "signupTitle": "Get started",
     "email": "Email",

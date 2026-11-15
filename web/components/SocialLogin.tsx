@@ -17,6 +17,8 @@ export interface SocialLoginLabels {
   mfa: string;
   mfaError: string;
   otherMethods: string;
+  pending?: string;
+  retry?: string;
 }
 
 export function SocialLogin({ locale, labels, pending, onPending, className = "" }: {
@@ -64,16 +66,20 @@ export function SocialLogin({ locale, labels, pending, onPending, className = ""
     }
   }
 
-  if (state === "loading" || (state === "ready" && providers.length === 0)) return null;
-  if (state === "unavailable") return <p role="status" className={`text-sm leading-relaxed text-ink-2 ${className}`}>{labels.unavailable}</p>;
+  const standalone = state === "loading" || state === "unavailable" || (state === "ready" && providers.length === 0);
+  const pendingNotice = pending && labels.pending ? <p role="status" className={`sr-login-notice rounded-[10px] px-4 py-3 text-sm leading-relaxed text-ink ${standalone ? className : ""}`}>{labels.pending}</p> : null;
+  if (state === "unavailable") return pendingNotice ?? <p role="status" className={`text-sm leading-relaxed text-ink-2 ${className}`}>{labels.unavailable}</p>;
+  if (standalone) return pendingNotice;
   return <div className={`space-y-4 ${className}`}>
-    <div className={`grid gap-2.5 ${providers.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
-      {providers.map(provider => <Button key={provider} type="button" variant="secondary" className="h-11 w-full rounded-[10px] text-[15px]"
+    <div className="space-y-3">
+    <div aria-busy={pending} className={`grid gap-2.5 ${providers.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+      {providers.map(provider => <Button key={provider} type="button" variant="secondary" className="sr-login-method h-11 w-full rounded-[10px] text-[13.5px]"
         disabled={pending} aria-label={labels.continueWith.replace("{provider}", labels[provider])} onClick={() => void start(provider)}>
-        {labels[provider]}
+        {provider === "github" && <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 8.4 22.9c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C18 4.6 19 4.9 19 4.9c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z" /></svg>}{labels[provider]}
       </Button>)}
     </div>
+    {pendingNotice}
     {(state === "failed" || state === "canceled") && <p role={state === "failed" ? "alert" : "status"} className="text-sm leading-relaxed text-ink-2">{labels[state]}</p>}
-    <div className="flex items-center gap-3 text-xs text-ink-3"><span aria-hidden="true" className="h-px flex-1 bg-line" /><span>{labels.or}</span><span aria-hidden="true" className="h-px flex-1 bg-line" /></div>
+    </div>
   </div>;
 }

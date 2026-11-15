@@ -64,6 +64,23 @@ describe("AuthForm — login", () => {
     expect(screen.queryByText(/SSO/i)).not.toBeInTheDocument();
   });
 
+  it("호스트 표시에서 경로를 제외하고 잘못된 설정을 숨긴다", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_BASE_URL", "https://console.fixture.invalid:9443/ignored?fixture=yes");
+    vi.stubEnv("NEXT_PUBLIC_LEGACY_APP_ORIGIN", "https://app.fixture.invalid");
+    try {
+      const view = render(<AuthForm locale="ko" mode="login" labels={loginLabels} />);
+      expect(screen.getByText("console.fixture.invalid:9443")).toBeInTheDocument();
+      const legacyRecovery = { until: "2030-01-01T00:00:00Z", loginURL: "https://console.fixture.invalid/ko/login" };
+      view.rerender(<AuthForm locale="ko" mode="login" labels={loginLabels} legacyRecovery={legacyRecovery} />);
+      expect(screen.getByText("app.fixture.invalid")).toBeInTheDocument();
+      expect(screen.queryByText("console.fixture.invalid:9443")).not.toBeInTheDocument();
+      vi.stubEnv("NEXT_PUBLIC_LEGACY_APP_ORIGIN", "not-an-origin");
+      view.rerender(<AuthForm locale="ko" mode="login" labels={loginLabels} legacyRecovery={legacyRecovery} />);
+      expect(screen.queryByText("app.fixture.invalid")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("이메일")).toBeInTheDocument();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("성공하면 로그인 API를 호출하고 대시보드로 이동한다", async () => {
     postCalls.mockResolvedValue({
       data: { user: { id: "1", email: "a@b.com", name: "A" }, memberships: [] },
@@ -142,6 +159,60 @@ describe("AuthForm — login", () => {
       for (const button of screen.getAllByRole("button", { name: "SSO로 로그인" })) expect(button).toBeEnabled();
       expect(github).toBeEnabled();
     } finally { history.replaceState(null, "", "/"); }
+  });
+
+  it("소셜 로그인을 다시 시작하면 이전 callback 취소 안내를 지운다", async () => {
+    let fail!: (reason: Error) => void;
+    accountCalls.mockReset();
+    accountCalls.mockImplementation((_locale: string, path: string) => path.endsWith("/providers")
+      ? Promise.resolve({ providers: ["github"] }) : new Promise((_resolve, reject) => { fail = reject; }));
+    render(<AuthForm locale="ko" mode="login" socialState="canceled" labels={{ ...loginLabels, social: ko.auth.social, pending: ko.auth.social.pending }} />);
+    expect(screen.getByText(ko.auth.social.canceled)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "GitHub 계정으로 로그인" }));
+    try {
+      expect(screen.queryByText(ko.auth.social.canceled)).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent(ko.auth.social.pending);
+    }
+    finally { await act(async () => { fail(new Error("fixture failure")); }); }
+    expect(screen.getByText(ko.auth.social.failed)).toBeInTheDocument();
+  });
+
+  it("패스키 실패를 이메일·비밀번호 오류로 안내하지 않는다", async () => {
+    const passkeys = await import("@/lib/auth/passkeys");
+    const login = vi.spyOn(passkeys, "loginWithPasskey").mockRejectedValue(new Error("fixture failure"));
+    try {
+      const passkeyError = "패스키 로그인을 완료하지 못했습니다.";
+      render(<AuthForm locale="ko" mode="login" labels={{ ...loginLabels, passkey: "패스키로 로그인", passkeyError }} />);
+      fireEvent.click(screen.getByRole("button", { name: "패스키로 로그인" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(passkeyError));
+      expect(screen.queryByText(loginLabels.error)).not.toBeInTheDocument();
+      expect(screen.queryByText("fixture failure")).not.toBeInTheDocument();
+    } finally { login.mockRestore(); }
+  });
+
+  it("구 호스트의 비밀번호 MFA에서도 소셜 로그인 없이 다른 방법으로 돌아간다", async () => {
+    postCalls.mockResolvedValue({ data: { requiresTOTP: true }, response: new Response(null, { status: 202 }) });
+    render(<AuthForm locale="ko" mode="login" legacyRecovery={{ until: "2030-01-01T00:00:00Z", loginURL: "https://console.fixture.invalid/ko/login" }}
+      labels={{ ...loginLabels, totpCode: "인증 코드", recoveryCode: "복구 코드", otherMethods: ko.auth.social.otherMethods }} />);
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "fixture@example.invalid" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "fixture-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    await screen.findByLabelText("인증 코드");
+    fireEvent.click(screen.getByRole("button", { name: ko.auth.social.otherMethods }));
+    expect(screen.getByLabelText("이메일")).toBeInTheDocument();
+    expect(screen.queryByLabelText("인증 코드")).not.toBeInTheDocument();
+    expect(screen.queryByText("GitHub")).not.toBeInTheDocument();
+    expect(postCalls).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ providers: ["github"] }, { providers: [] }])("callback 재시도는 수단 선택으로 돌아가며 자동 로그인하지 않는다: $providers", async ({ providers }) => {
+    accountCalls.mockReset(); accountCalls.mockResolvedValue({ providers });
+    render(<AuthForm locale="ko" mode="login" socialState="failed" labels={{ ...loginLabels, social: ko.auth.social }} />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getByRole("button", { name: ko.auth.social.retry }));
+    expect(screen.queryByText(ko.auth.social.failed)).not.toBeInTheDocument();
+    expect(providers.length ? screen.getByRole("button", { name: "GitHub 계정으로 로그인" }) : screen.getByLabelText("이메일")).toHaveFocus();
+    expect(accountCalls.mock.calls.some(call => String(call[1]).endsWith("/start"))).toBe(false);
   });
 });
 
@@ -239,6 +310,7 @@ describe("AuthForm — TOTP", () => {
     render(<AuthForm locale="ko" mode="login" socialState="totp" labels={{ ...loginLabels, social: ko.auth.social, totpCode: "인증 코드", recoveryCode: "복구 코드" }} />);
     expect(screen.queryByLabelText("비밀번호")).not.toBeInTheDocument();
     expect(screen.getByText(ko.auth.social.mfa)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: loginLabels.alt })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("인증 코드"), { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: "로그인" }));
     await waitFor(() => expect(accountCalls).toHaveBeenCalledWith("ko", "/api/auth/login/totp", "POST", { code: "123456" }));

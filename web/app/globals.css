@@ -295,6 +295,21 @@
   }
 }
 
+/* Login surface roles follow the approved auth prototype; shared palette stays unchanged. */
+.sr-login-card {
+  border-radius: 16px;
+  background-color: #141923;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 36px rgb(0 0 0 / 34%);
+}
+.sr-login-method { color: var(--ink); }
+.sr-login-notice { background-color: #1b212d; }
+[data-theme="light"] body:has(.sr-login-page) { background-color: #f6f7f9; }
+[data-theme="light"] .sr-login-card {
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgb(33 37 41 / 8%), 0 10px 30px rgb(33 37 41 / 7%);
+}
+[data-theme="light"] .sr-login-notice { background-color: #f1f3f5; }
+
 /* Motion changes paint only; values, focus and requests never wait for it. */
 :root {
   --motion-ease: cubic-bezier(.22, 1, .36, 1);
