@@ -102,17 +102,45 @@ struct AccountSecurityStore: Sendable {
         return true
     }
 
+    /// Caller holds the user lock and commits false results so lockout counters survive denial.
+    func verifyMFA(userID: UUID, code: String?, recoveryCode: String?, on tx: any Database, now: Date) async throws -> Bool {
+        guard let row = try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).first(), row.confirmedAt != nil else { return false }
+        if let until = row.lockedUntil {
+            guard until <= now else { return false }
+            row.failedAttempts = 0; row.lockedUntil = nil
+        }
+        let verified = try await verifyCode(userID: userID, code: code, recoveryCode: recoveryCode, on: tx, now: now)
+        if verified {
+            row.failedAttempts = 0; row.lockedUntil = nil
+        } else {
+            row.failedAttempts += 1
+            if row.failedAttempts >= 5 { row.lockedUntil = now.addingTimeInterval(15 * 60) }
+        }
+        // verifyCode updates a separate model's lastUsedStep; only counter fields are dirty here.
+        try await row.update(on: tx)
+        return verified
+    }
+
     func disable(userID: UUID, password: String, code: String, passwords: any PasswordHashing) async throws {
-        try await database.transaction { tx in
+        let status: HTTPStatus = try await database.transaction { tx in
             let user = try await Self.lockUser(userID, on: tx)
-            guard let hash = user.passwordHash, try await passwords.verify(password, against: hash),
-                  try await verifyCode(userID: userID, code: code, recoveryCode: nil, on: tx, now: Date())
-            else { throw Abort(.unauthorized) }
+            func denied(_ status: HTTPStatus) async throws -> HTTPStatus {
+                try await AccountActionProofStore.audit("account.totp.disable.denied", userID: userID, denied: true, on: tx)
+                return status
+            }
+            guard let hash = user.passwordHash, try await passwords.verify(password, against: hash) else { return try await denied(.unauthorized) }
+            // Enforced SSO owners must retain the factor required by their emergency login policy.
+            do {
+                guard !(try await SSOLoginPolicy.emergencyOwner(userID, on: tx)) else { return try await denied(.forbidden) }
+            } catch let error as RegistryAbort where error.status == .forbidden { return try await denied(.forbidden) }
+            guard try await verifyMFA(userID: userID, code: code, recoveryCode: nil, on: tx, now: Date()) else { return try await denied(.unauthorized) }
             try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).delete()
             try await UserRecoveryCode.query(on: tx).filter(\.$user.$id == userID).delete()
             try await AuthenticationChallenge.query(on: tx).filter(\.$user.$id == userID).delete()
             try await Self.audit("account.totp.disabled", user: user, on: tx)
+            return .noContent
         }
+        guard status == .noContent else { throw Abort(status) }
     }
 
     /// Password-verified callers receive either a pending token or a session, under the same user lock as enrollment.
@@ -167,30 +195,20 @@ struct AccountSecurityStore: Sendable {
             guard row.expiresAt > now, row.attempts < 5, row.passwordHash == user.passwordHash else {
                 try await row.delete(on: tx); try await denied(); return nil
             }
-            guard let totp = try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).first() else {
+            guard try await UserTOTP.query(on: tx).filter(\.$user.$id == userID).first() != nil else {
                 try await denied(); return nil
-            }
-            if let until = totp.lockedUntil {
-                if until > now { try await denied(); return nil }
-                totp.failedAttempts = 0; totp.lockedUntil = nil
             }
             let emergency = try await SSOLoginPolicy.emergencyOwner(userID, on: tx)
             guard row.purpose != "social_totp" || !emergency else {
                 try await row.delete(on: tx); try await denied(); return nil
             }
             guard !emergency || (code != nil && recoveryCode == nil) else { try await denied(); return nil }
-            guard try await verifyCode(userID: userID, code: code, recoveryCode: recoveryCode, on: tx, now: now) else {
-                totp.failedAttempts += 1
-                if totp.failedAttempts >= 5 { totp.lockedUntil = now.addingTimeInterval(15 * 60) }
-                try await totp.update(on: tx)
+            guard try await verifyMFA(userID: userID, code: code, recoveryCode: recoveryCode, on: tx, now: now) else {
                 try await denied()
                 row.attempts += 1
                 if row.attempts >= 5 { try await row.delete(on: tx) } else { try await row.update(on: tx) }
                 return nil
             }
-            totp.failedAttempts = 0; totp.lockedUntil = nil
-            // verifyCode updates a separately loaded model; only these fields are dirty here.
-            try await totp.update(on: tx)
             try await row.delete(on: tx)
             if emergency { try await Self.audit("sso.owner.emergency", user: user, on: tx) }
             return try await Self.issue(.init(userID: userID, tokenHash: sessionHash, expiresAt: now.addingTimeInterval(SessionCookie.ttl)), user: user, on: tx)

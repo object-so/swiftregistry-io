@@ -458,12 +458,38 @@ final class SSODBTests: XCTestCase {
             let secret = TOTP.newSecret(), totp = UserTOTP(), now = Date()
             totp.$user.id = try owner.requireID(); totp.encryptedSecret = try tokens.sealTOTP(secret, userID: owner.requireID()); totp.confirmedAt = now
             try await totp.create(on: app.db)
+            do {
+                try await security.disable(userID: owner.requireID(), password: "fixture-password",
+                    code: TOTP.code(secret: secret, step: Int64(now.timeIntervalSince1970 / 30)), passwords: BcryptPasswordHasher(cost: 4))
+                XCTFail("Enforced owner emergency factor must be retained")
+            } catch { XCTAssertEqual((error as? any AbortError)?.status, .forbidden) }
+            let retainedFactor = try await UserTOTP.query(on: app.db).filter(\.$user.$id == owner.requireID()).first()
+            XCTAssertNotNil(retainedFactor)
+            XCTAssertNil(retainedFactor?.lastUsedStep)
             let generated = tokens.generate()
             let result = try await security.passwordLogin(userID: owner.requireID(), expectedHash: owner.passwordHash!, session: .init(userID: owner.requireID(), tokenHash: generated.hash, expiresAt: now.addingTimeInterval(3600)))
             guard case let .pending(pending) = result else { return XCTFail("Owner must complete TOTP") }
             let actor = try await security.finishPending(token: pending, code: TOTP.code(secret: secret, step: Int64(now.timeIntervalSince1970 / 30)), recoveryCode: nil, sessionHash: generated.hash, now: now)
             XCTAssertNotNil(actor)
             let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "sso.owner.emergency").count(); XCTAssertEqual(audits, 1)
+            let nextTime = now.addingTimeInterval(30), userID = try owner.requireID()
+            let proofStore = AccountActionProofStore(database: app.db, tokens: tokens,
+                policy: AccountCredentialPolicy(relyingPartyID: nil, socialRevisions: [:]))
+            let binding = AccountActionBinding(intentID: UUID(), action: .removePassword, sessionHash: generated.hash,
+                bindingHash: tokens.generate().hash, origin: "https://console.fixture.invalid", locale: "ko")
+            let issued = try await proofStore.passwordProof(userID: userID, binding: binding, currentPassword: "fixture-password",
+                code: TOTP.code(secret: secret, step: Int64(nextTime.timeIntervalSince1970 / 30)), recoveryCode: nil,
+                passwords: BcryptPasswordHasher(cost: 4), clock: { nextTime })
+            let proof = try XCTUnwrap(issued)
+            do {
+                _ = try await proofStore.withProof(token: proof, userID: userID, binding: binding,
+                    newSessionHash: tokens.generate().hash, clock: { nextTime }) { user, tx in
+                    user.passwordHash = nil; try await user.update(on: tx); return true
+                }
+                XCTFail("Enforced owner password must be retained")
+            } catch { XCTAssertEqual(error as? AccountActionProofStore.Failure, .policyDenied) }
+            let retainedOwner = try await User.find(userID, on: app.db)
+            XCTAssertNotNil(retainedOwner?.passwordHash)
         }
     }
 }

@@ -1,6 +1,13 @@
 import Crypto
 import Foundation
 
+public enum AccountChallengePurpose: String, Codable, CaseIterable, Sendable {
+    case proof = "account_proof"
+    case passkey = "account_passkey"
+    case socialReauthentication = "account_social_reauthentication"
+    case socialLink = "account_social_link"
+}
+
 /// API 토큰의 **생성·해시**(평문은 절대 저장하지 않는다). 토큰 해시는 `SHA-256(plaintext + pepper)`의 소문자
 /// hex로, pepper(`TOKEN_HASH_PEPPER`)는 **주입**받는다 — DB가 유출돼도 pepper 없이는 해시를 사전계산할 수 없다.
 /// 빈 pepper는 거부한다(fail-closed). RegistryCore에 두어(Vapor 비의존, swift-crypto만 사용) API·CLI가 공유한다.
@@ -108,6 +115,24 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
     private func socialLoginKey() -> SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(pepper.utf8)),
                               salt: Data("swiftregistry.social-login.v1".utf8), info: Data("AES-256-GCM".utf8), outputByteCount: 32)
+    }
+
+    /// Purpose and owner are authenticated separately from the encrypted action payload.
+    public func sealAccountChallenge(_ context: Data, challengeID: UUID, userID: UUID, purpose: AccountChallengePurpose) throws -> Data {
+        let box = try AES.GCM.seal(context, using: accountChallengeKey(),
+            authenticating: Data("\(purpose.rawValue):\(userID.uuidString):\(challengeID.uuidString)".utf8))
+        guard let combined = box.combined else { throw TokenHasherError.missingPepper }
+        return combined
+    }
+
+    public func openAccountChallenge(_ encrypted: Data, challengeID: UUID, userID: UUID, purpose: AccountChallengePurpose) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: accountChallengeKey(),
+            authenticating: Data("\(purpose.rawValue):\(userID.uuidString):\(challengeID.uuidString)".utf8))
+    }
+
+    private func accountChallengeKey() -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(pepper.utf8)),
+            salt: Data("swiftregistry.account-challenge.v1".utf8), info: Data("AES-256-GCM".utf8), outputByteCount: 32)
     }
 
     /// Domain-separated, session-bound signed double-submit token.
