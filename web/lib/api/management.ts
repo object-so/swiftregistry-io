@@ -1070,7 +1070,7 @@ export interface paths {
         head?: never;
         /**
          * 멤버 역할 변경(owner 전용, 마지막 owner 보호)
-         * @description owner/admin/member로 변경. 마지막 owner를 owner가 아닌 역할로 강등하면 409.
+         * @description owner/admin/member로 변경. 마지막 owner를 owner가 아닌 역할로 강등하면 409. SSO 강제 조직의 새 owner 지정은 현재 owner 전원과 대상자의 비밀번호 및 인증 앱 등록을 요구한다. 준비 부족은 sso-emergency-preparation-required, 검사 중 소유자 구성 변경은 organization-owners-changed 문제 유형(https://swiftregistry.io/problems/ 접두사)의 409다. 동일 역할 재저장은 멱등이며 기존 owner를 자동 강등하지 않는다.
          */
         patch: operations["changeOrgMemberRole"];
         trace?: never;
@@ -3325,7 +3325,7 @@ export interface paths {
         get: operations["getOrganizationSSO"];
         /**
          * Replace OIDC or pinned-certificate SAML settings
-         * @description Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it. Domain verification is read-only and is not asserted from this request.
+         * @description Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it. Domain verification is read-only and is not asserted from this request. Newly enabling enforced SSO requires a password and a confirmed authenticator for every owner. Existing enforcement is not automatically disabled, and existing enforced settings remain editable. A 409 problem type is https://swiftregistry.io/problems/sso-emergency-preparation-required for missing owner preparation or https://swiftregistry.io/problems/organization-owners-changed when the owner roster changed.
          */
         put: operations["putOrganizationSSO"];
         post?: never;
@@ -7613,7 +7613,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description 마지막 owner 강등 불가. */
+            /** @description 마지막 owner 강등 불가, 강제 SSO owner 준비 부족 또는 소유자 구성 변경. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9985,6 +9985,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Owner emergency sign-in preparation required or owner roster changed; settings remain unchanged */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Invalid configuration */
             422: {

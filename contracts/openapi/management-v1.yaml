@@ -1998,7 +1998,11 @@ paths:
       tags: [organizations]
       operationId: changeOrgMemberRole
       summary: 멤버 역할 변경(owner 전용, 마지막 owner 보호)
-      description: owner/admin/member로 변경. 마지막 owner를 owner가 아닌 역할로 강등하면 409.
+      description: >
+        owner/admin/member로 변경. 마지막 owner를 owner가 아닌 역할로 강등하면 409.
+        SSO 강제 조직의 새 owner 지정은 현재 owner 전원과 대상자의 비밀번호 및 인증 앱 등록을 요구한다.
+        준비 부족은 sso-emergency-preparation-required, 검사 중 소유자 구성 변경은 organization-owners-changed
+        문제 유형(https://swiftregistry.io/problems/ 접두사)의 409다. 동일 역할 재저장은 멱등이며 기존 owner를 자동 강등하지 않는다.
       security:
         - cookieAuth: []
           csrfToken: []
@@ -2021,7 +2025,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: 마지막 owner 강등 불가.
+          description: 마지막 owner 강등 불가, 강제 SSO owner 준비 부족 또는 소유자 구성 변경.
           content:
             application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
@@ -4977,7 +4981,13 @@ paths:
       operationId: putOrganizationSSO
       tags: [organizations]
       summary: Replace OIDC or pinned-certificate SAML settings
-      description: Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it. Domain verification is read-only and is not asserted from this request.
+      description: >
+        Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it.
+        Domain verification is read-only and is not asserted from this request.
+        Newly enabling enforced SSO requires a password and a confirmed authenticator for every owner.
+        Existing enforcement is not automatically disabled, and existing enforced settings remain editable.
+        A 409 problem type is https://swiftregistry.io/problems/sso-emergency-preparation-required for missing
+        owner preparation or https://swiftregistry.io/problems/organization-owners-changed when the owner roster changed.
       security: [{ cookieAuth: [] }]
       requestBody:
         required: true
@@ -4991,6 +5001,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OrganizationSSOSettings' }
         '403': { description: Owner required, CSRF failure or 요금제 한도 }
+        '409':
+          description: Owner emergency sign-in preparation required or owner roster changed; settings remain unchanged
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '422': { description: Invalid configuration }
         '401': { description: Invalid SAML trust configuration or unsupported protocol }
   /api/sso/{orgSlug}/start:

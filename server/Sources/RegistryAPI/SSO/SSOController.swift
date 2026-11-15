@@ -104,12 +104,20 @@ struct SSOController: RouteCollection {
         }
         guard let tokens = req.application.tokenHasher else { throw RegistryAbort(.serviceUnavailable(instance: "/api/sso")) }
         return try await BillingController.database(req).transaction { db in
+            let snapshot: Set<UUID>?
+            if body.enabled && body.enforced {
+                do { snapshot = try await SSOEmergencyPolicy.lockAccounts(OrgController.uuidParam(req, "id"), caller: OrgController.actor(req).userID, on: db) }
+                catch OrgStoreError.notFound { throw RegistryAbort(.forbidden(detail: "owner만 SSO를 설정할 수 있습니다.", instance: req.url.path)) }
+            } else { snapshot = nil }
             let id = try await owner(req, db: db)
             guard saml || ((try? OIDCIdentity.httpsURL(body.issuer)) != nil && (try? OIDCIdentity.httpsURL(body.discoveryURL)) != nil && !body.clientID.isEmpty), body.clientID.count <= 256, (body.clientSecret?.utf8.count ?? 0) <= 8192,
                   !body.allowedDomains.isEmpty, body.allowedDomains.count <= 32,
                   body.allowedDomains.allSatisfy({ $0 == $0.lowercased() && !$0.contains("@") && EmailNormalization.isValid("sso@" + $0) }),
                   !body.enforced || body.enabled else { throw RegistryAbort(.unprocessableEntity(detail: "HTTPS URL, 클라이언트 ID와 허용 도메인을 확인하세요.", instance: req.url.path)) }
             let existing = try await OrganizationSSO.query(on: db).filter(\.$organization.$id == id).first()
+            if let snapshot, !(existing?.enabled == true && existing?.enforced == true) {
+                try await SSOEmergencyPolicy.requirePrepared(id, snapshot: snapshot, on: db, path: req.url.path)
+            }
             let row = existing ?? OrganizationSSO()
             // 신뢰 설정이 바뀌면 이전 IdP로 만든 연결을 지운다(새 IdP가 같은 sub를 재사용해 계정을 가져가지 못하게).
             if let existing, existing.protocolName != body.protocolName || existing.issuer != body.issuer || existing.clientID != (saml ? "" : body.clientID) || existing.discoveryURL != (saml ? body.ssoURL! : body.discoveryURL) || existing.idpCertificatePEM != body.idpCertificatePEM {

@@ -363,6 +363,9 @@ const server = createServer(async (req, res) => {
     if (method === "PUT") {
       const body = await readJsonBody(req);
       if (body.protocol !== "oidc") { sendJson(res, 422, { status: 422 }); return; }
+      if (key.startsWith("e2e-account-team-sso-unprepared-") && body.enabled && body.enforced) {
+        sendJson(res, 409, { type: "https://swiftregistry.io/problems/sso-emergency-preparation-required", status: 409 }); return;
+      }
       const { client_secret, ...safe } = body;
       const next = { ...current, ...safe, verified_domain: current.verified_domain, has_client_secret: client_secret === undefined ? current.has_client_secret : !!client_secret };
       ssoStates.set(key, next); sendJson(res, 200, next); return;

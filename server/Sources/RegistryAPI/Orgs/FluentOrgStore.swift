@@ -76,9 +76,14 @@ struct FluentOrgStore: OrgManaging {
 
     func addMember(org: UUID, caller: UUID, targetUserID: UUID, role: MembershipRole) async throws -> MemberSummary {
         try await database.transaction { tx in
+            let snapshot = role == .owner ? try await SSOEmergencyPolicy.lockAccounts(org, caller: caller, adding: targetUserID, on: tx) : nil
             _ = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
             // 미지 사용자는 명시적 사전 점검(FK 위반 23503은 isUniqueViolation(23505)이 잡지 못함).
             guard try await User.find(targetUserID, on: tx) != nil else { throw OrgStoreError.memberNotFound }
+            if let snapshot, try await OrganizationSSO.query(on: tx).filter(\.$organization.$id == org)
+                .filter(\.$enabled == true).filter(\.$enforced == true).first() != nil {
+                try await SSOEmergencyPolicy.requirePrepared(org, snapshot: snapshot, adding: targetUserID, on: tx, path: "/api/orgs/\(org)/members")
+            }
             let membership = Membership(userID: targetUserID, organizationID: org, role: role)
             do { try await membership.create(on: tx) }
             catch {
@@ -106,6 +111,7 @@ struct FluentOrgStore: OrgManaging {
 
     func changeRole(org: UUID, caller: UUID, targetUserID: UUID, newRole: MembershipRole) async throws -> (member: MemberSummary, changed: Bool) {
         try await database.transaction { tx in
+            let snapshot = newRole == .owner ? try await SSOEmergencyPolicy.lockAccounts(org, caller: caller, adding: targetUserID, on: tx) : nil
             let ownerCount = try await Self.authorizeOwnerLocked(tx, org: org, caller: caller)
             guard let target = try await Self.targetMembership(tx, org: org, userID: targetUserID) else {
                 throw OrgStoreError.memberNotFound
@@ -115,6 +121,10 @@ struct FluentOrgStore: OrgManaging {
             if target.role == newRole {
                 // 같은 역할 — 멱등 no-op이며 감사 이벤트도 추가하지 않는다.
                 return (MemberSummary(userID: targetUserID, organizationID: org, role: newRole, createdAt: target.createdAt), false)
+            }
+            if let snapshot, try await OrganizationSSO.query(on: tx).filter(\.$organization.$id == org)
+                .filter(\.$enabled == true).filter(\.$enforced == true).first() != nil {
+                try await SSOEmergencyPolicy.requirePrepared(org, snapshot: snapshot, adding: targetUserID, on: tx, path: "/api/orgs/\(org)/members")
             }
             target.role = newRole
             try await target.update(on: tx)
