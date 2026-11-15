@@ -107,7 +107,7 @@ challenge를 소비하고 새 로그인 세션을 발급하므로 현재 계정�
 
 | 선택지 | 장점 | 비용·주의 | 판단 |
 |---|---|---|---|
-| AuthenticationChallenge에 nullable 암호화 context 추가 | 기존 user FK cascade, token_hash unique, 만료 인덱스와 복구/비밀번호 변경의 일괄 삭제 경로 재사용 | 기존 purpose의 소비 규칙을 범용으로 취급하면 안 된다. 새 목적과 actor/session/action binding이 필수다. | 우선 구현한다. 기존 행은 NULL을 유지하는 additive migration이다. |
+| AuthenticationChallenge에 nullable 암호화 context 추가 | 기존 user FK cascade, token_hash unique, 만료 인덱스와 비밀번호 변경의 일괄 삭제 경로 재사용 | 복구 경로에는 별도 회수 추가가 필요하다. 기존 purpose의 소비 규칙을 범용으로 취급하면 안 된다. 새 목적과 actor/session/action binding이 필수다. | 우선 구현한다. 기존 행은 NULL을 유지하는 additive migration이다. |
 | 전용 재인증/연결 시도 테이블 | 기존 로그인·TOTP 모델과 분리하기 쉽다. | 사용자·만료·회수·고유 토큰 구조와 복구 경로를 여러 곳에 다시 구현해야 한다. | 첫 선택이 필수 분리·동시성 검증을 충족하지 못할 때 재검토한다. |
 
 `CreateAccountTeamSecurity.swift:42–56`에서 token_hash unique, attempts 0~5 제약과 만료 인덱스를
@@ -127,3 +127,100 @@ challenge를 소비하고 새 로그인 세션을 발급하므로 현재 계정�
 현재 동작 대상에 묶인 증명을 우선하며, 제거 후 남는 수단으로 확인할 수 없는 상태를 단순 DB 개수로
 덮지 않는다. 새 등록·제거 API를 열기 전 SSO member/owner와 긴급 경로, 복구와 설정 비활성화의
 경합 표를 확정한다. 최신 별도 credential-policy 예외를 임의 만들어 기존 SSO를 우회하지 않는다.
+
+## 제공자 권한 철회와 로컬 해제
+
+[GitHub grant 삭제](https://docs.github.com/en/rest/apps/oauth-applications#delete-an-app-authorization)는
+해당 사용자의 유효 access token과 앱 인증이 필요하고, 그 앱에 발급된 사용자 토큰 전체를 철회한다.
+[Google token 철회](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)도
+토큰을 입력으로 받는다. 현재 서비스는 로그인 뒤 provider 토큰을 보관하지 않으므로, 로컬 identity
+삭제만 수행하고 원격 grant까지 자동 철회했다고 표시하는 설계는 제외한다.
+
+로컬 해제 완료 화면에는 서비스의 해당 로그인 연결이 제거됐음을 알리고, 별도로
+[GitHub 애플리케이션 설정](https://github.com/settings/applications)과
+[Google 연결 관리](https://support.google.com/accounts/answer/13533235)를 안내한다.
+Google Account Linking 제품의 역방향 연동 규약을 현재 Google OIDC 로그인 계약으로 혼동하지 않는다.
+외부 grant를 제거해도 서비스 데이터가 자동 삭제되는 것은 아니다. 원격 철회를 위해 불필요하게
+장기 access/refresh token 저장을 새로 도입하지 않는다.
+
+## 저장소 확장 진행 기록
+
+`AddAuthenticationChallengeContext`는 55번째 additive migration이며 기존 54개 순서를 보존한다.
+nullable binary context만 추가하고 기존 행의 목적·토큰·만료·사용자를 갱신하지 않는다.
+현재는 컬럼과 모델, 기존 행 보존·바이너리 왕복·revert 회귀 테스트를 작성한 단계다.
+실행 결과는 별도 원장에 기록하며 아직 테스트 통과나 새 재인증 기능 완성을 뜻하지 않는다.
+
+위 저장소 묶음은 이후 `2fac0a3`에 커밋했다. Linux Swift 6.1의 테스트 포함 전체 빌드와 선택 회귀
+검사가 성공했다. XCTest 99개 중 Mailpit 미활성 전제 1개를 skip하고 실패 0개,
+Swift Testing 39개를 통과했다. 새 PostgreSQL migration 보존/왕복/revert 테스트도 실제 실행했다.
+SwiftFormat 0.62.1의 서버 전체 검사(기존 설정 제외 2개)와 변경 파일 5개 검사는 exit 0이다.
+전체 서버 테스트 실행·Mailpit 전달·새 연결 기능 수용으로 확대하지 않는다.
+동결한 소스 hash를 재대조하고 소유 컨테이너·원격 root·로컬 stage 회수 후 부재를 확인했다.
+근거: `.agent/all-issues-execution/590-storage-acceptance.json`과 해당 빌드/테스트/포맷 원장.
+아직 기능 브랜치에만 있으며 develop/main 통합·배포는 수행하지 않았다.
+
+revert는 challenge 행을 보존하지만 context 값은 삭제한다. 새 목적을 실제 사용하게 되면 먼저
+신규 동작을 중지하고 관련 미완료 증명을 회수한 뒤 구 버전 복귀/컬럼 제거를 수행해야 한다.
+암호화 payload 없이 기존 purpose나 세션만으로 새 동작을 재개하는 rollback fallback은 금지한다.
+새 모델을 구 스키마에 먼저 배포하지 않는다. 혼합 버전·순서 검증은 후속 동적 수용 항목이다.
+
+복구 경로 추가 실측: `FluentAccountActionStore.resetPassword:59–89`는 user lock 아래 비밀번호 변경,
+세션·SSOIdentity·SocialIdentity 폐기를 수행하지만 AuthenticationChallenge를 직접 삭제하지 않는다.
+기존 pending TOTP는 passwordHash snapshot을 비교한다. 이 보호가 모든 새 동작 context를 자동으로
+회수한다는 뜻은 아니다. #590 연결/재인증 API 도입 전 복구 시 일괄 폐기와 callback의 현재 세션·자격
+재확인을 추가하고, 다른 사용자 challenge 보존과 감사 실패 rollback을 함께 테스트해야 한다.
+
+## 계정 화면의 상태·행동 계약
+
+다음은 구현 전 상태 계약이며, 시안이나 제품에서 이미 동작한다는 의미가 아니다.
+현재 계정 화면과 Object DS 컴포넌트를 재사용하며 provider subject·원문 code·토큰을 표시하지 않는다.
+
+| 상태 | 안내 의미 | 가능한 행동·복귀 |
+|---|---|---|
+| 연결 시작 | 현재 계정 확인 뒤 새 제공자 계정을 확인한다. | 기존 수단 재인증 선택. 취소는 계정 화면으로 복귀하고 기존 자격을 보존한다. |
+| 제공자 확인 중 | 현재 연결 시도를 처리 중이다. | 중복 제출을 막는다. 돌아오거나 늦게 도착한 응답은 현재 actor·시도에 맞을 때만 반영한다. |
+| 제공자 취소 | 연결을 완료하지 않았다. | 명시적 재시도 또는 계정으로 복귀. 자동 redirect·자동 재연결은 하지 않는다. |
+| 다른 계정과 충돌 | 이 연결을 현재 계정에 추가할 수 없다. | 기존 계정으로 로그인하는 안전 경로. 상대 계정 식별자·email·소유자를 공개하지 않는다. |
+| 재인증/시도 만료 | 확인 시간이 지나 다시 인증해야 한다. | 새 증명부터 재시작한다. 오래된 제거/연결 동작을 로그인 직후 자동 실행하지 않는다. |
+| 마지막 사용 가능 수단 | 이 수단을 제거하면 현재 정책에서 로그인할 수 없다. | 다른 수단을 먼저 등록·검증한다. 아직 확인하지 않은 수단은 개수에 넣지 않는다. |
+| SSO 정책 제한 | 조직 정책을 충족하는 인증이 필요하다. | 정책을 우회하는 로컬 증명을 제안하지 않는다. 실제 지원하는 SSO/긴급 경로와 별도 복구 안내를 구분한다. |
+| 복구 경로 없음/제공자 비활성 | 지금 사용할 수 있는 확인 경로가 없다. | 제거를 거부하고 기존 자격을 유지한다. 실제 활성화된 복구·문의 경로만 제시한다. |
+| 해제 완료 | 서비스의 해당 로그인 연결을 제거했다. | 남은 수단·세션 상태를 새로 조회한다. 제공자 권한 관리는 별도 링크이며 계정 삭제와 구분한다. |
+
+세션/계정 변경·권한 회수·다중 탭·새로고침 때 오래된 성공/실패·재인증 증명을 재사용하지 않는다.
+계정 화면 복귀 URL은 서버의 고정 allowlist로 추가하며 임의 returnTo나 외부 URL을 받지 않는다.
+새 연결·제거·실패 안내는 ko/en/ja로 같은 의미를 유지하고, 상태 변경에 초점·라이브 안내를 맞춘다.
+
+## 계정 시안 후보 v2 — 2026-11-15
+
+Playwright로 Claude Design을 직접 제어했다. Opus 5.5 Low를 확인하고 모델 변경 창의
+Change effort를 눌렀다. 현재 계정 화면에 로그인 수단 카드와 확인·연결·해제·거부 상태를 추가했다.
+기존 비밀번호에는 required만 적용하고, 새 비밀번호는 12~256자 입력 안내를 사용한다.
+마지막 수단, 이미 연결됐지만 비활성인 provider, 이전 RP 패스키와 확인 수단 0개를 구분한다.
+동작은 합성 데이터로만 수행하며 실제 IdP·인증기·계정 검증을 뜻하지 않는다.
+
+원본 후보 ZIP은 `.design-reference/590-account-connections/claude-design-v2.zip`에 보존했다.
+SHA-256: `512a6a9cb71e73056b748ff0c478f8baccc4bc8f6ade751d49ff891bc26d690f`.
+#589 v2(`bfd28ecdaf6772e1ac502d4d62504fca9e25cc103ca6b7447f1733bcbf9845e6`)와 비교해
+파일 추가·삭제는 없으며 thumbnail과 주 HTML만 바뀌었다. HTML diff는 계정 마크업·기존 계정 행
+정리·계정 전용 상태의 3개 hunk다. 다른 화면의 실행 검증을 새로 완료했다는 의미는 아니다.
+
+ko/en/ja × dark/light × 1280×900/390×844에서 정상 목록·기존 수단 확인·마지막 수단 거부·
+복구 수단 없음·SSO 제한·제공자 대기 72개 조합을 검증하고 각각 캡처했다.
+가로 넘침 없음, current-password의 임의 하한 제거, 확인 수단 선택, 마지막 수단/확인 수단 0개 거부,
+SSO 로컬 행동 차단, 대기 중 4개 목록 행동 disabled를 확인했다.
+별도로 Escape 뒤 원래 버튼 초점 복귀, pending 취소 가능과 44px 버튼 높이를 확인했다.
+대표 한국어 다크·일본어 라이트 모바일 캡처를 직접 열어 확인했다.
+
+일본어 1차 검사는 카드 밖 기존 계정 삭제의 같은 `削除` 라벨까지 집계해 실패했다.
+DOM으로 카드 안 0개·카드 밖 1개임을 확인하고 로그인 수단 카드로 측정 범위를 수정한 뒤
+3언어 72개 전체를 다시 통과했다. 제품 동작이나 기대 기준을 완화한 것이 아니다.
+
+근거: `.agent/all-issues-execution/590-prototype-{ko,en,ja}-matrix-v2.json`,
+`590-design-export-v2.json`과 `.design-reference/590-account-connections/captures/`.
+ZIP·캡처·로컬 원장은 커밋하지 않는다. 이 후보의 오프라인 재현, 취소·충돌·만료 전체 여정,
+제품 API/웹 적용·메일·실제 공급자 검증은 아직 미완료다. #590 수용 완료로 표시하지 않는다.
+시안의 프로필·상대 시각·수단 목록은 예시이며 실제 제품에서는 API의 검증된 값만 표시한다.
+확인 UI의 후속 경계: 비밀번호/기존 provider 증명에 현재 계정의 TOTP가 필요한 경우를 실제 서버
+계약과 맞춰 추가해야 한다. UV 패스키·강제 SSO/owner 긴급 조건을 동일하게 취급하지 않는다.
+현재 후보의 모의 확인 버튼을 기존 MFA를 생략해도 된다는 인증 정책으로 사용하지 않는다.
