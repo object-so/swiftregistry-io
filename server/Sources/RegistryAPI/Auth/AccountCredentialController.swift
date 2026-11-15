@@ -47,6 +47,12 @@ struct AccountCredentialController: RouteCollection {
         var debugDescription: String { description }
     }
     struct Confirmation: Content { let intentID: UUID }
+    struct PasswordChange: Content, CustomStringConvertible, CustomDebugStringConvertible {
+        let intentID: UUID
+        let new: String
+        var description: String { "PasswordChange([REDACTED])" }
+        var debugDescription: String { description }
+    }
     struct Ready: Content { let intentID: UUID; let expiresAt: Date }
 
     enum Cookie {
@@ -127,6 +133,29 @@ struct AccountCredentialController: RouteCollection {
         return try await complete(req, intentID: body.intentID, action: .removePassword) { user, tx in
             user.passwordHash = nil
             try await user.update(on: tx)
+        }
+    }
+
+    func setPassword(_ req: Request) async throws -> Response {
+        try AuthController.requireJSON(req)
+        let body = try req.content.decode(PasswordChange.self)
+        guard PasswordPolicy.isAcceptable(body.new) else { throw Abort(.unprocessableEntity) }
+        guard let passwords = req.passwordHasher else { throw Abort(.serviceUnavailable) }
+        let hash = try await passwords.hash(body.new)
+        return try await complete(req, intentID: body.intentID, action: .setPassword) { user, tx in
+            user.passwordHash = hash
+            try await user.update(on: tx)
+        }
+    }
+
+    func removePasskey(_ req: Request) async throws -> Response {
+        try AuthController.requireJSON(req)
+        guard let raw = req.parameters.get("passkeyID"), let id = UUID(uuidString: raw) else { throw Abort(.notFound) }
+        let body = try req.content.decode(Confirmation.self)
+        return try await complete(req, intentID: body.intentID, action: .removePasskey(id)) { user, tx in
+            let userID = try user.requireID()
+            guard let key = try await UserPasskey.find(id, on: tx), key.$user.id == userID else { throw Abort(.notFound) }
+            try await key.delete(on: tx)
         }
     }
 

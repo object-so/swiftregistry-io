@@ -3427,25 +3427,17 @@ paths:
     post:
       tags:
       - auth
-      summary: Change password and revoke other sessions
-      security:
-      - cookieAuth: []
-        csrfToken: []
+      operationId: setAccountPassword
+      x-implementation-status: pending-handler-registration
+      summary: Set or change a password using a bound action proof
+      description: >
+        A proof for setPassword supports passwordless accounts after verifying another usable method. The current password and enrolled MFA belong only to the separate proof step. All sessions rotate atomically with the credential and audit.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionProof: [], accountActionBinding: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              properties:
-                current:
-                  type: string
-                new:
-                  type: string
-                  minLength: 12
-              required:
-              - current
-              - new
+            schema: { $ref: "#/components/schemas/AccountPasswordChangeRequest" }
       responses:
         '204':
           description: Success
@@ -3485,6 +3477,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '422': { $ref: "#/components/responses/AccountCredentialProblem" }
+        '503': { $ref: "#/components/responses/AccountCredentialProblem" }
   /api/account/totp/setup:
     post:
       tags:
@@ -3761,21 +3755,17 @@ paths:
     post:
       tags:
       - auth
-      summary: Start browser-bound, single-use registration ceremony
-      security:
-      - cookieAuth: []
-        csrfToken: []
+      operationId: accountPasskeyRegistrationOptions
+      x-implementation-status: pending-handler-registration
+      summary: Start registration after current-account verification
+      description: >
+        Requires the same fresh registerPasskey proof, session and browser. The new ceremony uses a separate encrypted purpose and cannot mint a current-account proof. The challenge deadline is bounded by the existing proof and no new cookies are issued.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionProof: [], accountActionBinding: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              properties:
-                currentPassword:
-                  type: string
-              required:
-              - currentPassword
+            schema: { $ref: "#/components/schemas/AccountPasskeyRegistrationIntent" }
       responses:
         '200':
           description: Success
@@ -3905,35 +3895,23 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '422': { $ref: "#/components/responses/AccountCredentialProblem" }
+        '503': { $ref: "#/components/responses/AccountCredentialProblem" }
   /api/account/passkeys:
     post:
       tags:
       - auth
-      summary: Verify WebAuthn registration with required user verification
-      security:
-      - cookieAuth: []
-        csrfToken: []
+      operationId: registerAccountPasskey
+      x-implementation-status: pending-handler-registration
+      summary: Verify and register a new key with a bound action proof
+      description: >
+        Requires the live registration attempt and unchanged account proof. Origin, RP, challenge and user verification must pass. Key insertion, proof retirement, all-session rotation and success audit commit together; notification delivery happens after commit.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionProof: [], accountActionBinding: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              properties:
-                currentPassword:
-                  type: string
-                name:
-                  type: string
-                  minLength: 1
-                  maxLength: 100
-                credential: &id001
-                  type: object
-                  description: WebAuthn credential JSON; binary fields are unpadded base64url strings.
-                  additionalProperties: true
-              required:
-              - currentPassword
-              - name
-              - credential
+            schema: { $ref: "#/components/schemas/AccountPasskeyRegistrationRequest" }
       responses:
         '201':
           description: Success
@@ -3973,14 +3951,18 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '422': { $ref: "#/components/responses/AccountCredentialProblem" }
+        '503': { $ref: "#/components/responses/AccountCredentialProblem" }
   /api/account/passkeys/{passkeyID}:
     delete:
       tags:
       - auth
-      summary: Delete owned passkey; retain a password or another passkey
-      security:
-      - cookieAuth: []
-        csrfToken: []
+      operationId: removeAccountPasskey
+      x-implementation-status: pending-handler-registration
+      summary: Remove an owned key after proving another usable method
+      description: >
+        Requires removePasskey for the same owned key UUID and intent. A freshly verified different usable credential must remain. Legacy RP keys and disabled providers do not qualify as alternative proof sources. Only the registry key record is removed; device credentials are managed on the device.
+      security: [{ cookieAuth: [], csrfToken: [], accountActionProof: [], accountActionBinding: [] }]
       parameters:
       - name: passkeyID
         in: path
@@ -3988,6 +3970,11 @@ paths:
         schema:
           type: string
           format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountActionConfirmation" }
       responses:
         '204':
           description: Success
@@ -4027,6 +4014,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '422': { $ref: "#/components/responses/AccountCredentialProblem" }
+        '503': { $ref: "#/components/responses/AccountCredentialProblem" }
   /api/auth/passkey/options:
     post:
       tags:
@@ -4115,7 +4104,7 @@ paths:
             schema:
               type: object
               properties:
-                credential: *id001
+                credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
               required:
               - credential
       responses:
@@ -4225,7 +4214,7 @@ paths:
               required: [intentID, credential]
               properties:
                 intentID: { type: string, format: uuid }
-                credential: *id001
+                credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
       responses:
         "200":
           description: HttpOnly action proof cookie issued; no proof token in JSON, no login session cookie.
@@ -5283,6 +5272,28 @@ components:
           properties:
             code: { type: "null" }
             recoveryCode: { type: string, minLength: 1 }
+    AccountPasswordChangeRequest:
+      type: object
+      required: [intentID, new]
+      properties:
+        intentID: { type: string, format: uuid }
+        new: { type: string, minLength: 12, maxLength: 256, description: Existing password policy and blocklist apply. }
+    AccountPasskeyRegistrationIntent:
+      allOf:
+        - { $ref: "#/components/schemas/AccountActionIntent" }
+        - properties:
+            kind: { const: registerPasskey }
+    AccountPasskeyRegistrationRequest:
+      type: object
+      required: [intentID, name, credential]
+      properties:
+        intentID: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 100, description: Trimmed nonempty name without control characters. }
+        credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
+    WebAuthnCredentialJSON:
+      type: object
+      description: WebAuthn credential JSON; binary fields are unpadded base64url strings.
+      additionalProperties: true
     AccountActionConfirmation:
       type: object
       required: [intentID]

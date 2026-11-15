@@ -4,6 +4,7 @@ import Foundation
 public enum AccountChallengePurpose: String, Codable, CaseIterable, Sendable {
     case proof = "account_proof"
     case passkey = "account_passkey"
+    case passkeyRegistration = "account_passkey_registration"
     case socialReauthentication = "account_social_reauthentication"
     case socialLink = "account_social_link"
 }

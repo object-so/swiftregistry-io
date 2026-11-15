@@ -17,8 +17,10 @@ final class AccountPasskeyProofDBTests: XCTestCase {
             app.dashboardOrigins = try DashboardOrigins(primary: origin)
             app.migrations.add(CreateBootstrap()); app.migrations.add(RegistryPersistence.migrations()); try await app.autoMigrate()
             let tokens = try TokenHasher(pepper: "passkey-proof-fixture"), session = tokens.generate()
-            app.tokenHasher = tokens; configureSessionStore(app); RegistryRouting.installProblemRenderer(app)
+            app.tokenHasher = tokens; app.passwordHasher = BcryptPasswordHasher(cost: 4)
+            configureSessionStore(app); RegistryRouting.installProblemRenderer(app)
             try app.register(collection: AccountPasskeyProofController())
+            app.grouped(AccountSecurityBoundary(), SessionGuard()).post("api", "account", "password", use: AccountCredentialController().setPassword)
             let user = User(email: "passkey-proof@example.com", name: "Passwordless")
             try await user.create(on: app.db)
             try await Session(userID: user.requireID(), tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
@@ -70,6 +72,7 @@ final class AccountPasskeyProofDBTests: XCTestCase {
             let (options, binding) = try await self.start(app, tokens: tokens, session: session, intent: intent)
             XCTAssertEqual(options.allowCredentials.map(\.id), [saved.credentialID]); XCTAssertEqual(options.userVerification, "required")
             let credential = try PasskeyRealmFixture.assertion(key: key, credentialID: id, challenge: options.challenge, origin: self.origin, counter: 1).credential
+            var proof: String?
             for replay in [false, true] {
                 try await app.test(.POST, "api/account/reauth/passkey", beforeRequest: { req in
                     self.requestHeaders(&req, tokens: tokens, session: session, browser: binding)
@@ -80,6 +83,7 @@ final class AccountPasskeyProofDBTests: XCTestCase {
                         let ready = try res.content.decode(AccountCredentialController.Ready.self)
                         XCTAssertEqual(ready.intentID, intent.id)
                         XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix("swr_account_proof=") })
+                        proof = res.headers[.setCookie].first { $0.hasPrefix("swr_account_proof=") }?.split(separator: ";").first.map { String($0.dropFirst("swr_account_proof=".count)) }
                         XCTAssertFalse(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
                     }
                 })
@@ -88,6 +92,18 @@ final class AccountPasskeyProofDBTests: XCTestCase {
             XCTAssertEqual(row?.signCount, 1)
             let count = try await Session.query(on: app.db).filter(\.$user.$id == user.requireID()).count()
             XCTAssertEqual(count, 1)
+            let verifiedProof = try XCTUnwrap(proof)
+            try await app.test(.POST, "api/account/password", beforeRequest: { req in
+                self.requestHeaders(&req, tokens: tokens, session: session, browser: binding)
+                req.headers.cookie?["swr_account_proof"] = .init(string: verifiedProof)
+                try req.content.encode(AccountCredentialController.PasswordChange(intentID: intent.id, new: "passkey-backed-password-fixture"))
+            }, afterResponse: { res async in
+                XCTAssertEqual(res.status, .noContent)
+                XCTAssertTrue(res.headers[.setCookie].contains { $0.hasPrefix(SessionCookie.name + "=") })
+            })
+            let updated = try await User.find(user.requireID(), on: app.db)
+            let matches = try await BcryptPasswordHasher(cost: 4).verify("passkey-backed-password-fixture", against: XCTUnwrap(updated?.passwordHash))
+            XCTAssertTrue(matches)
         }
     }
 

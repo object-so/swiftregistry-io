@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { accountRequest } from "@/lib/api/account";
 import { accountProofReady, finishAccountSocialMFA, proveAccountWithPassword, startAccountConnection,
-  startAccountSocialVerification, type AccountIntent } from "./account-proofs";
+  startAccountSocialVerification, changeAccountPassword, removeAccountPasskey, type AccountIntent } from "./account-proofs";
 import type { SocialProvider } from "./social-login";
 
 vi.mock("@/lib/api/account", () => ({ accountRequest: vi.fn() }));
@@ -75,5 +75,18 @@ describe("account action verification requests", () => {
     request.mockImplementationOnce(async () => { pending.abort(); return authorization("google"); });
     await expect(startAccountConnection("ko", intent, origin, pending.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(request).toHaveBeenCalledWith("ko", "/api/account/connections/google/start", "POST", intent, pending.signal);
+  });
+
+  it("changes a password or removes a key with the exact proof intent, without a password fallback", async () => {
+    request.mockResolvedValue(undefined);
+    await changeAccountPassword("ko",{intentID:intent.id,new:"new-password-fixture"});
+    expect(request).toHaveBeenNthCalledWith(1,"ko","/api/account/password","POST",{intentID:intent.id,new:"new-password-fixture"},undefined);
+    const removal = {...intent,kind:"removePasskey" as const,target:"00000000-0000-4000-8000-000000000002"};
+    await removeAccountPasskey("ja",removal);
+    expect(request).toHaveBeenNthCalledWith(2,"ja",`/api/account/passkeys/${removal.target}`,"DELETE",{intentID:intent.id},undefined);
+    for (const invalid of [intent,{...removal,target:"../other"}]) {
+      await expect(removeAccountPasskey("ko",invalid as unknown as AccountIntent)).rejects.toThrow("Invalid passkey removal intent");
+    }
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });

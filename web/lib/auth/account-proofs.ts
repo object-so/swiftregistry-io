@@ -42,3 +42,15 @@ export async function startAccountConnection(locale: string, intent: AccountInte
   signal?.throwIfAborted();
   return socialAuthorizationURL(provider, response, origin, "account");
 }
+
+export async function changeAccountPassword(locale: string, request: components["schemas"]["AccountPasswordChangeRequest"], signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  await accountRequest(locale, "/api/account/password", "POST", request, signal);
+}
+
+export async function removeAccountPasskey(locale: string, intent: AccountIntent, signal?: AbortSignal) {
+  if (intent.kind !== "removePasskey" || typeof intent.target !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(intent.target)) throw new Error("Invalid passkey removal intent");
+  signal?.throwIfAborted();
+  await accountRequest(locale, `/api/account/passkeys/${intent.target}`, "DELETE", { intentID: intent.id }, signal);
+}

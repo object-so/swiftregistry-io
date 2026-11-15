@@ -30,23 +30,35 @@ struct AccountPasskeyProofController: RouteCollection {
         let relyingPartyID: String
         let challenge: String
         let expiresAt: Int64
+        var proofHash: String? = nil
 
-        func seal(tokens: TokenHasher, id: UUID, userID: UUID) throws -> Data {
+        func seal(tokens: TokenHasher, id: UUID, userID: UUID, purpose: AccountChallengePurpose = .passkey) throws -> Data {
+            guard [.passkey, .passkeyRegistration].contains(purpose),
+                  (proofHash != nil) == (purpose == .passkeyRegistration) else { throw AccountActionProofStore.Failure.invalidProof }
+            if let proofHash {
+                guard Checksum.isSHA256Hex(proofHash), try intent.action() == .registerPasskey else { throw AccountActionProofStore.Failure.invalidProof }
+            }
             let data = try JSONEncoder().encode(self)
             guard data.count <= 4068 else { throw AccountActionProofStore.Failure.invalidProof }
-            return try tokens.sealAccountChallenge(data, challengeID: id, userID: userID, purpose: .passkey)
+            return try tokens.sealAccountChallenge(data, challengeID: id, userID: userID, purpose: purpose)
         }
         static func open(_ row: AuthenticationChallenge, tokens: TokenHasher, userID: UUID,
-                         intentID: UUID, binding: AccountActionBinding, relyingPartyID: String, challenge: String, now: Date) throws -> Self {
-            guard let encrypted = row.context, encrypted.count <= 4096 else { throw AccountActionProofStore.Failure.invalidProof }
-            let data = try tokens.openAccountChallenge(encrypted, challengeID: row.requireID(), userID: userID, purpose: .passkey)
+                         intentID: UUID, binding: AccountActionBinding, relyingPartyID: String, challenge: String, now: Date,
+                         purpose: AccountChallengePurpose = .passkey) throws -> Self {
+            guard [.passkey, .passkeyRegistration].contains(purpose),
+                  let encrypted = row.context, encrypted.count <= 4096 else { throw AccountActionProofStore.Failure.invalidProof }
+            let data = try tokens.openAccountChallenge(encrypted, challengeID: row.requireID(), userID: userID, purpose: purpose)
             let value = try JSONDecoder().decode(Self.self, from: data)
-            guard value.version == 1, value.intent.id == intentID, try value.intent.action() == binding.action,
+            guard row.purpose == purpose.rawValue, row.$user.id == userID, (value.proofHash != nil) == (purpose == .passkeyRegistration),
+                  value.version == 1, value.intent.id == intentID, try value.intent.action() == binding.action,
                   value.origin == binding.origin, value.relyingPartyID == relyingPartyID, value.challenge == challenge,
                   TokenHasher.constantTimeEquals(value.sessionHash, binding.sessionHash),
                   TokenHasher.constantTimeEquals(value.bindingHash, binding.bindingHash),
                   row.expiresAt.timeIntervalSince1970 == Double(value.expiresAt), row.expiresAt > now
             else { throw AccountActionProofStore.Failure.invalidProof }
+            if let hash = value.proofHash {
+                guard Checksum.isSHA256Hex(hash), try value.intent.action() == .registerPasskey else { throw AccountActionProofStore.Failure.invalidProof }
+            }
             return value
         }
     }
