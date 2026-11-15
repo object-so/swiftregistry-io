@@ -66,6 +66,7 @@ public enum RegistryPersistence {
             AddBillingRequestIdentity(),
             CreateBillingUsageInvoices(),
             CreateSocialLogin(),
+            AddAuthenticationChallengeContext(),
         ]
     }
 }

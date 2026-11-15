@@ -41,6 +41,45 @@ final class AccountTeamSecurityDBTests: XCTestCase {
         try await user.create(on: app.db)
         return user
     }
+    func testChallengeContextMigrationPreservesLegacyRowsAndRevertsWithoutDeletingChallenges() async throws {
+        try await withDB { app in
+            let account = try await self.user(app, "challenge-context@example.com")
+            let userID = try account.requireID()
+            try await app.db.transaction { tx in
+                let migration = AddAuthenticationChallengeContext()
+                try await migration.revert(on: tx)
+                let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                let id = UUID(), expiry = Date().addingTimeInterval(300)
+                try await sql.raw("""
+                    INSERT INTO authentication_challenges
+                      (id, user_id, token_hash, binding_hash, purpose, expires_at, attempts)
+                    VALUES (\(bind: id), \(bind: userID), \(bind: String(repeating: "a", count: 64)),
+                      \(bind: String(repeating: "b", count: 64)), 'totp', \(bind: expiry), 0)
+                    """).run()
+                try await migration.prepare(on: tx)
+                let legacyRow = try await AuthenticationChallenge.find(id, on: tx)
+                let legacy = try XCTUnwrap(legacyRow)
+                XCTAssertNil(legacy.context)
+                XCTAssertEqual(legacy.purpose, "totp")
+                let opaque = Data([0, 255, 1, 128])
+                legacy.context = opaque
+                try await legacy.save(on: tx)
+                let savedRow = try await AuthenticationChallenge.find(id, on: tx)
+                let saved = try XCTUnwrap(savedRow)
+                XCTAssertEqual(saved.context, opaque)
+                try await migration.revert(on: tx)
+                let count = try await sql.raw("SELECT COUNT(*) AS count FROM authentication_challenges WHERE id = \(bind: id)")
+                    .first(decoding: ChallengeCount.self)
+                XCTAssertEqual(count?.count, 1)
+                try await migration.prepare(on: tx)
+                let restoredRow = try await AuthenticationChallenge.find(id, on: tx)
+                let restored = try XCTUnwrap(restoredRow)
+                XCTAssertNil(restored.context)
+                XCTAssertEqual(restored.tokenHash, String(repeating: "a", count: 64))
+            }
+        }
+    }
+    private struct ChallengeCount: Decodable { let count: Int }
     private func rejects(_ status: HTTPStatus, _ action: () async throws -> Void, file: StaticString = #filePath, line: UInt = #line) async {
         do { try await action(); XCTFail("Expected rejection", file: file, line: line) }
         catch { XCTAssertEqual((error as? any AbortError)?.status, status, file: file, line: line) }
