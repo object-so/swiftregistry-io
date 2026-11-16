@@ -710,3 +710,17 @@ SAML 계정 재인증 테스트 하나의 시작 응답 401과 authorizationURL 
 로그를 보존했으며, 볼륨 복구 뒤 브랜치·HEAD·수정 3개 파일과 사용자 변경의 해시를 확인했다.
 3개 job의 로그·결과를 회수해 해시를 검증하고 로컬/원격 임시 root까지 회수했다.
 현재 source 수정의 빌드·실행·전체 CI 통과와 운영 배포는 아직 완료되지 않았다.
+
+
+후속 CI 43903066523에서 기존 SAML 재인증 시나리오는 통과했다. 전체 XCTest는 1,183개
+실행·skip 6개·실패 1개였고 Swift Testing 581개는 통과했다. 남은 실패는 새로 추가한
+SAMLConfigurationTests의 unknown Host 기대값이었다.
+
+이 테스트는 URL 선택과 요청 인가 경계를 혼동했다. 기존 DashboardOrigins.select는
+legacy가 없는 단일 Origin 구성에서 요청 Host로 주소를 만들지 않고 설정된 primary를
+반환한다. 기존 testConfiguredPrimaryDoesNotDeriveAnOriginFromRequestHeaders도
+attacker.invalid와 Host 없음에서 primary를 반환하는 계약을 검증한다.
+새 회귀 테스트는 다른 Host가 registry entityID와 콘솔 ACS를 바꾸지 못함을 확인하고,
+legacy 구성을 명시한 경우 unknown Host가 거부되는지 별도로 확인하도록 수정했다.
+HTTP 표면의 Host/Origin 인가 코드는 변경하지 않았다. 원래 실패한 SAML 시나리오와
+HTTPS/경로/쿼리 거부 조건도 유지한다. 새 SHA의 전체 CI 수용은 아직 남아 있다.

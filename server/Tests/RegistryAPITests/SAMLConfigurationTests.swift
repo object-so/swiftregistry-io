@@ -22,6 +22,12 @@ final class SAMLConfigurationTests: XCTestCase {
             }
             app.registryBaseURL = "https://registry.fixture.invalid"
             request.headers.replaceOrAdd(name: .host, value: "other.fixture.invalid")
+            let fixed = try SSOController().samlURLs(request)
+            XCTAssertEqual(fixed.entityID, "https://registry.fixture.invalid")
+            XCTAssertEqual(fixed.acs, "https://console.fixture.invalid/api/sso/saml/acs")
+
+            app.dashboardOrigins = try DashboardOrigins(primary: URL(string: "https://console.fixture.invalid")!,
+                legacy: URL(string: "https://app.fixture.invalid")!, legacyUntil: Date().addingTimeInterval(300))
             XCTAssertThrowsError(try SSOController().samlURLs(request))
             try await app.asyncShutdown()
         } catch {
