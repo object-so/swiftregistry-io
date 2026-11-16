@@ -183,7 +183,7 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
   }
   const disabled = !booted || busy || !!flow;
   const proofLabels = { ...t, currentPassword: c.currentPassword, code: c.code, cancel: c.cancel };
-  return <section data-account-methods className="rounded-2xl border border-line bg-surface p-5">
+  return <section data-account-methods className="rounded-2xl border border-line bg-surface p-6 sm:p-7">
     <h2 className="font-semibold text-ink">{t.methodsTitle}</h2><p className="mt-2 text-sm text-ink-2">{t.methodsHelp}</p>
     {status.ssoEnforced && <p className="mt-3 text-sm text-ink-2">{t.ssoPolicy}</p>}
     {status.emergencyMethodsRequired && <p className="mt-3 text-sm text-ink-2">{t.ownerPolicy}</p>}
@@ -204,7 +204,7 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
       {(["github", "google"] as const).map(provider => {
         const connection = status.connections.find(item => item.provider === provider), enabled = status.availableProviders.includes(provider);
         return <section key={provider} className="flex items-center justify-between gap-4 p-4 sm:p-5"><div className="min-w-0"><div className="flex flex-wrap items-center gap-3"><h3 className="font-medium text-ink">{provider === "github" ? "GitHub" : "Google"}</h3><span className="rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-2">{connection ? t.connected : c.disabled}</span></div>
-          {!enabled && <p className="mt-2 text-sm text-ink-2">{t.notAvailable}</p>}</div>
+          {!enabled && <p className="mt-2 break-keep text-sm text-ink-2">{t.notAvailable}</p>}</div>
           <Button variant="secondary" className="shrink-0 whitespace-nowrap" disabled={disabled || (!connection && !enabled) || sources({ kind: connection ? "unlink" : "link", target: connection?.id ?? provider }).length === 0} onClick={event => begin(connection ? "unlink" : "link", connection?.id ?? provider, event.currentTarget)}>{connection ? t.disconnect : t.connect}</Button></section>;
       })}
       {status.ssoConnections.length > 0 && <section className="p-4 sm:p-5"><h3 className="font-medium text-ink">{t.organizationSSO}</h3><ul className="mt-2 space-y-2 text-sm text-ink-2">{status.ssoConnections.map(connection => <li key={connection.id} className="break-words">{connection.organizationName ?? t.organizationSSO} · {connection.reauthenticationAllowed ? t.connected : t.notAvailable}</li>)}</ul></section>}

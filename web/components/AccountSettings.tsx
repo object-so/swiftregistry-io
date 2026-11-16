@@ -9,7 +9,7 @@ import type { Dictionary } from "@/lib/i18n";
 import { AccountMethods } from "./AccountMethods";
 import { Button } from "./Button";
 
-const inputClass = "mt-2 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink";
+const inputClass = "mt-2 min-h-11 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink";
 const panelClass = "rounded-2xl border border-line bg-surface p-5";
 type Labels = Record<string, string>;
 
@@ -58,7 +58,7 @@ function Settings({ locale, user, initial, labels: t, methodLabels: m }: Account
   if (!status || typeof status.userID !== "string" || status.userID.toLowerCase() !== user.id.toLowerCase()) {
     return <section className={panelClass + " mt-6"}><p role="alert" className="text-sm text-error">{m.accountUnavailable}</p><Button className="mt-4" onClick={() => void refreshStatus().catch(() => {})}>{m.refresh}</Button></section>;
   }
-  return <div className="mt-6 max-w-3xl space-y-4" onChange={event => {
+  return <div data-account-settings className="mt-6 max-w-[760px] space-y-6 [&_button]:min-h-11" onChange={event => {
     const form = (event.target as HTMLElement).closest("form");
     if (!form || form.closest('dialog, [role="dialog"], [data-account-methods]')) return;
     const changed = [...form.elements].some(element => element instanceof HTMLInputElement && !element.readOnly && element.value !== element.defaultValue);
@@ -67,27 +67,34 @@ function Settings({ locale, user, initial, labels: t, methodLabels: m }: Account
     {message && <p role={failed ? "alert" : "status"} className="text-sm text-ink-2">{message}</p>}
     {signedOut && <p role="status" className={panelClass}>{t.relogin} <a href={`/${locale}/login`} className="text-accent-ink underline">{t.login}</a></p>}
     {!signedOut && <>
-      <form className={panelClass} onSubmit={event => submit(event, async data => { await accountRequest(locale, "/api/account", "PATCH", { name: data.get("name") }); setMessage(t.saved); router.refresh(); })}>
+      <form className={panelClass + " sm:p-6"} onSubmit={event => submit(event, async data => { await accountRequest(locale, "/api/account", "PATCH", { name: data.get("name") }); setMessage(t.saved); router.refresh(); })}>
         <h2 className="font-semibold text-ink">{t.profile}</h2>
-        <p className="mt-1 break-all font-mono text-xs text-ink-3">{user.email}</p>
-        <label className="mt-4 block text-xs text-ink-2">{t.name}<input name="name" autoComplete="name" defaultValue={user.name} maxLength={100} required className={inputClass} /></label>
-        <Button type="submit" disabled={busy} className="mt-4">{t.save}</Button>
+        <div className="mt-4 flex items-center gap-4">
+          <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-full border border-line bg-canvas text-xl font-semibold text-ink">{Array.from(user.name).slice(0, 2).join("")}</span>
+          <div className="min-w-0"><p className="break-words text-base font-semibold text-ink">{user.name}</p><p className="mt-1 break-all font-mono text-xs text-ink-3">{user.email}</p></div>
+        </div>
+        <div className="mt-5 rounded-xl border border-line bg-canvas p-4 sm:p-5">
+          <label className="block text-sm text-ink-2">{t.name}<input name="name" autoComplete="name" defaultValue={user.name} maxLength={100} required className={inputClass} /></label>
+          <Button type="submit" disabled={busy} className="mt-4">{t.save}</Button>
+        </div>
       </form>
       <AccountMethods locale={locale} status={status} labels={m} common={t} onRefresh={refreshStatus} />
-      <section className={panelClass} aria-label={t.totp}>
-        <h2 className="font-semibold text-ink">{t.totp}</h2><p className="mt-2 text-sm text-ink-3">{status.totpEnabled ? t.enabled : t.disabled}</p>
-        {!status.totpEnabled && <label className="mt-4 block text-xs text-ink-2">{t.currentPassword}<input aria-label={`${t.totp}: ${t.currentPassword}`} type="password" autoComplete="current-password" value={totpPassword} onChange={event => setTOTPPassword(event.target.value)} required className={inputClass} /></label>}
+      <section className={panelClass + " sm:p-6"} aria-label={t.totp}>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold text-ink">{t.totp}</h2><span className="rounded-full border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink-2">{status.totpEnabled ? t.enabled : t.disabled}</span></div>
+        <div className="mt-5 rounded-xl border border-line bg-canvas p-4 sm:p-5">
+        {!status.totpEnabled && <label className="block text-sm text-ink-2">{t.currentPassword}<input aria-label={`${t.totp}: ${t.currentPassword}`} type="password" autoComplete="current-password" value={totpPassword} onChange={event => setTOTPPassword(event.target.value)} required className={inputClass} /></label>}
         {!status.totpEnabled && !uri && <Button disabled={busy} className="mt-4" onClick={() => run(async () => { const result = await accountRequest<{ otpauthURI: string }>(locale, "/api/account/totp/setup", "POST", { currentPassword: totpPassword }); setURI(result.otpauthURI); })}>{t.setup}</Button>}
         {uri && <div className="mt-4"><p className="text-sm text-ink-2">{t.setupHelp}</p><a href={uri} className="mt-3 block break-all font-mono text-xs text-accent-ink">{uri}</a>
           <form onSubmit={event => submit(event, async data => { const result = await accountRequest<{ recoveryCodes: string[] }>(locale, "/api/account/totp/confirm", "POST", { code: data.get("code"), currentPassword: totpPassword }); setTOTPPassword(""); setCodes(result.recoveryCodes); setURI(""); setStatus(previous => previous ? { ...previous, totpEnabled: true } : previous); setSignedOut(true); })} className="mt-4">
             <label className="text-xs text-ink-2">{t.code}<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required className={inputClass} /></label><Button type="submit" disabled={busy} className="mt-4">{t.confirm}</Button>
           </form>
         </div>}
-        {status.totpEnabled && <form onSubmit={event => submit(event, async data => { await accountRequest(locale, "/api/account/totp", "DELETE", { password: data.get("password"), code: data.get("code") }); await refreshStatus(); setMessage(t.saved); })} className="mt-4 space-y-3">
+        {status.totpEnabled && <form onSubmit={event => submit(event, async data => { await accountRequest(locale, "/api/account/totp", "DELETE", { password: data.get("password"), code: data.get("code") }); await refreshStatus(); setMessage(t.saved); })} className="space-y-4">
           <label className="block text-xs text-ink-2">{t.currentPassword}<input name="password" type="password" autoComplete="current-password" required disabled={busy || status.emergencyMethodsRequired} className={inputClass} /></label>
           <label className="block text-xs text-ink-2">{t.code}<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required disabled={busy || status.emergencyMethodsRequired} className={inputClass} /></label>
           <Button type="submit" disabled={busy || status.emergencyMethodsRequired}>{t.disable}</Button>
         </form>}
+        </div>
       </section>
       <section className="rounded-2xl border border-error/25 bg-surface p-5">
         <h2 className="font-semibold text-error">{t.deleteAccount}</h2><p className="mt-2 text-xs text-ink-3">{t.deleteHelp}</p>
