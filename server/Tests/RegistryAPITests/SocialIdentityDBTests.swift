@@ -91,6 +91,13 @@ final class SocialIdentityDBTests: XCTestCase {
             try await SocialIdentity(provider: .github, subject: "123", userID: first.requireID()).create(on: app.db)
             try await SocialIdentity(provider: .google, subject: "456", userID: second.requireID()).create(on: app.db)
             let tokens = try TokenHasher(pepper: "social-recovery-fixture"), reset = tokens.generate()
+            for user in [first, second] {
+                let proof = AuthenticationChallenge()
+                proof.$user.id = try user.requireID(); proof.tokenHash = tokens.generate().hash; proof.bindingHash = tokens.generate().hash
+                proof.purpose = AccountChallengePurpose.socialLink.rawValue; proof.attempts = 1
+                proof.expiresAt = Date().addingTimeInterval(300); proof.context = Data([1, 2, 3])
+                try await proof.create(on: app.db)
+            }
             let store = FluentAccountActionStore(database: app.db)
             try await store.issue(userID: first.requireID(), purpose: .passwordReset, tokenHash: reset.hash, targetEmail: first.email)
             let recovered = try await store.resetPassword(tokenHash: reset.hash, password: "recovered-social-password", passwordHasher: BcryptPasswordHasher(cost: 4))
@@ -100,6 +107,9 @@ final class SocialIdentityDBTests: XCTestCase {
             XCTAssertNotNil(saved?.passwordHash)
             XCTAssertEqual(rows.count, 1)
             XCTAssertEqual(rows.first?.$user.id, try second.requireID())
+            let challenges = try await AuthenticationChallenge.query(on: app.db).all()
+            XCTAssertEqual(challenges.count, 1)
+            XCTAssertEqual(challenges.first?.$user.id, try second.requireID())
         }
     }
 }

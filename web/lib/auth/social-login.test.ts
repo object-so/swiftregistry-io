@@ -54,4 +54,21 @@ describe("social login response boundaries", () => {
     const google = authorization("google"); google.searchParams.delete("nonce");
     expect(() => socialAuthorizationURL("google", { authorizationURL: google.toString() }, origin)).toThrow();
   });
+
+  it.each(["github", "google"] as const)("keeps %s account authorization distinct from login", provider => {
+    const url = authorization(provider);
+    url.searchParams.set("nonce", "n".repeat(43)); url.searchParams.set("prompt", "select_account");
+    const value = { authorizationURL: url.toString() };
+    expect(socialAuthorizationURL(provider, value, origin, "account")).toBe(url.toString());
+    expect(() => socialAuthorizationURL(provider, value, origin)).toThrow();
+    for (const mutate of [
+      (candidate: URL) => candidate.searchParams.delete("nonce"),
+      (candidate: URL) => candidate.searchParams.set("prompt", "none"),
+      (candidate: URL) => candidate.searchParams.append("prompt", "select_account"),
+      (candidate: URL) => candidate.searchParams.set("redirect_uri", `${origin}/api/account/callback`),
+    ]) {
+      const invalid = new URL(url); mutate(invalid);
+      expect(() => socialAuthorizationURL(provider, { authorizationURL: invalid.toString() }, origin, "account")).toThrow();
+    }
+  });
 });

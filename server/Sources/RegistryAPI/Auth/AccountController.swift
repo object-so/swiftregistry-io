@@ -19,7 +19,6 @@ struct AccountController: RouteCollection {
         let account = routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account")
         account.get(use: status)
         account.patch(use: profile)
-        account.post("password", use: password)
         account.delete(use: delete)
         account.post("totp", "setup", use: setup)
         account.post("totp", "confirm", use: confirm)
@@ -34,17 +33,74 @@ struct AccountController: RouteCollection {
     struct PendingCode: Content { let code: String?; let recoveryCode: String? }
     struct Setup: Content { let otpauthURI: String }
     struct Confirmed: Content { let recoveryCodes: [String] }
-    struct Passkey: Content { let id: UUID; let name: String; let createdAt: Date; let lastUsedAt: Date? }
-    struct Status: Content { let totpEnabled: Bool; let hasPassword: Bool; let passkeys: [Passkey] }
+    struct Passkey: Content { let id: UUID; let name: String; let createdAt: Date; let lastUsedAt: Date?; let reauthenticationAllowed: Bool }
+    struct Connection: Content { let id: UUID; let provider: SocialLoginProvider; let reauthenticationAllowed: Bool }
+    struct SSOConnection: Content { let id: UUID; let organizationName: String?; let reauthenticationAllowed: Bool }
+    struct Status: Content {
+        let userID: UUID
+        let totpEnabled: Bool
+        let hasPassword: Bool
+        let passkeys: [Passkey]
+        let passwordReauthenticationAllowed: Bool
+        let ssoEnforced: Bool
+        let emergencyMethodsRequired: Bool
+        let availableProviders: [SocialLoginProvider]
+        let connections: [Connection]
+        let ssoConnections: [SSOConnection]
+    }
 
     func status(_ req: Request) async throws -> Response {
         let userID = try OrgController.actor(req).userID
         guard let user = try await User.find(userID, on: req.db) else { throw Abort(.unauthorized) }
         let totp = try await UserTOTP.query(on: req.db).filter(\.$user.$id == userID).first()
         let keys = try await UserPasskey.query(on: req.db).filter(\.$user.$id == userID).sort(\.$createdAt).all()
+        let proofStore = try AccountCredentialController.store(req), now = req.application.socialLoginClock()
+        let passwordAllowed: Bool
+        if let hash = user.passwordHash {
+            passwordAllowed = try await proofStore.sourceIsUsable(.password(revision: AccountActionProofStore.passwordRevision(hash, tokens: proofStore.tokens)), user: user, on: req.db, now: now)
+        } else { passwordAllowed = false }
+        var passkeys: [Passkey] = []
+        for key in keys {
+            let id = try key.requireID(), source = AccountCredentialSource.passkey(id: id, relyingPartyID: key.relyingPartyID,
+                revision: AccountActionProofStore.passkeyRevision(key, tokens: proofStore.tokens))
+            passkeys.append(Passkey(id: id, name: key.name, createdAt: key.createdAt, lastUsedAt: key.lastUsedAt,
+                reauthenticationAllowed: try await proofStore.sourceIsUsable(source, user: user, on: req.db, now: now)))
+        }
+        var connections: [Connection] = []
+        for identity in try await SocialIdentity.query(on: req.db).filter(\.$user.$id == userID).sort(\.$createdAt).all() {
+            let id = try identity.requireID(); var allowed = false
+            if let client = req.application.socialLoginClients[identity.provider] {
+                allowed = try await proofStore.sourceIsUsable(.social(id: id, provider: identity.provider,
+                    revision: AccountActionProofStore.socialRevision(identity, tokens: proofStore.tokens), configurationRevision: client.revision), user: user, on: req.db, now: now)
+            }
+            connections.append(Connection(id: id, provider: identity.provider, reauthenticationAllowed: allowed))
+        }
+        let memberships = try await Membership.query(on: req.db).filter(\.$user.$id == userID).all().map { $0.$organization.id }
+        let enforced: Bool
+        if memberships.isEmpty { enforced = false }
+        else {
+            enforced = try await OrganizationSSO.query(on: req.db).filter(\.$organization.$id ~~ memberships)
+                .filter(\.$enabled == true).filter(\.$enforced == true).count() > 0
+        }
+        let emergencyMethodsRequired = try await SSOEmergencyPolicy.requiresEmergencyMethods(userID, on: req.db)
+        var ssoConnections: [SSOConnection] = []
+        for identity in try await SSOIdentity.query(on: req.db).filter(\.$user.$id == userID).all() {
+            let id = try identity.requireID(), org = identity.$organization.id
+            let organization = try await Organization.query(on: req.db)
+                .join(Membership.self, on: \Organization.$id == \Membership.$organization.$id)
+                .filter(\.$id == org).filter(Membership.self, \.$user.$id == userID).first()
+            var allowed = false
+            if let config = try await OrganizationSSO.query(on: req.db).filter(\.$organization.$id == org).first() {
+                allowed = try await proofStore.sourceIsUsable(.sso(id: id, organizationID: org,
+                    revision: AccountActionProofStore.ssoRevision(identity, tokens: proofStore.tokens), configurationRevision: config.revision), user: user, on: req.db, now: now)
+            }
+            ssoConnections.append(SSOConnection(id: id, organizationName: organization?.name, reauthenticationAllowed: allowed))
+        }
         let response = Response(status: .ok)
-        try response.content.encode(Status(totpEnabled: totp?.confirmedAt != nil, hasPassword: user.passwordHash != nil,
-            passkeys: try keys.map { try Passkey(id: $0.requireID(), name: $0.name, createdAt: $0.createdAt, lastUsedAt: $0.lastUsedAt) }))
+        try response.content.encode(Status(userID: userID, totpEnabled: totp?.confirmedAt != nil, hasPassword: user.passwordHash != nil,
+            passkeys: passkeys, passwordReauthenticationAllowed: passwordAllowed, ssoEnforced: enforced,
+            emergencyMethodsRequired: emergencyMethodsRequired,
+            availableProviders: req.application.socialLoginClients.keys.sorted { $0.rawValue < $1.rawValue }, connections: connections, ssoConnections: ssoConnections))
         response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         return response
     }

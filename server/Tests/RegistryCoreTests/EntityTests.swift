@@ -465,10 +465,13 @@ struct EntityTests {
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
         let current = RegistryPersistence.migrations().map { "\(type(of: $0))" }
-        #expect(current.count == 54)
-        #expect(current.last == "CreateSocialLogin")
+        #expect(current.count == 55)
+        #expect(current.last == "AddAuthenticationChallengeContext")
+        let accepted = Array(current.dropLast())
+        #expect(accepted.count == 54)
+        #expect(accepted.last == "CreateSocialLogin")
         // Preserve every assertion for the accepted prefix when appending a migration.
-        let names = Array(current.dropLast())
+        let names = Array(accepted.dropLast())
         #expect(names.count == 53)
         func index(_ name: String) -> Int { names.firstIndex(of: name) ?? Int.max }
         #expect(names.first == "CreateOrganization")

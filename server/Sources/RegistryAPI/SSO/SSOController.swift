@@ -75,6 +75,9 @@ struct SSOController: RouteCollection {
         // Same owner-row lock as organization management, preventing role-change TOCTOU.
         try await sql.raw("SELECT id FROM memberships WHERE organization_id = \(bind: org) AND role = 'owner' ORDER BY user_id FOR UPDATE").run()
     }
+    static func lockConfiguration(_ org: UUID, on db: any Database) async throws {
+        try await PublishJobs.sql(db).raw("SELECT id FROM organization_sso WHERE organization_id = \(bind: org) FOR UPDATE").run()
+    }
     func owner(_ req: Request, db: any Database) async throws -> UUID {
         let id = try OrgController.uuidParam(req, "id"), actor = try OrgController.actor(req)
         try await Self.lock(id, on: db)
@@ -104,12 +107,24 @@ struct SSOController: RouteCollection {
         }
         guard let tokens = req.application.tokenHasher else { throw RegistryAbort(.serviceUnavailable(instance: "/api/sso")) }
         return try await BillingController.database(req).transaction { db in
+            let requestedOrg = try OrgController.uuidParam(req, "id"), caller = try OrgController.actor(req).userID
+            guard try await Membership.query(on: db).filter(\.$organization.$id == requestedOrg).filter(\.$user.$id == caller).filter(\.$role == .owner).first() != nil
+            else { throw RegistryAbort(.forbidden(detail: "owner만 SSO를 설정할 수 있습니다.", instance: req.url.path)) }
+            try await Self.lockConfiguration(requestedOrg, on: db)
+            let snapshot: Set<UUID>?
+            if body.enabled && body.enforced {
+                do { snapshot = try await SSOEmergencyPolicy.lockAccounts(OrgController.uuidParam(req, "id"), caller: OrgController.actor(req).userID, on: db) }
+                catch OrgStoreError.notFound { throw RegistryAbort(.forbidden(detail: "owner만 SSO를 설정할 수 있습니다.", instance: req.url.path)) }
+            } else { snapshot = nil }
             let id = try await owner(req, db: db)
             guard saml || ((try? OIDCIdentity.httpsURL(body.issuer)) != nil && (try? OIDCIdentity.httpsURL(body.discoveryURL)) != nil && !body.clientID.isEmpty), body.clientID.count <= 256, (body.clientSecret?.utf8.count ?? 0) <= 8192,
                   !body.allowedDomains.isEmpty, body.allowedDomains.count <= 32,
                   body.allowedDomains.allSatisfy({ $0 == $0.lowercased() && !$0.contains("@") && EmailNormalization.isValid("sso@" + $0) }),
                   !body.enforced || body.enabled else { throw RegistryAbort(.unprocessableEntity(detail: "HTTPS URL, 클라이언트 ID와 허용 도메인을 확인하세요.", instance: req.url.path)) }
             let existing = try await OrganizationSSO.query(on: db).filter(\.$organization.$id == id).first()
+            if let snapshot, !(existing?.enabled == true && existing?.enforced == true) {
+                try await SSOEmergencyPolicy.requirePrepared(id, snapshot: snapshot, on: db, path: req.url.path)
+            }
             let row = existing ?? OrganizationSSO()
             // 신뢰 설정이 바뀌면 이전 IdP로 만든 연결을 지운다(새 IdP가 같은 sub를 재사용해 계정을 가져가지 못하게).
             if let existing, existing.protocolName != body.protocolName || existing.issuer != body.issuer || existing.clientID != (saml ? "" : body.clientID) || existing.discoveryURL != (saml ? body.ssoURL! : body.discoveryURL) || existing.idpCertificatePEM != body.idpCertificatePEM {
@@ -209,6 +224,7 @@ struct SSOController: RouteCollection {
         return response
     }
     func callback(_ req: Request) async throws -> Response {
+        if let response = try await AccountSSOProofController().oidcCallbackIfPresent(req) { return response }
         struct Query: Decodable { let state: String; let code: String }
         guard let q = try? req.query.decode(Query.self), q.state.count <= 256, !q.code.isEmpty, q.code.count <= 8192,
               let binding = req.cookies["swr_sso"]?.string, let tokens = req.application.tokenHasher else { throw Self.denied(req) }

@@ -11,6 +11,6 @@ export default async function AccountPage({ params }: { params: Promise<{ locale
   const response = await authenticatedGet("/api/account");
   if (!response?.ok) throw new Error("Account status unavailable");
   const status = await response.json() as AccountStatus;
-  const t = getDictionary(locale).account;
-  return <><h1 className="text-2xl font-extrabold tracking-tight text-ink">{t.title}</h1><p className="mt-2 text-sm text-ink-2">{t.sub}</p><AccountSettings locale={locale} user={me.user} initial={status} labels={t} /></>;
+  const dictionary = getDictionary(locale), t = dictionary.account;
+  return <><h1 className="text-2xl font-extrabold tracking-tight text-ink">{t.title}</h1><p className="mt-2 text-sm text-ink-2">{t.sub}</p><AccountSettings locale={locale} user={me.user} initial={status} labels={t} methodLabels={dictionary.accountMethods} /></>;
 }

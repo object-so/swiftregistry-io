@@ -41,6 +41,45 @@ final class AccountTeamSecurityDBTests: XCTestCase {
         try await user.create(on: app.db)
         return user
     }
+    func testChallengeContextMigrationPreservesLegacyRowsAndRevertsWithoutDeletingChallenges() async throws {
+        try await withDB { app in
+            let account = try await self.user(app, "challenge-context@example.com")
+            let userID = try account.requireID()
+            try await app.db.transaction { tx in
+                let migration = AddAuthenticationChallengeContext()
+                try await migration.revert(on: tx)
+                let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                let id = UUID(), expiry = Date().addingTimeInterval(300)
+                try await sql.raw("""
+                    INSERT INTO authentication_challenges
+                      (id, user_id, token_hash, binding_hash, purpose, expires_at, attempts)
+                    VALUES (\(bind: id), \(bind: userID), \(bind: String(repeating: "a", count: 64)),
+                      \(bind: String(repeating: "b", count: 64)), 'totp', \(bind: expiry), 0)
+                    """).run()
+                try await migration.prepare(on: tx)
+                let legacyRow = try await AuthenticationChallenge.find(id, on: tx)
+                let legacy = try XCTUnwrap(legacyRow)
+                XCTAssertNil(legacy.context)
+                XCTAssertEqual(legacy.purpose, "totp")
+                let opaque = Data([0, 255, 1, 128])
+                legacy.context = opaque
+                try await legacy.save(on: tx)
+                let savedRow = try await AuthenticationChallenge.find(id, on: tx)
+                let saved = try XCTUnwrap(savedRow)
+                XCTAssertEqual(saved.context, opaque)
+                try await migration.revert(on: tx)
+                let count = try await sql.raw("SELECT COUNT(*) AS count FROM authentication_challenges WHERE id = \(bind: id)")
+                    .first(decoding: ChallengeCount.self)
+                XCTAssertEqual(count?.count, 1)
+                try await migration.prepare(on: tx)
+                let restoredRow = try await AuthenticationChallenge.find(id, on: tx)
+                let restored = try XCTUnwrap(restoredRow)
+                XCTAssertNil(restored.context)
+                XCTAssertEqual(restored.tokenHash, String(repeating: "a", count: 64))
+            }
+        }
+    }
+    private struct ChallengeCount: Decodable { let count: Int }
     private func rejects(_ status: HTTPStatus, _ action: () async throws -> Void, file: StaticString = #filePath, line: UInt = #line) async {
         do { try await action(); XCTFail("Expected rejection", file: file, line: line) }
         catch { XCTAssertEqual((error as? any AbortError)?.status, status, file: file, line: line) }
@@ -241,13 +280,13 @@ final class AccountTeamSecurityDBTests: XCTestCase {
         }
     }
 
-    func testEnrollmentRequiresCurrentPassword() async throws {
+    func testTOTPEnrollmentRequiresCurrentPasswordAndPasskeysRequireProofIntent() async throws {
         try await withDB { app in
             let user = try await self.user(app, "reauth@example.com")
             let tokens = try XCTUnwrap(app.tokenHasher), session = tokens.generate()
             try await Session(userID: user.requireID(), tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
             struct PasswordBody: Content { let currentPassword: String?; let code: String }
-            for path in ["api/account/passkeys/options", "api/account/passkeys", "api/account/totp/setup", "api/account/totp/confirm"] {
+            for path in ["api/account/totp/setup", "api/account/totp/confirm"] {
                 for password in [nil, "wrong-password"] as [String?] {
                     try await app.test(.POST, path, beforeRequest: { req in
                         try req.content.encode(PasswordBody(currentPassword: password, code: "123456"))
@@ -256,6 +295,17 @@ final class AccountTeamSecurityDBTests: XCTestCase {
                     }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
                 }
             }
+            for path in ["api/account/passkeys/options", "api/account/passkeys"] {
+                for password in [nil, "wrong-password", "current-password-fixture"] as [String?] {
+                    try await app.test(.POST, path, beforeRequest: { req in
+                        try req.content.encode(PasswordBody(currentPassword: password, code: "123456"))
+                        req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
+                        req.addCSRF(hasher: tokens, production: false)
+                    }, afterResponse: { res async in XCTAssertEqual(res.status, .badRequest) })
+                }
+            }
+            let keys = try await UserPasskey.query(on: app.db).filter(\.$user.$id == user.requireID()).count()
+            XCTAssertEqual(keys, 0, "Even a valid password must not replace an action-bound proof intent")
             let store = AccountSecurityStore(database: app.db, tokens: tokens)
             _ = try await store.setup(userID: user.requireID(), currentPassword: "current-password-fixture", passwords: BcryptPasswordHasher(cost: 4))
             for password in [nil, "wrong-password"] as [String?] {

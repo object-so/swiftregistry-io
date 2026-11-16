@@ -10,6 +10,8 @@ public final class AuthenticationChallenge: Model, @unchecked Sendable {
     @Field(key: "binding_hash") public var bindingHash: String
     @Field(key: "purpose") public var purpose: String
     @OptionalField(key: "password_hash") public var passwordHash: String?
+    /// Encrypted action context; legacy login and registration challenges leave this nil.
+    @OptionalField(key: "context") public var context: Data?
     @Field(key: "expires_at") public var expiresAt: Date
     @Field(key: "attempts") public var attempts: Int
     public init() {}

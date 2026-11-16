@@ -1,20 +1,25 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { useOrganizationDraft } from "./OrganizationDraft";
 import { useRouter } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
 import { accountRequest, type AccountStatus } from "@/lib/api/account";
-import { registerPasskey } from "@/lib/auth/passkeys";
+import type { Dictionary } from "@/lib/i18n";
+import { AccountMethods } from "./AccountMethods";
 import { Button } from "./Button";
 
 const inputClass = "mt-2 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink";
 const panelClass = "rounded-2xl border border-line bg-surface p-5";
 type Labels = Record<string, string>;
 
-export function AccountSettings({ locale, user, initial, labels: t }: { locale: string; user: { name: string; email: string }; initial: AccountStatus; labels: Labels }) {
+type AccountProps = { locale: string; user: { id: string; name: string; email: string }; initial: AccountStatus; labels: Dictionary["account"]; methodLabels: Dictionary["accountMethods"] };
+export function AccountSettings(props: AccountProps) {
+  return <Settings key={`${props.user.id}:${props.locale}`} {...props} />;
+}
+function Settings({ locale, user, initial, labels: t, methodLabels: m }: AccountProps) {
   const router = useRouter();
-  const [status, setStatus] = useState(initial);
+  const [status, setStatus] = useState<AccountStatus | null>(initial);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [failed, setFailed] = useState(false);
   const [uri, setURI] = useState(""), [codes, setCodes] = useState<string[]>([]);
   const [totpPassword, setTOTPPassword] = useState("");
@@ -38,10 +43,24 @@ export function AccountSettings({ locale, user, initial, labels: t }: { locale: 
       }
     });
   }
-  async function refreshStatus() { setStatus(await accountRequest<AccountStatus>(locale, "/api/account")); }
+  const refreshStatus = useCallback(async () => {
+    function invalidate() {
+      setStatus(null); setURI(""); setCodes([]); setTOTPPassword(""); setDirtyForms(new Set()); setDeleting(false); router.refresh();
+    }
+    let current: AccountStatus;
+    try { current = await accountRequest<AccountStatus>(locale, "/api/account"); }
+    catch (failure) { if (failure instanceof ApiError && failure.status === 401) invalidate(); throw failure; }
+    if (typeof current?.userID !== "string" || current.userID.toLowerCase() !== user.id.toLowerCase()) {
+      invalidate(); throw new ApiError(401, undefined);
+    }
+    setStatus(current); setSignedOut(false); return current;
+  }, [locale, user.id, router]);
+  if (!status || typeof status.userID !== "string" || status.userID.toLowerCase() !== user.id.toLowerCase()) {
+    return <section className={panelClass + " mt-6"}><p role="alert" className="text-sm text-error">{m.accountUnavailable}</p><Button className="mt-4" onClick={() => void refreshStatus().catch(() => {})}>{m.refresh}</Button></section>;
+  }
   return <div className="mt-6 max-w-3xl space-y-4" onChange={event => {
     const form = (event.target as HTMLElement).closest("form");
-    if (!form || form.closest("dialog")) return;
+    if (!form || form.closest('dialog, [role="dialog"], [data-account-methods]')) return;
     const changed = [...form.elements].some(element => element instanceof HTMLInputElement && !element.readOnly && element.value !== element.defaultValue);
     setDirtyForms(previous => { const next = new Set(previous); if (changed) next.add(form); else next.delete(form); return next; });
   }}>
@@ -54,34 +73,21 @@ export function AccountSettings({ locale, user, initial, labels: t }: { locale: 
         <label className="mt-4 block text-xs text-ink-2">{t.name}<input name="name" autoComplete="name" defaultValue={user.name} maxLength={100} required className={inputClass} /></label>
         <Button type="submit" disabled={busy} className="mt-4">{t.save}</Button>
       </form>
-      <form className={panelClass} onSubmit={event => submit(event, async data => { await accountRequest(locale, "/api/account/password", "POST", { current: data.get("current"), new: data.get("new") }); setMessage(t.passwordSaved); })}>
-        <h2 className="font-semibold text-ink">{t.password}</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2"><label className="text-xs text-ink-2">{t.currentPassword}<input name="current" type="password" autoComplete="current-password" required className={inputClass} /></label><label className="text-xs text-ink-2">{t.newPassword}<input name="new" type="password" autoComplete="new-password" minLength={12} required className={inputClass} /></label></div>
-        <Button type="submit" disabled={busy} className="mt-4">{t.changePassword}</Button>
-      </form>
+      <AccountMethods locale={locale} status={status} labels={m} common={t} onRefresh={refreshStatus} />
       <section className={panelClass} aria-label={t.totp}>
         <h2 className="font-semibold text-ink">{t.totp}</h2><p className="mt-2 text-sm text-ink-3">{status.totpEnabled ? t.enabled : t.disabled}</p>
         {!status.totpEnabled && <label className="mt-4 block text-xs text-ink-2">{t.currentPassword}<input aria-label={`${t.totp}: ${t.currentPassword}`} type="password" autoComplete="current-password" value={totpPassword} onChange={event => setTOTPPassword(event.target.value)} required className={inputClass} /></label>}
         {!status.totpEnabled && !uri && <Button disabled={busy} className="mt-4" onClick={() => run(async () => { const result = await accountRequest<{ otpauthURI: string }>(locale, "/api/account/totp/setup", "POST", { currentPassword: totpPassword }); setURI(result.otpauthURI); })}>{t.setup}</Button>}
         {uri && <div className="mt-4"><p className="text-sm text-ink-2">{t.setupHelp}</p><a href={uri} className="mt-3 block break-all font-mono text-xs text-accent-ink">{uri}</a>
-          <form onSubmit={event => submit(event, async data => { const result = await accountRequest<{ recoveryCodes: string[] }>(locale, "/api/account/totp/confirm", "POST", { code: data.get("code"), currentPassword: totpPassword }); setTOTPPassword(""); setCodes(result.recoveryCodes); setURI(""); setStatus(previous => ({ ...previous, totpEnabled: true })); setSignedOut(true); })} className="mt-4">
+          <form onSubmit={event => submit(event, async data => { const result = await accountRequest<{ recoveryCodes: string[] }>(locale, "/api/account/totp/confirm", "POST", { code: data.get("code"), currentPassword: totpPassword }); setTOTPPassword(""); setCodes(result.recoveryCodes); setURI(""); setStatus(previous => previous ? { ...previous, totpEnabled: true } : previous); setSignedOut(true); })} className="mt-4">
             <label className="text-xs text-ink-2">{t.code}<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required className={inputClass} /></label><Button type="submit" disabled={busy} className="mt-4">{t.confirm}</Button>
           </form>
         </div>}
         {status.totpEnabled && <form onSubmit={event => submit(event, async data => { await accountRequest(locale, "/api/account/totp", "DELETE", { password: data.get("password"), code: data.get("code") }); await refreshStatus(); setMessage(t.saved); })} className="mt-4 space-y-3">
-          <label className="block text-xs text-ink-2">{t.currentPassword}<input name="password" type="password" autoComplete="current-password" required className={inputClass} /></label>
-          <label className="block text-xs text-ink-2">{t.code}<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required className={inputClass} /></label>
-          <Button type="submit" disabled={busy}>{t.disable}</Button>
+          <label className="block text-xs text-ink-2">{t.currentPassword}<input name="password" type="password" autoComplete="current-password" required disabled={busy || status.emergencyMethodsRequired} className={inputClass} /></label>
+          <label className="block text-xs text-ink-2">{t.code}<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required disabled={busy || status.emergencyMethodsRequired} className={inputClass} /></label>
+          <Button type="submit" disabled={busy || status.emergencyMethodsRequired}>{t.disable}</Button>
         </form>}
-      </section>
-      <section className={panelClass} aria-label={t.passkeys}>
-        <h2 className="font-semibold text-ink">{t.passkeys}</h2>
-        <ul className="mt-3 divide-y divide-line">{status.passkeys.map(key => <li className="flex items-center justify-between gap-3 py-3 text-sm" key={key.id}><span className="min-w-0 break-words text-ink-2">{key.name}</span><button disabled={busy} onClick={() => run(async () => { await accountRequest(locale, `/api/account/passkeys/${key.id}`, "DELETE"); await refreshStatus(); })} className="text-accent-ink">{t.remove}</button></li>)}</ul>
-        {status.passkeys.length === 0 && <p className="text-sm text-ink-3">{t.noPasskeys}</p>}
-        <form className="mt-4" onSubmit={event => submit(event, async data => { await registerPasskey(locale, String(data.get("name")), String(data.get("currentPassword"))); await refreshStatus(); setMessage(t.saved); })}>
-          <label className="block text-xs text-ink-2">{t.currentPassword}<input name="currentPassword" type="password" autoComplete="current-password" required className={inputClass} /></label>
-          <label className="text-xs text-ink-2">{t.passkeyName}<input name="name" required maxLength={100} className={inputClass} /></label><Button type="submit" disabled={busy} className="mt-4">{t.addPasskey}</Button>
-        </form>
       </section>
       <section className="rounded-2xl border border-error/25 bg-surface p-5">
         <h2 className="font-semibold text-error">{t.deleteAccount}</h2><p className="mt-2 text-xs text-ink-3">{t.deleteHelp}</p>

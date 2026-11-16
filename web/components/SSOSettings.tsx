@@ -30,12 +30,18 @@ export function SSOSettings({ locale, orgID, initial, labels: t, limited = false
         ...(secret ? { client_secret: secret } : {}),
       });
       setConfig(next); setSaved(true); setEditing(false); setDirty(false);
-    } catch (err) { setError(err instanceof ApiError && err.status === 403 ? t.upgrade : t.error); }
+    } catch (err) {
+      const body = err instanceof ApiError ? err.body : null;
+      const type = body && typeof body === "object" && "type" in body ? body.type : undefined;
+      setError(type === "https://swiftregistry.io/problems/sso-emergency-preparation-required" ? t.preparationRequired
+        : type === "https://swiftregistry.io/problems/organization-owners-changed" ? t.ownersChanged
+        : err instanceof ApiError && err.status === 403 ? t.upgrade : t.error);
+    }
     finally { setBusy(false); }
   }
   return <div className="mt-5 max-w-[820px]">
     {limited && <p role="status" className="mb-4 text-sm text-ink-2">{t.upgrade}</p>}
-    {error && <p role="alert" className="mb-4 text-sm text-error">{error}</p>}
+    {error && !editing && <p role="alert" className="mb-4 text-sm text-error">{error}</p>}
     {saved && <p role="status" className="mb-4 text-sm text-ink-2">{t.saved}</p>}
     <div className="grid gap-3.5 md:grid-cols-2">
       <section className="rounded-2xl border border-line bg-surface p-5"><div className="flex justify-between gap-3"><h2 className="text-sm font-bold text-ink">SAML 2.0</h2><span className="text-xs text-ink-3">{t.unsupported}</span></div><p className="mt-2 text-xs leading-relaxed text-ink-2">{t.samlHelp}</p></section>
@@ -47,10 +53,14 @@ export function SSOSettings({ locale, orgID, initial, labels: t, limited = false
       <label className="block text-xs text-ink-2">{t.client_secret}<input className={field} name="client_secret" type="password" autoComplete="new-password" maxLength={8192} /><span className="mt-1 block text-ink-3">{config.has_client_secret ? t.secretStored : t.secretHelp}</span></label>
       <label className="block text-xs text-ink-2">{t.domains}<input className={field} name="allowed_domains" defaultValue={config.allowed_domains.join(", ")} required /></label>
       <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" name="enabled" defaultChecked={config.enabled} />{t.enable}</label>
-      <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" name="enforced" defaultChecked={config.enforced} />{t.enforce}</label>
-      <p className="text-xs leading-relaxed text-ink-2">{t.recoveryHelp}</p>
+      <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" name="enforced" defaultChecked={config.enforced} aria-describedby={`${orgID}-sso-preparation`} />{t.enforce}</label>
+      {error && <p role="alert" className="rounded-lg border border-error/20 bg-error/5 p-4 text-sm leading-relaxed text-error">{error}</p>}
       <Button type="submit" disabled={busy}>{busy ? t.saving : t.save}</Button>
     </form>}
+    <div id={`${orgID}-sso-preparation`} role="note" className="mt-4 rounded-2xl border border-line bg-surface p-5 text-sm leading-relaxed text-ink-2">
+      <p>{t.emergencyPreparation}</p>
+      <a href={`/${locale}/account`} className="mt-2 inline-flex min-h-11 items-center text-accent-ink hover:underline">{t.account}</a>
+    </div>
     <section className="mt-4 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
       <div className="px-5 py-4"><h2 className="text-xs font-semibold text-ink">{t.domainVerification}</h2><p className="mt-1 break-words text-xs text-ink-3">{config.verified_domain ?? t.unverified}</p><p className="mt-1 text-xs text-ink-3">{t.domainHelp}</p></div>
       <div className="flex items-center justify-between gap-4 px-5 py-4"><div><h2 className="text-xs font-semibold text-ink">{t.enforce}</h2><p className="mt-1 text-xs text-ink-3">{t.enforceHelp}</p></div><span className="shrink-0 text-xs text-ink-2">{config.enforced ? t.active : t.inactive}</span></div>

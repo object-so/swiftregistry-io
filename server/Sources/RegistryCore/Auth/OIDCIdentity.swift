@@ -68,7 +68,7 @@ public enum OIDCIdentity {
         let header = try JSONDecoder().decode(Header.self, from: decode(parts[0]))
         guard ["RS256", "ES256"].contains(header.alg), !header.kid.isEmpty,
               header.crit == nil || header.crit == [], header.b64 == nil || header.b64 == true else { throw OIDCFailure.invalidIdentity }
-        let candidates = keys.filter { $0.kid == header.kid }
+        let candidates = keys.filter { TokenHasher.constantTimeEquals($0.kid, header.kid) }
         guard candidates.count == 1, let key = candidates.first, key.alg == nil || key.alg == header.alg,
               key.use == nil || key.use == "sig", key.key_ops == nil || key.key_ops!.contains("verify") else { throw OIDCFailure.invalidIdentity }
         let signature = try decode(parts[2]), message = Data((parts[0] + "." + parts[1]).utf8)
@@ -91,13 +91,28 @@ public enum OIDCIdentity {
         guard valid else { throw OIDCFailure.invalidIdentity }
         let claims = try JSONDecoder().decode(Claims.self, from: decode(parts[1]))
         let time = now.timeIntervalSince1970, email = EmailNormalization.normalize(claims.email)
-        guard claims.iss == issuer, (1...255).contains(claims.sub.count), claims.aud.contains(clientID),
-              claims.aud.count == 1 || claims.azp == clientID, claims.azp == nil || claims.azp == clientID,
+        let authorizedPartyMatches = claims.azp.map { TokenHasher.constantTimeEquals($0, clientID) } ?? false
+        // OIDC string comparisons must not apply Unicode normalization.
+        guard TokenHasher.constantTimeEquals(claims.iss, issuer), (1...255).contains(claims.sub.count),
+              claims.aud.contains(where: { TokenHasher.constantTimeEquals($0, clientID) }),
+              claims.aud.count == 1 || authorizedPartyMatches, claims.azp == nil || authorizedPartyMatches,
               claims.exp.isFinite, claims.iat.isFinite, claims.exp > time, claims.iat <= time + 30,
               claims.iat >= time - 600, claims.exp > claims.iat, (claims.nbf ?? 0) <= time,
               TokenHasher.constantTimeEquals(claims.nonce, nonce), claims.email_verified,
               EmailNormalization.isValid(email), let domain = email.split(separator: "@").last,
               (allowedDomains?.contains(String(domain)) ?? true) else { throw OIDCFailure.invalidIdentity }
         return (email: email, sub: claims.sub)
+    }
+
+    public static func verifyFresh(_ token: String, keys: [OIDCJWK], issuer: String, clientID: String,
+                                   nonce: String, allowedDomains: [String]?, startedAt: Date,
+                                   now: Date) throws -> (email: String, sub: String, authenticatedAt: Date) {
+        let identity = try verify(token, keys: keys, issuer: issuer, clientID: clientID,
+            nonce: nonce, allowedDomains: allowedDomains, now: now)
+        struct Authentication: Decodable { let auth_time: Double }
+        let payload = token.split(separator: ".", omittingEmptySubsequences: false)[1]
+        let claims = try JSONDecoder().decode(Authentication.self, from: decode(String(payload)))
+        guard let time = SSOAuthenticationTime.verified(claims.auth_time, startedAt: startedAt, now: now) else { throw OIDCFailure.invalidIdentity }
+        return (identity.email, identity.sub, time)
     }
 }

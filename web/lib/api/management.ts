@@ -1070,7 +1070,7 @@ export interface paths {
         head?: never;
         /**
          * 멤버 역할 변경(owner 전용, 마지막 owner 보호)
-         * @description owner/admin/member로 변경. 마지막 owner를 owner가 아닌 역할로 강등하면 409.
+         * @description owner/admin/member로 변경. 마지막 owner를 owner가 아닌 역할로 강등하면 409. SSO 강제 조직의 새 owner 지정은 현재 owner 전원과 대상자의 비밀번호 및 인증 앱 등록을 요구한다. 준비 부족은 sso-emergency-preparation-required, 검사 중 소유자 구성 변경은 organization-owners-changed 문제 유형(https://swiftregistry.io/problems/ 접두사)의 409다. 동일 역할 재저장은 멱등이며 기존 owner를 자동 강등하지 않는다.
          */
         patch: operations["changeOrgMemberRole"];
         trace?: never;
@@ -1561,6 +1561,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/reauth/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read existing action-proof metadata for an exact account intent
+         * @description Validates the current account, session, browser, origin, intent, action, target and live source. Does not consume or extend the proof, issue new proof/session cookies or execute the credential action. Only public intent UUID and the existing expiry are returned. Private, no-store.
+         */
+        post: operations["accountActionProofStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify the current account for one credential action
+         * @description Requires the current password and the account's enrolled MFA when applicable. Sets separate host-only HttpOnly action-proof and browser-binding cookies. The proof is bound to the account, current session, intent, action, target and origin, and expires within 300 seconds of credential verification. No proof token is returned in JSON.
+         */
+        post: operations["accountPasswordProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/social/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify an existing social connection for one account action
+         * @description Starts a separate PKCE and nonce-bound authorization attempt for a provider identity already linked to the current account. This is not a login, signup, email merge or target-connection operation. The shared provider callback requires the same current session and host-only browser binding. Enrolled MFA must complete before an action proof is issued. The safe account return values are reauth=ready, mfa, canceled or failed, with the public intent UUID; no proof token is placed in the URL.
+         */
+        post: operations["accountSocialProofStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/sso/{identityID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reauthenticate an existing organization SSO identity for one account action
+         * @description Requires a current session, CSRF and a linked, currently usable SSO identity. OIDC uses PKCE, nonce, prompt=login, max_age=0 and verified auth_time. SAML uses ForceAuthn and a signed AuthnInstant. The attempt expires within 300 seconds. This flow never performs login, signup, email merge or JIT provisioning. The source identity, organization configuration revision, membership, session, browser, origin and exact action are rechecked before issuing an action proof. Only the separate SAML browser-binding cookie uses Secure SameSite=None for the IdP POST; the session cookie retains SameSite=Lax. No proof token is returned in JSON or URLs.
+         */
+        post: operations["accountSSOProofStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/sso/saml/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Complete a staged SAML reauthentication on a same-site session-bound GET
+         * @description The shared SAML ACS verifies the signed response without requiring a cross-site session cookie, stores only a short-lived encrypted result and redirects here with a separate HttpOnly cookie. This endpoint requires the original current session, user, browser, origin and live SSO source. It consumes the staged result and issues a separate action-proof cookie, never a login session. The safe account return values are reauth=ready or failed with the public intent UUID.
+         */
+        get: operations["accountSAMLProofComplete"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete enrolled MFA for current-account social verification
+         * @description Requires the live claimed social reauthentication attempt, the same session and browser, unchanged source identity and provider configuration, and a matching public intent UUID. Shares the account-wide authenticator lockout and recovery-code single-use rules. Completing MFA does not reset the source-verification time. Sets the action-proof cookie without issuing a login session; the token is never returned in JSON.
+         */
+        post: operations["accountSocialMFAProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/connections/{provider}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a new provider identity after current-account reauthentication
+         * @description Requires a fresh action proof whose intent kind is link and target equals the provider path value. The proof is preserved until the target callback so cancellation or a failed provider request cannot install an identity. The callback rechecks the proof, source, policy, session, browser, provider revision and deadline before inserting the globally unique provider/issuer/subject. Linking never merges users by email and does not verify the local email address. Identity insertion, audit, proof retirement and rotation of all current-user sessions commit together. The account return values use connection=linked, canceled, conflict, reauthentication-required or failed. Proof values and provider subject/token values are never placed in the return URL.
+         */
+        post: operations["startAccountSocialConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/connections/{identityID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an owned provider connection after proving a remaining method
+         * @description The intent must authorize unlink of this exact owned identity. A still-usable, freshly verified different credential must remain. Identity deletion, proof retirement, session rotation and the action audit commit atomically. Local unlink does not revoke a remote provider grant or delete the account.
+         */
+        delete: operations["unlinkAccountIdentity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account": {
         parameters: {
             query?: never;
@@ -1568,7 +1728,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Account security status */
+        /**
+         * Account security status
+         * @description Private, no-store snapshot of the current account and currently usable reauthentication methods. No identity subject, issuer, credential material or configuration revision is returned. Eligibility is checked again when verifying and committing a credential action.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -1584,19 +1747,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            totpEnabled: boolean;
-                            hasPassword: boolean;
-                            passkeys: {
-                                /** Format: uuid */
-                                id: string;
-                                name: string;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** Format: date-time */
-                                lastUsedAt: string | null;
-                            }[];
-                        };
+                        "application/json": components["schemas"]["AccountStatus"];
                     };
                 };
                 /** @description BadRequest */
@@ -1828,87 +1979,16 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Change password and revoke other sessions */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        current: string;
-                        new: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Success */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description BadRequest */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description NotFound */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Conflict */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description UnsupportedMediaType */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-            };
-        };
-        delete?: never;
+        /**
+         * Set or change a password using a bound action proof
+         * @description A proof for setPassword supports passwordless accounts after verifying another usable method. The current password and enrolled MFA belong only to the separate proof step. All sessions rotate atomically with the credential and audit.
+         */
+        post: operations["setAccountPassword"];
+        /**
+         * Remove a password after freshly proving another usable sign-in method
+         * @description Requires a proof for removePassword and the same intent. Enforced-SSO owners must retain their emergency password and enrolled authenticator. A policy denial is distinct from an expired proof and from a last-method conflict.
+         */
+        delete: operations["removeAccountPassword"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2313,118 +2393,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start browser-bound, single-use registration ceremony */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        currentPassword: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Success */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            challenge: string;
-                            rp: {
-                                id: string;
-                                name: string;
-                            };
-                            user: {
-                                id: string;
-                                name: string;
-                                displayName: string;
-                            };
-                            pubKeyCredParams: {
-                                /** @enum {string} */
-                                type: "public-key";
-                                alg: number;
-                            }[];
-                            timeout: number;
-                            /** @enum {string} */
-                            attestation: "none";
-                            authenticatorSelection: {
-                                /** @enum {string} */
-                                residentKey: "required";
-                                /** @enum {string} */
-                                userVerification: "required";
-                                requireResidentKey: boolean;
-                            };
-                            excludeCredentials: {
-                                /** @enum {string} */
-                                type: "public-key";
-                                id: string;
-                            }[];
-                        };
-                    };
-                };
-                /** @description BadRequest */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description NotFound */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Conflict */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description UnsupportedMediaType */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-            };
-        };
+        /**
+         * Start registration after current-account verification
+         * @description Requires the same fresh registerPasskey proof, session and browser. The new ceremony uses a separate encrypted purpose and cannot mint a current-account proof. The challenge deadline is bounded by the existing proof and no new cookies are issued.
+         */
+        post: operations["accountPasskeyRegistrationOptions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2440,90 +2413,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Verify WebAuthn registration with required user verification */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        currentPassword: string;
-                        name: string;
-                        /** @description WebAuthn credential JSON; binary fields are unpadded base64url strings. */
-                        credential: {
-                            [key: string]: unknown;
-                        };
-                    };
-                };
-            };
-            responses: {
-                /** @description Success */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description BadRequest */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description NotFound */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Conflict */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description UnsupportedMediaType */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-            };
-        };
+        /**
+         * Verify and register a new key with a bound action proof
+         * @description Requires the live registration attempt and unchanged account proof. Origin, RP, challenge and user verification must pass. Key insertion, proof retirement, all-session rotation and success audit commit together; notification delivery happens after commit.
+         */
+        post: operations["registerAccountPasskey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2540,81 +2434,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete owned passkey; retain a password or another passkey */
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    passkeyID: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Success */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description BadRequest */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Forbidden */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description NotFound */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description Conflict */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-                /** @description UnsupportedMediaType */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["Problem"];
-                    };
-                };
-            };
-        };
+        /**
+         * Remove an owned key after proving another usable method
+         * @description Requires removePasskey for the same owned key UUID and intent. A freshly verified different usable credential must remain. Legacy RP keys and disabled providers do not qualify as alternative proof sources. Only the registry key record is removed; device credentials are managed on the device.
+         */
+        delete: operations["removeAccountPasskey"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2740,10 +2564,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @description WebAuthn credential JSON; binary fields are unpadded base64url strings. */
-                        credential: {
-                            [key: string]: unknown;
-                        };
+                        credential: components["schemas"]["WebAuthnCredentialJSON"];
                     };
                 };
             };
@@ -2813,6 +2634,46 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an account-bound passkey verification challenge
+         * @description The allowlist includes only usable credentials owned by the current account on the current console RP. A passkey being removed is excluded. This is neither a public login ceremony nor a passkey registration ceremony.
+         */
+        post: operations["accountPasskeyProofOptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a registered UV passkey for the same account action
+         * @description Validates the account, current session, browser binding, intent, action, origin, RP, registered key, signature, counter and required user verification. A successful proof does not create a login session. Claimed attempts cannot be replayed.
+         */
+        post: operations["accountPasskeyProof"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3515,7 +3376,7 @@ export interface paths {
         get: operations["getOrganizationSSO"];
         /**
          * Replace OIDC or pinned-certificate SAML settings
-         * @description Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it. Domain verification is read-only and is not asserted from this request.
+         * @description Requires signed dashboard CSRF cookie/header. Blank secret clears it; omission retains it. Domain verification is read-only and is not asserted from this request. Newly enabling enforced SSO requires a password and a confirmed authenticator for every owner. Existing enforcement is not automatically disabled, and existing enforced settings remain editable. A 409 problem type is https://swiftregistry.io/problems/sso-emergency-preparation-required for missing owner preparation or https://swiftregistry.io/problems/organization-owners-changed when the owner roster changed.
          */
         put: operations["putOrganizationSSO"];
         post?: never;
@@ -3590,6 +3451,121 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountActionIntent: {
+            /**
+             * Format: uuid
+             * @description Public form intent identifier; not an authorization token.
+             */
+            id: string;
+            /** @enum {string} */
+            kind: "link" | "unlink" | "setPassword" | "removePassword" | "registerPasskey" | "removePasskey";
+            target?: string | null;
+            /** @enum {string} */
+            locale: "ko" | "en" | "ja";
+        } & ({
+            /** @constant */
+            kind?: "link";
+            target: components["schemas"]["SocialLoginProvider"];
+        } | {
+            /** @enum {unknown} */
+            kind?: "unlink" | "removePasskey";
+            /** Format: uuid */
+            target: string;
+        } | {
+            /** @enum {unknown} */
+            kind?: "setPassword" | "removePassword" | "registerPasskey";
+            target?: null;
+        });
+        AccountPasswordProofRequest: {
+            intent: components["schemas"]["AccountActionIntent"];
+            /** @description At most 4096 UTF-8 bytes; no new-password minimum is imposed on an existing credential. */
+            currentPassword: string;
+            /** @description Enrolled authenticator code. Mutually exclusive with recoveryCode when MFA is required. */
+            code?: string | null;
+            recoveryCode?: string | null;
+        };
+        AccountMFAProofRequest: {
+            /** Format: uuid */
+            intentID: string;
+            code?: string | null;
+            recoveryCode?: string | null;
+        } & ({
+            code: string;
+            recoveryCode?: null;
+        } | {
+            code?: null;
+            recoveryCode: string;
+        });
+        AccountPasswordChangeRequest: {
+            /** Format: uuid */
+            intentID: string;
+            /** @description Existing password policy and blocklist apply. */
+            new: string;
+        };
+        AccountPasskeyRegistrationIntent: components["schemas"]["AccountActionIntent"] & {
+            /** @constant */
+            kind?: "registerPasskey";
+        };
+        AccountPasskeyRegistrationRequest: {
+            /** Format: uuid */
+            intentID: string;
+            /** @description Trimmed nonempty name without control characters. */
+            name: string;
+            credential: components["schemas"]["WebAuthnCredentialJSON"];
+        };
+        /** @description WebAuthn credential JSON; binary fields are unpadded base64url strings. */
+        WebAuthnCredentialJSON: {
+            [key: string]: unknown;
+        };
+        AccountActionConfirmation: {
+            /** Format: uuid */
+            intentID: string;
+        };
+        AccountStatus: {
+            /** Format: uuid */
+            userID: string;
+            totpEnabled: boolean;
+            hasPassword: boolean;
+            passwordReauthenticationAllowed: boolean;
+            ssoEnforced: boolean;
+            emergencyMethodsRequired: boolean;
+            availableProviders: components["schemas"]["SocialLoginProvider"][];
+            passkeys: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastUsedAt?: string | null;
+                reauthenticationAllowed: boolean;
+            }[];
+            connections: {
+                /** Format: uuid */
+                id: string;
+                provider: components["schemas"]["SocialLoginProvider"];
+                reauthenticationAllowed: boolean;
+            }[];
+            ssoConnections: {
+                /** Format: uuid */
+                id: string;
+                /** @description Present only for a current organization membership. */
+                organizationName?: string | null;
+                reauthenticationAllowed: boolean;
+            }[];
+        };
+        AccountActionReady: {
+            /** Format: uuid */
+            intentID: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        AccountSSOAuthorization: components["schemas"]["AccountActionReady"] & {
+            /** @enum {string} */
+            protocolKind: "oidc" | "saml";
+            /** Format: uri */
+            authorizationURL: string;
+        };
         /** @enum {string} */
         SocialLoginProvider: "github" | "google";
         SocialLoginProviders: {
@@ -4570,6 +4546,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description RFC 9457 error; no credential, proof or provider subject is disclosed. Problem type reauthentication-required asks for a new account proof; last-sign-in-method is a 409 conflict; emergency-sign-in-required is a 403 policy denial. Errors do not clear a newer tab's action cookies. */
+        AccountCredentialProblem: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 공개 ID 없음 또는 잘못된 ID. 본문의 status=404와 type=tag:swiftregistry.io,2026-10-16:registry-resource-not-found로 도메인 부재를 식별한다. 일반 라우터의 about:blank 404는 공개 장애 기록 부재를 증명하지 않는다. */
         PublicIncidentNotFound: {
             headers: {
@@ -7718,7 +7703,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description 마지막 owner 강등 불가. */
+            /** @description 마지막 owner 강등 불가, 강제 SSO owner 준비 부족 또는 소유자 구성 변경. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9104,6 +9089,708 @@ export interface operations {
             422: components["responses"]["UnprocessableEntity"];
         };
     };
+    accountActionProofStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Existing proof metadata only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountPasswordProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountPasswordProofRequest"];
+            };
+        };
+        responses: {
+            /** @description Action proof issued; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSocialProofStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["SocialLoginProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Bounded provider authorization URL; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialLoginAuthorization"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSSOProofStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identityID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Private, no-store authorization metadata and separate browser-binding cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSSOAuthorization"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSAMLProofComplete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fixed account settings redirect; private, no-store. Staged-result cookie is cleared. */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSocialMFAProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountMFAProofRequest"];
+            };
+        };
+        responses: {
+            /** @description Action proof issued; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    startAccountSocialConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["SocialLoginProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"] & {
+                    /** @constant */
+                    kind?: "link";
+                    target: components["schemas"]["SocialLoginProvider"];
+                };
+            };
+        };
+        responses: {
+            /** @description Target-provider authorization URL; private, no-store. No new proof or session cookie is issued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialLoginAuthorization"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    unlinkAccountIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identityID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Connection removed and session cookies rotated; private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            404: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    setAccountPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountPasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description BadRequest */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description UnsupportedMediaType */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    removeAccountPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Password removed and session cookies rotated; private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountPasskeyRegistrationOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountPasskeyRegistrationIntent"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        challenge: string;
+                        rp: {
+                            id: string;
+                            name: string;
+                        };
+                        user: {
+                            id: string;
+                            name: string;
+                            displayName: string;
+                        };
+                        pubKeyCredParams: {
+                            /** @enum {string} */
+                            type: "public-key";
+                            alg: number;
+                        }[];
+                        timeout: number;
+                        /** @enum {string} */
+                        attestation: "none";
+                        authenticatorSelection: {
+                            /** @enum {string} */
+                            residentKey: "required";
+                            /** @enum {string} */
+                            userVerification: "required";
+                            requireResidentKey: boolean;
+                        };
+                        excludeCredentials: {
+                            /** @enum {string} */
+                            type: "public-key";
+                            id: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description BadRequest */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description UnsupportedMediaType */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    registerAccountPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountPasskeyRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description BadRequest */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description UnsupportedMediaType */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    removeAccountPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                passkeyID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description BadRequest */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description UnsupportedMediaType */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountPasskeyProofOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Single-use challenge and host-only HttpOnly browser binding; private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        challenge: string;
+                        rpId: string;
+                        /** @constant */
+                        timeout: 300000;
+                        /** @constant */
+                        userVerification: "required";
+                        allowCredentials: {
+                            /** @constant */
+                            type: "public-key";
+                            id: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountPasskeyProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    intentID: string;
+                    credential: components["schemas"]["WebAuthnCredentialJSON"];
+                };
+            };
+        };
+        responses: {
+            /** @description HttpOnly action proof cookie issued; no proof token in JSON, no login session cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
     getOrgAnalytics: {
         parameters: {
             query?: {
@@ -9476,6 +10163,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Owner emergency sign-in preparation required or owner roster changed; settings remain unchanged */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Invalid configuration */
             422: {

@@ -101,6 +101,8 @@ struct InvitationStore: Sendable {
 
     func delete(org: UUID, caller: UUID, confirmSlug: String) async throws {
         try await database.transaction { tx in
+            guard try await Membership.query(on: tx).filter(\.$organization.$id == org).filter(\.$user.$id == caller).filter(\.$role == .owner).first() != nil else { throw Abort(.notFound) }
+            try await SSOController.lockConfiguration(org, on: tx)
             try await Self.authorize(tx, org: org, caller: caller)
             guard let sql = tx as? any SQLDatabase, let row = try await Organization.find(org, on: tx) else { throw Abort(.notFound) }
             guard row.slug == confirmSlug else { throw Abort(.unprocessableEntity) }
