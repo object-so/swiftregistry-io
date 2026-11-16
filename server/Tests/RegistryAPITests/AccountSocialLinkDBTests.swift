@@ -48,12 +48,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
                 app.socialLoginClients[provider] = try SocialLoginClient(provider: provider, clientID: "fixture-" + provider.rawValue,
                     secret: "fixture-secret", tokens: tokens)
             }
-            try app.register(collection: AccountCredentialController())
-            try app.register(collection: AccountSocialLinkController())
-            app.get("api", "auth", "social", ":provider", "callback") { req async throws -> Response in
-                guard let response = try await AccountSocialLinkController().callbackIfPresent(req) else { throw Abort(.notFound) }
-                return response
-            }
+            try app.register(collection: AuthController())
             let user = User(email: "link-owner@example.test", name: "Fixture",
                 passwordHash: try await BcryptPasswordHasher(cost: 4).hash("current-link-password"))
             try await user.create(on: app.db)

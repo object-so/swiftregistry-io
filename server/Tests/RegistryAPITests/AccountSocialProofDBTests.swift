@@ -34,11 +34,7 @@ final class AccountSocialProofDBTests: XCTestCase {
                 app.socialLoginClients[provider] = try SocialLoginClient(provider: provider, clientID: "fixture-" + provider.rawValue,
                     secret: "fixture-secret", tokens: tokens)
             }
-            try app.register(collection: AccountSocialProofController())
-            app.get("api", "auth", "social", ":provider", "callback") { req async throws -> Response in
-                guard let response = try await AccountSocialProofController().callbackIfPresent(req) else { throw Abort(.notFound) }
-                return response
-            }
+            try app.register(collection: AuthController())
             let user = User(email: "account-social@example.test", name: "Fixture")
             try await user.create(on: app.db)
             try await SocialIdentity(provider: .github, subject: "123", userID: user.requireID()).create(on: app.db)

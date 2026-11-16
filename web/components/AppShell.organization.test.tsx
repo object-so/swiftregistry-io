@@ -9,7 +9,7 @@ import { TeamInvitations } from "./TeamInvitations";
 import { SSOSettings } from "./SSOSettings";
 import { AccountSettings, OrganizationSettings } from "./AccountSettings";
 import { BillingActions } from "./BillingActions";
-import { accountRequest } from "@/lib/api/account";
+import { accountRequest, type AccountStatus } from "@/lib/api/account";
 
 const search = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ usePathname: () => "/en/dashboard", useSearchParams: search, useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
@@ -28,6 +28,9 @@ const labels: AppShellLabels = {
 const alpha = { organizationID: "00000000-0000-0000-0000-0000000000a1", name: "Alpha", slug: "alpha", role: "owner" as const };
 const beta = { organizationID: "00000000-0000-0000-0000-0000000000b1", name: "Beta", slug: "beta", role: "member" as const };
 const me = { user: { id: "00000000-0000-0000-0000-000000000001", name: "Fixture", email: "fixture@example.invalid" }, memberships: [alpha, beta] };
+const accountStatus: AccountStatus = { userID: me.user.id, totpEnabled: false, hasPassword: true, passkeys: [],
+  passwordReauthenticationAllowed: true, ssoEnforced: false, emergencyMethodsRequired: false,
+  availableProviders: [], connections: [], ssoConnections: [] };
 const dialogMethods = ["showModal", "close"] as const;
 const originalDialogMethods = dialogMethods.map(name => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name));
 
@@ -159,7 +162,7 @@ it("P2-D-SHELL protects an organization name edit", () => {
 it("P2-D-SHELL protects a personal profile draft during an organization switch", () => {
   search.mockReturnValue(new URLSearchParams({ org: alpha.organizationID }));
   render(<AppShell locale="en" me={me} labels={labels}>
-    <AccountSettings locale="en" user={me.user} initial={{ totpEnabled: false, hasPassword: true, passkeys: [] }} labels={t.account} />
+    <AccountSettings locale="en" user={me.user} initial={accountStatus} labels={t.account} methodLabels={t.accountMethods} />
   </AppShell>);
   fireEvent.change(screen.getByRole("textbox", { name: t.account.name }), { target: { value: "Changed fixture" } });
   selectBeta();
@@ -174,23 +177,33 @@ it("P2-D-SHELL protects an open billing cancellation decision", () => {
   expect(screen.getByRole("dialog", { name: "Switch to Beta?" })).toBeInTheDocument();
 });
 
-function renderAccount() {
+async function renderAccount() {
+  vi.mocked(accountRequest).mockImplementation(async (_locale, path, method, body) => {
+    if (path === "/api/account/reauth/password") return { intentID: (body as { intent: { id: string } }).intent.id.toUpperCase(), expiresAt: new Date(Date.now() + 120_000).toISOString() };
+    if (path === "/api/account" && (method ?? "GET") === "GET") return accountStatus;
+    return undefined;
+  });
   search.mockReturnValue(new URLSearchParams({ org: alpha.organizationID }));
   render(<AppShell locale="en" me={me} labels={labels}>
-    <AccountSettings locale="en" user={me.user} initial={{ totpEnabled: false, hasPassword: true, passkeys: [] }} labels={t.account} />
+    <AccountSettings locale="en" user={me.user} initial={accountStatus} labels={t.account} methodLabels={t.accountMethods} />
   </AppShell>);
-  const form = screen.getByRole("heading", { name: t.account.password }).closest("form")!;
-  fireEvent.change(within(form).getByLabelText(t.account.currentPassword), { target: { value: "Current-Fixture-Only-584" } });
+  const start = screen.getByRole("button", { name: t.account.changePassword });
+  await waitFor(() => expect(start).not.toBeDisabled()); fireEvent.click(start);
+  fireEvent.click(screen.getByRole("button", { name: t.accountMethods.verifyPassword }));
+  const current = within(screen.getByRole("dialog", { name: t.account.changePassword })).getByLabelText(t.account.currentPassword);
+  fireEvent.change(current, { target: { value: "Current-Fixture-Only-584" } });
+  fireEvent.submit(current.closest("form")!);
+  const next = await screen.findByLabelText(t.account.newPassword), form = next.closest("form")!;
   fireEvent.change(within(form).getByLabelText(t.account.newPassword), { target: { value: "New-Fixture-Only-584" } });
   return form;
 }
 
 it("P2-D-SHELL saving one account form preserves another form's draft guard", async () => {
-  const form = renderAccount();
+  const form = await renderAccount();
   fireEvent.change(screen.getByRole("textbox", { name: t.account.name }), { target: { value: "Unsaved profile" } });
   fireEvent.submit(form);
-  await waitFor(() => expect(within(form).getByRole("button", { name: t.account.changePassword })).not.toBeDisabled());
-  expect(accountRequest).toHaveBeenCalledExactlyOnceWith("en", "/api/account/password", "POST", expect.any(Object));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(t.account.passwordSaved));
+  expect(accountRequest).toHaveBeenCalledWith("en", "/api/account/password", "POST", { intentID: expect.any(String), new: "New-Fixture-Only-584" }, expect.any(AbortSignal));
   selectBeta();
   expect(screen.getByRole("dialog", { name: "Switch to Beta?" })).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: t.account.name })).toHaveValue("Unsaved profile");
@@ -198,12 +211,13 @@ it("P2-D-SHELL saving one account form preserves another form's draft guard", as
 
 it("P2-D-SHELL preserves account input edited while its prior submission is pending", async () => {
   let resolve!: () => void;
+  const form = await renderAccount();
   vi.mocked(accountRequest).mockReturnValueOnce(new Promise<void>(done => { resolve = done; }));
-  const form = renderAccount();
   fireEvent.submit(form);
   fireEvent.change(within(form).getByLabelText(t.account.newPassword), { target: { value: "Later-Fixture-Only-584" } });
   await act(async () => { resolve(); });
-  await waitFor(() => expect(within(form).getByRole("button", { name: t.account.changePassword })).not.toBeDisabled());
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(t.accountMethods.changedDuringRequest));
+  expect(within(form).getByRole("button", { name: t.account.changePassword })).toBeDisabled();
   expect(within(form).getByLabelText(t.account.newPassword)).toHaveValue("Later-Fixture-Only-584");
   selectBeta();
   expect(screen.getByRole("dialog", { name: "Switch to Beta?" })).toBeInTheDocument();

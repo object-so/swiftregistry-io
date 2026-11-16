@@ -1,4 +1,5 @@
 import { ApiError, resolveManagementBaseUrl } from "./client";
+import type { components } from "./management";
 
 /** Dashboard mutations share the same signed CSRF handshake as the generated client. */
 export async function accountRequest<T = void>(locale: string, path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -22,8 +23,4 @@ export async function accountRequest<T = void>(locale: string, path: string, met
 }
 
 export interface Invitation { id: string; email: string; role: string; expiresAt: string }
-export interface AccountStatus {
-  totpEnabled: boolean;
-  hasPassword: boolean;
-  passkeys: { id: string; name: string; createdAt: string; lastUsedAt?: string | null }[];
-}
+export type AccountStatus = components["schemas"]["AccountStatus"];

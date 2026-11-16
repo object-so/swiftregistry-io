@@ -280,13 +280,13 @@ final class AccountTeamSecurityDBTests: XCTestCase {
         }
     }
 
-    func testEnrollmentRequiresCurrentPassword() async throws {
+    func testTOTPEnrollmentRequiresCurrentPasswordAndPasskeysRequireProofIntent() async throws {
         try await withDB { app in
             let user = try await self.user(app, "reauth@example.com")
             let tokens = try XCTUnwrap(app.tokenHasher), session = tokens.generate()
             try await Session(userID: user.requireID(), tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
             struct PasswordBody: Content { let currentPassword: String?; let code: String }
-            for path in ["api/account/passkeys/options", "api/account/passkeys", "api/account/totp/setup", "api/account/totp/confirm"] {
+            for path in ["api/account/totp/setup", "api/account/totp/confirm"] {
                 for password in [nil, "wrong-password"] as [String?] {
                     try await app.test(.POST, path, beforeRequest: { req in
                         try req.content.encode(PasswordBody(currentPassword: password, code: "123456"))
@@ -295,6 +295,17 @@ final class AccountTeamSecurityDBTests: XCTestCase {
                     }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
                 }
             }
+            for path in ["api/account/passkeys/options", "api/account/passkeys"] {
+                for password in [nil, "wrong-password", "current-password-fixture"] as [String?] {
+                    try await app.test(.POST, path, beforeRequest: { req in
+                        try req.content.encode(PasswordBody(currentPassword: password, code: "123456"))
+                        req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
+                        req.addCSRF(hasher: tokens, production: false)
+                    }, afterResponse: { res async in XCTAssertEqual(res.status, .badRequest) })
+                }
+            }
+            let keys = try await UserPasskey.query(on: app.db).filter(\.$user.$id == user.requireID()).count()
+            XCTAssertEqual(keys, 0, "Even a valid password must not replace an action-bound proof intent")
             let store = AccountSecurityStore(database: app.db, tokens: tokens)
             _ = try await store.setup(userID: user.requireID(), currentPassword: "current-password-fixture", passwords: BcryptPasswordHasher(cost: 4))
             for password in [nil, "wrong-password"] as [String?] {

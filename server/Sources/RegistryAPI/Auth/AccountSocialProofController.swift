@@ -169,9 +169,10 @@ struct AccountSocialProofController: RouteCollection {
         }
     }
 
-    private func setProof(_ req: Request, response: Response, proof: String, userID: UUID, browser: String) async throws {
+    func setProof(_ req: Request, response: Response, proof: String, userID: UUID, browser: String) async throws {
         guard let tokens = req.application.tokenHasher,
-              let row = try await AuthenticationChallenge.query(on: req.db).filter(\.$user.$id == userID).filter(\.$tokenHash == tokens.hash(proof)).first(),
+              let row = try await AuthenticationChallenge.query(on: req.db).filter(\.$user.$id == userID).filter(\.$tokenHash == tokens.hash(proof))
+                .filter(\.$purpose == AccountChallengePurpose.proof.rawValue).first(),
               row.expiresAt > req.application.socialLoginClock() else { throw AccountActionProofStore.Failure.invalidProof }
         let production = req.application.environment == .production
         response.cookies[AccountCredentialController.Cookie.proofName(production: production)] =

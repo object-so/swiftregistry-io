@@ -38,13 +38,16 @@ struct AccountActionProofStore: Sendable {
     static func socialRevision(_ identity: SocialIdentity, tokens: TokenHasher) -> String {
         tokens.hash("account-social:\(identity.provider.rawValue):\(identity.issuer):\(identity.subject)")
     }
+    static func ssoRevision(_ identity: SSOIdentity, tokens: TokenHasher) -> String {
+        tokens.hash("account-sso:\(identity.$organization.id):\(identity.$user.id):\(identity.issuer):\(identity.subject)")
+    }
 
     static func audit(_ action: String, userID: UUID, denied: Bool = false, on db: any Database) async throws {
         try await AuditEvent(actorID: userID, actorLabel: userID.uuidString, action: action,
             subject: userID.uuidString, outcome: denied ? .denied : .success).create(on: db)
     }
 
-    private func currentSessionExpiry(userID: UUID, hash: String, on tx: any Database, clock: @Sendable () -> Date) async throws -> Date? {
+    func currentSessionExpiry(userID: UUID, hash: String, on tx: any Database, clock: @Sendable () -> Date) async throws -> Date? {
         guard Checksum.isSHA256Hex(hash), let sql = tx as? any SQLDatabase else { return nil }
         try await sql.raw("SELECT id FROM sessions WHERE user_id = \(bind: userID) AND token_hash = \(bind: hash) FOR UPDATE").run()
         guard let row = try await Session.query(on: tx).filter(\.$user.$id == userID).filter(\.$tokenHash == hash).first()
@@ -55,8 +58,11 @@ struct AccountActionProofStore: Sendable {
 
     func sourceIsUsable(_ source: AccountCredentialSource, user: User, on tx: any Database, now: Date) async throws -> Bool {
         let userID = try user.requireID(), emergency: Bool
-        do { emergency = try await SSOLoginPolicy.emergencyOwner(userID, on: tx) }
-        catch let error as RegistryAbort where error.status == .forbidden { return false }
+        if case .sso = source { emergency = false }
+        else {
+            do { emergency = try await SSOLoginPolicy.emergencyOwner(userID, on: tx) }
+            catch let error as RegistryAbort where error.status == .forbidden { return false }
+        }
         switch source {
         case let .password(revision):
             guard let hash = user.passwordHash, TokenHasher.constantTimeEquals(revision, Self.passwordRevision(hash, tokens: tokens)) else { return false }
@@ -73,7 +79,41 @@ struct AccountActionProofStore: Sendable {
                   let row = try await SocialIdentity.find(id, on: tx), row.$user.id == userID,
                   row.provider == provider, row.issuer == provider.issuer else { return false }
             return TokenHasher.constantTimeEquals(revision, Self.socialRevision(row, tokens: tokens))
+        case let .sso(id, org, revision, configurationRevision):
+            guard let identity = try await SSOIdentity.find(id, on: tx), identity.$user.id == userID, identity.$organization.id == org,
+                  TokenHasher.constantTimeEquals(revision, Self.ssoRevision(identity, tokens: tokens)),
+                  let config = try await OrganizationSSO.query(on: tx).filter(\.$organization.$id == org).first(), config.enabled,
+                  config.revision == configurationRevision, ["oidc", "saml"].contains(config.protocolName),
+                  TokenHasher.constantTimeEquals(identity.issuer, config.issuer),
+                  try await Membership.query(on: tx).filter(\.$organization.$id == org).filter(\.$user.$id == userID).first() != nil else { return false }
+            do { try await SSOController.entitlement(org, on: tx, path: "/api/account/reauth", now: now) }
+            catch let error as RegistryAbort where error.status == .forbidden { return false }
+            let otherOrgs = try await Membership.query(on: tx).filter(\.$user.$id == userID).filter(\.$organization.$id != org).all().map { $0.$organization.id }
+            if otherOrgs.isEmpty { return true }
+            return try await OrganizationSSO.query(on: tx).filter(\.$organization.$id ~~ otherOrgs)
+                .filter(\.$enabled == true).filter(\.$enforced == true).count() == 0
         }
+    }
+
+    private func lockConfiguration(for source: AccountCredentialSource, on tx: any Database) async throws {
+        if case let .sso(_, org, _, _) = source {
+            try await PublishJobs.sql(tx).raw("SELECT id FROM organization_sso WHERE organization_id = \(bind: org) FOR SHARE").run()
+        }
+    }
+
+    private func lockIdentity(for source: AccountCredentialSource, on tx: any Database) async throws {
+        if case let .sso(id, _, _, _) = source {
+            try await PublishJobs.sql(tx).raw("SELECT id FROM sso_identities WHERE id = \(bind: id) FOR SHARE").run()
+        }
+    }
+
+    private func lockProofConfiguration(token: String, userID: UUID, binding: AccountActionBinding, on tx: any Database, now: Date) async throws {
+        guard let row = try await AuthenticationChallenge.query(on: tx).filter(\.$user.$id == userID).filter(\.$tokenHash == tokens.hash(token))
+            .filter(\.$purpose == AccountChallengePurpose.proof.rawValue).first(), let encrypted = row.context,
+              let context = try? AccountActionContext.open(encrypted, tokens: tokens, challengeID: row.requireID(), userID: userID,
+                intentID: binding.intentID, action: binding.action, sessionHash: binding.sessionHash, bindingHash: binding.bindingHash,
+                origin: binding.origin, now: now) else { return }
+        try await lockConfiguration(for: context.source, on: tx)
     }
 
     func passwordProof(userID: UUID, binding: AccountActionBinding, currentPassword: String,
@@ -110,7 +150,9 @@ struct AccountActionProofStore: Sendable {
     /// Called only after fresh credential verification, in the transaction updating its counters.
     func issueVerified(source: AccountCredentialSource, userID: UUID, binding: AccountActionBinding,
                        verifiedAt: Date, on tx: any Database, clock: @Sendable () -> Date = { Date() }) async throws -> String {
+        try await lockConfiguration(for: source, on: tx)
         let user = try await AccountSecurityStore.lockUser(userID, on: tx)
+        try await lockIdentity(for: source, on: tx)
         guard verifiedAt.timeIntervalSince1970.isFinite, (0...253_402_300_499).contains(verifiedAt.timeIntervalSince1970),
               try await currentSessionExpiry(userID: userID, hash: binding.sessionHash, on: tx, clock: clock) != nil,
               try await sourceIsUsable(source, user: user, on: tx, now: clock()) else { throw Failure.invalidProof }
@@ -142,12 +184,8 @@ struct AccountActionProofStore: Sendable {
         case let .unlink(id): return try await SocialIdentity.find(id, on: tx)?.$user.id == userID
         case let .removePasskey(id): return try await UserPasskey.find(id, on: tx)?.$user.id == userID
         case .removePassword: return user.passwordHash != nil
-        case let .link(provider):
-            guard policy.socialRevisions[provider] != nil else { return false }
-            return !(try await SSOLoginPolicy.emergencyOwner(userID, on: tx))
-        case .registerPasskey:
-            guard policy.relyingPartyID != nil else { return false }
-            return !(try await SSOLoginPolicy.emergencyOwner(userID, on: tx))
+        case let .link(provider): return policy.socialRevisions[provider] != nil
+        case .registerPasskey: return policy.relyingPartyID != nil
         default: return true
         }
     }
@@ -178,6 +216,8 @@ struct AccountActionProofStore: Sendable {
         let result: Result<Completion<Value>, Failure>
         do {
             result = try await database.transaction { tx in
+                // SSO writers take configuration first; recovery continues to take user before identity.
+                try await lockProofConfiguration(token: token, userID: userID, binding: binding, on: tx, now: clock())
                 let user = try await AccountSecurityStore.lockUser(userID, on: tx)
                 func denied(_ failure: Failure, retire: AuthenticationChallenge? = nil) async throws -> Result<Completion<Value>, Failure> {
                     if let retire { try await retire.delete(on: tx) }
@@ -189,10 +229,11 @@ struct AccountActionProofStore: Sendable {
                     checked = try await proofContext(token: token, userID: userID, binding: binding, on: tx, clock: clock)
                 } catch let failure as Failure { return try await denied(failure) }
                 let (row, context) = checked
+                try await lockIdentity(for: context.source, on: tx)
                 guard row.expiresAt.timeIntervalSince1970 == Double(context.expiresAt), row.expiresAt > clock(),
                       try await sourceIsUsable(context.source, user: user, on: tx, now: clock()),
                       try await targetIsOwned(binding.action, user: user, on: tx) else { return try await denied(.invalidProof, retire: row) }
-                if binding.action == .removePassword, try await SSOLoginPolicy.emergencyOwner(userID, on: tx) {
+                if binding.action == .removePassword, try await SSOEmergencyPolicy.requiresEmergencyMethods(userID, on: tx) {
                     return try await denied(.policyDenied, retire: row)
                 }
                 // A freshly proved, still-usable different credential guarantees one remaining method under the user lock.
@@ -208,6 +249,7 @@ struct AccountActionProofStore: Sendable {
                 try await AuditEvent(actorID: userID, actorLabel: userID.uuidString, action: binding.action.auditAction,
                     subject: binding.action.auditSubject(userID: userID, intentID: binding.intentID), outcome: .success).create(on: tx)
                 guard min(row.expiresAt, sourceSessionExpiry) > clock() else { throw Failure.invalidProof }
+                if case .sso = context.source, !(try await sourceIsUsable(context.source, user: user, on: tx, now: clock())) { throw Failure.invalidProof }
                 return .success(Completion(value: value, actor: actor))
             }
         } catch {

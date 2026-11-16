@@ -69,7 +69,10 @@ struct AccountCredentialController: RouteCollection {
 
     func boot(routes: any RoutesBuilder) throws {
         let account = routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account")
+        account.post("reauth", "status", use: proofStatus)
         account.post("reauth", "password", use: passwordProof)
+        account.post("password", use: setPassword)
+        account.delete("passkeys", ":passkeyID", use: removePasskey)
         account.delete("password", use: removePassword)
         account.delete("connections", ":identityID", use: unlink)
     }
@@ -102,6 +105,29 @@ struct AccountCredentialController: RouteCollection {
             bindingHash: tokens.hash(browserToken), origin: origin, locale: locale)
     }
 
+    func proofStatus(_ req: Request) async throws -> Response {
+        try AuthController.requireJSON(req)
+        let intent = try req.content.decode(Intent.self), action = try intent.action(), store = try Self.store(req)
+        let userID = try OrgController.actor(req).userID, production = req.application.environment == .production
+        guard let proof = req.cookies[Cookie.proofName(production: production)]?.string, (1...256).contains(proof.utf8.count),
+              let browser = req.cookies[Cookie.bindingName(production: production)]?.string, (1...256).contains(browser.utf8.count)
+        else { throw Self.problem(.invalidProof, path: req.url.path) }
+        let binding = try Self.binding(req, intentID: intent.id, action: action, browserToken: browser, locale: intent.locale)
+        let clock = req.application.socialLoginClock, ready: Ready
+        do {
+            ready = try await req.db.transaction { tx in
+                let user = try await AccountSecurityStore.lockUser(userID, on: tx)
+                let checked = try await store.proofContext(token: proof, userID: userID, binding: binding, on: tx, clock: clock)
+                guard checked.row.expiresAt > clock(), try await store.sourceIsUsable(checked.context.source, user: user, on: tx, now: clock())
+                else { throw AccountActionProofStore.Failure.invalidProof }
+                return Ready(intentID: intent.id, expiresAt: min(checked.row.expiresAt, Date(timeIntervalSince1970: Double(checked.context.expiresAt))))
+            }
+        } catch let failure as AccountActionProofStore.Failure { throw Self.problem(failure, path: req.url.path) }
+        let response = Response(status: .ok)
+        try response.content.encode(ready)
+        return response
+    }
+
     func passwordProof(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
         let body = try req.content.decode(PasswordProof.self), action = try body.intent.action()
@@ -113,17 +139,17 @@ struct AccountCredentialController: RouteCollection {
         let verified: String?
         do {
             verified = try await store.passwordProof(userID: userID, binding: binding, currentPassword: body.currentPassword,
-                code: body.code, recoveryCode: body.recoveryCode, passwords: passwords)
+                code: body.code, recoveryCode: body.recoveryCode, passwords: passwords, clock: req.application.socialLoginClock)
         } catch let failure as AccountActionProofStore.Failure { throw Self.problem(failure, path: req.url.path) }
         guard let proof = verified,
               let row = try await AuthenticationChallenge.query(on: req.db).filter(\.$user.$id == userID)
-                .filter(\.$tokenHash == store.tokens.hash(proof)).first(), row.expiresAt > Date() else {
+                .filter(\.$tokenHash == store.tokens.hash(proof)).first(), row.expiresAt > req.application.socialLoginClock() else {
             throw Self.problem(.invalidProof, path: req.url.path)
         }
         let response = Response(status: .ok), production = req.application.environment == .production
         try response.content.encode(Ready(intentID: body.intent.id, expiresAt: row.expiresAt))
-        response.cookies[Cookie.proofName(production: production)] = Cookie.make(proof, expires: row.expiresAt, production: production)
-        response.cookies[Cookie.bindingName(production: production)] = Cookie.make(browser.plaintext, expires: row.expiresAt, production: production)
+        response.cookies[Cookie.proofName(production: production)] = Cookie.make(proof, expires: row.expiresAt, production: production, now: req.application.socialLoginClock())
+        response.cookies[Cookie.bindingName(production: production)] = Cookie.make(browser.plaintext, expires: row.expiresAt, production: production, now: req.application.socialLoginClock())
         return response
     }
 
@@ -177,11 +203,11 @@ struct AccountCredentialController: RouteCollection {
             throw Self.problem(.invalidProof, path: req.url.path)
         }
         let binding = try Self.binding(req, intentID: intentID, action: action, browserToken: browser, locale: "ko")
-        let generated = store.tokens.generate(), expires = Date().addingTimeInterval(SessionCookie.ttl)
+        let generated = store.tokens.generate(), expires = req.application.socialLoginClock().addingTimeInterval(SessionCookie.ttl)
         let result: AccountActionProofStore.Completion<Bool>
         do {
             result = try await store.withProof(token: proof, userID: OrgController.actor(req).userID,
-                binding: binding, newSessionHash: generated.hash) { user, tx in
+                binding: binding, newSessionHash: generated.hash, clock: req.application.socialLoginClock) { user, tx in
                 try await mutate(user, tx)
                 return true
             }

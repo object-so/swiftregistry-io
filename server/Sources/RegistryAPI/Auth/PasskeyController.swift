@@ -8,10 +8,6 @@ import WebAuthn
 /// Browser-native WebAuthn. UV is mandatory: a passkey assertion is the second-factor equivalent.
 struct PasskeyController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
-        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account", "passkeys")
-        account.post("options", use: registrationOptions)
-        account.post(use: register)
-        account.delete(":passkeyID", use: delete)
         let login = routes.grouped(AccountSecurityBoundary(), DashboardCSRFGuard()).grouped("api", "auth", "passkey")
         login.post("options", use: authenticationOptions)
         login.post(use: authenticate)

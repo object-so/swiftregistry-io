@@ -42,8 +42,7 @@ struct AccountPasskeyRegistrationController: RouteCollection {
             let checked = try await store.proofContext(token: proof, userID: actor.userID, binding: binding, on: tx, clock: { Date() })
             guard checked.row.expiresAt.timeIntervalSince1970 == Double(checked.context.expiresAt),
                   checked.row.expiresAt > Date(),
-                  try await store.sourceIsUsable(checked.context.source, user: user, on: tx, now: Date()),
-                  !(try await SSOLoginPolicy.emergencyOwner(actor.userID, on: tx)) else { throw AccountActionProofStore.Failure.invalidProof }
+                  try await store.sourceIsUsable(checked.context.source, user: user, on: tx, now: Date()) else { throw AccountActionProofStore.Failure.invalidProof }
             let keys = try await UserPasskey.query(on: tx).filter(\.$user.$id == actor.userID).filter(\.$relyingPartyID == rp).all()
             let id = UUID()
             var context = AccountPasskeyProofController.Context(version: 1, intent: intent, sessionHash: binding.sessionHash,
@@ -101,8 +100,7 @@ struct AccountPasskeyRegistrationController: RouteCollection {
             guard let expected = context.proofHash, TokenHasher.constantTimeEquals(expected, store.tokens.hash(proof)) else { throw AccountActionProofStore.Failure.invalidProof }
             let checked = try await store.proofContext(token: proof, userID: userID, binding: binding, on: tx, clock: { Date() })
             guard checked.row.expiresAt.timeIntervalSince1970 == Double(context.expiresAt),
-                  try await store.sourceIsUsable(checked.context.source, user: user, on: tx, now: Date()),
-                  !(try await SSOLoginPolicy.emergencyOwner(userID, on: tx)) else { throw AccountActionProofStore.Failure.invalidProof }
+                  try await store.sourceIsUsable(checked.context.source, user: user, on: tx, now: Date()) else { throw AccountActionProofStore.Failure.invalidProof }
             row.attempts = 1; try await row.update(on: tx)
             return (try row.requireID(), context)
         }

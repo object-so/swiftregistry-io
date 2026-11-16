@@ -265,4 +265,63 @@ final class SSOEmergencyAdmissionDBTests: XCTestCase {
             }
         }
     }
+
+    func testForcedOwnerCanAuthorizeCredentialAdditionAfterEmergencyReauthentication() async throws {
+        for action in [AccountCredentialAction.registerPasskey, .link(.github)] {
+            try await withDB { app, org, owner, tokens, session in
+                try await self.prepare(owner, app: app, tokens: tokens)
+                let saved = try await OrganizationSSO.query(on: app.db).filter(\.$organization.$id == org.requireID()).first()
+                let config = try XCTUnwrap(saved); config.enforced = true; try await config.update(on: app.db)
+                let userID = try owner.requireID()
+                let store = AccountActionProofStore(database: app.db, tokens: tokens,
+                    policy: .init(relyingPartyID: "console.fixture.invalid", socialRevisions: [.github: String(repeating: "a", count: 64)]))
+                let binding = AccountActionBinding(intentID: UUID(), action: action, sessionHash: tokens.hash(session),
+                    bindingHash: tokens.hash("fixture-browser-binding"), origin: "https://console.fixture.invalid", locale: "en")
+                let missingMFA = try await store.passwordProof(userID: userID, binding: binding, currentPassword: "admission-password-fixture",
+                    code: nil, recoveryCode: nil, passwords: BcryptPasswordHasher(cost: 4))
+                XCTAssertNil(missingMFA)
+                let savedFactor = try await UserTOTP.query(on: app.db).filter(\.$user.$id == userID).first()
+                let factor = try XCTUnwrap(savedFactor)
+                let code = TOTP.code(secret: try tokens.openTOTP(factor.encryptedSecret, userID: userID),
+                    step: Int64(Date().timeIntervalSince1970 / 30))
+                let issued = try await store.passwordProof(userID: userID, binding: binding, currentPassword: "admission-password-fixture",
+                    code: code, recoveryCode: nil, passwords: BcryptPasswordHasher(cost: 4))
+                let proof = try XCTUnwrap(issued)
+                do {
+                    let result = try await store.withProof(token: proof, userID: userID, binding: binding,
+                        newSessionHash: tokens.generate().hash) { _, _ in true }
+                    XCTAssertTrue(result.value)
+                } catch {
+                    XCTFail("Fresh emergency reauthentication must permit credential addition: \(String(reflecting: error))")
+                    return
+                }
+                let after = try await OrganizationSSO.query(on: app.db).filter(\.$organization.$id == org.requireID()).first()
+                let retainedUser = try await User.find(userID, on: app.db)
+                let retainedFactor = try await UserTOTP.query(on: app.db).filter(\.$user.$id == userID).first()
+                XCTAssertEqual(after?.enforced, true); XCTAssertNotNil(retainedUser?.passwordHash); XCTAssertNotNil(retainedFactor?.confirmedAt)
+            }
+        }
+    }
+
+    func testForcedMemberCannotUseLocalPasswordAsActionProof() async throws {
+        try await withDB { app, org, owner, tokens, session in
+            try await self.prepare(owner, app: app, tokens: tokens)
+            let saved = try await OrganizationSSO.query(on: app.db).filter(\.$organization.$id == org.requireID()).first()
+            let config = try XCTUnwrap(saved); config.enforced = true; try await config.update(on: app.db)
+            let userID = try owner.requireID()
+            let savedMembership = try await Membership.query(on: app.db).filter(\.$organization.$id == org.requireID()).filter(\.$user.$id == userID).first()
+            let membership = try XCTUnwrap(savedMembership); membership.role = .member; try await membership.update(on: app.db)
+            let store = AccountActionProofStore(database: app.db, tokens: tokens,
+                policy: .init(relyingPartyID: "console.fixture.invalid", socialRevisions: [:]))
+            let binding = AccountActionBinding(intentID: UUID(), action: .registerPasskey, sessionHash: tokens.hash(session),
+                bindingHash: tokens.hash("fixture-browser-binding"), origin: "https://console.fixture.invalid", locale: "en")
+            let savedFactor = try await UserTOTP.query(on: app.db).filter(\.$user.$id == userID).first()
+            let factor = try XCTUnwrap(savedFactor)
+            let code = TOTP.code(secret: try tokens.openTOTP(factor.encryptedSecret, userID: userID),
+                step: Int64(Date().timeIntervalSince1970 / 30))
+            let proof = try await store.passwordProof(userID: userID, binding: binding, currentPassword: "admission-password-fixture",
+                code: code, recoveryCode: nil, passwords: BcryptPasswordHasher(cost: 4))
+            XCTAssertNil(proof)
+        }
+    }
 }

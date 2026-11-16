@@ -86,6 +86,8 @@ struct SocialLoginController: RouteCollection {
             return failed(req, origin: selectedOrigin, locale: locale)
         }
         let db = try BillingController.database(req)
+        if let response = try await AccountSocialLinkController().callbackIfPresent(req) { return response }
+        if let response = try await AccountSocialProofController().callbackIfPresent(req) { return response }
         do {
             let items = URLComponents(string: req.url.string)?.queryItems ?? []
             func single(_ name: String) -> String? {

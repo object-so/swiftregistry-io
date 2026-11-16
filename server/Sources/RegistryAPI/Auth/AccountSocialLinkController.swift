@@ -52,8 +52,7 @@ struct AccountSocialLinkController: RouteCollection {
             let checked = try await store.proofContext(token: proof, userID: userID, binding: binding, on: tx, clock: req.application.socialLoginClock)
             guard checked.row.expiresAt.timeIntervalSince1970 == Double(checked.context.expiresAt),
                   checked.row.expiresAt > req.application.socialLoginClock(),
-                  try await store.sourceIsUsable(checked.context.source, user: user, on: tx, now: req.application.socialLoginClock()),
-                  !(try await SSOLoginPolicy.emergencyOwner(userID, on: tx)) else { throw AccountActionProofStore.Failure.invalidProof }
+                  try await store.sourceIsUsable(checked.context.source, user: user, on: tx, now: req.application.socialLoginClock()) else { throw AccountActionProofStore.Failure.invalidProof }
             guard try await SocialIdentity.query(on: tx).filter(\.$user.$id == userID).filter(\.$provider == provider).first() == nil else {
                 throw Failure.conflict
             }

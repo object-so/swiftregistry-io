@@ -57,8 +57,14 @@ enum SAMLIdentity {
         return elements[0]
     }
     static func attr(_ element: XMLElement, _ name: String) throws -> String {
-        guard let value = element.attribute(forName: name)?.stringValue, !value.isEmpty else { throw Invalid.response }
+        guard let value = try optionalAttr(element, name), !value.isEmpty else { throw Invalid.response }
         return value
+    }
+    static func optionalAttr(_ element: XMLElement, _ name: String) throws -> String? {
+        // FoundationXML's lookup can miss unqualified attributes under a default namespace on Linux.
+        let attributes = (element.attributes ?? []).filter { $0.name == name }
+        guard attributes.count <= 1 else { throw Invalid.response }
+        return attributes.first?.stringValue
     }
     static func text(_ element: XMLElement) throws -> String {
         guard !(element.children ?? []).contains(where: { $0.kind != .text }),
@@ -142,7 +148,7 @@ enum SAMLIdentity {
         for child in parameters {
             guard expected == c14n, child.xLocal == "InclusiveNamespaces", child.xURI == c14n,
                   (child.attributes ?? []).allSatisfy({ $0.name == "PrefixList" }),
-                  (child.attribute(forName: "PrefixList")?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (try optionalAttr(child, "PrefixList") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   (child.children ?? []).allSatisfy({ $0.kind == .text && ($0.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { throw Invalid.response }
         }
     }
@@ -162,7 +168,7 @@ enum SAMLIdentity {
     static func interval(_ element: XMLElement, now: Date, requireStart: Bool) throws {
         let end = try date(attr(element, "NotOnOrAfter"))
         guard end > now.addingTimeInterval(-120) else { throw Invalid.response }
-        if let start = element.attribute(forName: "NotBefore")?.stringValue {
+        if let start = try optionalAttr(element, "NotBefore") {
             let start = try date(start)
             guard start <= now.addingTimeInterval(120), start < end else { throw Invalid.response }
         } else if requireStart { throw Invalid.response }
@@ -234,14 +240,28 @@ enum SAMLIdentity {
         guard try attr(data, "Recipient") == acs, try attr(data, "InResponseTo") == requestID else { throw Invalid.response }
         try interval(data, now: now, requireStart: false)
         let email: String
-        if name.attribute(forName: "Format")?.stringValue == "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" { email = EmailNormalization.normalize(sub) }
+        if try optionalAttr(name, "Format") == "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" { email = EmailNormalization.normalize(sub) }
         else {
-            let attributes = signed.xChildren("AttributeStatement", assertion).flatMap { $0.xChildren("Attribute", assertion) }.filter { $0.attribute(forName: "Name")?.stringValue == "email" }
+            let attributes = try signed.xChildren("AttributeStatement", assertion).flatMap { $0.xChildren("Attribute", assertion) }.filter { try optionalAttr($0, "Name") == "email" }
             guard attributes.count == 1 else { throw Invalid.response }
             email = try EmailNormalization.normalize(text(one(attributes[0], "AttributeValue", assertion)))
         }
         guard EmailNormalization.isValid(email), let domain = email.split(separator: "@").last, allowedDomains.contains(String(domain)) else { throw Invalid.response }
         return (email, sub)
+    }
+
+    static func verifyFresh(_ bytes: Data, certificatePEM: String, issuer: String, acs: String,
+                            entityID: String, requestID: String, allowedDomains: [String], startedAt: Date,
+                            now: Date) throws -> (email: String, sub: String, authenticatedAt: Date) {
+        let identity = try verify(bytes, certificatePEM: certificatePEM, issuer: issuer, acs: acs,
+            entityID: entityID, requestID: requestID, allowedDomains: allowedDomains, now: now)
+        let doc = try parse(bytes)
+        guard let root = doc.rootElement() else { throw Invalid.response }
+        let signed = try one(root, "Assertion", assertion)
+        let statement = try one(signed, "AuthnStatement", assertion)
+        let authenticated = try date(attr(statement, "AuthnInstant"))
+        guard let time = SSOAuthenticationTime.verified(authenticated.timeIntervalSince1970, startedAt: startedAt, now: now) else { throw Invalid.response }
+        return (identity.email, identity.sub, time)
     }
 }
 

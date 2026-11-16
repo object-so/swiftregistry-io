@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountRequest } from "@/lib/api/account";
 import { proveAccountWithPasskey, registerAccountPasskey } from "./account-passkeys";
-import { loginWithPasskey, registerPasskey } from "./passkeys";
+import { loginWithPasskey } from "./passkeys";
 
 vi.mock("@/lib/api/account", () => ({ accountRequest: vi.fn() }));
 const request = vi.mocked(accountRequest);
@@ -83,11 +83,10 @@ describe("current-account passkey proof", () => {
     }},undefined);
   });
 
-  it("preserves the legacy registration wire contract until its callers are replaced atomically", async () => {
-    request.mockResolvedValueOnce(creationOptions).mockResolvedValueOnce(undefined); create.mockResolvedValueOnce(createdCredential());
-    await registerPasskey("en","Legacy key","current-password");
-    expect(request).toHaveBeenNthCalledWith(1,"en","/api/account/passkeys/options","POST",{currentPassword:"current-password"});
-    expect(request.mock.calls[1][3]).toMatchObject({name:"Legacy key",currentPassword:"current-password",credential:{id:"AP8",response:{attestationObject:"Ag"}}});
+  it("rejects a legacy password-only object before any registration request", async () => {
+    const legacy = { currentPassword: "fixture-password" } as unknown as Parameters<typeof registerAccountPasskey>[1];
+    await expect(registerAccountPasskey("en", legacy, "Legacy key")).rejects.toThrow("Invalid passkey registration intent");
+    expect(request).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled();
   });
 
   it("does not register a canceled, aborted or cross-action creation", async () => {

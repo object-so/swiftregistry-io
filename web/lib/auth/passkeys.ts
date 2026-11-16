@@ -17,11 +17,6 @@ export interface RequestJSON extends Omit<PublicKeyCredentialRequestOptions, "ch
   allowCredentials?: { type: "public-key"; id: string; transports?: AuthenticatorTransport[] }[];
 }
 
-export async function registerPasskey(locale: string, name: string, currentPassword: string): Promise<void> {
-  const options = await accountRequest<CreationJSON>(locale, "/api/account/passkeys/options", "POST", { currentPassword });
-  await accountRequest(locale, "/api/account/passkeys", "POST", { name, currentPassword, credential: await requestPasskeyCreation(options) });
-}
-
 export async function requestPasskeyCreation(options: CreationJSON, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const credential = await navigator.credentials.create({ publicKey: {

@@ -75,6 +75,9 @@ struct SSOController: RouteCollection {
         // Same owner-row lock as organization management, preventing role-change TOCTOU.
         try await sql.raw("SELECT id FROM memberships WHERE organization_id = \(bind: org) AND role = 'owner' ORDER BY user_id FOR UPDATE").run()
     }
+    static func lockConfiguration(_ org: UUID, on db: any Database) async throws {
+        try await PublishJobs.sql(db).raw("SELECT id FROM organization_sso WHERE organization_id = \(bind: org) FOR UPDATE").run()
+    }
     func owner(_ req: Request, db: any Database) async throws -> UUID {
         let id = try OrgController.uuidParam(req, "id"), actor = try OrgController.actor(req)
         try await Self.lock(id, on: db)
@@ -104,6 +107,10 @@ struct SSOController: RouteCollection {
         }
         guard let tokens = req.application.tokenHasher else { throw RegistryAbort(.serviceUnavailable(instance: "/api/sso")) }
         return try await BillingController.database(req).transaction { db in
+            let requestedOrg = try OrgController.uuidParam(req, "id"), caller = try OrgController.actor(req).userID
+            guard try await Membership.query(on: db).filter(\.$organization.$id == requestedOrg).filter(\.$user.$id == caller).filter(\.$role == .owner).first() != nil
+            else { throw RegistryAbort(.forbidden(detail: "owner만 SSO를 설정할 수 있습니다.", instance: req.url.path)) }
+            try await Self.lockConfiguration(requestedOrg, on: db)
             let snapshot: Set<UUID>?
             if body.enabled && body.enforced {
                 do { snapshot = try await SSOEmergencyPolicy.lockAccounts(OrgController.uuidParam(req, "id"), caller: OrgController.actor(req).userID, on: db) }
@@ -217,6 +224,7 @@ struct SSOController: RouteCollection {
         return response
     }
     func callback(_ req: Request) async throws -> Response {
+        if let response = try await AccountSSOProofController().oidcCallbackIfPresent(req) { return response }
         struct Query: Decodable { let state: String; let code: String }
         guard let q = try? req.query.decode(Query.self), q.state.count <= 256, !q.code.isEmpty, q.code.count <= 8192,
               let binding = req.cookies["swr_sso"]?.string, let tokens = req.application.tokenHasher else { throw Self.denied(req) }

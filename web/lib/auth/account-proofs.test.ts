@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { accountRequest } from "@/lib/api/account";
-import { accountProofReady, finishAccountSocialMFA, proveAccountWithPassword, startAccountConnection,
-  startAccountSocialVerification, changeAccountPassword, removeAccountPasskey, type AccountIntent } from "./account-proofs";
+import { accountProofReady, readAccountProof, finishAccountSocialMFA, proveAccountWithPassword, startAccountConnection,
+  startAccountSocialVerification, startAccountSSOVerification, changeAccountPassword, removeAccountPasskey, type AccountIntent } from "./account-proofs";
 import type { SocialProvider } from "./social-login";
 
 vi.mock("@/lib/api/account", () => ({ accountRequest: vi.fn() }));
@@ -34,11 +34,24 @@ describe("account action verification requests", () => {
     expect(request).toHaveBeenCalledWith("ja", "/api/account/reauth/mfa", "POST", body, undefined);
   });
 
+  it("reads existing proof metadata for the exact action without returning any token", async () => {
+    request.mockResolvedValueOnce({ ...ready, proof: "never-forward" });
+    expect(await readAccountProof("ko", intent)).toEqual(ready);
+    expect(request).toHaveBeenCalledWith("ko", "/api/account/reauth/status", "POST", intent, undefined);
+  });
+
   it("rejects incomplete or cross-intent readiness responses", () => {
     for (const response of [null, {}, { ...ready, intentID: "other" }, { ...ready, expiresAt: "not-a-date" },
       { ...ready, expiresAt: null }, { ...ready, expiresAt: 123 }]) {
       expect(() => accountProofReady(response, intent.id)).toThrow("Invalid action proof response");
     }
+  });
+
+  it("matches UUID intent identifiers across Swift and browser letter casing", () => {
+    const id = "abcdefab-abcd-4abc-8abc-abcdefabcdef";
+    expect(accountProofReady({ ...ready, intentID: id.toUpperCase() }, id)).toEqual({ ...ready, intentID: id });
+    expect(accountProofReady({ ...ready, intentID: id }, id.toUpperCase())).toEqual({ ...ready, intentID: id.toUpperCase() });
+    expect(() => accountProofReady({ ...ready, intentID: "NOT-A-UUID" }, "not-a-uuid")).toThrow("Invalid action proof response");
   });
 
   it("keeps existing-provider verification separate from new-provider connection", async () => {
@@ -65,6 +78,32 @@ describe("account action verification requests", () => {
       await expect(startAccountConnection("ko", invalid as unknown as AccountIntent, origin)).rejects.toThrow("Invalid connection intent");
     }
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["oidc", "saml"])("starts %s reauthentication for the exact linked SSO identity", async protocolKind => {
+    const authorizationURL = "https://idp.fixture.invalid/authorize?state=fixture";
+    request.mockResolvedValueOnce({ ...ready, protocolKind, authorizationURL, proof: "never-return" });
+    expect(await startAccountSSOVerification("ko", intent.id, intent)).toEqual({ ...ready, authorizationURL });
+    expect(request).toHaveBeenCalledWith("ko", `/api/account/reauth/sso/${intent.id}`, "POST", intent, undefined);
+  });
+
+  it("rejects invalid SSO identities and unsafe or cross-intent responses", async () => {
+    await expect(startAccountSSOVerification("ko", "../other", intent)).rejects.toThrow("Invalid SSO identity");
+    expect(request).not.toHaveBeenCalled();
+    for (const authorizationURL of ["http://idp.fixture.invalid", "javascript:alert(1)", "https://user:password@idp.fixture.invalid/", "https://idp.fixture.invalid/#token", "x".repeat(8193)]) {
+      request.mockResolvedValueOnce({ ...ready, protocolKind: "oidc", authorizationURL });
+      await expect(startAccountSSOVerification("ko", intent.id, intent)).rejects.toThrow();
+    }
+    request.mockResolvedValueOnce({ ...ready, protocolKind: "other", authorizationURL: "https://idp.fixture.invalid/" });
+    await expect(startAccountSSOVerification("ko", intent.id, intent)).rejects.toThrow("Invalid SSO authorization");
+    request.mockResolvedValueOnce({ ...ready, intentID: "other", protocolKind: "oidc", authorizationURL: "https://idp.fixture.invalid/" });
+    await expect(startAccountSSOVerification("ko", intent.id, intent)).rejects.toThrow("Invalid action proof response");
+  });
+
+  it("does not return an SSO authorization after cancellation", async () => {
+    const controller = new AbortController();
+    request.mockImplementationOnce(async () => { controller.abort(); return { ...ready, protocolKind: "oidc", authorizationURL: "https://idp.fixture.invalid/" }; });
+    await expect(startAccountSSOVerification("ko", intent.id, intent, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("does not return an authorization URL after cancellation or issue a canceled request", async () => {

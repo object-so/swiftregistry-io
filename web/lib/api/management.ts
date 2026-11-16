@@ -1561,6 +1561,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/reauth/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read existing action-proof metadata for an exact account intent
+         * @description Validates the current account, session, browser, origin, intent, action, target and live source. Does not consume or extend the proof, issue new proof/session cookies or execute the credential action. Only public intent UUID and the existing expiry are returned. Private, no-store.
+         */
+        post: operations["accountActionProofStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account/reauth/password": {
         parameters: {
             query?: never;
@@ -1595,6 +1615,46 @@ export interface paths {
          * @description Starts a separate PKCE and nonce-bound authorization attempt for a provider identity already linked to the current account. This is not a login, signup, email merge or target-connection operation. The shared provider callback requires the same current session and host-only browser binding. Enrolled MFA must complete before an action proof is issued. The safe account return values are reauth=ready, mfa, canceled or failed, with the public intent UUID; no proof token is placed in the URL.
          */
         post: operations["accountSocialProofStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/sso/{identityID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reauthenticate an existing organization SSO identity for one account action
+         * @description Requires a current session, CSRF and a linked, currently usable SSO identity. OIDC uses PKCE, nonce, prompt=login, max_age=0 and verified auth_time. SAML uses ForceAuthn and a signed AuthnInstant. The attempt expires within 300 seconds. This flow never performs login, signup, email merge or JIT provisioning. The source identity, organization configuration revision, membership, session, browser, origin and exact action are rechecked before issuing an action proof. Only the separate SAML browser-binding cookie uses Secure SameSite=None for the IdP POST; the session cookie retains SameSite=Lax. No proof token is returned in JSON or URLs.
+         */
+        post: operations["accountSSOProofStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/reauth/sso/saml/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Complete a staged SAML reauthentication on a same-site session-bound GET
+         * @description The shared SAML ACS verifies the signed response without requiring a cross-site session cookie, stores only a short-lived encrypted result and redirects here with a separate HttpOnly cookie. This endpoint requires the original current session, user, browser, origin and live SSO source. It consumes the staged result and issues a separate action-proof cookie, never a login session. The safe account return values are reauth=ready or failed with the public intent UUID.
+         */
+        get: operations["accountSAMLProofComplete"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1668,7 +1728,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Account security status */
+        /**
+         * Account security status
+         * @description Private, no-store snapshot of the current account and currently usable reauthentication methods. No identity subject, issuer, credential material or configuration revision is returned. Eligibility is checked again when verifying and committing a credential action.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -1684,19 +1747,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            totpEnabled: boolean;
-                            hasPassword: boolean;
-                            passkeys: {
-                                /** Format: uuid */
-                                id: string;
-                                name: string;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** Format: date-time */
-                                lastUsedAt: string | null;
-                            }[];
-                        };
+                        "application/json": components["schemas"]["AccountStatus"];
                     };
                 };
                 /** @description BadRequest */
@@ -3470,11 +3521,50 @@ export interface components {
             /** Format: uuid */
             intentID: string;
         };
+        AccountStatus: {
+            /** Format: uuid */
+            userID: string;
+            totpEnabled: boolean;
+            hasPassword: boolean;
+            passwordReauthenticationAllowed: boolean;
+            ssoEnforced: boolean;
+            emergencyMethodsRequired: boolean;
+            availableProviders: components["schemas"]["SocialLoginProvider"][];
+            passkeys: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                lastUsedAt?: string | null;
+                reauthenticationAllowed: boolean;
+            }[];
+            connections: {
+                /** Format: uuid */
+                id: string;
+                provider: components["schemas"]["SocialLoginProvider"];
+                reauthenticationAllowed: boolean;
+            }[];
+            ssoConnections: {
+                /** Format: uuid */
+                id: string;
+                /** @description Present only for a current organization membership. */
+                organizationName?: string | null;
+                reauthenticationAllowed: boolean;
+            }[];
+        };
         AccountActionReady: {
             /** Format: uuid */
             intentID: string;
             /** Format: date-time */
             expiresAt: string;
+        };
+        AccountSSOAuthorization: components["schemas"]["AccountActionReady"] & {
+            /** @enum {string} */
+            protocolKind: "oidc" | "saml";
+            /** Format: uri */
+            authorizationURL: string;
         };
         /** @enum {string} */
         SocialLoginProvider: "github" | "google";
@@ -8999,6 +9089,37 @@ export interface operations {
             422: components["responses"]["UnprocessableEntity"];
         };
     };
+    accountActionProofStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Existing proof metadata only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionReady"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
     accountPasswordProof: {
         parameters: {
             query?: never;
@@ -9060,6 +9181,63 @@ export interface operations {
             409: components["responses"]["AccountCredentialProblem"];
             415: components["responses"]["AccountCredentialProblem"];
             429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSSOProofStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identityID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountActionIntent"];
+            };
+        };
+        responses: {
+            /** @description Private, no-store authorization metadata and separate browser-binding cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSSOAuthorization"];
+                };
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
+            415: components["responses"]["AccountCredentialProblem"];
+            429: components["responses"]["AccountCredentialProblem"];
+            503: components["responses"]["AccountCredentialProblem"];
+        };
+    };
+    accountSAMLProofComplete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fixed account settings redirect; private, no-store. Staged-result cookie is cleared. */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["AccountCredentialProblem"];
+            401: components["responses"]["AccountCredentialProblem"];
+            403: components["responses"]["AccountCredentialProblem"];
+            409: components["responses"]["AccountCredentialProblem"];
             503: components["responses"]["AccountCredentialProblem"];
         };
     };

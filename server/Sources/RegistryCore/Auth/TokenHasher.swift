@@ -7,6 +7,8 @@ public enum AccountChallengePurpose: String, Codable, CaseIterable, Sendable {
     case passkeyRegistration = "account_passkey_registration"
     case socialReauthentication = "account_social_reauthentication"
     case socialLink = "account_social_link"
+    case ssoReauthentication = "account_sso_reauthentication"
+    case ssoResult = "account_sso_result"
 }
 
 /// API 토큰의 **생성·해시**(평문은 절대 저장하지 않는다). 토큰 해시는 `SHA-256(plaintext + pepper)`의 소문자

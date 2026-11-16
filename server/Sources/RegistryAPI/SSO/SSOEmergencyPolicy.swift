@@ -4,6 +4,11 @@ import RegistryCore
 import SQLKit
 
 enum SSOEmergencyPolicy {
+    static func requiresEmergencyMethods(_ user: UUID, on db: any Database) async throws -> Bool {
+        let owned = try await Membership.query(on: db).filter(\.$user.$id == user).filter(\.$role == .owner).all().map { $0.$organization.id }
+        guard !owned.isEmpty else { return false }
+        return try await OrganizationSSO.query(on: db).filter(\.$organization.$id ~~ owned).filter(\.$enabled == true).filter(\.$enforced == true).count() > 0
+    }
     static func owners(_ org: UUID, on db: any Database) async throws -> Set<UUID> {
         Set(try await Membership.query(on: db).filter(\.$organization.$id == org)
             .filter(\.$role == .owner).all().map { $0.$user.id })

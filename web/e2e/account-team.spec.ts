@@ -84,14 +84,20 @@ test("invitation requires verified email and can be retried after verification",
   await expect(page.getByRole("status")).toHaveText("Invitation accepted. Open your dashboard to view the organization.");
 });
 
-test("credential enrollment rejects missing and wrong current passwords", async ({ page }) => {
+test("credential enrollment requires a current password for TOTP and a proof intent for passkeys", async ({ page }) => {
   await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-${randomUUID()}`, domain: "127.0.0.1", path: "/" }]);
   const csrf = await page.request.get("/api/auth/csrf");
   const { token } = await csrf.json();
-  for (const path of ["/api/account/totp/setup", "/api/account/totp/confirm", "/api/account/passkeys/options", "/api/account/passkeys"]) {
+  for (const path of ["/api/account/totp/setup", "/api/account/totp/confirm"]) {
     for (const body of [{}, { currentPassword: "wrong-password" }]) {
       const response = await page.request.post(path, { headers: { "X-CSRF-Token": token }, data: body });
       expect(response.status()).toBe(401);
+    }
+  }
+  for (const path of ["/api/account/passkeys/options", "/api/account/passkeys"]) {
+    for (const body of [{}, { currentPassword: "current-password-fixture" }]) {
+      const response = await page.request.post(path, { headers: { "X-CSRF-Token": token }, data: body });
+      expect(response.status()).toBe(400);
     }
   }
 });

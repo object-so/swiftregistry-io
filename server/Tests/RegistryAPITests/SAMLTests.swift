@@ -16,7 +16,7 @@ final class SAMLTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let issuer = "https://idp.example/entity", acs = "https://app.example/api/sso/saml/acs", sp = "https://registry.example"
 
-    func fixture(audience: String? = nil, expiry: TimeInterval = 300, request: String = "_request", issuer: String? = nil, signatureOnResponse: Bool = false) throws -> (String, String) {
+    func fixture(audience: String? = nil, expiry: TimeInterval = 300, request: String = "_request", issuer: String? = nil, signatureOnResponse: Bool = false, authnStatements: [String] = [], defaultNamespaceConfirmationStart: TimeInterval? = nil) throws -> (String, String) {
         let key = try _RSA.Signing.PrivateKey(keySize: .bits2048)
         let name = try DistinguishedName { CommonName("SAML test") }
         let cert = try Certificate(version: .v3, serialNumber: .init(), publicKey: .init(key.publicKey),
@@ -29,6 +29,18 @@ final class SAMLTests: XCTestCase {
         """
         let doc = try SAMLIdentity.parse(Data(xml.utf8))
         let assertion = try SAMLIdentity.one(XCTUnwrap(doc.rootElement()), "Assertion", SAMLIdentity.assertion)
+        if let start = defaultNamespaceConfirmationStart {
+            let subject = try SAMLIdentity.one(assertion, "Subject", SAMLIdentity.assertion)
+            let confirmation = try SAMLIdentity.one(subject, "SubjectConfirmation", SAMLIdentity.assertion)
+            let data = try SAMLIdentity.one(confirmation, "SubjectConfirmationData", SAMLIdentity.assertion)
+            data.addNamespace(XMLNode.namespace(withName: "", stringValue: SAMLIdentity.assertion) as! XMLNode)
+            data.addAttribute(XMLNode.attribute(withName: "NotBefore", stringValue: date.string(from: now.addingTimeInterval(start))) as! XMLNode)
+        }
+        for instant in authnStatements {
+            let statement = XMLElement(name: "a:AuthnStatement", uri: SAMLIdentity.assertion)
+            statement.addAttribute(XMLNode.attribute(withName: "AuthnInstant", stringValue: instant) as! XMLNode)
+            assertion.addChild(statement)
+        }
         let signature = try SAMLIdentity.one(assertion, "Signature", SAMLIdentity.ds)
         let info = try SAMLIdentity.one(signature, "SignedInfo", SAMLIdentity.ds)
         let reference = try SAMLIdentity.one(info, "Reference", SAMLIdentity.ds)
@@ -46,6 +58,59 @@ final class SAMLTests: XCTestCase {
     }
     func verify(_ xml: String, _ cert: String, request: String = "_request") throws -> (email: String, sub: String) {
         try SAMLIdentity.verify(Data(xml.utf8), certificatePEM: cert, issuer: issuer, acs: acs, entityID: sp, requestID: request, allowedDomains: ["example.com"], now: now)
+    }
+
+    func testFreshAuthenticationRequiresOneSignedAuthnStatement() throws {
+        let date = ISO8601DateFormatter(), validInstant = ISO8601DateFormatter().string(from: now.addingTimeInterval(-5))
+        func fresh(_ xml: String, _ cert: String) throws -> (email: String, sub: String, authenticatedAt: Date) {
+            try SAMLIdentity.verifyFresh(Data(xml.utf8), certificatePEM: cert, issuer: issuer, acs: acs, entityID: sp,
+                requestID: "_request", allowedDomains: ["example.com"], startedAt: now.addingTimeInterval(-10), now: now)
+        }
+        let (valid, cert) = try fixture(authnStatements: [validInstant])
+        XCTAssertNoThrow(try verify(valid, cert), "Fresh SAML fixture must pass the unchanged signature verifier")
+        XCTAssertEqual(try fresh(valid, cert).authenticatedAt, now.addingTimeInterval(-5))
+        XCTAssertEqual(try fresh(valid, cert).email, "alice@example.com")
+        let (legacy, legacyCert) = try fixture()
+        XCTAssertEqual(try verify(legacy, legacyCert).email, "alice@example.com")
+        XCTAssertThrowsError(try fresh(legacy, legacyCert))
+        for statements in [[validInstant, validInstant], [date.string(from: now.addingTimeInterval(-301))],
+                           [date.string(from: now.addingTimeInterval(-41))], [date.string(from: now.addingTimeInterval(31))], [""], ["invalid"]] {
+            let (xml, pem) = try fixture(authnStatements: statements)
+            XCTAssertThrowsError(try fresh(xml, pem))
+        }
+        let tampered = valid.replacingOccurrences(of: validInstant, with: date.string(from: now))
+        XCTAssertThrowsError(try fresh(tampered, cert))
+        let unsigned = try SAMLIdentity.parse(Data(legacy.utf8))
+        let statement = XMLElement(name: "a:AuthnStatement", uri: SAMLIdentity.assertion)
+        statement.addAttribute(XMLNode.attribute(withName: "AuthnInstant", stringValue: validInstant) as! XMLNode)
+        unsigned.rootElement()?.addChild(statement)
+        XCTAssertNoThrow(try verify(unsigned.xmlString, legacyCert))
+        XCTAssertThrowsError(try fresh(unsigned.xmlString, legacyCert))
+    }
+
+    func testUnqualifiedAttributesWithDefaultNamespaceRejectQualifiedLookalikes() throws {
+        let prefix = "<a:Node xmlns:a=\"\(SAMLIdentity.assertion)\" xmlns=\"\(SAMLIdentity.assertion)\" xmlns:other=\"urn:other\""
+        let both = try SAMLIdentity.parse(Data((prefix + " AuthnInstant=\"expected\" other:AuthnInstant=\"wrong\"/>").utf8))
+        XCTAssertEqual(try SAMLIdentity.attr(XCTUnwrap(both.rootElement()), "AuthnInstant"), "expected")
+        let qualified = try SAMLIdentity.parse(Data((prefix + " other:AuthnInstant=\"wrong\"/>").utf8))
+        XCTAssertNil(try SAMLIdentity.optionalAttr(XCTUnwrap(qualified.rootElement()), "AuthnInstant"))
+        XCTAssertThrowsError(try SAMLIdentity.attr(XCTUnwrap(qualified.rootElement()), "AuthnInstant"))
+    }
+
+    func testDefaultNamespaceConfirmationStillHonorsNotBefore() throws {
+        let (valid, cert) = try fixture(defaultNamespaceConfirmationStart: -5)
+        XCTAssertNoThrow(try verify(valid, cert))
+        let (future, futureCert) = try fixture(defaultNamespaceConfirmationStart: 121)
+        XCTAssertThrowsError(try verify(future, futureCert))
+    }
+
+    func testDefaultNamespaceDoesNotHideNonemptyCanonicalPrefixList() throws {
+        for value in ["", "a"] {
+            let xml = "<ds:CanonicalizationMethod xmlns:ds=\"\(SAMLIdentity.ds)\" xmlns:ec=\"\(SAMLIdentity.c14n)\" Algorithm=\"\(SAMLIdentity.c14n)\"><ec:InclusiveNamespaces xmlns=\"\(SAMLIdentity.c14n)\" PrefixList=\"\(value)\"/></ds:CanonicalizationMethod>"
+            let doc = try SAMLIdentity.parse(Data(xml.utf8))
+            if value.isEmpty { XCTAssertNoThrow(try SAMLIdentity.algorithm(XCTUnwrap(doc.rootElement()), SAMLIdentity.c14n)) }
+            else { XCTAssertThrowsError(try SAMLIdentity.algorithm(XCTUnwrap(doc.rootElement()), SAMLIdentity.c14n)) }
+        }
     }
     func testValidAndTampering() throws {
         let (xml, cert) = try fixture()

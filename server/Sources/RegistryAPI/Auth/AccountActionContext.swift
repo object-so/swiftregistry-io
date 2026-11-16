@@ -35,6 +35,7 @@ enum AccountCredentialSource: Codable, Equatable, Sendable {
     case password(revision: String)
     case passkey(id: UUID, relyingPartyID: String, revision: String)
     case social(id: UUID, provider: SocialLoginProvider, revision: String, configurationRevision: String)
+    case sso(id: UUID, organizationID: UUID, revision: String, configurationRevision: UUID)
 
     func validate() throws {
         switch self {
@@ -47,6 +48,8 @@ enum AccountCredentialSource: Codable, Equatable, Sendable {
         case let .social(_, _, revision, configurationRevision):
             guard Checksum.isSHA256Hex(revision), Checksum.isSHA256Hex(configurationRevision)
             else { throw AccountActionContext.Failure.invalid }
+        case let .sso(_, _, revision, _):
+            guard Checksum.isSHA256Hex(revision) else { throw AccountActionContext.Failure.invalid }
         }
     }
 }

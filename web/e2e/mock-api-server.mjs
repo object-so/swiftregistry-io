@@ -73,6 +73,15 @@ function readJsonBody(req) {
 const billingStates = new Map();
 const ssoStates = new Map();
 const accountStates = new Map();
+function accountSnapshot(state) {
+  const hasPassword = state?.hasPassword ?? true;
+  const keys = state?.passkeys ?? [{ id: "00000000-0000-0000-0000-0000000000e1", name: "Synthetic E2E passkey", createdAt: "2026-11-01T00:00:00Z", lastUsedAt: null }];
+  // Wire-only UI fixtures. Native PostgreSQL/WebAuthn tests prove actual eligibility and proof enforcement.
+  return { userID: ME.user.id, totpEnabled: state?.totpEnabled ?? false, hasPassword,
+    passwordReauthenticationAllowed: hasPassword, ssoEnforced: false, emergencyMethodsRequired: false,
+    availableProviders: [], connections: [], ssoConnections: [],
+    passkeys: keys.map(key => ({ id: key.id, name: key.name, createdAt: key.createdAt, lastUsedAt: key.lastUsedAt ?? null, reauthenticationAllowed: key.reauthenticationAllowed ?? true })) };
+}
 const teamStates = new Map();
 const tokenStates = new Map();
 const packageGrantStates = new Map();
@@ -485,12 +494,12 @@ const server = createServer(async (req, res) => {
   if (url.startsWith("/api/account")) {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
     if (url === "/api/account" && method === "GET" && !state) {
-      sendJson(res, 200, { totpEnabled: false, hasPassword: true, passkeys: [{ id: "00000000-0000-0000-0000-0000000000e1", name: "Synthetic E2E passkey", createdAt: "2026-11-01T00:00:00Z", lastUsedAt: null }] }); return;
+      sendJson(res, 200, accountSnapshot(null), { "Cache-Control": "private, no-store" }); return;
     }
     if (!state) { sendJson(res, 401, { status: 401 }); return; }
-    if (url === "/api/account" && method === "GET") { sendJson(res, 200, { ...state, hasPassword: true }); return; }
+    if (url === "/api/account" && method === "GET") { sendJson(res, 200, accountSnapshot(state), { "Cache-Control": "private, no-store" }); return; }
     const body = method === "GET" ? {} : await readJsonBody(req);
-    if (["/api/account/totp/setup", "/api/account/totp/confirm", "/api/account/passkeys/options", "/api/account/passkeys"].includes(url) && method === "POST" && body.currentPassword !== "current-password-fixture") {
+    if (["/api/account/totp/setup", "/api/account/totp/confirm"].includes(url) && method === "POST" && body.currentPassword !== "current-password-fixture") {
       sendJson(res, 401, { status: 401 }); return;
     }
     if (url === "/api/account/totp/setup") { sendJson(res, 200, { otpauthURI: "otpauth://totp/Swift%20Registry:dev@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Swift%20Registry" }); return; }
@@ -501,10 +510,16 @@ const server = createServer(async (req, res) => {
     }
     if (url === "/api/account/totp" && method === "DELETE") { state.totpEnabled = false; }
     if (url === "/api/account/passkeys/options") {
-      sendJson(res, 200, { challenge: "Y2hhbGxlbmdl", rp: { id: "127.0.0.1", name: "Swift Registry" }, user: { id: "dXNlcg", name: ME.user.email, displayName: ME.user.name }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "required", userVerification: "required" } }); return;
+      if (!body.id || body.kind !== "registerPasskey") { sendJson(res, 400, { status: 400 }); return; }
+      sendJson(res, 403, { status: 403, title: "A native action proof is required; this UI fixture does not issue one" }); return;
     }
-    if (url === "/api/account/passkeys" && method === "POST") { state.passkeys.push({ id: randomUUID(), name: body.name, createdAt: "2026-11-03T00:00:00Z", lastUsedAt: null }); res.writeHead(201); res.end(); return; }
-    if (url.startsWith("/api/account/passkeys/") && method === "DELETE") { state.passkeys = state.passkeys.filter(item => item.id !== url.split("/").at(-1)); }
+    if (url === "/api/account/passkeys" && method === "POST") {
+      sendJson(res, body.intentID ? 403 : 400, { status: body.intentID ? 403 : 400 }); return;
+    }
+    if (url.startsWith("/api/account/reauth/")) { sendJson(res, 403, { status: 403 }); return; }
+    if (url === "/api/account/password" || url.startsWith("/api/account/passkeys/") || url.startsWith("/api/account/connections/")) {
+      sendJson(res, 403, { status: 403, title: "Credential writes require the native fixture" }); return;
+    }
     res.writeHead(204); res.end(); return;
   }
 
