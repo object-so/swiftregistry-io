@@ -93,6 +93,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
         do {
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url), maxConnectionsPerEventLoop: 4), as: .psql)
             app.dashboardOrigins = try DashboardOrigins(primary: URL(string: origin)!)
+            app.registryBaseURL = try RegistryBaseURL.validated("https://registry.fixture.invalid", requireHTTPS: true)
             app.migrations.add(CreateBootstrap()); app.migrations.add(RegistryPersistence.migrations()); try await app.autoMigrate()
             let now = Date(), tokens = try TokenHasher(pepper: "sso-proof-http-fixture"), session = tokens.generate()
             app.tokenHasher = tokens; app.passwordHasher = BcryptPasswordHasher(cost: 4); app.socialLoginClock = { now }; configureSessionStore(app)
@@ -127,7 +128,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
             req.headers.cookie = [SessionCookie.name: .init(string: f.session)]; if csrf { req.addCSRF(hasher: f.tokens) }
             try req.content.encode(intent)
         })
-        XCTAssertEqual(response.status, .ok)
+        XCTAssertEqual(response.status, .ok, "SSO proof start response: \(response.body.string)")
         let data = try JSONSerialization.jsonObject(with: Data(response.body.readableBytesView)) as? [String: Any]
         let url = try XCTUnwrap(data?["authorizationURL"] as? String), components = try XCTUnwrap(URLComponents(string: url))
         XCTAssertEqual(data?["intentID"] as? String, intent.id.uuidString); XCTAssertNotNil(data?["expiresAt"] as? String)
