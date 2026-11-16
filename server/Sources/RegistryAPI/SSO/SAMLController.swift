@@ -6,7 +6,7 @@ import Vapor
 
 extension SSOController {
     func samlURLs(_ req: Request) throws -> (entityID: String, acs: String) {
-        guard let raw = Environment.get("REGISTRY_BASE_URL") else { throw Self.denied(req) }
+        guard let raw = req.application.registryBaseURL ?? Environment.get("REGISTRY_BASE_URL") else { throw Self.denied(req) }
         let entityID = try RegistryBaseURL.validated(raw, requireHTTPS: true).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         // ACS lives on the dashboard host, not the SwiftPM registry host.
         let (origin, _) = try PasskeyController().configuration(req)
