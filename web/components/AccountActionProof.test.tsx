@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountActionProof, type AccountProofLabels, type AccountProofSource } from "./AccountActionProof";
 import { proveAccountWithPassword, type AccountProofReady } from "@/lib/auth/account-proofs";
 import { proveAccountWithPasskey } from "@/lib/auth/account-passkeys";
+import { ApiError } from "@/lib/api/client";
 
 vi.mock("@/lib/auth/account-proofs", () => ({ proveAccountWithPassword: vi.fn(), startAccountSocialVerification: vi.fn(), startAccountSSOVerification: vi.fn() }));
 vi.mock("@/lib/auth/account-passkeys", () => ({ proveAccountWithPasskey: vi.fn() }));
@@ -36,7 +37,7 @@ describe("account action verification panel", () => {
     fireEvent.change(screen.getByLabelText(labels.code), { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: labels.verify }));
     await waitFor(() => expect(view.onVerified).toHaveBeenCalledWith(result));
-    expect(proveAccountWithPassword).toHaveBeenCalledWith("en", { intent, currentPassword: "fixture-password", code: "123456" }, expect.any(AbortSignal));
+    expect(proveAccountWithPassword).toHaveBeenCalledWith("en", userID, { intent, currentPassword: "fixture-password", code: "123456" }, expect.any(AbortSignal));
     expect(screen.getByLabelText(labels.currentPassword)).toHaveValue("");
     expect(screen.getByLabelText(labels.code)).toHaveValue("");
   });
@@ -48,7 +49,19 @@ describe("account action verification panel", () => {
     fireEvent.click(screen.getByLabelText(labels.useRecoveryCode));
     fireEvent.change(screen.getByLabelText(labels.recoveryCode), { target: { value: "alpha-beta-123" } });
     fireEvent.click(screen.getByRole("button", { name: labels.verify }));
-    await waitFor(() => expect(proveAccountWithPassword).toHaveBeenCalledWith("en", { intent, currentPassword: "fixture-password", recoveryCode: "alpha-beta-123" }, expect.any(AbortSignal)));
+    await waitFor(() => expect(proveAccountWithPassword).toHaveBeenCalledWith("en", userID, { intent, currentPassword: "fixture-password", recoveryCode: "alpha-beta-123" }, expect.any(AbortSignal)));
+  });
+
+  it("clears password and authenticator input when the captured account context is no longer authorized", async () => {
+    vi.mocked(proveAccountWithPassword).mockRejectedValueOnce(new ApiError(401, undefined));
+    const view = mount(); fireEvent.click(screen.getByRole("button", { name: "Password" }));
+    fireEvent.change(screen.getByLabelText(labels.currentPassword), { target: { value: "old-account-password" } });
+    fireEvent.change(screen.getByLabelText(labels.code), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.verify }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(labels.sessionExpired));
+    expect(screen.getByLabelText(labels.currentPassword)).toHaveValue("");
+    expect(screen.getByLabelText(labels.code)).toHaveValue("");
+    expect(view.onVerified).not.toHaveBeenCalled();
   });
 
   it("cancels an authenticator request and ignores a late response", async () => {
@@ -56,7 +69,7 @@ describe("account action verification panel", () => {
     vi.mocked(proveAccountWithPasskey).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const view = mount([{ kind: "passkey", label: "Another passkey" }]);
     fireEvent.click(screen.getByRole("button", { name: "Another passkey" }));
-    const signal = vi.mocked(proveAccountWithPasskey).mock.calls[0][2]!;
+    const signal = vi.mocked(proveAccountWithPasskey).mock.calls[0][3]!;
     fireEvent.click(screen.getByRole("button", { name: labels.cancel }));
     expect(signal.aborted).toBe(true); expect(view.onCancel).toHaveBeenCalledOnce();
     await act(async () => finish(ready())); expect(view.onVerified).not.toHaveBeenCalled();
@@ -77,7 +90,7 @@ describe("account action verification panel", () => {
     fireEvent.change(screen.getByLabelText(labels.currentPassword), { target: { value: "previous-account-password" } });
     fireEvent.change(screen.getByLabelText(labels.code), { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: labels.verify }));
-    const signal = vi.mocked(proveAccountWithPassword).mock.calls[0][2]!;
+    const signal = vi.mocked(proveAccountWithPassword).mock.calls[0][3]!;
     view.rerender(<AccountActionProof locale="en" userID={changed === "account" ? "00000000-0000-4000-8000-000000000099" : userID}
       intent={changed === "intent" ? { ...intent, id: "00000000-0000-4000-8000-000000000099" } : intent}
       sources={[passwordSource]} title="Remove work passkey" labels={labels} onVerified={view.onVerified} onCancel={view.onCancel} />);

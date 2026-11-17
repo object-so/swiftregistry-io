@@ -79,7 +79,7 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
         const returnedIntent = result.intent;
         if (!returnedIntent) throw new Error("Missing account intent");
         if (result.channel === "reauth" && result.result === "ready") {
-          const ready = await readAccountProof(locale, returnedIntent, controller.signal);
+          const ready = await readAccountProof(locale, status.userID, returnedIntent, controller.signal);
           if (active()) setFlow({ intent: returnedIntent, step: "confirm", ready });
         } else if (result.channel === "reauth" && result.result === "mfa") {
           if (active()) setFlow({ intent: returnedIntent, step: "mfa" });
@@ -154,6 +154,11 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
     try { await action(controller.signal); }
     catch (failure) {
       if (ticket === epoch.current && !controller.signal.aborted) {
+        if (failure instanceof ApiError && failure.status === 401) {
+          clear();
+          try { await onRefresh(); } catch { /* The parent discards an unverified account snapshot. */ }
+          if (ticket !== epoch.current || controller.signal.aborted) return;
+        }
         navigating.current = false;
         const removing = flow && ["unlink", "removePassword", "removePasskey"].includes(flow.intent.kind);
         setFailed(true); setMessage(failure instanceof ApiError ? failure.status === 401 ? t.sessionExpired : failure.status === 409 ? removing ? t.lastMethod : t.conflict : t.error : t.unconfirmed);
@@ -167,15 +172,15 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
     if (!targetAvailable(flow.intent)) throw new ApiError(403, undefined);
     const action = flow.intent, submittedPassword = password;
     if (action.kind === "link") {
-      const url = await startAccountConnection(locale, action, location.origin, signal); signal.throwIfAborted();
+      const url = await startAccountConnection(locale, status.userID, action, location.origin, signal); signal.throwIfAborted();
       saveAccountIntent(sessionStorage, action, status.userID, location.origin, flow.ready.expiresAt);
       navigating.current = true; setMessage(t.redirecting);
       location.assign(url); return;
     }
-    if (action.kind === "setPassword") await changeAccountPassword(locale, { intentID: action.id, new: submittedPassword }, signal);
-    else if (action.kind === "registerPasskey") await registerAccountPasskey(locale, action, name, signal);
-    else if (action.kind === "removePasskey") await removeAccountPasskey(locale, action, signal);
-    else await accountRequest(locale, action.kind === "removePassword" ? "/api/account/password" : `/api/account/connections/${encodeURIComponent(action.target ?? "")}`, "DELETE", { intentID: action.id }, signal);
+    if (action.kind === "setPassword") await changeAccountPassword(locale, status.userID, { intentID: action.id, new: submittedPassword }, signal);
+    else if (action.kind === "registerPasskey") await registerAccountPasskey(locale, status.userID, action, name, signal);
+    else if (action.kind === "removePasskey") await removeAccountPasskey(locale, status.userID, action, signal);
+    else await accountRequest(locale, action.kind === "removePassword" ? "/api/account/password" : `/api/account/connections/${encodeURIComponent(action.target ?? "")}`, "DELETE", { intentID: action.id }, { signal, expectedUserID: status.userID });
     signal.throwIfAborted(); await onRefresh(); signal.throwIfAborted();
     if (action.kind === "setPassword" && draftPassword.current !== submittedPassword) {
       setFlow({ intent: action, step: "confirm" }); setMessage(t.changedDuringRequest);
@@ -214,7 +219,7 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
       onKeyDown={event => { if (event.key === "Escape" && !busy) { event.preventDefault(); event.stopPropagation(); close(); } }} className="mt-5 rounded-xl border border-line-strong bg-canvas p-5 focus:outline-none">
       <h3 className="break-words font-semibold text-ink">{title(flow.intent)}</h3>
       {!targetAvailable(flow.intent) && <p role="alert" className="mt-3 text-sm text-error">{t.targetChanged}</p>}
-      {flow.step === "mfa" ? <form className="mt-4 space-y-4" onSubmit={event => { event.preventDefault(); void run(async signal => verified(await finishAccountSocialMFA(locale, { intentID: flow.intent.id, ...(recovery ? { recoveryCode: code } : { code }) }, signal))); }}>
+      {flow.step === "mfa" ? <form className="mt-4 space-y-4" onSubmit={event => { event.preventDefault(); void run(async signal => verified(await finishAccountSocialMFA(locale, status.userID, { intentID: flow.intent.id, ...(recovery ? { recoveryCode: code } : { code }) }, signal))); }}>
         <p className="text-sm text-ink-2">{t.mfaHelp}</p><label className="block text-sm text-ink-2">{recovery ? t.recoveryCode : c.code}<input required value={code} disabled={busy} autoComplete="one-time-code" inputMode={recovery ? "text" : "numeric"} pattern={recovery ? undefined : "[0-9]{6}"} maxLength={recovery ? 256 : 6} onChange={event => setCode(event.target.value)} className={field} /></label>
         {!status.emergencyMethodsRequired && <label className="flex min-h-11 items-center gap-3 text-sm text-ink-2"><input type="checkbox" checked={recovery} disabled={busy} onChange={event => { setRecovery(event.target.checked); setCode(""); }} />{t.useRecoveryCode}</label>}
         <Button type="submit" disabled={busy}>{t.verify}</Button>

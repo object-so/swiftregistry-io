@@ -14,39 +14,39 @@ export function accountProofReady(value: unknown, intentID: string): AccountProo
   return { intentID, expiresAt: ready.expiresAt };
 }
 
-export async function readAccountProof(locale: string, intent: AccountIntent, signal?: AbortSignal) {
+export async function readAccountProof(locale: string, userID: string, intent: AccountIntent, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const response = await accountRequest<unknown>(locale, "/api/account/reauth/status", "POST", intent, signal);
+  const response = await accountRequest<unknown>(locale, "/api/account/reauth/status", "POST", intent, { signal, expectedUserID: userID });
   signal?.throwIfAborted();
   return accountProofReady(response, intent.id);
 }
 
-export async function proveAccountWithPassword(locale: string, request: components["schemas"]["AccountPasswordProofRequest"], signal?: AbortSignal) {
+export async function proveAccountWithPassword(locale: string, userID: string, request: components["schemas"]["AccountPasswordProofRequest"], signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const response = await accountRequest<unknown>(locale, "/api/account/reauth/password", "POST", request, signal);
+  const response = await accountRequest<unknown>(locale, "/api/account/reauth/password", "POST", request, { signal, expectedUserID: userID });
   signal?.throwIfAborted();
   return accountProofReady(response, request.intent.id);
 }
 
-export async function finishAccountSocialMFA(locale: string, request: components["schemas"]["AccountMFAProofRequest"], signal?: AbortSignal) {
+export async function finishAccountSocialMFA(locale: string, userID: string, request: components["schemas"]["AccountMFAProofRequest"], signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const response = await accountRequest<unknown>(locale, "/api/account/reauth/mfa", "POST", request, signal);
+  const response = await accountRequest<unknown>(locale, "/api/account/reauth/mfa", "POST", request, { signal, expectedUserID: userID });
   signal?.throwIfAborted();
   return accountProofReady(response, request.intentID);
 }
 
-export async function startAccountSocialVerification(locale: string, provider: SocialProvider, intent: AccountIntent, origin: string, signal?: AbortSignal) {
+export async function startAccountSocialVerification(locale: string, userID: string, provider: SocialProvider, intent: AccountIntent, origin: string, signal?: AbortSignal) {
   if (provider !== "github" && provider !== "google") throw new Error("Invalid social provider");
   signal?.throwIfAborted();
-  const response = await accountRequest<unknown>(locale, `/api/account/reauth/social/${provider}`, "POST", intent, signal);
+  const response = await accountRequest<unknown>(locale, `/api/account/reauth/social/${provider}`, "POST", intent, { signal, expectedUserID: userID });
   signal?.throwIfAborted();
   return socialAuthorizationURL(provider, response, origin, "account");
 }
 
-export async function startAccountSSOVerification(locale: string, identityID: string, intent: AccountIntent, signal?: AbortSignal) {
+export async function startAccountSSOVerification(locale: string, userID: string, identityID: string, intent: AccountIntent, signal?: AbortSignal) {
   if (!uuid.test(identityID)) throw new Error("Invalid SSO identity");
   signal?.throwIfAborted();
-  const response = await accountRequest<unknown>(locale, `/api/account/reauth/sso/${identityID}`, "POST", intent, signal);
+  const response = await accountRequest<unknown>(locale, `/api/account/reauth/sso/${identityID}`, "POST", intent, { signal, expectedUserID: userID });
   signal?.throwIfAborted();
   const ready = accountProofReady(response, intent.id);
   const value = response as Partial<components["schemas"]["AccountSSOAuthorization"]>;
@@ -58,23 +58,23 @@ export async function startAccountSSOVerification(locale: string, identityID: st
   return { ...ready, authorizationURL: url.href };
 }
 
-export async function startAccountConnection(locale: string, intent: AccountIntent, origin: string, signal?: AbortSignal) {
+export async function startAccountConnection(locale: string, userID: string, intent: AccountIntent, origin: string, signal?: AbortSignal) {
   const provider = intent.target;
   if (intent.kind !== "link" || (provider !== "github" && provider !== "google")) throw new Error("Invalid connection intent");
   signal?.throwIfAborted();
-  const response = await accountRequest<unknown>(locale, `/api/account/connections/${provider}/start`, "POST", intent, signal);
+  const response = await accountRequest<unknown>(locale, `/api/account/connections/${provider}/start`, "POST", intent, { signal, expectedUserID: userID });
   signal?.throwIfAborted();
   return socialAuthorizationURL(provider, response, origin, "account");
 }
 
-export async function changeAccountPassword(locale: string, request: components["schemas"]["AccountPasswordChangeRequest"], signal?: AbortSignal) {
+export async function changeAccountPassword(locale: string, userID: string, request: components["schemas"]["AccountPasswordChangeRequest"], signal?: AbortSignal) {
   signal?.throwIfAborted();
-  await accountRequest(locale, "/api/account/password", "POST", request, signal);
+  await accountRequest(locale, "/api/account/password", "POST", request, { signal, expectedUserID: userID });
 }
 
-export async function removeAccountPasskey(locale: string, intent: AccountIntent, signal?: AbortSignal) {
+export async function removeAccountPasskey(locale: string, userID: string, intent: AccountIntent, signal?: AbortSignal) {
   if (intent.kind !== "removePasskey" || typeof intent.target !== "string" ||
       !uuid.test(intent.target)) throw new Error("Invalid passkey removal intent");
   signal?.throwIfAborted();
-  await accountRequest(locale, `/api/account/passkeys/${intent.target}`, "DELETE", { intentID: intent.id }, signal);
+  await accountRequest(locale, `/api/account/passkeys/${intent.target}`, "DELETE", { intentID: intent.id }, { signal, expectedUserID: userID });
 }

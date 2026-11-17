@@ -90,13 +90,13 @@ test("credential enrollment requires a current password for TOTP and a proof int
   const { token } = await csrf.json();
   for (const path of ["/api/account/totp/setup", "/api/account/totp/confirm"]) {
     for (const body of [{}, { currentPassword: "wrong-password" }]) {
-      const response = await page.request.post(path, { headers: { "X-CSRF-Token": token }, data: body });
+      const response = await page.request.post(path, { headers: { "X-CSRF-Token": token, "X-Account-User-ID": "00000000-0000-0000-0000-000000000001" }, data: body });
       expect(response.status()).toBe(401);
     }
   }
   for (const path of ["/api/account/passkeys/options", "/api/account/passkeys"]) {
     for (const body of [{}, { currentPassword: "current-password-fixture" }]) {
-      const response = await page.request.post(path, { headers: { "X-CSRF-Token": token }, data: body });
+      const response = await page.request.post(path, { headers: { "X-CSRF-Token": token, "X-Account-User-ID": "00000000-0000-0000-0000-000000000001" }, data: body });
       expect(response.status()).toBe(400);
     }
   }

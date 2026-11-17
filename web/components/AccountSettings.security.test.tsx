@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { getDictionary } from "@/lib/i18n";
 import { accountRequest, type AccountStatus } from "@/lib/api/account";
 import { AccountSettings } from "./AccountSettings";
+import { ApiError } from "@/lib/api/client";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -41,12 +42,25 @@ it("keeps profile saving and authenticator setup bound to their own fields", asy
   vi.mocked(accountRequest).mockResolvedValueOnce({});
   fireEvent.change(screen.getByLabelText(d.account.name), { target: { value: "Updated fixture" } });
   fireEvent.click(screen.getByRole("button", { name: d.account.save }));
-  await waitFor(() => expect(accountRequest).toHaveBeenCalledWith("en", "/api/account", "PATCH", { name: "Updated fixture" }));
+  await waitFor(() => expect(accountRequest).toHaveBeenCalledWith("en", "/api/account", "PATCH", { name: "Updated fixture" }, { expectedUserID: user.id }));
   await waitFor(() => expect(screen.getByRole("button", { name: d.account.setup })).toBeEnabled());
   const otpauthURI = "otpauth://totp/Fixture?secret=JBSWY3DPEHPK3PXP";
   vi.mocked(accountRequest).mockResolvedValueOnce({ otpauthURI });
   fireEvent.change(screen.getByLabelText(`${d.account.totp}: ${d.account.currentPassword}`), { target: { value: "fixture-current-password" } });
   fireEvent.click(screen.getByRole("button", { name: d.account.setup }));
   await waitFor(() => expect(screen.getByRole("link", { name: otpauthURI })).toHaveAttribute("href", otpauthURI));
-  expect(accountRequest).toHaveBeenLastCalledWith("en", "/api/account/totp/setup", "POST", { currentPassword: "fixture-current-password" });
+  expect(accountRequest).toHaveBeenLastCalledWith("en", "/api/account/totp/setup", "POST", { currentPassword: "fixture-current-password" }, { expectedUserID: user.id });
+});
+
+it("discards the old profile and secret fields when a subject-bound write is rejected", async () => {
+  render(<AccountSettings locale="en" user={user} initial={status} labels={d.account} methodLabels={d.accountMethods} />);
+  vi.mocked(accountRequest).mockRejectedValueOnce(new ApiError(401, undefined));
+  fireEvent.change(screen.getByLabelText(d.account.name), { target: { value: "Old account draft" } });
+  fireEvent.change(screen.getByLabelText(`${d.account.totp}: ${d.account.currentPassword}`), { target: { value: "old-account-secret" } });
+  fireEvent.click(screen.getByRole("button", { name: d.account.save }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(d.accountMethods.accountUnavailable));
+  expect(accountRequest).toHaveBeenCalledWith("en", "/api/account", "PATCH", { name: "Old account draft" }, { expectedUserID: user.id });
+  expect(screen.queryByDisplayValue("Old account draft")).not.toBeInTheDocument();
+  expect(screen.queryByDisplayValue("old-account-secret")).not.toBeInTheDocument();
+  expect(router.refresh).toHaveBeenCalled();
 });

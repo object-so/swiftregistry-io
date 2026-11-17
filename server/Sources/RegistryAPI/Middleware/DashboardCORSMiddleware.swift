@@ -8,7 +8,7 @@ struct DashboardCORSMiddleware: Middleware {
         cors = CORSMiddleware(configuration: .init(
             allowedOrigin: .any(origins),
             allowedMethods: [.GET, .POST, .PUT, .PATCH, .DELETE, .OPTIONS],
-            allowedHeaders: [.accept, .authorization, .contentType, DashboardCSRF.header],
+            allowedHeaders: [.accept, .authorization, .contentType, DashboardCSRF.header, HTTPHeaders.Name(AccountContextGuard.headerName)],
             allowCredentials: true))
     }
 

@@ -125,6 +125,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
         let intent = requested ?? AccountCredentialController.Intent(id: UUID(), kind: .setPassword, target: nil, locale: "en")
         let response = try await f.app.sendRequest(.POST, "api/account/reauth/sso/\(try f.identity.requireID())", beforeRequest: { req async throws in
             req.headers.replaceOrAdd(name: .host, value: self.host); req.headers.replaceOrAdd(name: .origin, value: self.origin)
+            req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try f.user.requireID().uuidString)
             req.headers.cookie = [SessionCookie.name: .init(string: f.session)]; if csrf { req.addCSRF(hasher: f.tokens) }
             try req.content.encode(intent)
         })
@@ -166,6 +167,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
             let password = "new-sso-password-fixture"
             let changed = try await f.app.sendRequest(.POST, "api/account/password", beforeRequest: { req async throws in
                 req.headers.replaceOrAdd(name: .host, value: self.host); req.headers.replaceOrAdd(name: .origin, value: self.origin)
+                req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try f.user.requireID().uuidString)
                 req.headers.cookie = [SessionCookie.name: .init(string: f.session), AccountCredentialController.Cookie.proofName(production: false): .init(string: proof), AccountCredentialController.Cookie.bindingName(production: false): .init(string: flow.browser)]; req.addCSRF(hasher: f.tokens)
                 try req.content.encode(AccountCredentialController.PasswordChange(intentID: flow.intent.id, new: password))
             })
@@ -332,6 +334,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
             func status(_ intent: AccountCredentialController.Intent) async throws -> XCTHTTPResponse {
                 try await f.app.sendRequest(.POST, "api/account/reauth/status", beforeRequest: { req async throws in
                     req.headers.replaceOrAdd(name: .host, value: self.host); req.headers.replaceOrAdd(name: .origin, value: self.origin)
+                    req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try f.user.requireID().uuidString)
                     req.headers.cookie = [SessionCookie.name: .init(string: f.session),
                         AccountCredentialController.Cookie.proofName(production: false): .init(string: proof),
                         AccountCredentialController.Cookie.bindingName(production: false): .init(string: flow.browser)]
@@ -369,6 +372,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
             let factor = UserTOTP(); factor.$user.id = try f.user.requireID(); factor.encryptedSecret = try f.tokens.sealTOTP(secret, userID: f.user.requireID()); factor.confirmedAt = now; try await factor.create(on: f.app.db)
             response = try await f.app.sendRequest(.POST, "api/account/reauth/password", beforeRequest: { req async throws in
                 req.headers.replaceOrAdd(name: .host, value: self.host); req.headers.replaceOrAdd(name: .origin, value: self.origin)
+                req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try f.user.requireID().uuidString)
                 req.headers.cookie = [SessionCookie.name: .init(string: f.session)]; req.addCSRF(hasher: f.tokens)
                 try req.content.encode(AccountCredentialController.PasswordProof(intent: intent, currentPassword: "current-addition-password", code: TOTP.code(secret: secret, step: Int64(now.timeIntervalSince1970 / 30)), recoveryCode: nil))
             })
@@ -386,6 +390,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
                 let proved = try await self.additionProof(f, mode: mode, kind: .link)
                 let response = try await f.app.sendRequest(.POST, "api/account/connections/google/start", beforeRequest: { req async throws in
                     req.headers.replaceOrAdd(name: .host, value: self.host); req.headers.replaceOrAdd(name: .origin, value: self.origin)
+                    req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try f.user.requireID().uuidString)
                     req.headers.cookie = [SessionCookie.name: .init(string: f.session), "swr_account_proof": .init(string: proved.proof), "swr_account_binding": .init(string: proved.browser)]
                     req.addCSRF(hasher: f.tokens); try req.content.encode(proved.intent)
                 })
@@ -406,6 +411,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
                 let proved = try await self.additionProof(f, mode: mode, kind: .registerPasskey)
                 let options = try await f.app.sendRequest(.POST, "api/account/passkeys/options", beforeRequest: { req async throws in
                     req.headers.replaceOrAdd(name: .host, value: self.host); req.headers.replaceOrAdd(name: .origin, value: self.origin)
+                    req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try f.user.requireID().uuidString)
                     req.headers.cookie = [SessionCookie.name: .init(string: f.session), "swr_account_proof": .init(string: proved.proof), "swr_account_binding": .init(string: proved.browser)]
                     req.addCSRF(hasher: f.tokens); try req.content.encode(proved.intent)
                 })
@@ -417,6 +423,7 @@ final class AccountSSOProofHTTPDBTests: XCTestCase {
                 let credential = try PasskeyRealmFixture.registration(key: signingKey, credentialID: credentialID, challenge: data.challenge, origin: URL(string: self.origin)!)
                 let created = try await f.app.sendRequest(.POST, "api/account/passkeys", beforeRequest: { req async throws in
                     req.headers.replaceOrAdd(name: .host, value: self.host); req.headers.replaceOrAdd(name: .origin, value: self.origin)
+                    req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try f.user.requireID().uuidString)
                     req.headers.cookie = [SessionCookie.name: .init(string: f.session), "swr_account_proof": .init(string: proved.proof), "swr_account_binding": .init(string: proved.browser)]
                     req.addCSRF(hasher: f.tokens); try req.content.encode(KeyRegistration(intentID: proved.intent.id, name: "Forced SSO key", credential: credential.credential))
                 })

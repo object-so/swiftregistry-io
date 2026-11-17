@@ -5,6 +5,7 @@ import { loginWithPasskey } from "./passkeys";
 
 vi.mock("@/lib/api/account", () => ({ accountRequest: vi.fn() }));
 const request = vi.mocked(accountRequest);
+const userID = "abcdefab-abcd-4abc-8abc-abcdefabcdef";
 const intent = { id: "00000000-0000-4000-8000-000000000001", kind: "setPassword" as const, locale: "ko" as const };
 const options = { challenge: "AQI", rpId: "console.example.com", userVerification: "required", allowCredentials: [{ type: "public-key", id: "AP8" }] };
 function credential() {
@@ -28,22 +29,22 @@ describe("current-account passkey proof", () => {
   it("decodes the actor-specific allowlist and submits proof without using login endpoints", async () => {
     request.mockResolvedValueOnce(options).mockResolvedValueOnce({ intentID: intent.id, expiresAt: "2030-01-01T00:00:00Z" });
     get.mockResolvedValueOnce(credential());
-    const result = await proveAccountWithPasskey("ko", intent);
+    const result = await proveAccountWithPasskey("ko", userID, intent);
     const publicKey = get.mock.calls[0][0].publicKey;
     expect(new Uint8Array(publicKey.challenge)).toEqual(new Uint8Array([1, 2]));
     expect(new Uint8Array(publicKey.allowCredentials[0].id)).toEqual(new Uint8Array([0, 255]));
     expect(publicKey.userVerification).toBe("required");
-    expect(request).toHaveBeenNthCalledWith(1, "ko", "/api/account/reauth/passkey/options", "POST", intent, undefined);
+    expect(request).toHaveBeenNthCalledWith(1, "ko", "/api/account/reauth/passkey/options", "POST", intent, { signal: undefined, expectedUserID: userID });
     expect(request).toHaveBeenNthCalledWith(2, "ko", "/api/account/reauth/passkey", "POST", {
       intentID: intent.id, credential: { id: "AP8", rawId: "AP8", type: "public-key", response: {
         clientDataJSON: "AQ", authenticatorData: "Ag", signature: "Aw", userHandle: null,
       }, clientExtensionResults: {} },
-    }, undefined);
+    }, { signal: undefined, expectedUserID: userID });
     expect(result.intentID).toBe(intent.id);
   });
   it("does not submit a canceled authenticator response", async () => {
     request.mockResolvedValueOnce(options); get.mockResolvedValueOnce(null);
-    await expect(proveAccountWithPasskey("ko", intent)).rejects.toThrow("Credential request canceled");
+    await expect(proveAccountWithPasskey("ko", userID, intent)).rejects.toThrow("Credential request canceled");
     expect(request).toHaveBeenCalledTimes(1);
   });
   it("preserves the public login endpoint and serialized credential after extracting the shared browser ceremony", async () => {
@@ -56,52 +57,52 @@ describe("current-account passkey proof", () => {
   });
   it("aborts before options and after an authenticator resolves without submitting stale proof", async () => {
     const before = new AbortController(); before.abort();
-    await expect(proveAccountWithPasskey("ko", intent, before.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(proveAccountWithPasskey("ko", userID, intent, before.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(request).not.toHaveBeenCalled();
     const pending = new AbortController(); request.mockResolvedValueOnce(options);
     get.mockImplementationOnce(async () => { pending.abort(); return credential(); });
-    await expect(proveAccountWithPasskey("ko", intent, pending.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(proveAccountWithPasskey("ko", userID, intent, pending.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(request).toHaveBeenCalledTimes(1);
   });
   it("rejects a response for another form intent", async () => {
     request.mockResolvedValueOnce(options).mockResolvedValueOnce({ intentID: "different", expiresAt: "2030-01-01T00:00:00Z" });
     get.mockResolvedValueOnce(credential());
-    await expect(proveAccountWithPasskey("ko", intent)).rejects.toThrow("Invalid action proof response");
+    await expect(proveAccountWithPasskey("ko", userID, intent)).rejects.toThrow("Invalid action proof response");
   });
 
   it("registers a new key using the existing proof without resending a password", async () => {
     const registration = {...intent,kind:"registerPasskey" as const};
     request.mockResolvedValueOnce(creationOptions).mockResolvedValueOnce(undefined); create.mockResolvedValueOnce(createdCredential());
-    await registerAccountPasskey("ko",registration,"New key");
+    await registerAccountPasskey("ko", userID, registration,"New key");
     const publicKey = create.mock.calls[0][0].publicKey;
     expect(new Uint8Array(publicKey.user.id)).toEqual(new Uint8Array([0,255]));
     expect(new Uint8Array(publicKey.excludeCredentials[0].id)).toEqual(new Uint8Array([1,3]));
     expect(publicKey.authenticatorSelection.userVerification).toBe("required");
-    expect(request).toHaveBeenNthCalledWith(1,"ko","/api/account/passkeys/options","POST",registration,undefined);
+    expect(request).toHaveBeenNthCalledWith(1,"ko","/api/account/passkeys/options","POST",registration, { signal: undefined, expectedUserID: userID });
     expect(request).toHaveBeenNthCalledWith(2,"ko","/api/account/passkeys","POST",{intentID:intent.id,name:"New key",credential:{
       id:"AP8",rawId:"AP8",type:"public-key",response:{clientDataJSON:"AQ",attestationObject:"Ag",transports:["internal"]},clientExtensionResults:{}
-    }},undefined);
+    }}, { signal: undefined, expectedUserID: userID });
   });
 
   it("rejects a legacy password-only object before any registration request", async () => {
-    const legacy = { currentPassword: "fixture-password" } as unknown as Parameters<typeof registerAccountPasskey>[1];
-    await expect(registerAccountPasskey("en", legacy, "Legacy key")).rejects.toThrow("Invalid passkey registration intent");
+    const legacy = { currentPassword: "fixture-password" } as unknown as Parameters<typeof registerAccountPasskey>[2];
+    await expect(registerAccountPasskey("en", userID, legacy, "Legacy key")).rejects.toThrow("Invalid passkey registration intent");
     expect(request).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled();
   });
 
   it("does not register a canceled, aborted or cross-action creation", async () => {
     const registration = {...intent,kind:"registerPasskey" as const};
-    await expect(registerAccountPasskey("ko",intent,"Key")).rejects.toThrow("Invalid passkey registration intent");
+    await expect(registerAccountPasskey("ko", userID, intent,"Key")).rejects.toThrow("Invalid passkey registration intent");
     expect(request).not.toHaveBeenCalled();
     const aborted = new AbortController(); aborted.abort();
-    await expect(registerAccountPasskey("ko",registration,"Key",aborted.signal)).rejects.toMatchObject({name:"AbortError"});
+    await expect(registerAccountPasskey("ko", userID, registration,"Key",aborted.signal)).rejects.toMatchObject({name:"AbortError"});
     expect(request).not.toHaveBeenCalled();
     request.mockResolvedValueOnce(creationOptions); create.mockResolvedValueOnce(null);
-    await expect(registerAccountPasskey("ko",registration,"Key")).rejects.toThrow("Credential creation canceled");
+    await expect(registerAccountPasskey("ko", userID, registration,"Key")).rejects.toThrow("Credential creation canceled");
     expect(request).toHaveBeenCalledTimes(1);
     request.mockReset(); const pending = new AbortController(); request.mockResolvedValueOnce(creationOptions);
     create.mockImplementationOnce(async()=>{pending.abort();return createdCredential();});
-    await expect(registerAccountPasskey("ko",registration,"Key",pending.signal)).rejects.toMatchObject({name:"AbortError"});
+    await expect(registerAccountPasskey("ko", userID, registration,"Key",pending.signal)).rejects.toMatchObject({name:"AbortError"});
     expect(request).toHaveBeenCalledTimes(1); expect(create.mock.calls.at(-1)?.[0].signal).toBe(pending.signal);
   });
 });

@@ -68,7 +68,7 @@ struct AccountCredentialController: RouteCollection {
     }
 
     func boot(routes: any RoutesBuilder) throws {
-        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account")
+        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard(), AccountContextGuard()).grouped("api", "account")
         account.post("reauth", "status", use: proofStatus)
         account.post("reauth", "password", use: passwordProof)
         account.post("password", use: setPassword)

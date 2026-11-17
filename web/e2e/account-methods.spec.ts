@@ -23,6 +23,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
           expect(request.method()).toBe("POST");
           expect(body.intent.kind).toBe("setPassword");
           expect(body.currentPassword).toBe(secret);
+          expect(request.headers()["x-account-user-id"]).toBe("00000000-0000-0000-0000-000000000001");
           expect(request.url()).not.toContain(secret);
           proofChecks.push(body.intent.id);
           await route.fulfill({ status: denial, json: { status: denial } });
@@ -95,4 +96,27 @@ for (const locale of ["ko", "en", "ja"] as const) {
       });
     }
   }
+}
+
+for (const width of [390, 1280]) {
+  test(`rejected displayed-account write clears stale fields ${width}`, async ({ page }, testInfo) => {
+    const t = JSON.parse(readFileSync(new URL("../messages/en.json", import.meta.url), "utf8"));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-${randomUUID()}`, domain: "127.0.0.1", path: "/" }]);
+    await page.goto("/en/account");
+    const subjects: string[] = [];
+    await page.route("**/api/account", async route => {
+      expect(route.request().method()).toBe("PATCH");
+      subjects.push(route.request().headers()["x-account-user-id"]);
+      await route.fulfill({ status: 401, json: { status: 401 } });
+    });
+    await page.getByLabel(t.account.name, { exact: true }).fill("Old account draft");
+    await page.getByLabel(`${t.account.totp}: ${t.account.currentPassword}`, { exact: true }).fill("old-account-secret");
+    await page.getByRole("button", { name: t.account.save, exact: true }).click();
+    await expect(page.getByText(t.accountMethods.accountUnavailable, { exact: true })).toBeVisible();
+    expect(subjects).toEqual(["00000000-0000-0000-0000-000000000001"]);
+    await expect(page.getByLabel(t.account.name, { exact: true })).toHaveCount(0);
+    await expect(page.locator("input[type=password]")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("subject-write-rejected.png") });
+  });
 }

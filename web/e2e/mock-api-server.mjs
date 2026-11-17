@@ -493,6 +493,13 @@ const server = createServer(async (req, res) => {
   }
   if (url.startsWith("/api/account")) {
     if (!hasSessionCookie(req)) { sendJson(res, 401, { status: 401 }); return; }
+    const subject = req.headers["x-account-user-id"];
+    const subjectCount = req.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === "x-account-user-id").length;
+    if (subject !== undefined || !["GET", "HEAD", "OPTIONS"].includes(method)) {
+      if (subjectCount !== 1 || typeof subject !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subject) || subject.toLowerCase() !== ME.user.id.toLowerCase()) {
+        sendJson(res, 401, { status: 401 }); return;
+      }
+    }
     if (url === "/api/account" && method === "GET" && !state) {
       sendJson(res, 200, accountSnapshot(null), { "Cache-Control": "private, no-store" }); return;
     }
