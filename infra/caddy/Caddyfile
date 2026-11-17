@@ -67,7 +67,7 @@
 		Strict-Transport-Security "max-age={$HSTS_MAX_AGE}; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		Referrer-Policy "{args[0]}"
 		# 서버 소프트웨어·버전 노출 제거.
 		-Server
 	}
@@ -95,7 +95,7 @@
 
 # ── 공개 마케팅/문서 사이트 (정본) ──────────────────────────────────────────────
 {$PUBLIC_HOST} {
-	import security_headers
+	import security_headers strict-origin-when-cross-origin
 	import access_log
 	reverse_proxy web:3000
 }
@@ -104,7 +104,7 @@
 # web 컨테이너는 공개 사이트와 동일하다. 어떤 세그먼트를 열지는 Next.js middleware가 Host로
 # 판단하므로(fail-closed), 프록시는 Host만 보존하면 된다.
 {$APP_HOST} {
-	import security_headers
+	import security_headers strict-origin-when-cross-origin
 	import access_log
 	# Preserve the browser Host for WebAuthn/SSO; Next rewrites replace it with the API target.
 	@dashboard_api {
@@ -124,7 +124,7 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 
 # Private archive URLs use a dedicated host; keep SigV4 Host, path and query unchanged.
 {$ARTIFACT_HOST} {
-	import security_headers
+	import security_headers strict-origin-when-cross-origin
 	import access_log
 	@artifact_download {
 		method GET HEAD
@@ -146,7 +146,7 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 # ── SwiftPM 레지스트리 API ──────────────────────────────────────────────────────
 # 🔴 대시보드 라우트를 이 호스트에 두지 않는다(AGENTS.md Hostnames 규약).
 {$REGISTRY_HOST} {
-	import security_headers
+	import security_headers strict-origin-when-cross-origin
 	import access_log
 
 	# 🔴 **관리 API를 이 호스트에서 차단한다.** 위 규약을 주석으로만 적어두고 `reverse_proxy`를
@@ -217,7 +217,7 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 }
 
 {$REDIRECT_HOSTS} {
-	import security_headers
+	import security_headers strict-origin-when-cross-origin
 	import access_log
 	# 🔴 `permanent` 축약은 **308**이다(301이 아니다). AGENTS.md의 Hostnames 규약이
 	# **301-redirect**를 명시하므로 상태 코드를 직접 지정한다.

@@ -108,15 +108,16 @@ def main():
             thread.start()
             servers.append(server)
             threads.append(thread)
-        for profile in ['disabled', 'split']:
+        for profile in ['disabled', 'split', 'operator', 'operator-mismatch']:
+            selected_profile = 'disabled' if profile == 'disabled' else 'split'
             directory = Path('/scratch') / profile
             (directory / 'hosts').mkdir(parents=True, mode=0o700)
             source = (ROOT / 'infra/caddy/Caddyfile').read_text()
             config = directory / 'Caddyfile'
             config.write_text(projected(tls.project(source, args.cert, args.key)))
-            selected = ROOT / ('infra/caddy/hosts/' + profile + '.caddy')
+            selected = ROOT / ('infra/caddy/hosts/' + selected_profile + '.caddy')
             extra = selected.read_text()
-            if profile == 'split':
+            if selected_profile == 'split':
                 directive = '\ttls ' + json.dumps(str(args.cert)) + ' ' + json.dumps(str(args.key)) + '\n'
                 for name in ['LEGACY_APP_HOST', 'ADMIN_HOST']:
                     marker = '{$' + name + '} {\n'
@@ -128,9 +129,11 @@ def main():
                            'XDG_CONFIG_HOME': str(directory / 'config'),
                            **{key: value + ':' + str(PORT) for key, value in HOSTS.items()},
                            'REDIRECT_HOSTS_HTTP': 'http://www.fixture.invalid:8081',
-                           'HOST_MIGRATION_PROFILE': profile, 'ACME_EMAIL': 'fixture@fixture.invalid',
+                           'HOST_MIGRATION_PROFILE': selected_profile, 'ACME_EMAIL': 'fixture@fixture.invalid',
                            'ACME_CA': 'https://acme.fixture.invalid', 'MAX_REQUEST_BODY': '256MB',
                            'S3_BUCKET_ARTIFACTS': 'fixture-artifacts', 'HSTS_MAX_AGE': '604800'}
+            environment['ADMIN_ORIGIN'] = ('https://' + environment['ADMIN_HOST'] if profile == 'operator'
+                                           else 'https://' + environment['APP_HOST'] if profile == 'operator-mismatch' else '')
             log = directory / 'caddy.log'
             process = None
             with log.open('wb') as output:
@@ -252,7 +255,33 @@ def main():
                               destination='https://' + environment['APP_HOST'] + '/api/sso/acme/start')
                         check('legacy-sso-post-denied', HOSTS['LEGACY_APP_HOST'], '/api/sso/acme/start', 409,
                               method='POST', body='{"returnTo":"/ko/invite#token=fixture-body-secret"}', no_upstream=True)
-                        check('admin-closed', HOSTS['ADMIN_HOST'], '/ko', 404, no_upstream=True)
+                        if profile == 'operator':
+                            check('admin-root', HOSTS['ADMIN_HOST'], '/', 307, destination='/ko/operator', no_upstream=True)
+                            for locale in ['ko', 'en', 'ja']:
+                                for page in ['operator', 'operator-login', 'operator-invitation', 'operator-recovery']:
+                                    h, _ = check('admin-' + locale + '-' + page, HOSTS['ADMIN_HOST'], '/' + locale + '/' + page, 200, backend='web')
+                                    assert h.get('referrer-policy') == 'no-referrer' and h.get('cache-control') == 'no-store', (
+                                        profile, h.get('referrer-policy'), h.get('cache-control'))
+                                    assert h.get('x-robots-tag') == 'noindex, nofollow'
+                            for suffix, method in [('csrf', 'GET'), ('me', 'GET'), ('passkey/options', 'POST'),
+                                                   ('passkey', 'POST'), ('invitation/verify', 'POST'),
+                                                   ('invitation/complete', 'POST'), ('logout', 'POST'),
+                                                   ('action/options', 'POST'), ('action', 'POST')]:
+                                check('admin-api-' + suffix.replace('/', '-'), HOSTS['ADMIN_HOST'], '/api/operator/auth/' + suffix,
+                                      200, method=method, body='{}' if method == 'POST' else None, backend='api')
+                            for index, asset in enumerate(assets):
+                                check('admin-static-' + str(index), HOSTS['ADMIN_HOST'], asset, 200, backend='web')
+                            for index, path in enumerate(['/ko', '/ko/dashboard', '/ko/login', '/ko/docs', '/api/healthz',
+                                                          '/api/operator/auth/unknown', '/api/orgs', '/_next/image']):
+                                check('admin-unrelated-' + str(index), HOSTS['ADMIN_HOST'], path, 404, no_upstream=True)
+                            for index, path in enumerate(['/ko/operator-invitation?token=fixture-query-secret',
+                                                          '/_next/static/../../api/auth/me', '/brand/..\\..\\api/auth/me']):
+                                check('admin-unsafe-' + str(index), HOSTS['ADMIN_HOST'], path, 400, no_upstream=True)
+                            check('admin-html-write-denied', HOSTS['ADMIN_HOST'], '/ko/operator', 404, method='POST', no_upstream=True)
+                        else:
+                            check('admin-closed', HOSTS['ADMIN_HOST'], '/ko', 404, no_upstream=True)
+                            check('admin-login-closed', HOSTS['ADMIN_HOST'], '/ko/operator-login', 404, no_upstream=True)
+                            check('admin-api-closed', HOSTS['ADMIN_HOST'], '/api/operator/auth/csrf', 404, no_upstream=True)
                         check('admin-user-login-denied', HOSTS['ADMIN_HOST'], '/api/auth/login', 404,
                               method='POST', no_upstream=True)
                 finally:

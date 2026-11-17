@@ -1,11 +1,11 @@
 # Prepared edge policy only. The deployment wrapper rejects activation until the transition gates pass.
 {$LEGACY_APP_HOST} {
-	import security_headers
+	import security_headers no-referrer
 	import access_log
 	import credential_query
 	header {
+		defer
 		Cache-Control "no-store"
-		Referrer-Policy "no-referrer"
 		X-Robots-Tag "noindex, nofollow"
 	}
 	@legacy_oidc {
@@ -70,13 +70,41 @@
 	}
 }
 
-# P3 must install operator-only authentication and routes before this host can serve an operator UI/API.
+# The prepared split profile still requires the deployment transition gates.
 {$ADMIN_HOST} {
-	import security_headers
+	import security_headers no-referrer
 	import access_log
+	import credential_query
 	header {
+		defer
 		Cache-Control "no-store"
 		X-Robots-Tag "noindex, nofollow"
 	}
-	respond 404
+	@operator_ready expression {env.ADMIN_ORIGIN} == 'https://{$ADMIN_HOST}'
+	@operator_unsafe_path expression `{http.request.orig_uri.path}.matches(r'(^|/)\.{1,2}(/|$)|[%\\]')`
+	@operator_api path /api/operator/auth/csrf /api/operator/auth/passkey/options /api/operator/auth/passkey /api/operator/auth/invitation/verify /api/operator/auth/invitation/complete /api/operator/auth/me /api/operator/auth/logout /api/operator/auth/action/options /api/operator/auth/action
+	@operator_page {
+		method GET HEAD
+		path_regexp operatorPage ^/(ko|en|ja)/(operator|operator-login|operator-invitation|operator-recovery)/?$
+	}
+	@operator_assets {
+		method GET HEAD
+		path /_next/static/* /brand/* /fonts/*.woff2 /favicon.ico
+	}
+	@operator_root {
+		method GET HEAD
+		path /
+	}
+	route {
+		respond @operator_unsafe_path 400
+		respond @sensitive_query 400
+		route @operator_ready {
+			redir @operator_root /ko/operator 307
+			# Preserve Host and Origin; customer endpoints never reach either upstream here.
+			reverse_proxy @operator_api api:8080
+			reverse_proxy @operator_page web:3000
+			reverse_proxy @operator_assets web:3000
+		}
+		respond 404
+	}
 }
