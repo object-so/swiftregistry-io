@@ -464,7 +464,12 @@ struct EntityTests {
 
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
-        let current = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        let withOperators = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        #expect(withOperators.count == 56)
+        #expect(withOperators.last == "CreateOperatorAccounts")
+        #expect(Set(withOperators).count == withOperators.count)
+        // Keep the complete pre-operator contract unchanged when appending the isolated realm.
+        let current = Array(withOperators.dropLast())
         #expect(current.count == 55)
         #expect(current.last == "AddAuthenticationChallengeContext")
         let accepted = Array(current.dropLast())
