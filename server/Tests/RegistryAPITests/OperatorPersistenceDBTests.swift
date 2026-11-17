@@ -1,0 +1,861 @@
+import Fluent
+import Crypto
+import FluentPostgresDriver
+import Foundation
+@testable import RegistryAPI
+import RegistryCore
+import SQLKit
+import Vapor
+import XCTest
+import XCTVapor
+
+final class OperatorPersistenceDBTests: XCTestCase {
+    private struct EnrollmentBody: Content {
+        let accountID: UUID
+        let name: String
+        let credential: PasskeyRealmFixture.Payload.Credential
+    }
+
+    private struct ActionBody: Content {
+        let action: OperatorSensitiveAction
+        let locale: String
+        let credential: PasskeyRealmFixture.Payload.Credential
+    }
+
+    private actor OperatorMailFixture: MailSending {
+        let database: any Database
+        let tokens: TokenHasher
+        let origin: OperatorOrigin
+        let transport: (any MailSending)?
+        var messages: [String] = []
+        var fails = false
+        var observedCommitted = false
+        var rejectedBeforeConfirmation = false
+        var transportCalls = 0
+        init(database: any Database, tokens: TokenHasher, origin: OperatorOrigin, transport: (any MailSending)? = nil) {
+            self.database = database; self.tokens = tokens; self.origin = origin; self.transport = transport
+        }
+        func setFailure() { fails = true }
+        func send(to: String, subject: String, text: String) async throws {
+            if fails { throw MailMessageError.unavailable }
+            let invitations = try await OperatorInvitation.query(on: database).filter(\.$email == to).count()
+            let audits = try await OperatorAuditEvent.query(on: database).filter(\.$action == "operator.invitation.created").count()
+            guard invitations > 0, audits > 0 else { throw MailMessageError.unavailable }
+            observedCommitted = true
+            guard let address = text.components(separatedBy: "\n\n").last, let url = URL(string: address),
+                  let fragment = url.fragment, fragment.hasPrefix("token=") else { throw MailMessageError.invalidMessage }
+            do {
+                _ = try await OperatorInvitationStore(database: database, tokens: tokens, origin: origin)
+                    .beginEnrollment(token: String(fragment.dropFirst(6)), bindingHash: tokens.generate().hash)
+            } catch OperatorInvitationStore.Failure.invalid {
+                rejectedBeforeConfirmation = true
+            }
+            if let transport {
+                try await transport.send(to: to, subject: subject, text: text)
+                transportCalls += 1
+            }
+            messages.append(text)
+        }
+    }
+
+    private func actionChallenge(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
+                                 session: String, actorID: UUID, action: OperatorSensitiveAction) async throws -> (String, String) {
+        var challenge: String?, binding: String?
+        try await app.test(.POST, "api/operator/auth/action/options",
+            headers: operatorHeaders(tokens, origin: origin, session: session, actorID: actorID),
+            beforeRequest: { try $0.content.encode(action, as: .json) }, afterResponse: { response async throws in
+                XCTAssertEqual(response.status, .ok)
+                challenge = try response.content.decode(PasskeyController.AuthenticationOptions.self).challenge
+                binding = self.cookie(response, name: "swr_operator_challenge")
+            })
+        return try (XCTUnwrap(challenge), XCTUnwrap(binding))
+    }
+
+    private func operatorHeaders(_ tokens: TokenHasher, origin: OperatorOrigin, binding: String? = nil, session: String = "", actorID: UUID? = nil) -> HTTPHeaders {
+        let csrf = OperatorCSRF.token(hasher: tokens, session: session)
+        var cookie = "swr_operator_csrf=\(csrf)"
+        if let binding { cookie += "; swr_operator_challenge=\(binding)" }
+        if !session.isEmpty { cookie += "; swr_operator_session=\(session)" }
+        var headers: HTTPHeaders = ["Host": origin.authority, "Origin": origin.origin, "X-CSRF-Token": csrf, "Cookie": cookie]
+        if let actorID { headers.add(name: "X-Operator-Account-ID", value: actorID.uuidString) }
+        return headers
+    }
+
+    private func cookie(_ response: XCTHTTPResponse, name: String) -> String? {
+        response.headers[.setCookie].first { $0.hasPrefix(name + "=") }?
+            .split(separator: ";").first.map { String($0.dropFirst(name.count + 1)) }
+    }
+
+    func testSoftwareAuthenticatorEnrollsLogsInAndLogsOutOnlyOperatorSession() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-real-signature-fixture"), now = Date()
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens; RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            let (_, inviteToken) = try await self.invitation(app, tokens: tokens, email: "signed@external.example", now: now)
+            var enrollment: OperatorAuthController.EnrollmentOptions?, binding: String?
+            try await app.test(.POST, "api/operator/auth/invitation/verify", headers: self.operatorHeaders(tokens, origin: origin),
+                beforeRequest: { try $0.content.encode(OperatorAuthController.InvitationVerification(token: inviteToken)) },
+                afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    enrollment = try response.content.decode(OperatorAuthController.EnrollmentOptions.self)
+                    binding = self.cookie(response, name: "swr_operator_challenge")
+                })
+            let options = try XCTUnwrap(enrollment), browser = try XCTUnwrap(binding)
+            XCTAssertEqual(options.options.authenticatorSelection.userVerification, "required")
+            let key = P256.Signing.PrivateKey(), id = Data("operator-software-key".utf8)
+            let registration = try PasskeyRealmFixture.registration(key: key, credentialID: id,
+                challenge: options.options.challenge, origin: XCTUnwrap(URL(string: origin.origin)))
+            try await app.test(.POST, "api/operator/auth/invitation/complete",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: browser),
+                beforeRequest: { try $0.content.encode(EnrollmentBody(accountID: options.accountID, name: "Signed Operator", credential: registration.credential)) },
+                afterResponse: { response async in
+                    XCTAssertEqual(response.status, .created)
+                    XCTAssertNil(self.cookie(response, name: "swr_operator_session"))
+                })
+            let activated = try await OperatorAccount.find(options.accountID, on: app.db)
+            XCTAssertEqual(activated?.state, .active)
+            let existingGrant = try await OperatorGrant.query(on: app.db).first()
+            let grant = try XCTUnwrap(existingGrant)
+            grant.role = .superadmin; try await grant.update(on: app.db)
+            var loginOptions: PasskeyController.AuthenticationOptions?, loginBinding: String?
+            try await app.test(.POST, "api/operator/auth/passkey/options", headers: self.operatorHeaders(tokens, origin: origin),
+                beforeRequest: { try $0.content.encode([String: String]()) }, afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    loginOptions = try response.content.decode(PasskeyController.AuthenticationOptions.self)
+                    loginBinding = self.cookie(response, name: "swr_operator_challenge")
+                })
+            let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: XCTUnwrap(loginOptions).challenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 1)
+            var session: String?
+            try await app.test(.POST, "api/operator/auth/passkey",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: XCTUnwrap(loginBinding)),
+                beforeRequest: { try $0.content.encode(assertion) }, afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    XCTAssertEqual(try response.content.decode(OperatorAuthController.LoginResult.self).account.id, options.accountID)
+                    session = self.cookie(response, name: "swr_operator_session")
+                    XCTAssertNil(self.cookie(response, name: SessionCookie.name))
+                })
+            let current = try XCTUnwrap(session), headers = self.operatorHeaders(tokens, origin: origin, session: current, actorID: options.accountID)
+            try await app.test(.GET, "api/operator/auth/me", headers: headers,
+                afterResponse: { response async in XCTAssertEqual(response.status, .ok) })
+            let smtpEnabled = ProcessInfo.processInfo.environment["RUN_OPERATOR_SMTP_INTEGRATION_TESTS"] == "1"
+            let smtpSettings: SMTPSettings?
+            let transport: (any MailSending)?
+            if smtpEnabled {
+                let settings = try SMTPSettings.resolved()
+                guard settings.host == "127.0.0.1", settings.port == 1025,
+                      ProcessInfo.processInfo.environment["MAILPIT_TEST_URL"] == "http://127.0.0.1:8025" else {
+                    return XCTFail("Use the owned loopback SMTP fixture with isolated container trust")
+                }
+                smtpSettings = settings
+                transport = SMTPMailSender(settings: settings, from: "operator@example.test", group: app.eventLoopGroup)
+            } else { smtpSettings = nil; transport = nil }
+            let mail = OperatorMailFixture(database: app.db, tokens: tokens, origin: origin, transport: transport)
+            app.invitationMailSender = mail
+            let inviteAction = OperatorSensitiveAction.invite(email: "invited@external.example", role: .auditor)
+            let (actionChallenge, actionBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: inviteAction)
+            let actionAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: actionChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 2)
+            var issuedID: UUID?
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: actionBinding, session: current, actorID: options.accountID),
+                beforeRequest: { try $0.content.encode(ActionBody(action: inviteAction, locale: "ko", credential: actionAssertion.credential)) },
+                afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    issuedID = try response.content.decode(OperatorAuthController.ActionResult.self).invitationID
+                })
+            let issued = try XCTUnwrap(issuedID)
+            let storedInvitation = try await OperatorInvitation.find(issued, on: app.db)
+            let invitation = try XCTUnwrap(storedInvitation)
+            XCTAssertEqual(invitation.email, "invited@external.example"); XCTAssertEqual(invitation.role, .auditor)
+            XCTAssertEqual(invitation.$issuer.id, options.accountID)
+            XCTAssertNotNil(invitation.deliveryConfirmedAt)
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: actionBinding, session: current, actorID: options.accountID),
+                beforeRequest: { try $0.content.encode(ActionBody(action: inviteAction, locale: "ko", credential: actionAssertion.credential)) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            let messages = await mail.messages
+            XCTAssertEqual(messages.count, 1)
+            let observedCommitted = await mail.observedCommitted
+            XCTAssertTrue(observedCommitted)
+            let rejectedBeforeConfirmation = await mail.rejectedBeforeConfirmation
+            XCTAssertTrue(rejectedBeforeConfirmation)
+            let messageURL = try XCTUnwrap(URL(string: XCTUnwrap(messages.first?.components(separatedBy: "\n\n").last)))
+            XCTAssertNil(URLComponents(url: messageURL, resolvingAgainstBaseURL: false)?.query)
+            XCTAssertEqual(messageURL.host, "admin.example.com")
+            let sentToken = String(try XCTUnwrap(messageURL.fragment).dropFirst("token=".count))
+            XCTAssertEqual(tokens.hash(sentToken), invitation.tokenHash)
+            if let smtpSettings {
+                struct Address: Content { let Address: String }
+                struct Message: Content { let Text: String; let To: [Address] }
+                let received = try await app.client.get("http://127.0.0.1:8025/api/v1/message/latest")
+                XCTAssertEqual(received.status, .ok)
+                let captured = try received.content.decode(Message.self)
+                XCTAssertTrue(captured.To.contains { $0.Address == invitation.email })
+                XCTAssertTrue(captured.Text.contains(messageURL.absoluteString))
+                let transportCalls = await mail.transportCalls
+                XCTAssertEqual(transportCalls, 1)
+                let wrongHost = SMTPSettings(host: "127.0.0.2", port: smtpSettings.port, tls: smtpSettings.tls,
+                    username: smtpSettings.username, password: smtpSettings.password)
+                do {
+                    try await SMTPMailSender(settings: wrongHost, from: "operator@example.test", group: app.eventLoopGroup)
+                        .send(to: "rejected@example.test", subject: "Wrong-host fixture", text: "Must not be delivered")
+                    XCTFail("SMTP accepted a certificate for a different host")
+                } catch MailMessageError.unavailable {}
+                app.logger.notice("Operator SMTP invitation fixture verified")
+            }
+            let targetBrowser = tokens.generate().plaintext
+            let targetEnrollment = try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+                .beginEnrollment(token: sentToken, bindingHash: OperatorAuthController.bindingHash(targetBrowser, tokens: tokens))
+            let targetRegistration = try PasskeyRealmFixture.registration(key: P256.Signing.PrivateKey(),
+                credentialID: Data("cancelled-target-key".utf8), challenge: targetEnrollment.challenge,
+                origin: XCTUnwrap(URL(string: origin.origin)))
+            let (tamperChallenge, tamperBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: inviteAction)
+            let tamperAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: tamperChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 3)
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: tamperBinding, session: current, actorID: options.accountID),
+                beforeRequest: { try $0.content.encode(ActionBody(action: .invite(email: "other@external.example", role: .superadmin),
+                    locale: "en", credential: tamperAssertion.credential)) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            let cancelAction = OperatorSensitiveAction.cancelInvitation(issued)
+            let (cancelChallenge, cancelBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: cancelAction)
+            let cancelAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: cancelChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 3)
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: cancelBinding, session: current, actorID: options.accountID),
+                beforeRequest: { try $0.content.encode(ActionBody(action: cancelAction, locale: "ja", credential: cancelAssertion.credential)) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .ok) })
+            let cancelled = try await OperatorInvitation.find(issued, on: app.db)
+            XCTAssertNotNil(cancelled?.cancelledAt)
+            try await app.test(.POST, "api/operator/auth/invitation/complete",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: targetBrowser),
+                beforeRequest: { try $0.content.encode(EnrollmentBody(accountID: targetEnrollment.accountID,
+                    name: "Cancelled Target", credential: targetRegistration.credential)) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            let targetKeys = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == targetEnrollment.accountID).count()
+            let targetGrants = try await OperatorGrant.query(on: app.db).filter(\.$account.$id == targetEnrollment.accountID).count()
+            XCTAssertEqual(targetKeys, 0); XCTAssertEqual(targetGrants, 0)
+            do {
+                _ = try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+                    .beginEnrollment(token: sentToken, bindingHash: tokens.generate().hash)
+                XCTFail("Cancelled invitation was usable")
+            } catch {}
+            await mail.setFailure()
+            let (failedChallenge, failedBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: inviteAction)
+            let failedAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: failedChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 4)
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: failedBinding, session: current, actorID: options.accountID),
+                beforeRequest: { try $0.content.encode(ActionBody(action: inviteAction, locale: "en", credential: failedAssertion.credential)) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .serviceUnavailable) })
+            let outstanding = try await OperatorInvitation.query(on: app.db).filter(\.$issuer.$id == options.accountID)
+                .filter(\.$cancelledAt == nil).filter(\.$acceptedAt == nil).count()
+            XCTAssertEqual(outstanding, 0)
+            try await app.test(.POST, "api/operator/auth/logout", headers: headers,
+                afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
+            try await app.test(.GET, "api/operator/auth/me", headers: headers,
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            for scenario in ["origin", "uv", "counter"] {
+                var deniedOptions: PasskeyController.AuthenticationOptions?, deniedBinding: String?
+                try await app.test(.POST, "api/operator/auth/passkey/options", headers: self.operatorHeaders(tokens, origin: origin),
+                    beforeRequest: { try $0.content.encode([String: String]()) }, afterResponse: { response async throws in
+                        XCTAssertEqual(response.status, .ok)
+                        deniedOptions = try response.content.decode(PasskeyController.AuthenticationOptions.self)
+                        deniedBinding = self.cookie(response, name: "swr_operator_challenge")
+                    })
+                let challenge = try XCTUnwrap(deniedOptions).challenge
+                let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
+                    "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
+                let counter: UInt32 = scenario == "counter" ? 4 : 5
+                let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
+                let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
+                let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
+                let encodedID = PasskeyController.base64(id)
+                let invalid = PasskeyRealmFixture.Payload(credential: .init(id: encodedID, rawId: encodedID,
+                    response: .init(clientDataJSON: PasskeyController.base64(client),
+                                    authenticatorData: PasskeyController.base64(authenticator), signature: PasskeyController.base64(signature))))
+                for _ in 0..<2 {
+                    try await app.test(.POST, "api/operator/auth/passkey",
+                        headers: self.operatorHeaders(tokens, origin: origin, binding: XCTUnwrap(deniedBinding)),
+                        beforeRequest: { try $0.content.encode(invalid) }, afterResponse: { response async in
+                            XCTAssertEqual(response.status, .unauthorized, scenario)
+                            XCTAssertNil(self.cookie(response, name: "swr_operator_session"))
+                        })
+                }
+                let savedKey = try await OperatorPasskey.query(on: app.db).first()
+                XCTAssertEqual(savedKey?.signCount, 4, scenario)
+            }
+            let remaining = try await OperatorSession.query(on: app.db).count()
+            let customers = try await Session.query(on: app.db).count()
+            XCTAssertEqual(remaining, 0); XCTAssertEqual(customers, 0)
+        }
+    }
+
+    func testOperatorActionHTTPRejectsInvalidWirePayloadWithoutIssuingChallenge() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-action-wire-fixture"), now = Date()
+            let (account, session, _, _) = try await self.seedSession(app, now: now, role: .superadmin)
+            let token = tokens.generate(); session.tokenHash = token.hash; try await session.update(on: app.db)
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens; RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            for payload in [
+                ["kind": "invite", "email": "not-an-email", "role": "support"],
+                ["kind": "invite", "email": "target@external.example", "role": "unsupported"],
+                ["kind": "invite", "email": "target@external.example", "role": "support", "extra": "ignored?"],
+                ["kind": "cancelInvitation", "invitationID": "malformed"],
+            ] {
+                try await app.test(.POST, "api/operator/auth/action/options",
+                    headers: self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: account.id),
+                    beforeRequest: { try $0.content.encode(payload, as: .json) },
+                    afterResponse: { response async in XCTAssertEqual(response.status, .badRequest) })
+            }
+            let challenges = try await OperatorChallenge.query(on: app.db).count()
+            XCTAssertEqual(challenges, 0)
+        }
+    }
+
+    func testDisplayedOperatorCannotActThroughAnotherOperatorsCurrentSession() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-stale-display-fixture"), now = Date()
+            let (shown, _, _, _) = try await self.seedSession(app, now: now, email: "shown@external.example", role: .superadmin)
+            let (actual, session, _, _) = try await self.seedSession(app, now: now, email: "actual@external.example", role: .superadmin)
+            let token = tokens.generate(); session.tokenHash = token.hash; try await session.update(on: app.db)
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens; RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            var headers = self.operatorHeaders(tokens, origin: origin, session: token.plaintext)
+            headers.add(name: "X-Operator-Account-ID", value: try shown.requireID().uuidString)
+            try await app.test(.POST, "api/operator/auth/action/options", headers: headers,
+                beforeRequest: { try $0.content.encode(OperatorSensitiveAction.invite(email: "target@external.example", role: .auditor), as: .json) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            try await app.test(.GET, "api/operator/auth/me", headers: headers,
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            try await app.test(.POST, "api/operator/auth/logout", headers: headers,
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            let preserved = try await OperatorSession.find(session.requireID(), on: app.db)
+            XCTAssertTrue(preserved?.$account.id == actual.id)
+            let challenges = try await OperatorChallenge.query(on: app.db).count()
+            XCTAssertEqual(challenges, 0)
+            let actualID = try actual.requireID()
+            let denials = try await OperatorAuditEvent.query(on: app.db).filter(\.$action == "operator.context.denied").all()
+            XCTAssertEqual(denials.count, 3)
+            XCTAssertTrue(denials.allSatisfy { $0.actorID == actualID && $0.outcome == "denied" })
+            try await app.test(.GET, "api/operator/auth/me",
+                headers: self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: actualID),
+                afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    XCTAssertEqual(try response.content.decode(OperatorAuthController.LoginResult.self).account.id, actualID)
+                })
+        }
+    }
+
+    func testInvitationCannotStartEnrollmentBeforeDeliveryIsConfirmed() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-undelivered-invitation-fixture"), now = Date()
+            let (issuer, _, _, _) = try await self.seedSession(app, now: now, role: .superadmin)
+            let (invite, token) = try await self.invitation(app, tokens: tokens, email: "undelivered@external.example", now: now)
+            invite.$issuer.id = try issuer.requireID(); try await invite.update(on: app.db)
+            let origin = try OperatorOrigin("https://admin.example.com", production: true)
+            do {
+                _ = try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+                    .beginEnrollment(token: token, bindingHash: tokens.generate().hash)
+                XCTFail("Unconfirmed delivery allowed enrollment")
+            } catch {}
+            let target = try await OperatorAccount.query(on: app.db).filter(\.$email == invite.email).first()
+            let challenges = try await OperatorChallenge.query(on: app.db).count()
+            XCTAssertNil(target); XCTAssertEqual(challenges, 0)
+            let store = OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+            let inviteID = try invite.requireID(), hash = invite.tokenHash
+            let confirm: @Sendable () async -> Bool = {
+                do { try await store.confirmDelivery(invitationID: inviteID, tokenHash: hash); return true }
+                catch { return false }
+            }
+            async let first = confirm()
+            async let second = confirm()
+            let outcomes = await [first, second]
+            XCTAssertEqual(outcomes.filter { $0 }.count, 1)
+            let auditCount = try await OperatorAuditEvent.query(on: app.db)
+                .filter(\.$action == "operator.invitation.delivery-confirmed").count()
+            XCTAssertEqual(auditCount, 1)
+            let enrollment = try await store.beginEnrollment(token: token, bindingHash: tokens.generate().hash)
+            let pending = try await OperatorAccount.find(enrollment.accountID, on: app.db)
+            XCTAssertEqual(pending?.state, .pending)
+        }
+    }
+
+    func testDeliveryConfirmationAuditFailureLeavesInvitationUnusable() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-delivery-audit-fixture"), now = Date()
+            let (issuer, _, _, _) = try await self.seedSession(app, now: now, role: .superadmin)
+            let (invite, token) = try await self.invitation(app, tokens: tokens, email: "audit-failure@external.example", now: now)
+            invite.$issuer.id = try issuer.requireID(); try await invite.update(on: app.db)
+            guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL SQL required") }
+            try await sql.raw("ALTER TABLE operator_audit_events ADD CONSTRAINT fixture_no_delivery_confirmation CHECK (action <> 'operator.invitation.delivery-confirmed')").run()
+            let origin = try OperatorOrigin("https://admin.example.com", production: true)
+            let store = OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+            do {
+                try await store.confirmDelivery(invitationID: invite.requireID(), tokenHash: invite.tokenHash)
+                XCTFail("Confirmation committed without required audit")
+            } catch {}
+            let saved = try await OperatorInvitation.find(invite.requireID(), on: app.db)
+            XCTAssertNil(saved?.deliveryConfirmedAt)
+            do {
+                _ = try await store.beginEnrollment(token: token, bindingHash: tokens.generate().hash)
+                XCTFail("Failed confirmation left a usable invitation")
+            } catch {}
+            let target = try await OperatorAccount.query(on: app.db).filter(\.$email == invite.email).first()
+            XCTAssertNil(target)
+        }
+    }
+
+    func testDeliveryConfirmationCannotReviveCancelledExpiredOrRevokedInvitations() async throws {
+        for scenario in ["cancelled", "expired", "revoked"] {
+            try await withDB { app in
+                let tokens = try TokenHasher(pepper: "operator-delivery-denial-fixture"), now = Date()
+                let (issuer, _, grant, _) = try await self.seedSession(app, now: now, role: .superadmin)
+                let (invite, _) = try await self.invitation(app, tokens: tokens, email: "delivery-denial@external.example", now: now)
+                invite.$issuer.id = try issuer.requireID()
+                if scenario == "cancelled" { invite.cancelledAt = now }
+                if scenario == "expired" { invite.createdAt = now.addingTimeInterval(-2); invite.expiresAt = now.addingTimeInterval(-1) }
+                try await invite.update(on: app.db)
+                if scenario == "revoked" { grant.revokedAt = now; try await grant.update(on: app.db) }
+                let origin = try OperatorOrigin("https://admin.example.com", production: true)
+                do {
+                    try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+                        .confirmDelivery(invitationID: invite.requireID(), tokenHash: invite.tokenHash)
+                    XCTFail("Invalid invitation confirmed: \(scenario)")
+                } catch {}
+                let saved = try await OperatorInvitation.find(invite.requireID(), on: app.db)
+                XCTAssertNil(saved?.deliveryConfirmedAt)
+            }
+        }
+    }
+
+    func testSupportOperatorCannotRequestInvitationActionChallenge() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-action-denial-fixture"), now = Date()
+            let (account, session, _, _) = try await self.seedSession(app, now: now)
+            let token = tokens.generate()
+            session.tokenHash = token.hash; try await session.update(on: app.db)
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens; RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            let action = OperatorSensitiveAction.invite(email: "target@external.example", role: .support)
+            try await app.test(.POST, "api/operator/auth/action/options",
+                headers: self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: account.id),
+                beforeRequest: { try $0.content.encode(action, as: .json) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .forbidden) })
+            let challenges = try await OperatorChallenge.query(on: app.db).count()
+            let invitations = try await OperatorInvitation.query(on: app.db).count()
+            XCTAssertEqual(challenges, 0); XCTAssertEqual(invitations, 0)
+        }
+    }
+
+    func testInvitationFromRevokedIssuerCannotStartEnrollment() async throws {
+        try await withDB { app in
+            let now = Date(), tokens = try TokenHasher(pepper: "operator-revoked-issuer-fixture")
+            let (issuer, _, grant, _) = try await self.seedSession(app, now: now, role: .superadmin)
+            let (invite, token) = try await self.invitation(app, tokens: tokens, email: "target@external.example", now: now)
+            invite.$issuer.id = try issuer.requireID(); invite.deliveryConfirmedAt = now; try await invite.update(on: app.db)
+            grant.revokedAt = now; try await grant.update(on: app.db)
+            let origin = try OperatorOrigin("https://admin.example.com", production: true)
+            do {
+                _ = try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+                    .beginEnrollment(token: token, bindingHash: tokens.generate().hash, now: now)
+                XCTFail("Revoked issuer authorized enrollment")
+            } catch {}
+            let target = try await OperatorAccount.query(on: app.db).filter(\.$email == invite.email).first()
+            XCTAssertNil(target)
+        }
+    }
+
+    private func invitation(_ app: Application, tokens: TokenHasher, email: String, now: Date) async throws -> (OperatorInvitation, String) {
+        let token = tokens.generate(), row = OperatorInvitation()
+        row.email = email; row.role = .support; row.tokenHash = token.hash
+        row.createdAt = now; row.expiresAt = now.addingTimeInterval(1800)
+        try await row.create(on: app.db)
+        return (row, token.plaintext)
+    }
+
+    func testInvitationEmailProofCreatesOnlyPendingIdentityAndBoundChallenge() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-invite-fixture"), now = Date()
+            let origin = try OperatorOrigin("https://admin.example.com", production: true)
+            let (invite, token) = try await self.invitation(app, tokens: tokens, email: "external@another.example", now: now)
+            let binding = tokens.generate().hash
+            let value = try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+                .beginEnrollment(token: token, bindingHash: binding, now: now)
+            let account = try await OperatorAccount.find(value.accountID, on: app.db)
+            XCTAssertEqual(account?.state, .pending); XCTAssertNotNil(account?.emailVerifiedAt)
+            let grants = try await OperatorGrant.query(on: app.db).count()
+            let sessions = try await OperatorSession.query(on: app.db).count()
+            XCTAssertEqual(grants, 0); XCTAssertEqual(sessions, 0)
+            let saved = try await OperatorInvitation.find(invite.requireID(), on: app.db)
+            XCTAssertNil(saved?.acceptedAt)
+            let payload = try await OperatorChallengeStore(database: app.db, tokens: tokens)
+                .consume(challenge: value.challenge, operatorID: value.accountID, purpose: .enrollment,
+                         bindingHash: binding, now: now)
+            let context = try JSONDecoder().decode(OperatorEnrollmentContext.self, from: payload)
+            XCTAssertEqual(context.operatorID, value.accountID)
+            XCTAssertEqual(context.invitationID, invite.id); XCTAssertEqual(context.role.rawValue, "support")
+            XCTAssertEqual(context.origin, origin.origin)
+        }
+    }
+
+    func testExpiredCancelledAndExistingOperatorInvitesCannotCreateEnrollment() async throws {
+        for scenario in ["expired", "cancelled", "active"] {
+            try await withDB { app in
+                let tokens = try TokenHasher(pepper: "operator-invite-denial-fixture"), now = Date()
+                let email = "invite-denial@external.example"
+                let (invite, token) = try await self.invitation(app, tokens: tokens, email: email, now: now)
+                if scenario == "cancelled" { invite.cancelledAt = now; try await invite.update(on: app.db) }
+                if scenario == "active" {
+                    let existing = try OperatorAccount(email: email, name: "Existing")
+                    existing.emailVerifiedAt = now; existing.state = .active
+                    try await existing.create(on: app.db)
+                }
+                let origin = try OperatorOrigin("https://admin.example.com", production: true)
+                do {
+                    _ = try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+                        .beginEnrollment(token: token, bindingHash: tokens.generate().hash,
+                                         now: scenario == "expired" ? now.addingTimeInterval(1800) : now)
+                    XCTFail("Invalid enrollment accepted: \(scenario)")
+                } catch {}
+                let challenges = try await OperatorChallenge.query(on: app.db).count()
+                let grants = try await OperatorGrant.query(on: app.db).count()
+                XCTAssertEqual(challenges, 0); XCTAssertEqual(grants, 0)
+            }
+        }
+    }
+
+    func testChallengeBindingAndPurposeCannotMoveAndConcurrentConsumptionCommitsOnce() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-challenge-store-fixture"), now = Date()
+            let store = OperatorChallengeStore(database: app.db, tokens: tokens), binding = tokens.generate().hash
+            let payload = Data("synthetic-login-context".utf8)
+            let challenge = try await store.issue(operatorID: nil, purpose: .login, bindingHash: binding,
+                context: payload, now: now, expiresAt: now.addingTimeInterval(300))
+            for scenario in ["binding", "purpose", "actor"] {
+                do {
+                    _ = try await store.consume(challenge: challenge, operatorID: scenario == "actor" ? UUID() : nil,
+                        purpose: scenario == "purpose" ? .enrollment : .login,
+                        bindingHash: scenario == "binding" ? tokens.generate().hash : binding, now: now)
+                    XCTFail("Foreign challenge context accepted")
+                } catch {}
+            }
+            let retained = try await OperatorChallenge.query(on: app.db).count()
+            XCTAssertEqual(retained, 1)
+            let consume: @Sendable () async -> Bool = {
+                do {
+                    let value = try await store.consume(challenge: challenge, operatorID: nil, purpose: .login, bindingHash: binding, now: now)
+                    return value == payload
+                } catch { return false }
+            }
+            async let first = consume()
+            async let second = consume()
+            let outcomes = await [first, second]
+            XCTAssertEqual(outcomes.filter { $0 }.count, 1)
+            let remaining = try await OperatorChallenge.query(on: app.db).count()
+            XCTAssertEqual(remaining, 0)
+        }
+    }
+
+    func testExpiredAndTamperedChallengesAreConsumedWithoutReturningContext() async throws {
+        for tampered in [false, true] {
+            try await withDB { app in
+                let tokens = try TokenHasher(pepper: "operator-challenge-invalid-fixture"), now = Date()
+                let store = OperatorChallengeStore(database: app.db, tokens: tokens), binding = tokens.generate().hash
+                let challenge = try await store.issue(operatorID: nil, purpose: .login, bindingHash: binding,
+                    context: Data([1]), now: now, expiresAt: now.addingTimeInterval(300))
+                if tampered {
+                    let found = try await OperatorChallenge.query(on: app.db).first()
+                    let row = try XCTUnwrap(found)
+                    row.context = Data([1]); try await row.update(on: app.db)
+                }
+                do {
+                    _ = try await store.consume(challenge: challenge, operatorID: nil, purpose: .login,
+                        bindingHash: binding, now: tampered ? now : now.addingTimeInterval(300))
+                    XCTFail("Expired or tampered context accepted")
+                } catch {}
+                let remaining = try await OperatorChallenge.query(on: app.db).count()
+                XCTAssertEqual(remaining, 0)
+            }
+        }
+    }
+
+    func testOperatorAuditIsAppendOnlyAndRollsBackWithItsTransaction() async throws {
+        try await withDB { app in
+            let event = OperatorAuditEvent()
+            event.actorID = UUID(); event.subjectID = UUID()
+            event.action = "operator.invitation.created"; event.outcome = "success"; event.createdAt = Date()
+            try await event.create(on: app.db)
+            guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL SQL required") }
+            let statements: [SQLQueryString] = ["UPDATE operator_audit_events SET outcome = 'denied'",
+                                               "DELETE FROM operator_audit_events", "TRUNCATE operator_audit_events"]
+            for statement in statements {
+                do { try await sql.raw(statement).run(); XCTFail("Audit mutation accepted") } catch {}
+            }
+            let retained = try await OperatorAuditEvent.find(event.requireID(), on: app.db)
+            XCTAssertEqual(retained?.outcome, "success")
+            enum Injected: Error { case failure }
+            do {
+                try await app.db.transaction { tx in
+                    let rollback = OperatorAuditEvent()
+                    rollback.action = "operator.login.succeeded"; rollback.outcome = "success"; rollback.createdAt = Date()
+                    try await rollback.create(on: tx)
+                    throw Injected.failure
+                }
+                XCTFail("Injected rollback did not throw")
+            } catch { XCTAssertTrue(error is Injected) }
+            let count = try await OperatorAuditEvent.query(on: app.db).count()
+            XCTAssertEqual(count, 1)
+        }
+    }
+
+    private func seedSession(_ app: Application, now: Date, email: String = "operator@external.example", role: OperatorRole = .support) async throws -> (OperatorAccount, OperatorSession, OperatorGrant, OperatorPasskey) {
+        let account = try OperatorAccount(email: email, name: "Operator")
+        account.emailVerifiedAt = now.addingTimeInterval(-1200)
+        account.state = .active
+        try await account.create(on: app.db)
+        let accountID = try account.requireID()
+        let grant = OperatorGrant()
+        grant.$account.id = accountID; grant.role = role; grant.createdAt = now
+        try await grant.create(on: app.db)
+        let key = OperatorPasskey()
+        key.$account.id = accountID; key.credentialID = "synthetic-store-key-" + accountID.uuidString
+        key.relyingPartyID = "admin.example.com"; key.publicKey = Data([1]); key.signCount = 0
+        key.name = "Fixture"; key.createdAt = now
+        try await key.create(on: app.db)
+        let session = OperatorSession()
+        session.$account.id = accountID; session.tokenHash = SourceArchiveChecksum.sha256Hex(Array(accountID.uuidString.utf8))
+        session.authenticatedAt = now.addingTimeInterval(-1200)
+        session.expiresAt = now.addingTimeInterval(3600); session.idleExpiresAt = now.addingTimeInterval(60)
+        try await session.create(on: app.db)
+        return (account, session, grant, key)
+    }
+
+    func testOperatorSessionResolvesOnlyCurrentEligibleOperatorAndExtendsIdleDeadline() async throws {
+        try await withDB { app in
+            let now = Date(), (account, session, _, _) = try await self.seedSession(app, now: now)
+            let store = OperatorSessionStore(database: app.db, relyingPartyID: "admin.example.com")
+            let actor = try await store.resolve(tokenHash: session.tokenHash, now: now)
+            XCTAssertEqual(actor?.id, account.id); XCTAssertEqual(actor?.roles.map(\.rawValue), ["support"])
+            let saved = try await OperatorSession.find(session.requireID(), on: app.db)
+            XCTAssertEqual(try XCTUnwrap(saved).idleExpiresAt.timeIntervalSince(now), 900, accuracy: 0.001)
+            let customer = User(email: "customer@example.com", name: "Customer")
+            try await customer.create(on: app.db)
+            let customerHash = String(repeating: "b", count: 64)
+            try await Session(userID: customer.requireID(), tokenHash: customerHash, expiresAt: now.addingTimeInterval(3600)).create(on: app.db)
+            let rejected = try await store.resolve(tokenHash: customerHash, now: now)
+            XCTAssertNil(rejected)
+        }
+    }
+
+    func testOperatorSessionRejectsRevokedAuthorityAndExpiredCredentials() async throws {
+        for scenario in ["suspended", "grant", "passkey", "rp", "absolute", "idle", "revoked"] {
+            try await withDB { app in
+                let now = Date(), (account, session, grant, key) = try await self.seedSession(app, now: now)
+                switch scenario {
+                case "suspended": account.state = .suspended; try await account.update(on: app.db)
+                case "grant": grant.revokedAt = now; try await grant.update(on: app.db)
+                case "passkey": try await key.delete(on: app.db)
+                case "rp": key.relyingPartyID = "console.example.com"; try await key.update(on: app.db)
+                case "absolute":
+                    session.expiresAt = now.addingTimeInterval(-1); session.idleExpiresAt = now.addingTimeInterval(-2)
+                    try await session.update(on: app.db)
+                case "idle": session.idleExpiresAt = now.addingTimeInterval(-1); try await session.update(on: app.db)
+                default: session.revokedAt = now; try await session.update(on: app.db)
+                }
+                let actor = try await OperatorSessionStore(database: app.db, relyingPartyID: "admin.example.com")
+                    .resolve(tokenHash: session.tokenHash, now: now)
+                XCTAssertNil(actor, scenario)
+            }
+        }
+    }
+
+    func testRiskChangesCannotReviveOldSessionsWhenAuthorityIsRestored() async throws {
+        for scenario in ["suspended", "email", "role", "grant", "rp", "public-key"] {
+            try await withDB { app in
+                let now = Date(), (account, first, grant, key) = try await self.seedSession(app, now: now)
+                let (_, unrelated, _, _) = try await self.seedSession(app, now: now, email: "unrelated@example.test")
+                let accountID = try account.requireID()
+                let second = OperatorSession()
+                second.$account.id = accountID; second.tokenHash = SourceArchiveChecksum.sha256Hex(Array(UUID().uuidString.utf8))
+                second.authenticatedAt = first.authenticatedAt; second.expiresAt = first.expiresAt; second.idleExpiresAt = first.idleExpiresAt
+                try await second.create(on: app.db)
+                let tokens = try TokenHasher(pepper: "operator-risk-change-fixture")
+                _ = try await OperatorChallengeStore(database: app.db, tokens: tokens).issue(operatorID: accountID,
+                    purpose: .reauthentication, bindingHash: tokens.hash("browser"), context: Data([1]), now: now,
+                    expiresAt: now.addingTimeInterval(300))
+                switch scenario {
+                case "suspended":
+                    account.state = .suspended; try await account.update(on: app.db)
+                    account.state = .active; try await account.update(on: app.db)
+                case "email":
+                    account.email = "changed@example.test"; try await account.update(on: app.db)
+                    account.email = "operator@external.example"; try await account.update(on: app.db)
+                case "role":
+                    grant.role = .auditor; try await grant.update(on: app.db)
+                    grant.role = .support; try await grant.update(on: app.db)
+                case "grant":
+                    grant.revokedAt = now; try await grant.update(on: app.db)
+                    grant.revokedAt = nil; try await grant.update(on: app.db)
+                case "rp":
+                    key.relyingPartyID = "other.example.test"; try await key.update(on: app.db)
+                    key.relyingPartyID = "admin.example.com"; try await key.update(on: app.db)
+                default:
+                    key.publicKey = Data([2]); try await key.update(on: app.db)
+                    key.publicKey = Data([1]); try await key.update(on: app.db)
+                }
+                let store = OperatorSessionStore(database: app.db, relyingPartyID: "admin.example.com")
+                for session in [first, second] {
+                    let actor = try await store.resolve(tokenHash: session.tokenHash, now: now)
+                    XCTAssertNil(actor, "Old session revived after " + scenario)
+                    let stored = try await OperatorSession.find(session.requireID(), on: app.db)
+                    XCTAssertNotNil(stored?.revokedAt, "All sessions must be permanently revoked after " + scenario)
+                }
+                let other = try await store.resolve(tokenHash: unrelated.tokenHash, now: now)
+                XCTAssertNotNil(other, "Another operator must remain unaffected")
+                let challenges = try await OperatorChallenge.query(on: app.db).filter(\.$account.$id == accountID).count()
+                XCTAssertEqual(challenges, 0, "Risk changes must invalidate pending actions")
+            }
+        }
+    }
+
+    func testPasskeyCounterAndDisplayNameUpdatesDoNotRevokeSessions() async throws {
+        try await withDB { app in
+            let now = Date(), (account, session, _, key) = try await self.seedSession(app, now: now)
+            key.signCount = 1; key.lastUsedAt = now; key.name = "Renamed key"; try await key.update(on: app.db)
+            account.name = "Renamed operator"; try await account.update(on: app.db)
+            let actor = try await OperatorSessionStore(database: app.db, relyingPartyID: "admin.example.com")
+                .resolve(tokenHash: session.tokenHash, now: now)
+            XCTAssertEqual(actor?.name, "Renamed operator")
+        }
+    }
+
+    func testAddingOrDeletingPasskeyRevokesExistingSessions() async throws {
+        for deleting in [false, true] {
+            try await withDB { app in
+                let now = Date(), (account, session, _, key) = try await self.seedSession(app, now: now)
+                if deleting {
+                    try await key.delete(on: app.db)
+                } else {
+                    let added = OperatorPasskey()
+                    added.$account.id = try account.requireID(); added.credentialID = "additional-fixture-key"
+                    added.relyingPartyID = key.relyingPartyID; added.publicKey = Data([2]); added.signCount = 0
+                    added.name = "Additional key"; added.createdAt = now; try await added.create(on: app.db)
+                }
+                let actor = try await OperatorSessionStore(database: app.db, relyingPartyID: "admin.example.com")
+                    .resolve(tokenHash: session.tokenHash, now: now)
+                XCTAssertNil(actor)
+                let stored = try await OperatorSession.find(session.requireID(), on: app.db)
+                XCTAssertNotNil(stored?.revokedAt)
+                let accountID = try account.requireID()
+                let events = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == accountID)
+                    .filter(\.$action == "operator.sessions.revoked").count()
+                XCTAssertEqual(events, 1)
+            }
+        }
+    }
+
+    func testRiskChangeRollsBackWhenRequiredRevocationAuditFails() async throws {
+        try await withDB { app in
+            let now = Date(), (account, session, _, _) = try await self.seedSession(app, now: now)
+            guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL SQL required") }
+            try await sql.raw("ALTER TABLE operator_audit_events ADD CONSTRAINT fixture_no_revocation_audit CHECK (action <> 'operator.sessions.revoked')").run()
+            do {
+                account.state = .suspended; try await account.update(on: app.db)
+                XCTFail("Authority changed without required revocation audit")
+            } catch {}
+            let savedAccount = try await OperatorAccount.find(account.requireID(), on: app.db)
+            let savedSession = try await OperatorSession.find(session.requireID(), on: app.db)
+            XCTAssertEqual(savedAccount?.state, .active); XCTAssertNil(savedSession?.revokedAt)
+            let actor = try await OperatorSessionStore(database: app.db, relyingPartyID: "admin.example.com")
+                .resolve(tokenHash: session.tokenHash, now: now)
+            XCTAssertNotNil(actor)
+        }
+    }
+
+    private func withDB(_ body: (Application) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
+            throw XCTSkip("Operator persistence requires disposable PostgreSQL.")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            try app.databases.use(.postgres(url: url), as: .psql)
+            app.migrations.add(CreateUser())
+            app.migrations.add(AddPasswordHashToUser())
+            app.migrations.add(CreateSession())
+            app.migrations.add(CreateOperatorAccounts())
+            try await app.autoMigrate()
+            try await body(app)
+            try await app.autoRevert()
+            try await app.asyncShutdown()
+        } catch {
+            try? await app.autoRevert()
+            try? await app.asyncShutdown()
+            throw error
+        }
+    }
+
+    func testCustomerAndOperatorWithSameUUIDAndEmailRemainIndependent() async throws {
+        try await withDB { app in
+            let id = UUID()
+            let customer = User(id: id, email: "same@external.example", name: "Customer")
+            try await customer.create(on: app.db)
+            let account = try OperatorAccount(id: id, email: customer.email, name: "Operator")
+            try await account.create(on: app.db)
+            let grants = try await OperatorGrant.query(on: app.db).count()
+            XCTAssertEqual(grants, 0)
+            XCTAssertEqual(account.state, .pending)
+            try await customer.delete(on: app.db)
+            let retained = try await OperatorAccount.find(id, on: app.db)
+            XCTAssertEqual(retained?.email, "same@external.example")
+        }
+    }
+
+    func testUnverifiedActivationAndInvalidRoleAreRejectedByDatabase() async throws {
+        try await withDB { app in
+            let account = try OperatorAccount(email: "owner@external.example", name: "Owner")
+            try await account.create(on: app.db)
+            account.state = .active
+            do {
+                try await account.update(on: app.db)
+                XCTFail("Unverified operator activated")
+            } catch {}
+            let saved = try await OperatorAccount.find(account.requireID(), on: app.db)
+            XCTAssertEqual(saved?.state, .pending)
+            guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL SQL required") }
+            do {
+                try await sql.raw("""
+                    INSERT INTO operator_grants (id, operator_id, role, created_at)
+                    VALUES (\(bind: UUID()), \(bind: account.requireID()), 'customer-owner', now())
+                    """).run()
+                XCTFail("Customer role accepted as operator grant")
+            } catch {}
+            let count = try await OperatorGrant.query(on: app.db).count()
+            XCTAssertEqual(count, 0)
+        }
+    }
+
+    func testOperatorMigrationRevertPreservesCustomers() async throws {
+        try await withDB { app in
+            let customer = User(email: "preserved@example.com", name: "Customer")
+            try await customer.create(on: app.db)
+            try await CreateOperatorAccounts().revert(on: app.db)
+            let retained = try await User.find(customer.requireID(), on: app.db)
+            XCTAssertEqual(retained?.email, customer.email)
+            try await CreateOperatorAccounts().prepare(on: app.db)
+            let count = try await OperatorAccount.query(on: app.db).count()
+            XCTAssertEqual(count, 0)
+        }
+    }
+}

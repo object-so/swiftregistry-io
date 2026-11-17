@@ -132,6 +132,26 @@ final class RegistryRateLimitTests: XCTestCase {
         }
     }
 
+    func testOperatorAuthenticationHasSeparateAnonymousBudgetWithoutCustomerBearerUpgrade() async throws {
+        try await withLimitedApp { app, auth in
+            app.post("api", "operator", "auth", "passkey", "options") { _ in HTTPStatus.ok }
+            app.post("api", "operator", "auth", "invitation", "complete") { _ in HTTPStatus.ok }
+            app.post("api", "auth", "passkey", "options") { _ in HTTPStatus.ok }
+            try await app.test(.POST, "api/operator/auth/passkey/options", headers: ["Authorization": "Bearer good"]) { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+            try await app.test(.POST, "api/operator/auth/invitation/complete", headers: ["Authorization": "Basic dXNlcjpnb29k"]) { res async in
+                XCTAssertEqual(res.status, .tooManyRequests)
+                XCTAssertNotNil(res.headers.first(name: "Retry-After"))
+            }
+            try await app.test(.POST, "api/auth/passkey/options") { res async in
+                XCTAssertEqual(res.status, .ok, "운영자와 사용자 인증의 IP 예산은 분리되어야 합니다.")
+            }
+            let calls = await auth.calls
+            XCTAssertEqual(calls, 0, "고객 토큰으로 운영자 인증의 익명 상한을 높일 수 없어야 합니다.")
+        }
+    }
+
     func testSocialProvidersAndCallbacksShareTheDashboardBudgetWithoutBearerUpgrade() async throws {
         try await withLimitedApp { app, auth in
             app.middleware.use(DashboardCachePolicyMiddleware(), at: .beginning)

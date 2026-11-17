@@ -41,6 +41,7 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         // Vapor가 매칭한 실제 라우트를 보고, 본문 수집·인증 DB 조회보다 먼저 제한한다.
         let path = request.route?.path ?? []
+        let operatorAuthentication = path.starts(with: [.constant("api"), .constant("operator"), .constant("auth")])
         let recovery = path.count >= 3 && path[0] == .constant("api") && path[1] == .constant("auth")
             && [PathComponent.constant("password-reset"), .constant("email-verification")].contains(path[2])
         let dashboardAuthentication = path.count >= 3 && path[0] == .constant("api") && (
@@ -58,11 +59,15 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         }
         switch path.first {
         case .parameter("scope"), .constant("identifiers"), .constant("login"), .constant("search"), .constant("publish-jobs"): break
-        case .constant("api") where recovery || publicStatus || dashboardAuthentication || billingWebhook: break
+        case .constant("api") where recovery || publicStatus || dashboardAuthentication || operatorAuthentication || billingWebhook: break
         default: return try await next.respond(to: request)
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
+        if operatorAuthentication {
+            try await enforce(request, key: "operator-auth:\(ipKey)", limit: settings.anonymous)
+            return try await next.respond(to: request)
+        }
         if path == [.constant("search")] {
             // A separate, lower IP budget bounds search work before authentication/DB queries.
             try await enforce(request, key: "search:\(ipKey)", limit: max(1, min(settings.anonymous, settings.authenticated) / 5))

@@ -35,6 +35,8 @@ servers:
     description: 로컬 개발
 
 tags:
+  - name: operator-auth
+    description: 관리자 전용 origin의 UV 필수 패스키 인증. 고객 신원·세션·조직 역할과 분리한다.
   - name: public-status
     description: 검증된 공개 장애 이력(실시간 모니터링 아님)
   - name: auth
@@ -47,6 +49,196 @@ tags:
     description: CI·통합 스니펫 생성(세션 인증, 저장하지 않는 변환)
 
 paths:
+  /api/operator/auth/csrf:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    get:
+      tags: [operator-auth]
+      operationId: operatorCSRF
+      summary: Issue operator-only CSRF cookie and token
+      description: ADMIN_ORIGIN을 명시한 경우에만 등록한다. Host를 검증하며 고객 CSRF와 교환할 수 없다. 모든 응답은 private, no-store다.
+      security: []
+      responses:
+        "200":
+          description: Host-only operator CSRF cookie and session-bound token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorCSRF" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/passkey/options:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: operatorPasskeyOptions
+      summary: Start operator passkey login with required user verification
+      security: [{ operatorCSRF: [] }]
+      parameters: [{ $ref: "#/components/parameters/OperatorOrigin" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: {} }
+      responses:
+        "200":
+          description: Five-minute single-use browser-bound challenge; operator challenge cookie is issued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorAuthenticationOptions" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/passkey:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: operatorPasskeyLogin
+      summary: Verify signature, UV, RP, origin and counter before issuing an operator session
+      security: [{ operatorCSRF: [], operatorBrowserBinding: [] }]
+      parameters: [{ $ref: "#/components/parameters/OperatorOrigin" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential]
+              properties:
+                credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
+      responses:
+        "200":
+          description: Issues only the operator session cookie; never a customer session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorMe" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/me:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    get:
+      tags: [operator-auth]
+      operationId: operatorMe
+      summary: Resolve the current active operator and current roles
+      security: [{ operatorCookieAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/OptionalOperatorSubject" }]
+      responses:
+        "200":
+          description: Current operator. Customer cookies and registry API tokens do not authenticate this route.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorMe" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/logout:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: operatorLogout
+      summary: Revoke only the displayed operator's current session
+      security: [{ operatorCookieAuth: [], operatorCSRF: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/OperatorOrigin" }
+        - { $ref: "#/components/parameters/OperatorSubject" }
+      responses:
+        "204": { description: Current operator session and CSRF cookies cleared; customer sessions preserved. }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/invitation/verify:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: verifyOperatorInvitation
+      summary: Verify an invitation capability without granting active authority
+      description: Normally issued invitations must have provider delivery confirmation. Verification creates only a pending identity and an enrollment challenge; active/suspended or already-keyed accounts cannot use enrollment as an MFA reset.
+      security: [{ operatorCSRF: [] }]
+      parameters: [{ $ref: "#/components/parameters/OperatorOrigin" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, minLength: 40, maxLength: 256, writeOnly: true }
+      responses:
+        "200":
+          description: Operator challenge cookie and UV-required creation options; no session or role is granted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorEnrollmentOptions" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/invitation/complete:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: completeOperatorInvitation
+      summary: Finish UV-required enrollment and activate only the stored invitation role
+      description: Rechecks invitation cancellation, expiry, issuer authority, delivery confirmation and pending identity in the transaction. Requires a fresh login afterwards; never issues a session here.
+      security: [{ operatorCSRF: [], operatorBrowserBinding: [] }]
+      parameters: [{ $ref: "#/components/parameters/OperatorOrigin" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountID, name, credential]
+              properties:
+                accountID: { type: string, format: uuid }
+                name: { type: string, minLength: 1, maxLength: 100 }
+                credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
+      responses:
+        "201": { description: Activated without a session; authenticate with the registered passkey. }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/action/options:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: operatorActionOptions
+      summary: Bind a fresh passkey challenge to the displayed superadmin and exact action
+      security: [{ operatorCookieAuth: [], operatorCSRF: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/OperatorOrigin" }
+        - { $ref: "#/components/parameters/OperatorSubject" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OperatorAction" }
+      responses:
+        "200":
+          description: Challenge bound to operator, current session, origin, target and action for five minutes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorAuthenticationOptions" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/action:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: completeOperatorAction
+      summary: Verify fresh passkey proof and atomically create or cancel an invitation
+      description: Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
+      security: [{ operatorCookieAuth: [], operatorCSRF: [], operatorBrowserBinding: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/OperatorOrigin" }
+        - { $ref: "#/components/parameters/OperatorSubject" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, locale, credential]
+              properties:
+                action: { $ref: "#/components/schemas/OperatorAction" }
+                locale: { type: string, enum: [ko, en, ja] }
+                credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
+      responses:
+        "200":
+          description: Invitation identifier only; duplicate proof is rejected.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitationID]
+                properties:
+                  invitationID: { type: string, format: uuid }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/orgs/{id}/billing:
     get:
       tags: [organizations]
@@ -5194,6 +5386,21 @@ components:
       schema: { type: string, enum: ["1"] }
 
   securitySchemes:
+    operatorCookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-swr_operator_session
+      description: Separate host-only, HttpOnly, Secure, SameSite=Strict operator session. Development uses swr_operator_session. Customer identity and organization roles never grant this session.
+    operatorBrowserBinding:
+      type: apiKey
+      in: cookie
+      name: __Host-swr_operator_challenge
+      description: Short-lived, host-only, HttpOnly, Secure, SameSite=Strict browser binding. Development uses swr_operator_challenge.
+    operatorCSRF:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Must match the operator-only signed CSRF cookie and current operator session audience. Obtain from /api/operator/auth/csrf; customer CSRF is not accepted.
     accountActionProof:
       type: apiKey
       in: cookie
@@ -5224,6 +5431,24 @@ components:
       description: "`Authorization: Bearer swr_…` API 토큰(평문은 발급 시 1회만 노출)."
 
   parameters:
+    OperatorOrigin:
+      name: Origin
+      in: header
+      required: true
+      description: Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source.
+      schema: { type: string, format: uri }
+    OperatorSubject:
+      name: X-Operator-Account-ID
+      in: header
+      required: true
+      description: Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action.
+      schema: { type: string, format: uuid }
+    OptionalOperatorSubject:
+      name: X-Operator-Account-ID
+      in: header
+      required: false
+      description: When supplied, exactly one UUID matching the authenticated operator is required.
+      schema: { type: string, format: uuid }
     AccountSubject:
       name: X-Account-User-ID
       in: header
@@ -5262,6 +5487,14 @@ components:
       schema: { type: string, format: uuid }
 
   responses:
+    OperatorAuthProblem:
+      description: >
+        Operator error: 400 invalid JSON/action, 401 missing/invalid session or displayed identity/proof,
+        403 origin/CSRF/role denial, 415 non-JSON write, 429 pre-auth operator budget, 503 unavailable storage/mail.
+        Every response is private, no-store. Anonymous invitation failures do not reveal account state.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     AccountCredentialProblem:
       description: >
         RFC 9457 error; no credential, proof or provider subject is disclosed.
@@ -5348,6 +5581,104 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
 
   schemas:
+    OperatorRole:
+      type: string
+      enum: [superadmin, operator, security, auditor, billing, support]
+      description: Platform roles, independent of customer organization roles.
+    OperatorAccount:
+      type: object
+      required: [id, email, name, roles]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        roles:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/OperatorRole" }
+    OperatorMe:
+      type: object
+      required: [account]
+      properties:
+        account: { $ref: "#/components/schemas/OperatorAccount" }
+    OperatorCSRF:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, readOnly: true }
+    OperatorAuthenticationOptions:
+      type: object
+      required: [challenge, rpId, timeout, userVerification]
+      properties:
+        challenge: { type: string }
+        rpId: { type: string }
+        timeout: { type: integer, maximum: 300000 }
+        userVerification: { type: string, const: required }
+    OperatorEnrollmentOptions:
+      type: object
+      required: [accountID, options]
+      properties:
+        accountID: { type: string, format: uuid }
+        options:
+          type: object
+          required: [challenge, rp, user, pubKeyCredParams, timeout, attestation, authenticatorSelection, excludeCredentials]
+          properties:
+            challenge: { type: string }
+            rp:
+              type: object
+              required: [id, name]
+              properties:
+                id: { type: string }
+                name: { type: string }
+            user:
+              type: object
+              required: [id, name, displayName]
+              properties:
+                id: { type: string, description: Unpadded base64url operator handle. }
+                name: { type: string }
+                displayName: { type: string }
+            pubKeyCredParams:
+              type: array
+              items:
+                type: object
+                required: [type, alg]
+                properties:
+                  type: { type: string, const: public-key }
+                  alg: { type: integer, enum: [-7, -257] }
+            timeout: { type: integer, maximum: 300000 }
+            attestation: { type: string, const: none }
+            authenticatorSelection:
+              type: object
+              required: [residentKey, userVerification, requireResidentKey]
+              properties:
+                residentKey: { type: string, const: required }
+                userVerification: { type: string, const: required }
+                requireResidentKey: { type: boolean, const: true }
+            excludeCredentials:
+              type: array
+              items:
+                type: object
+                required: [type, id]
+                properties:
+                  type: { type: string, const: public-key }
+                  id: { type: string }
+    OperatorAction:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, email, role]
+          properties:
+            kind: { type: string, const: invite }
+            email: { type: string, format: email, maxLength: 254, description: Canonical normalized email. }
+            role: { $ref: "#/components/schemas/OperatorRole" }
+        - type: object
+          additionalProperties: false
+          required: [kind, invitationID]
+          properties:
+            kind: { type: string, const: cancelInvitation }
+            invitationID: { type: string, format: uuid }
+      discriminator:
+        propertyName: kind
     AccountActionIntent:
       type: object
       required: [id, kind, locale]

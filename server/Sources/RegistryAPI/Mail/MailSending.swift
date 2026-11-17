@@ -188,6 +188,11 @@ struct SMTPSettings: Sendable {
     let username: String
     let password: String
 
+    // IP literals omit SNI; NIOSSL still validates the peer IP against certificate SANs.
+    var tlsServerHostname: String? {
+        (try? SocketAddress(ipAddress: host, port: port)) == nil ? host : nil
+    }
+
     static func resolved(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
         guard let host = environment["SMTP_HOST"], !host.isEmpty,
               host.utf8.allSatisfy({ $0 > 32 && $0 < 127 }), !host.contains("/")
@@ -229,7 +234,7 @@ struct SMTPMailSender: MailSending {
                 .channelInitializer { [settings] channel in
                     do {
                         if settings.tls == .tls {
-                            try channel.pipeline.syncOperations.addHandler(NIOSSLClientHandler(context: tls, serverHostname: settings.host))
+                            try channel.pipeline.syncOperations.addHandler(NIOSSLClientHandler(context: tls, serverHostname: settings.tlsServerHostname))
                         }
                         try channel.pipeline.syncOperations.addHandler(session)
                         return channel.eventLoop.makeSucceededVoidFuture()
@@ -379,7 +384,7 @@ private final class SMTPSession: ChannelInboundHandler, @unchecked Sendable {
             try require(220)
             guard bytes.isEmpty else { throw MailMessageError.unavailable }
             state = .handshake; arm(context)
-            try context.pipeline.syncOperations.addHandler(NIOSSLClientHandler(context: tls, serverHostname: settings.host), position: .first)
+            try context.pipeline.syncOperations.addHandler(NIOSSLClientHandler(context: tls, serverHostname: settings.tlsServerHostname), position: .first)
         case .secureEHLO:
             try require(250)
             guard tlsEstablished else { throw MailMessageError.unavailable }
