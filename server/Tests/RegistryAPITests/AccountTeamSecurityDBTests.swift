@@ -292,6 +292,7 @@ final class AccountTeamSecurityDBTests: XCTestCase {
                         try req.content.encode(PasswordBody(currentPassword: password, code: "123456"))
                         req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
                         req.addCSRF(hasher: tokens, production: false)
+                        req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try user.requireID().uuidString)
                     }, afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
                 }
             }
@@ -301,6 +302,7 @@ final class AccountTeamSecurityDBTests: XCTestCase {
                         try req.content.encode(PasswordBody(currentPassword: password, code: "123456"))
                         req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
                         req.addCSRF(hasher: tokens, production: false)
+                        req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try user.requireID().uuidString)
                     }, afterResponse: { res async in XCTAssertEqual(res.status, .badRequest) })
                 }
             }
@@ -338,6 +340,7 @@ final class AccountTeamSecurityDBTests: XCTestCase {
                 try req.content.encode(Confirmation(code: code, currentPassword: "current-password-fixture"))
                 req.headers.cookie = [SessionCookie.name: .init(string: session.plaintext)]
                 req.addCSRF(hasher: tokens, production: false)
+                req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: id.uuidString)
             }, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
             let attempts = await sender.attempts
             XCTAssertEqual(attempts, 1)

@@ -16,7 +16,7 @@ struct AccountSSOProofController: RouteCollection {
     private struct SAMLForm: Decodable { let SAMLResponse: String; let RelayState: String }
 
     func boot(routes: any RoutesBuilder) throws {
-        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard(), DashboardCSRFGuard()).grouped("api", "account", "reauth", "sso")
+        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard(), AccountContextGuard(), DashboardCSRFGuard()).grouped("api", "account", "reauth", "sso")
         account.on(.POST, ":identityID", body: .collect(maxSize: "4kb"), use: start)
         account.get("saml", "complete", use: completeSAML)
     }

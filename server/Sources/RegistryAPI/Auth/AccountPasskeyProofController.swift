@@ -64,7 +64,7 @@ struct AccountPasskeyProofController: RouteCollection {
     }
 
     func boot(routes: any RoutesBuilder) throws {
-        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account", "reauth", "passkey")
+        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard(), AccountContextGuard()).grouped("api", "account", "reauth", "passkey")
         account.post("options", use: options)
         account.post(use: verify)
     }

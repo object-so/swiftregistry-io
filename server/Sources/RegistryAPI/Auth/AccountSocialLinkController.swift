@@ -12,7 +12,7 @@ struct AccountSocialLinkController: RouteCollection {
     }
 
     func boot(routes: any RoutesBuilder) throws {
-        routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account", "connections")
+        routes.grouped(AccountSecurityBoundary(), SessionGuard(), AccountContextGuard()).grouped("api", "account", "connections")
             .post(":provider", "start", use: start)
     }
 

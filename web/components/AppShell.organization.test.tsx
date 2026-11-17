@@ -178,7 +178,8 @@ it("P2-D-SHELL protects an open billing cancellation decision", () => {
 });
 
 async function renderAccount() {
-  vi.mocked(accountRequest).mockImplementation(async (_locale, path, method, body) => {
+  vi.mocked(accountRequest).mockImplementation(async (_locale, path, method, body, options) => {
+    if (path.startsWith("/api/account")) expect(options?.expectedUserID).toBe(me.user.id);
     if (path === "/api/account/reauth/password") return { intentID: (body as { intent: { id: string } }).intent.id.toUpperCase(), expiresAt: new Date(Date.now() + 120_000).toISOString() };
     if (path === "/api/account" && (method ?? "GET") === "GET") return accountStatus;
     return undefined;
@@ -203,7 +204,7 @@ it("P2-D-SHELL saving one account form preserves another form's draft guard", as
   fireEvent.change(screen.getByRole("textbox", { name: t.account.name }), { target: { value: "Unsaved profile" } });
   fireEvent.submit(form);
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(t.account.passwordSaved));
-  expect(accountRequest).toHaveBeenCalledWith("en", "/api/account/password", "POST", { intentID: expect.any(String), new: "New-Fixture-Only-584" }, expect.any(AbortSignal));
+  expect(accountRequest).toHaveBeenCalledWith("en", "/api/account/password", "POST", { intentID: expect.any(String), new: "New-Fixture-Only-584" }, { signal: expect.any(AbortSignal), expectedUserID: me.user.id });
   selectBeta();
   expect(screen.getByRole("dialog", { name: "Switch to Beta?" })).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: t.account.name })).toHaveValue("Unsaved profile");

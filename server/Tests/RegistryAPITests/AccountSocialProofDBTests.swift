@@ -56,6 +56,7 @@ final class AccountSocialProofDBTests: XCTestCase {
             req.headers.replaceOrAdd(name: .host, value: self.host)
             req.headers.replaceOrAdd(name: .origin, value: self.origin)
             req.headers.cookie = [SessionCookie.name: .init(string: session)]
+            req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try user.requireID().uuidString)
             req.addCSRF(hasher: tokens); try req.content.encode(intent)
         }, afterResponse: { res async throws in
             XCTAssertEqual(res.status, .ok)
@@ -173,6 +174,7 @@ final class AccountSocialProofDBTests: XCTestCase {
                 req.headers.replaceOrAdd(name: .host, value: self.host)
                 req.headers.replaceOrAdd(name: .origin, value: self.origin)
                 req.headers.cookie = [SessionCookie.name: .init(string: session), "swr_account_binding": .init(string: started.browser)]
+                req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try user.requireID().uuidString)
                 req.addCSRF(hasher: tokens)
                 try req.content.encode(AccountSocialProofController.MFA(intentID: started.intent.id,
                     code: TOTP.code(secret: secret, step: Int64(time.timeIntervalSince1970 / 30)), recoveryCode: nil))

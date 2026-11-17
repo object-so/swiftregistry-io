@@ -68,7 +68,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
          "swr_account_binding": .init(string: browser ?? proved.browser)]
     }
 
-    private func prove(_ app: Application, tokens: TokenHasher, session: String, provider: SocialLoginProvider = .github) async throws -> Proved {
+    private func prove(_ app: Application, tokens: TokenHasher, userID: UUID, session: String, provider: SocialLoginProvider = .github) async throws -> Proved {
         let intent = AccountCredentialController.Intent(id: UUID(), kind: .link, target: provider.rawValue, locale: "ja")
         var proof: String?, browser: String?
         try await app.test(.POST, "api/account/reauth/password", beforeRequest: { req in
@@ -76,6 +76,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
             req.headers.replaceOrAdd(name: .origin, value: self.origin)
             req.headers.cookie = [SessionCookie.name: .init(string: session)]
             req.addCSRF(hasher: tokens)
+            req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: userID.uuidString)
             try req.content.encode(AccountCredentialController.PasswordProof(intent: intent, currentPassword: "current-link-password", code: nil, recoveryCode: nil))
         }, afterResponse: { res async throws in
             XCTAssertEqual(res.status, .ok)
@@ -91,6 +92,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
             req.headers.replaceOrAdd(name: .host, value: self.host)
             req.headers.replaceOrAdd(name: .origin, value: self.origin)
             req.headers.cookie = Self.cookies(session: session, proved: proved)
+            req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try user.requireID().uuidString)
             req.addCSRF(hasher: tokens); try req.content.encode(proved.intent)
         }, afterResponse: { res async throws in
             XCTAssertEqual(res.status, .ok); XCTAssertTrue(res.headers[.setCookie].isEmpty)
@@ -181,7 +183,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
             let other = User(email: "provider-email@example.test", name: "Other")
             try await other.create(on: app.db)
             try await Session(userID: user.requireID(), tokenHash: tokens.generate().hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
-            let proved = try await self.prove(app, tokens: tokens, session: session)
+            let proved = try await self.prove(app, tokens: tokens, userID: try user.requireID(), session: session)
             let started = try await self.start(app, tokens: tokens, user: user, session: session, proved: proved)
             _ = self.github(app, starts: [started])
             let result = try await Self.callback(app, started: started, session: session)
@@ -203,7 +205,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
 
     func testOtherBrowserProviderAndProofCannotClaimTargetAndReplayCannotRotateAgain() async throws {
         try await withDB { app, tokens, user, session in
-            let proved = try await self.prove(app, tokens: tokens, session: session)
+            let proved = try await self.prove(app, tokens: tokens, userID: try user.requireID(), session: session)
             let started = try await self.start(app, tokens: tokens, user: user, session: session, proved: proved)
             let calls = self.github(app, starts: [started])
             _ = try await Self.callback(app, started: started, session: session, browser: "different-browser")
@@ -224,7 +226,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
                 let other = User(email: "provider-email@example.test", name: "Other")
                 try await other.create(on: app.db)
                 try await SocialIdentity(provider: .github, subject: "123", userID: other.requireID()).create(on: app.db)
-                let proved = try await self.prove(app, tokens: tokens, session: session)
+                let proved = try await self.prove(app, tokens: tokens, userID: try user.requireID(), session: session)
                 let started = try await self.start(app, tokens: tokens, user: user, session: session, proved: proved)
                 let calls = self.github(app, starts: [started])
                 let result = try await Self.callback(app, started: started, session: session,
@@ -244,7 +246,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
     func testRevocationAndExpiryDuringProviderExchangeCannotInstallIdentity() async throws {
         for expire in [false, true] {
             try await withDB { app, tokens, user, session in
-                let proved = try await self.prove(app, tokens: tokens, session: session)
+                let proved = try await self.prove(app, tokens: tokens, userID: try user.requireID(), session: session)
                 let started = try await self.start(app, tokens: tokens, user: user, session: session, proved: proved)
                 _ = self.github(app, starts: [started]) {
                     if expire { app.socialLoginClock = { Date(timeIntervalSince1970: Double(started.context.expiresAt)) } }
@@ -265,9 +267,9 @@ final class AccountSocialLinkDBTests: XCTestCase {
             try await second.create(on: app.db)
             let generated = tokens.generate()
             try await Session(userID: second.requireID(), tokenHash: generated.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
-            let firstProof = try await self.prove(app, tokens: tokens, session: firstSession)
+            let firstProof = try await self.prove(app, tokens: tokens, userID: try first.requireID(), session: firstSession)
             let firstStart = try await self.start(app, tokens: tokens, user: first, session: firstSession, proved: firstProof)
-            let secondProof = try await self.prove(app, tokens: tokens, session: generated.plaintext)
+            let secondProof = try await self.prove(app, tokens: tokens, userID: try second.requireID(), session: generated.plaintext)
             let secondStart = try await self.start(app, tokens: tokens, user: second, session: generated.plaintext, proved: secondProof)
             _ = self.github(app, starts: [firstStart, secondStart])
             async let a = Self.callback(app, started: firstStart, session: firstSession)
@@ -282,7 +284,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
 
     func testRequiredAuditFailureRollsBackLinkProofAndSessionRotation() async throws {
         try await withDB(rejectAudit: true) { app, tokens, user, session in
-            let proved = try await self.prove(app, tokens: tokens, session: session)
+            let proved = try await self.prove(app, tokens: tokens, userID: try user.requireID(), session: session)
             let started = try await self.start(app, tokens: tokens, user: user, session: session, proved: proved)
             _ = self.github(app, starts: [started])
             let result = try await Self.callback(app, started: started, session: session)
@@ -299,7 +301,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
     func testGoogleTargetRequiresItsSignedNonceAndDoesNotVerifyLocalEmail() async throws {
         for validNonce in [false, true] {
             try await withDB { app, tokens, user, session in
-                let proved = try await self.prove(app, tokens: tokens, session: session, provider: .google)
+                let proved = try await self.prove(app, tokens: tokens, userID: try user.requireID(), session: session, provider: .google)
                 let started = try await self.start(app, tokens: tokens, user: user, session: session, proved: proved)
                 try self.google(app, started: started, validNonce: validNonce)
                 let result = try await Self.callback(app, started: started, session: session)
@@ -314,7 +316,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
 
     func testStartRequiresCSRFAndExactIntentAndRejectsAnExistingProviderConnection() async throws {
         try await withDB { app, tokens, user, session in
-            let proved = try await self.prove(app, tokens: tokens, session: session)
+            let proved = try await self.prove(app, tokens: tokens, userID: try user.requireID(), session: session)
             for index in 0..<3 {
                 if index == 2 {
                     try await SocialIdentity(provider: .github, subject: "999", userID: user.requireID()).create(on: app.db)
@@ -324,6 +326,7 @@ final class AccountSocialLinkDBTests: XCTestCase {
                     req.headers.replaceOrAdd(name: .host, value: self.host)
                     req.headers.replaceOrAdd(name: .origin, value: self.origin)
                     req.headers.cookie = Self.cookies(session: session, proved: proved)
+                    req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: try user.requireID().uuidString)
                     if index > 0 { req.addCSRF(hasher: tokens) }
                     try req.content.encode(intent)
                 }, afterResponse: { res async throws in

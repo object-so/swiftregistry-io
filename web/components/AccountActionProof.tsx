@@ -57,7 +57,10 @@ function Proof({ locale, userID, intent, sources, title, labels: t, onVerified, 
     setBusy(true); setError("");
     try { await action(controller.signal); }
     catch (failure) {
-      if (ticket === epoch.current && !controller.signal.aborted) setError(failure instanceof ApiError && failure.status === 401 ? t.sessionExpired : t.error);
+      if (ticket === epoch.current && !controller.signal.aborted) {
+        if (failure instanceof ApiError && failure.status === 401) clearSecrets();
+        setError(failure instanceof ApiError && failure.status === 401 ? t.sessionExpired : t.error);
+      }
     } finally {
       if (ticket === epoch.current) { pending.current = false; setBusy(false); }
     }
@@ -72,10 +75,10 @@ function Proof({ locale, userID, intent, sources, title, labels: t, onVerified, 
     if (source.kind === "password") { clearSecrets(); setError(""); setPasswordSource(source); return; }
     clearSecrets(); setPasswordSource(null);
     void perform(async signal => {
-      if (source.kind === "passkey") { verified(await proveAccountWithPasskey(locale, intent, signal), signal); return; }
+      if (source.kind === "passkey") { verified(await proveAccountWithPasskey(locale, userID, intent, signal), signal); return; }
       const result = source.kind === "sso"
-        ? await startAccountSSOVerification(locale, source.id, intent, signal)
-        : { authorizationURL: await startAccountSocialVerification(locale, source.provider, intent, location.origin, signal), expiresAt: new Date(Date.now() + 300_000).toISOString() };
+        ? await startAccountSSOVerification(locale, userID, source.id, intent, signal)
+        : { authorizationURL: await startAccountSocialVerification(locale, userID, source.provider, intent, location.origin, signal), expiresAt: new Date(Date.now() + 300_000).toISOString() };
       signal.throwIfAborted();
       saveAccountIntent(sessionStorage, intent, userID, location.origin, result.expiresAt);
       location.assign(result.authorizationURL);
@@ -94,7 +97,7 @@ function Proof({ locale, userID, intent, sources, title, labels: t, onVerified, 
       variant="secondary" disabled={busy} onClick={() => choose(source)}>{source.label}</Button>)}</div>
     {passwordSource && <form className="mt-4 space-y-4" onSubmit={event => {
       event.preventDefault();
-      void perform(async signal => verified(await proveAccountWithPassword(locale, { intent, currentPassword: password,
+      void perform(async signal => verified(await proveAccountWithPassword(locale, userID, { intent, currentPassword: password,
         ...(passwordSource.requiresTOTP ? recovery ? { recoveryCode: code } : { code } : {}) }, signal), signal));
     }}>
       <label className="block text-sm text-ink-2">{t.currentPassword}<input type="password" autoComplete="current-password" required disabled={busy}

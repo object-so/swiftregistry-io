@@ -20,7 +20,7 @@ final class AccountPasskeyProofDBTests: XCTestCase {
             app.tokenHasher = tokens; app.passwordHasher = BcryptPasswordHasher(cost: 4)
             configureSessionStore(app); RegistryRouting.installProblemRenderer(app)
             try app.register(collection: AccountPasskeyProofController())
-            app.grouped(AccountSecurityBoundary(), SessionGuard()).post("api", "account", "password", use: AccountCredentialController().setPassword)
+            app.grouped(AccountSecurityBoundary(), SessionGuard(), AccountContextGuard()).post("api", "account", "password", use: AccountCredentialController().setPassword)
             let user = User(email: "passkey-proof@example.com", name: "Passwordless")
             try await user.create(on: app.db)
             try await Session(userID: user.requireID(), tokenHash: session.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
@@ -38,18 +38,19 @@ final class AccountPasskeyProofDBTests: XCTestCase {
         try await row.create(on: app.db)
         return row
     }
-    private func requestHeaders(_ req: inout XCTHTTPRequest, tokens: TokenHasher, session: String, browser: String? = nil) {
+    private func requestHeaders(_ req: inout XCTHTTPRequest, tokens: TokenHasher, userID: UUID, session: String, browser: String? = nil) {
         req.headers.replaceOrAdd(name: .host, value: origin.host!)
         req.headers.replaceOrAdd(name: .origin, value: origin.absoluteString)
         req.headers.cookie = [SessionCookie.name: .init(string: session)]
         if let browser { req.headers.cookie?["swr_account_binding"] = .init(string: browser) }
         req.addCSRF(hasher: tokens)
+        req.headers.replaceOrAdd(name: AccountContextGuard.headerName, value: userID.uuidString)
     }
-    private func start(_ app: Application, tokens: TokenHasher, session: String,
+    private func start(_ app: Application, tokens: TokenHasher, userID: UUID, session: String,
                        intent: AccountCredentialController.Intent) async throws -> (AccountPasskeyProofController.Options, String) {
         var options: AccountPasskeyProofController.Options?, binding: String?
         try await app.test(.POST, "api/account/reauth/passkey/options", beforeRequest: { req in
-            self.requestHeaders(&req, tokens: tokens, session: session)
+            self.requestHeaders(&req, tokens: tokens, userID: userID, session: session)
             try req.content.encode(intent)
         }, afterResponse: { res async throws in
             XCTAssertEqual(res.status, .ok)
@@ -69,13 +70,13 @@ final class AccountPasskeyProofDBTests: XCTestCase {
             let saved = try await self.seed(app, user: user, key: key, id: id, rp: self.origin.host!)
             _ = try await self.seed(app, user: user, key: P256.Signing.PrivateKey(), id: Data("legacy-passkey-proof".utf8), rp: "app.fixture.invalid")
             let intent = AccountCredentialController.Intent(id: UUID(), kind: .setPassword, target: nil, locale: "ko")
-            let (options, binding) = try await self.start(app, tokens: tokens, session: session, intent: intent)
+            let (options, binding) = try await self.start(app, tokens: tokens, userID: try user.requireID(), session: session, intent: intent)
             XCTAssertEqual(options.allowCredentials.map(\.id), [saved.credentialID]); XCTAssertEqual(options.userVerification, "required")
             let credential = try PasskeyRealmFixture.assertion(key: key, credentialID: id, challenge: options.challenge, origin: self.origin, counter: 1).credential
             var proof: String?
             for replay in [false, true] {
                 try await app.test(.POST, "api/account/reauth/passkey", beforeRequest: { req in
-                    self.requestHeaders(&req, tokens: tokens, session: session, browser: binding)
+                    self.requestHeaders(&req, tokens: tokens, userID: try user.requireID(), session: session, browser: binding)
                     try req.content.encode(Assertion(intentID: intent.id, credential: credential))
                 }, afterResponse: { res async throws in
                     XCTAssertEqual(res.status, replay ? .forbidden : .ok)
@@ -94,7 +95,7 @@ final class AccountPasskeyProofDBTests: XCTestCase {
             XCTAssertEqual(count, 1)
             let verifiedProof = try XCTUnwrap(proof)
             try await app.test(.POST, "api/account/password", beforeRequest: { req in
-                self.requestHeaders(&req, tokens: tokens, session: session, browser: binding)
+                self.requestHeaders(&req, tokens: tokens, userID: try user.requireID(), session: session, browser: binding)
                 req.headers.cookie?["swr_account_proof"] = .init(string: verifiedProof)
                 try req.content.encode(AccountCredentialController.PasswordChange(intentID: intent.id, new: "passkey-backed-password-fixture"))
             }, afterResponse: { res async in
@@ -113,11 +114,11 @@ final class AccountPasskeyProofDBTests: XCTestCase {
             let saved = try await self.seed(app, user: user, key: key, id: id, rp: self.origin.host!)
             let remove = AccountCredentialController.Intent(id: UUID(), kind: .removePasskey, target: try saved.requireID().uuidString, locale: "ko")
             try await app.test(.POST, "api/account/reauth/passkey/options", beforeRequest: { req in
-                self.requestHeaders(&req, tokens: tokens, session: session); try req.content.encode(remove)
+                self.requestHeaders(&req, tokens: tokens, userID: try user.requireID(), session: session); try req.content.encode(remove)
             }, afterResponse: { res async in XCTAssertEqual(res.status, .forbidden) })
             for wrongOrigin in [true, false] {
                 let intent = AccountCredentialController.Intent(id: UUID(), kind: .setPassword, target: nil, locale: "ko")
-                let (options, binding) = try await self.start(app, tokens: tokens, session: session, intent: intent)
+                let (options, binding) = try await self.start(app, tokens: tokens, userID: try user.requireID(), session: session, intent: intent)
                 let base = try PasskeyRealmFixture.assertion(key: key, credentialID: id, challenge: options.challenge,
                     origin: wrongOrigin ? URL(string: "https://app.fixture.invalid")! : self.origin, counter: 1).credential
                 let forged: PasskeyRealmFixture.Payload.Credential
@@ -131,7 +132,7 @@ final class AccountPasskeyProofDBTests: XCTestCase {
                         authenticatorData: PasskeyController.base64(authData), signature: PasskeyController.base64(signature)))
                 }
                 try await app.test(.POST, "api/account/reauth/passkey", beforeRequest: { req in
-                    self.requestHeaders(&req, tokens: tokens, session: session, browser: binding)
+                    self.requestHeaders(&req, tokens: tokens, userID: try user.requireID(), session: session, browser: binding)
                     try req.content.encode(Assertion(intentID: intent.id, credential: forged))
                 }, afterResponse: { res async in XCTAssertEqual(res.status, .forbidden) })
                 let row = try await UserPasskey.find(saved.id, on: app.db)

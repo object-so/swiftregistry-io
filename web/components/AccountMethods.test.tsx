@@ -41,9 +41,9 @@ async function startPassword() {
 describe("account credential action flow", () => {
   beforeEach(() => {
     vi.resetAllMocks(); sessionStorage.clear(); history.replaceState(null, "", "/en/account");
-    vi.mocked(proveAccountWithPassword).mockImplementation(async (_locale, body) => ready(body.intent));
-    vi.mocked(proveAccountWithPasskey).mockImplementation(async (_locale, intent) => ready(intent));
-    vi.mocked(readAccountProof).mockImplementation(async (_locale, intent) => ready(intent));
+    vi.mocked(proveAccountWithPassword).mockImplementation(async (_locale, _userID, body) => ready(body.intent));
+    vi.mocked(proveAccountWithPasskey).mockImplementation(async (_locale, _userID, intent) => ready(intent));
+    vi.mocked(readAccountProof).mockImplementation(async (_locale, _userID, intent) => ready(intent));
     vi.mocked(changeAccountPassword).mockResolvedValue(undefined); vi.mocked(removeAccountPasskey).mockResolvedValue(undefined);
   });
 
@@ -52,8 +52,8 @@ describe("account credential action flow", () => {
     fireEvent.change(screen.getByLabelText(c.newPassword), { target: { value: "fixture-new-password" } });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: c.changePassword }));
     await waitFor(() => expect(view.refresh).toHaveBeenCalledOnce());
-    const intent = vi.mocked(proveAccountWithPassword).mock.calls[0][1].intent;
-    expect(changeAccountPassword).toHaveBeenCalledWith("en", { intentID: intent.id, new: "fixture-new-password" }, expect.any(AbortSignal));
+    const intent = vi.mocked(proveAccountWithPassword).mock.calls[0][2].intent;
+    expect(changeAccountPassword).toHaveBeenCalledWith("en", uid, { intentID: intent.id, new: "fixture-new-password" }, expect.any(AbortSignal));
     await waitFor(() => expect(screen.queryByLabelText(c.newPassword)).not.toBeInTheDocument());
     expect(screen.getByRole("status")).toHaveTextContent(c.passwordSaved);
   });
@@ -82,7 +82,7 @@ describe("account credential action flow", () => {
     fireEvent.click(screen.getByRole("button", { name: t.verifyOtherPasskey }));
     await screen.findByRole("button", { name: t.confirmRemove }); expect(removeAccountPasskey).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: t.confirmRemove }));
-    await waitFor(() => expect(removeAccountPasskey).toHaveBeenCalledWith("en", expect.objectContaining({ kind: "removePasskey", target: first }), expect.any(AbortSignal)));
+    await waitFor(() => expect(removeAccountPasskey).toHaveBeenCalledWith("en", uid, expect.objectContaining({ kind: "removePasskey", target: first }), expect.any(AbortSignal)));
     await waitFor(() => expect(screen.getAllByText("Same name")).toHaveLength(1));
   });
 
@@ -91,7 +91,7 @@ describe("account credential action flow", () => {
     saveAccountIntent(sessionStorage, intent, uid, location.origin, expiry());
     history.replaceState(null, "", `/en/account?org=${second}&reauth=ready&intent=${intent.id.toUpperCase()}`);
     mount(); await screen.findByLabelText(c.newPassword);
-    expect(readAccountProof).toHaveBeenCalledWith("en", expect.objectContaining({ id: intent.id, kind: "setPassword" }), expect.any(AbortSignal));
+    expect(readAccountProof).toHaveBeenCalledWith("en", uid, expect.objectContaining({ id: intent.id, kind: "setPassword" }), expect.any(AbortSignal));
     expect(changeAccountPassword).not.toHaveBeenCalled(); expect(location.search).toBe(`?org=${second}`);
   });
 
@@ -113,7 +113,7 @@ describe("account credential action flow", () => {
     await screen.findByLabelText(c.code); expect(screen.queryByLabelText(c.newPassword)).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(t.useRecoveryCode)); fireEvent.change(screen.getByLabelText(t.recoveryCode), { target: { value: "alpha-beta-fixture" } });
     fireEvent.click(screen.getByRole("button", { name: t.verify })); await screen.findByLabelText(c.newPassword);
-    expect(finishAccountSocialMFA).toHaveBeenCalledWith("en", { intentID: first, recoveryCode: "alpha-beta-fixture" }, expect.any(AbortSignal));
+    expect(finishAccountSocialMFA).toHaveBeenCalledWith("en", uid, { intentID: first, recoveryCode: "alpha-beta-fixture" }, expect.any(AbortSignal));
     expect(changeAccountPassword).not.toHaveBeenCalled();
   });
 

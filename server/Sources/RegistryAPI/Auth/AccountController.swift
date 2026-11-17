@@ -16,7 +16,7 @@ extension Request {
 
 struct AccountController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
-        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account")
+        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard(), AccountContextGuard()).grouped("api", "account")
         account.get(use: status)
         account.patch(use: profile)
         account.delete(use: delete)

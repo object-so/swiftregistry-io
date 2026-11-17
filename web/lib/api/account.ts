@@ -1,11 +1,18 @@
 import { ApiError, resolveManagementBaseUrl } from "./client";
 import type { components } from "./management";
 
-/** Dashboard mutations share the same signed CSRF handshake as the generated client. */
-export async function accountRequest<T = void>(locale: string, path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
+/** Self-account writes carry the displayed subject; never infer it from a fresh session response. */
+export async function accountRequest<T = void>(locale: string, path: string, method = "GET", body?: unknown,
+  options?: { signal?: AbortSignal; expectedUserID?: string }): Promise<T> {
+  const { signal, expectedUserID } = options ?? {};
   signal?.throwIfAborted();
   const base = resolveManagementBaseUrl();
   const headers: Record<string, string> = { "Accept-Language": locale };
+  const selfAccount = /^\/api\/account(?:[/?#]|$)/.test(path);
+  if (expectedUserID !== undefined) {
+    if (!selfAccount || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(expectedUserID)) throw new Error("Invalid account context");
+    headers["X-Account-User-ID"] = expectedUserID;
+  } else if (selfAccount && !["GET", "HEAD", "OPTIONS"].includes(method)) throw new Error("Missing account context");
   if (method !== "GET") {
     const csrf = await fetch(`${base}/api/auth/csrf`, { credentials: "include", cache: "no-store", ...(signal ? { signal } : {}) });
     if (!csrf.ok) throw new ApiError(csrf.status, undefined);

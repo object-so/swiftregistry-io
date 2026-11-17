@@ -1735,7 +1735,10 @@ export interface paths {
         get: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Optional displayed-account precondition for reads and browser SSO completion. When supplied, exactly one canonical UUID matching the authenticated session is required. */
+                    "X-Account-User-ID"?: components["parameters"]["OptionalAccountSubject"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1812,7 +1815,10 @@ export interface paths {
         delete: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                    "X-Account-User-ID": components["parameters"]["AccountSubject"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1893,7 +1899,10 @@ export interface paths {
         patch: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                    "X-Account-User-ID": components["parameters"]["AccountSubject"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -2007,7 +2016,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                    "X-Account-User-ID": components["parameters"]["AccountSubject"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -2105,7 +2117,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                    "X-Account-User-ID": components["parameters"]["AccountSubject"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -2205,7 +2220,10 @@ export interface paths {
         delete: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                    "X-Account-User-ID": components["parameters"]["AccountSubject"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -4691,6 +4709,10 @@ export interface components {
         };
     };
     parameters: {
+        /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+        AccountSubject: string;
+        /** @description Optional displayed-account precondition for reads and browser SSO completion. When supplied, exactly one canonical UUID matching the authenticated session is required. */
+        OptionalAccountSubject: string;
         /** @description 해당 조직에 속한 Team UUID. */
         TeamID: string;
         /** @description 조직 UUID. */
@@ -9092,7 +9114,10 @@ export interface operations {
     accountActionProofStatus: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9123,7 +9148,10 @@ export interface operations {
     accountPasswordProof: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9154,7 +9182,10 @@ export interface operations {
     accountSocialProofStart: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path: {
                 provider: components["schemas"]["SocialLoginProvider"];
             };
@@ -9187,7 +9218,10 @@ export interface operations {
     accountSSOProofStart: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path: {
                 identityID: string;
             };
@@ -9220,7 +9254,10 @@ export interface operations {
     accountSAMLProofComplete: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional displayed-account precondition for reads and browser SSO completion. When supplied, exactly one canonical UUID matching the authenticated session is required. */
+                "X-Account-User-ID"?: components["parameters"]["OptionalAccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9244,7 +9281,10 @@ export interface operations {
     accountSocialMFAProof: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9275,7 +9315,10 @@ export interface operations {
     startAccountSocialConnection: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path: {
                 provider: components["schemas"]["SocialLoginProvider"];
             };
@@ -9312,7 +9355,10 @@ export interface operations {
     unlinkAccountIdentity: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path: {
                 identityID: string;
             };
@@ -9343,7 +9389,10 @@ export interface operations {
     setAccountPassword: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9421,7 +9470,10 @@ export interface operations {
     removeAccountPassword: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9449,7 +9501,10 @@ export interface operations {
     accountPasskeyRegistrationOptions: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9560,7 +9615,10 @@ export interface operations {
     registerAccountPasskey: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9638,7 +9696,10 @@ export interface operations {
     removeAccountPasskey: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path: {
                 passkeyID: string;
             };
@@ -9718,7 +9779,10 @@ export interface operations {
     accountPasskeyProofOptions: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9760,7 +9824,10 @@ export interface operations {
     accountPasskeyProof: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
+                "X-Account-User-ID": components["parameters"]["AccountSubject"];
+            };
             path?: never;
             cookie?: never;
         };

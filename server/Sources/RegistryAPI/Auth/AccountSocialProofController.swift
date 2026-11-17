@@ -12,7 +12,7 @@ struct AccountSocialProofController: RouteCollection {
         var debugDescription: String { description }
     }
     func boot(routes: any RoutesBuilder) throws {
-        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard()).grouped("api", "account", "reauth")
+        let account = routes.grouped(AccountSecurityBoundary(), SessionGuard(), AccountContextGuard()).grouped("api", "account", "reauth")
         account.post("social", ":provider", use: start)
         account.post("mfa", use: mfa)
     }
