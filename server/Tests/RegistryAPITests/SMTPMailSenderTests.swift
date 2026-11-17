@@ -3,6 +3,17 @@ import XCTVapor
 @testable import RegistryAPI
 
 final class SMTPMailSenderTests: XCTestCase {
+    func testIPHostsOmitSNIWhileDNSHostsKeepTheirVerificationName() {
+        for mode in [SMTPSettings.TLS.starttls, .tls] {
+            for host in ["127.0.0.1", "127.0.0.2", "::1"] {
+                let settings = SMTPSettings(host: host, port: 1025, tls: mode, username: "fixture", password: "fixture")
+                XCTAssertNil(settings.tlsServerHostname)
+            }
+            let dns = SMTPSettings(host: "smtp.example.test", port: 465, tls: mode, username: "fixture", password: "fixture")
+            XCTAssertEqual(dns.tlsServerHostname, "smtp.example.test")
+        }
+    }
+
     func testDATAEncodingDotStuffsAndUsesCRLFTerminator() {
         XCTAssertEqual(SMTPMailSender.data(".first\n..second\rthird\r\nlast"),
                        "..first\r\n...second\r\nthird\r\nlast\r\n.\r\n")
@@ -72,7 +83,8 @@ final class SMTPMailSenderTests: XCTestCase {
     }
 
     /// Opt in against a disposable local Mailpit with SMTP TLS certificate/key and SMTP auth configured.
-    /// Trust its test CA via SSL_CERT_FILE before starting the test process; the certificate must match SMTP_HOST.
+    /// On Linux, mount its test CA read-only at the isolated container's system CA bundle path.
+    /// NIOSSL's Linux default trust lookup does not read SSL_CERT_FILE. The certificate must match SMTP_HOST.
     /// Mailpit's --smtp-auth-allow-insecure alone is insufficient: this client always requires TLS before AUTH.
     /// Set RUN_SMTP_INTEGRATION_TESTS=1, SMTP_HOST/PORT/TLS/USERNAME/PASSWORD_FILE and SMTP_TEST_FROM/TO.
     /// Run once with starttls and once with tls (Mailpit --smtp-require-tls / --smtp-require-starttls as applicable).

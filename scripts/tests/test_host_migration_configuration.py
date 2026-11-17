@@ -10,6 +10,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class HostMigrationConfigurationTests(unittest.TestCase):
+    def test_operator_origin_is_explicit_and_shared_without_enabling_host_transition(self):
+        services = yaml.safe_load((ROOT / 'docker-compose.prod.yml').read_text())['services']
+        for service in ['caddy', 'api', 'web']:
+            self.assertEqual(services[service]['environment']['ADMIN_ORIGIN'], '${ADMIN_ORIGIN:-}')
+        edge = (ROOT / 'infra/caddy/hosts/split.caddy').read_text()
+        self.assertIn("@operator_ready expression {env.ADMIN_ORIGIN} == 'https://{$ADMIN_HOST}'", edge)
+        self.assertIn('reverse_proxy @operator_api api:8080', edge)
+        self.assertIn('import security_headers no-referrer', edge)
+        for path in ['/csrf', '/passkey/options', '/passkey', '/invitation/verify', '/invitation/complete', '/me', '/logout', '/action/options', '/action']:
+            self.assertIn('/api/operator/auth' + path, edge)
+        self.assertNotIn('/api/auth/me', edge.split('{$ADMIN_HOST} {', 1)[1])
+        self.assertIn('only disabled is deployable now', (ROOT / 'scripts/deploy-prod.sh').read_text())
+
     def test_helm_original_rp_is_shared_by_api_and_migration(self):
         chart = ROOT / 'infra/helm/swift-registry'
         values = yaml.safe_load((chart / 'values.yaml').read_text())

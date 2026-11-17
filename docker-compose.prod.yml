@@ -116,6 +116,7 @@ services:
       HOST_MIGRATION_PROFILE: ${HOST_MIGRATION_PROFILE:-disabled}
       LEGACY_APP_HOST: ${LEGACY_APP_HOST:-}
       ADMIN_HOST: ${ADMIN_HOST:-}
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-}
       REGISTRY_HOST: "${REGISTRY_HOST:?REGISTRY_HOST 필요 — 예 registry.swiftregistry.io}"
       ARTIFACT_HOST: "${ARTIFACT_HOST:?ARTIFACT_HOST 필요 — 비공개 다운로드용 별도 HTTPS 호스트}"
       S3_BUCKET_ARTIFACTS: ${S3_BUCKET_ARTIFACTS:-swiftregistry-artifacts}
@@ -744,6 +745,9 @@ services:
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
       APP_ORIGIN: https://${APP_HOST:?}
+      # Operator authentication stays disabled until its distinct HTTPS origin is explicitly configured.
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-}
+      PUBLIC_HOST: ${PUBLIC_HOST:?}
       LEGACY_APP_ORIGIN: ${LEGACY_APP_ORIGIN:-}
       LEGACY_APP_ORIGIN_UNTIL: ${LEGACY_APP_ORIGIN_UNTIL:-}
       SES_REGION: ${SES_REGION:-ap-northeast-2}
@@ -833,6 +837,8 @@ services:
       API_INTERNAL_URL: http://api:8080
       # 가입 화면도 api와 같은 기본 차단이다(#544).
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+      # 운영자 화면은 API와 같은 명시적 origin에서만 활성화한다(#591).
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-}
       # 앱 로직이 쓰는 값이 아니라 **healthcheck 가 Host 헤더로 실어 보내기 위한** 값이다.
       # 앱 동작은 위 빌드 args 의 NEXT_PUBLIC_APP_BASE_URL 로 굳는다 — 값이 어긋나도 지금은
       # healthz 가 로컬 핸들러라 프로브가 통과하지만, 헬스 경로를 rewrite 뒤로 옮기면 그때부터

@@ -138,6 +138,23 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
             salt: Data("swiftregistry.account-challenge.v1".utf8), info: Data("AES-256-GCM".utf8), outputByteCount: 32)
     }
 
+    public func sealOperatorChallenge(_ context: Data, challengeID: UUID, operatorID: UUID?, purpose: OperatorChallengePurpose) throws -> Data {
+        let aad = "\(purpose.rawValue):\(operatorID?.uuidString ?? "anonymous"):\(challengeID.uuidString)"
+        let box = try AES.GCM.seal(context, using: operatorChallengeKey(), authenticating: Data(aad.utf8))
+        guard let combined = box.combined else { throw TokenHasherError.missingPepper }
+        return combined
+    }
+
+    public func openOperatorChallenge(_ encrypted: Data, challengeID: UUID, operatorID: UUID?, purpose: OperatorChallengePurpose) throws -> Data {
+        let aad = "\(purpose.rawValue):\(operatorID?.uuidString ?? "anonymous"):\(challengeID.uuidString)"
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: operatorChallengeKey(), authenticating: Data(aad.utf8))
+    }
+
+    private func operatorChallengeKey() -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(pepper.utf8)),
+            salt: Data("swiftregistry.operator-challenge.v1".utf8), info: Data("AES-256-GCM".utf8), outputByteCount: 32)
+    }
+
     /// Domain-separated, session-bound signed double-submit token.
     public func csrfToken(sessionToken: String, nonce: String) -> String {
         let message = "swiftregistry.csrf.v1:\(sessionToken.utf8.count):\(sessionToken):\(nonce)"

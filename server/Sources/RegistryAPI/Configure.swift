@@ -121,6 +121,7 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
         }
         // Keep problem rendering inside Vapor's error handler and outside rate-limit throws.
         RegistryRouting.installProblemRenderer(app)
+        try configureOperatorAuthentication(app)
         try configureRegistryRateLimiting(app)
         try routes(app)
     }

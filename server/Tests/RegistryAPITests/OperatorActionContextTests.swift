@@ -1,0 +1,59 @@
+import Foundation
+@testable import RegistryAPI
+import XCTest
+
+final class OperatorActionContextTests: XCTestCase {
+    func testActionsUseFlatKindAndNamedTargets() throws {
+        let invite = OperatorSensitiveAction.invite(email: "target@external.example", role: .support)
+        let invitationID = UUID(), cancel = OperatorSensitiveAction.cancelInvitation(invitationID)
+        let inviteJSON = try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(invite))
+        XCTAssertEqual(inviteJSON, ["kind": "invite", "email": "target@external.example", "role": "support"])
+        let cancelJSON = try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(cancel))
+        XCTAssertEqual(cancelJSON, ["kind": "cancelInvitation", "invitationID": invitationID.uuidString])
+        let input = Data(#"{"kind":"invite","email":"target@external.example","role":"support"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: input), invite)
+        let cancelInput = try JSONSerialization.data(withJSONObject: ["kind": "cancelInvitation", "invitationID": invitationID.uuidString])
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: cancelInput), cancel)
+    }
+
+    func testActionsRejectAmbiguousUnknownAndInvalidTargets() {
+        for json in [
+            #"{"kind":"unknown"}"#,
+            #"{"kind":"invite","email":"target@external.example"}"#,
+            #"{"kind":"invite","email":"target@external.example","role":"unsupported"}"#,
+            #"{"kind":"invite","email":"Target@external.example","role":"support"}"#,
+            #"{"kind":"invite","email":"not-an-email","role":"support"}"#,
+            #"{"kind":"invite","email":"target@external.example","role":"support","invitationID":"00000000-0000-0000-0000-000000000000"}"#,
+            #"{"kind":"invite","email":"target@external.example","role":"support","extra":"ignored?"}"#,
+            #"{"kind":"cancelInvitation","invitationID":"malformed"}"#,
+            #"{"kind":"cancelInvitation","invitationID":null}"#,
+            #"{"kind":"cancelInvitation","invitationID":"00000000-0000-0000-0000-000000000000","role":"support"}"#,
+        ] {
+            XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: Data(json.utf8)))
+        }
+    }
+
+    func testActionCannotMoveBetweenActorSessionOriginTargetRoleOrDeadline() throws {
+        let origin = try OperatorOrigin("https://admin.example.com", production: true), actor = UUID(), now = Date()
+        let hash = String(repeating: "a", count: 64)
+        let action = OperatorSensitiveAction.invite(email: "target@external.example", role: .support)
+        let value = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now)
+        XCTAssertTrue(value.matches(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now))
+        XCTAssertFalse(value.matches(operatorID: UUID(), sessionHash: hash, origin: origin, action: action, now: now))
+        XCTAssertFalse(value.matches(operatorID: actor, sessionHash: String(repeating: "b", count: 64), origin: origin, action: action, now: now))
+        XCTAssertFalse(value.matches(operatorID: actor, sessionHash: hash, origin: origin, action: .invite(email: "target@external.example", role: .superadmin), now: now))
+        XCTAssertFalse(value.matches(operatorID: actor, sessionHash: hash, origin: origin, action: .invite(email: "other@external.example", role: .support), now: now))
+        XCTAssertFalse(value.matches(operatorID: actor, sessionHash: hash, origin: origin, action: .cancelInvitation(UUID()), now: now))
+        let otherOrigin = try OperatorOrigin("https://other.example.com", production: true)
+        XCTAssertFalse(value.matches(operatorID: actor, sessionHash: hash, origin: otherOrigin, action: action, now: now))
+        XCTAssertFalse(value.matches(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: value.expiresAt))
+    }
+
+    func testInvalidSessionAndNonCanonicalInviteAreRejected() throws {
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        XCTAssertThrowsError(try OperatorActionContext(operatorID: UUID(), sessionHash: "invalid", origin: origin,
+                                                       action: .cancelInvitation(UUID())))
+        XCTAssertThrowsError(try OperatorActionContext(operatorID: UUID(), sessionHash: String(repeating: "a", count: 64), origin: origin,
+                                                       action: .invite(email: "Target@external.example", role: .support)))
+    }
+}

@@ -26,6 +26,7 @@ struct DashboardCORSMiddleware: Middleware {
 
     func respond(to request: Request, chainingTo next: any Responder) -> EventLoopFuture<Response> {
         guard (request.url.path == "/api" || request.url.path.hasPrefix("/api/")),
+              !OperatorRealmMiddleware.isOperatorPath(request.url.path),
               !PublicReadCORSMiddleware.isIncidentPath(request.url.path) else { return next.respond(to: request) }
         return cors.respond(to: request, chainingTo: next).map { response in
             // Vapor's .any allow-list does not add Vary, unlike .originBased.

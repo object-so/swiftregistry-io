@@ -4,6 +4,171 @@
  */
 
 export interface paths {
+    "/api/operator/auth/csrf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Issue operator-only CSRF cookie and token
+         * @description ADMIN_ORIGIN을 명시한 경우에만 등록한다. Host를 검증하며 고객 CSRF와 교환할 수 없다. 모든 응답은 private, no-store다.
+         */
+        get: operations["operatorCSRF"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start operator passkey login with required user verification */
+        post: operations["operatorPasskeyOptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify signature, UV, RP, origin and counter before issuing an operator session */
+        post: operations["operatorPasskeyLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve the current active operator and current roles */
+        get: operations["operatorMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke only the displayed operator's current session */
+        post: operations["operatorLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/invitation/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify an invitation capability without granting active authority
+         * @description Normally issued invitations must have provider delivery confirmation. Verification creates only a pending identity and an enrollment challenge; active/suspended or already-keyed accounts cannot use enrollment as an MFA reset.
+         */
+        post: operations["verifyOperatorInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/invitation/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish UV-required enrollment and activate only the stored invitation role
+         * @description Rechecks invitation cancellation, expiry, issuer authority, delivery confirmation and pending identity in the transaction. Requires a fresh login afterwards; never issues a session here.
+         */
+        post: operations["completeOperatorInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/action/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bind a fresh passkey challenge to the displayed superadmin and exact action */
+        post: operations["operatorActionOptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify fresh passkey proof and atomically create or cancel an invitation
+         * @description Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
+         */
+        post: operations["completeOperatorAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/billing": {
         parameters: {
             query?: never;
@@ -3469,6 +3634,86 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Platform roles, independent of customer organization roles.
+         * @enum {string}
+         */
+        OperatorRole: "superadmin" | "operator" | "security" | "auditor" | "billing" | "support";
+        OperatorAccount: {
+            /** Format: uuid */
+            id: string;
+            /** Format: email */
+            email: string;
+            name: string;
+            roles: components["schemas"]["OperatorRole"][];
+        };
+        OperatorMe: {
+            account: components["schemas"]["OperatorAccount"];
+        };
+        OperatorCSRF: {
+            readonly token: string;
+        };
+        OperatorAuthenticationOptions: {
+            challenge: string;
+            rpId: string;
+            timeout: number;
+            /** @constant */
+            userVerification: "required";
+        };
+        OperatorEnrollmentOptions: {
+            /** Format: uuid */
+            accountID: string;
+            options: {
+                challenge: string;
+                rp: {
+                    id: string;
+                    name: string;
+                };
+                user: {
+                    /** @description Unpadded base64url operator handle. */
+                    id: string;
+                    name: string;
+                    displayName: string;
+                };
+                pubKeyCredParams: {
+                    /** @constant */
+                    type: "public-key";
+                    /** @enum {integer} */
+                    alg: -7 | -257;
+                }[];
+                timeout: number;
+                /** @constant */
+                attestation: "none";
+                authenticatorSelection: {
+                    /** @constant */
+                    residentKey: "required";
+                    /** @constant */
+                    userVerification: "required";
+                    /** @constant */
+                    requireResidentKey: true;
+                };
+                excludeCredentials: {
+                    /** @constant */
+                    type: "public-key";
+                    id: string;
+                }[];
+            };
+        };
+        OperatorAction: {
+            /** @constant */
+            kind: "invite";
+            /**
+             * Format: email
+             * @description Canonical normalized email.
+             */
+            email: string;
+            role: components["schemas"]["OperatorRole"];
+        } | {
+            /** @constant */
+            kind: "cancelInvitation";
+            /** Format: uuid */
+            invitationID: string;
+        };
         AccountActionIntent: {
             /**
              * Format: uuid
@@ -4564,6 +4809,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description Operator error: 400 invalid JSON/action, 401 missing/invalid session or displayed identity/proof, 403 origin/CSRF/role denial, 415 non-JSON write, 429 pre-auth operator budget, 503 unavailable storage/mail. Every response is private, no-store. Anonymous invitation failures do not reveal account state. */
+        OperatorAuthProblem: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description RFC 9457 error; no credential, proof or provider subject is disclosed. Problem type reauthentication-required asks for a new account proof; last-sign-in-method is a 409 conflict; emergency-sign-in-required is a 403 policy denial. Errors do not clear a newer tab's action cookies. */
         AccountCredentialProblem: {
             headers: {
@@ -4709,6 +4963,12 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+        OperatorOrigin: string;
+        /** @description Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action. */
+        OperatorSubject: string;
+        /** @description When supplied, exactly one UUID matching the authenticated operator is required. */
+        OptionalOperatorSubject: string;
         /** @description User UUID captured from the displayed account before starting the action. It must match the authenticated session. Missing, duplicate, malformed or mismatched values are rejected before side effects. Do not infer this value from a newly refreshed session. */
         AccountSubject: string;
         /** @description Optional displayed-account precondition for reads and browser SSO completion. When supplied, exactly one canonical UUID matching the authenticated session is required. */
@@ -4729,6 +4989,262 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    operatorCSRF: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Host-only operator CSRF cookie and session-bound token. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorCSRF"];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    operatorPasskeyOptions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Five-minute single-use browser-bound challenge; operator challenge cookie is issued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorAuthenticationOptions"];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    operatorPasskeyLogin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    credential: components["schemas"]["WebAuthnCredentialJSON"];
+                };
+            };
+        };
+        responses: {
+            /** @description Issues only the operator session cookie; never a customer session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorMe"];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    operatorMe: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description When supplied, exactly one UUID matching the authenticated operator is required. */
+                "X-Operator-Account-ID"?: components["parameters"]["OptionalOperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current operator. Customer cookies and registry API tokens do not authenticate this route. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorMe"];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    operatorLogout: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+                /** @description Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action. */
+                "X-Operator-Account-ID": components["parameters"]["OperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current operator session and CSRF cookies cleared; customer sessions preserved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    verifyOperatorInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Operator challenge cookie and UV-required creation options; no session or role is granted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorEnrollmentOptions"];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    completeOperatorInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    accountID: string;
+                    name: string;
+                    credential: components["schemas"]["WebAuthnCredentialJSON"];
+                };
+            };
+        };
+        responses: {
+            /** @description Activated without a session; authenticate with the registered passkey. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    operatorActionOptions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+                /** @description Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action. */
+                "X-Operator-Account-ID": components["parameters"]["OperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorAction"];
+            };
+        };
+        responses: {
+            /** @description Challenge bound to operator, current session, origin, target and action for five minutes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorAuthenticationOptions"];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    completeOperatorAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+                /** @description Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action. */
+                "X-Operator-Account-ID": components["parameters"]["OperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    action: components["schemas"]["OperatorAction"];
+                    /** @enum {string} */
+                    locale: "ko" | "en" | "ja";
+                    credential: components["schemas"]["WebAuthnCredentialJSON"];
+                };
+            };
+        };
+        responses: {
+            /** @description Invitation identifier only; duplicate proof is rejected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        invitationID: string;
+                    };
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
     billingSubscription: {
         parameters: {
             query?: never;
