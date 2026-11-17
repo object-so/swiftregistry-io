@@ -68,6 +68,7 @@ public enum RegistryPersistence {
             CreateSocialLogin(),
             AddAuthenticationChallengeContext(),
             CreateOperatorAccounts(),
+            CreateOperatorBootstrap(),
         ]
     }
 }

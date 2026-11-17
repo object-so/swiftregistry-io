@@ -795,6 +795,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
             app.migrations.add(AddPasswordHashToUser())
             app.migrations.add(CreateSession())
             app.migrations.add(CreateOperatorAccounts())
+            app.migrations.add(CreateOperatorBootstrap())
             try await app.autoMigrate()
             try await body(app)
             try await app.autoRevert()
@@ -850,10 +851,12 @@ final class OperatorPersistenceDBTests: XCTestCase {
         try await withDB { app in
             let customer = User(email: "preserved@example.com", name: "Customer")
             try await customer.create(on: app.db)
+            try await CreateOperatorBootstrap().revert(on: app.db)
             try await CreateOperatorAccounts().revert(on: app.db)
             let retained = try await User.find(customer.requireID(), on: app.db)
             XCTAssertEqual(retained?.email, customer.email)
             try await CreateOperatorAccounts().prepare(on: app.db)
+            try await CreateOperatorBootstrap().prepare(on: app.db)
             let count = try await OperatorAccount.query(on: app.db).count()
             XCTAssertEqual(count, 0)
         }

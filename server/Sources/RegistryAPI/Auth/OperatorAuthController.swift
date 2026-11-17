@@ -59,28 +59,66 @@ struct OperatorAuthController: RouteCollection {
                     try await OperatorPasskey.query(on: req.db).filter(\.$credentialID == id).first() == nil
                 })
             try await req.db.transaction { tx in
-                guard let sql = tx as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
+                let sql = try await OperatorBootstrapStore.lock(on: tx)
                 _ = try await sql.raw("SELECT id FROM operator_invitations WHERE id = \(bind: context.invitationID) FOR UPDATE").all()
                 guard let currentInvite = try await OperatorInvitation.find(context.invitationID, on: tx) else { throw Abort(.unauthorized) }
                 try await OperatorInvitationStore(database: tx, tokens: tokens, origin: origin).validateIssuer(currentInvite, on: tx)
+                let local = try await OperatorLocalEnrollment.query(on: tx)
+                    .filter(\.$invitation.$id == context.invitationID).first()
+                if let local {
+                    guard local.completedAt == nil, local.relyingPartyID == origin.relyingPartyID,
+                          local.generation == context.localGeneration else { throw Abort(.unauthorized) }
+                    try await OperatorBootstrapStore(database: tx, tokens: tokens, origin: origin)
+                        .validateTarget(local.targetID, on: tx)
+                }
+                let recovering = local?.kind == .recovery && local?.targetID == body.accountID
                 _ = try await sql.raw("SELECT id FROM operator_accounts WHERE id = \(bind: body.accountID) FOR UPDATE").all()
                 guard let invite = try await OperatorInvitation.find(context.invitationID, on: tx),
                       invite.acceptedAt == nil, invite.cancelledAt == nil, invite.expiresAt > Date(), invite.role == context.role,
                       invite.$issuer.id == nil || invite.deliveryConfirmedAt.map({ $0 <= Date() }) == true,
-                      let account = try await OperatorAccount.find(body.accountID, on: tx), account.state == .pending,
-                      account.emailVerifiedAt != nil, account.email == invite.email,
-                      try await OperatorPasskey.query(on: tx).filter(\.$account.$id == body.accountID).count() == 0 else { throw Abort(.unauthorized) }
+                      let account = try await OperatorAccount.find(body.accountID, on: tx),
+                      account.state == (recovering ? .active : .pending),
+                      account.emailVerifiedAt != nil, account.email == invite.email else { throw Abort(.unauthorized) }
+                if !recovering {
+                    guard try await OperatorPasskey.query(on: tx).filter(\.$account.$id == body.accountID).count() == 0 else { throw Abort(.unauthorized) }
+                }
                 let validated = try OperatorAccount(email: account.email, name: body.name)
                 let stored = OperatorPasskey()
                 stored.$account.id = body.accountID; stored.credentialID = id; stored.relyingPartyID = origin.relyingPartyID
                 stored.publicKey = Data(key.publicKey); stored.signCount = Int64(key.signCount)
                 stored.name = "Passkey"; stored.createdAt = Date()
                 try await stored.create(on: tx)
-                let grant = OperatorGrant()
-                grant.$account.id = body.accountID; grant.role = invite.role; grant.createdAt = Date()
-                try await grant.create(on: tx)
+                if recovering {
+                    try await OperatorPasskey.query(on: tx).filter(\.$account.$id == body.accountID)
+                        .filter(\.$id != stored.requireID()).delete()
+                    try await OperatorSession.query(on: tx).filter(\.$account.$id == body.accountID).delete()
+                } else {
+                    let grant = OperatorGrant()
+                    grant.$account.id = body.accountID; grant.role = invite.role; grant.createdAt = Date()
+                    try await grant.create(on: tx)
+                }
                 account.name = validated.name; account.state = .active; try await account.update(on: tx)
                 invite.acceptedAt = Date(); try await invite.update(on: tx)
+                if let local {
+                    local.completedAt = Date()
+                    try await local.update(on: tx)
+                    if local.kind == .bootstrap {
+                        try await sql.raw("UPDATE operator_bootstrap_state SET completed_at = CURRENT_TIMESTAMP WHERE id = 1 AND completed_at IS NULL").run()
+                    }
+                    if recovering {
+                        // A completed recovery supersedes other outstanding recovery links for this operator.
+                        try await sql.raw("""
+                            UPDATE operator_invitations SET cancelled_at = CURRENT_TIMESTAMP
+                            WHERE accepted_at IS NULL AND cancelled_at IS NULL
+                              AND id IN (
+                                  SELECT invitation_id FROM operator_local_enrollments
+                                  WHERE kind = 'recovery' AND target_id = \(bind: body.accountID)
+                              )
+                            """).run()
+                    }
+                    try await Self.audit(actorID: body.accountID, subjectID: local.requireID(),
+                        action: recovering ? "operator.recovery.completed" : "operator.bootstrap.completed", outcome: "success", on: tx)
+                }
                 try await OperatorChallenge.query(on: tx).filter(\.$account.$id == body.accountID).delete()
                 try await Self.audit(actorID: body.accountID, action: "operator.invitation.accepted", outcome: "success", on: tx)
                 guard context.expiresAt > Date(), invite.expiresAt > Date() else { throw Abort(.unauthorized) }
@@ -210,9 +248,10 @@ struct OperatorAuthController: RouteCollection {
 
     private struct LoginEnvelope: Decodable { let credential: PasskeyController.ClientEnvelope }
 
-    static func audit(actorID: UUID?, action: String, outcome: String, on database: any Database) async throws {
+    static func audit(actorID: UUID?, subjectID: UUID? = nil, action: String, outcome: String, on database: any Database) async throws {
         let event = OperatorAuditEvent()
-        event.actorID = actorID; event.action = action; event.outcome = outcome; event.createdAt = Date()
+        event.actorID = actorID; event.subjectID = subjectID
+        event.action = action; event.outcome = outcome; event.createdAt = Date()
         try await event.create(on: database)
     }
 

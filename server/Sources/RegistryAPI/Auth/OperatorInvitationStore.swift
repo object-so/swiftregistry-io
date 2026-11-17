@@ -20,17 +20,25 @@ struct OperatorInvitationStore: Sendable {
               isOperatorTokenHash(bindingHash) else { throw Failure.invalid }
         let hash = tokens.hash(token)
         return try await database.transaction { tx in
-            guard let sql = tx as? any SQLDatabase else { throw Failure.sqlRequired }
+            let sql = try await OperatorBootstrapStore.lock(on: tx)
             _ = try await sql.raw("SELECT id FROM operator_invitations WHERE token_hash = \(bind: hash) FOR UPDATE").all()
             guard let invitation = try await OperatorInvitation.query(on: tx).filter(\.$tokenHash == hash).first(),
                   invitation.acceptedAt == nil, invitation.cancelledAt == nil, invitation.expiresAt > now,
                   invitation.$issuer.id == nil || invitation.deliveryConfirmedAt.map({ $0 <= now }) == true else { throw Failure.invalid }
             try await validateIssuer(invitation, on: tx)
+            let local = try await OperatorLocalEnrollment.query(on: tx)
+                .filter(\.$invitation.$id == invitation.requireID()).first()
+            if let local {
+                guard local.completedAt == nil, local.relyingPartyID == origin.relyingPartyID else { throw Failure.invalid }
+                try await OperatorBootstrapStore(database: tx, tokens: tokens, origin: origin)
+                    .validateTarget(local.targetID, on: tx)
+            }
             _ = try await sql.raw("SELECT id FROM operator_accounts WHERE email = \(bind: invitation.email) FOR UPDATE").all()
             let account: OperatorAccount
             if let existing = try await OperatorAccount.query(on: tx).filter(\.$email == invitation.email).first() {
-                guard existing.state == .pending,
-                      try await OperatorPasskey.query(on: tx).filter(\.$account.$id == existing.requireID()).count() == 0 else {
+                let recovering = local?.kind == .recovery && local?.targetID == existing.id && existing.state == .active
+                let keyCount = try await OperatorPasskey.query(on: tx).filter(\.$account.$id == existing.requireID()).count()
+                guard recovering || (existing.state == .pending && keyCount == 0) else {
                     throw Failure.existingOperator
                 }
                 account = existing
@@ -38,12 +46,15 @@ struct OperatorInvitationStore: Sendable {
                 account = try OperatorAccount(email: invitation.email, name: "Operator")
                 try await account.create(on: tx)
             }
-            account.emailVerifiedAt = now
-            try await account.update(on: tx)
+            if account.emailVerifiedAt == nil {
+                account.emailVerifiedAt = now
+                try await account.update(on: tx)
+            }
             let expires = min(invitation.expiresAt, now.addingTimeInterval(300))
-            let context = OperatorEnrollmentContext(version: 1, invitationID: try invitation.requireID(),
+            var context = OperatorEnrollmentContext(version: 1, invitationID: try invitation.requireID(),
                 operatorID: try account.requireID(), role: invitation.role, origin: origin.origin,
                 relyingPartyID: origin.relyingPartyID, expiresAt: expires)
+            context.localGeneration = local?.generation
             let challenge = try await OperatorChallengeStore(database: tx, tokens: tokens)
                 .issue(operatorID: account.requireID(), purpose: .enrollment, bindingHash: bindingHash,
                        context: JSONEncoder().encode(context), now: now, expiresAt: expires)
@@ -55,7 +66,7 @@ struct OperatorInvitationStore: Sendable {
     func confirmDelivery(invitationID: UUID, tokenHash: String) async throws {
         guard isOperatorTokenHash(tokenHash) else { throw Failure.invalid }
         try await database.transaction { tx in
-            guard let sql = tx as? any SQLDatabase else { throw Failure.sqlRequired }
+            let sql = try await OperatorBootstrapStore.lock(on: tx)
             _ = try await sql.raw("SELECT id FROM operator_invitations WHERE id = \(bind: invitationID) FOR UPDATE").all()
             guard let row = try await OperatorInvitation.find(invitationID, on: tx), row.$issuer.id != nil,
                   TokenHasher.constantTimeEquals(row.tokenHash, tokenHash), row.deliveryConfirmedAt == nil,

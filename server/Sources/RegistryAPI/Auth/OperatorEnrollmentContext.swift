@@ -9,4 +9,5 @@ struct OperatorEnrollmentContext: Codable, Sendable {
     let origin: String
     let relyingPartyID: String
     let expiresAt: Date
+    var localGeneration: Int? = nil
 }
