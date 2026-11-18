@@ -211,10 +211,17 @@ final class OperatorBootstrapDBTests: XCTestCase {
     }
 
     private func withDisposableDatabase(_ body: (Application) async throws -> Void) async throws {
-        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
-              let raw = ProcessInfo.processInfo.environment["DATABASE_URL"],
-              var url = URLComponents(string: raw), ["127.0.0.1", "localhost"].contains(url.host) else {
-            throw XCTSkip("Bootstrap tests require an owned loopback PostgreSQL with CREATE DATABASE permission.")
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["RUN_DB_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("Bootstrap tests require a disposable PostgreSQL with CREATE DATABASE permission.")
+        }
+        let raw = try XCTUnwrap(environment["DATABASE_URL"])
+        var url = try XCTUnwrap(URLComponents(string: raw))
+        let isCIService = environment["GITHUB_ACTIONS"] == "true" && url.host == "postgres"
+            && url.port == 5432 && url.path == "/swiftregistry"
+        guard isCIService || ["127.0.0.1", "localhost"].contains(url.host) else {
+            XCTFail("DB integration was enabled without an approved disposable PostgreSQL endpoint.")
+            return
         }
         let name = "operator_bootstrap_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let control = try await Application.make(.testing)
