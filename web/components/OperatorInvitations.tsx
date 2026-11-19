@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { components } from "@/lib/api/management";
 import type { Dictionary } from "@/lib/i18n";
 import { ApiError } from "@/lib/api/client";
-import { operatorRequest, type OperatorAction } from "@/lib/api/operator";
+import { operatorRequest, type OperatorAction, type OperatorMe } from "@/lib/api/operator";
 import { requestPasskeyAssertion } from "@/lib/auth/passkeys";
 import { Button } from "./Button";
 import { Select } from "./Select";
@@ -12,11 +12,17 @@ import { Select } from "./Select";
 type Role = components["schemas"]["OperatorRole"];
 type Receipt = { id: string; email: string; role: Role; cancelled: boolean };
 
-export function OperatorInvitations({ locale, operatorID, labels, onInvalidIdentity, onBusyChange }: {
+export function OperatorInvitations({ locale, operatorID, labels, allowedActions, roleTargets, onInvalidIdentity, onBusyChange }: {
+  allowedActions?: OperatorMe["allowedActions"];
+  roleTargets?: OperatorMe["roleTargets"];
   locale: string; operatorID: string; labels: Dictionary["operatorAuth"]; onInvalidIdentity: () => void; onBusyChange: (busy: boolean) => void;
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("support");
+  const [target, setTarget] = useState("");
+  const [reason, setReason] = useState("");
+  const [targetRole, setTargetRole] = useState<Role>("support");
+  const [roleUpdated, setRoleUpdated] = useState(false);
   const [pending, setPending] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [notice, setNotice] = useState<"failed" | "canceled" | null>(null);
@@ -24,6 +30,16 @@ export function OperatorInvitations({ locale, operatorID, labels, onInvalidIdent
   const active = useRef<AbortController | null>(null);
   const submitted = useRef(false);
   const copy = labels.invitations;
+  const roleCopy = labels.roleManagement;
+  const canGrant = allowedActions?.includes("grantRole");
+  const canRevoke = allowedActions?.includes("revokeRole");
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const canSubmitRole = uuid.test(target.trim()) && reason.trim().length > 0 && new TextEncoder().encode(reason.trim()).length <= 500;
+
+  function changeRole(kind: "grantRole" | "revokeRole") {
+    if (!canSubmitRole || !allowedActions?.includes(kind)) return;
+    void execute({ kind, operatorID: target.trim(), role: targetRole, reason: reason.trim() });
+  }
 
   useEffect(() => () => { active.current?.abort(); active.current = null; onBusyChange(false); }, [locale, operatorID, onBusyChange]);
 
@@ -37,7 +53,7 @@ export function OperatorInvitations({ locale, operatorID, labels, onInvalidIdent
     if (active.current) return;
     const controller = new AbortController(); active.current = controller;
     const context = { signal: controller.signal, expectedOperatorID: operatorID };
-    submitted.current = false; setCommitting(false); setPending(true); onBusyChange(true); setNotice(null);
+    submitted.current = false; setCommitting(false); setPending(true); onBusyChange(true); setNotice(null); setRoleUpdated(false);
     try {
       const options = await operatorRequest<components["schemas"]["OperatorAuthenticationOptions"]>(
         locale, "/api/operator/auth/action/options", "POST", action, context);
@@ -46,11 +62,17 @@ export function OperatorInvitations({ locale, operatorID, labels, onInvalidIdent
       const credential = await requestPasskeyAssertion(options, controller.signal);
       controller.signal.throwIfAborted();
       submitted.current = true; setCommitting(true);
-      const result = await operatorRequest<{ invitationID: string }>(locale, "/api/operator/auth/action", "POST", { action, locale, credential }, context);
+      const result = await operatorRequest<{ invitationID?: string; operatorID?: string }>(locale, "/api/operator/auth/action", "POST", { action, locale, credential }, context);
       controller.signal.throwIfAborted();
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.invitationID)) throw new Error("Invalid invitation receipt");
+      if (action.kind === "grantRole" || action.kind === "revokeRole") {
+        if (result.operatorID?.toLowerCase() !== action.operatorID.toLowerCase()) throw new Error("Operator receipt mismatch");
+        setRoleUpdated(true); setReason("");
+        return;
+      }
+      const invitationID = result.invitationID;
+      if (!invitationID || !uuid.test(invitationID)) throw new Error("Invalid invitation receipt");
       if (action.kind === "invite") {
-        setReceipts(current => [...current, { id: result.invitationID, email: action.email, role: action.role, cancelled: false }]); setEmail("");
+        setReceipts(current => [...current, { id: invitationID, email: action.email, role: action.role, cancelled: false }]); setEmail("");
       } else {
         if (result.invitationID !== action.invitationID) throw new Error("Invitation receipt mismatch");
         setReceipts(current => current.map(receipt => receipt.id === action.invitationID ? { ...receipt, cancelled: true } : receipt));
@@ -79,6 +101,28 @@ export function OperatorInvitations({ locale, operatorID, labels, onInvalidIdent
         <Button type="submit" className="min-h-12 self-start rounded-[10px]" disabled={pending || !email.trim()}>{pending ? copy.pending : copy.submit}</Button>
       </fieldset>
     </form>
+    {(canGrant || canRevoke) && <fieldset disabled={pending} className="flex min-w-0 flex-col gap-4 border-t border-line pt-5">
+      <legend className="text-lg font-bold text-ink">{roleCopy.title}</legend>
+      {roleTargets && roleTargets.length > 0 && <Select label={roleCopy.target} locale={locale}
+        value={roleTargets.some(value => value.id === target) ? target : ""}
+        disabled={pending} onValueChange={setTarget}
+        options={roleTargets.map(({ id, email }) => ({ value: id, label: email }))} />}
+      <label className="flex flex-col gap-2 text-sm text-ink">{roleCopy.operatorID}
+        <input value={target} onChange={event => setTarget(event.target.value)} maxLength={36}
+          className="min-h-12 rounded-[10px] border border-line bg-bg px-4 text-ink" />
+      </label>
+      <Select label={roleCopy.role} locale={locale} value={targetRole} disabled={pending} onValueChange={value => setTargetRole(value as Role)}
+        options={(Object.keys(labels.roles) as Role[]).map(value => ({ value, label: labels.roles[value] }))} />
+      <label className="flex flex-col gap-2 text-sm text-ink">{roleCopy.reason}
+        <input value={reason} onChange={event => setReason(event.target.value)} maxLength={500}
+          className="min-h-12 rounded-[10px] border border-line bg-bg px-4 text-ink" />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        {canGrant && <Button disabled={pending || !canSubmitRole} onClick={() => changeRole("grantRole")}>{roleCopy.grant}</Button>}
+        {canRevoke && <Button variant="secondary" disabled={pending || !canSubmitRole} onClick={() => changeRole("revokeRole")}>{roleCopy.revoke}</Button>}
+      </div>
+      {roleUpdated && <p role="status" className="text-sm text-ink-2">{roleCopy.updated}</p>}
+    </fieldset>}
     {pending && !committing && <Button variant="secondary" className="min-h-12 self-start" onClick={cancel}>{labels.cancel}</Button>}
     {receipts.length > 0 && <div className="flex flex-col gap-3">
       <p className="text-[12px] leading-relaxed text-ink-3">{copy.receipts}</p>

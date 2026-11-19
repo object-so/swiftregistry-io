@@ -1,5 +1,15 @@
 {
   "operatorAuth": {
+    "roleManagement": {
+      "title": "Manage operator roles",
+      "target": "Target operator",
+      "operatorID": "Operator ID",
+      "role": "Role to change",
+      "reason": "Reason for change",
+      "grant": "Grant role",
+      "revoke": "Revoke role",
+      "updated": "Operator role updated."
+    },
     "invitations": {
       "title": "Invite an operator",
       "body": "Check the recipient email and role. Each invitation or cancellation requires a fresh passkey verification by the current operator.",

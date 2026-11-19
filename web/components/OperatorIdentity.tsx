@@ -73,7 +73,7 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
           <div className="min-w-0"><p className="break-words font-semibold text-ink">{me.account.name}</p><p className="break-all text-sm text-ink-2">{me.account.email}</p></div>
           <ul className="flex flex-wrap gap-2 text-[13px] text-ink-2">{me.account.roles.map(role => <li key={role} className="rounded-md border border-line px-2 py-1">{labels.roles[role]}</li>)}</ul>
           <Button variant="secondary" className="min-h-12 self-start" disabled={pending || actionPending} onClick={logout}>{pending ? labels.logoutPending : labels.logout}</Button>
-          {!pending && me.account.roles.includes("superadmin") && <OperatorInvitations locale={locale} operatorID={me.account.id} labels={labels}
+          {!pending && me.allowedActions?.includes("invite") && <OperatorInvitations locale={locale} operatorID={me.account.id} allowedActions={me.allowedActions} roleTargets={me.roleTargets} labels={labels}
             onBusyChange={setActionPending} onInvalidIdentity={() => { setMe(null); router.replace(`/${locale}/operator-login`); }} />}
         </div>}
   </section></main>;

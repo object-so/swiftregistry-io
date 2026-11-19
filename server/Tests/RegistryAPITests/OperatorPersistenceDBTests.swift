@@ -257,6 +257,33 @@ final class OperatorPersistenceDBTests: XCTestCase {
             let outstanding = try await OperatorInvitation.query(on: app.db).filter(\.$issuer.$id == options.accountID)
                 .filter(\.$cancelledAt == nil).filter(\.$acceptedAt == nil).count()
             XCTAssertEqual(outstanding, 0)
+            let (roleTarget, targetSession, _, _) = try await self.seedSession(app, now: Date(), email: "role-target@external.example")
+            let roleTargetID = try roleTarget.requireID()
+            let reason = "Approved fixture rotation"
+            let grantRole = OperatorSensitiveAction.changeRole(operatorID: roleTargetID, role: .auditor, grant: true, reason: reason)
+            let (grantChallenge, grantBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: grantRole)
+            let grantAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: grantChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 5)
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: grantBinding, session: current, actorID: options.accountID),
+                beforeRequest: { try $0.content.encode(ActionBody(action: grantRole, locale: "ko", credential: grantAssertion.credential)) },
+                afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    let receipt = try response.content.decode(OperatorAuthController.ActionResult.self)
+                    XCTAssertEqual(receipt.operatorID, roleTargetID)
+                    XCTAssertNil(receipt.invitationID)
+                })
+            let targetGrant = try await OperatorGrant.query(on: app.db).filter(\.$account.$id == roleTargetID)
+                .filter(\.$role == .auditor).filter(\.$revokedAt == nil).first()
+            XCTAssertNotNil(targetGrant)
+            let savedTargetSession = try await OperatorSession.query(on: app.db)
+                .filter(\.$tokenHash == targetSession.tokenHash).first()
+            XCTAssertNotNil(savedTargetSession?.revokedAt)
+            let grantAudit = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == roleTargetID)
+                .filter(\.$action == "operator.role.auditor.granted").first()
+            XCTAssertEqual(grantAudit?.actorID, options.accountID)
+            XCTAssertEqual(grantAudit?.reason, reason)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.GET, "api/operator/auth/me", headers: headers,
@@ -272,7 +299,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 4 : 5
+                let counter: UInt32 = scenario == "counter" ? 5 : 6
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -288,10 +315,10 @@ final class OperatorPersistenceDBTests: XCTestCase {
                             XCTAssertNil(self.cookie(response, name: "swr_operator_session"))
                         })
                 }
-                let savedKey = try await OperatorPasskey.query(on: app.db).first()
-                XCTAssertEqual(savedKey?.signCount, 4, scenario)
+                let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
+                XCTAssertEqual(savedKey?.signCount, 5, scenario)
             }
-            let remaining = try await OperatorSession.query(on: app.db).count()
+            let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()
             XCTAssertEqual(remaining, 0); XCTAssertEqual(customers, 0)
         }
@@ -438,7 +465,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
         }
     }
 
-    func testSupportOperatorCannotRequestInvitationActionChallenge() async throws {
+    func testSupportOperatorCannotListTargetsOrRequestPrivilegedActionChallenges() async throws {
         try await withDB { app in
             let tokens = try TokenHasher(pepper: "operator-action-denial-fixture"), now = Date()
             let (account, session, _, _) = try await self.seedSession(app, now: now)
@@ -447,11 +474,25 @@ final class OperatorPersistenceDBTests: XCTestCase {
             let origin = try OperatorOrigin("https://admin.example.com", production: false)
             app.tokenHasher = tokens; RegistryRouting.installProblemRenderer(app)
             try app.register(collection: OperatorAuthController(origin: origin))
-            let action = OperatorSensitiveAction.invite(email: "target@external.example", role: .support)
-            try await app.test(.POST, "api/operator/auth/action/options",
+            try await app.test(.GET, "api/operator/auth/me",
                 headers: self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: account.id),
-                beforeRequest: { try $0.content.encode(action, as: .json) },
-                afterResponse: { response async in XCTAssertEqual(response.status, .forbidden) })
+                afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    let identity = try response.content.decode(OperatorAuthController.LoginResult.self)
+                    XCTAssertTrue(identity.allowedActions.isEmpty)
+                    XCTAssertNil(identity.roleTargets)
+                })
+            for action in [
+                OperatorSensitiveAction.invite(email: "target@external.example", role: .support),
+                .cancelInvitation(UUID()),
+                .changeRole(operatorID: UUID(), role: .superadmin, grant: true, reason: "Fixture"),
+                .changeRole(operatorID: UUID(), role: .support, grant: false, reason: "Fixture"),
+            ] {
+                try await app.test(.POST, "api/operator/auth/action/options",
+                    headers: self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: account.id),
+                    beforeRequest: { try $0.content.encode(action, as: .json) },
+                    afterResponse: { response async in XCTAssertEqual(response.status, .forbidden) })
+            }
             let challenges = try await OperatorChallenge.query(on: app.db).count()
             let invitations = try await OperatorInvitation.query(on: app.db).count()
             XCTAssertEqual(challenges, 0); XCTAssertEqual(invitations, 0)
@@ -796,6 +837,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
             app.migrations.add(CreateSession())
             app.migrations.add(CreateOperatorAccounts())
             app.migrations.add(CreateOperatorBootstrap())
+            app.migrations.add(AddOperatorAuditReason())
             try await app.autoMigrate()
             try await body(app)
             try await app.autoRevert()
@@ -857,6 +899,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
             XCTAssertEqual(retained?.email, customer.email)
             try await CreateOperatorAccounts().prepare(on: app.db)
             try await CreateOperatorBootstrap().prepare(on: app.db)
+            try await AddOperatorAuditReason().prepare(on: app.db)
             let count = try await OperatorAccount.query(on: app.db).count()
             XCTAssertEqual(count, 0)
         }

@@ -64,8 +64,9 @@ describe("operator identity boundary", () => {
     await userEvent.click(screen.getByRole("button", { name: labels.refresh }));
     expect(await screen.findByText(a.account.email)).toBeInTheDocument(); expect(mocks.replace).not.toHaveBeenCalled();
   });
-  it("shows invitation controls only for a current superadmin", async () => {
-    mocks.request.mockResolvedValueOnce(a).mockResolvedValueOnce({ account: { ...a.account, roles: ["superadmin"] } });
+  it("shows invitation controls only when the server grants the action", async () => {
+    const account = { ...a.account, roles: ["superadmin"] };
+    mocks.request.mockResolvedValueOnce({ account }).mockResolvedValueOnce({ account, allowedActions: ["invite", "cancelInvitation"] });
     render(<OperatorIdentity locale="ko" labels={labels} />); await screen.findByText(a.account.email);
     expect(screen.queryByRole("heading", { name: labels.invitations.title })).not.toBeInTheDocument();
     fireEvent.focus(window);
@@ -73,7 +74,7 @@ describe("operator identity boundary", () => {
   });
   it("unmounts invitation controls and aborts their pending challenge when the role is revoked", async () => {
     let finish!: (value: object) => void;
-    mocks.request.mockResolvedValueOnce({ account: { ...a.account, roles: ["superadmin"] } })
+    mocks.request.mockResolvedValueOnce({ account: { ...a.account, roles: ["superadmin"] }, allowedActions: ["invite", "cancelInvitation"] })
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(a);
     render(<OperatorIdentity locale="ko" labels={labels} />);
     await userEvent.type(await screen.findByRole("textbox", { name: labels.invitations.email }), "target@example.test");

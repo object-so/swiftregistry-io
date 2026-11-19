@@ -159,7 +159,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Verify fresh passkey proof and atomically create or cancel an invitation
+         * Verify fresh passkey proof and apply the operator action
          * @description Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
          */
         post: operations["completeOperatorAction"];
@@ -3647,8 +3647,18 @@ export interface components {
             name: string;
             roles: components["schemas"]["OperatorRole"][];
         };
+        /** @enum {string} */
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole";
+        OperatorRoleTarget: {
+            /** Format: uuid */
+            id: string;
+            /** Format: email */
+            email: string;
+        };
         OperatorMe: {
             account: components["schemas"]["OperatorAccount"];
+            allowedActions?: components["schemas"]["OperatorActionKey"][];
+            roleTargets?: components["schemas"]["OperatorRoleTarget"][];
         };
         OperatorCSRF: {
             readonly token: string;
@@ -3713,6 +3723,20 @@ export interface components {
             kind: "cancelInvitation";
             /** Format: uuid */
             invitationID: string;
+        } | {
+            /** @constant */
+            kind: "grantRole";
+            /** Format: uuid */
+            operatorID: string;
+            reason: string;
+            role: components["schemas"]["OperatorRole"];
+        } | {
+            /** @constant */
+            kind: "revokeRole";
+            /** Format: uuid */
+            operatorID: string;
+            reason: string;
+            role: components["schemas"]["OperatorRole"];
         };
         AccountActionIntent: {
             /**
@@ -5230,7 +5254,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Invitation identifier only; duplicate proof is rejected. */
+            /** @description Identifier for the invitation or operator affected by the action; duplicate proof is rejected. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5239,6 +5263,9 @@ export interface operations {
                     "application/json": {
                         /** Format: uuid */
                         invitationID: string;
+                    } | {
+                        /** Format: uuid */
+                        operatorID: string;
                     };
                 };
             };

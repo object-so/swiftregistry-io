@@ -14,7 +14,10 @@ const operatorID = "00000000-0000-4000-8000-000000000001", invitationID = "00000
 const options = { challenge: "fixture", rpId: "admin.example.test", userVerification: "required" };
 const credential = { id: "fixture-key", response: {} };
 const action = { kind: "invite", email: "target@example.test", role: "support" };
-function view() { return render(<OperatorInvitations locale="ko" operatorID={operatorID} labels={labels} onInvalidIdentity={mocks.invalid} onBusyChange={mocks.busy} />); }
+function view(allowedActions?: ("grantRole" | "revokeRole")[]) {
+  return render(<OperatorInvitations locale="ko" operatorID={operatorID} labels={labels} allowedActions={allowedActions}
+    onInvalidIdentity={mocks.invalid} onBusyChange={mocks.busy} />);
+}
 async function invite() {
   await userEvent.type(screen.getByRole("textbox", { name: copy.email }), "Target@Example.test");
   await userEvent.click(screen.getByRole("button", { name: copy.submit }));
@@ -23,6 +26,25 @@ async function invite() {
 describe("operator invitation actions", () => {
   beforeEach(() => { vi.resetAllMocks(); mocks.assertion.mockResolvedValue(credential); });
   afterEach(() => cleanup());
+
+  it("submits the same role change for verification and completion", async () => {
+    const role = labels.roleManagement;
+    mocks.request.mockResolvedValueOnce(options).mockResolvedValueOnce({ operatorID: invitationID });
+    view(["grantRole"]);
+    expect(screen.queryByRole("button", { name: role.revoke })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: role.grant })).toBeDisabled();
+    await userEvent.type(screen.getByRole("textbox", { name: role.operatorID }), invitationID);
+    await userEvent.type(screen.getByRole("textbox", { name: role.reason }), "Approved rotation");
+    await userEvent.click(screen.getByRole("button", { name: role.grant }));
+    expect(await screen.findByText(role.updated)).toBeInTheDocument();
+    const intent = { kind: "grantRole", operatorID: invitationID, role: "support", reason: "Approved rotation" };
+    const context = mocks.request.mock.calls[0][4];
+    expect(context.expectedOperatorID).toBe(operatorID);
+    expect(mocks.request.mock.calls).toEqual([
+      ["ko", "/api/operator/auth/action/options", "POST", intent, context],
+      ["ko", "/api/operator/auth/action", "POST", { action: intent, locale: "ko", credential }, context],
+    ]);
+  });
 
   it("binds both writes to the displayed operator and reauthenticates cancellation separately", async () => {
     mocks.request.mockResolvedValueOnce(options).mockResolvedValueOnce({ invitationID }).mockResolvedValueOnce(options).mockResolvedValueOnce({ invitationID });

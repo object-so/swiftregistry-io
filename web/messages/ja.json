@@ -1,5 +1,15 @@
 {
   "operatorAuth": {
+    "roleManagement": {
+      "title": "運営者のロール管理",
+      "target": "対象の運営者",
+      "operatorID": "運営者 ID",
+      "role": "変更するロール",
+      "reason": "変更理由",
+      "grant": "ロールを付与",
+      "revoke": "ロールを取り消す",
+      "updated": "運営者のロールを更新しました。"
+    },
     "invitations": {
       "title": "運営者を招待",
       "body": "招待先のメールアドレスと役割を確認してください。招待の発行・取消ごとに、現在の運営者のパスキーで再認証します。",

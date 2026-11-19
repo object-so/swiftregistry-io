@@ -1,5 +1,15 @@
 {
   "operatorAuth": {
+    "roleManagement": {
+      "title": "운영자 역할 변경",
+      "target": "대상 운영자",
+      "operatorID": "운영자 ID",
+      "role": "변경할 역할",
+      "reason": "변경 사유",
+      "grant": "역할 부여",
+      "revoke": "역할 회수",
+      "updated": "역할 변경이 완료되었습니다."
+    },
     "invitations": {
       "title": "운영자 초대",
       "body": "초대할 이메일과 역할을 확인하세요. 발급·취소마다 현재 운영자의 패스키로 다시 인증합니다.",

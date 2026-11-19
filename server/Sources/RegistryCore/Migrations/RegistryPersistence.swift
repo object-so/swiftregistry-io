@@ -69,6 +69,7 @@ public enum RegistryPersistence {
             AddAuthenticationChallengeContext(),
             CreateOperatorAccounts(),
             CreateOperatorBootstrap(),
+            AddOperatorAuditReason(),
         ]
     }
 }

@@ -234,6 +234,7 @@ final class OperatorBootstrapDBTests: XCTestCase {
             try app.databases.use(.postgres(url: XCTUnwrap(url.string)), as: .psql)
             app.migrations.add(CreateOperatorAccounts())
             app.migrations.add(CreateOperatorBootstrap())
+            app.migrations.add(AddOperatorAuditReason())
             try await app.autoMigrate()
             try await body(app)
             try await app.asyncShutdown()

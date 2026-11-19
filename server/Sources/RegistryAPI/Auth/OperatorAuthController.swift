@@ -24,7 +24,22 @@ struct OperatorAuthController: RouteCollection {
     }
 
     struct CSRF: Content { let token: String }
-    struct LoginResult: Content { let account: OperatorActor }
+    struct RoleTarget: Codable, Sendable {
+        let id: UUID
+        let email: String
+    }
+
+    struct LoginResult: Content {
+        let account: OperatorActor
+        let allowedActions: [OperatorActionKey]
+        let roleTargets: [RoleTarget]?
+
+        init(account: OperatorActor, roleTargets: [RoleTarget]? = nil) {
+            self.account = account
+            allowedActions = OperatorActionKey.allCases.filter { account.roles.contains($0.requiredRole) }
+            self.roleTargets = roleTargets
+        }
+    }
     struct InvitationVerification: Content { let token: String }
     struct EnrollmentCompletion: Decodable {
         let accountID: UUID
@@ -164,9 +179,16 @@ struct OperatorAuthController: RouteCollection {
         return response
     }
 
-    func me(_ req: Request) throws -> LoginResult {
+    func me(_ req: Request) async throws -> LoginResult {
         guard let actor = req.operatorActor else { throw Abort(.unauthorized) }
-        return LoginResult(account: actor)
+        guard actor.roles.contains(OperatorActionKey.grantRole.requiredRole) ||
+            actor.roles.contains(OperatorActionKey.revokeRole.requiredRole) else { return LoginResult(account: actor) }
+        let targets = try await OperatorAccount.query(on: req.db)
+            .filter(\.$state == .active).filter(\.$emailVerifiedAt != nil)
+            .sort(\.$email).limit(100).all()
+        return try LoginResult(account: actor, roleTargets: targets.map {
+            try RoleTarget(id: $0.requireID(), email: $0.email)
+        })
     }
 
     func logout(_ req: Request) async throws -> Response {

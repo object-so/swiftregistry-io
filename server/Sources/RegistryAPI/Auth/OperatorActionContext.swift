@@ -1,9 +1,31 @@
 import Foundation
 import RegistryCore
 
+enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
+    case invite
+    case cancelInvitation
+    case grantRole
+    case revokeRole
+
+    var requiredRole: OperatorRole {
+        switch self {
+        case .invite, .cancelInvitation, .grantRole, .revokeRole: return .superadmin
+        }
+    }
+}
+
 enum OperatorSensitiveAction: Codable, Equatable, Sendable {
     case invite(email: String, role: OperatorRole)
     case cancelInvitation(UUID)
+    case changeRole(operatorID: UUID, role: OperatorRole, grant: Bool, reason: String)
+
+    var key: OperatorActionKey {
+        switch self {
+        case .invite: return .invite
+        case .cancelInvitation: return .cancelInvitation
+        case let .changeRole(_, _, grant, _): return grant ? .grantRole : .revokeRole
+        }
+    }
 
     init(from decoder: any Decoder) throws {
         let fields = try [String: String](from: decoder)
@@ -18,6 +40,16 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
             self = .cancelInvitation(id)
             return
         }
+        if let kind = fields["kind"], kind == "grantRole" || kind == "revokeRole",
+           Set(fields.keys) == ["kind", "operatorID", "role", "reason"],
+           let rawID = fields["operatorID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
+           let rawRole = fields["role"], let role = OperatorRole(rawValue: rawRole),
+           let reason = fields["reason"], !reason.isEmpty, reason.utf8.count <= 500,
+           reason == reason.trimmingCharacters(in: .whitespacesAndNewlines),
+           !reason.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+            self = .changeRole(operatorID: id, role: role, grant: kind == "grantRole", reason: reason)
+            return
+        }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid operator action"))
     }
 
@@ -26,6 +58,8 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
         switch self {
         case let .invite(email, role): fields = ["kind": "invite", "email": email, "role": role.rawValue]
         case let .cancelInvitation(id): fields = ["kind": "cancelInvitation", "invitationID": id.uuidString]
+        case let .changeRole(id, role, _, reason):
+            fields = ["kind": key.rawValue, "operatorID": id.uuidString, "role": role.rawValue, "reason": reason]
         }
         try fields.encode(to: encoder)
     }

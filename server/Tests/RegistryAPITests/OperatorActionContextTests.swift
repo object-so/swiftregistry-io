@@ -1,8 +1,44 @@
 import Foundation
 @testable import RegistryAPI
+import RegistryCore
 import XCTest
 
 final class OperatorActionContextTests: XCTestCase {
+    func testRoleChangeProofBindsOperationTargetRoleAndReason() throws {
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        let actor = UUID(), subject = UUID(), now = Date()
+        let hash = String(repeating: "a", count: 64)
+        let action = OperatorSensitiveAction.changeRole(operatorID: subject, role: .support, grant: true, reason: "Approved rotation")
+        let payload = try JSONEncoder().encode(action)
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: payload), action)
+        let context = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now)
+        XCTAssertTrue(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now))
+        for altered: OperatorSensitiveAction in [
+            .changeRole(operatorID: subject, role: .support, grant: true, reason: "Different reason"),
+            .changeRole(operatorID: subject, role: .support, grant: false, reason: "Approved rotation"),
+            .changeRole(operatorID: subject, role: .superadmin, grant: true, reason: "Approved rotation"),
+            .changeRole(operatorID: actor, role: .support, grant: true, reason: "Approved rotation"),
+        ] {
+            XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: altered, now: now))
+        }
+        var fields = try JSONDecoder().decode([String: String].self, from: payload)
+        for reason in ["", "  ", "line\nbreak", String(repeating: "a", count: 501)] {
+            fields["reason"] = reason
+            let invalid = try JSONEncoder().encode(fields)
+            XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: invalid))
+        }
+    }
+
+    func testAvailableActionsDenyEmptyAndNonAdministrativeRoleCombinations() {
+        let nonAdministrative = OperatorRole.allCases.filter { $0 != .superadmin }
+        for roles: [OperatorRole] in [[]] + nonAdministrative.map({ [$0] }) + [nonAdministrative] {
+            let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: roles)
+            XCTAssertTrue(OperatorAuthController.LoginResult(account: actor).allowedActions.isEmpty)
+        }
+        let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: [.auditor, .superadmin])
+        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole])
+    }
+
     func testActionsUseFlatKindAndNamedTargets() throws {
         let invite = OperatorSensitiveAction.invite(email: "target@external.example", role: .support)
         let invitationID = UUID(), cancel = OperatorSensitiveAction.cancelInvitation(invitationID)

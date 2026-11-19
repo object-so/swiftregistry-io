@@ -12,7 +12,10 @@ extension OperatorAuthController {
         let credential: AuthenticationCredential
     }
 
-    struct ActionResult: Content { let invitationID: UUID }
+    struct ActionResult: Content {
+        let invitationID: UUID?
+        let operatorID: UUID?
+    }
 
     func actionOptions(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
@@ -20,7 +23,7 @@ extension OperatorAuthController {
               let session = req.cookies[OperatorCookie.sessionName(production: req.application.environment == .production)]?.string
         else { throw Abort(.unauthorized) }
         let action = try req.content.decode(OperatorSensitiveAction.self)
-        try requireInvitationManager(actor)
+        try requireAction(action.key, actor: actor)
         let binding = tokens.generate().plaintext, now = Date()
         let context = try OperatorActionContext(operatorID: actor.id, sessionHash: tokens.hash(session), origin: origin, action: action, now: now)
         let challenge = try await OperatorChallengeStore(database: req.db, tokens: tokens)
@@ -35,8 +38,8 @@ extension OperatorAuthController {
         return response
     }
 
-    private func requireInvitationManager(_ actor: OperatorActor) throws {
-        guard actor.roles.contains(.superadmin) else { throw Abort(.forbidden) }
+    private func requireAction(_ key: OperatorActionKey, actor: OperatorActor) throws {
+        guard actor.roles.contains(key.requiredRole) else { throw Abort(.forbidden) }
     }
 
     func completeAction(_ req: Request) async throws -> ActionResult {
@@ -46,7 +49,7 @@ extension OperatorAuthController {
               let session = req.cookies[OperatorCookie.sessionName(production: production)]?.string,
               let binding = req.cookies[OperatorCookie.challengeName(production: production)]?.string else { throw Abort(.unauthorized) }
         let body = try req.content.decode(ActionCompletion.self)
-        try requireInvitationManager(actor)
+        try requireAction(body.action.key, actor: actor)
         guard ["ko", "en", "ja"].contains(body.locale) else { throw Abort(.badRequest) }
         if case .invite = body.action, req.application.invitationMailSender == nil { throw Abort(.serviceUnavailable) }
         let assertion = try req.content.decode(PasskeyController.Assertion.self)
@@ -65,6 +68,9 @@ extension OperatorAuthController {
             let credentialID = PasskeyController.base64(try PasskeyController.decode(envelope.id))
             invitationID = try await req.db.transaction { tx in
                 guard let sql = tx as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
+                if case .changeRole = body.action {
+                    _ = try await sql.raw("SELECT id FROM operator_bootstrap_state WHERE id = 1 FOR UPDATE").all()
+                }
                 // Match enrollment's invitation -> issuer lock order when cancelling.
                 if case let .cancelInvitation(id) = body.action {
                     _ = try await sql.raw("SELECT id FROM operator_invitations WHERE id = \(bind: id) FOR UPDATE").all()
@@ -76,7 +82,7 @@ extension OperatorAuthController {
                       current.$account.id == actor.id, current.revokedAt == nil, current.authenticatedAt <= Date(),
                       current.expiresAt > Date(), current.idleExpiresAt > Date(),
                       try await OperatorGrant.query(on: tx).filter(\.$account.$id == actor.id)
-                        .filter(\.$role == .superadmin).filter(\.$revokedAt == nil).count() > 0,
+                        .filter(\.$role == body.action.key.requiredRole).filter(\.$revokedAt == nil).count() > 0,
                       let key = try await OperatorPasskey.query(on: tx).filter(\.$account.$id == actor.id)
                         .filter(\.$credentialID == credentialID).filter(\.$relyingPartyID == origin.relyingPartyID).first(),
                       let count = UInt32(exactly: key.signCount) else { throw Abort(.unauthorized) }
@@ -98,10 +104,18 @@ extension OperatorAuthController {
                     guard let row = try await OperatorInvitation.find(id, on: tx), row.acceptedAt == nil,
                           row.cancelledAt == nil, row.expiresAt > Date(), row.$issuer.id != nil else { throw Abort(.unauthorized) }
                     row.cancelledAt = Date(); try await row.update(on: tx); result = id
+                case let .changeRole(id, role, grant, _):
+                    result = try await Self.changeRole(id: id, role: role, grant: grant, on: tx)
                 }
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
-                event.action = body.action.isInvitationCreation ? "operator.invitation.created" : "operator.invitation.cancelled"
+                switch body.action {
+                case .invite: event.action = "operator.invitation.created"
+                case .cancelInvitation: event.action = "operator.invitation.cancelled"
+                case let .changeRole(_, role, grant, reason):
+                    event.reason = reason
+                    event.action = "operator.role." + role.rawValue + (grant ? ".granted" : ".revoked")
+                }
                 try await event.create(on: tx)
                 guard context.matches(operatorID: actor.id, sessionHash: sessionHash, origin: origin, action: body.action),
                       current.expiresAt > Date(), current.idleExpiresAt > Date() else { throw Abort(.unauthorized) }
@@ -139,13 +153,25 @@ extension OperatorAuthController {
                 throw Abort(.serviceUnavailable)
             }
         }
-        return ActionResult(invitationID: invitationID)
+        if case .changeRole = body.action {
+            return ActionResult(invitationID: nil, operatorID: invitationID)
+        }
+        return ActionResult(invitationID: invitationID, operatorID: nil)
     }
-}
 
-private extension OperatorSensitiveAction {
-    var isInvitationCreation: Bool {
-        if case .invite = self { return true }
-        return false
+    private static func changeRole(id: UUID, role: OperatorRole, grant: Bool, on database: any Database) async throws -> UUID {
+        guard let account = try await OperatorAccount.find(id, on: database),
+              account.state == .active, account.emailVerifiedAt != nil else { throw Abort(.unauthorized) }
+        let existing = try await OperatorGrant.query(on: database).filter(\.$account.$id == id).filter(\.$role == role).first()
+        if let existing {
+            guard (existing.revokedAt != nil) == grant else { return id }
+            existing.revokedAt = grant ? nil : Date()
+            try await existing.update(on: database)
+        } else if grant {
+            let row = OperatorGrant()
+            row.$account.id = id; row.role = role; row.createdAt = Date()
+            try await row.create(on: database)
+        }
+        return id
     }
 }

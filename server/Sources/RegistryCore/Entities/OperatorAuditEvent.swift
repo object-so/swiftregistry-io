@@ -7,6 +7,7 @@ public final class OperatorAuditEvent: Model, @unchecked Sendable {
     @OptionalField(key: "actor_id") public var actorID: UUID?
     @OptionalField(key: "subject_id") public var subjectID: UUID?
     @Field(key: "action") public var action: String
+    @OptionalField(key: "reason") public var reason: String?
     @Field(key: "outcome") public var outcome: String
     @Field(key: "created_at") public var createdAt: Date
     public init() {}

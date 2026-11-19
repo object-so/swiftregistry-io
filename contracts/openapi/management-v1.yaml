@@ -211,7 +211,7 @@ paths:
     post:
       tags: [operator-auth]
       operationId: completeOperatorAction
-      summary: Verify fresh passkey proof and atomically create or cancel an invitation
+      summary: Verify fresh passkey proof and apply the operator action
       description: Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
       security: [{ operatorCookieAuth: [], operatorCSRF: [], operatorBrowserBinding: [] }]
       parameters:
@@ -230,14 +230,19 @@ paths:
                 credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
       responses:
         "200":
-          description: Invitation identifier only; duplicate proof is rejected.
+          description: Identifier for the invitation or operator affected by the action; duplicate proof is rejected.
           content:
             application/json:
               schema:
-                type: object
-                required: [invitationID]
-                properties:
-                  invitationID: { type: string, format: uuid }
+                oneOf:
+                  - type: object
+                    required: [invitationID]
+                    properties:
+                      invitationID: { type: string, format: uuid }
+                  - type: object
+                    required: [operatorID]
+                    properties:
+                      operatorID: { type: string, format: uuid }
         default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/orgs/{id}/billing:
     get:
@@ -5596,11 +5601,27 @@ components:
           type: array
           minItems: 1
           items: { $ref: "#/components/schemas/OperatorRole" }
+    OperatorActionKey:
+      type: string
+      enum: [invite, cancelInvitation, grantRole, revokeRole]
+    OperatorRoleTarget:
+      type: object
+      required: [id, email]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
     OperatorMe:
       type: object
       required: [account]
       properties:
         account: { $ref: "#/components/schemas/OperatorAccount" }
+        allowedActions:
+          type: array
+          items: { $ref: "#/components/schemas/OperatorActionKey" }
+        roleTargets:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/OperatorRoleTarget" }
     OperatorCSRF:
       type: object
       required: [token]
@@ -5677,6 +5698,22 @@ components:
           properties:
             kind: { type: string, const: cancelInvitation }
             invitationID: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [kind, operatorID, role, reason]
+          properties:
+            kind: { type: string, const: grantRole }
+            operatorID: { type: string, format: uuid }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+            role: { $ref: "#/components/schemas/OperatorRole" }
+        - type: object
+          additionalProperties: false
+          required: [kind, operatorID, role, reason]
+          properties:
+            kind: { type: string, const: revokeRole }
+            operatorID: { type: string, format: uuid }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+            role: { $ref: "#/components/schemas/OperatorRole" }
       discriminator:
         propertyName: kind
     AccountActionIntent:
