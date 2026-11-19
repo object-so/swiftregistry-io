@@ -38,7 +38,7 @@ SERVICES = {'RUN_S3_INTEGRATION_TESTS': '1', 'S3_ENDPOINT': 'http://minio:9000',
 
 
 def test_environment(endpoint, ca):
-    allowed = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'LD_LIBRARY_PATH', *SERVICES.keys()]
+    allowed = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'GITHUB_ACTIONS', 'LD_LIBRARY_PATH', *SERVICES.keys()]
     result = {key: os.environ[key] for key in allowed if key in os.environ}
     result.update(RUN_S3_SIGNED_URL_INTEGRATION_TESTS='1', SIGNED_URL_S3_ENDPOINT=endpoint,
                   SIGNED_URL_S3_INTERNAL_ENDPOINT='http://minio:9000', SIGNED_URL_CA_FILE=str(ca),

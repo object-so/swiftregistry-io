@@ -157,12 +157,13 @@ class SignedTLSCITests(unittest.TestCase):
             child.wait(timeout=5)
 
     def test_test_child_gets_fixture_configuration_without_platform_credentials(self):
-        values = dict(self.module.SERVICES, PATH='/fixture/bin', GITHUB_TOKEN='fixture-platform-token',
+        values = dict(self.module.SERVICES, PATH='/fixture/bin', GITHUB_ACTIONS='true', GITHUB_TOKEN='fixture-platform-token',
                       ACTIONS_RUNTIME_TOKEN='fixture-runtime-token', SSH_AUTH_SOCK='/foreign/socket',
                       DOCKER_AUTH_CONFIG='foreign-config', MINIO_PUBLISH_TOKEN='fixture-writer-token')
         with patch.dict(os.environ, values, clear=True):
             env = self.module.test_environment('https://localhost:9443', Path('/owned/ca.crt'))
         self.assertEqual(env['RUN_S3_SIGNED_URL_INTEGRATION_TESTS'], '1')
+        self.assertEqual(env['GITHUB_ACTIONS'], 'true')
         self.assertEqual(env['SIGNED_URL_S3_ENDPOINT'], 'https://localhost:9443')
         self.assertNotIn('S3_DOWNLOAD_ENDPOINT', env)
         self.assertEqual(env['S3_BUCKET_ARTIFACTS'], 'swiftregistry-artifacts')
