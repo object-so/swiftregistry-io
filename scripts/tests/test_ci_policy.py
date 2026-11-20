@@ -61,7 +61,7 @@ def policy_errors(workflow):
             errors.append(f"{name}: fork can reach runner")
         for service_name, mount in {
             "redis": "/data:rw,nosuid,nodev,noexec,size=64m",
-            "postgres": "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m",
+            "postgres": "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=2g",
         }.items():
             service = job.get("services", {}).get(service_name)
             if service is None:
@@ -279,7 +279,7 @@ class CIPolicyTests(unittest.TestCase):
     def test_bounded_ephemeral_service_data_is_accepted(self):
         for name, mount in [
             ("redis", "/data:rw,nosuid,nodev,noexec,size=64m"),
-            ("postgres", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m"),
+            ("postgres", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=2g"),
         ]:
             with self.subTest(service=name):
                 workflow = self.fixture()
@@ -287,13 +287,13 @@ class CIPolicyTests(unittest.TestCase):
                 self.assertEqual(policy_errors(workflow), [])
 
     def test_persistent_or_unbounded_service_data_is_rejected(self):
-        for name, path, size in [("redis", "/data", "64m"), ("postgres", "/var/lib/postgresql/data", "512m")]:
+        for name, path, size in [("redis", "/data", "64m"), ("postgres", "/var/lib/postgresql/data", "2g")]:
             valid = f"--tmpfs {path}:rw,nosuid,nodev,noexec,size={size}"
             for service in [
                 {"options": ""},
                 {"options": "--tmpfs " + path},
                 {"options": valid.replace("size=" + size, "size=0")},
-                {"options": valid.replace("size=" + size, "size=2g")},
+                {"options": valid.replace("size=" + size, "size=4g")},
                 {"options": valid.replace(path, "/wrong-path")},
                 {"options": valid.replace(",noexec", "")},
                 {"options": valid, "volumes": ["retained:" + path]},

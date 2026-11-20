@@ -204,7 +204,7 @@ jobs:
         # CI 러너 가운데 느린 장비에서는 여러 job이 동시에 돌 때 initdb가 1분 가까이 걸린다. 초기화 중의
         # 실패는 세지 않도록 start-period를 주고 재시도 횟수를 넉넉히 둔다(#340에서 실제로 unhealthy로 실패).
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m
+          --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=2g
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
