@@ -1,5 +1,7 @@
 {
   "operatorAuth": {
+    "overview": "개요",
+    "policy": "운영자 정책",
     "roleManagement": {
       "title": "운영자 역할 변경",
       "target": "대상 운영자",

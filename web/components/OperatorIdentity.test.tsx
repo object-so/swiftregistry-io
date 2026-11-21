@@ -69,8 +69,11 @@ describe("operator identity boundary", () => {
     mocks.request.mockResolvedValueOnce({ account }).mockResolvedValueOnce({ account, allowedActions: ["invite", "cancelInvitation"] });
     render(<OperatorIdentity locale="ko" labels={labels} />); await screen.findByText(a.account.email);
     expect(screen.queryByRole("heading", { name: labels.invitations.title })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: labels.policy })).not.toBeInTheDocument();
     fireEvent.focus(window);
     expect(await screen.findByRole("heading", { name: labels.invitations.title })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: labels.policy })).toHaveAttribute("href", "#operator-policy");
+    expect(screen.getByRole("region", { name: labels.policy })).toHaveAttribute("id", "operator-policy");
   });
   it("unmounts invitation controls and aborts their pending challenge when the role is revoked", async () => {
     let finish!: (value: object) => void;

@@ -65,16 +65,32 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
     } finally { if (write.current === controller) { write.current = null; if (!controller.signal.aborted) setPending(false); } }
   }
 
-  return <main className="px-4 py-12"><section aria-labelledby="operator-identity-title" className="mx-auto flex max-w-[760px] flex-col gap-5 rounded-[14px] border border-line bg-panel p-6">
-    <div className="flex flex-col gap-2"><h1 id="operator-identity-title" className="text-[22px] font-bold text-ink">{labels.identityTitle}</h1><p className="text-[13px] leading-relaxed text-ink-2">{labels.identityBody}</p></div>
-    {failed ? <div role="alert" className="flex flex-col gap-3"><p className="text-sm text-ink-2">{labels.identityFailed}</p><Button variant="secondary" onClick={() => refresh.current()}>{labels.refresh}</Button></div>
-      : !me ? <p role="status" className="text-sm text-ink-2">{labels.loading}</p>
-        : <div key={me.account.id} className="flex flex-col gap-4">
-          <div className="min-w-0"><p className="break-words font-semibold text-ink">{me.account.name}</p><p className="break-all text-sm text-ink-2">{me.account.email}</p></div>
-          <ul className="flex flex-wrap gap-2 text-[13px] text-ink-2">{me.account.roles.map(role => <li key={role} className="rounded-md border border-line px-2 py-1">{labels.roles[role]}</li>)}</ul>
-          <Button variant="secondary" className="min-h-12 self-start" disabled={pending || actionPending} onClick={logout}>{pending ? labels.logoutPending : labels.logout}</Button>
-          {!pending && me.allowedActions?.includes("invite") && <OperatorInvitations locale={locale} operatorID={me.account.id} allowedActions={me.allowedActions} roleTargets={me.roleTargets} labels={labels}
-            onBusyChange={setActionPending} onInvalidIdentity={() => { setMe(null); router.replace(`/${locale}/operator-login`); }} />}
-        </div>}
-  </section></main>;
+  const canManageOperators = me?.allowedActions?.includes("invite");
+
+  return <main className="mx-auto grid w-full max-w-7xl gap-6 px-4 py-6 md:grid-cols-[12rem_minmax(0,1fr)] md:px-6">
+    <nav aria-label={labels.eyebrow} className="flex flex-wrap content-start gap-2 md:flex-col">
+      <a href="#operator-overview" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.overview}</a>
+      {canManageOperators && <a href="#operator-policy" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.policy}</a>}
+    </nav>
+    <div className="min-w-0 space-y-6">
+      <section id="operator-overview" aria-labelledby="operator-identity-title" className="flex flex-col gap-5 rounded-[14px] border border-line bg-panel p-4 sm:p-6">
+        <div className="flex flex-col gap-2">
+          <h1 id="operator-identity-title" className="text-[22px] font-bold text-ink">{labels.identityTitle}</h1>
+          <p className="text-[13px] leading-relaxed text-ink-2">{labels.identityBody}</p>
+        </div>
+        {failed ? <div role="alert" className="flex flex-col gap-3"><p className="text-sm text-ink-2">{labels.identityFailed}</p><Button variant="secondary" onClick={() => refresh.current()}>{labels.refresh}</Button></div>
+          : !me ? <p role="status" className="text-sm text-ink-2">{labels.loading}</p>
+            : <div key={me.account.id} className="flex flex-col gap-4">
+              <div className="min-w-0"><p className="break-words font-semibold text-ink">{me.account.name}</p><p className="break-all text-sm text-ink-2">{me.account.email}</p></div>
+              <ul className="flex flex-wrap gap-2 text-[13px] text-ink-2">{me.account.roles.map(role => <li key={role} className="rounded-md border border-line px-2 py-1">{labels.roles[role]}</li>)}</ul>
+              <Button variant="secondary" className="min-h-12 self-start" disabled={pending || actionPending} onClick={logout}>{pending ? labels.logoutPending : labels.logout}</Button>
+            </div>}
+      </section>
+      {me && canManageOperators && !pending && <section id="operator-policy" aria-labelledby="operator-policy-title" className="rounded-[14px] border border-line bg-panel p-4 sm:p-6">
+        <h2 id="operator-policy-title" className="mb-5 text-lg font-bold text-ink">{labels.policy}</h2>
+        <OperatorInvitations key={me.account.id} locale={locale} operatorID={me.account.id} allowedActions={me.allowedActions} roleTargets={me.roleTargets} labels={labels}
+          onBusyChange={setActionPending} onInvalidIdentity={() => { setMe(null); router.replace(`/${locale}/operator-login`); }} />
+      </section>}
+    </div>
+  </main>;
 }

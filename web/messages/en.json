@@ -1,5 +1,7 @@
 {
   "operatorAuth": {
+    "overview": "Overview",
+    "policy": "Operator policy",
     "roleManagement": {
       "title": "Manage operator roles",
       "target": "Target operator",

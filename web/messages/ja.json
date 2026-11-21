@@ -1,5 +1,7 @@
 {
   "operatorAuth": {
+    "overview": "概要",
+    "policy": "運営者ポリシー",
     "roleManagement": {
       "title": "運営者のロール管理",
       "target": "対象の運営者",
