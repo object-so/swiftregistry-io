@@ -284,6 +284,27 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 .filter(\.$action == "operator.role.auditor.granted").first()
             XCTAssertEqual(grantAudit?.actorID, options.accountID)
             XCTAssertEqual(grantAudit?.reason, reason)
+            let export = OperatorSensitiveAction.exportAudit(reason: "Review this incident")
+            let (exportChallenge, exportBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: export)
+            let exportAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: exportChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 6)
+            let exportHeaders = self.operatorHeaders(tokens, origin: origin, binding: exportBinding,
+                                                      session: current, actorID: options.accountID)
+            let exportBody = ActionBody(action: export, locale: "ko", credential: exportAssertion.credential)
+            try await app.test(.POST, "api/operator/auth/action", headers: exportHeaders,
+                beforeRequest: { try $0.content.encode(exportBody) }, afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    let receipt = try response.content.decode(OperatorAuthController.ActionResult.self)
+                    XCTAssertNotNil(receipt.operationID)
+                    XCTAssertTrue(try XCTUnwrap(receipt.auditExport).contains { $0.action == "operator.role.auditor.granted" })
+                    XCTAssertFalse(response.body.string.contains(reason))
+                })
+            try await app.test(.POST, "api/operator/auth/action", headers: exportHeaders,
+                beforeRequest: { try $0.content.encode(exportBody) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            let exports = try await OperatorAuditEvent.query(on: app.db).filter(\.$action == "operator.audit.export").count()
+            XCTAssertEqual(exports, 1)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.GET, "api/operator/auth/me", headers: headers,
@@ -299,7 +320,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 5 : 6
+                let counter: UInt32 = scenario == "counter" ? 6 : 7
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -316,7 +337,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 5, scenario)
+                XCTAssertEqual(savedKey?.signCount, 6, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()
@@ -496,6 +517,51 @@ final class OperatorPersistenceDBTests: XCTestCase {
             let challenges = try await OperatorChallenge.query(on: app.db).count()
             let invitations = try await OperatorInvitation.query(on: app.db).count()
             XCTAssertEqual(challenges, 0); XCTAssertEqual(invitations, 0)
+        }
+    }
+
+    func testOperatorAuditRequiresAllowedRoleAndCommittedReadAudit() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-audit-fixture")
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens
+            RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            let event = OperatorAuditEvent()
+            event.action = "operator.fixture.audit"; event.outcome = "success"; event.createdAt = Date()
+            event.reason = "fixture-private-reason"
+            try await event.create(on: app.db)
+
+            var auditorHeaders = HTTPHeaders()
+            for role: OperatorRole in [.support, .auditor, .superadmin] {
+                let (account, session, _, _) = try await self.seedSession(
+                    app, now: Date(), email: "\(role.rawValue)@external.example", role: role
+                )
+                let token = tokens.generate()
+                session.tokenHash = token.hash
+                try await session.update(on: app.db)
+                let headers = self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: account.id)
+                if role == .auditor { auditorHeaders = headers }
+                try await app.test(.GET, "api/operator/auth/audit", headers: headers, afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, role == .support ? .forbidden : .ok)
+                    if role != .support {
+                        XCTAssertTrue(response.headers[.cacheControl].flatMap { $0.split(separator: ",") }.contains {
+                            $0.trimmingCharacters(in: .whitespaces) == "no-store"
+                        })
+                        XCTAssertFalse(response.body.string.contains("fixture-private-reason"))
+                        let items = try response.content.decode([OperatorAuthController.OperatorAuditItem].self)
+                        XCTAssertTrue(items.contains { $0.action == "operator.fixture.audit" })
+                    }
+                })
+            }
+            let reads = try await OperatorAuditEvent.query(on: app.db).filter(\.$action == "operator.audit.read").count()
+            XCTAssertEqual(reads, 2)
+            guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL SQL required") }
+            try await sql.raw("ALTER TABLE operator_audit_events ADD CONSTRAINT fixture_no_audit_read CHECK (action <> 'operator.audit.read') NOT VALID").run()
+            try await app.test(.GET, "api/operator/auth/audit", headers: auditorHeaders, afterResponse: { response async in
+                XCTAssertEqual(response.status, .internalServerError)
+                XCTAssertFalse(response.body.string.contains("operator.fixture.audit"))
+            })
         }
     }
 

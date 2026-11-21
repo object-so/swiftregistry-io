@@ -15,6 +15,8 @@ extension OperatorAuthController {
     struct ActionResult: Content {
         let invitationID: UUID?
         let operatorID: UUID?
+        var auditExport: [OperatorAuditItem]? = nil
+        var operationID: UUID? = nil
     }
 
     func actionOptions(_ req: Request) async throws -> Response {
@@ -58,7 +60,7 @@ extension OperatorAuthController {
         let client = try JSONDecoder().decode(PasskeyController.ClientData.self,
             from: PasskeyController.decode(envelope.response.clientDataJSON))
         let sessionHash = tokens.hash(session), generated = tokens.generate(), newID = UUID()
-        let invitationID: UUID
+        let completed: (id: UUID, auditExport: [OperatorAuditItem]?)
         do {
             let payload = try await OperatorChallengeStore(database: req.db, tokens: tokens)
                 .consume(challenge: client.challenge, operatorID: actor.id, purpose: .reauthentication,
@@ -66,7 +68,7 @@ extension OperatorAuthController {
             let context = try JSONDecoder().decode(OperatorActionContext.self, from: payload)
             guard context.matches(operatorID: actor.id, sessionHash: sessionHash, origin: origin, action: body.action) else { throw Abort(.unauthorized) }
             let credentialID = PasskeyController.base64(try PasskeyController.decode(envelope.id))
-            invitationID = try await req.db.transaction { tx in
+            completed = try await req.db.transaction { tx in
                 guard let sql = tx as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
                 if case .changeRole = body.action {
                     _ = try await sql.raw("SELECT id FROM operator_bootstrap_state WHERE id = 1 FOR UPDATE").all()
@@ -93,7 +95,11 @@ extension OperatorAuthController {
                     credentialCurrentSignCount: count, requireUserVerification: true)
                 key.signCount = Int64(verified.newSignCount); key.lastUsedAt = Date(); try await key.update(on: tx)
                 let result: UUID
+                var auditExport: [OperatorAuditItem]? = nil
                 switch body.action {
+                case .exportAudit:
+                    result = newID
+                    auditExport = try await Self.auditItems(on: tx, limit: 1000)
                 case let .invite(email, role):
                     let row = OperatorInvitation()
                     row.id = newID; row.email = email; row.role = role; row.tokenHash = generated.hash
@@ -110,6 +116,9 @@ extension OperatorAuthController {
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
                 switch body.action {
+                case let .exportAudit(reason):
+                    event.action = "operator.audit.export"
+                    event.reason = reason
                 case .invite: event.action = "operator.invitation.created"
                 case .cancelInvitation: event.action = "operator.invitation.cancelled"
                 case let .changeRole(_, role, grant, reason):
@@ -119,12 +128,16 @@ extension OperatorAuthController {
                 try await event.create(on: tx)
                 guard context.matches(operatorID: actor.id, sessionHash: sessionHash, origin: origin, action: body.action),
                       current.expiresAt > Date(), current.idleExpiresAt > Date() else { throw Abort(.unauthorized) }
-                return result
+                return (result, auditExport)
             }
         } catch {
             try await Self.audit(actorID: actor.id, action: "operator.action.denied", outcome: "denied", on: req.db)
             throw Abort(.unauthorized)
         }
+        if let items = completed.auditExport {
+            return ActionResult(invitationID: nil, operatorID: nil, auditExport: items, operationID: completed.id)
+        }
+        let invitationID = completed.id
         if case let .invite(email, _) = body.action {
             do {
                 guard let sender = req.application.invitationMailSender else { throw MailMessageError.unavailable }

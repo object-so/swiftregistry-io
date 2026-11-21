@@ -123,6 +123,27 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OperatorMe" }
         default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/audit:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    get:
+      tags: [operator-auth]
+      operationId: listOperatorAudit
+      summary: Read recent operator audit events as a superadmin or auditor
+      security: [{ operatorCookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/OptionalOperatorSubject" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Newest events first. The authorized read is recorded before results are returned.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OperatorAuditItem" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/operator/auth/logout:
     servers: [{ url: https://admin.swiftregistry.io }]
     post:
@@ -243,6 +264,14 @@ paths:
                     required: [operatorID]
                     properties:
                       operatorID: { type: string, format: uuid }
+                  - type: object
+                    required: [operationID, auditExport]
+                    properties:
+                      operationID: { type: string, format: uuid }
+                      auditExport:
+                        type: array
+                        maxItems: 1000
+                        items: { $ref: "#/components/schemas/OperatorAuditItem" }
         default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/orgs/{id}/billing:
     get:
@@ -5603,7 +5632,7 @@ components:
           items: { $ref: "#/components/schemas/OperatorRole" }
     OperatorActionKey:
       type: string
-      enum: [invite, cancelInvitation, grantRole, revokeRole]
+      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit]
     OperatorRoleTarget:
       type: object
       required: [id, email]
@@ -5683,6 +5712,16 @@ components:
                 properties:
                   type: { type: string, const: public-key }
                   id: { type: string }
+    OperatorAuditItem:
+      type: object
+      required: [id, action, outcome, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        actorID: { type: string, format: uuid }
+        subjectID: { type: string, format: uuid }
+        action: { type: string }
+        outcome: { type: string }
+        createdAt: { type: string, format: date-time }
     OperatorAction:
       oneOf:
         - type: object
@@ -5714,6 +5753,12 @@ components:
             operatorID: { type: string, format: uuid }
             reason: { type: string, minLength: 1, maxLength: 500 }
             role: { $ref: "#/components/schemas/OperatorRole" }
+        - type: object
+          additionalProperties: false
+          required: [kind, reason]
+          properties:
+            kind: { type: string, const: exportAudit }
+            reason: { type: string, minLength: 1, maxLength: 500 }
       discriminator:
         propertyName: kind
     AccountActionIntent:

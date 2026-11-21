@@ -75,6 +75,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operator/auth/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read recent operator audit events as a superadmin or auditor */
+        get: operations["listOperatorAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operator/auth/logout": {
         parameters: {
             query?: never;
@@ -3648,7 +3665,7 @@ export interface components {
             roles: components["schemas"]["OperatorRole"][];
         };
         /** @enum {string} */
-        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole";
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit";
         OperatorRoleTarget: {
             /** Format: uuid */
             id: string;
@@ -3709,6 +3726,18 @@ export interface components {
                 }[];
             };
         };
+        OperatorAuditItem: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            actorID?: string;
+            /** Format: uuid */
+            subjectID?: string;
+            action: string;
+            outcome: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
         OperatorAction: {
             /** @constant */
             kind: "invite";
@@ -3737,6 +3766,10 @@ export interface components {
             operatorID: string;
             reason: string;
             role: components["schemas"]["OperatorRole"];
+        } | {
+            /** @constant */
+            kind: "exportAudit";
+            reason: string;
         };
         AccountActionIntent: {
             /**
@@ -5116,6 +5149,32 @@ export interface operations {
             default: components["responses"]["OperatorAuthProblem"];
         };
     };
+    listOperatorAudit: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                /** @description When supplied, exactly one UUID matching the authenticated operator is required. */
+                "X-Operator-Account-ID"?: components["parameters"]["OptionalOperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest events first. The authorized read is recorded before results are returned. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorAuditItem"][];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
     operatorLogout: {
         parameters: {
             query?: never;
@@ -5266,6 +5325,10 @@ export interface operations {
                     } | {
                         /** Format: uuid */
                         operatorID: string;
+                    } | {
+                        /** Format: uuid */
+                        operationID: string;
+                        auditExport: components["schemas"]["OperatorAuditItem"][];
                     };
                 };
             };

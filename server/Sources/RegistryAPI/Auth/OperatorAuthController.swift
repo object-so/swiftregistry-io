@@ -18,6 +18,7 @@ struct OperatorAuthController: RouteCollection {
         auth.post("invitation", "complete", use: completeInvitation)
         let authenticated = auth.grouped(OperatorSessionGuard(origin: origin))
         authenticated.get("me", use: me)
+        authenticated.get("audit", use: listOperatorAudit)
         authenticated.post("logout", use: logout)
         authenticated.post("action", "options", use: actionOptions)
         authenticated.post("action", use: completeAction)

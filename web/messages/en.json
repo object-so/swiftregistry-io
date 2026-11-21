@@ -1,5 +1,6 @@
 {
   "operatorAuth": {
+    "audit": {"title": "Audit log", "loading": "Loading audit events.", "empty": "No audit events yet.", "denied": "You cannot access the audit log.", "failed": "The audit log could not be loaded.", "retry": "Retry", "time": "Time", "action": "Action", "actor": "Actor ID", "subject": "Subject ID", "outcome": "Outcome", "exportReason": "Export reason", "download": "Verify with a passkey and download JSON", "exportStatus": {"pending": "Verifying and exporting.", "failed": "The export could not be started.", "unconfirmed": "The export result could not be confirmed. Reopen the audit log to check the export record."}, "exportScope": "Exports up to 1,000 recent audit events."},
     "overview": "Overview",
     "policy": "Operator policy",
     "roleManagement": {

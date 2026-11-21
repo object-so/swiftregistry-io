@@ -1,5 +1,6 @@
 {
   "operatorAuth": {
+    "audit": {"title": "監査ログ", "loading": "監査ログを読み込んでいます。", "empty": "監査記録はありません。", "denied": "監査ログにアクセスできません。", "failed": "監査ログを読み込めませんでした。", "retry": "再試行", "time": "時刻", "action": "操作", "actor": "実行者 ID", "subject": "対象 ID", "outcome": "結果", "exportReason": "エクスポートの理由", "download": "パスキーで確認して JSON をダウンロード", "exportStatus": {"pending": "確認とエクスポートを実行しています。", "failed": "エクスポートを開始できませんでした。", "unconfirmed": "エクスポート結果を確認できませんでした。監査ログを開き直してエクスポートの記録を確認してください。"}, "exportScope": "直近の監査記録を最大1,000件エクスポートします。"},
     "overview": "概要",
     "policy": "運営者ポリシー",
     "roleManagement": {

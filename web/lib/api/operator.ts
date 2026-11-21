@@ -8,6 +8,7 @@ export type OperatorPath = Extract<keyof paths, `/api/operator/auth/${string}`>;
 const methods: Record<OperatorPath, "GET" | "POST"> = {
   "/api/operator/auth/csrf": "GET",
   "/api/operator/auth/me": "GET",
+  "/api/operator/auth/audit": "GET",
   "/api/operator/auth/passkey/options": "POST",
   "/api/operator/auth/passkey": "POST",
   "/api/operator/auth/invitation/verify": "POST",
@@ -25,7 +26,7 @@ export async function operatorRequest<T = void>(locale: string, path: OperatorPa
   if (!Object.hasOwn(methods, path) || methods[path] !== method || (method === "GET" && body !== undefined)) {
     throw new Error("Invalid operator request");
   }
-  const authenticated = path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
+  const authenticated = path === "/api/operator/auth/audit" || path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
     || path === "/api/operator/auth/action" || path === "/api/operator/auth/action/options";
   const headers: Record<string, string> = { "Accept-Language": locale };
   if (expectedOperatorID !== undefined) {

@@ -6,10 +6,11 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
     case cancelInvitation
     case grantRole
     case revokeRole
+    case exportAudit
 
     var requiredRole: OperatorRole {
         switch self {
-        case .invite, .cancelInvitation, .grantRole, .revokeRole: return .superadmin
+        case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit: return .superadmin
         }
     }
 }
@@ -17,12 +18,14 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
 enum OperatorSensitiveAction: Codable, Equatable, Sendable {
     case invite(email: String, role: OperatorRole)
     case cancelInvitation(UUID)
+    case exportAudit(reason: String)
     case changeRole(operatorID: UUID, role: OperatorRole, grant: Bool, reason: String)
 
     var key: OperatorActionKey {
         switch self {
         case .invite: return .invite
         case .cancelInvitation: return .cancelInvitation
+        case .exportAudit: return .exportAudit
         case let .changeRole(_, _, grant, _): return grant ? .grantRole : .revokeRole
         }
     }
@@ -40,23 +43,33 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
             self = .cancelInvitation(id)
             return
         }
+        if fields["kind"] == "exportAudit", Set(fields.keys) == ["kind", "reason"],
+           let reason = fields["reason"], Self.validReason(reason) {
+            self = .exportAudit(reason: reason)
+            return
+        }
         if let kind = fields["kind"], kind == "grantRole" || kind == "revokeRole",
            Set(fields.keys) == ["kind", "operatorID", "role", "reason"],
            let rawID = fields["operatorID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
            let rawRole = fields["role"], let role = OperatorRole(rawValue: rawRole),
-           let reason = fields["reason"], !reason.isEmpty, reason.utf8.count <= 500,
-           reason == reason.trimmingCharacters(in: .whitespacesAndNewlines),
-           !reason.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+           let reason = fields["reason"], Self.validReason(reason) {
             self = .changeRole(operatorID: id, role: role, grant: kind == "grantRole", reason: reason)
             return
         }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid operator action"))
     }
 
+    private static func validReason(_ reason: String) -> Bool {
+        !reason.isEmpty && reason.utf8.count <= 500 &&
+            reason == reason.trimmingCharacters(in: .whitespacesAndNewlines) &&
+            !reason.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+    }
+
     func encode(to encoder: any Encoder) throws {
         let fields: [String: String]
         switch self {
         case let .invite(email, role): fields = ["kind": "invite", "email": email, "role": role.rawValue]
+        case let .exportAudit(reason): fields = ["kind": "exportAudit", "reason": reason]
         case let .cancelInvitation(id): fields = ["kind": "cancelInvitation", "invitationID": id.uuidString]
         case let .changeRole(id, role, _, reason):
             fields = ["kind": key.rawValue, "operatorID": id.uuidString, "role": role.rawValue, "reason": reason]

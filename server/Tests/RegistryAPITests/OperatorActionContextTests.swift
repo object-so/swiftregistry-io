@@ -36,7 +36,23 @@ final class OperatorActionContextTests: XCTestCase {
             XCTAssertTrue(OperatorAuthController.LoginResult(account: actor).allowedActions.isEmpty)
         }
         let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: [.auditor, .superadmin])
-        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole])
+        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit])
+    }
+
+    func testAuditExportProofBindsReasonAndRejectsInvalidWirePayload() throws {
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        let actor = UUID(), now = Date(), hash = String(repeating: "a", count: 64)
+        let action = OperatorSensitiveAction.exportAudit(reason: "Incident review")
+        let context = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now)
+        let encoded = try JSONEncoder().encode(action)
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: encoded), action)
+        XCTAssertTrue(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now))
+        XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: .exportAudit(reason: "Different reason"), now: now))
+        for fields in [["kind": "exportAudit"], ["kind": "exportAudit", "reason": ""],
+                       ["kind": "exportAudit", "reason": "Incident review", "limit": "10000"]] {
+            let payload = try JSONEncoder().encode(fields)
+            XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: payload))
+        }
     }
 
     func testActionsUseFlatKindAndNamedTargets() throws {
