@@ -7,9 +7,11 @@ import { ApiError } from "@/lib/api/client";
 import { operatorRequest, type OperatorMe } from "@/lib/api/operator";
 import { Button } from "./Button";
 import { OperatorInvitations } from "./OperatorInvitations";
+import { Select } from "./Select";
 
 export function OperatorIdentity({ locale, labels }: { locale: string; labels: Dictionary["operatorAuth"] }) {
   const router = useRouter();
+  const [section, setSection] = useState("operator-overview");
   const [me, setMe] = useState<OperatorMe | null>(null);
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
@@ -48,6 +50,13 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
     };
   }, [locale, labels.roles, router]);
 
+  useEffect(() => {
+    const syncSection = () => setSection(window.location.hash.slice(1));
+    syncSection();
+    window.addEventListener("hashchange", syncSection);
+    return () => window.removeEventListener("hashchange", syncSection);
+  }, []);
+
   async function logout() {
     if (!me || write.current || actionPending) return;
     const expectedOperatorID = me.account.id;
@@ -68,9 +77,20 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
   const canManageOperators = me?.allowedActions?.includes("invite");
 
   return <main className="mx-auto grid w-full max-w-7xl gap-6 px-4 py-6 md:grid-cols-[12rem_minmax(0,1fr)] md:px-6">
-    <nav aria-label={labels.eyebrow} className="flex flex-wrap content-start gap-2 md:flex-col">
-      <a href="#operator-overview" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.overview}</a>
-      {canManageOperators && <a href="#operator-policy" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.policy}</a>}
+    <nav aria-label={labels.eyebrow} className="min-w-0">
+      <div className="md:hidden">
+        <Select label={labels.eyebrow} locale={locale} className="w-full"
+          value={canManageOperators && section === "operator-policy" ? "operator-policy" : "operator-overview"}
+          options={[
+            { value: "operator-overview", label: labels.overview },
+            ...(canManageOperators ? [{ value: "operator-policy", label: labels.policy }] : []),
+          ]}
+          onValueChange={value => { window.location.hash = value; }} />
+      </div>
+      <div className="hidden flex-col gap-2 md:flex">
+        <a href="#operator-overview" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.overview}</a>
+        {canManageOperators && <a href="#operator-policy" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.policy}</a>}
+      </div>
     </nav>
     <div className="min-w-0 space-y-6">
       <section id="operator-overview" aria-labelledby="operator-identity-title" className="flex flex-col gap-5 rounded-[14px] border border-line bg-panel p-4 sm:p-6">
