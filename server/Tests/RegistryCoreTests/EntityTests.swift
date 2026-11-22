@@ -464,7 +464,10 @@ struct EntityTests {
 
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
-        let withAuditReason = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        let withQuarantine = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        #expect(withQuarantine.count == 59)
+        #expect(withQuarantine.last == "CreateReleaseQuarantine")
+        let withAuditReason = Array(withQuarantine.dropLast())
         #expect(withAuditReason.count == 58)
         #expect(withAuditReason.last == "AddOperatorAuditReason")
         let withBootstrap = Array(withAuditReason.dropLast())

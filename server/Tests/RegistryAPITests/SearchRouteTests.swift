@@ -25,7 +25,7 @@ final class SearchRouteTests: XCTestCase {
                     XCTAssertEqual(body.total, 0); XCTAssertTrue(body.results.isEmpty)
                     XCTAssertEqual(body.offset, 0); XCTAssertEqual(body.limit, 20)
                     let credentialed: Bool = headers.contains(name: .authorization)
-                    let expectedCache: String = credentialed ? "private, no-store" : "public, max-age=60"
+                    let expectedCache: String = credentialed ? "private, no-store" : "public, no-cache, must-revalidate"
                     let vary: String = res.headers[.vary].joined(separator: ",").lowercased()
                     XCTAssertEqual(res.headers.first(name: .cacheControl), expectedCache)
                     XCTAssertTrue(vary.contains("authorization"))

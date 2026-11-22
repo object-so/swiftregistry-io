@@ -46,7 +46,7 @@ final class ManifestRouteTests: XCTestCase {
                 // 매니페스트도 yank로 410이 될 수 있어 immutable 금지(짧은 TTL).
                 let cacheControl = res.headers.first(name: .cacheControl) ?? ""
                 XCTAssertFalse(cacheControl.contains("immutable"))
-                XCTAssertTrue(cacheControl.contains("max-age=60"))
+                XCTAssertEqual(cacheControl, "public, no-cache, must-revalidate")
             }
         }
     }

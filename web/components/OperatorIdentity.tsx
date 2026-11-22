@@ -9,6 +9,7 @@ import { Button } from "./Button";
 import { OperatorInvitations } from "./OperatorInvitations";
 import { Select } from "./Select";
 import { OperatorAudit } from "./OperatorAudit";
+import { OperatorReleaseQuarantine } from "./OperatorReleaseQuarantine";
 
 export function OperatorIdentity({ locale, labels }: { locale: string; labels: Dictionary["operatorAuth"] }) {
   const router = useRouter();
@@ -76,16 +77,18 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
   }
 
   const canReadAudit = me?.account.roles.some(role => role === "superadmin" || role === "auditor");
+  const canQuarantine = me?.allowedActions?.includes("quarantineRelease") && me.allowedActions.includes("restoreRelease");
   const canManageOperators = me?.allowedActions?.includes("invite");
 
   return <main className="mx-auto grid w-full max-w-7xl gap-6 px-4 py-6 md:grid-cols-[12rem_minmax(0,1fr)] md:px-6">
     <nav aria-label={labels.eyebrow} className="min-w-0">
       <div className="md:hidden">
         <Select label={labels.eyebrow} locale={locale} className="w-full"
-          value={(canManageOperators && section === "operator-policy") || (canReadAudit && section === "operator-audit") ? section : "operator-overview"}
+          value={(canManageOperators && section === "operator-policy") || (canReadAudit && section === "operator-audit") || (canQuarantine && section === "operator-quarantine") ? section : "operator-overview"}
           options={[
             { value: "operator-overview", label: labels.overview },
             ...(canReadAudit ? [{ value: "operator-audit", label: labels.audit.title }] : []),
+            ...(canQuarantine ? [{ value: "operator-quarantine", label: labels.releaseQuarantine.title }] : []),
             ...(canManageOperators ? [{ value: "operator-policy", label: labels.policy }] : []),
           ]}
           onValueChange={value => { window.location.hash = value; }} />
@@ -93,6 +96,7 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
       <div className="hidden flex-col gap-2 md:flex">
         <a href="#operator-overview" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.overview}</a>
         {canReadAudit && <a href="#operator-audit" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.audit.title}</a>}
+        {canQuarantine && <a href="#operator-quarantine" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.releaseQuarantine.title}</a>}
         {canManageOperators && <a href="#operator-policy" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.policy}</a>}
       </div>
     </nav>
@@ -113,6 +117,9 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
       {me && canReadAudit && section === "operator-audit" && !pending &&
         <OperatorAudit key={me.account.id + "/" + Boolean(me.allowedActions?.includes("exportAudit"))} locale={locale} operatorID={me.account.id} labels={labels.audit}
           canExport={Boolean(me.allowedActions?.includes("exportAudit"))} />}
+      {me && canQuarantine && section === "operator-quarantine" && !pending &&
+        <OperatorReleaseQuarantine key={me.account.id} locale={locale} operatorID={me.account.id}
+          copy={labels.releaseQuarantine} disabled={actionPending} onBusyChange={setActionPending} />}
       {me && canManageOperators && !pending && <section id="operator-policy" aria-labelledby="operator-policy-title" className="rounded-[14px] border border-line bg-panel p-4 sm:p-6">
         <h2 id="operator-policy-title" className="mb-5 text-lg font-bold text-ink">{labels.policy}</h2>
         <OperatorInvitations key={me.account.id} locale={locale} operatorID={me.account.id} allowedActions={me.allowedActions} roleTargets={me.roleTargets} labels={labels}

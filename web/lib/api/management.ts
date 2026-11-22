@@ -92,6 +92,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operator/auth/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve an exact release and its quarantine status for security operators */
+        post: operations["lookupOperatorRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operator/auth/logout": {
         parameters: {
             query?: never;
@@ -3665,7 +3682,7 @@ export interface components {
             roles: components["schemas"]["OperatorRole"][];
         };
         /** @enum {string} */
-        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit";
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease";
         OperatorRoleTarget: {
             /** Format: uuid */
             id: string;
@@ -3769,6 +3786,18 @@ export interface components {
         } | {
             /** @constant */
             kind: "exportAudit";
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "quarantineRelease";
+            /** Format: uuid */
+            releaseID: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "restoreRelease";
+            /** Format: uuid */
+            releaseID: string;
             reason: string;
         };
         AccountActionIntent: {
@@ -5175,6 +5204,47 @@ export interface operations {
             default: components["responses"]["OperatorAuthProblem"];
         };
     };
+    lookupOperatorRelease: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+                /** @description Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action. */
+                "X-Operator-Account-ID": components["parameters"]["OperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    scope: string;
+                    name: string;
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Current quarantine status and the exact release identity to confirm before reauthentication. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        releaseID: string;
+                        scope: string;
+                        name: string;
+                        version: string;
+                        quarantined: boolean;
+                    };
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
     operatorLogout: {
         parameters: {
             query?: never;
@@ -5313,7 +5383,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Identifier for the invitation or operator affected by the action; duplicate proof is rejected. */
+            /** @description Action result for the affected resource. Duplicate proof is rejected. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5325,6 +5395,10 @@ export interface operations {
                     } | {
                         /** Format: uuid */
                         operatorID: string;
+                    } | {
+                        /** Format: uuid */
+                        releaseID: string;
+                        quarantined: boolean;
                     } | {
                         /** Format: uuid */
                         operationID: string;

@@ -87,7 +87,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
     }
 
     func testSoftwareAuthenticatorEnrollsLogsInAndLogsOutOnlyOperatorSession() async throws {
-        try await withDB { app in
+        try await withDB(includeReleases: true) { app in
             let tokens = try TokenHasher(pepper: "operator-real-signature-fixture"), now = Date()
             let origin = try OperatorOrigin("https://admin.example.com", production: false)
             app.tokenHasher = tokens; RegistryRouting.installProblemRenderer(app)
@@ -305,6 +305,47 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
             let exports = try await OperatorAuditEvent.query(on: app.db).filter(\.$action == "operator.audit.export").count()
             XCTAssertEqual(exports, 1)
+            let organization = try Organization(name: "Quarantine fixture", slug: "quarantine-fixture")
+            try await organization.create(on: app.db)
+            let scope = try PackageScope(organizationID: organization.requireID(), scope: Scope("fixture"))
+            try await scope.create(on: app.db)
+            let package = try Package(scopeID: scope.requireID(), name: PackageName("quarantine"), visibility: .public)
+            try await package.create(on: app.db)
+            let release = try Release(packageID: package.requireID(), version: SemanticVersion("1.0.0"))
+            try await release.create(on: app.db)
+            let releaseID = try release.requireID()
+            let query = FluentPackageQuery(database: app.db)
+            for (quarantined, counter): (Bool, UInt32) in [(true, 7), (false, 8)] {
+                let reason = quarantined ? "Investigating release" : "Release cleared"
+                let action = OperatorSensitiveAction.releaseQuarantine(releaseID: releaseID, quarantined: quarantined, reason: reason)
+                let (challenge, binding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                    session: current, actorID: options.accountID, action: action)
+                let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                    challenge: challenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: counter)
+                try await app.test(.POST, "api/operator/auth/action",
+                    headers: self.operatorHeaders(tokens, origin: origin, binding: binding, session: current, actorID: options.accountID),
+                    beforeRequest: { try $0.content.encode(ActionBody(action: action, locale: "ko", credential: assertion.credential)) },
+                    afterResponse: { response async throws in
+                        XCTAssertEqual(response.status, .ok)
+                        let result = try response.content.decode(OperatorAuthController.ActionResult.self)
+                        XCTAssertEqual(result.releaseID, releaseID)
+                        XCTAssertEqual(result.quarantined, quarantined)
+                    })
+                let audit = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == releaseID)
+                    .filter(\.$action == (quarantined ? "operator.release.quarantined" : "operator.release.restored")).first()
+                XCTAssertEqual(audit?.actorID, options.accountID)
+                XCTAssertEqual(audit?.reason, reason)
+                let visible = try await query.listReleases(scope: "fixture", name: "quarantine", authorization: .anonymous)
+                XCTAssertEqual(visible.releases.count, quarantined ? 0 : 1)
+                try await app.test(.POST, "api/operator/auth/release", headers: headers,
+                    beforeRequest: { try $0.content.encode(["scope": "fixture", "name": "quarantine", "version": "1.0.0"]) },
+                    afterResponse: { response async throws in
+                        XCTAssertEqual(response.status, .ok)
+                        let target = try response.content.decode(OperatorAuthController.OperatorRelease.self)
+                        XCTAssertEqual(target.releaseID, releaseID)
+                        XCTAssertEqual(target.quarantined, quarantined)
+                    })
+            }
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.GET, "api/operator/auth/me", headers: headers,
@@ -320,7 +361,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 6 : 7
+                let counter: UInt32 = scenario == "counter" ? 8 : 9
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -337,7 +378,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 6, scenario)
+                XCTAssertEqual(savedKey?.signCount, 8, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()
@@ -503,6 +544,10 @@ final class OperatorPersistenceDBTests: XCTestCase {
                     XCTAssertTrue(identity.allowedActions.isEmpty)
                     XCTAssertNil(identity.roleTargets)
                 })
+            try await app.test(.POST, "api/operator/auth/release",
+                headers: self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: account.id),
+                beforeRequest: { try $0.content.encode(["scope": "fixture", "name": "quarantine", "version": "1.0.0"]) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .forbidden) })
             for action in [
                 OperatorSensitiveAction.invite(email: "target@external.example", role: .support),
                 .cancelInvitation(UUID()),
@@ -890,7 +935,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
         }
     }
 
-    private func withDB(_ body: (Application) async throws -> Void) async throws {
+    private func withDB(includeReleases: Bool = false, _ body: (Application) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
             throw XCTSkip("Operator persistence requires disposable PostgreSQL.")
@@ -898,12 +943,17 @@ final class OperatorPersistenceDBTests: XCTestCase {
         let app = try await Application.make(.testing)
         do {
             try app.databases.use(.postgres(url: url), as: .psql)
-            app.migrations.add(CreateUser())
-            app.migrations.add(AddPasswordHashToUser())
-            app.migrations.add(CreateSession())
-            app.migrations.add(CreateOperatorAccounts())
-            app.migrations.add(CreateOperatorBootstrap())
-            app.migrations.add(AddOperatorAuditReason())
+            if includeReleases {
+                app.migrations.add(CreateBootstrap())
+                app.migrations.add(RegistryPersistence.migrations())
+            } else {
+                app.migrations.add(CreateUser())
+                app.migrations.add(AddPasswordHashToUser())
+                app.migrations.add(CreateSession())
+                app.migrations.add(CreateOperatorAccounts())
+                app.migrations.add(CreateOperatorBootstrap())
+                app.migrations.add(AddOperatorAuditReason())
+            }
             try await app.autoMigrate()
             try await body(app)
             try await app.autoRevert()

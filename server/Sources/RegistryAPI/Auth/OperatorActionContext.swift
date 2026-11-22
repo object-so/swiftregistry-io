@@ -7,18 +7,27 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
     case grantRole
     case revokeRole
     case exportAudit
+    case quarantineRelease
+    case restoreRelease
 
     var requiredRole: OperatorRole {
         switch self {
         case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit: return .superadmin
+        case .quarantineRelease, .restoreRelease: return .security
         }
     }
+
+    var allowedRoles: [OperatorRole] {
+        requiredRole == .superadmin ? [.superadmin] : [requiredRole, .superadmin]
+    }
+
 }
 
 enum OperatorSensitiveAction: Codable, Equatable, Sendable {
     case invite(email: String, role: OperatorRole)
     case cancelInvitation(UUID)
     case exportAudit(reason: String)
+    case releaseQuarantine(releaseID: UUID, quarantined: Bool, reason: String)
     case changeRole(operatorID: UUID, role: OperatorRole, grant: Bool, reason: String)
 
     var key: OperatorActionKey {
@@ -26,6 +35,7 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
         case .invite: return .invite
         case .cancelInvitation: return .cancelInvitation
         case .exportAudit: return .exportAudit
+        case let .releaseQuarantine(_, quarantined, _): return quarantined ? .quarantineRelease : .restoreRelease
         case let .changeRole(_, _, grant, _): return grant ? .grantRole : .revokeRole
         }
     }
@@ -41,6 +51,13 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
         if fields["kind"] == "cancelInvitation", Set(fields.keys) == ["kind", "invitationID"],
            let rawID = fields["invitationID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID) {
             self = .cancelInvitation(id)
+            return
+        }
+        if let kind = fields["kind"], kind == "quarantineRelease" || kind == "restoreRelease",
+           Set(fields.keys) == ["kind", "releaseID", "reason"],
+           let rawID = fields["releaseID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
+           let reason = fields["reason"], Self.validReason(reason) {
+            self = .releaseQuarantine(releaseID: id, quarantined: kind == "quarantineRelease", reason: reason)
             return
         }
         if fields["kind"] == "exportAudit", Set(fields.keys) == ["kind", "reason"],
@@ -69,6 +86,7 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
         let fields: [String: String]
         switch self {
         case let .invite(email, role): fields = ["kind": "invite", "email": email, "role": role.rawValue]
+        case let .releaseQuarantine(id, _, reason): fields = ["kind": key.rawValue, "releaseID": id.uuidString, "reason": reason]
         case let .exportAudit(reason): fields = ["kind": "exportAudit", "reason": reason]
         case let .cancelInvitation(id): fields = ["kind": "cancelInvitation", "invitationID": id.uuidString]
         case let .changeRole(id, role, _, reason):

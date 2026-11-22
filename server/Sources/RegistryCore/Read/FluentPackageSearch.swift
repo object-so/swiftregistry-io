@@ -72,6 +72,7 @@ public struct FluentPackageSearch: Sendable {
             FROM visible p
             LEFT JOIN LATERAL (
                 SELECT metadata, version FROM releases WHERE package_id = p.id AND NOT is_yanked
+                    AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.release_id = releases.id)
                 ORDER BY split_part(split_part(version, '-', 1), '.', 1)::numeric DESC,
                     split_part(split_part(version, '-', 1), '.', 2)::numeric DESC,
                     split_part(split_part(version, '-', 1), '.', 3)::numeric DESC,
@@ -83,10 +84,14 @@ public struct FluentPackageSearch: Sendable {
                 LIMIT 1
             ) r ON true
             LEFT JOIN LATERAL (
-                SELECT version FROM releases WHERE package_id = p.id AND NOT is_yanked AND position('-' IN version) = 0
+                SELECT version FROM releases WHERE package_id = p.id AND NOT is_yanked
+                    AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.release_id = releases.id) AND position('-' IN version) = 0
                 ORDER BY split_part(version, '.', 1)::numeric DESC, split_part(version, '.', 2)::numeric DESC,
                     split_part(version, '.', 3)::numeric DESC LIMIT 1
             ) stable ON true
+            WHERE r.version IS NOT NULL OR NOT EXISTS (
+                SELECT 1 FROM releases qr JOIN release_quarantines q ON q.release_id = qr.id WHERE qr.package_id = p.id
+            )
         ), matched AS MATERIALIZED (
             SELECT p.*, \(rank) AS relevance FROM candidates p WHERE \(predicate)
         ), page AS (
@@ -125,7 +130,7 @@ private struct SearchPredicate: SQLExpression {
                     serializer.write("p.scope = "); SQLBind(purl.scope).serialize(to: &serializer)
                     serializer.write(" AND p.name = "); SQLBind(purl.name).serialize(to: &serializer)
                     if let version = purl.version {
-                        serializer.write(" AND EXISTS (SELECT 1 FROM releases pr WHERE pr.package_id = p.id AND NOT pr.is_yanked AND pr.version = ")
+                        serializer.write(" AND EXISTS (SELECT 1 FROM releases pr WHERE pr.package_id = p.id AND NOT pr.is_yanked AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.release_id = pr.id) AND pr.version = ")
                         SQLBind(version).serialize(to: &serializer); serializer.write(")")
                     }
                 } else { serializer.write("FALSE") }

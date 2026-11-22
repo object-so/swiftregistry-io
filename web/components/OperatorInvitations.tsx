@@ -49,7 +49,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
     setPending(false); onBusyChange(false); setNotice("canceled");
   }
 
-  async function execute(action: Exclude<OperatorAction, { kind: "exportAudit" }>) {
+  async function execute(action: Extract<OperatorAction, { kind: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" }>) {
     if (active.current) return;
     const controller = new AbortController(); active.current = controller;
     const context = { signal: controller.signal, expectedOperatorID: operatorID };

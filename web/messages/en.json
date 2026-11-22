@@ -1,5 +1,23 @@
 {
   "operatorAuth": {
+    "releaseQuarantine": {
+      "title": "Release quarantine",
+      "effect": "New registry requests are blocked immediately. Previously issued download links can remain valid for up to 60 seconds.",
+      "scope": "Scope",
+      "name": "Package",
+      "version": "Version",
+      "lookup": "Find release",
+      "working": "Working…",
+      "quarantined": "Quarantined",
+      "available": "Available to the registry",
+      "reason": "Reason for this action",
+      "restore": "Restore with passkey",
+      "quarantine": "Quarantine with passkey",
+      "notFound": "Release not found. Check the scope, package and version.",
+      "failed": "The action could not be confirmed.",
+      "unknown": "The result is unknown. Find the release again before trying another action.",
+      "saved": "Release status updated."
+    },
     "audit": {"title": "Audit log", "loading": "Loading audit events.", "empty": "No audit events yet.", "denied": "You cannot access the audit log.", "failed": "The audit log could not be loaded.", "retry": "Retry", "time": "Time", "action": "Action", "actor": "Actor ID", "subject": "Subject ID", "outcome": "Outcome", "exportReason": "Export reason", "download": "Verify with a passkey and download JSON", "exportStatus": {"pending": "Verifying and exporting.", "failed": "The export could not be started.", "unconfirmed": "The export result could not be confirmed. Reopen the audit log to check the export record."}, "exportScope": "Exports up to 1,000 recent audit events."},
     "overview": "Overview",
     "policy": "Operator policy",

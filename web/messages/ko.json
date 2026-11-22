@@ -1,5 +1,23 @@
 {
   "operatorAuth": {
+    "releaseQuarantine": {
+      "title": "릴리스 격리",
+      "effect": "격리하면 새 레지스트리 요청이 즉시 차단됩니다. 이미 발급된 다운로드 링크는 최대 60초 동안 유효할 수 있습니다.",
+      "scope": "스코프",
+      "name": "패키지",
+      "version": "버전",
+      "lookup": "릴리스 찾기",
+      "working": "처리 중…",
+      "quarantined": "격리됨",
+      "available": "레지스트리에서 조회 가능",
+      "reason": "작업 사유",
+      "restore": "패스키로 격리 해제",
+      "quarantine": "패스키로 격리",
+      "notFound": "릴리스를 찾을 수 없습니다. 스코프, 패키지, 버전을 확인하세요.",
+      "failed": "작업을 확인할 수 없습니다.",
+      "unknown": "처리 결과를 확인할 수 없습니다. 다음 작업 전에 릴리스를 다시 조회하세요.",
+      "saved": "릴리스 상태를 변경했습니다."
+    },
     "audit": {"title": "감사 로그", "loading": "감사 로그를 불러오는 중입니다.", "empty": "감사 기록이 없습니다.", "denied": "감사 로그에 접근할 수 없습니다.", "failed": "감사 로그를 불러오지 못했습니다.", "retry": "다시 시도", "time": "시각", "action": "작업", "actor": "수행자 ID", "subject": "대상 ID", "outcome": "결과", "exportReason": "내보내기 사유", "download": "패스키로 확인하고 JSON 다운로드", "exportStatus": {"pending": "패스키 확인 및 내보내기 중입니다.", "failed": "내보내기를 시작하지 못했습니다.", "unconfirmed": "내보내기 결과를 확인할 수 없습니다. 감사 로그를 새로 열어 내보내기 기록을 확인하세요."}, "exportScope": "최근 감사 기록을 최대 1,000건까지 내보냅니다."},
     "overview": "개요",
     "policy": "운영자 정책",

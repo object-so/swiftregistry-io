@@ -305,7 +305,7 @@ final class PublishSignatureRouteTests: XCTestCase {
                     XCTAssertEqual(res.headers.first(name: "X-Swift-Package-Signature-Format"), "cms-1.0.0")
                     XCTAssertEqual(res.headers.first(name: "X-Swift-Package-Signature"), signing.signatureBase64Encoded)
                     XCTAssertEqual(res.headers.first(name: .eTag), "\"\(input.checksum)\"")
-                    XCTAssertEqual(res.headers.first(name: .cacheControl), "public, max-age=60")
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "public, no-cache, must-revalidate")
                 }
             }
         }

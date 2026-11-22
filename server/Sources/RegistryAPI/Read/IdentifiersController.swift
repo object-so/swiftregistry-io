@@ -28,7 +28,7 @@ struct IdentifiersController: RouteCollection {
         let body = IdentifiersBody(identifiers: result.identifiers.map(\.value))
         let response = try RegistryResponseFactory.json(body)
         // url→식별자 매핑은 publish/이전으로 바뀔 수 있으므로 짧은 캐시(immutable 아님).
-        response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=60")
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
         return response
     }
 }

@@ -215,7 +215,7 @@ final class ReadAuthorizationRouteTests: XCTestCase {
             }
             // 익명 public 응답은 컨트롤러의 공유 캐시 헤더를 유지(자격증명 없음).
             try await app.test(.GET, "demo/public-pkg", headers: acceptHeaders) { res async in
-                XCTAssertEqual(res.headers.first(name: .cacheControl), "public, max-age=60")
+                XCTAssertEqual(res.headers.first(name: .cacheControl), "public, no-cache, must-revalidate")
             }
         }
     }

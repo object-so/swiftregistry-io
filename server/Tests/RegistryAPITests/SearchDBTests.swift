@@ -141,6 +141,48 @@ final class SearchDBTests: XCTestCase {
             }
         }
     }
+    func testQuarantinedReleasesDoNotAppearInSearch() async throws {
+        try await withDB { app, org, _ in
+            let id = try await self.seed(app, org: org, scope: "mona", name: "tool", versions: ["1.0.0", "2.0.0"])
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("""
+                INSERT INTO release_quarantines (release_id, created_at)
+                SELECT id, now() FROM releases WHERE package_id = \(bind: id) AND version = '2.0.0'
+            """).run()
+            let query = FluentPackageQuery(database: app.db)
+            let listing = try await query.listReleases(scope: "mona", name: "tool", authorization: .anonymous)
+            XCTAssertEqual(listing.releases.map { $0.version.precedenceDescription }, ["1.0.0"])
+            let reads: [() async throws -> Void] = [
+                { _ = try await query.release(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous) },
+                { _ = try await query.manifests(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous) },
+                { _ = try await query.sourceArchive(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous) },
+            ]
+            for read in reads {
+                do {
+                    try await read()
+                    XCTFail("Quarantined release was readable")
+                } catch RegistryReadError.versionNotFound {}
+            }
+            let fallback = try await self.search(app, "pkg:swift/mona/tool")
+            XCTAssertEqual(fallback.results.first?.latestVersion, "1.0.0")
+            let version = try await self.search(app, "pkg:swift/mona/tool@2.0.0")
+            XCTAssertEqual(version.total, 0)
+            try await sql.raw("""
+                INSERT INTO release_quarantines (release_id, created_at)
+                SELECT id, now() FROM releases WHERE package_id = \(bind: id) AND version = '1.0.0'
+            """).run()
+            let hidden = try await self.search(app, "pkg:swift/mona/tool")
+            XCTAssertEqual(hidden.total, 0)
+            try await sql.raw("""
+                DELETE FROM release_quarantines WHERE release_id IN (
+                    SELECT id FROM releases WHERE package_id = \(bind: id) AND version = '2.0.0'
+                )
+            """).run()
+            let restored = try await self.search(app, "pkg:swift/mona/tool")
+            XCTAssertEqual(restored.results.first?.latestVersion, "2.0.0")
+        }
+    }
+
     func testDeterministicPaginationHasNoGapsOrOverlaps() async throws {
         try await withDB { app, org, _ in
             for scope in ["vapor", "apple"] {

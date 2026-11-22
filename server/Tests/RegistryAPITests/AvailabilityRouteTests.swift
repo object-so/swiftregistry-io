@@ -65,21 +65,20 @@ final class AvailabilityRouteTests: XCTestCase {
         try await assertAvailable(headers: ["Authorization": "Bearer availability-reader"])
     }
 
-    func testAvailabilityCachePolicyMatchesPackageRead() async throws {
+    func testAvailabilityAndPackageReadsPartitionCredentialedCaches() async throws {
         try await withReadApp { app in
             for credentialed in [false, true] {
                 var headers: HTTPHeaders = [:]
                 if credentialed { headers.add(name: .authorization, value: "Bearer availability-reader") }
-                var packageCache: String?
                 var packageVary: Set<String> = []
                 try await app.test(.GET, "demo/example", headers: headers) { res async in
                     XCTAssertEqual(res.status, .ok)
-                    packageCache = res.headers.first(name: .cacheControl)
+                    XCTAssertEqual(res.headers.first(name: .cacheControl),
+                                   credentialed ? "private, no-store" : "public, no-cache, must-revalidate")
                     packageVary = self.varyTokens(res.headers)
                 }
                 try await app.test(.GET, "availability", headers: headers) { res async in
                     XCTAssertEqual(res.status, .ok)
-                    XCTAssertEqual(res.headers.first(name: .cacheControl), packageCache)
                     XCTAssertEqual(res.headers.first(name: .cacheControl),
                                    credentialed ? "private, no-store" : "public, max-age=60")
                     XCTAssertEqual(self.varyTokens(res.headers), packageVary)

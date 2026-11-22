@@ -19,6 +19,7 @@ struct OperatorAuthController: RouteCollection {
         let authenticated = auth.grouped(OperatorSessionGuard(origin: origin))
         authenticated.get("me", use: me)
         authenticated.get("audit", use: listOperatorAudit)
+        authenticated.post("release", use: lookupOperatorRelease)
         authenticated.post("logout", use: logout)
         authenticated.post("action", "options", use: actionOptions)
         authenticated.post("action", use: completeAction)
@@ -37,7 +38,7 @@ struct OperatorAuthController: RouteCollection {
 
         init(account: OperatorActor, roleTargets: [RoleTarget]? = nil) {
             self.account = account
-            allowedActions = OperatorActionKey.allCases.filter { account.roles.contains($0.requiredRole) }
+            allowedActions = OperatorActionKey.allCases.filter { $0.allowedRoles.contains(where: account.roles.contains) }
             self.roleTargets = roleTargets
         }
     }

@@ -103,7 +103,7 @@ final class RegistryAPITests: XCTestCase {
                 // 목록은 MUTABLE — immutable 금지.
                 let cacheControl = res.headers.first(name: .cacheControl) ?? ""
                 XCTAssertFalse(cacheControl.contains("immutable"))
-                XCTAssertTrue(cacheControl.contains("max-age=60"))
+                XCTAssertEqual(cacheControl, "public, no-cache, must-revalidate")
             }
         }
     }
@@ -243,10 +243,10 @@ final class RegistryAPITests: XCTestCase {
                 // 메타데이터 응답에는 표현 다이제스트가 아닌 archive Digest를 달지 않는다(§4.4 zip 응답에).
                 XCTAssertNil(res.headers.first(name: "Digest"))
 
-                // 릴리스는 yank 가능 → 짧은 TTL(immutable 금지).
+                // 릴리스 상태가 달라질 수 있으므로 캐시 재사용 전에 재검증한다.
                 let cacheControl = res.headers.first(name: .cacheControl) ?? ""
                 XCTAssertFalse(cacheControl.contains("immutable"))
-                XCTAssertTrue(cacheControl.contains("max-age=60"))
+                XCTAssertEqual(cacheControl, "public, no-cache, must-revalidate")
             }
         }
     }

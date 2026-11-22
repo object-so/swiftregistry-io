@@ -13,6 +13,9 @@ struct ReadCachePolicy: Sendable {
     /// 변경 가능한 공개 읽기 응답의 공통 캐시 정책.
     static let publicMutable = "public, max-age=60"
 
+    /// A cached package response must be checked again before reuse after a visibility change.
+    static let publicPackage = "public, no-cache, must-revalidate"
+
     /// 요청이 read 자격증명(`Authorization`)을 제시했는가. true면 응답을 공유 캐시 금지로 만든다.
     let credentialed: Bool
 

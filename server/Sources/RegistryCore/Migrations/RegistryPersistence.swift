@@ -70,6 +70,7 @@ public enum RegistryPersistence {
             CreateOperatorAccounts(),
             CreateOperatorBootstrap(),
             AddOperatorAuditReason(),
+            CreateReleaseQuarantine(),
         ]
     }
 }

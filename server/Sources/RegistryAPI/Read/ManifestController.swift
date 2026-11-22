@@ -78,10 +78,8 @@ struct ManifestController: RouteCollection {
             response.headers.replaceOrAdd(name: .link, value: members.joined(separator: ", "))
         }
 
-        // 본문은 (release, filename)로 content-addressed지만 릴리스는 언제든 yank되어 410이 될 수 있고
-        // (alternate Link도 변함) 응답 전체는 mutable이다 → immutable 금지, 짧은 TTL로 stale 200이 yank를
-        // 우회하는 창을 제한한다(메타데이터 라우트와 동일 규약).
-        response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=60")
+        // 매니페스트 본문은 불변이며 릴리스 접근 가능 여부는 재검증해야 한다.
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
         return response
     }
 

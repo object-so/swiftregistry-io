@@ -33,10 +33,11 @@ final class OperatorActionContextTests: XCTestCase {
         let nonAdministrative = OperatorRole.allCases.filter { $0 != .superadmin }
         for roles: [OperatorRole] in [[]] + nonAdministrative.map({ [$0] }) + [nonAdministrative] {
             let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: roles)
-            XCTAssertTrue(OperatorAuthController.LoginResult(account: actor).allowedActions.isEmpty)
+            let expected: [OperatorActionKey] = roles.contains(.security) ? [.quarantineRelease, .restoreRelease] : []
+            XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, expected)
         }
         let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: [.auditor, .superadmin])
-        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit])
+        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease])
     }
 
     func testAuditExportProofBindsReasonAndRejectsInvalidWirePayload() throws {

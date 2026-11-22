@@ -144,6 +144,42 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/OperatorAuditItem" }
         default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/release:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: lookupOperatorRelease
+      summary: Resolve an exact release and its quarantine status for security operators
+      security: [{ operatorCookieAuth: [], operatorCSRF: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/OperatorOrigin" }
+        - { $ref: "#/components/parameters/OperatorSubject" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, name, version]
+              properties:
+                scope: { type: string }
+                name: { type: string }
+                version: { type: string }
+      responses:
+        "200":
+          description: Current quarantine status and the exact release identity to confirm before reauthentication.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [releaseID, scope, name, version, quarantined]
+                properties:
+                  releaseID: { type: string, format: uuid }
+                  scope: { type: string }
+                  name: { type: string }
+                  version: { type: string }
+                  quarantined: { type: boolean }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/operator/auth/logout:
     servers: [{ url: https://admin.swiftregistry.io }]
     post:
@@ -251,7 +287,7 @@ paths:
                 credential: { $ref: "#/components/schemas/WebAuthnCredentialJSON" }
       responses:
         "200":
-          description: Identifier for the invitation or operator affected by the action; duplicate proof is rejected.
+          description: Action result for the affected resource. Duplicate proof is rejected.
           content:
             application/json:
               schema:
@@ -264,6 +300,11 @@ paths:
                     required: [operatorID]
                     properties:
                       operatorID: { type: string, format: uuid }
+                  - type: object
+                    required: [releaseID, quarantined]
+                    properties:
+                      releaseID: { type: string, format: uuid }
+                      quarantined: { type: boolean }
                   - type: object
                     required: [operationID, auditExport]
                     properties:
@@ -5632,7 +5673,7 @@ components:
           items: { $ref: "#/components/schemas/OperatorRole" }
     OperatorActionKey:
       type: string
-      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit]
+      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit, quarantineRelease, restoreRelease]
     OperatorRoleTarget:
       type: object
       required: [id, email]
@@ -5758,6 +5799,20 @@ components:
           required: [kind, reason]
           properties:
             kind: { type: string, const: exportAudit }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+        - type: object
+          additionalProperties: false
+          required: [kind, releaseID, reason]
+          properties:
+            kind: { type: string, const: quarantineRelease }
+            releaseID: { type: string, format: uuid }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+        - type: object
+          additionalProperties: false
+          required: [kind, releaseID, reason]
+          properties:
+            kind: { type: string, const: restoreRelease }
+            releaseID: { type: string, format: uuid }
             reason: { type: string, minLength: 1, maxLength: 500 }
       discriminator:
         propertyName: kind

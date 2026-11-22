@@ -68,8 +68,8 @@ struct PackageController: RouteCollection {
             response.headers.replaceOrAdd(name: .link, value: value)
         }
 
-        // 목록은 publish/yank로 바뀌므로 MUTABLE — immutable 금지, 짧은 revalidation만.
-        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicMutable)
+        // 목록은 발행·게시 중단·격리 상태를 재검증해야 한다.
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
         return response
     }
 
@@ -161,9 +161,8 @@ struct PackageController: RouteCollection {
             response.headers.replaceOrAdd(name: .link, value: value)
         }
 
-        // 릴리스는 언제든 yank되어 410이 될 수 있고(이웃 Link도 변함), 본문 immutable과 무관하게
-        // 응답 전체는 mutable이다 → 짧은 TTL로 stale 200/checksum이 yank를 우회하는 창을 제한한다.
-        response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=60")
+        // 릴리스와 인접 버전 링크는 게시 중단·격리 상태를 재검증해야 한다.
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
         return response
     }
 
@@ -291,10 +290,9 @@ struct PackageController: RouteCollection {
         response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.zip.responseMediaType)   // application/zip
         response.headers.replaceOrAdd(name: .contentDisposition, value: "attachment; filename=\"\(filename)\"")
         response.headers.replaceOrAdd(name: .acceptRanges, value: "bytes")
-        // 강한 검증자(불변 아카이브 SHA-256 hex). 릴리스는 yank로 410이 될 수 있어 immutable 대신 짧은 TTL로
-        // stale 200이 yank를 우회하는 창을 제한한다(메타데이터/매니페스트와 동일; ETag로 향후 조건부 재검증).
+        // 아카이브의 SHA-256은 불변이며 접근 가능 여부는 재검증해야 한다.
         response.headers.replaceOrAdd(name: .eTag, value: "\"\(descriptor.checksum)\"")
-        response.headers.replaceOrAdd(name: .cacheControl, value: "public, max-age=60")
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
         if let signing = descriptor.signing {
             // 부분 응답에서도 서명은 전체 아카이브에 대한 분리 서명이다.
             response.headers.replaceOrAdd(name: "X-Swift-Package-Signature-Format", value: signing.signatureFormat)

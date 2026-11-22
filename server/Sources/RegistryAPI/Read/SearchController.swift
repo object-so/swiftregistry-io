@@ -41,7 +41,7 @@ struct SearchController: RouteCollection {
         }
         let body: SearchBody = SearchBody(results: results, total: page.total, offset: offset, limit: limit)
         let response: Response = try RegistryResponseFactory.json(body)
-        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicMutable)
+        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
         return response
     }
 }

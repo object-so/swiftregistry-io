@@ -20,9 +20,7 @@ public struct FluentPackageQuery: PackageQuery {
         let package = try await findPackage(scope: scope, name: name, authorization: authorization)
 
         // version은 문자열 저장이라 DB ORDER BY는 lexical(precedence와 불일치) — SemanticVersion으로 정렬.
-        let rows = try await Release.query(on: database)
-            .filter(\.$package.$id == package.requireID())
-            .all()
+        let rows = try await visibleReleases(packageID: package.requireID())
 
         let items = try rows
             .map { row in ReleaseListItem(version: try SemanticVersion(row.version), isYanked: row.isYanked, createdAt: row.createdAt) }
@@ -47,7 +45,7 @@ public struct FluentPackageQuery: PackageQuery {
         let packageID = try package.requireID()
 
         // 전체 릴리스를 한 번에 가져와 형제 정렬·latest를 도출하고, 요청 버전을 그 안에서 찾는다.
-        let rows = try await Release.query(on: database).filter(\.$package.$id == packageID).all()
+        let rows = try await visibleReleases(packageID: packageID)
         let items = try rows
             .map { row in ReleaseListItem(version: try SemanticVersion(row.version), isYanked: row.isYanked, createdAt: row.createdAt) }
             .sorted { ReleaseOrdering.precedenceDescending($0.version, $1.version, $0.createdAt, $1.createdAt) }
@@ -58,10 +56,7 @@ public struct FluentPackageQuery: PackageQuery {
         let latest = ReleaseOrdering.selectLatest(items)
 
         // source_archive Artifact → resources[] + Digest. Phase 2: 없을 수 있음(빈 배열, nil digest).
-        let releaseRow = try await Release.query(on: database)
-            .filter(\.$package.$id == packageID)
-            .filter(\.$version == version.precedenceDescription)
-            .first()
+        let releaseRow = rows.first { $0.version == version.precedenceDescription }
         var resources: [ReleaseResource] = []
         var digest: ArtifactDigest?
         if let releaseRow, let archive = try await Artifact.query(on: database)
@@ -189,11 +184,26 @@ public struct FluentPackageQuery: PackageQuery {
         return PackageOwner(organizationID: scopeRow.$organization.id, organizationSlug: scopeRow.organization.slug)
     }
 
+    private func visibleReleases(packageID: Package.IDValue) async throws -> [Release] {
+        let rows = try await Release.query(on: database).filter(\.$package.$id == packageID).all()
+        let ids = try rows.map { try $0.requireID() }
+        guard !ids.isEmpty else { return rows }
+        let quarantined = try await ReleaseQuarantine.query(on: database).filter(\.$id ~~ ids).all()
+        let hidden = Set(quarantined.compactMap(\.id))
+        return rows.filter { row in
+            guard let id = row.id else { return false }
+            return !hidden.contains(id)
+        }
+    }
+
     private func findRelease(packageID: Package.IDValue, version: SemanticVersion) async throws -> Release {
         guard let release = try await Release.query(on: database)
             .filter(\.$package.$id == packageID)
             .filter(\.$version == version.precedenceDescription)
             .first() else {
+            throw RegistryReadError.versionNotFound
+        }
+        guard try await ReleaseQuarantine.find(release.requireID(), on: database) == nil else {
             throw RegistryReadError.versionNotFound
         }
         return release

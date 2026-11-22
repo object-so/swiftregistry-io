@@ -17,6 +17,44 @@ extension OperatorAuthController {
         let operatorID: UUID?
         var auditExport: [OperatorAuditItem]? = nil
         var operationID: UUID? = nil
+        var releaseID: UUID? = nil
+        var quarantined: Bool? = nil
+    }
+
+    private struct ReleaseLookup: Content {
+        let scope: String
+        let name: String
+        let version: String
+    }
+
+    struct OperatorRelease: Content {
+        let releaseID: UUID
+        let scope: String
+        let name: String
+        let version: String
+        let quarantined: Bool
+    }
+
+    func lookupOperatorRelease(_ req: Request) async throws -> OperatorRelease {
+        try AuthController.requireJSON(req)
+        guard let actor = req.operatorActor else { throw Abort(.unauthorized) }
+        try requireAction(.quarantineRelease, actor: actor)
+        let input = try req.content.decode(ReleaseLookup.self)
+        guard let scope = try? Scope(input.scope).value,
+              let name = try? PackageName(input.name).value,
+              let version = try? SemanticVersion(input.version).precedenceDescription else { throw Abort(.badRequest) }
+        guard let sql = req.db as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
+        let row = try await sql.raw("""
+            SELECT r.id AS "releaseID", s.name AS scope, p.name AS name, r.version,
+                   q.release_id IS NOT NULL AS quarantined
+            FROM releases r
+            JOIN packages p ON p.id = r.package_id
+            JOIN scopes s ON s.id = p.scope_id
+            LEFT JOIN release_quarantines q ON q.release_id = r.id
+            WHERE s.name = \(bind: scope) AND p.name = \(bind: name) AND r.version = \(bind: version)
+            """).first(decoding: OperatorRelease.self)
+        guard let row else { throw Abort(.notFound) }
+        return row
     }
 
     func actionOptions(_ req: Request) async throws -> Response {
@@ -41,7 +79,7 @@ extension OperatorAuthController {
     }
 
     private func requireAction(_ key: OperatorActionKey, actor: OperatorActor) throws {
-        guard actor.roles.contains(key.requiredRole) else { throw Abort(.forbidden) }
+        guard key.allowedRoles.contains(where: actor.roles.contains) else { throw Abort(.forbidden) }
     }
 
     func completeAction(_ req: Request) async throws -> ActionResult {
@@ -84,7 +122,7 @@ extension OperatorAuthController {
                       current.$account.id == actor.id, current.revokedAt == nil, current.authenticatedAt <= Date(),
                       current.expiresAt > Date(), current.idleExpiresAt > Date(),
                       try await OperatorGrant.query(on: tx).filter(\.$account.$id == actor.id)
-                        .filter(\.$role == body.action.key.requiredRole).filter(\.$revokedAt == nil).count() > 0,
+                        .filter(\.$role ~~ body.action.key.allowedRoles).filter(\.$revokedAt == nil).count() > 0,
                       let key = try await OperatorPasskey.query(on: tx).filter(\.$account.$id == actor.id)
                         .filter(\.$credentialID == credentialID).filter(\.$relyingPartyID == origin.relyingPartyID).first(),
                       let count = UInt32(exactly: key.signCount) else { throw Abort(.unauthorized) }
@@ -97,6 +135,18 @@ extension OperatorAuthController {
                 let result: UUID
                 var auditExport: [OperatorAuditItem]? = nil
                 switch body.action {
+                case let .releaseQuarantine(id, quarantined, _):
+                    guard try await sql.raw("SELECT id FROM releases WHERE id = \(bind: id) FOR UPDATE").first() != nil
+                    else { throw Abort(.notFound) }
+                    let existing = try await ReleaseQuarantine.find(id, on: tx)
+                    if quarantined, existing == nil {
+                        let row = ReleaseQuarantine()
+                        row.id = id; row.createdAt = Date()
+                        try await row.create(on: tx)
+                    } else if !quarantined, let existing {
+                        try await existing.delete(on: tx)
+                    }
+                    result = id
                 case .exportAudit:
                     result = newID
                     auditExport = try await Self.auditItems(on: tx, limit: 1000)
@@ -116,6 +166,9 @@ extension OperatorAuthController {
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
                 switch body.action {
+                case let .releaseQuarantine(_, quarantined, reason):
+                    event.action = quarantined ? "operator.release.quarantined" : "operator.release.restored"
+                    event.reason = reason
                 case let .exportAudit(reason):
                     event.action = "operator.audit.export"
                     event.reason = reason
@@ -136,6 +189,9 @@ extension OperatorAuthController {
         }
         if let items = completed.auditExport {
             return ActionResult(invitationID: nil, operatorID: nil, auditExport: items, operationID: completed.id)
+        }
+        if case let .releaseQuarantine(id, quarantined, _) = body.action {
+            return ActionResult(invitationID: nil, operatorID: nil, releaseID: id, quarantined: quarantined)
         }
         let invitationID = completed.id
         if case let .invite(email, _) = body.action {
