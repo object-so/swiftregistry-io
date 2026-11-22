@@ -1,8 +1,9 @@
 import { ApiError } from "./client";
-import type { components, paths } from "./management";
+import type { components, operations, paths } from "./management";
 
 export type OperatorMe = components["schemas"]["OperatorMe"];
 export type OperatorAction = components["schemas"]["OperatorAction"];
+export type OperatorAuditSearch = Pick<NonNullable<operations["listOperatorAudit"]["parameters"]["query"]>, "action" | "subjectID">;
 export type OperatorPath = Extract<keyof paths, `/api/operator/auth/${string}`>;
 
 const methods: Record<OperatorPath, "GET" | "POST"> = {
@@ -21,12 +22,13 @@ const methods: Record<OperatorPath, "GET" | "POST"> = {
 
 /** Browser-only: never borrow the customer API base, CSRF audience or displayed identity. */
 export async function operatorRequest<T = void>(locale: string, path: OperatorPath, method: "GET" | "POST" = "GET", body?: unknown,
-  options?: { signal?: AbortSignal; expectedOperatorID?: string }): Promise<T> {
-  const { signal, expectedOperatorID } = options ?? {};
+  options?: { signal?: AbortSignal; expectedOperatorID?: string; auditSearch?: OperatorAuditSearch }): Promise<T> {
+  const { signal, expectedOperatorID, auditSearch } = options ?? {};
   signal?.throwIfAborted();
   if (!Object.hasOwn(methods, path) || methods[path] !== method || (method === "GET" && body !== undefined)) {
     throw new Error("Invalid operator request");
   }
+  if (auditSearch && path !== "/api/operator/auth/audit") throw new Error("Invalid operator audit search");
   const authenticated = path === "/api/operator/auth/audit" || path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
     || path === "/api/operator/auth/action" || path === "/api/operator/auth/action/options" || path === "/api/operator/auth/release";
   const headers: Record<string, string> = { "Accept-Language": locale };
@@ -48,7 +50,10 @@ export async function operatorRequest<T = void>(locale: string, path: OperatorPa
     headers["Content-Type"] = "application/json";
   }
   signal?.throwIfAborted();
-  const response = await fetch(path, { ...transport, method, headers, ...(payload === undefined ? {} : { body: payload }) });
+  const query = new URLSearchParams();
+  if (auditSearch?.action) query.set("action", auditSearch.action);
+  if (auditSearch?.subjectID) query.set("subjectID", auditSearch.subjectID);
+  const response = await fetch(query.size ? `${path}?${query}` : path, { ...transport, method, headers, ...(payload === undefined ? {} : { body: payload }) });
   if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => undefined));
   if (response.status === 204) return undefined as T;
   const text = await response.text();

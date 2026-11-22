@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, it, expect, vi } from "vitest";
 import ko from "@/messages/ko.json";
 import { ApiError } from "@/lib/api/client";
@@ -26,6 +26,19 @@ it("shows a permitted audit reader the log without an export form", async () => 
   expect(screen.queryByRole("button", { name: labels.download })).not.toBeInTheDocument();
   expect(operatorRequest).toHaveBeenCalledWith("ko", "/api/operator/auth/audit", "GET", undefined,
     expect.objectContaining({ expectedOperatorID: "audit-reader" }));
+});
+
+it("applies the exact audit filters and shows an empty search result", async () => {
+  vi.mocked(operatorRequest).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+  const subjectID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  render(<OperatorAudit locale="ko" operatorID="audit-reader" labels={labels} canExport={false} />);
+  await screen.findByText(labels.empty);
+  fireEvent.change(screen.getByLabelText(labels.searchAction), { target: { value: "operator.release.quarantined" } });
+  fireEvent.change(screen.getByLabelText(labels.searchSubject), { target: { value: subjectID } });
+  fireEvent.click(screen.getByRole("button", { name: labels.search }));
+  await screen.findByText(labels.searchEmpty);
+  expect(operatorRequest).toHaveBeenLastCalledWith("ko", "/api/operator/auth/audit", "GET", undefined,
+    expect.objectContaining({ auditSearch: { action: "operator.release.quarantined", subjectID }, expectedOperatorID: "audit-reader" }));
 });
 
 it("clears the table and export form when the server denies the audit request", async () => {
@@ -72,7 +85,7 @@ it("downloads a JSON result only after user-verified export succeeds", async () 
     fireEvent.change(screen.getByRole("textbox", { name: labels.exportReason }), { target: { value: "Incident review" } });
     expect(createURL).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: labels.download }));
-    await screen.findByDisplayValue("");
+    await waitFor(() => expect(screen.getByLabelText(labels.exportReason)).toHaveValue(""));
     expect(filename).toBe(`operator-audit-${operationID}.json`);
     expect(createURL).toHaveBeenCalledTimes(1);
     expect(operatorRequest).toHaveBeenCalledWith("ko", "/api/operator/auth/action", "POST",

@@ -5182,6 +5182,10 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Exact audit action. Combine with subjectID to narrow results. */
+                action?: string;
+                /** @description Exact stable target identifier. */
+                subjectID?: string;
             };
             header?: {
                 /** @description When supplied, exactly one UUID matching the authenticated operator is required. */

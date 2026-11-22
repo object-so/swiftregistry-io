@@ -572,7 +572,9 @@ final class OperatorPersistenceDBTests: XCTestCase {
             app.tokenHasher = tokens
             RegistryRouting.installProblemRenderer(app)
             try app.register(collection: OperatorAuthController(origin: origin))
+            let targetID = UUID()
             let event = OperatorAuditEvent()
+            event.subjectID = targetID
             event.action = "operator.fixture.audit"; event.outcome = "success"; event.createdAt = Date()
             event.reason = "fixture-private-reason"
             try await event.create(on: app.db)
@@ -599,8 +601,25 @@ final class OperatorPersistenceDBTests: XCTestCase {
                     }
                 })
             }
+            let matchingID = try event.requireID()
+            try await app.test(.GET, "api/operator/auth/audit?action=operator.fixture.audit&subjectID=\(targetID)",
+                headers: auditorHeaders, afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    let items = try response.content.decode([OperatorAuthController.OperatorAuditItem].self)
+                    XCTAssertEqual(items.map(\.id), [matchingID])
+                    XCTAssertFalse(response.body.string.contains("fixture-private-reason"))
+                })
+            try await app.test(.GET, "api/operator/auth/audit?action=operator.audit.read&subjectID=\(targetID)",
+                headers: auditorHeaders, afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    XCTAssertTrue(try response.content.decode([OperatorAuthController.OperatorAuditItem].self).isEmpty)
+                })
+            try await app.test(.GET, "api/operator/auth/audit?subjectID=invalid",
+                headers: auditorHeaders, afterResponse: { response async in
+                    XCTAssertEqual(response.status, .badRequest)
+                })
             let reads = try await OperatorAuditEvent.query(on: app.db).filter(\.$action == "operator.audit.read").count()
-            XCTAssertEqual(reads, 2)
+            XCTAssertEqual(reads, 4)
             guard let sql = app.db as? any SQLDatabase else { return XCTFail("PostgreSQL SQL required") }
             try await sql.raw("ALTER TABLE operator_audit_events ADD CONSTRAINT fixture_no_audit_read CHECK (action <> 'operator.audit.read') NOT VALID").run()
             try await app.test(.GET, "api/operator/auth/audit", headers: auditorHeaders, afterResponse: { response async in

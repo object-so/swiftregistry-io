@@ -18,7 +18,7 @@
       "unknown": "処理結果を確認できません。次の操作の前にリリースを再検索してください。",
       "saved": "リリースの状態を更新しました。"
     },
-    "audit": {"title": "監査ログ", "loading": "監査ログを読み込んでいます。", "empty": "監査記録はありません。", "denied": "監査ログにアクセスできません。", "failed": "監査ログを読み込めませんでした。", "retry": "再試行", "time": "時刻", "action": "操作", "actor": "実行者 ID", "subject": "対象 ID", "outcome": "結果", "exportReason": "エクスポートの理由", "download": "パスキーで確認して JSON をダウンロード", "exportStatus": {"pending": "確認とエクスポートを実行しています。", "failed": "エクスポートを開始できませんでした。", "unconfirmed": "エクスポート結果を確認できませんでした。監査ログを開き直してエクスポートの記録を確認してください。"}, "exportScope": "直近の監査記録を最大1,000件エクスポートします。"},
+    "audit": {"searchAction": "操作名", "searchSubject": "対象UUID", "search": "監査イベントを検索", "searchEmpty": "検索条件に一致する監査イベントはありません。", "title": "監査ログ", "loading": "監査ログを読み込んでいます。", "empty": "監査記録はありません。", "denied": "監査ログにアクセスできません。", "failed": "監査ログを読み込めませんでした。", "retry": "再試行", "time": "時刻", "action": "操作", "actor": "実行者 ID", "subject": "対象 ID", "outcome": "結果", "exportReason": "エクスポートの理由", "download": "パスキーで確認して JSON をダウンロード", "exportStatus": {"pending": "確認とエクスポートを実行しています。", "failed": "エクスポートを開始できませんでした。", "unconfirmed": "エクスポート結果を確認できませんでした。監査ログを開き直してエクスポートの記録を確認してください。"}, "exportScope": "直近の監査記録を最大1,000件エクスポートします。"},
     "overview": "概要",
     "policy": "運営者ポリシー",
     "roleManagement": {

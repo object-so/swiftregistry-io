@@ -13,6 +13,11 @@ extension OperatorAuthController {
         let createdAt: Date
     }
 
+    private struct AuditSearch: Decodable {
+        let action: String?
+        let subjectID: UUID?
+    }
+
     func listOperatorAudit(_ req: Request) async throws -> Response {
         let name = OperatorCookie.sessionName(production: req.application.environment == .production)
         guard let tokens = req.application.tokenHasher,
@@ -29,7 +34,14 @@ extension OperatorAuthController {
             guard actor.roles.contains(.superadmin) || actor.roles.contains(.auditor) else {
                 throw RegistryAbort(.forbidden(instance: req.url.path))
             }
-            let items = try await Self.auditItems(on: tx, limit: limit)
+            let search = try req.query.decode(AuditSearch.self)
+            if let action = search.action {
+                let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+                guard (1...96).contains(action.utf8.count), action.unicodeScalars.allSatisfy(allowed.contains) else {
+                    throw Abort(.badRequest)
+                }
+            }
+            let items = try await Self.auditItems(on: tx, limit: limit, action: search.action, subjectID: search.subjectID)
             try await Self.audit(actorID: actor.id, action: "operator.audit.read", outcome: "success", on: tx)
             let response = Response(status: .ok)
             try response.content.encode(items)
@@ -38,8 +50,11 @@ extension OperatorAuthController {
         }
     }
 
-    static func auditItems(on tx: any Database, limit: Int) async throws -> [OperatorAuditItem] {
-        let rows = try await OperatorAuditEvent.query(on: tx)
+    static func auditItems(on tx: any Database, limit: Int, action: String? = nil, subjectID: UUID? = nil) async throws -> [OperatorAuditItem] {
+        let query = OperatorAuditEvent.query(on: tx)
+        if let action { query.filter(\.$action == action) }
+        if let subjectID { query.filter(\.$subjectID == subjectID) }
+        let rows = try await query
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
             .limit(limit)
