@@ -9,7 +9,7 @@
       "lookup": "릴리스 찾기",
       "working": "처리 중…",
       "quarantined": "격리됨",
-      "available": "레지스트리에서 조회 가능",
+      "available": "격리되지 않음",
       "reason": "작업 사유",
       "restore": "패스키로 격리 해제",
       "quarantine": "패스키로 격리",

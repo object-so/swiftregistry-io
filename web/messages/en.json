@@ -9,7 +9,7 @@
       "lookup": "Find release",
       "working": "Working…",
       "quarantined": "Quarantined",
-      "available": "Available to the registry",
+      "available": "Not quarantined",
       "reason": "Reason for this action",
       "restore": "Restore with passkey",
       "quarantine": "Quarantine with passkey",

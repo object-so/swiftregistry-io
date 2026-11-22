@@ -9,7 +9,7 @@
       "lookup": "リリースを検索",
       "working": "処理中…",
       "quarantined": "隔離中",
-      "available": "レジストリから取得可能",
+      "available": "隔離されていません",
       "reason": "操作の理由",
       "restore": "パスキーで隔離を解除",
       "quarantine": "パスキーで隔離",
