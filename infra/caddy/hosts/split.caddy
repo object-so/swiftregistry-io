@@ -82,7 +82,7 @@
 	}
 	@operator_ready expression {env.ADMIN_ORIGIN} == 'https://{$ADMIN_HOST}'
 	@operator_unsafe_path expression `{http.request.orig_uri.path}.matches(r'(^|/)\.{1,2}(/|$)|[%\\]')`
-	@operator_api path /api/operator/auth/csrf /api/operator/auth/passkey/options /api/operator/auth/passkey /api/operator/auth/invitation/verify /api/operator/auth/invitation/complete /api/operator/auth/me /api/operator/auth/audit /api/operator/auth/release /api/operator/auth/logout /api/operator/auth/action/options /api/operator/auth/action
+	@operator_api path /api/operator/auth/csrf /api/operator/auth/passkey/options /api/operator/auth/passkey /api/operator/auth/invitation/verify /api/operator/auth/invitation/complete /api/operator/auth/me /api/operator/auth/audit /api/operator/auth/release /api/operator/auth/payment /api/operator/auth/payment/reconcile /api/operator/auth/logout /api/operator/auth/action/options /api/operator/auth/action
 	@operator_page {
 		method GET HEAD
 		path_regexp operatorPage ^/(ko|en|ja)/(operator|operator-login|operator-invitation|operator-recovery)/?$
