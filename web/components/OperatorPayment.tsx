@@ -1,0 +1,124 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { components, operations } from "@/lib/api/management";
+import { operatorRequest, type OperatorAction } from "@/lib/api/operator";
+import { requestPasskeyAssertion } from "@/lib/auth/passkeys";
+import type { Dictionary } from "@/lib/i18n";
+import { Button } from "./Button";
+
+type Payment = operations["lookupOperatorPayment"]["responses"][200]["content"]["application/json"];
+type Receipt = components["schemas"]["OperatorPaymentCancellationReceipt"];
+
+export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChange }: {
+  locale: string;
+  operatorID: string;
+  copy: Dictionary["operatorAuth"]["payment"];
+  disabled: boolean;
+  onBusyChange: (busy: boolean) => void;
+}) {
+  const [payment, setPayment] = useState<Payment | null>(null);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [notice, setNotice] = useState<"failed" | "unknown" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    if (!active.current) return;
+    active.current.abort();
+    active.current = null;
+    onBusyChange(false);
+  }, [onBusyChange]);
+
+  async function run(operation: (context: { signal: AbortSignal; expectedOperatorID: string }) => Promise<void>, unsafe = false) {
+    if (active.current || disabled) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setNotice(null);
+    onBusyChange(true);
+    try { await operation({ signal: controller.signal, expectedOperatorID: operatorID }); }
+    catch {
+      if (!controller.signal.aborted) setNotice(unsafe ? "unknown" : "failed");
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+        onBusyChange(false);
+      }
+    }
+  }
+
+  const pendingID = receipt?.paymentCancellationStatus === "pending" ? receipt.operationID : payment?.pendingOperationID;
+  const money = new Intl.NumberFormat(locale, { style: "currency", currency: "KRW" });
+  const lock = busy || disabled;
+  const input = "sr-control min-h-12 w-full rounded-lg border border-line bg-bg px-3 text-ink";
+  return <section id="operator-payment" aria-labelledby="operator-payment-title" className="space-y-4 rounded-[14px] border border-line bg-panel p-4 sm:p-6">
+    <h2 id="operator-payment-title" className="text-lg font-bold text-ink">{copy.title}</h2>
+    <form className="grid gap-3" onChange={() => { setPayment(null); setReceipt(null); setNotice(null); }} onSubmit={event => {
+      event.preventDefault();
+      const attemptID = String(new FormData(event.currentTarget).get("attemptID")).trim();
+      void run(async context => {
+        setPayment(null);
+        setReceipt(null);
+        const result = await operatorRequest<Payment>(locale, "/api/operator/auth/payment", "POST", { attemptID }, context);
+        context.signal.throwIfAborted();
+        if (result.attemptID.toLowerCase() !== attemptID.toLowerCase()) throw new Error("Payment identity mismatch");
+        setPayment(result);
+      });
+    }}>
+      <label className="grid gap-1 text-sm">{copy.attempt}
+        <input name="attemptID" className={input} required disabled={lock} maxLength={36}
+          pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" />
+      </label>
+      <Button type="submit" variant="secondary" className="justify-self-start" disabled={lock}>{copy.lookup}</Button>
+    </form>
+    {payment && <dl className="grid gap-2 border-t border-line pt-4 text-sm">
+      <div><dt>{copy.organization}</dt><dd className="break-all">{payment.organizationID}</dd></div>
+      <div><dt>{copy.balance}</dt><dd>{payment.balanceWon === undefined ? "—" : money.format(payment.balanceWon)}</dd></div>
+      <div><dt>{copy.status}</dt><dd>{payment.paymentStatus}</dd></div>
+    </dl>}
+    {payment?.cancellationEnabled && payment.balanceWon !== undefined && !receipt && <form className="grid gap-3" onSubmit={event => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const amount = Number(fields.get("amount"));
+      const reason = String(fields.get("reason")).trim();
+      const balance = payment.balanceWon;
+      if (!Number.isSafeInteger(amount) || amount < 1 || balance === undefined || amount > balance ||
+          !reason || new TextEncoder().encode(reason).length > 500 || /\p{Cc}/u.test(reason)) return;
+      const action: OperatorAction = { kind: "cancelPayment", attemptID: payment.attemptID,
+        amount: String(amount), expectedBalance: String(balance), reason };
+      void run(async context => {
+        const options = await operatorRequest<components["schemas"]["OperatorAuthenticationOptions"]>(
+          locale, "/api/operator/auth/action/options", "POST", action, context);
+        context.signal.throwIfAborted();
+        if (options.userVerification !== "required") throw new Error("Operator user verification is required");
+        const credential = await requestPasskeyAssertion(options, context.signal);
+        context.signal.throwIfAborted();
+        setPayment(null);
+        const result = await operatorRequest<Receipt>(locale, "/api/operator/auth/action", "POST", { action, locale, credential }, context);
+        context.signal.throwIfAborted();
+        setReceipt(result);
+      }, true);
+    }}>
+      <label className="grid gap-1 text-sm">{copy.amount}
+        <input name="amount" className={input} type="number" min={1} max={payment.balanceWon} step={1} required disabled={lock} />
+      </label>
+      <label className="grid gap-1 text-sm">{copy.reason}
+        <input name="reason" className={input} required maxLength={500} disabled={lock} />
+      </label>
+      <Button type="submit" className="justify-self-start" disabled={lock}>{copy.cancel}</Button>
+    </form>}
+    {receipt && <p role="status">{copy[receipt.paymentCancellationStatus]}</p>}
+    {pendingID && <Button variant="secondary" disabled={lock} onClick={() => {
+      void run(async context => {
+        const result = await operatorRequest<Receipt>(locale, "/api/operator/auth/payment/reconcile", "POST", { operationID: pendingID }, context);
+        context.signal.throwIfAborted();
+        if (result.operationID !== pendingID) throw new Error("Cancellation identity mismatch");
+        setReceipt(result);
+        setPayment(null);
+      });
+    }}>{copy.reconcile}</Button>}
+    {busy && <p role="status">{copy.working}</p>}
+    {notice && <p role="alert">{copy[notice]}</p>}
+  </section>;
+}

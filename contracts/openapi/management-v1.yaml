@@ -188,6 +188,69 @@ paths:
                   version: { type: string }
                   quarantined: { type: boolean }
         default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/payment:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: lookupOperatorPayment
+      summary: Read a payment attempt and its cancellation eligibility as a superadmin
+      security: [{ operatorCookieAuth: [], operatorCSRF: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/OperatorOrigin" }
+        - { $ref: "#/components/parameters/OperatorSubject" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attemptID]
+              properties:
+                attemptID: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Audited payment summary without provider credentials or card details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attemptID, organizationID, amountWon, paymentStatus, reconciliationPending, cancellationEnabled]
+                properties:
+                  attemptID: { type: string, format: uuid }
+                  organizationID: { type: string, format: uuid }
+                  amountWon: { type: integer }
+                  balanceWon: { type: integer }
+                  paymentStatus: { type: string }
+                  reconciliationPending: { type: boolean }
+                  pendingOperationID: { type: string, format: uuid }
+                  cancellationEnabled: { type: boolean }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/payment/reconcile:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    post:
+      tags: [operator-auth]
+      operationId: reconcileOperatorPayment
+      summary: Verify a submitted cancellation against the provider without submitting a new cancellation
+      security: [{ operatorCookieAuth: [], operatorCSRF: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/OperatorOrigin" }
+        - { $ref: "#/components/parameters/OperatorSubject" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operationID]
+              properties:
+                operationID: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Provider confirmation or pending status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorPaymentCancellationReceipt" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/operator/auth/logout:
     servers: [{ url: https://admin.swiftregistry.io }]
     post:
@@ -308,6 +371,7 @@ paths:
                     required: [operatorID]
                     properties:
                       operatorID: { type: string, format: uuid }
+                  - $ref: "#/components/schemas/OperatorPaymentCancellationReceipt"
                   - type: object
                     required: [releaseID, quarantined]
                     properties:
@@ -5679,9 +5743,15 @@ components:
           type: array
           minItems: 1
           items: { $ref: "#/components/schemas/OperatorRole" }
+    OperatorPaymentCancellationReceipt:
+      type: object
+      required: [operationID, paymentCancellationStatus]
+      properties:
+        operationID: { type: string, format: uuid }
+        paymentCancellationStatus: { type: string, enum: [pending, rejected, provider_confirmed] }
     OperatorActionKey:
       type: string
-      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit, quarantineRelease, restoreRelease]
+      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit, quarantineRelease, restoreRelease, cancelPayment]
     OperatorRoleTarget:
       type: object
       required: [id, email]
@@ -5821,6 +5891,15 @@ components:
           properties:
             kind: { type: string, const: restoreRelease }
             releaseID: { type: string, format: uuid }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+        - type: object
+          additionalProperties: false
+          required: [kind, attemptID, amount, expectedBalance, reason]
+          properties:
+            kind: { type: string, const: cancelPayment }
+            attemptID: { type: string, format: uuid }
+            amount: { type: string, pattern: '^[1-9][0-9]*$' }
+            expectedBalance: { type: string, pattern: '^[1-9][0-9]*$' }
             reason: { type: string, minLength: 1, maxLength: 500 }
       discriminator:
         propertyName: kind

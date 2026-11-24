@@ -1,5 +1,23 @@
 {
   "operatorAuth": {
+    "payment": {
+      "title": "Payment lookup and cancellation",
+      "attempt": "Payment attempt UUID",
+      "lookup": "Find payment",
+      "organization": "Organization UUID",
+      "balance": "Remaining balance",
+      "status": "Payment status",
+      "amount": "Amount to cancel (KRW)",
+      "reason": "Cancellation reason",
+      "cancel": "Verify with passkey and cancel",
+      "pending": "Provider confirmation is pending.",
+      "rejected": "The payment changed before cancellation was sent. Look up the payment again.",
+      "provider_confirmed": "The provider confirmed the cancellation. Look up the payment again to check settlement.",
+      "reconcile": "Reconcile cancellation",
+      "working": "Working…",
+      "failed": "The request could not be completed.",
+      "unknown": "The result is unknown. Look up the payment before attempting another cancellation."
+    },
     "releaseQuarantine": {
       "title": "Release quarantine",
       "effect": "New registry requests are blocked immediately. Previously issued download links can remain valid for up to 60 seconds.",

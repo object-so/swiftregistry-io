@@ -9,6 +9,7 @@ import { Button } from "./Button";
 import { OperatorInvitations } from "./OperatorInvitations";
 import { Select } from "./Select";
 import { OperatorAudit } from "./OperatorAudit";
+import { OperatorPayment } from "./OperatorPayment";
 import { OperatorReleaseQuarantine } from "./OperatorReleaseQuarantine";
 
 export function OperatorIdentity({ locale, labels }: { locale: string; labels: Dictionary["operatorAuth"] }) {
@@ -77,6 +78,7 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
   }
 
   const canReadAudit = me?.account.roles.some(role => role === "superadmin" || role === "auditor");
+  const canCancelPayment = me?.allowedActions?.includes("cancelPayment");
   const canQuarantine = me?.allowedActions?.includes("quarantineRelease") && me.allowedActions.includes("restoreRelease");
   const canManageOperators = me?.allowedActions?.includes("invite");
 
@@ -84,10 +86,11 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
     <nav aria-label={labels.eyebrow} className="min-w-0">
       <div className="md:hidden">
         <Select label={labels.eyebrow} locale={locale} className="w-full"
-          value={(canManageOperators && section === "operator-policy") || (canReadAudit && section === "operator-audit") || (canQuarantine && section === "operator-quarantine") ? section : "operator-overview"}
+          value={(canManageOperators && section === "operator-policy") || (canReadAudit && section === "operator-audit") || (canQuarantine && section === "operator-quarantine") || (canCancelPayment && section === "operator-payment") ? section : "operator-overview"}
           options={[
             { value: "operator-overview", label: labels.overview },
             ...(canReadAudit ? [{ value: "operator-audit", label: labels.audit.title }] : []),
+            ...(canCancelPayment ? [{ value: "operator-payment", label: labels.payment.title }] : []),
             ...(canQuarantine ? [{ value: "operator-quarantine", label: labels.releaseQuarantine.title }] : []),
             ...(canManageOperators ? [{ value: "operator-policy", label: labels.policy }] : []),
           ]}
@@ -96,6 +99,7 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
       <div className="hidden flex-col gap-2 md:flex">
         <a href="#operator-overview" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.overview}</a>
         {canReadAudit && <a href="#operator-audit" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.audit.title}</a>}
+        {canCancelPayment && <a href="#operator-payment" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.payment.title}</a>}
         {canQuarantine && <a href="#operator-quarantine" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.releaseQuarantine.title}</a>}
         {canManageOperators && <a href="#operator-policy" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.policy}</a>}
       </div>
@@ -117,6 +121,9 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
       {me && canReadAudit && section === "operator-audit" && !pending &&
         <OperatorAudit key={me.account.id + "/" + Boolean(me.allowedActions?.includes("exportAudit"))} locale={locale} operatorID={me.account.id} labels={labels.audit}
           canExport={Boolean(me.allowedActions?.includes("exportAudit"))} />}
+      {me && canCancelPayment && section === "operator-payment" && !pending &&
+        <OperatorPayment key={me.account.id} locale={locale} operatorID={me.account.id}
+          copy={labels.payment} disabled={actionPending} onBusyChange={setActionPending} />}
       {me && canQuarantine && section === "operator-quarantine" && !pending &&
         <OperatorReleaseQuarantine key={me.account.id} locale={locale} operatorID={me.account.id}
           copy={labels.releaseQuarantine} disabled={actionPending} onBusyChange={setActionPending} />}

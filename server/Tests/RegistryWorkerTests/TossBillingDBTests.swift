@@ -49,6 +49,20 @@ final class TossBillingDBTests: XCTestCase {
             if !refunds.contains(orderId) { refunds.append(orderId) }
             return receipt(orderId)
         }
+        var operatorCancellationCalls = 0
+        func cancelOperatorPayment(paymentKey: String, operationID: UUID, amount: Int, expectedBalance: Int) async throws -> TossPayment {
+            operatorCancellationCalls += 1
+            guard let current = lookupOverride, current.paymentKey == paymentKey, current.balanceAmount == expectedBalance else {
+                throw TossError.unavailable
+            }
+            let balance = expectedBalance - amount
+            lookupOverride = TossPayment(paymentKey: paymentKey, orderId: current.orderId, mId: current.mId,
+                currency: current.currency, type: current.type, method: current.method, totalAmount: current.totalAmount,
+                balanceAmount: balance, status: balance == 0 ? "CANCELED" : "PARTIAL_CANCELED",
+                cancels: [.init(transactionKey: "synthetic-cancel", cancelReason: "sr_cancel_" + operationID.uuidString.lowercased(),
+                                cancelAmount: amount, cancelStatus: "DONE")])
+            throw TossError.unavailable
+        }
         var issues = 0
         var issuanceKeys: [String] = []
         var onIssue: (@Sendable () async throws -> Void)?
@@ -123,6 +137,98 @@ final class TossBillingDBTests: XCTestCase {
         let row = try await OrganizationSubscription.query(on: app.db).filter(\.$organization.$id == org).first()
         return try XCTUnwrap(row).customerKey
     }
+    func testOperatorCancellationReconcilesLostFullAndPartialResponsesWithoutResubmitting() async throws {
+        try await withDB { app, org, fake in
+            for amount in [100, 900] {
+                let now = Date(), order = "fixture-operator-" + String(amount), operationID = UUID()
+                let frozen = BillingReconciliation.Request(organizationID: org, orderID: order, amount: 900, orderName: "Fixture",
+                    customerKey: "fixture", encryptedKey: nil, environment: "test", credentialID: fake.credentialID,
+                    merchantID: "synthetic-merchant", start: now, end: now.addingTimeInterval(3600), previousStart: now,
+                    previousEnd: now, renewal: false, actorID: nil, confirmationID: nil, invoiceID: nil,
+                    usageAuthorizationID: nil, startingCanceled: nil, createdAt: now, replayAllowed: false)
+                let attempt = BillingPaymentAttempt()
+                attempt.$organization.id = org
+                attempt.orderID = order
+                attempt.periodStart = frozen.start
+                attempt.periodEnd = frozen.end
+                attempt.environment = "test"
+                attempt.amountWon = 900
+                attempt.balanceWon = 900
+                attempt.completed = true
+                attempt.paymentStatus = "paid"
+                attempt.reconciliationPending = false
+                attempt.requestJSON = String(decoding: try JSONEncoder().encode(frozen), as: UTF8.self)
+                try await attempt.create(on: app.db)
+                let operation = OperatorPaymentCancellation()
+                operation.id = amount == 100 ? UUID() : operationID
+                operation.attemptID = try attempt.requireID()
+                operation.actorID = UUID()
+                operation.amountWon = amount
+                operation.expectedBalanceWon = amount == 100 ? 901 : 900
+                operation.credentialID = fake.credentialID
+                operation.createdAt = now
+                try await operation.create(on: app.db)
+                await fake.setLookupOverride(TossPayment(paymentKey: "synthetic-payment", orderId: order, mId: "synthetic-merchant",
+                    currency: "KRW", type: "BILLING", method: "카드", totalAmount: 900, balanceAmount: 900, status: "DONE"))
+                let callsBefore = await fake.operatorCancellationCalls
+                if amount == 100 {
+                    let rejectedID = try operation.requireID()
+                    let rejected = try await OperatorPaymentCancellationService.resolve(rejectedID, submit: true, database: app.db, client: fake)
+                    XCTAssertEqual(rejected, .rejected)
+                    let saved = try await OperatorPaymentCancellation.find(rejectedID, on: app.db)
+                    XCTAssertEqual(saved?.rejected, true)
+                    let calls = await fake.operatorCancellationCalls
+                    XCTAssertEqual(calls, callsBefore)
+                    let replacement = OperatorPaymentCancellation()
+                    replacement.id = operationID
+                    replacement.attemptID = operation.attemptID
+                    replacement.actorID = operation.actorID
+                    replacement.amountWon = amount
+                    replacement.expectedBalanceWon = 900
+                    replacement.credentialID = fake.credentialID
+                    replacement.createdAt = now
+                    try await replacement.create(on: app.db)
+                }
+                let unsubmitted = try await OperatorPaymentCancellationService.resolve(operationID, submit: false, database: app.db, client: fake)
+                XCTAssertEqual(unsubmitted, .pending)
+                do {
+                    _ = try await OperatorPaymentCancellationService.resolve(operationID, submit: true, database: app.db, client: fake)
+                    XCTFail("Fixture should lose the cancellation response")
+                } catch TossError.unavailable {}
+                let pending = try await OperatorPaymentCancellation.find(operationID, on: app.db)
+                XCTAssertNil(pending?.completedAt)
+                let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+                try await sql.raw("ALTER TABLE operator_audit_events ADD CONSTRAINT reject_cancellation_receipt CHECK (action <> 'operator.payment.cancellation-confirmed') NOT VALID").run()
+                do {
+                    _ = try await OperatorPaymentCancellationService.resolve(operationID, submit: false, database: app.db, client: fake)
+                    XCTFail("Audit rejection should roll back receipt application")
+                } catch {}
+                let rolledBack = try await OperatorPaymentCancellation.find(operationID, on: app.db)
+                let unchanged = try await BillingPaymentAttempt.find(operation.attemptID, on: app.db)
+                XCTAssertNil(rolledBack?.completedAt)
+                XCTAssertEqual(unchanged?.reconciliationPending, false)
+                try await sql.raw("ALTER TABLE operator_audit_events DROP CONSTRAINT reject_cancellation_receipt").run()
+                let confirmed = try await OperatorPaymentCancellationService.resolve(operationID, submit: false, database: app.db, client: fake)
+                XCTAssertEqual(confirmed, .providerConfirmed)
+                let calls = await fake.operatorCancellationCalls
+                XCTAssertEqual(calls, callsBefore + 1)
+                let saved = try await OperatorPaymentCancellation.find(operationID, on: app.db)
+                XCTAssertNotNil(saved?.completedAt)
+                let updated = try await BillingPaymentAttempt.find(operation.attemptID, on: app.db)
+                XCTAssertEqual(updated?.reconciliationPending, true)
+                let events = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == operationID)
+                    .filter(\.$action == "operator.payment.cancellation-confirmed").count()
+                XCTAssertEqual(events, 1)
+                try await Self.usageReconcile(app, fake: fake, at: now.addingTimeInterval(TimeInterval(amount) * 60))
+                let settled = try await BillingPaymentAttempt.find(operation.attemptID, on: app.db)
+                XCTAssertEqual(settled?.balanceWon, 900 - amount)
+                XCTAssertEqual(settled?.paymentStatus, amount == 900 ? "canceled" : "partial_canceled")
+                XCTAssertEqual(settled?.reconciliationPending, false)
+
+            }
+        }
+    }
+
     func testCustomerKeyIsStablePerOrganizationAndDifferentAcrossOrganizations() async throws {
         try await withDB { app, org, _ in
             let first = try await self.customer(app, org: org)

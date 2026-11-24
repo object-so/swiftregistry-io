@@ -20,6 +20,8 @@ struct OperatorAuthController: RouteCollection {
         authenticated.get("me", use: me)
         authenticated.get("audit", use: listOperatorAudit)
         authenticated.post("release", use: lookupOperatorRelease)
+        authenticated.post("payment", use: lookupOperatorPayment)
+        authenticated.post("payment", "reconcile", use: reconcileOperatorPayment)
         authenticated.post("logout", use: logout)
         authenticated.post("action", "options", use: actionOptions)
         authenticated.post("action", use: completeAction)

@@ -6,6 +6,13 @@ import Vapor
 import RegistryCore
 
 struct TossPayment: Codable, Sendable {
+    struct Cancellation: Codable, Sendable {
+        let transactionKey: String
+        let cancelReason: String
+        let cancelAmount: Int
+        let cancelStatus: String
+    }
+
     let paymentKey: String
     let orderId: String
     let mId: String
@@ -15,6 +22,7 @@ struct TossPayment: Codable, Sendable {
     let totalAmount: Int
     let balanceAmount: Int
     let status: String
+    var cancels: [Cancellation]? = nil
 }
 
 struct TossBillingKey: Sendable {
@@ -32,6 +40,13 @@ protocol TossClient: Sendable {
     func charge(billingKey: String, customerKey: String, amount: Int, orderId: String, orderName: String) async throws -> TossPayment
     func payment(orderId: String) async throws -> TossPayment?
     func cancelPayment(paymentKey: String, orderId: String) async throws -> TossPayment
+    func cancelOperatorPayment(paymentKey: String, operationID: UUID, amount: Int, expectedBalance: Int) async throws -> TossPayment
+}
+
+extension TossClient {
+    func cancelOperatorPayment(paymentKey: String, operationID: UUID, amount: Int, expectedBalance: Int) async throws -> TossPayment {
+        throw TossError.unavailable
+    }
 }
 
 enum TossError: Error {
@@ -68,9 +83,10 @@ struct HTTPTossClient: TossClient {
             request.headers.add(name: "Authorization", value: "Basic " + Data((secretKey + ":").utf8).base64EncodedString())
             request.headers.add(name: "Content-Type", value: "application/json")
             if let key = idempotencyKey ?? payload["orderId"] { request.headers.add(name: "Idempotency-Key", value: key) }
-            // amount must be a JSON number for Toss.
             var object: [String: Any] = payload
-            if let amount = payload["amount"].flatMap(Int.init) { object["amount"] = amount }
+            for key in ["amount", "cancelAmount", "refundableAmount"] {
+                if let amount = payload[key].flatMap(Int.init) { object[key] = amount }
+            }
             if method != .GET { request.body = .bytes(try JSONSerialization.data(withJSONObject: object)) }
             let response = try await client.execute(request, deadline: .now() + .seconds(10))
             let body = try await response.body.collect(upTo: 65_536)
@@ -157,6 +173,22 @@ struct HTTPTossClient: TossClient {
         let data = try await request("/v1/payments/" + Self.encodedIdentifier(paymentKey) + "/cancel",
             ["cancelReason": "Swift Registry cancellation before settlement"], idempotencyKey: "sr_compensate_" + orderId)
         guard let payment = try? JSONDecoder().decode(TossPayment.self, from: data) else { throw TossError.unavailable }
+        return payment
+    }
+
+    func cancelOperatorPayment(paymentKey: String, operationID: UUID, amount: Int, expectedBalance: Int) async throws -> TossPayment {
+        guard amount > 0, amount <= expectedBalance else { throw TossError.unavailable }
+        let reference = "sr_cancel_" + operationID.uuidString.lowercased()
+        let data = try await request("/v1/payments/" + Self.encodedIdentifier(paymentKey) + "/cancel", [
+            "cancelReason": reference,
+            "cancelAmount": String(amount),
+            "refundableAmount": String(expectedBalance),
+        ], idempotencyKey: reference)
+        guard let payment = try? JSONDecoder().decode(TossPayment.self, from: data),
+              payment.paymentKey == paymentKey,
+              payment.cancels?.contains(where: {
+                  $0.cancelReason == reference && $0.cancelAmount == amount && $0.cancelStatus == "DONE" && !$0.transactionKey.isEmpty
+              }) == true else { throw TossError.unavailable }
         return payment
     }
 }

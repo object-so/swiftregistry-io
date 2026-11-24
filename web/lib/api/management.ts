@@ -109,6 +109,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operator/auth/payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a payment attempt and its cancellation eligibility as a superadmin */
+        post: operations["lookupOperatorPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/payment/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify a submitted cancellation against the provider without submitting a new cancellation */
+        post: operations["reconcileOperatorPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operator/auth/logout": {
         parameters: {
             query?: never;
@@ -3681,8 +3715,14 @@ export interface components {
             name: string;
             roles: components["schemas"]["OperatorRole"][];
         };
+        OperatorPaymentCancellationReceipt: {
+            /** Format: uuid */
+            operationID: string;
+            /** @enum {string} */
+            paymentCancellationStatus: "pending" | "rejected" | "provider_confirmed";
+        };
         /** @enum {string} */
-        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease";
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment";
         OperatorRoleTarget: {
             /** Format: uuid */
             id: string;
@@ -3798,6 +3838,14 @@ export interface components {
             kind: "restoreRelease";
             /** Format: uuid */
             releaseID: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "cancelPayment";
+            /** Format: uuid */
+            attemptID: string;
+            amount: string;
+            expectedBalance: string;
             reason: string;
         };
         AccountActionIntent: {
@@ -5249,6 +5297,84 @@ export interface operations {
             default: components["responses"]["OperatorAuthProblem"];
         };
     };
+    lookupOperatorPayment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+                /** @description Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action. */
+                "X-Operator-Account-ID": components["parameters"]["OperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    attemptID: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Audited payment summary without provider credentials or card details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        attemptID: string;
+                        /** Format: uuid */
+                        organizationID: string;
+                        amountWon: number;
+                        balanceWon?: number;
+                        paymentStatus: string;
+                        reconciliationPending: boolean;
+                        /** Format: uuid */
+                        pendingOperationID?: string;
+                        cancellationEnabled: boolean;
+                    };
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    reconcileOperatorPayment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured ADMIN_ORIGIN. Original Host is also checked; forwarded Host is not an authority source. */
+                Origin: components["parameters"]["OperatorOrigin"];
+                /** @description Operator UUID captured from the displayed identity. Missing, duplicate, malformed or mismatched values are rejected before effects. Do not obtain it from a newly refreshed session before retrying an old action. */
+                "X-Operator-Account-ID": components["parameters"]["OperatorSubject"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    operationID: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Provider confirmation or pending status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorPaymentCancellationReceipt"];
+                };
+            };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
     operatorLogout: {
         parameters: {
             query?: never;
@@ -5399,7 +5525,7 @@ export interface operations {
                     } | {
                         /** Format: uuid */
                         operatorID: string;
-                    } | {
+                    } | components["schemas"]["OperatorPaymentCancellationReceipt"] | {
                         /** Format: uuid */
                         releaseID: string;
                         quarantined: boolean;

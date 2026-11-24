@@ -11,6 +11,8 @@ const methods: Record<OperatorPath, "GET" | "POST"> = {
   "/api/operator/auth/me": "GET",
   "/api/operator/auth/audit": "GET",
   "/api/operator/auth/release": "POST",
+  "/api/operator/auth/payment": "POST",
+  "/api/operator/auth/payment/reconcile": "POST",
   "/api/operator/auth/passkey/options": "POST",
   "/api/operator/auth/passkey": "POST",
   "/api/operator/auth/invitation/verify": "POST",
@@ -30,7 +32,7 @@ export async function operatorRequest<T = void>(locale: string, path: OperatorPa
   }
   if (auditSearch && path !== "/api/operator/auth/audit") throw new Error("Invalid operator audit search");
   const authenticated = path === "/api/operator/auth/audit" || path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
-    || path === "/api/operator/auth/action" || path === "/api/operator/auth/action/options" || path === "/api/operator/auth/release";
+    || path === "/api/operator/auth/action" || path === "/api/operator/auth/action/options" || path === "/api/operator/auth/release" || path === "/api/operator/auth/payment" || path === "/api/operator/auth/payment/reconcile";
   const headers: Record<string, string> = { "Accept-Language": locale };
   if (expectedOperatorID !== undefined) {
     if (!authenticated || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(expectedOperatorID)) {

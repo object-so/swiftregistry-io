@@ -37,7 +37,25 @@ final class OperatorActionContextTests: XCTestCase {
             XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, expected)
         }
         let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: [.auditor, .superadmin])
-        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease])
+        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease, .cancelPayment])
+    }
+
+    func testPaymentCancellationProofBindsAmountAndBalance() throws {
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        let actor = UUID(), attempt = UUID(), hash = String(repeating: "a", count: 64)
+        let action = OperatorSensitiveAction.cancelPayment(attemptID: attempt, amount: 100, expectedBalance: 900, reason: "Approved refund")
+        let context = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action)
+        let payload = try JSONEncoder().encode(action)
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: payload), action)
+        for (amount, balance) in [(99, 900), (100, 901)] {
+            XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin,
+                action: .cancelPayment(attemptID: attempt, amount: amount, expectedBalance: balance, reason: "Approved refund")))
+        }
+        var fields = try JSONDecoder().decode([String: String].self, from: payload)
+        for invalid in ["0", "0100", "901", "-1"] {
+            fields["amount"] = invalid
+            XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: JSONEncoder().encode(fields)))
+        }
     }
 
     func testAuditExportProofBindsReasonAndRejectsInvalidWirePayload() throws {

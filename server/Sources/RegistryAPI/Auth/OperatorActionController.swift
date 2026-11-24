@@ -19,6 +19,7 @@ extension OperatorAuthController {
         var operationID: UUID? = nil
         var releaseID: UUID? = nil
         var quarantined: Bool? = nil
+        var paymentCancellationStatus: String? = nil
     }
 
     private struct ReleaseLookup: Content {
@@ -147,6 +148,30 @@ extension OperatorAuthController {
                         try await existing.delete(on: tx)
                     }
                     result = id
+                case let .cancelPayment(attemptID, amount, expectedBalance, _):
+                    guard let client = req.application.tossClient,
+                          client.environment != "live" || Environment.get("OPERATOR_PAYMENT_LIVE_CANCEL_ENABLED") == "true",
+                          try await sql.raw("SELECT id FROM billing_payment_attempts WHERE id = \(bind: attemptID) FOR UPDATE").first() != nil,
+                          let attempt = try await BillingPaymentAttempt.find(attemptID, on: tx),
+                          attempt.completed, !attempt.reconciliationPending,
+                          ["paid", "partial_canceled"].contains(attempt.paymentStatus),
+                          attempt.environment == client.environment,
+                          attempt.balanceWon == expectedBalance else { throw Abort(.conflict) }
+                    let frozen = try BillingReconciliation.request(attempt)
+                    guard frozen.credentialID == client.credentialID, frozen.environment == client.environment,
+                          frozen.orderID == attempt.orderID, frozen.organizationID == attempt.$organization.id else {
+                        throw Abort(.conflict)
+                    }
+                    let operation = OperatorPaymentCancellation()
+                    operation.id = newID
+                    operation.attemptID = attemptID
+                    operation.actorID = actor.id
+                    operation.amountWon = amount
+                    operation.expectedBalanceWon = expectedBalance
+                    operation.credentialID = client.credentialID
+                    operation.createdAt = Date()
+                    try await operation.create(on: tx)
+                    result = newID
                 case .exportAudit:
                     result = newID
                     auditExport = try await Self.auditItems(on: tx, limit: 1000)
@@ -168,6 +193,10 @@ extension OperatorAuthController {
                 switch body.action {
                 case let .releaseQuarantine(_, quarantined, reason):
                     event.action = quarantined ? "operator.release.quarantined" : "operator.release.restored"
+                    event.reason = reason
+                case let .cancelPayment(_, _, _, reason):
+                    event.action = "operator.payment.cancellation-requested"
+                    event.outcome = "pending"
                     event.reason = reason
                 case let .exportAudit(reason):
                     event.action = "operator.audit.export"
@@ -192,6 +221,18 @@ extension OperatorAuthController {
         }
         if case let .releaseQuarantine(id, quarantined, _) = body.action {
             return ActionResult(invitationID: nil, operatorID: nil, releaseID: id, quarantined: quarantined)
+        }
+        if case .cancelPayment = body.action {
+            var status = OperatorPaymentCancellationService.Status.pending
+            if let client = req.application.tossClient {
+                do {
+                    status = try await OperatorPaymentCancellationService.resolve(completed.id, submit: true, database: req.db, client: client)
+                } catch {
+                    req.logger.warning("Operator payment cancellation requires reconciliation")
+                }
+            }
+            return ActionResult(invitationID: nil, operatorID: nil, operationID: completed.id,
+                                paymentCancellationStatus: status.rawValue)
         }
         let invitationID = completed.id
         if case let .invite(email, _) = body.action {
