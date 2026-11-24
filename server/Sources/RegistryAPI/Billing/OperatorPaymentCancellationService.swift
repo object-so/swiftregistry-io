@@ -10,7 +10,8 @@ enum OperatorPaymentCancellationService {
         case providerConfirmed = "provider_confirmed"
     }
 
-    static func resolve(_ id: UUID, submit: Bool, database: any Database, client: any TossClient) async throws -> Status {
+    static func resolve(_ id: UUID, database: any Database, client: any TossClient,
+                        authorizeSubmission: (@Sendable () async throws -> Bool)? = nil) async throws -> Status {
         guard let operation = try await OperatorPaymentCancellation.find(id, on: database),
               operation.credentialID == client.credentialID,
               let attempt = try await BillingPaymentAttempt.find(operation.attemptID, on: database) else { throw Abort(.notFound) }
@@ -24,10 +25,13 @@ enum OperatorPaymentCancellationService {
 
         var receipt = current
         if !matches(receipt, operationID: id, amount: operation.amountWon) {
-            guard submit, client.environment != "live" || Environment.get("OPERATOR_PAYMENT_LIVE_CANCEL_ENABLED") == "true" else {
+            guard let authorizeSubmission, client.environment != "live" || Environment.get("OPERATOR_PAYMENT_LIVE_CANCEL_ENABLED") == "true" else {
                 return .pending
             }
             if current.balanceAmount != operation.expectedBalanceWon || !["DONE", "PARTIAL_CANCELED"].contains(current.status) {
+                return try await record(id, organizationID: frozen.organizationID, rejected: true, database: database)
+            }
+            guard try await authorizeSubmission() else {
                 return try await record(id, organizationID: frozen.organizationID, rejected: true, database: database)
             }
             receipt = try await client.cancelOperatorPayment(paymentKey: current.paymentKey, operationID: id,

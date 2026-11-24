@@ -99,7 +99,7 @@ extension OperatorAuthController {
         let client = try JSONDecoder().decode(PasskeyController.ClientData.self,
             from: PasskeyController.decode(envelope.response.clientDataJSON))
         let sessionHash = tokens.hash(session), generated = tokens.generate(), newID = UUID()
-        let completed: (id: UUID, auditExport: [OperatorAuditItem]?)
+        let completed: (id: UUID, auditExport: [OperatorAuditItem]?, proofExpiresAt: Date)
         do {
             let payload = try await OperatorChallengeStore(database: req.db, tokens: tokens)
                 .consume(challenge: client.challenge, operatorID: actor.id, purpose: .reauthentication,
@@ -210,7 +210,7 @@ extension OperatorAuthController {
                 try await event.create(on: tx)
                 guard context.matches(operatorID: actor.id, sessionHash: sessionHash, origin: origin, action: body.action),
                       current.expiresAt > Date(), current.idleExpiresAt > Date() else { throw Abort(.unauthorized) }
-                return (result, auditExport)
+                return (result, auditExport, context.expiresAt)
             }
         } catch {
             try await Self.audit(actorID: actor.id, action: "operator.action.denied", outcome: "denied", on: req.db)
@@ -226,7 +226,13 @@ extension OperatorAuthController {
             var status = OperatorPaymentCancellationService.Status.pending
             if let client = req.application.tossClient {
                 do {
-                    status = try await OperatorPaymentCancellationService.resolve(completed.id, submit: true, database: req.db, client: client)
+                    let sessionStore = OperatorSessionStore(database: req.db, relyingPartyID: origin.relyingPartyID)
+                    status = try await OperatorPaymentCancellationService.resolve(completed.id, database: req.db, client: client) {
+                        guard completed.proofExpiresAt > Date(),
+                              let current = try await sessionStore.resolve(tokenHash: sessionHash),
+                              current.id == actor.id, current.roles.contains(.superadmin) else { return false }
+                        return completed.proofExpiresAt > Date()
+                    }
                 } catch {
                     req.logger.warning("Operator payment cancellation requires reconciliation")
                 }

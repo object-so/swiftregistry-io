@@ -160,7 +160,7 @@ final class TossBillingDBTests: XCTestCase {
                 attempt.requestJSON = String(decoding: try JSONEncoder().encode(frozen), as: UTF8.self)
                 try await attempt.create(on: app.db)
                 let operation = OperatorPaymentCancellation()
-                operation.id = amount == 100 ? UUID() : operationID
+                operation.id = UUID()
                 operation.attemptID = try attempt.requireID()
                 operation.actorID = UUID()
                 operation.amountWon = amount
@@ -171,9 +171,9 @@ final class TossBillingDBTests: XCTestCase {
                 await fake.setLookupOverride(TossPayment(paymentKey: "synthetic-payment", orderId: order, mId: "synthetic-merchant",
                     currency: "KRW", type: "BILLING", method: "카드", totalAmount: 900, balanceAmount: 900, status: "DONE"))
                 let callsBefore = await fake.operatorCancellationCalls
-                if amount == 100 {
+                do {
                     let rejectedID = try operation.requireID()
-                    let rejected = try await OperatorPaymentCancellationService.resolve(rejectedID, submit: true, database: app.db, client: fake)
+                    let rejected = try await OperatorPaymentCancellationService.resolve(rejectedID, database: app.db, client: fake) { amount == 100 }
                     XCTAssertEqual(rejected, .rejected)
                     let saved = try await OperatorPaymentCancellation.find(rejectedID, on: app.db)
                     XCTAssertEqual(saved?.rejected, true)
@@ -189,10 +189,10 @@ final class TossBillingDBTests: XCTestCase {
                     replacement.createdAt = now
                     try await replacement.create(on: app.db)
                 }
-                let unsubmitted = try await OperatorPaymentCancellationService.resolve(operationID, submit: false, database: app.db, client: fake)
+                let unsubmitted = try await OperatorPaymentCancellationService.resolve(operationID, database: app.db, client: fake)
                 XCTAssertEqual(unsubmitted, .pending)
                 do {
-                    _ = try await OperatorPaymentCancellationService.resolve(operationID, submit: true, database: app.db, client: fake)
+                    _ = try await OperatorPaymentCancellationService.resolve(operationID, database: app.db, client: fake) { true }
                     XCTFail("Fixture should lose the cancellation response")
                 } catch TossError.unavailable {}
                 let pending = try await OperatorPaymentCancellation.find(operationID, on: app.db)
@@ -200,7 +200,7 @@ final class TossBillingDBTests: XCTestCase {
                 let sql = try XCTUnwrap(app.db as? any SQLDatabase)
                 try await sql.raw("ALTER TABLE operator_audit_events ADD CONSTRAINT reject_cancellation_receipt CHECK (action <> 'operator.payment.cancellation-confirmed') NOT VALID").run()
                 do {
-                    _ = try await OperatorPaymentCancellationService.resolve(operationID, submit: false, database: app.db, client: fake)
+                    _ = try await OperatorPaymentCancellationService.resolve(operationID, database: app.db, client: fake)
                     XCTFail("Audit rejection should roll back receipt application")
                 } catch {}
                 let rolledBack = try await OperatorPaymentCancellation.find(operationID, on: app.db)
@@ -208,7 +208,7 @@ final class TossBillingDBTests: XCTestCase {
                 XCTAssertNil(rolledBack?.completedAt)
                 XCTAssertEqual(unchanged?.reconciliationPending, false)
                 try await sql.raw("ALTER TABLE operator_audit_events DROP CONSTRAINT reject_cancellation_receipt").run()
-                let confirmed = try await OperatorPaymentCancellationService.resolve(operationID, submit: false, database: app.db, client: fake)
+                let confirmed = try await OperatorPaymentCancellationService.resolve(operationID, database: app.db, client: fake)
                 XCTAssertEqual(confirmed, .providerConfirmed)
                 let calls = await fake.operatorCancellationCalls
                 XCTAssertEqual(calls, callsBefore + 1)
