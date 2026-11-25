@@ -7,10 +7,14 @@
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-11-25
+
 ### Changed
 - **로컬 빠른 시작 문서 보강** (#562, s16): metadata 작성·발행, 릴리스 metadata 확인, 검색 API, availability 확인과 Free 요금제의 비공개 발행 한도를 추가하고 macOS·Swift 6.4.2로 처음부터 끝까지 다시 실행했습니다. Swift 6.4.2에는 `swift package-registry search`가 없어 검색은 API로 안내합니다.
 
 ### Security
+- Next.js 16.4.5와 Hono 4.13.18 및 @hono/node-server 2.1.8로 보안 업데이트했습니다 (#619).
+- 웹 런타임에서 사용하지 않는 시스템 OpenSSL·zlib을 제거하고 TLS·압축·Sharp 검사를 추가했습니다 (#619).
 - distroless cc-debian13의 zlib1g CVE-2026-76844 한 건에 2026-12-06 만료 예외를 적용하고, 읽기 전용 예외 파일과 기존 취약점·coverage 차단을 유지합니다.
 - 저장소 canonical Link를 서버 관리 RepositoryMapping으로 제한하고 게시자 metadata URL은 alternate로만 출력해 저장소 신원 사칭을 방지합니다.
 - 비동기 게시 처리 시 현재 인증서·신뢰 루트·서명자 정책과 토큰·조직 권한을 재검증하고 토큰 폐기 시 대기 게시를 취소합니다(#560).
