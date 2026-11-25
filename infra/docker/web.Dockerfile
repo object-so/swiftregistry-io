@@ -42,8 +42,13 @@ ENV ALLOW_SINGLE_HOST_DEV=$ALLOW_SINGLE_HOST_DEV
 RUN test -n "$API_INTERNAL_URL" || { echo "ERROR: API_INTERNAL_URL build arg가 필요합니다 — next.config.ts의 rewrites()가 빌드 시점에 이 값을 읽습니다(docker-compose.yml build.args 참고)." >&2; exit 1; }
 RUN pnpm run build
 
-# 런타임 다이제스트도 gcr.io/distroless/cc-debian13:nonroot의 최상위 인덱스로 갱신한다.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:e792ab3d241a468a4fd7519ddbbebe66b49b5f365771716ea688ad40b6c6f1c2 AS runtime
+# Node bundles OpenSSL and zlib; keep the C++ packages Sharp needs, not cc's unused SSL stack.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:08476c244888bfb425bae1ae4dd7c17f093e972aab8426883d97f3c6f280f7c1 AS cpp-runtime
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:e6b0f82595aa1edde72c8054de7a9dca30f0f8f54820c37a167c0ddfc21c5c67 AS runtime
+COPY --from=cpp-runtime --parents /usr/lib/*-linux-*/libgcc_s.so.* /usr/lib/*-linux-*/libgomp.so.* /usr/lib/*-linux-*/libstdc++.so.* /
+# Preserve the selected packages' licenses, auxiliary files and scanner inventory at their original paths.
+COPY --from=cpp-runtime --parents /usr/share/doc/gcc-14-base /usr/share/doc/libgcc-s1 /usr/share/doc/libgomp1 /usr/share/doc/libstdc++6 /usr/share/gcc /usr/share/gdb /usr/share/lintian/overrides/libgcc-s1 /
+COPY --from=cpp-runtime --parents /var/lib/dpkg/status.d/gcc-14-base* /var/lib/dpkg/status.d/libgcc-s1* /var/lib/dpkg/status.d/libgomp1* /var/lib/dpkg/status.d/libstdc++6* /
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /usr/local/LICENSE /usr/share/licenses/node/LICENSE
 ENV PATH=/usr/local/bin:/usr/bin:/bin
@@ -59,7 +64,9 @@ COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
 USER 65532:65532
+# Check bundled TLS/compression and complete C++ inventory without network access.
+RUN --network=none ["/usr/local/bin/node", "-e", "const fs=require('node:fs');for(const p of ['gcc-14-base','libgcc-s1','libgomp1','libstdc++6'])if(!fs.existsSync('/var/lib/dpkg/status.d/'+p))throw Error('missing runtime inventory '+p);for(const p of ['libssl3t64','libzstd1','zlib1g'])if(fs.existsSync('/var/lib/dpkg/status.d/'+p))throw Error('unexpected runtime package '+p);require('node:tls').createSecureContext();const z=require('node:zlib'),b=Buffer.from('runtime-compression-check');if(!z.gunzipSync(z.gzipSync(b)).equals(b))throw Error('compression roundtrip failed');console.log('runtime-tls-compression-inventory-ok')"]
 # Fail the image build if standalone tracing or native runtime libraries break Sharp.
-RUN ["/usr/local/bin/node", "-e", "if(process.getuid()!==65532||Number(process.versions.node.split('.')[0])!==24)throw Error('runtime must be nonroot Node24');const deadline=setTimeout(()=>{throw Error('runtime Sharp check timed out')},10000);const sharp=require('node:module').createRequire(require.resolve('next'))('sharp');sharp({create:{width:1,height:1,channels:4,background:'#000000'}}).resize(2,2).png().toBuffer({resolveWithObject:true}).then(({data,info})=>{if(info.width!==2||info.height!==2||info.format!=='png'||data.length===0)throw Error('native Sharp output invalid');clearTimeout(deadline);console.log('runtime-native-sharp-ok',process.version,process.getuid())}).catch(error=>{console.error(error);process.exit(1)})"]
+RUN --network=none ["/usr/local/bin/node", "-e", "if(process.getuid()!==65532||Number(process.versions.node.split('.')[0])!==24)throw Error('runtime must be nonroot Node24');const deadline=setTimeout(()=>{throw Error('runtime Sharp check timed out')},10000);const sharp=require('node:module').createRequire(require.resolve('next'))('sharp');(async()=>{const generated=await sharp({create:{width:1,height:1,channels:4,background:'#000000'}}).resize(2,2).png().toBuffer({resolveWithObject:true});if(generated.info.width!==2||generated.info.height!==2||generated.info.format!=='png'||generated.data.length===0)throw Error('native Sharp output invalid');clearTimeout(deadline);console.log('runtime-native-sharp-ok',process.version,process.getuid())})().catch(error=>{console.error(error);process.exit(1)})"]
 EXPOSE 3000
 CMD ["node", "server.js"]
