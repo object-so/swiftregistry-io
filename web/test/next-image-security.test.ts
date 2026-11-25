@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { detectContentType } from "next/dist/server/image-optimizer/detect-content-type";
 
@@ -11,8 +10,8 @@ describe("Next image signature security", () => {
     });
   }
 
-  it("preserves PNG detection for the shipped brand symbol", async () => {
-    const image = readFileSync(new URL("../public/brand/swift-registry-symbol.png", import.meta.url));
+  it("preserves PNG detection for a valid PNG fixture", async () => {
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2kAAAAASUVORK5CYII=", "base64");
     expect(await detectContentType(image)).toBe("image/png");
   });
 
