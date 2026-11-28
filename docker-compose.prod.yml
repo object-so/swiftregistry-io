@@ -114,6 +114,7 @@ services:
       PUBLIC_HOST: "${PUBLIC_HOST:?PUBLIC_HOST 필요 — 예 swiftregistry.io}"
       APP_HOST: "${APP_HOST:?APP_HOST 필요 — 예 app.swiftregistry.io}"
       HOST_MIGRATION_PROFILE: ${HOST_MIGRATION_PROFILE:-disabled}
+      CONSOLE_PREPARE_HOST: ${CONSOLE_PREPARE_HOST:-}
       LEGACY_APP_HOST: ${LEGACY_APP_HOST:-}
       ADMIN_HOST: ${ADMIN_HOST:-}
       ADMIN_ORIGIN: ${ADMIN_ORIGIN:-}

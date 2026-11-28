@@ -1,0 +1,6 @@
+# Certificate readiness only. Neither host may reach an application upstream.
+{$CONSOLE_PREPARE_HOST}, {$ADMIN_HOST} {
+	import security_headers no-referrer
+	header Cache-Control "no-store"
+	respond 404
+}

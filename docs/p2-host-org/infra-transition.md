@@ -27,6 +27,19 @@ Docker read-only root filesystem 설정은 꺼져 있다. 현재 소스와 운�
 | 빌드 | Next 공개 URL·rewrite 입력은 빌드 시 고정 | 런타임 환경만 바꿔 전환하지 않음 |
 | 상태 확인 | Caddy admin 준비와 외부 TLS/인증을 별도 확인 | localhost:2019 성공은 DNS·인증서 증거가 아님 |
 
+## DNS·TLS 준비 및 복원
+
+`prepare`는 기존 `APP_HOST`와 upstream을 유지하면서 별도의
+`CONSOLE_PREPARE_HOST`와 `ADMIN_HOST`에 캐시 금지 404만 제공하는 Caddy 설정이다.
+두 준비 대상이 기존 서비스나 서로의 호스트와 겹치지 않아야 한다. 현재 배포 래퍼는
+여전히 `disabled`만 허용한다. 격리 TLS 검사는 `prepare` 다음 `disabled`를 기동해
+준비 경로가 사라지고 기존 경로는 같은 upstream으로 전달되는지 확인한다.
+
+운영에서 사용하려면 별도 승인된 변경으로 원본 DNS 레코드·TTL, Caddy 설정 및
+이미지 식별자를 먼저 기록한다. 변경 후 Route 53 INSYNC, 외부 재귀 DNS, 각 호스트의
+TLS 체인과 404, 기존 경로 스모크를 확인한다. 실패하면 새 DNS 레코드와 준비 설정만
+원래 값으로 복원하고 기존 경로를 다시 스모크한다. 인증서 저장 볼륨은 보존한다.
+
 ## 전환 순서와 중단
 
 1. 기존 배포 컨트롤러·환경 키의 비밀값 없는 목록, 이미지 digest, Caddy/Compose 실행 버전,

@@ -108,8 +108,8 @@ def main():
             thread.start()
             servers.append(server)
             threads.append(thread)
-        for profile in ['disabled', 'split', 'operator', 'operator-mismatch']:
-            selected_profile = 'disabled' if profile == 'disabled' else 'split'
+        for profile in ['prepare', 'disabled', 'split', 'operator', 'operator-mismatch']:
+            selected_profile = profile if profile in {'prepare', 'disabled'} else 'split'
             directory = Path('/scratch') / profile
             (directory / 'hosts').mkdir(parents=True, mode=0o700)
             source = (ROOT / 'infra/caddy/Caddyfile').read_text()
@@ -123,6 +123,10 @@ def main():
                     marker = '{$' + name + '} {\n'
                     assert extra.count(marker) == 1
                     extra = extra.replace(marker, marker + directive, 1)
+            if selected_profile == 'prepare':
+                marker = '{$CONSOLE_PREPARE_HOST}, {$ADMIN_HOST} {\n'
+                assert extra.count(marker) == 1
+                extra = extra.replace(marker, marker + '\ttls ' + json.dumps(str(args.cert)) + ' ' + json.dumps(str(args.key)) + '\n', 1)
             (directory / 'hosts' / selected.name).write_text(projected(extra))
             environment = {'PATH': os.environ['PATH'], 'LANG': 'C', 'LC_ALL': 'C',
                            'TMPDIR': '/scratch', 'XDG_DATA_HOME': str(directory / 'data'),
@@ -132,6 +136,7 @@ def main():
                            'HOST_MIGRATION_PROFILE': selected_profile, 'ACME_EMAIL': 'fixture@fixture.invalid',
                            'ACME_CA': 'https://acme.fixture.invalid', 'MAX_REQUEST_BODY': '256MB',
                            'S3_BUCKET_ARTIFACTS': 'fixture-artifacts', 'HSTS_MAX_AGE': '604800'}
+            environment['CONSOLE_PREPARE_HOST'] = environment['LEGACY_APP_HOST']
             environment['ADMIN_ORIGIN'] = ('https://' + environment['ADMIN_HOST'] if profile == 'operator'
                                            else 'https://' + environment['APP_HOST'] if profile == 'operator-mismatch' else '')
             log = directory / 'caddy.log'
@@ -206,7 +211,14 @@ def main():
                                               'Cookie': 'swr_session=fixture-header-secret',
                                               'Authorization': 'Bearer fixture-header-secret'})
                     assert event['forwardedHost'] == environment['APP_HOST']
-                    if profile == 'disabled':
+                    if profile == 'prepare':
+                        for host in [HOSTS['LEGACY_APP_HOST'], HOSTS['ADMIN_HOST']]:
+                            for method, path in [('GET', '/'), ('HEAD', '/ko/login'),
+                                                 ('POST', '/api/auth/login')]:
+                                headers, _ = check('prepare-' + host + '-' + method, host, path,
+                                                   404, method=method, no_upstream=True)
+                                assert headers.get('cache-control') == 'no-store'
+                    elif profile == 'disabled':
                         # Caddy's unmatched fixture listener is empty; no migration route is installed.
                         check('legacy-unrouted', HOSTS['LEGACY_APP_HOST'], '/ko/login', 200, no_upstream=True)
                         check('admin-unrouted', HOSTS['ADMIN_HOST'], '/ko', 200, no_upstream=True)
