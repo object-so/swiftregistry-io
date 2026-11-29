@@ -38,7 +38,7 @@ def policy_errors(workflow):
     for name, job in jobs.items():
         if "uses" in job:
             if (
-                job["uses"] != "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@refs/heads/main"
+                job["uses"] != "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@main"
                 or job.get("if") != "github.ref_type == 'tag'"
                 or set(workflow.get("on", {})) != {"push", "workflow_dispatch"}
                 or workflow["on"]["push"] != {"tags": ["v*.*.*"]}
@@ -287,7 +287,8 @@ class CIPolicyTests(unittest.TestCase):
         workflow = yaml.load((ROOT / ".github/workflows/release.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(policy_errors(workflow), [])
         for field, value in [
-            ("uses", workflow["jobs"]["publish"]["uses"].replace("heads/main", "heads/develop")),
+            ("uses", "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@develop"),
+            ("uses", "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@refs/heads/main"),
             ("if", "always()"),
         ]:
             with self.subTest(field=field):

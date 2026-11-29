@@ -17,4 +17,4 @@ jobs:
       actions: read
       packages: write
       id-token: write
-    uses: object-so/swiftregistry-io/.github/workflows/release-jobs.yml@refs/heads/main
+    uses: object-so/swiftregistry-io/.github/workflows/release-jobs.yml@main

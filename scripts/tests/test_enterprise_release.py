@@ -18,7 +18,7 @@ class EnterpriseReleaseTests(unittest.TestCase):
         self.assertEqual(self.job['if'], "github.ref_type == 'tag'")
         self.assertEqual(self.job['needs'], 'release')
         self.assertEqual(self.caller['jobs']['publish']['uses'],
-                         'object-so/swiftregistry-io/.github/workflows/release-jobs.yml@refs/heads/main')
+                         'object-so/swiftregistry-io/.github/workflows/release-jobs.yml@main')
         self.assertIn('workflow_call', self.workflow.get('on', self.workflow.get(True)))
         release = self.workflow['jobs']['release']
         self.assertEqual(release['if'], "github.ref_type == 'tag'")
