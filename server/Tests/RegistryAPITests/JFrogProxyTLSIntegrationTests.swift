@@ -135,7 +135,9 @@ def tunnel(sock):
         except (OSError, ValueError): pass
 threads = []
 try:
-    (root/'ready').write_text(str(proxy.getsockname()[1]))
+    ready_tmp = root/'ready.tmp'
+    ready_tmp.write_text(str(proxy.getsockname()[1]))
+    ready_tmp.replace(root/'ready')
     end = time.monotonic() + 30
     while not stop.is_set() and time.monotonic() < end and len(threads) < 12:
         for source in select.select([upstream, proxy], [], [], 0.1)[0]:
