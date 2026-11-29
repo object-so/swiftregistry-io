@@ -20,6 +20,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          ref: refs/heads/main
           fetch-depth: 0 # 태그 커밋이 main에 포함됐는지 확인하려면 전체 히스토리가 필요하다.
 
       - name: Validate SemVer tag and detect prerelease
@@ -45,6 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=100" > "$RUNNER_TEMP/release-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
           python3 - <<'PY'
@@ -123,10 +125,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          ref: refs/heads/main
           fetch-depth: 0
       - name: Verify main and install signing tools
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
           # Pinned, checksum-verified tools in a job-private directory; runner hosts are not modified.
           tools="$RUNNER_TEMP/release-tools-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; mkdir -p "$tools"

@@ -22,6 +22,12 @@ class EnterpriseReleaseTests(unittest.TestCase):
         self.assertIn('workflow_call', self.workflow.get('on', self.workflow.get(True)))
         release = self.workflow['jobs']['release']
         self.assertEqual(release['if'], "github.ref_type == 'tag'")
+        for job in (release, self.job):
+            checkout = next(step for step in job['steps'] if step.get('id') == 'checkout')
+            self.assertEqual(checkout['with']['ref'], 'refs/heads/main')
+            self.assertTrue(any('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"' in step.get('run', '')
+                                for step in job['steps']))
+
         steps = {step['name']: idx for idx, step in enumerate(release['steps']) if 'name' in step}
         self.assertLess(steps['Verify current main push CI'], steps['Create GitHub Release'])
         self.assertIn('"$(git rev-parse origin/main)" = "$GITHUB_SHA"',
