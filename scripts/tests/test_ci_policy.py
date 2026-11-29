@@ -36,6 +36,16 @@ def policy_errors(workflow):
     if not jobs:
         errors.append("no jobs")
     for name, job in jobs.items():
+        if "uses" in job:
+            if (
+                job["uses"] != "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@refs/heads/main"
+                or job.get("if") != "github.ref_type == 'tag'"
+                or set(workflow.get("on", {})) != {"push", "workflow_dispatch"}
+                or workflow["on"]["push"] != {"tags": ["v*.*.*"]}
+                or set(job) != {"uses", "if", "permissions"}
+            ):
+                errors.append(f"{name}: unapproved reusable workflow call")
+            continue
         runner = job.get("runs-on")
         matrix = job.get("strategy", {}).get("matrix", {})
         pinned_x64_matrix = (
@@ -272,6 +282,20 @@ class CIPolicyTests(unittest.TestCase):
             "runs-on": POOLS[0], "timeout-minutes": "10", "if": FORK_GUARD,
             "steps": [{"uses": "actions/checkout@fixture", "with": {"persist-credentials": "false"}}],
         }}}
+
+    def test_reusable_release_call_requires_main_and_tag_only(self):
+        workflow = yaml.load((ROOT / ".github/workflows/release.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(policy_errors(workflow), [])
+        for field, value in [
+            ("uses", workflow["jobs"]["publish"]["uses"].replace("heads/main", "heads/develop")),
+            ("if", "always()"),
+        ]:
+            with self.subTest(field=field):
+                modified = copy.deepcopy(workflow)
+                modified["jobs"]["publish"][field] = value
+                self.assertIn("publish: unapproved reusable workflow call", policy_errors(modified))
+        workflow["on"]["pull_request_target"] = {}
+        self.assertIn("publish: unapproved reusable workflow call", policy_errors(workflow))
 
     def test_approved_pool_is_accepted(self):
         self.assertEqual(policy_errors(self.fixture()), [])
