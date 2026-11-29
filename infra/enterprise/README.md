@@ -82,10 +82,11 @@ push하고 digest별 SPDX JSON SBOM을 syft로 생성한다. runner에 `syft`, `
 
 ```bash
 cosign verify \
-  --certificate-identity 'https://github.com/object-so/swiftregistry-io/.github/workflows/release.yml@refs/tags/vVERSION' \
+  --certificate-identity 'https://github.com/object-so/swiftregistry-io/.github/workflows/release-jobs.yml@refs/heads/main' \
+  --certificate-github-workflow-ref 'refs/tags/vVERSION' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/object-so/swiftregistry-io-server@sha256:DIGEST
 ```
 
-태그·digest·identity를 실제 릴리스 값으로 바꾼다. 서명 없는 digest는 이 명령에서 실패해야 한다.
+태그와 digest를 실제 릴리스 값으로 바꾼다. 이전 직접 실행 워크플로에서 발행한 이미지는 당시 identity인 `release.yml@refs/tags/vVERSION`을 사용한다. 서명 없는 digest는 이 명령에서 실패해야 한다.
 이번 작업에서 릴리스 발행·실제 서명·unsigned 거부·클러스터 admission 강제는 검증하지 않았다.
