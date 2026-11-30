@@ -7,6 +7,14 @@ import RegistryCore
 
 final class SwiftPMPublishLiveTests: XCTestCase {
     func testRealSwiftPMPublishesPrivatePackage() async throws {
+        try await publishPrivatePackage(signed: false)
+    }
+
+    func testRealSwiftPMPublishesSignedPrivatePackage() async throws {
+        try await publishPrivatePackage(signed: true)
+    }
+
+    private func publishPrivatePackage(signed: Bool) async throws {
         guard Environment.get("RUN_SWIFTPM_LIVE_TESTS") == "1" else {
             throw XCTSkip("Real SwiftPM requires an isolated test container and dedicated database.")
         }
@@ -45,6 +53,20 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try await token.create(on: app.db)
             createdToken = token
             let organizationID = try organization.requireID()
+            var signingArguments: [String] = []
+            var signingPolicy = ["onUnsigned": "warn"]
+            if signed {
+                let ca = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_SIGNING_CA"))
+                let leaf = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_SIGNING_LEAF"))
+                let key = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_SIGNING_KEY"))
+                let trustRoot = try TrustRoot(name: "SwiftPM fixture publisher", pemEncoded: String(contentsOfFile: ca, encoding: .utf8))
+                try await SigningTrustRootRecord(organizationID: organizationID, root: trustRoot).create(on: app.db)
+                let trusted = root.appendingPathComponent("package-signing-roots")
+                try FileManager.default.createDirectory(at: trusted, withIntermediateDirectories: false)
+                try Data(trustRoot.derEncoded).write(to: trusted.appendingPathComponent("fixture.der"))
+                signingPolicy = ["onUnsigned": "error", "onUntrustedCertificate": "error", "trustedRootCertificatesPath": trusted.path]
+                signingArguments = ["--private-key-path", key, "--cert-chain-paths", leaf]
+            }
             let now = Date()
             try await OrganizationSubscription(organizationID: organizationID, tier: .pro,
                 customerKey: UUID().uuidString, currentPeriodStart: now,
@@ -71,7 +93,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try "public let answer = 42\n".write(to: sources.appendingPathComponent("MyPackage.swift"), atomically: true, encoding: .utf8)
             let config = root.appendingPathComponent("config")
             try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
-            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["packageOverrides": ["fixture.mypackage": ["signing": ["onUnsigned": "warn"]]]]])
+            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["packageOverrides": ["fixture.mypackage": ["signing": signingPolicy]]]])
             try auth.write(to: config.appendingPathComponent("registries.json"))
             let netrc = root.appendingPathComponent("fixture.netrc")
             try Data().write(to: netrc)
@@ -87,7 +109,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTFail("Real SwiftPM login must succeed; diagnostic category: \(login.1)")
                 throw Abort(.unauthorized)
             }
-            let status = try await runSwift("package-registry", arguments: ["publish", "fixture.MyPackage", "1.0.0", "--url", baseURL], directory: directory, root: root, netrc: netrc)
+            let status = try await runSwift("package-registry", arguments: ["publish", "fixture.MyPackage", "1.0.0", "--url", baseURL] + signingArguments, directory: directory, root: root, netrc: netrc)
             guard status.0 == 0 else {
                 XCTFail("Real SwiftPM publish must succeed; diagnostic category: \(status.1)")
                 throw Abort(.failedDependency)
@@ -110,6 +132,13 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             guard releases == 1 else {
                 XCTFail("SwiftPM publication must persist exactly one release")
                 throw Abort(.failedDependency)
+            }
+            let signatures = try await ReleaseSignatureRecord.query(on: app.db).all()
+            XCTAssertEqual(signatures.count, signed ? 1 : 0)
+            if signed {
+                let signature = try XCTUnwrap(signatures.first)
+                XCTAssertEqual(signature.format, "cms-1.0.0")
+                XCTAssertFalse(signature.archiveSignature.isEmpty)
             }
             try await app.test(.GET, "fixture/mypackage/1.0.0", headers: ["Accept": "application/vnd.swift.registry.v1+json"]) { response async in
                 XCTAssertEqual(response.status, .notFound)

@@ -94,7 +94,36 @@ def run_focused_test(env, destination, root=ROOT):
     return text
 
 
-def run_native_swiftpm(env, directory):
+
+
+def swiftpm_signing_certificates(directory):
+    root = directory / 'signing-ca.pem'
+    leaf = directory / 'signing-leaf.pem'
+    root_key = directory / 'signing-ca.key'
+    leaf_key = directory / 'signing-leaf.key'
+    csr = directory / 'signing-leaf.csr'
+    extensions = directory / 'signing-leaf.cnf'
+    extensions.write_text('basicConstraints=critical,CA:FALSE\n'
+                          'keyUsage=critical,digitalSignature\n'
+                          'extendedKeyUsage=codeSigning\n')
+    key_args = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes']
+    command(['openssl', 'req', '-x509', *key_args, '-days', '1', '-subj', '/CN=SwiftPM Package Fixture CA',
+             '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign',
+             '-keyout', str(root_key), '-out', str(root)])
+    command(['openssl', 'req', '-new', *key_args, '-subj', '/CN=SwiftPM Package Fixture Publisher',
+             '-keyout', str(leaf_key), '-out', str(csr)])
+    command(['openssl', 'x509', '-req', '-in', str(csr), '-CA', str(root), '-CAkey', str(root_key),
+             '-CAcreateserial', '-days', '1', '-extfile', str(extensions), '-out', str(leaf)])
+    command(['openssl', 'verify', '-CAfile', str(root), str(leaf)])
+    key_der = directory / 'signing-key.der'
+    leaf_der = directory / 'signing-leaf.der'
+    command(['openssl', 'pkcs8', '-topk8', '-nocrypt', '-in', str(leaf_key), '-outform', 'DER', '-out', str(key_der)])
+    key_der.chmod(0o600)
+    command(['openssl', 'x509', '-in', str(leaf), '-outform', 'DER', '-out', str(leaf_der)])
+    root_key.unlink()
+    leaf_key.unlink()
+    return root, leaf_der, key_der
+def run_native_swiftpm(env, directory, *, signed=False):
     run_id = uuid.uuid4().hex[:16]
     database = f'swiftregistry_test_swiftpm_live_{run_id}'
     bucket = f'swiftpm-live-{run_id}'
@@ -105,7 +134,7 @@ def run_native_swiftpm(env, directory):
         command(['curl', '--fail', '--silent', '--show-error', '--request', 'PUT',
                  '--aws-sigv4', 'aws:amz:us-east-1:s3', '--user', 'minioadmin:minioadmin',
                  f'http://minio:9000/{bucket}'], env=env)
-        home = directory / 'swiftpm-home'
+        home = directory / f'swiftpm-home-{run_id}'
         home.mkdir(mode=0o700)
         fixture_env = {**env, 'RUN_SWIFTPM_LIVE_TESTS': '1', 'SWIFTPM_LIVE_RUN_ID': run_id,
                        'DATABASE_URL': f'postgres://swiftregistry:swiftregistry@postgres:5432/{database}',
@@ -115,17 +144,23 @@ def run_native_swiftpm(env, directory):
                        'HOME': str(home)}
         fixture_env.pop('RUN_REDIS_INTEGRATION_TESTS', None)
         fixture_env.pop('REDIS_TEST_URL', None)
-        selector = 'RegistryAPITests.SwiftPMPublishLiveTests/testRealSwiftPMPublishesPrivatePackage'
+        method = 'testRealSwiftPMPublishesPrivatePackage'
+        if signed:
+            ca, leaf, key = swiftpm_signing_certificates(directory)
+            fixture_env.update(SWIFTPM_LIVE_SIGNING_CA=str(ca), SWIFTPM_LIVE_SIGNING_LEAF=str(leaf),
+                               SWIFTPM_LIVE_SIGNING_KEY=str(key))
+            method = 'testRealSwiftPMPublishesSignedPrivatePackage'
+        selector = f'RegistryAPITests.SwiftPMPublishLiveTests/{method}'
         binary = ROOT / 'server/.build/debug/swiftregistryPackageTests.xctest'
         # FoundationNetworking uses the default CA bundle in this disposable container.
         system_roots = SYSTEM_CA_BUNDLE.read_bytes()
         fixture_roots = system_roots + b'\n' + (directory / 'ca.crt').read_bytes()
         try:
             SYSTEM_CA_BUNDLE.write_bytes(fixture_roots)
-            output = test_command([str(binary), selector], fixture_env, directory / 'swiftpm-live.log', 180)
+            output = test_command([str(binary), selector], fixture_env, directory / f'swiftpm-live-{run_id}.log', 180)
         finally:
             SYSTEM_CA_BUNDLE.write_bytes(system_roots)
-        passed = r"^Test Case 'SwiftPMPublishLiveTests\.testRealSwiftPMPublishesPrivatePackage' passed"
+        passed = rf"^Test Case 'SwiftPMPublishLiveTests\.{method}' passed"
         if len(re.findall(passed, output, re.M)) != 1 or not re.search(r'Executed 1 test, with 0 failures', output):
             raise RuntimeError('Exactly one executed, non-skipped native SwiftPM test is required')
     finally:
@@ -357,6 +392,8 @@ def main():
                 validate_output(full, focused=False)
                 run_native_swiftpm(tests_env, directory)
                 print('Native SwiftPM TLS: exactly one executed test, no skip; fixture database dropped', flush=True)
+                run_native_swiftpm(tests_env, directory, signed=True)
+                print('Signed native SwiftPM TLS: exactly one executed test, no skip; fixture database dropped', flush=True)
                 if required:
                     run_focused_test(tests_env, directory / 'signed-test.log')
                     print('Current consumer signed TLS: exactly one executed test, no skip', flush=True)
