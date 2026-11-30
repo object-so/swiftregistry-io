@@ -41,7 +41,7 @@ const inlineProblem = {
   required: ["status", "title"],
   properties: { status: { type: "integer" }, title: text, detail: text },
 } as const;
-export const releaseList = shape<{ releases: Record<string, { url?: string; problem?: object }> }>({
+export const releaseList = shape<{ releases: Record<string, { url?: string; problem?: object }>; metadata?: { id?: string } }>({
   type: "object",
   required: ["releases"],
   properties: {

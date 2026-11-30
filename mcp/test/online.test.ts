@@ -32,6 +32,10 @@ test("package-info accepts old and canonical-identity release-list metadata", as
     assert.equal(result.failed, false);
     assert.deepEqual(result.output, { scope: "mona", name: "LinkedList", versions: [] });
   }
+  const mismatch = await call({ "package-info": packageInfo(respond(200, { releases: {}, metadata: { id: "other.linkedlist" } }), environment) },
+    "package-info", { scope: "mona", name: "LinkedList" });
+  assert.equal(mismatch.failed, true);
+  assert.match(mismatch.text, /different package/);
 });
 
 test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰을 헤더로만 보낸다", async () => {

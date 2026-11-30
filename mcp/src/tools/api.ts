@@ -99,7 +99,10 @@ export const packageInfo =
 
     // 응답은 쓰기 전에 통째로 검증한다(upstream.ts) — 모양이 다른 응답에서 버전이나 자원을 지어내지 않는다.
     if (version === undefined) {
-      const { releases } = releaseList(body, UNEXPECTED);
+      const { releases, metadata } = releaseList(body, UNEXPECTED);
+      if (metadata?.id !== undefined && !same(metadata.id, `${scope}.${name}`)) {
+        throw new Error("The registry returned a different package than the one requested.");
+      }
       // 회수된(yanked) 릴리스는 목록에 남되 `problem` 을 단다 — 받을 수 있는 버전만 돌려준다.
       return { scope, name, versions: Object.keys(releases).filter((key) => releases[key]!.problem === undefined) };
     }
