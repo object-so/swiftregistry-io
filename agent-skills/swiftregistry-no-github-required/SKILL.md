@@ -72,11 +72,11 @@ description: 빌드가 github.com 같은 공개 호스트에 직접 기대지 �
 
 ## MCP 도구
 
-MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
+MCP 서버(`mcp/`)가 연결되어 있으면 검사·설정 생성에 아래 도구를 사용합니다. 오프라인 도구는 검사하거나 설정 내용을 반환합니다.
 
 - `no-github-check` — `Package.resolved` 의 내용과 정책(과 미러 매핑)을 받아 같은 검사 결과(`passed`, `violationCount`, `items`)를 돌려줍니다.
 - `generate-mirrors` — 매핑 목록으로 `mirrors.json` 의 내용을 만듭니다.
-- `import-request` — 미러 요청 도구이지만 **아직 지원하지 않습니다**. 부르면 대시보드에서 요청하라는 안내를 돌려줍니다.
+- 미러 프로필 생성이 요청 범위에 포함될 때만 `import-request`를 호출합니다. 대상 `organizationID`, 프로필 `name`, 소스 `kind`(`git` 또는 `registry`), `upstreamURL`을 확인합니다. 관리 API 주소는 `APP_BASE_URL`을 사용하고 대상 조직의 `mirror:admin` 토큰은 `SWIFTREGISTRY_TOKEN` 환경변수로 전달합니다. 권한 오류가 나면 조직과 토큰 범위를 확인합니다. 생성 성공 후에는 반환된 조직과 프로필 ID를 확인하고, 실제 패키지 가져오기와 의존성 해석은 별도 단계에서 검증합니다.
 
 ## Safety constraints (안전 제약)
 
