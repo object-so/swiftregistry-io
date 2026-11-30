@@ -41,3 +41,30 @@ for (const locale of ["ko", "en", "ja"]) {
     });
   }
 }
+
+for (const locale of ["ko", "en", "ja"]) {
+  for (const theme of ["dark", "light"]) {
+    test(`documentation search ${locale} ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await page.addInitScript(value => localStorage.setItem("theme", value), theme);
+      await page.goto(`/${locale}/docs`);
+      const input = page.getByRole("searchbox");
+      await expect(input).toBeVisible();
+      await expect(page.locator("#docs-results")).toHaveCount(0);
+      await input.fill("no-such-document-query");
+      await input.press("Enter");
+      await expect(page.locator("section[aria-labelledby=docs-results] p")).toBeVisible();
+      await input.fill("swift package-registry");
+      await input.press("Enter");
+      const url = `/${locale}/docs/quickstart#configure-registry`;
+      const result = page.locator(`section[aria-labelledby=docs-results] a[href="${url}"]`);
+      await expect(result).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await result.focus();
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(new RegExp(url + "$"));
+      await page.reload();
+      await expect(page.locator("#configure-registry")).toBeVisible();
+    });
+  }
+}
