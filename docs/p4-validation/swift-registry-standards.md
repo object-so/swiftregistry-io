@@ -47,6 +47,19 @@
 | SE-0391 §§4.4.3, 4.6.1–4.6.2 | 소스 아카이브는 필수다. 메타데이터와 발행 서명은 선택이며, 제공한 메타데이터와 서명에는 각 형식 계약을 적용한다. | `PublishController.swift:53`, `PublishSignatureRouteTests` 18건 통과. `SwiftPMPublishLiveTests` 1건 skip. |
 | SE-0536 Search Packages 및 Capability Advertisement | 검색은 선택이다. 지원할 때 결과에 중복을 허용하지 않으며 데이터가 같으면 페이지 크기와 offset에 관계없이 순서가 결정적이어야 한다. 후속 페이지 Link는 권고다. | `SearchController.swift:6,8`. `SearchRouteTests` 4건, `SearchDBTests` 7건 통과, 성능 1건 skip. Link 결정은 #598, 공개 웹 연동은 #600에 남아 있다. |
 
+### 발행 상태와 서명 시험
+
+[v0.18.2 기준 원장의 시험과 별도로, 수정 후보 c96ff95의 Linux 서버 시험](https://github.com/object-so/swiftregistry-io/actions/runs/46432902090/job/141925689821)에서 아래 시험이 모두 실행되어 통과했다. 구현과 테스트 위치는 해당 후보를 기준으로 한다.
+
+| 규격과 적용 조건 | 서버 동작과 시험 |
+| --- | --- |
+| SE-0321 · §4.6.3.1. 동기 성공의 201은 필수이며 릴리스 Location은 권고다. | `PublishController.swift:124`에서 성공 응답을 만들고 `PublishRouteTests.swift:146`에서 상태와 URL을 확인한다. |
+| SE-0321 · §4.6.3.2. 비동기 접수의 202와 상태 Location은 필수이며 Retry-After는 권고다. | `PublishJobs.swift:82,97,152`의 접수·상태 응답을 `PublishE2ETests.swift:558`에서 확인한다. 대기 시 202와 Retry-After를, 완료 시 301과 릴리스 Location을 단언한다. |
+| SE-0321 · §4.6. 기존 버전에 409 응답을 권고한다. | `PublishRouteTests.swift:240`에서 중복 버전 등록이 409를 돌려주는 것을 확인한다. |
+| SE-0391 · §§4.4.3, 4.6.1–4.6.2. 발행자가 서명을 제공하면 아카이브와 메타데이터에 각각 해당 형식과 서명 검증을 적용한다. | `PublishController.swift:176,190`의 검증을 비동기 작업에도 적용한다. `PublishE2ETests.swift:399,543`에서 유효한 두 서명의 발행 성공 및 큐 등록 후 메타데이터 변경 거부를 확인한다. |
+
+실제 SwiftPM의 서명 발행과 상태 조회는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 별도 검증한다.
+
 ## 설치 도구와 후속 제안
 
 ### 서버 판정에서 제외하는 제안
