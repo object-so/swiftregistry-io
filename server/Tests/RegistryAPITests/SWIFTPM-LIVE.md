@@ -1,7 +1,7 @@
 # Real SwiftPM publish test
 
 `SwiftPMPublishLiveTests/testRealSwiftPMPublishesPrivatePackage` runs the installed
-`swift package-registry publish` against a real loopback HTTPS Vapor server,
+`swift package-registry login` and `publish` against a real loopback HTTPS Vapor server,
 PostgreSQL, and a real disposable MinIO/S3 artifact store. A fresh consumer
 resolves the private registry dependency, records a registry pin, and builds/runs
 code from the downloaded library. It also checks persistence and private read
@@ -31,6 +31,8 @@ building the repository snapshot. The fixture binds an ephemeral loopback port;
 do not publish any container port. Its credentials and SwiftPM configuration are
 outside the package source tree, in an owned private temporary directory. It
 does not change `HOME`, use real credentials, or create a Git checkout.
+The login command reads the synthetic token from a private `--token-file`,
+which the test removes before publication. SwiftPM writes the isolated netrc.
 
 Only the known synthetic `fixture.mypackage` has `signing.onUnsigned=warn` in
 its temporary consumer configuration. TLS verification, signature validation,

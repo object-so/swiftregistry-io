@@ -59,11 +59,22 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try "public let answer = 42\n".write(to: sources.appendingPathComponent("MyPackage.swift"), atomically: true, encoding: .utf8)
             let config = root.appendingPathComponent("config")
             try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
-            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["packageOverrides": ["fixture.mypackage": ["signing": ["onUnsigned": "warn"]]]], "authentication": ["127.0.0.1:\(port)": ["type": "token"]]])
+            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["packageOverrides": ["fixture.mypackage": ["signing": ["onUnsigned": "warn"]]]]])
             try auth.write(to: config.appendingPathComponent("registries.json"))
             let netrc = root.appendingPathComponent("fixture.netrc")
-            try "machine 127.0.0.1 login token password \(plaintext)\n".write(to: netrc, atomically: true, encoding: .utf8)
+            try Data().write(to: netrc)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: netrc.path)
+            let tokenFile = root.appendingPathComponent("login-token")
+            try plaintext.write(to: tokenFile, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFile.path)
+            let login = try await runSwift("package-registry",
+                                           arguments: ["login", baseURL, "--token-file", tokenFile.path, "--no-confirm"],
+                                           directory: directory, root: root, netrc: netrc)
+            try FileManager.default.removeItem(at: tokenFile)
+            guard login.0 == 0 else {
+                XCTFail("Real SwiftPM login must succeed; diagnostic category: \(login.1)")
+                throw Abort(.unauthorized)
+            }
             let status = try await runSwift("package-registry", arguments: ["publish", "fixture.MyPackage", "1.0.0", "--url", baseURL], directory: directory, root: root, netrc: netrc)
             XCTAssertEqual(status.0, 0, "Real SwiftPM publish must succeed; diagnostic category: \(status.1)")
             let releases = try await Release.query(on: app.db).count()
