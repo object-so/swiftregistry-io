@@ -24,7 +24,12 @@ export type CLIRunner = (args: string[], home?: string) => Promise<CLIResult>;
 export const runCLI: CLIRunner = (args, home) =>
   new Promise((resolve, reject) => {
     const binary = process.env.SWIFTREGISTRY_CLI || "swiftregistry";
-    const env = home === undefined ? process.env : { ...process.env, HOME: home };
+    // Offline commands do not need the registry token or other credentials held by the MCP process.
+    const env: NodeJS.ProcessEnv = {};
+    for (const key of ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SystemRoot"]) {
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    }
+    if (home !== undefined) env.HOME = home;
     execFile(binary, args, { maxBuffer: 16 * 1024 * 1024, timeout: 60_000, env }, (error, stdout, stderr) => {
       if (error && (error as NodeJS.ErrnoException).code === "ENOENT") {
         reject(new Error("The swiftregistry CLI was not found. Install it and put it on PATH, or set SWIFTREGISTRY_CLI to its path. This tool runs the CLI so that its result matches the CLI and the server."));

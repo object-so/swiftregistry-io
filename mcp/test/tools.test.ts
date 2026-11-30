@@ -7,11 +7,31 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ToolName } from "../src/contracts.js";
 import { createServer, type ToolHandler } from "../src/server.js";
-import { ciSnippet, noGithubCheck, type CLIResult } from "../src/tools/cli.js";
+import { ciSnippet, noGithubCheck, runCLI, type CLIResult } from "../src/tools/cli.js";
 import { generateMirrors, generateRegistries, setupInstructions } from "../src/tools/config.js";
 
 // 픽스처는 실제 CLI(`swiftregistry setup package`, `mirror add`)가 쓴 파일이다. 소스 디렉터리에서 읽는다.
 const fixture = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "test", "fixtures", name), "utf8");
+
+test("offline CLI subprocesses do not inherit online credentials", async () => {
+  const settings = { SWIFTREGISTRY_CLI: process.execPath, SWIFTREGISTRY_TOKEN: "synthetic-online-token",
+    GITHUB_TOKEN: "synthetic-github-token", SSH_AUTH_SOCK: "/synthetic/socket", NODE_OPTIONS: "--no-warnings" };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  try {
+    const keys = Object.keys(settings);
+    const result = await runCLI(["-e", `console.log(JSON.stringify({
+      home: process.env.HOME, path: process.env.PATH, inherited: ${JSON.stringify(keys)}.filter(key => key in process.env)
+    }))`], "/isolated-fixture-home");
+    assert.equal(result.code, 0);
+    assert.deepEqual(JSON.parse(result.stdout), { home: "/isolated-fixture-home", path: process.env.PATH, inherited: [] });
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
 
 async function call(handlers: Partial<Record<ToolName, ToolHandler>>, name: ToolName, input: Record<string, unknown>) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
