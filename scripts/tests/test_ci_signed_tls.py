@@ -77,8 +77,12 @@ class SignedTLSCITests(unittest.TestCase):
             roots = root / 'roots.pem'
             roots.write_text('system\n')
             (root / 'ca.crt').write_text('fixture\n')
+            def skipped_test(*args):
+                self.assertEqual(roots.read_text(), 'system\n\nfixture\n')
+                return 'Executed 1 test, with 0 failures'
+
             with patch.object(self.module, 'SYSTEM_CA_BUNDLE', roots), patch.object(self.module, 'command') as command, \
-                    patch.object(self.module, 'test_command', return_value='Executed 1 test, with 0 failures') as test:
+                    patch.object(self.module, 'test_command', side_effect=skipped_test) as test:
                 with self.assertRaisesRegex(RuntimeError, 'non-skipped'):
                     self.module.run_native_swiftpm({'RUN_REDIS_INTEGRATION_TESTS': '1'}, root)
             env = test.call_args.args[1]
@@ -86,7 +90,7 @@ class SignedTLSCITests(unittest.TestCase):
             database = 'swiftregistry_test_swiftpm_live_' + run_id
             self.assertTrue(env['DATABASE_URL'].endswith('/' + database))
             self.assertEqual(env['S3_BUCKET_ARTIFACTS'], 'swiftpm-live-' + run_id)
-            self.assertEqual(Path(env['SSL_CERT_FILE']).read_text(), 'system\nfixture\n')
+            self.assertEqual(roots.read_text(), 'system\n')
             self.assertNotIn('RUN_REDIS_INTEGRATION_TESTS', env)
             self.assertEqual(command.call_args_list[0].args[0][0], 'createdb')
             self.assertEqual(command.call_args_list[-1].args[0][0], 'dropdb')

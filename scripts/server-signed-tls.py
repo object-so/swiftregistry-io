@@ -105,9 +105,6 @@ def run_native_swiftpm(env, directory):
         command(['curl', '--fail', '--silent', '--show-error', '--request', 'PUT',
                  '--aws-sigv4', 'aws:amz:us-east-1:s3', '--user', 'minioadmin:minioadmin',
                  f'http://minio:9000/{bucket}'], env=env)
-        # Trust the fixture CA alongside the normal roots only in the test subprocess.
-        bundle = directory / 'swiftpm-trust.pem'
-        bundle.write_bytes(SYSTEM_CA_BUNDLE.read_bytes() + (directory / 'ca.crt').read_bytes())
         home = directory / 'swiftpm-home'
         home.mkdir(mode=0o700)
         fixture_env = {**env, 'RUN_SWIFTPM_LIVE_TESTS': '1', 'SWIFTPM_LIVE_RUN_ID': run_id,
@@ -115,12 +112,19 @@ def run_native_swiftpm(env, directory):
                        'S3_BUCKET_ARTIFACTS': bucket, 'TOKEN_HASH_PEPPER': uuid.uuid4().hex,
                        'SWIFTPM_LIVE_TLS_CERT': str(directory / 'public.crt'),
                        'SWIFTPM_LIVE_TLS_KEY': str(directory / 'private.key'),
-                       'SSL_CERT_FILE': str(bundle), 'CURL_CA_BUNDLE': str(bundle), 'HOME': str(home)}
+                       'HOME': str(home)}
         fixture_env.pop('RUN_REDIS_INTEGRATION_TESTS', None)
         fixture_env.pop('REDIS_TEST_URL', None)
         selector = 'RegistryAPITests.SwiftPMPublishLiveTests/testRealSwiftPMPublishesPrivatePackage'
         binary = ROOT / 'server/.build/debug/swiftregistryPackageTests.xctest'
-        output = test_command([str(binary), selector], fixture_env, directory / 'swiftpm-live.log', 180)
+        # FoundationNetworking uses the default CA bundle in this disposable container.
+        system_roots = SYSTEM_CA_BUNDLE.read_bytes()
+        fixture_roots = system_roots + b'\n' + (directory / 'ca.crt').read_bytes()
+        try:
+            SYSTEM_CA_BUNDLE.write_bytes(fixture_roots)
+            output = test_command([str(binary), selector], fixture_env, directory / 'swiftpm-live.log', 180)
+        finally:
+            SYSTEM_CA_BUNDLE.write_bytes(system_roots)
         passed = r"^Test Case 'SwiftPMPublishLiveTests\.testRealSwiftPMPublishesPrivatePackage' passed"
         if len(re.findall(passed, output, re.M)) != 1 or not re.search(r'Executed 1 test, with 0 failures', output):
             raise RuntimeError('Exactly one executed, non-skipped native SwiftPM test is required')
