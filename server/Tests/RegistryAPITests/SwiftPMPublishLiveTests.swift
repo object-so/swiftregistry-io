@@ -162,6 +162,20 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try FileManager.default.createDirectory(at: consumerSources, withIntermediateDirectories: true)
             try "// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: \"Consumer\", dependencies: [.package(id: \"fixture.MyPackage\", exact: \"1.0.0\")], targets: [.executableTarget(name: \"Consumer\", dependencies: [.product(name: \"MyPackage\", package: \"fixture.mypackage\")])])\n".write(to: consumer.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
             try "import MyPackage\nprecondition(answer == 42)\n".write(to: consumerSources.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
+            if signed {
+                let trusted = root.appendingPathComponent("package-signing-roots/fixture.der")
+                let certificate = try Data(contentsOf: trusted)
+                try FileManager.default.removeItem(at: trusted)
+                let isolated = root.appendingPathComponent("fresh-consumer")
+                try FileManager.default.createDirectory(at: isolated, withIntermediateDirectories: false)
+                try FileManager.default.copyItem(at: config, to: isolated.appendingPathComponent("config"))
+                let untrustedConsumer = isolated.appendingPathComponent("consumer")
+                try FileManager.default.copyItem(at: consumer, to: untrustedConsumer)
+                let rejected = try await runSwift("package", arguments: ["resolve"], directory: untrustedConsumer, root: isolated, netrc: netrc)
+                XCTAssertNotEqual(rejected.0, 0, "A fresh consumer must reject the untrusted signing certificate")
+                XCTAssertEqual(rejected.1, "untrusted")
+                try certificate.write(to: trusted, options: .withoutOverwriting)
+            }
             let resolved = try await runSwift("package", arguments: ["resolve"], directory: consumer, root: root, netrc: netrc)
             XCTAssertEqual(resolved.0, 0, "Real private resolve must succeed; diagnostic category: \(resolved.1)")
             let lock = try Data(contentsOf: consumer.appendingPathComponent("Package.resolved"))
@@ -205,7 +219,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let bytes = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             let diagnostic = String(decoding: bytes, as: UTF8.self).lowercased()
-            let category = ["wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
+            let category = ["untrusted", "wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
             return (process.terminationStatus, category)
         }.value
     }
