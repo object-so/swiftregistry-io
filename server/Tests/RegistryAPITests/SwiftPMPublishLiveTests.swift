@@ -92,8 +92,25 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTFail("Real SwiftPM publish must succeed; diagnostic category: \(status.1)")
                 throw Abort(.failedDependency)
             }
+            // SwiftPM may return after the registry accepts an asynchronous upload.
+            if try await Release.query(on: app.db).count() == 0 {
+                let jobs = try await PublishJob.query(on: app.db).all()
+                let job = try XCTUnwrap(jobs.first, "SwiftPM returned success without a queued or published release")
+                XCTAssertEqual(jobs.count, 1)
+                XCTAssertEqual(job.state, "queued")
+                XCTAssertTrue(job.ready)
+                let request = Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())
+                let store = try XCTUnwrap(app.artifactStoreFactory?(request))
+                let worker = AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits,
+                                             registryCAProvider: app.registryCAProvider)
+                try await app.db.transaction { tx in try await worker.run(tx) }
+                try await worker.afterRun()
+            }
             let releases = try await Release.query(on: app.db).count()
-            XCTAssertEqual(releases, 1)
+            guard releases == 1 else {
+                XCTFail("SwiftPM publication must persist exactly one release")
+                throw Abort(.failedDependency)
+            }
             try await app.test(.GET, "fixture/mypackage/1.0.0", headers: ["Accept": "application/vnd.swift.registry.v1+json"]) { response async in
                 XCTAssertEqual(response.status, .notFound)
             }
