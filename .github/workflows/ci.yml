@@ -268,7 +268,7 @@ jobs:
                 throw new Error('Completed fixture needs container-cleanup diagnosis');
               }
               const logs = [];
-              for (const file of ['full-tests.log', 'signed-test.log', 'caddy.log']) {
+              for (const file of ['swift-build.log', 'full-tests.log', 'signed-test.log', 'swiftpm-live.log', 'caddy.log']) {
                 const location = path.join(directory, file);
                 if (!fs.existsSync(location)) continue;
                 const stat = fs.lstatSync(location);
@@ -375,7 +375,6 @@ jobs:
       - name: Build and test
         run: |
           if [ -f server/Package.swift ]; then
-            swift build --package-path server --build-tests
             python3 scripts/server-signed-tls.py
           else
             echo "::error::server/Package.swift 없음"

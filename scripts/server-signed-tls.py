@@ -300,6 +300,12 @@ def main():
             'repository': os.environ['GITHUB_REPOSITORY'], 'run': run, 'attempt': attempt, 'job': 'server'
         }))
         try:
+            # Use the same process-group fence as the tests so cancellation reaps compiler writers before workspace cleanup.
+            build_env = {key: os.environ[key] for key in
+                         ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'GITHUB_ACTIONS', 'LD_LIBRARY_PATH'] if key in os.environ}
+            build_env['GIT_TERMINAL_PROMPT'] = '0'
+            test_command(['swift', 'build', '--package-path', 'server', '--build-tests'],
+                         build_env, directory / 'swift-build.log', 10800)
             archive = directory / 'caddy.tar.gz'
             command(['curl', '--fail', '--location', '--header', 'Accept: application/octet-stream',
                      '--proto', '=https', '--proto-redir', '=https',

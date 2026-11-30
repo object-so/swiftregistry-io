@@ -5,10 +5,12 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -176,6 +178,47 @@ class SignedTLSCITests(unittest.TestCase):
         finally:
             if child.poll() is None: child.kill()
             child.wait(timeout=5)
+
+    def test_canceled_command_stops_its_compiler_before_workspace_cleanup(self):
+        driver = """
+import importlib.util, signal, sys
+from pathlib import Path
+source, destination, child = sys.argv[1:]
+spec = importlib.util.spec_from_file_location('fixture', source)
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+def cancelled(number, frame):
+    raise SystemExit(128 + number)
+signal.signal(signal.SIGTERM, cancelled)
+fixture.test_command([sys.executable, '-c', child, destination], {}, Path(destination) / 'build.log', 30)
+"""
+        child = """
+import signal, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+def stopped(number, frame):
+    (root / 'stopped').touch()
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM, stopped)
+(root / 'ready').touch()
+time.sleep(30)
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wrapper = subprocess.Popen([sys.executable, '-c', driver, str(ROOT / 'scripts/server-signed-tls.py'),
+                                        directory, child], stdout=subprocess.DEVNULL)
+            try:
+                until = time.monotonic() + 5
+                while not (root / 'ready').exists() and time.monotonic() < until:
+                    time.sleep(0.02)
+                self.assertTrue((root / 'ready').exists())
+                wrapper.terminate()
+                self.assertEqual(wrapper.wait(timeout=8), 128 + signal.SIGTERM)
+                self.assertTrue((root / 'stopped').exists())
+            finally:
+                if wrapper.poll() is None:
+                    wrapper.kill()
+                wrapper.wait(timeout=5)
 
     def test_test_child_gets_fixture_configuration_without_platform_credentials(self):
         values = dict(self.module.SERVICES, PATH='/fixture/bin', GITHUB_ACTIONS='true', GITHUB_TOKEN='fixture-platform-token',
