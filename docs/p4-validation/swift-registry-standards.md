@@ -1,0 +1,98 @@
+# Swift Package Registry 규격 원장
+
+2026-11-30에 조회했다. 제품 기준은 v0.18.2 커밋 `2902b0751f281eaa3ecb6ab6651a068f35bf3153`이다. 제안서의 상태 표기는 아래 고정 커밋을 따르며, 설치된 도구에서 실행할 수 있는지는 별도로 기록한다.
+
+| 제안 | 원문 상태 | 적용 책임 |
+| --- | --- | --- |
+| [SE-0292](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0292-package-registry-service.md) | Implemented (Swift 5.7) | 서버 읽기·호출 규약 |
+| [SE-0321](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0321-package-registry-publish.md) | Implemented (Swift 5.6) | 서버 선택 발행 엔드포인트 |
+| [SE-0378](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0378-package-registry-auth.md) | Implemented (Swift 5.8) | 서버 인증과 SwiftPM 자격 저장 |
+| [SE-0391](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0391-package-registry-publish.md) | Implemented (Swift 5.9) | 발행 CLI·서명과 서버 연동 |
+| [SE-0536](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0536-registry-search.md) | Implemented (Swift 6.5) | 선택 검색 API와 SwiftPM 검색 CLI |
+| [SE-0226](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0226-package-manager-target-based-dep-resolution.md) | Partially implemented (Swift 5.2) | SwiftPM 의존성 해석 |
+| [SE-0291](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0291-package-collections.md) | Implemented (Swift 5.5) | SwiftPM 컬렉션 |
+| [SE-0325](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0325-swiftpm-additional-plugin-apis.md) | Implemented (Swift 5.6) | SwiftPM 플러그인 API |
+| [SE-0387](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0387-cross-compilation-destinations.md) | Implemented (Swift 6.1) | Swift SDK. 레지스트리 호스팅은 향후 방향 |
+| [SE-0450](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0450-swiftpm-package-traits.md) | Implemented (Swift 6.1) | SwiftPM 특성 설정 |
+| [SE-0500](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0500-package-manager-templates.md) | Accepted | SwiftPM 템플릿 |
+| [SE-0534](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0534-swiftpm-exact-literal-version-matching.md) | Rejected | 서버 적용 제외. 거절 |
+| [SE-0535](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0535-global-mirrors-configuration-cli.md) | Implemented (Swift 6.5) | SwiftPM 미러 CLI |
+| [SE-0549](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0549-swiftpm-proxy-configuration.md) | Returned for revision | 서버 적용 제외. 수정 요청 |
+| [SE-0219](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0219-package-manager-dependency-mirroring.md) | Implemented (Swift 5.0) | SwiftPM 미러 |
+| [SE-0272](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0272-swiftpm-binary-dependencies.md) | Implemented (Swift 5.3) | SwiftPM 바이너리 대상 |
+| [SE-0301](https://github.com/swiftlang/swift-evolution/blob/58a97fabc7233f58af6b8a1e8d3d5a25fb4f7060/proposals/0301-package-editing-commands.md) | Implemented (Swift 6.0) | SwiftPM 편집 명령 |
+
+## 서버 규약의 첫 대조
+
+| 제안 | 적용 조건과 코드 근거 | 남은 검증 |
+| --- | --- | --- |
+| SE-0292 | 릴리스 목록, 메타데이터, manifest, ZIP, 식별자 API는 `PackageController.swift:28,80,175`, `ManifestController.swift:18`, `IdentifiersController.swift:31`에서 제공한다. | 416 응답과 메타데이터 URI 차이는 [#598](https://github.com/object-so/swiftregistry-io/issues/598). |
+| SE-0321 | 발행을 제공하는 서버의 PUT 계약은 `PublishController.swift:23,53`에서 시작한다. | 응답과 상태 전이의 필수·권고 조항 및 실제 SwiftPM 발행은 [#599](https://github.com/object-so/swiftregistry-io/issues/599). |
+| SE-0378 | `LoginController.swift:9,15`의 서버 로그인과 SwiftPM의 자격 증명 저장은 별도 구현이다. | 설치된 SwiftPM에서 자격 저장·정리 및 private resolve를 검증할 예정. [#599](https://github.com/object-so/swiftregistry-io/issues/599) |
+| SE-0391 | SwiftPM이 아카이브와 서명을 만들고, 발행 서버가 multipart 입력과 검증을 처리한다. | 기준 CI에서 `SwiftPMPublishLiveTests.testRealSwiftPMPublishesPrivatePackage`는 skip. 실제 TLS·서명·비동기 발행 증거는 [#599](https://github.com/object-so/swiftregistry-io/issues/599). |
+| SE-0536 | 검색은 선택 기능이다. 검색을 제공하면 availability에 capability를 알린다. 결과 내 중복 배제와 결정적 페이지 순서는 필수이며, 후속 결과가 있을 때 pagination Link는 권고다. 구현 진입점은 `SearchController.swift:6,8`이다. | 서버 CI에서 페이지 순서, 중복과 가시성은 통과했다. pagination Link는 [#598](https://github.com/object-so/swiftregistry-io/issues/598), 웹 실API 연결은 [#600](https://github.com/object-so/swiftregistry-io/issues/600), 성능은 [#606](https://github.com/object-so/swiftregistry-io/issues/606). |
+
+[SwiftPM 레지스트리 명세 고정본](https://github.com/swiftlang/swift-package-manager/blob/60ee711f97839792b7d3d695e32e09af24b23699/Documentation/PackageRegistry/Registry.md) · [v0.18.2 서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/46305098773/job/141478615176)
+
+## 주요 조항과 검증 근거
+
+아래 시험 수는 v0.18.2 서버 CI 로그에서 해당 XCTest 클래스의 실제 결과를 집계했다. 클래스 통과 수는 각 조항의 완전한 준수를 뜻하지 않는다.
+
+| 조항 | 강도와 적용 조건 | 구현과 실행 근거 |
+| --- | --- | --- |
+| SE-0292 §§4.1–4.3 | 릴리스 버전 순서와 응답 상태는 권고다. 적용되는 대체 manifest 링크는 필수다. | `PackageController.swift:28,80`, `ManifestController.swift:18,64`. `ManifestRouteTests` 8건 통과. |
+| SE-0292 §§4.4–4.5 | ZIP 응답의 길이와 서명된 릴리스의 서명 헤더, 식별자 응답 배열은 필수다. 다운로드한 아카이브의 무결성과 서명 검사는 클라이언트 책임이다. | `PackageController.swift:175`, `IdentifiersController.swift:31`. `SourceArchiveRouteTests` 14건 통과. 범위 오류 계약은 #598에 남아 있다. |
+| SE-0321 §§4.6, 4.6.3 | 발행 지원은 선택이다. 동기 성공은 201, 비동기 접수는 202와 Location이 필수다. Retry-After는 권고다. 발행된 릴리스 콘텐츠는 불변이다. | `PublishController.swift:53,118`. `PublishRouteTests` 17건 통과. 실제 SwiftPM 비동기 발행은 #599에 남아 있다. |
+| SE-0378 | 기본 로그인 검증 경로는 POST /login이다. 토큰·기본 인증과 자격 증명 저장은 제안의 별도 계약이다. | `LoginController.swift:9,15,40`. `LoginRouteTests` 5건 통과. 설치 도구의 자격 증명 저장과 private resolve는 #599에 남아 있다. |
+| SE-0391 §§4.4.3, 4.6.1–4.6.2 | 소스 아카이브는 필수다. 메타데이터와 발행 서명은 선택이며, 제공한 메타데이터와 서명에는 각 형식 계약을 적용한다. | `PublishController.swift:53`, `PublishSignatureRouteTests` 18건 통과. `SwiftPMPublishLiveTests` 1건 skip. |
+| SE-0536 Search Packages 및 Capability Advertisement | 검색은 선택이다. 지원할 때 결과에 중복을 허용하지 않으며 데이터가 같으면 페이지 크기와 offset에 관계없이 순서가 결정적이어야 한다. 후속 페이지 Link는 권고다. | `SearchController.swift:6,8`. `SearchRouteTests` 4건, `SearchDBTests` 7건 통과, 성능 1건 skip. Link 결정은 #598, 공개 웹 연동은 #600에 남아 있다. |
+
+## 설치 도구와 후속 제안
+
+### 서버 판정에서 제외하는 제안
+
+아래 항목은 표의 고정 원문에서 적용 계층을 확인했다. SwiftPM 또는 SDK가 담당하는 기능은 서버 준수 건수에 포함하지 않는다. 거절, 개정 요청, 향후 방향도 필수 구현 항목에서 제외한다.
+
+| 제안 | 근거 절 | 설치 및 제품 경계 |
+| --- | --- | --- |
+| SE-0226 | Detailed design | 대상 기반 의존성 해석은 SwiftPM에서 수행한다. 레지스트리 서버는 버전·manifest를 제공한다. |
+| SE-0291 | Detailed design | 패키지 컬렉션의 등록과 조회는 SwiftPM 컬렉션 계약이다. Registry 검색 API와 별도다. |
+| SE-0325 | Additional APIs | 플러그인과 빌드 도구의 SwiftPM API다. 호스팅 API를 추가하지 않는다. |
+| SE-0387 | Detailed Design 및 Future Directions | Swift SDK를 찾고 설치하는 명령은 SwiftPM에 있다. Registry 호스팅 가능성은 향후 방향이다. |
+| SE-0450 | Detailed design | manifest의 trait와 의존성 feature 선택은 SwiftPM이 처리한다. 서버는 제공하는 manifest를 바탕으로 버전 콘텐츠를 전송한다. |
+| SE-0500 | Detailed design | 패키지 템플릿을 사용하는 SwiftPM 기능이다. 설치된 Swift 6.4.2의 `package init` 도움말에서는 `--package-id`를 확인하지 못했다. |
+| SE-0534 | Detailed design 및 원문 상태 | 버전 식별자에 대한 거절 제안이다. 서버의 현재 SemVer 계약을 이 제안으로 바꾸지 않는다. |
+| SE-0535 | Detailed design | SwiftPM 전역 미러 CLI다. 자체 CLI가 관리하는 프로젝트 미러와 구분한다. |
+| SE-0549 | Detailed design 및 원문 상태 | SwiftPM HTTP 프록시 제안은 개정 요청 상태다. 제품의 Enterprise 프록시 판정 근거로 사용하지 않는다. |
+| SE-0219 | Detailed design | 저장소·패키지 미러 선택은 SwiftPM 설정이다. 자체 CLI는 설정 파일 생성을 지원한다. [#603](https://github.com/object-so/swiftregistry-io/issues/603) |
+| SE-0272 | New PackageDescription API 및 Checksum computation | 바이너리 타깃과 그 체크섬은 SwiftPM의 아티팩트 다운로드 계약이다. Registry 소스 ZIP과 검증 대상이 다르다. |
+| SE-0301 | Detailed design | 패키지 구성 파일 편집 명령은 SwiftPM 기능이다. 발행된 레지스트리 버전을 변경하지 않는다. |
+
+[미러 설정 병합 논의](https://github.com/swiftlang/swift-evolution/pull/3552)는 열린 제안이다. [소스 아카이브 논의](https://forums.swift.org/t/38626)와 [slim source 논의](https://forums.swift.org/t/90155)도 별도 필수 규범으로 집계하지 않는다. SwiftPM 실행으로 검증할 기능은 #599, #603에 연결한다.
+
+### API와 도구의 경계
+
+| 작업 | API와 권한 | CLI·MCP·스킬·웹 | 검증 근거 |
+| --- | --- | --- | --- |
+| 패키지·릴리스 조회 | 목록·상세·manifest·ZIP. 비공개 패키지는 해당 패키지의 읽기 권한이 필요하다. | SwiftPM resolve가 조회와 다운로드를 수행한다. MCP `package-info`는 식별자가 주어진 패키지 정보를 읽는다. 공개 상세는 웹의 익명 읽기 API를 사용한다. | 서버 `ManifestRouteTests`, `SourceArchiveRouteTests`. 실제 CLI는 #599, MCP는 #604. |
+| 인증 | `POST /login`으로 자격을 검증한다. 발행과 비공개 조회에는 각각 필요한 권한을 부여한다. | SwiftPM `package-registry login`과 자체 CLI `swiftregistry login`을 구분한다. 자체 CLI는 토큰을 netrc에 쓰고 SwiftPM 인증 설정을 갱신한다. Xcode 설정 스킬과 웹 설치 안내는 같은 권한을 사용한다. MCP에는 로그인 도구가 없다. | 서버 `LoginRouteTests`, 자체 CLI `Commands/Login.swift:24`. 설치 도구 동작은 #599와 #603. |
+| 발행과 서명 | 릴리스 PUT에 발행 권한과 소스 ZIP이 필요하다. 서명을 제공하면 서버가 형식을 검증한다. | SwiftPM `package-registry publish`가 발행한다. 자체 CLI의 서명 진단과 MCP `signing-doctor`는 점검에 쓰인다. MCP `import-request`는 별도 가져오기 요청이다. 서명 인증서 및 CI 진단 스킬도 발행과 진단을 구분한다. | 서버 `PublishRouteTests`, `PublishSignatureRouteTests`. 네이티브 발행과 서명은 #599. |
+| 패키지 검색 | `GET /search`는 공개 결과와 인증자의 읽기 범위 내 결과를 반환한다. | SwiftPM 6.4.2에서는 HTTP 검색 API를 사용한다. MCP에는 검색 도구가 없으며 `package-info`에는 정확한 ID가 필요하다. 공개 웹 목록의 실API 연결은 #600에서 검증한다. | `SearchRouteTests`, `SearchDBTests`. 설치 버전 확인은 아래 도움말 기록 참조. |
+
+도구 목록은 `mcp/src/contracts.ts`에서 확인했다. 웹 안내는 `web/app/[locale]/(public)/docs`의 API, 설치, Xcode, CI 페이지에 있다. 테스트 실행과 문구의 전수 대조는 [#603](https://github.com/object-so/swiftregistry-io/issues/603), [#604](https://github.com/object-so/swiftregistry-io/issues/604), [#605](https://github.com/object-so/swiftregistry-io/issues/605)에 연결한다.
+
+### #598 호환성 결정
+
+| 차이 | 기준과 처리 |
+| --- | --- |
+| ZIP 416 오류 본문 | 레지스트리 명세 §3.3은 모든 오류에 problem details를 요구한다. §4.4의 Range 지원은 권고다. 후보는 416과 Content-Range를 유지하고 공통 오류 렌더러를 사용한다. |
+| SSH 저장소 메타데이터 | 명세 부록 B의 repositoryURLs 항목은 문자열이며 HTTP 스킴을 지정하지 않는다. §4.5.1은 저장소 소유권 검증을 권고한다. 발행 입력의 HTTP(S) 제한을 유지한다. SSH만 갖고 있는 발행자는 같은 저장소의 HTTPS 표기를 사용할 수 있다. 읽기 응답에서 이미 허용하는 alternate 표기와 서버 관리 매핑의 canonical 규칙도 유지한다. |
+| 검색 페이지 링크 | SE-0536의 페이지 링크는 다음 결과가 있을 때 권고한다. 후보는 기존 JSON limit·offset을 유지하고 첫 페이지, 다음 페이지, 마지막 페이지의 상대 URL을 제공한다. |
+
+근거는 위 SwiftPM 레지스트리 명세 고정본과 제안 표의 SE-0536 고정 원문에 있다. [#598](https://github.com/object-so/swiftregistry-io/issues/598)
+
+- Xcode 27.2(27B52)의 Apple Swift 6.4.2에서 `swift package-registry --help`에 login, logout, publish가 있었고 search는 없었다. `swift package init --help`에는 `--package-id`가 없었다. 도움말로 발행이나 검색을 실행했다고 판단하지 않는다.
+- mTLS는 원문 제안 PR과 SwiftPM 구현 PR이 모두 열려 있다. [Evolution #3530](https://github.com/swiftlang/swift-evolution/pull/3530) · [SwiftPM #10578](https://github.com/swiftlang/swift-package-manager/pull/10578)
+- 환경변수 인증은 별도 SwiftPM 변경이다. 설치 버전별 자격 선택 동작은 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 확인한다. [SwiftPM #9925](https://github.com/swiftlang/swift-package-manager/pull/9925) · [#9941](https://github.com/swiftlang/swift-package-manager/pull/9941)
+- 기준 CI에서 건너뛴 검색 성능 시험은 이후 격리 환경에서 별도로 실행했다. [#606 결과](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7280670779)
+- 이 원장의 상태표는 17개 제안을 포함한다. 세부 규범과 실제 SwiftPM 호환성의 전수 실행, 운영 배포는 별도 수용 근거가 필요하다. [#597](https://github.com/object-so/swiftregistry-io/issues/597) · [#607](https://github.com/object-so/swiftregistry-io/issues/607)
