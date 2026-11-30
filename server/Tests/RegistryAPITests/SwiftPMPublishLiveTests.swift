@@ -44,6 +44,18 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                                   tokenHash: hasher.hash(plaintext), scopes: [.packageRead, .packagePublish])
             try await token.create(on: app.db)
             createdToken = token
+            let organizationID = try organization.requireID()
+            let now = Date()
+            try await OrganizationSubscription(organizationID: organizationID, tier: .pro,
+                customerKey: UUID().uuidString, currentPeriodStart: now,
+                currentPeriodEnd: now.addingTimeInterval(86_400)).create(on: app.db)
+            let scope = PackageScope(organizationID: organizationID, scope: try Scope("fixture"))
+            try await scope.create(on: app.db)
+            let scopeID = try scope.requireID()
+            let package = RegistryCore.Package(scopeID: scopeID, name: try PackageName("mypackage"))
+            try await package.create(on: app.db)
+            try await TokenPackageAccess(organizationID: organizationID, scopeID: scopeID,
+                packageID: package.requireID(), tokenID: token.requireID(), permission: .publish).create(on: app.db)
             XCTAssertNotNil(app.artifactStoreFactory, "Real S3 storage must be configured")
             app.http.server.configuration.tlsConfiguration = .makeServerConfiguration(
                 certificateChain: try NIOSSLCertificate.fromPEMFile(certificate).map { .certificate($0) },
@@ -76,7 +88,10 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 throw Abort(.unauthorized)
             }
             let status = try await runSwift("package-registry", arguments: ["publish", "fixture.MyPackage", "1.0.0", "--url", baseURL], directory: directory, root: root, netrc: netrc)
-            XCTAssertEqual(status.0, 0, "Real SwiftPM publish must succeed; diagnostic category: \(status.1)")
+            guard status.0 == 0 else {
+                XCTFail("Real SwiftPM publish must succeed; diagnostic category: \(status.1)")
+                throw Abort(.failedDependency)
+            }
             let releases = try await Release.query(on: app.db).count()
             XCTAssertEqual(releases, 1)
             try await app.test(.GET, "fixture/mypackage/1.0.0", headers: ["Accept": "application/vnd.swift.registry.v1+json"]) { response async in
