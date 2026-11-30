@@ -539,6 +539,13 @@
     }
   },
   "packages": {
+    "searchErrors": {
+      "invalid": "Check the search syntax and try again.",
+      "denied": "The registry denied access to package search.",
+      "notFound": "The registry search endpoint was not found.",
+      "rateLimited": "Too many search requests. Try again shortly.",
+      "unavailable": "Package search is temporarily unavailable. Try again later."
+    },
     "emptyHint": "Try a different search term.",
     "title": "Packages",
     "sub": "Browse Swift packages published to the registry.",

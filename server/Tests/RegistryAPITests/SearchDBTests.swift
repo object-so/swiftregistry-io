@@ -84,6 +84,13 @@ final class SearchDBTests: XCTestCase {
             try await self.seed(app, org: other, scope: "other", name: "private", visibility: .private)
             for authorized in [false, true] {
                 let headers: HTTPHeaders = authorized ? ["Authorization": "Bearer search-reader"] : [:]
+                try await app.test(.GET, "search/catalog?limit=1", headers: headers) { res async throws in
+                    XCTAssertEqual(res.status, .ok)
+                    let catalog = try res.content.decode(SearchBody.self)
+                    XCTAssertEqual(catalog.total, 1)
+                    XCTAssertEqual(catalog.results.map(\.identity), ["apple.public"])
+                    XCTAssertNil(res.headers.first(name: .link))
+                }
                 try await app.test(.GET, "search?q=networking", headers: headers) { res async throws in
                     XCTAssertEqual(res.status, .ok)
                     XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")

@@ -13,7 +13,7 @@ for (const locale of ["ko", "en", "ja"]) for (const javaScriptEnabled of [true, 
       expect(response?.status()).toBe(200);
       const main = page.getByRole("main");
       await expect(main.getByRole("heading", { level: 1 })).toHaveText(t.packages.title);
-      await expect(main.getByText(t.packages.mockNotice, { exact: true })).toBeVisible();
+      await expect(main.getByText(t.packages.mockNotice, { exact: true })).toHaveCount(0);
       await expect(main.getByRole("searchbox")).toHaveValue(fixture.input);
       await expect(main.locator("h2")).toHaveText([...fixture.expected]);
       if (!fixture.expected.length) await expect(main.getByText(t.packages.empty, { exact: true })).toBeVisible();
@@ -26,13 +26,13 @@ for (const locale of ["ko", "en", "ja"]) for (const javaScriptEnabled of [true, 
       const field = page.getByRole("main").getByRole("searchbox");
       await field.fill("NetworkKit"); await field.press("Enter");
       await expect(page).toHaveURL(new RegExp(`/${locale}/packages\\?q=NetworkKit$`));
-      await expect(page.locator("main h2")).toHaveText(["acme.NetworkKit"]);
+      await expect(page.locator("main h2")).toHaveText(["acme.networkkit"]);
       const shared = await context.newPage(); await shared.goto(page.url());
-      await expect(shared.locator("main h2")).toHaveText(["acme.NetworkKit"]); await shared.close();
+      await expect(shared.locator("main h2")).toHaveText(["acme.networkkit"]); await shared.close();
       await page.reload(); await expect(field).toHaveValue("NetworkKit");
       await page.goBack(); await expect(page).toHaveURL(new RegExp(`/${locale}/packages\\?q=LinkedList&page=999$`));
-      await expect(page.locator("main h2")).toHaveText(["mona.LinkedList"]);
-      await page.goForward(); await expect(page.locator("main h2")).toHaveText(["acme.NetworkKit"]);
+      await expect(page.locator("main h2")).toHaveText(["mona.linkedlist"]);
+      await page.goForward(); await expect(page.locator("main h2")).toHaveText(["acme.networkkit"]);
     });
   });
 }

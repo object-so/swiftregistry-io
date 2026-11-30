@@ -68,7 +68,7 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
             try await enforce(request, key: "operator-auth:\(ipKey)", limit: settings.anonymous)
             return try await next.respond(to: request)
         }
-        if path == [.constant("search")] {
+        if path == [.constant("search")] || path == [.constant("search"), .constant("catalog")] {
             // A separate, lower IP budget bounds search work before authentication/DB queries.
             try await enforce(request, key: "search:\(ipKey)", limit: max(1, min(settings.anonymous, settings.authenticated) / 5))
             return try await next.respond(to: request)

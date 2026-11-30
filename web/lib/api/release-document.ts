@@ -8,7 +8,11 @@ export type ReleaseDocumentResult = { kind: "present"; metadata?: ReleaseMetadat
   | { kind: "rateLimited"; retryAfter: number | null };
 
 // IP syntax is not trust: the private ingress must replace external forwarding headers.
-async function checkDocument(segments: string[], locale: string, clientIP: string | null, validateBody: (body: unknown) => ReleaseDocumentResult): Promise<ReleaseDocumentResult> {
+type DocumentFailure = Exclude<ReleaseDocumentResult, { kind: "present" }>;
+async function checkDocument<T>(segments: string[], locale: string, clientIP: string | null,
+  validateBody: (body: unknown) => T, query?: URLSearchParams,
+  handleError?: (response: Response, body: unknown) => T,
+): Promise<T | DocumentFailure> {
   if (!segments.every(safeSegment)) return { kind: "notFound" };
   if (!isLocale(locale) || !clientIP || clientIP !== clientIP.trim() || clientIP.includes("%") || !isIP(clientIP)) return { kind: "unavailable" };
   const controller = new AbortController();
@@ -18,7 +22,9 @@ async function checkDocument(segments: string[], locale: string, clientIP: strin
     if (!raw || !/^https?:\/\/[^\s\u0000-\u001f\u007f/?#\\]+\/?$/i.test(raw)) return { kind: "unavailable" };
     const base = new URL(raw);
     if (base.username || base.password || base.port === "0") return { kind: "unavailable" };
-    const response = await fetch(new URL(`/${segments.map(encodeURIComponent).join("/")}`, base), {
+    const url = new URL(`/${segments.map(encodeURIComponent).join("/")}`, base);
+    if (query) url.search = query.toString();
+    const response = await fetch(url, {
       method: "GET", credentials: "omit", redirect: "error", cache: "no-store", signal: controller.signal,
       headers: { Accept: "application/vnd.swift.registry.v1+json", "Accept-Language": locale, "X-Forwarded-For": clientIP },
     });
@@ -28,6 +34,7 @@ async function checkDocument(segments: string[], locale: string, clientIP: strin
     }
     const body: unknown = await (await boundedResponse(response)).json();
     if (response.status === 200) return validateBody(body);
+    if (handleError) return handleError(response, body);
     if (response.status === 429) return readRateLimit(response, body);
     return { kind: readDomainProblem(response, body) };
   } catch { return { kind: "unavailable" }; }
@@ -35,12 +42,48 @@ async function checkDocument(segments: string[], locale: string, clientIP: strin
 }
 
 export function checkReleaseDocument(scope: string, name: string, version: string, locale: string, clientIP: string | null): Promise<ReleaseDocumentResult> {
-  return checkDocument([scope, name, version], locale, clientIP, body => validMetadata(body, `${scope}.${name}`, version) ? { kind: "present", metadata: body } : { kind: "unavailable" });
+  return checkDocument([scope, name, version], locale, clientIP, (body): ReleaseDocumentResult => validMetadata(body, `${scope}.${name}`, version) ? { kind: "present", metadata: body } : { kind: "unavailable" });
 }
 export async function checkPackageDocument(scope: string, name: string, locale: string, clientIP: string | null): Promise<ReleaseDocumentResult> {
-  const result = await checkDocument([scope, name], locale, clientIP, body => {
+  const result = await checkDocument([scope, name], locale, clientIP, (body): ReleaseDocumentResult => {
     const list = readReleaseList(body, scope, name);
     return list ? { kind: "present", list } : { kind: "unavailable" };
   });
   return result.kind === "gone" ? { kind: "unavailable" } : result;
+}
+
+type PublicPackageSummary = { scope: string; name: string; summary?: string; latestVersion?: string };
+type PublicSearchResult = { kind: "found"; packages: PublicPackageSummary[]; total: number }
+  | { kind: "invalid" | "denied" | "notFound" | "rateLimited" | "unavailable" };
+
+export async function getPublicPackages(query: string, limit: number, offset: number, locale: string, clientIP: string | null): Promise<PublicSearchResult> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (query) params.set("q", query);
+  const outcome = await checkDocument(query ? ["search"] : ["search", "catalog"], locale, clientIP, (body): PublicSearchResult => {
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { kind: "unavailable" };
+    const { results, total, offset: responseOffset, limit: responseLimit } = body as Record<string, unknown>;
+    if (!Array.isArray(results) || typeof total !== "number" || !Number.isSafeInteger(total) || total < 0
+        || responseOffset !== offset || responseLimit !== limit
+        || results.length !== Math.min(limit, Math.max(0, total - offset))) return { kind: "unavailable" };
+    const ids = new Set<string>();
+    const packages = results.map(row => {
+      if (!row || typeof row.identity !== "string" || ids.has(row.identity)
+          || (row.summary !== undefined && typeof row.summary !== "string")
+          || (row.latestVersion !== undefined && (typeof row.latestVersion !== "string" || !safeSegment(row.latestVersion)))) {
+        throw new Error("Invalid registry search result");
+      }
+      const parts = row.identity.split(".");
+      if (parts.length !== 2 || !parts.every(safeSegment)) throw new Error("Invalid package identity");
+      ids.add(row.identity);
+      return { scope: parts[0], name: parts[1], summary: row.summary, latestVersion: row.latestVersion };
+    });
+    return { kind: "found", packages, total };
+  }, params, (response, body): PublicSearchResult => {
+    if (response.status === 429) return { kind: readRateLimit(response, body).kind };
+    if (response.status === 400 && readDomainProblem(response, body) === "notFound") return { kind: "invalid" };
+    if (response.status === 401 || response.status === 403) return { kind: "denied" };
+    if (response.status === 404 && readDomainProblem(response, body) === "notFound") return { kind: "notFound" };
+    return { kind: "unavailable" };
+  });
+  return outcome.kind === "found" ? outcome : { kind: outcome.kind === "gone" ? "unavailable" : outcome.kind };
 }

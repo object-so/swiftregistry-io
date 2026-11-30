@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { getDictionary } from "@/lib/i18n";
-import { publicPackages } from "@/lib/api/mock";
-import { MockDataNotice } from "@/components/MockDataNotice";
+import { getPublicPackages } from "@/lib/api/release-document";
 
 const PAGE_SIZE = 6;
 
@@ -19,7 +19,6 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = getDictionary(locale);
-  // The catalogue is explicitly a demo until the real search source is connected (#577/P4).
   return { title: `${t.packages.title} — Swift Registry`, description: t.packages.sub, robots: { index: false, follow: true } };
 }
 
@@ -37,16 +36,16 @@ export default async function PackagesPage({
   const page = first(sp.page) || "1";
   const t = getDictionary(locale);
 
-  const query = q.trim().toLowerCase();
-  const filtered = query
-    ? publicPackages.filter((p) =>
-        `${p.scope}.${p.name} ${p.summary}`.toLowerCase().includes(query),
-      )
-    : publicPackages;
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const current = Math.min(Math.max(1, Number.parseInt(page, 10) || 1), totalPages);
-  const shown = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+  const query = q.trim();
+  const clientIP = (await headers()).get("x-forwarded-for");
+  const requested = Math.min(Math.max(1, Number.parseInt(page, 10) || 1), Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE));
+  let result = await getPublicPackages(query, PAGE_SIZE, (requested - 1) * PAGE_SIZE, locale, clientIP);
+  const totalPages = result.kind === "found" ? Math.max(1, Math.ceil(result.total / PAGE_SIZE)) : 1;
+  const current = Math.min(requested, totalPages);
+  if (result.kind === "found" && result.total > 0 && current !== requested) {
+    result = await getPublicPackages(query, PAGE_SIZE, (current - 1) * PAGE_SIZE, locale, clientIP);
+  }
+  const shown = result.kind === "found" ? result.packages : [];
 
   const pageHref = (n: number) =>
     `/${locale}/packages?${new URLSearchParams({ ...(q ? { q } : {}), page: String(n) })}`;
@@ -74,14 +73,15 @@ export default async function PackagesPage({
         />
       </form>
 
-      <div className="mt-3.5">
-        <MockDataNotice text={t.packages.mockNotice} />
-      </div>
-      <p className="mt-2.5 text-[13px] tabular-nums text-ink-3">
-        {t.packages.count.replace("{n}", filtered.length.toLocaleString(locale))}
-      </p>
+      {result.kind === "found" && <p className="mt-2.5 text-[13px] tabular-nums text-ink-3">
+        {t.packages.count.replace("{n}", result.total.toLocaleString(locale))}
+      </p>}
 
-      {shown.length === 0 ? (
+      {result.kind !== "found" ? (
+        <p role="alert" className="mt-10 rounded-[14px] border border-line bg-surface p-8 text-ink-2">
+          {t.packages.searchErrors[result.kind]}
+        </p>
+      ) : shown.length === 0 ? (
         <div className="mt-10 rounded-[14px] border border-dashed border-line-strong bg-surface p-8 text-center sm:p-14">
           <p className="text-[17px] font-bold text-ink">{t.packages.empty}</p>
           <p className="mt-2 text-sm text-ink-3">{t.packages.emptyHint}</p>
@@ -98,20 +98,19 @@ export default async function PackagesPage({
                     <span>{p.scope}.</span>
                     {p.name}
                   </h2>
-                <p className="mt-2.5 line-clamp-2 text-[13.5px] leading-[1.55] text-ink-2">
+                {p.summary && <p className="mt-2.5 line-clamp-2 text-[13.5px] leading-[1.55] text-ink-2">
                   {p.summary}
-                </p>
-                <div className="mt-3.5 flex flex-wrap items-center gap-3.5 border-t border-line pt-3.5 text-[12.5px] tabular-nums text-ink-3">
+                </p>}
+                {p.latestVersion && <div className="mt-3.5 flex flex-wrap items-center gap-3.5 border-t border-line pt-3.5 text-[12.5px] tabular-nums text-ink-3">
                   <span className="font-mono text-ink-2">{t.packages.latest} {p.latestVersion}</span>
-                  <span className="ml-auto">{p.downloads30d.toLocaleString(locale)} · {t.packages.downloads}</span>
-                </div>
+                </div>}
               </Link>
             </li>
           ))}
         </ul>
       )}
 
-      {totalPages > 1 ? (
+      {result.kind === "found" && totalPages > 1 ? (
         <nav
           className="mt-10 flex items-center justify-between text-sm"
           aria-label={t.packages.page}

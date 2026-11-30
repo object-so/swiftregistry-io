@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkReleaseDocument } from "./release-document";
+import { checkReleaseDocument, getPublicPackages } from "./release-document";
 
 const metadata = { id: "acme.widgets", version: "1.2.0", metadata: {}, resources: [] };
 const json = (body: unknown) => Response.json(body, { headers: { "Content-Version": "1" } });
@@ -8,6 +8,34 @@ const problem = (status: number, type = types[status] ? `tag:swiftregistry.io,20
   Response.json({ status, type, title: "合成の説明" }, { status, headers: { "Content-Version": "1", "Content-Type": "application/problem+json", "Retry-After": "60" } });
 beforeEach(() => vi.stubEnv("API_INTERNAL_URL", "http://api:8080"));
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it.each(["", "some & plus+ text"])("binds anonymous catalogue or search requests to %j", async query => {
+  const fetcher = vi.fn(async () => json({ total: 1, offset: 0, limit: 6, results: [{ identity: "fixture.mypackage" }] }));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await getPublicPackages(query, 6, 0, "ko", "203.0.113.2")).toMatchObject({
+    kind: "found", total: 1, packages: [{ scope: "fixture", name: "mypackage" }],
+  });
+  const [url, init] = fetcher.mock.calls[0] as unknown as [URL, RequestInit];
+  expect(url.pathname).toBe(query ? "/search" : "/search/catalog");
+  expect(url.searchParams.get("q")).toBe(query || null);
+  expect(init).toMatchObject({ credentials: "omit", cache: "no-store", redirect: "error" });
+  expect([...new Headers(init.headers).keys()].sort()).toEqual(["accept", "accept-language", "x-forwarded-for"]);
+});
+it.each([[400, "invalid"], [401, "denied"], [403, "denied"], [404, "notFound"], [429, "rateLimited"], [503, "unavailable"]] as const)(
+  "keeps HTTP %s separate from an empty successful search", async (status, kind) => {
+    vi.stubGlobal("fetch", vi.fn(async () => problem(status)));
+    expect(await getPublicPackages("fixture", 6, 0, "en", "203.0.113.2")).toEqual({ kind });
+  },
+);
+it("rejects a response with unexpected pagination or an unsafe identity", async () => {
+  for (const body of [
+    { results: [], total: 0, limit: 6, offset: 7 },
+    { results: [{ identity: "bad/path.name" }], total: 1, limit: 6, offset: 0 },
+  ]) {
+    vi.stubGlobal("fetch", vi.fn(async () => json(body)));
+    expect(await getPublicPackages("fixture", 6, 0, "en", "203.0.113.2")).toEqual({ kind: "unavailable" });
+  }
+});
 
 it.each(["ko", "en", "ja"])("checks registered metadata once using raw coordinates and locale %s", async locale => {
   const fetcher = vi.fn(async () => json(metadata)); vi.stubGlobal("fetch", fetcher);

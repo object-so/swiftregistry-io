@@ -3,16 +3,27 @@ import RegistryCore
 import Vapor
 
 struct SearchController: RouteCollection {
-    func boot(routes: any RoutesBuilder) throws { routes.get("search", use: search) }
+    func boot(routes: any RoutesBuilder) throws {
+        routes.get("search", use: search)
+        routes.get("search", "catalog", use: catalog)
+    }
 
     func search(_ req: Request) async throws -> Response {
+        try await list(req, publicOnly: false)
+    }
+
+    func catalog(_ req: Request) async throws -> Response {
+        try await list(req, publicOnly: true)
+    }
+
+    private func list(_ req: Request, publicOnly: Bool) async throws -> Response {
         try req.requireRegistryRepresentation(.json)
         let query: SearchQuery?
         let rawQuery: String = req.query[String.self, at: "q"] ?? ""
         let limit: Int
         let offset: Int
         do {
-            query = try SearchQuery.parse(rawQuery)
+            query = publicOnly ? nil : try SearchQuery.parse(rawQuery)
             let rawLimit = req.query[String.self, at: "limit"] ?? "20"
             let rawOffset = req.query[String.self, at: "offset"] ?? "0"
             guard let l = Int(rawLimit), (1...100).contains(l) else { throw SearchQueryError("limit must be an integer from 1 to 100") }
@@ -23,9 +34,10 @@ struct SearchController: RouteCollection {
         }
         let page: PackageSearchPage
         do {
-            if let query {
-                let searcher: FluentPackageSearch = FluentPackageSearch(database: req.db)
-                page = try await searcher.search(query,
+            if publicOnly {
+                page = try await FluentPackageSearch(database: req.db).publicCatalog(limit: limit, offset: offset)
+            } else if let query {
+                page = try await FluentPackageSearch(database: req.db).search(query,
                     principal: req.readIdentity?.principal, limit: limit, offset: offset)
             } else { page = PackageSearchPage(results: [], total: 0) }
         } catch {
@@ -46,9 +58,8 @@ struct SearchController: RouteCollection {
             var links = LinkHeaderBuilder()
             for (relation, targetOffset) in [("first", 0), ("next", offset + limit), ("last", (page.total - 1) / limit * limit)] {
                 var target = URLComponents()
-                target.path = "/search"
-                target.queryItems = [
-                    URLQueryItem(name: "q", value: rawQuery),
+                target.path = publicOnly ? "/search/catalog" : "/search"
+                target.queryItems = (publicOnly ? [] : [URLQueryItem(name: "q", value: rawQuery)]) + [
                     URLQueryItem(name: "limit", value: String(limit)),
                     URLQueryItem(name: "offset", value: String(targetOffset)),
                 ]

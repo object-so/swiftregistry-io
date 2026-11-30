@@ -1,6 +1,21 @@
 // Synthetic public registry responses shared by initial document and browser reads.
 export function registryFixture(path) {
   const headers = { "Content-Version": "1", "Cache-Control": "no-store" };
+  const url = new URL(path, "https://registry.example.test");
+  if (url.pathname === "/search/catalog" || url.pathname === "/search") {
+    const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const limit = Number(url.searchParams.get("limit") ?? 20);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const packages = [
+      { identity: "acme.networkkit", summary: "Networking", latestVersion: "1.0.0" },
+      { identity: "mona.linkedlist", summary: "연결 리스트", latestVersion: "1.0.0" },
+      { identity: "swiftlang.collections", summary: "Collections", latestVersion: "1.0.0" },
+    ];
+    const matched = url.pathname === "/search/catalog" ? packages : packages.filter(item =>
+      query && `${item.identity} ${item.summary}`.toLowerCase().includes(query));
+    return { status: 200, headers: { ...headers, "Content-Type": "application/json" },
+      body: { results: matched.slice(offset, offset + limit), total: matched.length, offset, limit } };
+  }
   if (path === "/acme/widgets") return {
     status: 200, headers: { ...headers, "Content-Type": "application/json" },
     body: { metadata: { id: "acme.widgets" }, releases: Object.fromEntries(["1.2.0", "1.1.0", "1.0.0"].map(version => [version, { url: `https://registry.example.test/acme/widgets/${version}` }])) },

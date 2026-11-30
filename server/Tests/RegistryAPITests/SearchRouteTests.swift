@@ -68,6 +68,7 @@ final class SearchRouteTests: XCTestCase {
                 let retryAfter: Int = Int(retryHeader) ?? 0
                 XCTAssertGreaterThan(retryAfter, 0)
             }
+            try await app.test(.GET, "search/catalog") { res async in XCTAssertEqual(res.status, .tooManyRequests) }
             try await app.test(.GET, "availability") { res async in XCTAssertEqual(res.status, .ok) }
         }
     }

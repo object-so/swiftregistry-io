@@ -3,12 +3,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { getDictionary } from "@/lib/i18n";
 import PackagesPage from "./page";
 
-// Only this isolated unit fixture has >6 entries; production demo data stays unchanged.
-vi.mock("@/lib/api/mock", () => ({ publicPackages: Array.from({ length: 13 }, (_, i) => ({
-  scope: "fixture", name: `package-${String(i).padStart(2, "0")}`,
-  summary: "Catalog fixture common A&B+C/?#한글", latestVersion: "1.0.0", downloads30d: 0,
-  visibility: "public", releases: [],
-})) }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": "127.0.0.1" }) }));
+vi.mock("@/lib/api/release-document", () => ({
+  getPublicPackages: async (query: string, limit: number, offset: number) => {
+    const packages = Array.from({ length: 13 }, (_, index) => ({
+      scope: "fixture", name: `package-${String(index).padStart(2, "0")}`,
+      summary: "Catalog fixture common A&B+C/?#한글", latestVersion: "1.0.0",
+    })).filter(item => `${item.name} ${item.summary}`.includes(query));
+    return { kind: "found", total: packages.length, packages: packages.slice(offset, offset + limit) };
+  },
+}));
 afterEach(cleanup);
 const firstPage = ["fixture.package-00", "fixture.package-01", "fixture.package-02", "fixture.package-03", "fixture.package-04", "fixture.package-05"];
 const secondPage = ["fixture.package-06", "fixture.package-07", "fixture.package-08", "fixture.package-09", "fixture.package-10", "fixture.package-11"];

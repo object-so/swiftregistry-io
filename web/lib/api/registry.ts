@@ -70,6 +70,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/search/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 공개 패키지 목록
+         * @description 검색어 없이 공개 패키지만 나열한다. 인증을 제공해도 비공개 패키지는 포함하지 않는다.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    offset?: number;
+                };
+                header?: {
+                    /** @description 레지스트리 미디어 타입(예: `application/vnd.swift.registry.v1+json`). 미지원 버전 → 415, 형식 오류 → 400. */
+                    Accept?: components["parameters"]["AcceptRegistry"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: paths["/search"]["get"]["responses"]["200"];
+                400: components["responses"]["Problem"];
+                406: components["responses"]["NotAcceptable"];
+                415: components["responses"]["UnsupportedMediaType"];
+                429: components["responses"]["RateLimited"];
+                503: components["responses"]["RateLimitUnavailable"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
