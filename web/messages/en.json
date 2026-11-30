@@ -1091,6 +1091,14 @@
     "resuming": "Confirming resumption."
   },
   "mirrors": {
+    "live": {
+      "dependencies": "Dependency repository URLs (one per line)",
+      "run": "Run mirror report",
+      "working": "Checking…",
+      "denied": "You cannot access mirror information for this organization.",
+      "failed": "Mirror information is temporarily unavailable. Try again.",
+      "empty": "No mirror profiles have been added."
+    },
     "title": "Git mirrors",
     "sampleNote": "Example view. These are not the selected organization's actual mirror settings or check results.",
     "sub": "Manage SwiftPM mirror profiles. A mirror is not a registry — it rewrites Git URLs to internal hosts.",
