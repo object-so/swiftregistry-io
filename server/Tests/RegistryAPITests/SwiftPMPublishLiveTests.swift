@@ -3,6 +3,7 @@ import Fluent
 import SQLKit
 import NIOSSL
 import RegistryCore
+import Crypto
 @testable import RegistryAPI
 
 final class SwiftPMPublishLiveTests: XCTestCase {
@@ -145,6 +146,16 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             }
             try await app.test(.GET, "fixture/mypackage/1.0.0", headers: ["Accept": "application/vnd.swift.registry.v1+json", "Authorization": "Bearer \(plaintext)"]) { response async in
                 XCTAssertEqual(response.status, .ok)
+            }
+            let artifact = try await Artifact.query(on: app.db).first()
+            let checksum = try XCTUnwrap(artifact?.checksum)
+            try await app.test(.GET, "fixture/mypackage/1.0.0.zip", headers: ["Authorization": "Bearer \(plaintext)"]) { response async in
+                XCTAssertEqual(response.status, .ok)
+                let bytes = Data(response.body.readableBytesView)
+                XCTAssertFalse(bytes.isEmpty)
+                let digest = SHA256.hash(data: bytes)
+                XCTAssertEqual(digest.map { String(format: "%02x", $0) }.joined(), checksum)
+                XCTAssertEqual(response.headers.first(name: "Digest"), "sha-256=\(Data(digest).base64EncodedString())")
             }
             let consumer = root.appendingPathComponent("consumer")
             let consumerSources = consumer.appendingPathComponent("Sources/Consumer")
