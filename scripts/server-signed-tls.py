@@ -19,6 +19,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CADDY_URL = 'https://api.github.com/repos/caddyserver/caddy/releases/assets/436912315'
 CADDY_SIZE = 17238873
 CADDY_SHA256 = '527fbf917c39189a1e3b31d34fa955601680b2d5c8055d2a87b8b9588dec7bb9'
+SYSTEM_CA_BUNDLE = Path('/etc/ssl/certs/ca-certificates.crt')
 HOSTS = ['PUBLIC_HOST', 'APP_HOST', 'ARTIFACT_HOST', 'REGISTRY_HOST', 'REDIRECT_HOSTS']
 METHOD = 'S3SignedDownloadIntegrationTests.testSignedDownloadAndExpiryWithTLS'
 SIGNED_BUCKET = 'signed-download-fixture'
@@ -90,6 +92,40 @@ def run_focused_test(env, destination, root=ROOT):
     text = test_command([str(binary), selector], env, destination, 60)
     validate_output(text, focused=True)
     return text
+
+
+def run_native_swiftpm(env, directory):
+    run_id = uuid.uuid4().hex[:16]
+    database = f'swiftregistry_test_swiftpm_live_{run_id}'
+    bucket = f'swiftpm-live-{run_id}'
+    db_options = ['--host=postgres', '--username=swiftregistry', '--no-password']
+    db_environment = {**env, 'PGPASSWORD': 'swiftregistry'}
+    command(['createdb', *db_options, database], env=db_environment)
+    try:
+        command(['curl', '--fail', '--silent', '--show-error', '--request', 'PUT',
+                 '--aws-sigv4', 'aws:amz:us-east-1:s3', '--user', 'minioadmin:minioadmin',
+                 f'http://minio:9000/{bucket}'], env=env)
+        # Trust the fixture CA alongside the normal roots only in the test subprocess.
+        bundle = directory / 'swiftpm-trust.pem'
+        bundle.write_bytes(SYSTEM_CA_BUNDLE.read_bytes() + (directory / 'ca.crt').read_bytes())
+        home = directory / 'swiftpm-home'
+        home.mkdir(mode=0o700)
+        fixture_env = {**env, 'RUN_SWIFTPM_LIVE_TESTS': '1', 'SWIFTPM_LIVE_RUN_ID': run_id,
+                       'DATABASE_URL': f'postgres://swiftregistry:swiftregistry@postgres:5432/{database}',
+                       'S3_BUCKET_ARTIFACTS': bucket, 'TOKEN_HASH_PEPPER': uuid.uuid4().hex,
+                       'SWIFTPM_LIVE_TLS_CERT': str(directory / 'public.crt'),
+                       'SWIFTPM_LIVE_TLS_KEY': str(directory / 'private.key'),
+                       'SSL_CERT_FILE': str(bundle), 'CURL_CA_BUNDLE': str(bundle), 'HOME': str(home)}
+        fixture_env.pop('RUN_REDIS_INTEGRATION_TESTS', None)
+        fixture_env.pop('REDIS_TEST_URL', None)
+        selector = 'RegistryAPITests.SwiftPMPublishLiveTests/testRealSwiftPMPublishesPrivatePackage'
+        binary = ROOT / 'server/.build/debug/swiftregistryPackageTests.xctest'
+        output = test_command([str(binary), selector], fixture_env, directory / 'swiftpm-live.log', 180)
+        passed = r"^Test Case 'SwiftPMPublishLiveTests\.testRealSwiftPMPublishesPrivatePackage' passed"
+        if len(re.findall(passed, output, re.M)) != 1 or not re.search(r'Executed 1 test, with 0 failures', output):
+            raise RuntimeError('Exactly one executed, non-skipped native SwiftPM test is required')
+    finally:
+        command(['dropdb', *db_options, database], env=db_environment)
 
 
 def binary_bytes(data):
@@ -309,6 +345,8 @@ def main():
                 full = test_command(['swift', 'test', '--package-path', 'server'], tests_env,
                                     directory / 'full-tests.log', 3600)
                 validate_output(full, focused=False)
+                run_native_swiftpm(tests_env, directory)
+                print('Native SwiftPM TLS: exactly one executed test, no skip; fixture database dropped', flush=True)
                 if required:
                     run_focused_test(tests_env, directory / 'signed-test.log')
                     print('Current consumer signed TLS: exactly one executed test, no skip', flush=True)

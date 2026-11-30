@@ -69,6 +69,27 @@ class SignedTLSCITests(unittest.TestCase):
                      good.replace('0 failures', '1 failures')]:
             with self.assertRaises(RuntimeError): self.module.validate_output(text, focused=False)
 
+    def test_native_swiftpm_reclaims_its_dedicated_database_after_a_skip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            roots = root / 'roots.pem'
+            roots.write_text('system\n')
+            (root / 'ca.crt').write_text('fixture\n')
+            with patch.object(self.module, 'SYSTEM_CA_BUNDLE', roots), patch.object(self.module, 'command') as command, \
+                    patch.object(self.module, 'test_command', return_value='Executed 1 test, with 0 failures') as test:
+                with self.assertRaisesRegex(RuntimeError, 'non-skipped'):
+                    self.module.run_native_swiftpm({'RUN_REDIS_INTEGRATION_TESTS': '1'}, root)
+            env = test.call_args.args[1]
+            run_id = env['SWIFTPM_LIVE_RUN_ID']
+            database = 'swiftregistry_test_swiftpm_live_' + run_id
+            self.assertTrue(env['DATABASE_URL'].endswith('/' + database))
+            self.assertEqual(env['S3_BUCKET_ARTIFACTS'], 'swiftpm-live-' + run_id)
+            self.assertEqual(Path(env['SSL_CERT_FILE']).read_text(), 'system\nfixture\n')
+            self.assertNotIn('RUN_REDIS_INTEGRATION_TESTS', env)
+            self.assertEqual(command.call_args_list[0].args[0][0], 'createdb')
+            self.assertEqual(command.call_args_list[-1].args[0][0], 'dropdb')
+            self.assertEqual(command.call_args_list[-1].args[0][-1], database)
+
     def test_focused_uses_exact_built_xctest_selector_without_swiftpm(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

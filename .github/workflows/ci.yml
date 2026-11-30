@@ -294,7 +294,7 @@ jobs:
         # MinIO는 서비스 컨테이너로 뜬다(위 services.minio). 여기서는 준비를 기다리고 테스트용 버킷을
         # 만든다. mc 바이너리도 상류에서 내려가 받을 수 없으므로 curl의 SigV4 서명으로 버킷을 만든다.
         run: |
-          apt-get update -qq && apt-get install -y -qq curl openssl python3
+          apt-get update -qq && apt-get install -y -qq curl openssl postgresql-client python3 zip
           i=0
           until curl -sf "$S3_ENDPOINT/minio/health/live" >/dev/null 2>&1; do
             i=$((i+1)); [ "$i" -gt 60 ] && { echo "MinIO 준비 대기 시간 초과"; exit 1; }
