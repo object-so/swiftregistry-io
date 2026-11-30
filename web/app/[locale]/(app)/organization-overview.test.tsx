@@ -5,11 +5,15 @@ vi.mock("next/navigation", () => ({
   redirect: (path: string) => { throw Object.assign(new Error(path), { digest: "NEXT_REDIRECT" }); },
   notFound: () => { throw Object.assign(new Error("not-found"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" }); },
 }));
-vi.mock("@/lib/auth/session", () => ({ getSessionUser: vi.fn(async () => ({ user: { id: "fixture-user", name: "Fixture", email: "fixture@example.invalid" }, memberships: [] })) }));
+vi.mock("@/lib/auth/session", () => ({
+  getSessionUser: vi.fn(async () => ({ user: { id: "fixture-user", name: "Fixture", email: "fixture@example.invalid" }, memberships: [] })),
+  authenticatedGet: vi.fn(),
+}));
 vi.mock("@/lib/api/orgs", () => ({ getMyOrgs: vi.fn(), getPackagesForOrgs: vi.fn(), getScopesForOrgs: vi.fn() }));
 vi.mock("@/components/AccountRecovery", () => ({ RecoveryLink: () => null }));
 
 import { getMyOrgs, getPackagesForOrgs, getScopesForOrgs } from "@/lib/api/orgs";
+import { authenticatedGet } from "@/lib/auth/session";
 import DashboardPage from "./dashboard/page";
 import ScopesPage from "./scopes/page";
 import MirrorsPage from "./dashboard/mirrors/page";
@@ -23,6 +27,7 @@ beforeEach(() => {
   vi.mocked(getMyOrgs).mockResolvedValue([alpha, beta]);
   vi.mocked(getPackagesForOrgs).mockResolvedValue([]);
   vi.mocked(getScopesForOrgs).mockResolvedValue([]);
+  vi.mocked(authenticatedGet).mockResolvedValue(null);
 });
 
 it("P2-D-OVERVIEW dashboard loads packages only for the URL organization", async () => {
@@ -38,10 +43,12 @@ it("P2-D-OVERVIEW scopes and counts are bound to the same selected organization"
   expect(getPackagesForOrgs).toHaveBeenCalledExactlyOnceWith([beta], "en");
 });
 
-it("P2-D-OVERVIEW mirror examples identify the validated URL organization", async () => {
+it("P2-D-OVERVIEW mirrors fetch profiles only for the validated URL organization", async () => {
   const props = { params: params(), searchParams: Promise.resolve({ org: beta.id }) };
+  vi.mocked(authenticatedGet).mockResolvedValueOnce(Response.json([]));
   const html = renderToStaticMarkup(await MirrorsPage(props));
   expect(getMyOrgs).toHaveBeenCalledTimes(1);
+  expect(authenticatedGet).toHaveBeenCalledExactlyOnceWith(`/api/orgs/${beta.id}/mirrors`);
   expect(html).toContain(beta.name);
 });
 
