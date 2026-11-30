@@ -281,6 +281,15 @@ jobs:
               if (fs.existsSync(directory)) throw new Error('Completed fixture directory remains');
             }
             core.exportVariable('CI_NODE_BINARY', process.execPath);
+      - name: Configure Ubuntu archive transport
+        run: |
+          sed -i -E 's#http://((archive|security|ports)\.ubuntu\.com/)#https://\1#g' /etc/apt/sources.list.d/ubuntu.sources
+          cat >/etc/apt/apt.conf.d/99swiftregistry-ci-transport <<'APT'
+          Acquire::Retries "2";
+          Acquire::http::Timeout "20";
+          Acquire::https::Timeout "20";
+          APT::Update::Error-Mode "any";
+          APT
       - name: MinIO 준비 대기와 버킷 생성
         # MinIO는 서비스 컨테이너로 뜬다(위 services.minio). 여기서는 준비를 기다리고 테스트용 버킷을
         # 만든다. mc 바이너리도 상류에서 내려가 받을 수 없으므로 curl의 SigV4 서명으로 버킷을 만든다.
