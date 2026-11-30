@@ -212,12 +212,10 @@ struct PackageController: RouteCollection {
         case .satisfiable(let range):
             return try await streamArchive(req, store: store, descriptor: descriptor, range: range, total: total, filename: filename, status: .partialContent)
         case .unsatisfiable:
-            // 416: bare HTTP(본문 없음, problem+json 아님) + Content-Range: bytes */{total}.
-            let response = Response(status: .rangeNotSatisfiable)
-            response.headers.replaceOrAdd(name: .contentRange, value: "bytes */\(total)")
-            response.headers.replaceOrAdd(name: .acceptRanges, value: "bytes")
-            response.body = .empty
-            return response
+            throw Abort(.rangeNotSatisfiable, headers: [
+                "Content-Range": "bytes */\(total)",
+                "Accept-Ranges": "bytes",
+            ])
         }
     }
 

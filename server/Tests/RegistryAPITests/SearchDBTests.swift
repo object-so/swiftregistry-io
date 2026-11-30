@@ -199,6 +199,21 @@ final class SearchDBTests: XCTestCase {
                 XCTAssertEqual(page.total, 6); pages += self.identities(page)
             }
             XCTAssertEqual(pages, self.identities(whole)); XCTAssertEqual(Set(pages).count, 6)
+            for offset in [0, 2, 4] {
+                let path = "search?q=description:networking%20OR%20name:a&limit=2&offset=\(offset)"
+                try await app.test(.GET, path) { res async throws in
+                    let body = try res.content.decode(SearchBody.self)
+                    XCTAssertEqual(body.total, 6)
+                    XCTAssertEqual(body.offset, offset)
+                    let link = res.headers.first(name: .link)
+                    if offset == 4 {
+                        XCTAssertNil(link)
+                    } else {
+                        let query = "/search?q=description:networking%20OR%20name:a&limit=2&offset="
+                        XCTAssertEqual(link, "<\(query)0>; rel=\"first\", <\(query)\(offset + 2)>; rel=\"next\", <\(query)4>; rel=\"last\"")
+                    }
+                }
+            }
             let scoped = try await self.search(app, "networking scope:apple OR scope:vapor NOT name:c")
             XCTAssertEqual(scoped.total, 4)
         }

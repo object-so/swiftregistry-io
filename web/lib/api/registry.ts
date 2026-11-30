@@ -101,6 +101,8 @@ export interface paths {
                 200: {
                     headers: {
                         "Content-Version": components["headers"]["ContentVersion"];
+                        /** @description 후속 결과가 있을 때 첫 페이지, 다음 페이지, 마지막 페이지의 상대 URL을 제공한다. 각 URL은 원래 검색어와 limit을 유지한다. */
+                        Link?: string;
                         "Cache-Control": components["headers"]["CacheControl"];
                         Vary: components["headers"]["VaryAuthorization"];
                         [name: string]: unknown;
@@ -672,11 +674,14 @@ export interface paths {
                 /** @description 만족 불가 Range. */
                 416: {
                     headers: {
+                        "Content-Version": components["headers"]["ContentVersion"];
                         "Content-Range"?: string;
                         "Accept-Ranges"?: string;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
                 };
                 429: components["responses"]["RateLimited"];
                 503: components["responses"]["RateLimitUnavailable"];

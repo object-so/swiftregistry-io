@@ -8,10 +8,10 @@ struct SearchController: RouteCollection {
     func search(_ req: Request) async throws -> Response {
         try req.requireRegistryRepresentation(.json)
         let query: SearchQuery?
+        let rawQuery: String = req.query[String.self, at: "q"] ?? ""
         let limit: Int
         let offset: Int
         do {
-            let rawQuery: String = req.query[String.self, at: "q"] ?? ""
             query = try SearchQuery.parse(rawQuery)
             let rawLimit = req.query[String.self, at: "limit"] ?? "20"
             let rawOffset = req.query[String.self, at: "offset"] ?? "0"
@@ -42,6 +42,24 @@ struct SearchController: RouteCollection {
         let body: SearchBody = SearchBody(results: results, total: page.total, offset: offset, limit: limit)
         let response: Response = try RegistryResponseFactory.json(body)
         response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
+        if offset < page.total, limit < page.total - offset {
+            var links = LinkHeaderBuilder()
+            for (relation, targetOffset) in [("first", 0), ("next", offset + limit), ("last", (page.total - 1) / limit * limit)] {
+                var target = URLComponents()
+                target.path = "/search"
+                target.queryItems = [
+                    URLQueryItem(name: "q", value: rawQuery),
+                    URLQueryItem(name: "limit", value: String(limit)),
+                    URLQueryItem(name: "offset", value: String(targetOffset)),
+                ]
+                if let url = target.string {
+                    links.add(url: url.replacingOccurrences(of: "+", with: "%2B"), rel: relation)
+                }
+            }
+            if let value = links.headerValue {
+                response.headers.replaceOrAdd(name: .link, value: value)
+            }
+        }
         return response
     }
 }

@@ -140,11 +140,14 @@ final class SourceArchiveRouteTests: XCTestCase {
 
     func testUnsatisfiableRangeReturns416() async throws {
         try await withArchive { app in
-            try await app.test(.GET, "demo/example/1.0.0.zip", headers: ["Range": "bytes=5000-6000"]) { res async in
+            try await app.test(.GET, "demo/example/1.0.0.zip", headers: ["Range": "bytes=5000-6000"]) { res async throws in
                 XCTAssertEqual(res.status, .rangeNotSatisfiable)
                 XCTAssertEqual(res.headers.first(name: .contentRange), "bytes */2048")
-                XCTAssertEqual(res.body.readableBytes, 0)
-                XCTAssertNotEqual(res.headers.first(name: .contentType), "application/problem+json")
+                XCTAssertEqual(res.headers.first(name: .acceptRanges), "bytes")
+                XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: Data(res.body.readableBytesView))
+                XCTAssertEqual(problem.status, 416)
+                XCTAssertEqual(problem.instance, "/demo/example/1.0.0.zip")
                 XCTAssertEqual(res.headers.first(name: "Content-Version"), "1")
             }
         }
