@@ -3,10 +3,19 @@ import Fluent
 import SQLKit
 import NIOSSL
 import RegistryCore
+import Crypto
 @testable import RegistryAPI
 
 final class SwiftPMPublishLiveTests: XCTestCase {
     func testRealSwiftPMPublishesPrivatePackage() async throws {
+        try await publishPrivatePackage(signed: false)
+    }
+
+    func testRealSwiftPMPublishesSignedPrivatePackage() async throws {
+        try await publishPrivatePackage(signed: true)
+    }
+
+    private func publishPrivatePackage(signed: Bool) async throws {
         guard Environment.get("RUN_SWIFTPM_LIVE_TESTS") == "1" else {
             throw XCTSkip("Real SwiftPM requires an isolated test container and dedicated database.")
         }
@@ -45,6 +54,20 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try await token.create(on: app.db)
             createdToken = token
             let organizationID = try organization.requireID()
+            var signingArguments: [String] = []
+            var signingPolicy = ["onUnsigned": "warn"]
+            if signed {
+                let ca = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_SIGNING_CA"))
+                let leaf = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_SIGNING_LEAF"))
+                let key = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_SIGNING_KEY"))
+                let trustRoot = try TrustRoot(name: "SwiftPM fixture publisher", pemEncoded: String(contentsOfFile: ca, encoding: .utf8))
+                try await SigningTrustRootRecord(organizationID: organizationID, root: trustRoot).create(on: app.db)
+                let trusted = root.appendingPathComponent("package-signing-roots")
+                try FileManager.default.createDirectory(at: trusted, withIntermediateDirectories: false)
+                try Data(trustRoot.derEncoded).write(to: trusted.appendingPathComponent("fixture.der"))
+                signingPolicy = ["onUnsigned": "error", "onUntrustedCertificate": "error", "trustedRootCertificatesPath": trusted.path]
+                signingArguments = ["--private-key-path", key, "--cert-chain-paths", leaf]
+            }
             let now = Date()
             try await OrganizationSubscription(organizationID: organizationID, tier: .pro,
                 customerKey: UUID().uuidString, currentPeriodStart: now,
@@ -71,7 +94,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try "public let answer = 42\n".write(to: sources.appendingPathComponent("MyPackage.swift"), atomically: true, encoding: .utf8)
             let config = root.appendingPathComponent("config")
             try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
-            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["packageOverrides": ["fixture.mypackage": ["signing": ["onUnsigned": "warn"]]]]])
+            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["packageOverrides": ["fixture.mypackage": ["signing": signingPolicy]]]])
             try auth.write(to: config.appendingPathComponent("registries.json"))
             let netrc = root.appendingPathComponent("fixture.netrc")
             try Data().write(to: netrc)
@@ -87,7 +110,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTFail("Real SwiftPM login must succeed; diagnostic category: \(login.1)")
                 throw Abort(.unauthorized)
             }
-            let status = try await runSwift("package-registry", arguments: ["publish", "fixture.MyPackage", "1.0.0", "--url", baseURL], directory: directory, root: root, netrc: netrc)
+            let status = try await runSwift("package-registry", arguments: ["publish", "fixture.MyPackage", "1.0.0", "--url", baseURL] + signingArguments, directory: directory, root: root, netrc: netrc)
             guard status.0 == 0 else {
                 XCTFail("Real SwiftPM publish must succeed; diagnostic category: \(status.1)")
                 throw Abort(.failedDependency)
@@ -111,17 +134,48 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTFail("SwiftPM publication must persist exactly one release")
                 throw Abort(.failedDependency)
             }
+            let signatures = try await ReleaseSignatureRecord.query(on: app.db).all()
+            XCTAssertEqual(signatures.count, signed ? 1 : 0)
+            if signed {
+                let signature = try XCTUnwrap(signatures.first)
+                XCTAssertEqual(signature.format, "cms-1.0.0")
+                XCTAssertFalse(signature.archiveSignature.isEmpty)
+            }
             try await app.test(.GET, "fixture/mypackage/1.0.0", headers: ["Accept": "application/vnd.swift.registry.v1+json"]) { response async in
                 XCTAssertEqual(response.status, .notFound)
             }
             try await app.test(.GET, "fixture/mypackage/1.0.0", headers: ["Accept": "application/vnd.swift.registry.v1+json", "Authorization": "Bearer \(plaintext)"]) { response async in
                 XCTAssertEqual(response.status, .ok)
             }
+            let artifact = try await Artifact.query(on: app.db).first()
+            let checksum = try XCTUnwrap(artifact?.checksum)
+            try await app.test(.GET, "fixture/mypackage/1.0.0.zip", headers: ["Authorization": "Bearer \(plaintext)"]) { response async in
+                XCTAssertEqual(response.status, .ok)
+                let bytes = Data(response.body.readableBytesView)
+                XCTAssertFalse(bytes.isEmpty)
+                let digest = SHA256.hash(data: bytes)
+                XCTAssertEqual(digest.map { String(format: "%02x", $0) }.joined(), checksum)
+                XCTAssertEqual(response.headers.first(name: "Digest"), "sha-256=\(Data(digest).base64EncodedString())")
+            }
             let consumer = root.appendingPathComponent("consumer")
             let consumerSources = consumer.appendingPathComponent("Sources/Consumer")
             try FileManager.default.createDirectory(at: consumerSources, withIntermediateDirectories: true)
             try "// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: \"Consumer\", dependencies: [.package(id: \"fixture.MyPackage\", exact: \"1.0.0\")], targets: [.executableTarget(name: \"Consumer\", dependencies: [.product(name: \"MyPackage\", package: \"fixture.mypackage\")])])\n".write(to: consumer.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
             try "import MyPackage\nprecondition(answer == 42)\n".write(to: consumerSources.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
+            if signed {
+                let trusted = root.appendingPathComponent("package-signing-roots/fixture.der")
+                let certificate = try Data(contentsOf: trusted)
+                try FileManager.default.removeItem(at: trusted)
+                let isolated = root.appendingPathComponent("fresh-consumer")
+                try FileManager.default.createDirectory(at: isolated, withIntermediateDirectories: false)
+                try FileManager.default.copyItem(at: config, to: isolated.appendingPathComponent("config"))
+                let untrustedConsumer = isolated.appendingPathComponent("consumer")
+                try FileManager.default.copyItem(at: consumer, to: untrustedConsumer)
+                let rejected = try await runSwift("package", arguments: ["resolve"], directory: untrustedConsumer, root: isolated, netrc: netrc)
+                XCTAssertNotEqual(rejected.0, 0, "A fresh consumer must reject the untrusted signing certificate")
+                XCTAssertEqual(rejected.1, "untrusted")
+                try certificate.write(to: trusted, options: .withoutOverwriting)
+            }
             let resolved = try await runSwift("package", arguments: ["resolve"], directory: consumer, root: root, netrc: netrc)
             XCTAssertEqual(resolved.0, 0, "Real private resolve must succeed; diagnostic category: \(resolved.1)")
             let lock = try Data(contentsOf: consumer.appendingPathComponent("Package.resolved"))
@@ -165,7 +219,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let bytes = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             let diagnostic = String(decoding: bytes, as: UTF8.self).lowercased()
-            let category = ["wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
+            let category = ["untrusted", "wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
             return (process.terminationStatus, category)
         }.value
     }

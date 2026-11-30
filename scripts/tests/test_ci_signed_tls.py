@@ -96,6 +96,27 @@ class SignedTLSCITests(unittest.TestCase):
             self.assertEqual(command.call_args_list[-1].args[0][0], 'dropdb')
             self.assertEqual(command.call_args_list[-1].args[0][-1], database)
 
+    def test_signed_native_swiftpm_uses_distinct_selector_and_signing_material(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            roots = root / 'roots.pem'
+            roots.write_text('system')
+            (root / 'ca.crt').write_text('tls-fixture')
+            material = tuple(root / name for name in ('signing-ca.pem', 'signing-leaf.der', 'signing-key.der'))
+            method = 'testRealSwiftPMPublishesSignedPrivatePackage'
+            output = f"Test Case 'SwiftPMPublishLiveTests.{method}' passed\nExecuted 1 test, with 0 failures"
+            with patch.object(self.module, 'SYSTEM_CA_BUNDLE', roots), \
+                    patch.object(self.module, 'command') as command, \
+                    patch.object(self.module, 'swiftpm_signing_certificates', return_value=material), \
+                    patch.object(self.module, 'test_command', return_value=output) as test:
+                self.module.run_native_swiftpm({}, root, signed=True)
+            args, env, _, _ = test.call_args.args
+            self.assertEqual(args[-1], f'RegistryAPITests.SwiftPMPublishLiveTests/{method}')
+            for name, path in zip(('CA', 'LEAF', 'KEY'), material):
+                self.assertEqual(env[f'SWIFTPM_LIVE_SIGNING_{name}'], str(path))
+            self.assertEqual(roots.read_text(), 'system')
+            self.assertEqual(command.call_args_list[-1].args[0][0], 'dropdb')
+
     def test_focused_uses_exact_built_xctest_selector_without_swiftpm(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
