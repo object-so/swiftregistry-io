@@ -5,8 +5,8 @@
 | 항목 | 현재 근거 | 후속 확인 |
 | --- | --- | --- |
 | 최종 내보내기 | 2026-12-01 Claude Design의 무료 Project archive에서 SHA-256 `9579436e8b087641cbe90799ef3fe2039b3e720565316e406caa1ebaf5cb5d9a`를 확보했다. 항목 28개와 CRC 오류 0건을 확인했다. | 이전 보관본 `cf572b03f4e4801302220fb23560ce9684461c43f7d48c97b5088e4999f07c5b`와 비교한 결과 내부 경로와 모든 파일의 바이트가 같았다. [내보내기 기록](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295584980) · [비교 기록](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295603875) |
-| 공개 사이트와 사용자 콘솔 | 새 ZIP의 `Swift Registry.dc.html`에서 진입점 18조합과 화면 인덱스 74개를 실행했다. 인덱스는 1280px 다크 및 390px 라이트에서 각 74회 통과했다. | 모든 내부 상태의 언어 교차와 운영 UI 수용은 남아 있다. [화면 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295735434) |
-| 운영자 콘솔 | 새 ZIP의 `Swift Registry Admin.dc.html`에서 진입점 18조합, 내부 메뉴 11개, 상세 6개를 검증했다. 상세에서 Enter·Space로 열고 닫을 때 목록 초점이 복귀했다. | 운영 권한·감사 정책과 운영 호스트는 #587·#593·#595에서 검증한다. [운영자 화면 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295735434) |
+| 공개 사이트와 사용자 콘솔 | 새 ZIP의 `Swift Registry.dc.html`에서 진입점 18조합과 화면 인덱스 74개를 실행했다. 화면 인덱스는 1280px 다크 및 390px 라이트에서 한국어·영어·일본어 각각 74개씩 통과했다. 총 444회다. | 인덱스에 포함되지 않은 세부 상태와 운영 UI 수용을 확인해야 한다. [다국어 화면 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295862308) |
+| 운영자 콘솔 | 새 ZIP의 `Swift Registry Admin.dc.html`에서 진입점 18조합, 내부 메뉴 11개, 상세 6개를 검증했다. 390px에서 상세 6개를 한국어·영어·일본어와 다크·라이트로 조합해 36회 통과했다. Enter·Space 열기, 목록 초점 복귀와 가로 넘침을 확인했다. | 운영 권한·감사 정책과 운영 호스트는 #587·#593·#595에서 검증한다. [운영자 키보드 시험](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295886879) |
 | 오프라인 런타임 | ZIP 밖에서 해시를 확인한 세 파일을 지정 URL에만 제공한다. 오프라인 런타임은 원본 ZIP의 일부가 아니다. | ZIP 교체 시 원본과 제공 파일의 해시를 다시 확인한다. |
 | GitHub 추적 | P0~P4 에픽 5개, 하위 연결 41개, 노드 46개, 의존 연결 82개를 API로 확인했다. 해당 범위에서 순환은 0건이었다. #620은 #596의 하위 이슈이며 #607의 선행 조건이다. | 이슈 종료와 배포 후 열린 이슈 및 PR을 다시 집계한다. [관계 검사](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7295250598) |
 
