@@ -87,10 +87,10 @@
 
 | 작업 | API와 권한 | CLI·MCP·스킬·웹 | 검증 근거 |
 | --- | --- | --- | --- |
-| 패키지·릴리스 조회 | 목록·상세·manifest·ZIP. 비공개 패키지는 해당 패키지의 읽기 권한이 필요하다. | SwiftPM resolve가 조회와 다운로드를 수행한다. MCP `package-info`는 식별자가 주어진 패키지 정보를 읽는다. 공개 상세는 웹의 익명 읽기 API를 사용한다. | 서버 `ManifestRouteTests`, `SourceArchiveRouteTests`. 실제 CLI는 #599, MCP는 #604. |
+| 패키지·릴리스 조회 | 목록·상세·manifest·ZIP. 비공개 패키지는 해당 패키지의 읽기 권한이 필요하다. | SwiftPM resolve가 조회와 다운로드를 수행한다. MCP `package-info`는 정확한 scope와 name, 읽기 토큰으로 버전 목록을 조회한다. version을 지정하면 해당 릴리스의 메타데이터를 반환한다. 공개 상세는 웹의 익명 읽기 API를 사용한다. | 서버 `ManifestRouteTests`, `SourceArchiveRouteTests`. 실제 CLI는 #599, MCP는 #604. |
 | 인증 | `POST /login`으로 자격을 검증한다. 발행과 비공개 조회에는 각각 필요한 권한을 부여한다. | SwiftPM `package-registry login`과 자체 CLI `swiftregistry login`을 구분한다. 자체 CLI는 토큰을 netrc에 쓰고 SwiftPM 인증 설정을 갱신한다. Xcode 설정 스킬과 웹 설치 안내는 같은 권한을 사용한다. MCP에는 로그인 도구가 없다. | 서버 `LoginRouteTests`, 자체 CLI `Commands/Login.swift:24`. 설치 도구 동작은 #599와 #603. |
-| 발행과 서명 | 릴리스 PUT에 발행 권한과 소스 ZIP이 필요하다. 서명을 제공하면 서버가 형식을 검증한다. | SwiftPM `package-registry publish`가 발행한다. 자체 CLI의 서명 진단과 MCP `signing-doctor`는 점검에 쓰인다. MCP `import-request`는 별도 가져오기 요청이다. 서명 인증서 및 CI 진단 스킬도 발행과 진단을 구분한다. | 서버 `PublishRouteTests`, `PublishSignatureRouteTests`. 네이티브 발행과 서명은 #599. |
-| 패키지 검색 | `GET /search`는 공개 결과와 인증자의 읽기 범위 내 결과를 반환한다. | SwiftPM 6.4.2에서는 HTTP 검색 API를 사용한다. MCP에는 검색 도구가 없으며 `package-info`에는 정확한 ID가 필요하다. 공개 웹 목록의 실API 연결은 #600에서 검증한다. | `SearchRouteTests`, `SearchDBTests`. 설치 버전 확인은 아래 도움말 기록 참조. |
+| 발행과 서명 | 릴리스 PUT에 발행 권한과 소스 ZIP이 필요하다. 서명을 제공하면 서버가 형식을 검증한다. | SwiftPM `package-registry publish`가 발행한다. 자체 CLI의 서명 진단과 MCP `signing-doctor`는 점검에 쓰인다. MCP는 직접 발행을 지원하지 않는다. `import-request`는 조직의 `mirror:admin` 토큰으로 관리 API에 미러 프로필을 생성한다. 서명 인증서 및 CI 진단 스킬도 발행과 진단을 구분한다. | 서버 `PublishRouteTests`, `PublishSignatureRouteTests`. 네이티브 발행과 서명은 #599. |
+| 패키지 검색 | `GET /search`는 공개 결과와 인증자의 읽기 범위 내 결과를 반환한다. | SwiftPM 6.4.2 사용자는 `GET /search?q=검색어`를 HTTP 클라이언트로 호출할 수 있다. MCP에는 검색 도구가 없으며 `package-info`에는 정확한 ID가 필요하다. 공개 웹 목록의 실API 연결은 #600에서 검증한다. | `SearchRouteTests`, `SearchDBTests`. 설치 버전 확인은 아래 도움말 기록 참조. |
 
 도구 목록은 `mcp/src/contracts.ts`에서 확인했다. 웹 안내는 `web/app/[locale]/(public)/docs`의 API, 설치, Xcode, CI 페이지에 있다. 테스트 실행과 문구의 전수 대조는 [#603](https://github.com/object-so/swiftregistry-io/issues/603), [#604](https://github.com/object-so/swiftregistry-io/issues/604), [#605](https://github.com/object-so/swiftregistry-io/issues/605)에 연결한다.
 
