@@ -4,6 +4,9 @@ import SQLKit
 import NIOSSL
 import RegistryCore
 import Crypto
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import RegistryAPI
 
 final class SwiftPMPublishLiveTests: XCTestCase {
@@ -157,11 +160,10 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTAssertEqual(digest.map { String(format: "%02x", $0) }.joined(), checksum)
                 XCTAssertEqual(response.headers.first(name: "Digest"), "sha-256=\(Data(digest).base64EncodedString())")
             }
-            let consumer = root.appendingPathComponent("consumer")
-            let consumerSources = consumer.appendingPathComponent("Sources/Consumer")
-            try FileManager.default.createDirectory(at: consumerSources, withIntermediateDirectories: true)
-            try "// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: \"Consumer\", dependencies: [.package(id: \"fixture.MyPackage\", exact: \"1.0.0\")], targets: [.executableTarget(name: \"Consumer\", dependencies: [.product(name: \"MyPackage\", package: \"fixture.mypackage\")])])\n".write(to: consumer.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
-            try "import MyPackage\nprecondition(answer == 42)\n".write(to: consumerSources.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
+            let anonymousResults = try await search(baseURL, token: nil)
+            XCTAssertTrue(anonymousResults.isEmpty)
+            let privateResults = try await search(baseURL, token: plaintext)
+            let consumer = try makeConsumer(root: root, results: privateResults)
             if signed {
                 let trusted = root.appendingPathComponent("package-signing-roots/fixture.der")
                 let certificate = try Data(contentsOf: trusted)
@@ -176,18 +178,23 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTAssertEqual(rejected.1, "untrusted")
                 try certificate.write(to: trusted, options: .withoutOverwriting)
             }
-            let resolved = try await runSwift("package", arguments: ["--very-verbose", "resolve"], directory: consumer, root: root, netrc: netrc)
-            XCTAssertEqual(resolved.0, 0, "Real private resolve must succeed; diagnostic category: \(resolved.1)")
-            XCTAssertEqual(resolved.archiveChecksum, checksum, "SwiftPM must hash the downloaded release ZIP")
-            let lock = try Data(contentsOf: consumer.appendingPathComponent("Package.resolved"))
-            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: lock) as? [String: Any])
-            let pins = try XCTUnwrap(json["pins"] as? [[String: Any]])
-            XCTAssertEqual(pins.count, 1)
-            XCTAssertTrue((pins.first?["identity"] as? String)?.lowercased() == "fixture.mypackage")
-            XCTAssertTrue(pins.first?["kind"] as? String == "registry")
-            XCTAssertTrue((pins.first?["state"] as? [String: Any])?["version"] as? String == "1.0.0")
-            let executed = try await runSwift("run", arguments: ["Consumer"], directory: consumer, root: root, netrc: netrc)
-            XCTAssertEqual(executed.0, 0, "Consumer must build/run downloaded library; diagnostic category: \(executed.1)")
+            try await resolveAndRun(consumer, root: root, netrc: netrc, checksum: checksum)
+
+            // Reuse the release under public visibility with a clean cache and no usable token.
+            token.revokedAt = Date()
+            try await token.update(on: app.db)
+            package.visibility = .public
+            try await package.update(on: app.db)
+            let publicRoot = root.appendingPathComponent("anonymous")
+            let publicConfig = publicRoot.appendingPathComponent("config")
+            try FileManager.default.createDirectory(at: publicConfig, withIntermediateDirectories: true)
+            try auth.write(to: publicConfig.appendingPathComponent("registries.json"))
+            let emptyNetrc = publicRoot.appendingPathComponent("empty.netrc")
+            try Data().write(to: emptyNetrc)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: emptyNetrc.path)
+            let publicResults = try await search(baseURL, token: nil)
+            let publicConsumer = try makeConsumer(root: publicRoot, results: publicResults)
+            try await resolveAndRun(publicConsumer, root: publicRoot, netrc: emptyNetrc, checksum: checksum)
             await app.server.shutdown()
             try await token.delete(on: app.db)
             try await app.autoRevert()
@@ -201,6 +208,49 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try? await app.asyncShutdown()
             throw error
         }
+    }
+
+    private func search(_ baseURL: String, token: String?) async throws -> [SearchBody.Result] {
+        let url = try XCTUnwrap(URL(string: baseURL + "/search?q=name%3Amypackage"))
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.swift.registry.v1+json", forHTTPHeaderField: "Accept")
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        return try JSONDecoder().decode(SearchBody.self, from: data).results
+    }
+
+    private func makeConsumer(root: URL, results: [SearchBody.Result]) throws -> URL {
+        XCTAssertEqual(results.count, 1)
+        let hit = try XCTUnwrap(results.first)
+        let version = try XCTUnwrap(hit.latestVersion)
+        guard hit.identity == "fixture.mypackage", version == "1.0.0" else {
+            XCTFail("Search must return the published fixture and version")
+            throw Abort(.failedDependency)
+        }
+        let consumer = root.appendingPathComponent("consumer")
+        let consumerSources = consumer.appendingPathComponent("Sources/Consumer")
+        try FileManager.default.createDirectory(at: consumerSources, withIntermediateDirectories: true)
+        try "// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: \"Consumer\", dependencies: [.package(id: \"\(hit.identity)\", exact: \"\(version)\")], targets: [.executableTarget(name: \"Consumer\", dependencies: [.product(name: \"MyPackage\", package: \"\(hit.identity)\")])])\n".write(to: consumer.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        try "import MyPackage\nprecondition(answer == 42)\n".write(to: consumerSources.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
+        return consumer
+    }
+
+    private func resolveAndRun(_ consumer: URL, root: URL, netrc: URL, checksum: String) async throws {
+        let resolved = try await runSwift("package", arguments: ["--very-verbose", "resolve"], directory: consumer, root: root, netrc: netrc)
+        XCTAssertEqual(resolved.0, 0, "Registry resolve must succeed; diagnostic category: \(resolved.1)")
+        XCTAssertEqual(resolved.archiveChecksum, checksum, "SwiftPM must hash the downloaded release ZIP")
+        let lock = try Data(contentsOf: consumer.appendingPathComponent("Package.resolved"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: lock) as? [String: Any])
+        let pins = try XCTUnwrap(json["pins"] as? [[String: Any]])
+        XCTAssertEqual(pins.count, 1)
+        XCTAssertTrue((pins.first?["identity"] as? String)?.lowercased() == "fixture.mypackage")
+        XCTAssertTrue(pins.first?["kind"] as? String == "registry")
+        XCTAssertTrue((pins.first?["state"] as? [String: Any])?["version"] as? String == "1.0.0")
+        let executed = try await runSwift("run", arguments: ["Consumer"], directory: consumer, root: root, netrc: netrc)
+        XCTAssertEqual(executed.0, 0, "Consumer must build/run downloaded library; diagnostic category: \(executed.1)")
     }
 
     private func runSwift(_ command: String, arguments: [String], directory: URL, root: URL, netrc: URL) async throws -> (status: Int32, category: String, archiveChecksum: String?) {
