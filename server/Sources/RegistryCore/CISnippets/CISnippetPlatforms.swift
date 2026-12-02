@@ -83,13 +83,23 @@ extension CISnippetGenerator {
         let netrc = "$registry_credentials/netrc"
         let config = usesDefaultFiles ? "$HOME/.swiftpm/configuration/registries.json" : "$registry_credentials/registries.json"
         let loginPaths = " --netrc \"\(netrc)\" --swiftpm-config \"\(config)\""
+        let inheritedConfiguration = usesDefaultFiles ? [] : [
+            "shared_config=\"$HOME/.swiftpm/configuration\"",
+            "if [ -n \"${XDG_CONFIG_HOME:-}\" ]; then shared_config=\"$XDG_CONFIG_HOME/swiftpm/configuration\"; fi",
+            "if [ \"$(uname -s)\" = Darwin ] && [ -d \"$HOME/Library/org.swift.swiftpm/configuration\" ]; then shared_config=\"$HOME/Library/org.swift.swiftpm/configuration\"; fi",
+            "for file in registries.json mirrors.json; do",
+            "  if [ -e \"$shared_config/$file\" ] || [ -L \"$shared_config/$file\" ]; then",
+            "    cp \"$shared_config/$file\" \"$registry_credentials/$file\"",
+            "  fi",
+            "done",
+        ]
         switch input.authMode {
         case .registryToken:
-            return [
+            return inheritedConfiguration + [
                 "printf '%s' \"$SWIFTPM_REGISTRY_TOKEN\" | swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin\(loginPaths) > /dev/null",
             ]
         case .netrcData:
-            return [
+            return inheritedConfiguration + [
                 "netrc_file=\"$registry_credentials/netrc.tmp\"",
                 netrcIsBase64
                     ? "printf '%s' \"$SWIFTPM_NETRC_DATA\" | base64 -d > \"$netrc_file\""
