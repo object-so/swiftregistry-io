@@ -94,7 +94,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try "public let answer = 42\n".write(to: sources.appendingPathComponent("MyPackage.swift"), atomically: true, encoding: .utf8)
             let config = root.appendingPathComponent("config")
             try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
-            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["packageOverrides": ["fixture.mypackage": ["signing": signingPolicy]]]])
+            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": baseURL]], "security": ["default": ["signing": signingPolicy]]])
             try auth.write(to: config.appendingPathComponent("registries.json"))
             let netrc = root.appendingPathComponent("fixture.netrc")
             try Data().write(to: netrc)
@@ -219,7 +219,10 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let bytes = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             let diagnostic = String(decoding: bytes, as: UTF8.self).lowercased()
-            let category = ["untrusted", "wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
+            if diagnostic.contains("the signer ") && diagnostic.contains(" is not trusted") {
+                return (process.terminationStatus, "untrusted")
+            }
+            let category = ["wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
             return (process.terminationStatus, category)
         }.value
     }
