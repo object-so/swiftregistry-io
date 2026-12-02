@@ -176,8 +176,9 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTAssertEqual(rejected.1, "untrusted")
                 try certificate.write(to: trusted, options: .withoutOverwriting)
             }
-            let resolved = try await runSwift("package", arguments: ["resolve"], directory: consumer, root: root, netrc: netrc)
+            let resolved = try await runSwift("package", arguments: ["--very-verbose", "resolve"], directory: consumer, root: root, netrc: netrc)
             XCTAssertEqual(resolved.0, 0, "Real private resolve must succeed; diagnostic category: \(resolved.1)")
+            XCTAssertEqual(resolved.archiveChecksum, checksum, "SwiftPM must hash the downloaded release ZIP")
             let lock = try Data(contentsOf: consumer.appendingPathComponent("Package.resolved"))
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: lock) as? [String: Any])
             let pins = try XCTUnwrap(json["pins"] as? [[String: Any]])
@@ -202,7 +203,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
         }
     }
 
-    private func runSwift(_ command: String, arguments: [String], directory: URL, root: URL, netrc: URL) async throws -> (Int32, String) {
+    private func runSwift(_ command: String, arguments: [String], directory: URL, root: URL, netrc: URL) async throws -> (status: Int32, category: String, archiveChecksum: String?) {
         try await Task.detached {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -211,7 +212,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                                  "--netrc-file", netrc.path, "--config-path", root.appendingPathComponent("config").path,
                                  "--security-path", root.appendingPathComponent("security").path,
                                  "--cache-path", root.appendingPathComponent("cache").path] + arguments
-            // SwiftPM diagnostics may contain credentials; assert only the exit status.
+            // Keep raw diagnostics private. SwiftPM 6.1 reports its hash of the downloaded ZIP before extraction.
             let output = Pipe()
             process.standardOutput = output
             process.standardError = output
@@ -220,10 +221,11 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             process.waitUntilExit()
             let diagnostic = String(decoding: bytes, as: UTF8.self).lowercased()
             if diagnostic.contains("the signer ") && diagnostic.contains(" is not trusted") {
-                return (process.terminationStatus, "untrusted")
+                return (process.terminationStatus, "untrusted", nil)
             }
             let category = ["wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
-            return (process.terminationStatus, category)
+            let archiveChecksum = diagnostic.firstMatch(of: /performing tofu checks on fixture\.mypackage 1\.0\.0 source archive \(checksum: '([0-9a-f]{64})'/)
+            return (process.terminationStatus, category, archiveChecksum.map { String($0.1) })
         }.value
     }
 }
