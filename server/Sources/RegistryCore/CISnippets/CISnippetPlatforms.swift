@@ -48,10 +48,14 @@ extension CISnippetGenerator {
         } else if input.packagePath != nil, !options.ignoresPackagePath {
             lines.append("cd \"$PACKAGE_PATH\"")
         }
-        var leftovers: [String] = []
-        if options.removesCredentials { leftovers.append("\"$HOME/.netrc\"") }
-        if input.authMode == .netrcData { leftovers.append("\"${netrc_file:-}\"") }
-        if !leftovers.isEmpty { lines.append("trap 'rm -f \(leftovers.joined(separator: " "))' EXIT") }
+        if options.removesCredentials {
+            lines.append("registry_credentials=$(mktemp -d)")
+        } else {
+            // Xcode reads the default netrc after post-clone. A hard link publishes it without replacing an existing file.
+            lines.append("test ! -e \"$HOME/.netrc\" && test ! -L \"$HOME/.netrc\" || { echo 'Existing .netrc; cannot configure Xcode Cloud' >&2; exit 1; }")
+            lines.append("registry_credentials=$(mktemp -d \"$HOME/.swiftregistry.XXXXXXXX\")")
+        }
+        lines.append("trap 'rm -rf -- \"$registry_credentials\"' EXIT")
 
         let scope = input.scope == nil ? "" : "--scope \"$REGISTRY_SCOPE\" "
         let global = options.globalConfiguration ? "--global " : ""
@@ -60,6 +64,9 @@ extension CISnippetGenerator {
         lines.append("test -n \"$\(secretName(input))\"")
         lines.append("umask 077")
         lines += authenticationLines(input, netrcIsBase64: options.netrcIsBase64)
+        if !options.removesCredentials {
+            lines += ["test ! -d \"$HOME/.netrc\"", "ln \"$registry_credentials/netrc\" \"$HOME/.netrc\""]
+        }
         lines += signingCheckLines(input)
         if options.resolves { lines.append(resolveCommand(input)) }
         lines += ["swiftregistry doctor", "swiftregistry mirror check --deny-public-host"]
@@ -72,20 +79,24 @@ extension CISnippetGenerator {
 
     /// 자격 증명을 러너에 놓는 명령들. GitHub Actions 본문과 다른 플랫폼의 스크립트가 같은 줄을 쓴다.
     static func authenticationLines(_ input: CISnippetInput, netrcIsBase64: Bool = false) -> [String] {
+        let usesDefaultFiles = input.platform == .xcodeCloud
+        let netrc = "$registry_credentials/netrc"
+        let config = usesDefaultFiles ? "$HOME/.swiftpm/configuration/registries.json" : "$registry_credentials/registries.json"
+        let loginPaths = " --netrc \"\(netrc)\" --swiftpm-config \"\(config)\""
         switch input.authMode {
         case .registryToken:
             return [
-                "printf '%s' \"$SWIFTPM_REGISTRY_TOKEN\" | swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin > /dev/null",
+                "printf '%s' \"$SWIFTPM_REGISTRY_TOKEN\" | swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin\(loginPaths) > /dev/null",
             ]
         case .netrcData:
             return [
-                "netrc_file=$(mktemp)",
+                "netrc_file=\"$registry_credentials/netrc.tmp\"",
                 netrcIsBase64
                     ? "printf '%s' \"$SWIFTPM_NETRC_DATA\" | base64 -d > \"$netrc_file\""
                     : "printf '%s\\n' \"$SWIFTPM_NETRC_DATA\" > \"$netrc_file\"",
                 "chmod 600 \"$netrc_file\"",
-                "mv -f \"$netrc_file\" \"$HOME/.netrc\"",
-                "config=\"$HOME/.swiftpm/configuration/registries.json\"",
+                "mv -f \"$netrc_file\" \"\(netrc)\"",
+                "config=\"\(config)\"",
                 "mkdir -p \"$(dirname \"$config\")\"",
                 "test -f \"$config\" || printf '%s\\n' '{\"authentication\":{},\"registries\":{},\"version\":1}' > \"$config\"",
                 "jq --arg host \"$REGISTRY_AUTH_HOST\" '.authentication[$host] = {\"type\": \"token\"}' \"$config\" > \"$config.tmp\"",

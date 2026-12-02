@@ -84,6 +84,12 @@ struct CISnippetGeneratorTests {
         let body = snippets.map(\.body).joined(separator: "\n")
         let secret = auth == .registryToken ? "SWIFTPM_REGISTRY_TOKEN" : "SWIFTPM_NETRC_DATA"
         #expect(body.contains(secret))
+        if platform == .xcodeCloud {
+            #expect(body.contains("ln \"$registry_credentials/netrc\" \"$HOME/.netrc\""))
+        } else {
+            #expect(!body.contains("$HOME/.netrc"))
+            #expect(body.contains("--netrc-file \"$registry_credentials/netrc\""))
+        }
         #expect(body.contains("swiftregistry mirror check --deny-public-host"))
         if auth == .registryToken {
             #expect(body.contains("certs/signer.der") && body.contains("certs/signer.key"))
@@ -162,7 +168,7 @@ struct CISnippetGeneratorTests {
         #expect(!body.contains("--token \""))
         #expect(!body.contains("set -x"))
         if auth == .registryToken {
-            #expect(body.contains("| swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin > /dev/null"))
+            #expect(body.contains("| swiftregistry login --registry \"$REGISTRY_URL\" --token-stdin --netrc \"$registry_credentials/netrc\" --swiftpm-config \"$registry_credentials/registries.json\" > /dev/null"))
             #expect(!body.contains("secrets.SWIFTPM_NETRC_DATA"))
         } else {
             #expect(body.contains("chmod 600 \"$netrc_file\""))
@@ -189,7 +195,7 @@ struct CISnippetGeneratorTests {
         #expect(!result.body.contains("SIGNING_KEY_PATH"))
         // 스니펫은 SwiftPM 의 기본값(서명 검증 켬)을 낮추지 않는다.
         #expect(!result.body.contains("--disable-signature-validation"))
-        #expect(result.body.contains("          swift package --netrc resolve\n"))
+        #expect(result.body.contains("          swift package --config-path \"$registry_credentials\" --netrc-file \"$registry_credentials/netrc\" --netrc resolve\n"))
         // 시크릿을 쓰는 워크플로다: 수동 실행을 두지 않고, 배포 브랜치를 제한할 수 있는 환경을 쓴다.
         #expect(result.body.contains("on:\n  push:\n    branches: [main]\npermissions:"))
         #expect(!result.body.contains("workflow_dispatch"))
