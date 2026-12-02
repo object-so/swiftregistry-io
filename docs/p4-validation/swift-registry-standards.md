@@ -64,7 +64,7 @@
 
 별도 소비자는 외부 연결이 없는 Docker 내부 네트워크에서 같은 릴리스를 해석했다. 시험용 루트 인증서를 제거하자 미신뢰 서명자 오류가 발생했다. 루트를 복원한 뒤 `Package.resolved`의 registry 식별자와 버전이 일치했고 소비 프로그램이 라이브러리 반환값 42를 확인했다. [실행 결과](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7356937597) · [검증 코드](https://github.com/object-so/swiftregistry-io/blob/abae9ce8c6e04eb5ba2256b162fd5e4519fe8d98/server/Tests/RegistryAPITests/SwiftPMPublishLiveTests.swift#L151)
 
-이 실행은 테스트 1건, 실패 0건, 건너뜀 0건이다. 소비자가 TLS로 받은 ZIP의 별도 체크섬 기록, 비동기 상태 조회 실패·시간 초과, 캐시 유무별 복구는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 추적한다.
+이 실행은 테스트 1건, 실패 0건, 건너뜀 0건이다. 후속 [소비자 체크섬 시험](https://github.com/object-so/swiftregistry-io/blob/74dfecaa4959811048ffd6e461d6fe60bf4f6f14/server/Tests/RegistryAPITests/SwiftPMPublishLiveTests.swift)에서는 SwiftPM 6.1이 TLS로 받은 ZIP을 추출하기 전에 계산한 SHA-256을 PostgreSQL의 릴리스 체크섬과 대조했다. 서명 및 미서명 릴리스 각각 1건이 통과했다. 비동기 상태 조회 실패·시간 초과, 캐시 유무별 복구는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 추적한다.
 
 ## 설치 도구와 후속 제안
 
