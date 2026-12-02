@@ -66,6 +66,19 @@
 
 이 실행은 테스트 1건, 실패 0건, 건너뜀 0건이다. 후속 [소비자 체크섬 시험](https://github.com/object-so/swiftregistry-io/blob/74dfecaa4959811048ffd6e461d6fe60bf4f6f14/server/Tests/RegistryAPITests/SwiftPMPublishLiveTests.swift)에서는 SwiftPM 6.1이 TLS로 받은 ZIP을 추출하기 전에 계산한 SHA-256을 PostgreSQL의 릴리스 체크섬과 대조했다. 서명 및 미서명 릴리스 각각 1건이 통과했다. 비동기 상태 조회 실패·시간 초과, 캐시 유무별 복구는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 추적한다.
 
+### SwiftPM 6.1 비동기 발행 응답
+
+Linux x64에서 네이티브 `swift package-registry publish`를 격리된 HTTPS 응답 서버에 실행했다. 네 번의 PUT 요청에서 다음 결과를 관측했다.
+
+| 서버 응답 | CLI 종료 코드 | 관측 결과 |
+| --- | --- | --- |
+| 201 | 0 | 발행 완료 메시지 |
+| 202, Location과 Retry-After 제공 | 0 | 처리 중 메시지와 상태 URL 출력 후 종료 |
+| 202, Location 누락 | 1 | 접수 응답 처리 실패 |
+| 503 | 1 | 발행 요청 실패 |
+
+상태 URL에 대한 후속 GET은 0건이었다. 따라서 이 버전에서 종료 코드 0은 접수까지 의미할 수 있다. 비동기 발행을 자동화하는 호출자는 상태 URL을 조회해 완료 여부를 판정해야 한다. 폴링 실패와 대기 기한 처리는 해당 호출자의 검증 범위다. [SwiftPM 6.1 응답 해석](https://github.com/swiftlang/swift-package-manager/blob/1fc90e29029bfeafe3550ccf08f74a86a11baa23/Sources/PackageRegistry/RegistryClient.swift#L1727) · [CLI 처리 분기](https://github.com/swiftlang/swift-package-manager/blob/1fc90e29029bfeafe3550ccf08f74a86a11baa23/Sources/PackageRegistryCommand/PackageRegistryCommand%2BPublish.swift#L235)
+
 ## 설치 도구와 후속 제안
 
 ### 서버 판정에서 제외하는 제안
