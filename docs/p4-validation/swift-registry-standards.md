@@ -24,12 +24,12 @@
 
 ## 서버 규약의 첫 대조
 
-| 제안 | 적용 조건과 코드 근거 | 남은 검증 |
+| 제안 | 적용 조건과 코드 근거 | 실행 근거와 남은 검증 |
 | --- | --- | --- |
 | SE-0292 | 릴리스 목록, 메타데이터, manifest, ZIP, 식별자 API는 `PackageController.swift:28,80,175`, `ManifestController.swift:18`, `IdentifiersController.swift:31`에서 제공한다. | 416 응답과 메타데이터 URI 차이는 [#598](https://github.com/object-so/swiftregistry-io/issues/598). |
 | SE-0321 | 발행을 제공하는 서버의 PUT 계약은 `PublishController.swift:23,53`에서 시작한다. | 응답과 상태 전이의 필수·권고 조항 및 실제 SwiftPM 발행은 [#599](https://github.com/object-so/swiftregistry-io/issues/599). |
-| SE-0378 | `LoginController.swift:9,15`의 서버 로그인과 SwiftPM의 자격 증명 저장은 별도 구현이다. | 설치된 SwiftPM에서 자격 저장·정리 및 private resolve를 검증할 예정. [#599](https://github.com/object-so/swiftregistry-io/issues/599) |
-| SE-0391 | SwiftPM이 아카이브와 서명을 만들고, 발행 서버가 multipart 입력과 검증을 처리한다. | 기준 CI에서 `SwiftPMPublishLiveTests.testRealSwiftPMPublishesPrivatePackage`는 skip. 실제 TLS·서명·비동기 발행 증거는 [#599](https://github.com/object-so/swiftregistry-io/issues/599). |
+| SE-0378 | `LoginController.swift:9,15`의 서버 로그인과 SwiftPM의 자격 증명 저장은 별도 구현이다. | Linux SwiftPM 6.1의 토큰 로그인과 비공개 resolve가 통과했다. 토큰 만료·회수와 캐시 조합은 추가 검증 대상이다. [#599](https://github.com/object-so/swiftregistry-io/issues/599) |
+| SE-0391 | SwiftPM이 아카이브와 서명을 만들고, 발행 서버가 multipart 입력과 검증을 처리한다. | 기준 CI에서 `SwiftPMPublishLiveTests.testRealSwiftPMPublishesPrivatePackage`는 skip. 후속 Linux TLS 실행에서 서명 발행과 소비 빌드가 통과했다. 비동기 상태 조합별 증거는 [#599](https://github.com/object-so/swiftregistry-io/issues/599). |
 | SE-0536 | 검색은 선택 기능이다. 검색을 제공하면 availability에 capability를 알린다. 결과 내 중복 배제와 결정적 페이지 순서는 필수이며, 후속 결과가 있을 때 pagination Link는 권고다. 구현 진입점은 `SearchController.swift:6,8`이다. | 서버 CI에서 페이지 순서, 중복과 가시성은 통과했다. pagination Link는 [#598](https://github.com/object-so/swiftregistry-io/issues/598), 웹 실API 연결은 [#600](https://github.com/object-so/swiftregistry-io/issues/600), 성능은 [#606](https://github.com/object-so/swiftregistry-io/issues/606). |
 
 [SwiftPM 레지스트리 명세 고정본](https://github.com/swiftlang/swift-package-manager/blob/60ee711f97839792b7d3d695e32e09af24b23699/Documentation/PackageRegistry/Registry.md) · [v0.18.2 서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/46305098773/job/141478615176)
@@ -43,7 +43,7 @@
 | SE-0292 §§4.1–4.3 | 릴리스 버전 순서와 응답 상태는 권고다. 적용되는 대체 manifest 링크는 필수다. | `PackageController.swift:28,80`, `ManifestController.swift:18,64`. `ManifestRouteTests` 8건 통과. |
 | SE-0292 §§4.4–4.5 | ZIP 응답의 길이와 서명된 릴리스의 서명 헤더, 식별자 응답 배열은 필수다. 다운로드한 아카이브의 무결성과 서명 검사는 클라이언트 책임이다. | `PackageController.swift:175`, `IdentifiersController.swift:31`. `SourceArchiveRouteTests` 14건 통과. 범위 오류 계약은 #598에 남아 있다. |
 | SE-0321 §§4.6, 4.6.3 | 발행 지원은 선택이다. 동기 성공은 201, 비동기 접수는 202와 Location이 필수다. Retry-After는 권고다. 발행된 릴리스 콘텐츠는 불변이다. | `PublishController.swift:53,118`. `PublishRouteTests` 17건 통과. 실제 SwiftPM 비동기 발행은 #599에 남아 있다. |
-| SE-0378 | 기본 로그인 검증 경로는 POST /login이다. 토큰·기본 인증과 자격 증명 저장은 제안의 별도 계약이다. | `LoginController.swift:9,15,40`. `LoginRouteTests` 5건 통과. 설치 도구의 자격 증명 저장과 private resolve는 #599에 남아 있다. |
+| SE-0378 | 기본 로그인 검증 경로는 POST /login이다. 토큰·기본 인증과 자격 증명 저장은 제안의 별도 계약이다. | `LoginController.swift:9,15,40`. `LoginRouteTests` 5건 통과. Linux SwiftPM 토큰 로그인과 private resolve의 후속 실행은 아래 #599 기록에 있다. |
 | SE-0391 §§4.4.3, 4.6.1–4.6.2 | 소스 아카이브는 필수다. 메타데이터와 발행 서명은 선택이며, 제공한 메타데이터와 서명에는 각 형식 계약을 적용한다. | `PublishController.swift:53`, `PublishSignatureRouteTests` 18건 통과. `SwiftPMPublishLiveTests` 1건 skip. |
 | SE-0536 Search Packages 및 Capability Advertisement | 검색은 선택이다. 지원할 때 결과에 중복을 허용하지 않으며 데이터가 같으면 페이지 크기와 offset에 관계없이 순서가 결정적이어야 한다. 후속 페이지 Link는 권고다. | `SearchController.swift:6,8`. `SearchRouteTests` 4건, `SearchDBTests` 7건 통과, 성능 1건 skip. Link 결정은 #598, 공개 웹 연동은 #600에 남아 있다. |
 
@@ -58,7 +58,13 @@
 | SE-0321 · §4.6. 기존 버전에 409 응답을 권고한다. | `PublishRouteTests.swift:240`에서 중복 버전 등록이 409를 돌려주는 것을 확인한다. |
 | SE-0391 · §§4.4.3, 4.6.1–4.6.2. 발행자가 서명을 제공하면 아카이브와 메타데이터에 각각 해당 형식과 서명 검증을 적용한다. | `PublishController.swift:176,190`의 검증을 비동기 작업에도 적용한다. `PublishE2ETests.swift:399,543`에서 유효한 두 서명의 발행 성공 및 큐 등록 후 메타데이터 변경 거부를 확인한다. |
 
-실제 SwiftPM의 서명 발행과 상태 조회는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 별도 검증한다.
+### Linux SwiftPM 6.1 서명 발행과 소비
+
+2026-12-03 Linux x64에서 SwiftPM이 TLS로 비공개 패키지 `fixture.mypackage` 1.0.0을 발행했다. 격리된 Vapor 서버는 PostgreSQL에 CMS 서명을 저장했고 MinIO가 ZIP을 제공했다. 테스트는 저장된 체크섬 및 HTTP Digest를 ZIP 응답 바이트의 SHA-256과 대조했다. 이 바이트 대조는 Vapor 라우트 테스트 호출에서 수행했다.
+
+별도 소비자는 외부 연결이 없는 Docker 내부 네트워크에서 같은 릴리스를 해석했다. 시험용 루트 인증서를 제거하자 미신뢰 서명자 오류가 발생했다. 루트를 복원한 뒤 `Package.resolved`의 registry 식별자와 버전이 일치했고 소비 프로그램이 라이브러리 반환값 42를 확인했다. [실행 결과](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7356937597) · [검증 코드](https://github.com/object-so/swiftregistry-io/blob/abae9ce8c6e04eb5ba2256b162fd5e4519fe8d98/server/Tests/RegistryAPITests/SwiftPMPublishLiveTests.swift#L151)
+
+이 실행은 테스트 1건, 실패 0건, 건너뜀 0건이다. 소비자가 TLS로 받은 ZIP의 별도 체크섬 기록, 비동기 상태 조회 실패·시간 초과, 캐시 유무별 복구는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 추적한다.
 
 ## 설치 도구와 후속 제안
 
