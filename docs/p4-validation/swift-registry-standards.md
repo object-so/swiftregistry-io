@@ -125,6 +125,24 @@ timeout 5m bash docs/p4-validation/examples/wait-for-publish.sh
 
 도구 목록은 `mcp/src/contracts.ts`에서 확인했다. 웹 안내는 `web/app/[locale]/(public)/docs`의 API, 설치, Xcode, CI 페이지에 있다. 테스트 실행과 문구의 전수 대조는 [#603](https://github.com/object-so/swiftregistry-io/issues/603), [#604](https://github.com/object-so/swiftregistry-io/issues/604), [#605](https://github.com/object-so/swiftregistry-io/issues/605)에 연결한다.
 
+### MCP 0.14.2 도구 계약
+
+아래는 필수 필드다. 각 도구 이름의 링크에서 선택 필드와 전체 입출력 스키마를 확인할 수 있다. stdio 진입점의 핸들러 9개와 계약 원본·런타임 사본 9쌍을 대조했다. 서버는 잘못된 입력과 계약에 맞지 않는 출력을 도구 오류로 반환한다.
+
+| 도구와 계약 | 모드·인증 | 핸들러·호출 경로 | 필수 입력 | 필수 출력 | 오류 예와 대표 테스트 |
+| --- | --- | --- | --- | --- | --- |
+| [`setup-instructions`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/setup-instructions.json) | 오프라인 · 토큰 불필요 | `setupInstructions` · 설정 절차 생성 | `projectKind`, `registryURL` | `steps` | 잘못된 레지스트리 URL · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/tools.test.ts#L97) |
+| [`generate-registries`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/generate-registries.json) | 오프라인 · 토큰 불필요 | `generateRegistries` · registries.json 생성 | `registryURL` | `fileName`, `path`, `content` | 잘못된 스코프 · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/tools.test.ts#L68) |
+| [`generate-mirrors`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/generate-mirrors.json) | 오프라인 · 토큰 불필요 | `generateMirrors` · mirrors.json 생성 | `mappings` | `fileName`, `path`, `content` | 지원하지 않는 미러 주소 · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/tools.test.ts#L80) |
+| [`ci-snippet`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/ci-snippet.json) | 오프라인 · 토큰 불필요 | `ciSnippet` · CLI ci generate | `platform`, `authMode`, `registryURL` | `snippets` | CLI 실패 또는 출력 계약 불일치 · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/tools.test.ts#L131) |
+| [`no-github-check`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/no-github-check.json) | 오프라인 · 토큰 불필요 | `noGithubCheck` · CLI mirror check | `packageResolved` | `passed`, `violationCount`, `items` | 위반 수와 통과 여부 불일치 · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/tools.test.ts#L148) |
+| [`analyze-graph`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/analyze-graph.json) | 오프라인 · 토큰 불필요 | `analyzeGraph` · CLI analyze | `packageResolved` | `passed`, `pinCount`, `findings`, `notices` | 종료 코드와 충돌 판정 불일치 · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/online.test.ts#L192) |
+| [`signing-doctor`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/signing-doctor.json) | 오프라인 · 토큰 불필요 | `signingDoctor` · CLI signing doctor | `certificates` | `certificates`, `notice` | 인증서 순서 또는 진단과 종료 코드 불일치 · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/online.test.ts#L236) |
+| [`package-info`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/package-info.json) | 온라인 · 읽기 토큰 | `packageInfo` · Registry GET /{scope}/{name} 또는 /{version} 하위 리소스 | `scope`, `name` | `scope`, `name`, `versions` 또는 `scope`, `name`, `release` | 401·403·404 또는 요청과 다른 ID · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/online.test.ts#L76) |
+| [`import-request`](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/contracts/mcp/import-request.json) | 온라인 · 조직 mirror:admin | `importRequest` · 관리 POST /api/orgs/{organizationID}/mirrors | `organizationID`, `name`, `kind`, `upstreamURL` | `id`, `organizationID`, `name`, `kind`, `upstreamURL` | 조직 권한 거부 또는 다른 조직의 응답 · [테스트](https://github.com/object-so/swiftregistry-io/blob/854e01d0ad91f05bdfabed38365d490adc814040/mcp/test/online.test.ts#L171) |
+
+[실제 stdio·설치 CLI 호출](https://github.com/object-so/swiftregistry-io/issues/604#issuecomment-7281626313) 및 [웹 검색→MCP 조회](https://github.com/object-so/swiftregistry-io/issues/604#issuecomment-7359155814)는 링크된 단위 테스트와 별도로 실행했다. 온라인 두 도구의 HTTPS 시험 서버는 합성 응답을 제공했다.
+
 ### 에이전트 스킬별 실행 경로
 
 제품 후보 `3814fad`의 스킬 6개와 MCP 패키지 `@swiftregistry/mcp 0.14.2`가 기준이다. 다음 표의 테스트 이름은 소스 위치를 찾기 위한 식별자다. [#605 실행 기록](https://github.com/object-so/swiftregistry-io/issues/605)은 Codex CLI 0.172.0의 스킬 로딩과 자체 CLI 0.17.1 스모크의 범위를 각각 밝힌다.
