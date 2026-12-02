@@ -196,6 +196,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let publicConsumer = try makeConsumer(root: publicRoot, results: publicResults)
             try await resolveAndRun(publicConsumer, root: publicRoot, netrc: emptyNetrc, checksum: checksum)
             await app.server.shutdown()
+            try await checkRegistryOutage(warm: publicConsumer, root: publicRoot, netrc: emptyNetrc, results: publicResults)
             try await token.delete(on: app.db)
             try await app.autoRevert()
             try await app.asyncShutdown()
@@ -253,6 +254,24 @@ final class SwiftPMPublishLiveTests: XCTestCase {
         XCTAssertEqual(executed.0, 0, "Consumer must build/run downloaded library; diagnostic category: \(executed.1)")
     }
 
+    private func checkRegistryOutage(warm: URL, root: URL, netrc: URL, results: [SearchBody.Result]) async throws {
+        // Force a new compilation from the already-resolved dependency after the registry shuts down.
+        let main = warm.appendingPathComponent("Sources/Consumer/main.swift")
+        try "import MyPackage\nprecondition(answer + 1 == 43)\n".write(to: main, atomically: true, encoding: .utf8)
+        let rebuilt = try await runSwift("run", arguments: ["--disable-automatic-resolution", "Consumer"],
+                                         directory: warm, root: root, netrc: netrc)
+        XCTAssertEqual(rebuilt.status, 0, "A complete resolved workspace should rebuild during an outage")
+
+        let cold = root.appendingPathComponent("cold")
+        try FileManager.default.createDirectory(at: cold, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: root.appendingPathComponent("config"), to: cold.appendingPathComponent("config"))
+        let fresh = try makeConsumer(root: cold, results: results)
+        let unavailable = try await runSwift("package", arguments: ["resolve"], directory: fresh, root: cold, netrc: netrc)
+        XCTAssertNotEqual(unavailable.status, 0, "A fresh consumer needs registry access")
+        XCTAssertEqual(unavailable.category, "registry unavailable")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fresh.appendingPathComponent("Package.resolved").path))
+    }
+
     private func runSwift(_ command: String, arguments: [String], directory: URL, root: URL, netrc: URL) async throws -> (status: Int32, category: String, archiveChecksum: String?) {
         try await Task.detached {
             let process = Process()
@@ -272,6 +291,9 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let diagnostic = String(decoding: bytes, as: UTF8.self).lowercased()
             if diagnostic.contains("the signer ") && diagnostic.contains(" is not trusted") {
                 return (process.terminationStatus, "untrusted", nil)
+            }
+            if ["connection refused", "failed to connect", "couldn't connect", "could not connect", "couldn’t connect"].contains(where: diagnostic.contains) {
+                return (process.terminationStatus, "registry unavailable", nil)
             }
             let category = ["wrong version number", "self-signed", "certificate verify failed", "unknown ca", "handshake failure", "tlsv1 alert", "ssl peer certificate", "server certificate", "http/2", "git", "authentication", "insecure", "archive", "manifest", "400", "401", "403", "404", "409", "413", "415", "422", "429", "500", "503", "invalid url", "certificate", "ssl", "timeout", "connection"].first(where: diagnostic.contains) ?? "other"
             let archiveChecksum = diagnostic.firstMatch(of: /performing tofu checks on fixture\.mypackage 1\.0\.0 source archive \(checksum: '([0-9a-f]{64})'/)
