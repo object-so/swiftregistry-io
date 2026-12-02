@@ -79,6 +79,18 @@ Linux x64에서 네이티브 `swift package-registry publish`를 격리된 HTTPS
 
 상태 URL에 대한 후속 GET은 0건이었다. 따라서 이 버전에서 종료 코드 0은 접수까지 의미할 수 있다. 비동기 발행을 자동화하는 호출자는 상태 URL을 조회해 완료 여부를 판정해야 한다. 폴링 실패와 대기 기한 처리는 해당 호출자의 검증 범위다. [SwiftPM 6.1 응답 해석](https://github.com/swiftlang/swift-package-manager/blob/1fc90e29029bfeafe3550ccf08f74a86a11baa23/Sources/PackageRegistry/RegistryClient.swift#L1727) · [CLI 처리 분기](https://github.com/swiftlang/swift-package-manager/blob/1fc90e29029bfeafe3550ccf08f74a86a11baa23/Sources/PackageRegistryCommand/PackageRegistryCommand%2BPublish.swift#L235)
 
+#### Swift Registry 상태 조회 예제
+
+발행 자동화에서는 `202`의 Location에서 받은 작업 UUID를 `PUBLISH_JOB_ID`로 설정한다. `REGISTRY_BASE_URL`은 해당 작업을 제출할 때 사용한 신뢰된 레지스트리 주소이며, `SWIFTREGISTRY_TOKEN`에는 해당 패키지의 발행 자격을 전달한다. Bash, curl 7.84 이상, GNU timeout이 있는 환경에서 저장소 루트 기준으로 실행한다.
+
+```sh
+timeout 5m bash docs/p4-validation/examples/wait-for-publish.sh
+```
+
+[조회 스크립트](examples/wait-for-publish.sh)는 상태 조회에 GET만 사용한다. Swift Registry의 대기 응답(202)에서는 Retry-After 초만큼 기다리고, 완료 응답(301)에서는 같은 레지스트리의 릴리스 URL을 출력한다. 410은 취소, 422는 거부로 보고 종료한다. 조회 오류나 제한 시간 만료(124)만으로 같은 버전을 재발행하면 중복 제출이 될 수 있다. 같은 작업 ID로 상태를 다시 확인한다.
+
+격리 HTTPS 응답 시험에서 202→301, 422, 410, 전체 기한 만료, 외부 호스트를 가리키는 301의 다섯 경우를 검증했다. 기한 만료 시 접수된 작업은 서버에 남으므로 취소 또는 성공을 별도로 확인해야 한다.
+
 ## 설치 도구와 후속 제안
 
 ### 서버 판정에서 제외하는 제안
