@@ -81,7 +81,7 @@
 | SE-0272 | New PackageDescription API 및 Checksum computation | 바이너리 타깃과 그 체크섬은 SwiftPM의 아티팩트 다운로드 계약이다. Registry 소스 ZIP과 검증 대상이 다르다. |
 | SE-0301 | Detailed design | 패키지 구성 파일 편집 명령은 SwiftPM 기능이다. 발행된 레지스트리 버전을 변경하지 않는다. |
 
-[미러 설정 병합 논의](https://github.com/swiftlang/swift-evolution/pull/3552)는 열린 제안이다. [소스 아카이브 논의](https://forums.swift.org/t/38626)와 [slim source 논의](https://forums.swift.org/t/90155)도 별도 필수 규범으로 집계하지 않는다. SwiftPM 실행으로 검증할 기능은 #599, #603에 연결한다.
+2026-12-03 재확인 결과, 로컬·전역 미러 설정 병합은 [SE-0570](https://github.com/swiftlang/swift-evolution/blob/b129a22b609c6ea84481d6a53388097da3ba9727/proposals/0570-merge-local-and-global-mirror-configuration.md)으로 정식 번호를 받아 11월 30일부터 12월 14일까지 심사 중이다. SwiftPM 클라이언트가 담당한다. [소스 아카이브 논의](https://forums.swift.org/t/38626)와 [slim source 논의](https://forums.swift.org/t/90155)도 별도 필수 규범으로 집계하지 않는다. SwiftPM 실행으로 검증할 기능은 #599, #603에 연결한다.
 
 ### API와 도구의 경계
 
