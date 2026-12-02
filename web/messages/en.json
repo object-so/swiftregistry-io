@@ -1871,8 +1871,8 @@
     },
     "caveatMessages": {
       "common.toolchain": "Prepare the Swift toolchain and the swiftregistry CLI on the runner (the netrc mode also uses jq).",
-      "common.netrcRemoved": "Use a disposable runner. An existing ~/.netrc is replaced and then removed.",
-      "common.netrcKept": "An existing ~/.netrc is replaced and stays until the build ends.",
+      "common.netrcRemoved": "Registry credentials are stored in a temporary directory for this job and removed when it finishes.",
+      "common.netrcKept": "The build creates ~/.netrc. Authentication stops if a file already exists there.",
       "common.checkScope": "The public-host check diagnoses the resolved dependencies. It does not block network access during resolve.",
       "common.manifestCode": "Dependency resolution runs code from package manifests, and that code can read the registry credentials placed on the runner. Use a read-only, least-privilege token.",
       "auth.netrcFormat": "The netrc mode declares token authentication. SWIFTPM_NETRC_DATA must have the form `machine <host> login token password <token>`.",

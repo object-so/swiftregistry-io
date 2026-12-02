@@ -30,8 +30,8 @@ public enum CISnippetGenerator {
     /// 같은 레지스트리의 옛 자격 증명이 있어도 방금 쓴 netrc 를 쓰게 한다.
     static func resolveCommand(_ input: CISnippetInput) -> String {
         input.signing.verificationEnabled
-            ? "swift package --netrc --enable-signature-validation --resolver-signing-entity-checking strict resolve"
-            : "swift package --netrc resolve"
+            ? "swift package --config-path \"$registry_credentials\" --netrc-file \"$registry_credentials/netrc\" --netrc --enable-signature-validation --resolver-signing-entity-checking strict resolve"
+            : "swift package --config-path \"$registry_credentials\" --netrc-file \"$registry_credentials/netrc\" --netrc resolve"
     }
 
     /// 모든 플랫폼에 공통인 주의 사항 뒤에 입력에 따른 것을 붙인다.
@@ -39,8 +39,8 @@ public enum CISnippetGenerator {
                         canEnforceSigningEntity: Bool = true) -> [CISnippetCaveat] {
         var caveats: [CISnippetCaveat] = [.init("common.toolchain", "Swift 도구 체인과 swiftregistry CLI를 러너에 준비하세요(netrc 방식은 jq도 씁니다).")] + platform + [
             removesCredentials
-                ? .init("common.netrcRemoved", "일회용 러너를 사용하세요. 기존 ~/.netrc는 대체·제거됩니다.")
-                : .init("common.netrcKept", "기존 ~/.netrc는 대체되며 빌드가 끝날 때까지 남습니다."),
+                ? .init("common.netrcRemoved", "레지스트리 자격은 작업별 임시 디렉터리에 저장하고 작업 종료 시 삭제합니다.")
+                : .init("common.netrcKept", "빌드를 위해 ~/.netrc를 새로 만듭니다. 같은 이름의 파일이 있으면 인증 단계를 중단합니다."),
             .init("common.checkScope", "공개 호스트 검사는 해석된 의존성을 진단합니다. resolve 중의 네트워크 접근을 차단하지 않습니다."),
             .init("common.manifestCode", "의존성 해석은 패키지 매니페스트의 코드를 실행하며, 그 코드는 러너에 놓인 레지스트리 자격 증명을 읽을 수 있습니다. 읽기 전용의 최소 권한 토큰을 쓰세요."),
         ]
@@ -120,6 +120,13 @@ public enum CISnippetGenerator {
               - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
                 with:
                   persist-credentials: false
+              - name: Prepare registry credentials
+                id: credentials
+                shell: bash
+                run: |
+                  registry_credentials=$(mktemp -d "$RUNNER_TEMP/swiftregistry.XXXXXXXX")
+                  echo "directory=$registry_credentials" >> "$GITHUB_OUTPUT"
+                  echo "registry_credentials=$registry_credentials" >> "$GITHUB_ENV"
               - name: Configure registry
                 shell: bash
                 run: |
@@ -136,9 +143,11 @@ public enum CISnippetGenerator {
                 shell: bash
                 run: swiftregistry mirror check --deny-public-host
               - name: Remove registry credentials
-                if: always()
+                if: always() && steps.credentials.outputs.directory != ''
+                env:
+                  owned_directory: ${{ steps.credentials.outputs.directory }}
                 shell: bash
-                run: rm -f "$HOME/.netrc"
+                run: rm -rf -- "$owned_directory"
         """ + "\n"
         var platform: [CISnippetCaveat] = [
             .init("github.environmentSecrets", "인증 정보는 저장소 시크릿이 아니라 `swift-registry` 환경의 시크릿으로 등록하고, 그 환경의 배포 브랜치를 main 으로 제한하세요. 저장소 시크릿은 쓰기 권한이 있는 누구나 다른 브랜치의 워크플로로 읽을 수 있습니다."),

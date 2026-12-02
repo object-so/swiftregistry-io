@@ -14,6 +14,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Prepare registry credentials
+        id: credentials
+        shell: bash
+        run: |
+          registry_credentials=$(mktemp -d "$RUNNER_TEMP/swiftregistry.XXXXXXXX")
+          echo "directory=$registry_credentials" >> "$GITHUB_OUTPUT"
+          echo "registry_credentials=$registry_credentials" >> "$GITHUB_ENV"
       - name: Configure registry
         shell: bash
         run: |
@@ -28,11 +35,11 @@ jobs:
           test -n "$SWIFTPM_NETRC_DATA"
           umask 077
           trap 'rm -f "${netrc_file:-}"' EXIT
-          netrc_file=$(mktemp)
+          netrc_file="$registry_credentials/netrc.tmp"
           printf '%s\n' "$SWIFTPM_NETRC_DATA" > "$netrc_file"
           chmod 600 "$netrc_file"
-          mv -f "$netrc_file" "$HOME/.netrc"
-          config="$HOME/.swiftpm/configuration/registries.json"
+          mv -f "$netrc_file" "$registry_credentials/netrc"
+          config="$registry_credentials/registries.json"
           mkdir -p "$(dirname "$config")"
           test -f "$config" || printf '%s\n' '{"authentication":{},"registries":{},"version":1}' > "$config"
           jq --arg host "$REGISTRY_AUTH_HOST" '.authentication[$host] = {"type": "token"}' "$config" > "$config.tmp"
@@ -40,7 +47,7 @@ jobs:
       - name: Resolve with signing verification options
         shell: bash
         run: |
-          swift package --netrc resolve
+          swift package --config-path "$registry_credentials" --netrc-file "$registry_credentials/netrc" --netrc resolve
       - name: Check registry configuration
         shell: bash
         run: swiftregistry doctor
@@ -48,6 +55,8 @@ jobs:
         shell: bash
         run: swiftregistry mirror check --deny-public-host
       - name: Remove registry credentials
-        if: always()
+        if: always() && steps.credentials.outputs.directory != ''
+        env:
+          owned_directory: ${{ steps.credentials.outputs.directory }}
         shell: bash
-        run: rm -f "$HOME/.netrc"
+        run: rm -rf -- "$owned_directory"

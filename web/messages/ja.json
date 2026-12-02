@@ -1871,8 +1871,8 @@
     },
     "caveatMessages": {
       "common.toolchain": "ランナーに Swift ツールチェーンと swiftregistry CLI を用意してください（netrc 方式では jq も使います）。",
-      "common.netrcRemoved": "使い捨てのランナーを使ってください。既存の ~/.netrc は置き換えられ、その後削除されます。",
-      "common.netrcKept": "既存の ~/.netrc は置き換えられ、ビルドが終わるまで残ります。",
+      "common.netrcRemoved": "レジストリの認証情報はジョブ専用の一時ディレクトリに保存し、ジョブ終了時に削除します。",
+      "common.netrcKept": "ビルド用に ~/.netrc を作成します。既存のファイルがある場合は認証処理を中止します。",
       "common.checkScope": "公開ホストの検査は解決済みの依存関係を診断します。resolve 中のネットワークアクセスは遮断しません。",
       "common.manifestCode": "依存関係の解決はパッケージマニフェストのコードを実行し、そのコードはランナーに置かれたレジストリの認証情報を読み取れます。読み取り専用の最小権限トークンを使ってください。",
       "auth.netrcFormat": "netrc 方式はトークン認証を宣言します。SWIFTPM_NETRC_DATA の内容は `machine <ホスト> login token password <トークン>` の形式である必要があります。",
