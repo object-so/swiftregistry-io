@@ -24,6 +24,18 @@
 - 만료, 발급 시각, 활성 전 시각을 검증한다. 허용 편차는 최대 30초를 제안한다. 제공자 토큰 식별자를 만료까지 단일 사용으로 기록한다. DB에서 원자적으로 중복 사용을 거부하며 JWT 원문은 보관하지 않는다.
 - 발급 자격의 TTL은 최대 5분을 제안한다. 지정된 패키지·버전의 발행만 허용하고, 실행 직전 현재 grant와 신뢰 발행자 등록을 다시 확인한다. 회수나 패키지 전송으로 등록 조건이 어긋나면 발행을 취소한다.
 
+### 제공자 계약과 등록 검증
+
+2026-12-03에 확인한 GitHub 공개 discovery 문서는 발급자, 고정 JWKS 주소와 `RS256`을 광고한다. 초기 허용 목록은 이 세 값으로 제한하는 안이다. JWT가 제시하는 URL이나 다른 알고리즘은 키 선택에 쓰지 않는다. 키 갱신이 실패하거나 일치하는 키가 없으면 자격 교환을 거부한다. [GitHub OIDC discovery](https://token.actions.githubusercontent.com/.well-known/openid-configuration)
+
+등록 후보에는 정확한 audience와 subject, `repository_id`, `repository_owner_id`, 호출자의 `workflow_ref`를 저장한다. 재사용 워크플로를 승인하면 별도로 `job_workflow_ref`와 허용한 커밋의 `job_workflow_sha`도 확인한다. 환경을 지정하면 `environment`를 확인하고 그 경우에도 `ref`·`ref_type`과 허용한 `event_name`을 독립적으로 비교한다. 누락된 필수 값, 호출 주체 불일치, 승인되지 않은 이벤트 또는 저장소 이전은 거부한다. [GitHub OIDC claims](https://docs.github.com/en/actions/reference/security/oidc#oidc-token-claims)
+
+환경이 있는 job의 기본 subject에는 환경이 들어가므로 그 문구만으로 브랜치나 태그를 확인할 수 없다. 기존 이름 기반 subject, 소유자·저장소 ID를 담는 새 기본 형식, 사용자 정의 형식을 자동으로 서로 대체하지 않는다. 등록 시 승인한 정확한 문자열과 숫자 ID를 함께 확인하며 이름 변경이나 저장소 이전으로 값이 달라지면 재등록한다. 현재 Swift Registry 저장소의 GitHub API는 사용자 정의 subject 설정을 사용하지 않는다고 응답했다. 실제 발급 토큰의 subject는 통합 시험에서 확인한다. [기본 subject와 형식 전환](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
+
+GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 구분한다. 개별 호스트나 전용 그룹의 소속은 이 값으로 확인할 수 없으므로 등록 심사에서 별도로 검증한다. Swift Registry의 기존 자체 러너 이미지 릴리스는 OIDC 서명을 사용한다. 고객 패키지의 토큰 교환·출처 검증은 별도 시험이 필요하다. npm 신뢰 발행은 현재 자체 러너를 지원하지 않으며 자동 provenance도 공개 저장소와 공개 패키지에 한정된다. [Swift Registry 이미지 워크플로](https://github.com/object-so/swiftregistry-io/blob/7b29bcf21ca2e5414622ec72fa36a8f6aa3afa29/.github/workflows/release-jobs.yml), [npm 신뢰 발행 제약](https://docs.npmjs.com/trusted-publishers/)
+
+`TRUST-OIDC-01`에는 환경만 일치하고 ref가 다른 경우, 재사용 workflow SHA 불일치, 동일 이름에 다른 repository ID, 승인되지 않은 이벤트를 넣는다. `TRUST-OIDC-02`에는 같은 발급자와 `jti`의 동시 교환, 만료 경계, 새 JWKS 키와 확인 불가 상태를 넣는다. 이 행은 설계 기준이다. 허용 이벤트·러너 등록 기준·최종 유효 기간은 운영 승인과 실제 토큰 교환 검증을 거친다.
+
 ## 증명 보관과 정책
 
 증명과 SBOM은 스키마 버전을 허용 목록으로 고정한다. COSE/DSSE 등 검증 범위가 명시된 서명 포맷과 신뢰하는 producer만 수용한다. 증명은 업로드 바이트의 SHA-256과 일치해야 한다. SBOM도 그 바이트에 연결된 증명 또는 서버가 검증한 연결 정보가 있을 때만 연결 상태를 표시한다.
