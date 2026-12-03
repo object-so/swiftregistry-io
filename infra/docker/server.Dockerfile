@@ -46,9 +46,11 @@ FROM swift:6.1-slim@sha256:3729ed3f7d2dab44c5a3ccdde45382c709c460f56eb68c124ae69
 # curl: 컨테이너 healthcheck(/readyz)용 — slim에는 포함돼 있지 않다.
 # (빌드 스테이지는 캐시되어 swift 컴파일은 재실행되지 않음.)
 # CVE-2026-109518: 런타임은 apt가 필요 없으므로 설치 뒤 제거한다(수정판 없음).
-# CVE-2026-111497: curl 설치만으로는 베이스의 기존 Brotli 의존성이 갱신되지 않는다.
-RUN apt-get update && apt-get install -y --no-install-recommends curl libbrotli1 \
+# Explicit upgrades cover libraries inherited from the pinned base (USN-8954-1, USN-9466-1).
+RUN apt-get update && apt-get install -y --no-install-recommends curl libbrotli1 zlib1g libssl3t64 \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libbrotli1)" ge 1.1.0-2ubuntu0.1 \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg-3.1ubuntu2.3 \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge 3.0.13-0ubuntu3.18 \
  && rm -rf /var/lib/apt/lists/* \
  && dpkg --purge apt libapt-pkg6.0t64
 RUN useradd --create-home --shell /usr/sbin/nologin app
