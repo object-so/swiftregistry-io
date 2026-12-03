@@ -142,8 +142,18 @@ REGISTRIES_JSON="$HOME/.swiftpm/configuration/registries.json"
 
 swift build --package-path server -c release --product swiftregistry
 SWIFTREGISTRY_CLI="$(pwd)/server/.build/release/swiftregistry"
+"$SWIFTREGISTRY_CLI" --version
 echo -n "$TOKEN" | "$SWIFTREGISTRY_CLI" login --registry "http://localhost:8080" --token-stdin
 ```
+
+### macOS에서 CLI를 빌드할 때
+
+`v0.19.0`을 Apple Swift 6.4.2로 빌드하면 SwiftPM이 `server/Package.resolved`에
+`swift-configuration`을 추가할 수 있습니다. `async-http-client` 1.34.0이 Swift 도구
+버전에 따라 다른 manifest를 사용하기 때문입니다. 태그의 잠금 파일을 보존하려면 임시
+소스 사본에서 위 명령을 실행하고 `server/Package.resolved`의 변경을 확인합니다.
+macOS arm64 실증에서는 기존 핀을 모두 유지했고 새 핀 1개를 추가한 뒤
+CLI `0.19.0`을 빌드했습니다. [빌드 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7368468554)
 
 `--package-path`로 빌드하면 현재 디렉터리가 바뀌지 않습니다 — 아래 단계들은 저장소
 바깥의 별도 작업 디렉터리를 쓰므로, `cd server`로 들어간 채 남아있으면 이후 `Package.swift`
