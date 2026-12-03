@@ -66,6 +66,14 @@
 
 이 실행은 테스트 1건, 실패 0건, 건너뜀 0건이다. 후속 [소비자 체크섬 시험](https://github.com/object-so/swiftregistry-io/blob/74dfecaa4959811048ffd6e461d6fe60bf4f6f14/server/Tests/RegistryAPITests/SwiftPMPublishLiveTests.swift)에서는 SwiftPM 6.1이 TLS로 받은 ZIP을 추출하기 전에 계산한 SHA-256을 PostgreSQL의 릴리스 체크섬과 대조했다. 서명 및 미서명 릴리스 각각 1건이 통과했다. 비동기 상태 조회 실패·시간 초과, 캐시 유무별 복구는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 추적한다.
 
+### Linux ARM64의 호환성과 복구 시험
+
+Swift 6.1.3, PostgreSQL 16, Vapor HTTPS와 MinIO를 사용해 `fixture.mypackage@1.0.0`의 서명·미서명 발행 및 소비를 각각 실행했다.
+
+- ZIP의 `GET`은 한 바이트 범위에 206, 만족할 수 없는 범위에 416과 문제 상세를 반환했다. `HEAD`의 `Range`는 무시하고 200과 빈 본문을 반환한다. 검색 첫·중간 페이지의 링크는 쿼리를 보존했고 마지막 페이지에는 링크가 없었다. [#598 실행 기록](https://github.com/object-so/swiftregistry-io/issues/598#issuecomment-7368828805)
+- 조직 저장 한도 초과는 비동기 접수 뒤 상태 URL에서 403으로 확인했다. `1.0.1`은 생성되지 않았고 기존 `1.0.0`은 유지됐다. 다운로드 중단 뒤 새 작업공간은 해석에 실패했다. 스트림 복구 뒤 같은 작업공간의 해석·빌드 및 ZIP 체크섬 대조가 통과했다. [#599 실행 기록](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7374447022)
+- 토큰 만료·회수 시 비공개 검색 결과와 신규 resolve를 차단했다. 이미 소스까지 해석한 작업공간은 잠금 버전으로 다시 빌드했다. [자격 시험](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7368668163)
+
 ### SwiftPM 6.1 비동기 발행 응답
 
 Linux x64에서 네이티브 `swift package-registry publish`를 격리된 HTTPS 응답 서버에 실행했다. 네 번의 PUT 요청에서 다음 결과를 관측했다.
