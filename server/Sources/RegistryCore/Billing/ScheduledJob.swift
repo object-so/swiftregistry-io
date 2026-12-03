@@ -88,18 +88,22 @@ public enum JobScheduler {
     }
 }
 
-protocol LeasedScheduledJob: ScheduledJob {
+public protocol LeasedScheduledJob: ScheduledJob {
     func runOutsideTransaction(_ lease: ScheduledJobLease) async throws
+}
+
+public extension LeasedScheduledJob {
+    func run(_ db: any Database) async throws {}
 }
 
 enum ScheduledJobLeaseError: Error { case expired }
 
-struct ScheduledJobLease: Sendable {
-    let database: any Database
+public struct ScheduledJobLease: Sendable {
+    public let database: any Database
     let id: UUID
     let owner: UUID
 
-    func transaction<T: Sendable>(_ action: @escaping @Sendable (any Database) async throws -> T) async throws -> T {
+    public func transaction<T: Sendable>(_ action: @escaping @Sendable (any Database) async throws -> T) async throws -> T {
         try await database.transaction { tx in
             guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
             let row = try await sql.raw("""

@@ -180,6 +180,38 @@ final class ObservationDBTests: XCTestCase {
         }
     }
 
+    func testSchedulerLeaseMigrationPreservesExistingJobRuns() async throws {
+        let at = at
+        try await withDB { app, _ in
+            let initial = JobRun()
+            initial.job = "osv-scan"
+            initial.periodKey = "tick:\(Int64(floor(at.timeIntervalSince1970 / 86_400)))"
+            initial.completedAt = at
+            try await initial.create(on: app.db)
+            let id = try initial.requireID()
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await AddScheduledJobLease().revert(on: app.db)
+            let legacy = try await sql.raw("""
+                SELECT id, job, period_key, completed_at FROM job_runs WHERE id = \(bind: id)
+                """).first()
+            let persisted = try XCTUnwrap(legacy)
+            XCTAssertEqual(try persisted.decode(column: "job", as: String.self), initial.job)
+            XCTAssertEqual(try persisted.decode(column: "period_key", as: String.self), initial.periodKey)
+            XCTAssertEqual(try persisted.decode(column: "completed_at", as: Date.self), at)
+
+            try await AddScheduledJobLease().prepare(on: app.db)
+            let current = try await JobRun.find(id, on: app.db)
+            let restored = try XCTUnwrap(current)
+            XCTAssertEqual(restored.completedAt, at)
+            XCTAssertNil(restored.leaseID)
+            XCTAssertNil(restored.leaseExpiresAt)
+            let probe = FakeOSV()
+            let job = OSVScanJob(client: probe, now: { at })
+            let ran = try await JobScheduler.run(job, on: app.db, at: at)
+            XCTAssertFalse(ran, "A completed pre-upgrade job must not be sent again")
+        }
+    }
+
     func testExpiredOSVClaimIsReplacedAndOldOwnerCannotWrite() async throws {
         let at = at
         try await withDB { app, f in
@@ -227,8 +259,9 @@ final class ObservationDBTests: XCTestCase {
             for sequence in 0..<2 {
                 try await ObservationEvents.enqueue(org: f.org, event: .releasePublished, key: "release-\(sequence)", payload: "{}", on: app.db, at: at)
                 for attempt in 0..<6 {
-                    let time = at.addingTimeInterval(Double(sequence * 10_000 + attempt * 2_000))
-                    try await WebhookDeliveryJob(sender: fake, tokens: tokens, now: { time }).run(app.db)
+                    let time = at.addingTimeInterval(Double(sequence * 12_000 + attempt * 2_000))
+                    let job = WebhookDeliveryJob(sender: fake, tokens: tokens, now: { time })
+                    try await JobScheduler.run(job, on: app.db, at: time)
                 }
             }
             let disabledRow = try await OrganizationWebhook.find(created.id, on: app.db)
@@ -236,6 +269,8 @@ final class ObservationDBTests: XCTestCase {
             XCTAssertFalse(disabled.enabled); XCTAssertEqual(disabled.failureCount, 10)
             let calls = await fake.calls
             XCTAssertEqual(calls.count, 10)
+            let retryCounts = Dictionary(grouping: calls, by: \.deliveryID).values.map(\.count).sorted()
+            XCTAssertEqual(retryCounts, [4, 6])
             XCTAssertEqual(calls.first?.signature, WebhookSignature.header(body: Data("{}".utf8), secret: try XCTUnwrap(Data(base64Encoded: plaintext))))
             let deliveries = try await WebhookDelivery.query(on: app.db).all()
             XCTAssertTrue(deliveries.allSatisfy { $0.status == "failed" && $0.attempts <= 6 })
@@ -262,6 +297,29 @@ final class ObservationDBTests: XCTestCase {
             XCTAssertEqual(deliveries.count, 1); XCTAssertTrue(deliveries.first?.payload.contains("releaseID") == true)
         }
     }
+    func testWebhookAndMailSendAfterSchedulerCommit() async throws {
+        let at = at
+        try await withDB { app, f in
+            let probeID = DatabaseID(string: "notification-commit-probe")
+            let url = try XCTUnwrap(ProcessInfo.processInfo.environment["DATABASE_URL"])
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url)), as: probeID, isDefault: false)
+            _ = try await self.hook(app, f)
+            let store = ObservationStore(database: app.db, now: { at })
+            _ = try await store.setPreferences(org: f.org, caller: f.owner, values: [.init(event: "release.published", email: true)])
+            try await ObservationEvents.enqueue(org: f.org, event: .releasePublished, key: "commit-probe", payload: "{}", on: app.db, at: at)
+
+            let probe = NotificationCommitProbe(database: app.db(probeID))
+            let tokens = try XCTUnwrap(app.tokenHasher)
+            let webhook = WebhookDeliveryJob(sender: probe, tokens: tokens, now: { at })
+            let mail = NotificationEmailJob(sender: probe, now: { at })
+            try await JobScheduler.run(webhook, on: app.db, at: at)
+            try await JobScheduler.run(mail, on: app.db, at: at)
+
+            let observations = await probe.rows
+            XCTAssertEqual(observations, ["webhook-delivery": 1, "notification-email": 1])
+        }
+    }
+
     func testDisabledPreferenceSuppressesAlreadyQueuedMail() async throws {
         let at = at
         try await withDB { app, f in
@@ -270,7 +328,8 @@ final class ObservationDBTests: XCTestCase {
             try await ObservationEvents.enqueue(org: f.org, event: .releasePublished, key: "release", payload: "{}", on: app.db, at: at)
             _ = try await store.setPreferences(org: f.org, caller: f.owner, values: [.init(event: "release.published", email: false)])
             let fake = FakeNotificationMail()
-            try await NotificationEmailJob(sender: fake, now: { at }).run(app.db)
+            let job = NotificationEmailJob(sender: fake, now: { at })
+            try await JobScheduler.run(job, on: app.db, at: at)
             let sent = await fake.sent
             XCTAssertEqual(sent, 0)
             let rows = try await NotificationEmailDelivery.query(on: app.db).all()
@@ -360,12 +419,31 @@ private actor FakeOSV: OSVQuerying {
     }
 }
 private actor FakeWebhook: WebhookSending {
-    struct Call: Sendable { let signature: String }
+    struct Call: Sendable { let signature: String; let deliveryID: UUID }
     let status: Int
     private(set) var calls: [Call] = []
     init(status: Int) { self.status = status }
     func send(url: String, event: String, body: Data, secret: Data, deliveryID: UUID) async throws -> Int {
-        calls.append(.init(signature: WebhookSignature.header(body: body, secret: secret))); return status
+        calls.append(.init(signature: WebhookSignature.header(body: body, secret: secret), deliveryID: deliveryID)); return status
+    }
+}
+private actor NotificationCommitProbe: WebhookSending, MailSending {
+    let database: any Database
+    private(set) var rows: [String: Int] = [:]
+
+    init(database: any Database) { self.database = database }
+
+    func send(url: String, event: String, body: Data, secret: Data, deliveryID: UUID) async throws -> Int {
+        try await observe("webhook-delivery")
+        return 200
+    }
+
+    func send(to: String, subject: String, text: String) async throws {
+        try await observe("notification-email")
+    }
+
+    private func observe(_ name: String) async throws {
+        rows[name] = try await JobRun.query(on: database).filter(\.$job == name).count()
     }
 }
 private actor FakeNotificationMail: MailSending {

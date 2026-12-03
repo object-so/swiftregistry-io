@@ -46,9 +46,7 @@ public struct OSVScanJob: LeasedScheduledJob {
     public init(client: any OSVQuerying, now: @escaping @Sendable () -> Date = { Date() }) { self.client = client; self.now = now }
     public static func enabled(_ get: (String) -> String?) -> Bool { get("OSV_SCAN_ENABLED") == "true" }
 
-    public func run(_ db: any Database) async throws {}
-
-    func runOutsideTransaction(_ lease: ScheduledJobLease) async throws {
+    public func runOutsideTransaction(_ lease: ScheduledJobLease) async throws {
         var offset = 0
         while true {
             let releases = try await Release.query(on: lease.database).sort(\.$id).range(offset..<(offset + 100)).all()

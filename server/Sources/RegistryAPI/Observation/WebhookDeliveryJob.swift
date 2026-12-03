@@ -63,68 +63,142 @@ struct HTTPWebhookSender: WebhookSending {
 }
 enum WebhookError: Error { case blocked, unavailable }
 
-struct WebhookDeliveryJob: ScheduledJob {
+struct WebhookDeliveryJob: LeasedScheduledJob {
     let name = "webhook-delivery"
     let interval: TimeInterval = 60
     let sender: any WebhookSending
     let tokens: TokenHasher
     var now: @Sendable () -> Date = { Date() }
-    func run(_ db: any Database) async throws {
+
+    private struct Dispatch: Sendable {
+        let hookID: UUID
+        let url: String
+        let encryptedSecret: Data
+        let event: String
+        let body: Data
+        let attempt: Int
+    }
+
+    func runOutsideTransaction(_ lease: ScheduledJobLease) async throws {
         let at = now()
-        let deliveries = try await WebhookDelivery.query(on: db).filter(\.$status == "pending")
-            .filter(\.$nextAttemptAt <= at).sort(\.$nextAttemptAt).range(0..<100).all()
-        for delivery in deliveries {
-            guard let sql = db as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
-            try await sql.raw("SELECT id FROM organization_webhooks WHERE id = \(bind: delivery.$webhook.id) FOR UPDATE").run()
-            guard let hook = try await OrganizationWebhook.find(delivery.$webhook.id, on: db), hook.enabled else {
-                delivery.status = "failed"; try await delivery.update(on: db); continue
+        let ids = try await WebhookDelivery.query(on: lease.database).filter(\.$status == "pending")
+            .filter(\.$nextAttemptAt <= at).sort(\.$nextAttemptAt).range(0..<100).all().map { try $0.requireID() }
+        for id in ids {
+            let dispatch: Dispatch? = try await lease.transaction { db in
+                guard let delivery = try await WebhookDelivery.find(id, on: db), delivery.status == "pending",
+                      delivery.nextAttemptAt <= at else { return nil }
+                let hookID = delivery.$webhook.id
+                guard let hook = try await Self.lockHook(hookID, on: db), hook.enabled,
+                      hook.events.contains(delivery.event), delivery.attempts < DeliveryPolicy.maximumAttempts else {
+                    delivery.status = "failed"
+                    try await delivery.update(on: db)
+                    return nil
+                }
+                delivery.attempts += 1
+                delivery.nextAttemptAt = DeliveryPolicy.nextAttempt(after: delivery.attempts, at: at)
+                try await delivery.update(on: db)
+                return Dispatch(hookID: hookID, url: hook.url, encryptedSecret: hook.encryptedSecret,
+                                event: delivery.event, body: Data(delivery.payload.utf8), attempt: delivery.attempts)
             }
-            delivery.attempts += 1
-            var status: Int?
+            guard let dispatch else { continue }
+            var responseCode: Int?
             do {
-                let secret = try tokens.openWebhook(hook.encryptedSecret, webhookID: hook.requireID())
-                status = try await sender.send(url: hook.url, event: delivery.event, body: Data(delivery.payload.utf8),
-                                               secret: secret, deliveryID: delivery.requireID())
+                let secret = try tokens.openWebhook(dispatch.encryptedSecret, webhookID: dispatch.hookID)
+                responseCode = try await sender.send(url: dispatch.url, event: dispatch.event, body: dispatch.body,
+                                                     secret: secret, deliveryID: id)
             } catch is CancellationError { throw CancellationError() }
             catch { /* Fixed status only; never log secret/URL/provider errors. */ }
-            delivery.responseCode = status
-            if let status, (200..<300).contains(status) {
-                delivery.status = "delivered"; hook.failureCount = 0
-            } else { DeliveryPolicy.failed(delivery, webhook: hook, at: at) }
-            try await delivery.update(on: db)
-            try await hook.update(on: db)
+            let status = responseCode
+            try await lease.transaction { db in
+                guard let delivery = try await WebhookDelivery.find(id, on: db), delivery.status == "pending",
+                      delivery.attempts == dispatch.attempt else { return }
+                delivery.responseCode = status
+                let hook = try await Self.lockHook(dispatch.hookID, on: db)
+                let unchanged = hook?.enabled == true && hook?.url == dispatch.url
+                    && hook?.encryptedSecret == dispatch.encryptedSecret && hook?.events.contains(dispatch.event) == true
+                if let status, (200..<300).contains(status) {
+                    delivery.status = "delivered"
+                    if let hook, unchanged {
+                        hook.failureCount = 0
+                        try await hook.update(on: db)
+                    }
+                } else if let hook, unchanged {
+                    DeliveryPolicy.failed(delivery, webhook: hook, at: at)
+                    try await hook.update(on: db)
+                } else if delivery.attempts >= DeliveryPolicy.maximumAttempts {
+                    delivery.status = "failed"
+                }
+                try await delivery.update(on: db)
+            }
         }
+    }
+
+    private static func lockHook(_ id: UUID, on db: any Database) async throws -> OrganizationWebhook? {
+        guard let sql = db as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
+        try await sql.raw("SELECT id FROM organization_webhooks WHERE id = \(bind: id) FOR UPDATE").run()
+        return try await OrganizationWebhook.find(id, on: db)
     }
 }
 
-struct NotificationEmailJob: ScheduledJob {
+struct NotificationEmailJob: LeasedScheduledJob {
     let name = "notification-email"
     let interval: TimeInterval = 60
     let sender: any MailSending
     var now: @Sendable () -> Date = { Date() }
-    func run(_ db: any Database) async throws {
+
+    private struct Dispatch: Sendable {
+        let recipient: String
+        let subject: String
+        let payload: String
+        let attempt: Int
+    }
+
+    func runOutsideTransaction(_ lease: ScheduledJobLease) async throws {
         let at = now()
-        let deliveries = try await NotificationEmailDelivery.query(on: db).filter(\.$status == "pending")
-            .filter(\.$nextAttemptAt <= at).sort(\.$nextAttemptAt).range(0..<100).all()
-        for delivery in deliveries {
-            guard let event = try await NotificationEvent.find(delivery.$event.id, on: db),
-                  let user = try await User.find(delivery.$user.id, on: db),
-                  try await Membership.query(on: db).filter(\.$organization.$id == event.$organization.id)
-                    .filter(\.$user.$id == delivery.$user.id).first() != nil,
-                  try await NotificationPreference.query(on: db).filter(\.$organization.$id == event.$organization.id)
-                    .filter(\.$user.$id == delivery.$user.id).filter(\.$event == event.event).first()?.email == true else {
-                delivery.status = "suppressed"; try await delivery.update(on: db); continue
-            }
-            delivery.attempts += 1
-            do {
-                try await sender.send(to: user.email, subject: "[Swift Registry] " + event.event, text: event.payload)
-                delivery.status = "delivered"
-            } catch is CancellationError { throw CancellationError() }
-            catch {
-                delivery.status = delivery.attempts >= DeliveryPolicy.maximumAttempts ? "failed" : "pending"
+        let ids = try await NotificationEmailDelivery.query(on: lease.database).filter(\.$status == "pending")
+            .filter(\.$nextAttemptAt <= at).sort(\.$nextAttemptAt).range(0..<100).all().map { try $0.requireID() }
+        for id in ids {
+            let dispatch: Dispatch? = try await lease.transaction { db in
+                guard let delivery = try await NotificationEmailDelivery.find(id, on: db), delivery.status == "pending",
+                      delivery.nextAttemptAt <= at else { return nil }
+                guard delivery.attempts < DeliveryPolicy.maximumAttempts else {
+                    delivery.status = "failed"
+                    try await delivery.update(on: db)
+                    return nil
+                }
+                guard let event = try await NotificationEvent.find(delivery.$event.id, on: db),
+                      let user = try await User.find(delivery.$user.id, on: db),
+                      try await Membership.query(on: db).filter(\.$organization.$id == event.$organization.id)
+                        .filter(\.$user.$id == delivery.$user.id).first() != nil,
+                      try await NotificationPreference.query(on: db).filter(\.$organization.$id == event.$organization.id)
+                        .filter(\.$user.$id == delivery.$user.id).filter(\.$event == event.event).first()?.email == true else {
+                    delivery.status = "suppressed"
+                    try await delivery.update(on: db)
+                    return nil
+                }
+                delivery.attempts += 1
                 delivery.nextAttemptAt = DeliveryPolicy.nextAttempt(after: delivery.attempts, at: at)
+                try await delivery.update(on: db)
+                return Dispatch(recipient: user.email, subject: "[Swift Registry] " + event.event,
+                                payload: event.payload, attempt: delivery.attempts)
             }
-            try await delivery.update(on: db)
+            guard let dispatch else { continue }
+            let delivered: Bool
+            do {
+                try await sender.send(to: dispatch.recipient, subject: dispatch.subject, text: dispatch.payload)
+                delivered = true
+            } catch is CancellationError { throw CancellationError() }
+            catch { delivered = false }
+            try await lease.transaction { db in
+                guard let delivery = try await NotificationEmailDelivery.find(id, on: db),
+                      delivery.status == "pending", delivery.attempts == dispatch.attempt else { return }
+                if delivered {
+                    delivery.status = "delivered"
+                } else if delivery.attempts >= DeliveryPolicy.maximumAttempts {
+                    delivery.status = "failed"
+                }
+                try await delivery.update(on: db)
+            }
         }
     }
 }
