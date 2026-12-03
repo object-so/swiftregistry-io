@@ -111,6 +111,7 @@ class SignedTLSCITests(unittest.TestCase):
                     patch.object(self.module, 'test_command', return_value=output) as test:
                 self.module.run_native_swiftpm({}, root, signed=True)
             args, env, _, _ = test.call_args.args
+            self.assertEqual(args[0], str(root / 'swift-build/debug/swiftregistryPackageTests.xctest'))
             self.assertEqual(args[-1], f'RegistryAPITests.SwiftPMPublishLiveTests/{method}')
             for name, path in zip(('CA', 'LEAF', 'KEY'), material):
                 self.assertEqual(env[f'SWIFTPM_LIVE_SIGNING_{name}'], str(path))
@@ -120,7 +121,7 @@ class SignedTLSCITests(unittest.TestCase):
     def test_focused_uses_exact_built_xctest_selector_without_swiftpm(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            binary = root / 'server/.build/debug/swiftregistryPackageTests.xctest'
+            binary = root / 'swift-build/debug/swiftregistryPackageTests.xctest'
             binary.parent.mkdir(parents=True)
             arguments = root / 'arguments.json'
             selector = 'RegistryAPITests.S3SignedDownloadIntegrationTests/testSignedDownloadAndExpiryWithTLS'
@@ -145,10 +146,22 @@ class SignedTLSCITests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.module.run_focused_test({'PATH': str(tools)}, root / 'zero.log', root)
 
+    def test_build_and_discovery_share_owned_scratch_instead_of_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            owner = Path(directory)
+            expected = ['--package-path', 'server', '--scratch-path', str(owner / 'swift-build')]
+            self.assertEqual(self.module.swiftpm_args('build', owner, '--build-tests'),
+                             ['swift', 'build', *expected, '--build-tests'])
+            self.assertEqual(self.module.swiftpm_args('test', owner), ['swift', 'test', *expected])
+            source = (ROOT / 'scripts/server-signed-tls.py').read_text()
+            self.assertIn("test_command(swiftpm_args('build', directory", source)
+            self.assertIn("test_command(swiftpm_args('test', directory", source)
+            self.assertNotIn("server/.build", source)
+
     def test_missing_or_foreign_built_binary_never_falls_back_to_swift(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            build = root / 'server/.build/debug'; build.mkdir(parents=True)
+            build = root / 'swift-build/debug'; build.mkdir(parents=True)
             binary = build / 'swiftregistryPackageTests.xctest'
             with patch.object(self.module, 'test_command') as run:
                 with self.assertRaises(RuntimeError):

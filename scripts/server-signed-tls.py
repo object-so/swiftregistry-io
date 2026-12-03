@@ -77,13 +77,18 @@ def validate_output(text, focused):
             raise RuntimeError('Both server test frameworks must execute tests')
 
 
-def run_focused_test(env, destination, root=ROOT):
+def swiftpm_args(action, directory, *options):
+    # A canceled compiler must never leave root-owned build artifacts in the runner checkout.
+    return ['swift', action, '--package-path', 'server', '--scratch-path', str(directory / 'swift-build'), *options]
+
+
+def run_focused_test(env, destination, directory):
     # Swift6.1 Linux XCTest consumes Module.Class/method as its first positional argument.
     # Keep the full swift test above; avoid a second SwiftPM workspace/discovery invocation here.
     try:
-        build = (root / 'server/.build').resolve(strict=True)
+        build = (directory / 'swift-build').resolve(strict=True)
         binary = (build / 'debug/swiftregistryPackageTests.xctest').resolve(strict=True)
-        if (not build.is_relative_to((root / 'server').resolve()) or not binary.is_relative_to(build)
+        if (not build.is_relative_to(directory.resolve()) or not binary.is_relative_to(build)
                 or not binary.is_file() or not os.access(binary, os.X_OK)):
             raise RuntimeError('Built Linux XCTest executable is unavailable')
     except OSError:
@@ -151,7 +156,7 @@ def run_native_swiftpm(env, directory, *, signed=False):
                                SWIFTPM_LIVE_SIGNING_KEY=str(key))
             method = 'testRealSwiftPMPublishesSignedPrivatePackage'
         selector = f'RegistryAPITests.SwiftPMPublishLiveTests/{method}'
-        binary = ROOT / 'server/.build/debug/swiftregistryPackageTests.xctest'
+        binary = directory / 'swift-build/debug/swiftregistryPackageTests.xctest'
         # FoundationNetworking uses the default CA bundle in this disposable container.
         system_roots = SYSTEM_CA_BUNDLE.read_bytes()
         fixture_roots = system_roots + b'\n' + (directory / 'ca.crt').read_bytes()
@@ -390,7 +395,7 @@ def main():
             build_env = {key: os.environ[key] for key in
                          ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'GITHUB_ACTIONS', 'LD_LIBRARY_PATH'] if key in os.environ}
             build_env['GIT_TERMINAL_PROMPT'] = '0'
-            test_command(['swift', 'build', '--package-path', 'server', '--build-tests'],
+            test_command(swiftpm_args('build', directory, '--build-tests'),
                          build_env, directory / 'swift-build.log', 10800)
             archive = directory / 'caddy.tar.gz'
             command(['curl', '--fail', '--location', '--header', 'Accept: application/octet-stream',
@@ -434,7 +439,7 @@ def main():
                 ready(process, endpoint, directory / 'ca.crt')
                 print(command([node, helper, 'regression'], env=probe_env, timeout=90), end='', flush=True)
                 tests_env = test_environment(endpoint, directory / 'ca.crt')
-                full = test_command(['swift', 'test', '--package-path', 'server'], tests_env,
+                full = test_command(swiftpm_args('test', directory), tests_env,
                                     directory / 'full-tests.log', 3600)
                 validate_output(full, focused=False)
                 run_native_swiftpm(tests_env, directory)
@@ -442,7 +447,7 @@ def main():
                 run_native_swiftpm(tests_env, directory, signed=True)
                 print('Signed native SwiftPM TLS: exactly one executed test, no skip; fixture database dropped', flush=True)
                 if required:
-                    run_focused_test(tests_env, directory / 'signed-test.log')
+                    run_focused_test(tests_env, directory / 'signed-test.log', directory)
                     print('Current consumer signed TLS: exactly one executed test, no skip', flush=True)
                 else:
                     print('Signed consumer absent in this revision; HTTPS protocol fixture is not consumer proof', flush=True)
