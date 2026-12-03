@@ -47,6 +47,14 @@
 | SE-0391 §§4.4.3, 4.6.1–4.6.2 | 소스 아카이브는 필수다. 메타데이터와 발행 서명은 선택이며, 제공한 메타데이터와 서명에는 각 형식 계약을 적용한다. | `PublishController.swift:53`, `PublishSignatureRouteTests` 18건 통과. `SwiftPMPublishLiveTests` 1건 skip. |
 | SE-0536 Search Packages 및 Capability Advertisement | 검색은 선택이다. 지원할 때 결과에 중복을 허용하지 않으며 데이터가 같으면 페이지 크기와 offset에 관계없이 순서가 결정적이어야 한다. 후속 페이지 Link는 권고다. | `SearchController.swift:6,8`. `SearchRouteTests` 4건, `SearchDBTests` 7건 통과, 성능 1건 skip. Link 결정은 #598, 공개 웹 연동은 #600에 남아 있다. |
 
+### SE-0292 수정안
+
+[2021년 수정안](https://github.com/swiftlang/swift-evolution/pull/1410)은 저장소 이름을 통한 패키지 이전, Git 기반 아카이브, 표준 HTTP 리다이렉트, 도구 버전별 manifest 링크와 `.swiftpm/configuration` 경로를 명세에 반영했다. 클라이언트 아카이브와 서버 응답을 각각 검증했다.
+
+- Apple Swift 6.4.2의 `archive-source`를 로컬 Git fixture에서 실행했다. `git archive`와 ZIP 항목 경로·내용이 일치했고 커밋 이후 수정, 추적하지 않는 파일, export-ignore 파일이 제외됐다.
+- X64 서버 시험에서 식별자 조회, 도구 버전별 manifest의 `filename`·`swift-tools-version`을 확인했다. 자체 CLI의 SwiftPM 및 Xcode 설정 경로는 별도 CLI 시험에 있다.
+- [현행 서비스 명세 §4](https://github.com/swiftlang/swift-package-manager/blob/60ee711f97839792b7d3d695e32e09af24b23699/Documentation/PackageRegistry/Registry.md#4-endpoints)는 `OPTIONS *` 요청과 서비스 문서 링크를 선택 사항으로 둔다. 운영에서 `OPTIONS *`는 HTTP 200을 반환했고 서비스 문서 링크는 관측되지 않았다. [검증 기록](https://github.com/object-so/swiftregistry-io/issues/597#issuecomment-7375573043)
+
 ### 발행 상태와 서명 시험
 
 [v0.18.2 기준 원장의 시험과 별도로, 수정 후보 c96ff95의 Linux 서버 시험](https://github.com/object-so/swiftregistry-io/actions/runs/46432902090/job/141925689821)에서 아래 시험이 모두 실행되어 통과했다. 구현과 테스트 위치는 해당 후보를 기준으로 한다.
