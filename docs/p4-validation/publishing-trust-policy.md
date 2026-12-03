@@ -50,6 +50,19 @@ GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 �
 
 예외에는 패키지와 버전, 데이터 출처, 사유, 승인자와 만료를 기록한다. 검토자가 승인한 예외만 정책 판정에 적용한다. OSV 공급원이 끊기거나 DB가 갱신되지 않으면 보안 담당자에게 알리고 마지막 정상 갱신 시각을 확인한다. 갱신 후 보류된 작업을 다시 판정하고 예외 만료와 이전 판정의 이력을 보존한다.
 
+### 발행 증명의 첫 지원 형식
+
+첫 지원은 DSSE로 서명한 in-toto Statement v1과 SLSA Build Provenance v1, 그리고 CycloneDX JSON 1.7로 좁히는 안이다. 이 버전은 제품이 수용할 형식이며 이미지 릴리스에서 쓰는 SPDX SBOM 계약과 별개다. [DSSE](https://github.com/dsse-lf/dsse/blob/master/protocol.md) · [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) · [SLSA Provenance](https://slsa.dev/spec/v1.2/build-provenance) · [CycloneDX 1.7 JSON 스키마](https://cyclonedx.org/schema/bom-1.7.schema.json)
+
+| 확인 단계 | 제안한 판정 |
+| --- | --- |
+| 서명과 형식 | 요청 크기를 먼저 제한한다. DSSE에서 실제로 서명한 payload 바이트를 검증하고, 검증한 바이트만 Statement로 해석한다. 허용한 판본의 `_type`·`predicateType`을 확인한다. |
+| 배포물과 발행자 | 발행한 ZIP의 실제 SHA-256을 `subject[].digest.sha256`과 대조한다. 신뢰 저장소에 등록한 서명 주체와 `builder.id`를 함께 확인하고, 등록된 소스 저장소·빌드 유형·입력을 대조한다. 서명·다이제스트 일치만으로 SLSA 등급을 표시하지 않는다. [SLSA 검증 단계](https://slsa.dev/spec/v1.2/verifying-artifacts) |
+| SBOM | 통제된 로컬 스키마로 `bomFormat`과 `specVersion`을 검증한다. 외부 URL과 스키마 참조는 읽지 않는다. 배포물과 SBOM의 연결이 검증된 경우에만 연결 상태를 표시한다. |
+| 저장과 조회 | 릴리스·증거 종류·증거 원문의 SHA-256을 불변 키로 쓴다. 동일 바이트의 재요청은 기존 증거를 가리킨다. 패키지 인가를 먼저 적용하고 검색에는 판정 상태·시각만 표시한다. |
+
+`TRUST-DOC-01`에 내용은 같고 원문 바이트가 바뀐 증명, ZIP 이름만 일치하는 증명, 승인되지 않은 빌더, 무관한 릴리스의 SBOM, 크기 초과, 외부 참조를 추가한다. 구현과 런타임 검증은 남아 있다.
+
 ## 검증과 운영 연결
 
 | 검증 ID | 기대 결과 |
