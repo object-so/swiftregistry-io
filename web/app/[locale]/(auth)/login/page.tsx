@@ -52,7 +52,7 @@ export default async function LoginPage({
         email: t.auth.email,
         password: t.auth.password,
         submit: t.auth.login,
-        alt: t.auth.toSignup,
+        alt: t.cta.start,
         altHref: "signup",
         error: t.auth.error,
         serverError: t.auth.serverError,

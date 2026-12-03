@@ -118,7 +118,7 @@
   },
   "cta": {
     "login": "로그인",
-    "start": "시작하기"
+    "start": "가입 안내"
   },
   "actions": {
     "theme": "테마 전환",
@@ -149,7 +149,6 @@
     "title1": "빌드에 들어오는 Swift 패키지,",
     "title2": "서명과 정책으로 검증하세요.",
     "sub": "패키지 서명과 인증서 신뢰 정책을 확인하고, 덮어쓰지 않는 릴리스와 접근 기록으로 팀의 패키지 배포를 관리하세요.",
-    "ctaPrimary": "무료 계정 만들기",
     "ctaSecondary": "문서 보기",
     "terminalLabel": "터미널 — 레지스트리 등록",
     "terminalDone": "레지스트리에서 패키지를 resolve합니다",
@@ -198,7 +197,6 @@
     "sec4t": "접근 · 감사",
     "sec4d": "조직 역할과 토큰 범위로 권한을 제한하고, 게시·토큰 발급·권한 변경 같은 주요 작업을 기록합니다.",
     "ctaTitle": "레지스트리를 등록하고 첫 패키지를 resolve하세요",
-    "ctaSub": "무료 플랜으로 가입합니다. 가입 시 결제 정보를 받지 않습니다.",
     "terminalExample": "명령 사용 예시",
     "terminalOutput": "예시 출력",
     "pillarsEy": "제품",
@@ -618,7 +616,6 @@
     "name": "이름(선택)",
     "login": "로그인",
     "signup": "가입하기",
-    "toSignup": "계정이 없으신가요? 가입",
     "toLogin": "이미 계정이 있으신가요? 로그인",
     "signupBlurb": "GitHub 직접 접근이나 느린 Git clone 없이 SwiftPM 패키지를 resolve·publish하세요.",
     "signupNoCard": "신용카드 없이 무료로 시작",

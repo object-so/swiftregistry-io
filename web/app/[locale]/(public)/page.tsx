@@ -91,7 +91,7 @@ export default async function LandingPage({
                 href={appHref(`/${locale}/signup`)}
                 className="sr-control rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
               >
-                {h.ctaPrimary}
+                {t.cta.start}
               </a>
               <Link
                 href={`/${locale}/docs/quickstart`}
@@ -304,13 +304,12 @@ export default async function LandingPage({
           <h2 className="text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
             {h.ctaTitle}
           </h2>
-          <p className="mt-4 text-md text-ink-2">{h.ctaSub}</p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <a
               href={appHref(`/${locale}/signup`)}
               className="sr-control rounded-lg bg-accent px-6 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
             >
-              {h.ctaPrimary}
+              {t.cta.start}
             </a>
             <Link
               href={`/${locale}/docs/quickstart`}

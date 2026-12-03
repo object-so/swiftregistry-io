@@ -118,7 +118,7 @@
   },
   "cta": {
     "login": "Log in",
-    "start": "Get started"
+    "start": "Sign-up information"
   },
   "actions": {
     "theme": "Toggle theme",
@@ -149,7 +149,6 @@
     "title1": "Verify the Swift packages entering your build",
     "title2": "with signatures and policy.",
     "sub": "Check package signatures and certificate trust policies, and manage your team’s package delivery with releases that can’t be overwritten and a record of access.",
-    "ctaPrimary": "Create free account",
     "ctaSecondary": "Read the docs",
     "terminalLabel": "Terminal — register the registry",
     "terminalDone": "Resolve packages from the registry",
@@ -198,7 +197,6 @@
     "sec4t": "Access & audit",
     "sec4d": "Limit permissions with organization roles and token scopes, and record key actions such as publishing, token creation, and permission changes.",
     "ctaTitle": "Register the registry and resolve your first package",
-    "ctaSub": "Sign up on the free plan. No payment details are collected at sign-up.",
     "terminalExample": "Example command",
     "terminalOutput": "Example output",
     "pillarsEy": "Product",
@@ -618,7 +616,6 @@
     "name": "Name (optional)",
     "login": "Log in",
     "signup": "Sign up",
-    "toSignup": "No account? Sign up",
     "toLogin": "Already have an account? Log in",
     "signupBlurb": "Resolve and publish SwiftPM packages without direct GitHub access or slow Git clones.",
     "signupNoCard": "Start free, no credit card required",

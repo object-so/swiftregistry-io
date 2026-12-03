@@ -8,7 +8,9 @@ function luminance(color: string) {
   return channels.reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
 }
 
-for (const locale of ["ko", "en", "ja"]) {
+const signupLabels = { ko: "가입 안내", en: "Sign-up information", ja: "登録案内" } as const;
+
+for (const locale of ["ko", "en", "ja"] as const) {
   for (const colorScheme of ["dark", "light"] as const) {
     for (const width of [390, 1280]) {
       test.describe(`${locale} ${colorScheme} ${width}`, () => {
@@ -25,6 +27,9 @@ for (const locale of ["ko", "en", "ja"]) {
           expect(bounds?.height).toBe(28);
 
           const cta = page.locator(`header a[href$='/${locale}/signup']`);
+          await expect(cta).toHaveText(signupLabels[locale]);
+          const homeSignup = page.locator(`main a[href$='/${locale}/signup']`);
+          await expect(homeSignup).toHaveText([signupLabels[locale], signupLabels[locale]]);
           const colors = await cta.evaluate(element => {
             const style = getComputedStyle(element);
             return { foreground: style.color, background: style.backgroundColor };
@@ -37,6 +42,7 @@ for (const locale of ["ko", "en", "ja"]) {
 
           await page.goto(`/${locale}/login`);
           await expect(page.locator("header img")).toBeVisible();
+          await expect(page.locator(`main a[href='/${locale}/signup']`)).toHaveText(signupLabels[locale]);
           await page.evaluate(() => document.fonts.ready);
           expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(width);
           await page.goto(`/${locale}/signup`);
