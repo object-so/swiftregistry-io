@@ -28,6 +28,8 @@ AI 에이전트(Claude 등)가 Swift Registry를 다루는 실무 시나리오�
 | `swiftregistry-ci-diagnostics` | `ci generate`, `doctor`, `analyze`, `resolve-test` | `ci-snippet`, `analyze-graph`, `no-github-check` |
 | `swiftregistry-no-github-required` | `mirror check`·`add`·`doctor`, `resolve-test` | `no-github-check`, `generate-mirrors`, `import-request`(미러 프로필 생성, 조직 `mirror:admin` 필요) |
 
+서명 진단·설치와 SwiftPM 소비 설정은 같은 디렉터리를 참조하도록 구성합니다. [CI 문서의 서명 설정](../docs/ci-integration.md#서명)을 참고합니다.
+
 ## 설치와 확인
 
 이용하는 에이전트가 안내하는 프로젝트 스킬 디렉터리에 필요한 스킬 폴더를 복사합니다. 복사 뒤에는 실행 중인 에이전트에서 스킬 이름과 설명을 확인합니다. 스킬을 추가해도 CLI·MCP·토큰은 설치되지 않습니다. CLI는 `swiftregistry --version`과 해당 하위 명령의 `--help`로 확인하고 MCP는 [stdio 연결 안내](../mcp/README.md)를 따릅니다. MCP의 `package-info`는 패키지 ID를 받아 조회합니다. 검색은 Registry `GET /search`, 발행은 지원되는 SwiftPM의 `swift package-registry publish`를 사용합니다.
