@@ -162,6 +162,14 @@ timeout 5m bash docs/p4-validation/examples/wait-for-publish.sh
 
 도구 목록은 `mcp/src/contracts.ts`에서 확인했다. 웹 안내는 `web/app/[locale]/(public)/docs`의 API, 설치, Xcode, CI 페이지에 있다. 테스트 실행과 문구의 전수 대조는 [#603](https://github.com/object-so/swiftregistry-io/issues/603), [#604](https://github.com/object-so/swiftregistry-io/issues/604), [#605](https://github.com/object-so/swiftregistry-io/issues/605)에 연결한다.
 
+공통 테스트 릴리스는 `fixture.mypackage@1.0.0`이다. Linux SwiftPM 6.1.3, 자체 CLI 0.19.1, MCP 0.14.2, Next.js 16.4.6을 사용한 실행을 아래와 같이 연결한다.
+
+| 경로 | 권한·도구 안내 | 실행 근거 |
+| --- | --- | --- |
+| 인증 → 발행 → 해석·다운로드 | SwiftPM 로그인에는 조직 토큰, 게시에는 해당 패키지 발행 권한이 필요하다. MCP 발행은 지원하지 않는다. | `SwiftPMPublishLiveTests.testRealSwiftPMPublishesSignedPrivatePackage`의 발행·소비. [#599](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7375778103) |
+| 검색·상세 → 같은 버전 확인 | HTTP 검색은 익명 공개 범위 또는 토큰의 읽기 범위를 사용한다. 공개 웹은 익명 범위다. MCP는 정확한 ID와 버전으로 조회하며, 설치된 SwiftPM 6.4.2에서 native 검색 명령은 관측되지 않았다. | 격리 검색·상세·실제 stdio 체크섬 대조, 자체 CLI `mirror check` 및 SwiftPM 소비. [공통 실행](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7375219364), [교차 조직 재시험](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7377688660) |
+| 서명 스킬과 웹 CI 문서 → 신뢰 설정 | 자체 CLI `trust install`은 DER 파일을 설치한다. SwiftPM 설정에서 `trustedRootCertificatesPath`를 지정해야 한다. 읽기 토큰과 신뢰 루트는 각각 조회 인가와 배포물 검증에 쓰인다. | 같은 서명 픽스처를 루트 미설정·설정으로 소비하고 세 언어의 CI 웹 문서를 확인했다. [#605](https://github.com/object-so/swiftregistry-io/issues/605#issuecomment-7376670238) |
+
 ### #603 CLI 설치와 실제 명령
 
 | 설치 경로 | 실행 환경 | 확인한 결과 |
