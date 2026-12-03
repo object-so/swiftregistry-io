@@ -12,6 +12,7 @@
 ### Security
 
 - 웹 런타임과 웹 CI의 Node.js를 보안 수정판 24.22.3으로 갱신했습니다. 웹 이미지에 없는 Debian `zlib1g`의 검사 예외를 제거했습니다(#602).
+- 서버 이미지에 Ubuntu Noble의 zlib·OpenSSL 보안 수정판을 설치하고 최소 버전을 검증합니다(#602).
 
 ### Fixed
 
