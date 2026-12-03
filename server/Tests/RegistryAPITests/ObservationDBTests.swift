@@ -339,6 +339,41 @@ final class ObservationDBTests: XCTestCase {
             XCTAssertEqual(count, 1)
         }
     }
+    func testNotificationMailRetryRespectsBackoffAndPersistsAttempt() async throws {
+        let at = at
+        try await withDB { app, f in
+            let store = ObservationStore(database: app.db, now: { at })
+            _ = try await store.setPreferences(org: f.org, caller: f.owner, values: [.init(event: "release.published", email: true)])
+            try await ObservationEvents.enqueue(org: f.org, event: .releasePublished, key: "mail-retry", payload: "{}",
+                                                on: app.db, at: at)
+            let sender = RetryNotificationMail()
+            for seconds in [0, 60, 120, 180] {
+                let time = at.addingTimeInterval(Double(seconds))
+                let job = NotificationEmailJob(sender: sender, now: { time })
+                try await JobScheduler.run(job, on: app.db, at: time)
+                let row = try await NotificationEmailDelivery.query(on: app.db).first()
+                let delivery = try XCTUnwrap(row)
+                let sent = await sender.count
+                switch seconds {
+                case 0:
+                    XCTAssertEqual(delivery.status, "pending")
+                    XCTAssertEqual(delivery.attempts, 1)
+                    XCTAssertEqual(delivery.nextAttemptAt, at.addingTimeInterval(60))
+                    XCTAssertEqual(sent, 1)
+                case 60, 120:
+                    XCTAssertEqual(delivery.status, "pending")
+                    XCTAssertEqual(delivery.attempts, 2)
+                    XCTAssertEqual(delivery.nextAttemptAt, at.addingTimeInterval(180))
+                    XCTAssertEqual(sent, 2)
+                default:
+                    XCTAssertEqual(delivery.status, "delivered")
+                    XCTAssertEqual(delivery.attempts, 3)
+                    XCTAssertEqual(sent, 3)
+                }
+            }
+        }
+    }
+
     func testExpiryAndUsageEventsDeduplicateByUTCDayAndMonthThreshold() async throws {
         let at = at
         try await withDB { app, f in
@@ -446,6 +481,15 @@ private actor NotificationCommitProbe: WebhookSending, MailSending {
         rows[name] = try await JobRun.query(on: database).filter(\.$job == name).count()
     }
 }
+private actor RetryNotificationMail: MailSending {
+    private(set) var count = 0
+
+    func send(to: String, subject: String, text: String) async throws {
+        count += 1
+        if count < 3 { throw MailMessageError.unavailable }
+    }
+}
+
 private actor FakeNotificationMail: MailSending {
     private(set) var sent = 0
     func send(to: String, subject: String, text: String) async throws { sent += 1 }
