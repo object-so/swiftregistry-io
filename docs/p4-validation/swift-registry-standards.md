@@ -178,6 +178,7 @@ timeout 5m bash docs/p4-validation/examples/wait-for-publish.sh
 | v0.19.0 서명 태그에서 소스 빌드 | Linux X64 · Swift 6.1.3 · ARM64 호스트 에뮬레이션 | 실행 권한, PATH, 버전, 도움말 15개, SHA-256, 제거·재설치를 확인했다. 실행 중 네트워크는 격리했다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7382451996) |
 | v0.19.1 후보 `7b29bcf`에서 소스 빌드 | macOS ARM64 · Swift 6.4.2 release | 빌드와 설치 사본의 SHA-256 일치, 버전, 제거, 재설치를 확인했다. 임시 소스 사본의 추가 의존성 핀과 해시는 실행 기록에 있다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376211397) |
 | 같은 후보에서 소스 빌드 | Linux ARM64 · Swift 6.1.3 debug | 빌드와 설치 사본의 SHA-256 일치, 버전, 제거, 재설치를 확인했다. 명령 실행 중 네트워크 연결은 0개였다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376906052) |
+| v0.19.1 GitHub Release의 소스 아카이브 | Linux ARM64 · Swift 6.1.3 debug | 시험 `CLI-RELEASE-0191-LINUX-ARM64`에서 서명 태그와 파일 577개가 일치했고, PATH·제거·재설치와 도움말 15개를 확인했다. [릴리스 설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7384168667) |
 | 직전 통합 SHA `d5001ae`의 서버 CI | Linux X64 | 패키지·Xcode 설정, CI 생성, 설정 동시 변경 거부와 원본 백업을 검증했다. 후보 CLI 설치 검증은 남아 있다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47073925602/job/144140300219) |
 
 Linux ARM64에서 README·CI·빠른 시작·웹 문서·스킬의 명령 경로 15개와 긴 옵션 53개를 실제 도움말과 대조했다. #577의 실행 ID를 재사용했고 8건 모두 종료 코드 0이었다. [#577 기준 실행](https://github.com/object-so/swiftregistry-io/issues/577#issuecomment-6708143977), [#603 재실행](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376906052)
@@ -188,7 +189,7 @@ Linux ARM64에서 README·CI·빠른 시작·웹 문서·스킬의 명령 경로
 | Xcode 설정 경로와 자동 탐지 | `DOC-CLI-SETUP-XCODE-001`, `DOC-CLI-SETUP-XCODE-FLAGORDER-001`, `DOC-CLI-SETUP-XCODE-AUTO-001` |
 | 진단과 자격 증명 | `DOC-CLI-DOCTOR-001`, `DOC-CLI-LOGIN-001`, `DOC-CLI-LOGOUT-001` |
 
-설정 미리보기, 기존 스코프·정책 유지, 백업 일치, 심볼릭 링크 거부, stdin 토큰 교체와 다른 netrc 호스트 보존을 확인했다. v0.19.1 태그에서의 설치 스모크는 남아 있다. Xcode 27.2는 의존성 해결 및 인증 공급자 플래그를 도움말에서 확인했으며 GUI와 빌드는 미검증이다.
+설정 미리보기, 기존 스코프·정책 유지, 백업 일치, 심볼릭 링크 거부, stdin 토큰 교체와 다른 netrc 호스트 보존을 확인했다. v0.19.1의 Linux X64 소스 설치와 GHCR 이미지 실행은 남아 있다. Xcode 27.2는 의존성 해결 및 인증 공급자 플래그를 도움말에서 확인했으며 GUI와 빌드는 미검증이다.
 
 로그인 중 손상된 `registries.json`에 쓰지 못하면 기존 파일을 보존하고 stderr로 경고한다. 새 자격은 이미 `netrc`에 저장됐고 종료 코드는 0이다. 정상 설정 경로로 다시 실행해 Bearer 설정을 적용했다. `netrc` 쓰기 자체가 실패하면 명령은 실패로 종료하며 기존 SwiftPM 설정이 유지된다. 두 파일의 원자적 롤백은 미충족이다. [격리 실패 복구 시험](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7377176954)
 
