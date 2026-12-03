@@ -887,7 +887,7 @@ final class PackageAccessDBTests: XCTestCase {
         }
     }
 
-    private func observeOwnerLockWait(_ sql: any SQLDatabase, containing: String = "FROM memberships") async throws -> Bool {
+    private func observeOwnerLockWait(_ sql: any SQLDatabase, containing: String = "FROM memberships", minimumCount: Int = 1) async throws -> Bool {
         struct Waiting: Decodable { let count: Int }
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while ContinuousClock.now < deadline {
@@ -896,7 +896,7 @@ final class PackageAccessDBTests: XCTestCase {
                 WHERE datname = current_database() AND wait_event_type = 'Lock'
                 AND query LIKE \(bind: "%" + containing + "%")
                 """).first(decoding: Waiting.self)
-            if (row?.count ?? 0) > 0 { return true }
+            if (row?.count ?? 0) >= minimumCount { return true }
             try await Task.sleep(for: .milliseconds(10))
         }
         return false
@@ -1456,6 +1456,61 @@ final class PackageAccessDBTests: XCTestCase {
             catch PackageBootstrapAuditFailure.injected {}
             let rolledBack = try await PackageScope.query(on: app.db).filter(\.$name == "rollback").first()
             XCTAssertNil(rolledBack, "Scope and package must roll back with their audit")
+        }
+    }
+
+
+    func testConcurrentPackageBootstrapUsesOnlyTheLastPrivateSlot() async throws {
+        try await withDB { app, sql in
+            let f = try await self.fixture(app), gate = PublicationGate()
+            let limit = try XCTUnwrap(PlanTier.pro.limits.privatePackages)
+            let now = Date()
+            let subscription = OrganizationSubscription(organizationID: f.b, tier: .pro,
+                customerKey: UUID().uuidString, currentPeriodStart: now, currentPeriodEnd: now.addingTimeInterval(3600))
+            try await subscription.create(on: app.db)
+            for index in 1..<(limit - 1) {
+                let package = RegistryCore.Package(scopeID: f.scopeB, name: try PackageName("seed-\(index)"))
+                try await package.create(on: app.db)
+            }
+            let store = FluentOrgStore(database: app.db)
+            let blocker = Task {
+                try await app.db.transaction { tx in
+                    try await PublishJobs.sql(tx).raw("SELECT id FROM organizations WHERE id = \(bind: f.b) FOR UPDATE").run()
+                    await gate.markLocked()
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                    while !(await gate.released) {
+                        guard ContinuousClock.now < deadline else { throw PublicationConcurrencyError.deadline }
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                }
+            }
+            var requests: [Task<PackageBootstrapSummary?, any Error>] = []
+            do {
+                try await self.waitForPublicationGate(gate)
+                requests = ["quota-first", "quota-second"].map { name in
+                    Task {
+                        do { return try await store.bootstrapPackage(org: f.b, caller: f.user, scope: "access-b", name: name) }
+                        catch PublishStoreError.planLimitExceeded { return nil }
+                    }
+                }
+                let bothWaiting = try await self.observeOwnerLockWait(sql, containing: "FROM organizations", minimumCount: 2)
+                await gate.release()
+                try await blocker.value
+                XCTAssertTrue(bothWaiting, "Both requests must be waiting for the same organization lock")
+                let first = try await requests[0].value, second = try await requests[1].value
+                let winners = [first, second].compactMap { $0 }
+                XCTAssertEqual(winners.count, 1)
+                let winner = try XCTUnwrap(winners.first)
+                let count = try await RegistryCore.Package.query(on: app.db).filter(\.$scope.$id == f.scopeB).count()
+                XCTAssertEqual(count, limit)
+                let events = try await AuditEvent.query(on: app.db).filter(\.$action == "package.created").all()
+                XCTAssertEqual(events.map(\.subject), ["access-b.\(winner.name)"])
+            } catch {
+                await gate.release()
+                _ = try? await blocker.value
+                for request in requests { _ = try? await request.value }
+                throw error
+            }
         }
     }
 
