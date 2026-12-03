@@ -207,6 +207,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             XCTAssertTrue(anonymousResults.isEmpty)
             let privateResults = try await search(baseURL, token: plaintext)
             let consumer = try makeConsumer(root: root, results: privateResults)
+            try await resolveAndRun(consumer, root: root, netrc: netrc, checksum: checksum)
             if signed {
                 let trusted = root.appendingPathComponent("package-signing-roots/fixture.der")
                 let certificate = try Data(contentsOf: trusted)
@@ -214,14 +215,24 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 let isolated = root.appendingPathComponent("fresh-consumer")
                 try FileManager.default.createDirectory(at: isolated, withIntermediateDirectories: false)
                 try FileManager.default.copyItem(at: config, to: isolated.appendingPathComponent("config"))
-                let untrustedConsumer = isolated.appendingPathComponent("consumer")
-                try FileManager.default.copyItem(at: consumer, to: untrustedConsumer)
+                let untrustedConsumer = try makeConsumer(root: isolated, results: privateResults)
                 let rejected = try await runSwift("package", arguments: ["resolve"], directory: untrustedConsumer, root: isolated, netrc: netrc)
                 XCTAssertNotEqual(rejected.0, 0, "A fresh consumer must reject the untrusted signing certificate")
                 XCTAssertEqual(rejected.1, "untrusted")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: untrustedConsumer.appendingPathComponent("Package.resolved").path))
+
+                let lock = consumer.appendingPathComponent("Package.resolved")
+                let previousLock = try Data(contentsOf: lock)
+                let main = consumer.appendingPathComponent("Sources/Consumer/main.swift")
+                try "import MyPackage\nprecondition(answer + 2 == 44)\n".write(to: main, atomically: true, encoding: .utf8)
+                let rebuilt = try await runSwift("run", arguments: ["--disable-automatic-resolution", "Consumer"],
+                                                 directory: consumer, root: root, netrc: netrc)
+                XCTAssertEqual(rebuilt.status, 0, "Previously resolved source remains available to the local build")
+                XCTAssertEqual(try Data(contentsOf: lock), previousLock)
+
                 try certificate.write(to: trusted, options: .withoutOverwriting)
+                try await resolveAndRun(untrustedConsumer, root: isolated, netrc: netrc, checksum: checksum)
             }
-            try await resolveAndRun(consumer, root: root, netrc: netrc, checksum: checksum)
 
             let retryRoot = root.appendingPathComponent("interrupted")
             try FileManager.default.createDirectory(at: retryRoot, withIntermediateDirectories: false)
