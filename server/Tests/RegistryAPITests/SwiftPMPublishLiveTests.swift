@@ -151,7 +151,9 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTAssertEqual(response.status, .ok)
             }
             let artifact = try await Artifact.query(on: app.db).first()
-            let checksum = try XCTUnwrap(artifact?.checksum)
+            let publishedArtifact = try XCTUnwrap(artifact)
+            let checksum = publishedArtifact.checksum
+            try await assertArchiveRangeResponses(baseURL, token: plaintext, byteSize: publishedArtifact.byteSize)
             try await app.test(.GET, "fixture/mypackage/1.0.0.zip", headers: ["Authorization": "Bearer \(plaintext)"]) { response async in
                 XCTAssertEqual(response.status, .ok)
                 let bytes = Data(response.body.readableBytesView)
@@ -195,6 +197,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let publicResults = try await search(baseURL, token: nil)
             let publicConsumer = try makeConsumer(root: publicRoot, results: publicResults)
             try await resolveAndRun(publicConsumer, root: publicRoot, netrc: emptyNetrc, checksum: checksum)
+            try await assertPublicSearchPagination(app, scopeID: scopeID, baseURL: baseURL)
             await app.server.shutdown()
             try await checkRegistryOutage(warm: publicConsumer, root: publicRoot, netrc: emptyNetrc, results: publicResults)
             try await token.delete(on: app.db)
@@ -209,6 +212,75 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try? await app.asyncShutdown()
             throw error
         }
+    }
+
+    private func assertArchiveRangeResponses(_ baseURL: String, token: String, byteSize: Int) async throws {
+        XCTAssertGreaterThan(byteSize, 1)
+        let path = "/fixture/mypackage/1.0.0.zip"
+        let url = try XCTUnwrap(URL(string: baseURL + path))
+        var request = URLRequest(url: url)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/zip", forHTTPHeaderField: "Accept")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        let (partialData, partialResponse) = try await session.data(for: request)
+        let partial = try XCTUnwrap(partialResponse as? HTTPURLResponse)
+        XCTAssertEqual(partial.statusCode, 206)
+        XCTAssertEqual(partial.value(forHTTPHeaderField: "Content-Range"), "bytes 0-0/\(byteSize)")
+        XCTAssertEqual(partialData.count, 1)
+
+        request.setValue("bytes=\(byteSize)-", forHTTPHeaderField: "Range")
+        let (problemData, problemResponse) = try await session.data(for: request)
+        let response = try XCTUnwrap(problemResponse as? HTTPURLResponse)
+        XCTAssertEqual(response.statusCode, 416)
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Range"), "bytes */\(byteSize)")
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Accept-Ranges"), "bytes")
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Type"), "application/problem+json")
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Version"), "1")
+        let problem = try JSONDecoder().decode(RegistryProblem.self, from: problemData)
+        XCTAssertEqual(problem.status, 416)
+        XCTAssertEqual(problem.instance, path)
+    }
+
+    private func assertPublicSearchPagination(_ app: Application, scopeID: UUID, baseURL: String) async throws {
+        for name in ["mypackage-a", "mypackage-b"] {
+            let package = RegistryCore.Package(scopeID: scopeID, name: try PackageName(name), visibility: .public)
+            try await package.create(on: app.db)
+            try await Release(packageID: package.requireID(), version: SemanticVersion("1.0.0")).create(on: app.db)
+        }
+
+        let pagePath = "/search?q=scope:fixture%20OR%20scope:elsewhere&limit=1&offset="
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        var path = "\(pagePath)0"
+        var seen: [String] = []
+        for offset in 0..<3 {
+            let url = try XCTUnwrap(URL(string: baseURL + path))
+            var request = URLRequest(url: url)
+            request.setValue("application/vnd.swift.registry.v1+json", forHTTPHeaderField: "Accept")
+            let (data, rawResponse) = try await session.data(for: request)
+            let response = try XCTUnwrap(rawResponse as? HTTPURLResponse)
+            XCTAssertEqual(response.statusCode, 200)
+            let page = try JSONDecoder().decode(SearchBody.self, from: data)
+            XCTAssertEqual(page.offset, offset)
+            XCTAssertEqual(page.limit, 1)
+            XCTAssertEqual(page.total, 3)
+            XCTAssertEqual(page.results.count, 1)
+            seen += page.results.map(\.identity)
+
+            let links = response.value(forHTTPHeaderField: "Link")
+            if offset == 2 {
+                XCTAssertNil(links)
+            } else {
+                let expected = "\(pagePath)\(offset + 1)"
+                let link = try XCTUnwrap(links)
+                XCTAssertEqual(link, "<\(pagePath)0>; rel=\"first\", <\(expected)>; rel=\"next\", <\(pagePath)2>; rel=\"last\"")
+                path = expected
+            }
+        }
+        XCTAssertEqual(seen, ["fixture.mypackage", "fixture.mypackage-a", "fixture.mypackage-b"])
     }
 
     private func search(_ baseURL: String, token: String?) async throws -> [SearchBody.Result] {
