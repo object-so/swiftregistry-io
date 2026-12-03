@@ -160,6 +160,25 @@ timeout 5m bash docs/p4-validation/examples/wait-for-publish.sh
 
 도구 목록은 `mcp/src/contracts.ts`에서 확인했다. 웹 안내는 `web/app/[locale]/(public)/docs`의 API, 설치, Xcode, CI 페이지에 있다. 테스트 실행과 문구의 전수 대조는 [#603](https://github.com/object-so/swiftregistry-io/issues/603), [#604](https://github.com/object-so/swiftregistry-io/issues/604), [#605](https://github.com/object-so/swiftregistry-io/issues/605)에 연결한다.
 
+### #603 CLI 설치와 실제 명령
+
+| 설치 경로 | 실행 환경 | 확인한 결과 |
+| --- | --- | --- |
+| v0.19.0 서명 태그에서 소스 빌드 | macOS ARM64 | 임시 PATH에서 버전과 실행을 확인했다. GitHub Release 첨부 파일은 서버·웹 서명과 SBOM이다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7368468554) |
+| v0.19.1 후보 `7b29bcf`에서 소스 빌드 | macOS ARM64 · Swift 6.4.2 release | 빌드와 설치 사본의 SHA-256 일치, 버전, 제거, 재설치를 확인했다. 임시 소스 사본의 추가 의존성 핀과 해시는 실행 기록에 있다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376211397) |
+| 같은 후보에서 소스 빌드 | Linux ARM64 · Swift 6.1.3 debug | 빌드와 설치 사본의 SHA-256 일치, 버전, 제거, 재설치를 확인했다. 명령 실행 중 네트워크 연결은 0개였다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376906052) |
+| 직전 통합 SHA `d5001ae`의 서버 CI | Linux X64 | 패키지·Xcode 설정, CI 생성, 설정 동시 변경 거부와 원본 백업을 검증했다. 후보 CLI 설치 검증은 남아 있다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47073925602/job/144140300219) |
+
+Linux ARM64에서 README·CI·빠른 시작·웹 문서·스킬의 명령 경로 15개와 긴 옵션 53개를 실제 도움말과 대조했다. #577의 실행 ID를 재사용했고 8건 모두 종료 코드 0이었다. [#577 기준 실행](https://github.com/object-so/swiftregistry-io/issues/577#issuecomment-6708143977), [#603 재실행](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376906052)
+
+| 검증 | #577 시험 ID |
+| --- | --- |
+| 미리보기와 패키지 설정 | `DOC-CLI-SETUP-PREVIEW-001`, `DOC-CLI-SETUP-PACKAGE-001` |
+| Xcode 설정 경로와 자동 탐지 | `DOC-CLI-SETUP-XCODE-001`, `DOC-CLI-SETUP-XCODE-FLAGORDER-001`, `DOC-CLI-SETUP-XCODE-AUTO-001` |
+| 진단과 자격 증명 | `DOC-CLI-DOCTOR-001`, `DOC-CLI-LOGIN-001`, `DOC-CLI-LOGOUT-001` |
+
+설정 미리보기, 기존 스코프·정책 유지, 백업 일치, 심볼릭 링크 거부, stdin 토큰 교체와 다른 netrc 호스트 보존을 확인했다. 로그인에서 netrc와 SwiftPM 설정 사이의 실패 복구와 v0.19.1 태그에서의 설치 스모크는 별도 검증이 필요하다. Xcode 27.2는 의존성 해결 및 인증 공급자 플래그를 도움말에서 확인했으며 GUI와 빌드는 미검증이다.
+
 ### MCP 0.14.2 도구 계약
 
 아래는 필수 필드다. 각 도구 이름의 링크에서 선택 필드와 전체 입출력 스키마를 확인할 수 있다. stdio 진입점의 핸들러 9개와 계약 원본·런타임 사본 9쌍을 대조했다. 서버는 잘못된 입력과 계약에 맞지 않는 출력을 도구 오류로 반환한다.
