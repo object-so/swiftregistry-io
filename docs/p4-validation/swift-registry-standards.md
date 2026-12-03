@@ -74,6 +74,12 @@ Swift 6.1.3, PostgreSQL 16, Vapor HTTPS와 MinIO를 사용해 `fixture.mypackage
 - 조직 저장 한도 초과는 비동기 접수 뒤 상태 URL에서 403으로 확인했다. `1.0.1`은 생성되지 않았고 기존 `1.0.0`은 유지됐다. 다운로드 중단 뒤 새 작업공간은 해석에 실패했다. 스트림 복구 뒤 같은 작업공간의 해석·빌드 및 ZIP 체크섬 대조가 통과했다. [#599 실행 기록](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7374447022)
 - 토큰 만료·회수 시 비공개 검색 결과와 신규 resolve를 차단했다. 이미 소스까지 해석한 작업공간은 잠금 버전으로 다시 빌드했다. [자격 시험](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7368668163)
 
+### 공통 패키지의 웹·MCP·CLI 확인
+
+서명 후보 `ac2ecf7`의 격리 HTTPS에서 `fixture.mypackage@1.0.0`을 발행하고 같은 패키지를 Next.js 화면, 실제 MCP stdio `package-info`, 자체 CLI `mirror check`, SwiftPM 소비 빌드에 사용했다. 비공개 상태에서 익명 웹은 검색 결과를 숨겼고 직접 상세는 404였다. 조직 토큰을 가진 MCP는 버전·서명 표시·체크섬을 반환했다. 공개 전환 뒤 기존 토큰을 회수했고 새 설정과 캐시의 익명 소비 빌드가 통과했다. 웹 링크와 MCP가 같은 릴리스를 가리켰다.
+
+레지스트리 응답의 `Vary: Authorization`과 자격을 제시한 응답의 `private, no-store`도 확인했다. 웹 검증 범위는 390px 한국어 SSR과 공개 전환이다. [검증과 자원 회수](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7375219364)
+
 ### SwiftPM 6.1 비동기 발행 응답
 
 Linux x64에서 네이티브 `swift package-registry publish`를 격리된 HTTPS 응답 서버에 실행했다. 네 번의 PUT 요청에서 다음 결과를 관측했다.
