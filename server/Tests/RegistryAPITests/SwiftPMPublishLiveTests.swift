@@ -182,9 +182,30 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             }
             try await resolveAndRun(consumer, root: root, netrc: netrc, checksum: checksum)
 
+            for expired in [true, false] {
+                let state = expired ? "expired" : "revoked"
+                token.expiresAt = expired ? Date().addingTimeInterval(-60) : nil
+                token.revokedAt = expired ? nil : Date()
+                try await token.update(on: app.db)
+                let hidden = try await search(baseURL, token: plaintext)
+                XCTAssertTrue(hidden.isEmpty, "Search must hide a private package from a \(state) token")
+
+                let freshRoot = root.appendingPathComponent(state)
+                try FileManager.default.createDirectory(at: freshRoot, withIntermediateDirectories: false)
+                try FileManager.default.copyItem(at: config, to: freshRoot.appendingPathComponent("config"))
+                let fresh = try makeConsumer(root: freshRoot, results: privateResults)
+                let denied = try await runSwift("package", arguments: ["resolve"], directory: fresh, root: freshRoot, netrc: netrc)
+                XCTAssertNotEqual(denied.status, 0, "A fresh consumer must reject a \(state) token")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: fresh.appendingPathComponent("Package.resolved").path))
+
+                let main = consumer.appendingPathComponent("Sources/Consumer/main.swift")
+                try "import MyPackage\nprecondition(answer == 42)\n// token \(state)\n".write(to: main, atomically: true, encoding: .utf8)
+                let rebuilt = try await runSwift("run", arguments: ["--disable-automatic-resolution", "Consumer"],
+                                                 directory: consumer, root: root, netrc: netrc)
+                XCTAssertEqual(rebuilt.status, 0, "An already resolved workspace should still build after its token is \(state)")
+            }
+
             // Reuse the release under public visibility with a clean cache and no usable token.
-            token.revokedAt = Date()
-            try await token.update(on: app.db)
             package.visibility = .public
             try await package.update(on: app.db)
             let publicRoot = root.appendingPathComponent("anonymous")
