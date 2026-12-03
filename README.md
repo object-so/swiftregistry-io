@@ -136,6 +136,8 @@ swiftregistry analyze --path MyApp.xcworkspace        # registry/Git conflict re
 swiftregistry mirror check --deny-public-host        # no-GitHub validation (exit 1 on any public-host dependency)
 ```
 
+`trust install`로 설치한 사설 CA 디렉터리의 절대 경로를 SwiftPM의 `trustedRootCertificatesPath`에 지정합니다. [서명 설정 예제](docs/ci-integration.md#서명)를 참고하세요.
+
 ## Authentication
 
 두 가지 인증 방식이 있습니다(OpenAPI: [`contracts/openapi/management-v1.yaml`](./contracts/openapi/management-v1.yaml)).

@@ -82,7 +82,25 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 - **게시용 서명 파일**(`--signing-certificate`, `--signing-key`): 지정하면 스크립트가 두 파일이 일반 파일이고 읽을 수 있는지 확인합니다. 하나라도 없으면 그 자리에서 실패합니다. 파일 자체는 러너에 안전하게 준비해야 하며 생성기가 다루지 않습니다.
 - **서명 주체 검사**(`--verify-signatures`): SwiftPM 은 기본으로 내려받은 패키지의 서명을 검증합니다. 생성물은 이 기본값을 끄는 옵션을 내지 않습니다. 이 입력을 켜면 `--resolver-signing-entity-checking strict` 가 더해져, 같은 패키지의 서명자가 **이전에 기록된 서명자와 다르면** 오류가 됩니다. SwiftPM 은 처음 본 서명자를 `~/.swiftpm/security/signing-entities/` 에 기록해 두고 다음부터 그것과 비교합니다([Package Registry Usage — Publisher TOFU](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/PackageRegistryUsage.md#publisher-tofu)). 매번 새로 만들어지는 일회용 러너에는 그 기록이 없으므로, 작업과 작업 사이에 서명자가 바뀐 것은 «처음 본 서명자»로 받아들여집니다. 그 변화까지 잡으려면 신뢰하는 기준의 이 디렉터리를 작업 시작 때 복원해야 하며, 생성물은 그 복원을 하지 않습니다.
 
-내려받은 패키지의 서명 검증에 쓰는 신뢰 루트는 별도로 설치합니다(`swiftregistry trust install`). 인증서와 체인은 `swiftregistry signing doctor` 로 미리 점검할 수 있습니다.
+사설 서명 CA는 `swiftregistry trust install`로 DER 파일을 설치하고 `swiftregistry signing doctor`로 체인을 확인합니다. SwiftPM 6.4.2에서 해당 파일을 사용하려면 해석 명령이 읽는 `registries.json`에 디렉터리의 절대 경로를 설정합니다. CI가 작업별 설정을 사용하면 그 설정 파일에 반영합니다.
+
+다음은 레지스트리 한 곳에 적용하는 `security` 설정 예제입니다. 기존 `registries.json`의 설정과 병합하고 실제 경로를 지정합니다.
+
+```json
+{
+  "security": {
+    "registryOverrides": {
+      "registry.swiftregistry.io": {
+        "signing": {
+          "trustedRootCertificatesPath": "/absolute/path/to/trusted-root-certs"
+        }
+      }
+    }
+  }
+}
+```
+
+서명된 릴리스만 허용하는 정책에서는 같은 `signing` 설정의 `onUnsigned`와 `onUntrustedCertificate`를 `error`로 지정합니다. [SwiftPM 6.4.2 서명 구성](https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.2-RELEASE/Documentation/PackageRegistry/PackageRegistryUsage.md#security-configuration).
 
 ## 공개 호스트 검사
 

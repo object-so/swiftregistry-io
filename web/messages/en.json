@@ -416,7 +416,7 @@
         "lang": "bash"
       }
     ],
-    "note": "This authentication example requires Swift 5.8 or later and was verified with Swift 6.4.2. swiftregistry login writes local credential files; it does not verify the token with the server. Use an ephemeral CI environment, disable shell tracing around secrets, and never pass tokens as command arguments. Removing local credentials does not revoke a server token."
+    "note": "This authentication example requires Swift 5.8 or later and was verified with Swift 6.4.2. swiftregistry login writes local credential files; it does not verify the token with the server. Use an ephemeral CI environment, disable shell tracing around secrets, and never pass tokens as command arguments. Removing local credentials does not revoke a server token. For a private signing CA, set trustedRootCertificatesPath in SwiftPM’s registries.json to the absolute path of the certificate directory."
   },
   "basics": {
     "title": "What is a package registry?",
