@@ -496,6 +496,58 @@ EOF
 	[ "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$_deploy_commit" ] || die "체크아웃이 배포 대상과 다르다"
 }
 
+# The first lease-enabled deployment must not start a lease-unaware worker over unfinished claims.
+rollback_job_leases_clear() {
+	"$_deploy_stack_started" || return 0
+	local migration_list='server/Sources/RegistryCore/Migrations/RegistryPersistence.swift'
+	local introduced='AddScheduledJobLease()'
+	local status
+	if ! git -C "$REPO_ROOT" cat-file -e "$_deploy_commit:$migration_list"; then return 1; fi
+	if git -C "$REPO_ROOT" grep -Fq "$introduced" "$_deploy_commit" -- "$migration_list"; then
+		:
+	else
+		status=$?
+		[ "$status" -eq 1 ]
+		return
+	fi
+	if ! git -C "$REPO_ROOT" cat-file -e "$_deploy_previous:$migration_list"; then return 1; fi
+	if git -C "$REPO_ROOT" grep -Fq "$introduced" "$_deploy_previous" -- "$migration_list"; then
+		return 0
+	else
+		[ "$?" -eq 1 ] || return 1
+	fi
+
+	deploy_lock_matches && run_compose stop worker && deploy_lock_matches || return 1
+	local running
+	running="$(run_compose ps --status running -q worker)" || return 1
+	[ -z "$running" ] || return 1
+	status="$(run_compose exec -T postgres sh -ec '
+		export PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000"
+		exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -v ON_ERROR_STOP=1
+	' 2>/dev/null <<'SQL'
+SELECT to_regclass('public.job_runs') IS NULL AS missing \gset
+\if :missing
+SELECT 'unknown';
+\else
+SELECT count(*) = 2 AS ready, count(*) = 0 AS legacy
+FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = 'job_runs'
+  AND column_name IN ('lease_id', 'lease_expires_at') \gset
+\if :ready
+SELECT CASE WHEN EXISTS (
+	SELECT 1 FROM public.job_runs WHERE lease_id IS NOT NULL OR lease_expires_at IS NOT NULL
+) THEN 'claim-present' ELSE 'clear' END;
+\elif :legacy
+SELECT 'legacy';
+\else
+SELECT 'unknown';
+\endif
+\endif
+SQL
+	)" || return 1
+	[ "$status" = 'clear' ] || [ "$status" = 'legacy' ]
+}
+
 deploy_finish() {
 	_deploy_status="$1"
 	trap - EXIT INT TERM HUP
@@ -509,6 +561,8 @@ deploy_finish() {
 		# Never restore a stack after ownership of its lock has been lost.
 		if [ -e "$_nonroot_marker" ]; then
 			printf '%s\n' 'ERROR: 볼륨이 전환된 채 복원되지 않았다 — 이전 커밋으로 롤백하지 않는다. pipeline-tiers.md의 전진 복구 절차를 따를 것' >&2
+		elif deploy_lock_matches && ! rollback_job_leases_clear; then
+			printf '%s\n' 'ERROR: 미완료 작업 임대 또는 확인 실패 — 이전 워커를 다시 기동하지 않는다' >&2
 		elif deploy_lock_matches; then
 			log "배포 실패 — 기록된 이전 커밋과 시크릿으로 복구한다"
 			if git -C "$REPO_ROOT" checkout --detach "$_deploy_previous" \

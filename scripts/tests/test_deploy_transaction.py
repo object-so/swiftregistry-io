@@ -41,6 +41,12 @@ if tool == "mv":
         save(); os.kill(os.getppid(), signal.SIGTERM)
     result(code=code)
 if tool == "git":
+    if "grep" in args:
+        ref=args[args.index("--")-1]
+        if state.get("lease_git_error") == ref: result(code=128)
+        if ref == state["target"] and state.get("lease_transition"): result()
+        if ref == "b"*40 and state.get("previous_lease_aware"): result()
+        result(code=1)
     if "status" in args: result(state.get("dirty", ""), state.get("status_exit", 0))
     if "rev-parse" in args:
         result(state["head"] if args[-1] in ["HEAD", "HEAD^{commit}"] else state["target"])
@@ -142,6 +148,14 @@ if "secrets-init" in args:
         (staging / name).write_text(("new-fixture-" if state.get("rotate") else "old-fixture-") + name)
         (staging / name).chmod(0o444)
     result()
+if "stop" in args and args[-1] == "worker":
+    if state.get("lose_lock_stopping_worker"): state["lock_id"] = "replacement-lock-id"
+    result(code=state.get("lease_stop_exit",0))
+if "ps" in args and args[-1] == "worker":
+    result(state.get("lease_running_worker",""))
+if "exec" in args and "postgres" in args and any("default_transaction_read_only=on" in a for a in args):
+    state["lease_probe_query"] = sys.stdin.read()
+    result(state.get("lease_probe","clear"),state.get("lease_probe_exit",0))
 if "up" in args:
     overrides = [pathlib.Path(a) for a in args if '.override.json' in a]
     if overrides: state['rollback_override'] = json.loads(overrides[0].read_text())
@@ -753,6 +767,46 @@ runpy.run_path(script,run_name='__main__')
                 self.assertEqual((fixture[5] / ".deployment").read_text(), fixture[7])
                 self.assertTrue(all(Path(p).exists() for p in state["old_files"]))
                 self.assertFalse(state["lock"])
+
+    def test_first_lease_rollback_checks_stopped_worker_before_old_stack(self):
+        for verdict in ("clear", "legacy"):
+            with self.subTest(verdict=verdict), self.fixture(lease_transition=True, up_exit=1, lease_probe=verdict) as fixture:
+                process = self.run_deploy(fixture)
+                self.assertNotEqual(process.returncode, 0)
+                state = json.loads(fixture[6].read_text())
+                self.assertEqual(state["up_commits"], [fixture[8], "b"*40])
+                stop = next(i for i,(tool,args) in enumerate(state["calls"])
+                            if tool == "docker" and args[-2:] == ["stop","worker"])
+                inspect = next(i for i,(tool,args) in enumerate(state["calls"])
+                               if tool == "docker" and "postgres" in args and any("default_transaction_read_only" in a for a in args))
+                rollback = next(i for i,(tool,args) in enumerate(state["calls"])
+                                if tool == "docker" and "up" in args and "--no-build" in args)
+                self.assertLess(stop, inspect)
+                self.assertLess(inspect, rollback)
+                self.assertIn("lease_id IS NOT NULL OR lease_expires_at IS NOT NULL",state["lease_probe_query"])
+                self.assertFalse(list(fixture[5].glob(".rollback-baseline-*")))
+
+    def test_first_lease_rollback_refuses_when_safety_cannot_be_verified(self):
+        failures = ({"lease_probe":"claim-present"}, {"lease_probe":"unknown"}, {"lease_probe_exit":1},
+                    {"lease_stop_exit":1}, {"lease_running_worker":"still-running"},
+                    {"lose_lock_stopping_worker":True})
+        for fault in failures:
+            with self.subTest(fault=fault), self.fixture(lease_transition=True, up_exit=1, **fault) as fixture:
+                process = self.run_deploy(fixture)
+                self.assertNotEqual(process.returncode, 0)
+                state = json.loads(fixture[6].read_text())
+                self.assertEqual(state["up_commits"], [fixture[8]])
+                self.assertEqual((fixture[5]/".deployment").read_text(),fixture[7])
+                self.assertTrue(list(fixture[5].glob(".rollback-baseline-*")))
+                self.assertIn("작업 임대",process.stderr)
+
+    def test_rollback_to_lease_aware_worker_skips_first_upgrade_check(self):
+        with self.fixture(lease_transition=True, previous_lease_aware=True, up_exit=1) as fixture:
+            process = self.run_deploy(fixture)
+            self.assertNotEqual(process.returncode, 0)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(state["up_commits"], [fixture[8], "b"*40])
+            self.assertNotIn("lease_probe_query",state)
 
     def test_code_and_secret_rotation_are_not_combined(self):
         with self.fixture(rotate=True) as fixture:
