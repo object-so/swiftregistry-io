@@ -40,10 +40,11 @@
 
 | 조항 | 강도와 적용 조건 | 구현과 실행 근거 |
 | --- | --- | --- |
+| SE-0292 §§3.1–3.3 | 레지스트리 클라이언트·서버에는 HTTPS가 필수다. 오류는 problem details로 응답해야 한다. 제공 범위에 따라 접근 인증을 요구할 수 있다. | [실제 HTTPS 발행·소비](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7374447022), [Range 오류와 운영 표본](https://github.com/object-so/swiftregistry-io/issues/598#issuecomment-7368237781), [TLS 운영 스모크](https://github.com/object-so/swiftregistry-io/issues/1#issuecomment-7368170840). |
 | SE-0292 §§4.1–4.3 | 릴리스 버전 순서와 응답 상태는 권고다. 적용되는 대체 manifest 링크는 필수다. | `PackageController.swift:28,80`, `ManifestController.swift:18,64`. `ManifestRouteTests` 8건 통과. |
 | SE-0292 §§4.4–4.5 | ZIP 응답의 길이와 서명된 릴리스의 서명 헤더, 식별자 응답 배열은 필수다. 다운로드한 아카이브의 무결성과 서명 검사는 클라이언트 책임이다. | `PackageController.swift:175`, `IdentifiersController.swift:31`. `SourceArchiveRouteTests` 14건 통과. 범위 오류 계약은 #598에 남아 있다. |
 | SE-0321 §§4.6, 4.6.3 | 발행 지원은 선택이다. 동기 성공은 201, 비동기 접수는 202와 Location이 필수다. Retry-After는 권고다. 발행된 릴리스 콘텐츠는 불변이다. | `PublishController.swift:53,118`. `PublishRouteTests` 17건 통과. 실제 SwiftPM 비동기 발행은 #599에 남아 있다. |
-| SE-0378 | 기본 로그인 검증 경로는 POST /login이다. 토큰·기본 인증과 자격 증명 저장은 제안의 별도 계약이다. | `LoginController.swift:9,15,40`. `LoginRouteTests` 5건 통과. Linux SwiftPM 토큰 로그인과 private resolve의 후속 실행은 아래 #599 기록에 있다. |
+| SE-0378 | SwiftPM은 기본 POST /login으로 자격을 검증하며 경로를 지정할 수 있다. 서버는 Basic과 Bearer를 처리한다. Keychain·netrc의 선택과 저장·삭제는 SwiftPM 클라이언트가 담당한다. | `LoginController.swift:9,15,40`. `LoginRouteTests` 5건 통과. Linux SwiftPM 토큰 로그인과 private resolve의 후속 실행은 아래 #599 기록에 있다. |
 | SE-0391 §§4.4.3, 4.6.1–4.6.2 | 소스 아카이브는 필수다. 메타데이터와 발행 서명은 선택이며, 제공한 메타데이터와 서명에는 각 형식 계약을 적용한다. | `PublishController.swift:53`, `PublishSignatureRouteTests` 18건 통과. `SwiftPMPublishLiveTests` 1건 skip. |
 | SE-0536 Search Packages 및 Capability Advertisement | 검색은 선택이다. 지원할 때 결과에 중복을 허용하지 않으며 데이터가 같으면 페이지 크기와 offset에 관계없이 순서가 결정적이어야 한다. 후속 페이지 Link는 권고다. | `SearchController.swift:6,8`. `SearchRouteTests` 4건, `SearchDBTests` 7건 통과, 성능 1건 skip. Link 결정은 #598, 공개 웹 연동은 #600에 남아 있다. |
 
@@ -119,22 +120,34 @@ timeout 5m bash docs/p4-validation/examples/wait-for-publish.sh
 
 아래 항목은 표의 고정 원문에서 적용 계층을 확인했다. SwiftPM 또는 SDK가 담당하는 기능은 서버 준수 건수에 포함하지 않는다. 거절, 개정 요청, 향후 방향도 필수 구현 항목에서 제외한다.
 
-| 제안 | 근거 절 | 설치 및 제품 경계 |
-| --- | --- | --- |
-| SE-0226 | Detailed design | 대상 기반 의존성 해석은 SwiftPM에서 수행한다. 레지스트리 서버는 버전·manifest를 제공한다. |
-| SE-0291 | Detailed design | 패키지 컬렉션의 등록과 조회는 SwiftPM 컬렉션 계약이다. Registry 검색 API와 별도다. |
-| SE-0325 | Additional APIs | 플러그인과 빌드 도구의 SwiftPM API다. 호스팅 API를 추가하지 않는다. |
-| SE-0387 | Detailed Design 및 Future Directions | Swift SDK를 찾고 설치하는 명령은 SwiftPM에 있다. Registry 호스팅 가능성은 향후 방향이다. |
-| SE-0450 | Detailed design | manifest의 trait와 의존성 feature 선택은 SwiftPM이 처리한다. 서버는 제공하는 manifest를 바탕으로 버전 콘텐츠를 전송한다. |
-| SE-0500 | Detailed design | 패키지 템플릿을 사용하는 SwiftPM 기능이다. 설치된 Swift 6.4.2의 `package init` 도움말에서는 `--package-id`를 확인하지 못했다. |
-| SE-0534 | Detailed design 및 원문 상태 | 버전 식별자에 대한 거절 제안이다. 서버의 현재 SemVer 계약을 이 제안으로 바꾸지 않는다. |
-| SE-0535 | Detailed design | SwiftPM 전역 미러 CLI다. 자체 CLI가 관리하는 프로젝트 미러와 구분한다. |
-| SE-0549 | Detailed design 및 원문 상태 | SwiftPM HTTP 프록시 제안은 개정 요청 상태다. 제품의 Enterprise 프록시 판정 근거로 사용하지 않는다. |
-| SE-0219 | Detailed design | 저장소·패키지 미러 선택은 SwiftPM 설정이다. 자체 CLI는 설정 파일 생성을 지원한다. [#603](https://github.com/object-so/swiftregistry-io/issues/603) |
-| SE-0272 | New PackageDescription API 및 Checksum computation | 바이너리 타깃과 그 체크섬은 SwiftPM의 아티팩트 다운로드 계약이다. Registry 소스 ZIP과 검증 대상이 다르다. |
-| SE-0301 | Detailed design | 패키지 구성 파일 편집 명령은 SwiftPM 기능이다. 발행된 레지스트리 버전을 변경하지 않는다. |
+| 제안 | 근거 절 | 설치 및 제품 경계 | 확인 근거 |
+| --- | --- | --- | --- |
+| SE-0226 | Detailed design | 대상 기반 의존성 해석은 SwiftPM에서 수행한다. 레지스트리 서버는 버전·manifest를 제공한다. | [미사용 의존성 정리](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/PackageGraphTests/ModulesGraphTests.swift#L2007)의 SwiftPM 시험 소스를 확인했다. 제안의 5.2 구현 표기는 해당 부분 구현에 적용한다. |
+| SE-0291 | Detailed design | 패키지 컬렉션의 등록과 조회는 SwiftPM 컬렉션 계약이다. Registry 검색 API와 별도다. | 설치된 6.4.2의 `package-collection --help`에서 add·list·search를 확인했다. [컬렉션 검색 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/PackageCollectionsTests/PackageCollectionsTests.swift#L653). |
+| SE-0325 | Additional APIs | 플러그인과 빌드 도구의 SwiftPM API다. 호스팅 API를 추가하지 않는다. | [PackageOrigin의 registry 값](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Sources/Runtimes/PackagePlugin/PackageModel.swift#L87)과 [레지스트리 플러그인 보존 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/WorkspaceTests/RegistryPluginTests.swift#L20)을 확인했다. |
+| SE-0387 | Detailed Design 및 Future Directions | Swift SDK를 찾고 설치하는 명령은 SwiftPM에 있다. Registry 호스팅 가능성은 향후 방향이다. | 설치된 6.4.2의 `swift sdk --help`에서 install·configure·list를 확인했다. [SDK 설치 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/CommandsTests/SwiftSDKCommandTests.swift#L79). |
+| SE-0450 | Detailed design | manifest의 trait와 의존성 feature 선택은 SwiftPM이 처리한다. 서버는 제공하는 manifest를 바탕으로 버전 콘텐츠를 전송한다. | 6.4.2에서 `.package(id: …, traits: ["Logging"])`을 파싱해 ID와 trait를 확인했다. [조건부 의존성 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/WorkspaceTests/WorkspaceTests%2BTraits.swift#L584). |
+| SE-0500 | Detailed design | 패키지 템플릿을 사용하는 SwiftPM 기능이다. 설치된 Swift 6.4.2의 `package init` 도움말에서는 `--package-id`를 확인하지 못했다. | [SwiftPM 구현 PR #9211](https://github.com/swiftlang/swift-package-manager/pull/9211)이 열려 있다. 설치된 6.4.2에 템플릿 레지스트리 실행 증거가 없다. |
+| SE-0534 | Detailed design 및 원문 상태 | 버전 식별자에 대한 거절 제안이다. 서버의 현재 SemVer 계약을 이 제안으로 바꾸지 않는다. | [공식 거절 결정](https://forums.swift.org/t/rejected-se-0534-opt-in-exact-matching-for-version-identifiers/88571)에 따라 `.exactLiteral`은 판정에서 제외했다. 기존 `.exact`의 후속 동작은 별도 변경에서 확인한다. |
+| SE-0535 | Detailed design | SwiftPM 전역 미러 CLI다. 자체 CLI가 관리하는 프로젝트 미러와 구분한다. | [SwiftPM 전역 설정](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Sources/Commands/PackageCommands/Config.swift#L41)과 [전역 미러 생성 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/CommandsTests/PackageCommandTests.swift#L4353)을 확인했다. 설치된 6.4.2의 set-mirror에는 `--global` 표기가 없었다. |
+| SE-0549 | Detailed design 및 원문 상태 | SwiftPM HTTP 프록시 제안은 개정 요청 상태다. 제품의 Enterprise 프록시 판정 근거로 사용하지 않는다. | [수정 요청이 공지됐고](https://forums.swift.org/t/returned-for-revision-se-0549-package-manager-http-proxy-configuration/90905) [SwiftPM 구현 PR #10274](https://github.com/swiftlang/swift-package-manager/pull/10274)는 열려 있다. 제품의 Enterprise TLS 실증은 [#124](https://github.com/object-so/swiftregistry-io/issues/124)에 있다. |
+| SE-0219 | Detailed design | 저장소·패키지 미러 선택은 SwiftPM 설정이다. 자체 CLI는 설정 파일 생성을 지원한다. [#603](https://github.com/object-so/swiftregistry-io/issues/603) | 6.4.2에서 Git URL을 `fixture.mypackage`로 매핑한 뒤 로컬 미러 설정을 조회했다. [로컬·공유 설정 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/WorkspaceTests/MirrorsConfigurationTests.swift#L130). |
+| SE-0272 | New PackageDescription API 및 Checksum computation | 바이너리 타깃과 그 체크섬은 SwiftPM의 아티팩트 다운로드 계약이다. Registry 소스 ZIP과 검증 대상이 다르다. | [다운로드 바이너리 체크섬 변경 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/WorkspaceTests/WorkspaceTests.swift#L8555)은 SwiftPM의 바이너리 아티팩트 검증을 다룬다. 서버 소스 ZIP은 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 실제 검증했다. |
+| SE-0301 | Detailed design | 패키지 구성 파일 편집 명령은 SwiftPM 기능이다. 발행된 레지스트리 버전을 변경하지 않는다. | 6.4.2의 `add-dependency --type registry`로 임시 manifest에 ID와 버전 조건을 추가했다. [레지스트리 의존성 편집 시험](https://github.com/swiftlang/swift-package-manager/blob/9997f60c212707745c3e1c6fcbb8089a76042bb6/Tests/CommandsTests/PackageCommandTests.swift#L2872). |
 
-2026-12-03 재확인 결과, 로컬·전역 미러 설정 병합은 [SE-0570](https://github.com/swiftlang/swift-evolution/blob/b129a22b609c6ea84481d6a53388097da3ba9727/proposals/0570-merge-local-and-global-mirror-configuration.md)으로 정식 번호를 받아 11월 30일부터 12월 14일까지 심사 중이다. SwiftPM 클라이언트가 담당한다. [소스 아카이브 논의](https://forums.swift.org/t/38626)와 [slim source 논의](https://forums.swift.org/t/90155)도 별도 필수 규범으로 집계하지 않는다. SwiftPM 실행으로 검증할 기능은 #599, #603에 연결한다.
+### 조회 기준과 후속 변경
+
+2026-12-03에 17개 제안의 상태를 [Swift Evolution `78667c8`](https://github.com/swiftlang/swift-evolution/tree/78667c8f4a86c4a1b3bdf9046bcc374bd25adbb5/proposals)에서 확인했다. 서버의 규범 강도는 위 제품 표가 사용한 [SwiftPM Registry 명세 고정본](https://github.com/swiftlang/swift-package-manager/blob/60ee711f97839792b7d3d695e32e09af24b23699/Documentation/PackageRegistry/Registry.md)을 기준으로 판정한다. 설치 도구는 Xcode 27.2의 Apple Swift 6.4.2다. 표의 SwiftPM `9997f60` 링크는 공개 소스와 시험 위치를 가리킨다. 설치본에서 실제 실행한 항목은 따로 명시했다.
+
+운영 v0.19.0의 익명 `GET /availability`는 `capabilities.search`와 API 버전 1을 반환했다. 쿼리 없는 `GET /search`는 200과 빈 결과를 반환했다. 이 API에 대한 근거와 별도로, 설치본의 `package-registry --help`에서 SwiftPM 검색 명령을 확인하지 못했다. [#600 웹 실행](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7375219364)
+
+| 후속 변경 | 책임과 적용 범위 | 확인과 후속 |
+| --- | --- | --- |
+| SE-0292 수정안 | 2021-09-14 채택. 저장소 이름 기반으로 패키지를 이전하고, manifest 링크와 HTTP 리다이렉트 규약을 보완했다. | [수정안과 실행](https://github.com/object-so/swiftregistry-io/issues/597#issuecomment-7375573043). CLI의 아카이브 출력과 서버의 버전별 manifest를 각각 검증했다. |
+| SwiftPM 환경변수 인증 | [SwiftPM main 변경](https://github.com/swiftlang/swift-package-manager/pull/9925), [6.3 반영](https://github.com/swiftlang/swift-package-manager/pull/9941). 클라이언트의 자격 선택 방식이다. | 시험에 사용한 Linux SwiftPM 6.1에서는 토큰 파일과 netrc를 사용했다. 환경변수 우선순위의 설치본 실행은 후속 확인으로 남긴다. [#599](https://github.com/object-so/swiftregistry-io/issues/599) |
+| mTLS | Evolution 제안과 구현 PR이 열려 있다. TLS 클라이언트 인증에 관한 초안이다. | [제안 #3530](https://github.com/swiftlang/swift-evolution/pull/3530), [SwiftPM #10578](https://github.com/swiftlang/swift-package-manager/pull/10578). 서버 의무 범위는 채택 시 재대조한다. |
+| SE-0570 | 2026-12-14까지 리뷰 중이다. 로컬·전역 미러 설정을 병합하는 클라이언트 제안이다. | [고정 원문](https://github.com/swiftlang/swift-evolution/blob/78667c8f4a86c4a1b3bdf9046bcc374bd25adbb5/proposals/0570-merge-local-and-global-mirror-configuration.md). 채택 뒤 설치본 도움말과 실제 설정을 확인한다. [#603](https://github.com/object-so/swiftregistry-io/issues/603) |
+| Source archive dependencies 및 slim source distributions | 별도 정식 규범으로 채택되지 않은 선행 논의와 사용 사례다. 현재 서버 의무에서 제외한다. | [소스 아카이브 논의](https://forums.swift.org/t/38626), [경량 아카이브 논의](https://forums.swift.org/t/90155). 실제 Registry ZIP 발행·소비는 [#599](https://github.com/object-so/swiftregistry-io/issues/599)에서 확인했다. |
 
 ### API와 도구의 경계
 
