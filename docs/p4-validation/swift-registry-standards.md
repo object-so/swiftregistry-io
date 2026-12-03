@@ -191,7 +191,7 @@ Linux ARM64에서 README·CI·빠른 시작·웹 문서·스킬의 명령 경로
 
 설정 미리보기, 기존 스코프·정책 유지, 백업 일치, 심볼릭 링크 거부, stdin 토큰 교체와 다른 netrc 호스트 보존을 확인했다. v0.19.1의 Linux X64 소스 설치와 GHCR 이미지 실행은 남아 있다. Xcode 27.2는 의존성 해결 및 인증 공급자 플래그를 도움말에서 확인했으며 GUI와 빌드는 미검증이다.
 
-로그인 중 손상된 `registries.json`에 쓰지 못하면 기존 파일을 보존하고 stderr로 경고한다. 새 자격은 이미 `netrc`에 저장됐고 종료 코드는 0이다. 정상 설정 경로로 다시 실행해 Bearer 설정을 적용했다. `netrc` 쓰기 자체가 실패하면 명령은 실패로 종료하며 기존 SwiftPM 설정이 유지된다. 두 파일의 원자적 롤백은 미충족이다. [격리 실패 복구 시험](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7377176954)
+로그인 중 손상된 `registries.json`에 쓰지 못하면 기존 파일을 보존하고 stderr로 경고한다. 새 자격은 이미 `netrc`에 저장됐고 종료 코드는 0이다. 정상 설정 경로로 다시 실행해 Bearer 설정을 적용했다. `netrc` 쓰기 자체가 실패하면 명령은 실패로 종료하며 기존 SwiftPM 설정이 유지된다. 기존 [인증 설정 계약](https://github.com/object-so/swiftregistry-io/pull/213)에 따라 두 파일은 각자의 쓰기 결과를 보존한다. 설정 파일 쌍을 함께 적용하는 JFrog 경로는 별도로 `FileSafety.applyAll`을 호출해 먼저 반영한 설정을 되돌린다. [격리 실패 복구 시험](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7377176954)
 
 ### MCP 0.14.2 도구 계약
 
