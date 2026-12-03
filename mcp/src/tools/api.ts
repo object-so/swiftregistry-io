@@ -160,7 +160,8 @@ export const importRequest =
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error(UNEXPECTED);
     const result = body as Record<string, unknown>;
     if (typeof result.id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(result.id) ||
-        typeof result.organizationID !== "string" || !same(result.organizationID, organizationID) || result.name !== name || result.kind !== kind || typeof result.upstreamURL !== "string") throw new Error(UNEXPECTED);
+        typeof result.organizationID !== "string" || !same(result.organizationID, organizationID) || result.name !== name || result.kind !== kind ||
+        result.upstreamURL !== upstreamURL.trim()) throw new Error(UNEXPECTED);
     // Do not echo arbitrary response keys (including credentials or provider errors).
     return pick(result, ["id", "organizationID", "name", "kind", "upstreamURL"]);
   };

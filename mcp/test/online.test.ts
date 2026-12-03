@@ -189,6 +189,20 @@ test("import-request creates a mirror with an organization-scoped Bearer", async
   assert.equal((await call({ "import-request": importRequest(respond(201, { ...mirror, organizationID: "other" }), environment) }, "import-request", input)).failed, true);
 });
 
+test("import-request checks the upstream URL in the created mirror", async () => {
+  const input = { organizationID: "11111111-1111-1111-1111-111111111111", name: "nio",
+    kind: "git", upstreamURL: " https://source.example.invalid/team/nio " };
+  const mirror = { ...input, id: "22222222-2222-2222-2222-222222222222", upstreamURL: input.upstreamURL.trim() };
+  const accepted = await call({ "import-request": importRequest(respond(201, mirror), environment) }, "import-request", input);
+  assert.equal(accepted.failed, false);
+  assert.deepEqual(accepted.output, mirror);
+
+  const other = { ...mirror, upstreamURL: "https://source.example.invalid/team/other" };
+  const rejected = await call({ "import-request": importRequest(respond(201, other), environment) }, "import-request", input);
+  assert.equal(rejected.failed, true);
+  assert.equal(rejected.output, undefined);
+});
+
 test("analyze-graph 는 임시 프로젝트와 임시 HOME 에서 CLI 를 부르고 경로를 내보내지 않는다", async () => {
   const finding = { location: "SwiftPM", severity: "오류", package: "apple.swift-nio", summary: "양쪽으로 선언되었습니다.", recommendation: "하나로 통일하세요." };
   const seen: { args?: string[]; home?: string; registries?: string; empty?: boolean } = {};
