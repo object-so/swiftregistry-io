@@ -1,6 +1,1 @@
-vulnerabilities:
-  - id: CVE-2026-76844
-    purls:
-      - pkg:deb/debian/zlib1g
-    statement: distroless cc-debian13 zlib1g, Debian 수정판 없음, 2026-11-06 사용자 결정
-    expired_at: 2026-12-06
+vulnerabilities: []

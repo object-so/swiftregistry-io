@@ -6,7 +6,7 @@
 # 새 24.x 보안 릴리스의 정확한 trixie-slim 태그와 imagetools inspect의 최상위 Digest를 함께 갱신한다.
 # `docker manifest inspect -v` 는 플랫폼별 descriptor 를 보여줘 한 아키텍처에 고정된 다이제스트를
 # 집게 만든다(이 저장소에서 실제로 그렇게 배포가 깨졌다).
-FROM node:24.22.1-trixie-slim@sha256:89c5244bc22a9bc3287d89ebc7e49b9cb5bb84cd40e6175ac3421d5a9f68b95a AS build
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS build
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /app
