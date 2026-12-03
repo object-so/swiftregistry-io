@@ -195,6 +195,8 @@ Linux ARM64에서 README·CI·빠른 시작·웹 문서·스킬의 명령 경로
 
 로그인 중 손상된 `registries.json`에 쓰지 못하면 기존 파일을 보존하고 stderr로 경고한다. 새 자격은 이미 `netrc`에 저장됐고 종료 코드는 0이다. 정상 설정 경로로 다시 실행해 Bearer 설정을 적용했다. `netrc` 쓰기 자체가 실패하면 명령은 실패로 종료하며 기존 SwiftPM 설정이 유지된다. 기존 [인증 설정 계약](https://github.com/object-so/swiftregistry-io/pull/213)에 따라 두 파일은 각자의 쓰기 결과를 보존한다. 설정 파일 쌍을 함께 적용하는 JFrog 경로는 별도로 `FileSafety.applyAll`을 호출해 먼저 반영한 설정을 되돌린다. [격리 실패 복구 시험](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7377176954)
 
+`CLI-PUBLISH-OUTPUT-LOOPBACK-0191`에서는 외부 연결을 차단한 Linux ARM64 Swift 6.1.3에서 합성 Bearer 자격으로 로컬 TLS의 로그인·서명 발행을 실행했다. 두 명령과 서명 발행 dry-run이 성공했고 출력에 합성 토큰·개인키는 없었다. 같은 릴리스의 서명 진단 정상·오류 출력과 일반 진단도 비밀 비출력을 확인했다. [출력 검증](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7384907505), [실제 서버 HTTPS 발행 시험](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7381476141)
+
 ### MCP 0.14.2 도구 계약
 
 아래는 필수 필드다. 각 도구 이름의 링크에서 선택 필드와 전체 입출력 스키마를 확인할 수 있다. stdio 진입점의 핸들러 9개와 계약 원본·런타임 사본 9쌍을 대조했다. 서버는 잘못된 입력과 계약에 맞지 않는 출력을 도구 오류로 반환한다.
