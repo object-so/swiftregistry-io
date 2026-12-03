@@ -114,7 +114,8 @@ final class ObservationDBTests: XCTestCase {
             document.content = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio","state":{"version":"2.0.0"}}],"version":2}"#
             try await document.create(on: app.db)
             let fake = FakeOSV(), job = OSVScanJob(client: fake, now: { at })
-            try await job.run(app.db); try await job.run(app.db)
+            try await JobScheduler.run(job, on: app.db, at: at)
+            try await JobScheduler.run(job, on: app.db, at: at.addingTimeInterval(86_400))
             let rows = try await VulnerabilityFinding.query(on: app.db).all()
             XCTAssertEqual(rows.count, 1); XCTAssertEqual(rows.first?.osvID, "GHSA-fixture"); XCTAssertEqual(rows.first?.fetchedAt, at)
             let calls = await fake.calls
@@ -124,6 +125,92 @@ final class ObservationDBTests: XCTestCase {
             XCTAssertFalse(OSVScanJob.enabled { _ in nil })
         }
     }
+    func testOSVQueriesAfterSchedulerCommit() async throws {
+        let at = at
+        try await withDB { app, f in
+            let probeID = DatabaseID(string: "observation-commit-probe")
+            let url = try XCTUnwrap(ProcessInfo.processInfo.environment["DATABASE_URL"])
+            app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url)), as: probeID, isDefault: false)
+            let release = try await self.release(app, f)
+            let document = ReleaseDependencyDocument()
+            document.$release.id = try release.requireID()
+            document.content = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio","state":{"version":"2.0.0"}}],"version":2}"#
+            try await document.create(on: app.db)
+            let probe = OSVCommitProbe(database: app.db(probeID))
+            let job = OSVScanJob(client: probe, now: { at })
+
+            let ran = try await JobScheduler.run(job, on: app.db, at: at)
+            XCTAssertTrue(ran)
+            let observations = await probe.observations
+            XCTAssertEqual(observations, [1], "The provider should see the committed scheduler claim")
+        }
+    }
+
+    func testOSVFailedLookupPreservesFindingsAndCanRetrySameDay() async throws {
+        let at = at
+        try await withDB { app, f in
+            let release = try await self.release(app, f)
+            let document = ReleaseDependencyDocument()
+            document.$release.id = try release.requireID()
+            document.content = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio","state":{"version":"2.0.0"}}],"version":2}"#
+            try await document.create(on: app.db)
+            let good = FakeOSV()
+            let failed = FakeOSV(shouldFail: true)
+            let initial = OSVScanJob(client: good, now: { at })
+            let ran = try await JobScheduler.run(initial, on: app.db, at: at)
+            XCTAssertTrue(ran)
+
+            let nextDay = at.addingTimeInterval(86_400)
+            let outage = OSVScanJob(client: failed, now: { nextDay })
+            do {
+                _ = try await JobScheduler.run(outage, on: app.db, at: nextDay)
+                XCTFail("Expected the lookup failure to propagate")
+            } catch OSVFailure.invalidResponse {}
+            let preserved = try await VulnerabilityFinding.query(on: app.db).all()
+            XCTAssertEqual(preserved.map(\.osvID), ["GHSA-fixture"])
+            XCTAssertEqual(preserved.first?.fetchedAt, at)
+
+            let retry = nextDay.addingTimeInterval(60)
+            let recovered = OSVScanJob(client: good, now: { retry })
+            let retried = try await JobScheduler.run(recovered, on: app.db, at: retry)
+            XCTAssertTrue(retried)
+            let findings = try await VulnerabilityFinding.query(on: app.db).all()
+            XCTAssertEqual(findings.map(\.osvID), ["GHSA-fixture"])
+            XCTAssertEqual(findings.first?.fetchedAt, retry)
+        }
+    }
+
+    func testExpiredOSVClaimIsReplacedAndOldOwnerCannotWrite() async throws {
+        let at = at
+        try await withDB { app, f in
+            _ = try await self.release(app, f)
+            let owner = UUID()
+            let stale = JobRun()
+            stale.job = "osv-scan"
+            stale.periodKey = "tick:\(Int64(floor(at.timeIntervalSince1970 / 86_400)))"
+            stale.completedAt = at
+            stale.leaseID = owner
+            stale.leaseExpiresAt = Date().addingTimeInterval(-60)
+            try await stale.create(on: app.db)
+            let staleID = try stale.requireID()
+            let oldLease = ScheduledJobLease(database: app.db, id: staleID, owner: owner)
+            let job = OSVScanJob(client: FakeOSV(), now: { at })
+
+            let ran = try await JobScheduler.run(job, on: app.db, at: at)
+            XCTAssertTrue(ran)
+            let claims = try await JobRun.query(on: app.db).filter(\.$job == "osv-scan").all()
+            XCTAssertEqual(claims.count, 1)
+            let completed = try XCTUnwrap(claims.first)
+            XCTAssertNil(completed.leaseID)
+            XCTAssertNil(completed.leaseExpiresAt)
+            XCTAssertNotEqual(completed.id, staleID)
+            do {
+                try await oldLease.transaction { _ in XCTFail("The old owner must not enter the result transaction") }
+                XCTFail("Expected the old claim to be rejected")
+            } catch ScheduledJobLeaseError.expired {}
+        }
+    }
+
     func testWebhookSecretOnceQueueSignatureRetriesAndDisable() async throws {
         let at = at
         try await withDB { app, f in
@@ -248,10 +335,27 @@ final class ObservationDBTests: XCTestCase {
         }
     }
 }
+private actor OSVCommitProbe: OSVQuerying {
+    let database: any Database
+    private(set) var observations: [Int] = []
+
+    init(database: any Database) { self.database = database }
+
+    func query(_ dependencies: [OSVDependency]) async throws -> [[OSVVulnerability]] {
+        let claims = try await JobRun.query(on: database).filter(\.$job == "osv-scan").count()
+        observations.append(claims)
+        return dependencies.map { _ in [] }
+    }
+}
 private actor FakeOSV: OSVQuerying {
     private(set) var calls: [[OSVDependency]] = []
+    private let shouldFail: Bool
+
+    init(shouldFail: Bool = false) { self.shouldFail = shouldFail }
+
     func query(_ dependencies: [OSVDependency]) async throws -> [[OSVVulnerability]] {
         calls.append(dependencies)
+        if shouldFail { throw OSVFailure.invalidResponse }
         return dependencies.map { _ in [.init(id: "GHSA-fixture", summary: "Fixture advisory", severity: "high")] }
     }
 }

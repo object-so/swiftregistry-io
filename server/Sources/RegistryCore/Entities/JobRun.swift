@@ -16,6 +16,12 @@ public final class JobRun: Model, @unchecked Sendable {
     @Field(key: "completed_at")
     public var completedAt: Date
 
+    @OptionalField(key: "lease_id")
+    var leaseID: UUID?
+
+    @OptionalField(key: "lease_expires_at")
+    var leaseExpiresAt: Date?
+
     public init() {}
 }
 
@@ -34,5 +40,21 @@ public struct CreateJobRun: AsyncMigration {
 
     public func revert(on database: any Database) async throws {
         try await database.schema(JobRun.schema).delete()
+    }
+}
+
+struct AddScheduledJobLease: AsyncMigration {
+    func prepare(on database: any Database) async throws {
+        try await database.schema(JobRun.schema)
+            .field("lease_id", .uuid)
+            .field("lease_expires_at", .datetime)
+            .update()
+    }
+
+    func revert(on database: any Database) async throws {
+        try await database.schema(JobRun.schema)
+            .deleteField("lease_id")
+            .deleteField("lease_expires_at")
+            .update()
     }
 }

@@ -72,6 +72,7 @@ public enum RegistryPersistence {
             AddOperatorAuditReason(),
             CreateReleaseQuarantine(),
             CreateOperatorPaymentCancellation(),
+            AddScheduledJobLease(),
         ]
     }
 }

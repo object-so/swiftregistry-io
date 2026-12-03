@@ -38,7 +38,7 @@ public enum OSVDependencies {
     }
 }
 
-public struct OSVScanJob: ScheduledJob {
+public struct OSVScanJob: LeasedScheduledJob {
     public let name = "osv-scan"
     public let interval: TimeInterval = 86400
     private let client: any OSVQuerying
@@ -46,46 +46,53 @@ public struct OSVScanJob: ScheduledJob {
     public init(client: any OSVQuerying, now: @escaping @Sendable () -> Date = { Date() }) { self.client = client; self.now = now }
     public static func enabled(_ get: (String) -> String?) -> Bool { get("OSV_SCAN_ENABLED") == "true" }
 
-    public func run(_ db: any Database) async throws {
-        // Page releases to avoid loading every manifest and finding into memory at once.
+    public func run(_ db: any Database) async throws {}
+
+    func runOutsideTransaction(_ lease: ScheduledJobLease) async throws {
         var offset = 0
         while true {
-            let releases = try await Release.query(on: db).sort(\.$id).range(offset..<(offset + 100)).all()
+            let releases = try await Release.query(on: lease.database).sort(\.$id).range(offset..<(offset + 100)).all()
             if releases.isEmpty { break }
             for release in releases {
                 let id = try release.requireID()
-                let document = try await ReleaseDependencyDocument.query(on: db).filter(\.$release.$id == id).first()
-                let status = try await ReleaseScanStatus.query(on: db).filter(\.$release.$id == id).first() ?? ReleaseScanStatus()
-                status.$release.id = id; status.fetchedAt = now()
-                guard let document else {
-                    status.status = "no_dependency_information"
-                    try await status.save(on: db)
-                    continue
-                }
-                let dependencies: [OSVDependency]
-                do { dependencies = try OSVDependencies.parse(document.content) }
-                catch {
-                    status.status = "invalid_dependency_information"
-                    try await status.save(on: db)
-                    continue
-                }
+                let document = try await ReleaseDependencyDocument.query(on: lease.database).filter(\.$release.$id == id).first()?.content
+                let fetchedAt = now()
+                let dependencies = document.flatMap { try? OSVDependencies.parse($0) }
                 var findings: [String: OSVVulnerability] = [:]
-                for start in stride(from: 0, to: dependencies.count, by: 100) {
-                    let batch = Array(dependencies[start..<min(start + 100, dependencies.count)])
-                    let results = try await client.query(batch)
-                    guard results.count == batch.count else { throw OSVFailure.invalidResponse }
-                    for finding in results.flatMap({ $0 }) { findings[finding.id] = finding }
+                if let dependencies {
+                    for start in stride(from: 0, to: dependencies.count, by: 100) {
+                        try await lease.transaction { _ in }
+                        let batch = Array(dependencies[start..<min(start + 100, dependencies.count)])
+                        let results = try await client.query(batch)
+                        guard results.count == batch.count else { throw OSVFailure.invalidResponse }
+                        for finding in results.flatMap({ $0 }) { findings[finding.id] = finding }
+                    }
                 }
-                // Scheduler transaction protects replacement and the scan status together.
-                try await VulnerabilityFinding.query(on: db).filter(\.$release.$id == id).delete()
-                for finding in findings.values.sorted(by: { $0.id < $1.id }) {
-                    let row = VulnerabilityFinding()
-                    row.$release.id = id; row.osvID = finding.id; row.summary = finding.summary
-                    row.severity = finding.severity; row.fetchedAt = status.fetchedAt
-                    try await row.create(on: db)
+                let observed = findings.values.sorted { $0.id < $1.id }
+                try await lease.transaction { db in
+                    guard try await Release.find(id, on: db) != nil else { return }
+                    let current = try await ReleaseDependencyDocument.query(on: db).filter(\.$release.$id == id).first()?.content
+                    guard current == document else { return }
+                    let status = try await ReleaseScanStatus.query(on: db).filter(\.$release.$id == id).first() ?? ReleaseScanStatus()
+                    status.$release.id = id
+                    status.fetchedAt = fetchedAt
+                    if let dependencies {
+                        try await VulnerabilityFinding.query(on: db).filter(\.$release.$id == id).delete()
+                        for finding in observed {
+                            let row = VulnerabilityFinding()
+                            row.$release.id = id
+                            row.osvID = finding.id
+                            row.summary = finding.summary
+                            row.severity = finding.severity
+                            row.fetchedAt = fetchedAt
+                            try await row.create(on: db)
+                        }
+                        status.status = dependencies.isEmpty ? "no_versioned_git_dependencies" : "scanned"
+                    } else {
+                        status.status = document == nil ? "no_dependency_information" : "invalid_dependency_information"
+                    }
+                    try await status.save(on: db)
                 }
-                status.status = dependencies.isEmpty ? "no_versioned_git_dependencies" : "scanned"
-                try await status.save(on: db)
             }
             offset += releases.count
         }
