@@ -175,6 +175,7 @@ timeout 5m bash docs/p4-validation/examples/wait-for-publish.sh
 | 설치 경로 | 실행 환경 | 확인한 결과 |
 | --- | --- | --- |
 | v0.19.0 서명 태그에서 소스 빌드 | macOS ARM64 | 임시 PATH에서 버전과 실행을 확인했다. GitHub Release 첨부 파일은 서버·웹 서명과 SBOM이다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7368468554) |
+| v0.19.0 서명 태그에서 소스 빌드 | Linux X64 · Swift 6.1.3 · ARM64 호스트 에뮬레이션 | 실행 권한, PATH, 버전, 도움말 15개, SHA-256, 제거·재설치를 확인했다. 실행 중 네트워크는 격리했다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7382451996) |
 | v0.19.1 후보 `7b29bcf`에서 소스 빌드 | macOS ARM64 · Swift 6.4.2 release | 빌드와 설치 사본의 SHA-256 일치, 버전, 제거, 재설치를 확인했다. 임시 소스 사본의 추가 의존성 핀과 해시는 실행 기록에 있다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376211397) |
 | 같은 후보에서 소스 빌드 | Linux ARM64 · Swift 6.1.3 debug | 빌드와 설치 사본의 SHA-256 일치, 버전, 제거, 재설치를 확인했다. 명령 실행 중 네트워크 연결은 0개였다. [설치 기록](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7376906052) |
 | 직전 통합 SHA `d5001ae`의 서버 CI | Linux X64 | 패키지·Xcode 설정, CI 생성, 설정 동시 변경 거부와 원본 백업을 검증했다. 후보 CLI 설치 검증은 남아 있다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47073925602/job/144140300219) |
