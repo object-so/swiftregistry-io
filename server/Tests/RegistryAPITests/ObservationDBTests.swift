@@ -212,6 +212,47 @@ final class ObservationDBTests: XCTestCase {
         }
     }
 
+    func testOSVActiveLeaseBlocksNextPeriodUntilProviderCompletes() async throws {
+        let at = at
+        try await withDB { app, f in
+            let release = try await self.release(app, f)
+            let document = ReleaseDependencyDocument()
+            document.$release.id = try release.requireID()
+            document.content = #"{"pins":[{"identity":"nio","kind":"remoteSourceControl","location":"https://github.com/apple/swift-nio","state":{"version":"2.0.0"}}],"version":2}"#
+            try await document.create(on: app.db)
+
+            let gate = HoldingOSV()
+            let db = app.db
+            let first = OSVScanJob(client: gate, now: { at })
+            let running = Task {
+                defer { gate.finishStarting() }
+                return try await JobScheduler.run(first, on: db, at: at)
+            }
+            defer { gate.unblock(); running.cancel() }
+            var started = gate.started.makeAsyncIterator()
+            guard let _ = await started.next() else {
+                _ = try await running.value
+                return XCTFail("The first scan did not reach the provider")
+            }
+
+            let nextPeriod = at.addingTimeInterval(86_400)
+            let observer = FakeOSV()
+            let next = OSVScanJob(client: observer, now: { nextPeriod })
+            let overlapped = try await JobScheduler.run(next, on: db, at: nextPeriod)
+            XCTAssertFalse(overlapped)
+            let blockedCalls = await observer.calls
+            XCTAssertTrue(blockedCalls.isEmpty)
+
+            gate.unblock()
+            let completed = try await running.value
+            XCTAssertTrue(completed)
+            let ran = try await JobScheduler.run(next, on: db, at: nextPeriod)
+            XCTAssertTrue(ran)
+            let allowedCalls = await observer.calls
+            XCTAssertEqual(allowedCalls.count, 1)
+        }
+    }
+
     func testExpiredOSVClaimIsReplacedAndOldOwnerCannotWrite() async throws {
         let at = at
         try await withDB { app, f in
@@ -440,6 +481,28 @@ private actor OSVCommitProbe: OSVQuerying {
         observations.append(claims)
         return dependencies.map { _ in [] }
     }
+}
+private actor HoldingOSV: OSVQuerying {
+    nonisolated let started: AsyncStream<Void>
+    private nonisolated let starting: AsyncStream<Void>.Continuation
+    private let continueSignal: AsyncStream<Void>
+    private nonisolated let continuing: AsyncStream<Void>.Continuation
+
+    init() {
+        (started, starting) = AsyncStream.makeStream()
+        (continueSignal, continuing) = AsyncStream.makeStream()
+    }
+
+    func query(_ dependencies: [OSVDependency]) async throws -> [[OSVVulnerability]] {
+        starting.yield(())
+        var signal = continueSignal.makeAsyncIterator()
+        _ = await signal.next()
+        try Task.checkCancellation()
+        return dependencies.map { _ in [] }
+    }
+
+    nonisolated func finishStarting() { starting.finish() }
+    nonisolated func unblock() { continuing.yield(()); continuing.finish() }
 }
 private actor FakeOSV: OSVQuerying {
     private(set) var calls: [[OSVDependency]] = []
