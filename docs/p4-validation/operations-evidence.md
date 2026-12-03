@@ -24,11 +24,25 @@
 
 원래 코드에서 OSV·웹훅·메일의 커밋 순서 위반을 각각 재현했다. 후속 후보의 PostgreSQL 시험 13건은 통과했으며, 운영 적용 여부는 배포된 SHA로 판정한다.
 
+Linux X64의 수정 후보 `11d5a1f`에서 기존 행을 보존하는 임대 마이그레이션, OSV·알림의 커밋 이후 외부 호출, 경합과 재시도를 확인했다. [통합 시험](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7387877979)
+
+격리 PostgreSQL에서 v0.19.1 워커는 후보 워커의 작업 임대가 정리된 뒤 다시 작업을 완료했다. 미완료 임대가 남은 경우 이전 워커는 해당 주기의 행을 조회한 뒤 처리하지 않았다. 후속 배포 컨트롤러 후보는 첫 임대 도입을 되돌리기 전에 새 워커를 중단하고 읽기 전용 조회로 미완료 임대를 확인한다. 조회 실패나 미완료 임대가 있으면 이전 워커를 재기동하지 않고 복구 기록을 보존한다. 만료 임대의 외부 호출 결과는 복구 전에 대사한다. [두 버전 워커 시험](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7389182697) · [격리 Compose 시험](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7389456640)
+
 ## 검색 성능 기준 측정
 
 2026-11-30, develop `c96ff95cd7dd1ba78db2584d3edf96b83024c3f7`의 소스를 격리 Linux ARM64에서 실행했다. Docker VM에는 논리 CPU 14개와 메모리 약 7.75 GiB가 할당됐다. Swift 6.1과 PostgreSQL 17을 사용했으며 운영 데이터는 쓰지 않았다.
 
 공개 패키지 10,000개와 버전 100,000개를 만들었다. `EXPLAIN (ANALYZE, BUFFERS)` 직후 같은 검색을 순차 30회 수행했다. 쿼리는 `networking`, 첫 페이지 20건이다. EXPLAIN 실행은 1,102.0ms, 검색 호출 p95는 1,145.0ms였다. 캐시를 비운 실행과 동시 부하는 이 측정에 포함되지 않았다. XCTest 1건 통과, 실패·skip 0건, 종료 코드 0. 컨테이너, 전용 DB와 Docker 네트워크를 회수했다. 운영 성능 SLO 판정은 남아 있다.
+
+2026-12-04, 후보 `11d5a1f`의 기존 데이터 생성 시험에 루프백 HTTP 계측을 추가했다. 공개 패키지 10,000개와 버전 100,000개에서 같은 `networking` 검색의 첫 20건을 측정했다. 실행 환경은 Apple Swift 6.4.2/macOS ARM64와 격리 PostgreSQL 16/Linux ARM64다. 캐시를 워밍한 상태에서 모든 HTTP 요청이 200을 반환했고 총 10,000건과 페이지 20건을 확인했다.
+
+| 실행 방식 | 표본 | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| HTTP 순차 | 30 | 795.3ms | 857.9ms |
+| HTTP 동시성 4 | 32 | 837.2ms | 858.7ms |
+| 직접 DB 검색 | 30 | — | 873.6ms |
+
+XCTest 1건이 통과했고 임시 소스와 컨테이너를 회수했다. 앞선 Swift 6.1/PostgreSQL 17 실행과 환경이 다르다. 운영 부하·콜드 캐시 기준과 SLO는 별도로 정한다. [HTTP 측정 기록](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7390792170)
 
 ## 배포 환경 파일의 이전 버전
 
