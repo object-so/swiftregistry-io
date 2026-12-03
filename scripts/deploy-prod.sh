@@ -507,8 +507,8 @@ rollback_job_leases_clear() {
 		:
 	else
 		status=$?
-		[ "$status" -eq 1 ]
-		return
+		if [ "$status" -eq 1 ]; then return 0; fi
+		return 1
 	fi
 	if ! git -C "$REPO_ROOT" cat-file -e "$_deploy_previous:$migration_list"; then return 1; fi
 	if git -C "$REPO_ROOT" grep -Fq "$introduced" "$_deploy_previous" -- "$migration_list"; then
