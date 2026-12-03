@@ -171,7 +171,7 @@ struct PackageController: RouteCollection {
     /// 객체 스토리지에서 소스 아카이브를 **버퍼링 없이** 프록시 스트리밍한다(presigned 리다이렉트 아님 —
     /// 무결성/yank/감사 seam을 레지스트리가 통제). `.zip` 경로 suffix 자체가 표현 선택자이므로 Accept
     /// 게이트(415)를 두지 않는다. 존재/yank/디스크립터를 먼저 해소: yanked → 410, 아티팩트 부재 → 404.
-    /// Range 단일 구간 → 206(+Content-Range), 불만족 → 416(+Content-Range, 본문 없음), 무시 → 200 전체.
+    /// GET의 단일 Range는 206을 반환하고 충족할 수 없는 Range는 416 문제 상세와 Content-Range를 반환한다.
     func serveSourceArchive(_ req: Request, scope: String, name: String, version: String) async throws -> Response {
         // 1) yank 단락: 스트리밍 전에 410(메타데이터/매니페스트와 동일 규약, release()의 isYanked).
         let detail: ReleaseDetail
@@ -206,7 +206,8 @@ struct PackageController: RouteCollection {
         // 파일명은 **검증된** 도메인 값에서만 만든다(raw 경로 세그먼트 인젝션 방지).
         let filename = Self.archiveFilename(scope: detail.id.scope.value, name: detail.id.name.value, version: detail.version.precedenceDescription)
 
-        switch RegistryByteRange.parse(req.headers.first(name: .range), total: total) {
+        let rangeHeader = req.method == .GET ? req.headers.first(name: .range) : nil
+        switch RegistryByteRange.parse(rangeHeader, total: total) {
         case .none:
             return try await streamArchive(req, store: store, descriptor: descriptor, range: nil, total: total, filename: filename, status: .ok)
         case .satisfiable(let range):

@@ -10,6 +10,10 @@ import FoundationNetworking
 @testable import RegistryAPI
 
 final class SwiftPMPublishLiveTests: XCTestCase {
+    func testRangeOnEmptyRepresentationIsIgnored() {
+        XCTAssertEqual(RegistryByteRange.parse("bytes=0-0", total: 0), .none)
+    }
+
     func testRealSwiftPMPublishesPrivatePackage() async throws {
         try await publishPrivatePackage(signed: false)
     }
@@ -263,6 +267,13 @@ final class SwiftPMPublishLiveTests: XCTestCase {
         let problem = try JSONDecoder().decode(RegistryProblem.self, from: problemData)
         XCTAssertEqual(problem.status, 416)
         XCTAssertEqual(problem.instance, path)
+
+        request.httpMethod = "HEAD"
+        let (headData, headResponse) = try await session.data(for: request)
+        let head = try XCTUnwrap(headResponse as? HTTPURLResponse)
+        XCTAssertEqual(head.statusCode, 200, "HEAD must ignore Range")
+        XCTAssertNil(head.value(forHTTPHeaderField: "Content-Range"))
+        XCTAssertTrue(headData.isEmpty)
     }
 
     private func assertPublicSearchPagination(_ app: Application, scopeID: UUID, baseURL: String) async throws {
