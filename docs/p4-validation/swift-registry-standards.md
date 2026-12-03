@@ -89,6 +89,8 @@ Swift 6.1.3, PostgreSQL 16, Vapor HTTPS와 MinIO를 사용해 `fixture.mypackage
 
 레지스트리 응답의 `Vary: Authorization`과 자격을 제시한 응답의 `private, no-store`도 확인했다. 웹 검증 범위는 390px 한국어 SSR과 공개 전환이다. [검증과 자원 회수](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7375219364)
 
+후보 `7b29bcf`에서 서로 다른 두 조직의 세션과 익명 요청을 같은 Next.js 서버에 번갈아 보냈다. 직접 API 24건과 SSR 24건을 비공개, 토큰 회수 뒤 비공개 유지, 공개 전환 순서로 확인했다. 자격을 제시한 API 성공·거부 응답은 `private, no-store`였고 모든 API 시험 응답에 `Vary: Authorization`이 있었다. 공개 SSR 상세는 `no-store`였고 비공개 상태에서는 두 세션과 익명 모두 404를 받았다. 토큰 회수 직후 이전 토큰도 404를 받았다. 공개 전환 후 응답의 패키지 ID·버전·체크섬은 같은 릴리스와 일치했다. 시험 클라이언트가 루프백 IP를 공유해 격리 설정에서만 검색 한도를 조정했다. 운영 CDN과 공개 패키지 검증은 남아 있다. [교차 조직 시험](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7377688660)
+
 ### SwiftPM 6.1 비동기 발행 응답
 
 Linux x64에서 네이티브 `swift package-registry publish`를 격리된 HTTPS 응답 서버에 실행했다. 네 번의 PUT 요청에서 다음 결과를 관측했다.
