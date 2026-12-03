@@ -212,18 +212,63 @@ def command(args, *, env=None, timeout=30, input=None):
     return result.stdout
 
 
+def leader_exited(process):
+    # Keep the leader PID reserved until its group is quiet.
+    return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+def wait_for_leader(process, timeout):
+    deadline = time.monotonic() + timeout
+    while not leader_exited(process):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.05, remaining))
+    return True
+
+
+def group_has_live_members(group):
+    if sys.platform == 'darwin':
+        # The operations tests also run on macOS, which has no procfs.
+        for line in command(['/bin/ps', '-axo', 'pgid=,stat=']).splitlines():
+            pgid, state = line.split()
+            if int(pgid) == group and not state.startswith('Z'):
+                return True
+        return False
+
+    for entry in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            state, _, pgid, *_ = entry.read_bytes().rsplit(b')', 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if int(pgid) == group and state not in {b'Z', b'X'}:
+            return True
+    return False
+
+
 def stop(process):
-    if process is None or process.poll() is not None:
+    if process is None or process.returncode is not None:
         return
+    if not leader_exited(process):
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        wait_for_leader(process, 5)
     try:
-        os.killpg(process.pid, signal.SIGTERM)
+        os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=5)
+    except PermissionError:
+        # Darwin can return EPERM for a group consisting entirely of zombies.
+        if sys.platform != 'darwin' or group_has_live_members(process.pid):
+            raise
+    deadline = time.monotonic() + 5
+    while group_has_live_members(process.pid):
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Owned fixture process group did not stop')
+        time.sleep(0.05)
+    process.wait(timeout=5)
 
 
 def test_command(args, env, destination, timeout):
@@ -252,9 +297,11 @@ def test_command(args, env, destination, timeout):
                     sys.stdout.write(decoder.decode(data))
                     sys.stdout.flush()
             sys.stdout.write(decoder.decode(b'', final=True))
-            code = process.wait(timeout=max(0.1, deadline - time.monotonic()))
+            if not wait_for_leader(process, max(0.1, deadline - time.monotonic())):
+                raise RuntimeError('Server test command exceeded its deadline')
+            stop(process)
         text = destination.read_text()
-        if code:
+        if process.returncode:
             raise RuntimeError('Server test command failed')
         return text
     finally:
@@ -295,7 +342,7 @@ def ready(process, endpoint, ca):
     context = ssl.create_default_context(cafile=str(ca))
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        if process.poll() is not None:
+        if leader_exited(process):
             raise RuntimeError('Owned Caddy exited before readiness')
         try:
             with urllib.request.urlopen(endpoint, context=context, timeout=1):

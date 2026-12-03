@@ -245,6 +245,73 @@ time.sleep(30)
                     wrapper.kill()
                 wrapper.wait(timeout=5)
 
+    def test_cleanup_stops_writers_after_group_leader_exits(self):
+        writer = """
+import signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+release, halt, ended, output = map(Path, sys.argv[1:])
+output.write_bytes(b'writer ready')
+while not release.exists() and not halt.exists():
+    time.sleep(0.01)
+while not halt.exists():
+    with output.open('ab') as artifact:
+        artifact.write(b'x')
+    time.sleep(0.02)
+ended.touch()
+"""
+        launcher = """
+import subprocess, sys, time
+from pathlib import Path
+kind, writer, release, halt, ended, output = sys.argv[1:]
+subprocess.Popen([sys.executable, '-c', writer, release, halt, ended, output])
+while not Path(output).is_file():
+    time.sleep(0.01)
+if kind == 'running':
+    time.sleep(30)
+"""
+        for kind in ('exited', 'running'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                workspace = root / 'workspace'
+                output = workspace / 'server/.build/artifact'
+                output.parent.mkdir(parents=True)
+                release, halt, ended = (root / name for name in ('run-writer', 'halt-writer', 'writer-ended'))
+                leader = subprocess.Popen([sys.executable, '-c', launcher, kind, writer,
+                                           str(release), str(halt), str(ended), str(output)],
+                                          start_new_session=True)
+                writer_stopped = False
+                try:
+                    deadline = time.monotonic() + 5
+                    while not output.is_file() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(output.is_file())
+                    if kind == 'exited':
+                        while not os.waitid(os.P_PID, leader.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                            self.assertLess(time.monotonic(), deadline)
+                            time.sleep(0.01)
+                    original = output.read_bytes()
+                    self.module.stop(leader)
+                    release.touch()
+                    time.sleep(0.2)
+                    self.assertEqual(output.read_bytes(), original, 'Compiler wrote after group cleanup')
+                    writer_stopped = True
+                    subprocess.run(['bash', str(ROOT / 'scripts/ci-cleanup-workspace.sh')],
+                                   env=dict(os.environ, GITHUB_WORKSPACE=str(workspace),
+                                            GITHUB_ACTIONS='true', CI_CHECKOUT_OWNED='true'), check=True)
+                    self.assertEqual(list(workspace.iterdir()), [])
+                    subprocess.run(['git', 'init', '--quiet', str(workspace)], check=True)
+                    subprocess.run(['git', '-C', str(workspace), 'checkout', '--quiet', '--orphan', 'next'],
+                                   check=True)
+                finally:
+                    if not writer_stopped:
+                        halt.touch()
+                        deadline = time.monotonic() + 1
+                        while not ended.exists() and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                    if leader.returncode is None:
+                        self.module.stop(leader)
+
     def test_test_child_gets_fixture_configuration_without_platform_credentials(self):
         values = dict(self.module.SERVICES, PATH='/fixture/bin', GITHUB_ACTIONS='true', GITHUB_TOKEN='fixture-platform-token',
                       ACTIONS_RUNTIME_TOKEN='fixture-runtime-token', SSH_AUTH_SOCK='/foreign/socket',
