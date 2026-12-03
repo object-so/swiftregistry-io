@@ -177,7 +177,9 @@ Linux ARM64에서 README·CI·빠른 시작·웹 문서·스킬의 명령 경로
 | Xcode 설정 경로와 자동 탐지 | `DOC-CLI-SETUP-XCODE-001`, `DOC-CLI-SETUP-XCODE-FLAGORDER-001`, `DOC-CLI-SETUP-XCODE-AUTO-001` |
 | 진단과 자격 증명 | `DOC-CLI-DOCTOR-001`, `DOC-CLI-LOGIN-001`, `DOC-CLI-LOGOUT-001` |
 
-설정 미리보기, 기존 스코프·정책 유지, 백업 일치, 심볼릭 링크 거부, stdin 토큰 교체와 다른 netrc 호스트 보존을 확인했다. 로그인에서 netrc와 SwiftPM 설정 사이의 실패 복구와 v0.19.1 태그에서의 설치 스모크는 별도 검증이 필요하다. Xcode 27.2는 의존성 해결 및 인증 공급자 플래그를 도움말에서 확인했으며 GUI와 빌드는 미검증이다.
+설정 미리보기, 기존 스코프·정책 유지, 백업 일치, 심볼릭 링크 거부, stdin 토큰 교체와 다른 netrc 호스트 보존을 확인했다. v0.19.1 태그에서의 설치 스모크는 남아 있다. Xcode 27.2는 의존성 해결 및 인증 공급자 플래그를 도움말에서 확인했으며 GUI와 빌드는 미검증이다.
+
+로그인 중 손상된 `registries.json`에 쓰지 못하면 기존 파일을 보존하고 stderr로 경고한다. 새 자격은 이미 `netrc`에 저장됐고 종료 코드는 0이다. 정상 설정 경로로 다시 실행해 Bearer 설정을 적용했다. `netrc` 쓰기 자체가 실패하면 명령은 실패로 종료하며 기존 SwiftPM 설정이 유지된다. 두 파일의 원자적 롤백은 미충족이다. [격리 실패 복구 시험](https://github.com/object-so/swiftregistry-io/issues/603#issuecomment-7377176954)
 
 ### MCP 0.14.2 도구 계약
 
