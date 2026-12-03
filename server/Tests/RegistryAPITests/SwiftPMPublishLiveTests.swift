@@ -2,6 +2,7 @@ import XCTVapor
 import Fluent
 import SQLKit
 import NIOSSL
+import NIOCore
 import RegistryCore
 import Crypto
 #if canImport(FoundationNetworking)
@@ -129,12 +130,7 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 XCTAssertEqual(jobs.count, 1)
                 XCTAssertEqual(job.state, "queued")
                 XCTAssertTrue(job.ready)
-                let request = Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())
-                let store = try XCTUnwrap(app.artifactStoreFactory?(request))
-                let worker = AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits,
-                                             registryCAProvider: app.registryCAProvider)
-                try await app.db.transaction { tx in try await worker.run(tx) }
-                try await worker.afterRun()
+                try await runPublishWorker(app)
             }
             let releases = try await Release.query(on: app.db).count()
             guard releases == 1 else {
@@ -157,6 +153,47 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let artifact = try await Artifact.query(on: app.db).first()
             let publishedArtifact = try XCTUnwrap(artifact)
             let checksum = publishedArtifact.checksum
+
+            let actualSize = publishedArtifact.byteSize
+            let quotaScope = PackageScope(organizationID: organizationID, scope: try Scope("quota-fixture"))
+            try await quotaScope.create(on: app.db)
+            let quotaPackage = RegistryCore.Package(scopeID: try quotaScope.requireID(), name: try PackageName("storage"))
+            try await quotaPackage.create(on: app.db)
+            let quotaRelease = Release(packageID: try quotaPackage.requireID(), version: try SemanticVersion("1.0.0"))
+            try await quotaRelease.create(on: app.db)
+            try await Artifact(releaseID: quotaRelease.requireID(), kind: .sourceArchive, checksum: checksum,
+                               byteSize: Int(XCTUnwrap(PlanTier.pro.limits.storageBytes)),
+                               storageKey: "quota-fixture/storage/test-accounting-only.zip").create(on: app.db)
+            let blocked = try await runSwift("package-registry",
+                                              arguments: ["publish", "fixture.MyPackage", "1.0.1", "--url", baseURL] + signingArguments,
+                                              directory: directory, root: root, netrc: netrc)
+            let queuedLimitCheck = try await PublishJob.query(on: app.db).filter(\.$version == "1.0.1").first()
+            if let job = queuedLimitCheck {
+                XCTAssertEqual(blocked.status, 0, "Native SwiftPM reports successful queue acceptance")
+                XCTAssertEqual(job.state, "queued")
+                XCTAssertTrue(job.ready)
+                try await runPublishWorker(app)
+
+                let id = try job.requireID().uuidString.lowercased()
+                let url = try XCTUnwrap(URL(string: "\(baseURL)/publish-jobs/\(id)"))
+                var request = URLRequest(url: url)
+                request.setValue("Bearer " + plaintext, forHTTPHeaderField: "Authorization")
+                let session = URLSession(configuration: .ephemeral)
+                defer { session.finishTasksAndInvalidate() }
+                let (data, rawResponse) = try await session.data(for: request)
+                let response = try XCTUnwrap(rawResponse as? HTTPURLResponse)
+                XCTAssertEqual(response.statusCode, 403)
+                let problem = try JSONDecoder().decode(RegistryProblem.self, from: data)
+                XCTAssertEqual(problem.status, 403)
+                XCTAssertEqual(problem.detail, "요금제 한도")
+            } else {
+                XCTAssertNotEqual(blocked.status, 0, "A synchronous publish over the plan storage limit must fail")
+                XCTAssertEqual(blocked.category, "plan limit")
+            }
+            let packageID = try package.requireID()
+            let releaseCountAfterDenial = try await Release.query(on: app.db).filter(\.$package.$id == packageID).count()
+            XCTAssertEqual(releaseCountAfterDenial, 1)
+
             try await assertArchiveRangeResponses(baseURL, token: plaintext, byteSize: publishedArtifact.byteSize)
             try await app.test(.GET, "fixture/mypackage/1.0.0.zip", headers: ["Authorization": "Bearer \(plaintext)"]) { response async in
                 XCTAssertEqual(response.status, .ok)
@@ -185,6 +222,31 @@ final class SwiftPMPublishLiveTests: XCTestCase {
                 try certificate.write(to: trusted, options: .withoutOverwriting)
             }
             try await resolveAndRun(consumer, root: root, netrc: netrc, checksum: checksum)
+
+            let retryRoot = root.appendingPathComponent("interrupted")
+            try FileManager.default.createDirectory(at: retryRoot, withIntermediateDirectories: false)
+            try FileManager.default.copyItem(at: config, to: retryRoot.appendingPathComponent("config"))
+            let retryConsumer = try makeConsumer(root: retryRoot, results: privateResults)
+            let healthyStorage = try XCTUnwrap(app.artifactStoreFactory)
+            do {
+                let fault = InterruptedArchive(byteCount: Int64(actualSize))
+                app.artifactStoreFactory = { _ in fault }
+                defer { app.artifactStoreFactory = healthyStorage }
+                let incomplete = try await runSwift("package", arguments: ["resolve"], directory: retryConsumer, root: retryRoot, netrc: netrc)
+                XCTAssertNotEqual(incomplete.status, 0, "An incomplete archive must not resolve")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: retryConsumer.appendingPathComponent("Package.resolved").path))
+                let interruptedRequests = await fault.requests
+                XCTAssertGreaterThan(interruptedRequests, 0, "The fresh consumer must reach the archive stream")
+
+                let main = consumer.appendingPathComponent("Sources/Consumer/main.swift")
+                try "import MyPackage\nprecondition(answer - 1 == 41)\n".write(to: main, atomically: true, encoding: .utf8)
+                let rebuilt = try await runSwift("run", arguments: ["--disable-automatic-resolution", "Consumer"],
+                                                 directory: consumer, root: root, netrc: netrc)
+                XCTAssertEqual(rebuilt.status, 0, "A resolved workspace must rebuild with a cached source")
+                let requestsAfterRebuild = await fault.requests
+                XCTAssertEqual(requestsAfterRebuild, interruptedRequests)
+            }
+            try await resolveAndRun(retryConsumer, root: retryRoot, netrc: netrc, checksum: checksum)
 
             for expired in [true, false] {
                 let state = expired ? "expired" : "revoked"
@@ -237,6 +299,15 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             try? await app.asyncShutdown()
             throw error
         }
+    }
+
+    private func runPublishWorker(_ app: Application) async throws {
+        let request = Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())
+        let store = try XCTUnwrap(app.artifactStoreFactory?(request))
+        let worker = AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits,
+                                     registryCAProvider: app.registryCAProvider)
+        try await app.db.transaction { tx in try await worker.run(tx) }
+        try await worker.afterRun()
     }
 
     private func assertArchiveRangeResponses(_ baseURL: String, token: String, byteSize: Int) async throws {
@@ -358,6 +429,26 @@ final class SwiftPMPublishLiveTests: XCTestCase {
         XCTAssertEqual(executed.0, 0, "Consumer must build/run downloaded library; diagnostic category: \(executed.1)")
     }
 
+    private actor InterruptedArchive: ArtifactStore {
+        let byteCount: Int64
+        private(set) var requests = 0
+
+        init(byteCount: Int64) { self.byteCount = byteCount }
+
+        func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
+            requests += 1
+            let stream = AsyncThrowingStream<ByteBuffer, any Error> { continuation in
+                continuation.yield(ByteBuffer(string: "PK"))
+                continuation.finish(throwing: ArtifactStoreError.storageUnavailable)
+            }
+            return ArtifactObject(stream: ArtifactByteStream(stream), byteCount: byteCount)
+        }
+
+        func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {
+            throw ArtifactStoreError.storageUnavailable
+        }
+    }
+
     private func checkRegistryOutage(warm: URL, root: URL, netrc: URL, results: [SearchBody.Result]) async throws {
         // Force a new compilation from the already-resolved dependency after the registry shuts down.
         let main = warm.appendingPathComponent("Sources/Consumer/main.swift")
@@ -393,6 +484,9 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let bytes = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             let diagnostic = String(decoding: bytes, as: UTF8.self).lowercased()
+            if diagnostic.contains("요금제 한도") {
+                return (process.terminationStatus, "plan limit", nil)
+            }
             if diagnostic.contains("the signer ") && diagnostic.contains(" is not trusted") {
                 return (process.terminationStatus, "untrusted", nil)
             }
