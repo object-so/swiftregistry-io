@@ -7,6 +7,27 @@
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-04
+
+### Fixed
+
+- OSV 조회, 웹훅, 알림 메일은 작업 선점을 DB에 커밋한 뒤 외부 서비스에 요청합니다. 만료된 선점의 실행자는 결과를 저장할 수 없습니다(#606).
+- 작업 임대가 새로 도입된 배포를 되돌릴 때 새 워커를 먼저 멈춥니다. 미완료 임대를 확인할 수 없거나 임대가 남아 있으면 이전 워커의 재시작을 차단하고 복구 기록을 보존합니다. 이 기능을 도입하기 전 두 버전 간 롤백은 그대로 지원합니다(#606).
+- MCP에서 미러 프로필 생성 응답의 업스트림 URL이 요청과 일치하는지 확인합니다(#604).
+- 공개 헤더, 홈, 로그인 화면의 가입 링크를 가입 안내로 통일했습니다. 가입을 닫은 환경에서는 기존 가입 페이지에서 문의 방법을 안내합니다(#607).
+- 취소된 서버 CI에서 남은 컴파일러 프로세스가 종료된 뒤 작업 경로를 정리합니다(#606).
+
+### Changed
+
+- CI 취약점 검사 로그에 Trivy DB의 갱신·다운로드 시각과 다음 갱신 예정 시각을 기록합니다(#602).
+
+### Documentation
+
+- Swift Registry 규격, CLI 설치, MCP와 스킬의 지원 범위를 실제 시험과 연결했습니다(#597, #603, #604, #605).
+- 사설 서명 CA를 사용하는 경우 SwiftPM이 읽는 설정에 신뢰 루트 디렉터리를 지정하는 절차를 보완했습니다(#605).
+- 루프백 HTTP 검색 성능, 두 버전 워커의 롤백, Enterprise 프록시 시험 근거를 기록했습니다(#606, #124).
+- GitHub Actions의 OIDC 발행자 식별과 provenance·SBOM 검증 입력을 설계 문서에 정리했습니다(#602).
+
 ## [0.19.1] - 2026-12-03
 
 ### Fixed
@@ -707,7 +728,9 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.19.2...HEAD
+[0.19.2]: https://github.com/object-so/swiftregistry-io/compare/v0.19.1...v0.19.2
+[0.19.1]: https://github.com/object-so/swiftregistry-io/compare/v0.19.0...v0.19.1
 [0.14.0]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/object-so/swiftregistry-io/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/object-so/swiftregistry-io/compare/v0.11.0...v0.12.0
