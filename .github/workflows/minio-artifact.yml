@@ -34,7 +34,7 @@ jobs:
       # Bootstrap verification of PR #419; this is explicitly bound to this producer, not future heads.
       PRODUCER_SHA: 58c3ab0b877637e260875db0dacc5b4eabf1055d
       CONSUMER_SHA: 4fe3c19c397f006df122f584a11930677ebd2965
-      NODE_IMAGE: node:24.22.1-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+      NODE_IMAGE: node:24.22.3-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
       SWIFT_IMAGE: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
       TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
     steps: &minio-steps
