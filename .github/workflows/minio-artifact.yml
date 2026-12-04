@@ -320,7 +320,7 @@ jobs:
             cp "$PRODUCER_SOURCE/$file" "$context/$file"
           done
           cp "$PRODUCER_SOURCE/test-minio-artifact.mjs" "$context/test-minio-artifact.mjs"
-          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" --entrypoint node "$NODE_IMAGE" -e '
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" -v "$GITHUB_WORKSPACE/server/Package.resolved:/Package.resolved:ro" --entrypoint node "$NODE_IMAGE" -e ' > "$context/dependency-pins"
             const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
             for (const [file,expected] of [
               ["minio.Dockerfile","79ad8496605b44314b37ff1e1e5f522d6adccdf409d262a1fa680d63c9e4e88d"],
@@ -328,7 +328,21 @@ jobs:
               ["minio-security-dependencies.patch","5fdff90a5f99c4b0826c8a2db1b6f611aa2c447c8c9eb4a59ea508c48afd2a0a"],
               ["test-minio-artifact.mjs","34afcd297665f27937d9b52ce4fe982f666194bb97a6c4854356db2604149228"],
             ]) assert.equal(crypto.createHash("sha256").update(fs.readFileSync(`/source/${file}`)).digest("hex"),expected,file);
-            console.log("Pinned producer input checksums verified");
+            console.error("Pinned producer input checksums verified");
+            const lock=fs.readFileSync("/Package.resolved");
+            assert.equal(crypto.createHash("sha256").update(lock).digest("hex"),"e63f1815ac0db82c0dbc5717c5ff71c4699560d318d4dc0f0751075da2b773d2");
+            const {pins}=JSON.parse(lock);
+            assert.ok(Array.isArray(pins) && pins.length>0);
+            const identities=new Set();
+            for (const {identity,kind,location,state} of pins) {
+              assert.match(identity,/^[a-z0-9][a-z0-9._-]*$/);
+              assert.ok(!identities.has(identity),identity);
+              identities.add(identity);
+              assert.equal(kind,"remoteSourceControl");
+              assert.match(location,/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/);
+              assert.match(state.revision,/^[a-f0-9]{40}$/);
+              console.log([identity,location,state.revision].join(" "));
+            }
           '
           docker network create "${labels[@]}" "$prefix-net"
           made_network=true
@@ -356,6 +370,26 @@ jobs:
             docker cp "$GITHUB_WORKSPACE/server/$entry" "$prefix-consumer:/work/$entry"
           done
           # Resolve dependencies while Go compiles; do not compile Swift concurrently.
+          docker cp "$context/dependency-pins" "$prefix-consumer:/tmp/dependency-pins"
+          docker exec -i "$prefix-consumer" /bin/sh -ec 'cat > /tmp/resolve-pinned-swiftpm.sh' <<'RESOLVE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/tmp/swiftpm-pinned.gitconfig GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+          export GIT_ALLOW_PROTOCOL=https
+          mkdir /tmp/swiftpm-pins
+          xargs -r -n3 -P "$RESOLVE_CPUS" bash -ec '
+            mirror="/tmp/swiftpm-pins/$1.git"
+            git init --quiet --bare "$mirror"
+            git -C "$mirror" -c credential.helper= fetch --quiet --depth=1 --no-tags "$2" "$3:refs/heads/pinned"
+            test "$(git -C "$mirror" rev-parse refs/heads/pinned)" = "$3"
+          ' _ </tmp/dependency-pins
+          while read -r identity origin revision; do
+            test "$(git -C "/tmp/swiftpm-pins/$identity.git" rev-parse refs/heads/pinned)" = "$revision"
+            git config --global --add "url.file:///tmp/swiftpm-pins/$identity.git.insteadOf" "$origin"
+          done </tmp/dependency-pins
+          export GIT_ALLOW_PROTOCOL=file
+          exec swift package --package-path /work --force-resolved-versions resolve
+          RESOLVE
           resolved_lock="$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)"
           # docker cp keeps host ownership; recreate the lock without adding capabilities.
           docker exec "$prefix-consumer" /bin/sh -ec '
@@ -366,7 +400,8 @@ jobs:
           test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"
           resolve_started=$SECONDS
           docker exec -d "$prefix-consumer" /bin/sh -c '
-            timeout --kill-after=5s 600s swift package --package-path /work --force-resolved-versions resolve > /tmp/resolve.log 2>&1
+            export RESOLVE_CPUS="$1"
+            timeout --kill-after=5s 600s bash /tmp/resolve-pinned-swiftpm.sh > /tmp/resolve.log 2>&1
             status=$?
             printf "Resolver command exit: %s\n" "$status" >> /tmp/resolve.log
             for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.current; do
@@ -379,7 +414,7 @@ jobs:
             printf "%s\n" "$status" > /tmp/resolve.exit.tmp
             mv /tmp/resolve.exit.tmp /tmp/resolve.exit
             exit "$status"
-          '
+          ' _ "$resolve_cpus"
           if docker buildx inspect "$prefix-builder" >/dev/null 2>&1; then conflict; fi
           docker buildx create --name "$prefix-builder" --driver docker-container \
             --driver-opt image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea \
@@ -468,7 +503,8 @@ jobs:
             exit "$status"
           '
           scan_started=$SECONDS
-          docker exec "$prefix-consumer" swift test --jobs 4 --package-path /work --force-resolved-versions \
+          docker exec -e GIT_CONFIG_GLOBAL=/tmp/swiftpm-pinned.gitconfig -e GIT_CONFIG_NOSYSTEM=1 -e GIT_ALLOW_PROTOCOL=file \
+            "$prefix-consumer" swift test --jobs 4 --package-path /work --force-resolved-versions \
             --filter S3SignedDownloadIntegrationTests 2>&1 | tee "$context/signed-url.log"
           docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-5" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context/signed-url.log:/result.log:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),output=fs.readFileSync("/result.log","utf8");

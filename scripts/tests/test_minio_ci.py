@@ -176,9 +176,10 @@ const localRequire = name => name==='node:child_process'?child:require(name);
         self.assertEqual(job['timeout-minutes'], '40')
         self.assertIn('docker exec -d "$prefix-scanner"', script)
         self.assertIn('swift test --jobs 4 --package-path /work --force-resolved-versions', script)
+        self.assertIn('docker exec -e GIT_CONFIG_GLOBAL=/tmp/swiftpm-pinned.gitconfig -e GIT_CONFIG_NOSYSTEM=1 -e GIT_ALLOW_PROTOCOL=file', script)
         self.assertLess(script.index('swift package --package-path /work --force-resolved-versions resolve'), script.index('docker exec -d "$prefix-scanner"'))
         self.assertIn('test "$(docker exec "$prefix-consumer" sha256sum /work/Package.resolved)" = "$resolved_lock"', script)
-        self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('docker exec "$prefix-consumer" swift test'))
+        self.assertLess(script.index('docker exec -d "$prefix-scanner"'), script.index('"$prefix-consumer" swift test --jobs 4'))
         self.assertLess(script.index('docker create "${labels[@]}" --cpus "$resolve_cpus" --memory 2g --memory-swap 4g'),script.index('docker buildx build'))
         self.assertLess(script.index('docker buildx rm --force "$prefix-builder"',script.index('made_image=true')),script.index('docker update --cpus 4'))
 
@@ -257,7 +258,10 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
         self.assertNotIn('--disable-index-store',script)
         self.assertLess(script.index('docker exec -d "$prefix-consumer"'),script.index('docker buildx build'))
         self.assertIn('--cpus "$resolve_cpus" --memory 2g --memory-swap 4g',script)
-        self.assertIn('timeout --kill-after=5s 600s swift package',script)
+        self.assertIn('timeout --kill-after=5s 600s bash /tmp/resolve-pinned-swiftpm.sh',script)
+        self.assertIn('git -C "$mirror" -c credential.helper= fetch --quiet --depth=1 --no-tags',script)
+        self.assertIn('export GIT_ALLOW_PROTOCOL=file',script)
+        self.assertIn('exec swift package --package-path /work --force-resolved-versions resolve',script)
         self.assertIn('docker update --cpus 4 --memory 6g --memory-swap 12g "$prefix-consumer"',script)
         self.assertLess(script.index('resolve_status='),script.index('docker update --cpus 4'))
         cleanup=script[script.index('cleanup() {'):script.index('trap cleanup EXIT')]
@@ -292,13 +296,14 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
         script=next(step['run'] for step in job['steps'] if step.get('name')=='Build, TLS protocol regression and vulnerability inventory')
         pre=script[script.index('resolved_lock="$('):script.index('resolve_started=$SECONDS')]
         launch=script[script.index('docker exec -d "$prefix-consumer"'):script.index('if docker buildx inspect "$prefix-builder"')]
-        worker=shlex.split(launch)[-1]
+        worker=shlex.split(launch)[-3]
         join=script[script.index('resolve_deadline=$((resolve_started + 600))'):script.index("# Verify the image's unmodified default command")]
         stub=r'''
 set -euo pipefail
 prefix=fixture
 resolve_started=-1000
-worker_prefix='timeout() { shift 2; "$@"; }; swift() { if [ "$MODE" != empty_log ]; then printf "resolved dependencies\n"; fi; [ "$MODE" != failure ] || return 7; }; '
+resolve_cpus=4
+worker_prefix='timeout() { test "$1 $2 $3" = "--kill-after=5s 600s bash" && test "$4" = /tmp/resolve-pinned-swiftpm.sh || return 90; if [ "$MODE" != empty_log ]; then printf "resolved dependencies\n"; fi; [ "$MODE" != failure ] || return 7; }; '
 docker() {
  case "$*" in
   *"sha256sum /work/Package.resolved")
@@ -306,7 +311,7 @@ docker() {
   *"/bin/sh -ec"*) [ "$MODE" != copy_failure ] || return 8 ;;
   *"exec -d"*)
    if [ "$MODE" != missing ] && [ "$MODE" != oom ]; then
-    bash -c "$worker_prefix$WORKER" || :
+    bash -c "$worker_prefix$WORKER" _ 4 || :
     if [ "$MODE" = missing_log ]; then rm "$STATE/resolve.log"; fi
    fi
    return 0 ;;
@@ -327,7 +332,7 @@ sleep() { echo 'Unexpected unbounded wait' >&2; exit 91; }
 '''
         for mode,expected in [('same',0),('changed',1),('failure',1),('copy_failure',8),('missing',1),('invalid',1),('empty_log',0),('timeout',1),('missing_log',1),('oom',1),('completed_oom',1)]:
             with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
-                actual_worker=worker.replace('/tmp/resolve',directory+'/resolve')
+                actual_worker=worker.replace('/tmp/resolve.',directory+'/resolve.')
                 env=dict(os.environ,MODE=mode,STATE=directory,WORKER=actual_worker,OOM='true' if mode=='completed_oom' else 'false')
                 result=subprocess.run(['bash','-c',stub+pre+launch+join],env=env,capture_output=True,timeout=5)
                 self.assertEqual(result.returncode,expected,result.stderr)
