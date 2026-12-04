@@ -72,10 +72,11 @@ struct HTTPTossClient: TossClient {
     var credentialID: String { SHA256.hash(data: Data(secretKey.utf8)).map { String(format: "%02x", $0) }.joined() }
     init(secretKey: String, cipher: BillingKeyCipher) { self.secretKey = secretKey; self.cipher = cipher }
 
-    private func request(_ path: String, _ payload: [String: String], method: HTTPMethod = .POST, idempotencyKey: String? = nil) async throws -> Data {
+    private func request(_ path: String, _ payload: [String: String], method: HTTPMethod = .POST, idempotencyKey: String? = nil,
+                         timeout: TimeAmount = .seconds(10)) async throws -> Data {
         var config = HTTPClient.Configuration()
         config.redirectConfiguration = .disallow
-        config.timeout = .init(connect: .seconds(10), read: .seconds(10))
+        config.timeout = .init(connect: .seconds(10), read: timeout)
         let client = HTTPClient(configuration: config)
         do {
             var request = HTTPClientRequest(url: "https://api.tosspayments.com" + path)
@@ -88,7 +89,7 @@ struct HTTPTossClient: TossClient {
                 if let amount = payload[key].flatMap(Int.init) { object[key] = amount }
             }
             if method != .GET { request.body = .bytes(try JSONSerialization.data(withJSONObject: object)) }
-            let response = try await client.execute(request, deadline: .now() + .seconds(10))
+            let response = try await client.execute(request, deadline: .now() + timeout)
             let body = try await response.body.collect(upTo: 65_536)
             let data = Data(body.readableBytesView)
             guard (200..<300).contains(Int(response.status.code)) else {
@@ -143,8 +144,10 @@ struct HTTPTossClient: TossClient {
     }
 
     func charge(billingKey: String, customerKey: String, amount: Int, orderId: String, orderName: String) async throws -> TossPayment {
-        // A billing key is a single opaque path segment, never an arbitrary URL.
-        let data = try await request(Self.billingPath(billingKey), ["customerKey": customerKey, "amount": String(amount), "orderId": orderId, "orderName": orderName])
+        // Toss can take 60 seconds to approve an automatic charge, excluding connection setup.
+        let data = try await request(Self.billingPath(billingKey),
+                                     ["customerKey": customerKey, "amount": String(amount), "orderId": orderId, "orderName": orderName],
+                                     timeout: .seconds(70))
         return try Self.confirmedPayment(from: data, orderID: orderId, amount: amount)
     }
 

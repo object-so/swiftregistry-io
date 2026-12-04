@@ -591,6 +591,32 @@ extension TossBillingDBTests {
         }
     }
 
+    func testReconciliationCannotTakeOverWhileAutomaticChargeMayStillSucceed() async throws {
+        try await withDB { app, org, fake in
+            let at = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: at)
+            await fake.setOnCharge {
+                let payment = try await BillingPaymentAttempt.query(on: app.db).first()
+                let competingTime = at.addingTimeInterval(61)
+                guard let leaseUntil = payment?.leaseUntil, leaseUntil > competingTime else {
+                    XCTFail("The payment lease expired while the provider could still respond")
+                    return
+                }
+                try await Self.usageReconcile(app, fake: fake, at: competingTime)
+                let lookups = await fake.lookups
+                XCTAssertTrue(lookups.isEmpty)
+                let current = try await BillingPaymentAttempt.find(payment?.id, on: app.db)
+                XCTAssertEqual(current?.leaseToken, payment?.leaseToken)
+            }
+            try await self.renew(app, fake: fake, at: at)
+            let orders = await fake.orders
+            XCTAssertEqual(orders.count, 1)
+            let payment = try await BillingPaymentAttempt.query(on: app.db).first()
+            XCTAssertEqual(payment?.completed, true)
+            XCTAssertNil(payment?.leaseToken)
+        }
+    }
+
     func testCancellationDuringRenewalCannotBeOverwritten() async throws {
         try await withDB { app, org, fake in
             let end = Self.date("2027-01-31T12:00:00Z")
