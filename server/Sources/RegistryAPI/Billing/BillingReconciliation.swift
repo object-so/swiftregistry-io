@@ -5,6 +5,9 @@ import SQLKit
 import Vapor
 
 enum BillingReconciliation {
+    // Cover an order lookup, automatic charge, cancellation and receipt reconciliation.
+    static let paymentLeaseDuration: TimeInterval = 120
+
     struct Request: Codable, Sendable {
         let organizationID: UUID
         let orderID: String
@@ -69,7 +72,7 @@ enum BillingReconciliation {
         guard frozen.organizationID == row.$organization.id, frozen.orderID == row.orderID,
               frozen.amount == row.amountWon, frozen.environment == client.environment else { throw Abort(.conflict) }
         let lease = UUID()
-        row.leaseToken = lease; row.leaseUntil = at.addingTimeInterval(60)
+        row.leaseToken = lease; row.leaseUntil = at.addingTimeInterval(paymentLeaseDuration)
         if !initial { row.lastLookupAt = at }
         try await row.update(on: db)
         return try Dispatch(id: row.requireID(), lease: lease, request: frozen, initial: initial)
@@ -356,7 +359,7 @@ struct BillingReconciliationJob: ScheduledJob {
                     let frozen = try BillingReconciliation.request(row)
                     guard frozen.environment == client.environment else { return nil }
                     let lease = UUID()
-                    row.leaseToken = lease; row.leaseUntil = at.addingTimeInterval(60); row.lastLookupAt = at
+                    row.leaseToken = lease; row.leaseUntil = at.addingTimeInterval(BillingReconciliation.paymentLeaseDuration); row.lastLookupAt = at
                     try await row.update(on: tx)
                     return BillingReconciliation.Dispatch(id: id, lease: lease, request: frozen, initial: false)
                 }
