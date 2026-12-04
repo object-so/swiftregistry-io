@@ -112,25 +112,30 @@ develop → main 승급 전에 사용자에게 묻고, 다음을 모두 확인�
 `--admin`, squash, rebase, 강제 push를 사용하지 않는다. GitHub 보호가 없어도 이 검사를 생략하지 않는다.
 승급 뒤 그 SHA의 main push `ci-success`를 확인한다. 태그와 배포는 이 성공 뒤에만 한다.
 
-## CI — 조직 자체 러너만 사용
+## CI — 조직 공용 자체 러너만 사용
+
+CI·릴리스는 `object-so` 조직 공용 러너 그룹(`Default`)의 기존 Linux 러너에서 실행한다.
+Swift Registry 전용 그룹, 별도 러너 등록, 공용 러너 이동은 실행·승급 조건에 넣지 않는다.
+대상 실행의 실제 그룹과 러너는 GitHub Actions job 메타데이터로 확인한다.
 
 | 풀 | job | 실제 러너 |
 |---|---|---|
-| `[self-hosted, Linux, X64, pr-ci]` | changes·server·web·docker-build | sachiel·tabris |
+| `[self-hosted, Linux, X64, pr-ci]` | changes·server·web·Caddy·취약점 스캔·Docker 빌드·릴리스 이미지 빌드 | sachiel·tabris |
 | `[self-hosted, Linux, X64, light-ci]` | 2 CPU·2GB 상한의 lint·mcp | lilith·sachiel·tabris |
-| `[self-hosted, Linux, ARM64]` | ci-success·release | shamshel |
+| `[self-hosted, Linux, ARM64]` | ci-success·릴리스 메타데이터 | shamshel |
 
 - Mac mini/macmini는 제외한다. GitHub 호스팅 러너·유료 fallback·Actions 원격 캐시·아티팩트는 사용하지 않는다.
 - 2026-10-27 측정에서 shamshel RAM은 1GB 미만, lilith 디스크 여유는 약 8GB였다. 두 호스트에 무거운 빌드를
   배정하지 않는다. 이 수치는 고정 가용량이 아니므로 재측정한다. 변경 필터로 불필요한 job을 줄인다.
 - job마다 명시적 timeout을 둔다. 공유 호스트·컨테이너·작업 디렉터리·도구 캐시는 완전 격리 경계가 아니다.
   checkout 자격 증명을 남기지 않고 최소 권한을 사용한다. 의존성 검증에 운영 시크릿·볼륨을 주지 않는다.
-- 비공개·fork 비허용 상태를 유지한다. 외부 fork PR은 모든 job의 배정 전에 제외한다. 차단용 job도 fork에
-  자체 러너를 할당하지 않는다. 공개 전환·fork 허용·협업자 추가 전에는 실행 경계를 다시 검증한다.
+- 공개 여부와 fork 설정은 GitHub에서 확인한다. 외부 fork PR의 워크플로 실행은 승인하지 않으며
+  워크플로에서도 자체 러너 job 배정 전에 제외한다. 차단용 job에도 자체 러너를 할당하지 않는다.
+  저장소 공개 범위·협업자·Actions 정책을 변경할 때는 공용 그룹의 실행 경계를 다시 확인한다.
 - action은 commit SHA, 컨테이너는 digest로 고정한다. changes는 네이티브 Git이 있는 X64에서 고정 checkout·paths-filter를 수행한다.
   changes와 ARM64 메타데이터 job은 고정 action·인라인 단계만 사용하며 PR 저장소 스크립트·의존성·Docker를 실행하지 않는다. 릴리스 입력에 PR 산출물·공유
-  캐시를 사용하지 않는다. 같은 저장소에서 workflow 자체를 바꿀 수 있는 주체는 신뢰 경계이며, 이 정책은
-  악성 workflow를 서버 측에서 격리하는 장치가 아니다. 비공개·제한된 쓰기 권한 전제를 변경하지 않는다.
+  캐시를 사용하지 않는다. 워크플로를 바꿀 수 있는 쓰기 주체를 제한한다. 외부 fork 승인 정책과 워크플로 조건은
+  배정 통제이며, 공용 러너에서 실행된 코드를 격리하는 보안 경계는 별도로 확인한다.
 - GHCR MinIO 미러는 운영 복구 의존성이다. 무료 정책을 재확인하며 임의 삭제하지 않는다. 다른 저장소는 건드리지 않는다.
 
 ## 실행 리소스 회수

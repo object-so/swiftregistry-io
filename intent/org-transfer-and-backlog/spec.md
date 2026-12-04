@@ -42,6 +42,7 @@ D21·D23 및 아래 과거 절차의 러너·호스팅 예외, 사용자 질문�
 | D25 | 실행 모델 `gpt-6.1-sol`/`low`, goal 선등록. 현재 goal 범위의 지침·CI·제품 세부·추가 감사·머지·릴리스·배포 판단은 에이전트가 수행하고 종료 시 보고 | 질문·12시간 대기·추가 승인 대기 없음. 실제 자격 증명·권한·운영 증거를 만들지 않음. 전역·다른 프로젝트로 확대하지 않음 |
 | D26 | 각 단계의 소유 실행 리소스를 실패·취소에도 회수하고 재조회로 확인 | Simulator·AVD는 매번 생성·종료 시 삭제. 사용자·운영·다른 프로젝트 자원과 결과물은 보존 |
 | D27 | 각 단계 종료 시 이슈·PR·epic 정합과 완료 작업의 로컬·원격 브랜치 정리를 수행 | merged/head/main 포함 확인 후 삭제·prune. 미병합·dirty·미푸시·다른 세션 진행 중 항목은 보존하고 이유 기록 |
+| D28 | (2026-12-04) CI·릴리스는 `object-so` 조직 공용 러너 그룹(`Default`)의 기존 Linux 러너를 사용 | 전용 그룹 배정·별도 등록·러너 이동을 승급 조건에서 제외한다. 공개 저장소의 외부 fork 실행 통제와 기존 기술 게이트를 적용한다 |
 
 이전 결정 가운데 유지되는 것: 조직 요금제는 Free 유지(2026-07-26), 결제사는 TossPayments(2026-07-16),
 `main` → PR 브랜치 최신화는 merge(rebase 금지). 불필요한 러너 신규 등록 대신 기존 조직 러너를 활용한다.
@@ -107,18 +108,19 @@ D21·D23 및 아래 과거 절차의 러너·호스팅 예외, 사용자 질문�
 - 전송 뒤 워크플로 권한 조회가 실패하면 «유지됨»으로 읽지 않는다. 조회가 성공할 때까지 C-1을 푸시하지 않는다.
 - 러너 삭제가 `422 currently running a job`이면 idle을 기다린다. 오프라인 러너라 발생 가능성은 낮다.
 
-## 4. CI 실행 계약 (D24)
+## 4. CI 실행 계약 (D24·D28)
 
 | 역할 | 라벨 | 러너 |
 |---|---|---|
-| server/web/docker-build | self-hosted, Linux, X64, pr-ci | sachiel·tabris |
-| 제한된 lint/mcp | self-hosted, Linux, X64, lilith | lilith |
-| changes/ci-success/release | self-hosted, Linux, ARM64 | shamshel |
+| changes/server/web/docker-build/릴리스 이미지 | self-hosted, Linux, X64, pr-ci | sachiel·tabris |
+| 제한된 lint/mcp | self-hosted, Linux, X64, light-ci | `light-ci` 라벨이 있는 공용 X64 러너 |
+| ci-success/릴리스 메타데이터 | self-hosted, Linux, ARM64 | shamshel |
 
 2026-10-27 측정: shamshel은 RAM 1GB 미만, lilith는 디스크 여유 약8GB여서 무거운 빌드를 배정하지 않는다.
 현재 자원은 실행 전 재측정한다. action·이미지는 SHA/digest 고정, 작업별 timeout과 소유 리소스 정리를 둔다.
 공유 호스트·컨테이너는 완전 격리 경계가 아니다. 최소 토큰 권한·checkout 자격 증명 비지속·운영 볼륨 비전달을 적용한다.
-비공개·fork 비허용 상태를 유지하며 외부 fork는 모든 job 배정 전에 제외한다. ci-success skipped는 머지 통과가 아니다.
+공개 여부와 fork 설정은 GitHub에서 확인한다. 외부 fork PR 실행은 승인하지 않고 워크플로에서 모든 자체 러너 job의 배정 전에 제외한다.
+공용 그룹과 러너의 실제 배정은 job 메타데이터에서 확인한다. `ci-success`는 실행 후 success여야 한다.
 GitHub 호스팅·아티팩트·원격 캐시와 fallback은 없다. 다른 저장소의 러너·데이터는 변경하지 않는다.
 러너 배정·실제 실행·저장 데이터0·정리 결과를 확인하며 `scripts/tests/test_ci_policy.py`가 금지 설정 회귀를 검사한다.
 

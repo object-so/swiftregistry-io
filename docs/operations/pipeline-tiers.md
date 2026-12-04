@@ -19,8 +19,10 @@
 
 ## 러너
 
-- CI·릴리스 모두 object-so 조직 Linux 자체 러너만 사용한다. macmini와 GitHub 호스팅 fallback은 금지한다.
-- server/web/docker-build는 sachiel·tabris의 X64 pr-ci 풀, 제한된 lint/mcp는 lilith, 메타데이터·릴리스는 shamshel이다.
+- CI·릴리스는 `object-so` 조직 공용 러너 그룹(`Default`)의 기존 Linux 자체 러너를 사용한다.
+  전용 그룹 배정·신규 러너·그룹 이동은 승급 조건에서 제외한다. macmini와 GitHub 호스팅 fallback은 금지한다.
+- 변경 감지와 server/web/docker-build, 릴리스 이미지 빌드는 X64 `pr-ci`, 제한된 lint/mcp는 X64 `light-ci`,
+  `ci-success`와 릴리스 메타데이터는 Linux ARM64에서 실행한다. GitHub Actions job 메타데이터에서 실제 배정을 확인한다.
 - 2026-10-27 측정에서 shamshel은 RAM1GB 미만, lilith는 디스크 여유약8GB여서 무거운 빌드를 배정하지 않았다.
   실행 전 재측정하며 lilith에서는 운영 데이터·시크릿을 테스트에 전달하지 않는다.
 - Actions 원격 캐시·아티팩트는 사용하지 않는다. Docker 검증은 실행별 builder·이미지를 만들고 종료 시 삭제한다.
@@ -32,7 +34,7 @@
   `Stop containers` 성공이나 이름 필터 0건만으로 익명 볼륨 삭제를 추정하지 않는다. 과거 볼륨은 원래
   컨테이너와의 소유 근거 및 미연결 상태가 확인된 ID만 회수하고, 소유 미확인 볼륨은 보존·기록한다.
 - 공유 러너·컨테이너는 완전 격리 경계가 아니다. 최소 권한·현재 head 리뷰·자격 증명 비지속을 유지한다.
-- 외부 fork에는 runner를 배정하지 않는다. ci-success skipped·부재는 통과가 아니다.
+- 외부 fork PR의 워크플로 실행을 승인하지 않고 자체 러너를 배정하지 않는다. `ci-success`는 실행 후 success여야 한다.
 
 현재 goal의 구현·control-plane·배포 판단은 spec D25의 직접 채팅 위임 범위에서 에이전트가 수행하고
 근거와 결과를 기록한다. 질문·12시간 대기나 추가 승인 대기를 두지 않는다. 기술 게이트·복구 조건은 그대로다.

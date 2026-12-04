@@ -38,7 +38,7 @@
 ## 성공 조건
 
 - [ ] 저장소가 `object-so/swiftregistry-io`에 있다 — `gh repo view --json nameWithOwner`
-- [ ] CI·릴리스가 object-so 조직 자체 러너에서만 돈다. macmini·GitHub 호스팅 fallback·Actions 원격 캐시·
+- [ ] CI·릴리스가 `object-so` 조직 공용 러너 그룹(`Default`)의 기존 Linux 자체 러너에서만 돈다. macmini·GitHub 호스팅 fallback·Actions 원격 캐시·
       아티팩트가 없고 실제 job 배정·필수 테스트 실행·자원 회수를 확인한다(spec D24~D26)
 - [ ] 이 저장소에 등록된 저장소 수준 러너가 0대다 — `gh api repos/object-so/swiftregistry-io/actions/runners`
 - [ ] 런타임 의존성의 치명·높음 등급 Dependabot 경고가 0건이다(패치 버전이 아직 없는 경고는 해당 여부를
