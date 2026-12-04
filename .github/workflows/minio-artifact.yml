@@ -320,7 +320,7 @@ jobs:
             cp "$PRODUCER_SOURCE/$file" "$context/$file"
           done
           cp "$PRODUCER_SOURCE/test-minio-artifact.mjs" "$context/test-minio-artifact.mjs"
-          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" -v "$GITHUB_WORKSPACE/server/Package.resolved:/Package.resolved:ro" --entrypoint node "$NODE_IMAGE" -e ' > "$context/dependency-pins"
+          docker run --rm "${labels[@]}" --user "$(id -u):$(id -g)" --name "$prefix-helper-1" --cpus 2 --memory 2g --cap-drop ALL --security-opt no-new-privileges --network none -v "$context:/source:ro" -v "$GITHUB_WORKSPACE/server/Package.resolved:/Package.resolved:ro" --entrypoint node "$NODE_IMAGE" -e '
             const assert=require("node:assert/strict"),fs=require("node:fs"),crypto=require("node:crypto");
             for (const [file,expected] of [
               ["minio.Dockerfile","79ad8496605b44314b37ff1e1e5f522d6adccdf409d262a1fa680d63c9e4e88d"],
@@ -343,7 +343,7 @@ jobs:
               assert.match(state.revision,/^[a-f0-9]{40}$/);
               console.log([identity,location,state.revision].join(" "));
             }
-          '
+          ' > "$context/dependency-pins"
           docker network create "${labels[@]}" "$prefix-net"
           made_network=true
           docker volume create "${labels[@]}" "$prefix-certs"

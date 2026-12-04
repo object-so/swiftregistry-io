@@ -289,6 +289,33 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
         self.assertIn('for metric in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.current; do',script)
         self.assertIn('head -c 2048 "$metric"',script)
 
+    def test_dependency_pin_helper_writes_stdout_outside_node_script(self):
+        workflow = ROOT / '.github/workflows/minio-artifact.yml'
+        job = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        run = next(step['run'] for step in job['steps'] if step.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        end = run.index('docker network create')
+        start = run.rindex('docker run --rm', 0, end)
+        helper = run[start:end]
+        stub = r"""
+set -euo pipefail
+labels=()
+prefix=fixture
+NODE_IMAGE=fixture
+context="$PWD"
+GITHUB_WORKSPACE="$PWD"
+docker() {
+  while [[ $1 != -e ]]; do shift; done
+  shift
+  [[ $# == 1 && $1 == $'\n  const assert='* ]] || return 65
+  printf '%s\n' 'fixture-pin'
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(['bash', '-c', stub + helper], cwd=directory, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, '')
+            self.assertEqual((Path(directory) / 'dependency-pins').read_text(), 'fixture-pin\n')
+
     def test_dependency_resolution_preserves_the_pinned_lockfile(self):
         import os
         import shlex
