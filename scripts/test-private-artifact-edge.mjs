@@ -61,7 +61,7 @@ function signedHeaders(method, path, body, base = endpoint) {
   };
 }
 
-function signedURL(date = new Date(), method = 'GET') {
+function signedURL(date = new Date(), method = 'GET', transferReference) {
   const time = timestamp(date);
   const scope = `${time.slice(0, 8)}/us-east-1/s3/aws4_request`;
   const values = {
@@ -72,6 +72,7 @@ function signedURL(date = new Date(), method = 'GET') {
     'X-Amz-SignedHeaders': 'host',
     'response-cache-control': 'private, no-store',
   };
+  if (transferReference) values['sr-transfer-id'] = transferReference;
   const query = Object.keys(values).sort().map(name => `${name}=${encodeURIComponent(values[name])}`).join('&');
   const canonical = [method, key, query, `host:${endpoint.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n');
   const signature = hmac(signingKey(time.slice(0, 8)), ['AWS4-HMAC-SHA256', time, scope, hash(canonical)].join('\n')).toString('hex');
@@ -114,6 +115,22 @@ try {
     assert.deepEqual(download.body, bytes);
     assert.equal(download.headers['cache-control'], 'private, no-store');
     assert.equal((await request('HEAD', signedURL(new Date(), 'HEAD'))).status, 200);
+    const transferReference = crypto.randomUUID();
+    const meteredURL = signedURL(new Date(), 'GET', transferReference);
+    const meteredDownload = await request('GET', meteredURL);
+    assert.equal(meteredDownload.status, 200);
+    assert.deepEqual(meteredDownload.body, bytes);
+    const meteredRange = await request('GET', meteredURL, Buffer.alloc(0), { Range: 'bytes=1-2' });
+    assert.equal(meteredRange.status, 206);
+    assert.equal(meteredRange.headers['content-range'], 'bytes 1-2/3');
+    assert.deepEqual(meteredRange.body, bytes.subarray(1));
+    for (const altered of [
+      meteredURL.replace(transferReference, crypto.randomUUID()),
+      meteredURL.replace(`&sr-transfer-id=${transferReference}`, ''),
+    ]) {
+      assert.notEqual(altered, meteredURL);
+      assert.equal((await request('GET', altered)).status, 403, 'The meter reference must be bound to the storage signature');
+    }
     assert.equal((await request('GET', key)).status, 403);
     const deniedAgain = await request('GET', key);
     assert.equal(deniedAgain.status, 403);
