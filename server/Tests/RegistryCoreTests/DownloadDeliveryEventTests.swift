@@ -15,7 +15,8 @@ import Testing
     }
 
     @Test func acceptsOnlyActualArchiveDeliveryBytes() throws {
-        let event = try #require(DownloadDeliveryEvent.decodeAccessLog(log()))
+        let decoded = try DownloadDeliveryEvent.decodeAccessLog(log())
+        let event = try #require(decoded)
         #expect(event.id.uuidString.lowercased() == id)
         #expect(event.referenceID.uuidString.lowercased() == reference)
         #expect(event.source == .signed)
