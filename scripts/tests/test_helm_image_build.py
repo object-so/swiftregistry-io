@@ -346,8 +346,8 @@ class WorkflowChecks(unittest.TestCase):
   self.assertEqual(set(workflow['on']),{'workflow_dispatch'})
   for job in workflow['jobs'].values():
    for guard in ["github.event_name == 'workflow_dispatch'","github.repository == 'object-so/swiftregistry-io'","github.ref == 'refs/heads/main'"]:self.assertIn(guard,job['if'])
-  metadata=workflow['jobs']['metadata'];self.assertEqual(metadata['runs-on'],['self-hosted','Linux','X64','pr-ci']);self.assertTrue(all(step.get('uses','').startswith('actions/github-script@') and 'run' not in step for step in metadata['steps']))
-  self.assertEqual(workflow['jobs']['image']['runs-on'],['self-hosted','Linux','X64','pr-ci','tabris'])
+  metadata=workflow['jobs']['metadata'];self.assertEqual(metadata['runs-on'],{'group': 'Default', 'labels': ['self-hosted','Linux','X64','pr-ci']});self.assertTrue(all(step.get('uses','').startswith('actions/github-script@') and 'run' not in step for step in metadata['steps']))
+  self.assertEqual(workflow['jobs']['image']['runs-on'],{'group': 'Default', 'labels': ['self-hosted','Linux','X64','pr-ci','tabris']})
   script=metadata['steps'][0]['with']['script']
   harness=r'''
 const assert=require('node:assert/strict'),mode=process.env.MODE,sha='a'.repeat(40),output=[];

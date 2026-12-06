@@ -17,7 +17,7 @@ permissions:
   pull-requests: read
 
 # object-so 조직 Linux 자체 러너만 사용한다. macmini와 GitHub 호스팅 fallback은 없다.
-# X64 빌드: sachiel/tabris(pr-ci), 경량 검증: lilith/sachiel/tabris(light-ci), ARM64 메타데이터: shamshel.
+# X64 빌드: sachiel/tabris(pr-ci), 경량 검증: sachiel/tabris(light-ci), ARM64 메타데이터: shamshel.
 # shamshel은 RAM 1GB 미만, lilith는 디스크 여유가 작아 무거운 빌드는 배정하지 않는다.
 # 공유 호스트/컨테이너는 보안 격리 경계가 아니다. fork PR은 모든 job 배정 전에 제외한다.
 # GitHub Actions 원격 캐시·아티팩트는 사용하지 않는다.
@@ -27,7 +27,9 @@ jobs:
   # 불필요한 풀빌드를 피한다. 안 바뀐 잡의 skip만 허용하고, ci-success가 요구 job을 대조한다.
   changes:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 10
     outputs:
       server: ${{ steps.filter.outputs.server }}
@@ -102,7 +104,9 @@ jobs:
   lint:
     needs: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, Linux, X64, light-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, light-ci]
     timeout-minutes: 30
     # setup-python이 내려받는 Python 바이너리는 조직 러너 일부의 CPU에서 실행되지 않는다
     # ("CPU ISA level is lower than required", #332). 러너에 패키지를 설치하지 않고 공식
@@ -173,7 +177,9 @@ jobs:
   server:
     needs: changes
     if: ${{ needs.changes.outputs.server == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 180
     # MinIO 서비스 이미지를 GHCR 비공개 패키지에서 받으려면 packages: read 가 필요하다.
     permissions:
@@ -390,7 +396,9 @@ jobs:
   web:
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 90
     # Playwright의 `install --with-deps`는 시스템 라이브러리를 root로 설치하는데 조직 러너에서는
     # 권한이 없어 실패한다(#332). 러너에 설치하는 대신 브라우저와 의존 라이브러리가 들어 있는 공식
@@ -458,7 +466,9 @@ jobs:
   mcp:
     needs: changes
     if: ${{ needs.changes.outputs.mcp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, light-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, light-ci]
     timeout-minutes: 30
     # 다른 의존성 실행 job(server·web)처럼 컨테이너에서 돌려 호스트 환경에 기대지 않는다. 컨테이너는
     # **격리 경계가 아니다**(작업 디렉터리·action 캐시·도구 캐시를 러너와 공유한다. 머리말 참고).
@@ -496,7 +506,9 @@ jobs:
   vulnerability-scan:
     needs: changes
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.mcp == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -547,7 +559,9 @@ jobs:
       CI_PUBLIC_BASE_URL: https://swiftregistry.io
     needs: [changes, vulnerability-scan]
     if: ${{ (needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 180
     steps:
       - name: 작업 디렉터리 소유권 복구
@@ -612,7 +626,9 @@ jobs:
   caddy:
     needs: changes
     if: ${{ needs.changes.outputs.caddy == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 15
     steps:
       - name: 작업 디렉터리 소유권 복구
@@ -638,7 +654,9 @@ jobs:
   # 승급의 유일한 게이트. changes와 lint, 변경 필터가 요구한 job은 success여야 한다.
   # 요구되지 않은 job만 skipped를 허용한다. 문서 전용 변경의 허용 집합은 changes와 lint다.
   ci-success:
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, ARM64]
     timeout-minutes: 10
     needs: [changes, lint, server, web, mcp, docker-build, vulnerability-scan, caddy]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
