@@ -78,7 +78,8 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
         const result = await operatorRequest<Payment>(locale, "/api/operator/auth/payment", "POST", { attemptID }, context);
         context.signal.throwIfAborted();
         if (result.attemptID.toLowerCase() !== attemptID.toLowerCase()) throw new Error("Payment identity mismatch");
-        if (result.pendingOperationID !== undefined && !operationIDPattern.test(result.pendingOperationID)) {
+        if (result.pendingOperationID !== undefined &&
+            (typeof result.pendingOperationID !== "string" || !operationIDPattern.test(result.pendingOperationID))) {
           throw new Error("Invalid pending cancellation operation ID");
         }
         setPayment(result);

@@ -138,3 +138,16 @@ it("shows a valid refusal receipt without allowing another cancellation before l
   expect(screen.getByRole("button", { name: copy.lookup })).toBeEnabled();
   expect(request).toHaveBeenCalledTimes(3);
 });
+
+it("rejects non-string operation IDs returned by payment lookup", async () => {
+  const request = vi.mocked(operatorRequest).mockReset()
+    .mockResolvedValueOnce({ ...payment, pendingOperationID: [operationID] });
+
+  lookupPayment();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(copy.failed);
+  expect(screen.queryByText(operationID)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: copy.reconcile })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(1);
+});
