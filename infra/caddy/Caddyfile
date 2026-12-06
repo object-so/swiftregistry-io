@@ -19,6 +19,26 @@
 
 {
 	email {$ACME_EMAIL}
+	log transfer_spool {
+		include http.log.access.transfer_spool
+		output file {$REGISTRY_TRANSFER_LOG_FILE:/tmp/swiftregistry-deliveries.log} {
+			mode 0640
+			roll_size 8MiB
+			roll_uncompressed
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>tls delete
+				resp_headers delete
+			}
+		}
+	}
 	log {
 		format filter {
 			wrap json
@@ -51,13 +71,17 @@
 # `format filter`로 명시 삭제한다. 기본 동작에 기대지 말 것 — 버전에 따라 다르고, 이 저장소는
 # 토큰을 다루는 레지스트리다. 커스텀 포맷을 추가할 때 이 두 줄을 함께 옮기지 않으면 토큰이 샌다.
 
+(access_log_output) {
+	output stdout
+	format filter {
+		wrap json
+		import redact_log_fields
+	}
+}
+
 (access_log) {
 	log {
-		output stdout
-		format filter {
-			wrap json
-			import redact_log_fields
-		}
+		import access_log_output
 	}
 }
 
@@ -126,7 +150,9 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 # Private archive URLs use a dedicated host; keep SigV4 Host, path and query unchanged.
 {$ARTIFACT_HOST} {
 	import security_headers strict-origin-when-cross-origin
-	import access_log
+	log artifact_access {
+		import access_log_output
+	}
 	@artifact_download {
 		method GET HEAD
 		path /{$S3_BUCKET_ARTIFACTS}/*
@@ -140,6 +166,11 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 		log_append @measured_transfer <transfer_event {http.request.uuid}
 		log_append @measured_transfer <transfer_reference {http.request.uri.query.sr-transfer-id}
 		log_append @measured_transfer <transfer_source signed
+		@spooled_signed_transfer {
+			method GET
+			expression `{$REGISTRY_TRANSFER_CAPTURE:false} && {http.request.uri.query.sr-transfer-id}.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`
+		}
+		log_name @spooled_signed_transfer artifact_access transfer_spool
 		request_header -X-SwiftRegistry-Delivery-ID
 		reverse_proxy minio:9000 {
 			# SwiftPM은 303을 따라갈 때 레지스트리 토큰을 그대로 보낸다. 서명 URL과 함께 오면 MinIO가 400을 반환한다(#535).
@@ -156,7 +187,9 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 # 🔴 대시보드 라우트를 이 호스트에 두지 않는다(AGENTS.md Hostnames 규약).
 {$REGISTRY_HOST} {
 	import security_headers strict-origin-when-cross-origin
-	import access_log
+	log registry_access {
+		import access_log_output
+	}
 	@archive_transfer {
 		method GET
 		path_regexp ^/[^/]+/[^/]+/[^/]+[.]zip$
@@ -164,6 +197,12 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 	log_append @archive_transfer <transfer_event {http.request.uuid}
 	log_append @archive_transfer <transfer_reference {http.request.uuid}
 	log_append @archive_transfer <transfer_source registry
+	@spooled_archive_transfer {
+		method GET
+		path_regexp ^/[^/]+/[^/]+/[^/]+[.]zip$
+		expression {$REGISTRY_TRANSFER_CAPTURE:false}
+	}
+	log_name @spooled_archive_transfer registry_access transfer_spool
 
 	# 🔴 **관리 API를 이 호스트에서 차단한다.** 위 규약을 주석으로만 적어두고 `reverse_proxy`를
 	# 무조건 열어두면 약속이 지켜지지 않는다 — `TokenController`(`/api/tokens`),

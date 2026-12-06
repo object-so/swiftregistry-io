@@ -1,5 +1,25 @@
 {
   admin off
+  log transfer_spool {
+    include http.log.access.transfer_spool
+    output file {$REGISTRY_TRANSFER_LOG_FILE:/tmp/swiftregistry-deliveries.log} {
+      mode 0640
+      roll_size 8MiB
+      roll_uncompressed
+    }
+    format filter {
+      wrap json
+      fields {
+        request>headers delete
+        request>uri delete
+        request>remote_ip delete
+        request>remote_port delete
+        request>client_ip delete
+        request>tls delete
+        resp_headers delete
+      }
+    }
+  }
   auto_https off
   servers {
     trusted_proxies static {$TRUSTED_PROXY_CIDRS}
@@ -19,7 +39,7 @@
   }
 }
 :8081 {
-  log {
+  log gateway_access {
     output stdout
     format filter {
       wrap json
@@ -62,6 +82,11 @@
       log_append @measured_transfer <transfer_event {http.request.uuid}
       log_append @measured_transfer <transfer_reference {http.request.uri.query.sr-transfer-id}
       log_append @measured_transfer <transfer_source signed
+      @spooled_signed_transfer {
+        method GET
+        expression `{$REGISTRY_TRANSFER_CAPTURE:false} && {http.request.uri.query.sr-transfer-id}.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`
+      }
+      log_name @spooled_signed_transfer gateway_access transfer_spool
       request_header -X-SwiftRegistry-Delivery-ID
       # Preserve the signed Host, path and query; MinIO verifies the complete signature.
       reverse_proxy {$MINIO_UPSTREAM} {
@@ -83,6 +108,12 @@
     log_append @archive_transfer <transfer_event {http.request.uuid}
     log_append @archive_transfer <transfer_reference {http.request.uuid}
     log_append @archive_transfer <transfer_source registry
+    @spooled_archive_transfer {
+      method GET
+      path_regexp ^/[^/]+/[^/]+/[^/]+[.]zip$
+      expression {$REGISTRY_TRANSFER_CAPTURE:false}
+    }
+    log_name @spooled_archive_transfer gateway_access transfer_spool
     @management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/*
     respond @management 404
     @not_tls not header X-Forwarded-Proto https
