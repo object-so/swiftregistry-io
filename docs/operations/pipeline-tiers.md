@@ -19,7 +19,7 @@
 
 ## 러너
 
-- CI·릴리스는 `object-so` 조직 공용 러너 그룹(`Default`)의 기존 Linux 자체 러너를 사용한다.
+- CI·릴리스의 실행 job에는 `runs-on.group: Default`와 기존 Linux 라벨을 함께 지정한다. `object-so` 조직 공용 그룹의 러너만 배정된다.
   전용 그룹 배정·신규 러너·그룹 이동은 승급 조건에서 제외한다. macmini와 GitHub 호스팅 fallback은 금지한다.
 - 변경 감지와 server/web/docker-build, 릴리스 이미지 빌드는 X64 `pr-ci`, 제한된 lint/mcp는 X64 `light-ci`,
   `ci-success`와 릴리스 메타데이터는 Linux ARM64에서 실행한다. GitHub Actions job 메타데이터에서 실제 배정을 확인한다.

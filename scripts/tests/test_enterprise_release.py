@@ -36,7 +36,7 @@ class EnterpriseReleaseTests(unittest.TestCase):
                       release['steps'][steps['Verify current main push CI']]['run'])
 
     def test_self_hosted_permissions(self):
-        self.assertEqual(self.job['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
+        self.assertEqual(self.job['runs-on'], {'group': 'Default', 'labels': ['self-hosted', 'Linux', 'X64', 'pr-ci']})
         self.assertEqual(self.job['permissions']['id-token'], 'write')
         self.assertEqual(self.job['permissions']['packages'], 'write')
         self.assertGreater(self.job['timeout-minutes'], 0)

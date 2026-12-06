@@ -24,7 +24,7 @@ class MinioPublicationTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", publish['if'])
         self.assertIn('inputs.publish', publish['if'])
         self.assertEqual(publish['needs'], ['publish-preflight', 'publisher-python'])
-        self.assertEqual(publish['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci', 'tabris'])
+        self.assertEqual(publish['runs-on'], {'group': 'Default', 'labels': ['self-hosted', 'Linux', 'X64', 'pr-ci', 'tabris']})
         self.assertEqual(workflow['jobs']['minio-artifact']['runs-on'], publish['runs-on'])
         self.assertNotEqual(workflow.get('permissions', {}).get('packages'), 'write')
         self.assertNotEqual(workflow['jobs']['minio-artifact'].get('permissions', {}).get('packages'), 'write')
@@ -52,7 +52,7 @@ class MinioPublicationTests(unittest.TestCase):
         workflow = self.workflow()
         preflight = workflow['jobs'].get('publish-preflight')
         self.assertIsNotNone(preflight, 'Invalid dispatch must not become an all-skipped success')
-        self.assertEqual(preflight['runs-on'], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
+        self.assertEqual(preflight['runs-on'], {'group': 'Default', 'labels': ['self-hosted', 'Linux', 'X64', 'pr-ci']})
         self.assertNotEqual(preflight.get('permissions', {}).get('packages'), 'write')
         self.assertLessEqual(int(preflight['timeout-minutes']), 5)
         self.assertFalse(any('checkout@' in step.get('uses', '') for step in preflight['steps']))
@@ -141,7 +141,7 @@ assert.equal(Boolean(error),kind!=='valid');if(kind==='wrong-ref')assert.deepEqu
     def test_both_eligible_x64_cpus_verify_runtime_without_write_permission(self):
         job = self.workflow()['jobs']['publisher-python']
         self.assertEqual(job['strategy']['matrix']['runner'], ['sachiel', 'tabris'])
-        self.assertEqual(job['runs-on'][:4], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
+        self.assertEqual(job['runs-on']['labels'][:4], ['self-hosted', 'Linux', 'X64', 'pr-ci'])
         self.assertNotEqual(job.get('permissions', {}).get('packages'), 'write')
         self.assertLessEqual(int(job['timeout-minutes']), 5)
         self.assertTrue(any(s.get('name') == 'Require Python runtime proof' for s in job['steps']))

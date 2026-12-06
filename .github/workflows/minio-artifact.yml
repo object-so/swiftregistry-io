@@ -27,7 +27,9 @@ jobs:
     needs: publisher-python
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # The shared uncached validation completed within 40 minutes on this 8-CPU runner.
-    runs-on: &minio-runners [self-hosted, Linux, X64, pr-ci, tabris]
+    runs-on: &minio-runners
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci, tabris]
     timeout-minutes: 40
     env: &minio-environment
       PUBLISH_MINIO_IMAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
@@ -680,7 +682,9 @@ jobs:
 
   publish-preflight:
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && github.event_name == 'workflow_dispatch' && inputs.publish && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 5
     steps:
       - name: Require current main push CI before publication
@@ -716,7 +720,9 @@ jobs:
 
   publisher-python:
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main') }}
-    runs-on: [self-hosted, Linux, X64, pr-ci, '${{ matrix.runner }}']
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci, '${{ matrix.runner }}']
     timeout-minutes: 5
     permissions:
       contents: read
@@ -762,7 +768,9 @@ jobs:
 
   inspect-package:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_package && github.repository == 'object-so/swiftregistry-io' && github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, Linux, X64, pr-ci]
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 5
     permissions:
       contents: read

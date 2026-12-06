@@ -39,7 +39,7 @@ class MinioPackageInspectionTests(unittest.TestCase):
  def test_read_only_pin_and_no_heavy_steps(self):
   workflow=self.workflow();self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['inspect_package']['default'],'false')
   job=workflow['jobs']['inspect-package']
-  self.assertEqual(job['runs-on'],['self-hosted','Linux','X64','pr-ci'])
+  self.assertEqual(job['runs-on'],{'group': 'Default', 'labels': ['self-hosted','Linux','X64','pr-ci']})
   self.assertEqual(job['timeout-minutes'],'5');self.assertEqual(job['permissions'],{'contents':'read','packages':'read'})
   self.assertEqual(len(job['steps']),1);step=job['steps'][0]
   self.assertEqual(step['uses'],'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3')

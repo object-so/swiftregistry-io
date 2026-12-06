@@ -21,6 +21,10 @@ POOLS = [
 ]
 
 
+def default_runner(labels):
+    return {"group": "Default", "labels": labels}
+
+
 def frontend_errors(dockerfile):
     errors = []
     for line in dockerfile.splitlines():
@@ -46,7 +50,8 @@ def policy_errors(workflow):
             ):
                 errors.append(f"{name}: unapproved reusable workflow call")
             continue
-        runner = job.get("runs-on")
+        selection = job.get("runs-on")
+        runner = selection.get("labels") if isinstance(selection, dict) else None
         matrix = job.get("strategy", {}).get("matrix", {})
         pinned_x64_matrix = (
             runner == POOLS[0] + ["${{ matrix.runner }}"]
@@ -54,7 +59,9 @@ def policy_errors(workflow):
             and set(matrix) == {"runner"}
         )
         pinned_x64_host = runner in [POOLS[0] + [host] for host in ("sachiel", "tabris")]
-        if runner not in POOLS and not pinned_x64_matrix and not pinned_x64_host:
+        if selection != default_runner(runner) or (
+            runner not in POOLS and not pinned_x64_matrix and not pinned_x64_host
+        ):
             errors.append(f"{name}: runner outside approved pools")
         if runner == POOLS[1] and (
             name not in {"lint", "mcp"}
@@ -135,7 +142,7 @@ class CIPolicyTests(unittest.TestCase):
     def test_publication_api_preflight_uses_x64_and_rejects_nonmain(self):
         workflow = yaml.load((ROOT / ".github/workflows/minio-artifact.yml").read_text(), Loader=yaml.BaseLoader)
         job = workflow["jobs"]["publish-preflight"]
-        self.assertEqual(job["runs-on"], POOLS[0])
+        self.assertEqual(job["runs-on"], default_runner(POOLS[0]))
         self.assertNotIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertIn("context.ref !== 'refs/heads/main'", job["steps"][0]["with"]["script"])
         self.assertIn("github.event_name == 'workflow_dispatch'", job["if"])
@@ -147,16 +154,16 @@ class CIPolicyTests(unittest.TestCase):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         for name in ("lint", "mcp"):
             job = workflow["jobs"][name]
-            self.assertEqual(job["runs-on"], ["self-hosted", "Linux", "X64", "light-ci"])
+            self.assertEqual(job["runs-on"], default_runner(POOLS[1]))
             self.assertEqual(job["container"]["options"], "--cpus=2 --memory=2g")
         for name in ("server", "web", "docker-build", "vulnerability-scan"):
-            self.assertEqual(workflow["jobs"][name]["runs-on"], POOLS[0])
+            self.assertEqual(workflow["jobs"][name]["runs-on"], default_runner(POOLS[0]))
 
     def test_light_pool_rejects_heavy_or_unbounded_jobs(self):
         workflow = self.fixture()
         job = workflow["jobs"].pop("check")
         workflow["jobs"]["lint"] = job
-        job["runs-on"] = ["self-hosted", "Linux", "X64", "light-ci"]
+        job["runs-on"] = default_runner(POOLS[1])
         job["container"] = {"options": "--cpus=2 --memory=2g"}
         self.assertEqual(policy_errors(workflow), [])
         for change in ("heavy", "memory", "timeout", "services"):
@@ -260,9 +267,9 @@ class CIPolicyTests(unittest.TestCase):
     def test_metadata_host_never_executes_repository_scripts(self):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         job = workflow["jobs"]["changes"]
-        self.assertEqual(job["runs-on"], POOLS[0])
+        self.assertEqual(job["runs-on"], default_runner(POOLS[0]))
         self.assertEqual(job["timeout-minutes"], "10")
-        self.assertEqual(workflow["jobs"]["ci-success"]["runs-on"], POOLS[2])
+        self.assertEqual(workflow["jobs"]["ci-success"]["runs-on"], default_runner(POOLS[2]))
         steps = job["steps"]
         self.assertEqual(next(step for step in steps if step.get("id") == "checkout")["with"]["fetch-depth"], "0")
         for step in steps:
@@ -279,7 +286,7 @@ class CIPolicyTests(unittest.TestCase):
 
     def fixture(self):
         return {"on": {"pull_request": {}}, "jobs": {"check": {
-            "runs-on": POOLS[0], "timeout-minutes": "10", "if": FORK_GUARD,
+            "runs-on": default_runner(POOLS[0]), "timeout-minutes": "10", "if": FORK_GUARD,
             "steps": [{"uses": "actions/checkout@fixture", "with": {"persist-credentials": "false"}}],
         }}}
 
@@ -333,13 +340,13 @@ class CIPolicyTests(unittest.TestCase):
     def test_x64_host_affinity_only_accepts_the_two_approved_hosts(self):
         for host in ("sachiel", "tabris"):
             workflow = self.fixture()
-            workflow["jobs"]["check"]["runs-on"] = POOLS[0] + [host]
+            workflow["jobs"]["check"]["runs-on"] = default_runner(POOLS[0] + [host])
             self.assertEqual(policy_errors(workflow), [])
 
     def test_x64_matrix_only_accepts_the_two_approved_hosts(self):
         workflow = self.fixture()
         job = workflow["jobs"]["check"]
-        job["runs-on"] = POOLS[0] + ["${{ matrix.runner }}"]
+        job["runs-on"] = default_runner(POOLS[0] + ["${{ matrix.runner }}"])
         job["strategy"] = {"matrix": {"runner": ["sachiel", "tabris"]}}
         self.assertEqual(policy_errors(workflow), [])
         for matrix in [{"runner": ["macmini"]}, {"runner": ["sachiel", "tabris"], "include": [{"runner": "macmini"}]}]:
@@ -347,8 +354,18 @@ class CIPolicyTests(unittest.TestCase):
             self.assertIn("check: runner outside approved pools", policy_errors(workflow))
 
     def test_forbidden_runners_are_rejected(self):
-        for runner in ["ubuntu-latest", "${{ matrix.runner }}", ["self-hosted", "macOS", "macmini"], ["self-hosted"],
-                       ["self-hosted", "Linux", "X64", "lilith"], POOLS[0] + ["macmini"]]:
+        for runner in [
+            "ubuntu-latest",
+            "${{ matrix.runner }}",
+            POOLS[0],
+            {"labels": POOLS[0]},
+            {"group": "swiftregistry-public-ci", "labels": POOLS[0]},
+            {"group": "Default"},
+            default_runner(["self-hosted", "macOS", "macmini"]),
+            default_runner(["self-hosted"]),
+            default_runner(["self-hosted", "Linux", "X64", "lilith"]),
+            default_runner(POOLS[0] + ["macmini"]),
+        ]:
             workflow = self.fixture()
             workflow["jobs"]["check"]["runs-on"] = runner
             with self.subTest(runner=runner):
