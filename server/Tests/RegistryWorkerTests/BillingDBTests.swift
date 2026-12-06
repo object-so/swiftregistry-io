@@ -27,6 +27,59 @@ final class BillingDBTests: XCTestCase {
         return artifact
     }
 
+    func testDownloadSpoolResumesAfterRotationAndRejectsMissingUnconsumedFile() async throws {
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let reference = UUID()
+            let now = Date()
+            let bindings = FluentDownloadTransferReferenceStore(database: app.db)
+            try await bindings.bind(.init(id: reference, source: .signed, maximumBytes: 123, issuedAt: now), storageKey: artifact.storageKey)
+            func log() throws -> Data {
+                try JSONSerialization.data(withJSONObject: [
+                    "transfer_event": UUID().uuidString, "transfer_reference": reference.uuidString,
+                    "transfer_source": "signed", "status": 206, "size": 12,
+                    "request": ["method": "GET"], "ts": now.addingTimeInterval(1).timeIntervalSince1970,
+                ])
+            }
+
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let current = dir.appendingPathComponent("deliveries.log")
+            let rotated = dir.appendingPathComponent("deliveries-2026-12-06T00-00-00.000-size.log")
+            let spool = DownloadDeliverySpool(directory: dir)
+            let second = try log()
+
+            try (log() + Data([10]) + second.prefix(8)).write(to: current)
+            let first = try await spool.collect(on: app.db)
+            XCTAssertTrue(first)
+            let partial = try await spool.collect(on: app.db)
+            XCTAssertFalse(partial)
+            let writer = try FileHandle(forWritingTo: current)
+            try writer.seekToEnd()
+            try writer.write(contentsOf: second.dropFirst(8) + Data([10]))
+            try writer.close()
+            try FileManager.default.moveItem(at: current, to: rotated)
+            try (log() + Data([10])).write(to: current)
+
+            let remainder = try await spool.collect(on: app.db)
+            XCTAssertTrue(remainder)
+            let resumed = try await spool.collect(on: app.db)
+            XCTAssertTrue(resumed)
+            let replay = try await spool.collect(on: app.db)
+            XCTAssertFalse(replay)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let count = try await sql.raw("SELECT COUNT(*)::int AS count FROM download_delivery_events").first()
+            XCTAssertEqual(try count?.decode(column: "count", as: Int.self), 3)
+
+            try FileManager.default.removeItem(at: current)
+            do {
+                _ = try await spool.collect(on: app.db)
+                XCTFail("missing checkpoint segment must be reported")
+            } catch DownloadDeliverySpool.SpoolError.missingCheckpoint {}
+        }
+    }
+
     func testMeasuredUsageCutoverPreservesLegacyAndChargesOnlyObservedBytes() async throws {
         struct RollBackFixture: Error {}
         try await withDB { app, package in

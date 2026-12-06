@@ -18,7 +18,14 @@ struct RegistryWorkerMain: AsyncParsableCommand {
         do {
             try configureArtifactGC(app, databaseURL: secretEnv("DATABASE_URL"))
             let jobs: [any ScheduledJob] = [UsageRollupJob()] + (try observationJobs(app)) + (try billingJobs(app)) + (try asyncPublishJobs(app))
+            let deliverySpool = Environment.get("REGISTRY_TRANSFER_LOG_DIRECTORY")
+                .flatMap { $0.hasPrefix("/") ? DownloadDeliverySpool(directory: URL(fileURLWithPath: $0, isDirectory: true)) : nil }
             while !Task.isCancelled {
+                if let deliverySpool {
+                    do { _ = try await deliverySpool.collect(on: app.db) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { app.logger.error("Download delivery collection failed; checkpoint retained.") }
+                }
                 for job in jobs {
                     do { try await JobScheduler.run(job, on: app.db) }
                     catch is CancellationError { throw CancellationError() }
