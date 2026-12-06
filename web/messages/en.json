@@ -94,6 +94,7 @@
     "identityTitle": "Operator account",
     "identityBody": "Your current operator identity and assigned roles.",
     "identityFailed": "Unable to verify your operator account. Please check again.",
+    "sectionDenied": "Your current role can’t access this section.",
     "loading": "Checking operator identity…",
     "refresh": "Check again",
     "logout": "Sign out",

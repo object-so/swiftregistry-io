@@ -94,6 +94,7 @@
     "identityTitle": "運営者アカウント",
     "identityBody": "現在の運営者と付与された役割です。",
     "identityFailed": "運営者アカウントを確認できませんでした。再確認してください。",
+    "sectionDenied": "現在の権限ではこの画面を表示できません。",
     "loading": "運営者を確認中…",
     "refresh": "再確認",
     "logout": "サインアウト",

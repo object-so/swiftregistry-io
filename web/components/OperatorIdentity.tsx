@@ -81,30 +81,33 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
   const canCancelPayment = me?.allowedActions?.includes("cancelPayment");
   const canQuarantine = me?.allowedActions?.includes("quarantineRelease") && me.allowedActions.includes("restoreRelease");
   const canManageOperators = me?.allowedActions?.includes("invite");
+  const sections = [
+    { value: "operator-overview", label: labels.overview, allowed: true },
+    { value: "operator-audit", label: labels.audit.title, allowed: canReadAudit },
+    { value: "operator-payment", label: labels.payment.title, allowed: canCancelPayment },
+    { value: "operator-quarantine", label: labels.releaseQuarantine.title, allowed: canQuarantine },
+    { value: "operator-policy", label: labels.policy, allowed: canManageOperators },
+  ];
+  const requestedSection = sections.find(option => option.value === section);
+  const availableSections = sections.filter(option => option.allowed);
 
   return <main className="mx-auto grid w-full max-w-7xl gap-6 px-4 py-6 md:grid-cols-[12rem_minmax(0,1fr)] md:px-6">
     <nav aria-label={labels.eyebrow} className="min-w-0">
       <div className="md:hidden">
         <Select label={labels.eyebrow} locale={locale} className="w-full"
-          value={(canManageOperators && section === "operator-policy") || (canReadAudit && section === "operator-audit") || (canQuarantine && section === "operator-quarantine") || (canCancelPayment && section === "operator-payment") ? section : "operator-overview"}
-          options={[
-            { value: "operator-overview", label: labels.overview },
-            ...(canReadAudit ? [{ value: "operator-audit", label: labels.audit.title }] : []),
-            ...(canCancelPayment ? [{ value: "operator-payment", label: labels.payment.title }] : []),
-            ...(canQuarantine ? [{ value: "operator-quarantine", label: labels.releaseQuarantine.title }] : []),
-            ...(canManageOperators ? [{ value: "operator-policy", label: labels.policy }] : []),
-          ]}
+          value={requestedSection?.allowed ? requestedSection.value : "operator-overview"}
+          options={availableSections}
           onValueChange={value => { window.location.hash = value; }} />
       </div>
       <div className="hidden flex-col gap-2 md:flex">
-        <a href="#operator-overview" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.overview}</a>
-        {canReadAudit && <a href="#operator-audit" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.audit.title}</a>}
-        {canCancelPayment && <a href="#operator-payment" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.payment.title}</a>}
-        {canQuarantine && <a href="#operator-quarantine" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.releaseQuarantine.title}</a>}
-        {canManageOperators && <a href="#operator-policy" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{labels.policy}</a>}
+        {availableSections.map(({ value, label }) =>
+          <a key={value} href={"#" + value} className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink hover:bg-panel">{label}</a>
+        )}
       </div>
     </nav>
     <div className="min-w-0 space-y-6">
+      {me && !pending && requestedSection && !requestedSection.allowed &&
+        <p role="alert" className="rounded-[14px] border border-line bg-panel p-4 text-sm text-ink">{labels.sectionDenied}</p>}
       <section id="operator-overview" aria-labelledby="operator-identity-title" className="flex flex-col gap-5 rounded-[14px] border border-line bg-panel p-4 sm:p-6">
         <div className="flex flex-col gap-2">
           <h1 id="operator-identity-title" className="text-[22px] font-bold text-ink">{labels.identityTitle}</h1>

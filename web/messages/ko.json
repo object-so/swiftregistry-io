@@ -94,6 +94,7 @@
     "identityTitle": "운영자 계정",
     "identityBody": "현재 로그인한 운영자와 부여된 역할입니다.",
     "identityFailed": "운영자 계정을 확인하지 못했습니다. 다시 확인해 주세요.",
+    "sectionDenied": "현재 역할로는 이 화면에 접근할 수 없습니다.",
     "loading": "운영자 계정을 확인하고 있습니다…",
     "refresh": "다시 확인",
     "logout": "로그아웃",
