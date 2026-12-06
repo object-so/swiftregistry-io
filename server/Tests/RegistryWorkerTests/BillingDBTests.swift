@@ -27,6 +27,44 @@ final class BillingDBTests: XCTestCase {
         return artifact
     }
 
+    func testDownloadDeliveryImportDeduplicatesButRejectsConflictsAndUnknownReferences() async throws {
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let now = Date(timeIntervalSince1970: 1_798_761_600)
+            let reference = UUID()
+            let eventID = UUID()
+            let bindings = FluentDownloadTransferReferenceStore(database: app.db)
+            let deliveries = FluentDownloadDeliveryStore(database: app.db)
+            try await bindings.bind(.init(id: reference, source: .signed, maximumBytes: 123, issuedAt: now), storageKey: artifact.storageKey)
+
+            func event(id: UUID, reference: UUID, bytes: Int64) throws -> DownloadDeliveryEvent {
+                let line = try JSONSerialization.data(withJSONObject: [
+                    "transfer_event": id.uuidString, "transfer_reference": reference.uuidString, "transfer_source": "signed",
+                    "status": 206, "size": bytes, "ts": now.addingTimeInterval(1).timeIntervalSince1970,
+                    "request": ["method": "GET"],
+                ])
+                return try XCTUnwrap(DownloadDeliveryEvent.decodeAccessLog(line))
+            }
+
+            let input = try event(id: eventID, reference: reference, bytes: 12)
+            guard case .recorded = try await deliveries.record(input) else { return XCTFail("first observation must be recorded") }
+            guard case .duplicate = try await deliveries.record(input) else { return XCTFail("identical replay must not add bytes") }
+            for invalid in [
+                try event(id: eventID, reference: reference, bytes: 13),
+                try event(id: UUID(), reference: reference, bytes: 124),
+                try event(id: UUID(), reference: UUID(), bytes: 1),
+            ] {
+                do {
+                    _ = try await deliveries.record(invalid)
+                    XCTFail("invalid observation must not be inserted")
+                } catch is FluentDownloadDeliveryStore.Rejection {}
+            }
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let rows = try await sql.raw("SELECT bytes FROM download_delivery_events").all()
+            XCTAssertEqual(try rows.map { try $0.decode(column: "bytes", as: Int64.self) }, [12])
+        }
+    }
+
     func testDownloadTransferReferenceSnapshotsArtifactOwnerAndCapsItsBytes() async throws {
         try await withDB { app, package in
             let artifact = try await self.artifact(app, package: package)

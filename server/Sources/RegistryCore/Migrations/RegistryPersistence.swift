@@ -74,6 +74,7 @@ public enum RegistryPersistence {
             CreateOperatorPaymentCancellation(),
             AddScheduledJobLease(),
             CreateDownloadTransferReferences(),
+            CreateDownloadDeliveryEvents(),
         ]
     }
 }
