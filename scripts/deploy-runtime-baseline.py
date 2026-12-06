@@ -200,13 +200,13 @@ def main():
                     need(len(mounts) == 1 and mounts[0]['type'] == 'volume' and mounts[0]['source'] == role
                          and 'subpath' not in mounts[0].get('volume', {})
                          and config['volumes'][role]['name'] == record['volumes'][role])
-            spool_targets = {service: config['services'][service].get('volumes', []) for service in SPOOL_MODES}
+            spool_targets = {service: config['services'].get(service, {}).get('volumes', []) for service in SPOOL_MODES}
             if SPOOL_ROLE in roles or any(m['target'] == SPOOL_TARGET for mounts in spool_targets.values() for m in mounts):
                 for service, mounts in spool_targets.items():
                     direct = [m for m in mounts if m['target'] == SPOOL_TARGET]
                     need(len(direct) == 1 and direct[0]['type'] == 'volume' and direct[0]['source'] == SPOOL_ROLE
                          and 'subpath' not in direct[0].get('volume', {})
-                         and direct[0].get('read_only', False) is not SPOOL_MODES[service])
+                         and direct[0].get('read_only', False) is (not SPOOL_MODES[service]))
                     for mount in mounts:
                         target = mount['target']
                         if target != SPOOL_TARGET:

@@ -90,6 +90,9 @@ if args[:2] == ['container', 'inspect']:
                    'minio':[('/data','miniodata')], 'caddy':[('/data','caddydata'),('/config','caddyconfig')]}
     mounts = [{'Type':'volume','Name':'swiftregistry-prod_'+role,'Destination':destination}
               for destination,role in mount_roles.get(service,[])]
+    if state.get('baseline_spool') and service in ('caddy', 'worker'):
+        mounts.append({'Type':'volume','Name':'swiftregistry-prod_transfer_spool',
+                       'Destination':'/var/lib/swiftregistry/transfers','RW':service == 'caddy'})
     secret_indexes = {'postgres':[0], 'minio':[1,2], 'minio-init':[1,2,3,4], 'api':[3,4,5,6],
                       'migrate':[3,4,5,6], 'worker':[6]}
     checkpoint = root / 'env/secrets/.deployment'
@@ -137,6 +140,11 @@ if "config" in args:
           'services':{service:{'volumes':[{'type':'volume','source':role,'target':destination} for destination,role in pairs]}
                       for service,pairs in targets.items()}}
         config['services']['minio']['image'] = minio_image
+        if state.get('target_spool'):
+            config['volumes']['transfer_spool'] = {'name':'swiftregistry-prod_transfer_spool'}
+            writer = {'type':'volume','source':'transfer_spool','target':'/var/lib/swiftregistry/transfers'}
+            config['services']['caddy']['volumes'].append(writer)
+            config['services']['worker'] = {'volumes':[{**writer, 'read_only': not state.get('target_spool_writable_worker')}]}
         if state.get('target_subpath'): config['services']['postgres']['volumes'][0]['volume']={'subpath':'alternate'}
         if state.get('target_shadow'): config['services']['postgres']['volumes'].append({'type':'tmpfs','target':state['target_shadow']})
         result(json.dumps(config))
@@ -425,6 +433,23 @@ class DeployTransactionTests(unittest.TestCase):
             self.assertEqual(override['services']['secrets-init']['image'], override['services']['postgres']['image'])
             self.assertEqual(set(override['volumes']), {'pgdata','redisdata','miniodata','caddydata','caddyconfig'})
             self.assertFalse(list(fixture[5].glob('.rollback-baseline-*')))
+
+    def test_rollback_reuses_the_capture_and_read_only_transfer_spool(self):
+        with self.fixture(up_exit=1, baseline_spool=True, target_spool=True) as fixture:
+            result = self.run_deploy(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(state['rollback_override']['volumes']['transfer_spool'],
+                             {'name': 'swiftregistry-prod_transfer_spool', 'external': True})
+            self.assertEqual(len(state['up_commits']), 2)
+
+    def test_review_rejects_the_existing_spool_being_missing_or_writable_by_worker(self):
+        for overrides in ({}, {'target_spool': True, 'target_spool_writable_worker': True}):
+            with self.subTest(overrides=overrides), self.fixture(baseline_spool=True, **overrides) as fixture:
+                result = self.run_deploy(fixture)
+                self.assertNotEqual(result.returncode, 0)
+                state = json.loads(fixture[6].read_text())
+                self.assertFalse(any(tool == 'docker' and 'up' in args for tool, args in state['calls']))
 
     def test_up_keeps_old_secret_revisions_while_baseline_is_unreconciled(self):
         with self.fixture() as fixture:

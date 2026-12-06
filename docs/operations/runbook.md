@@ -92,6 +92,17 @@ checkpoint·잠금 상태를 확인하며, 명령 실패만 보고 별도 `up`�
 - 실제 복구·이전 객체 버전 선택·전환 전 대상 검사·복원 토큰 다운로드: [재해 복구 정본](./disaster-recovery.md)
 - 백업 구성·예약·시크릿 보관 요건: [백업 문서](./backup.md)
 
+## 실제 전송량 수집 준비
+
+[#585](https://github.com/object-so/swiftregistry-io/issues/585)의 실제 전송량 수집은 기본값으로 꺼져 있습니다. 수집을 켜도 청구 전환 시각이 없으면 기존 산정이 유지됩니다.
+
+- Compose에서는 승인된 배포 환경에서 `REGISTRY_TRANSFER_CAPTURE=true`를 설정합니다. Caddy가 `transfer_spool`에 쓰고 워커는 같은 볼륨을 읽기 전용으로 마운트합니다. Caddy의 인증서 볼륨과 분리합니다.
+- Helm에서는 같은 네임스페이스에서 두 Pod가 함께 마운트할 수 있는 기존 `ReadWriteMany` PVC를 `transferSpool.existingClaim`에 지정합니다. 게이트웨이는 교체 중 두 인스턴스가 같은 파일을 쓰지 않도록 `Recreate`를 사용합니다. 워커 마운트에는 `readOnly`를 적용합니다.
+- 파일의 현재 이름은 `deliveries.log`입니다. 로그 회전은 Caddy가 처리하고, 워커는 PostgreSQL의 `download_delivery_spool_checkpoint`를 갱신합니다. 백업·복구에서 로그와 체크포인트를 함께 보존합니다.
+- 배포 확인에는 공개·비공개 GET, 부분 전송, HEAD 제외, 파일의 워커 읽기 전용 여부, 회전 뒤 체크포인트 전진, 잘못된 파일 또는 유실 감지가 포함됩니다. 파일 유실 경보가 나면 보존된 파일과 체크포인트를 대조합니다. 이벤트가 누락된 상태에서 청구 전환 시각을 등록하지 않습니다.
+
+청구 전환은 수집 상태, 고정 Linux 이미지 결과와 운영 승인을 확인한 뒤 별도로 수행합니다.
+
 ## 인증서
 
 TLS 인증서는 Caddy가 자동으로 발급하고 갱신합니다. 사람이 갱신할 일은 없고, 확인만 합니다.
