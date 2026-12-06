@@ -78,6 +78,9 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
         const result = await operatorRequest<Payment>(locale, "/api/operator/auth/payment", "POST", { attemptID }, context);
         context.signal.throwIfAborted();
         if (result.attemptID.toLowerCase() !== attemptID.toLowerCase()) throw new Error("Payment identity mismatch");
+        if (result.pendingOperationID !== undefined && !operationIDPattern.test(result.pendingOperationID)) {
+          throw new Error("Invalid pending cancellation operation ID");
+        }
         setPayment(result);
       });
     }}>
@@ -126,6 +129,10 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
       <Button type="submit" className="justify-self-start" disabled={lock}>{copy.cancel}</Button>
     </form>}
     {receipt && <p role="status">{copy[receipt.paymentCancellationStatus]}</p>}
+    {(receipt?.operationID ?? pendingID) && <dl className="grid gap-1 text-sm">
+      <dt>{copy.operationID}</dt>
+      <dd className="break-all font-mono">{receipt?.operationID ?? pendingID}</dd>
+    </dl>}
     {pendingID && <Button variant="secondary" disabled={lock} onClick={() => {
       void run(async context => {
         const result = await operatorRequest<Receipt>(locale, "/api/operator/auth/payment/reconcile", "POST", { operationID: pendingID }, context);

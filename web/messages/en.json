@@ -14,6 +14,7 @@
       "rejected": "The payment or your access changed before cancellation was sent. Look up the payment again.",
       "provider_confirmed": "The provider confirmed the cancellation. Look up the payment again to check settlement.",
       "reconcile": "Reconcile cancellation",
+      "operationID": "Cancellation operation ID",
       "working": "Working…",
       "failed": "The request could not be completed.",
       "unknown": "The result is unknown. Look up the payment before attempting another cancellation."
