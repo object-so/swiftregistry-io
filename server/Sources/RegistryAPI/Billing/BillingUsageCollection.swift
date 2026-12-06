@@ -64,6 +64,7 @@ private actor UsageCollectionSelection {
 struct BillingUsageCollectionJob: ScheduledJob {
     let name = "billing-usage-collection"
     let interval: TimeInterval = 60
+    let requiresCompleteDownloadLedger = true
     let database: any Database
     let client: any TossClient
     let logger: Logger

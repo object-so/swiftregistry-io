@@ -7,7 +7,7 @@ import Vapor
 struct AdminCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "admin", abstract: "서버 로컬 관리자 도구(운영 DB 접근 권한 필요).",
-        subcommands: [AdminResetPassword.self, AdminCreateOwner.self, AdminOperator.self])
+        subcommands: [AdminResetPassword.self, AdminCreateOwner.self, AdminOperator.self, AdminCollectDownloadDeliveries.self, AdminDownloadBillingCutover.self])
 }
 
 struct AdminOperator: AsyncParsableCommand {

@@ -27,6 +27,289 @@ final class BillingDBTests: XCTestCase {
         return artifact
     }
 
+    func testDownloadSpoolResumesAfterRotationAndRejectsMissingUnconsumedFile() async throws {
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let reference = UUID()
+            let now = Date()
+            let bindings = FluentDownloadTransferReferenceStore(database: app.db)
+            try await bindings.bind(.init(id: reference, source: .signed, maximumBytes: 123, issuedAt: now), storageKey: artifact.storageKey)
+            func log() throws -> Data {
+                try JSONSerialization.data(withJSONObject: [
+                    "transfer_event": UUID().uuidString, "transfer_reference": reference.uuidString,
+                    "transfer_source": "signed", "status": 206, "size": 12,
+                    "request": ["method": "GET"], "ts": now.addingTimeInterval(1).timeIntervalSince1970,
+                ])
+            }
+
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let current = dir.appendingPathComponent("deliveries.log")
+            let rotated = dir.appendingPathComponent("deliveries-2026-12-06T00-00-00.000-size.log")
+            let spool = DownloadDeliverySpool(directory: dir)
+            let second = try log()
+
+            try (log() + Data([10]) + second.prefix(8)).write(to: current)
+            let first = try await spool.collect(on: app.db)
+            XCTAssertEqual(first, .advanced)
+            let partial = try await spool.collect(on: app.db)
+            XCTAssertEqual(partial, .waitingForCompleteLine)
+            let writer = try FileHandle(forWritingTo: current)
+            try writer.seekToEnd()
+            try writer.write(contentsOf: second.dropFirst(8) + Data([10]))
+            try writer.close()
+            try FileManager.default.moveItem(at: current, to: rotated)
+            try (log() + Data([10])).write(to: current)
+
+            let remainder = try await spool.collect(on: app.db)
+            XCTAssertEqual(remainder, .advanced)
+            let resumed = try await spool.collect(on: app.db)
+            XCTAssertEqual(resumed, .advanced)
+            let replay = try await spool.collect(on: app.db)
+            XCTAssertEqual(replay, .caughtUp)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let count = try await sql.raw("SELECT COUNT(*)::int AS count FROM download_delivery_events").first()
+            XCTAssertEqual(try count?.decode(column: "count", as: Int.self), 3)
+
+            let replacement = dir.appendingPathComponent("replacement")
+            try Data().write(to: replacement)
+            try FileManager.default.removeItem(at: current)
+            do {
+                _ = try await spool.collect(on: app.db)
+                XCTFail("missing active spool file must be reported")
+            } catch DownloadDeliverySpool.SpoolError.missingActiveFile {}
+            try FileManager.default.moveItem(at: replacement, to: current)
+            do {
+                _ = try await spool.collect(on: app.db)
+                XCTFail("missing checkpoint segment must be reported even after replacement")
+            } catch DownloadDeliverySpool.SpoolError.missingCheckpoint {}
+        }
+    }
+
+    func testMeasuredBillingCutoverRequiresFreshSpoolAndBothDeliveryPaths() async throws {
+        struct RollBackFixture: Error {}
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let at = FluentTransferLedger.bucketStart(Date()).addingTimeInterval(1200)
+            let since = Date().addingTimeInterval(-60)
+            let publicID = UUID()
+            let signedID = UUID()
+            let signedEventID = UUID()
+
+            do {
+                try await app.db.transaction { tx in
+                    let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                    let cutover = DownloadBillingCutover(database: tx)
+                    let empty = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertFalse(empty.ready)
+                    try await sql.raw("""
+                        INSERT INTO download_delivery_spool_checkpoint (device, inode, byte_offset, drained_at)
+                        VALUES ('fixture','fixture',0,clock_timestamp() - interval '121 seconds')
+                        """).run()
+                    let stale = try await cutover.readiness(verifiedSince: since.addingTimeInterval(-120))
+                    XCTAssertFalse(stale.caughtUp)
+                    try await sql.raw("UPDATE download_delivery_spool_checkpoint SET drained_at = clock_timestamp()").run()
+                    let bindings = FluentDownloadTransferReferenceStore(database: tx)
+                    let issuedAt = since.addingTimeInterval(1)
+                    try await bindings.bind(.init(id: publicID, source: .registry, maximumBytes: 2, issuedAt: issuedAt),
+                                            storageKey: artifact.storageKey)
+                    try await bindings.bind(.init(id: signedID, source: .signed, maximumBytes: 123, issuedAt: issuedAt),
+                                            storageKey: artifact.storageKey)
+                    try await sql.raw("""
+                        INSERT INTO download_delivery_events(id, reference_id, status, bytes, observed_at)
+                        VALUES (\(bind: publicID), \(bind: publicID), 206, 2, clock_timestamp())
+                        """).run()
+                    let publicOnly = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertTrue(publicOnly.publicDelivery)
+                    XCTAssertFalse(publicOnly.signedDelivery)
+                    do {
+                        try await cutover.schedule(at: at, verifiedSince: since)
+                        XCTFail("missing signed smoke evidence must prevent the cutover")
+                    } catch DownloadBillingCutover.Rejection.incompleteEvidence {}
+                    try await sql.raw("""
+                        INSERT INTO download_delivery_events(id, reference_id, status, bytes, observed_at)
+                        VALUES (\(bind: signedEventID), \(bind: signedID), 200, 123, clock_timestamp())
+                        """).run()
+                    let ready = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertTrue(ready.ready)
+                    try await cutover.schedule(at: at, verifiedSince: since)
+                    let scheduled = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertEqual(scheduled.scheduledAt, at)
+                    throw RollBackFixture()
+                }
+                XCTFail("fixture transaction must not commit")
+            } catch is RollBackFixture {}
+        }
+    }
+
+    func testUsageBillingRequiresDrainedSpoolOnlyAfterMeasuredCutover() async throws {
+        struct RollBackFixture: Error {}
+        try await withDB { app, _ in
+            let before = Date()
+            let cutover = FluentTransferLedger.bucketStart(before).addingTimeInterval(1200)
+            let legacy = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: false, on: app.db, at: before)
+            XCTAssertTrue(legacy)
+            do {
+                try await app.db.transaction { tx in
+                    let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                    try await sql.raw("INSERT INTO download_transfer_billing_cutover (effective_at) VALUES (\(bind: cutover))").run()
+                    let beforeCutover = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: false, on: tx, at: before)
+                    let atCutover = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: false, on: tx, at: cutover)
+                    let caughtUp = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: true, on: tx, at: cutover)
+                    XCTAssertTrue(beforeCutover)
+                    XCTAssertFalse(atCutover)
+                    XCTAssertTrue(caughtUp)
+                    XCTAssertTrue(BillingUsageInvoiceJob().requiresCompleteDownloadLedger)
+                    XCTAssertFalse(UsageRollupJob().requiresCompleteDownloadLedger)
+                    throw RollBackFixture()
+                }
+                XCTFail("fixture transaction must not commit")
+            } catch is RollBackFixture {}
+        }
+    }
+
+    func testMeasuredUsageCutoverPreservesLegacyAndChargesOnlyObservedBytes() async throws {
+        struct RollBackFixture: Error {}
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let scope = try await package.$scope.get(on: app.db)
+            let authorization = UUID()
+            let cutover = FluentTransferLedger.bucketStart(Date()).addingTimeInterval(600)
+            let before = cutover.addingTimeInterval(-1)
+            let after = cutover.addingTimeInterval(1)
+            let observed = cutover.addingTimeInterval(10)
+            let beforeID = UUID()
+            let afterID = UUID()
+            let laterID = UUID()
+            func event(id: UUID, reference: UUID, size: Int) throws -> DownloadDeliveryEvent {
+                let line = try JSONSerialization.data(withJSONObject: [
+                    "transfer_event": id.uuidString, "transfer_reference": reference.uuidString, "transfer_source": "registry",
+                    "status": 206, "size": size, "ts": observed.timeIntervalSince1970, "request": ["method": "GET"],
+                ])
+                return try XCTUnwrap(DownloadDeliveryEvent.decodeAccessLog(line))
+            }
+
+            let beforeEvent = try event(id: beforeID, reference: beforeID, size: 17)
+            let measured = try event(id: afterID, reference: afterID, size: 12)
+            let laterEvent = try event(id: laterID, reference: laterID, size: 9)
+
+            do {
+                try await app.db.transaction { tx in
+                    let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                    try await sql.raw("""
+                        UPDATE organization_subscriptions SET environment = 'live', current_period_start = \(bind: before.addingTimeInterval(-120)),
+                          overage_enabled_at = \(bind: before.addingTimeInterval(-120)),
+                          billing_key = 'fixture-key', usage_authorization_id = \(bind: authorization),
+                          usage_authorized_at = \(bind: before.addingTimeInterval(-120))
+                        WHERE organization_id = \(bind: scope.$organization.id)
+                        """).run()
+                    try await sql.raw("INSERT INTO download_transfer_billing_cutover (effective_at) VALUES (\(bind: cutover))").run()
+                    let legacy = FluentTransferLedger(database: tx)
+                    let binding = FluentDownloadTransferReferenceStore(database: tx)
+                    let delivery = FluentDownloadDeliveryStore(database: tx)
+                    try await binding.bind(.init(id: beforeID, source: .registry, maximumBytes: 123, issuedAt: before), storageKey: artifact.storageKey)
+                    try await legacy.record(storageKey: artifact.storageKey, requester: "anonymous", at: before)
+                    try await binding.bind(.init(id: afterID, source: .registry, maximumBytes: 80, issuedAt: after), storageKey: artifact.storageKey)
+                    try await legacy.record(storageKey: artifact.storageKey, requester: "anonymous", at: after)
+                    try await sql.raw("""
+                        UPDATE organization_subscriptions SET status = 'canceled', billing_key = NULL,
+                          usage_authorization_id = NULL, usage_authorized_at = NULL
+                        WHERE organization_id = \(bind: scope.$organization.id)
+                        """).run()
+                    try await binding.bind(.init(id: laterID, source: .registry, maximumBytes: 30, issuedAt: after), storageKey: artifact.storageKey)
+
+                    _ = try await delivery.record(beforeEvent)
+                    _ = try await delivery.record(measured)
+                    _ = try await delivery.record(measured)
+                    _ = try await delivery.record(laterEvent)
+                    let rows = try await sql.raw("""
+                        SELECT source_key, bytes, organization_id, environment, usage_authorization_id
+                        FROM billing_usage_entries ORDER BY bytes DESC
+                        """).all()
+                    XCTAssertEqual(try rows.map { try $0.decode(column: "bytes", as: Int64.self) }, [123, 12, 9])
+                    XCTAssertEqual(try rows.map { try $0.decode(column: "organization_id", as: UUID.self) },
+                                   [scope.$organization.id, scope.$organization.id, scope.$organization.id])
+                    XCTAssertEqual(try rows.map { try $0.decode(column: "environment", as: String.self) }, ["live", "live", "live"])
+                    let billed = try XCTUnwrap(rows.dropFirst().first)
+                    XCTAssertEqual(try billed.decode(column: "source_key", as: String.self), "delivery:" + afterID.uuidString.lowercased())
+                    XCTAssertEqual(try billed.decode(column: "usage_authorization_id", as: UUID.self), authorization)
+                    let manual = try XCTUnwrap(rows.last)
+                    XCTAssertNil(try manual.decode(column: "usage_authorization_id", as: UUID?.self))
+
+                    try await UsageRollupJob(now: { observed }).run(tx)
+                    let rollups = try await UsageRollup.query(on: tx).filter(\.$organization.$id == scope.$organization.id).all()
+                    XCTAssertEqual(rollups.count, 2)
+                    XCTAssertEqual(rollups.reduce(0) { $0 + $1.transferBytes }, 144)
+                    XCTAssertTrue(rollups.allSatisfy { $0.storageBytes == 123 })
+                    throw RollBackFixture()
+                }
+                XCTFail("fixture transaction must not commit")
+            } catch is RollBackFixture {}
+        }
+    }
+
+    func testDownloadDeliveryImportDeduplicatesButRejectsConflictsAndUnknownReferences() async throws {
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let now = Date(timeIntervalSince1970: 1_798_761_600)
+            let reference = UUID()
+            let eventID = UUID()
+            let bindings = FluentDownloadTransferReferenceStore(database: app.db)
+            let deliveries = FluentDownloadDeliveryStore(database: app.db)
+            try await bindings.bind(.init(id: reference, source: .signed, maximumBytes: 123, issuedAt: now), storageKey: artifact.storageKey)
+
+            func event(id: UUID, reference: UUID, bytes: Int64) throws -> DownloadDeliveryEvent {
+                let line = try JSONSerialization.data(withJSONObject: [
+                    "transfer_event": id.uuidString, "transfer_reference": reference.uuidString, "transfer_source": "signed",
+                    "status": 206, "size": bytes, "ts": now.addingTimeInterval(1).timeIntervalSince1970,
+                    "request": ["method": "GET"],
+                ])
+                return try XCTUnwrap(DownloadDeliveryEvent.decodeAccessLog(line))
+            }
+
+            let input = try event(id: eventID, reference: reference, bytes: 12)
+            guard case .recorded = try await deliveries.record(input) else { return XCTFail("first observation must be recorded") }
+            guard case .duplicate = try await deliveries.record(input) else { return XCTFail("identical replay must not add bytes") }
+            for invalid in [
+                try event(id: eventID, reference: reference, bytes: 13),
+                try event(id: UUID(), reference: reference, bytes: 124),
+                try event(id: UUID(), reference: UUID(), bytes: 1),
+            ] {
+                do {
+                    _ = try await deliveries.record(invalid)
+                    XCTFail("invalid observation must not be inserted")
+                } catch is FluentDownloadDeliveryStore.Rejection {}
+            }
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let rows = try await sql.raw("SELECT bytes FROM download_delivery_events").all()
+            XCTAssertEqual(try rows.map { try $0.decode(column: "bytes", as: Int64.self) }, [12])
+        }
+    }
+
+    func testDownloadTransferReferenceSnapshotsArtifactOwnerAndCapsItsBytes() async throws {
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let owner = try await package.$scope.get(on: app.db).$organization.id
+            let store = FluentDownloadTransferReferenceStore(database: app.db)
+            let id = UUID()
+            let now = Date()
+            try await store.bind(.init(id: id, source: .registry, maximumBytes: 2, issuedAt: now), storageKey: artifact.storageKey)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let query = try await sql.raw("SELECT organization_id, artifact_id, source, maximum_bytes FROM download_transfer_references WHERE id = \(bind: id)").first()
+            let row = try XCTUnwrap(query)
+            XCTAssertEqual(try row.decode(column: "organization_id", as: UUID.self), owner)
+            XCTAssertEqual(try row.decode(column: "artifact_id", as: UUID.self), try artifact.requireID())
+            XCTAssertEqual(try row.decode(column: "source", as: String.self), "registry")
+            XCTAssertEqual(try row.decode(column: "maximum_bytes", as: Int64.self), 2)
+
+            do {
+                try await store.bind(.init(id: UUID(), source: .signed, maximumBytes: 2, issuedAt: now), storageKey: artifact.storageKey)
+                XCTFail("Signed reference must bind the archive's full size")
+            } catch is FluentDownloadTransferReferenceStore.UnboundArtifact {}
+        }
+    }
+
     func testTransferBucketsAreIdempotentAndResolvePackageOwner() async throws {
         try await withDB { app, package in
             package.visibility = .public

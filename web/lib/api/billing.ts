@@ -12,6 +12,14 @@ export interface BillingSnapshot {
   transferLimitBytes: number | null;
   /** Current UTC month estimate from billable Pro usage, retained after entitlement expiry. */
   overageWon: number;
+  actualTransferBillingSince?: string;
+}
+
+export function actualTransferBillingDate(value: string | undefined, locale: string): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return undefined;
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(time) + " UTC";
 }
 
 export function usagePercent(bytes: number, limit: number | null): number | null {

@@ -108,6 +108,7 @@ services:
       # 들어가지 않게 할 것.
       - caddydata:/data
       - caddyconfig:/config
+      - transfer_spool:/var/lib/swiftregistry/transfers
     environment:
       # 값에 콜론이 들어가면 YAML이 매핑으로 읽으므로 `${VAR:?...}` 형태는 전부 인용한다.
       ACME_EMAIL: "${ACME_EMAIL:?ACME_EMAIL 필요 — 인증서 만료 알림 수신 주소}"
@@ -142,6 +143,8 @@ services:
       # 넉넉해야 프록시가 먼저 자르지 않는다.
       MAX_REQUEST_BODY: ${MAX_REQUEST_BODY:-256MB}
       HSTS_MAX_AGE: ${HSTS_MAX_AGE:-604800}
+      REGISTRY_TRANSFER_CAPTURE: "${REGISTRY_TRANSFER_CAPTURE:-false}"
+      REGISTRY_TRANSFER_LOG_FILE: /var/lib/swiftregistry/transfers/deliveries.log
     # API readiness verifies this HTTPS artifact edge; do not wait for API/web health here.
     depends_on:
       caddy-volume-init:
@@ -175,12 +178,22 @@ services:
     volumes:
       - caddydata:/data
       - caddyconfig:/config
+      - transfer_spool:/var/lib/swiftregistry/transfers
     entrypoint:
       - /bin/sh
       - -euc
       - |
         has_file="$$(find /data /config ! -type d -print -quit)"
         [ -n "$$has_file" ] || find /data /config -exec chown 10001:10001 {} +
+        spool="/var/lib/swiftregistry/transfers"
+        case "$$(stat -c '%u:%g:%a' "$$spool")" in
+          10001:10001:750) ;;
+          0:0:*)
+            [ -z "$$(find "$$spool" -mindepth 1 -print -quit)" ] || exit 1
+            chmod 0750 "$$spool"
+            chown 10001:10001 "$$spool" ;;
+          *) exit 1 ;;
+        esac
     logging: *default-logging
     restart: "no"
 
@@ -745,6 +758,7 @@ services:
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
+      REGISTRY_TRANSFER_CAPTURE: "${REGISTRY_TRANSFER_CAPTURE:-false}"
       APP_ORIGIN: https://${APP_HOST:?}
       # Operator authentication stays disabled until its distinct HTTPS origin is explicitly configured.
       ADMIN_ORIGIN: ${ADMIN_ORIGIN:-}
@@ -793,6 +807,7 @@ services:
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
+      REGISTRY_TRANSFER_CAPTURE: "${REGISTRY_TRANSFER_CAPTURE:-false}"
       DATABASE_URL_FILE: /run/secrets/database_url
       # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
       # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
@@ -803,7 +818,12 @@ services:
       - toss_webhook_security_key
       - billing_key_encryption_key
       - database_url
+    group_add: ["10001"]
+    volumes:
+      - transfer_spool:/var/lib/swiftregistry/transfers:ro
     depends_on:
+      caddy-volume-init:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
     # 개발용은 스텁이라 restart:"no"였다. 운영에서는 상시 기동해야 한다.
@@ -904,3 +924,4 @@ volumes:
   miniodata:
   caddydata:
   caddyconfig:
+  transfer_spool:

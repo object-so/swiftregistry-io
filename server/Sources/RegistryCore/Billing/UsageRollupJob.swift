@@ -27,8 +27,20 @@ public struct UsageRollupJob: ScheduledJob {
                 try await sql.raw("""
                     INSERT INTO usage_rollups (id, organization_id, period, transfer_bytes, storage_bytes, computed_at)
                     SELECT \(bind: UUID()), \(bind: org), \(bind: period),
-                        (SELECT COALESCE(SUM(bytes), 0)::bigint FROM transfer_records
-                         WHERE organization_id = \(bind: org) AND bucket_start >= \(bind: start) AND bucket_start < \(bind: end)),
+                        (SELECT COALESCE(SUM(delivered.bytes), 0)::bigint FROM (
+                           SELECT t.bytes FROM transfer_records t
+                           WHERE t.organization_id = \(bind: org)
+                             AND t.bucket_start >= \(bind: start) AND t.bucket_start < \(bind: end)
+                             AND NOT EXISTS (
+                               SELECT 1 FROM download_transfer_billing_cutover WHERE effective_at <= t.created_at
+                             )
+                           UNION ALL
+                           SELECT d.bytes FROM download_delivery_events d
+                           JOIN download_transfer_references r ON r.id = d.reference_id
+                           JOIN download_transfer_billing_cutover c ON c.effective_at <= r.issued_at
+                           WHERE r.organization_id = \(bind: org)
+                             AND d.observed_at >= \(bind: start) AND d.observed_at < \(bind: end)
+                        ) delivered),
                         (SELECT COALESCE(SUM(a.byte_size), 0)::bigint FROM artifacts a
                          JOIN releases r ON r.id = a.release_id JOIN packages p ON p.id = r.package_id
                          JOIN scopes s ON s.id = p.scope_id WHERE s.organization_id = \(bind: org)),

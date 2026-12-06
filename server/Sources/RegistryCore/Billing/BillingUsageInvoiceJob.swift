@@ -5,6 +5,7 @@ import SQLKit
 public struct BillingUsageInvoiceJob: ScheduledJob {
     public let name = "billing-usage-invoices"
     public let interval: TimeInterval = 3600
+    public let requiresCompleteDownloadLedger = true
     private let now: @Sendable () -> Date
     public init(now: @escaping @Sendable () -> Date = { Date() }) { self.now = now }
 

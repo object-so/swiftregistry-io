@@ -6124,6 +6124,10 @@ components:
         transferBytes: { type: integer, format: int64 }
         storageLimitBytes: { type: [integer, "null"], format: int64 }
         transferLimitBytes: { type: [integer, "null"], format: int64 }
+        actualTransferBillingSince:
+          type: string
+          format: date-time
+          description: 실제 전송 바이트로 과금을 시작한 UTC 시각. 전환 전이거나 미등록이면 생략한다.
         overageWon:
           type: integer
           minimum: 0

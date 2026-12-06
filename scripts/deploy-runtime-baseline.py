@@ -20,6 +20,9 @@ SECRETS = ('postgres_password', 'minio_root_user', 'minio_root_password', 's3_ac
 SECRET_USERS = {'postgres': SECRETS[:1], 'minio': SECRETS[1:3], 'minio-init': SECRETS[1:5],
                 'api': SECRETS[3:], 'migrate': SECRETS[3:], 'worker': ('database_url',) + SECRETS[7:]}
 PROJECT = 'swiftregistry-prod'
+SPOOL_ROLE = 'transfer_spool'
+SPOOL_TARGET = '/var/lib/swiftregistry/transfers'
+SPOOL_MODES = {'caddy': True, 'worker': False}
 
 
 def need(condition):
@@ -148,6 +151,7 @@ def main():
             record = {'commit': a.commit, 'lock': a.lock, 'engine': a.engine,
                       'checkpoint_sha256': checkpoint_digest,
                       'refs': refs, 'images': {}, 'volumes': {}, 'volume_metadata': {}, 'containers': {}}
+            spool_mounts = {}
             for role, names in SERVICES.items():
                 ids = set()
                 for service in names:
@@ -167,6 +171,12 @@ def main():
                         mounts = [m for m in c['Mounts'] if m['Destination'] == destination]
                         need(len(mounts) == 1 and mounts[0]['Type'] == 'volume')
                         record['volumes'][volume_role] = mounts[0]['Name']
+                    if service in SPOOL_MODES:
+                        mounts = [m for m in c['Mounts'] if m['Destination'] == SPOOL_TARGET]
+                        if mounts:
+                            need(len(mounts) == 1 and mounts[0]['Type'] == 'volume'
+                                 and mounts[0]['RW'] is SPOOL_MODES[service])
+                            spool_mounts[service] = mounts[0]['Name']
                     for secret in SECRET_USERS.get(service, ()):
                         if secret not in refs:
                             continue
@@ -174,10 +184,16 @@ def main():
                         need(len(mounts) == 1 and mounts[0]['Type'] == 'bind' and mounts[0]['RW'] is False
                              and mounts[0]['Source'] == refs[secret])
                 need(len(ids) == 1); record['images'][role] = ids.pop()
+            if spool_mounts:
+                need(spool_mounts.keys() == SPOOL_MODES.keys() and len(set(spool_mounts.values())) == 1)
+                record['volumes'][SPOOL_ROLE] = spool_mounts['caddy']
         for secret, path in record['refs'].items():
             need(re.fullmatch(re.escape(str(directory / secret)) + r'\.[0-9a-f]{16}', path))
             need(bool(private(path, 0o444, contents=False)))
-        need(len(set(record['volumes'].values())) == 5)
+        baseline_roles = {role for targets in VOLUMES.values() for role in targets.values()}
+        roles = set(record['volumes'])
+        need(roles in (baseline_roles, baseline_roles | {SPOOL_ROLE})
+             and len(set(record['volumes'].values())) == len(roles))
         for role, name in record['volumes'].items():
             v = inspect('volume', name)
             need(v['Name'] == name and v['Labels']['com.docker.compose.project'] == PROJECT
@@ -205,6 +221,20 @@ def main():
                     need(len(mounts) == 1 and mounts[0]['type'] == 'volume' and mounts[0]['source'] == role
                          and 'subpath' not in mounts[0].get('volume', {})
                          and config['volumes'][role]['name'] == record['volumes'][role])
+            spool_targets = {service: config['services'].get(service, {}).get('volumes', []) for service in SPOOL_MODES}
+            if SPOOL_ROLE in roles or any(m['target'] == SPOOL_TARGET for mounts in spool_targets.values() for m in mounts):
+                for service, mounts in spool_targets.items():
+                    direct = [m for m in mounts if m['target'] == SPOOL_TARGET]
+                    need(len(direct) == 1 and direct[0]['type'] == 'volume' and direct[0]['source'] == SPOOL_ROLE
+                         and 'subpath' not in direct[0].get('volume', {})
+                         and direct[0].get('read_only', False) is (not SPOOL_MODES[service]))
+                    for mount in mounts:
+                        target = mount['target']
+                        if target != SPOOL_TARGET:
+                            need(not target.startswith(SPOOL_TARGET + '/') and not SPOOL_TARGET.startswith(target + '/'))
+                name = config['volumes'][SPOOL_ROLE]['name']
+                need(name == PROJECT + '_' + SPOOL_ROLE and
+                     (SPOOL_ROLE not in roles or name == record['volumes'][SPOOL_ROLE]))
         lock = inspect('container', 'swiftregistry-prod-deploy-lock')
         need(lock['Id'] == a.lock and lock['State']['Running'] is True)
         need(docker('info', '--format', '{{.ID}}') == a.engine)

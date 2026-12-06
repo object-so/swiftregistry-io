@@ -15,6 +15,7 @@ struct BillingSnapshot: Content {
     let storageLimitBytes: Int64?
     let transferLimitBytes: Int64?
     let overageWon: Int
+    let actualTransferBillingSince: Date?
 }
 
 /// Prevent framework error logging from serializing a DB bind containing a billing key.
@@ -146,9 +147,15 @@ struct BillingController: RouteCollection {
             let usage = try await UsageRollup.query(on: db).filter(\.$organization.$id == org)
                 .filter(\.$period == Self.period(now)).first()
             guard let sql = db as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
-            struct BillableUsage: Decodable { let bytes: Int64 }
+            struct BillableUsage: Decodable {
+                let bytes: Int64
+                let actualTransferBillingSince: Date?
+            }
             guard let billable = try await sql.raw("""
-                SELECT COALESCE(SUM(bytes), 0)::bigint AS bytes FROM billing_usage_entries
+                SELECT COALESCE(SUM(bytes), 0)::bigint AS bytes,
+                       (SELECT effective_at FROM download_transfer_billing_cutover
+                        WHERE effective_at <= \(bind: now)) AS "actualTransferBillingSince"
+                FROM billing_usage_entries
                 WHERE organization_id = \(bind: org) AND environment = \(bind: client.environment)
                   AND bucket_start >= \(bind: month.start) AND bucket_start < \(bind: month.end)
                 """).first(decoding: BillableUsage.self) else { throw Abort(.serviceUnavailable) }
@@ -158,7 +165,8 @@ struct BillingController: RouteCollection {
                 currentPeriodStart: subscription?.currentPeriodStart, currentPeriodEnd: subscription?.currentPeriodEnd,
                 storageBytes: usage?.storageBytes ?? 0, transferBytes: usage?.transferBytes ?? 0,
                 storageLimitBytes: limits.storageBytes, transferLimitBytes: limits.transferBytes,
-                overageWon: PlanTier.overageWon(transferBytes: billable.bytes, limits: PlanTier.pro.limits))
+                overageWon: PlanTier.overageWon(transferBytes: billable.bytes, limits: PlanTier.pro.limits),
+                actualTransferBillingSince: billable.actualTransferBillingSince)
         }
         return try Self.response(snapshot)
     }

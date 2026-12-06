@@ -51,7 +51,7 @@ struct S3ArtifactStore: ArtifactStore {
         } catch { throw ArtifactStoreError.storageUnavailable }
     }
 
-    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
+    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval, transferReference: UUID?) async throws -> URL {
         guard expectedByteCount >= 0 else { throw ArtifactStoreError.storageUnavailable }
         let head: S3.HeadObjectOutput
         do { head = try await s3.headObject(.init(bucket: bucket, key: storageKey)) }
@@ -65,10 +65,10 @@ struct S3ArtifactStore: ArtifactStore {
             throw ArtifactStoreError.storageUnavailable
         }
         guard head.contentLength == expectedByteCount else { throw ArtifactStoreError.objectContentMismatch }
-        return try await generateSignedDownloadURL(storageKey: storageKey, expiresIn: expiresIn)
+        return try await generateSignedDownloadURL(storageKey: storageKey, expiresIn: expiresIn, transferReference: transferReference)
     }
 
-    func generateSignedDownloadURL(storageKey: String, expiresIn: TimeInterval) async throws -> URL {
+    func generateSignedDownloadURL(storageKey: String, expiresIn: TimeInterval, transferReference: UUID? = nil) async throws -> URL {
         guard expiresIn.isFinite, expiresIn >= 1, expiresIn <= 60,
               !bucket.isEmpty, !bucket.contains("/"),
               !storageKey.isEmpty, storageKey.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
@@ -81,7 +81,11 @@ struct S3ArtifactStore: ArtifactStore {
         } else {
             components.path = "/" + bucket + "/" + storageKey
         }
-        components.queryItems = [URLQueryItem(name: "response-cache-control", value: "private, no-store")]
+        var query = [URLQueryItem(name: "response-cache-control", value: "private, no-store")]
+        if let transferReference {
+            query.append(URLQueryItem(name: "sr-transfer-id", value: transferReference.uuidString.lowercased()))
+        }
+        components.queryItems = query
         guard let url = components.url else { throw ArtifactStoreError.storageUnavailable }
         return try await s3.signURL(url: url, httpMethod: .GET, expires: .seconds(Int64(expiresIn)))
     }

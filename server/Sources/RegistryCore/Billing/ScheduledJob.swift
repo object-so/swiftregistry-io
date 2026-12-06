@@ -5,12 +5,14 @@ import SQLKit
 public protocol ScheduledJob: Sendable {
     var name: String { get }
     var interval: TimeInterval { get }
+    var requiresCompleteDownloadLedger: Bool { get }
     func run(_ db: any Database) async throws
     /// Runs only after the selection/work transaction has committed.
     func afterRun() async throws
 }
 
 public extension ScheduledJob {
+    var requiresCompleteDownloadLedger: Bool { false }
     func afterRun() async throws {}
 }
 

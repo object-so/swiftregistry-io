@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { getMyOrgs } from "@/lib/api/orgs";
 import { authenticatedGet, getSessionUser } from "@/lib/auth/session";
-import { getBillingInvoices, getBillingPayments, usagePercent, type BillingInvoicePage, type BillingPayment, type BillingSnapshot } from "@/lib/api/billing";
+import { actualTransferBillingDate, getBillingInvoices, getBillingPayments, usagePercent, type BillingInvoicePage, type BillingPayment, type BillingSnapshot } from "@/lib/api/billing";
 import { ApiError } from "@/lib/api/client";
 import { BillingActions } from "@/components/BillingActions";
 import { Card } from "@/components/Card";
@@ -59,6 +59,7 @@ export default async function BillingPage({ params, searchParams }: { params: Pr
       }
     }
   }
+  const measuredTransferDate = actualTransferBillingDate(billing?.actualTransferBillingSince, locale);
   const utc = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ");
   const gb = (bytes: number) => (bytes / 1e9).toLocaleString(locale, { maximumFractionDigits: 9 });
   return <>
@@ -85,7 +86,7 @@ export default async function BillingPage({ params, searchParams }: { params: Pr
         })}
       </div>
       <p className="mt-5">{t.overage}: ₩{billing.overageWon.toLocaleString(locale)}</p>
-      <p className="mt-2 text-sm text-ink-2">{t.linkBasis}</p>
+      <p className="mt-2 text-sm text-ink-2">{measuredTransferDate ? t.measuredLinkBasis.replace("{date}", measuredTransferDate) : t.linkBasis}</p>
       <h2 id="payment-history" className="mt-8 font-semibold">{t.history}</h2>
       {paymentsError ? <p role="alert" className="mt-3">{t.historyError}</p> : payments.length === 0 ?
         <p role="status" className="mt-3">{t.historyEmpty}</p> :

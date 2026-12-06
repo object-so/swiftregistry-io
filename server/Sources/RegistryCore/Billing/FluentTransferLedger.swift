@@ -56,6 +56,7 @@ public struct FluentTransferLedger: TransferLedger, @unchecked Sendable {
             FROM recorded r JOIN organization_subscriptions s ON s.organization_id = r.organization_id
             WHERE s.tier = 'pro' AND s.overage_enabled_at <= \(bind: at) AND s.current_period_start <= \(bind: at)
               AND \(bind: at) < s.current_period_end + CASE WHEN s.status = 'past_due' THEN INTERVAL '3 days' ELSE INTERVAL '0 days' END
+              AND NOT EXISTS (SELECT 1 FROM download_transfer_billing_cutover WHERE effective_at <= \(bind: at))
             ON CONFLICT (source_key) DO NOTHING
             """).run()
     }

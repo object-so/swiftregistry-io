@@ -18,8 +18,30 @@ struct RegistryWorkerMain: AsyncParsableCommand {
         do {
             try configureArtifactGC(app, databaseURL: secretEnv("DATABASE_URL"))
             let jobs: [any ScheduledJob] = [UsageRollupJob()] + (try observationJobs(app)) + (try billingJobs(app)) + (try asyncPublishJobs(app))
+            let defaultTransferSpool = Environment.get("REGISTRY_TRANSFER_CAPTURE") == "true"
+                ? "/var/lib/swiftregistry/transfers" : nil
+            let transferDirectory = Environment.get("REGISTRY_TRANSFER_LOG_DIRECTORY") ?? defaultTransferSpool
+            if let transferDirectory, !transferDirectory.hasPrefix("/") {
+                throw ValidationError("Registry transfer spool directory must be absolute.")
+            }
+            let deliverySpool = transferDirectory.map { DownloadDeliverySpool(directory: URL(fileURLWithPath: $0, isDirectory: true)) }
             while !Task.isCancelled {
-                for job in jobs {
+                var drained = false
+                if let deliverySpool {
+                    do { drained = try await deliverySpool.drainAvailable(on: app.db) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { app.logger.error("Download delivery collection failed; checkpoint retained.") }
+                }
+                var usageBillingAllowed = false
+                do {
+                    usageBillingAllowed = try await DownloadDeliverySpool.automaticUsageBillingAllowed(
+                        afterDrainingSpool: drained, on: app.db)
+                } catch is CancellationError { throw CancellationError() }
+                catch { app.logger.error("Download billing cutover could not be confirmed.") }
+                if !usageBillingAllowed, jobs.contains(where: { $0.requiresCompleteDownloadLedger }) {
+                    app.logger.warning("Automatic usage billing paused until the download delivery spool is caught up.")
+                }
+                for job in jobs where usageBillingAllowed || !job.requiresCompleteDownloadLedger {
                     do { try await JobScheduler.run(job, on: app.db) }
                     catch is CancellationError { throw CancellationError() }
                     catch { app.logger.error("예약 작업 실패; 다음 주기에 재시도합니다.", metadata: ["job": "\(job.name)"]) }
