@@ -51,6 +51,21 @@ def override(record):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == 'env-digest':
+        path = Path(sys.argv[2])
+        need(path.is_absolute() and path.resolve() == path)
+        if sys.argv[3] == 'staged':
+            for parent in (path.parent, path.parent.parent):
+                status = parent.lstat()
+                need(stat.S_ISDIR(status.st_mode) and stat.S_IMODE(status.st_mode) == 0o700
+                     and status.st_uid in (0, os.getuid()))
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        need(mode in (0o400, 0o600))
+        contents = private(path, mode)
+        need(contents)
+        print(hashlib.sha256(contents).hexdigest())
+        return
+
     p = argparse.ArgumentParser()
     p.add_argument('operation', choices=('capture', 'verify', 'target', 'cleanup'))
     for name in ('directory', 'lock', 'engine', 'commit'):
@@ -117,15 +132,21 @@ def main():
             need(not os.path.lexists(directory / ('.rollback-baseline-' + a.lock + '.intent.json')))
             patch.unlink(); base.unlink()
             return
+        checkpoint_path = directory / '.deployment'
+        checkpoint_mode = stat.S_IMODE(checkpoint_path.lstat().st_mode)
+        need(checkpoint_mode in (0o400, 0o600))
+        checkpoint = private(checkpoint_path, checkpoint_mode)
+        checkpoint_digest = hashlib.sha256(checkpoint).hexdigest()
+        if a.operation != 'capture':
+            need(checkpoint_digest == record['checkpoint_sha256'])
         if a.operation == 'capture':
-            checkpoint_path = directory / '.deployment'
-            checkpoint = private(checkpoint_path, stat.S_IMODE(checkpoint_path.lstat().st_mode))
-            need(stat.S_IMODE(checkpoint_path.lstat().st_mode) in (0o400, 0o600))
             lines = checkpoint.decode().splitlines()
+            if lines and re.fullmatch(r'env-v1 [A-Za-z0-9_-]{1,128} [0-9a-f]{64}', lines[-1]):
+                lines.pop()
             need(len(lines) in (8, 11) and lines[0] == a.commit)
             refs = dict(zip(SECRETS, lines[1:]))
             record = {'commit': a.commit, 'lock': a.lock, 'engine': a.engine,
-                      'checkpoint_sha256': hashlib.sha256(checkpoint).hexdigest(),
+                      'checkpoint_sha256': checkpoint_digest,
                       'refs': refs, 'images': {}, 'volumes': {}, 'volume_metadata': {}, 'containers': {}}
             for role, names in SERVICES.items():
                 ids = set()
