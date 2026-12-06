@@ -284,6 +284,13 @@ class CIPolicyTests(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertEqual(policy_errors(yaml.load(path.read_text(), Loader=yaml.BaseLoader)), [])
 
+    def test_each_push_has_its_own_queue_and_pull_requests_keep_latest_only(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(workflow["concurrency"], {
+            "group": "ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}",
+            "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+        })
+
     def fixture(self):
         return {"on": {"pull_request": {}}, "jobs": {"check": {
             "runs-on": default_runner(POOLS[0]), "timeout-minutes": "10", "if": FORK_GUARD,

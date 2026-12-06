@@ -8,7 +8,7 @@ on:
 
 # PR만 이전 실행을 취소한다. 승급과 배포는 push한 SHA마다 판정이 필요하다.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # 최소 권한. paths-filter가 PR의 변경 파일 목록을 GitHub API로 읽으려면 pull-requests: read 가 필요하다.
