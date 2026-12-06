@@ -87,6 +87,62 @@ final class BillingDBTests: XCTestCase {
         }
     }
 
+    func testMeasuredBillingCutoverRequiresFreshSpoolAndBothDeliveryPaths() async throws {
+        struct RollBackFixture: Error {}
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let at = FluentTransferLedger.bucketStart(Date()).addingTimeInterval(1200)
+            let since = Date().addingTimeInterval(-60)
+            let publicID = UUID()
+            let signedID = UUID()
+            let signedEventID = UUID()
+
+            do {
+                try await app.db.transaction { tx in
+                    let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                    let cutover = DownloadBillingCutover(database: tx)
+                    let empty = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertFalse(empty.ready)
+                    try await sql.raw("""
+                        INSERT INTO download_delivery_spool_checkpoint (device, inode, byte_offset, drained_at)
+                        VALUES ('fixture','fixture',0,clock_timestamp() - interval '121 seconds')
+                        """).run()
+                    let stale = try await cutover.readiness(verifiedSince: since.addingTimeInterval(-120))
+                    XCTAssertFalse(stale.caughtUp)
+                    try await sql.raw("UPDATE download_delivery_spool_checkpoint SET drained_at = clock_timestamp()").run()
+                    let bindings = FluentDownloadTransferReferenceStore(database: tx)
+                    let issuedAt = since.addingTimeInterval(1)
+                    try await bindings.bind(.init(id: publicID, source: .registry, maximumBytes: 2, issuedAt: issuedAt),
+                                            storageKey: artifact.storageKey)
+                    try await bindings.bind(.init(id: signedID, source: .signed, maximumBytes: 123, issuedAt: issuedAt),
+                                            storageKey: artifact.storageKey)
+                    try await sql.raw("""
+                        INSERT INTO download_delivery_events(id, reference_id, status, bytes, observed_at)
+                        VALUES (\(bind: publicID), \(bind: publicID), 206, 2, clock_timestamp())
+                        """).run()
+                    let publicOnly = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertTrue(publicOnly.publicDelivery)
+                    XCTAssertFalse(publicOnly.signedDelivery)
+                    do {
+                        try await cutover.schedule(at: at, verifiedSince: since)
+                        XCTFail("missing signed smoke evidence must prevent the cutover")
+                    } catch DownloadBillingCutover.Rejection.incompleteEvidence {}
+                    try await sql.raw("""
+                        INSERT INTO download_delivery_events(id, reference_id, status, bytes, observed_at)
+                        VALUES (\(bind: signedEventID), \(bind: signedID), 200, 123, clock_timestamp())
+                        """).run()
+                    let ready = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertTrue(ready.ready)
+                    try await cutover.schedule(at: at, verifiedSince: since)
+                    let scheduled = try await cutover.readiness(verifiedSince: since)
+                    XCTAssertEqual(scheduled.scheduledAt, at)
+                    throw RollBackFixture()
+                }
+                XCTFail("fixture transaction must not commit")
+            } catch is RollBackFixture {}
+        }
+    }
+
     func testUsageBillingRequiresDrainedSpoolOnlyAfterMeasuredCutover() async throws {
         struct RollBackFixture: Error {}
         try await withDB { app, _ in

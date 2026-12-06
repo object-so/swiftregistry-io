@@ -54,16 +54,35 @@ public struct DownloadDeliverySpool: Sendable {
     }
 
     public func drainAvailable(on database: any Database) async throws -> Bool {
-        // Keep each worker cycle bounded and give other scheduled jobs a chance to run.
-        for _ in 0..<4 {
-            try Task.checkCancellation()
-            switch try await collect(on: database) {
-            case .caughtUp: return true
-            case .waitingForCompleteLine: return false
-            case .advanced: continue
+        do {
+            // Keep each worker cycle bounded and give other scheduled jobs a chance to run.
+            for _ in 0..<4 {
+                try Task.checkCancellation()
+                switch try await collect(on: database) {
+                case .caughtUp:
+                    try await recordDrain(on: database, ready: true)
+                    return true
+                case .waitingForCompleteLine:
+                    try await recordDrain(on: database, ready: false)
+                    return false
+                case .advanced: continue
+                }
             }
+            try await recordDrain(on: database, ready: false)
+            return false
+        } catch {
+            try? await recordDrain(on: database, ready: false)
+            throw error
         }
-        return false
+    }
+
+    private func recordDrain(on database: any Database, ready: Bool) async throws {
+        guard let sql = database as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
+        try await sql.raw("""
+            UPDATE download_delivery_spool_checkpoint
+            SET drained_at = CASE WHEN \(bind: ready) THEN clock_timestamp() ELSE NULL END
+            WHERE singleton
+            """).run()
     }
 
     @discardableResult

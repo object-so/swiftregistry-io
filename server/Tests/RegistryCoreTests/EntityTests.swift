@@ -464,7 +464,11 @@ struct EntityTests {
 
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
-        let withSpoolCheckpoint = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        let withSpoolReadiness = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        #expect(withSpoolReadiness.count == 66)
+        #expect(withSpoolReadiness.last == "AddDownloadDeliverySpoolReadiness")
+        #expect(Set(withSpoolReadiness).count == withSpoolReadiness.count)
+        let withSpoolCheckpoint = Array(withSpoolReadiness.dropLast())
         #expect(withSpoolCheckpoint.count == 65)
         #expect(withSpoolCheckpoint.last == "CreateDownloadDeliverySpoolCheckpoint")
         #expect(Set(withSpoolCheckpoint).count == withSpoolCheckpoint.count)

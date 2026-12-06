@@ -77,6 +77,7 @@ public enum RegistryPersistence {
             CreateDownloadDeliveryEvents(),
             CreateDownloadTransferBillingCutover(),
             CreateDownloadDeliverySpoolCheckpoint(),
+            AddDownloadDeliverySpoolReadiness(),
         ]
     }
 }
