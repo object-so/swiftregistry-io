@@ -235,6 +235,17 @@ struct PackageController: RouteCollection {
         }
     }
 
+    private func bindTransferReference(
+        _ req: Request, reference: DownloadTransferReference, storageKey: String
+    ) async throws {
+        do {
+            try await req.application.downloadTransferReferenceFactory?(req).bind(reference, storageKey: storageKey)
+        } catch {
+            req.logger.error("Download transfer reference binding failed")
+            throw RegistryAbort(.internalServerError(instance: req.url.path))
+        }
+    }
+
     /// 스토리지 객체를 열어 Vapor **managed async** 스트리밍 응답으로 흘려보낸다(전체 200/부분 206 공통).
     /// managedAsyncStream은 프레임워크가 태스크/취소를 소유하므로 클라이언트 중단이 업스트림 반복으로
     /// 전파되어 누수 없이 끊긴다(`.end`/`.error`는 프레임워크가 처리 — 클로저에서 호출 금지).
@@ -243,8 +254,12 @@ struct PackageController: RouteCollection {
         range: ByteRange?, total: Int64, filename: String, status: HTTPResponseStatus
     ) async throws -> Response {
         if req.application.environment == .production, descriptor.visibility == .private {
+            let reference: UUID? = req.method == .GET && req.application.downloadTransferReferenceFactory != nil ? UUID() : nil
             let url: URL
-            do { url = try await store.signedDownloadURL(storageKey: descriptor.storageKey, expectedByteCount: descriptor.byteSize, expiresIn: 60) }
+            do {
+                url = try await store.signedDownloadURL(storageKey: descriptor.storageKey, expectedByteCount: descriptor.byteSize,
+                                                        expiresIn: 60, transferReference: reference)
+            }
             catch ArtifactStoreError.objectNotFound {
                 throw RegistryAbort(.artifactNotFound, instance: req.url.path)
             } catch {
@@ -254,6 +269,10 @@ struct PackageController: RouteCollection {
             guard url.scheme == "https", let host = url.host, !host.isEmpty,
                   url.user == nil, url.password == nil, url.fragment == nil else {
                 throw RegistryAbort(.internalServerError(instance: req.url.path))
+            }
+            if let reference {
+                try await bindTransferReference(req, reference: .init(id: reference, source: .signed, maximumBytes: total,
+                                                                     issuedAt: Date()), storageKey: descriptor.storageKey)
             }
             try await recordTransfer(req, descriptor: descriptor)
             let response = Response(status: .seeOther)
@@ -282,6 +301,12 @@ struct PackageController: RouteCollection {
         guard object.byteCount == bodyCount else {
             req.logger.error("source archive byte-count mismatch (store=\(object.byteCount) expected=\(bodyCount)) for \(descriptor.storageKey)")
             throw RegistryAbort(.internalServerError(instance: req.url.path))
+        }
+        let edgeIDs = req.headers["X-SwiftRegistry-Delivery-ID"]
+        if req.method == .GET, req.application.downloadTransferReferenceFactory != nil, edgeIDs.count == 1,
+           let reference = UUID(uuidString: edgeIDs[0]) {
+            try await bindTransferReference(req, reference: .init(id: reference, source: .registry, maximumBytes: bodyCount,
+                                                                 issuedAt: Date()), storageKey: descriptor.storageKey)
         }
         try await recordTransfer(req, descriptor: descriptor, bodyless: req.method == .HEAD)
         let response = Response(status: status)

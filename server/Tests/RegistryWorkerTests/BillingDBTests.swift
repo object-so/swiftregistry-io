@@ -27,6 +27,29 @@ final class BillingDBTests: XCTestCase {
         return artifact
     }
 
+    func testDownloadTransferReferenceSnapshotsArtifactOwnerAndCapsItsBytes() async throws {
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let owner = try await package.$scope.get(on: app.db).$organization.id
+            let store = FluentDownloadTransferReferenceStore(database: app.db)
+            let id = UUID()
+            let now = Date()
+            try await store.bind(.init(id: id, source: .registry, maximumBytes: 2, issuedAt: now), storageKey: artifact.storageKey)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let query = try await sql.raw("SELECT organization_id, artifact_id, source, maximum_bytes FROM download_transfer_references WHERE id = \(bind: id)").first()
+            let row = try XCTUnwrap(query)
+            XCTAssertEqual(try row.decode(column: "organization_id", as: UUID.self), owner)
+            XCTAssertEqual(try row.decode(column: "artifact_id", as: UUID.self), try artifact.requireID())
+            XCTAssertEqual(try row.decode(column: "source", as: String.self), "registry")
+            XCTAssertEqual(try row.decode(column: "maximum_bytes", as: Int64.self), 2)
+
+            do {
+                try await store.bind(.init(id: UUID(), source: .signed, maximumBytes: 2, issuedAt: now), storageKey: artifact.storageKey)
+                XCTFail("Signed reference must bind the archive's full size")
+            } catch is FluentDownloadTransferReferenceStore.UnboundArtifact {}
+        }
+    }
+
     func testTransferBucketsAreIdempotentAndResolvePackageOwner() async throws {
         try await withDB { app, package in
             package.visibility = .public

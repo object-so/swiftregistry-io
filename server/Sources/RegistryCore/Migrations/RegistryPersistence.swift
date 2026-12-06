@@ -73,6 +73,7 @@ public enum RegistryPersistence {
             CreateReleaseQuarantine(),
             CreateOperatorPaymentCancellation(),
             AddScheduledJobLease(),
+            CreateDownloadTransferReferences(),
         ]
     }
 }

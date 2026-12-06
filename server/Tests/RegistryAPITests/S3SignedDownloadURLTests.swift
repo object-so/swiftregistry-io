@@ -82,8 +82,10 @@ final class S3SignedDownloadURLTests: XCTestCase {
         do {
             let store = S3ArtifactStore(s3: S3(client: client, region: .useast1, endpoint: "https://storage.example"),
                                         bucket: "artifacts", logger: Logger(label: "fixture"))
-            let url = try await store.signedDownloadURL(storageKey: "fixture.zip", expectedByteCount: 3, expiresIn: 60)
+            let reference = UUID()
+            let url = try await store.signedDownloadURL(storageKey: "fixture.zip", expectedByteCount: 3, expiresIn: 60, transferReference: reference)
             let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.queryItems?.first { $0.name == "sr-transfer-id" }?.value, reference.uuidString.lowercased())
             let credential = try XCTUnwrap(components.queryItems?.first { $0.name == "X-Amz-Credential" }?.value)
             XCTAssertTrue(credential.hasPrefix("after-head/"), "URL signing must happen after HEAD completes")
         } catch {

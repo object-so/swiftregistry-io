@@ -43,13 +43,17 @@ public protocol ArtifactStore: Sendable {
 
     func checkReady() async throws
 
-    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL
+    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval, transferReference: UUID?) async throws -> URL
 }
 
 public extension ArtifactStore {
     func deleteStaging(storageKey: String) async throws { throw ArtifactStoreError.storageUnavailable }
     func checkReady() async throws {}
     func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
+        try await signedDownloadURL(storageKey: storageKey, expectedByteCount: expectedByteCount, expiresIn: expiresIn, transferReference: nil)
+    }
+
+    func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval, transferReference: UUID?) async throws -> URL {
         throw ArtifactStoreError.storageUnavailable
     }
 }

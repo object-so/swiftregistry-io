@@ -279,6 +279,7 @@ final class ReadDenyAuditRouteTests: XCTestCase {
         private(set) var signs = 0
         private(set) var expectedBytes: Int64?
         private(set) var expiry: TimeInterval?
+        private(set) var transferReference: UUID?
         let downloadURL: String
         let failure: ArtifactStoreError?
         init(downloadURL: String = "https://storage.example/fixture.zip?signature=fixture", failure: ArtifactStoreError? = nil) {
@@ -290,10 +291,11 @@ final class ReadDenyAuditRouteTests: XCTestCase {
             return ArtifactObject(stream: ArtifactByteStream(buffers: [ByteBuffer(bytes: [1, 2, 3])]), byteCount: 3)
         }
         func put(storageKey: String, bytes: [UInt8], contentType: String) async throws {}
-        func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval) async throws -> URL {
+        func signedDownloadURL(storageKey: String, expectedByteCount: Int64, expiresIn: TimeInterval, transferReference: UUID?) async throws -> URL {
             signs += 1
             expectedBytes = expectedByteCount
             expiry = expiresIn
+            self.transferReference = transferReference
             if let failure { throw failure }
             return URL(string: downloadURL)!
         }
@@ -304,6 +306,48 @@ final class ReadDenyAuditRouteTests: XCTestCase {
         func record(storageKey: String, requester: String, at: Date) async throws {
             if fails { throw Abort(.internalServerError) }
         }
+    }
+
+    private actor CapturingTransferReferences: DownloadTransferReferenceStore {
+        private(set) var references: [DownloadTransferReference] = []
+
+        func bind(_ reference: DownloadTransferReference, storageKey: String) async throws {
+            XCTAssertTrue(storageKey.hasSuffix("/source-archive.zip"))
+            references.append(reference)
+        }
+    }
+
+    func testAuthorizedArchiveBindsPublicResponseAndPrivateSignatureWithoutCountingHead() async throws {
+        let store = SignedArchiveStore()
+        let bindings = CapturingTransferReferences()
+        let edgeID = UUID()
+        try await withReadApp(environment: .production, tokenToOrg: ["member-tok": Self.ownerOrg]) { app, _ in
+            app.artifactStoreFactory = { _ in store }
+            app.transferLedgerFactory = { _ in StubTransferLedger() }
+            app.downloadTransferReferenceFactory = { _ in bindings }
+            let headers: HTTPHeaders = ["X-SwiftRegistry-Delivery-ID": edgeID.uuidString]
+            try await app.test(.HEAD, "demo/public-pkg/1.0.0.zip", headers: headers) { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+            try await app.test(.GET, "acme/secret/1.0.0.zip", headers: headers) { res async in
+                XCTAssertEqual(res.status, .notFound)
+            }
+            try await app.test(.GET, "demo/public-pkg/1.0.0.zip", headers: headers) { res async in
+                XCTAssertEqual(res.status, .ok)
+            }
+            var privateHeaders = bearerHeaders("member-tok")
+            privateHeaders.add(name: "X-SwiftRegistry-Delivery-ID", value: edgeID.uuidString)
+            try await app.test(.GET, "acme/secret/1.0.0.zip", headers: privateHeaders) { res async in
+                XCTAssertEqual(res.status, .seeOther)
+            }
+        }
+        let recorded = await bindings.references
+        XCTAssertEqual(recorded.map { $0.source.rawValue }, ["registry", "signed"])
+        XCTAssertEqual(recorded.map { $0.maximumBytes }, [3, 3])
+        XCTAssertEqual(recorded.first?.id, edgeID)
+        XCTAssertNotEqual(recorded.last?.id, edgeID)
+        let signedReference = await store.transferReference
+        XCTAssertEqual(recorded.last?.id, signedReference)
     }
 
     func testLedgerFailureNeverReturnsSignedURL() async throws {
