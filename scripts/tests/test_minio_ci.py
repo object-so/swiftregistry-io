@@ -84,6 +84,33 @@ docker() {
         self.assertIn('--timeout 5m', command)
         self.assertIn('--db-repository mirror.gcr.io/aquasec/trivy-db:2', command)
 
+    def test_logs_owned_scanner_database_evidence_before_the_scan_exit_gate(self):
+        job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
+        script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
+        marker = 'echo "MinIO Trivy scanner and database evidence"'
+        self.assertIn(marker, script)
+        start = script.index(marker)
+        gate = script.index('scan_status="$(docker exec')
+        self.assertLess(start, gate)
+        evidence = script[start:gate]
+        self.assertIn('test -f /tmp/cache/db/metadata.json', evidence)
+        self.assertIn('trivy --cache-dir /tmp/cache version --format json', evidence)
+
+        for exit_status, expected in [(0, '"VulnerabilityDB"'), (1, 'MinIO Trivy database evidence unavailable')]:
+            with self.subTest(exit_status=exit_status):
+                fixture = f"""
+set -euo pipefail
+prefix=fixture
+docker() {{
+  [[ "$1" == exec && "$2" == fixture-scanner && "$3" == /bin/sh && "$4" == -c ]] || return 64
+  if (( {exit_status} )); then return 1; fi
+  printf '%s\\n' '{{"Version":"0.75.0","VulnerabilityDB":{{"Version":2}}}}'
+}}
+"""
+                result = subprocess.run(['bash', '-c', fixture + evidence], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout)
+
     def test_build_has_an_owned_cache_and_an_always_cleanup(self):
         job = yaml.load((ROOT / '.github/workflows/minio-artifact.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['minio-artifact']
         script = next(s['run'] for s in job['steps'] if s.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
