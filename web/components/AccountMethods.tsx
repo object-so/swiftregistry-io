@@ -35,7 +35,9 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
   useEffect(() => () => { epoch.current++; operation.current?.abort(); }, []);
   const step = flow?.step, intentID = flow?.intent.id;
   useEffect(() => { if (step === "confirm" || step === "mfa") panel.current?.focus(); }, [step, intentID]);
-  useEffect(() => { if (!step && message) feedback.current?.focus(); }, [step, message]);
+  useEffect(() => {
+    if (message && (!step || (step === "confirm" && failed))) feedback.current?.focus();
+  }, [step, message, failed]);
   useEffect(() => {
     if (!flow?.ready) return;
     const id = flow.intent.id;
@@ -161,7 +163,17 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
         }
         navigating.current = false;
         const removing = flow && ["unlink", "removePassword", "removePasskey"].includes(flow.intent.kind);
-        setFailed(true); setMessage(failure instanceof ApiError ? failure.status === 401 ? t.sessionExpired : failure.status === 409 ? removing ? t.lastMethod : t.conflict : t.error : t.unconfirmed);
+        let notice = t.unconfirmed;
+        if (failure instanceof ApiError) {
+          const problem = failure.body;
+          const type = problem && typeof problem === "object" && "type" in problem ? problem.type : undefined;
+          if (failure.status === 401) notice = t.sessionExpired;
+          else if (failure.status === 409) notice = removing ? t.lastMethod : t.conflict;
+          else if (failure.status === 403 && type === "https://swiftregistry.io/problems/reauthentication-required") notice = t.proofRequired;
+          else if (failure.status === 403 && type === "https://swiftregistry.io/problems/emergency-sign-in-required") notice = t.ownerPolicy;
+          else notice = t.error;
+        }
+        setFailed(true); setMessage(notice);
         setFlow(current => current ? { ...current, ready: undefined } : current);
       }
     } finally { if (ticket === epoch.current && !navigating.current) { pending.current = false; setBusy(false); } }

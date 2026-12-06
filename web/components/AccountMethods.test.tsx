@@ -20,12 +20,13 @@ const status: AccountStatus = { userID: uid, hasPassword: true, totpEnabled: fal
   ssoEnforced: false, emergencyMethodsRequired: false, availableProviders: [], connections: [], ssoConnections: [], passkeys: [] };
 const expiry = () => new Date(Date.now() + 120_000).toISOString();
 const ready = (intent: AccountIntent) => ({ intentID: intent.id, expiresAt: expiry() });
-function mount(initial = status) {
+function mount(initial = status, locale: "en" | "ja" | "ko" = "en") {
   const refresh = vi.fn<() => Promise<AccountStatus>>().mockResolvedValue(initial);
   function Harness() {
     const [current, setCurrent] = useState(initial);
     async function load() { const next = await refresh(); setCurrent(next); return next; }
-    return <AccountMethods locale="en" status={current} labels={t} common={c} onRefresh={load} />;
+    const labels = getDictionary(locale);
+    return <AccountMethods locale={locale} status={current} labels={labels.accountMethods} common={labels.account} onRefresh={load} />;
   }
   return { ...render(<StrictMode><Harness /></StrictMode>), refresh };
 }
@@ -126,6 +127,40 @@ describe("account credential action flow", () => {
     fireEvent.click(screen.getByRole("button", { name: t.confirmRemove })); await screen.findByRole("alert");
     expect(screen.getByRole("alert")).toHaveTextContent(t.lastMethod);
     expect(screen.getByText("Work key")).toBeInTheDocument(); expect(screen.getByRole("button", { name: t.confirmRemove })).toBeDisabled();
+  });
+
+  it.each((["en", "ja", "ko"] as const).flatMap(locale => [
+    { locale, problem: "reauthentication-required", message: "proofRequired" },
+    { locale, problem: "emergency-sign-in-required", message: "ownerPolicy" },
+    { locale, problem: "unrecognized", message: "error" },
+  ] as const))("shows the $locale action guidance for $problem without allowing a second removal", async ({ locale, problem, message }) => {
+    const { account: common, accountMethods: methods } = getDictionary(locale);
+    const key = { id: first, name: "Work key", createdAt: new Date().toISOString(), reauthenticationAllowed: true };
+    vi.mocked(removeAccountPasskey).mockRejectedValueOnce(new ApiError(403, {
+      type: "https://swiftregistry.io/problems/" + problem,
+      status: 403,
+      detail: "synthetic backend diagnostic",
+    }));
+    const view = mount({ ...status, passkeys: [key] }, locale);
+    const remove = screen.getByRole("button", { name: common.remove });
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: methods.verifyPassword }));
+    fireEvent.change(screen.getByLabelText(common.currentPassword), { target: { value: "fixture-current-password" } });
+    fireEvent.click(screen.getByRole("button", { name: methods.verify }));
+    const confirm = await screen.findByRole("button", { name: methods.confirmRemove });
+    fireEvent.click(confirm);
+
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent(methods[message]);
+    expect(notice).not.toHaveTextContent("synthetic backend diagnostic");
+    expect(notice).toHaveFocus();
+    expect(screen.getByText("Work key")).toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: methods.verifyAgain }));
+    expect(await screen.findByRole("button", { name: methods.verifyPassword })).toBeEnabled();
+    expect(removeAccountPasskey).toHaveBeenCalledTimes(1);
+    expect(view.refresh).not.toHaveBeenCalled();
   });
 
   it("offers a real recovery entry without enabling credential changes when no source is usable", async () => {
