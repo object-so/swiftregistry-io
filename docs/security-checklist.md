@@ -12,6 +12,21 @@
 
 #418·#421의 비공개 다운로드/운영 HTTPS·향후 현재 SHA TLS 배선, #417·#501의 실제 이미지 발행, #124·#377·#163의 복구·운영 객체 회수는 별도 열린 게이트다. #493 생산자와 #420 검증의 머지만으로 이를 완료하지 않는다. 과거 head의 통과를 현재 head의 성공으로 대체하지 않는다. 기술 게이트와 검증 범위는 완화하지 않는다.
 
+## 2026-12-06 후보 검증과 운영 수용 상태
+
+운영 Registry가 보고한 버전은 v0.19.1이다. 아래 표는 보안 수정 후보 `575803e`의 [develop push CI](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/attempts/2)와 기존 운영·격리 시험의 범위를 기록한다. 위의 과거 스냅샷과 각 항목의 판정 이력은 보존한다.
+
+| SECURITY.md 불변식 | 현재 후보에서 실행한 검증 | 운영에서 확인할 범위 |
+| --- | --- | --- |
+| 시크릿과 세션 | 로그 정제와 토큰 해시 시험, 토큰 평문 미저장 및 폐기, CSRF 쿠키 결속, 공개·대시보드 CORS 범위 시험이 통과했다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/145990241070) | 운영 TLS·쿠키·CORS는 배포 대상에서 다시 확인한다. 이전 운영 로그 점검은 아래 항목에 날짜와 범위가 있다. |
+| 아티팩트 | DB 서명 발행의 불변성과 S3의 동일 입력 재시도·다른 바이트 거부, 실제 SwiftPM 비공개 발행과 HTTPS 서명 다운로드·만료 시험이 통과했다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/145990241070) · [MinIO 검증](https://github.com/object-so/swiftregistry-io/actions/runs/47623276609/job/146015421753) | 현재 운영 버킷의 공개 쓰기 통제와 배포 후 비공개 아티팩트 경계를 확인한다. |
+| 아카이브와 경로 | `ArchiveValidatorTests`, `ArchiveLimitsTests`, `SourceArchiveRouteTests.testPathTraversalNeverReachesStorage`가 통과했다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/145990241070) | 업로드 제한이나 저장 경로 구성이 바뀌면 관련 시험을 다시 실행한다. |
+| 외부 요청 | JFrog의 URL·주소·리디렉션 필터, 루프백 CONNECT/TLS, API와 CLI의 no-outbound, Compose와 Helm 설정 전달이 통과했다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/145990241070) · [운영 스크립트](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/145990241062) | 승인된 Enterprise 게이트웨이의 CONNECT/TLS와 실제 DNS·HTTP 차단은 계속 검증한다. [Phase 14 기록](https://github.com/object-so/swiftregistry-io/issues/118#issuecomment-7454653899) |
+| 서명과 인증의 분리 | `ReleaseSignatureDBTests`와 `SigningPolicyDBTests`가 통과했다. 별도 단계에서 실제 SwiftPM의 비공개 서명 발행이 성공했다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/145990241070) | 운영 인증서 상태와 실제 공개 패키지 소비를 배포 대상에서 확인한다. |
+| 감사와 남용 방지 | `FluentAuditLogTests`, `PublishAuditTests`, `RegistryRateLimitTests`가 통과했다. [서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/145990241070) | 운영 감사 보존·폐기와 경보 수용은 진행 중이다. [운영자 감사](https://github.com/object-so/swiftregistry-io/issues/595) · [운영 기능 판정](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7455510541) |
+
+개발 후보의 잠금 파일과 서버·웹 런타임에서 HIGH/CRITICAL은 0건이었다. 별도 MinIO 실행도 Alpine 25개와 Go 252개에서 0건이었다. 이 결과의 범위는 스캔한 입력과 이미지다. 합성 DB와 S3 복원은 정상 데이터와 손상 거부를 확인했다. 운영 RPO/RTO와 새 환경에서의 실제 서비스 수용은 남아 있다. [런타임 스캔](https://github.com/object-so/swiftregistry-io/actions/runs/47613223090/job/146015515001) [MinIO 스캔](https://github.com/object-so/swiftregistry-io/actions/runs/47623276609) [격리 복원](https://github.com/object-so/swiftregistry-io/issues/124#issuecomment-7401924200)
+
 ## 시크릿과 세션
 
 - [x] 로그에 토큰·비밀번호·쿠키·개인키·자격 포함 URL이 평문으로 남지 않는다. [PR #400](https://github.com/object-so/swiftregistry-io/pull/400)의 실패 재현·mutation·fixture 로그 검사를 통합 head에서 확인하고, 같은 fixture의 알려진 비밀을 대상으로 grep/rg 검사 결과를 기록한다. 실제 시크릿을 검색 인자나 출력에 넣지 않는다. 정적 grep 또는 합성 로그만으로 운영 로그 전체를 증명하지 않는다. 미실측: 운영 로그 전체를 검사하지 않았다. [실행 41355153312](https://github.com/object-so/swiftregistry-io/actions/runs/41355153312)의 LogRedactionTests·RedactingLogHandlerTests 통과는 합성 로그 범위다. 2026-11-03 운영 실측: api, web, worker 로그에서 토큰, Bearer, 쿠키, 비밀번호, 개인키, 자격 포함 URL 패턴은 0건이었다. Caddy 접근 로그에서 `X-Csrf-Token` 헤더 값 2건과 303 `Location`의 서명 URL 1건이 발견되어 [Caddyfile](../infra/caddy/Caddyfile)의 `redact_log_fields`에 두 필드를 추가했고, 실제 Caddy 컨테이너로 지워짐을 확인했다. v0.14.4(0f8bf3a) 배포 후 재측정: 가짜 `X-Csrf-Token` 값을 붙인 요청은 로그에 기록됐지만 헤더 값은 0건이었고, 배포 뒤 기록된 로그에서 서명 URL도 0건이었다. 수정 전에 기록된 Caddy 로그에는 `X-Csrf-Token` 값 4건과 서명 URL 1건이 Docker 로그 회전 전까지 남아 있다. 운영 로그라 지우지 않았다.
