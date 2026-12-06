@@ -116,12 +116,12 @@ develop → main 승급 전에 사용자에게 묻고, 다음을 모두 확인�
 
 CI·릴리스는 `runs-on.group: Default`와 job별 Linux 라벨을 함께 지정해 `object-so`의 기존 조직 공용 러너에서 실행한다.
 Swift Registry 전용 그룹, 별도 러너 등록, 공용 러너 이동은 실행·승급 조건에 넣지 않는다.
-대상 실행의 실제 그룹과 러너는 GitHub Actions job 메타데이터로 확인한다.
+대상 실행의 그룹과 러너는 GitHub Actions job 메타데이터로 확인한다. 대기 중이면 [러너 배정 진단](docs/operations/pipeline-tiers.md#러너)을 따른다.
 
 | 풀 | job | 실제 러너 |
 |---|---|---|
 | `[self-hosted, Linux, X64, pr-ci]` | changes·server·web·Caddy·취약점 스캔·Docker 빌드·릴리스 이미지 빌드 | sachiel·tabris |
-| `[self-hosted, Linux, X64, light-ci]` | 2 CPU·2GB 상한의 lint·mcp | sachiel·tabris |
+| `[self-hosted, Linux, X64, light-ci]` | 2 CPU·2GB 상한의 lint·mcp | `Default`의 일치하는 라벨 조회 |
 | `[self-hosted, Linux, ARM64]` | ci-success·릴리스 메타데이터 | shamshel |
 
 - Mac mini/macmini는 제외한다. GitHub 호스팅 러너·유료 fallback·Actions 원격 캐시·아티팩트는 사용하지 않는다.

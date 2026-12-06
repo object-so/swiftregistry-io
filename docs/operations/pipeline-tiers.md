@@ -22,7 +22,9 @@
 - CI·릴리스의 실행 job에는 `runs-on.group: Default`와 기존 Linux 라벨을 함께 지정한다. `object-so` 조직 공용 그룹의 러너만 배정된다.
   전용 그룹 배정·신규 러너·그룹 이동은 승급 조건에서 제외한다. macmini와 GitHub 호스팅 fallback은 금지한다.
 - 변경 감지와 server/web/docker-build, 릴리스 이미지 빌드는 X64 `pr-ci`, 제한된 lint/mcp는 X64 `light-ci`,
-  `ci-success`와 릴리스 메타데이터는 Linux ARM64에서 실행한다. GitHub Actions job 메타데이터에서 실제 배정을 확인한다.
+  `ci-success`와 릴리스 메타데이터는 Linux ARM64에서 실행한다. 대상 job의 `runner_group_name`과 `runner_name`으로 배정을 확인한다.
+- 대기 중인 job은 GitHub Actions API의 `labels`와 조직 공용 `Default` 러너의 현재 라벨·상태·작업 여부를 대조한다.
+  모든 라벨이 일치하는 온라인 러너가 해당 작업을 받을 수 있으며, 유휴 상태에서 배정된다.
 - 2026-10-27 측정에서 shamshel은 RAM1GB 미만, lilith는 디스크 여유약8GB여서 무거운 빌드를 배정하지 않았다.
   실행 전 재측정하며 lilith에서는 운영 데이터·시크릿을 테스트에 전달하지 않는다.
 - Actions 원격 캐시·아티팩트는 사용하지 않는다. Docker 검증은 실행별 builder·이미지를 만들고 종료 시 삭제한다.

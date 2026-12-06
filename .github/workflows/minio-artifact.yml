@@ -24,7 +24,6 @@ permissions:
 
 jobs:
   minio-artifact:
-    needs: publisher-python
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # The shared uncached validation completed within 40 minutes on this 8-CPU runner.
     runs-on: &minio-runners
@@ -767,7 +766,7 @@ jobs:
       - *producer-cleanup
 
   inspect-package:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_package && github.repository == 'object-so/swiftregistry-io' && github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_package && github.repository == 'object-so/swiftregistry-io' && github.repository_id == '1272325479' && github.ref == 'refs/heads/main' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on:
       group: Default
       labels: [self-hosted, Linux, X64, pr-ci]
