@@ -2202,6 +2202,7 @@
     "noVerification": "No verification method is available right now. Check the recovery options on the sign-in page.",
     "sessionExpired": "Your session expired. Sign in again.",
     "expired": "Verification expired. Verify again before continuing.",
+    "proofRequired": "Your verification is no longer valid. Verify again to continue.",
     "conflict": "This sign-in method is already in use. Refresh your connections or check the existing sign-in method.",
     "error": "Verification could not be completed. Verify again.",
     "unconfirmed": "The result is unconfirmed. Refresh to check the current connections.",
