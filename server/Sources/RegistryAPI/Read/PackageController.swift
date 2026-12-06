@@ -221,14 +221,14 @@ struct PackageController: RouteCollection {
     }
 
     /// `bodyless`는 직접 스트리밍하는 HEAD처럼 본문을 보내지 않는 응답에만 쓴다. 서명 URL은 HEAD여도 내려받기에 쓸 수 있으므로 센다.
-    private func recordTransfer(_ req: Request, descriptor: SourceArchiveDescriptor, bodyless: Bool = false) async throws {
+    private func recordTransfer(_ req: Request, descriptor: SourceArchiveDescriptor, at: Date, bodyless: Bool = false) async throws {
         guard !bodyless else { return }
         guard let factory = req.application.transferLedgerFactory else {
             throw RegistryAbort(.internalServerError(instance: req.url.path))
         }
         do {
             let requester = req.readIdentity?.actor?.tokenID?.uuidString.lowercased() ?? "anonymous"
-            try await factory(req).record(storageKey: descriptor.storageKey, requester: requester, at: Date())
+            try await factory(req).record(storageKey: descriptor.storageKey, requester: requester, at: at)
         } catch {
             req.logger.error("전송 원장 기록 실패")
             throw RegistryAbort(.internalServerError(instance: req.url.path))
@@ -253,6 +253,7 @@ struct PackageController: RouteCollection {
         _ req: Request, store: any ArtifactStore, descriptor: SourceArchiveDescriptor,
         range: ByteRange?, total: Int64, filename: String, status: HTTPResponseStatus
     ) async throws -> Response {
+        let requestedAt = Date()
         if req.application.environment == .production, descriptor.visibility == .private {
             let reference: UUID? = req.method == .GET && req.application.downloadTransferReferenceFactory != nil ? UUID() : nil
             let url: URL
@@ -272,9 +273,9 @@ struct PackageController: RouteCollection {
             }
             if let reference {
                 try await bindTransferReference(req, reference: .init(id: reference, source: .signed, maximumBytes: total,
-                                                                     issuedAt: Date()), storageKey: descriptor.storageKey)
+                                                                     issuedAt: requestedAt), storageKey: descriptor.storageKey)
             }
-            try await recordTransfer(req, descriptor: descriptor)
+            try await recordTransfer(req, descriptor: descriptor, at: requestedAt)
             let response = Response(status: .seeOther)
             response.headers.replaceOrAdd(name: .location, value: url.absoluteString)
             response.headers.replaceOrAdd(name: .cacheControl, value: "private, no-store")
@@ -306,9 +307,9 @@ struct PackageController: RouteCollection {
         if req.method == .GET, req.application.downloadTransferReferenceFactory != nil, edgeIDs.count == 1,
            let reference = UUID(uuidString: edgeIDs[0]) {
             try await bindTransferReference(req, reference: .init(id: reference, source: .registry, maximumBytes: bodyCount,
-                                                                 issuedAt: Date()), storageKey: descriptor.storageKey)
+                                                                 issuedAt: requestedAt), storageKey: descriptor.storageKey)
         }
-        try await recordTransfer(req, descriptor: descriptor, bodyless: req.method == .HEAD)
+        try await recordTransfer(req, descriptor: descriptor, at: requestedAt, bodyless: req.method == .HEAD)
         let response = Response(status: status)
         // Content-Version/Vary는 협상 미들웨어가 응답 경로에서 스탬프 → 여기서 금지.
         response.headers.replaceOrAdd(name: .contentType, value: RegistrySuffix.zip.responseMediaType)   // application/zip

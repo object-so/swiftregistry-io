@@ -27,6 +27,77 @@ final class BillingDBTests: XCTestCase {
         return artifact
     }
 
+    func testMeasuredUsageCutoverPreservesLegacyAndChargesOnlyObservedBytes() async throws {
+        struct RollBackFixture: Error {}
+        try await withDB { app, package in
+            let artifact = try await self.artifact(app, package: package)
+            let scope = try await package.$scope.get(on: app.db)
+            let authorization = UUID()
+            let cutover = FluentTransferLedger.bucketStart(Date()).addingTimeInterval(600)
+            let before = cutover.addingTimeInterval(-1)
+            let after = cutover.addingTimeInterval(1)
+            let observed = cutover.addingTimeInterval(10)
+            let beforeID = UUID()
+            let afterID = UUID()
+            let laterID = UUID()
+            func event(id: UUID, reference: UUID, size: Int) throws -> DownloadDeliveryEvent {
+                let line = try JSONSerialization.data(withJSONObject: [
+                    "transfer_event": id.uuidString, "transfer_reference": reference.uuidString, "transfer_source": "registry",
+                    "status": 206, "size": size, "ts": observed.timeIntervalSince1970, "request": ["method": "GET"],
+                ])
+                return try XCTUnwrap(DownloadDeliveryEvent.decodeAccessLog(line))
+            }
+
+            do {
+                try await app.db.transaction { tx in
+                    let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                    try await sql.raw("""
+                        UPDATE organization_subscriptions SET environment = 'live', current_period_start = \(bind: before.addingTimeInterval(-120)),
+                          overage_enabled_at = \(bind: before.addingTimeInterval(-120)),
+                          billing_key = 'fixture-key', usage_authorization_id = \(bind: authorization),
+                          usage_authorized_at = \(bind: before.addingTimeInterval(-120))
+                        WHERE organization_id = \(bind: scope.$organization.id)
+                        """).run()
+                    try await sql.raw("INSERT INTO download_transfer_billing_cutover (effective_at) VALUES (\(bind: cutover))").run()
+                    let legacy = FluentTransferLedger(database: tx)
+                    let binding = FluentDownloadTransferReferenceStore(database: tx)
+                    let delivery = FluentDownloadDeliveryStore(database: tx)
+                    try await binding.bind(.init(id: beforeID, source: .registry, maximumBytes: 123, issuedAt: before), storageKey: artifact.storageKey)
+                    try await legacy.record(storageKey: artifact.storageKey, requester: "anonymous", at: before)
+                    try await binding.bind(.init(id: afterID, source: .registry, maximumBytes: 80, issuedAt: after), storageKey: artifact.storageKey)
+                    try await legacy.record(storageKey: artifact.storageKey, requester: "anonymous", at: after)
+                    try await sql.raw("""
+                        UPDATE organization_subscriptions SET status = 'canceled', billing_key = NULL,
+                          usage_authorization_id = NULL, usage_authorized_at = NULL
+                        WHERE organization_id = \(bind: scope.$organization.id)
+                        """).run()
+                    try await binding.bind(.init(id: laterID, source: .registry, maximumBytes: 30, issuedAt: after), storageKey: artifact.storageKey)
+
+                    _ = try await delivery.record(event(id: beforeID, reference: beforeID, size: 17))
+                    let measured = try event(id: afterID, reference: afterID, size: 12)
+                    _ = try await delivery.record(measured)
+                    _ = try await delivery.record(measured)
+                    _ = try await delivery.record(event(id: laterID, reference: laterID, size: 9))
+                    let rows = try await sql.raw("""
+                        SELECT source_key, bytes, organization_id, environment, usage_authorization_id
+                        FROM billing_usage_entries ORDER BY bytes DESC
+                        """).all()
+                    XCTAssertEqual(try rows.map { try $0.decode(column: "bytes", as: Int64.self) }, [123, 12, 9])
+                    XCTAssertEqual(try rows.map { try $0.decode(column: "organization_id", as: UUID.self) },
+                                   [scope.$organization.id, scope.$organization.id, scope.$organization.id])
+                    XCTAssertEqual(try rows.map { try $0.decode(column: "environment", as: String.self) }, ["live", "live", "live"])
+                    let billed = try XCTUnwrap(rows.dropFirst().first)
+                    XCTAssertEqual(try billed.decode(column: "source_key", as: String.self), "delivery:" + afterID.uuidString.lowercased())
+                    XCTAssertEqual(try billed.decode(column: "usage_authorization_id", as: UUID.self), authorization)
+                    let manual = try XCTUnwrap(rows.last)
+                    XCTAssertNil(try manual.decode(column: "usage_authorization_id", as: UUID?.self))
+                    throw RollBackFixture()
+                }
+                XCTFail("fixture transaction must not commit")
+            } catch is RollBackFixture {}
+        }
+    }
+
     func testDownloadDeliveryImportDeduplicatesButRejectsConflictsAndUnknownReferences() async throws {
         try await withDB { app, package in
             let artifact = try await self.artifact(app, package: package)

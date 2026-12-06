@@ -59,14 +59,26 @@ public struct FluentDownloadDeliveryStore: Sendable {
         guard let sql = database as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
         // Only server-authorized references can enter the ledger. Keep trace IDs immutable across retried imports.
         let inserted = try await sql.raw("""
-            INSERT INTO download_delivery_events (id, reference_id, status, bytes, observed_at)
-            SELECT \(bind: event.id), r.id, \(bind: event.status), \(bind: event.bytes), \(bind: event.observedAt)
-            FROM download_transfer_references r
-            WHERE r.id = \(bind: event.referenceID) AND r.source = \(bind: event.source.rawValue)
-              AND \(bind: event.bytes) <= r.maximum_bytes AND r.issued_at <= \(bind: event.observedAt)
-              AND (r.source <> 'registry' OR r.id = \(bind: event.id))
-            ON CONFLICT (id) DO NOTHING
-            RETURNING id
+            WITH recorded AS (
+              INSERT INTO download_delivery_events (id, reference_id, status, bytes, observed_at)
+              SELECT \(bind: event.id), r.id, \(bind: event.status), \(bind: event.bytes), \(bind: event.observedAt)
+              FROM download_transfer_references r
+              WHERE r.id = \(bind: event.referenceID) AND r.source = \(bind: event.source.rawValue)
+                AND \(bind: event.bytes) <= r.maximum_bytes AND r.issued_at <= \(bind: event.observedAt)
+                AND (r.source <> 'registry' OR r.id = \(bind: event.id))
+              ON CONFLICT (id) DO NOTHING
+              RETURNING id, reference_id, bytes, observed_at
+            ), charged_usage AS (
+              INSERT INTO billing_usage_entries
+                (id, source_key, organization_id, usage_authorization_id, environment, bucket_start, bytes, created_at)
+              SELECT d.id, 'delivery:' || d.id::text, r.organization_id, r.usage_authorization_id,
+                     r.billing_environment, \(bind: FluentTransferLedger.bucketStart(event.observedAt)), d.bytes, d.observed_at
+              FROM recorded d JOIN download_transfer_references r ON r.id = d.reference_id
+              JOIN download_transfer_billing_cutover c ON c.effective_at <= r.issued_at
+              WHERE r.billing_environment IS NOT NULL
+              RETURNING id
+            )
+            SELECT id FROM recorded
             """).first()
         if inserted != nil { return .recorded }
         let prior = try await sql.raw("""

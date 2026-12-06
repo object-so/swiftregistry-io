@@ -75,6 +75,7 @@ public enum RegistryPersistence {
             AddScheduledJobLease(),
             CreateDownloadTransferReferences(),
             CreateDownloadDeliveryEvents(),
+            CreateDownloadTransferBillingCutover(),
         ]
     }
 }
