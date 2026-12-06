@@ -24,7 +24,6 @@ permissions:
 
 jobs:
   minio-artifact:
-    needs: publisher-python
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # The shared uncached validation completed within 40 minutes on this 8-CPU runner.
     runs-on: &minio-runners [self-hosted, Linux, X64, pr-ci, tabris]

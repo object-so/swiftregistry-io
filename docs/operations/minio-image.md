@@ -72,7 +72,8 @@ setup-python의 OS별 Python3.12.16 배포가 tabris에서 CPU ISA 오류로 실
 `publisher-python`은 packages 쓰기 권한 없이 sachiel·tabris 각각에서 private 실행 디렉터리에만 추출하고
 Python exact version·격리 모드·SSL/registry TLS를 검사합니다. 출력 경로가 없으면 실패하므로 SDK step skip을
 runtime 검증으로 세지 않습니다. 외부 fork와 잘못된 게시 ref에는 이 X64 probe도 배정하지 않습니다.
-실제 게시 job은 두 probe와 main metadata preflight가 성공한 뒤 같은 SDK를 새로 검증해 사용합니다.
+이미지 검증과 Python probe는 발행 없는 실행에서 각각 배정됩니다. 실제 게시 job은 두 probe와
+main metadata preflight가 성공한 뒤 같은 SDK를 새로 검증해 사용합니다.
 producer의 Go build context에는 고정 recipe·patch·회귀 파일만 복사하므로 이 SDK나 인증 파일을 넣지 않습니다.
 
 다운로드 크기·checksum 확인 전에는 추출/실행하지 않습니다. 같은 디렉터리의 파일을 덮어쓰지 않고,

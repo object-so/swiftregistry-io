@@ -29,6 +29,9 @@ class MinioPublicationTests(unittest.TestCase):
         self.assertNotEqual(workflow.get('permissions', {}).get('packages'), 'write')
         self.assertNotEqual(workflow['jobs']['minio-artifact'].get('permissions', {}).get('packages'), 'write')
 
+    def test_artifact_validation_has_no_publication_setup_dependency(self):
+        self.assertIsNone(self.workflow()['jobs']['minio-artifact'].get('needs'))
+
     def test_destination_check_precedes_native_and_failure_stops_followup(self):
         jobs = self.workflow()['jobs'];steps = jobs['minio-publish']['steps']
         check = next(step for step in steps if step.get('name') == 'Require publication implementation')
