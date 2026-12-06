@@ -307,7 +307,7 @@ jobs:
             if "$made_certs"; then docker volume rm "$prefix-certs" >/dev/null 2>&1 || failed=1; fi
             if "$made_scan"; then docker volume rm "$prefix-scan" >/dev/null 2>&1 || failed=1; fi
             if "$made_image"; then docker image rm "$prefix:candidate" >/dev/null 2>&1 || failed=1; fi
-            rm -f "$context"/* || failed=1
+            rm -f "${context:?}"/* || failed=1
             rmdir "$context" || failed=1
             if [ "$failed" -ne 0 ]; then echo "Owned MinIO cleanup failed" >&2; return 1; fi
           }

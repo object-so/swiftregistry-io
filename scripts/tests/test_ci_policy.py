@@ -139,6 +139,20 @@ class CISuccessGateTests(unittest.TestCase):
 
 
 class CIPolicyTests(unittest.TestCase):
+    def test_swiftformat_timeout_marker_survives_large_output_with_pipefail(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        format_steps = workflow["jobs"]["server"]["steps"]
+        script = next(step["run"] for step in format_steps if "timed_out=0" in step.get("run", ""))
+        condition = next(line.strip() for line in script.splitlines() if "rule timed out" in line and line.strip().startswith("if "))
+        command = 'out=$(cat)\nrc=70\n' + condition + ' exit 0; fi\nexit 1'
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", command],
+            input=b"rule timed out\n" + b"x" * (2 * 1024 * 1024),
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_publication_api_preflight_uses_x64_and_rejects_nonmain(self):
         workflow = yaml.load((ROOT / ".github/workflows/minio-artifact.yml").read_text(), Loader=yaml.BaseLoader)
         job = workflow["jobs"]["publish-preflight"]

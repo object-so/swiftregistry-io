@@ -292,7 +292,7 @@ const localRequire=name=>name==='node:child_process'?child:require(name);
         self.assertIn('docker update --cpus 4 --memory 6g --memory-swap 12g "$prefix-consumer"',script)
         self.assertLess(script.index('resolve_status='),script.index('docker update --cpus 4'))
         cleanup=script[script.index('cleanup() {'):script.index('trap cleanup EXIT')]
-        self.assertLess(cleanup.index('docker rm -f "$prefix-consumer"'),cleanup.index('rm -f "$context"/*'))
+        self.assertLess(cleanup.index('docker rm -f "$prefix-consumer"'),cleanup.index('rm -f "${context:?}"/*'))
         self.assertEqual(job['timeout-minutes'],'40')
 
     def test_overlap_cpu_budget_balances_resolver_and_builder_within_host(self):
