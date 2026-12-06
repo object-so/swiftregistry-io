@@ -73,7 +73,7 @@ class MinioPublicationTests(unittest.TestCase):
         for event, ref, publish, fork, expected in cases:
             with self.subTest(event=event, ref=ref, publish=publish, fork=fork):
                 values = {'github.event_name': event, 'github.ref': ref, 'inputs.publish': publish,
-                          'inputs.inspect_package': False, 'github.event.repository.private': True,
+                          'inputs.inspect_package': False, 'github.repository_id': '1272325479',
                           'github.repository': 'object-so/swiftregistry-io',
                           'github.event.pull_request.head.repo.full_name': 'foreign/repo' if fork else 'object-so/swiftregistry-io'}
                 selected = set()

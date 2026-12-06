@@ -10,7 +10,8 @@ workflow가 기본 브랜치에 반영된 뒤 해당 main push의 `ci-success` �
 gh workflow run helm-image-proof.yml --ref main
 ```
 
-메타데이터 작업은 `[self-hosted, Linux, X64, pr-ci]` 자체 러너에서 GitHub API만 호출한다.
+메타데이터 작업은 조직 공용 `Default`의 `[self-hosted, Linux, X64, pr-ci]` 러너에서 GitHub API만 호출한다.
+저장소 `object-so/swiftregistry-io`의 ID `1272325479`와 현재 `main`의 SHA 및 push CI를 검증한다.
 ARM64 작업의 AGENTS 허용 범위를 넓히지 않는다. 빌드는 tabris 자체 러너에
 배정하며, 다른 컨테이너를 보존하고 CPU·가용 RAM·디스크 조건을 확인한 뒤 시작한다.
 조건이 부족하면 중단한다. 호스팅 러너, Actions 아티팩트·원격 캐시 또는 레지스트리 업로드를
