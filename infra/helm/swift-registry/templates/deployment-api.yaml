@@ -35,6 +35,9 @@ spec:
           envFrom:
             - configMapRef: {name: {{ include "swift-registry.apiConfigName" . | quote }}}
           env:
+            {{- if .Values.transferSpool.existingClaim }}
+            - {name: REGISTRY_TRANSFER_CAPTURE, value: "true"}
+            {{- end }}
             {{- include "swift-registry.redisEnv" . | nindent 12 }}
           readinessProbe: {httpGet: {path: /readyz, port: http}}
           livenessProbe: {httpGet: {path: /healthz, port: http}}

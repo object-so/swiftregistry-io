@@ -8,6 +8,9 @@ metadata:
     {{- include "swift-registry.labels" . | nindent 4 }}
 spec:
   replicas: 1
+  {{- if .Values.transferSpool.existingClaim }}
+  strategy: {type: Recreate}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "swift-registry.selectorLabels" . | nindent 6 }}
@@ -43,6 +46,10 @@ spec:
             - {name: S3_BUCKET_ARTIFACTS, value: {{ .Values.objectStorage.bucket | quote }}}
             - {name: MAX_REQUEST_BODY, value: {{ .Values.gateway.maxRequestBody | quote }}}
             - {name: HSTS_MAX_AGE, value: {{ .Values.gateway.hstsMaxAge | quote }}}
+            {{- if .Values.transferSpool.existingClaim }}
+            - {name: REGISTRY_TRANSFER_CAPTURE, value: "true"}
+            - {name: REGISTRY_TRANSFER_LOG_FILE, value: /var/lib/swiftregistry/transfers/deliveries.log}
+            {{- end }}
             - {name: XDG_CONFIG_HOME, value: /config}
             - {name: XDG_DATA_HOME, value: /data}
           ports: [{name: http, containerPort: 8081}]
@@ -55,7 +62,15 @@ spec:
             - {name: state, mountPath: /config}
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
+            {{- if .Values.transferSpool.existingClaim }}
+            - {name: transfer-spool, mountPath: /var/lib/swiftregistry/transfers, readOnly: false}
+            {{- end }}
       volumes:
+        {{- if .Values.transferSpool.existingClaim }}
+        - name: transfer-spool
+          persistentVolumeClaim:
+            claimName: {{ .Values.transferSpool.existingClaim | quote }}
+        {{- end }}
         - name: config
           configMap:
             name: {{ include "swift-registry.gatewayConfigName" . }}

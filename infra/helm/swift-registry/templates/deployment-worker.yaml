@@ -32,6 +32,9 @@ spec:
             - {name: SWIFTREGISTRY_ENV, value: production}
             - {name: REGISTRY_NO_OUTBOUND, value: {{ .Values.noOutbound | quote }}}
             - {name: BILLING_ENABLED, value: "false"}
+            {{- if .Values.transferSpool.existingClaim }}
+            - {name: REGISTRY_TRANSFER_CAPTURE, value: "true"}
+            {{- end }}
             - {name: OSV_SCAN_ENABLED, value: "false"}
             - {name: DATABASE_URL_FILE, value: /run/secrets/database_url}
             {{- include "swift-registry.redisEnv" . | nindent 12 }}
@@ -40,7 +43,15 @@ spec:
           volumeMounts:
             - {name: credentials, mountPath: /run/secrets, readOnly: true}
             - {name: tmp, mountPath: /tmp}
+            {{- if .Values.transferSpool.existingClaim }}
+            - {name: transfer-spool, mountPath: /var/lib/swiftregistry/transfers, readOnly: true}
+            {{- end }}
       volumes:
+        {{- if .Values.transferSpool.existingClaim }}
+        - name: transfer-spool
+          persistentVolumeClaim:
+            claimName: {{ .Values.transferSpool.existingClaim | quote }}
+        {{- end }}
         - name: credentials
           secret:
             secretName: {{ include "swift-registry.secretName" . | quote }}

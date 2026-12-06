@@ -103,6 +103,10 @@ networkPolicy:
   # API readiness traverses the public HTTPS download endpoint, including its TLS terminator.
   downloadEgressCIDRs: []
 
+# Shared, pre-provisioned ReadWriteMany filesystem. Empty keeps transfer capture disabled.
+transferSpool:
+  existingClaim: ""
+
 # images는 정본 Compose의 현재 pin을 재사용한다. Phase14 보안 승인 완료를 뜻하지 않는다.
 images:
   server: ""

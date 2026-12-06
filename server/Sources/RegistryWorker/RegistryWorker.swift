@@ -18,7 +18,9 @@ struct RegistryWorkerMain: AsyncParsableCommand {
         do {
             try configureArtifactGC(app, databaseURL: secretEnv("DATABASE_URL"))
             let jobs: [any ScheduledJob] = [UsageRollupJob()] + (try observationJobs(app)) + (try billingJobs(app)) + (try asyncPublishJobs(app))
-            let deliverySpool = Environment.get("REGISTRY_TRANSFER_LOG_DIRECTORY")
+            let defaultTransferSpool = Environment.get("REGISTRY_TRANSFER_CAPTURE") == "true"
+                ? "/var/lib/swiftregistry/transfers" : nil
+            let deliverySpool = (Environment.get("REGISTRY_TRANSFER_LOG_DIRECTORY") ?? defaultTransferSpool)
                 .flatMap { $0.hasPrefix("/") ? DownloadDeliverySpool(directory: URL(fileURLWithPath: $0, isDirectory: true)) : nil }
             while !Task.isCancelled {
                 if let deliverySpool {

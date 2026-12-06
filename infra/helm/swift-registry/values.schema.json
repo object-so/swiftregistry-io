@@ -311,6 +311,18 @@
         "downloadEndpoint"
       ]
     },
+    "transferSpool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingClaim": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+        }
+      },
+      "required": ["existingClaim"]
+    },
     "gateway": {
       "type": "object",
       "additionalProperties": false,
