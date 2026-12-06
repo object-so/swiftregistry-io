@@ -48,6 +48,10 @@ final class BillingDBTests: XCTestCase {
                 return try XCTUnwrap(DownloadDeliveryEvent.decodeAccessLog(line))
             }
 
+            let beforeEvent = try event(id: beforeID, reference: beforeID, size: 17)
+            let measured = try event(id: afterID, reference: afterID, size: 12)
+            let laterEvent = try event(id: laterID, reference: laterID, size: 9)
+
             do {
                 try await app.db.transaction { tx in
                     let sql = try XCTUnwrap(tx as? any SQLDatabase)
@@ -73,11 +77,10 @@ final class BillingDBTests: XCTestCase {
                         """).run()
                     try await binding.bind(.init(id: laterID, source: .registry, maximumBytes: 30, issuedAt: after), storageKey: artifact.storageKey)
 
-                    _ = try await delivery.record(event(id: beforeID, reference: beforeID, size: 17))
-                    let measured = try event(id: afterID, reference: afterID, size: 12)
+                    _ = try await delivery.record(beforeEvent)
                     _ = try await delivery.record(measured)
                     _ = try await delivery.record(measured)
-                    _ = try await delivery.record(event(id: laterID, reference: laterID, size: 9))
+                    _ = try await delivery.record(laterEvent)
                     let rows = try await sql.raw("""
                         SELECT source_key, bytes, organization_id, environment, usage_authorization_id
                         FROM billing_usage_entries ORDER BY bytes DESC
