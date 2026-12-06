@@ -9,6 +9,18 @@ import { Button } from "./Button";
 
 type Payment = operations["lookupOperatorPayment"]["responses"][200]["content"]["application/json"];
 type Receipt = components["schemas"]["OperatorPaymentCancellationReceipt"];
+type Notice = "failed" | "unknown";
+const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const operationIDPattern = new RegExp("^" + uuidPattern + "$");
+
+function checkedReceipt(receipt: Receipt): Receipt {
+  if (!receipt || typeof receipt.operationID !== "string" || !operationIDPattern.test(receipt.operationID) ||
+      !["pending", "rejected", "provider_confirmed"].includes(receipt.paymentCancellationStatus)) {
+    throw new Error("Invalid cancellation receipt");
+  }
+  return receipt;
+}
+
 
 export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChange }: {
   locale: string;
@@ -19,7 +31,7 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
 }) {
   const [payment, setPayment] = useState<Payment | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
-  const [notice, setNotice] = useState<"failed" | "unknown" | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => {
@@ -29,7 +41,10 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
     onBusyChange(false);
   }, [onBusyChange]);
 
-  async function run(operation: (context: { signal: AbortSignal; expectedOperatorID: string }) => Promise<void>, unsafe = false) {
+  async function run(
+    operation: (context: { signal: AbortSignal; expectedOperatorID: string }) => Promise<void>,
+    failureNotice: () => Notice = () => "failed",
+  ) {
     if (active.current || disabled) return;
     const controller = new AbortController();
     active.current = controller;
@@ -38,7 +53,7 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
     onBusyChange(true);
     try { await operation({ signal: controller.signal, expectedOperatorID: operatorID }); }
     catch {
-      if (!controller.signal.aborted) setNotice(unsafe ? "unknown" : "failed");
+      if (!controller.signal.aborted) setNotice(failureNotice());
     } finally {
       if (active.current === controller) {
         active.current = null;
@@ -68,7 +83,7 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
     }}>
       <label className="grid gap-1 text-sm">{copy.attempt}
         <input name="attemptID" className={input} required disabled={lock} maxLength={36}
-          pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" />
+          pattern={uuidPattern} />
       </label>
       <Button type="submit" variant="secondary" className="justify-self-start" disabled={lock}>{copy.lookup}</Button>
     </form>
@@ -87,6 +102,7 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
           !reason || new TextEncoder().encode(reason).length > 500 || /\p{Cc}/u.test(reason)) return;
       const action: OperatorAction = { kind: "cancelPayment", attemptID: payment.attemptID,
         amount: String(amount), expectedBalance: String(balance), reason };
+      let submitted = false;
       void run(async context => {
         const options = await operatorRequest<components["schemas"]["OperatorAuthenticationOptions"]>(
           locale, "/api/operator/auth/action/options", "POST", action, context);
@@ -95,10 +111,11 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
         const credential = await requestPasskeyAssertion(options, context.signal);
         context.signal.throwIfAborted();
         setPayment(null);
+        submitted = true;
         const result = await operatorRequest<Receipt>(locale, "/api/operator/auth/action", "POST", { action, locale, credential }, context);
         context.signal.throwIfAborted();
-        setReceipt(result);
-      }, true);
+        setReceipt(checkedReceipt(result));
+      }, () => submitted ? "unknown" : "failed");
     }}>
       <label className="grid gap-1 text-sm">{copy.amount}
         <input name="amount" className={input} type="number" min={1} max={payment.balanceWon} step={1} required disabled={lock} />
@@ -113,8 +130,9 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
       void run(async context => {
         const result = await operatorRequest<Receipt>(locale, "/api/operator/auth/payment/reconcile", "POST", { operationID: pendingID }, context);
         context.signal.throwIfAborted();
-        if (result.operationID !== pendingID) throw new Error("Cancellation identity mismatch");
-        setReceipt(result);
+        const receipt = checkedReceipt(result);
+        if (receipt.operationID !== pendingID) throw new Error("Cancellation identity mismatch");
+        setReceipt(receipt);
         setPayment(null);
       });
     }}>{copy.reconcile}</Button>}
