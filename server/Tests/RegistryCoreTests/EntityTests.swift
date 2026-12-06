@@ -464,7 +464,11 @@ struct EntityTests {
 
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
-        let withScheduledJobLease = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        let withTransferReferences = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        #expect(withTransferReferences.count == 62)
+        #expect(withTransferReferences.last == "CreateDownloadTransferReferences")
+        #expect(Set(withTransferReferences).count == withTransferReferences.count)
+        let withScheduledJobLease = Array(withTransferReferences.dropLast())
         #expect(withScheduledJobLease.count == 61)
         #expect(withScheduledJobLease.last == "AddScheduledJobLease")
         #expect(Set(withScheduledJobLease).count == withScheduledJobLease.count)
