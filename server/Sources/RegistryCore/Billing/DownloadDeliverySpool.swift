@@ -16,7 +16,7 @@ public struct DownloadDeliverySpool: Sendable {
     public init(directory: URL) { self.directory = directory }
 
     public enum SpoolError: Error {
-        case invalidFile, missingCheckpoint, truncatedFile, unfinishedRotatedLine, lineTooLarge
+        case invalidFile, missingActiveFile, missingCheckpoint, truncatedFile, unfinishedRotatedLine, lineTooLarge
     }
 
     private struct Cursor: Sendable, Equatable {
@@ -32,15 +32,54 @@ public struct DownloadDeliverySpool: Sendable {
         let events: [DownloadDeliveryEvent]
     }
 
+    public enum Progress: Equatable, Sendable {
+        case advanced, caughtUp, waitingForCompleteLine
+    }
+
+    private enum ReadResult {
+        case batch(Batch), caughtUp, waitingForCompleteLine
+    }
+
+    public static func automaticUsageBillingAllowed(
+        afterDrainingSpool drained: Bool, on database: any Database, at: Date = Date()
+    ) async throws -> Bool {
+        if drained { return true }
+        guard let sql = database as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
+        let mode = try await sql.raw("""
+            SELECT EXISTS (
+              SELECT 1 FROM download_transfer_billing_cutover WHERE effective_at <= \(bind: at)
+            ) AS measured
+            """).first()
+        return try mode?.decode(column: "measured", as: Bool.self) == false
+    }
+
+    public func drainAvailable(on database: any Database) async throws -> Bool {
+        // Keep each worker cycle bounded and give other scheduled jobs a chance to run.
+        for _ in 0..<4 {
+            try Task.checkCancellation()
+            switch try await collect(on: database) {
+            case .caughtUp: return true
+            case .waitingForCompleteLine: return false
+            case .advanced: continue
+            }
+        }
+        return false
+    }
+
     @discardableResult
-    public func collect(on database: any Database) async throws -> Bool {
+    public func collect(on database: any Database) async throws -> Progress {
         let before = try await cursor(on: database)
-        guard let batch = try readBatch(from: before) else { return false }
+        let batch: Batch
+        switch try readBatch(from: before) {
+        case .caughtUp: return .caughtUp
+        case .waitingForCompleteLine: return .waitingForCompleteLine
+        case .batch(let value): batch = value
+        }
         return try await database.transaction { tx in
             guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
             let lock = try await sql.raw("SELECT pg_try_advisory_xact_lock(41204236) AS acquired").first()
             guard try lock?.decode(column: "acquired", as: Bool.self) == true,
-                  try await cursor(on: tx) == before else { return false }
+                  try await cursor(on: tx) == before else { return .advanced }
             let deliveries = FluentDownloadDeliveryStore(database: tx)
             for event in batch.events {
                 _ = try await deliveries.record(event)
@@ -51,7 +90,7 @@ public struct DownloadDeliverySpool: Sendable {
                 ON CONFLICT (singleton) DO UPDATE SET device = EXCLUDED.device, inode = EXCLUDED.inode,
                   byte_offset = EXCLUDED.byte_offset
                 """).run()
-            return true
+            return .advanced
         }
     }
 
@@ -65,10 +104,11 @@ public struct DownloadDeliverySpool: Sendable {
                           offset: row.decode(column: "byte_offset", as: Int64.self))
     }
 
-    private func readBatch(from checkpoint: Cursor?) throws -> Batch? {
+    private func readBatch(from checkpoint: Cursor?) throws -> ReadResult {
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         let rolled = names.filter { $0.hasPrefix("deliveries-") && $0.hasSuffix(".log") }.sorted()
-        let ordered = rolled + (names.contains(Self.activeName) ? [Self.activeName] : [])
+        guard names.contains(Self.activeName) else { throw SpoolError.missingActiveFile }
+        let ordered = rolled + [Self.activeName]
         var located = checkpoint == nil
         for name in ordered {
             let descriptor = open(directory.appendingPathComponent(name).path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
@@ -90,15 +130,15 @@ public struct DownloadDeliverySpool: Sendable {
             try handle.seek(toOffset: UInt64(offset))
             let input = try handle.read(upToCount: Self.maximumRead) ?? Data()
             if input.isEmpty {
-                if name == Self.activeName, checkpoint == nil {
-                    return Batch(next: identity, events: [])
+                if name == Self.activeName, checkpoint?.sameFile(identity) != true {
+                    return .batch(Batch(next: identity, events: []))
                 }
                 continue
             }
             guard let end = input.lastIndex(of: 10) else {
                 if input.count == Self.maximumRead { throw SpoolError.lineTooLarge }
                 if name != Self.activeName { throw SpoolError.unfinishedRotatedLine }
-                return nil
+                return .waitingForCompleteLine
             }
             if name != Self.activeName && input.count < Self.maximumRead && end != input.index(before: input.endIndex) {
                 throw SpoolError.unfinishedRotatedLine
@@ -108,10 +148,10 @@ public struct DownloadDeliverySpool: Sendable {
             }
             let next = Cursor(device: identity.device, inode: identity.inode,
                               offset: offset + Int64(input.distance(from: input.startIndex, to: end) + 1))
-            return Batch(next: next, events: events)
+            return .batch(Batch(next: next, events: events))
         }
         guard located else { throw SpoolError.missingCheckpoint }
-        return nil
+        return .caughtUp
     }
 }
 

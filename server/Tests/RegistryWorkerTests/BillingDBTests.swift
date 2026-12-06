@@ -52,9 +52,9 @@ final class BillingDBTests: XCTestCase {
 
             try (log() + Data([10]) + second.prefix(8)).write(to: current)
             let first = try await spool.collect(on: app.db)
-            XCTAssertTrue(first)
+            XCTAssertEqual(first, .advanced)
             let partial = try await spool.collect(on: app.db)
-            XCTAssertFalse(partial)
+            XCTAssertEqual(partial, .waitingForCompleteLine)
             let writer = try FileHandle(forWritingTo: current)
             try writer.seekToEnd()
             try writer.write(contentsOf: second.dropFirst(8) + Data([10]))
@@ -63,20 +63,53 @@ final class BillingDBTests: XCTestCase {
             try (log() + Data([10])).write(to: current)
 
             let remainder = try await spool.collect(on: app.db)
-            XCTAssertTrue(remainder)
+            XCTAssertEqual(remainder, .advanced)
             let resumed = try await spool.collect(on: app.db)
-            XCTAssertTrue(resumed)
+            XCTAssertEqual(resumed, .advanced)
             let replay = try await spool.collect(on: app.db)
-            XCTAssertFalse(replay)
+            XCTAssertEqual(replay, .caughtUp)
             let sql = try XCTUnwrap(app.db as? any SQLDatabase)
             let count = try await sql.raw("SELECT COUNT(*)::int AS count FROM download_delivery_events").first()
             XCTAssertEqual(try count?.decode(column: "count", as: Int.self), 3)
 
+            let replacement = dir.appendingPathComponent("replacement")
+            try Data().write(to: replacement)
             try FileManager.default.removeItem(at: current)
             do {
                 _ = try await spool.collect(on: app.db)
-                XCTFail("missing checkpoint segment must be reported")
+                XCTFail("missing active spool file must be reported")
+            } catch DownloadDeliverySpool.SpoolError.missingActiveFile {}
+            try FileManager.default.moveItem(at: replacement, to: current)
+            do {
+                _ = try await spool.collect(on: app.db)
+                XCTFail("missing checkpoint segment must be reported even after replacement")
             } catch DownloadDeliverySpool.SpoolError.missingCheckpoint {}
+        }
+    }
+
+    func testUsageBillingRequiresDrainedSpoolOnlyAfterMeasuredCutover() async throws {
+        struct RollBackFixture: Error {}
+        try await withDB { app, _ in
+            let before = Date()
+            let cutover = FluentTransferLedger.bucketStart(before).addingTimeInterval(1200)
+            let legacy = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: false, on: app.db, at: before)
+            XCTAssertTrue(legacy)
+            do {
+                try await app.db.transaction { tx in
+                    let sql = try XCTUnwrap(tx as? any SQLDatabase)
+                    try await sql.raw("INSERT INTO download_transfer_billing_cutover (effective_at) VALUES (\(bind: cutover))").run()
+                    let beforeCutover = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: false, on: tx, at: before)
+                    let atCutover = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: false, on: tx, at: cutover)
+                    let caughtUp = try await DownloadDeliverySpool.automaticUsageBillingAllowed(afterDrainingSpool: true, on: tx, at: cutover)
+                    XCTAssertTrue(beforeCutover)
+                    XCTAssertFalse(atCutover)
+                    XCTAssertTrue(caughtUp)
+                    XCTAssertTrue(BillingUsageInvoiceJob().requiresCompleteDownloadLedger)
+                    XCTAssertFalse(UsageRollupJob().requiresCompleteDownloadLedger)
+                    throw RollBackFixture()
+                }
+                XCTFail("fixture transaction must not commit")
+            } catch is RollBackFixture {}
         }
     }
 
