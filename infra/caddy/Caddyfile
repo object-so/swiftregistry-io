@@ -10,6 +10,7 @@
 	request>headers>Authorization delete
 	request>headers>Cookie delete
 	request>headers>X-Csrf-Token delete
+	request>headers>X-Swiftregistry-Delivery-Id delete
 	resp_headers>Set-Cookie delete
 	# Redirect fragments can also carry one-time invitation capabilities.
 	request>uri regexp "\?.*$" ""
@@ -132,6 +133,14 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 		not path /{$S3_BUCKET_ARTIFACTS}/
 	}
 	handle @artifact_download {
+		@measured_transfer {
+			method GET
+			expression `{http.request.uri.query.sr-transfer-id}.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`
+		}
+		log_append @measured_transfer <transfer_event {http.request.uuid}
+		log_append @measured_transfer <transfer_reference {http.request.uri.query.sr-transfer-id}
+		log_append @measured_transfer <transfer_source signed
+		request_header -X-SwiftRegistry-Delivery-ID
 		reverse_proxy minio:9000 {
 			# SwiftPM은 303을 따라갈 때 레지스트리 토큰을 그대로 보낸다. 서명 URL과 함께 오면 MinIO가 400을 반환한다(#535).
 			header_up -Authorization
@@ -148,6 +157,13 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 {$REGISTRY_HOST} {
 	import security_headers strict-origin-when-cross-origin
 	import access_log
+	@archive_transfer {
+		method GET
+		path_regexp ^/[^/]+/[^/]+/[^/]+[.]zip$
+	}
+	log_append @archive_transfer <transfer_event {http.request.uuid}
+	log_append @archive_transfer <transfer_reference {http.request.uuid}
+	log_append @archive_transfer <transfer_source registry
 
 	# 🔴 **관리 API를 이 호스트에서 차단한다.** 위 규약을 주석으로만 적어두고 `reverse_proxy`를
 	# 무조건 열어두면 약속이 지켜지지 않는다 — `TokenController`(`/api/tokens`),
@@ -195,7 +211,9 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 	# 타임아웃이 아니라 **전체 전송 마감시한**이다 — 300s 를 주면 느린 회선(대략 7Mbit/s 이하)에서
 	# 한도에 가까운 아카이브 전송이 정확히 그 시점에 끊긴다. 여유를 주는 게 아니라 없던 제한을
 	# 만드는 것이다. 기본값이 무제한이고 Caddy 는 응답을 버퍼링하지 않으므로(스트리밍) 그대로 둔다.
-	reverse_proxy api:8080
+	reverse_proxy api:8080 {
+		header_up X-SwiftRegistry-Delivery-ID {http.request.uuid}
+	}
 }
 
 # ── 리다이렉트 (www.* 와 .net → 정본) ───────────────────────────────────────────

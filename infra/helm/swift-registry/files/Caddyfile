@@ -55,6 +55,14 @@
       query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Credential=* X-Amz-Date=* X-Amz-Expires=* X-Amz-SignedHeaders=* X-Amz-Signature=*
     }
     handle @artifact_download {
+      @measured_transfer {
+        method GET
+        expression `{http.request.uri.query.sr-transfer-id}.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`
+      }
+      log_append @measured_transfer <transfer_event {http.request.uuid}
+      log_append @measured_transfer <transfer_reference {http.request.uri.query.sr-transfer-id}
+      log_append @measured_transfer <transfer_source signed
+      request_header -X-SwiftRegistry-Delivery-ID
       # Preserve the signed Host, path and query; MinIO verifies the complete signature.
       reverse_proxy {$MINIO_UPSTREAM} {
         header_up -Authorization
@@ -68,6 +76,13 @@
   }
   @registry host {$REGISTRY_HOST}
   handle @registry {
+    @archive_transfer {
+      method GET
+      path_regexp ^/[^/]+/[^/]+/[^/]+[.]zip$
+    }
+    log_append @archive_transfer <transfer_event {http.request.uuid}
+    log_append @archive_transfer <transfer_reference {http.request.uuid}
+    log_append @archive_transfer <transfer_source registry
     @management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/*
     respond @management 404
     @not_tls not header X-Forwarded-Proto https
@@ -85,6 +100,7 @@
     reverse_proxy {$API_UPSTREAM} {
       header_up X-Forwarded-For {http.vars.client_ip}
       header_up -Forwarded
+      header_up X-SwiftRegistry-Delivery-ID {http.request.uuid}
     }
   }
   handle {

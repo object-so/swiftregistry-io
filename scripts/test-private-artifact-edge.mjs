@@ -27,6 +27,12 @@ if (mode === 'logs') {
     const headers = entry.request.headers ?? {};
     assert.ok(!('Authorization' in headers) && !('Cookie' in headers), 'Credential headers must be removed');
   }
+  const transfers = requests.filter(entry => entry.transfer_source === 'signed' && [200, 206].includes(entry.status));
+  const full = transfers.find(entry => entry.status === 200 && entry.size === 3);
+  assert.ok(full && /^[0-9a-f-]{36}$/.test(full.transfer_reference), 'Signed download measurement is missing');
+  const partial = transfers.find(entry => entry.status === 206 && entry.size === 2 && entry.transfer_reference === full.transfer_reference);
+  assert.ok(partial && partial.transfer_event && full.transfer_event && partial.transfer_event !== full.transfer_event,
+    'A repeated URL must record a distinct delivery event with the actual range response size');
   console.log('Edge access/error logs: path retained; capabilities and credential headers absent');
   process.exit(0);
 }
