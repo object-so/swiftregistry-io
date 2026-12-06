@@ -39,24 +39,26 @@ public struct DownloadBillingCutover: Sendable {
         guard let sql = database as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
         // Two worker polling intervals. A stale, missing or explicitly failed poll is insufficient.
         guard let row = try await sql.raw("""
+            WITH check_at AS MATERIALIZED (SELECT clock_timestamp() AS at)
             SELECT EXISTS (
                 SELECT 1 FROM download_delivery_spool_checkpoint
-                WHERE drained_at >= GREATEST(\(bind: verifiedSince), CURRENT_TIMESTAMP - interval '120 seconds')
-                  AND drained_at <= CURRENT_TIMESTAMP
+                WHERE drained_at >= GREATEST(\(bind: verifiedSince), check_at.at - interval '120 seconds')
+                  AND drained_at <= check_at.at
               ) AS caught_up,
               EXISTS (
                 SELECT 1 FROM download_delivery_events event
                 JOIN download_transfer_references reference ON reference.id = event.reference_id
                 WHERE reference.source = 'registry' AND event.observed_at >= \(bind: verifiedSince)
-                  AND event.observed_at <= CURRENT_TIMESTAMP
+                  AND event.observed_at <= check_at.at
               ) AS public_delivery,
               EXISTS (
                 SELECT 1 FROM download_delivery_events event
                 JOIN download_transfer_references reference ON reference.id = event.reference_id
                 WHERE reference.source = 'signed' AND event.observed_at >= \(bind: verifiedSince)
-                  AND event.observed_at <= CURRENT_TIMESTAMP
+                  AND event.observed_at <= check_at.at
               ) AS signed_delivery,
               (SELECT effective_at FROM download_transfer_billing_cutover) AS scheduled_at
+            FROM check_at
             """).first()
         else { throw Rejection.incompleteEvidence }
         return try Readiness(caughtUp: row.decode(column: "caught_up", as: Bool.self),
