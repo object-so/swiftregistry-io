@@ -64,6 +64,7 @@ if tool == "gh":
 if tool == "smoke":
     state["smoke_lock"] = state.get("lock", False)
     state["smoke_artifact_host"] = os.environ.get("ARTIFACT_HOST")
+    state.setdefault("smoke_public_hosts", []).append(os.environ.get("PUBLIC_HOST"))
     state["smoke_record"] = (root / "env/secrets/.deployment").read_text()
     state["smoke_old_files"] = all(pathlib.Path(p).exists() for p in state["old_files"])
     result(code=state.get("smoke_exit", 0))
@@ -93,7 +94,7 @@ if args[:2] == ['container', 'inspect']:
     secret_indexes = {'postgres':[0], 'minio':[1,2], 'minio-init':[1,2,3,4], 'api':[3,4,5,6],
                       'migrate':[3,4,5,6], 'worker':[6]}
     checkpoint = root / 'env/secrets/.deployment'
-    refs = checkpoint.read_text().splitlines()[1:]
+    refs = [line for line in checkpoint.read_text().splitlines()[1:] if not line.startswith('env-v1 ')]
     names = state['secret_names'] + ['toss_secret_key', 'toss_webhook_security_key', 'billing_key_encryption_key']
     if service in ('api', 'migrate', 'worker'):
         secret_indexes[service] += list(range(7, len(refs)))
@@ -160,6 +161,17 @@ if "up" in args:
     overrides = [pathlib.Path(a) for a in args if '.override.json' in a]
     if overrides: state['rollback_override'] = json.loads(overrides[0].read_text())
     state.setdefault("up_commits", []).append(state["head"])
+    state.setdefault("up_env_files", []).append(args[args.index("--env-file") + 1])
+    state.setdefault("up_redirects", []).append(os.environ["REDIRECT_HOSTS_HTTP"])
+    if state["head"] == state["target"] and state.get("rollback_env_change"):
+        snapshot = root / "env/secrets/.env-versions/previous"
+        if state["rollback_env_change"] == "missing":
+            snapshot.unlink()
+        elif state["rollback_env_change"] == "checkpoint":
+            record = root / "env/secrets/.deployment"
+            record.write_text(record.read_text().replace("env-v1 previous", "env-v1 target"))
+        else:
+            snapshot.write_text("changed after preflight\n")
     state["running"] = state["head"]
     state["up_lock"] = state.get("lock", False)
     if state["head"] == state["target"]:
@@ -284,7 +296,7 @@ class DeployTransactionTests(unittest.TestCase):
             state_file.write_text(json.dumps(state))
             yield root, workspace, scripts, binary, env_file, secrets, state_file, old_record, state["target"]
 
-    def run_deploy(self, fixture, command=("deploy", "v0.13.0")):
+    def run_deploy(self, fixture, command=("deploy", "v0.13.0"), **extra_env):
         root, workspace, scripts, binary, env_file, *_ = fixture
         return subprocess.run(
             ["bash", str(scripts / "deploy-prod.sh"), *command],
@@ -292,8 +304,100 @@ class DeployTransactionTests(unittest.TestCase):
             env={"PATH": str(binary) + ":" + os.environ["PATH"],
                  "HOME": str(root), "PROD_ENV_FILE": str(env_file),
                  "DEPLOY_REPO_ROOT": str(workspace),
-                 "DOCKER_HOST": "unix:///fixture/docker.sock"},
+                 "DOCKER_HOST": "unix:///fixture/docker.sock", **extra_env},
         )
+
+    def stage_environment_versions(self, fixture):
+        _, _, _, _, env_file, secrets, *_ = fixture
+        versions = secrets / ".env-versions"
+        versions.mkdir(mode=0o700)
+        old = env_file.read_bytes().replace(b"www.fixture.invalid", b"legacy.fixture.invalid")
+        old = old.replace(b"PUBLIC_HOST=fixture.invalid", b"PUBLIC_HOST=legacy-public.fixture.invalid")
+        for version, contents in (("previous", old), ("target", env_file.read_bytes())):
+            path = versions / version
+            path.write_bytes(contents)
+            path.chmod(0o600)
+        checkpoint = secrets / ".deployment"
+        with checkpoint.open("a") as output:
+            output.write(f"env-v1 previous {hashlib.sha256(old).hexdigest()}\n")
+        return checkpoint.read_bytes()
+
+    def test_versioned_env_rollback_restores_exact_file_and_redirects(self):
+        with self.fixture(up_exit=1) as fixture:
+            checkpoint = self.stage_environment_versions(fixture)
+            result = self.run_deploy(fixture, PROD_ENV_VERSION="target")
+            self.assertNotEqual(result.returncode, 0)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(state["up_commits"], [fixture[8], "b" * 40])
+            self.assertEqual(state["up_env_files"], [str(fixture[5] / ".env-versions/target"), str(fixture[5] / ".env-versions/previous")])
+            self.assertEqual(state["up_redirects"], ["http://www.fixture.invalid", "http://legacy.fixture.invalid"])
+            self.assertEqual(state["smoke_public_hosts"], ["legacy-public.fixture.invalid"])
+            self.assertEqual((fixture[5] / ".deployment").read_bytes(), checkpoint)
+
+    def test_versioned_env_rollback_withholds_up_if_snapshot_disappears_or_changes(self):
+        for failure in ("missing", "tampered"):
+            with self.subTest(failure=failure), self.fixture(up_exit=1, rollback_env_change=failure) as fixture:
+                checkpoint = self.stage_environment_versions(fixture)
+                result = self.run_deploy(fixture, PROD_ENV_VERSION="target")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("이전 환경 버전", result.stderr)
+                state = json.loads(fixture[6].read_text())
+                self.assertEqual(state["up_commits"], [fixture[8]])
+                self.assertEqual(len(list(fixture[5].glob(".rollback-baseline-*.json"))), 2)
+                self.assertEqual((fixture[5] / ".deployment").read_bytes(), checkpoint)
+
+    def test_versioned_env_rollback_rejects_replaced_checkpoint(self):
+        with self.fixture(up_exit=1, rollback_env_change="checkpoint") as fixture:
+            checkpoint = self.stage_environment_versions(fixture)
+            result = self.run_deploy(fixture, PROD_ENV_VERSION="target")
+            self.assertNotEqual(result.returncode, 0)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(state["up_commits"], [fixture[8]])
+            self.assertEqual(len(list(fixture[5].glob(".rollback-baseline-*.json"))), 2)
+            self.assertEqual((fixture[5] / ".deployment").read_bytes(),
+                             checkpoint.replace(b"env-v1 previous", b"env-v1 target"))
+
+    def test_versioned_env_deploy_records_target_only_after_smoke(self):
+        with self.fixture() as fixture:
+            checkpoint = self.stage_environment_versions(fixture)
+            result = self.run_deploy(fixture, PROD_ENV_VERSION="target")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            state = json.loads(fixture[6].read_text())
+            self.assertEqual(state["smoke_record"].encode(), checkpoint)
+            digest = hashlib.sha256(fixture[4].read_bytes()).hexdigest()
+            lines = (fixture[5] / ".deployment").read_text().splitlines()
+            self.assertEqual(lines[0], fixture[8])
+            self.assertEqual(lines[-1], f"env-v1 target {digest}")
+
+    def test_versioned_env_plain_up_cannot_bypass_checkpoint(self):
+        with self.fixture() as fixture:
+            checkpoint = self.stage_environment_versions(fixture)
+            result = self.run_deploy(fixture, command=("up",))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("up_commits", json.loads(fixture[6].read_text()))
+            self.assertEqual((fixture[5] / ".deployment").read_bytes(), checkpoint)
+
+    def test_versioned_env_unavailable_or_inconsistent_stops_before_checkout(self):
+        for failure in ("missing", "symlink", "different", "legacy", "version-less"):
+            with self.subTest(failure=failure), self.fixture() as fixture:
+                if failure != "legacy":
+                    self.stage_environment_versions(fixture)
+                if failure == "missing":
+                    (fixture[5] / ".env-versions/previous").unlink()
+                if failure == "symlink":
+                    target = fixture[5] / ".env-versions/target"
+                    target.unlink()
+                    target.symlink_to(fixture[4])
+                if failure == "different":
+                    with fixture[4].open("a") as output:
+                        output.write("FIXTURE_NEW=value\n")
+                params = {} if failure == "version-less" else {"PROD_ENV_VERSION": "target"}
+                checkpoint = (fixture[5] / ".deployment").read_bytes()
+                result = self.run_deploy(fixture, **params)
+                self.assertNotEqual(result.returncode, 0)
+                calls = json.loads(fixture[6].read_text())["calls"]
+                self.assertFalse(any(tool == "git" and "checkout" in args for tool, args in calls))
+                self.assertEqual((fixture[5] / ".deployment").read_bytes(), checkpoint)
 
     def order(self, state):
         names = []

@@ -303,12 +303,16 @@ DOCKER_DIR="$(dirname "$DOCKER_BIN")"
 # 각 호스트에 접두사를 붙일 수 없다. 사람이 맞춰야 하는 두 번째 변수를 만들면 그 동기화 누락이
 # 곧 "일부 별칭만 리다이렉트되는" 조용한 결함이 되므로, **한 곳에서 계산**한다.
 # compose 의 값 우선순위는 셸 환경 > `--env-file` 이라 `env -i` 로 넘긴 이 값이 그대로 쓰인다.
-redirect_hosts_raw="$(env_value REDIRECT_HOSTS)"
-REDIRECT_HOSTS_HTTP=""
-for _h in $redirect_hosts_raw; do
-	REDIRECT_HOSTS_HTTP="${REDIRECT_HOSTS_HTTP}${REDIRECT_HOSTS_HTTP:+ }http://${_h}"
-done
-[ -n "$REDIRECT_HOSTS_HTTP" ] || die "$PROD_ENV_FILE 의 REDIRECT_HOSTS 가 비어 있다"
+load_redirect_hosts() {
+	local redirect_hosts_raw _h
+	redirect_hosts_raw="$(env_value REDIRECT_HOSTS)"
+	REDIRECT_HOSTS_HTTP=""
+	for _h in $redirect_hosts_raw; do
+		REDIRECT_HOSTS_HTTP="${REDIRECT_HOSTS_HTTP}${REDIRECT_HOSTS_HTTP:+ }http://${_h}"
+	done
+	[ -n "$REDIRECT_HOSTS_HTTP" ]
+}
+load_redirect_hosts || die "$PROD_ENV_FILE 의 REDIRECT_HOSTS 가 비어 있다"
 
 # 🔴 **데몬 선택 변수는 `env -i` 를 통과시킨다.** 러너 가드는 주변 환경에서 돌아
 # `DOCKER_HOST`/`DOCKER_CONTEXT` 를 반영하는데, `env -i` 가 그것을 버리면 **가드가 검사한 데몬과
@@ -427,7 +431,26 @@ write_deployed_paths() {
 	fi
 }
 
-# The checkpoint contains a commit and seven legacy or ten immutable secret paths.
+# Version files come from the approved restore procedure. Never derive a previous version from the live input.
+deploy_env_digest() {
+	python3 -I "$CONTROLLER_SCRIPTS/deploy-runtime-baseline.py" env-digest "$1" "$2" 2>/dev/null
+}
+
+verify_target_env() {
+	[ -z "$_deploy_env_record" ] || [ "$(deploy_env_digest "$PROD_ENV_FILE" staged)" = "$_deploy_target_env_digest" ]
+}
+
+select_rollback_env() {
+	[ -n "$_deploy_previous_env" ] || return 0
+	if [ "$(deploy_env_digest "$_deploy_previous_env" staged)" != "$_deploy_previous_env_digest" ]; then
+		printf '%s\n' 'ERROR: 이전 환경 버전의 파일 또는 해시를 확인할 수 없다 — 이전 스택을 기동하지 않는다' >&2
+		return 1
+	fi
+	PROD_ENV_FILE="$_deploy_previous_env"
+	load_redirect_hosts
+}
+
+# The checkpoint contains a commit, secret paths and, when configured, an environment version.
 deploy_begin() {
 	_deploy_dirty="$(git -C "$REPO_ROOT" status --porcelain=v1 --untracked-files=all)" || die "작업 트리 상태를 조회할 수 없다"
 	[ -z "$_deploy_dirty" ] || die "작업 트리에 변경이 있어 배포하지 않는다"
@@ -440,7 +463,31 @@ deploy_begin() {
 	case "$_deploy_mode" in 600 | 400) ;; *) die "배포 기록은 0600 또는 0400이어야 한다" ;; esac
 	_deploy_owner="$(stat -c '%u' "$_deploy_record" 2>/dev/null || stat -f '%u' "$_deploy_record")" || die "배포 기록 소유자를 확인할 수 없다"
 	case "$_deploy_owner" in 0 | "$me_uid") ;; *) die "배포 기록 소유자가 올바르지 않다" ;; esac
-	case "$(wc -l < "$_deploy_record" | tr -d ' ')" in
+	local checkpoint_lines
+	checkpoint_lines="$(wc -l < "$_deploy_record" | tr -d ' ')"
+	_deploy_previous_env=""
+	_deploy_env_record=""
+	case "$checkpoint_lines" in
+		9 | 12)
+			local version_pattern='^env-v1 ([A-Za-z0-9_-]{1,128}) ([0-9a-f]{64})$'
+			local target_version_pattern='^[A-Za-z0-9_-]{1,128}$'
+			[[ "$(tail -n 1 "$_deploy_record")" =~ $version_pattern ]] || die "이전 환경 버전 기록이 잘못됐다"
+			_deploy_previous_env="$SECRETS_DIR/.env-versions/${BASH_REMATCH[1]}"
+			_deploy_previous_env_digest="${BASH_REMATCH[2]}"
+			[[ "${PROD_ENV_VERSION:-}" =~ $target_version_pattern ]] || die "배포 대상 환경 버전을 지정해야 한다"
+			_deploy_target_env="$SECRETS_DIR/.env-versions/$PROD_ENV_VERSION"
+			_deploy_target_env_digest="$(deploy_env_digest "$_deploy_target_env" staged)" || die "대상 환경 버전 파일을 확인할 수 없다"
+			[ "$(deploy_env_digest "$PROD_ENV_FILE" input)" = "$_deploy_target_env_digest" ] || die "대상 환경 버전과 입력 파일의 해시가 다르다"
+			[ "$(deploy_env_digest "$_deploy_previous_env" staged)" = "$_deploy_previous_env_digest" ] || die "이전 환경 버전을 복원할 수 없다"
+			_deploy_env_record="env-v1 $PROD_ENV_VERSION $_deploy_target_env_digest"
+			PROD_ENV_FILE="$_deploy_target_env"
+			checkpoint_lines=$((checkpoint_lines - 1))
+			;;
+		*)
+			[ -z "${PROD_ENV_VERSION:-}" ] || die "이전 환경 버전이 검증된 배포 기록이 필요하다"
+			;;
+	esac
+	case "$checkpoint_lines" in
 		8) _deploy_names="postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url" ;;
 		11) _deploy_names="postgres_password minio_root_user minio_root_password s3_access_key_id s3_secret_access_key token_hash_pepper database_url toss_secret_key toss_webhook_security_key billing_key_encryption_key" ;;
 		*) die "이전 배포 기록 형식이 잘못됐다" ;;
@@ -449,7 +496,7 @@ deploy_begin() {
 	case "$_deploy_previous" in *[!0-9a-f]* | '') die "이전 배포 커밋이 잘못됐다" ;; esac
 	[ "${#_deploy_previous}" = 40 ] || die "이전 배포 커밋 길이가 잘못됐다"
 	git -C "$REPO_ROOT" cat-file -e "$_deploy_previous^{commit}" || die "이전 배포 커밋을 확인할 수 없다"
-	_deploy_previous_paths="$(tail -n +2 "$_deploy_record")"
+	_deploy_previous_paths="$(sed -n "2,${checkpoint_lines}p" "$_deploy_record")"
 	_deploy_i=2
 	for _deploy_name in $_deploy_names; do
 		_deploy_file="$(sed -n "${_deploy_i}p" "$_deploy_record")"
@@ -579,11 +626,12 @@ deploy_finish() {
 					done
 					# The rollback must also replace mounts from the failed secret revision.
 					# shellcheck disable=SC2086
-					if deploy_lock_matches && nonroot_restore_if_started && deploy_lock_matches && run_runtime_baseline verify \
+					if select_rollback_env && deploy_lock_matches && nonroot_restore_if_started && deploy_lock_matches && run_runtime_baseline verify \
 						&& _runtime_override="$SECRETS_DIR/.rollback-baseline-$DEPLOY_LOCK_ID.override.json" \
+						&& select_rollback_env && deploy_lock_matches \
 						&& run_compose up -d --wait --no-build --pull never $recreate_flag \
 						&& deploy_lock_matches && run_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
-						&& deploy_lock_matches && "$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke \
+						&& select_rollback_env && deploy_lock_matches && PROD_ENV_FILE="$PROD_ENV_FILE" "$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke \
 						&& deploy_lock_matches && write_deployed_paths "$_deploy_previous_paths"; then
 						_runtime_recovered=true
 						log "이전 배포 복구 스모크 통과"
@@ -809,7 +857,11 @@ case "$cmd" in
 		deploy_lock_held() {
 			deploy_lock_matches || die "배포 잠금이 사라졌거나 다른 배포의 것으로 바뀌었다. 다른 배포와 겹쳤을 수 있으므로 중단한다 — 상태를 확인하고 다시 실행할 것"
 		}
-		if [ "$cmd" = deploy ]; then deploy_begin; fi
+		if [ "$cmd" = deploy ]; then
+			deploy_begin
+		elif [ -n "${PROD_ENV_VERSION:-}" ] || { [ -f "$SECRETS_DIR/.deployment" ] && grep -q '^env-v1 ' "$SECRETS_DIR/.deployment"; }; then
+			die "환경 버전을 쓰는 배포는 deploy 명령으로만 기동할 수 있다"
+		fi
 		if [ -e "$_nonroot_marker" ]; then
 			grep -q 'non-root 전환 필요' "$COMPOSE_FILE" \
 				|| die "볼륨이 전환된 채 복원되지 않았다($_nonroot_marker). 소유권 검사가 있는 H1 이후 커밋만 기동한다 — pipeline-tiers.md의 전진 복구 절차를 따를 것"
@@ -923,6 +975,7 @@ case "$cmd" in
 		# 비밀번호를 보지 않아 **healthcheck 는 초록인데 앱만 인증 실패**로 죽는 — 원인을 찾기
 		# 가장 어려운 형태다. 볼륨이 이미 있을 때만 안내한다(최초 배포에는 해당 없는 이야기다).
 		if [ "$cmd" = deploy ]; then
+			verify_target_env || die "대상 환경 버전이 바뀌었다"
 			run_compose config --format json | run_runtime_baseline target || die "대상 Compose가 원본 데이터 볼륨 연결을 보존하지 않는다"
 			deploy_lock_held
 			if [ -n "$_nonroot_dir" ]; then
@@ -982,11 +1035,16 @@ case "$cmd" in
 		# 있는 디렉터리로 지정했더라도 그 파일들은 건드리지 않는다.
 		if [ "$cmd" = deploy ]; then
 			deploy_lock_held
-			"$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke || die "스모크 실패"
+			verify_target_env || die "대상 환경 버전이 바뀌었다"
+			PROD_ENV_FILE="$PROD_ENV_FILE" "$CONTROLLER_SCRIPTS/deploy-prod.sh" smoke || die "스모크 실패"
+			verify_target_env || die "대상 환경 버전이 바뀌었다"
 			deploy_lock_held
 			_deploy_tmp="$(mktemp "$SECRETS_DIR/.deployment.XXXXXX")" || die "배포 기록 임시 파일을 만들 수 없다"
 			chmod 0600 "$_deploy_tmp"
 			printf '%s\n' "$_deploy_commit" "$_now" > "$_deploy_tmp" || die "배포 기록을 쓸 수 없다"
+			if [ -n "$_deploy_env_record" ]; then
+				printf '%s\n' "$_deploy_env_record" >> "$_deploy_tmp" || die "환경 버전을 기록할 수 없다"
+			fi
 		fi
 		deploy_lock_held
 		if [ -z "${rest# }" ]; then
