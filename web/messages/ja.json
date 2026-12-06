@@ -2187,6 +2187,8 @@
     "connected": "連携済み",
     "connect": "連携",
     "disconnect": "連携解除",
+    "connectionRemoved": "Swift Registryでログイン連携を解除しました。",
+    "manageProviderAccess": "{provider}でアクセス権を管理",
     "setPassword": "パスワードを設定",
     "removePassword": "パスワードを削除",
     "addPasskey": "パスキーを追加",

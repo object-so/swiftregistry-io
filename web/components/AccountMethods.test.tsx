@@ -172,6 +172,30 @@ describe("account credential action flow", () => {
     expect(screen.getByRole("button", { name: t.disconnect })).toBeDisabled();
   });
 
+  it.each([
+    ["github", "GitHub", "https://github.com/settings/applications"],
+    ["google", "Google", "https://support.google.com/accounts/answer/13533235"],
+  ] as const)("offers separate %s access management after confirming the local unlink", async (provider, name, url) => {
+    const linked: AccountStatus = { ...status, availableProviders: [provider], connections: [{ id: first, provider, reauthenticationAllowed: true }] };
+    const view = mount(linked);
+    view.refresh.mockResolvedValueOnce({ ...status, availableProviders: [provider] });
+    const disconnect = screen.getByRole("button", { name: t.disconnect });
+    await waitFor(() => expect(disconnect).toBeEnabled());
+    fireEvent.click(disconnect);
+    fireEvent.click(screen.getByRole("button", { name: t.verifyPassword }));
+    fireEvent.change(screen.getByLabelText(c.currentPassword), { target: { value: "fixture-password" } });
+    fireEvent.click(screen.getByRole("button", { name: t.verify }));
+    const confirm = await screen.findByRole("button", { name: t.confirmRemove });
+    expect(screen.queryByRole("link", { name: t.manageProviderAccess.replace("{provider}", name) })).not.toBeInTheDocument();
+    fireEvent.click(confirm);
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(t.connectionRemoved);
+    expect(within(notice).getByRole("link", { name: t.manageProviderAccess.replace("{provider}", name) })).toHaveAttribute("href", url);
+    expect(accountRequest).toHaveBeenCalledWith("en", `/api/account/connections/${first}`, "DELETE", expect.any(Object), expect.any(Object));
+    expect(accountRequest).toHaveBeenCalledTimes(1);
+  });
+
   it("does not relabel or submit an unlink target removed by another session", async () => {
     const linked: AccountStatus = { ...status, availableProviders: ["github"], connections: [{ id: first, provider: "github", reauthenticationAllowed: true }] };
     const refresh = vi.fn<() => Promise<AccountStatus>>().mockResolvedValue(status);
