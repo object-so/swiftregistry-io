@@ -4046,6 +4046,11 @@ export interface components {
             storageLimitBytes?: number | null;
             /** Format: int64 */
             transferLimitBytes?: number | null;
+            /**
+             * Format: date-time
+             * @description 실제 전송 바이트로 과금을 시작한 UTC 시각. 전환 전이거나 미등록이면 생략한다.
+             */
+            actualTransferBillingSince?: string;
             /** @description 현재 UTC 달력 월의 동일 조직·결제 환경에 기록된 Pro 청구 대상 전송량의 예상 초과요금. 무료 이용분·청구 적용 전 사용량은 제외하며, 이용 종료 후에도 기록된 대상분은 포함한다. 미정산 총액이 아니며 조회로 결제하지 않는다. */
             overageWon: number;
         };

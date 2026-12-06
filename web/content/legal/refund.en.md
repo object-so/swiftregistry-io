@@ -38,6 +38,8 @@ Cancellation does not erase unsettled usage already incurred. We do not initiate
 
 Transfer overage fees reflect actual usage and are not refundable. The exceptions above for duplicate or incorrect charges and statutory refunds still apply.
 
+After actual-transfer metering takes effect, public and private downloads are measured by response body bytes sent. Issuing a signed link or making a HEAD request does not count as transfer under that basis. Earlier ledger entries retain their original basis.
+
 ## Requests
 
 Email contact@object.so with your account email, payment date and reason. We reply within three business days of receipt and request payment cancellation within three business days after confirming eligibility. When the refund appears depends on the payment method and card issuer's processing schedule. This policy does not limit statutory refund rights.

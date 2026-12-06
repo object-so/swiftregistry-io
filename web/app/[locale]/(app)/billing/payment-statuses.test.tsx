@@ -125,9 +125,10 @@ it("accepts the same owned organization UUID in another case at checkout and pro
   const query = { org: beta.id.toUpperCase() };
   const checkout = renderToStaticMarkup(await CheckoutPage({ params: Promise.resolve({ locale: "en" }), searchParams: Promise.resolve(query) }));
   expect(checkout).toContain("9,900");
+  expect(authenticatedGet).toHaveBeenCalledExactlyOnceWith(`/api/orgs/${beta.id}/billing`);
   const callback = await SuccessPage({ params: Promise.resolve({ locale: "en" }), searchParams: Promise.resolve(query) });
   expect(callback.props.orgId).toBe(beta.id);
-  expect(authenticatedGet).not.toHaveBeenCalled();
+  expect(authenticatedGet).toHaveBeenCalledTimes(1);
 });
 it.each([undefined, [beta.id, beta.id], "00000000-0000-0000-0000-0000000000ff"])("never defaults an invalid or unowned billing org query (%j) to another membership", async org => {
   vi.mocked(getSessionUser).mockResolvedValue({

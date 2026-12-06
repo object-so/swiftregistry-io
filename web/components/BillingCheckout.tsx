@@ -28,7 +28,9 @@ function loadSDK(): Promise<void> {
   return sdkPromise;
 }
 
-export function BillingCheckout({ locale, orgId, invoice }: { locale: string; orgId: string; invoice?: BillingInvoice }) {
+export function BillingCheckout({ locale, orgId, invoice, transferBasis = "legacy" }: {
+  locale: string; orgId: string; invoice?: BillingInvoice; transferBasis?: "legacy" | "measured" | "unknown";
+}) {
   const t = getDictionary(locale).billing;
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -50,7 +52,9 @@ export function BillingCheckout({ locale, orgId, invoice }: { locale: string; or
   return <div className="mt-6 max-w-xl space-y-5 rounded-xl border border-line bg-surface p-6">
     <p className="text-xl font-bold">{invoice ? `₩${invoice.balanceWon.toLocaleString(locale)}` : proPrice(t.monthlyPrice)}</p>
     <p className="text-sm leading-relaxed text-ink-2">{invoice ? t.invoiceRegistrationNotice : t.registrationNotice}</p>
-    <p>{invoice ? `${invoice.period} · ${t.invoiceRevision} ${invoice.revision}` : t.overageNotice}</p>
+    <p>{invoice ? `${invoice.period} · ${t.invoiceRevision} ${invoice.revision}`
+      : transferBasis === "measured" ? t.measuredOverageNotice
+        : transferBasis === "unknown" ? t.overageNoticeUnknown : t.overageNotice}</p>
     <Link className="block text-accent-ink underline" href={publicHref(`/${locale}/legal/refund`)}>{t.refundPolicy}</Link>
     <p className="text-sm text-ink-2">{t.merchant}</p>
     <label className="flex items-start gap-3"><input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="mt-1" />{invoice ? t.invoiceAgree : t.agree}</label>
