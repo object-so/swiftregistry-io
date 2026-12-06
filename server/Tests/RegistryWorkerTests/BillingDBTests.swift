@@ -236,6 +236,12 @@ final class BillingDBTests: XCTestCase {
                     XCTAssertEqual(try billed.decode(column: "usage_authorization_id", as: UUID.self), authorization)
                     let manual = try XCTUnwrap(rows.last)
                     XCTAssertNil(try manual.decode(column: "usage_authorization_id", as: UUID?.self))
+
+                    try await UsageRollupJob(now: { observed }).run(tx)
+                    let rollups = try await UsageRollup.query(on: tx).filter(\.$organization.$id == scope.$organization.id).all()
+                    XCTAssertEqual(rollups.count, 2)
+                    XCTAssertEqual(rollups.reduce(0) { $0 + $1.transferBytes }, 144)
+                    XCTAssertTrue(rollups.allSatisfy { $0.storageBytes == 123 })
                     throw RollBackFixture()
                 }
                 XCTFail("fixture transaction must not commit")

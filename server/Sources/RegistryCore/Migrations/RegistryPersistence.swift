@@ -78,6 +78,7 @@ public enum RegistryPersistence {
             CreateDownloadTransferBillingCutover(),
             CreateDownloadDeliverySpoolCheckpoint(),
             AddDownloadDeliverySpoolReadiness(),
+            AddDownloadDeliveryUsageIndexes(),
         ]
     }
 }
