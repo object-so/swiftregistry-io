@@ -39,12 +39,20 @@ export default async function PackagesPage({
   const query = q.trim();
   const clientIP = (await headers()).get("x-forwarded-for");
   const requested = Math.min(Math.max(1, Number.parseInt(page, 10) || 1), Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE));
-  let result = await getPublicPackages(query, PAGE_SIZE, (requested - 1) * PAGE_SIZE, locale, clientIP);
-  const totalPages = result.kind === "found" ? Math.max(1, Math.ceil(result.total / PAGE_SIZE)) : 1;
-  const current = Math.min(requested, totalPages);
-  if (result.kind === "found" && result.total > 0 && current !== requested) {
-    result = await getPublicPackages(query, PAGE_SIZE, (current - 1) * PAGE_SIZE, locale, clientIP);
+  const pageCount = (total: number) => Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const loadPage = (pageNumber: number) => getPublicPackages(query, PAGE_SIZE, (pageNumber - 1) * PAGE_SIZE, locale, clientIP);
+  let current = requested;
+  let result = await loadPage(current);
+  if (result.kind === "found" && result.total > 0 && current > pageCount(result.total)) {
+    current = pageCount(result.total);
+    result = await loadPage(current);
+    if (result.kind === "found" && result.total > 0 && current > pageCount(result.total)) {
+      // Packages changed while correcting the page. Page one remains valid without another clamp.
+      current = 1;
+      result = await loadPage(current);
+    }
   }
+  const totalPages = result.kind === "found" ? pageCount(result.total) : 1;
   const shown = result.kind === "found" ? result.packages : [];
 
   const pageHref = (n: number) =>

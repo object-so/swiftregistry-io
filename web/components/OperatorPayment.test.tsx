@@ -13,20 +13,31 @@ const operatorID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const attemptID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const operationID = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 
-it.each([100, 900])("binds and reconciles a cancellation of %d won", async amount => {
-  const request = vi.mocked(operatorRequest);
-  request.mockReset().mockResolvedValueOnce({ attemptID, organizationID: operatorID, balanceWon: 900, cancellationEnabled: true })
-    .mockResolvedValueOnce({ userVerification: "required" })
-    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "pending" })
-    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "provider_confirmed" });
-  const credential = {} as Awaited<ReturnType<typeof requestPasskeyAssertion>>;
-  vi.mocked(requestPasskeyAssertion).mockResolvedValueOnce(credential);
+const payment = { attemptID, organizationID: operatorID, balanceWon: 900, cancellationEnabled: true };
+const credential = {} as Awaited<ReturnType<typeof requestPasskeyAssertion>>;
+
+function lookupPayment() {
   render(<OperatorPayment locale="en" operatorID={operatorID} copy={copy} disabled={false} onBusyChange={() => {}} />);
   fireEvent.change(screen.getByLabelText(copy.attempt), { target: { value: attemptID } });
   fireEvent.click(screen.getByRole("button", { name: copy.lookup }));
+}
+
+async function submitCancellation(amount: number) {
   fireEvent.change(await screen.findByLabelText(copy.amount), { target: { value: String(amount) } });
   fireEvent.change(screen.getByLabelText(copy.reason), { target: { value: "Approved refund" } });
   fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+}
+
+
+it.each([100, 900])("binds and reconciles a cancellation of %d won", async amount => {
+  const request = vi.mocked(operatorRequest);
+  request.mockReset().mockResolvedValueOnce(payment)
+    .mockResolvedValueOnce({ userVerification: "required" })
+    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "pending" })
+    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "provider_confirmed" });
+  vi.mocked(requestPasskeyAssertion).mockReset().mockResolvedValueOnce(credential);
+  lookupPayment();
+  await submitCancellation(amount);
   await screen.findByText(copy.pending);
   const action = { kind: "cancelPayment", attemptID, amount: String(amount), expectedBalance: "900", reason: "Approved refund" };
   const context = expect.objectContaining({ expectedOperatorID: operatorID });
@@ -36,4 +47,89 @@ it.each([100, 900])("binds and reconciles a cancellation of %d won", async amoun
   fireEvent.click(screen.getByRole("button", { name: copy.reconcile }));
   await screen.findByText(copy.provider_confirmed);
   expect(request).toHaveBeenNthCalledWith(4, "en", "/api/operator/auth/payment/reconcile", "POST", { operationID }, context);
+});
+
+it.each(["options", "passkey"])("reports failure before submitting a cancellation when %s fails", async step => {
+  const request = vi.mocked(operatorRequest).mockReset().mockResolvedValueOnce(payment);
+  const assertion = vi.mocked(requestPasskeyAssertion).mockReset();
+  if (step === "options") request.mockRejectedValueOnce(new Error("options unavailable"));
+  else {
+    request.mockResolvedValueOnce({ userVerification: "required" });
+    assertion.mockRejectedValueOnce(new DOMException("Passkey prompt canceled", "NotAllowedError"));
+  }
+
+  lookupPayment();
+  await submitCancellation(100);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(copy.failed);
+  expect(screen.getByRole("alert")).not.toHaveTextContent(copy.unknown);
+  expect(screen.getByRole("button", { name: copy.cancel })).toBeEnabled();
+  expect(request.mock.calls.map(args => args[1])).toEqual([
+    "/api/operator/auth/payment", "/api/operator/auth/action/options",
+  ]);
+});
+
+it.each([
+  ["lost", undefined],
+  ["missing operation ID", { paymentCancellationStatus: "pending" }],
+  ["invalid operation ID", { operationID: "not-a-uuid", paymentCancellationStatus: "pending" }],
+  ["unrecognized status", { operationID, paymentCancellationStatus: "unrecognized" }],
+])("requires lookup rather than resubmitting after a %s cancellation response", async (kind, response) => {
+  const request = vi.mocked(operatorRequest).mockReset().mockResolvedValueOnce(payment)
+    .mockResolvedValueOnce({ userVerification: "required" });
+  if (kind === "lost") request.mockRejectedValueOnce(new Error("response lost"));
+  else request.mockResolvedValueOnce(response);
+  request.mockResolvedValueOnce({ ...payment, cancellationEnabled: false, pendingOperationID: operationID })
+    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "provider_confirmed" });
+  vi.mocked(requestPasskeyAssertion).mockReset().mockResolvedValueOnce(credential);
+
+  lookupPayment();
+  await submitCancellation(100);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(copy.unknown);
+  expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: copy.reconcile })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: copy.lookup }));
+  fireEvent.click(await screen.findByRole("button", { name: copy.reconcile }));
+  await screen.findByText(copy.provider_confirmed);
+  expect(request.mock.calls.map(args => args[1])).toEqual([
+    "/api/operator/auth/payment", "/api/operator/auth/action/options", "/api/operator/auth/action",
+    "/api/operator/auth/payment", "/api/operator/auth/payment/reconcile",
+  ]);
+});
+
+it("keeps reconciliation available after an invalid receipt for the current operation", async () => {
+  const request = vi.mocked(operatorRequest).mockReset()
+    .mockResolvedValueOnce({ ...payment, cancellationEnabled: false, pendingOperationID: operationID })
+    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "unrecognized" })
+    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "provider_confirmed" });
+
+  lookupPayment();
+  const reconcile = await screen.findByRole("button", { name: copy.reconcile });
+  fireEvent.click(reconcile);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(copy.failed);
+  expect(screen.getByRole("button", { name: copy.reconcile })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: copy.reconcile }));
+  await screen.findByText(copy.provider_confirmed);
+  expect(request.mock.calls.map(args => args[1])).toEqual([
+    "/api/operator/auth/payment", "/api/operator/auth/payment/reconcile", "/api/operator/auth/payment/reconcile",
+  ]);
+});
+
+it("shows a valid refusal receipt without allowing another cancellation before lookup", async () => {
+  const request = vi.mocked(operatorRequest).mockReset().mockResolvedValueOnce(payment)
+    .mockResolvedValueOnce({ userVerification: "required" })
+    .mockResolvedValueOnce({ operationID, paymentCancellationStatus: "rejected" });
+  vi.mocked(requestPasskeyAssertion).mockReset().mockResolvedValueOnce(credential);
+
+  lookupPayment();
+  await submitCancellation(100);
+
+  await screen.findByText(copy.rejected);
+  expect(screen.getByRole("status")).toHaveTextContent(copy.rejected);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: copy.lookup })).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(3);
 });

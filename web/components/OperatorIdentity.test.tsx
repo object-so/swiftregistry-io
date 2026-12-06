@@ -16,7 +16,10 @@ const labels = ko.operatorAuth;
 
 describe("operator identity boundary", () => {
   beforeEach(() => { mocks.request.mockReset(); vi.clearAllMocks(); });
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/");
+  });
 
   it("shows only the actual identity and assigned role", async () => {
     mocks.request.mockResolvedValueOnce(a);
@@ -64,6 +67,40 @@ describe("operator identity boundary", () => {
     await userEvent.click(screen.getByRole("button", { name: labels.refresh }));
     expect(await screen.findByText(a.account.email)).toBeInTheDocument(); expect(mocks.replace).not.toHaveBeenCalled();
   });
+  it.each([
+    ["operator-audit", labels.audit.title],
+    ["operator-payment", labels.payment.title],
+    ["operator-quarantine", labels.releaseQuarantine.title],
+    ["operator-policy", labels.policy],
+  ])("explains why a direct link to %s is unavailable", async (section, label) => {
+    window.history.replaceState(null, "", "#" + section);
+    mocks.request.mockResolvedValueOnce(a);
+    render(<OperatorIdentity locale="ko" labels={labels} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("현재 역할로는 이 화면에 접근할 수 없습니다.");
+    expect(screen.queryByRole("link", { name: label })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: label })).not.toBeInTheDocument();
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears audit data and explains the denial when the active role changes", async () => {
+    window.history.replaceState(null, "", "#operator-audit");
+    mocks.request.mockResolvedValueOnce(b).mockResolvedValueOnce([{
+      id: "audit-fixture", action: "fixture.audit", outcome: "success", createdAt: "2026-11-21T00:00:00Z",
+    }]).mockResolvedValueOnce({ account: { ...b.account, roles: a.account.roles } });
+    render(<OperatorIdentity locale="ko" labels={labels} />);
+    expect(await screen.findByText("fixture.audit")).toBeInTheDocument();
+
+    fireEvent.focus(window);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("현재 역할로는 이 화면에 접근할 수 없습니다.");
+    expect(screen.queryByText("fixture.audit")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(mocks.request.mock.calls.map(call => call[1])).toEqual([
+      "/api/operator/auth/me", "/api/operator/auth/audit", "/api/operator/auth/me",
+    ]);
+  });
+
   it("shows invitation controls only when the server grants the action", async () => {
     const account = { ...a.account, roles: ["superadmin"] };
     mocks.request.mockResolvedValueOnce({ account }).mockResolvedValueOnce({ account, allowedActions: ["invite", "cancelInvitation"] });

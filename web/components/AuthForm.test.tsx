@@ -207,12 +207,18 @@ describe("AuthForm — login", () => {
 
   it.each([{ providers: ["github"] }, { providers: [] }])("callback 재시도는 수단 선택으로 돌아가며 자동 로그인하지 않는다: $providers", async ({ providers }) => {
     accountCalls.mockReset(); accountCalls.mockResolvedValue({ providers });
-    render(<AuthForm locale="ko" mode="login" socialState="failed" labels={{ ...loginLabels, social: ko.auth.social }} />);
-    await act(async () => { await Promise.resolve(); });
-    fireEvent.click(screen.getByRole("button", { name: ko.auth.social.retry }));
-    expect(screen.queryByText(ko.auth.social.failed)).not.toBeInTheDocument();
-    expect(providers.length ? screen.getByRole("button", { name: "GitHub 계정으로 로그인" }) : screen.getByLabelText("이메일")).toHaveFocus();
-    expect(accountCalls.mock.calls.some(call => String(call[1]).endsWith("/start"))).toBe(false);
+    history.replaceState({ entry: "login-fixture" }, "", "/ko/login?social=failed&next=%2Fko%2Finvite#token=dummy-invitation");
+    try {
+      render(<AuthForm locale="ko" mode="login" socialState="failed" labels={{ ...loginLabels, social: ko.auth.social }} />);
+      await act(async () => { await Promise.resolve(); });
+      fireEvent.click(screen.getByRole("button", { name: ko.auth.social.retry }));
+      expect(screen.queryByText(ko.auth.social.failed)).not.toBeInTheDocument();
+      expect(providers.length ? screen.getByRole("button", { name: "GitHub 계정으로 로그인" }) : screen.getByLabelText("이메일")).toHaveFocus();
+      expect(accountCalls.mock.calls.some(call => String(call[1]).endsWith("/start"))).toBe(false);
+      expect(window.location.search).toBe("?next=%2Fko%2Finvite");
+      expect(window.location.hash).toBe("#token=dummy-invitation");
+      expect(history.state).toEqual({ entry: "login-fixture" });
+    } finally { history.replaceState(null, "", "/"); }
   });
 });
 

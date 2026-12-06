@@ -90,6 +90,15 @@ export function AuthForm({
     return () => { generation.current++; };
   }, []);
 
+  function dismissSocialNotice() {
+    setSocialState(null);
+    const query = new URLSearchParams(location.search);
+    if (!query.has("social")) return;
+    query.delete("social");
+    const search = query.toString();
+    history.replaceState(history.state, "", location.pathname + (search ? "?" + search : "") + location.hash);
+  }
+
   function primaryLoginURL() {
     return legacyLoginURL(configuredHostMigration(), location.host, locale,
       loginReturnPath(locale, new URLSearchParams(location.search).get("next"), location.hash));
@@ -243,7 +252,7 @@ export function AuthForm({
             style={socialState === "failed" ? { backgroundColor: "color-mix(in srgb, var(--status-error) 12%, transparent)" } : undefined}>
             <p>{labels.social[socialState]}</p>
             {labels.social.retry && <Button type="button" variant="secondary" className="h-11 self-start rounded-[10px]" onClick={() => {
-              setSocialState(null);
+              dismissSocialNotice();
               (document.querySelector<HTMLElement>(".sr-login-method:not(:disabled)") ?? document.getElementById("email"))?.focus();
             }}>{labels.social.retry}</Button>}
           </div>}
@@ -252,10 +261,8 @@ export function AuthForm({
           {!secondFactor && methodSeparator && (labels.passkey || labels.social) && <div className="-my-0.5 flex items-center gap-3 text-2xs text-ink-3"><span aria-hidden="true" className="h-px flex-1 bg-line" /><span>{methodSeparator}</span><span aria-hidden="true" className="h-px flex-1 bg-line" /></div>}
           {form}
           {secondFactor && otherMethods && <Button type="button" variant="secondary" disabled={pending} className="h-11 w-full rounded-[10px]" onClick={() => {
-            setSecondFactor(false); setUseRecovery(false); setSocialState(null); setError(null);
-            const query = new URLSearchParams(location.search); query.delete("social");
-            const search = query.toString();
-            history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
+            setSecondFactor(false); setUseRecovery(false); setError(null);
+            dismissSocialNotice();
           }}>{otherMethods}</Button>}
 
           {(!secondFactor || !otherMethods) && labels.forgotPassword && <RecoveryLink locale={locale} kind="passwordReset">{labels.forgotPassword}</RecoveryLink>}
