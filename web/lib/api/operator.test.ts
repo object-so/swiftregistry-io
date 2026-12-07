@@ -46,6 +46,24 @@ describe("operator request boundary", () => {
     });
   });
 
+  it("uses only an exact candidate UUID for operator exception review", async () => {
+    const path = "/api/operator/auth/supply-chain/candidates/{candidateID}";
+    const candidateID = "00000000-0000-4000-8000-000000000004";
+    const fetch = vi.fn().mockResolvedValue(json({ candidate: { candidateID } }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(operatorRequest("en", path, "GET", undefined, { candidateID: candidateID + "/..", expectedOperatorID: actor }))
+      .rejects.toThrow("Invalid supply chain candidate");
+    await expect(operatorRequest("en", "/api/operator/auth/me", "GET", undefined, { candidateID }))
+      .rejects.toThrow("Invalid supply chain candidate request");
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(operatorRequest("en", path, "GET", undefined, { candidateID, expectedOperatorID: actor }))
+      .resolves.toEqual({ candidate: { candidateID } });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/operator/auth/supply-chain/candidates/" + candidateID, {
+      method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+      headers: { "Accept-Language": "en", "X-Operator-Account-ID": actor },
+    });
+  });
+
   it("requires the displayed operator for protected writes and rejects misplaced or malformed IDs", async () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     for (const path of ["/api/operator/auth/logout", "/api/operator/auth/action/options", "/api/operator/auth/action"] as const) {

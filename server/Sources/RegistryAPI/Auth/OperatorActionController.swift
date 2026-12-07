@@ -18,6 +18,7 @@ extension OperatorAuthController {
         var auditExport: [OperatorAuditItem]? = nil
         var operationID: UUID? = nil
         var registrationID: UUID?
+        var exceptionID: UUID?
         var releaseID: UUID? = nil
         var quarantined: Bool? = nil
         var paymentCancellationStatus: String? = nil
@@ -106,6 +107,16 @@ extension OperatorAuthController {
             """).run()
     }
 
+    func lookupSupplyChainCandidate(_ req: Request) async throws -> Response {
+        guard let actor = req.operatorActor else { throw Abort(.unauthorized) }
+        try requireAction(.approveSupplyChainException, actor: actor)
+        let id = try OrgController.uuidParam(req, "candidateID")
+        let review = try await OperatorSupplyChainExceptions.review(id, on: PublishJobs.sql(req.db))
+        let response = Response(status: .ok, headers: ["Cache-Control": "private, no-store"])
+        try response.content.encode(review)
+        return response
+    }
+
     func actionOptions(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
         guard let actor = req.operatorActor, let tokens = req.application.tokenHasher,
@@ -186,6 +197,11 @@ extension OperatorAuthController {
                 let result: UUID
                 var auditExport: [OperatorAuditItem]? = nil
                 switch body.action {
+                case let .approveSupplyChainException(input, reason):
+                    result = try await OperatorSupplyChainExceptions.approve(input, reason: reason, actor: actor.id, on: sql)
+                case let .revokeSupplyChainException(id, _):
+                    try await OperatorSupplyChainExceptions.revoke(id, on: sql)
+                    result = id
                 case let .activateTrustedPublisher(id, epoch, _):
                     try await Self.activateTrustedPublisher(id, epoch: epoch, on: sql)
                     result = id
@@ -244,6 +260,12 @@ extension OperatorAuthController {
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
                 switch body.action {
+                case let .approveSupplyChainException(_, reason):
+                    event.action = "operator.supply-chain-exception.approved"
+                    event.reason = reason
+                case let .revokeSupplyChainException(_, reason):
+                    event.action = "operator.supply-chain-exception.revoked"
+                    event.reason = reason
                 case let .activateTrustedPublisher(_, _, reason):
                     event.action = "operator.trusted-publisher.activated"
                     event.reason = reason
@@ -277,6 +299,9 @@ extension OperatorAuthController {
         }
         if case let .releaseQuarantine(id, quarantined, _) = body.action {
             return ActionResult(invitationID: nil, operatorID: nil, releaseID: id, quarantined: quarantined)
+        }
+        if body.action.key == .approveSupplyChainException || body.action.key == .revokeSupplyChainException {
+            return ActionResult(invitationID: nil, operatorID: nil, exceptionID: completed.id)
         }
         if case let .activateTrustedPublisher(id, _, _) = body.action {
             return ActionResult(invitationID: nil, operatorID: nil, registrationID: id)

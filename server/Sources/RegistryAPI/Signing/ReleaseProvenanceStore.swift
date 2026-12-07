@@ -32,6 +32,7 @@ struct ReleaseProvenanceStore {
     }
 
     struct CandidateEvidenceReceipt: Content {
+        let candidateID: UUID
         let archiveSHA256: String
         let provenanceSHA256: String
         let sbomSHA256: String
@@ -96,7 +97,7 @@ struct ReleaseProvenanceStore {
                 DELETE FROM candidate_release_evidence WHERE package_id = \(bind: packageID) AND expires_at <= now()
                 """).run()
             if let existing = try await sql.raw("""
-                SELECT expires_at, builder_id FROM candidate_release_evidence WHERE package_id = \(bind: packageID)
+                SELECT id, expires_at, builder_id FROM candidate_release_evidence WHERE package_id = \(bind: packageID)
                   AND version = \(bind: version) AND archive_sha256 = \(bind: linked.archiveSHA256)
                   AND provenance_sha256 = \(bind: linked.provenanceSHA256) AND sbom_sha256 = \(bind: linked.documentSHA256)
                   AND provenance = \(bind: input.provenance) AND sbom = \(bind: input.sbom)
@@ -109,8 +110,8 @@ struct ReleaseProvenanceStore {
                         """).run()
                 }
                 let expires = try existing.decode(column: "expires_at", as: Date.self)
-                return (.init(archiveSHA256: linked.archiveSHA256, provenanceSHA256: linked.provenanceSHA256,
-                              sbomSHA256: linked.documentSHA256, expiresAt: expires), false)
+                return (try .init(candidateID: existing.decode(column: "id", as: UUID.self), archiveSHA256: linked.archiveSHA256,
+                    provenanceSHA256: linked.provenanceSHA256, sbomSHA256: linked.documentSHA256, expiresAt: expires), false)
             }
             guard try await sql.raw("""
                 SELECT 1 FROM candidate_release_evidence WHERE package_id = \(bind: packageID) OFFSET 15 LIMIT 1
@@ -120,13 +121,13 @@ struct ReleaseProvenanceStore {
                     (package_id, version, archive_sha256, provenance_sha256, sbom_sha256, provenance, sbom, builder_id)
                 VALUES (\(bind: packageID), \(bind: version), \(bind: linked.archiveSHA256), \(bind: linked.provenanceSHA256),
                         \(bind: linked.documentSHA256), \(bind: input.provenance), \(bind: input.sbom), \(bind: builder))
-                ON CONFLICT DO NOTHING RETURNING expires_at
+                ON CONFLICT DO NOTHING RETURNING id, expires_at
                 """).first() else { throw SigningStoreError.conflict }
             try await FluentOrgStore(database: tx, clientIP: clientIP).recordAudit(on: tx, org: org, caller: caller,
                 subject: packageID.uuidString, action: "trusted_publishing.candidate_evidence.staged", detail: linked.provenanceSHA256)
             let expires = try stored.decode(column: "expires_at", as: Date.self)
-            return (.init(archiveSHA256: linked.archiveSHA256, provenanceSHA256: linked.provenanceSHA256,
-                          sbomSHA256: linked.documentSHA256, expiresAt: expires), true)
+            return (try .init(candidateID: stored.decode(column: "id", as: UUID.self), archiveSHA256: linked.archiveSHA256,
+                provenanceSHA256: linked.provenanceSHA256, sbomSHA256: linked.documentSHA256, expiresAt: expires), true)
         }
     }
 

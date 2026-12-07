@@ -21,6 +21,7 @@ struct OperatorAuthController: RouteCollection {
         authenticated.get("audit", use: listOperatorAudit)
         authenticated.post("release", use: lookupOperatorRelease)
         authenticated.get("trusted-publishers", ":registrationID", use: lookupTrustedPublisher)
+        authenticated.get("supply-chain", "candidates", ":candidateID", use: lookupSupplyChainCandidate)
         authenticated.post("payment", use: lookupOperatorPayment)
         authenticated.post("payment", "reconcile", use: reconcileOperatorPayment)
         authenticated.post("logout", use: logout)

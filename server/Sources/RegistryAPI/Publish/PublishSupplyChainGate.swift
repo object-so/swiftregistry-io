@@ -75,6 +75,7 @@ enum PublishSupplyChainGate {
                 FROM candidate_supply_chain_exceptions
                 WHERE package_id = \(bind: package) AND version = \(bind: version) AND archive_sha256 = \(bind: archive)
                   AND provenance_sha256 = \(bind: selected.provenance_sha256) AND revoked_at IS NULL
+                  AND approved_report_revision IS NOT NULL
                   AND expires_at > clock_timestamp()
                 ORDER BY id FOR SHARE
                 """).all(decoding: Approval.self)

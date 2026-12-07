@@ -26,6 +26,26 @@ final class OperatorActionContextTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: JSONEncoder().encode(fields)))
     }
 
+    func testSupplyChainExceptionProofBindsCandidateReportFindingAndExpiration() throws {
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        let actor = UUID(), candidate = UUID(), revision = UUID()
+        let hash = String(repeating: "a", count: 64), expires = 1_800_000_000
+        let approval = SupplyChainExceptionApproval(candidateID: candidate, reportRevision: revision, source: .osv,
+            identifier: "OSV-1", expiresAtEpochSeconds: expires)
+        let action = OperatorSensitiveAction.approveSupplyChainException(approval, reason: "Reviewed risk")
+        let encoded = try JSONEncoder().encode(action)
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: encoded), action)
+        let context = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action)
+        let fields = try JSONDecoder().decode([String: String].self, from: encoded)
+        for (key, value) in [("candidateID", UUID().uuidString), ("reportRevision", UUID().uuidString),
+                             ("identifier", "OSV-2"), ("expiresAtEpochSeconds", String(expires + 1)), ("source", "cyclonedx")] {
+            var changed = fields
+            changed[key] = value
+            let altered = try JSONDecoder().decode(OperatorSensitiveAction.self, from: JSONEncoder().encode(changed))
+            XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: altered))
+        }
+    }
+
     func testRoleChangeProofBindsOperationTargetRoleAndReason() throws {
         let origin = try OperatorOrigin("https://admin.example.com", production: true)
         let actor = UUID(), subject = UUID(), now = Date()
@@ -60,7 +80,7 @@ final class OperatorActionContextTests: XCTestCase {
             XCTAssertEqual(OperatorAuthController.LoginResult(account: actor, trustedPublishingEnabled: true).allowedActions, expected)
         }
         let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: [.auditor, .superadmin])
-        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease, .cancelPayment])
+        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease, .cancelPayment, .approveSupplyChainException, .revokeSupplyChainException])
         XCTAssertTrue(OperatorAuthController.LoginResult(account: actor, trustedPublishingEnabled: true)
             .allowedActions.contains(.activateTrustedPublisher))
     }

@@ -11,10 +11,13 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
     case restoreRelease
     case cancelPayment
     case activateTrustedPublisher
+    case approveSupplyChainException
+    case revokeSupplyChainException
 
     var requiredRole: OperatorRole {
         switch self {
-        case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .cancelPayment, .activateTrustedPublisher: return .superadmin
+        case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .cancelPayment, .activateTrustedPublisher,
+             .approveSupplyChainException, .revokeSupplyChainException: return .superadmin
         case .quarantineRelease, .restoreRelease: return .security
         }
     }
@@ -27,6 +30,8 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
 
 enum OperatorSensitiveAction: Codable, Equatable, Sendable {
     case activateTrustedPublisher(registrationID: UUID, epoch: UUID, reason: String)
+    case approveSupplyChainException(SupplyChainExceptionApproval, reason: String)
+    case revokeSupplyChainException(exceptionID: UUID, reason: String)
     case invite(email: String, role: OperatorRole)
     case cancelInvitation(UUID)
     case exportAudit(reason: String)
@@ -37,6 +42,8 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
     var key: OperatorActionKey {
         switch self {
         case .activateTrustedPublisher: return .activateTrustedPublisher
+        case .approveSupplyChainException: return .approveSupplyChainException
+        case .revokeSupplyChainException: return .revokeSupplyChainException
         case .invite: return .invite
         case .cancelInvitation: return .cancelInvitation
         case .exportAudit: return .exportAudit
@@ -81,6 +88,25 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
             self = .activateTrustedPublisher(registrationID: id, epoch: epoch, reason: reason)
             return
         }
+        if fields["kind"] == "approveSupplyChainException",
+           Set(fields.keys) == ["kind", "candidateID", "reportRevision", "source", "identifier", "expiresAtEpochSeconds", "reason"],
+           let rawID = fields["candidateID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
+           let rawRevision = fields["reportRevision"], rawRevision.utf8.count == 36, let revision = UUID(uuidString: rawRevision),
+           let rawSource = fields["source"], let source = ReleaseSupplyChainPolicy.Source(rawValue: rawSource),
+           let identifier = fields["identifier"], (1...256).contains(identifier.utf8.count),
+           identifier.utf8.allSatisfy({ ($0 == 43 || $0 == 45 || $0 == 46) || (48...57).contains($0) || (65...90).contains($0) || $0 == 95 || (97...122).contains($0) }),
+           let rawExpiry = fields["expiresAtEpochSeconds"], let expires = Int(rawExpiry), expires > 0, String(expires) == rawExpiry,
+           let reason = fields["reason"], Self.validReason(reason) {
+            self = .approveSupplyChainException(.init(candidateID: id, reportRevision: revision, source: source,
+                identifier: identifier, expiresAtEpochSeconds: expires), reason: reason)
+            return
+        }
+        if fields["kind"] == "revokeSupplyChainException", Set(fields.keys) == ["kind", "exceptionID", "reason"],
+           let rawID = fields["exceptionID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
+           let reason = fields["reason"], Self.validReason(reason) {
+            self = .revokeSupplyChainException(exceptionID: id, reason: reason)
+            return
+        }
         if fields["kind"] == "exportAudit", Set(fields.keys) == ["kind", "reason"],
            let reason = fields["reason"], Self.validReason(reason) {
             self = .exportAudit(reason: reason)
@@ -112,6 +138,12 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
             fields = ["kind": key.rawValue, "attemptID": id.uuidString, "amount": String(amount), "expectedBalance": String(balance), "reason": reason]
         case let .activateTrustedPublisher(id, epoch, reason):
             fields = ["kind": key.rawValue, "registrationID": id.uuidString, "epoch": epoch.uuidString, "reason": reason]
+        case let .approveSupplyChainException(input, reason):
+            fields = ["kind": key.rawValue, "candidateID": input.candidateID.uuidString, "reportRevision": input.reportRevision.uuidString,
+                      "source": input.source.rawValue, "identifier": input.identifier,
+                      "expiresAtEpochSeconds": String(input.expiresAtEpochSeconds), "reason": reason]
+        case let .revokeSupplyChainException(id, reason):
+            fields = ["kind": key.rawValue, "exceptionID": id.uuidString, "reason": reason]
         case let .exportAudit(reason): fields = ["kind": "exportAudit", "reason": reason]
         case let .cancelInvitation(id): fields = ["kind": "cancelInvitation", "invitationID": id.uuidString]
         case let .changeRole(id, role, _, reason):

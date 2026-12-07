@@ -86,6 +86,7 @@ public enum RegistryPersistence {
             CreateReleaseSBOM(),
             CreateCandidateReleaseEvidence(),
             CreatePublishSupplyChainPolicy(),
+            IdentifySupplyChainReviewEvidence(),
         ]
     }
 }

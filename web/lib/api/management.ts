@@ -129,6 +129,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operator/auth/supply-chain/candidates/{candidateID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review release evidence and scan revisions as a superadmin */
+        get: operations["lookupSupplyChainCandidate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operator/auth/payment": {
         parameters: {
             query?: never;
@@ -3941,7 +3958,7 @@ export interface components {
             paymentCancellationStatus: "pending" | "rejected" | "provider_confirmed";
         };
         /** @enum {string} */
-        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment" | "activateTrustedPublisher";
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment" | "activateTrustedPublisher" | "approveSupplyChainException" | "revokeSupplyChainException";
         OperatorRoleTarget: {
             /** Format: uuid */
             id: string;
@@ -4042,7 +4059,44 @@ export interface components {
             rejectAdvisories: boolean;
             prohibitedLicenses: string[];
         };
+        OperatorSupplyChainReview: {
+            candidate: {
+                /** Format: uuid */
+                candidateID: string;
+                /** Format: uuid */
+                organizationID: string;
+                /** Format: uuid */
+                packageID: string;
+                version: string;
+                archiveSHA256: string;
+                provenanceSHA256: string;
+                sbomSHA256: string;
+                /** Format: date-time */
+                expiresAt: string;
+            };
+            findings: {
+                /** @enum {string} */
+                source: "osv" | "cyclonedx";
+                /** Format: uuid */
+                reportRevision: string;
+                identifiers: string[];
+                /** Format: date-time */
+                dataUpdatedAt?: string;
+                available: boolean;
+            }[];
+            activeExceptions: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                source: "osv" | "cyclonedx";
+                identifier: string;
+                /** Format: date-time */
+                expiresAt: string;
+            }[];
+        };
         CandidateEvidenceReceipt: {
+            /** Format: uuid */
+            candidateID: string;
             archiveSHA256: string;
             provenanceSHA256: string;
             sbomSHA256: string;
@@ -4173,6 +4227,25 @@ export interface components {
              * @description Exact pending version returned by lookupTrustedPublisher.
              */
             epoch: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "approveSupplyChainException";
+            /** Format: uuid */
+            candidateID: string;
+            /** Format: uuid */
+            reportRevision: string;
+            /** @enum {string} */
+            source: "osv" | "cyclonedx";
+            identifier: string;
+            /** @description UTC Unix seconds as a decimal string. */
+            expiresAtEpochSeconds: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "revokeSupplyChainException";
+            /** Format: uuid */
+            exceptionID: string;
             reason: string;
         };
         AccountActionIntent: {
@@ -5686,6 +5759,33 @@ export interface operations {
             default: components["responses"]["OperatorAuthProblem"];
         };
     };
+    lookupSupplyChainCandidate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description When supplied, exactly one UUID matching the authenticated operator is required. */
+                "X-Operator-Account-ID"?: components["parameters"]["OptionalOperatorSubject"];
+            };
+            path: {
+                candidateID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current evidence, scan revisions and active approvals. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorSupplyChainReview"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
     lookupOperatorPayment: {
         parameters: {
             query?: never;
@@ -5917,6 +6017,9 @@ export interface operations {
                     } | {
                         /** Format: uuid */
                         registrationID: string;
+                    } | {
+                        /** Format: uuid */
+                        exceptionID: string;
                     } | components["schemas"]["OperatorPaymentCancellationReceipt"] | {
                         /** Format: uuid */
                         releaseID: string;

@@ -7,6 +7,7 @@ export type OperatorAuditSearch = Pick<NonNullable<operations["listOperatorAudit
 export type OperatorPath = Extract<keyof paths, `/api/operator/auth/${string}`>;
 
 const trustedPublisherPath = "/api/operator/auth/trusted-publishers/{registrationID}";
+const supplyChainCandidatePath = "/api/operator/auth/supply-chain/candidates/{candidateID}";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const methods: Record<OperatorPath, "GET" | "POST"> = {
@@ -15,6 +16,7 @@ const methods: Record<OperatorPath, "GET" | "POST"> = {
   "/api/operator/auth/audit": "GET",
   "/api/operator/auth/release": "POST",
   [trustedPublisherPath]: "GET",
+  [supplyChainCandidatePath]: "GET",
   "/api/operator/auth/payment": "POST",
   "/api/operator/auth/payment/reconcile": "POST",
   "/api/operator/auth/passkey/options": "POST",
@@ -28,8 +30,8 @@ const methods: Record<OperatorPath, "GET" | "POST"> = {
 
 /** Browser-only: never borrow the customer API base, CSRF audience or displayed identity. */
 export async function operatorRequest<T = void>(locale: string, path: OperatorPath, method: "GET" | "POST" = "GET", body?: unknown,
-  options?: { signal?: AbortSignal; expectedOperatorID?: string; registrationID?: string; auditSearch?: OperatorAuditSearch }): Promise<T> {
-  const { signal, expectedOperatorID, registrationID, auditSearch } = options ?? {};
+  options?: { signal?: AbortSignal; expectedOperatorID?: string; registrationID?: string; candidateID?: string; auditSearch?: OperatorAuditSearch }): Promise<T> {
+  const { signal, expectedOperatorID, registrationID, candidateID, auditSearch } = options ?? {};
   signal?.throwIfAborted();
   if (!Object.hasOwn(methods, path) || methods[path] !== method || (method === "GET" && body !== undefined)) {
     throw new Error("Invalid operator request");
@@ -42,7 +44,13 @@ export async function operatorRequest<T = void>(locale: string, path: OperatorPa
   } else if (registrationID !== undefined) {
     throw new Error("Invalid trusted publisher request");
   }
-  const authenticated = path === trustedPublisherPath || path === "/api/operator/auth/audit" || path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
+  if (path === supplyChainCandidatePath) {
+    if (candidateID?.length !== 36 || !uuidPattern.test(candidateID)) throw new Error("Invalid supply chain candidate");
+    requestPath = path.replace("{candidateID}", candidateID);
+  } else if (candidateID !== undefined) {
+    throw new Error("Invalid supply chain candidate request");
+  }
+  const authenticated = path === trustedPublisherPath || path === supplyChainCandidatePath || path === "/api/operator/auth/audit" || path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
     || path === "/api/operator/auth/action" || path === "/api/operator/auth/action/options" || path === "/api/operator/auth/release" || path === "/api/operator/auth/payment" || path === "/api/operator/auth/payment/reconcile";
   const headers: Record<string, string> = { "Accept-Language": locale };
   if (expectedOperatorID !== undefined) {
