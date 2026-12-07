@@ -10,6 +10,16 @@ struct PackageSupplyChainPolicyStore {
         let maxAgeSeconds: Int
         let rejectAdvisories: Bool
         let prohibitedLicenses: [String]
+        let allowExternalOSV: Bool?
+
+        init(mode: ReleaseSupplyChainPolicy.Mode, maxAgeSeconds: Int, rejectAdvisories: Bool,
+             prohibitedLicenses: [String], allowExternalOSV: Bool? = nil) {
+            self.mode = mode
+            self.maxAgeSeconds = maxAgeSeconds
+            self.rejectAdvisories = rejectAdvisories
+            self.prohibitedLicenses = prohibitedLicenses
+            self.allowExternalOSV = allowExternalOSV
+        }
 
         func validated() throws -> Self {
             let licenses = Set(prohibitedLicenses)
@@ -19,7 +29,7 @@ struct PackageSupplyChainPolicyStore {
                 guard try CycloneDXSchema.recognizesLicenses(licenses) else { throw SigningStoreError.invalidInput }
             } catch CycloneDXSchema.Failure.unavailable { throw Abort(.serviceUnavailable) }
             return .init(mode: mode, maxAgeSeconds: maxAgeSeconds, rejectAdvisories: rejectAdvisories,
-                         prohibitedLicenses: licenses.sorted())
+                         prohibitedLicenses: licenses.sorted(), allowExternalOSV: allowExternalOSV ?? false)
         }
     }
 
@@ -45,7 +55,7 @@ struct PackageSupplyChainPolicyStore {
     static func settings(package: UUID, on sql: any SQLDatabase) async throws -> Settings? {
         try await sql.raw("""
             SELECT mode, max_age_seconds AS "maxAgeSeconds", reject_advisories AS "rejectAdvisories",
-                   prohibited_licenses AS "prohibitedLicenses"
+                   prohibited_licenses AS "prohibitedLicenses", allow_external_osv AS "allowExternalOSV"
             FROM package_supply_chain_policies WHERE package_id = \(bind: package)
             """).first(decoding: Settings.self)
     }
@@ -77,11 +87,12 @@ struct PackageSupplyChainPolicyStore {
             guard previous != next else { return Response(policy: next) }
             if let next {
                 try await sql.raw("""
-                    INSERT INTO package_supply_chain_policies (package_id, mode, max_age_seconds, reject_advisories, prohibited_licenses)
+                    INSERT INTO package_supply_chain_policies (package_id, mode, max_age_seconds, reject_advisories, prohibited_licenses, allow_external_osv)
                     VALUES (\(bind: packageID), \(bind: next.mode.rawValue), \(bind: next.maxAgeSeconds), \(bind: next.rejectAdvisories),
-                            \(bind: next.prohibitedLicenses))
+                            \(bind: next.prohibitedLicenses), \(bind: next.allowExternalOSV ?? false))
                     ON CONFLICT (package_id) DO UPDATE SET mode = EXCLUDED.mode, max_age_seconds = EXCLUDED.max_age_seconds,
-                        reject_advisories = EXCLUDED.reject_advisories, prohibited_licenses = EXCLUDED.prohibited_licenses
+                        reject_advisories = EXCLUDED.reject_advisories, prohibited_licenses = EXCLUDED.prohibited_licenses,
+                        allow_external_osv = EXCLUDED.allow_external_osv
                     """).run()
             } else {
                 try await sql.raw("DELETE FROM package_supply_chain_policies WHERE package_id = \(bind: packageID)").run()

@@ -6299,6 +6299,10 @@ components:
         mode: { type: string, enum: [monitor, warn, enforce] }
         maxAgeSeconds: { type: integer, minimum: 1, maximum: 2147483647 }
         rejectAdvisories: { type: boolean }
+        allowExternalOSV:
+          type: boolean
+          default: false
+          description: Allows the worker to send versioned dependency PURLs from unpublished candidates for this publicly visible package to OSV when external scanning is enabled.
         prohibitedLicenses:
           type: array
           maxItems: 1000

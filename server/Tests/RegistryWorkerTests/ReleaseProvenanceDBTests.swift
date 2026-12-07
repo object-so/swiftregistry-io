@@ -23,6 +23,8 @@ final class ReleaseProvenanceDBTests: XCTestCase {
 
             let signer = P256.Signing.PrivateKey()
             let configuration = try Self.configuration(package: packageID, key: signer)
+            try configureReleaseProvenance(app, trustFile: "")
+            XCTAssertNil(app.releaseProvenance)
             app.releaseProvenance = try ReleaseProvenanceConfiguration(document: configuration)
             let hasher = try TokenHasher(pepper: "release-provenance-db-fixture")
             let ownerToken = hasher.generate(), memberToken = hasher.generate()

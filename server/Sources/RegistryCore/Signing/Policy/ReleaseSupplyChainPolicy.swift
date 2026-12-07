@@ -97,9 +97,15 @@ public struct ReleaseSupplyChainPolicy: Sendable, Equatable {
             guard let report = reports[source] else { gaps[source] = .missing; continue }
             guard report.target == target, report.source == source else { gaps[source] = .mismatched; continue }
             guard report.sourceAvailable else { gaps[source] = .unavailable; continue }
-            guard let updated = report.dataUpdatedAt, updated <= report.queriedAt, report.queriedAt <= now,
-                  updated > oldest else { gaps[source] = .stale; continue }
-            if !report.coverageComplete { gaps[source] = .incomplete }
+            guard report.queriedAt > oldest, report.queriedAt <= now else { gaps[source] = .stale; continue }
+            if let updated = report.dataUpdatedAt {
+                guard updated <= report.queriedAt, updated > oldest else { gaps[source] = .stale; continue }
+                if !report.coverageComplete { gaps[source] = .incomplete }
+            } else {
+                // A timely live OSV query can confirm positive findings without proving an empty database is current.
+                gaps[source] = .stale
+                guard source == .osv else { continue }
+            }
             let flagged: Set<String> = switch source {
             case .osv: policy.rejectAdvisories ? report.identifiers : []
             case .cyclonedx: report.identifiers.intersection(policy.prohibitedLicenses)

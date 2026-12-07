@@ -4057,6 +4057,11 @@ export interface components {
             mode: "monitor" | "warn" | "enforce";
             maxAgeSeconds: number;
             rejectAdvisories: boolean;
+            /**
+             * @description Allows the worker to send versioned dependency PURLs from unpublished candidates for this publicly visible package to OSV when external scanning is enabled.
+             * @default false
+             */
+            allowExternalOSV: boolean;
             prohibitedLicenses: string[];
         };
         OperatorSupplyChainReview: {

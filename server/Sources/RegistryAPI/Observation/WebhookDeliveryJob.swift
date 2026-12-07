@@ -209,6 +209,9 @@ public func observationJobs(_ app: Application) throws -> [any ScheduledJob] {
     if OSVScanJob.enabled({ Environment.get($0) }), !OutboundPolicy.noOutbound(Environment.get("REGISTRY_NO_OUTBOUND")) {
         jobs.append(OSVScanJob(client: HTTPOSVClient()))
     }
+    let candidateScanner: HTTPOSVClient? = Environment.get("SUPPLY_CHAIN_OSV_SCAN_ENABLED") == "true"
+        && !OutboundPolicy.noOutbound(Environment.get("REGISTRY_NO_OUTBOUND")) ? HTTPOSVClient() : nil
+    jobs.append(CandidateSupplyChainScanJob(scanner: candidateScanner))
     // This reads configured environment through the existing loader only when the worker starts.
     if let pepper = try secretEnv("TOKEN_HASH_PEPPER"), !pepper.isEmpty {
         jobs.append(WebhookDeliveryJob(sender: HTTPWebhookSender.live(app), tokens: try TokenHasher(pepper: pepper)))

@@ -87,6 +87,7 @@ public enum RegistryPersistence {
             CreateCandidateReleaseEvidence(),
             CreatePublishSupplyChainPolicy(),
             IdentifySupplyChainReviewEvidence(),
+            AddCandidateOSVConsent(),
         ]
     }
 }
