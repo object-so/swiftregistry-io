@@ -881,35 +881,8 @@ jobs:
           done
       - name: Exchange GitHub OIDC and publish a private fixture with native SwiftPM
         run: python3 scripts/server-signed-tls.py --trusted-oidc
-      - name: Remove owned OIDC fixture resources
+      - name: Remove owned OIDC checkout
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: |
-          python3 - <<'PYTHON'
-          import json
-          import os
-          from pathlib import Path
-          import re
-          import shutil
-
-          parent = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-          run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
-          assert all(re.fullmatch(r"[1-9][0-9]*", value) for value in (run, attempt))
-          prefix = f"sr-trusted-oidc-{run}-{attempt}-"
-          for directory in parent.glob(prefix + "*"):
-              if directory.is_symlink() or not directory.is_dir():
-                  raise RuntimeError("Unexpected fixture directory")
-              marker = directory / "owner.json"
-              if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 4096:
-                  raise RuntimeError("Invalid fixture ownership marker")
-              if json.loads(marker.read_text()) != {
-                  "repository": os.environ["GITHUB_REPOSITORY"], "run": run,
-                  "attempt": attempt, "job": "trusted-oidc-fixture",
-              }:
-                  raise RuntimeError("Unexpected fixture owner")
-              shutil.rmtree(directory)
-          if list(parent.glob(prefix + "*")):
-              raise RuntimeError("Owned OIDC fixture workspace remains")
-          PYTHON
-          bash scripts/ci-cleanup-workspace.sh
+        run: bash scripts/ci-cleanup-workspace.sh
         env:
           CI_CHECKOUT_OWNED: "true"

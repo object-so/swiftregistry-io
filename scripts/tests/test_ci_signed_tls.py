@@ -24,6 +24,43 @@ class SignedTLSCITests(unittest.TestCase):
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
 
+    def test_oidc_build_paths_are_container_local_even_on_failure(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        repository = 'object-so/swiftregistry-io'
+        environment = {name: value for name, value in self.module.SERVICES.items() if 'REDIS' not in name}
+        environment.update(GITHUB_ACTIONS='true', GITHUB_JOB='trusted-oidc-fixture',
+                           GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY=repository,
+                           GITHUB_REF='refs/heads/feature/602-trusted-publisher-claims',
+                           GITHUB_RUN_ID='451', GITHUB_RUN_ATTEMPT='2')
+        original_exists = Path.exists
+        fixture = None
+
+        def fail_build(args, env, log, timeout):
+            nonlocal fixture
+            fixture = log.parent
+            self.assertEqual(fixture.parent.resolve(), Path('/tmp').resolve())
+            self.assertEqual(Path(env['HOME']).parent, fixture)
+            self.assertEqual(Path(env['TMPDIR']), fixture)
+            self.assertEqual(Path(args[args.index('--scratch-path') + 1]).parent, fixture)
+            self.assertEqual(Path(args[args.index('--cache-path') + 1]).parent, fixture)
+            self.assertEqual(json.loads((fixture / 'owner.json').read_text()),
+                             {'repository': repository, 'run': '451', 'attempt': '2', 'job': 'trusted-oidc-fixture'})
+            raise RuntimeError('fixture build failed')
+
+        with tempfile.TemporaryDirectory() as runner_temp:
+            environment['RUNNER_TEMP'] = runner_temp
+            with (patch.dict(os.environ, environment, clear=True),
+                  patch.object(self.module.platform, 'system', return_value='Linux'),
+                  patch.object(self.module.platform, 'machine', return_value='x86_64'),
+                  patch.object(Path, 'exists', lambda path: path == Path('/.dockerenv') or original_exists(path)),
+                  patch.object(self.module, 'command', return_value='Swift version 6.1.3'),
+                  patch.object(self.module, 'test_command', side_effect=fail_build)):
+                with self.assertRaisesRegex(RuntimeError, 'fixture build failed'):
+                    self.module.trusted_oidc_main()
+            self.assertIsNotNone(fixture)
+            self.assertFalse(fixture.exists())
+            self.assertEqual(list(Path(runner_temp).iterdir()), [])
+
     def test_fixture_copies_only_explicit_disabled_host_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / 'repository'

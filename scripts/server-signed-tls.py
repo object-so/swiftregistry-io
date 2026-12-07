@@ -390,7 +390,9 @@ def trusted_oidc_main():
     if not re.search(r'Swift version 6\.1(?:\D|$)', version):
         raise RuntimeError('Linux Swift 6.1 is required')
 
-    temporary = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    # The job container owns /tmp. On cancellation, Docker stops all writers
+    # and removes its writable layer, including any unfinished Swift checkout.
+    temporary = Path('/tmp')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix=f'sr-trusted-oidc-{run}-{attempt}-', dir=temporary) as name:
         directory = Path(name)
@@ -398,10 +400,13 @@ def trusted_oidc_main():
         (directory / 'owner.json').write_text(json.dumps({
             'repository': os.environ['GITHUB_REPOSITORY'], 'run': run, 'attempt': attempt, 'job': 'trusted-oidc-fixture',
         }))
+        home = directory / 'build-home'
+        home.mkdir(mode=0o700)
         build_env = {key: os.environ[key] for key in
-                     ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'GITHUB_ACTIONS', 'LD_LIBRARY_PATH') if key in os.environ}
-        build_env['GIT_TERMINAL_PROMPT'] = '0'
-        test_command(swiftpm_args('build', directory, '--build-tests'), build_env, directory / 'swift-build.log', 9600)
+                     ('PATH', 'LANG', 'LC_ALL', 'CI', 'GITHUB_ACTIONS', 'LD_LIBRARY_PATH') if key in os.environ}
+        build_env.update(HOME=str(home), TMPDIR=str(directory), GIT_TERMINAL_PROMPT='0')
+        build = swiftpm_args('build', directory, '--build-tests', '--cache-path', str(directory / 'swift-cache'))
+        test_command(build, build_env, directory / 'swift-build.log', 9600)
         certificates(directory)
         run_native_swiftpm({**build_env, **expected}, directory, trusted_oidc=True)
     if directory.exists():
