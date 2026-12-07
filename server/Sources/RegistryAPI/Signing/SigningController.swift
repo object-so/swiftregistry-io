@@ -30,6 +30,7 @@ struct SigningController: RouteCollection {
         supplyChain.delete(use: deleteSupplyChainPolicy)
         org.get("packages", ":scope", ":name", "releases", ":version", "signature", use: releaseSignature)
         let provenance = org.grouped("packages", ":scope", ":name", "releases", ":version", "provenance")
+        provenance.get(use: listReleaseProvenance)
         provenance.on(.POST, body: .stream, use: attachProvenance)
         provenance.get(":digest", use: releaseProvenance)
         provenance.on(.PUT, ":digest", "sbom", body: .stream, use: attachSBOM)
@@ -211,6 +212,15 @@ struct SigningController: RouteCollection {
                 provenanceDigest: provenanceDigest(req), document: Self.provenanceBody(req, limit: CycloneDXEvidence.maximumDocumentBytes),
                 configuration: configuration)
             return try Self.response(result.receipt, status: result.created ? .created : .ok)
+        }
+    }
+
+    private func listReleaseProvenance(_ req: Request) async throws -> Response {
+        try await perform(req) { _, org, caller in
+            guard req.application.releaseProvenance != nil else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: nil)
+            let inventory = try await store.inventory(org: org, caller: caller, release: provenanceCoordinates(req))
+            return try Self.response(inventory)
         }
     }
 

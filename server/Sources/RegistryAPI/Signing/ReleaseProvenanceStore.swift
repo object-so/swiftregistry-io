@@ -25,6 +25,15 @@ struct ReleaseProvenanceStore {
         let linkedAt: Date
     }
 
+    struct Inventory: Content {
+        struct Entry: Content {
+            let provenance: Receipt
+            let sbom: SBOMReceipt?
+        }
+
+        let entries: [Entry]
+    }
+
     struct CandidateEvidenceInput: Content {
         let archiveSHA256: String
         let provenance: Data
@@ -206,6 +215,39 @@ struct ReleaseProvenanceStore {
             let receipt = try SBOMReceipt(documentSHA256: linked.documentSHA256, provenanceSHA256: linked.provenanceSHA256,
                 archiveSHA256: linked.archiveSHA256, linkedAt: stored.decode(column: "linked_at", as: Date.self))
             return (receipt, inserted != nil)
+        }
+    }
+
+    func inventory(org: UUID, caller: UUID, release: Coordinates) async throws -> Inventory {
+        try await database.transaction { tx in
+            let sql = try PublishJobs.sql(tx)
+            try await FluentSigningStore.authorize(tx, org: org, caller: caller)
+            let package = try await FluentSigningStore.package(tx, org: org, caller: caller, scope: release.scope, name: release.name)
+            let packageID = try package.requireID(), version = try Self.version(release.version)
+            let rows = try await sql.raw("""
+                SELECT a.checksum AS archive_sha256, e.document_sha256, e.builder_id, e.verified_at,
+                       bom.document_sha256 AS sbom_sha256, bom.linked_at
+                FROM releases r
+                JOIN artifacts a ON a.release_id = r.id AND a.kind = 'source_archive'
+                JOIN packages p ON p.id = r.package_id
+                JOIN scopes s ON s.id = p.scope_id AND s.organization_id = \(bind: org)
+                LEFT JOIN release_provenance e ON e.release_id = r.id AND e.archive_sha256 = a.checksum
+                LEFT JOIN release_sboms bom ON bom.release_id = e.release_id AND bom.provenance_sha256 = e.document_sha256
+                WHERE p.id = \(bind: packageID) AND r.version = \(bind: version) AND NOT r.is_yanked
+                  AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.release_id = r.id)
+                ORDER BY e.verified_at DESC, e.document_sha256
+                """).all()
+            guard !rows.isEmpty else { throw SigningStoreError.notFound }
+            let entries = try rows.compactMap { row -> Inventory.Entry? in
+                guard let digest = try row.decode(column: "document_sha256", as: String?.self) else { return nil }
+                let provenance = try row.decode(model: Evidence.self).receipt
+                let sbom = try row.decode(column: "sbom_sha256", as: String?.self).map { sbomDigest in
+                    try SBOMReceipt(documentSHA256: sbomDigest, provenanceSHA256: digest,
+                        archiveSHA256: provenance.archiveSHA256, linkedAt: row.decode(column: "linked_at", as: Date.self))
+                }
+                return .init(provenance: provenance, sbom: sbom)
+            }
+            return .init(entries: entries)
         }
     }
 

@@ -3440,6 +3440,22 @@ paths:
       - { name: scope, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
       - { name: version, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [organizations]
+      operationId: listReleaseProvenance
+      summary: List verified attestations and their linked SBOM for a release
+      description: Requires a current organization membership and package read access. An accessible release with no evidence returns an empty list. Yanked and quarantined releases are hidden. The list contains receipt metadata.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Verified evidence receipts for the release source archive.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseProvenanceInventory" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
     post:
       tags: [organizations]
       operationId: attachReleaseProvenance
@@ -6366,6 +6382,18 @@ components:
         provenanceSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
         archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
         linkedAt: { type: string, format: date-time }
+    ReleaseProvenanceInventory:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items:
+            type: object
+            required: [provenance]
+            properties:
+              provenance: { $ref: "#/components/schemas/ReleaseProvenanceReceipt" }
+              sbom: { $ref: "#/components/schemas/ReleaseSBOMReceipt" }
     ReleaseProvenanceReceipt:
       type: object
       required: [documentSHA256, archiveSHA256, builderID, verifiedAt]

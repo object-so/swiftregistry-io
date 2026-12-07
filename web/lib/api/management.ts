@@ -1867,7 +1867,11 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List verified attestations and their linked SBOM for a release
+         * @description Requires a current organization membership and package read access. An accessible release with no evidence returns an empty list. Yanked and quarantined releases are hidden. The list contains receipt metadata.
+         */
+        get: operations["listReleaseProvenance"];
         put?: never;
         /**
          * Verify and record a build attestation for an existing release
@@ -4117,6 +4121,12 @@ export interface components {
             archiveSHA256: string;
             /** Format: date-time */
             linkedAt: string;
+        };
+        ReleaseProvenanceInventory: {
+            entries: {
+                provenance: components["schemas"]["ReleaseProvenanceReceipt"];
+                sbom?: components["schemas"]["ReleaseSBOMReceipt"];
+            }[];
         };
         ReleaseProvenanceReceipt: {
             documentSHA256: string;
@@ -10427,6 +10437,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReleaseSignature"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listReleaseProvenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified evidence receipts for the release source archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseProvenanceInventory"];
                 };
             };
             400: components["responses"]["BadRequest"];

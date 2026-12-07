@@ -10,7 +10,8 @@ import XCTVapor
 final class ReleaseProvenanceDBTests: XCTestCase {
     func testVerifiedBytesAreImmutableAndScopedToAuthorizedPackageReaders() async throws {
         try await ArtifactStorageClaimDBTests.withDB { app, package in
-            let orgID = try await package.$scope.get(on: app.db).$organization.id
+            let scope = try await package.$scope.get(on: app.db)
+            let orgID = scope.$organization.id
             let packageID = try package.requireID()
             let owner = User(email: "provenance-owner@example.invalid", name: "Owner")
             let member = User(email: "provenance-member@example.invalid", name: "Member")
@@ -18,7 +19,8 @@ final class ReleaseProvenanceDBTests: XCTestCase {
             try await member.create(on: app.db)
             let ownerID = try owner.requireID()
             try await Membership(userID: ownerID, organizationID: orgID, role: .owner).create(on: app.db)
-            try await Membership(userID: member.requireID(), organizationID: orgID, role: .member).create(on: app.db)
+            let membership = try Membership(userID: member.requireID(), organizationID: orgID, role: .member)
+            try await membership.create(on: app.db)
             let archive = SourceArchiveChecksum.sha256Hex([1, 2, 3])
 
             let signer = P256.Signing.PrivateKey()
@@ -127,11 +129,21 @@ final class ReleaseProvenanceDBTests: XCTestCase {
             let beforeRelease = try await Release.query(on: app.db).count()
             XCTAssertEqual(beforeRelease, 0)
 
+            try await app.test(.GET, path, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
             let release = try Release(packageID: packageID, version: SemanticVersion("1.0.0"))
             try await release.create(on: app.db)
             let releaseID = try release.requireID()
             try await Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: archive, byteSize: 3, storageKey: "archive.zip")
                 .create(on: app.db)
+            try await app.test(.GET, path) { result async in
+                XCTAssertEqual(result.status, .unauthorized)
+            }
+            try await app.test(.GET, path, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async throws in
+                XCTAssertEqual(result.status, .ok)
+                XCTAssertTrue(try result.content.decode(ReleaseProvenanceStore.Inventory.self).entries.isEmpty)
+            }
 
             try await app.test(.POST, staging, beforeRequest: { add(ownerToken.plaintext, candidate, &$0) }) { result async in
                 XCTAssertEqual(result.status, .conflict)
@@ -195,6 +207,27 @@ final class ReleaseProvenanceDBTests: XCTestCase {
                     XCTAssertEqual(receipt.archiveSHA256, archive)
                 }
             }
+            try await app.test(.GET, path, beforeRequest: { add(memberToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            let grant = try PackageGrant(organizationID: orgID, scopeID: scope.requireID(), packageID: packageID,
+                subject: .member(membership.requireID()), permission: .read)
+            try await grant.create(on: app.db)
+            try await app.test(.GET, path, beforeRequest: { add(memberToken.plaintext, nil, &$0) }) { result async throws in
+                XCTAssertEqual(result.status, .ok)
+                XCTAssertEqual(result.headers.first(name: .cacheControl), "private, no-store")
+                let entries = try result.content.decode(ReleaseProvenanceStore.Inventory.self).entries
+                XCTAssertEqual(entries.count, 1)
+                let entry = try XCTUnwrap(entries.first)
+                XCTAssertEqual(entry.provenance.documentSHA256, digest)
+                XCTAssertEqual(entry.provenance.archiveSHA256, archive)
+                XCTAssertEqual(entry.sbom?.documentSHA256, sbomDigest)
+                XCTAssertEqual(entry.sbom?.provenanceSHA256, digest)
+            }
+            try await grant.delete(on: app.db)
+            try await app.test(.GET, path, beforeRequest: { add(memberToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
             let linkAudits = try await AuditEvent.query(on: app.db).filter(\.$action == "trusted_publishing.sbom.linked").count()
             XCTAssertEqual(linkAudits, 1)
             try await app.test(.GET, sbomPath, beforeRequest: { add(memberToken.plaintext, nil, &$0) }) { result async in
@@ -208,6 +241,9 @@ final class ReleaseProvenanceDBTests: XCTestCase {
             quarantine.id = releaseID
             quarantine.createdAt = Date()
             try await quarantine.create(on: app.db)
+            try await app.test(.GET, path, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
             try await app.test(.GET, readPath, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async in
                 XCTAssertEqual(result.status, .notFound)
             }
