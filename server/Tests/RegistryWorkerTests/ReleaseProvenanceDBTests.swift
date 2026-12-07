@@ -19,12 +19,7 @@ final class ReleaseProvenanceDBTests: XCTestCase {
             let ownerID = try owner.requireID()
             try await Membership(userID: ownerID, organizationID: orgID, role: .owner).create(on: app.db)
             try await Membership(userID: member.requireID(), organizationID: orgID, role: .member).create(on: app.db)
-            let release = try Release(packageID: packageID, version: SemanticVersion("1.0.0"))
-            try await release.create(on: app.db)
-            let releaseID = try release.requireID()
             let archive = SourceArchiveChecksum.sha256Hex([1, 2, 3])
-            try await Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: archive, byteSize: 3, storageKey: "archive.zip")
-                .create(on: app.db)
 
             let signer = P256.Signing.PrivateKey()
             let configuration = try Self.configuration(package: packageID, key: signer)
@@ -56,6 +51,40 @@ final class ReleaseProvenanceDBTests: XCTestCase {
                     request.headers.contentType = .json
                     request.body = ByteBuffer(bytes: document)
                 }
+            }
+            let staging = "api/orgs/\(orgID)/packages/acme/tool/release-candidates/1.0.0/evidence"
+            let candidate = try JSONEncoder().encode(ReleaseProvenanceStore.CandidateEvidenceInput(
+                archiveSHA256: archive, provenance: bytes, sbom: inventory))
+            let mismatched = try JSONEncoder().encode(ReleaseProvenanceStore.CandidateEvidenceInput(
+                archiveSHA256: archive, provenance: bytes, sbom: inventory + Data(" ".utf8)))
+            try await app.test(.POST, staging, beforeRequest: { add(memberToken.plaintext, candidate, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            try await app.test(.POST, staging, beforeRequest: { add(ownerToken.plaintext, mismatched, &$0) }) { result async in
+                XCTAssertEqual(result.status, .unprocessableEntity)
+            }
+            for status: HTTPResponseStatus in [.created, .ok] {
+                try await app.test(.POST, staging, beforeRequest: { add(ownerToken.plaintext, candidate, &$0) }) { result async throws in
+                    XCTAssertEqual(result.status, status)
+                    let receipt = try result.content.decode(ReleaseProvenanceStore.CandidateEvidenceReceipt.self)
+                    XCTAssertEqual(receipt.archiveSHA256, archive)
+                    XCTAssertEqual(receipt.provenanceSHA256, digest)
+                    XCTAssertEqual(receipt.sbomSHA256, sbomDigest)
+                }
+            }
+            let staged = try await AuditEvent.query(on: app.db).filter(\.$action == "trusted_publishing.candidate_evidence.staged").count()
+            XCTAssertEqual(staged, 1)
+            let beforeRelease = try await Release.query(on: app.db).count()
+            XCTAssertEqual(beforeRelease, 0)
+
+            let release = try Release(packageID: packageID, version: SemanticVersion("1.0.0"))
+            try await release.create(on: app.db)
+            let releaseID = try release.requireID()
+            try await Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: archive, byteSize: 3, storageKey: "archive.zip")
+                .create(on: app.db)
+
+            try await app.test(.POST, staging, beforeRequest: { add(ownerToken.plaintext, candidate, &$0) }) { result async in
+                XCTAssertEqual(result.status, .conflict)
             }
             try await app.test(.POST, path, beforeRequest: { add(memberToken.plaintext, bytes, &$0) }) { result async in
                 XCTAssertEqual(result.status, .notFound)

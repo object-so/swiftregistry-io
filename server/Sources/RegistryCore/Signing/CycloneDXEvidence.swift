@@ -12,6 +12,8 @@ public enum CycloneDXEvidence {
         public let documentSHA256: String
         public let provenanceSHA256: String
         public let archiveSHA256: String
+        public let licenseIDs: Set<String>
+        public let componentLicensesIdentified: Bool
     }
 
     /// Confirms binding to the exact signed bytes and checks the software inventory structure.
@@ -32,12 +34,18 @@ public enum CycloneDXEvidence {
             if let component = metadata["component"] { pending.append(component) }
         }
         var count = 0
+        var licenseIDs: Set<String> = []
+        var allLicensesIdentified = !pending.isEmpty
         while let component = pending.popLast() {
             count += 1
             guard count <= maximumComponents else { throw Failure.componentLimitExceeded }
             guard let type = component["type"]?.stringValue, componentTypes.contains(type),
                   let name = component["name"]?.stringValue, !name.isEmpty
             else { throw Failure.invalidDocument }
+            let licenses = component["licenses"]?.arrayValue ?? []
+            let ids = licenses.compactMap { $0["license"]?["id"]?.stringValue }
+            licenseIDs.formUnion(ids)
+            allLicensesIdentified = allLicensesIdentified && !licenses.isEmpty && licenses.count == ids.count
             pending.append(contentsOf: try components(component["components"]))
             guard count + pending.count <= maximumComponents else { throw Failure.componentLimitExceeded }
         }
@@ -45,7 +53,8 @@ public enum CycloneDXEvidence {
         do { try CycloneDXSchema.validate(document) }
         catch CycloneDXSchema.Failure.invalidInstance { throw Failure.invalidDocument }
         return Linked(documentSHA256: digest, provenanceSHA256: provenance.documentSHA256,
-                      archiveSHA256: provenance.archiveSHA256)
+                      archiveSHA256: provenance.archiveSHA256, licenseIDs: licenseIDs,
+                      componentLicensesIdentified: allLicensesIdentified)
     }
 
     private static func boundSchemaWork(_ document: JSONValue) throws {

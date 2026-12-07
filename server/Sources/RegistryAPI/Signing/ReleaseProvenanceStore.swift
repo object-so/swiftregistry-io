@@ -25,6 +25,19 @@ struct ReleaseProvenanceStore {
         let linkedAt: Date
     }
 
+    struct CandidateEvidenceInput: Content {
+        let archiveSHA256: String
+        let provenance: Data
+        let sbom: Data
+    }
+
+    struct CandidateEvidenceReceipt: Content {
+        let archiveSHA256: String
+        let provenanceSHA256: String
+        let sbomSHA256: String
+        let expiresAt: Date
+    }
+
     private struct Archive: Decodable {
         let release_id: UUID
         let checksum: String
@@ -44,6 +57,66 @@ struct ReleaseProvenanceStore {
 
     let database: any Database
     let clientIP: String?
+
+    func stage(org: UUID, caller: UUID, release: Coordinates, input: CandidateEvidenceInput,
+               configuration: ReleaseProvenanceConfiguration) async throws -> (receipt: CandidateEvidenceReceipt, created: Bool) {
+        guard input.provenance.count <= BuildProvenance.maximumEnvelopeBytes,
+              input.sbom.count <= CycloneDXEvidence.maximumDocumentBytes else { throw Abort(.payloadTooLarge) }
+
+        // Validate the signed documents before taking the write locks, then confirm current ownership in the write transaction.
+        let package = try await FluentSigningStore.package(database, org: org, caller: caller, scope: release.scope, name: release.name)
+        let packageID = try package.requireID(), version = try Self.version(release.version)
+        let scopeID = package.$scope.id
+        guard let verifier = configuration.profile(package: packageID, version: version) else { throw SigningStoreError.notFound }
+        let linked: CycloneDXEvidence.Linked
+        do { linked = try CycloneDXEvidence.link(input.sbom, to: verifier.verify(input.provenance, archiveSHA256: input.archiveSHA256)) }
+        catch CycloneDXSchema.Failure.unavailable { throw Abort(.serviceUnavailable) }
+        catch { throw SigningStoreError.invalidInput }
+
+        return try await database.transaction { tx in
+            let sql = try PublishJobs.sql(tx)
+            guard try await sql.raw("SELECT id FROM users WHERE id = \(bind: caller) FOR KEY SHARE").first() != nil
+            else { throw SigningStoreError.notFound }
+            try await FluentSigningStore.authorize(tx, org: org, caller: caller, write: true)
+            guard try await sql.raw("""
+                SELECT id FROM scopes WHERE id = \(bind: scopeID) AND organization_id = \(bind: org) FOR SHARE
+                """).first() != nil,
+                  try await sql.raw("""
+                      SELECT id FROM packages WHERE id = \(bind: packageID) AND scope_id = \(bind: scopeID) FOR UPDATE
+                      """).first() != nil else { throw SigningStoreError.notFound }
+            guard try await sql.raw("""
+                SELECT id FROM releases WHERE package_id = \(bind: packageID) AND version = \(bind: version)
+                """).first() == nil else { throw SigningStoreError.conflict }
+            try await sql.raw("""
+                DELETE FROM candidate_release_evidence WHERE package_id = \(bind: packageID) AND expires_at <= now()
+                """).run()
+            if let existing = try await sql.raw("""
+                SELECT expires_at FROM candidate_release_evidence WHERE package_id = \(bind: packageID)
+                  AND version = \(bind: version) AND archive_sha256 = \(bind: linked.archiveSHA256)
+                  AND provenance_sha256 = \(bind: linked.provenanceSHA256) AND sbom_sha256 = \(bind: linked.documentSHA256)
+                  AND provenance = \(bind: input.provenance) AND sbom = \(bind: input.sbom)
+                """).first() {
+                let expires = try existing.decode(column: "expires_at", as: Date.self)
+                return (.init(archiveSHA256: linked.archiveSHA256, provenanceSHA256: linked.provenanceSHA256,
+                              sbomSHA256: linked.documentSHA256, expiresAt: expires), false)
+            }
+            guard try await sql.raw("""
+                SELECT 1 FROM candidate_release_evidence WHERE package_id = \(bind: packageID) OFFSET 15 LIMIT 1
+                """).first() == nil else { throw SigningStoreError.limitExceeded }
+            guard let stored = try await sql.raw("""
+                INSERT INTO candidate_release_evidence
+                    (package_id, version, archive_sha256, provenance_sha256, sbom_sha256, provenance, sbom)
+                VALUES (\(bind: packageID), \(bind: version), \(bind: linked.archiveSHA256), \(bind: linked.provenanceSHA256),
+                        \(bind: linked.documentSHA256), \(bind: input.provenance), \(bind: input.sbom))
+                ON CONFLICT DO NOTHING RETURNING expires_at
+                """).first() else { throw SigningStoreError.conflict }
+            try await FluentOrgStore(database: tx, clientIP: clientIP).recordAudit(on: tx, org: org, caller: caller,
+                subject: packageID.uuidString, action: "trusted_publishing.candidate_evidence.staged", detail: linked.provenanceSHA256)
+            let expires = try stored.decode(column: "expires_at", as: Date.self)
+            return (.init(archiveSHA256: linked.archiveSHA256, provenanceSHA256: linked.provenanceSHA256,
+                          sbomSHA256: linked.documentSHA256, expiresAt: expires), true)
+        }
+    }
 
     func submit(org: UUID, caller: UUID, release: Coordinates, document: Data,
                 configuration: ReleaseProvenanceConfiguration) async throws -> (receipt: Receipt, created: Bool) {

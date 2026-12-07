@@ -3540,6 +3540,56 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/orgs/{id}/packages/{scope}/{name}/release-candidates/{version}/evidence:
+    post:
+      tags: [organizations]
+      operationId: stageReleaseCandidateEvidence
+      summary: Verify and stage signed build evidence for an unpublished package version
+      description: Requires a current organization owner and a configured trust profile. The attestation binds the proposed archive SHA-256 and exact CycloneDX bytes. Staged evidence expires after 24 hours. Identical retries return the original receipt.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+        - { name: scope, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        description: At most 7 MiB of JSON, with a 1 MiB provenance limit and a 4 MiB SBOM limit before Base64 encoding.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [archiveSHA256, provenance, sbom]
+              properties:
+                archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                provenance: { type: string, contentEncoding: base64 }
+                sbom: { type: string, contentEncoding: base64 }
+      responses:
+        "200":
+          description: Identical evidence is already staged.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CandidateEvidenceReceipt" }
+        "201":
+          description: Candidate evidence and audit were recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CandidateEvidenceReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The package version already exists or the evidence conflicts with existing bytes.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
   /api/orgs/{id}/packages/{scope}/{name}/signing-policy:
     parameters:
       - $ref: "#/components/parameters/OrgID"
@@ -6148,6 +6198,14 @@ components:
         bomFormat: { type: string, const: CycloneDX }
         specVersion: { type: string, const: "1.7" }
         version: { type: integer, minimum: 1 }
+    CandidateEvidenceReceipt:
+      type: object
+      required: [archiveSHA256, provenanceSHA256, sbomSHA256, expiresAt]
+      properties:
+        archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        provenanceSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        sbomSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        expiresAt: { type: string, format: date-time }
     ReleaseSBOMReceipt:
       type: object
       required: [documentSHA256, provenanceSHA256, archiveSHA256, linkedAt]

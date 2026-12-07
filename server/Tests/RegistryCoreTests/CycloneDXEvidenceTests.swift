@@ -31,7 +31,13 @@ final class CycloneDXEvidenceTests: XCTestCase {
 
     func testAppliesBundledSchemaToCoreAndReferencedProperties() throws {
         let valid = Data(#"{"$schema":"https://ignored.example.invalid/schema.json","bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"Tool","licenses":[{"license":{"id":"Apache-2.0"}}]}]}"#.utf8)
-        XCTAssertNoThrow(try CycloneDXEvidence.link(valid, to: provenance(valid)))
+        let declared = try CycloneDXEvidence.link(valid, to: provenance(valid))
+        XCTAssertEqual(declared.licenseIDs, ["Apache-2.0"])
+        XCTAssertTrue(declared.componentLicensesIdentified)
+        let expressionOnly = Data(#"{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"Tool","licenses":[{"expression":"MIT OR Apache-2.0"}]}]}"#.utf8)
+        let unresolved = try CycloneDXEvidence.link(expressionOnly, to: provenance(expressionOnly))
+        XCTAssertTrue(unresolved.licenseIDs.isEmpty)
+        XCTAssertFalse(unresolved.componentLicensesIdentified)
         for document in [
             #"{"bomFormat":"CycloneDX","specVersion":"1.7","inventedProperty":true}"#,
             #"{"bomFormat":"CycloneDX","specVersion":"1.7","metadata":{"timestamp":17}}"#,

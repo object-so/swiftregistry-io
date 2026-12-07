@@ -30,6 +30,8 @@ struct SigningController: RouteCollection {
         provenance.get(":digest", use: releaseProvenance)
         provenance.on(.PUT, ":digest", "sbom", body: .stream, use: attachSBOM)
         provenance.get(":digest", "sbom", use: releaseSBOM)
+        org.on(.POST, "packages", ":scope", ":name", "release-candidates", ":version", "evidence",
+               body: .stream, use: stageReleaseEvidence)
     }
 
     func createCertificate(_ req: Request) async throws -> Response {
@@ -147,6 +149,17 @@ struct SigningController: RouteCollection {
             try await Self.response(store.releaseSignature(org: org, caller: caller,
                                                           scope: req.parameters.require("scope"), name: req.parameters.require("name"),
                                                           version: req.parameters.require("version")))
+        }
+    }
+
+    private func stageReleaseEvidence(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            guard let configuration = req.application.releaseProvenance else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let body = try await Self.decode(ReleaseProvenanceStore.CandidateEvidenceInput.self, req, maxBytes: 7 * 1_048_576)
+            let result = try await store.stage(org: org, caller: caller, release: provenanceCoordinates(req),
+                input: body, configuration: configuration)
+            return try Self.response(result.receipt, status: result.created ? .created : .ok)
         }
     }
 

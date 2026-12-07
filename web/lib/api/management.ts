@@ -1922,6 +1922,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/packages/{scope}/{name}/release-candidates/{version}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify and stage signed build evidence for an unpublished package version
+         * @description Requires a current organization owner and a configured trust profile. The attestation binds the proposed archive SHA-256 and exact CycloneDX bytes. Staged evidence expires after 24 hours. Identical retries return the original receipt.
+         */
+        post: operations["stageReleaseCandidateEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/packages/{scope}/{name}/signing-policy": {
         parameters: {
             query?: never;
@@ -3984,6 +4004,13 @@ export interface components {
             version?: number;
         } & {
             [key: string]: unknown;
+        };
+        CandidateEvidenceReceipt: {
+            archiveSHA256: string;
+            provenanceSHA256: string;
+            sbomSHA256: string;
+            /** Format: date-time */
+            expiresAt: string;
         };
         ReleaseSBOMReceipt: {
             documentSHA256: string;
@@ -10414,6 +10441,74 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             /** @description The inventory conflicts with stored evidence. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    stageReleaseCandidateEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        /** @description At most 7 MiB of JSON, with a 1 MiB provenance limit and a 4 MiB SBOM limit before Base64 encoding. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    archiveSHA256: string;
+                    provenance: string;
+                    sbom: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Identical evidence is already staged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateEvidenceReceipt"];
+                };
+            };
+            /** @description Candidate evidence and audit were recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateEvidenceReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The package version already exists or the evidence conflicts with existing bytes. */
             409: {
                 headers: {
                     [name: string]: unknown;
