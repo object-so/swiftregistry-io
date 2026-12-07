@@ -40,6 +40,7 @@ struct ReleaseProvenanceConfiguration: Sendable {
 
 func configureReleaseProvenance(_ app: Application, trustFile: String?) throws {
     guard let trustFile else { return }
+    try CycloneDXSchema.requireAvailable()
     let url = URL(fileURLWithPath: trustFile)
     guard trustFile.hasPrefix("/"),
           try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {

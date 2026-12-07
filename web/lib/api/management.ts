@@ -3975,7 +3975,7 @@ export interface components {
                 sig: string;
             }[];
         };
-        /** @description CycloneDX 1.7 JSON inventory. The API checks signed linkage, format and bounded component structure. */
+        /** @description CycloneDX 1.7 JSON inventory. The API validates signed linkage and the bundled Draft 7 schema. Optional string formats remain annotations. */
         CycloneDXInventory: {
             /** @constant */
             bomFormat: "CycloneDX";

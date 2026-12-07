@@ -96,6 +96,7 @@ struct ReleaseProvenanceStore {
             let proof = try evidence.decode(column: "document", as: Data.self)
             let linked: CycloneDXEvidence.Linked
             do { linked = try CycloneDXEvidence.link(document, to: verifier.verify(proof, archiveSHA256: archive.checksum)) }
+            catch CycloneDXSchema.Failure.unavailable { throw Abort(.serviceUnavailable) }
             catch { throw SigningStoreError.invalidInput }
 
             let inserted = try await sql.raw("""

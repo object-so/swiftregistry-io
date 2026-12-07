@@ -29,6 +29,23 @@ final class CycloneDXEvidenceTests: XCTestCase {
         }
     }
 
+    func testAppliesBundledSchemaToCoreAndReferencedProperties() throws {
+        let valid = Data(#"{"$schema":"https://ignored.example.invalid/schema.json","bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"Tool","licenses":[{"license":{"id":"Apache-2.0"}}]}]}"#.utf8)
+        XCTAssertNoThrow(try CycloneDXEvidence.link(valid, to: provenance(valid)))
+        for document in [
+            #"{"bomFormat":"CycloneDX","specVersion":"1.7","inventedProperty":true}"#,
+            #"{"bomFormat":"CycloneDX","specVersion":"1.7","metadata":{"timestamp":17}}"#,
+            #"{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"Tool","licenses":[{"license":{"id":"NOT-AN-SPDX-LICENSE"}}]}]}"#,
+            #"{"bomFormat":"CycloneDX","specVersion":"1.7","signature":{"bad":true}}"#,
+            #"{"bomFormat":"CycloneDX","specVersion":"1.7","dependencies":[{"ref":false}]}"#,
+        ] {
+            let bytes = Data(document.utf8)
+            XCTAssertThrowsError(try CycloneDXEvidence.link(bytes, to: provenance(bytes))) {
+                XCTAssertEqual($0 as? CycloneDXEvidence.Failure, .invalidDocument)
+            }
+        }
+    }
+
     func testComponentsAndBytesAreBoundedIncludingNestedInventory() throws {
         let component = #"{"type":"library","name":"Tool"}"#
         let list = Array(repeating: component, count: CycloneDXEvidence.maximumComponents).joined(separator: ",")
@@ -40,6 +57,14 @@ final class CycloneDXEvidenceTests: XCTestCase {
         let oversized = Data(repeating: 32, count: CycloneDXEvidence.maximumDocumentBytes + 1)
         XCTAssertThrowsError(try CycloneDXEvidence.link(oversized, to: provenance(Data()))) {
             XCTAssertEqual($0 as? CycloneDXEvidence.Failure, .oversized)
+        }
+    }
+
+    func testRejectsSchemaWorkBeyondTheComponentComparisonBudget() {
+        let values = Array(repeating: "null", count: CycloneDXEvidence.maximumComponents + 1).joined(separator: ",")
+        let bytes = Data(("{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"services\":[" + values + "]}").utf8)
+        XCTAssertThrowsError(try CycloneDXEvidence.link(bytes, to: provenance(bytes))) {
+            XCTAssertEqual($0 as? CycloneDXEvidence.Failure, .schemaWorkLimitExceeded)
         }
     }
 

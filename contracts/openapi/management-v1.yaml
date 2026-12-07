@@ -6141,7 +6141,7 @@ components:
               sig: { type: string, minLength: 1, maxLength: 100 }
     CycloneDXInventory:
       type: object
-      description: CycloneDX 1.7 JSON inventory. The API checks signed linkage, format and bounded component structure.
+      description: CycloneDX 1.7 JSON inventory. The API validates signed linkage and the bundled Draft 7 schema. Optional string formats remain annotations.
       additionalProperties: true
       required: [bomFormat, specVersion]
       properties:

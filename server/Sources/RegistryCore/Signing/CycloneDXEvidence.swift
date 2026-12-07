@@ -5,7 +5,7 @@ public enum CycloneDXEvidence {
     public static let maximumComponents = 10_000
 
     public enum Failure: Error, Equatable {
-        case oversized, invalidDocument, unboundDocument, componentLimitExceeded
+        case oversized, invalidDocument, unboundDocument, componentLimitExceeded, schemaWorkLimitExceeded
     }
 
     public struct Linked: Equatable, Sendable {
@@ -15,7 +15,7 @@ public enum CycloneDXEvidence {
     }
 
     /// Confirms binding to the exact signed bytes and checks the software inventory structure.
-    /// Complete schema and policy evaluation are independent of this linkage.
+    /// Policy verdicts remain independent of document validity and linkage.
     public static func link(_ document: Data, to provenance: BuildProvenance.Verified) throws -> Linked {
         guard document.count <= maximumDocumentBytes else { throw Failure.oversized }
         let digest = SourceArchiveChecksum.sha256Hex(Array(document))
@@ -41,8 +41,27 @@ public enum CycloneDXEvidence {
             pending.append(contentsOf: try components(component["components"]))
             guard count + pending.count <= maximumComponents else { throw Failure.componentLimitExceeded }
         }
+        try boundSchemaWork(bom)
+        do { try CycloneDXSchema.validate(document) }
+        catch CycloneDXSchema.Failure.invalidInstance { throw Failure.invalidDocument }
         return Linked(documentSHA256: digest, provenanceSHA256: provenance.documentSHA256,
                       archiveSHA256: provenance.archiveSHA256)
+    }
+
+    private static func boundSchemaWork(_ document: JSONValue) throws {
+        // Draft 7 uniqueItems can compare every pair in an array.
+        var remaining = maximumComponents * (maximumComponents - 1) / 2
+        var pending = [document]
+        while let value = pending.popLast() {
+            if let array = value.arrayValue {
+                let count = array.count
+                remaining -= count * (count - 1) / 2
+                guard remaining >= 0 else { throw Failure.schemaWorkLimitExceeded }
+                pending.append(contentsOf: array)
+            } else if let object = value.objectValue {
+                pending.append(contentsOf: object.values)
+            }
+        }
     }
 
     private static func components(_ value: JSONValue?) throws -> [JSONValue] {
