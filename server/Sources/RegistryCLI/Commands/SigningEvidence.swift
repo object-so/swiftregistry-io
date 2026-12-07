@@ -54,7 +54,8 @@ struct SigningEvidence: AsyncParsableCommand {
     }
 
     func run() async throws {
-        try await execute(environment: ProcessInfo.processInfo.environment, send: Self.fetch, output: { print($0) })
+        try await execute(environment: ProcessInfo.processInfo.environment,
+            send: { try await Self.fetch($0, token: $1) }, output: { print($0) })
     }
 
     func execute(environment: [String: String], send: (URL, String?) async throws -> Data, output: (String) -> Void) async throws {
@@ -109,8 +110,8 @@ struct SigningEvidence: AsyncParsableCommand {
         }
     }
 
-    private static func fetch(_ url: URL, token: String?) async throws -> Data {
-        var configuration = HTTPClient.Configuration()
+    static func fetch(_ url: URL, token: String?, configuration: HTTPClient.Configuration = .init()) async throws -> Data {
+        var configuration = configuration
         configuration.redirectConfiguration = .disallow
         configuration.timeout = .init(connect: .seconds(5), read: .seconds(5))
         let client = HTTPClient(eventLoopGroup: MultiThreadedEventLoopGroup.singleton, configuration: configuration)
