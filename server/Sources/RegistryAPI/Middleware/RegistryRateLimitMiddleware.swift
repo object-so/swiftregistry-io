@@ -51,6 +51,7 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
             path == [.constant("api"), .constant("status"), .constant("incidents")] ||
                 path == [.constant("api"), .constant("status"), .constant("incidents"), .parameter("id")])
         let billingWebhook = path == [.constant("api"), .constant("billing"), .constant("toss"), .constant("webhook")]
+        let trustedExchange = path == [.constant("api"), .constant("publish"), .constant("trusted"), .parameter("registrationID"), .constant("exchange")]
         let registryProtocol: Bool
         switch path.first {
         case .parameter("scope"), .constant("identifiers"), .constant("login"), .constant("search"), .constant("publish-jobs"):
@@ -59,11 +60,15 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         }
         switch path.first {
         case .parameter("scope"), .constant("identifiers"), .constant("login"), .constant("search"), .constant("publish-jobs"): break
-        case .constant("api") where recovery || publicStatus || dashboardAuthentication || operatorAuthentication || billingWebhook: break
+        case .constant("api") where recovery || publicStatus || dashboardAuthentication || operatorAuthentication || billingWebhook || trustedExchange: break
         default: return try await next.respond(to: request)
         }
         let ip = AuthGuard.clientIP(request) ?? "unknown"
         let ipKey = SourceArchiveChecksum.sha256Hex(Array(ip.utf8))
+        if trustedExchange {
+            try await enforce(request, key: "trusted-publish-exchange:\(ipKey)", limit: settings.anonymous)
+            return try await next.respond(to: request)
+        }
         if operatorAuthentication {
             try await enforce(request, key: "operator-auth:\(ipKey)", limit: settings.anonymous)
             return try await next.respond(to: request)
@@ -106,6 +111,7 @@ struct RegistryRateLimitMiddleware: AsyncMiddleware {
         if let identity {
             // 운영 토큰은 불변 UUID로 묶고, 로컬 정적 토큰은 하나의 버킷을 공유한다. 평문 토큰은 저장하지 않는다.
             let key = identity.serviceCredentialID.map { "service-credential:\($0.uuidString)" }
+                ?? identity.trustedPublishingCredentialID.map { "trusted-publish:\($0.uuidString)" }
                 ?? identity.tokenID.map { "token:\($0.uuidString)" } ?? "local-token"
             try await enforce(request, key: key, limit: settings.authenticated)
         } else {

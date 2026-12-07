@@ -26,7 +26,7 @@ struct PublishController: RouteCollection {
         // 413으로 끊긴다(스트리밍 조기 차단). 세밀한 구조 한도(파일 수·압축비 등)는 ArchiveValidator가 강제.
         // PublishAuditMiddleware는 AuthGuard **바깥**에 둬 인증 실패(401)까지 실패 감사 대상에 포함시킨다.
         routes.grouped(PublishAuditMiddleware())
-            .grouped(AuthGuard(require: .packagePublish, allowBasic: true))
+            .grouped(AuthGuard(require: .packagePublish, allowBasic: true, allowTrustedPublishing: true))
             .on(.PUT, ":scope", ":name", ":version",
                 // 본문 상한 = 아카이브 상한 + 멀티파트의 나머지(서명 두 개·메타데이터·경계·헤더)의 여유. 여유가 없으면 상한에
                 // 가까운 아카이브는 미서명으로만 publish 할 수 있다. 아카이브 자체의 상한은 디코드한 뒤 ArchiveValidator 가 본다.

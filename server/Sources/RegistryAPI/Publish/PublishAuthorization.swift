@@ -9,6 +9,24 @@ enum PublishAuthorization {
                         locking: Bool = false) async throws -> Package {
         let path = "/\(coordinates.scope.value)/\(coordinates.name.value)/\(coordinates.version.precedenceDescription)"
         guard let org = identity.organizationID else { throw PublishStoreError.organizationRequired }
+        if let credentialID = identity.trustedPublishingCredentialID {
+            guard identity.userID == nil, identity.tokenID == nil, identity.serviceAccountID == nil,
+                  identity.serviceCredentialID == nil, identity.scopes.isEmpty else { throw unauthorized(path) }
+            if locking {
+                guard db.inTransaction else { throw PackageAuthorizationError.unavailable }
+                guard try await PublishJobs.sql(db).raw("SELECT id FROM organizations WHERE id = \(bind: org) FOR UPDATE").first() != nil
+                else { throw unauthorized(path) }
+            }
+            let trusted: TrustedPublishCredentials.Authorized
+            do {
+                trusted = try await TrustedPublishCredentials.authorize(credentialID, scope: coordinates.scope,
+                    name: coordinates.name, version: coordinates.version, on: db)
+            } catch TrustedPublishCredentials.Failure.invalidCredential { throw PublishStoreError.scopeForbidden }
+            guard trusted.organizationID == org, let package = try await Package.find(trusted.packageID, on: db) else {
+                throw PublishStoreError.scopeForbidden
+            }
+            return package
+        }
         guard let principal = identity.packagePrincipal else { throw unauthorized(path) }
         guard Permission.tokenGrants(identity.scopes, .packagePublish) else { throw PublishStoreError.scopeForbidden }
         try await credential(identity, on: db, path: path)

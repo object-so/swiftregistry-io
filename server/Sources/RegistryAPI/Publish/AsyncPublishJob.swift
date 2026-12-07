@@ -18,14 +18,16 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
     let archiveLimits: ArchiveLimits
     let signingValidation: SigningValidation
     let registryCAProvider: @Sendable () throws -> RegistryCA
+    let allowTrustedPublishing: Bool
     let workerID = UUID()
     var now: @Sendable () -> Date = { Date() }
 
     init(database: any Database, store: any ArtifactStore, limits: PublishQueueLimits = .init(),
          archiveLimits: ArchiveLimits = .resolved { Environment.get($0) },
-         signingValidation: SigningValidation = .init(),
+         signingValidation: SigningValidation = .init(), allowTrustedPublishing: Bool = false,
          registryCAProvider: @escaping @Sendable () throws -> RegistryCA = { throw RegistryCA.Failure.unavailable }) {
         self.signingValidation = signingValidation; self.registryCAProvider = registryCAProvider
+        self.allowTrustedPublishing = allowTrustedPublishing
         self.database = database; self.store = store; self.limits = limits; self.archiveLimits = archiveLimits
     }
     func run(_ db: any Database) async throws {
@@ -72,7 +74,8 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
         var actorBindingMatches = false
         do {
             let input = try JSONDecoder().decode(QueuedPublishInput.self, from: Data(job.inputJSON.utf8))
-            guard input.organizationID == job.organizationID, input.actorID == job.actorID else {
+            guard input.organizationID == job.organizationID, input.actorID == job.actorID,
+                  input.trustedPublishingCredentialID == nil || allowTrustedPublishing else {
                 throw RegistryAbort(.forbidden(instance: path))
             }
             actorBindingMatches = true
@@ -180,5 +183,8 @@ struct AsyncPublishJob: ScheduledJob, @unchecked Sendable {
 public func asyncPublishJobs(_ app: Application) throws -> [any ScheduledJob] {
     try configureArtifactStorage(app)
     guard let store = app.artifactStoreFactory?(Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())) else { return [] }
-    return [AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits, registryCAProvider: app.registryCAProvider)]
+    let trustedPublishing = Environment.get("TRUSTED_PUBLISHING_ENABLED") == "true" &&
+        !OutboundPolicy.noOutbound(Environment.get("REGISTRY_NO_OUTBOUND"))
+    return [AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits,
+                            allowTrustedPublishing: trustedPublishing, registryCAProvider: app.registryCAProvider)]
 }

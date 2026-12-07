@@ -75,8 +75,29 @@ public struct TrustedPublishCredentials: Sendable {
     /// Use the publication transaction's database when checking permission immediately before committing.
     public func authorize(_ plaintext: String, scope: Scope, name: PackageName, version: SemanticVersion,
                           now: @Sendable () -> Date = { Date() }) async throws -> Authorized {
+        let identity = try await authenticate(plaintext, now: now)
+        return try await Self.authorize(identity.id, scope: scope, name: name, version: version, on: database, now: now)
+    }
+
+    public func authenticate(_ plaintext: String, now: @Sendable () -> Date = { Date() }) async throws -> Authorized {
         let prefix = TokenHasher.trustedPublishCredentialPrefix
         guard plaintext.hasPrefix(prefix), plaintext.utf8.count == prefix.utf8.count + 43 else { throw Failure.invalidCredential }
+        guard let sql = database as? any SQLDatabase else { throw Failure.sqlRequired }
+        guard let row = try await sql.raw("""
+            SELECT c.id, c.organization_id, c.package_id, c.expires_at
+            FROM trusted_publish_credentials c
+            JOIN trusted_publisher_registrations r ON r.id = c.registration_id AND r.epoch = c.registration_epoch
+              AND r.organization_id = c.organization_id AND r.package_id = c.package_id
+            JOIN packages p ON p.id = c.package_id AND p.name = c.name
+            JOIN scopes s ON s.id = p.scope_id AND s.name = c.scope AND s.organization_id = c.organization_id
+            WHERE c.token_hash = \(bind: tokens.hash(plaintext)) AND r.disabled_at IS NULL AND c.expires_at > \(bind: now())
+            """).first(), try row.decode(column: "expires_at", as: Date.self) > now() else { throw Failure.invalidCredential }
+        return try Self.authorization(row)
+    }
+
+    /// Recheck after resolving a bearer or restoring its scoped identity from an authorized publication job.
+    public static func authorize(_ credentialID: UUID, scope: Scope, name: PackageName, version: SemanticVersion,
+                                 on database: any Database, now: @Sendable () -> Date = { Date() }) async throws -> Authorized {
         guard let sql = database as? any SQLDatabase else { throw Failure.sqlRequired }
         guard let row = try await sql.raw("""
             SELECT c.id, c.organization_id, c.package_id, c.expires_at
@@ -85,13 +106,17 @@ public struct TrustedPublishCredentials: Sendable {
                AND r.organization_id = c.organization_id AND r.package_id = c.package_id AND r.epoch = c.registration_epoch
             JOIN packages p ON p.id = c.package_id
             JOIN scopes s ON s.id = p.scope_id AND s.organization_id = c.organization_id
-            WHERE c.token_hash = \(bind: tokens.hash(plaintext)) AND r.disabled_at IS NULL
+            WHERE c.id = \(bind: credentialID) AND r.disabled_at IS NULL
               AND c.expires_at > \(bind: now()) AND c.scope = \(bind: scope.value) AND s.name = c.scope
               AND c.name = \(bind: name.value) AND p.name = c.name
               AND c.version = \(bind: version.precedenceDescription)
             FOR SHARE OF c, r, p, s
             """).first(), try row.decode(column: "expires_at", as: Date.self) > now() else { throw Failure.invalidCredential }
-        return try Authorized(id: row.decode(column: "id", as: UUID.self),
+        return try authorization(row)
+    }
+
+    private static func authorization(_ row: any SQLRow) throws -> Authorized {
+        try Authorized(id: row.decode(column: "id", as: UUID.self),
             organizationID: row.decode(column: "organization_id", as: UUID.self), packageID: row.decode(column: "package_id", as: UUID.self))
     }
 }

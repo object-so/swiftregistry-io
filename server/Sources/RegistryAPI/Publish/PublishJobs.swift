@@ -10,6 +10,7 @@ struct QueuedPublishInput: Codable, Sendable {
     let tokenID: UUID?
     let serviceAccountID: UUID?
     let serviceCredentialID: UUID?
+    let trustedPublishingCredentialID: UUID?
     let actorID: UUID?
     let actorLabel: String?
     let organizationLabel: String?
@@ -26,6 +27,7 @@ struct QueuedPublishInput: Codable, Sendable {
         guard let org = identity.organizationID else { throw PublishStoreError.organizationRequired }
         tokenID = identity.tokenID
         serviceAccountID = identity.serviceAccountID; serviceCredentialID = identity.serviceCredentialID
+        trustedPublishingCredentialID = identity.trustedPublishingCredentialID
         organizationID = org; actorID = identity.userID; actorLabel = identity.actorLabel
         organizationLabel = identity.organizationLabel; self.metadata = metadata?.rawJSON
         self.visibility = visibility.rawValue; signatureFormat = signature?.format
@@ -34,8 +36,9 @@ struct QueuedPublishInput: Codable, Sendable {
     }
     var identity: PublishIdentity {
         PublishIdentity(tokenID: tokenID, userID: actorID, organizationID: organizationID,
-                        serviceAccountID: serviceAccountID, serviceCredentialID: serviceCredentialID, actorLabel: actorLabel,
-                        organizationLabel: organizationLabel, scopes: [.packagePublish])
+                        serviceAccountID: serviceAccountID, serviceCredentialID: serviceCredentialID,
+                        trustedPublishingCredentialID: trustedPublishingCredentialID, actorLabel: actorLabel,
+                        organizationLabel: organizationLabel, scopes: trustedPublishingCredentialID == nil ? [.packagePublish] : [])
     }
 }
 
@@ -75,7 +78,7 @@ enum PublishJobs {
     }
 
     static func boot(routes: any RoutesBuilder) throws {
-        let authenticated = routes.grouped(AuthGuard(require: .packagePublish, allowBasic: true))
+        let authenticated = routes.grouped(AuthGuard(require: .packagePublish, allowBasic: true, allowTrustedPublishing: true))
         authenticated.get("publish-jobs", ":jobID", use: status)
         authenticated.delete("publish-jobs", ":jobID", use: cancel)
     }
@@ -134,6 +137,10 @@ enum PublishJobs {
         guard let identity = req.publishIdentity, let org = identity.organizationID,
               let id = req.parameters.get("jobID", as: UUID.self),
               let job = try await PublishJob.find(id, on: db), job.organizationID == org else {
+            throw RegistryAbort(.notFound(instance: req.url.path))
+        }
+        if let credentialID = identity.trustedPublishingCredentialID,
+           try JSONDecoder().decode(QueuedPublishInput.self, from: Data(job.inputJSON.utf8)).trustedPublishingCredentialID != credentialID {
             throw RegistryAbort(.notFound(instance: req.url.path))
         }
         let coordinates = PublishCoordinates(scope: try Scope(job.scope), name: try PackageName(job.name), version: try SemanticVersion(job.version))

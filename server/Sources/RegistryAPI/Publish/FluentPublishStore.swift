@@ -217,6 +217,9 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             if let jobID {
                 try await PublishJobs.sql(tx).raw("UPDATE publish_jobs SET state = 'succeeded', lease = NULL, updated_at = now() WHERE id = \(bind: jobID)").run()
             }
+            if identity.trustedPublishingCredentialID != nil {
+                _ = try await PublishAuthorization.package(coordinates, identity: identity, on: tx, locking: true)
+            }
             return policyResult
         }
     }
