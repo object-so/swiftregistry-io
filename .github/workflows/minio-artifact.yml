@@ -836,6 +836,103 @@ jobs:
             }
             if (!passed) core.setFailed('One or more Enterprise image manifests could not be verified');
 
+  enterprise-guest-images:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/feature/125-enterprise-image-access' && inputs.inspect_package && !inputs.publish && needs.enterprise-image-access.result == 'success' }}
+    needs: enterprise-image-access
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci, tabris]
+    timeout-minutes: 20
+    permissions:
+      packages: read
+    steps:
+      - name: Stage approved release images in the isolated guest
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        with:
+          retries: 0
+          script: |
+            const fs = require('node:fs'), path = require('node:path');
+            const {execFileSync} = require('node:child_process');
+            const fingerprint = 'SHA256:Jvl/59errFGBi1MxrKs8X7OOR2XO386F02Bif6GRWOs';
+            const candidates = [];
+            const owned = (file, directory) => {
+              const info = fs.lstatSync(file);
+              return info.uid === process.getuid() && (info.mode & 0o077) === 0
+                && (directory ? info.isDirectory() : info.isFile()) && fs.realpathSync(file) === file;
+            };
+            for (const entry of fs.readdirSync('/var/tmp')) {
+              if (!/^sr125-guest\.[A-Za-z0-9_]+$/.test(entry)) continue;
+              const root = path.join('/var/tmp', entry);
+              const required = ['owner.json', 'ready', 'known_hosts', 'client-key'];
+              if (!owned(root, true) || required.some(name => !fs.existsSync(path.join(root, name))
+                  || !owned(path.join(root, name), false))) continue;
+              const owner = JSON.parse(fs.readFileSync(path.join(root, 'owner.json'),'utf8'));
+              if (owner.issue !== 125 || owner.release !== 'v0.19.1' || owner.guest !== entry
+                  || !Number.isInteger(owner.port) || owner.port < 1024 || owner.port > 65535) continue;
+              const knownHosts = path.join(root, 'known_hosts');
+              const keys = execFileSync('ssh-keygen', ['-l', '-E', 'sha256', '-f', knownHosts], {encoding:'utf8', timeout:5000}).trim().split('\n');
+              if (keys.length === 1 && keys[0].split(/\s+/)[1] === fingerprint) candidates.push({root, owner, knownHosts});
+            }
+            if (candidates.length !== 1) throw new Error('Expected exactly one owned guest with the pinned host key');
+            const actor = process.env.GITHUB_ACTOR;
+            if (!/^[A-Za-z0-9-]+(?:\[bot\])?$/.test(actor) || !process.env.GHCR_TOKEN) throw new Error('Registry credential context is missing');
+            const {root, owner, knownHosts} = candidates[0];
+            const script = `
+            import json, os, re, subprocess, sys, tempfile
+            images = [
+                ('minio', 'ghcr.io/object-so/swiftregistry-io-minio@sha256:105460c93ed1ad6e6f474342bf62cffd14e1f39dbb0aa0289a7db251b812c1f6', None),
+                ('minio-init', 'ghcr.io/object-so/swiftregistry-io/mc@sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780', None),
+                ('server', 'ghcr.io/object-so/swiftregistry-io-server@sha256:b2ecb119e7bc8e90ac79c9336e09650464c145df5724891c5f31365af79a2907', 'swiftregistry-server:prod'),
+                ('web', 'ghcr.io/object-so/swiftregistry-io-web@sha256:6ee73bbebd80efda1fe52e8cc9fb0ef1fadff8fcf828c69ec60f224681e3e1c5', 'swiftregistry-web:prod'),
+            ]
+            os.umask(0o077)
+            def command(*argv, **options):
+                return subprocess.run(argv, capture_output=True, text=True, **options)
+            credential = sys.stdin.read()
+            assert 20 <= len(credential.strip()) <= 512
+            with tempfile.TemporaryDirectory(prefix='sr125-registry-') as config:
+                docker = ['docker', '--config', config]
+                login = command(*docker, 'login', 'ghcr.io', '--username', sys.argv[1],
+                                '--password-stdin', input=credential, timeout=25)
+                if login.returncode:
+                    print('registry-login failed', flush=True)
+                    raise SystemExit(1)
+                for role, reference, local in images:
+                    result = command(*docker,'pull','--platform','linux/amd64',reference,timeout=230)
+                    if result.returncode:
+                        error=result.stderr.lower()
+                        kind=next((label for label in ('unauthorized','denied','manifest unknown','timeout','no space') if label in error),'docker-error')
+                        print(f'guest-image-failed {role} {kind}', flush=True)
+                        raise SystemExit(1)
+                    data=command(*docker,'image','inspect',reference,timeout=20,check=True)
+                    image=json.loads(data.stdout)[0]
+                    assert reference in image['RepoDigests'] and image['Architecture']=='amd64' and image['Os']=='linux'
+                    if local:
+                        command(*docker,'image','tag',reference,local,check=True,timeout=20)
+                    print(f'guest-image-verified {role}',flush=True)
+            assert not os.path.exists(config)
+            print('guest-registry-credential-removed',flush=True)
+            `.trim();
+            function quote(value) { return "'" + value.replaceAll("'", "'\\''") + "'"; }
+            const remote = ['python3','-c',script,actor].map(quote).join(' ');
+            const command = ['-i', path.join(root,'client-key'), '-p', String(owner.port), '-o','IdentitiesOnly=yes',
+              '-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+knownHosts,
+              '-o','GlobalKnownHostsFile=/dev/null','-o','ConnectTimeout=8','srguest@127.0.0.1',remote];
+            let passed = true, result;
+            try {
+              result = execFileSync('ssh',command,{input:process.env.GHCR_TOKEN+'\n',encoding:'utf8',timeout:1100000,maxBuffer:16384});
+            } catch (failure) {
+              passed = false;
+              result = typeof failure.stdout === 'string' ? failure.stdout : '';
+            }
+            const safe = result.trim().split('\n').filter(line =>
+              /^(guest-image-(?:verified|failed) (?:minio|server|web|minio-init)(?: [a-z -]+)?|guest-registry-credential-removed|registry-login failed)$/.test(line));
+            for (const line of safe) core.info(line);
+            if (!passed || safe.filter(line => line.startsWith('guest-image-verified ')).length !== 4
+                || !safe.includes('guest-registry-credential-removed')) core.setFailed('Owned guest image staging failed');
+
   inspect-package:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_package && github.repository == 'object-so/swiftregistry-io' && github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on:
