@@ -3,7 +3,8 @@ import Foundation
 import RegistryCore
 
 struct SigningCommand: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "signing", abstract: "서명 인증서를 점검한다.", subcommands: [SigningDoctor.self])
+    static let configuration = CommandConfiguration(commandName: "signing", abstract: "서명 인증서와 릴리스 증명 정보를 확인한다.",
+        subcommands: [SigningDoctor.self, SigningEvidence.self])
 }
 
 struct SigningDoctor: AsyncParsableCommand {

@@ -6,6 +6,59 @@ import XCTest
 @testable import RegistryCLI
 
 final class SigningCommandTests: XCTestCase {
+    func testEvidenceQueriesTheExactReleaseAndDoesNotPrintUpstreamDetails() async throws {
+        let command = try SigningEvidence.parse(["ACME.Library", "1.2.3+build", "--json"])
+        var printed = ""
+        try await command.execute(environment: ["REGISTRY_BASE_URL": "https://registry.example.test/", "SWIFTREGISTRY_TOKEN": "fixture-credential"],
+            send: { url, token in
+                XCTAssertEqual(url.absoluteString, "https://registry.example.test/acme/library/1.2.3?include=supply-chain")
+                XCTAssertEqual(token, "fixture-credential")
+                return Data(#"{"id":"acme.library","version":"1.2.3","resources":[{"name":"source-archive","signing":{"signatureFormat":"cms-1.0.0","signatureBase64Encoded":"AAAA"}}],"supplyChain":{"provenanceVerified":true,"sbomLinked":false,"policyEvaluation":{"decision":"warn","evaluatedAt":"2026-12-07T00:00:00Z","findings":["ignored-finding"]}}}"#.utf8)
+            }, output: { printed = $0 })
+
+        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(printed.utf8)) as? [String: Any])
+        XCTAssertEqual(report["id"] as? String, "acme.library")
+        XCTAssertEqual(report["version"] as? String, "1.2.3")
+        XCTAssertEqual(report["cmsRecorded"] as? Bool, true)
+        let evidence = try XCTUnwrap(report["supplyChain"] as? [String: Any])
+        XCTAssertEqual(evidence["sbomLinked"] as? Bool, false)
+        let policy = try XCTUnwrap(evidence["policyEvaluation"] as? [String: Any])
+        XCTAssertEqual(policy["decision"] as? String, "warn")
+        XCTAssertFalse(printed.contains("ignored-finding"))
+        XCTAssertFalse(printed.contains("fixture-credential"))
+        XCTAssertFalse(printed.contains("AAAA"))
+    }
+
+    func testEvidenceDistinguishesMissingSummaryAndRejectsUnsafeURLOrWrongRelease() async throws {
+        let command = try SigningEvidence.parse(["acme.library", "1.2.3", "--registry-url", "https://registry.example.test", "--json"])
+        let older = Data(#"{"id":"acme.library","version":"1.2.3","resources":[]}"#.utf8)
+        var printed = ""
+        try await command.execute(environment: [:], send: { _, token in
+            XCTAssertNil(token)
+            return older
+        }, output: { printed = $0 })
+        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(printed.utf8)) as? [String: Any])
+        XCTAssertTrue(report["supplyChain"] is NSNull)
+
+        do {
+            try await command.execute(environment: [:], send: { _, _ in
+                Data(#"{"id":"acme.other","version":"1.2.3","resources":[]}"#.utf8)
+            }, output: { _ in XCTFail("Another package must never be printed") })
+            XCTFail("Another package must be rejected")
+        } catch {
+            XCTAssertTrue(error is ValidationError)
+        }
+
+        let unsafe = try SigningEvidence.parse(["acme.library", "1.2.3", "--registry-url", "http://registry.example.test"])
+        do {
+            try await unsafe.execute(environment: ["SWIFTREGISTRY_TOKEN": "fixture-credential"],
+                send: { _, _ in XCTFail("Credentials must not be sent over HTTP"); return older }, output: { _ in })
+            XCTFail("HTTP must be rejected")
+        } catch {
+            XCTAssertTrue(error is ValidationError)
+        }
+    }
+
     func testDoctorDecisionsAndJSON() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
