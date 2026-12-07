@@ -565,6 +565,64 @@ final class OperatorPersistenceDBTests: XCTestCase {
         }
     }
 
+    func testSensitiveActionOptionsRequireAnAllowedActiveOperatorRole() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-role-matrix-fixture")
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens
+            try app.register(collection: OperatorAuthController(origin: origin))
+
+            let actions: [OperatorSensitiveAction] = [
+                .invite(email: "target@external.example", role: .support),
+                .cancelInvitation(UUID()),
+                .changeRole(operatorID: UUID(), role: .support, grant: true, reason: "Fixture"),
+                .changeRole(operatorID: UUID(), role: .support, grant: false, reason: "Fixture"),
+                .exportAudit(reason: "Fixture"),
+                .releaseQuarantine(releaseID: UUID(), quarantined: true, reason: "Fixture"),
+                .releaseQuarantine(releaseID: UUID(), quarantined: false, reason: "Fixture"),
+                .cancelPayment(attemptID: UUID(), amount: 100, expectedBalance: 900, reason: "Fixture"),
+            ]
+            XCTAssertEqual(Set(actions.map(\.key)), Set(OperatorActionKey.allCases))
+            let releaseActions: Set<OperatorActionKey> = [.quarantineRelease, .restoreRelease]
+            let scenarios: [(roles: [OperatorRole], allowed: Set<OperatorActionKey>)] = [
+                ([.superadmin], Set(actions.map(\.key))),
+                ([.security], releaseActions),
+                ([.auditor], []),
+                ([.support], []),
+                ([.billing], []),
+                ([.operator], []),
+                ([.operator, .auditor, .support, .billing], []),
+                ([.security, .auditor, .billing], releaseActions),
+            ]
+
+            for (index, scenario) in scenarios.enumerated() {
+                let now = Date()
+                let (account, session, _, _) = try await self.seedSession(
+                    app, now: now, email: "operator-\(index)@external.example", role: scenario.roles[0],
+                    additionalRoles: Array(scenario.roles.dropFirst())
+                )
+                let accountID = try account.requireID()
+                let token = tokens.generate()
+                session.tokenHash = token.hash
+                try await session.update(on: app.db)
+                let headers = self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: accountID)
+                for action in actions {
+                    let allowed = scenario.allowed.contains(action.key)
+                    try await app.test(.POST, "api/operator/auth/action/options", headers: headers,
+                        beforeRequest: { try $0.content.encode(action, as: .json) }, afterResponse: { response async throws in
+                            XCTAssertEqual(response.status, allowed ? .ok : .forbidden, "\(scenario.roles): \(action.key)")
+                            if allowed {
+                                let options = try response.content.decode(PasskeyController.AuthenticationOptions.self)
+                                XCTAssertEqual(options.userVerification, "required")
+                            }
+                        })
+                }
+                let issued = try await OperatorChallenge.query(on: app.db).filter(\.$account.$id == accountID).count()
+                XCTAssertEqual(issued, scenario.allowed.count)
+            }
+        }
+    }
+
     func testOperatorAuditRequiresAllowedRoleAndCommittedReadAudit() async throws {
         try await withDB { app in
             let tokens = try TokenHasher(pepper: "operator-audit-fixture")
@@ -790,7 +848,8 @@ final class OperatorPersistenceDBTests: XCTestCase {
         }
     }
 
-    private func seedSession(_ app: Application, now: Date, email: String = "operator@external.example", role: OperatorRole = .support) async throws -> (OperatorAccount, OperatorSession, OperatorGrant, OperatorPasskey) {
+    private func seedSession(_ app: Application, now: Date, email: String = "operator@external.example",
+                             role: OperatorRole = .support, additionalRoles: [OperatorRole] = []) async throws -> (OperatorAccount, OperatorSession, OperatorGrant, OperatorPasskey) {
         let account = try OperatorAccount(email: email, name: "Operator")
         account.emailVerifiedAt = now.addingTimeInterval(-1200)
         account.state = .active
@@ -799,6 +858,13 @@ final class OperatorPersistenceDBTests: XCTestCase {
         let grant = OperatorGrant()
         grant.$account.id = accountID; grant.role = role; grant.createdAt = now
         try await grant.create(on: app.db)
+        for additionalRole in additionalRoles {
+            let additionalGrant = OperatorGrant()
+            additionalGrant.$account.id = accountID
+            additionalGrant.role = additionalRole
+            additionalGrant.createdAt = now
+            try await additionalGrant.create(on: app.db)
+        }
         let key = OperatorPasskey()
         key.$account.id = accountID; key.credentialID = "synthetic-store-key-" + accountID.uuidString
         key.relyingPartyID = "admin.example.com"; key.publicKey = Data([1]); key.signCount = 0
