@@ -728,6 +728,10 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 .releaseQuarantine(releaseID: UUID(), quarantined: true, reason: "Fixture"),
                 .releaseQuarantine(releaseID: UUID(), quarantined: false, reason: "Fixture"),
                 .cancelPayment(attemptID: UUID(), amount: 100, expectedBalance: 900, reason: "Fixture"),
+                .activateTrustedPublisher(registrationID: UUID(), epoch: UUID(), reason: "Fixture"),
+                .approveSupplyChainException(.init(candidateID: UUID(), reportRevision: UUID(), source: .osv,
+                    identifier: "OSV-1", expiresAtEpochSeconds: Int(Date().addingTimeInterval(900).timeIntervalSince1970)), reason: "Fixture"),
+                .revokeSupplyChainException(exceptionID: UUID(), reason: "Fixture"),
             ]
             XCTAssertEqual(Set(actions.map(\.key)), Set(OperatorActionKey.allCases))
             let releaseActions: Set<OperatorActionKey> = [.quarantineRelease, .restoreRelease]
