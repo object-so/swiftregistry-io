@@ -58,6 +58,12 @@ OSV 권고는 조직이 권고 차단을 켰을 때 위반으로 판정한다. �
 2. 출처 장애나 데이터 만료로 발행이 보류되면 조직 소유자는 알림 또는 감사 기록에서 판정과 출처별 확인 불가 유형을 확인한다. 스캐너 운영자는 마지막 조회 시각과 데이터 갱신 시각을 구분해 확인하고, 승인된 자료를 갱신한 뒤 서명 봉투를 다시 배치한다. 조회 시각만 갱신된 보고서는 강제 모드의 신선도 요건을 충족하지 못한다.
 3. 복구 확인은 새 보고서의 데이터 갱신 시각과 유효 기한, 저장된 해시를 대조하고 보류된 후보를 다시 발행해 판정과 감사 기록을 확인하는 것으로 끝낸다. 이전 판정은 이력에 남긴다. [워커 구현](../../server/Sources/RegistryAPI/Observation/CandidateSupplyChainScanJob.swift) · [격리 데이터·판정 실증](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7470831358)
 
+#### 공급망 보류 알림 대응
+
+- 보류 판정은 `supply_chain.policy_alert` 이벤트로 기록한다. 이메일 알림을 켠 조직 소유자와 이 이벤트를 구독한 활성 웹훅에는 전송 대기 항목을 추가한다. 같은 패키지·버전·아카이브의 같은 판정 내용은 한 번만 등록한다. 대기열 기록과 실제 알림 수신은 각각 확인한다.
+- 알림의 `decision=hold`와 `gaps.osv=unavailable`을 확인하면 스캐너 운영자는 워커가 읽는 봉투와 공개키, 데이터 해시, 만료 시각을 대조한다. 이 신호는 만료와 서명 검증 실패를 같은 유형으로 집계하므로 알림만으로 원인을 판정하지 않는다.
+- 새 봉투를 원자적으로 교체한 뒤 워커가 기록한 새 해시와 판정을 확인한다. 조직 소유자는 보류된 버전을 다시 발행하고 감사에서 최종 판정을 확인한다. 시험 결과나 검증에 사용한 데이터가 오래되면 해당 시점의 근거로 보관한다.
+
 ### 발행 증명의 첫 지원 형식
 
 지원 형식은 DSSE로 서명한 in-toto Statement v1과 SLSA Build Provenance v1, CycloneDX JSON 1.7이다. 이 버전은 제품이 수용할 형식이며 이미지 릴리스에서 쓰는 SPDX SBOM 계약과 별개다. [DSSE](https://github.com/dsse-lf/dsse/blob/master/protocol.md), [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md), [SLSA Provenance](https://slsa.dev/spec/v1.2/build-provenance), [CycloneDX 1.7 JSON 스키마](https://cyclonedx.org/schema/bom-1.7.schema.json)
