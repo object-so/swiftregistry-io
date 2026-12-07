@@ -83,6 +83,7 @@ public enum RegistryPersistence {
             CreateTrustedPublishingTokenUses(),
             CreateTrustedPublishCredentials(),
             CreateReleaseProvenance(),
+            CreateReleaseSBOM(),
         ]
     }
 }

@@ -1890,6 +1890,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}/sbom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                /** @description SHA-256 of the stored provenance document. */
+                digest: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Retrieve the original linked CycloneDX inventory
+         * @description Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+         */
+        get: operations["getReleaseSBOM"];
+        /**
+         * Link CycloneDX inventory to the signed provenance for the same release
+         * @description Requires a current organization owner. The original document must be at most 4 MiB and match the SHA-256 of the signed sbom.cdx.json subject.
+         */
+        put: operations["linkReleaseSBOM"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/packages/{scope}/{name}/signing-policy": {
         parameters: {
             query?: never;
@@ -3942,6 +3974,23 @@ export interface components {
                 keyid?: string;
                 sig: string;
             }[];
+        };
+        /** @description CycloneDX 1.7 JSON inventory. The API checks signed linkage, format and bounded component structure. */
+        CycloneDXInventory: {
+            /** @constant */
+            bomFormat: "CycloneDX";
+            /** @constant */
+            specVersion: "1.7";
+            version?: number;
+        } & {
+            [key: string]: unknown;
+        };
+        ReleaseSBOMReceipt: {
+            documentSHA256: string;
+            provenanceSHA256: string;
+            archiveSHA256: string;
+            /** Format: date-time */
+            linkedAt: string;
         };
         ReleaseProvenanceReceipt: {
             documentSHA256: string;
@@ -10280,6 +10329,101 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    getReleaseSBOM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                /** @description SHA-256 of the stored provenance document. */
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact original JSON document as an attachment. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycloneDXInventory"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    linkReleaseSBOM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                /** @description SHA-256 of the stored provenance document. */
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycloneDXInventory"];
+            };
+        };
+        responses: {
+            /** @description The identical inventory was already linked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSBOMReceipt"];
+                };
+            };
+            /** @description The original inventory and linkage audit were recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSBOMReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The inventory conflicts with stored evidence. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
         };
     };

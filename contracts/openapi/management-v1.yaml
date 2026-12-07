@@ -3478,6 +3478,68 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/UnprocessableEntity" }
 
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}/sbom:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+      - name: digest
+        in: path
+        required: true
+        description: SHA-256 of the stored provenance document.
+        schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+    put:
+      tags: [organizations]
+      operationId: linkReleaseSBOM
+      summary: Link CycloneDX inventory to the signed provenance for the same release
+      description: Requires a current organization owner. The original document must be at most 4 MiB and match the SHA-256 of the signed sbom.cdx.json subject.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CycloneDXInventory" }
+      responses:
+        "200":
+          description: The identical inventory was already linked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSBOMReceipt" }
+        "201":
+          description: The original inventory and linkage audit were recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSBOMReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The inventory conflicts with stored evidence.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+    get:
+      tags: [organizations]
+      operationId: getReleaseSBOM
+      summary: Retrieve the original linked CycloneDX inventory
+      description: Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Exact original JSON document as an attachment. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CycloneDXInventory" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/orgs/{id}/packages/{scope}/{name}/signing-policy:
     parameters:
       - $ref: "#/components/parameters/OrgID"
@@ -6077,6 +6139,23 @@ components:
             properties:
               keyid: { type: string, description: Unauthenticated DSSE hint. }
               sig: { type: string, minLength: 1, maxLength: 100 }
+    CycloneDXInventory:
+      type: object
+      description: CycloneDX 1.7 JSON inventory. The API checks signed linkage, format and bounded component structure.
+      additionalProperties: true
+      required: [bomFormat, specVersion]
+      properties:
+        bomFormat: { type: string, const: CycloneDX }
+        specVersion: { type: string, const: "1.7" }
+        version: { type: integer, minimum: 1 }
+    ReleaseSBOMReceipt:
+      type: object
+      required: [documentSHA256, provenanceSHA256, archiveSHA256, linkedAt]
+      properties:
+        documentSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        provenanceSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        linkedAt: { type: string, format: date-time }
     ReleaseProvenanceReceipt:
       type: object
       required: [documentSHA256, archiveSHA256, builderID, verifiedAt]

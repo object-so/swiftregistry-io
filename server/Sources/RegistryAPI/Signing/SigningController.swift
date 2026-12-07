@@ -28,6 +28,8 @@ struct SigningController: RouteCollection {
         let provenance = org.grouped("packages", ":scope", ":name", "releases", ":version", "provenance")
         provenance.on(.POST, body: .stream, use: attachProvenance)
         provenance.get(":digest", use: releaseProvenance)
+        provenance.on(.PUT, ":digest", "sbom", body: .stream, use: attachSBOM)
+        provenance.get(":digest", "sbom", use: releaseSBOM)
     }
 
     func createCertificate(_ req: Request) async throws -> Response {
@@ -151,31 +153,57 @@ struct SigningController: RouteCollection {
     private func attachProvenance(_ req: Request) async throws -> Response {
         try await perform(req, write: true) { _, org, caller in
             guard let configuration = req.application.releaseProvenance else { throw SigningStoreError.notFound }
-            try AuthController.requireJSON(req)
-            let limit = BuildProvenance.maximumEnvelopeBytes
-            let body = try await req.body.collect(max: limit).get()
-            guard let body, body.readableBytes <= limit else { throw Abort(.payloadTooLarge) }
-            let coordinates = try provenanceCoordinates(req)
             let store = ReleaseProvenanceStore(database: req.db, clientIP: AuthGuard.clientIP(req))
-            let result = try await store.submit(org: org, caller: caller, release: coordinates, document: Data(body.readableBytesView),
+            let result = try await store.submit(org: org, caller: caller, release: provenanceCoordinates(req),
+                document: Self.provenanceBody(req, limit: BuildProvenance.maximumEnvelopeBytes), configuration: configuration)
+            return try Self.response(result.receipt, status: result.created ? .created : .ok)
+        }
+    }
+
+    private func attachSBOM(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            guard let configuration = req.application.releaseProvenance else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let result = try await store.submitSBOM(org: org, caller: caller, release: provenanceCoordinates(req),
+                provenanceDigest: provenanceDigest(req), document: Self.provenanceBody(req, limit: CycloneDXEvidence.maximumDocumentBytes),
                 configuration: configuration)
             return try Self.response(result.receipt, status: result.created ? .created : .ok)
         }
     }
 
     private func releaseProvenance(_ req: Request) async throws -> Response {
+        try await readProvenanceDocument(req, sbom: false)
+    }
+
+    private func releaseSBOM(_ req: Request) async throws -> Response {
+        try await readProvenanceDocument(req, sbom: true)
+    }
+
+    private func readProvenanceDocument(_ req: Request, sbom: Bool) async throws -> Response {
         try await perform(req) { _, org, caller in
             guard req.application.releaseProvenance != nil else { throw SigningStoreError.notFound }
-            let digest = try req.parameters.require("digest")
-            guard digest.utf8.count == 64,
-                  digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-                throw SigningStoreError.notFound
-            }
             let store = ReleaseProvenanceStore(database: req.db, clientIP: nil)
-            let document = try await store.document(org: org, caller: caller, release: provenanceCoordinates(req), digest: digest)
+            let document = try await store.document(org: org, caller: caller, release: provenanceCoordinates(req),
+                digest: provenanceDigest(req), sbom: sbom)
             return Response(status: .ok, headers: ["Cache-Control": "private, no-store", "Content-Type": "application/json",
                 "Content-Disposition": "attachment"], body: .init(data: document))
         }
+    }
+
+    private static func provenanceBody(_ req: Request, limit: Int) async throws -> Data {
+        try AuthController.requireJSON(req)
+        let body = try await req.body.collect(max: limit).get()
+        guard let body, body.readableBytes <= limit else { throw Abort(.payloadTooLarge) }
+        return Data(body.readableBytesView)
+    }
+
+    private func provenanceDigest(_ req: Request) throws -> String {
+        let digest = try req.parameters.require("digest")
+        guard digest.utf8.count == 64,
+              digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw SigningStoreError.notFound
+        }
+        return digest
     }
 
     private func provenanceCoordinates(_ req: Request) throws -> ReleaseProvenanceStore.Coordinates {

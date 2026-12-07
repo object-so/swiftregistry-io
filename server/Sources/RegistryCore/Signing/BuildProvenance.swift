@@ -16,6 +16,7 @@ public struct BuildProvenance: Sendable {
         public let documentSHA256: String
         public let archiveSHA256: String
         public let builderID: String
+        public let sbomSHA256: String?
     }
 
     private let key: P256.Signing.PublicKey
@@ -68,7 +69,9 @@ public struct BuildProvenance: Sendable {
               let dependencies = definition["resolvedDependencies"]?.arrayValue, (1...256).contains(dependencies.count)
         else { throw Failure.invalidStatement }
         guard archiveSHA256.utf8.count == 64, Self.isLowercaseHex(archiveSHA256),
-              subjects.contains(where: { $0["digest"]?["sha256"]?.stringValue == archiveSHA256 })
+              subjects.contains(where: {
+                  $0["name"]?.stringValue != "sbom.cdx.json" && $0["digest"]?["sha256"]?.stringValue == archiveSHA256
+              })
         else { throw Failure.subjectMismatch }
 
         let sourceRevisions = dependencies.filter { $0["uri"]?.stringValue == sourceURI }
@@ -78,8 +81,13 @@ public struct BuildProvenance: Sendable {
               (definition["externalParameters"] ?? .object([:])) == .object(externalParameters),
               sourceRevisions == [sourceCommit]
         else { throw Failure.buildMismatch }
+        let inventories = subjects.filter { $0["name"]?.stringValue == "sbom.cdx.json" }
+        let sbomDigest = inventories.first?["digest"]?["sha256"]?.stringValue
+        guard inventories.isEmpty ||
+            (inventories.count == 1 && sbomDigest?.utf8.count == 64 && sbomDigest.map(Self.isLowercaseHex) == true)
+        else { throw Failure.invalidStatement }
         return Verified(documentSHA256: SourceArchiveChecksum.sha256Hex(Array(document)),
-                        archiveSHA256: archiveSHA256, builderID: builderID)
+                        archiveSHA256: archiveSHA256, builderID: builderID, sbomSHA256: sbomDigest)
     }
 
     private static func decodeBase64(_ value: String) -> Data? {

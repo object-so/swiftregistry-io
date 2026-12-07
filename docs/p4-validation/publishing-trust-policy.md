@@ -71,6 +71,8 @@ API 프로세스에 `RELEASE_PROVENANCE_TRUST_FILE`로 읽기 전용 신뢰 설�
 
 조직 소유자는 관리 API의 `POST /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance`로 DSSE 원문을 제출한다. 검증 결과와 감사 기록은 같은 트랜잭션에 저장된다. 이미 저장된 바이트는 기존 영수증을 반환한다. 릴리스당 문서 상한은 16개다. 조직 멤버에게 패키지 읽기 권한이 있을 때 반환된 `documentSHA256`을 경로에 붙여 원문을 내려받을 수 있다.
 
+SBOM 원문은 같은 릴리스의 증명 경로에 증명 SHA-256과 `/sbom`을 붙여 PUT한다. 증명의 서명된 `subject`에 `sbom.cdx.json` 한 건과 해당 JSON 원문 SHA-256이 있어야 한다. ZIP은 별도의 subject에서 확인한다. 최대 4 MiB·구성요소 10,000개를 검사하고 외부 참조는 열지 않는다. 성공하면 원본 바이트와 연결 감사 기록을 함께 저장한다. 같은 경로의 GET은 읽기 권한이 있는 멤버에게 원문을 반환한다. 링크 상태는 CycloneDX 전체 스키마 검증이나 취약점·라이선스 정책 통과를 뜻하지 않는다.
+
 ## 검증과 운영 연결
 
 | 검증 ID | 기대 결과 |

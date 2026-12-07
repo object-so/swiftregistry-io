@@ -39,7 +39,9 @@ final class ReleaseProvenanceDBTests: XCTestCase {
             configureSigningStore(app)
             try app.register(collection: SigningController())
 
-            let bytes = try Self.envelope(checksum: archive, signer: signer)
+            let inventory = Data(#"{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"fixture"}]}"#.utf8)
+            let sbomDigest = SourceArchiveChecksum.sha256Hex(Array(inventory))
+            let bytes = try Self.envelope(checksum: archive, signer: signer, sbomDigest: sbomDigest)
             let digest = SourceArchiveChecksum.sha256Hex(Array(bytes))
             let path = "api/orgs/\(orgID)/packages/acme/tool/releases/1.0.0/provenance"
             let readPath = "\(path)/\(digest)"
@@ -101,6 +103,28 @@ final class ReleaseProvenanceDBTests: XCTestCase {
                 XCTAssertEqual(result.headers.first(name: .cacheControl), "private, no-store")
                 XCTAssertEqual(Data(result.body.readableBytesView), bytes)
             }
+            let sbomPath = "\(readPath)/sbom"
+            try await app.test(.PUT, sbomPath, beforeRequest: { add(ownerToken.plaintext, inventory + Data(" ".utf8), &$0) }) { result async in
+                XCTAssertEqual(result.status, .unprocessableEntity)
+            }
+            for status: HTTPResponseStatus in [.created, .ok] {
+                try await app.test(.PUT, sbomPath, beforeRequest: { add(ownerToken.plaintext, inventory, &$0) }) { result async throws in
+                    XCTAssertEqual(result.status, status)
+                    let receipt = try result.content.decode(ReleaseProvenanceStore.SBOMReceipt.self)
+                    XCTAssertEqual(receipt.documentSHA256, sbomDigest)
+                    XCTAssertEqual(receipt.provenanceSHA256, digest)
+                    XCTAssertEqual(receipt.archiveSHA256, archive)
+                }
+            }
+            let linkAudits = try await AuditEvent.query(on: app.db).filter(\.$action == "trusted_publishing.sbom.linked").count()
+            XCTAssertEqual(linkAudits, 1)
+            try await app.test(.GET, sbomPath, beforeRequest: { add(memberToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            try await app.test(.GET, sbomPath, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .ok)
+                XCTAssertEqual(Data(result.body.readableBytesView), inventory)
+            }
             let quarantine = ReleaseQuarantine()
             quarantine.id = releaseID
             quarantine.createdAt = Date()
@@ -113,7 +137,8 @@ final class ReleaseProvenanceDBTests: XCTestCase {
             }
             try await quarantine.delete(on: app.db)
             let mutations: [SQLQueryString] = [
-                "UPDATE release_provenance SET builder_id = 'replace'", "DELETE FROM release_provenance", "TRUNCATE release_provenance",
+                "UPDATE release_provenance SET builder_id = 'replace'", "DELETE FROM release_provenance", "TRUNCATE release_provenance, release_sboms",
+                "UPDATE release_sboms SET linked_at = now()", "DELETE FROM release_sboms", "TRUNCATE release_sboms",
             ]
             for mutation in mutations {
                 do {
@@ -137,10 +162,13 @@ final class ReleaseProvenanceDBTests: XCTestCase {
         ])
     }
 
-    private static func envelope(checksum: String, signer: P256.Signing.PrivateKey) throws -> Data {
+    private static func envelope(checksum: String, signer: P256.Signing.PrivateKey, sbomDigest: String? = nil) throws -> Data {
+        var subjects: [[String: Any]] = [["digest": ["sha256": checksum]]]
+        if let sbomDigest { subjects.append(["name": "sbom.cdx.json", "digest": ["sha256": sbomDigest]]) }
+
         let payload = try JSONSerialization.data(withJSONObject: [
             "_type": "https://in-toto.io/Statement/v1", "predicateType": "https://slsa.dev/provenance/v1",
-            "subject": [["digest": ["sha256": checksum]]], "predicate": [
+            "subject": subjects, "predicate": [
                 "runDetails": ["builder": ["id": buildID]],
                 "buildDefinition": ["buildType": buildID, "resolvedDependencies": [["uri": source, "digest": ["gitCommit": commit]]]],
             ],
