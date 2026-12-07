@@ -821,7 +821,7 @@ jobs:
             }));
 
   trusted-oidc-fixture:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/feature/602-trusted-publisher-claims' && !inputs.publish && !inputs.inspect_package }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/feature/602-trusted-publisher-claims' && !inputs.publish && !inputs.inspect_package && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on:
       group: Default
       labels: [self-hosted, Linux, X64, pr-ci]
