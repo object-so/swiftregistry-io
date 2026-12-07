@@ -144,6 +144,7 @@ final class ReleaseProvenanceDBTests: XCTestCase {
                 XCTAssertEqual(result.status, .ok)
                 let inventory = try result.content.decode(ReleaseProvenanceStore.Inventory.self)
                 XCTAssertTrue(inventory.entries.isEmpty)
+                XCTAssertNil(inventory.publishAuthorization)
                 XCTAssertNil(inventory.policyEvaluation)
             }
 

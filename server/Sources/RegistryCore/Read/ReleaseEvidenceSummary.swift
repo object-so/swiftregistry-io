@@ -19,12 +19,21 @@ public struct ReleasePolicyEvaluation: Codable, Sendable {
     }
 }
 
+public enum ReleasePublishAuthorization: String, Codable, Sendable {
+    case registryToken
+    case serviceAccount
+    case trustedPublisher
+}
+
 public struct ReleaseEvidenceSummary: Sendable {
+    public let publishAuthorization: ReleasePublishAuthorization?
     public let provenanceVerified: Bool
     public let sbomLinked: Bool
     public let policyEvaluation: ReleasePolicyEvaluation?
 
-    public init(provenanceVerified: Bool, sbomLinked: Bool, policyEvaluation: ReleasePolicyEvaluation?) {
+    public init(publishAuthorization: ReleasePublishAuthorization?, provenanceVerified: Bool, sbomLinked: Bool,
+                policyEvaluation: ReleasePolicyEvaluation?) {
+        self.publishAuthorization = publishAuthorization
         self.provenanceVerified = provenanceVerified
         self.sbomLinked = sbomLinked
         self.policyEvaluation = policyEvaluation

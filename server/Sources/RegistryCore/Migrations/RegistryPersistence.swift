@@ -90,6 +90,7 @@ public enum RegistryPersistence {
             AddCandidateOSVConsent(),
             RecordCandidateAdvisoryDatabase(),
             AddReleasePolicyEvaluation(),
+            AddReleasePublishAuthorization(),
         ]
     }
 }

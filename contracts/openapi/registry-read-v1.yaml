@@ -668,6 +668,10 @@ components:
           description: 공급망 요약을 요청했고 소스 아카이브를 확인할 수 있을 때 반환한다.
           required: [provenanceVerified, sbomLinked]
           properties:
+            publishAuthorization:
+              type: string
+              enum: [registryToken, serviceAccount, trustedPublisher]
+              description: Credential class recorded at publication. Omitted for older releases without a record.
             provenanceVerified: { type: boolean }
             sbomLinked: { type: boolean }
             policyEvaluation:

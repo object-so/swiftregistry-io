@@ -13,7 +13,7 @@ final class SigningCommandTests: XCTestCase {
             send: { url, token in
                 XCTAssertEqual(url.absoluteString, "https://registry.example.test/acme/library/1.2.3?include=supply-chain")
                 XCTAssertEqual(token, "fixture-credential")
-                return Data(#"{"id":"acme.library","version":"1.2.3","resources":[{"name":"source-archive","signing":{"signatureFormat":"cms-1.0.0","signatureBase64Encoded":"AAAA"}}],"supplyChain":{"provenanceVerified":true,"sbomLinked":false,"policyEvaluation":{"decision":"warn","evaluatedAt":"2026-12-07T00:00:00Z","findings":["ignored-finding"]}}}"#.utf8)
+                return Data(#"{"id":"acme.library","version":"1.2.3","resources":[{"name":"source-archive","signing":{"signatureFormat":"cms-1.0.0","signatureBase64Encoded":"AAAA"}}],"supplyChain":{"publishAuthorization":"trustedPublisher","provenanceVerified":true,"sbomLinked":false,"policyEvaluation":{"decision":"warn","evaluatedAt":"2026-12-07T00:00:00Z","findings":["ignored-finding"]}}}"#.utf8)
             }, output: { printed = $0 })
 
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(printed.utf8)) as? [String: Any])
@@ -21,6 +21,7 @@ final class SigningCommandTests: XCTestCase {
         XCTAssertEqual(report["version"] as? String, "1.2.3")
         XCTAssertEqual(report["cmsRecorded"] as? Bool, true)
         let evidence = try XCTUnwrap(report["supplyChain"] as? [String: Any])
+        XCTAssertEqual(evidence["publishAuthorization"] as? String, "trustedPublisher")
         XCTAssertEqual(evidence["sbomLinked"] as? Bool, false)
         let policy = try XCTUnwrap(evidence["policyEvaluation"] as? [String: Any])
         XCTAssertEqual(policy["decision"] as? String, "warn")

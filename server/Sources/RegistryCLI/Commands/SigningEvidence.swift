@@ -16,6 +16,7 @@ struct SigningEvidence: AsyncParsableCommand {
     private static let notice = "서명은 무결성과 서명자 확인에 쓰입니다. 악성 코드 검사는 별도이며 서명 키와 CI 권한을 보호해야 합니다. 스캐너 장애나 오래된 DB는 최신 취약점을 놓칠 수 있습니다. 정책 판정의 기준 시점은 발행 당시입니다."
 
     private struct Evidence: Codable {
+        let publishAuthorization: ReleasePublishAuthorization?
         let provenanceVerified: Bool
         let sbomLinked: Bool
         let policyEvaluation: ReleasePolicyEvaluation?
@@ -104,6 +105,7 @@ struct SigningEvidence: AsyncParsableCommand {
             output("공급망 요약을 확인할 수 없습니다.")
             return
         }
+        output("발행 자격 "+(evidence.publishAuthorization?.rawValue ?? "미기록"))
         output("검증된 출처 증명 \(evidence.provenanceVerified ? "있음" : "없음")")
         output("연결된 SBOM \(evidence.sbomLinked ? "있음" : "없음")")
         if let policy = evidence.policyEvaluation {

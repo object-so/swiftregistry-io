@@ -32,6 +32,7 @@ struct ReleaseProvenanceStore {
         }
 
         let entries: [Entry]
+        let publishAuthorization: ReleasePublishAuthorization?
         let policyEvaluation: ReleasePolicyEvaluation?
     }
 
@@ -227,7 +228,7 @@ struct ReleaseProvenanceStore {
             let packageID = try package.requireID(), version = try Self.version(release.version)
             let rows = try await sql.raw("""
                 SELECT a.checksum AS archive_sha256, e.document_sha256, e.builder_id, e.verified_at,
-                       bom.document_sha256 AS sbom_sha256, bom.linked_at, evaluation.detail AS policy_evaluation
+                       bom.document_sha256 AS sbom_sha256, bom.linked_at, evaluation.detail AS policy_evaluation, r.publish_authorization_kind
                 FROM releases r
                 JOIN artifacts a ON a.release_id = r.id AND a.kind = 'source_archive'
                 JOIN packages p ON p.id = r.package_id
@@ -254,7 +255,9 @@ struct ReleaseProvenanceStore {
                 }
                 return .init(provenance: provenance, sbom: sbom)
             }
-            return .init(entries: entries, policyEvaluation: policy)
+            return try .init(entries: entries,
+                publishAuthorization: release.decode(column: "publish_authorization_kind", as: ReleasePublishAuthorization?.self),
+                policyEvaluation: policy)
         }
     }
 

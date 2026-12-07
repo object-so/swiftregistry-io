@@ -90,7 +90,7 @@ public struct FluentPackageQuery: PackageQuery {
         guard let sql = database as? any SQLDatabase else { return nil }
         let releaseID = try release.requireID()
         guard let row = try await sql.raw("""
-            SELECT a.checksum AS archive_sha256, evaluation.detail AS policy_evaluation,
+            SELECT a.checksum AS archive_sha256, evaluation.detail AS policy_evaluation, r.publish_authorization_kind,
                    EXISTS (
                        SELECT 1 FROM release_provenance e
                        WHERE e.release_id = r.id AND e.archive_sha256 = a.checksum
@@ -111,7 +111,8 @@ public struct FluentPackageQuery: PackageQuery {
               AND p.scope_id = \(bind: package.$scope.id) AND p.visibility = \(bind: package.visibility.rawValue)
               AND NOT r.is_yanked AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.release_id = r.id)
             """).first() else { return nil }
-        return try .init(provenanceVerified: row.decode(column: "provenance_verified", as: Bool.self),
+        return try .init(publishAuthorization: row.decode(column: "publish_authorization_kind", as: ReleasePublishAuthorization?.self),
+            provenanceVerified: row.decode(column: "provenance_verified", as: Bool.self),
             sbomLinked: row.decode(column: "sbom_linked", as: Bool.self), policyEvaluation: .recorded(
                 in: row.decode(column: "policy_evaluation", as: String?.self),
                 archiveSHA256: row.decode(column: "archive_sha256", as: String.self)))

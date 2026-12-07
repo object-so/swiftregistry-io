@@ -1810,6 +1810,13 @@
     "noPolicy": "ポリシーはありません。",
     "version": "リリースバージョン",
     "release": "リリース署名状態",
+    "releasePublishAuthorization": "公開時の資格情報",
+    "releasePublishNotRecorded": "公開時の資格情報は記録されていません。",
+    "releasePublishCredential": {
+      "registryToken": "レジストリトークン",
+      "serviceAccount": "サービスアカウント",
+      "trustedPublisher": "信頼済み公開者の資格情報"
+    },
     "releasePolicyEvaluation": "公開時のポリシー判定",
     "releasePolicyNotRecorded": "記録されたポリシー判定はありません。",
     "releasePolicyDecision": {

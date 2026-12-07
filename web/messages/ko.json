@@ -1810,6 +1810,13 @@
     "noPolicy": "정책이 없습니다.",
     "version": "릴리스 버전",
     "release": "릴리스 서명 상태",
+    "releasePublishAuthorization": "발행 시 자격 종류",
+    "releasePublishNotRecorded": "발행 자격 종류가 기록되지 않았습니다.",
+    "releasePublishCredential": {
+      "registryToken": "레지스트리 토큰",
+      "serviceAccount": "서비스 계정",
+      "trustedPublisher": "신뢰 발행자 자격"
+    },
     "releasePolicyEvaluation": "발행 시 정책 판정",
     "releasePolicyNotRecorded": "기록된 정책 판정이 없습니다.",
     "releasePolicyDecision": {

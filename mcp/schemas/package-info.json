@@ -135,6 +135,14 @@
                       "evaluatedAt"
                     ],
                     "additionalProperties": false
+                  },
+                  "publishAuthorization": {
+                    "enum": [
+                      "registryToken",
+                      "serviceAccount",
+                      "trustedPublisher"
+                    ],
+                    "description": "Credential class recorded at publication. Omitted for older releases without a record."
                   }
                 },
                 "required": [

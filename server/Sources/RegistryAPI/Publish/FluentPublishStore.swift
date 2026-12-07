@@ -154,10 +154,18 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
-            if let supplyChain, let evaluationID {
-                try await sql.raw("""
-                    UPDATE releases SET supply_chain_policy_audit_id = \(bind: evaluationID) WHERE id = \(bind: releaseID)
-                    """).run()
+            let authorization: ReleasePublishAuthorization = if identity.trustedPublishingCredentialID != nil {
+                .trustedPublisher
+            } else if identity.serviceCredentialID != nil {
+                .serviceAccount
+            } else {
+                .registryToken
+            }
+            try await sql.raw("""
+                UPDATE releases SET publish_authorization_kind = \(bind: authorization.rawValue),
+                    supply_chain_policy_audit_id = \(bind: evaluationID) WHERE id = \(bind: releaseID)
+                """).run()
+            if let supplyChain {
                 try await PublishSupplyChainGate.attachEvidence(supplyChain, releaseID: releaseID, package: packageID,
                     version: coordinates.version.precedenceDescription, on: sql)
             }

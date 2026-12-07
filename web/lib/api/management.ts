@@ -4123,6 +4123,11 @@ export interface components {
             linkedAt: string;
         };
         ReleaseProvenanceInventory: {
+            /**
+             * @description Credential class recorded at publication. Omitted for older releases without a record.
+             * @enum {string}
+             */
+            publishAuthorization?: "registryToken" | "serviceAccount" | "trustedPublisher";
             /** @description Historical policy decision at publication. Omitted when no recorded evaluation is bound to the release archive. */
             policyEvaluation?: {
                 /** @enum {string} */

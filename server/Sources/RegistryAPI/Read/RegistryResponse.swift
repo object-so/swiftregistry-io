@@ -156,11 +156,13 @@ struct ReleaseEvidenceBody: Encodable {
         let evaluatedAt: String
     }
 
+    let publishAuthorization: ReleasePublishAuthorization?
     let provenanceVerified: Bool
     let sbomLinked: Bool
     let policyEvaluation: Policy?
 
     init(_ summary: ReleaseEvidenceSummary) {
+        publishAuthorization = summary.publishAuthorization
         provenanceVerified = summary.provenanceVerified
         sbomLinked = summary.sbomLinked
         policyEvaluation = summary.policyEvaluation.map {

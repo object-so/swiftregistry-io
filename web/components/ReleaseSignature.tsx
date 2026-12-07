@@ -82,6 +82,16 @@ export function ReleaseSignature({
           </Card>
           {inventory && (
             <Card>
+              <h2 className="mb-3 font-bold text-ink">{t.releasePublishAuthorization}</h2>
+              <p className="text-sm text-ink-2">
+                {inventory.publishAuthorization
+                  ? t.releasePublishCredential[inventory.publishAuthorization]
+                  : t.releasePublishNotRecorded}
+              </p>
+            </Card>
+          )}
+          {inventory && (
+            <Card>
               <h2 className="mb-3 font-bold text-ink">{t.releasePolicyEvaluation}</h2>
               {inventory.policyEvaluation ? (
                 <>

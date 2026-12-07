@@ -474,6 +474,7 @@ struct EntityTests {
             "AddCandidateOSVConsent",
             "RecordCandidateAdvisoryDatabase",
             "AddReleasePolicyEvaluation",
+            "AddReleasePublishAuthorization",
         ]
         #expect(Array(migrations.suffix(supplyChainMigrations.count)) == supplyChainMigrations)
         #expect(Set(migrations).count == migrations.count)

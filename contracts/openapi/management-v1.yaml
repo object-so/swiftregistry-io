@@ -6386,6 +6386,10 @@ components:
       type: object
       required: [entries]
       properties:
+        publishAuthorization:
+          type: string
+          enum: [registryToken, serviceAccount, trustedPublisher]
+          description: Credential class recorded at publication. Omitted for older releases without a record.
         policyEvaluation:
           description: Historical policy decision at publication. Omitted when no recorded evaluation is bound to the release archive.
           type: object

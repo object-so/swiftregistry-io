@@ -49,6 +49,7 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
                 organizationID: XCTUnwrap(identity.organizationID)))
             let evidenceSummary = try await FluentPackageQuery(database: app.db).releaseEvidence(scope: "acme", name: "tool",
                 version: "1.0.0", authorization: reader)
+            XCTAssertEqual(evidenceSummary?.publishAuthorization, .registryToken)
             XCTAssertEqual(evidenceSummary?.provenanceVerified, true)
             XCTAssertEqual(evidenceSummary?.sbomLinked, true)
             XCTAssertEqual(evidenceSummary?.policyEvaluation?.decision, .allow)

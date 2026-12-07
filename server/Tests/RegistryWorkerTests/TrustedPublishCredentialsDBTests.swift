@@ -1,6 +1,7 @@
 import Crypto
 import _CryptoExtras
 import Fluent
+import RegistryTestSupport
 import SQLKit
 import XCTVapor
 @testable import RegistryAPI
@@ -56,6 +57,21 @@ final class TrustedPublishCredentialsDBTests: XCTestCase {
             XCTAssertEqual(try hashed?.decode(column: "token_hash", as: String.self), hasher.hash(issued.plaintext))
             let generic = try await RegistryCore.Token.query(on: app.db).filter(\.$tokenHash == hasher.hash(issued.plaintext)).count()
             XCTAssertEqual(generic, 0)
+
+            let identity = try await PublishTokenAuthenticator(db: app.db, hasher: hasher, envToken: nil, trustedPublishingEnabled: true)
+                .authenticate(bearer: issued.plaintext, clientIP: nil)
+            let coordinates = PublishCoordinates(scope: scope, name: name, version: version)
+            let manifest = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Fixture\", targets: [])\n"
+            let bytes = ZipArchive.make(files: [("Package.swift", Array(manifest.utf8))])
+            let checksum = SourceArchiveChecksum.sha256Hex(bytes)
+            try await FluentPublishStore(database: app.db).publish(.init(coordinates: coordinates, identity: identity,
+                checksum: checksum, byteSize: bytes.count, storageKey: PublishController.storageKey(coordinates, checksum: checksum),
+                manifests: .init(defaultManifest: .init(filename: "Package.swift", content: manifest, swiftToolsVersion: nil,
+                    isDefault: true), versionedManifests: []))) {}
+            let release = try await sql.raw("""
+                SELECT publish_authorization_kind FROM releases WHERE package_id = \(bind: packageID) AND version = '1.2.3'
+                """).first()
+            XCTAssertEqual(try release?.decode(column: "publish_authorization_kind", as: String.self), "trustedPublisher")
 
             app.tokenHasher = hasher
             let keyDocument = try JSONEncoder().encode(OIDCJWKS(keys: [jwk]))

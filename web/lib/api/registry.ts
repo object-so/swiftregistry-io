@@ -864,6 +864,11 @@ export interface components {
             publishedAt?: string;
             /** @description 공급망 요약을 요청했고 소스 아카이브를 확인할 수 있을 때 반환한다. */
             supplyChain?: {
+                /**
+                 * @description Credential class recorded at publication. Omitted for older releases without a record.
+                 * @enum {string}
+                 */
+                publishAuthorization?: "registryToken" | "serviceAccount" | "trustedPublisher";
                 provenanceVerified: boolean;
                 sbomLinked: boolean;
                 /** @description 발행 시 기록한 과거 판정. 평가를 확인할 수 없으면 생략한다. */

@@ -59,6 +59,7 @@ export const releaseMetadata = shape<{
   version: string;
   publishedAt?: string;
   supplyChain?: {
+    publishAuthorization?: "registryToken" | "serviceAccount" | "trustedPublisher";
     provenanceVerified: boolean;
     sbomLinked: boolean;
     policyEvaluation?: { decision: "allow" | "observe" | "warn"; evaluatedAt: string };
@@ -75,6 +76,7 @@ export const releaseMetadata = shape<{
       type: "object",
       required: ["provenanceVerified", "sbomLinked"],
       properties: {
+        publishAuthorization: { enum: ["registryToken", "serviceAccount", "trustedPublisher"] },
         provenanceVerified: { type: "boolean" },
         sbomLinked: { type: "boolean" },
         policyEvaluation: {
