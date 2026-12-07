@@ -69,7 +69,7 @@ GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 �
 
 API 프로세스에 `RELEASE_PROVENANCE_TRUST_FILE`로 읽기 전용 신뢰 설정 파일의 절대 경로를 지정한다. JSON 배열에 `packageID`, 정규 `version`, Base64로 인코딩한 X9.63 공개키 `publicKey`, `builderID`, `buildType`, `sourceURI`, `sourceCommit`, JSON 객체 `externalParameters`를 기록한다. 패키지와 버전 조합은 중복될 수 없다. Compose에서는 구성 파일을 읽기 전용 `SIGNING_CA_DIR`에 두고 컨테이너 경로 `/run/signing-ca/<file>`를 지정한다. 설정 파일을 갱신한 뒤 API를 다시 시작한다. 빈 배열을 사용하면 기존 증명 조회를 유지하면서 새 등록을 중단한다.
 
-조직 소유자는 관리 API의 `POST /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance`로 DSSE 원문을 제출한다. 검증 결과와 감사 기록은 같은 트랜잭션에 저장된다. 이미 저장된 바이트는 기존 영수증을 반환한다. 릴리스당 문서 상한은 16개다. 패키지 읽기 권한이 있는 조직 멤버는 같은 경로의 GET으로 저장된 증명과 연결된 SBOM의 해시·기록 시각을 조회할 수 있다. 조회 가능한 릴리스에 증명이 없으면 빈 배열을 반환하고, 제거되거나 격리된 릴리스는 목록에서 숨긴다. 증명의 `documentSHA256`을 경로에 붙이면 원문을 내려받을 수 있다.
+조직 소유자는 관리 API의 `POST /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance`로 DSSE 원문을 제출한다. 검증 결과와 감사 기록은 같은 트랜잭션에 저장된다. 이미 저장된 바이트는 기존 영수증을 반환한다. 릴리스당 문서 상한은 16개다. 패키지 읽기 권한이 있는 조직 멤버는 같은 경로의 GET으로 저장된 증명과 연결된 SBOM의 해시·기록 시각을 조회할 수 있다. 조회 가능한 릴리스에 증명이 없으면 빈 배열을 반환하고, 제거되거나 격리된 릴리스는 목록에서 숨긴다. 증명의 `documentSHA256`을 경로에 붙이면 원문을 내려받을 수 있다. 동일한 목록에서 릴리스에 연결된 발행 시 정책 판정과 시각을 확인할 수 있다. 기존 릴리스에 연결된 판정이 없으면 확인 가능한 기록이 없는 상태로 표시한다. 현재 정책을 적용해 과거 릴리스의 결과를 다시 계산하지 않는다.
 
 SBOM 원문은 같은 릴리스의 증명 경로에 증명 SHA-256과 `/sbom`을 붙여 PUT한다. 증명의 서명된 `subject`에 `sbom.cdx.json` 한 건과 해당 JSON 원문 SHA-256이 있어야 한다. ZIP은 별도의 subject에서 확인한다. 최대 4 MiB·구성요소 10,000개를 검사하고 외부 참조는 열지 않는다. 성공하면 원본 바이트와 연결 감사 기록을 함께 저장한다. 같은 경로의 GET은 읽기 권한이 있는 멤버에게 원문을 반환한다. 연결하기 전에 고정한 CycloneDX 1.7 Draft 7 스키마와 SPDX·서명·암호화 정의를 로컬에서 검증한다. 온전한 JSON을 검사하되 배열의 총 비교 횟수를 제한한다. Draft 7의 선택적 문자열 `format`은 주석으로 취급한다. 링크 상태는 취약점·라이선스 정책 통과를 뜻하지 않는다.
 

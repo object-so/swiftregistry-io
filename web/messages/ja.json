@@ -1810,6 +1810,13 @@
     "noPolicy": "ポリシーはありません。",
     "version": "リリースバージョン",
     "release": "リリース署名状態",
+    "releasePolicyEvaluation": "公開時のポリシー判定",
+    "releasePolicyNotRecorded": "記録されたポリシー判定はありません。",
+    "releasePolicyDecision": {
+      "allow": "ポリシーで許可",
+      "observe": "観測",
+      "warn": "警告"
+    },
     "releaseEvidence": "リリースの来歴とSBOM",
     "releaseEvidenceUnavailable": "リリースの証明情報を取得できません。",
     "releaseEvidenceEmpty": "登録された来歴はありません。",

@@ -123,6 +123,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             }
             let supplyChain = try await PublishSupplyChainGate.evaluate(package: packageID,
                 version: coordinates.version.precedenceDescription, archive: checksum, on: sql)
+            var evaluationID: UUID?
             if let supplyChain {
                 let outcome: AuditOutcome
                 switch supplyChain.decision {
@@ -143,6 +144,7 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                     version: coordinates.version.precedenceDescription, on: tx)
                 if supplyChain.decision == .hold { return .failure(.supplyChainEvidencePending) }
                 if supplyChain.decision == .reject { return .failure(.supplyChainPolicyRejected) }
+                evaluationID = try evaluation.requireID()
             }
             let release = Release(packageID: packageID, version: coordinates.version)
             do {
@@ -152,7 +154,10 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
-            if let supplyChain {
+            if let supplyChain, let evaluationID {
+                try await sql.raw("""
+                    UPDATE releases SET supply_chain_policy_audit_id = \(bind: evaluationID) WHERE id = \(bind: releaseID)
+                    """).run()
                 try await PublishSupplyChainGate.attachEvidence(supplyChain, releaseID: releaseID, package: packageID,
                     version: coordinates.version.precedenceDescription, on: sql)
             }

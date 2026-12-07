@@ -80,6 +80,23 @@ export function ReleaseSignature({
             <h2 className="mb-3 font-bold text-ink">{t.registryAttestation}</h2>
             <Badge status="neutral">{t.unavailable}</Badge>
           </Card>
+          {inventory && (
+            <Card>
+              <h2 className="mb-3 font-bold text-ink">{t.releasePolicyEvaluation}</h2>
+              {inventory.policyEvaluation ? (
+                <>
+                  <Badge status={inventory.policyEvaluation.decision === "warn" ? "warning" : "neutral"}>
+                    {t.releasePolicyDecision[inventory.policyEvaluation.decision]}
+                  </Badge>
+                  <p className="mt-2 text-sm text-ink-2">
+                    <time dateTime={inventory.policyEvaluation.evaluatedAt}>{inventory.policyEvaluation.evaluatedAt}</time>
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-ink-2">{t.releasePolicyNotRecorded}</p>
+              )}
+            </Card>
+          )}
           <Card>
             <h2 className="mb-3 font-bold text-ink">{t.releaseEvidence}</h2>
             {inventory === undefined ? (

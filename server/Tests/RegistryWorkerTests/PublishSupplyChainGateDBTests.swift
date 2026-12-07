@@ -42,6 +42,9 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
             let documents = try XCTUnwrap(evidence)
             XCTAssertEqual(try documents.decode(column: "provenance", as: Data.self), Self.proof)
             XCTAssertEqual(try documents.decode(column: "sbom", as: Data.self), Self.sbom)
+            let inventory = try await Self.inventory(app, identity: identity)
+            XCTAssertEqual(inventory.policyEvaluation?.decision, .allow)
+            XCTAssertEqual(inventory.entries.count, 1)
         }
     }
 
@@ -73,6 +76,11 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
             XCTAssertEqual(releases, 1)
             let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "publish.supply_chain_policy.evaluated").all()
             XCTAssertEqual(Set(audits.map(\.outcome)), [.denied, .warning])
+            try await Self.configure(.enforce, package: packageID, sql: sql)
+            let inventory = try await Self.inventory(app, identity: identity)
+            XCTAssertEqual(inventory.policyEvaluation?.decision, .warn)
+            XCTAssertNotNil(inventory.policyEvaluation?.evaluatedAt)
+            XCTAssertTrue(inventory.entries.isEmpty)
             let event = ObservationEvent.supplyChainPolicyAlert.rawValue
             let alerts = try await NotificationEvent.query(on: app.db).filter(\.$event == event).all()
             let payloads = try alerts.map { alert in
@@ -83,6 +91,12 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
                 XCTAssertEqual(Set(payload.keys), ["event", "decision", "gaps", "findingCounts"])
             }
         }
+    }
+
+    private static func inventory(_ app: Application, identity: PublishIdentity) async throws -> ReleaseProvenanceStore.Inventory {
+        try await ReleaseProvenanceStore(database: app.db, clientIP: nil).inventory(
+            org: XCTUnwrap(identity.organizationID), caller: XCTUnwrap(identity.userID),
+            release: .init(scope: "acme", name: "tool", version: "1.0.0"))
     }
 
     private static let proof = Data(#"{"fixture":"verified DSSE snapshot"}"#.utf8)

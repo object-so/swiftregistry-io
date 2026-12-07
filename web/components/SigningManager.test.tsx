@@ -220,6 +220,15 @@ describe("signing UI", () => {
     expect(links.map(link => link.getAttribute("href"))).toEqual([`${path}/${digest}`, `${path}/${unlinkedDigest}`]);
     expect(screen.getByText(t.sbomNotLinked)).toBeInTheDocument();
   });
+  it("shows the stored policy warning even without provenance", async () => {
+    get.mockResolvedValueOnce(result({ publisherSignature: { present: false }, registryAttestation: { present: false } }));
+    get.mockResolvedValueOnce(result({ entries: [], policyEvaluation: { decision: "warn", evaluatedAt: "2026-12-07T01:00:00Z" } }));
+    render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);
+
+    expect(await screen.findByText(t.releasePolicyDecision.warn)).toBeInTheDocument();
+    expect(screen.getByText(t.releaseEvidenceEmpty)).toBeInTheDocument();
+    expect(screen.queryByText(t.releasePolicyDecision.allow)).not.toBeInTheDocument();
+  });
   it("release 404 does not claim unsigned", async () => {
     get.mockResolvedValue(result({}, 404));
     render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);

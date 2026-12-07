@@ -142,7 +142,9 @@ final class ReleaseProvenanceDBTests: XCTestCase {
             }
             try await app.test(.GET, path, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async throws in
                 XCTAssertEqual(result.status, .ok)
-                XCTAssertTrue(try result.content.decode(ReleaseProvenanceStore.Inventory.self).entries.isEmpty)
+                let inventory = try result.content.decode(ReleaseProvenanceStore.Inventory.self)
+                XCTAssertTrue(inventory.entries.isEmpty)
+                XCTAssertNil(inventory.policyEvaluation)
             }
 
             try await app.test(.POST, staging, beforeRequest: { add(ownerToken.plaintext, candidate, &$0) }) { result async in

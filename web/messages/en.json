@@ -1810,6 +1810,13 @@
     "noPolicy": "No policy.",
     "version": "Release version",
     "release": "Release signature status",
+    "releasePolicyEvaluation": "Policy decision at publication",
+    "releasePolicyNotRecorded": "No policy decision recorded.",
+    "releasePolicyDecision": {
+      "allow": "Allowed by policy",
+      "observe": "Observed",
+      "warn": "Warning"
+    },
     "releaseEvidence": "Release provenance and SBOM",
     "releaseEvidenceUnavailable": "Release evidence is unavailable.",
     "releaseEvidenceEmpty": "No provenance recorded.",

@@ -32,6 +32,20 @@ struct ReleaseProvenanceStore {
         }
 
         let entries: [Entry]
+        let policyEvaluation: PolicyEvaluation?
+    }
+
+    struct PolicyEvaluation: Content {
+        enum Decision: String, Codable, Sendable { case allow, observe, warn }
+
+        let decision: Decision
+        let evaluatedAt: Date
+    }
+
+    private struct RecordedEvaluation: Decodable {
+        let decision: PolicyEvaluation.Decision
+        let evaluatedAt: Date
+        let archiveSHA256: String
     }
 
     struct CandidateEvidenceInput: Content {
@@ -226,18 +240,27 @@ struct ReleaseProvenanceStore {
             let packageID = try package.requireID(), version = try Self.version(release.version)
             let rows = try await sql.raw("""
                 SELECT a.checksum AS archive_sha256, e.document_sha256, e.builder_id, e.verified_at,
-                       bom.document_sha256 AS sbom_sha256, bom.linked_at
+                       bom.document_sha256 AS sbom_sha256, bom.linked_at, evaluation.detail AS policy_evaluation
                 FROM releases r
                 JOIN artifacts a ON a.release_id = r.id AND a.kind = 'source_archive'
                 JOIN packages p ON p.id = r.package_id
                 JOIN scopes s ON s.id = p.scope_id AND s.organization_id = \(bind: org)
                 LEFT JOIN release_provenance e ON e.release_id = r.id AND e.archive_sha256 = a.checksum
                 LEFT JOIN release_sboms bom ON bom.release_id = e.release_id AND bom.provenance_sha256 = e.document_sha256
+                LEFT JOIN audit_events evaluation ON evaluation.id = r.supply_chain_policy_audit_id
+                  AND evaluation.organization_id = s.organization_id AND evaluation.action = 'publish.supply_chain_policy.evaluated'
+                  AND evaluation.outcome IN ('success', 'warning')
                 WHERE p.id = \(bind: packageID) AND r.version = \(bind: version) AND NOT r.is_yanked
                   AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.release_id = r.id)
                 ORDER BY e.verified_at DESC, e.document_sha256
                 """).all()
-            guard !rows.isEmpty else { throw SigningStoreError.notFound }
+            guard let release = rows.first else { throw SigningStoreError.notFound }
+            let archive = try release.decode(column: "archive_sha256", as: String.self)
+            let policy = try release.decode(column: "policy_evaluation", as: String?.self).flatMap { detail -> PolicyEvaluation? in
+                guard let recorded = try? JSONDecoder().decode(RecordedEvaluation.self, from: Data(detail.utf8)),
+                      recorded.archiveSHA256 == archive else { return nil }
+                return .init(decision: recorded.decision, evaluatedAt: recorded.evaluatedAt)
+            }
             let entries = try rows.compactMap { row -> Inventory.Entry? in
                 guard let digest = try row.decode(column: "document_sha256", as: String?.self) else { return nil }
                 let provenance = try row.decode(model: Evidence.self).receipt
@@ -247,7 +270,7 @@ struct ReleaseProvenanceStore {
                 }
                 return .init(provenance: provenance, sbom: sbom)
             }
-            return .init(entries: entries)
+            return .init(entries: entries, policyEvaluation: policy)
         }
     }
 

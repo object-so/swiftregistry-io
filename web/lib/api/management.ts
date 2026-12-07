@@ -1869,7 +1869,7 @@ export interface paths {
         };
         /**
          * List verified attestations and their linked SBOM for a release
-         * @description Requires a current organization membership and package read access. An accessible release with no evidence returns an empty list. Yanked and quarantined releases are hidden. The list contains receipt metadata.
+         * @description Requires a current organization membership and package read access. An accessible release with no evidence returns an empty list. Yanked and quarantined releases are hidden. The result includes recorded evidence and the policy decision at publication when available.
          */
         get: operations["listReleaseProvenance"];
         put?: never;
@@ -4123,6 +4123,13 @@ export interface components {
             linkedAt: string;
         };
         ReleaseProvenanceInventory: {
+            /** @description Historical policy decision at publication. Omitted when no recorded evaluation is bound to the release archive. */
+            policyEvaluation?: {
+                /** @enum {string} */
+                decision: "allow" | "observe" | "warn";
+                /** Format: date-time */
+                evaluatedAt: string;
+            };
             entries: {
                 provenance: components["schemas"]["ReleaseProvenanceReceipt"];
                 sbom?: components["schemas"]["ReleaseSBOMReceipt"];
