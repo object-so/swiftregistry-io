@@ -222,11 +222,13 @@ describe("signing UI", () => {
   });
   it("shows the stored policy warning even without provenance", async () => {
     get.mockResolvedValueOnce(result({ publisherSignature: { present: false }, registryAttestation: { present: false } }));
-    get.mockResolvedValueOnce(result({ entries: [], publishAuthorization: "trustedPublisher", policyEvaluation: { decision: "warn", evaluatedAt: "2026-12-07T01:00:00Z" } }));
+    get.mockResolvedValueOnce(result({ entries: [], publishAuthorization: "trustedPublisher", policyEvaluation: { decision: "warn", evaluatedAt: "2026-12-07T01:00:00Z", osvCoverage: "stale" } }));
     render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);
 
     expect(await screen.findByText(t.releasePolicyDecision.warn)).toBeInTheDocument();
     expect(screen.getByText(t.releasePublishCredential.trustedPublisher)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: t.releaseOSVCoverage })).toBeInTheDocument();
+    expect(screen.getByText(t.releaseOSVCoverageStatus.stale)).toBeInTheDocument();
     expect(screen.getByText(t.releaseEvidenceEmpty)).toBeInTheDocument();
     expect(screen.queryByText(t.releasePolicyDecision.allow)).not.toBeInTheDocument();
   });

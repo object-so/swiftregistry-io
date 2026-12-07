@@ -66,7 +66,7 @@ test("package-info requests the supply-chain summary only for an exact release",
   const seen: { url?: string; headers?: Record<string, string>; redirect?: string } = {};
   const input = { scope: "mona", name: "LinkedList", version: "1.1.0", includeSupplyChain: true };
   const metadata = { id: "mona.linkedlist", version: "1.1.0", metadata: {}, resources: [] };
-  const policy = { decision: "warn", evaluatedAt: "2026-12-07T00:00:00Z" };
+  const policy = { decision: "warn", evaluatedAt: "2026-12-07T00:00:00Z", osvCoverage: "stale" };
   const evidence = { publishAuthorization: "trustedPublisher", provenanceVerified: true, sbomLinked: false, policyEvaluation: policy };
   const actual = await call({ "package-info": packageInfo(respond(200, {
     ...metadata, supplyChain: { ...evidence, rawDocument: "private", policyEvaluation: { ...policy, findings: ["private"] } },

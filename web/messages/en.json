@@ -1817,6 +1817,16 @@
       "serviceAccount": "Service account",
       "trustedPublisher": "Trusted publisher credential"
     },
+    "releaseOSVCoverage": "OSV coverage at publication",
+    "releaseOSVCoverageStatus": {
+      "complete": "Coverage requirements met",
+      "missing": "Scan evidence missing",
+      "mismatched": "Scan evidence mismatch",
+      "stale": "Scan data stale",
+      "incomplete": "Scan coverage incomplete",
+      "unavailable": "Scan source unavailable",
+      "notRecorded": "OSV coverage not recorded"
+    },
     "releasePolicyEvaluation": "Policy decision at publication",
     "releasePolicyNotRecorded": "No policy decision recorded.",
     "releasePolicyDecision": {

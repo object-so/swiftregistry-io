@@ -107,6 +107,14 @@ export function ReleaseSignature({
               )}
             </Card>
           )}
+          {inventory && (
+            <Card>
+              <h2 className="mb-3 font-bold text-ink">{t.releaseOSVCoverage}</h2>
+              <p className="text-sm text-ink-2">
+                {t.releaseOSVCoverageStatus[inventory.policyEvaluation?.osvCoverage ?? "notRecorded"]}
+              </p>
+            </Card>
+          )}
           <Card>
             <h2 className="mb-3 font-bold text-ink">{t.releaseEvidence}</h2>
             {inventory === undefined ? (

@@ -154,6 +154,7 @@ struct ReleaseEvidenceBody: Encodable {
     struct Policy: Encodable {
         let decision: ReleasePolicyEvaluation.Decision
         let evaluatedAt: String
+        let osvCoverage: ReleasePolicyEvaluation.OSVCoverage?
     }
 
     let publishAuthorization: ReleasePublishAuthorization?
@@ -166,7 +167,8 @@ struct ReleaseEvidenceBody: Encodable {
         provenanceVerified = summary.provenanceVerified
         sbomLinked = summary.sbomLinked
         policyEvaluation = summary.policyEvaluation.map {
-            .init(decision: $0.decision, evaluatedAt: RegistryResponseFactory.iso8601String($0.evaluatedAt))
+            .init(decision: $0.decision, evaluatedAt: RegistryResponseFactory.iso8601String($0.evaluatedAt),
+                  osvCoverage: $0.osvCoverage)
         }
     }
 }

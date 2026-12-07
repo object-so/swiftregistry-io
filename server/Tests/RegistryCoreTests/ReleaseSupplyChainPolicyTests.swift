@@ -9,6 +9,19 @@ final class ReleaseSupplyChainPolicyTests: XCTestCase {
     private let target = Policy.Target(packageID: UUID(), version: "1.0.0", archiveSHA256: String(repeating: "a", count: 64),
                                        sbomSHA256: String(repeating: "b", count: 64))
 
+    func testHistoricalPolicyCoverageIsOptionalAndBoundToTheArchive() throws {
+        let archive = target.archiveSHA256
+        let legacy = #"{"decision":"warn","evaluatedAt":100,"archiveSHA256":"\#(archive)"}"#
+        let recorded = try XCTUnwrap(ReleasePolicyEvaluation.recorded(in: legacy, archiveSHA256: archive))
+        XCTAssertEqual(recorded.decision, .warn)
+        XCTAssertNil(recorded.osvCoverage)
+        XCTAssertNil(ReleasePolicyEvaluation.recorded(in: legacy, archiveSHA256: String(repeating: "b", count: 64)))
+
+        let current = #"{"decision":"warn","evaluatedAt":100,"archiveSHA256":"\#(archive)","gaps":{"osv":"stale"},"dataUpdatedAt":{"osv":40}}"#
+        let evaluated = try XCTUnwrap(ReleasePolicyEvaluation.recorded(in: current, archiveSHA256: archive))
+        XCTAssertEqual(evaluated.osvCoverage, .stale)
+    }
+
     func testPolicyDistinguishesAdvisoriesAndLicenseViolationsAcrossModes() throws {
         let reports = [Policy.Source.osv: report(.osv, ["OSV-1"]), .cyclonedx: report(.cyclonedx, ["MIT", "GPL-3.0-only"])]
         for (mode, decision): (Policy.Mode, Policy.Decision) in [(.monitor, .observe), (.warn, .warn), (.enforce, .reject)] {

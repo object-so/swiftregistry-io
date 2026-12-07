@@ -62,7 +62,11 @@ export const releaseMetadata = shape<{
     publishAuthorization?: "registryToken" | "serviceAccount" | "trustedPublisher";
     provenanceVerified: boolean;
     sbomLinked: boolean;
-    policyEvaluation?: { decision: "allow" | "observe" | "warn"; evaluatedAt: string };
+    policyEvaluation?: {
+      decision: "allow" | "observe" | "warn";
+      evaluatedAt: string;
+      osvCoverage?: "complete" | "missing" | "mismatched" | "stale" | "incomplete" | "unavailable";
+    };
   };
   resources: { name: string; type: string; checksum: string; signing?: object }[];
 }>({
@@ -82,7 +86,11 @@ export const releaseMetadata = shape<{
         policyEvaluation: {
           type: "object",
           required: ["decision", "evaluatedAt"],
-          properties: { decision: { enum: ["allow", "observe", "warn"] }, evaluatedAt: dateTime },
+          properties: {
+            decision: { enum: ["allow", "observe", "warn"] },
+            evaluatedAt: dateTime,
+            osvCoverage: { enum: ["complete", "missing", "mismatched", "stale", "incomplete", "unavailable"] },
+          },
         },
       },
     },

@@ -111,6 +111,7 @@ struct SigningEvidence: AsyncParsableCommand {
         if let policy = evidence.policyEvaluation {
             let at = ISO8601DateFormatter().string(from: policy.evaluatedAt)
             output("발행 시 정책 판정 \(policy.decision.rawValue) (\(at))")
+            output("발행 시 OSV 검사 범위 \(policy.osvCoverage?.rawValue ?? "미기록")")
         } else {
             output("기록된 발행 시 정책 판정이 없습니다.")
         }

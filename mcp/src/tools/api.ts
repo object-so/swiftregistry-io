@@ -118,7 +118,7 @@ export const packageInfo =
     const evidence = release.supplyChain;
     const supplyChain = evidence ? {
       ...pick(evidence, ["publishAuthorization", "provenanceVerified", "sbomLinked"]),
-      ...(evidence.policyEvaluation ? { policyEvaluation: pick(evidence.policyEvaluation, ["decision", "evaluatedAt"]) } : {}),
+      ...(evidence.policyEvaluation ? { policyEvaluation: pick(evidence.policyEvaluation, ["decision", "evaluatedAt", "osvCoverage"]) } : {}),
     } : null;
     return {
       scope,

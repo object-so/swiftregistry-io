@@ -1817,6 +1817,16 @@
       "serviceAccount": "서비스 계정",
       "trustedPublisher": "신뢰 발행자 자격"
     },
+    "releaseOSVCoverage": "발행 당시 OSV 검사 범위",
+    "releaseOSVCoverageStatus": {
+      "complete": "검사 범위 요건 충족",
+      "missing": "검사 근거 누락",
+      "mismatched": "검사 근거 불일치",
+      "stale": "오래된 검사 데이터",
+      "incomplete": "검사 범위 일부 확인",
+      "unavailable": "검사 출처 사용 불가",
+      "notRecorded": "OSV 검사 범위 미기록"
+    },
     "releasePolicyEvaluation": "발행 시 정책 판정",
     "releasePolicyNotRecorded": "기록된 정책 판정이 없습니다.",
     "releasePolicyDecision": {

@@ -6397,6 +6397,10 @@ components:
           properties:
             decision: { type: string, enum: [allow, observe, warn] }
             evaluatedAt: { type: string, format: date-time }
+            osvCoverage:
+              type: string
+              enum: [complete, missing, mismatched, stale, incomplete, unavailable]
+              description: OSV coverage recorded at publication. Complete describes coverage, independent of findings.
         entries:
           type: array
           items:

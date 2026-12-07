@@ -4134,6 +4134,11 @@ export interface components {
                 decision: "allow" | "observe" | "warn";
                 /** Format: date-time */
                 evaluatedAt: string;
+                /**
+                 * @description OSV coverage recorded at publication. Complete describes coverage, independent of findings.
+                 * @enum {string}
+                 */
+                osvCoverage?: "complete" | "missing" | "mismatched" | "stale" | "incomplete" | "unavailable";
             };
             entries: {
                 provenance: components["schemas"]["ReleaseProvenanceReceipt"];

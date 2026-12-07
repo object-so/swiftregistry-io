@@ -1817,6 +1817,16 @@
       "serviceAccount": "サービスアカウント",
       "trustedPublisher": "信頼済み公開者の資格情報"
     },
+    "releaseOSVCoverage": "公開時のOSV検査範囲",
+    "releaseOSVCoverageStatus": {
+      "complete": "検査範囲の要件を満たす",
+      "missing": "検査結果なし",
+      "mismatched": "検査結果が不一致",
+      "stale": "検査データが古い",
+      "incomplete": "検査範囲が一部のみ",
+      "unavailable": "検査元を利用できない",
+      "notRecorded": "OSV検査範囲の記録なし"
+    },
     "releasePolicyEvaluation": "公開時のポリシー判定",
     "releasePolicyNotRecorded": "記録されたポリシー判定はありません。",
     "releasePolicyDecision": {

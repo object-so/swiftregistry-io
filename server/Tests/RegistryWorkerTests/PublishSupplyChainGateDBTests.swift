@@ -53,6 +53,7 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
             XCTAssertEqual(evidenceSummary?.provenanceVerified, true)
             XCTAssertEqual(evidenceSummary?.sbomLinked, true)
             XCTAssertEqual(evidenceSummary?.policyEvaluation?.decision, .allow)
+            XCTAssertEqual(evidenceSummary?.policyEvaluation?.osvCoverage, .complete)
             do {
                 _ = try await FluentPackageQuery(database: app.db).releaseEvidence(scope: "acme", name: "tool",
                     version: "1.0.0", authorization: .anonymous)
@@ -94,6 +95,7 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
             try await Self.configure(.enforce, package: packageID, sql: sql)
             let inventory = try await Self.inventory(app, identity: identity)
             XCTAssertEqual(inventory.policyEvaluation?.decision, .warn)
+            XCTAssertEqual(inventory.policyEvaluation?.osvCoverage, .missing)
             XCTAssertNotNil(inventory.policyEvaluation?.evaluatedAt)
             XCTAssertTrue(inventory.entries.isEmpty)
             let event = ObservationEvent.supplyChainPolicyAlert.rawValue
