@@ -33,6 +33,7 @@ final class S3SignedDownloadURLTests: XCTestCase {
         }
 
         func execute(request: AWSHTTPRequest, timeout: TimeAmount, logger: Logger) async throws -> AWSHTTPResponse {
+            XCTAssertEqual(timeout, .seconds(2))
             if request.method == .HEAD {
                 XCTAssertEqual(request.url.host, "minio")
                 return AWSHTTPResponse(status: .ok, headers: [:], body: .init(bytes: []))

@@ -22,6 +22,7 @@ struct S3ArtifactStore: ArtifactStore {
     let bucket: String
     let logger: Logger
     var downloadEndpoint: String? = nil
+    var readinessS3: S3?
 
     /// Staging keys are random, single-owner objects. Delete versions explicitly: an unversioned DELETE
     /// on a versioned bucket only adds a marker and would retain the upload bytes indefinitely.
@@ -68,7 +69,7 @@ struct S3ArtifactStore: ArtifactStore {
         return try await generateSignedDownloadURL(storageKey: storageKey, expiresIn: expiresIn, transferReference: transferReference)
     }
 
-    func generateSignedDownloadURL(storageKey: String, expiresIn: TimeInterval, transferReference: UUID? = nil) async throws -> URL {
+    func generateSignedDownloadURL(storageKey: String, expiresIn: TimeInterval, transferReference: UUID? = nil, signingService: S3? = nil) async throws -> URL {
         guard expiresIn.isFinite, expiresIn >= 1, expiresIn <= 60,
               !bucket.isEmpty, !bucket.contains("/"),
               !storageKey.isEmpty, storageKey.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
@@ -87,7 +88,7 @@ struct S3ArtifactStore: ArtifactStore {
         }
         components.queryItems = query
         guard let url = components.url else { throw ArtifactStoreError.storageUnavailable }
-        return try await s3.signURL(url: url, httpMethod: .GET, expires: .seconds(Int64(expiresIn)))
+        return try await (signingService ?? s3).signURL(url: url, httpMethod: .GET, expires: .seconds(Int64(expiresIn)))
     }
 
     func open(storageKey: String, range: ByteRange?) async throws -> ArtifactObject {
@@ -228,6 +229,7 @@ struct S3ArtifactStore: ArtifactStore {
     /// readyz 준비 점검용 probe key(항상 부재 기대). object-level HEAD라 bucket-level `headBucket`보다 적은
     /// 권한으로 충분하다(GetObject+ListBucket이면 부재 키가 404로 와서 도달성·자격증명을 검증).
     static let readinessProbeKey = ".readyz-probe"
+    static let readinessTimeout: TimeAmount = .seconds(2)
 
     /// `/readyz`용 준비 점검 — **object-level** `headObject`(부재 probe key)로 S3 자격증명/엔드포인트/리전/
     /// 권한을 검증한다(`headBucket`을 피해 bucket-level만 요구하지 않음). 역할에 `s3:GetObject`+`s3:ListBucket`이
@@ -236,8 +238,9 @@ struct S3ArtifactStore: ArtifactStore {
     /// ready로 처리하면 readyz가 통과하고도 모든 다운로드가 storageUnavailable로 실패하므로 down이어야 한다
     /// (헬스 점검의 목적이 바로 이 설정 오류를 잡는 것). 연결/DNS/TLS/5xx/NoSuchBucket도 down.
     func checkReady() async throws {
+        let probe = readinessS3 ?? s3.with(timeout: Self.readinessTimeout)
         do {
-            _ = try await s3.headObject(.init(bucket: bucket, key: Self.readinessProbeKey))
+            _ = try await probe.headObject(.init(bucket: bucket, key: Self.readinessProbeKey))
         } catch {
             // 부재 객체(404)만 ready. 403·기타는 실제 설정/스토리지 문제 → 전파 → down.
             guard Self.isObjectAbsent(error) else { throw error }
@@ -245,10 +248,10 @@ struct S3ArtifactStore: ArtifactStore {
         if downloadEndpoint != nil {
             // 내부 HEAD 성공만으로 외부 DNS/TLS·서명 프록시 경로의 준비 상태를 보장할 수 없다.
             do {
-                let url = try await generateSignedDownloadURL(storageKey: Self.readinessProbeKey, expiresIn: 60)
-                let response = try await s3.client.httpClient.execute(
+                let url = try await generateSignedDownloadURL(storageKey: Self.readinessProbeKey, expiresIn: 60, signingService: probe)
+                let response = try await probe.client.httpClient.execute(
                     request: .init(url: url, method: .GET, headers: [:], body: .init()),
-                    timeout: s3.config.timeout, logger: logger
+                    timeout: Self.readinessTimeout, logger: logger
                 )
                 let body = try await response.body.collect(upTo: 4096)
                 guard response.status == .notFound, body.readableBytes <= 4096,
