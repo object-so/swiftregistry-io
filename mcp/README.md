@@ -4,7 +4,7 @@ AI 에이전트가 Swift Registry 를 다룰 수 있도록 도구를 노출하�
 
 ## 현재 상태
 
-이른 단계(pre-1.0)입니다. 도구 9종을 구현합니다. `import-request`는 조직의 `mirror:admin` 토큰으로 미러 프로필을 만듭니다(#392). 프로필 생성과 실제 패키지 수입 완료는 별개입니다. 관리 API 주소는 `APP_BASE_URL`을 우선하고, 없으면 `REGISTRY_BASE_URL`을 사용합니다.
+이른 단계(pre-1.0)입니다. 도구 9종을 구현합니다. `import-request`는 조직의 `mirror:admin` 토큰으로 미러 프로필을 만듭니다(#392). 프로필만 저장합니다. 패키지 가져오기나 발행은 별도 절차에서 수행합니다. 관리 API 주소는 `APP_BASE_URL`을 우선하고, 없으면 `REGISTRY_BASE_URL`을 사용합니다.
 
 ## 동작 모드
 

@@ -1,7 +1,7 @@
 {
   "name": "import-request",
   "title": "Import request",
-  "description": "Create an organization mirror profile for an upstream Git repository or registry. Requires an organization token with mirror:admin. Uses APP_BASE_URL (or REGISTRY_BASE_URL) and SWIFTREGISTRY_TOKEN; never follows redirects. This creates configuration, not a completed import.",
+  "description": "Create an organization mirror profile for an upstream Git repository or registry. Requires an organization token with mirror:admin. Uses APP_BASE_URL (or REGISTRY_BASE_URL) and SWIFTREGISTRY_TOKEN; never follows redirects. This saves configuration only. Package fetching and publication require a separate workflow.",
   "mode": "online",
   "requiresToken": true,
   "inputSchema": {
