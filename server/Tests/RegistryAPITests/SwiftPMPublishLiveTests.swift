@@ -75,9 +75,12 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let base = "https://127.0.0.1:\(try XCTUnwrap(app.http.server.shared.localAddress?.port))"
             app.registryBaseURL = base
             let id = UUID(), endpoint = base + "/api/publish/trusted/\(id.uuidString.lowercased())/exchange"
-            let policy = GitHubTrustedPublishing(audience: endpoint, subject: "repo:\(repository):ref:\(ref)",
-                repositoryID: try XCTUnwrap(Environment.get("GITHUB_REPOSITORY_ID")),
-                repositoryOwnerID: try XCTUnwrap(Environment.get("GITHUB_REPOSITORY_OWNER_ID")),
+            let repositoryID = try XCTUnwrap(Environment.get("GITHUB_REPOSITORY_ID"))
+            let ownerID = try XCTUnwrap(Environment.get("GITHUB_REPOSITORY_OWNER_ID"))
+            // The fixture repository uses GitHub's immutable subject format.
+            let subject = "repo:object-so@\(ownerID)/swiftregistry-io@\(repositoryID):ref:\(ref)"
+            let policy = GitHubTrustedPublishing(audience: endpoint, subject: subject,
+                repositoryID: repositoryID, repositoryOwnerID: ownerID,
                 workflowRef: workflow, ref: ref, refType: "branch", event: "workflow_dispatch", environment: nil,
                 runnerEnvironment: "self-hosted")
             try policy.validateRegistration()

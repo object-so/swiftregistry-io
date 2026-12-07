@@ -10,8 +10,9 @@ struct GitHubTrustedPublishingTests {
     private let sharedWorkflow = "example/workflows/.github/workflows/release.yml@refs/tags/v1"
     private let revision = String(repeating: "a", count: 40)
 
-    private func registration(reusable: Bool = false, event: String = "push") -> GitHubTrustedPublishing {
-        GitHubTrustedPublishing(audience: "swiftregistry-issuer", subject: "repo:example/publisher:environment:Release",
+    private func registration(reusable: Bool = false, event: String = "push",
+                              subject: String = "repo:example/publisher:environment:Release") -> GitHubTrustedPublishing {
+        GitHubTrustedPublishing(audience: "swiftregistry-issuer", subject: subject,
             repositoryID: "123", repositoryOwnerID: "456", workflowRef: workflow, ref: "refs/heads/main", refType: "branch",
             event: event, environment: "Release", runnerEnvironment: "self-hosted",
             reusableWorkflow: reusable ? .init(reference: sharedWorkflow, revision: revision) : nil)
@@ -56,6 +57,23 @@ struct GitHubTrustedPublishingTests {
         #expect(verified.expiresAt == now.addingTimeInterval(120))
         #expect(throws: (any Error).self) {
             try policy.verify(token, keys: [Signer().jwk()], now: now, oldestIssuedAt: now.addingTimeInterval(-60))
+        }
+    }
+
+    @Test func immutableSubjectRequiresTheExactRegisteredOwnerAndRepository() throws {
+        let signer = Signer()
+        let keys = try [signer.jwk()]
+        let subject = "repo:example@456/publisher@123:environment:Release"
+        let policy = registration(subject: subject)
+        let oldest = now.addingTimeInterval(-60)
+        let immutable = try signer.token(claims(["sub": subject]))
+        #expect(try policy.verify(immutable, keys: keys, now: now, oldestIssuedAt: oldest).tokenID == "synthetic-token-id")
+
+        for otherSubject in ["repo:example/publisher:environment:Release", "repo:example@456/publisher@999:environment:Release"] {
+            let token = try signer.token(claims(["sub": otherSubject]))
+            #expect(throws: OIDCFailure.self) {
+                try policy.verify(token, keys: keys, now: now, oldestIssuedAt: oldest)
+            }
         }
     }
 
