@@ -24,7 +24,7 @@ AI 에이전트(Claude 등)가 Swift Registry를 다루는 실무 시나리오�
 | `swiftregistry-xcode-setup` | `setup`, `login`, `doctor`, `resolve-test` | `setup-instructions`, `generate-registries`, `generate-mirrors` |
 | `swiftregistry-registry-migration` | `analyze`, `mirror add`·`import`·`doctor`, `resolve-test` | `analyze-graph`, `generate-mirrors`, `package-info` |
 | `swiftregistry-enterprise-jfrog` | `jfrog test-auth`·`generate-config`, `doctor --check-connection` | (전용 도구 없음) |
-| `swiftregistry-signing-certificates` | `signing doctor`, `trust install` | `signing-doctor` |
+| `swiftregistry-signing-certificates` | `signing doctor`, `trust install`, `signing evidence` | `signing-doctor`, `package-info` |
 | `swiftregistry-ci-diagnostics` | `ci generate`, `doctor`, `analyze`, `resolve-test` | `ci-snippet`, `analyze-graph`, `no-github-check` |
 | `swiftregistry-no-github-required` | `mirror check`·`add`·`doctor`, `resolve-test` | `no-github-check`, `generate-mirrors`, `import-request`(미러 프로필 생성, 조직 `mirror:admin` 필요) |
 

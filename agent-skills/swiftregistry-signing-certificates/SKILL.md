@@ -1,6 +1,6 @@
 ---
 name: swiftregistry-signing-certificates
-description: 패키지 서명 인증서와 SwiftPM 신뢰 루트를 점검합니다. swiftregistry signing doctor 로 인증서의 용도·유효기간·체인을 진단하고, trust install 로 CA 인증서를 신뢰 루트에 설치합니다.
+description: 패키지 서명 인증서와 SwiftPM 신뢰 루트를 점검합니다. 발행된 릴리스의 서명·공급망 기록을 확인할 때도 사용합니다.
 ---
 
 # swiftregistry-signing-certificates
@@ -44,11 +44,18 @@ description: 패키지 서명 인증서와 SwiftPM 신뢰 루트를 점검합니
 3. **다시 진단합니다.** 설치한 뒤 `--trust-root` 없이 `signing doctor` 를 실행해, 설치된 신뢰 루트로 체인이 이어지는지 확인합니다. 2번에서 `--directory` 를 썼으면 여기에 **같은 디렉터리를 `--trust-directory <디렉터리>` 로 넘깁니다** — 빼면 기본 위치를 읽어, 설치가 됐는데도 체인이 이어지지 않는다고 나옵니다.
 4. **서명과 발행은 SwiftPM 이 합니다.** 이 CLI 에는 CSR 을 만들거나 패키지에 서명하는 명령이 없습니다. 서명은 `swift package-registry publish` 의 서명 옵션으로 하며, 정확한 옵션은 쓰는 Swift 버전의 `swift package-registry publish --help` 를 따릅니다. 레지스트리는 발행을 받을 때 서명을 검증합니다.
 
+5. **발행된 릴리스의 기록을 조회합니다.** 설치한 CLI의 `signing evidence --help`에서 명령을 확인하고, 조회할 패키지와 버전을 정합니다.
+   ```bash
+   swiftregistry signing evidence <scope.name> <version> --registry-url https://registry.swiftregistry.io --json
+   ```
+   레지스트리 주소는 `REGISTRY_BASE_URL`로도 지정할 수 있습니다. 비공개 릴리스에는 읽기 토큰을 `SWIFTREGISTRY_TOKEN`으로 전달합니다. CMS 기록 여부, 발행 자격, provenance·SBOM 상태와 발행 당시 정책 판정을 읽습니다. 패키지 바이트의 서명은 SwiftPM에 승인된 신뢰 루트를 적용해 검증합니다.
+
 ## MCP 도구
 
-MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 수 있습니다. 도구는 받은 내용만 보고 파일을 쓰지 않습니다 — 결과를 적용하는 것은 에이전트와 사용자의 몫입니다.
+MCP 서버(`mcp/`)가 연결되어 있으면 작업에 맞는 도구를 고릅니다.
 
 - `signing-doctor` — 인증서·중간 인증서·신뢰 루트의 PEM 을 받아 같은 진단을 돌려줍니다. **넘겨준 신뢰 루트만** 쓰고 이 컴퓨터에 설치된 신뢰 루트는 보지 않으므로, 설치 상태를 확인하려면 CLI 를 씁니다.
+- `package-info` — 릴리스 `version`과 `includeSupplyChain: true`를 지정해 발행 당시 공급망 기록을 조회합니다. `REGISTRY_BASE_URL`과 권한 있는 읽기 토큰 `SWIFTREGISTRY_TOKEN`이 필요합니다.
 
 ## Safety constraints (안전 제약)
 
