@@ -19,10 +19,10 @@
 초기 제공자는 GitHub Actions로 제한한다. 플랫폼 운영자가 활성 등록을 검토하고, 조직 관리자가 승인한 저장소와 패키지 범위 안에서 권한을 요청한다. 배포형 서비스에서는 제공자별 활성화 상태를 관리한다.
 
 - 고정 발급자 `https://token.actions.githubusercontent.com`과 서비스 전용 audience를 정확히 검증한다. 준비·운영 audience를 구분한다.
-- 공개키는 고정 발급자에서 제공하는 JWKS로 한정한다. 알 수 없는 키 ID에서 한 번 새로 읽고 검증이 끝나지 않으면 교환을 거부한다. 서명 알고리즘은 제공자에서 확인한 허용 목록을 적용한다.
+- 공개키는 고정 발급자의 JWKS를 사용하며 서명 알고리즘은 `RS256`으로 제한한다. 키 목록은 300초 동안 캐시한다. 캐시에 없는 키의 갱신 요청은 동시에 하나만 실행하고, 갱신 시작 사이에는 최소 15초를 둔다. 알 수 없는 키는 HTTP 401, 키 목록을 읽을 수 없으면 HTTP 503을 반환한다. [키 조회 구현](../../server/Sources/RegistryAPI/Publish/TrustedPublishingController.swift)
 - 등록에는 변경 가능한 이름과 함께 저장소·소유자 ID를 저장한다. 정확한 subject 규칙, workflow 경로, ref 또는 승인 환경을 확인한다. 재사용 워크플로는 이를 나타내는 별도 claim을 확인하고, fork와 승인 범위 밖 이벤트는 거부한다. [GitHub OIDC claim](https://docs.github.com/en/actions/reference/security/oidc)
-- 만료, 발급 시각, 활성 전 시각을 검증한다. 허용 편차는 최대 30초를 제안한다. 제공자 토큰 식별자를 만료까지 단일 사용으로 기록한다. DB에서 원자적으로 중복 사용을 거부하며 JWT 원문은 보관하지 않는다.
-- 발급 자격의 TTL은 최대 5분을 제안한다. 지정된 패키지·버전의 발행만 허용하고, 실행 직전 현재 grant와 신뢰 발행자 등록을 다시 확인한다. 회수나 패키지 전송으로 등록 조건이 어긋나면 발행을 취소한다.
+- 발급 후 300초가 지난 토큰과 교환 시각 기준으로 `iat` 또는 `nbf`가 미래인 토큰을 거부한다. `exp`는 교환 시각·발급 시각·활성 시각보다 뒤여야 한다. 같은 발급자와 `jti` 조합은 만료까지 한 번만 사용할 수 있다. DB에서 원자적으로 중복 사용을 거부하며 JWT 원문은 보관하지 않는다. [시간 조건](../../server/Sources/RegistryCore/Auth/GitHubTrustedPublishing.swift) · [재사용 차단](../../server/Sources/RegistryCore/Auth/TrustedPublishingExchange.swift)
+- 발행 자격은 GitHub 토큰 만료 시각과 자격 발급 300초 후 중 더 이른 시점에 만료된다. 지정한 조직·패키지·버전만 발행할 수 있다. 커밋 직전에 현재 등록과 자격의 유효성을 다시 검사해 등록 철회나 패키지 전송으로 조건이 달라지면 발행을 거부한다. [발행 자격 구현](../../server/Sources/RegistryCore/Auth/TrustedPublishCredentials.swift)
 
 ### 제공자 계약과 등록 검증
 
@@ -34,7 +34,7 @@
 
 GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 구분한다. 개별 호스트나 전용 그룹의 소속은 이 값으로 확인할 수 없으므로 등록 심사에서 별도로 검증한다. Swift Registry의 기존 자체 러너 이미지 릴리스는 OIDC 서명을 사용한다. 고객 패키지의 토큰 교환·출처 검증은 별도 시험이 필요하다. npm 신뢰 발행은 현재 자체 러너를 지원하지 않으며 자동 provenance도 공개 저장소와 공개 패키지에 한정된다. [Swift Registry 이미지 워크플로](https://github.com/object-so/swiftregistry-io/blob/7b29bcf21ca2e5414622ec72fa36a8f6aa3afa29/.github/workflows/release-jobs.yml), [npm 신뢰 발행 제약](https://docs.npmjs.com/trusted-publishers/)
 
-`TRUST-OIDC-01`에는 환경만 일치하고 ref가 다른 경우, 재사용 workflow SHA 불일치, 동일 이름에 다른 repository ID, 승인되지 않은 이벤트를 넣는다. `TRUST-OIDC-02`에는 같은 발급자와 `jti`의 동시 교환, 만료 경계, 새 JWKS 키와 확인 불가 상태를 넣는다. 이 행은 설계 기준이다. 허용 이벤트·러너 등록 기준·최종 유효 기간은 운영 승인과 실제 토큰 교환 검증을 거친다.
+`TRUST-OIDC-01`에는 환경만 일치하고 ref가 다른 경우, 재사용 workflow SHA 불일치, 동일 이름에 다른 repository ID, 승인되지 않은 이벤트를 넣는다. `TRUST-OIDC-02`에는 같은 발급자와 `jti`의 동시 교환, 만료 경계, 새 JWKS 키와 확인 불가 상태를 넣는다. 현재 등록에서 허용하는 이벤트는 `push`와 `workflow_dispatch`다. 위 사례는 통합 테스트의 수용 조건이며 실제 토큰 교환 결과는 #602에서 기록한다.
 
 ## 증명 보관과 정책
 
@@ -107,4 +107,4 @@ OSV 응답에서 확인한 취약점 ID와 조회 시각을 기록한다. 응답
 | TRUST-POLICY-01 | 동일 fixture에서 관측·경고·거부, 예외 만료, 스캐너 지연과 갱신을 각각 확인한다. |
 | TRUST-NATIVE-01 | #599의 실제 SwiftPM 기준 실행을 확보한 뒤 같은 패키지와 다른 릴리스 버전으로 정책 적용을 확인한다. 만료 또는 회수 자격, 한도 초과, 잘못된 서명, 중단 다운로드, 레지스트리 장애를 빈 캐시와 기존 캐시에서 나눠 검증한다. |
 
-증거에는 실행 커밋과 날짜, 도구 버전, 스캐너 DB 갱신 시각, 정책 버전, 최종 상태를 남긴다. 제공자·도구가 바뀌거나 스캐너 데이터가 만료되면 재검증한다. 보류가 지속되면 운영 담당자는 사건 ID와 작업 ID를 묶어 보안 담당자에게 전달한다. 웹·CLI·MCP는 발행 승인, CMS 검증, 출처 검증, SBOM 제공 및 정책 평가 상태를 각각 표시하며 미확인 결과를 통과로 표시하지 않는다.
+증거에는 실행 커밋과 날짜, 도구 버전, 스캐너 DB 갱신 시각, 정책 버전, 최종 상태를 남긴다. 제공자·도구가 바뀌거나 스캐너 데이터가 만료되면 재검증한다. 보류가 지속되면 운영 담당자는 사건 ID와 작업 ID를 묶어 보안 담당자에게 전달한다. 웹·CLI·MCP의 목표는 발행 승인, CMS 검증, 출처 검증, SBOM 제공 및 정책 평가를 각각 표시하는 것이다. 현재 관리 API의 출처 증명과 SBOM 원문 조회에는 패키지 읽기 권한과 증명 해시가 필요하다. CLI의 `signing doctor`는 인증서를 진단하고, MCP의 `package-info`는 레지스트리 릴리스 목록과 메타데이터를 반환한다. 두 명령에서 릴리스별 출처·SBOM·정책 판정을 함께 조회하는 기능은 남아 있다. [증명 조회](../../server/Sources/RegistryAPI/Signing/ReleaseProvenanceStore.swift), [CLI 서명 진단](../../server/Sources/RegistryCLI/Commands/SigningCommands.swift), [MCP 패키지 조회](../../mcp/src/tools/api.ts)
