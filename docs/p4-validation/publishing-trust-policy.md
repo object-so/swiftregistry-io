@@ -1,6 +1,6 @@
 # 발행 신뢰와 정책 판정
 
-[#602](https://github.com/object-so/swiftregistry-io/issues/602)의 설계 초안이다. v0.18.2의 발행 인증, CMS 검증, OSV 관측을 기준으로 삼았다. 신뢰 발행자 등록, 패키지별 출처 증명 저장, SBOM과 라이선스 차단은 아래 제안에 포함한다. 운영 적용과 별도 승인 전에는 기존 발행 정책이 적용된다.
+[#602](https://github.com/object-so/swiftregistry-io/issues/602)의 결합 후보에서 구현한 신뢰 발행자 등록, 출처 증명, SBOM과 라이선스 정책을 설명한다. 운영 활성화와 검증은 별도 승인 및 수용 기록을 따른다.
 
 ## 무엇을 확인하는가
 
@@ -38,9 +38,9 @@ GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 �
 
 ## 증명 보관과 정책
 
-증명과 SBOM은 스키마 버전을 허용 목록으로 고정한다. COSE/DSSE 등 검증 범위가 명시된 서명 포맷과 신뢰하는 producer만 수용한다. 증명은 업로드 바이트의 SHA-256과 일치해야 한다. SBOM도 그 바이트에 연결된 증명 또는 서버가 검증한 연결 정보가 있을 때만 연결 상태를 표시한다.
+증명과 SBOM은 스키마 버전을 허용 목록으로 고정한다. DSSE로 서명한 출처 증명을 받고 등록된 공개키와 빌드 주체를 검증한다. 증명은 업로드 바이트의 SHA-256과 일치해야 한다. SBOM도 그 바이트에 연결된 증명 또는 서버가 검증한 연결 정보가 있을 때만 연결 상태를 표시한다.
 
-문서는 릴리스 ID, 유형, SHA-256으로 저장한다. 같은 식별자에서 바이트가 바뀌면 덮어쓰지 않는다. 파서는 압축 해제와 외부 참조 해석 없이 크기와 항목 수를 제한한다. 초안 상한은 provenance 1 MiB, SBOM 4 MiB, 구성요소 10,000개다. 비공개 증명과 SBOM은 패키지 읽기 권한이 있는 호출자에게만 제공하고, 공개 목록에는 문서 원문과 개인 식별 정보를 싣지 않는다.
+문서는 릴리스 ID, 유형, SHA-256으로 저장한다. 같은 식별자에서 바이트가 바뀌면 덮어쓰지 않는다. 파서는 압축 해제와 외부 참조 해석 없이 크기와 항목 수를 제한한다. 상한은 출처 증명 1 MiB, SBOM 4 MiB, 구성요소 10,000개다. 비공개 증명과 SBOM은 패키지 읽기 권한이 있는 호출자에게만 제공하고, 공개 목록에는 문서 원문과 개인 식별 정보를 싣지 않는다.
 
 | 조건 | 발행 판정 |
 | --- | --- |
@@ -60,18 +60,18 @@ OSV 권고는 조직이 권고 차단을 켰을 때 위반으로 판정한다. �
 
 ### 발행 증명의 첫 지원 형식
 
-첫 지원은 DSSE로 서명한 in-toto Statement v1과 SLSA Build Provenance v1, 그리고 CycloneDX JSON 1.7로 좁히는 안이다. 이 버전은 제품이 수용할 형식이며 이미지 릴리스에서 쓰는 SPDX SBOM 계약과 별개다. [DSSE](https://github.com/dsse-lf/dsse/blob/master/protocol.md) · [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) · [SLSA Provenance](https://slsa.dev/spec/v1.2/build-provenance) · [CycloneDX 1.7 JSON 스키마](https://cyclonedx.org/schema/bom-1.7.schema.json)
+지원 형식은 DSSE로 서명한 in-toto Statement v1과 SLSA Build Provenance v1, CycloneDX JSON 1.7이다. 이 버전은 제품이 수용할 형식이며 이미지 릴리스에서 쓰는 SPDX SBOM 계약과 별개다. [DSSE](https://github.com/dsse-lf/dsse/blob/master/protocol.md), [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md), [SLSA Provenance](https://slsa.dev/spec/v1.2/build-provenance), [CycloneDX 1.7 JSON 스키마](https://cyclonedx.org/schema/bom-1.7.schema.json)
 
 검증기는 등록된 P-256 공개키와 64바이트 서명 형식을 사용한다. DSSE의 key ID는 인가 근거로 사용하지 않는다. 빌더 ID, 빌드 유형, 소스 URI·커밋 및 외부 매개변수를 등록 값과 대조하고, 실제 ZIP의 SHA-256과 일치하는 subject가 있어야 한다. JSON의 중복 키는 거부하며 URL은 식별자로만 비교한다. 발행된 릴리스의 증명 등록·조회는 아래 관리 API에서 제공한다. 발행 트랜잭션에서도 승인된 후보 증거로 정책을 판정한다.
 
-| 확인 단계 | 제안한 판정 |
+| 확인 단계 | 현재 판정 |
 | --- | --- |
 | 서명과 형식 | 요청 크기를 먼저 제한한다. DSSE에서 실제로 서명한 payload 바이트를 검증하고, 검증한 바이트만 Statement로 해석한다. 허용한 판본의 `_type`·`predicateType`을 확인한다. |
 | 배포물과 발행자 | 발행한 ZIP의 실제 SHA-256을 `subject[].digest.sha256`과 대조한다. 신뢰 저장소에 등록한 서명 주체와 `builder.id`를 함께 확인하고, 등록된 소스 저장소·빌드 유형·입력을 대조한다. 서명·다이제스트 일치만으로 SLSA 등급을 표시하지 않는다. [SLSA 검증 단계](https://slsa.dev/spec/v1.2/verifying-artifacts) |
 | SBOM | 통제된 로컬 스키마로 `bomFormat`과 `specVersion`을 검증한다. 외부 URL과 스키마 참조는 읽지 않는다. 배포물과 SBOM의 연결이 검증된 경우에만 연결 상태를 표시한다. |
-| 저장과 조회 | 릴리스·증거 종류·증거 원문의 SHA-256을 불변 키로 쓴다. 동일 바이트의 재요청은 기존 증거를 가리킨다. 패키지 인가를 먼저 적용하고 검색에는 판정 상태·시각만 표시한다. |
+| 저장과 조회 | 릴리스·증거 종류·증거 원문의 SHA-256을 불변 키로 쓴다. 동일 바이트의 재요청은 기존 증거를 가리킨다. 패키지 읽기 인가를 먼저 적용한다. 패키지 검색 응답은 기존 계약을 유지한다. 릴리스 메타데이터에 `include=supply-chain`을 지정하면 발행 자격 종류, 출처 증명·SBOM 연결 여부와 기록된 정책 판정·시각을 요약한다. 증거 원문은 인가된 관리 API에서 조회한다. |
 
-`TRUST-DOC-01`에 내용은 같고 원문 바이트가 바뀐 증명, ZIP 이름만 일치하는 증명, 승인되지 않은 빌더, 무관한 릴리스의 SBOM, 크기 초과, 외부 참조를 추가한다. 구현과 런타임 검증은 남아 있다.
+`TRUST-DOC-01`의 비교 항목은 원문 바이트 변경, ZIP 이름만 일치하는 증명, 승인되지 않은 빌더, 무관한 SBOM, 크기 초과, 외부 참조다. 결합 후보의 [격리 서버 실행과 조건부 건너뜀](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7475986797)을 검증 근거로 사용한다.
 
 ### 저장·조회 구성
 
