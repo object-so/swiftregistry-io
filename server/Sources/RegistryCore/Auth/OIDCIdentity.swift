@@ -59,12 +59,22 @@ public enum OIDCIdentity {
             email = try c.decode(String.self, forKey: .email); email_verified = try c.decode(Bool.self, forKey: .email_verified)
         }
     }
-    static func verifiedPayload(_ token: String, keys: [OIDCJWK], algorithms: Set<String>) throws -> Data {
+    private static func signedParts(_ token: String, algorithms: Set<String>) throws -> (parts: [String], header: Header) {
+        guard token.utf8.count <= 65_536 else { throw OIDCFailure.invalidIdentity }
         let parts = token.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        guard token.utf8.count <= 65_536, parts.count == 3 else { throw OIDCFailure.invalidIdentity }
+        guard parts.count == 3 else { throw OIDCFailure.invalidIdentity }
         let header = try JSONDecoder().decode(Header.self, from: decode(parts[0]))
         guard algorithms.contains(header.alg), !header.kid.isEmpty,
               header.crit == nil || header.crit == [], header.b64 == nil || header.b64 == true else { throw OIDCFailure.invalidIdentity }
+        return (parts, header)
+    }
+
+    static func signingKeyID(_ token: String, algorithm: String) throws -> String {
+        try signedParts(token, algorithms: [algorithm]).header.kid
+    }
+
+    static func verifiedPayload(_ token: String, keys: [OIDCJWK], algorithms: Set<String>) throws -> Data {
+        let (parts, header) = try signedParts(token, algorithms: algorithms)
         let candidates = keys.filter { TokenHasher.constantTimeEquals($0.kid, header.kid) }
         guard candidates.count == 1, let key = candidates.first, key.alg == nil || key.alg == header.alg,
               key.use == nil || key.use == "sig", key.key_ops == nil || key.key_ops!.contains("verify") else { throw OIDCFailure.invalidIdentity }

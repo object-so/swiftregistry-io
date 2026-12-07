@@ -68,6 +68,11 @@ public struct GitHubTrustedPublishing: Codable, Sendable {
         let job_workflow_sha: String?
     }
 
+    /// Bounded header read for key selection only; this does not authenticate the token.
+    public static func signingKeyID(_ token: String) throws -> String {
+        try OIDCIdentity.signingKeyID(token, algorithm: "RS256")
+    }
+
     /// The caller must obtain keys from keysURL and atomically consume tokenID before issuing any credential.
     public func verify(_ token: String, keys: [OIDCJWK], now: Date, oldestIssuedAt: Date) throws -> Verified {
         // PR-triggered jobs are excluded even if their subject names the registered repository.

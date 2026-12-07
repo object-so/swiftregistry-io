@@ -3,12 +3,13 @@ import _CryptoExtras
 import Fluent
 import SQLKit
 import XCTVapor
+@testable import RegistryAPI
 @testable import RegistryCore
 
 final class TrustedPublishCredentialsDBTests: XCTestCase {
     func testTrustedPublishCredentialCannotWidenOrSurviveRegistrationRevocation() async throws {
         try await ArtifactStorageClaimDBTests.withDB { app, package in
-            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             let policy = GitHubTrustedPublishing(audience: "fixture-registry", subject: "repo:fixture/release:ref:refs/tags/v1.2.3",
                 repositoryID: "123", repositoryOwnerID: "456", workflowRef: "fixture/release/.github/workflows/publish.yml@refs/tags/v1.2.3",
                 ref: "refs/tags/v1.2.3", refType: "tag", event: "push", environment: nil, runnerEnvironment: "self-hosted")
@@ -36,10 +37,16 @@ final class TrustedPublishCredentialsDBTests: XCTestCase {
             let signature = try key.signature(for: SHA256.hash(data: Data(input.utf8)), padding: .insecurePKCS1v1_5)
             let jwt = input + "." + OIDCIdentity.base64(signature.rawRepresentation)
 
+            var httpClaims = claims
+            httpClaims["jti"] = "fixture-http-identity"
+            let httpInput = header + "." + OIDCIdentity.base64(try JSONSerialization.data(withJSONObject: httpClaims))
+            let httpSignature = try key.signature(for: SHA256.hash(data: Data(httpInput.utf8)), padding: .insecurePKCS1v1_5)
+            let httpJWT = httpInput + "." + OIDCIdentity.base64(httpSignature.rawRepresentation)
+
             let hasher = try TokenHasher(pepper: "trusted-publish-credential-fixture")
             let store = TrustedPublishCredentials(database: app.db, tokens: hasher)
             let scope = try Scope("acme"), name = try PackageName("tool"), version = try SemanticVersion("1.2.3")
-            let issued = try await store.issue(registration: registrationID, jwt: jwt, keys: [jwk], scope: scope, name: name, version: version, now: { now })
+            let issued = try await store.issue(registration: registrationID, jwt: jwt, scope: scope, name: name, version: version, now: { now }) { _ in [jwk] }
             XCTAssertTrue(issued.plaintext.hasPrefix(TokenHasher.trustedPublishCredentialPrefix))
             XCTAssertEqual(issued.expiresAt, now.addingTimeInterval(120))
             let live = try await store.authorize(issued.plaintext, scope: scope, name: name, version: version, now: { now })
@@ -49,6 +56,33 @@ final class TrustedPublishCredentialsDBTests: XCTestCase {
             XCTAssertEqual(try hashed?.decode(column: "token_hash", as: String.self), hasher.hash(issued.plaintext))
             let generic = try await RegistryCore.Token.query(on: app.db).filter(\.$tokenHash == hasher.hash(issued.plaintext)).count()
             XCTAssertEqual(generic, 0)
+
+            app.tokenHasher = hasher
+            let keyDocument = try JSONEncoder().encode(OIDCJWKS(keys: [jwk]))
+            let keys = GitHubPublishingKeys(transport: OIDCTransport { url, form, authorization in
+                XCTAssertEqual(url, GitHubTrustedPublishing.keysURL)
+                XCTAssertNil(form)
+                XCTAssertNil(authorization)
+                return keyDocument
+            })
+            try app.register(collection: TrustedPublishingController(keys: keys))
+            let exchangePath = "api/publish/trusted/\(registrationID)/exchange"
+            let prepare: @Sendable (inout XCTHTTPRequest) throws -> Void = { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: httpJWT)
+                try request.content.encode(["scope": scope.value, "name": name.value, "version": version.precedenceDescription], as: .json)
+            }
+            try await app.test(.POST, exchangePath, beforeRequest: { try prepare(&$0) }, afterResponse: { response async throws in
+                XCTAssertEqual(response.status, .ok)
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "no-store")
+                let body = try response.content.decode([String: String].self)
+                let token = try XCTUnwrap(body["token"])
+                let authorization = try await store.authorize(token, scope: scope, name: name, version: version, now: { now })
+                XCTAssertEqual(authorization.packageID, packageID)
+            })
+            try await app.test(.POST, exchangePath, beforeRequest: { try prepare(&$0) }, afterResponse: { response async in
+                XCTAssertEqual(response.status, .unauthorized)
+                XCTAssertFalse(response.body.string.contains(httpJWT))
+            })
 
             let different = try SemanticVersion("1.2.4")
             do {
@@ -64,7 +98,7 @@ final class TrustedPublishCredentialsDBTests: XCTestCase {
                 XCTFail("Expired trusted credential was accepted")
             } catch TrustedPublishCredentials.Failure.invalidCredential {}
             do {
-                _ = try await store.issue(registration: registrationID, jwt: jwt, keys: [jwk], scope: scope, name: name, version: version, now: { now })
+                _ = try await store.issue(registration: registrationID, jwt: jwt, scope: scope, name: name, version: version, now: { now }) { _ in [jwk] }
                 XCTFail("OIDC identity was used twice")
             } catch TrustedPublishingExchange.Failure.alreadyConsumed {}
 

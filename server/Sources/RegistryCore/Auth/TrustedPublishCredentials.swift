@@ -46,10 +46,12 @@ public struct TrustedPublishCredentials: Sendable {
             policyJSON: row.decode(column: "policy_json", as: String.self), epoch: row.decode(column: "epoch", as: UUID.self))
     }
 
-    public func issue(registration id: UUID, jwt: String, keys: [OIDCJWK], scope: Scope, name: PackageName, version: SemanticVersion,
-                      now: @escaping @Sendable () -> Date = { Date() }) async throws -> Issued {
+    public func issue(registration id: UUID, jwt: String, scope: Scope, name: PackageName, version: SemanticVersion,
+                      now: @escaping @Sendable () -> Date = { Date() },
+                      loadKeys: @Sendable (String) async throws -> [OIDCJWK]) async throws -> Issued {
         let registered = try await registration(id, scope: scope, name: name, on: database)
         let policy = try JSONDecoder().decode(GitHubTrustedPublishing.self, from: Data(registered.policyJSON.utf8))
+        let keys = try await loadKeys(GitHubTrustedPublishing.signingKeyID(jwt))
         let at = now()
         let verified = try policy.verify(jwt, keys: keys, now: at, oldestIssuedAt: at.addingTimeInterval(-300))
         return try await TrustedPublishingExchange.consume(verified, on: database, now: now) { transaction in
