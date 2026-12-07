@@ -1837,6 +1837,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify and record a build attestation for an existing release
+         * @description Requires a current organization owner and a configured trust profile for that package version. The DSSE JSON envelope must be at most 1 MiB and attest to the release source archive digest.
+         */
+        post: operations["attachReleaseProvenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Retrieve the original verified attestation bytes
+         * @description Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+         */
+        get: operations["getReleaseProvenance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/packages/{scope}/{name}/signing-policy": {
         parameters: {
             query?: never;
@@ -3879,6 +3932,24 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        BuildProvenanceEnvelope: {
+            /** @constant */
+            payloadType: "application/vnd.in-toto+json";
+            /** @description Base64 or base64url encoded signed bytes. */
+            payload: string;
+            signatures: {
+                /** @description Unauthenticated DSSE hint. */
+                keyid?: string;
+                sig: string;
+            }[];
+        };
+        ReleaseProvenanceReceipt: {
+            documentSHA256: string;
+            archiveSHA256: string;
+            builderID: string;
+            /** Format: date-time */
+            verifiedAt: string;
+        };
         TrustedPublisherClaims: {
             subject: string;
             repositoryID: string;
@@ -5178,6 +5249,15 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Identical verified bytes were already recorded. */
+        ExistingReleaseProvenance: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ReleaseProvenanceReceipt"];
             };
         };
         /** @description The request body exceeds the endpoint limit. */
@@ -10109,6 +10189,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReleaseSignature"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    attachReleaseProvenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildProvenanceEnvelope"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ExistingReleaseProvenance"];
+            /** @description Verified document was recorded with its audit event. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseProvenanceReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The submitted evidence conflicts with stored evidence. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    getReleaseProvenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact original JSON document as an attachment. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuildProvenanceEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];

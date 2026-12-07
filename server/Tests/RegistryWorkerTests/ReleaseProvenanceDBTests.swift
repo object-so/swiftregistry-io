@@ -1,0 +1,155 @@
+import Crypto
+import Fluent
+import Foundation
+import PostgresNIO
+import RegistryCore
+import SQLKit
+import XCTVapor
+@testable import RegistryAPI
+
+final class ReleaseProvenanceDBTests: XCTestCase {
+    func testVerifiedBytesAreImmutableAndScopedToAuthorizedPackageReaders() async throws {
+        try await ArtifactStorageClaimDBTests.withDB { app, package in
+            let orgID = try await package.$scope.get(on: app.db).$organization.id
+            let packageID = try package.requireID()
+            let owner = User(email: "provenance-owner@example.invalid", name: "Owner")
+            let member = User(email: "provenance-member@example.invalid", name: "Member")
+            try await owner.create(on: app.db)
+            try await member.create(on: app.db)
+            let ownerID = try owner.requireID()
+            try await Membership(userID: ownerID, organizationID: orgID, role: .owner).create(on: app.db)
+            try await Membership(userID: member.requireID(), organizationID: orgID, role: .member).create(on: app.db)
+            let release = try Release(packageID: packageID, version: SemanticVersion("1.0.0"))
+            try await release.create(on: app.db)
+            let releaseID = try release.requireID()
+            let archive = SourceArchiveChecksum.sha256Hex([1, 2, 3])
+            try await Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: archive, byteSize: 3, storageKey: "archive.zip")
+                .create(on: app.db)
+
+            let signer = P256.Signing.PrivateKey()
+            let configuration = try Self.configuration(package: packageID, key: signer)
+            app.releaseProvenance = try ReleaseProvenanceConfiguration(document: configuration)
+            let hasher = try TokenHasher(pepper: "release-provenance-db-fixture")
+            let ownerToken = hasher.generate(), memberToken = hasher.generate()
+            let expires = Date().addingTimeInterval(600)
+            try await Session(userID: ownerID, tokenHash: ownerToken.hash, expiresAt: expires).create(on: app.db)
+            try await Session(userID: member.requireID(), tokenHash: memberToken.hash, expiresAt: expires).create(on: app.db)
+            app.tokenHasher = hasher
+            app.sessionStoreFactory = { req in FluentSessionStore(database: req.db) }
+            configureSigningStore(app)
+            try app.register(collection: SigningController())
+
+            let bytes = try Self.envelope(checksum: archive, signer: signer)
+            let digest = SourceArchiveChecksum.sha256Hex(Array(bytes))
+            let path = "api/orgs/\(orgID)/packages/acme/tool/releases/1.0.0/provenance"
+            let readPath = "\(path)/\(digest)"
+            let add: @Sendable (String, Data?, inout XCTHTTPRequest) -> Void = { token, document, request in
+                let csrf = DashboardCSRF.token(hasher: hasher, session: token)
+                var cookies = HTTPCookies()
+                cookies[SessionCookie.name] = .init(string: token)
+                cookies[DashboardCSRF.cookieName(production: false)] = .init(string: csrf)
+                request.headers.cookie = cookies
+                request.headers.replaceOrAdd(name: DashboardCSRF.header, value: csrf)
+                if let document {
+                    request.headers.contentType = .json
+                    request.body = ByteBuffer(bytes: document)
+                }
+            }
+            try await app.test(.POST, path, beforeRequest: { add(memberToken.plaintext, bytes, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            let foreignArchive = try Self.envelope(checksum: String(repeating: "a", count: 64), signer: signer)
+            try await app.test(.POST, path, beforeRequest: { add(ownerToken.plaintext, foreignArchive, &$0) }) { result async in
+                XCTAssertEqual(result.status, .unprocessableEntity)
+            }
+
+            let sql = try PublishJobs.sql(app.db)
+            try await sql.raw("""
+                CREATE FUNCTION deny_provenance_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.action = 'trusted_publishing.provenance.verified' THEN RAISE EXCEPTION 'fixture failure'; END IF;
+                    RETURN NEW;
+                END;
+                $$
+                """).run()
+            try await sql.raw("""
+                CREATE TRIGGER deny_provenance_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION deny_provenance_audit()
+                """).run()
+            try await app.test(.POST, path, beforeRequest: { add(ownerToken.plaintext, bytes, &$0) }) { result async in
+                XCTAssertEqual(result.status, .internalServerError)
+            }
+            let rolledBack = try await sql.raw("SELECT document_sha256 FROM release_provenance").all()
+            XCTAssertTrue(rolledBack.isEmpty)
+            try await sql.raw("DROP TRIGGER deny_provenance_audit ON audit_events").run()
+            try await sql.raw("DROP FUNCTION deny_provenance_audit()").run()
+
+            for status: HTTPResponseStatus in [.created, .ok] {
+                try await app.test(.POST, path, beforeRequest: { add(ownerToken.plaintext, bytes, &$0) }) { result async throws in
+                    XCTAssertEqual(result.status, status)
+                    let receipt = try result.content.decode(ReleaseProvenanceStore.Receipt.self)
+                    XCTAssertEqual(receipt.documentSHA256, digest)
+                    XCTAssertEqual(receipt.archiveSHA256, archive)
+                }
+            }
+            let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "trusted_publishing.provenance.verified").count()
+            XCTAssertEqual(audits, 1)
+            try await app.test(.GET, readPath, beforeRequest: { add(memberToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            try await app.test(.GET, readPath, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .ok)
+                XCTAssertEqual(result.headers.first(name: .cacheControl), "private, no-store")
+                XCTAssertEqual(Data(result.body.readableBytesView), bytes)
+            }
+            let quarantine = ReleaseQuarantine()
+            quarantine.id = releaseID
+            quarantine.createdAt = Date()
+            try await quarantine.create(on: app.db)
+            try await app.test(.GET, readPath, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            try await app.test(.POST, path, beforeRequest: { add(ownerToken.plaintext, bytes, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            try await quarantine.delete(on: app.db)
+            let mutations: [SQLQueryString] = [
+                "UPDATE release_provenance SET builder_id = 'replace'", "DELETE FROM release_provenance", "TRUNCATE release_provenance",
+            ]
+            for mutation in mutations {
+                do {
+                    try await sql.raw(mutation).run()
+                    XCTFail("Evidence mutation should fail")
+                } catch let error as PSQLError {
+                    XCTAssertEqual(error.serverInfo?[.sqlState], "42501")
+                }
+            }
+        }
+    }
+
+    private static let source = "git+https://github.com/fixture/project@refs/tags/v1.0.0"
+    private static let buildID = "https://builder.example.invalid/swift"
+    private static let commit = String(repeating: "b", count: 40)
+
+    private static func configuration(package: UUID, key: P256.Signing.PrivateKey) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            ["packageID": package.uuidString, "version": "1.0.0", "publicKey": key.publicKey.x963Representation.base64EncodedString(),
+             "builderID": buildID, "buildType": buildID, "sourceURI": source, "sourceCommit": commit, "externalParameters": [:]],
+        ])
+    }
+
+    private static func envelope(checksum: String, signer: P256.Signing.PrivateKey) throws -> Data {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "_type": "https://in-toto.io/Statement/v1", "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [["digest": ["sha256": checksum]]], "predicate": [
+                "runDetails": ["builder": ["id": buildID]],
+                "buildDefinition": ["buildType": buildID, "resolvedDependencies": [["uri": source, "digest": ["gitCommit": commit]]]],
+            ],
+        ])
+        let type = "application/vnd.in-toto+json"
+        let signature = try signer.signature(for: Data("DSSEv1 \(type.utf8.count) \(type) \(payload.count) ".utf8) + payload)
+        return try JSONSerialization.data(withJSONObject: [
+            "payloadType": type, "payload": payload.base64EncodedString(),
+            "signatures": [["sig": signature.rawRepresentation.base64EncodedString()]],
+        ])
+    }
+}

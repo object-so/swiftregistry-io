@@ -106,6 +106,7 @@ public func configure(_ app: Application, servingHTTP: Bool = true) async throws
         let origins = try DashboardOrigins.configured(production: app.environment == .production)
         app.dashboardOrigins = origins
         try configureSocialLogin(app)
+        try configureReleaseProvenance(app, trustFile: Environment.get("RELEASE_PROVENANCE_TRUST_FILE"))
         configureTrustedPublishing(app, enabled: Environment.get("TRUSTED_PUBLISHING_ENABLED") == "true",
                                    noOutbound: OutboundPolicy.noOutbound(Environment.get("REGISTRY_NO_OUTBOUND")))
         let rawDashboardCORS = Environment.get("DASHBOARD_ALLOWED_ORIGINS")

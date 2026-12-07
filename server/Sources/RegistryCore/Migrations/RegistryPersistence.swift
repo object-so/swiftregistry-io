@@ -82,6 +82,7 @@ public enum RegistryPersistence {
             ProtectBillingOrderOrganization(),
             CreateTrustedPublishingTokenUses(),
             CreateTrustedPublishCredentials(),
+            CreateReleaseProvenance(),
         ]
     }
 }

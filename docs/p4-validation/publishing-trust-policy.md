@@ -54,7 +54,7 @@ GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 �
 
 첫 지원은 DSSE로 서명한 in-toto Statement v1과 SLSA Build Provenance v1, 그리고 CycloneDX JSON 1.7로 좁히는 안이다. 이 버전은 제품이 수용할 형식이며 이미지 릴리스에서 쓰는 SPDX SBOM 계약과 별개다. [DSSE](https://github.com/dsse-lf/dsse/blob/master/protocol.md) · [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) · [SLSA Provenance](https://slsa.dev/spec/v1.2/build-provenance) · [CycloneDX 1.7 JSON 스키마](https://cyclonedx.org/schema/bom-1.7.schema.json)
 
-검증기는 등록된 P-256 공개키와 64바이트 서명 형식을 사용한다. DSSE의 key ID는 인가 근거로 사용하지 않는다. 빌더 ID, 빌드 유형, 소스 URI·커밋 및 외부 매개변수를 등록 값과 대조하고, 실제 ZIP의 SHA-256과 일치하는 subject가 있어야 한다. JSON의 중복 키는 거부하며 URL은 식별자로만 비교한다. 이 검증기를 발행·증거 저장 경로에 연결하는 작업은 별도다.
+검증기는 등록된 P-256 공개키와 64바이트 서명 형식을 사용한다. DSSE의 key ID는 인가 근거로 사용하지 않는다. 빌더 ID, 빌드 유형, 소스 URI·커밋 및 외부 매개변수를 등록 값과 대조하고, 실제 ZIP의 SHA-256과 일치하는 subject가 있어야 한다. JSON의 중복 키는 거부하며 URL은 식별자로만 비교한다. 발행된 릴리스의 증명 등록·조회는 아래 관리 API에서 제공한다. 발행 전에 적용하는 정책 판정은 별도로 연결한다.
 
 | 확인 단계 | 제안한 판정 |
 | --- | --- |
@@ -64,6 +64,12 @@ GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 �
 | 저장과 조회 | 릴리스·증거 종류·증거 원문의 SHA-256을 불변 키로 쓴다. 동일 바이트의 재요청은 기존 증거를 가리킨다. 패키지 인가를 먼저 적용하고 검색에는 판정 상태·시각만 표시한다. |
 
 `TRUST-DOC-01`에 내용은 같고 원문 바이트가 바뀐 증명, ZIP 이름만 일치하는 증명, 승인되지 않은 빌더, 무관한 릴리스의 SBOM, 크기 초과, 외부 참조를 추가한다. 구현과 런타임 검증은 남아 있다.
+
+### 저장·조회 구성
+
+API 프로세스에 `RELEASE_PROVENANCE_TRUST_FILE`로 읽기 전용 신뢰 설정 파일의 절대 경로를 지정한다. JSON 배열에 `packageID`, 정규 `version`, Base64로 인코딩한 X9.63 공개키 `publicKey`, `builderID`, `buildType`, `sourceURI`, `sourceCommit`, JSON 객체 `externalParameters`를 기록한다. 패키지와 버전 조합은 중복될 수 없다. 설정 파일을 갱신한 뒤 API를 다시 시작한다. 빈 배열을 사용하면 기존 증명 조회를 유지하면서 새 등록을 중단한다.
+
+조직 소유자는 관리 API의 `POST /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance`로 DSSE 원문을 제출한다. 검증 결과와 감사 기록은 같은 트랜잭션에 저장된다. 이미 저장된 바이트는 기존 영수증을 반환한다. 릴리스당 문서 상한은 16개다. 조직 멤버에게 패키지 읽기 권한이 있을 때 반환된 `documentSHA256`을 경로에 붙여 원문을 내려받을 수 있다.
 
 ## 검증과 운영 연결
 

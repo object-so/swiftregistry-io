@@ -3412,6 +3412,72 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/UnprocessableEntity" }
 
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [organizations]
+      operationId: attachReleaseProvenance
+      summary: Verify and record a build attestation for an existing release
+      description: Requires a current organization owner and a configured trust profile for that package version. The DSSE JSON envelope must be at most 1 MiB and attest to the release source archive digest.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BuildProvenanceEnvelope" }
+      responses:
+        "200": { $ref: "#/components/responses/ExistingReleaseProvenance" }
+        "201":
+          description: Verified document was recorded with its audit event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseProvenanceReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The submitted evidence conflicts with stored evidence.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+      - name: digest
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+    get:
+      tags: [organizations]
+      operationId: getReleaseProvenance
+      summary: Retrieve the original verified attestation bytes
+      description: Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Exact original JSON document as an attachment. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BuildProvenanceEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
   /api/orgs/{id}/packages/{scope}/{name}/signing-policy:
     parameters:
       - $ref: "#/components/parameters/OrgID"
@@ -5837,6 +5903,11 @@ components:
       description: 대상 없음. 비-owner/비-멤버/cross-tenant도 동일 404(존재·역할 oracle 방지).
       content:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+    ExistingReleaseProvenance:
+      description: Identical verified bytes were already recorded.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ReleaseProvenanceReceipt" }
     PayloadTooLarge:
       description: The request body exceeds the endpoint limit.
       content:
@@ -5990,6 +6061,30 @@ components:
         action: { type: string }
         outcome: { type: string }
         createdAt: { type: string, format: date-time }
+    BuildProvenanceEnvelope:
+      type: object
+      required: [payloadType, payload, signatures]
+      properties:
+        payloadType: { type: string, const: application/vnd.in-toto+json }
+        payload: { type: string, minLength: 1, description: Base64 or base64url encoded signed bytes. }
+        signatures:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: object
+            required: [sig]
+            properties:
+              keyid: { type: string, description: Unauthenticated DSSE hint. }
+              sig: { type: string, minLength: 1, maxLength: 100 }
+    ReleaseProvenanceReceipt:
+      type: object
+      required: [documentSHA256, archiveSHA256, builderID, verifiedAt]
+      properties:
+        documentSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        builderID: { type: string }
+        verifiedAt: { type: string, format: date-time }
     TrustedPublisherClaims:
       type: object
       required: [subject, repositoryID, repositoryOwnerID, workflowRef, ref, refType, event, runnerEnvironment]

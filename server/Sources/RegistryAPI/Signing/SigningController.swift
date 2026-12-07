@@ -1,3 +1,4 @@
+import Foundation
 import RegistryCore
 import Vapor
 
@@ -24,6 +25,9 @@ struct SigningController: RouteCollection {
         policy.on(.PUT, body: .stream, use: updateSigningPolicy)
         policy.delete(use: deleteSigningPolicy)
         org.get("packages", ":scope", ":name", "releases", ":version", "signature", use: releaseSignature)
+        let provenance = org.grouped("packages", ":scope", ":name", "releases", ":version", "provenance")
+        provenance.on(.POST, body: .stream, use: attachProvenance)
+        provenance.get(":digest", use: releaseProvenance)
     }
 
     func createCertificate(_ req: Request) async throws -> Response {
@@ -142,6 +146,41 @@ struct SigningController: RouteCollection {
                                                           scope: req.parameters.require("scope"), name: req.parameters.require("name"),
                                                           version: req.parameters.require("version")))
         }
+    }
+
+    private func attachProvenance(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            guard let configuration = req.application.releaseProvenance else { throw SigningStoreError.notFound }
+            try AuthController.requireJSON(req)
+            let limit = BuildProvenance.maximumEnvelopeBytes
+            let body = try await req.body.collect(max: limit).get()
+            guard let body, body.readableBytes <= limit else { throw Abort(.payloadTooLarge) }
+            let coordinates = try provenanceCoordinates(req)
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let result = try await store.submit(org: org, caller: caller, release: coordinates, document: Data(body.readableBytesView),
+                configuration: configuration)
+            return try Self.response(result.receipt, status: result.created ? .created : .ok)
+        }
+    }
+
+    private func releaseProvenance(_ req: Request) async throws -> Response {
+        try await perform(req) { _, org, caller in
+            guard req.application.releaseProvenance != nil else { throw SigningStoreError.notFound }
+            let digest = try req.parameters.require("digest")
+            guard digest.utf8.count == 64,
+                  digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw SigningStoreError.notFound
+            }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: nil)
+            let document = try await store.document(org: org, caller: caller, release: provenanceCoordinates(req), digest: digest)
+            return Response(status: .ok, headers: ["Cache-Control": "private, no-store", "Content-Type": "application/json",
+                "Content-Disposition": "attachment"], body: .init(data: document))
+        }
+    }
+
+    private func provenanceCoordinates(_ req: Request) throws -> ReleaseProvenanceStore.Coordinates {
+        try .init(scope: req.parameters.require("scope"), name: req.parameters.require("name"),
+                  version: req.parameters.require("version"))
     }
 
     /// - Parameter write: owner 전용 작업이면 true. `operation` 은 본문·하위 경로 값을 해석하므로, 그 전에 권한을 확인한다 —
