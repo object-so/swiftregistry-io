@@ -188,6 +188,25 @@ paths:
                   version: { type: string }
                   quarantined: { type: boolean }
         default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/trusted-publishers/{registrationID}:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    get:
+      tags: [operator-auth]
+      operationId: lookupTrustedPublisher
+      summary: Review the exact pending trusted-publisher registration as a superadmin
+      description: Requires trusted publishing to be enabled. Use the returned registration ID and epoch for the passkey challenge and completion.
+      security: [{ operatorCookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TrustedPublisherRegistrationID"
+        - $ref: "#/components/parameters/OptionalOperatorSubject"
+      responses:
+        "200":
+          description: Pending registration and immutable review snapshot. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrustedPublisherReview" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/operator/auth/payment:
     servers: [{ url: https://admin.swiftregistry.io }]
     post:
@@ -317,7 +336,7 @@ paths:
     post:
       tags: [operator-auth]
       operationId: operatorActionOptions
-      summary: Bind a fresh passkey challenge to the displayed superadmin and exact action
+      summary: Bind a fresh passkey challenge to the displayed operator and exact action
       security: [{ operatorCookieAuth: [], operatorCSRF: [] }]
       parameters:
         - { $ref: "#/components/parameters/OperatorOrigin" }
@@ -340,7 +359,7 @@ paths:
       tags: [operator-auth]
       operationId: completeOperatorAction
       summary: Verify fresh passkey proof and apply the operator action
-      description: Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
+      description: Requires a current operator role authorized for the selected action. Trusted-publisher activation requires superadmin, an enabled feature and the exact pending epoch. Invitations become usable after delivery acknowledgement and audit commit.
       security: [{ operatorCookieAuth: [], operatorCSRF: [], operatorBrowserBinding: [] }]
       parameters:
         - { $ref: "#/components/parameters/OperatorOrigin" }
@@ -371,6 +390,10 @@ paths:
                     required: [operatorID]
                     properties:
                       operatorID: { type: string, format: uuid }
+                  - type: object
+                    required: [registrationID]
+                    properties:
+                      registrationID: { type: string, format: uuid }
                   - $ref: "#/components/schemas/OperatorPaymentCancellationReceipt"
                   - type: object
                     required: [releaseID, quarantined]
@@ -1355,6 +1378,118 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/trusted-publishers:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+    get:
+      tags: [organizations]
+      operationId: listTrustedPublishers
+      summary: List the latest trusted-publisher registrations as a current organization owner
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Registrations for this organization. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 100
+                items: { $ref: "#/components/schemas/TrustedPublisherRegistration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [organizations]
+      operationId: requestTrustedPublisher
+      summary: Request trusted publishing for a package owned by the organization
+      description: A current organization owner can create a pending registration. Its audience is derived by the server. A platform superadmin approves it separately.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        description: JSON body at most 8192 bytes.
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrustedPublisherRequest" }
+      responses:
+        "201":
+          description: Pending registration. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrustedPublisherRegistration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+  /api/orgs/{id}/trusted-publishers/{registrationID}:
+    delete:
+      tags: [organizations]
+      operationId: revokeTrustedPublisher
+      summary: Revoke a trusted publisher and its issued publishing credentials
+      description: Only a current organization owner can revoke a registration. Repeated revocation succeeds.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+        - $ref: "#/components/parameters/TrustedPublisherRegistrationID"
+      responses:
+        "204": { description: Revoked. Cache-Control is private, no-store. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/publish/trusted/{registrationID}/exchange:
+    servers:
+      - { url: https://registry.swiftregistry.io }
+      - { url: "http://127.0.0.1:8080" }
+    post:
+      tags: [organizations]
+      operationId: exchangeTrustedPublisherToken
+      summary: Exchange one GitHub Actions OIDC proof for a version-scoped SwiftPM publishing credential
+      description: Available when trusted publishing is enabled. The GitHub token must bind the exact approved registration audience and policy. Each token is consumed at most once. Use the returned credential as the native SwiftPM registry login token for this package version.
+      security: [{ githubActionsOIDC: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TrustedPublisherRegistrationID"
+      requestBody:
+        required: true
+        description: JSON body at most 2048 bytes.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, name, version]
+              properties:
+                scope: { type: string }
+                name: { type: string }
+                version: { type: string }
+      responses:
+        "200":
+          description: Scoped publishing credential. Cache-Control is no-store. The token is returned once and expires within five minutes or at the GitHub proof expiry, whichever comes first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt]
+                properties:
+                  token: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "503":
+          description: The exchange cannot reach its configured key source or storage.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   /api/orgs/{id}/service-accounts:
     parameters:
@@ -5533,6 +5668,11 @@ components:
       schema: { type: string, enum: ["1"] }
 
   securitySchemes:
+    githubActionsOIDC:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: GitHub Actions OIDC token for the server-generated registration audience.
     operatorCookieAuth:
       type: apiKey
       in: cookie
@@ -5614,6 +5754,11 @@ components:
         type: string
         format: uuid
         pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    TrustedPublisherRegistrationID:
+      name: registrationID
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     TeamID:
       name: teamId
       in: path
@@ -5692,6 +5837,10 @@ components:
       description: 대상 없음. 비-owner/비-멤버/cross-tenant도 동일 404(존재·역할 oracle 방지).
       content:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+    PayloadTooLarge:
+      description: The request body exceeds the endpoint limit.
+      content:
+        application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
     UnsupportedMediaType:
       description: 상태변경 요청의 `Content-Type`이 `application/json`이 아님(CSRF 완화).
       content:
@@ -5751,7 +5900,7 @@ components:
         paymentCancellationStatus: { type: string, enum: [pending, rejected, provider_confirmed] }
     OperatorActionKey:
       type: string
-      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit, quarantineRelease, restoreRelease, cancelPayment]
+      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit, quarantineRelease, restoreRelease, cancelPayment, activateTrustedPublisher]
     OperatorRoleTarget:
       type: object
       required: [id, email]
@@ -5841,6 +5990,60 @@ components:
         action: { type: string }
         outcome: { type: string }
         createdAt: { type: string, format: date-time }
+    TrustedPublisherClaims:
+      type: object
+      required: [subject, repositoryID, repositoryOwnerID, workflowRef, ref, refType, event, runnerEnvironment]
+      properties:
+        subject: { type: string, minLength: 1, maxLength: 512 }
+        repositoryID: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+        repositoryOwnerID: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+        workflowRef: { type: string, minLength: 1, maxLength: 1024 }
+        ref: { type: string, pattern: '^refs/(heads|tags)/.+' }
+        refType: { type: string, enum: [branch, tag] }
+        event: { type: string, enum: [push, workflow_dispatch] }
+        environment:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 256
+        runnerEnvironment: { type: string, enum: [github-hosted, self-hosted] }
+        reusableWorkflow:
+          type: [object, "null"]
+          required: [reference, revision]
+          properties:
+            reference: { type: string, minLength: 1, maxLength: 1024 }
+            revision: { type: string, pattern: '^[0-9a-f]{40}$' }
+    TrustedPublisherRequest:
+      allOf:
+        - $ref: "#/components/schemas/TrustedPublisherClaims"
+        - type: object
+          required: [packageID]
+          properties:
+            packageID: { type: string, format: uuid }
+    TrustedPublisherRegistration:
+      type: object
+      required: [id, packageID, audience, status]
+      properties:
+        id: { type: string, format: uuid }
+        packageID: { type: string, format: uuid }
+        audience: { type: string, format: uri }
+        status: { type: string, enum: [pending, active, revoked] }
+    TrustedPublisherReview:
+      type: object
+      required: [id, organizationID, packageID, scope, packageName, epoch, policy]
+      properties:
+        id: { type: string, format: uuid }
+        organizationID: { type: string, format: uuid }
+        packageID: { type: string, format: uuid }
+        scope: { type: string }
+        packageName: { type: string }
+        epoch: { type: string, format: uuid }
+        policy:
+          allOf:
+            - $ref: "#/components/schemas/TrustedPublisherClaims"
+            - type: object
+              required: [audience]
+              properties:
+                audience: { type: string, format: uri }
     OperatorAction:
       oneOf:
         - type: object
@@ -5900,6 +6103,14 @@ components:
             attemptID: { type: string, format: uuid }
             amount: { type: string, pattern: '^[1-9][0-9]*$' }
             expectedBalance: { type: string, pattern: '^[1-9][0-9]*$' }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+        - type: object
+          additionalProperties: false
+          required: [kind, registrationID, epoch, reason]
+          properties:
+            kind: { type: string, const: activateTrustedPublisher }
+            registrationID: { type: string, format: uuid }
+            epoch: { type: string, format: uuid, description: Exact pending version returned by lookupTrustedPublisher. }
             reason: { type: string, minLength: 1, maxLength: 500 }
       discriminator:
         propertyName: kind

@@ -109,6 +109,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operator/auth/trusted-publishers/{registrationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review the exact pending trusted-publisher registration as a superadmin
+         * @description Requires trusted publishing to be enabled. Use the returned registration ID and epoch for the passkey challenge and completion.
+         */
+        get: operations["lookupTrustedPublisher"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operator/auth/payment": {
         parameters: {
             query?: never;
@@ -209,7 +229,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bind a fresh passkey challenge to the displayed superadmin and exact action */
+        /** Bind a fresh passkey challenge to the displayed operator and exact action */
         post: operations["operatorActionOptions"];
         delete?: never;
         options?: never;
@@ -228,7 +248,7 @@ export interface paths {
         put?: never;
         /**
          * Verify fresh passkey proof and apply the operator action
-         * @description Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
+         * @description Requires a current operator role authorized for the selected action. Trusted-publisher activation requires superadmin, an enabled feature and the exact pending epoch. Invitations become usable after delivery acknowledgement and audit commit.
          */
         post: operations["completeOperatorAction"];
         delete?: never;
@@ -785,6 +805,70 @@ export interface paths {
         get: operations["listOrgScopes"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/trusted-publishers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** List the latest trusted-publisher registrations as a current organization owner */
+        get: operations["listTrustedPublishers"];
+        put?: never;
+        /**
+         * Request trusted publishing for a package owned by the organization
+         * @description A current organization owner can create a pending registration. Its audience is derived by the server. A platform superadmin approves it separately.
+         */
+        post: operations["requestTrustedPublisher"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/trusted-publishers/{registrationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a trusted publisher and its issued publishing credentials
+         * @description Only a current organization owner can revoke a registration. Repeated revocation succeeds.
+         */
+        delete: operations["revokeTrustedPublisher"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/publish/trusted/{registrationID}/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange one GitHub Actions OIDC proof for a version-scoped SwiftPM publishing credential
+         * @description Available when trusted publishing is enabled. The GitHub token must bind the exact approved registration audience and policy. Each token is consumed at most once. Use the returned credential as the native SwiftPM registry login token for this package version.
+         */
+        post: operations["exchangeTrustedPublisherToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3722,7 +3806,7 @@ export interface components {
             paymentCancellationStatus: "pending" | "rejected" | "provider_confirmed";
         };
         /** @enum {string} */
-        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment";
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment" | "activateTrustedPublisher";
         OperatorRoleTarget: {
             /** Format: uuid */
             id: string;
@@ -3795,6 +3879,54 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        TrustedPublisherClaims: {
+            subject: string;
+            repositoryID: string;
+            repositoryOwnerID: string;
+            workflowRef: string;
+            ref: string;
+            /** @enum {string} */
+            refType: "branch" | "tag";
+            /** @enum {string} */
+            event: "push" | "workflow_dispatch";
+            environment?: string | null;
+            /** @enum {string} */
+            runnerEnvironment: "github-hosted" | "self-hosted";
+            reusableWorkflow?: {
+                reference: string;
+                revision: string;
+            } | null;
+        };
+        TrustedPublisherRequest: components["schemas"]["TrustedPublisherClaims"] & {
+            /** Format: uuid */
+            packageID: string;
+        };
+        TrustedPublisherRegistration: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            packageID: string;
+            /** Format: uri */
+            audience: string;
+            /** @enum {string} */
+            status: "pending" | "active" | "revoked";
+        };
+        TrustedPublisherReview: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            /** Format: uuid */
+            packageID: string;
+            scope: string;
+            packageName: string;
+            /** Format: uuid */
+            epoch: string;
+            policy: components["schemas"]["TrustedPublisherClaims"] & {
+                /** Format: uri */
+                audience: string;
+            };
+        };
         OperatorAction: {
             /** @constant */
             kind: "invite";
@@ -3846,6 +3978,17 @@ export interface components {
             attemptID: string;
             amount: string;
             expectedBalance: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "activateTrustedPublisher";
+            /** Format: uuid */
+            registrationID: string;
+            /**
+             * Format: uuid
+             * @description Exact pending version returned by lookupTrustedPublisher.
+             */
+            epoch: string;
             reason: string;
         };
         AccountActionIntent: {
@@ -5037,6 +5180,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The request body exceeds the endpoint limit. */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 상태변경 요청의 `Content-Type`이 `application/json`이 아님(CSRF 완화). */
         UnsupportedMediaType: {
             headers: {
@@ -5112,6 +5264,7 @@ export interface components {
         AccountSubject: string;
         /** @description Optional displayed-account precondition for reads and browser SSO completion. When supplied, exactly one canonical UUID matching the authenticated session is required. */
         OptionalAccountSubject: string;
+        TrustedPublisherRegistrationID: string;
         /** @description 해당 조직에 속한 Team UUID. */
         TeamID: string;
         /** @description 조직 UUID. */
@@ -5299,6 +5452,33 @@ export interface operations {
                     };
                 };
             };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    lookupTrustedPublisher: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description When supplied, exactly one UUID matching the authenticated operator is required. */
+                "X-Operator-Account-ID"?: components["parameters"]["OptionalOperatorSubject"];
+            };
+            path: {
+                registrationID: components["parameters"]["TrustedPublisherRegistrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending registration and immutable review snapshot. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedPublisherReview"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             default: components["responses"]["OperatorAuthProblem"];
         };
     };
@@ -5530,6 +5710,9 @@ export interface operations {
                     } | {
                         /** Format: uuid */
                         operatorID: string;
+                    } | {
+                        /** Format: uuid */
+                        registrationID: string;
                     } | components["schemas"]["OperatorPaymentCancellationReceipt"] | {
                         /** Format: uuid */
                         releaseID: string;
@@ -7131,6 +7314,157 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listTrustedPublishers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registrations for this organization. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedPublisherRegistration"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    requestTrustedPublisher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** @description JSON body at most 8192 bytes. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustedPublisherRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending registration. Cache-Control is private, no-store. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedPublisherRegistration"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    revokeTrustedPublisher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                registrationID: components["parameters"]["TrustedPublisherRegistrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. Cache-Control is private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    exchangeTrustedPublisherToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                registrationID: components["parameters"]["TrustedPublisherRegistrationID"];
+            };
+            cookie?: never;
+        };
+        /** @description JSON body at most 2048 bytes. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    scope: string;
+                    name: string;
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Scoped publishing credential. Cache-Control is no-store. The token is returned once and expires within five minutes or at the GitHub proof expiry, whichever comes first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        token: string;
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The exchange cannot reach its configured key source or storage. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listServiceAccounts: {

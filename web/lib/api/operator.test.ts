@@ -29,6 +29,23 @@ describe("operator request boundary", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("reads a trusted publisher by exact UUID on the operator origin", async () => {
+    const path = "/api/operator/auth/trusted-publishers/{registrationID}";
+    const registrationID = "00000000-0000-4000-8000-000000000001";
+    const fetch = vi.fn().mockResolvedValue(json({ id: registrationID }));
+    vi.stubGlobal("fetch", fetch);
+    for (const invalid of [undefined, registrationID + "\n", "../me", registrationID + "?id=other"]) {
+      await expect(operatorRequest("ko", path, "GET", undefined, { registrationID: invalid })).rejects.toThrow("Invalid trusted publisher registration");
+    }
+    await expect(operatorRequest("ko", "/api/operator/auth/me", "GET", undefined, { registrationID })).rejects.toThrow("Invalid trusted publisher request");
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(operatorRequest("ko", path, "GET", undefined, { registrationID, expectedOperatorID: actor })).resolves.toEqual({ id: registrationID });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/operator/auth/trusted-publishers/" + registrationID, {
+      method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+      headers: { "Accept-Language": "ko", "X-Operator-Account-ID": actor },
+    });
+  });
+
   it("requires the displayed operator for protected writes and rejects misplaced or malformed IDs", async () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     for (const path of ["/api/operator/auth/logout", "/api/operator/auth/action/options", "/api/operator/auth/action"] as const) {

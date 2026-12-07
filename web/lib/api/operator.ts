@@ -6,11 +6,15 @@ export type OperatorAction = components["schemas"]["OperatorAction"];
 export type OperatorAuditSearch = Pick<NonNullable<operations["listOperatorAudit"]["parameters"]["query"]>, "action" | "subjectID">;
 export type OperatorPath = Extract<keyof paths, `/api/operator/auth/${string}`>;
 
+const trustedPublisherPath = "/api/operator/auth/trusted-publishers/{registrationID}";
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const methods: Record<OperatorPath, "GET" | "POST"> = {
   "/api/operator/auth/csrf": "GET",
   "/api/operator/auth/me": "GET",
   "/api/operator/auth/audit": "GET",
   "/api/operator/auth/release": "POST",
+  [trustedPublisherPath]: "GET",
   "/api/operator/auth/payment": "POST",
   "/api/operator/auth/payment/reconcile": "POST",
   "/api/operator/auth/passkey/options": "POST",
@@ -24,18 +28,25 @@ const methods: Record<OperatorPath, "GET" | "POST"> = {
 
 /** Browser-only: never borrow the customer API base, CSRF audience or displayed identity. */
 export async function operatorRequest<T = void>(locale: string, path: OperatorPath, method: "GET" | "POST" = "GET", body?: unknown,
-  options?: { signal?: AbortSignal; expectedOperatorID?: string; auditSearch?: OperatorAuditSearch }): Promise<T> {
-  const { signal, expectedOperatorID, auditSearch } = options ?? {};
+  options?: { signal?: AbortSignal; expectedOperatorID?: string; registrationID?: string; auditSearch?: OperatorAuditSearch }): Promise<T> {
+  const { signal, expectedOperatorID, registrationID, auditSearch } = options ?? {};
   signal?.throwIfAborted();
   if (!Object.hasOwn(methods, path) || methods[path] !== method || (method === "GET" && body !== undefined)) {
     throw new Error("Invalid operator request");
   }
   if (auditSearch && path !== "/api/operator/auth/audit") throw new Error("Invalid operator audit search");
-  const authenticated = path === "/api/operator/auth/audit" || path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
+  let requestPath: string = path;
+  if (path === trustedPublisherPath) {
+    if (registrationID?.length !== 36 || !uuidPattern.test(registrationID)) throw new Error("Invalid trusted publisher registration");
+    requestPath = path.replace("{registrationID}", registrationID);
+  } else if (registrationID !== undefined) {
+    throw new Error("Invalid trusted publisher request");
+  }
+  const authenticated = path === trustedPublisherPath || path === "/api/operator/auth/audit" || path === "/api/operator/auth/me" || path === "/api/operator/auth/logout"
     || path === "/api/operator/auth/action" || path === "/api/operator/auth/action/options" || path === "/api/operator/auth/release" || path === "/api/operator/auth/payment" || path === "/api/operator/auth/payment/reconcile";
   const headers: Record<string, string> = { "Accept-Language": locale };
   if (expectedOperatorID !== undefined) {
-    if (!authenticated || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(expectedOperatorID)) {
+    if (!authenticated || !uuidPattern.test(expectedOperatorID)) {
       throw new Error("Invalid operator context");
     }
     headers["X-Operator-Account-ID"] = expectedOperatorID;
@@ -55,7 +66,7 @@ export async function operatorRequest<T = void>(locale: string, path: OperatorPa
   const query = new URLSearchParams();
   if (auditSearch?.action) query.set("action", auditSearch.action);
   if (auditSearch?.subjectID) query.set("subjectID", auditSearch.subjectID);
-  const response = await fetch(query.size ? `${path}?${query}` : path, { ...transport, method, headers, ...(payload === undefined ? {} : { body: payload }) });
+  const response = await fetch(query.size ? `${requestPath}?${query}` : requestPath, { ...transport, method, headers, ...(payload === undefined ? {} : { body: payload }) });
   if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => undefined));
   if (response.status === 204) return undefined as T;
   const text = await response.text();
