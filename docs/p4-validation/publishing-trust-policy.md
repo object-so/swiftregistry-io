@@ -87,6 +87,10 @@ OSV 응답에서 확인한 취약점 ID와 조회 시각을 기록한다. 응답
 
 `python3 scripts/seal-osv-candidate-snapshot.py --results <results.json> --database <exact-export> --data-updated-at <UTC-generation> --expires-at <UTC-expiry> --key <P256-PEM> --output <snapshot.json>`으로 데이터베이스 해시, 데이터 갱신·만료 시각과 결과를 서명한다. 내보내기의 신뢰할 수 있는 생성 시각을 사용한다. 현재 조회 시각을 생성 시각으로 쓰지 않는다. PEM 개인키는 워커에 전달하지 않는다. 승인된 키의 X9.63 비압축 공개키를 Base64로 저장한 파일만 전달한다.
 
+동일 생태계의 내보내기 한 건으로 실행한 `osv-scanner scan --offline --all-packages --format json`의 JSON은 서명 도구의 `--osv-json <scan.json> --ecosystem <name>`으로 바로 읽을 수 있다. 예를 들어 PyPI는 `--ecosystem PyPI`를 지정한다. 다른 생태계나 PURL이 없는 행은 거부된다. 같은 PURL의 결과가 여러 소스에 있으면 취약점 ID를 합친다. 스캔에 없던 PURL을 빈 결과로 채우지 않는다.
+
+공식 데이터로 검증할 때는 공개 픽스처 `Jinja2==2.11.2`와 `itsdangerous==2.2.0`을 네트워크 없이 검사한다. 내보내기 세대의 갱신 시각과 정확한 데이터 파일 해시를 사용해 결과를 봉인한다. 전용 loopback PostgreSQL 데이터베이스 이름은 `swiftregistry_test_offline_live_`로 시작해야 한다. `RUN_DB_INTEGRATION_TESTS=1`, `RUN_CANDIDATE_OSV_OFFLINE_LIVE_TESTS=1`, `CANDIDATE_OSV_LIVE_SNAPSHOT`, `CANDIDATE_OSV_LIVE_PUBLIC_KEY` 및 `CANDIDATE_OSV_LIVE_DATABASE_SHA256`을 지정하고 `CandidateSupplyChainOfflineLiveTests`를 실행한다.
+
 `SUPPLY_CHAIN_SNAPSHOT_DIR`에 서명 봉투와 공개키를 두고 워커 계정이 읽을 수 있게 설정한다. Compose는 이 디렉터리를 `/run/supply-chain`에 읽기 전용으로 마운트한다. `SUPPLY_CHAIN_OSV_SNAPSHOT_FILE` 및 `SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE`에는 컨테이너 안의 두 경로를 지정한다. 워커는 한 봉투를 원자적으로 읽고, 검증에 실패하면 해당 후보를 외부 OSV로 전송하지 않는다. 발행 커밋에서 공유한 데이터베이스 해시를 감사 기록에 남기며, 만료된 자료나 누락 버전은 강제 모드를 통과하지 않는다.
 
 ## 검증과 운영 연결
