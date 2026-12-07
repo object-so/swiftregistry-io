@@ -360,7 +360,7 @@ jobs:
             # 타임아웃 서명 여부를 먼저 확정한다. exit 70은 타임아웃 말고 다른 원인으로도
             # 날 수 있으므로, 서명 없이 70만 보고 "타임아웃"이라 단정하면 안 된다.
             timed_out=0
-            if [ "$rc" -eq 70 ] && printf '%s' "$out" | grep -q 'rule timed out'; then
+            if [ "$rc" -eq 70 ] && grep -q 'rule timed out' <<<"$out"; then
               timed_out=1
             fi
 

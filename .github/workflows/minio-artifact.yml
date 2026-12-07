@@ -308,7 +308,7 @@ jobs:
             if "$made_certs"; then docker volume rm "$prefix-certs" >/dev/null 2>&1 || failed=1; fi
             if "$made_scan"; then docker volume rm "$prefix-scan" >/dev/null 2>&1 || failed=1; fi
             if "$made_image"; then docker image rm "$prefix:candidate" >/dev/null 2>&1 || failed=1; fi
-            rm -f "$context"/* || failed=1
+            rm -f "${context:?}"/* || failed=1
             rmdir "$context" || failed=1
             if [ "$failed" -ne 0 ]; then echo "Owned MinIO cleanup failed" >&2; return 1; fi
           }
@@ -526,6 +526,13 @@ jobs:
             sleep 1
           done
           docker exec "$prefix-scanner" cat /tmp/scan.log
+          echo "MinIO Trivy scanner and database evidence"
+          if ! docker exec "$prefix-scanner" /bin/sh -c '
+            test -f /tmp/cache/db/metadata.json &&
+            exec trivy --cache-dir /tmp/cache version --format json
+          '; then
+            echo "MinIO Trivy database evidence unavailable"
+          fi
           scan_status="$(docker exec "$prefix-scanner" cat /tmp/scan.exit)"
           case "$scan_status" in 0) ;; *) echo "Image scan process failed" >&2; exit 1 ;; esac
           docker cp "$prefix-scanner:/tmp/report.json" "$context/report.json"
