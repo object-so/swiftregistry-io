@@ -62,6 +62,33 @@ test("package-info 는 버전 목록과 릴리스 하나를 조회하고 토큰�
   assert.equal((await call({ "package-info": packageInfo(respond(200, { ...metadata, version: long }), environment) }, "package-info", { scope: "mona", name: "LinkedList", version: long })).failed, false);
 });
 
+test("package-info requests the supply-chain summary only for an exact release", async () => {
+  const seen: { url?: string; headers?: Record<string, string>; redirect?: string } = {};
+  const input = { scope: "mona", name: "LinkedList", version: "1.1.0", includeSupplyChain: true };
+  const metadata = { id: "mona.linkedlist", version: "1.1.0", metadata: {}, resources: [] };
+  const policy = { decision: "warn", evaluatedAt: "2026-12-07T00:00:00Z" };
+  const evidence = { publishAuthorization: "trustedPublisher", provenanceVerified: true, sbomLinked: false, policyEvaluation: policy };
+  const actual = await call({ "package-info": packageInfo(respond(200, {
+    ...metadata, supplyChain: { ...evidence, rawDocument: "private", policyEvaluation: { ...policy, findings: ["private"] } },
+  }, seen), environment) }, "package-info", input);
+  assert.equal(seen.url, "https://registry.example.com/mona/LinkedList/1.1.0?include=supply-chain");
+  assert.equal(seen.redirect, "error");
+  assert.deepEqual((actual.output as {release: {supplyChain: unknown}}).release.supplyChain, evidence);
+  const notice = (actual.output as {release: {supplyChainNotice: string}}).release.supplyChainNotice;
+  assert.match(notice, /outdated data/);
+  assert.match(notice, /at publication/);
+
+  const older = await call({ "package-info": packageInfo(respond(200, metadata), environment) }, "package-info", input);
+  assert.equal((older.output as {release: {supplyChain: unknown}}).release.supplyChain, null);
+  const malformed = await call({ "package-info": packageInfo(respond(200, {
+    ...metadata, supplyChain: { ...evidence, sbomLinked: "true" },
+  }), environment) }, "package-info", input);
+  assert.equal(malformed.failed, true);
+  const noVersion = await call({ "package-info": packageInfo(respond(200, metadata), environment) },
+    "package-info", { scope: input.scope, name: input.name, includeSupplyChain: true });
+  assert.equal(noVersion.failed, true);
+});
+
 test("package-info 는 모양이 다른 릴리스 목록에서 버전을 지어내지 않는다", async () => {
   for (const releases of [[{ url: "x" }], "1.0.0", null, { latest: { url: "x" } }, { "1.0.0": null }, { "1.0.0": "x" }, { "1.0.0": { url: 1 } },
     // problem 은 status 와 title 이 있어야 한다 — 빈 표시만으로 릴리스를 목록에서 빼지 않는다.

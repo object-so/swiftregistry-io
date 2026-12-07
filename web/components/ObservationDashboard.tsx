@@ -74,13 +74,14 @@ function Security({ data, t, locale, orgID }: { data: SecurityData; t: Labels; l
 function Notifications({ initial, path, locale, t }: { initial: NotificationSetting[]; path: string; locale: string; t: Labels }) {
   const [settings, setSettings] = useState(initial), [pending, setPending] = useState(false), [status, setStatus] = useState(""), [error, setError] = useState("");
   const [savedSettings, setSavedSettings] = useState(initial);
-  useOrganizationDraft(pending || observationEvents.some(event => (settings.find(row => row.event === event)?.email ?? false) !== (savedSettings.find(row => row.event === event)?.email ?? false)));
+  const availableEvents = initial.map(row => row.event);
+  useOrganizationDraft(pending || availableEvents.some(event => (settings.find(row => row.event === event)?.email ?? false) !== (savedSettings.find(row => row.event === event)?.email ?? false)));
   async function save() {
     setPending(true); setStatus(""); setError("");
     try { const saved = await observationRequest<NotificationSetting[]>(locale, path, "PUT", { preferences: settings }); setSettings(saved); setSavedSettings(saved); setStatus(t.saved); }
     catch { setError(t.error); } finally { setPending(false); }
   }
-  return <Card><h2 className="font-bold">{t.email}</h2><p className="mt-2 text-sm text-ink-3">{t.emailHelp}</p><div className="my-5 divide-y divide-line">{observationEvents.map(event => <label key={event} className="flex items-center justify-between gap-4 py-4 text-sm"><span>{t.events[event]}</span><input type="checkbox" className="size-5 shrink-0 accent-accent" disabled={pending} checked={settings.find(row => row.event === event)?.email ?? false} onChange={e => { setStatus(""); setSettings(rows => [...rows.filter(row => row.event !== event), { event, email: e.target.checked }]); }} /></label>)}</div>
+  return <Card><h2 className="font-bold">{t.email}</h2><p className="mt-2 text-sm text-ink-3">{t.emailHelp}</p><div className="my-5 divide-y divide-line">{availableEvents.map(event => <label key={event} className="flex items-center justify-between gap-4 py-4 text-sm"><span>{t.events[event]}</span><input type="checkbox" className="size-5 shrink-0 accent-accent" disabled={pending} checked={settings.find(row => row.event === event)?.email ?? false} onChange={e => { setStatus(""); setSettings(rows => [...rows.filter(row => row.event !== event), { event, email: e.target.checked }]); }} /></label>)}</div>
     {error && <p role="alert" className="mb-3 text-error">{error}</p>}{status && <p role="status" className="mb-3 text-success">{status}</p>}<Button disabled={pending} onClick={save}>{t.save}</Button></Card>;
 }
 function WebhookDialog({ initial, onClose, onSave, pending, error, t }: { initial?: Webhook; onClose: () => void; onSave: (body: { url: string; events: ObservationEvent[]; enabled: boolean }) => void; pending: boolean; error: string; t: Labels }) {

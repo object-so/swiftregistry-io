@@ -139,12 +139,35 @@ struct ReleaseMetadataBody: Encodable {
     let resources: [ReleaseResourceBody]
     let metadata: ReleaseMetadata
     let publishedAt: String?
+    var supplyChain: ReleaseEvidenceBody?
 
     enum CodingKeys: String, CodingKey {
         case id
         case version
         case resources
         case publishedAt
+        case supplyChain
+    }
+}
+
+struct ReleaseEvidenceBody: Encodable {
+    struct Policy: Encodable {
+        let decision: ReleasePolicyEvaluation.Decision
+        let evaluatedAt: String
+    }
+
+    let publishAuthorization: ReleasePublishAuthorization?
+    let provenanceVerified: Bool
+    let sbomLinked: Bool
+    let policyEvaluation: Policy?
+
+    init(_ summary: ReleaseEvidenceSummary) {
+        publishAuthorization = summary.publishAuthorization
+        provenanceVerified = summary.provenanceVerified
+        sbomLinked = summary.sbomLinked
+        policyEvaluation = summary.policyEvaluation.map {
+            .init(decision: $0.decision, evaluatedAt: RegistryResponseFactory.iso8601String($0.evaluatedAt))
+        }
     }
 }
 

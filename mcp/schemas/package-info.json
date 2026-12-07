@@ -16,6 +16,10 @@
       "version": {
         "type": "string",
         "description": "Release to describe. Omit to list the released versions."
+      },
+      "includeSupplyChain": {
+        "type": "boolean",
+        "description": "When a version is present, request verified evidence status and the policy decision recorded at publication."
       }
     },
     "required": [
@@ -98,6 +102,58 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "supplyChain": {
+                "description": "Present when requested. Null means the registry did not provide a summary.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "provenanceVerified": {
+                    "type": "boolean"
+                  },
+                  "sbomLinked": {
+                    "type": "boolean"
+                  },
+                  "policyEvaluation": {
+                    "type": "object",
+                    "properties": {
+                      "decision": {
+                        "enum": [
+                          "allow",
+                          "observe",
+                          "warn"
+                        ]
+                      },
+                      "evaluatedAt": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "decision",
+                      "evaluatedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "publishAuthorization": {
+                    "enum": [
+                      "registryToken",
+                      "serviceAccount",
+                      "trustedPublisher"
+                    ],
+                    "description": "Credential class recorded at publication. Omitted for older releases without a record."
+                  }
+                },
+                "required": [
+                  "provenanceVerified",
+                  "sbomLinked"
+                ],
+                "additionalProperties": false
+              },
+              "supplyChainNotice": {
+                "type": "string",
+                "description": "Scope and limitations of the historical supply-chain summary. Present only when requested."
               }
             },
             "required": [

@@ -59,15 +59,22 @@ public enum OIDCIdentity {
             email = try c.decode(String.self, forKey: .email); email_verified = try c.decode(Bool.self, forKey: .email_verified)
         }
     }
-    /// Returns the subject and normalized, verified email only after signature and all identity bindings pass.
-    /// Organization SSO supplies its domain allowlist; nil is reserved for a social identity provider.
-    public static func verify(_ token: String, keys: [OIDCJWK], issuer: String, clientID: String,
-                              nonce: String, allowedDomains: [String]?, now: Date) throws -> (email: String, sub: String) {
+    private static func signedParts(_ token: String, algorithms: Set<String>) throws -> (parts: [String], header: Header) {
+        guard token.utf8.count <= 65_536 else { throw OIDCFailure.invalidIdentity }
         let parts = token.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        guard token.utf8.count <= 65_536, parts.count == 3 else { throw OIDCFailure.invalidIdentity }
+        guard parts.count == 3 else { throw OIDCFailure.invalidIdentity }
         let header = try JSONDecoder().decode(Header.self, from: decode(parts[0]))
-        guard ["RS256", "ES256"].contains(header.alg), !header.kid.isEmpty,
+        guard algorithms.contains(header.alg), !header.kid.isEmpty,
               header.crit == nil || header.crit == [], header.b64 == nil || header.b64 == true else { throw OIDCFailure.invalidIdentity }
+        return (parts, header)
+    }
+
+    static func signingKeyID(_ token: String, algorithm: String) throws -> String {
+        try signedParts(token, algorithms: [algorithm]).header.kid
+    }
+
+    static func verifiedPayload(_ token: String, keys: [OIDCJWK], algorithms: Set<String>) throws -> Data {
+        let (parts, header) = try signedParts(token, algorithms: algorithms)
         let candidates = keys.filter { TokenHasher.constantTimeEquals($0.kid, header.kid) }
         guard candidates.count == 1, let key = candidates.first, key.alg == nil || key.alg == header.alg,
               key.use == nil || key.use == "sig", key.key_ops == nil || key.key_ops!.contains("verify") else { throw OIDCFailure.invalidIdentity }
@@ -80,16 +87,24 @@ public enum OIDCIdentity {
             let rsa = try _RSA.Signing.PublicKey(n: modulus, e: exponent)
             guard rsa.keySizeInBits >= 2048 else { throw OIDCFailure.invalidIdentity }
             valid = rsa.isValidSignature(.init(rawRepresentation: signature), for: SHA256.hash(data: message), padding: .insecurePKCS1v1_5)
-        } else {
+        } else if header.alg == "ES256" {
             guard key.kty == "EC", key.crv == "P-256", let x = key.x, let y = key.y,
                   signature.count == 64 else { throw OIDCFailure.invalidIdentity }
             let xb = try decode(x), yb = try decode(y)
             guard xb.count == 32, yb.count == 32 else { throw OIDCFailure.invalidIdentity }
             let ec = try P256.Signing.PublicKey(x963Representation: Data([4]) + xb + yb)
             valid = ec.isValidSignature(try .init(rawRepresentation: signature), for: message)
-        }
+        } else { throw OIDCFailure.invalidIdentity }
         guard valid else { throw OIDCFailure.invalidIdentity }
-        let claims = try JSONDecoder().decode(Claims.self, from: decode(parts[1]))
+        return try decode(parts[1])
+    }
+
+    /// Returns the subject and normalized, verified email only after signature and all identity bindings pass.
+    /// Organization SSO supplies its domain allowlist; nil is reserved for a social identity provider.
+    public static func verify(_ token: String, keys: [OIDCJWK], issuer: String, clientID: String,
+                              nonce: String, allowedDomains: [String]?, now: Date) throws -> (email: String, sub: String) {
+        let payload = try verifiedPayload(token, keys: keys, algorithms: ["RS256", "ES256"])
+        let claims = try JSONDecoder().decode(Claims.self, from: payload)
         let time = now.timeIntervalSince1970, email = EmailNormalization.normalize(claims.email)
         let authorizedPartyMatches = claims.azp.map { TokenHasher.constantTimeEquals($0, clientID) } ?? false
         // OIDC string comparisons must not apply Unicode normalization.

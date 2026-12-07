@@ -38,7 +38,7 @@ RUN swift build --force-resolved-versions -c release --product swiftregistry \
  && mkdir -p /staging \
  && BIN="$(swift build --force-resolved-versions -c release --show-bin-path)" \
  && cp "$BIN/swiftregistry" "$BIN/RegistryWorker" /staging/ \
- && cp -R "$BIN/swiftregistry_RegistryAPI.resources" /staging/
+ && cp -R "$BIN/swiftregistry_RegistryAPI.resources" "$BIN/swiftregistry_RegistryCore.resources" /staging/
 
 # 🔴 런타임은 **slim**이다(main 의 #123: 4.87GB → 806MB). 다이제스트 핀을 얹을 때 이 최적화를
 # 되돌리지 않도록 주의할 것 — 태그만 보고 `swift:6.1` 로 되돌리면 이미지가 6배가 된다.

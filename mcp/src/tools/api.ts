@@ -17,6 +17,7 @@ const requestable = (version: string) => {
   const core = SEMVER.exec(version);
   return core !== null && core.slice(1, 4).every((part) => BigInt(part!) <= INT_MAX);
 };
+const SUPPLY_CHAIN_NOTICE = "Signatures check integrity and signer identity. Malware checks are separate, and signing keys and CI permissions need protection. Scanner outages and outdated data can miss recent vulnerabilities. The policy decision reflects evidence at publication.";
 const TIMEOUT_MS = 30_000;
 // 응답 본문의 상한. 버전이 수천 개인 패키지의 목록도 이보다 훨씬 작다.
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -59,6 +60,8 @@ export const packageInfo =
     const scope = input.scope as string;
     const name = input.name as string;
     const version = input.version as string | undefined;
+    const includeSupplyChain = input.includeSupplyChain === true;
+    if (includeSupplyChain && version === undefined) throw new Error("Supply chain evidence requires a release version.");
     if (!SCOPE.test(scope) || !NAME.test(name) || (version !== undefined && !requestable(version))) {
       throw new Error("The package scope, name or version is not valid.");
     }
@@ -69,12 +72,13 @@ export const packageInfo =
     if (!token) throw new Error("SWIFTREGISTRY_TOKEN is not set. Create a read token in the dashboard and provide it through the environment.");
 
     const path = [scope, name, ...(version === undefined ? [] : [version])].map(encodeURIComponent).join("/");
+    const query = includeSupplyChain ? "?include=supply-chain" : "";
     // 헤더를 기다리는 동안과 본문을 읽는 동안을 한 기한으로 묶는다 — 응답을 끌기만 하는 레지스트리가 호출을 붙잡아 두지 못한다.
     const signal = AbortSignal.timeout(timeoutMs);
     let response;
     let body: unknown;
     try {
-      response = await fetcher(`${base.replace(/\/+$/, "")}/${path}`, {
+      response = await fetcher(`${base.replace(/\/+$/, "")}/${path}${query}`, {
         headers: { Accept: "application/vnd.swift.registry.v1+json", Authorization: `Bearer ${token}` },
         redirect: "error",
         signal,
@@ -111,10 +115,16 @@ export const packageInfo =
     if (!same(release.id, `${scope}.${name}`) || withoutBuild(release.version) !== withoutBuild(version)) {
       throw new Error("The registry returned a different package or release than the one requested.");
     }
+    const evidence = release.supplyChain;
+    const supplyChain = evidence ? {
+      ...pick(evidence, ["publishAuthorization", "provenanceVerified", "sbomLinked"]),
+      ...(evidence.policyEvaluation ? { policyEvaluation: pick(evidence.policyEvaluation, ["decision", "evaluatedAt"]) } : {}),
+    } : null;
     return {
       scope,
       name,
       release: {
+        ...(includeSupplyChain ? { supplyChain, supplyChainNotice: SUPPLY_CHAIN_NOTICE } : {}),
         ...pick(release, ["version", "publishedAt"]),
         resources: release.resources.map((resource) => ({
           ...pick(resource, ["name", "type", "checksum"]),

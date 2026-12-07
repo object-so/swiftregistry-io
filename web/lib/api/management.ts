@@ -109,6 +109,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operator/auth/trusted-publishers/{registrationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review the exact pending trusted-publisher registration as a superadmin
+         * @description Requires trusted publishing to be enabled. Use the returned registration ID and epoch for the passkey challenge and completion.
+         */
+        get: operations["lookupTrustedPublisher"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/operator/auth/supply-chain/candidates/{candidateID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review release evidence and scan revisions as a superadmin */
+        get: operations["lookupSupplyChainCandidate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operator/auth/payment": {
         parameters: {
             query?: never;
@@ -209,7 +246,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bind a fresh passkey challenge to the displayed superadmin and exact action */
+        /** Bind a fresh passkey challenge to the displayed operator and exact action */
         post: operations["operatorActionOptions"];
         delete?: never;
         options?: never;
@@ -228,7 +265,7 @@ export interface paths {
         put?: never;
         /**
          * Verify fresh passkey proof and apply the operator action
-         * @description Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
+         * @description Requires a current operator role authorized for the selected action. Trusted-publisher activation requires superadmin, an enabled feature and the exact pending epoch. Invitations become usable after delivery acknowledgement and audit commit.
          */
         post: operations["completeOperatorAction"];
         delete?: never;
@@ -785,6 +822,70 @@ export interface paths {
         get: operations["listOrgScopes"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/trusted-publishers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** List the latest trusted-publisher registrations as a current organization owner */
+        get: operations["listTrustedPublishers"];
+        put?: never;
+        /**
+         * Request trusted publishing for a package owned by the organization
+         * @description A current organization owner can create a pending registration. Its audience is derived by the server. A platform superadmin approves it separately.
+         */
+        post: operations["requestTrustedPublisher"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/trusted-publishers/{registrationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a trusted publisher and its issued publishing credentials
+         * @description Only a current organization owner can revoke a registration. Repeated revocation succeeds.
+         */
+        delete: operations["revokeTrustedPublisher"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/publish/trusted/{registrationID}/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange one GitHub Actions OIDC proof for a version-scoped SwiftPM publishing credential
+         * @description Available when trusted publishing is enabled. The GitHub token must bind the exact approved registration audience and policy. Each token is consumed at most once. Use the returned credential as the native SwiftPM registry login token for this package version.
+         */
+        post: operations["exchangeTrustedPublisherToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1748,6 +1849,145 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List verified attestations and their linked SBOM for a release
+         * @description Requires a current organization membership and package read access. An accessible release with no evidence returns an empty list. Yanked and quarantined releases are hidden. The result includes recorded evidence and the policy decision at publication when available.
+         */
+        get: operations["listReleaseProvenance"];
+        put?: never;
+        /**
+         * Verify and record a build attestation for an existing release
+         * @description Requires a current organization owner and a configured trust profile for that package version. The DSSE JSON envelope must be at most 1 MiB and attest to the release source archive digest.
+         */
+        post: operations["attachReleaseProvenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Retrieve the original verified attestation bytes
+         * @description Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+         */
+        get: operations["getReleaseProvenance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}/sbom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                /** @description SHA-256 of the stored provenance document. */
+                digest: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Retrieve the original linked CycloneDX inventory
+         * @description Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+         */
+        get: operations["getReleaseSBOM"];
+        /**
+         * Link CycloneDX inventory to the signed provenance for the same release
+         * @description Requires a current organization owner. The original document must be at most 4 MiB and match the SHA-256 of the signed sbom.cdx.json subject.
+         */
+        put: operations["linkReleaseSBOM"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/release-candidates/{version}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify and stage signed build evidence for an unpublished package version
+         * @description Requires a current organization owner and a configured trust profile. The attestation binds the proposed archive SHA-256 and exact CycloneDX bytes. Staged evidence expires after 24 hours. Identical retries return the original receipt.
+         */
+        post: operations["stageReleaseCandidateEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/packages/{scope}/{name}/supply-chain-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the current package supply chain policy
+         * @description Requires organization membership and package read access. An unset policy returns null.
+         */
+        get: operations["getPackageSupplyChainPolicy"];
+        /**
+         * Replace the package supply chain policy as an organization owner
+         * @description The policy is applied immediately to subsequent release commits. Enforce mode holds publication while required reports are unavailable.
+         */
+        put: operations["updatePackageSupplyChainPolicy"];
+        post?: never;
+        /** Remove the package supply chain policy as an organization owner */
+        delete: operations["deletePackageSupplyChainPolicy"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3722,7 +3962,7 @@ export interface components {
             paymentCancellationStatus: "pending" | "rejected" | "provider_confirmed";
         };
         /** @enum {string} */
-        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment";
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment" | "activateTrustedPublisher" | "approveSupplyChainException" | "revokeSupplyChainException";
         OperatorRoleTarget: {
             /** Format: uuid */
             id: string;
@@ -3795,6 +4035,166 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        BuildProvenanceEnvelope: {
+            /** @constant */
+            payloadType: "application/vnd.in-toto+json";
+            /** @description Base64 or base64url encoded signed bytes. */
+            payload: string;
+            signatures: {
+                /** @description Unauthenticated DSSE hint. */
+                keyid?: string;
+                sig: string;
+            }[];
+        };
+        /** @description CycloneDX 1.7 JSON inventory. The API validates signed linkage and the bundled Draft 7 schema. Optional string formats remain annotations. */
+        CycloneDXInventory: {
+            /** @constant */
+            bomFormat: "CycloneDX";
+            /** @constant */
+            specVersion: "1.7";
+            version?: number;
+        } & {
+            [key: string]: unknown;
+        };
+        PackageSupplyChainPolicySettings: {
+            /** @enum {string} */
+            mode: "monitor" | "warn" | "enforce";
+            maxAgeSeconds: number;
+            rejectAdvisories: boolean;
+            /**
+             * @description Allows the worker to send versioned dependency PURLs from unpublished candidates for this publicly visible package to OSV when external scanning is enabled.
+             * @default false
+             */
+            allowExternalOSV: boolean;
+            prohibitedLicenses: string[];
+        };
+        OperatorSupplyChainReview: {
+            candidate: {
+                /** Format: uuid */
+                candidateID: string;
+                /** Format: uuid */
+                organizationID: string;
+                /** Format: uuid */
+                packageID: string;
+                version: string;
+                archiveSHA256: string;
+                provenanceSHA256: string;
+                sbomSHA256: string;
+                /** Format: date-time */
+                expiresAt: string;
+            };
+            findings: {
+                /** @enum {string} */
+                source: "osv" | "cyclonedx";
+                /** Format: uuid */
+                reportRevision: string;
+                identifiers: string[];
+                /** Format: date-time */
+                dataUpdatedAt?: string;
+                databaseSHA256?: string;
+                /** Format: date-time */
+                validUntil?: string;
+                available: boolean;
+            }[];
+            activeExceptions: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                source: "osv" | "cyclonedx";
+                identifier: string;
+                /** Format: date-time */
+                expiresAt: string;
+            }[];
+        };
+        CandidateEvidenceReceipt: {
+            /** Format: uuid */
+            candidateID: string;
+            archiveSHA256: string;
+            provenanceSHA256: string;
+            sbomSHA256: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ReleaseSBOMReceipt: {
+            documentSHA256: string;
+            provenanceSHA256: string;
+            archiveSHA256: string;
+            /** Format: date-time */
+            linkedAt: string;
+        };
+        ReleaseProvenanceInventory: {
+            /**
+             * @description Credential class recorded at publication. Omitted for older releases without a record.
+             * @enum {string}
+             */
+            publishAuthorization?: "registryToken" | "serviceAccount" | "trustedPublisher";
+            /** @description Historical policy decision at publication. Omitted when no recorded evaluation is bound to the release archive. */
+            policyEvaluation?: {
+                /** @enum {string} */
+                decision: "allow" | "observe" | "warn";
+                /** Format: date-time */
+                evaluatedAt: string;
+            };
+            entries: {
+                provenance: components["schemas"]["ReleaseProvenanceReceipt"];
+                sbom?: components["schemas"]["ReleaseSBOMReceipt"];
+            }[];
+        };
+        ReleaseProvenanceReceipt: {
+            documentSHA256: string;
+            archiveSHA256: string;
+            builderID: string;
+            /** Format: date-time */
+            verifiedAt: string;
+        };
+        TrustedPublisherClaims: {
+            subject: string;
+            repositoryID: string;
+            repositoryOwnerID: string;
+            workflowRef: string;
+            ref: string;
+            /** @enum {string} */
+            refType: "branch" | "tag";
+            /** @enum {string} */
+            event: "push" | "workflow_dispatch";
+            environment?: string | null;
+            /** @enum {string} */
+            runnerEnvironment: "github-hosted" | "self-hosted";
+            reusableWorkflow?: {
+                reference: string;
+                revision: string;
+            } | null;
+        };
+        TrustedPublisherRequest: components["schemas"]["TrustedPublisherClaims"] & {
+            /** Format: uuid */
+            packageID: string;
+        };
+        TrustedPublisherRegistration: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            packageID: string;
+            /** Format: uri */
+            audience: string;
+            /** @enum {string} */
+            status: "pending" | "active" | "revoked";
+        };
+        TrustedPublisherReview: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            /** Format: uuid */
+            packageID: string;
+            scope: string;
+            packageName: string;
+            /** Format: uuid */
+            epoch: string;
+            policy: components["schemas"]["TrustedPublisherClaims"] & {
+                /** Format: uri */
+                audience: string;
+            };
+        };
         OperatorAction: {
             /** @constant */
             kind: "invite";
@@ -3846,6 +4246,36 @@ export interface components {
             attemptID: string;
             amount: string;
             expectedBalance: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "activateTrustedPublisher";
+            /** Format: uuid */
+            registrationID: string;
+            /**
+             * Format: uuid
+             * @description Exact pending version returned by lookupTrustedPublisher.
+             */
+            epoch: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "approveSupplyChainException";
+            /** Format: uuid */
+            candidateID: string;
+            /** Format: uuid */
+            reportRevision: string;
+            /** @enum {string} */
+            source: "osv" | "cyclonedx";
+            identifier: string;
+            /** @description UTC Unix seconds as a decimal string. */
+            expiresAtEpochSeconds: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "revokeSupplyChainException";
+            /** Format: uuid */
+            exceptionID: string;
             reason: string;
         };
         AccountActionIntent: {
@@ -4171,8 +4601,11 @@ export interface components {
             /** @constant */
             protocol?: "saml";
         });
-        /** @enum {string} */
-        ObservationEvent: "release.published" | "token.expiring" | "certificate.expiring" | "usage.limit";
+        /**
+         * @description Supply chain policy email preferences are available to organization owners. Alerts omit package coordinates and source evidence identifiers.
+         * @enum {string}
+         */
+        ObservationEvent: "release.published" | "token.expiring" | "certificate.expiring" | "usage.limit" | "supply_chain.policy_alert";
         AnalyticsDay: {
             /** Format: date */
             date: string;
@@ -5037,6 +5470,35 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description Stored package policy. Cache-Control is private, no-store. */
+        PackageSupplyChainPolicy: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    policy: components["schemas"]["PackageSupplyChainPolicySettings"] | null;
+                };
+            };
+        };
+        /** @description Identical verified bytes were already recorded. */
+        ExistingReleaseProvenance: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ReleaseProvenanceReceipt"];
+            };
+        };
+        /** @description The request body exceeds the endpoint limit. */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 상태변경 요청의 `Content-Type`이 `application/json`이 아님(CSRF 완화). */
         UnsupportedMediaType: {
             headers: {
@@ -5112,6 +5574,7 @@ export interface components {
         AccountSubject: string;
         /** @description Optional displayed-account precondition for reads and browser SSO completion. When supplied, exactly one canonical UUID matching the authenticated session is required. */
         OptionalAccountSubject: string;
+        TrustedPublisherRegistrationID: string;
         /** @description 해당 조직에 속한 Team UUID. */
         TeamID: string;
         /** @description 조직 UUID. */
@@ -5299,6 +5762,60 @@ export interface operations {
                     };
                 };
             };
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    lookupTrustedPublisher: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description When supplied, exactly one UUID matching the authenticated operator is required. */
+                "X-Operator-Account-ID"?: components["parameters"]["OptionalOperatorSubject"];
+            };
+            path: {
+                registrationID: components["parameters"]["TrustedPublisherRegistrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending registration and immutable review snapshot. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedPublisherReview"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["OperatorAuthProblem"];
+        };
+    };
+    lookupSupplyChainCandidate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description When supplied, exactly one UUID matching the authenticated operator is required. */
+                "X-Operator-Account-ID"?: components["parameters"]["OptionalOperatorSubject"];
+            };
+            path: {
+                candidateID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current evidence, scan revisions and active approvals. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorSupplyChainReview"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             default: components["responses"]["OperatorAuthProblem"];
         };
     };
@@ -5530,6 +6047,12 @@ export interface operations {
                     } | {
                         /** Format: uuid */
                         operatorID: string;
+                    } | {
+                        /** Format: uuid */
+                        registrationID: string;
+                    } | {
+                        /** Format: uuid */
+                        exceptionID: string;
                     } | components["schemas"]["OperatorPaymentCancellationReceipt"] | {
                         /** Format: uuid */
                         releaseID: string;
@@ -7131,6 +7654,157 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listTrustedPublishers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registrations for this organization. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedPublisherRegistration"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    requestTrustedPublisher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+            };
+            cookie?: never;
+        };
+        /** @description JSON body at most 8192 bytes. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustedPublisherRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending registration. Cache-Control is private, no-store. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedPublisherRegistration"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    revokeTrustedPublisher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                registrationID: components["parameters"]["TrustedPublisherRegistrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. Cache-Control is private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    exchangeTrustedPublisherToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                registrationID: components["parameters"]["TrustedPublisherRegistrationID"];
+            };
+            cookie?: never;
+        };
+        /** @description JSON body at most 2048 bytes. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    scope: string;
+                    name: string;
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Scoped publishing credential. Cache-Control is no-store. The token is returned once and expires within five minutes or at the GitHub proof expiry, whichever comes first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        token: string;
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The exchange cannot reach its configured key source or storage. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listServiceAccounts: {
@@ -9779,6 +10453,387 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listReleaseProvenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified evidence receipts for the release source archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseProvenanceInventory"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    attachReleaseProvenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildProvenanceEnvelope"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ExistingReleaseProvenance"];
+            /** @description Verified document was recorded with its audit event. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseProvenanceReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The submitted evidence conflicts with stored evidence. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    getReleaseProvenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact original JSON document as an attachment. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuildProvenanceEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    getReleaseSBOM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                /** @description SHA-256 of the stored provenance document. */
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact original JSON document as an attachment. Cache-Control is private, no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycloneDXInventory"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    linkReleaseSBOM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+                /** @description SHA-256 of the stored provenance document. */
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycloneDXInventory"];
+            };
+        };
+        responses: {
+            /** @description The identical inventory was already linked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSBOMReceipt"];
+                };
+            };
+            /** @description The original inventory and linkage audit were recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSBOMReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The inventory conflicts with stored evidence. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    stageReleaseCandidateEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        /** @description At most 7 MiB of JSON, with a 1 MiB provenance limit and a 4 MiB SBOM limit before Base64 encoding. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    archiveSHA256: string;
+                    provenance: string;
+                    sbom: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Identical evidence is already staged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateEvidenceReceipt"];
+                };
+            };
+            /** @description Candidate evidence and audit were recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateEvidenceReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The package version already exists or the evidence conflicts with existing bytes. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    getPackageSupplyChainPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PackageSupplyChainPolicy"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    updatePackageSupplyChainPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageSupplyChainPolicySettings"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PackageSupplyChainPolicy"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            /** @description The configured SPDX schema is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deletePackageSupplyChainPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Policy absent. Cache-Control is private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             404: components["responses"]["NotFound"];
             422: components["responses"]["UnprocessableEntity"];
         };

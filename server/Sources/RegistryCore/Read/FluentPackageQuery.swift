@@ -1,5 +1,6 @@
 import FluentKit
 import Foundation
+import SQLKit
 
 /// ``PackageQuery``의 Fluent 구현. RegistryCore가 Vapor에 비의존하므로 `any Database`만 받는다.
 /// 절대 URL 구성에 필요한 base는 DAL이 아니라 라우트가 소유하므로 주입하지 않는다(두 구현의 생성
@@ -75,6 +76,46 @@ public struct FluentPackageQuery: PackageQuery {
             resources: resources, metadata: releaseRow?.metadataRaw.map { ReleaseMetadata(rawJSON: $0) } ?? .empty, sourceArchiveDigest: digest,
             siblings: items, latestVersion: latest
         )
+    }
+
+    public func releaseEvidence(scope rawScope: String, name rawName: String, version rawVersion: String,
+                                authorization: ReadAuthorization) async throws -> ReleaseEvidenceSummary? {
+        let scope = try ReadParse.scope(rawScope)
+        let name = try ReadParse.name(rawName)
+        let version = try ReadParse.version(rawVersion)
+        let package = try await findPackage(scope: scope, name: name, authorization: authorization)
+        let packageID = try package.requireID()
+        let release = try await findRelease(packageID: packageID, version: version)
+        guard !release.isYanked else { throw RegistryReadError.releaseGone }
+        guard let sql = database as? any SQLDatabase else { return nil }
+        let releaseID = try release.requireID()
+        guard let row = try await sql.raw("""
+            SELECT a.checksum AS archive_sha256, evaluation.detail AS policy_evaluation, r.publish_authorization_kind,
+                   EXISTS (
+                       SELECT 1 FROM release_provenance e
+                       WHERE e.release_id = r.id AND e.archive_sha256 = a.checksum
+                   ) AS provenance_verified,
+                   EXISTS (
+                       SELECT 1 FROM release_provenance e
+                       JOIN release_sboms bom ON bom.release_id = e.release_id AND bom.provenance_sha256 = e.document_sha256
+                       WHERE e.release_id = r.id AND e.archive_sha256 = a.checksum
+                   ) AS sbom_linked
+            FROM releases r
+            JOIN artifacts a ON a.release_id = r.id AND a.kind = 'source_archive'
+            JOIN packages p ON p.id = r.package_id
+            JOIN scopes s ON s.id = p.scope_id
+            LEFT JOIN audit_events evaluation ON evaluation.id = r.supply_chain_policy_audit_id
+                AND evaluation.organization_id = s.organization_id AND evaluation.action = 'publish.supply_chain_policy.evaluated'
+                AND evaluation.outcome IN ('success', 'warning')
+            WHERE r.id = \(bind: releaseID) AND p.id = \(bind: packageID)
+              AND p.scope_id = \(bind: package.$scope.id) AND p.visibility = \(bind: package.visibility.rawValue)
+              AND NOT r.is_yanked AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.release_id = r.id)
+            """).first() else { return nil }
+        return try .init(publishAuthorization: row.decode(column: "publish_authorization_kind", as: ReleasePublishAuthorization?.self),
+            provenanceVerified: row.decode(column: "provenance_verified", as: Bool.self),
+            sbomLinked: row.decode(column: "sbom_linked", as: Bool.self), policyEvaluation: .recorded(
+                in: row.decode(column: "policy_evaluation", as: String?.self),
+                archiveSHA256: row.decode(column: "archive_sha256", as: String.self)))
     }
 
     // MARK: manifests

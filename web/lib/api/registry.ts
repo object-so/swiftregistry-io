@@ -256,7 +256,10 @@ export interface paths {
         /** 릴리스 메타데이터 (§4.2) */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description 공급망 증명의 검증·연결 여부와 발행 시 정책 판정을 추가한다. 증명 원문과 보고서 상세는 반환하지 않는다. */
+                    include?: "supply-chain";
+                };
                 header?: {
                     /** @description 레지스트리 미디어 타입(예: `application/vnd.swift.registry.v1+json`). 미지원 버전 → 415, 형식 오류 → 400. */
                     Accept?: components["parameters"]["AcceptRegistry"];
@@ -859,6 +862,23 @@ export interface components {
             metadata: components["schemas"]["PackageReleaseMetadata"];
             /** Format: date-time */
             publishedAt?: string;
+            /** @description 공급망 요약을 요청했고 소스 아카이브를 확인할 수 있을 때 반환한다. */
+            supplyChain?: {
+                /**
+                 * @description Credential class recorded at publication. Omitted for older releases without a record.
+                 * @enum {string}
+                 */
+                publishAuthorization?: "registryToken" | "serviceAccount" | "trustedPublisher";
+                provenanceVerified: boolean;
+                sbomLinked: boolean;
+                /** @description 발행 시 기록한 과거 판정. 평가를 확인할 수 없으면 생략한다. */
+                policyEvaluation?: {
+                    /** @enum {string} */
+                    decision: "allow" | "observe" | "warn";
+                    /** Format: date-time */
+                    evaluatedAt: string;
+                };
+            };
         };
         /** @description Appendix B 객체. 알려진 필드 타입과 email·http/https 절대 URL·RFC 3339 date-time을 검증한다. 추가 필드는 중첩을 포함해 원문 그대로 보존한다. metadata 미제공 시 응답은 {}. 디코드 후 최대 64 KiB(초과 413), 중첩 최대 16, JSON 값 최대 2048(초과 422). 검증·metadata-signature·저장·응답에 동일한 디코드 원문 바이트를 사용한다. */
         PackageReleaseMetadata: {

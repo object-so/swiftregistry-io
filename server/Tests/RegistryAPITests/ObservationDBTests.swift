@@ -361,6 +361,39 @@ final class ObservationDBTests: XCTestCase {
         }
     }
 
+    func testPolicyAlertMailRequiresCurrentOwnerAndDeduplicatesRetries() async throws {
+        let at = at
+        try await withDB { app, f in
+            let store = ObservationStore(database: app.db, now: { at })
+            let event = ObservationEvent.supplyChainPolicyAlert
+            let preference = NotificationSetting(event: event.rawValue, email: true)
+            let memberPreferences = try await store.preferences(org: f.org, caller: f.member)
+            XCTAssertFalse(memberPreferences.contains { $0.event == event.rawValue })
+            do {
+                _ = try await store.setPreferences(org: f.org, caller: f.member, values: [preference])
+                XCTFail("Only owners can subscribe to supply-chain email")
+            } catch OrgStoreError.notFound {}
+
+            _ = try await self.hook(app, f)
+            _ = try await store.setPreferences(org: f.org, caller: f.owner, values: [preference])
+            for _ in 0..<2 {
+                try await ObservationEvents.enqueue(org: f.org, event: event, key: "same-result", payload: "{}", on: app.db, at: at)
+            }
+            let hooks = try await WebhookDelivery.query(on: app.db).all()
+            XCTAssertEqual(hooks.map(\.event), [event.rawValue])
+            let membership = try await Membership.query(on: app.db).filter(\.$user.$id == f.owner).first()
+            let owner = try XCTUnwrap(membership)
+            owner.role = .member
+            try await owner.update(on: app.db)
+            let fake = FakeNotificationMail()
+            try await JobScheduler.run(NotificationEmailJob(sender: fake, now: { at }), on: app.db, at: at)
+            let sent = await fake.sent
+            XCTAssertEqual(sent, 0)
+            let rows = try await NotificationEmailDelivery.query(on: app.db).all()
+            XCTAssertEqual(rows.map(\.status), ["suppressed"])
+        }
+    }
+
     func testDisabledPreferenceSuppressesAlreadyQueuedMail() async throws {
         let at = at
         try await withDB { app, f in

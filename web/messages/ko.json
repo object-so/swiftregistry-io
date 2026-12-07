@@ -684,6 +684,7 @@
       "deliveries": "발송 기록",
       "remove": "삭제",
       "events": {
+        "supply_chain.policy_alert": "공급망 정책 알림",
         "release.published": "릴리스 게시",
         "token.expiring": "토큰 만료 7일 전부터",
         "certificate.expiring": "인증서 만료 30일 전부터",
@@ -1423,7 +1424,7 @@
       }
     ],
     "limitTitle": "한계",
-    "limit": "서명은 배포물의 무결성과 신뢰 정책을 확인하는 수단입니다. 악성 코드가 없음을 보장하지 않으며, 서명 키와 CI 권한도 함께 보호해야 합니다.",
+    "limit": "서명은 배포물의 무결성과 신뢰 정책을 확인하는 수단입니다. 악성 코드가 없음을 보장하지 않으며, 서명 키와 CI 권한도 함께 보호해야 합니다. 스캐너가 중단되거나 데이터베이스가 오래되면 최근 공개된 취약점을 놓칠 수 있습니다. 발행 시 정책 판정은 당시 확인한 자료에 한정됩니다.",
     "ctaCli": "CLI 설정 안내",
     "ctaPolicyDoc": "보안 정책 문서",
     "whyTitle": "신뢰 경계가 중요한 이유",
@@ -1809,6 +1810,26 @@
     "noPolicy": "정책이 없습니다.",
     "version": "릴리스 버전",
     "release": "릴리스 서명 상태",
+    "releasePublishAuthorization": "발행 시 자격 종류",
+    "releasePublishNotRecorded": "발행 자격 종류가 기록되지 않았습니다.",
+    "releasePublishCredential": {
+      "registryToken": "레지스트리 토큰",
+      "serviceAccount": "서비스 계정",
+      "trustedPublisher": "신뢰 발행자 자격"
+    },
+    "releasePolicyEvaluation": "발행 시 정책 판정",
+    "releasePolicyNotRecorded": "기록된 정책 판정이 없습니다.",
+    "releasePolicyDecision": {
+      "allow": "정책 허용",
+      "observe": "관측",
+      "warn": "경고"
+    },
+    "releaseEvidence": "릴리스 출처 증명과 SBOM",
+    "releaseEvidenceUnavailable": "릴리스 증명 정보를 불러올 수 없습니다.",
+    "releaseEvidenceEmpty": "등록된 출처 증명이 없습니다.",
+    "downloadProvenance": "출처 증명 다운로드",
+    "downloadSBOM": "SBOM 다운로드",
+    "sbomNotLinked": "연결된 SBOM 없음",
     "publisherSignature": "게시자의 서명",
     "registryAttestation": "레지스트리의 증명",
     "present": "있음",

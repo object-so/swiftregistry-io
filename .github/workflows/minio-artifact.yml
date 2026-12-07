@@ -25,7 +25,7 @@ permissions:
 jobs:
   minio-artifact:
     needs: publisher-python
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/602-trusted-publisher-claims') && !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && !(github.event_name == 'workflow_dispatch' && inputs.publish) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # The shared uncached validation completed within 40 minutes on this 8-CPU runner.
     runs-on: &minio-runners
       group: Default
@@ -726,7 +726,7 @@ jobs:
     steps: *minio-steps
 
   publisher-python:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/602-trusted-publisher-claims') && !(github.event_name == 'workflow_dispatch' && inputs.inspect_package) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main') }}
     runs-on:
       group: Default
       labels: [self-hosted, Linux, X64, pr-ci, '${{ matrix.runner }}']
@@ -819,3 +819,97 @@ jobs:
               expected_owner_match: data?.owner?.login === 'object-so',
               publication_gate_passed: false
             }));
+
+  trusted-oidc-fixture:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/feature/602-trusted-publisher-claims' && !inputs.publish && !inputs.inspect_package && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    container:
+      image: swift:6.1@sha256:6e43114610e161e38ad41636ebcafd6940dc67dfab355eace3a0ca100b2263db
+      options: --cpus=4 --memory=6g
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_USER: swiftregistry
+          POSTGRES_PASSWORD: swiftregistry
+          POSTGRES_DB: swiftregistry
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=2g
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-start-period 90s
+          --health-retries 24
+      minio:
+        image: ghcr.io/object-so/swiftregistry-io-minio@sha256:7142ee987d77ee8eb48ef15567e7a1bd37fdaec160559ba46725cb6865335b27
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+    env:
+      RUN_DB_INTEGRATION_TESTS: "1"
+      DATABASE_URL: postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry
+      RUN_S3_INTEGRATION_TESTS: "1"
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY_ID: minioadmin
+      S3_SECRET_ACCESS_KEY: minioadmin
+      S3_BUCKET_ARTIFACTS: swiftregistry-artifacts
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install disposable fixture dependencies
+        run: |
+          sed -i -E 's#http://((archive|security|ports)\.ubuntu\.com/)#https://\1#g' /etc/apt/sources.list.d/ubuntu.sources
+          apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update -qq
+          apt-get install -y -qq curl openssl postgresql-client python3 zip
+          attempts=0
+          until curl --fail --silent --max-time 5 "$S3_ENDPOINT/minio/health/live" >/dev/null 2>&1; do
+            attempts=$((attempts + 1))
+            [ "$attempts" -le 60 ] || exit 1
+            sleep 1
+          done
+      - name: Exchange GitHub OIDC and publish a private fixture with native SwiftPM
+        run: python3 scripts/server-signed-tls.py --trusted-oidc
+      - name: Remove owned OIDC fixture resources
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+
+          parent = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+          run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+          assert all(re.fullmatch(r"[1-9][0-9]*", value) for value in (run, attempt))
+          prefix = f"sr-trusted-oidc-{run}-{attempt}-"
+          for directory in parent.glob(prefix + "*"):
+              if directory.is_symlink() or not directory.is_dir():
+                  raise RuntimeError("Unexpected fixture directory")
+              marker = directory / "owner.json"
+              if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 4096:
+                  raise RuntimeError("Invalid fixture ownership marker")
+              if json.loads(marker.read_text()) != {
+                  "repository": os.environ["GITHUB_REPOSITORY"], "run": run,
+                  "attempt": attempt, "job": "trusted-oidc-fixture",
+              }:
+                  raise RuntimeError("Unexpected fixture owner")
+              shutil.rmtree(directory)
+          if list(parent.glob(prefix + "*")):
+              raise RuntimeError("Owned OIDC fixture workspace remains")
+          PYTHON
+          bash scripts/ci-cleanup-workspace.sh
+        env:
+          CI_CHECKOUT_OWNED: "true"

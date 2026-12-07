@@ -684,6 +684,7 @@
       "deliveries": "Delivery history",
       "remove": "Delete",
       "events": {
+        "supply_chain.policy_alert": "Supply chain policy alerts",
         "release.published": "Release published",
         "token.expiring": "Token expires within 7 days",
         "certificate.expiring": "Certificate expires within 30 days",
@@ -1423,7 +1424,7 @@
       }
     ],
     "limitTitle": "Limits",
-    "limit": "A signature is a way to check a release’s integrity and trust policy. It does not guarantee the absence of malicious code, and signing keys and CI permissions must be protected as well.",
+    "limit": "A signature is a way to check a release’s integrity and trust policy. It does not guarantee the absence of malicious code, and signing keys and CI permissions must be protected as well. An unavailable scanner or an outdated database can miss recently disclosed vulnerabilities. A publication policy decision reflects the evidence available at the time.",
     "ctaCli": "CLI setup guide",
     "ctaPolicyDoc": "Security policy docs",
     "whyTitle": "Why trust boundaries matter",
@@ -1809,6 +1810,26 @@
     "noPolicy": "No policy.",
     "version": "Release version",
     "release": "Release signature status",
+    "releasePublishAuthorization": "Credential at publication",
+    "releasePublishNotRecorded": "The publication credential was not recorded.",
+    "releasePublishCredential": {
+      "registryToken": "Registry token",
+      "serviceAccount": "Service account",
+      "trustedPublisher": "Trusted publisher credential"
+    },
+    "releasePolicyEvaluation": "Policy decision at publication",
+    "releasePolicyNotRecorded": "No policy decision recorded.",
+    "releasePolicyDecision": {
+      "allow": "Allowed by policy",
+      "observe": "Observed",
+      "warn": "Warning"
+    },
+    "releaseEvidence": "Release provenance and SBOM",
+    "releaseEvidenceUnavailable": "Release evidence is unavailable.",
+    "releaseEvidenceEmpty": "No provenance recorded.",
+    "downloadProvenance": "Download provenance",
+    "downloadSBOM": "Download SBOM",
+    "sbomNotLinked": "No linked SBOM",
     "publisherSignature": "Publisher signature",
     "registryAttestation": "Registry attestation",
     "present": "Present",

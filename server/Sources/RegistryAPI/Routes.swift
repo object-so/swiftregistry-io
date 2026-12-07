@@ -86,6 +86,10 @@ func routes(_ app: Application) throws {
     // GET(메타데이터)과 같은 경로지만 메서드로 구분된다. AuthGuard(write)는 컬렉션 boot에서 라우트별 적용.
     // 발행 스토어는 configurePublishStore(app)가 이미 설치했다(FluentPublishStore).
     try registry.register(collection: PublishController())
+    if let keys = app.trustedPublishingKeys {
+        try app.register(collection: TrustedPublishingController(keys: keys))
+        try app.register(collection: TrustedPublisherRegistrationController())
+    }
 
     // 토큰 관리 API(`/api/tokens`)는 SwiftPM 레지스트리(SE-0292) 엔드포인트가 아니라 관리 API이므로 협상 그룹
     // 밖(앱 루트)에 등록한다(healthz/readyz와 동일). 인증·scope는 컬렉션 boot의 AuthGuard(org:admin)가 적용.

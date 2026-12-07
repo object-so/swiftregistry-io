@@ -35,6 +35,7 @@ let package = Package(
         // swift-asn1: DER 직렬화(지문 계산). swift-certificates 경유로 이미 그래프에 있지만, RegistryCore 가 직접
         // import 하므로 직접 선언한다(전이 의존성에 기대지 않는다).
         .package(url: "https://github.com/apple/swift-asn1.git", from: "1.1.0"),
+        .package(url: "https://github.com/kylef/JSONSchema.swift.git", exact: "0.6.0"),
     ],
     targets: [
         // 시스템 zlib(<zlib.h>)을 Swift로 노출하는 얇은 C 셈. ZIP deflate(method 8) 엔트리의 raw-inflate에
@@ -54,7 +55,9 @@ let package = Package(
                 .product(name: "_CryptoExtras", package: "swift-crypto"),
                 .product(name: "X509", package: "swift-certificates"),
                 .product(name: "SwiftASN1", package: "swift-asn1"),
-            ]
+                .product(name: "JSONSchema", package: "JSONSchema.swift"),
+            ],
+            resources: [.copy("Resources/CycloneDX-1.7")]
         ),
         // Vapor API 모듈: configure / routes / migrations.
         .target(

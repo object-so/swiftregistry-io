@@ -85,7 +85,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
         let storageKey = input.storageKey
         let manifests = input.manifests
 
-        return try await ArtifactStorageClaims(database: database).withPublishingClaim(claim) { tx in
+        let claims = try ArtifactStorageClaims(database: database)
+        let persisted: Result<SigningPolicyEvaluation, PublishStoreError> = try await claims.withPublishingClaim(claim) { tx in
             try await PublishJobs.lock(tx)
             if let jobID {
                 try await PublishJobs.sql(tx).raw("SELECT id FROM publish_jobs WHERE id = \(bind: jobID) FOR UPDATE").run()
@@ -120,6 +121,31 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 .filter(\.$version == coordinates.version.precedenceDescription).first() != nil {
                 throw PublishStoreError.duplicateVersion
             }
+            let supplyChain = try await PublishSupplyChainGate.evaluate(package: packageID,
+                version: coordinates.version.precedenceDescription, archive: checksum, on: sql)
+            var evaluationID: UUID?
+            if let supplyChain {
+                let outcome: AuditOutcome
+                switch supplyChain.decision {
+                case .hold, .reject: outcome = .denied
+                case .warn: outcome = .warning
+                default: outcome = .success
+                }
+                let organizationLabel = try await Organization.find(org, on: tx)?.slug
+                let actorLabel = Self.nonBlank(identity.actorLabel)
+                let evaluation = try AuditEvent(organizationID: organizationLabel == nil ? nil : org,
+                    organizationLabel: organizationLabel, actorID: actorLabel == nil ? nil : identity.userID,
+                    actorLabel: actorLabel, action: "publish.supply_chain_policy.evaluated",
+                    subject: "\(coordinates.scope.value)/\(coordinates.name.value)@\(coordinates.version.precedenceDescription)",
+                    detail: String(decoding: JSONEncoder().encode(supplyChain), as: UTF8.self), outcome: outcome)
+                evaluation.ip = clientIP
+                try await evaluation.create(on: tx)
+                try await PublishSupplyChainGate.enqueueAlert(supplyChain, organization: org, package: packageID,
+                    version: coordinates.version.precedenceDescription, on: tx)
+                if supplyChain.decision == .hold { return .failure(.supplyChainEvidencePending) }
+                if supplyChain.decision == .reject { return .failure(.supplyChainPolicyRejected) }
+                evaluationID = try evaluation.requireID()
+            }
             let release = Release(packageID: packageID, version: coordinates.version)
             do {
                 try await release.create(on: tx)
@@ -128,6 +154,21 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                 throw error
             }
             let releaseID = try release.requireID()
+            let authorization: ReleasePublishAuthorization = if identity.trustedPublishingCredentialID != nil {
+                .trustedPublisher
+            } else if identity.serviceCredentialID != nil {
+                .serviceAccount
+            } else {
+                .registryToken
+            }
+            try await sql.raw("""
+                UPDATE releases SET publish_authorization_kind = \(bind: authorization.rawValue),
+                    supply_chain_policy_audit_id = \(bind: evaluationID) WHERE id = \(bind: releaseID)
+                """).run()
+            if let supplyChain {
+                try await PublishSupplyChainGate.attachEvidence(supplyChain, releaseID: releaseID, package: packageID,
+                    version: coordinates.version.precedenceDescription, on: sql)
+            }
             if let metadata = input.metadata {
                 try await sql.raw("""
                     UPDATE releases SET metadata = CAST(\(bind: metadata.rawJSON) AS jsonb),
@@ -217,8 +258,12 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
             if let jobID {
                 try await PublishJobs.sql(tx).raw("UPDATE publish_jobs SET state = 'succeeded', lease = NULL, updated_at = now() WHERE id = \(bind: jobID)").run()
             }
-            return policyResult
+            if identity.trustedPublishingCredentialID != nil {
+                _ = try await PublishAuthorization.package(coordinates, identity: identity, on: tx, locking: true)
+            }
+            return .success(policyResult)
         }
+        return try persisted.get()
     }
 
     static func checkEntitlement(on db: any Database, organizationID: UUID,

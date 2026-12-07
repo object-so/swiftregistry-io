@@ -48,3 +48,10 @@ metadata table; this is not a completely empty database suitable for another run
 Use another fresh owned database for a new run, and retain failed fixtures for
 inspection rather than clearing an unknown database. Published objects remain
 in the owned test bucket for inspection; this test never clears a bucket.
+
+
+## GitHub OIDC fixture
+
+Manually dispatch `minio-artifact.yml` on `feature/602-trusted-publisher-claims` with both publication and package inspection disabled. The `trusted-oidc-fixture` job uses an existing X64 runner in the organization Default group. It provisions disposable PostgreSQL and MinIO services.
+
+The job builds the test binary before requesting a token. Only the test process receives access to GitHub's OIDC request endpoint. The fixture derives the expected repository and workflow identity from GitHub job metadata, creates an isolated registration, and verifies wrong-audience rejection, exchange, replay rejection, and native SwiftPM login and publishing. It also verifies that the credential cannot publish a different version or read the private release. The job does not print either token or pass the GitHub token request environment to SwiftPM.

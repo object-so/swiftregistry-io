@@ -60,6 +60,8 @@ public enum PublishStoreError: Error, Sendable, Equatable {
     /// 서명을 검증한 뒤 저장하기 전에 조직의 서명 정책(키 상태·신뢰 루트)이 바뀌었다 → 409. 다시 발행하면 새 정책으로
     /// 검증한다.
     case signingPolicyChanged
+    case supplyChainEvidencePending
+    case supplyChainPolicyRejected
     /// 다른 발행/GC가 아티팩트 키를 소유하거나 업로드 도중 lease를 잃었다 → 409.
     case artifactBusy
 }

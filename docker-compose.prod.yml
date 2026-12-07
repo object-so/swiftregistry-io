@@ -758,6 +758,8 @@ services:
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
+      TRUSTED_PUBLISHING_ENABLED: ${TRUSTED_PUBLISHING_ENABLED:-false}
+      RELEASE_PROVENANCE_TRUST_FILE: ${RELEASE_PROVENANCE_TRUST_FILE:-}
       REGISTRY_TRANSFER_CAPTURE: "${REGISTRY_TRANSFER_CAPTURE:-false}"
       APP_ORIGIN: https://${APP_HOST:?}
       # Operator authentication stays disabled until its distinct HTTPS origin is explicitly configured.
@@ -807,6 +809,10 @@ services:
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       OSV_SCAN_ENABLED: ${OSV_SCAN_ENABLED:-false}
       REGISTRY_NO_OUTBOUND: ${REGISTRY_NO_OUTBOUND:-false}
+      TRUSTED_PUBLISHING_ENABLED: ${TRUSTED_PUBLISHING_ENABLED:-false}
+      SUPPLY_CHAIN_OSV_SCAN_ENABLED: ${SUPPLY_CHAIN_OSV_SCAN_ENABLED:-false}
+      SUPPLY_CHAIN_OSV_SNAPSHOT_FILE: ${SUPPLY_CHAIN_OSV_SNAPSHOT_FILE:-}
+      SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE: ${SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE:-}
       REGISTRY_TRANSFER_CAPTURE: "${REGISTRY_TRANSFER_CAPTURE:-false}"
       DATABASE_URL_FILE: /run/secrets/database_url
       # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
@@ -821,6 +827,7 @@ services:
     group_add: ["10001"]
     volumes:
       - transfer_spool:/var/lib/swiftregistry/transfers:ro
+      - "${SUPPLY_CHAIN_SNAPSHOT_DIR:-./infra/mail/disabled}:/run/supply-chain:ro"
     depends_on:
       caddy-volume-init:
         condition: service_completed_successfully

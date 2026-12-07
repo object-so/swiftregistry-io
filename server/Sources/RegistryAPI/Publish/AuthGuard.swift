@@ -14,10 +14,12 @@ struct AuthGuard: AsyncMiddleware {
     let requiredScope: TokenScope
 
     let allowBasic: Bool
+    let allowTrustedPublishing: Bool
 
-    init(require requiredScope: TokenScope = .packagePublish, allowBasic: Bool = false) {
+    init(require requiredScope: TokenScope = .packagePublish, allowBasic: Bool = false, allowTrustedPublishing: Bool = false) {
         self.allowBasic = allowBasic
         self.requiredScope = requiredScope
+        self.allowTrustedPublishing = allowTrustedPublishing
     }
 
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
@@ -45,7 +47,10 @@ struct AuthGuard: AsyncMiddleware {
         // 있도록(미저장 시 PublishAuditMiddleware가 anonymous로 기록). 핸들러는 가드 통과(아래 return) 후에만
         // 실행되므로, 403 경로에서 신원을 저장해도 인가 우회는 발생하지 않는다.
         request.storage[PublishIdentityKey.self] = identity
-        guard Permission.tokenGrants(identity.scopes, requiredScope) else {
+        let permitted = identity.trustedPublishingCredentialID == nil
+            ? Permission.tokenGrants(identity.scopes, requiredScope)
+            : allowTrustedPublishing && requiredScope == .packagePublish
+        guard permitted else {
             throw RegistryAbort(.forbidden(
                 detail: "이 작업에는 '\(requiredScope.rawValue)' 권한이 필요합니다.",
                 instance: request.url.path

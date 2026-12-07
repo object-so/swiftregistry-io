@@ -24,6 +24,7 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
     /// 토큰 평문 접두사(식별·실수 노출 시 스캐너가 잡기 쉽도록). 예: `swr_AbC...`.
     public static let plaintextPrefix = "swr_"
     public static let serviceCredentialPrefix = "swr_sa_"
+    public static let trustedPublishCredentialPrefix = "swr_tp_"
 
     private let pepper: String
 
@@ -35,15 +36,20 @@ public struct TokenHasher: Sendable, CustomStringConvertible, CustomDebugStringC
 
     /// 암호학적으로 안전한 새 토큰을 만든다. 반환 `plaintext`는 1회만 노출하고 저장하지 않는다; `hash`만 저장한다.
     public func generate() -> (plaintext: String, hash: String) {
-        // swift-crypto의 SymmetricKey는 시스템 CSPRNG로 256비트(32바이트) 무작위를 만든다.
-        let randomBytes = SymmetricKey(size: .bits256).withUnsafeBytes { Array($0) }
-        let plaintext = Self.plaintextPrefix + Self.base64URL(randomBytes)
-        return (plaintext, hash(plaintext))
+        generate(prefix: Self.plaintextPrefix)
     }
 
     public func generateServiceCredential() -> (plaintext: String, hash: String) {
+        generate(prefix: Self.serviceCredentialPrefix)
+    }
+
+    public func generateTrustedPublishCredential() -> (plaintext: String, hash: String) {
+        generate(prefix: Self.trustedPublishCredentialPrefix)
+    }
+
+    private func generate(prefix: String) -> (plaintext: String, hash: String) {
         let randomBytes = SymmetricKey(size: .bits256).withUnsafeBytes { Array($0) }
-        let plaintext = Self.serviceCredentialPrefix + Self.base64URL(randomBytes)
+        let plaintext = prefix + Self.base64URL(randomBytes)
         return (plaintext, hash(plaintext))
     }
 

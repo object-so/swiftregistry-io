@@ -346,6 +346,60 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         XCTAssertEqual(target.quarantined, quarantined)
                     })
             }
+            let registrationID = UUID()
+            let registrationPath = "api/operator/auth/trusted-publishers/\(registrationID)"
+            let policy = GitHubTrustedPublishing(audience: "https://registry.example.com/\(registrationID)",
+                subject: "repo:fixture/release:ref:refs/tags/v1.2.3", repositoryID: "123", repositoryOwnerID: "456",
+                workflowRef: "fixture/release/.github/workflows/release.yml@refs/tags/v1.2.3", ref: "refs/tags/v1.2.3",
+                refType: "tag", event: "push", environment: nil, runnerEnvironment: "self-hosted", reusableWorkflow: nil)
+            let policyJSON = String(decoding: try JSONEncoder().encode(policy), as: UTF8.self)
+            let sql = try PublishJobs.sql(app.db)
+            let organizationID = try organization.requireID(), packageID = try package.requireID()
+            let pending = try await sql.raw("""
+                INSERT INTO trusted_publisher_registrations (id, organization_id, package_id, policy_json, disabled_at)
+                VALUES (\(bind: registrationID), \(bind: organizationID), \(bind: packageID), \(bind: policyJSON), now())
+                RETURNING epoch
+                """).first()
+            let epoch = try XCTUnwrap(pending).decode(column: "epoch", as: UUID.self)
+            let approval = OperatorSensitiveAction.activateTrustedPublisher(registrationID: registrationID, epoch: epoch,
+                reason: "Reviewed workflow provenance")
+            try await app.test(.GET, registrationPath, headers: headers) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
+            try await app.test(.POST, "api/operator/auth/action/options", headers: headers,
+                beforeRequest: { try $0.content.encode(approval, as: .json) }, afterResponse: { response async in
+                    XCTAssertEqual(response.status, .notFound)
+                })
+            configureTrustedPublishing(app, enabled: true, noOutbound: false)
+            try await app.test(.GET, registrationPath, headers: headers) { response async throws in
+                struct Review: Decodable { let epoch: UUID; let policy: GitHubTrustedPublishing }
+                XCTAssertEqual(response.status, .ok)
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store")
+                let review = try response.content.decode(Review.self)
+                XCTAssertEqual(review.epoch, epoch)
+                XCTAssertEqual(review.policy.repositoryID, policy.repositoryID)
+            }
+            let (approvalChallenge, approvalBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: approval)
+            let approvalAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: approvalChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 9)
+            let approvalHeaders = self.operatorHeaders(tokens, origin: origin, binding: approvalBinding,
+                session: current, actorID: options.accountID)
+            try await app.test(.POST, "api/operator/auth/action", headers: approvalHeaders,
+                beforeRequest: { try $0.content.encode(ActionBody(action: approval, locale: "ko", credential: approvalAssertion.credential)) },
+                afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    XCTAssertEqual(try response.content.decode(OperatorAuthController.ActionResult.self).registrationID, registrationID)
+                })
+            let activationAudit = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == registrationID)
+                .filter(\.$action == "operator.trusted-publisher.activated").first()
+            XCTAssertEqual(activationAudit?.actorID, options.accountID)
+            XCTAssertEqual(activationAudit?.reason, "Reviewed workflow provenance")
+            try await app.test(.GET, registrationPath, headers: headers) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
+            try await self.runSupplyChainExceptionFixture(app, package: packageID, tokens: tokens, origin: origin,
+                actor: options.accountID, session: current, key: key, credentialID: id)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.GET, "api/operator/auth/me", headers: headers,
@@ -361,7 +415,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 8 : 9
+                let counter: UInt32 = scenario == "counter" ? 12 : 13
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -378,12 +432,105 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 8, scenario)
+                XCTAssertEqual(savedKey?.signCount, 12, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()
             XCTAssertEqual(remaining, 0); XCTAssertEqual(customers, 0)
         }
+    }
+
+    private func runSupplyChainExceptionFixture(_ app: Application, package: UUID, tokens: TokenHasher, origin: OperatorOrigin,
+        actor: UUID, session: String, key: P256.Signing.PrivateKey, credentialID: Data) async throws {
+        let sql = try PublishJobs.sql(app.db), candidateID = UUID()
+        let archive = String(repeating: "a", count: 64)
+        let raw = Data("verified input fixture".utf8)
+        let digest = SourceArchiveChecksum.sha256Hex(Array(raw))
+        try await sql.raw("""
+            INSERT INTO package_supply_chain_policies (package_id, mode, max_age_seconds, reject_advisories, prohibited_licenses)
+            VALUES (\(bind: package), 'enforce', 3600, true, ARRAY[]::text[])
+            """).run()
+        try await sql.raw("""
+            INSERT INTO candidate_release_evidence
+                (id, package_id, version, archive_sha256, provenance_sha256, sbom_sha256, provenance, sbom, builder_id)
+            VALUES (\(bind: candidateID), \(bind: package), '2.0.0', \(bind: archive), \(bind: digest), \(bind: digest),
+                    \(bind: raw), \(bind: raw), 'fixture')
+            """).run()
+        let report = try await sql.raw("""
+            INSERT INTO candidate_supply_chain_reports
+                (package_id, version, archive_sha256, provenance_sha256, source, queried_at, data_updated_at,
+                 source_available, coverage_complete, identifiers, database_sha256, valid_until)
+            VALUES (\(bind: package), '2.0.0', \(bind: archive), \(bind: digest), 'osv', now(), now(), true, true, ARRAY['OSV-1'], repeat('a',64), now() + interval '10 minutes')
+            RETURNING revision
+            """).first()
+        let original = try XCTUnwrap(report).decode(column: "revision", as: UUID.self)
+        let lookup = "api/operator/auth/supply-chain/candidates/\(candidateID)"
+        let headers = operatorHeaders(tokens, origin: origin, session: session, actorID: actor)
+        try await app.test(.GET, lookup, headers: headers) { response async throws in
+            XCTAssertEqual(response.status, .ok)
+            let content = try response.content.decode(OperatorSupplyChainExceptions.Review.self)
+            XCTAssertEqual(content.candidate.candidateID, candidateID)
+            XCTAssertEqual(content.findings.first?.reportRevision, original)
+            XCTAssertEqual(content.findings.first?.databaseSHA256, String(repeating: "a", count: 64))
+            XCTAssertNotNil(content.findings.first?.validUntil)
+            XCTAssertTrue(content.activeExceptions.isEmpty)
+        }
+        let expires = Int(Date().addingTimeInterval(900).timeIntervalSince1970)
+        let cause = "Reviewed risk for this candidate"
+        let stale = OperatorSensitiveAction.approveSupplyChainException(.init(candidateID: candidateID, reportRevision: original,
+            source: .osv, identifier: "OSV-1", expiresAtEpochSeconds: expires), reason: cause)
+        let challenge = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: stale)
+        let newReport = try await sql.raw("""
+            UPDATE candidate_supply_chain_reports SET queried_at = clock_timestamp() WHERE revision = \(bind: original) RETURNING revision
+            """).first()
+        let current = try XCTUnwrap(newReport).decode(column: "revision", as: UUID.self)
+        XCTAssertNotEqual(original, current)
+        _ = try await finishSupplyChainAction(app, action: stale, challenge: challenge, tokens: tokens,
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 10, expected: .unauthorized)
+
+        let approval = OperatorSensitiveAction.approveSupplyChainException(.init(candidateID: candidateID, reportRevision: current,
+            source: .osv, identifier: "OSV-1", expiresAtEpochSeconds: expires), reason: cause)
+        let approvalChallenge = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: approval)
+        let exception = try await finishSupplyChainAction(app, action: approval, challenge: approvalChallenge, tokens: tokens,
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 11, expected: .ok)
+        let exceptionID = try XCTUnwrap(exception)
+        let withException = try await PublishSupplyChainGate.evaluate(package: package, version: "2.0.0", archive: archive, on: sql)
+        XCTAssertEqual(withException?.decision, .hold)
+        XCTAssertEqual(withException?.exceptionCount, 1)
+
+        let revoke = OperatorSensitiveAction.revokeSupplyChainException(exceptionID: exceptionID, reason: "Risk review withdrawn")
+        let revocation = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: revoke)
+        let revoked = try await finishSupplyChainAction(app, action: revoke, challenge: revocation, tokens: tokens,
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 12, expected: .ok)
+        XCTAssertEqual(revoked, exceptionID)
+        let afterRevocation = try await PublishSupplyChainGate.evaluate(package: package, version: "2.0.0", archive: archive, on: sql)
+        XCTAssertEqual(afterRevocation?.decision, .reject)
+        let events = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == exceptionID).all()
+        XCTAssertEqual(Set(events.map(\.action)), ["operator.supply-chain-exception.approved", "operator.supply-chain-exception.revoked"])
+        XCTAssertEqual(Set(events.compactMap(\.reason)), [cause, "Risk review withdrawn"])
+        try await sql.raw("DELETE FROM candidate_release_evidence WHERE id = \(bind: candidateID)").run()
+        let history = try await sql.raw("""
+            SELECT report_revision FROM supply_chain_exception_history WHERE exception_id = \(bind: exceptionID)
+            """).first()
+        XCTAssertEqual(try XCTUnwrap(history).decode(column: "report_revision", as: UUID.self), current)
+    }
+
+    private func finishSupplyChainAction(_ app: Application, action: OperatorSensitiveAction, challenge: (String, String),
+        tokens: TokenHasher, origin: OperatorOrigin, actor: UUID, session: String, key: P256.Signing.PrivateKey,
+        credentialID: Data, counter: UInt32, expected: HTTPResponseStatus) async throws -> UUID? {
+        let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: challenge.0,
+            origin: XCTUnwrap(URL(string: origin.origin)), counter: counter)
+        let headers = operatorHeaders(tokens, origin: origin, binding: challenge.1, session: session, actorID: actor)
+        var exception: UUID?
+        try await app.test(.POST, "api/operator/auth/action", headers: headers,
+            beforeRequest: { try $0.content.encode(ActionBody(action: action, locale: "ko", credential: assertion.credential)) },
+            afterResponse: { response async throws in
+                XCTAssertEqual(response.status, expected)
+                if response.status == .ok {
+                    exception = try response.content.decode(OperatorAuthController.ActionResult.self).exceptionID
+                }
+            })
+        return exception
     }
 
     func testOperatorActionHTTPRejectsInvalidWirePayloadWithoutIssuingChallenge() async throws {

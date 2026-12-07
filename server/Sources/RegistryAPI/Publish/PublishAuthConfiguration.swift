@@ -39,11 +39,22 @@ struct PublishTokenAuthenticator: PublishAuthenticator {
     let db: any Database
     let hasher: TokenHasher?
     let envToken: String?
+    var trustedPublishingEnabled = false
 
     /// last-used 갱신 throttle 창. 인증마다 row를 쓰지 않도록 직전 기록이 이 창 이내면 건너뛴다(쓰기 증폭 완화).
     static let usageThrottle: TimeInterval = 60
 
     func authenticate(bearer: String, clientIP: String?) async throws -> PublishIdentity {
+        if bearer.hasPrefix(TokenHasher.trustedPublishCredentialPrefix) {
+            guard trustedPublishingEnabled, let hasher else { throw AuthError.invalidToken }
+            let trusted: TrustedPublishCredentials.Authorized
+            do { trusted = try await TrustedPublishCredentials(database: db, tokens: hasher).authenticate(bearer) }
+            catch TrustedPublishCredentials.Failure.invalidCredential { throw AuthError.invalidToken }
+            let org = try await Organization.find(trusted.organizationID, on: db)
+            guard let org else { throw AuthError.invalidToken }
+            return PublishIdentity(organizationID: trusted.organizationID, trustedPublishingCredentialID: trusted.id,
+                actorLabel: "trusted-publishing:\(trusted.id.uuidString)", organizationLabel: org.slug, scopes: [])
+        }
         if let identity = Self.envIdentity(bearer: bearer, envToken: envToken) {
             return identity
         }
@@ -191,7 +202,7 @@ func configurePublishAuth(_ app: Application, pepper: String?, envToken: String?
     }
 
     app.publishAuthenticatorFactory = { request in
-        PublishTokenAuthenticator(db: request.db, hasher: hasher, envToken: effectiveEnvToken)
+        PublishTokenAuthenticator(db: request.db, hasher: hasher, envToken: effectiveEnvToken, trustedPublishingEnabled: request.application.trustedPublishingKeys != nil)
     }
 
     let dbPath = hasher == nil ? "DB 토큰 비활성(pepper 없음)" : "DB 토큰(peppered)"

@@ -684,6 +684,7 @@
       "deliveries": "配信履歴",
       "remove": "削除",
       "events": {
+        "supply_chain.policy_alert": "サプライチェーンポリシーの通知",
         "release.published": "リリース公開",
         "token.expiring": "トークンの有効期限まで7日以内",
         "certificate.expiring": "証明書の有効期限まで30日以内",
@@ -1423,7 +1424,7 @@
       }
     ],
     "limitTitle": "限界",
-    "limit": "署名は配布物の完全性と信頼ポリシーを確認する手段です。悪意あるコードがないことを保証するものではなく、署名鍵と CI 権限もあわせて保護する必要があります。",
+    "limit": "署名は配布物の完全性と信頼ポリシーを確認する手段です。悪意あるコードがないことを保証するものではなく、署名鍵と CI 権限もあわせて保護する必要があります。 スキャナーを利用できない場合やデータベースが古い場合は、最近公開された脆弱性を見落とすことがあります。公開時のポリシー判定は、その時点で確認した証拠に限られます。",
     "ctaCli": "CLI 設定ガイド",
     "ctaPolicyDoc": "セキュリティポリシー文書",
     "whyTitle": "信頼境界が重要な理由",
@@ -1809,6 +1810,26 @@
     "noPolicy": "ポリシーはありません。",
     "version": "リリースバージョン",
     "release": "リリース署名状態",
+    "releasePublishAuthorization": "公開時の資格情報",
+    "releasePublishNotRecorded": "公開時の資格情報は記録されていません。",
+    "releasePublishCredential": {
+      "registryToken": "レジストリトークン",
+      "serviceAccount": "サービスアカウント",
+      "trustedPublisher": "信頼済み公開者の資格情報"
+    },
+    "releasePolicyEvaluation": "公開時のポリシー判定",
+    "releasePolicyNotRecorded": "記録されたポリシー判定はありません。",
+    "releasePolicyDecision": {
+      "allow": "ポリシーで許可",
+      "observe": "観測",
+      "warn": "警告"
+    },
+    "releaseEvidence": "リリースの来歴とSBOM",
+    "releaseEvidenceUnavailable": "リリースの証明情報を取得できません。",
+    "releaseEvidenceEmpty": "登録された来歴はありません。",
+    "downloadProvenance": "来歴をダウンロード",
+    "downloadSBOM": "SBOMをダウンロード",
+    "sbomNotLinked": "関連付けられたSBOMはありません",
     "publisherSignature": "公開者の署名",
     "registryAttestation": "レジストリの証明",
     "present": "あり",

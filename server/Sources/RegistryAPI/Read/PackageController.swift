@@ -122,7 +122,8 @@ struct PackageController: RouteCollection {
         let nameValue = detail.id.name.value
         let versionString = detail.version.precedenceDescription
 
-        let body = ReleaseMetadataBody(
+        let includeSupplyChain = req.query[String.self, at: "include"] == "supply-chain"
+        var body = ReleaseMetadataBody(
             id: detail.id.value,
             version: versionString,
             resources: detail.resources.map(ReleaseResourceBody.init),
@@ -130,6 +131,14 @@ struct PackageController: RouteCollection {
             // SE-0292 §4.2 publishedAt(ISO 8601). 레지스트리가 기록한 발행 시각(Release.created_at). 없으면 생략.
             publishedAt: detail.publishedAt.map(RegistryResponseFactory.iso8601String)
         )
+        if includeSupplyChain {
+            do {
+                body.supplyChain = try await req.packageQuery.releaseEvidence(scope: scopeValue, name: nameValue,
+                    version: versionString, authorization: req.readAuthorization).map(ReleaseEvidenceBody.init)
+            } catch let error as RegistryReadError {
+                throw RegistryAbort(error, instance: req.url.path)
+            }
+        }
         let response = try RegistryResponseFactory.releaseMetadata(body)
 
         // 주의: `Digest` 헤더는 표현(이 응답 본문)의 다이제스트이므로 소스 아카이브 체크섬을 여기 달지
@@ -162,7 +171,7 @@ struct PackageController: RouteCollection {
         }
 
         // 릴리스와 인접 버전 링크는 게시 중단·격리 상태를 재검증해야 한다.
-        response.headers.replaceOrAdd(name: .cacheControl, value: ReadCachePolicy.publicPackage)
+        response.headers.replaceOrAdd(name: .cacheControl, value: includeSupplyChain ? "private, no-store" : ReadCachePolicy.publicPackage)
         return response
     }
 

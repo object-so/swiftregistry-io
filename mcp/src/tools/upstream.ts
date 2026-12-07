@@ -58,6 +58,12 @@ export const releaseMetadata = shape<{
   id: string;
   version: string;
   publishedAt?: string;
+  supplyChain?: {
+    publishAuthorization?: "registryToken" | "serviceAccount" | "trustedPublisher";
+    provenanceVerified: boolean;
+    sbomLinked: boolean;
+    policyEvaluation?: { decision: "allow" | "observe" | "warn"; evaluatedAt: string };
+  };
   resources: { name: string; type: string; checksum: string; signing?: object }[];
 }>({
   type: "object",
@@ -66,6 +72,20 @@ export const releaseMetadata = shape<{
     id: text,
     version: { type: "string", pattern: SEMVER.source },
     publishedAt: dateTime,
+    supplyChain: {
+      type: "object",
+      required: ["provenanceVerified", "sbomLinked"],
+      properties: {
+        publishAuthorization: { enum: ["registryToken", "serviceAccount", "trustedPublisher"] },
+        provenanceVerified: { type: "boolean" },
+        sbomLinked: { type: "boolean" },
+        policyEvaluation: {
+          type: "object",
+          required: ["decision", "evaluatedAt"],
+          properties: { decision: { enum: ["allow", "observe", "warn"] }, evaluatedAt: dateTime },
+        },
+      },
+    },
     metadata: { type: "object" },
     resources: {
       type: "array",

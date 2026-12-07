@@ -80,6 +80,17 @@ public enum RegistryPersistence {
             AddDownloadDeliverySpoolReadiness(),
             AddDownloadDeliveryUsageIndexes(),
             ProtectBillingOrderOrganization(),
+            CreateTrustedPublishingTokenUses(),
+            CreateTrustedPublishCredentials(),
+            CreateReleaseProvenance(),
+            CreateReleaseSBOM(),
+            CreateCandidateReleaseEvidence(),
+            CreatePublishSupplyChainPolicy(),
+            IdentifySupplyChainReviewEvidence(),
+            AddCandidateOSVConsent(),
+            RecordCandidateAdvisoryDatabase(),
+            AddReleasePolicyEvaluation(),
+            AddReleasePublishAuthorization(),
         ]
     }
 }

@@ -186,6 +186,10 @@ paths:
         - $ref: "#/components/parameters/Name"
         - $ref: "#/components/parameters/Version"
         - $ref: "#/components/parameters/AcceptRegistry"
+        - name: include
+          in: query
+          description: 공급망 증명의 검증·연결 여부와 발행 시 정책 판정을 추가한다. 증명 원문과 보고서 상세는 반환하지 않는다.
+          schema: { type: string, enum: [supply-chain] }
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/RateLimitUnavailable" }
@@ -659,6 +663,24 @@ components:
                   signatureFormat: { type: string, enum: [cms-1.0.0] }
         metadata: { $ref: "#/components/schemas/PackageReleaseMetadata" }
         publishedAt: { type: string, format: date-time }
+        supplyChain:
+          type: object
+          description: 공급망 요약을 요청했고 소스 아카이브를 확인할 수 있을 때 반환한다.
+          required: [provenanceVerified, sbomLinked]
+          properties:
+            publishAuthorization:
+              type: string
+              enum: [registryToken, serviceAccount, trustedPublisher]
+              description: Credential class recorded at publication. Omitted for older releases without a record.
+            provenanceVerified: { type: boolean }
+            sbomLinked: { type: boolean }
+            policyEvaluation:
+              type: object
+              description: 발행 시 기록한 과거 판정. 평가를 확인할 수 없으면 생략한다.
+              required: [decision, evaluatedAt]
+              properties:
+                decision: { type: string, enum: [allow, observe, warn] }
+                evaluatedAt: { type: string, format: date-time }
     PackageReleaseMetadata:
       type: object
       additionalProperties: true

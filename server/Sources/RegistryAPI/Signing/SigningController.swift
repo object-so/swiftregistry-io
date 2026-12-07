@@ -1,3 +1,4 @@
+import Foundation
 import RegistryCore
 import Vapor
 
@@ -23,7 +24,19 @@ struct SigningController: RouteCollection {
         policy.get(use: signingPolicy)
         policy.on(.PUT, body: .stream, use: updateSigningPolicy)
         policy.delete(use: deleteSigningPolicy)
+        let supplyChain = org.grouped("packages", ":scope", ":name", "supply-chain-policy")
+        supplyChain.get(use: supplyChainPolicy)
+        supplyChain.on(.PUT, body: .stream, use: updateSupplyChainPolicy)
+        supplyChain.delete(use: deleteSupplyChainPolicy)
         org.get("packages", ":scope", ":name", "releases", ":version", "signature", use: releaseSignature)
+        let provenance = org.grouped("packages", ":scope", ":name", "releases", ":version", "provenance")
+        provenance.get(use: listReleaseProvenance)
+        provenance.on(.POST, body: .stream, use: attachProvenance)
+        provenance.get(":digest", use: releaseProvenance)
+        provenance.on(.PUT, ":digest", "sbom", body: .stream, use: attachSBOM)
+        provenance.get(":digest", "sbom", use: releaseSBOM)
+        org.on(.POST, "packages", ":scope", ":name", "release-candidates", ":version", "evidence",
+               body: .stream, use: stageReleaseEvidence)
     }
 
     func createCertificate(_ req: Request) async throws -> Response {
@@ -142,6 +155,113 @@ struct SigningController: RouteCollection {
                                                           scope: req.parameters.require("scope"), name: req.parameters.require("name"),
                                                           version: req.parameters.require("version")))
         }
+    }
+
+    private func supplyChainPolicy(_ req: Request) async throws -> Response {
+        try await perform(req) { _, org, caller in
+            let store = PackageSupplyChainPolicyStore(database: req.db, clientIP: nil)
+            return try await Self.response(store.read(org: org, caller: caller,
+                scope: req.parameters.require("scope"), name: req.parameters.require("name")))
+        }
+    }
+
+    private func updateSupplyChainPolicy(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            let store = PackageSupplyChainPolicyStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let input = try await Self.decode(PackageSupplyChainPolicyStore.Settings.self, req, maxBytes: 128 * 1024)
+            return try await Self.response(store.replace(org: org, caller: caller,
+                scope: req.parameters.require("scope"), name: req.parameters.require("name"), input: input))
+        }
+    }
+
+    private func deleteSupplyChainPolicy(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            let store = PackageSupplyChainPolicyStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            _ = try await store.replace(org: org, caller: caller,
+                scope: req.parameters.require("scope"), name: req.parameters.require("name"), input: nil)
+            return Response(status: .noContent, headers: ["Cache-Control": "private, no-store"])
+        }
+    }
+
+    private func stageReleaseEvidence(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            guard let configuration = req.application.releaseProvenance else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let body = try await Self.decode(ReleaseProvenanceStore.CandidateEvidenceInput.self, req, maxBytes: 7 * 1_048_576)
+            let result = try await store.stage(org: org, caller: caller, release: provenanceCoordinates(req),
+                input: body, configuration: configuration)
+            return try Self.response(result.receipt, status: result.created ? .created : .ok)
+        }
+    }
+
+    private func attachProvenance(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            guard let configuration = req.application.releaseProvenance else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let result = try await store.submit(org: org, caller: caller, release: provenanceCoordinates(req),
+                document: Self.provenanceBody(req, limit: BuildProvenance.maximumEnvelopeBytes), configuration: configuration)
+            return try Self.response(result.receipt, status: result.created ? .created : .ok)
+        }
+    }
+
+    private func attachSBOM(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            guard let configuration = req.application.releaseProvenance else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let result = try await store.submitSBOM(org: org, caller: caller, release: provenanceCoordinates(req),
+                provenanceDigest: provenanceDigest(req), document: Self.provenanceBody(req, limit: CycloneDXEvidence.maximumDocumentBytes),
+                configuration: configuration)
+            return try Self.response(result.receipt, status: result.created ? .created : .ok)
+        }
+    }
+
+    private func listReleaseProvenance(_ req: Request) async throws -> Response {
+        try await perform(req) { _, org, caller in
+            guard req.application.releaseProvenance != nil else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: nil)
+            let inventory = try await store.inventory(org: org, caller: caller, release: provenanceCoordinates(req))
+            return try Self.response(inventory)
+        }
+    }
+
+    private func releaseProvenance(_ req: Request) async throws -> Response {
+        try await readProvenanceDocument(req, sbom: false)
+    }
+
+    private func releaseSBOM(_ req: Request) async throws -> Response {
+        try await readProvenanceDocument(req, sbom: true)
+    }
+
+    private func readProvenanceDocument(_ req: Request, sbom: Bool) async throws -> Response {
+        try await perform(req) { _, org, caller in
+            guard req.application.releaseProvenance != nil else { throw SigningStoreError.notFound }
+            let store = ReleaseProvenanceStore(database: req.db, clientIP: nil)
+            let document = try await store.document(org: org, caller: caller, release: provenanceCoordinates(req),
+                digest: provenanceDigest(req), sbom: sbom)
+            return Response(status: .ok, headers: ["Cache-Control": "private, no-store", "Content-Type": "application/json",
+                "Content-Disposition": "attachment"], body: .init(data: document))
+        }
+    }
+
+    private static func provenanceBody(_ req: Request, limit: Int) async throws -> Data {
+        try AuthController.requireJSON(req)
+        let body = try await req.body.collect(max: limit).get()
+        guard let body, body.readableBytes <= limit else { throw Abort(.payloadTooLarge) }
+        return Data(body.readableBytesView)
+    }
+
+    private func provenanceDigest(_ req: Request) throws -> String {
+        let digest = try req.parameters.require("digest")
+        guard digest.utf8.count == 64,
+              digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw SigningStoreError.notFound
+        }
+        return digest
+    }
+
+    private func provenanceCoordinates(_ req: Request) throws -> ReleaseProvenanceStore.Coordinates {
+        try .init(scope: req.parameters.require("scope"), name: req.parameters.require("name"),
+                  version: req.parameters.require("version"))
     }
 
     /// - Parameter write: owner 전용 작업이면 true. `operation` 은 본문·하위 경로 값을 해석하므로, 그 전에 권한을 확인한다 —

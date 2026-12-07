@@ -168,8 +168,9 @@ struct NotificationEmailJob: LeasedScheduledJob {
                 }
                 guard let event = try await NotificationEvent.find(delivery.$event.id, on: db),
                       let user = try await User.find(delivery.$user.id, on: db),
-                      try await Membership.query(on: db).filter(\.$organization.$id == event.$organization.id)
-                        .filter(\.$user.$id == delivery.$user.id).first() != nil,
+                      let member = try await Membership.query(on: db).filter(\.$organization.$id == event.$organization.id)
+                        .filter(\.$user.$id == delivery.$user.id).first(),
+                      ObservationEvent(rawValue: event.event)?.allowsEmail(for: member.role) != false,
                       try await NotificationPreference.query(on: db).filter(\.$organization.$id == event.$organization.id)
                         .filter(\.$user.$id == delivery.$user.id).filter(\.$event == event.event).first()?.email == true else {
                     delivery.status = "suppressed"
@@ -209,6 +210,11 @@ public func observationJobs(_ app: Application) throws -> [any ScheduledJob] {
     if OSVScanJob.enabled({ Environment.get($0) }), !OutboundPolicy.noOutbound(Environment.get("REGISTRY_NO_OUTBOUND")) {
         jobs.append(OSVScanJob(client: HTTPOSVClient()))
     }
+    let candidateScanner: HTTPOSVClient? = Environment.get("SUPPLY_CHAIN_OSV_SCAN_ENABLED") == "true"
+        && !OutboundPolicy.noOutbound(Environment.get("REGISTRY_NO_OUTBOUND")) ? HTTPOSVClient() : nil
+    let offline = try SignedCandidateAdvisoryScanner.configured(snapshotPath: Environment.get("SUPPLY_CHAIN_OSV_SNAPSHOT_FILE"),
+        keyPath: Environment.get("SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE"))
+    jobs.append(CandidateSupplyChainScanJob(scanner: candidateScanner, offline: offline))
     // This reads configured environment through the existing loader only when the worker starts.
     if let pepper = try secretEnv("TOKEN_HASH_PEPPER"), !pepper.isEmpty {
         jobs.append(WebhookDeliveryJob(sender: HTTPWebhookSender.live(app), tokens: try TokenHasher(pepper: pepper)))

@@ -1,5 +1,5 @@
 {
-  "originHash" : "dca192654055f3abd350ecca35d174f369e55b2584489acf3748d27f77e174ef",
+  "originHash" : "bc042643bc97ae780241a35913e3a84b2d11bd045ab96e188ee7c479ef3ead3a",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -65,12 +65,30 @@
       }
     },
     {
+      "identity" : "jsonschema.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kylef/JSONSchema.swift.git",
+      "state" : {
+        "revision" : "d14de4b2d9205068c9db89c00d097ca43c897000",
+        "version" : "0.6.0"
+      }
+    },
+    {
       "identity" : "multipart-kit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/multipart-kit.git",
       "state" : {
         "revision" : "3498e60218e6003894ff95192d756e238c01f44e",
         "version" : "4.7.1"
+      }
+    },
+    {
+      "identity" : "pathkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kylef/PathKit.git",
+      "state" : {
+        "revision" : "3bfd2737b700b9a36565a8c94f4ad2b050a5e574",
+        "version" : "1.0.1"
       }
     },
     {
@@ -134,6 +152,15 @@
       "state" : {
         "revision" : "47454bf79649691da406978ae803b51b54246d6e",
         "version" : "7.14.0"
+      }
+    },
+    {
+      "identity" : "spectre",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kylef/Spectre.git",
+      "state" : {
+        "revision" : "26cc5e9ae0947092c7139ef7ba612e34646086c7",
+        "version" : "0.10.1"
       }
     },
     {

@@ -272,9 +272,9 @@ final class PublishE2ETests: XCTestCase {
                                 bytes: [UInt8] = PublishE2ETests.archiveBytes, metadata: String? = nil,
                                 expected: HTTPResponseStatus = .accepted, detail: String? = nil,
                                 signingWith chain: PackageSignatureTestCertificates? = nil,
-                                inspectProblem: (RegistryProblem) -> Void = { _ in }) async throws {
+                                token: String = "e2e", inspectProblem: (RegistryProblem) -> Void = { _ in }) async throws {
         try await app.test(.PUT, "acme/tool/\(version)", beforeRequest: { req in
-            req.headers.bearerAuthorization = .init(token: "e2e")
+            req.headers.bearerAuthorization = .init(token: token)
             req.headers.contentType = HTTPMediaType(type: "multipart", subType: "form-data", parameters: ["boundary": Self.boundary])
             if asynchronous { req.headers.replaceOrAdd(name: "Prefer", value: "respond-async, wait=300") }
             var body = ByteBuffer()
@@ -317,9 +317,10 @@ final class PublishE2ETests: XCTestCase {
     private func stagingStore(_ app: Application) throws -> any ArtifactStore {
         try XCTUnwrap(app.artifactStoreFactory?(Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())))
     }
-    private func tick(_ app: Application, store: (any ArtifactStore)? = nil) async throws {
+    private func tick(_ app: Application, store: (any ArtifactStore)? = nil, allowTrustedPublishing: Bool = false) async throws {
         let worker = AsyncPublishJob(database: app.db, store: try store ?? stagingStore(app), limits: app.publishQueueLimits,
-            signingValidation: .init(now: { PackageSignatureTestCertificates.time }), registryCAProvider: app.registryCAProvider)
+            signingValidation: .init(now: { PackageSignatureTestCertificates.time }), allowTrustedPublishing: allowTrustedPublishing,
+            registryCAProvider: app.registryCAProvider)
         try await app.db.transaction { tx in try await worker.run(tx) }
         try await worker.afterRun()
     }
@@ -552,6 +553,89 @@ final class PublishE2ETests: XCTestCase {
             try await job.update(on: app.db)
             try await self.tick(app)
             try await self.assertFailedUnpublished(app, job: job, status: 422)
+        }
+    }
+
+    private func trustedPublishFixture(_ app: Application, org: UUID, version: String) async throws -> (token: String, registration: UUID) {
+        let hasher = try TokenHasher(pepper: "trusted-publish-route-fixture")
+        app.publishAuthenticatorFactory = { request in
+            PublishTokenAuthenticator(db: request.db, hasher: hasher, envToken: nil, trustedPublishingEnabled: true)
+        }
+        let package = try await RegistryCore.Package.query(on: app.db).first()
+        let packageID = try XCTUnwrap(package).requireID()
+        let registration = UUID()
+        let sql = try PublishJobs.sql(app.db)
+        let row = try await sql.raw("""
+            INSERT INTO trusted_publisher_registrations (id, organization_id, package_id, policy_json)
+            VALUES (\(bind: registration), \(bind: org), \(bind: packageID), '{}')
+            RETURNING epoch
+            """).first()
+        let epoch = try XCTUnwrap(row).decode(column: "epoch", as: UUID.self)
+        let token = hasher.generateTrustedPublishCredential()
+        try await sql.raw("""
+            INSERT INTO trusted_publish_credentials
+                (id, registration_id, organization_id, package_id, registration_epoch, scope, name, version, token_hash, expires_at)
+            VALUES (\(bind: UUID()), \(bind: registration), \(bind: org), \(bind: packageID), \(bind: epoch),
+                    'acme', 'tool', \(bind: version), \(bind: token.hash), \(bind: Date().addingTimeInterval(120)))
+            """).run()
+        return (token.plaintext, registration)
+    }
+
+    func testTrustedPublishingOnlyPublishesBoundReleaseAndDoesNotGrantPrivateRead() async throws {
+        try await withE2EApp { app, org in
+            let first = try await self.trustedPublishFixture(app, org: org, version: "1.0.0")
+            try await app.register(collection: LoginController())
+            try await app.test(.POST, "login", headers: ["Authorization": "Bearer \(first.token)"]) { response async in
+                XCTAssertEqual(response.status, .ok)
+            }
+            try await self.requestPublish(app, version: "2.0.0", asynchronous: false, expected: .forbidden, token: first.token)
+            try await self.requestPublish(app, asynchronous: false, expected: .created, token: first.token)
+            try await app.test(.GET, "acme/tool", headers: ["Accept": "application/vnd.swift.registry.v1+json",
+                "Authorization": "Bearer \(first.token)"]) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
+
+            let second = try await self.trustedPublishFixture(app, org: org, version: "2.0.0")
+            try await self.requestPublish(app, version: "2.0.0", token: second.token)
+            let job = try await self.queued(app)
+            let jobPath = "publish-jobs/\(try job.requireID())"
+            let peer = try await self.trustedPublishFixture(app, org: org, version: "2.0.0")
+            try await app.test(.GET, jobPath, headers: ["Authorization": "Bearer \(peer.token)"]) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
+            try await self.tick(app, allowTrustedPublishing: true)
+            try await app.test(.GET, jobPath, headers: ["Authorization": "Bearer \(second.token)"]) { response async in
+                XCTAssertEqual(response.status, .movedPermanently)
+                XCTAssertEqual(response.headers.first(name: .location), job.releaseURL)
+            }
+        }
+    }
+
+    func testTrustedPublishingRechecksRegistrationAtQueueExecutionAndFinalPersistence() async throws {
+        try await withE2EApp { app, org in
+            let first = try await self.trustedPublishFixture(app, org: org, version: "1.0.0")
+            try await self.requestPublish(app, token: first.token)
+            let job = try await self.queued(app)
+            let db = app.db
+            let sql = try PublishJobs.sql(db)
+            try await sql.raw("""
+                UPDATE trusted_publisher_registrations SET disabled_at = now() WHERE id = \(bind: first.registration)
+                """).run()
+            try await self.tick(app, allowTrustedPublishing: true)
+            try await self.assertFailedUnpublished(app, job: job, status: 403)
+
+            let second = try await self.trustedPublishFixture(app, org: org, version: "2.0.0")
+            let store = try self.stagingStore(app)
+            app.artifactStoreFactory = { _ in
+                MutatingPublishStore(base: store) {
+                    try await PublishJobs.sql(db).raw("""
+                        UPDATE trusted_publisher_registrations SET disabled_at = now() WHERE id = \(bind: second.registration)
+                        """).run()
+                }
+            }
+            try await self.requestPublish(app, version: "2.0.0", asynchronous: false, expected: .forbidden, token: second.token)
+            let versions = try await Release.query(on: app.db).count()
+            XCTAssertEqual(versions, 0)
         }
     }
 

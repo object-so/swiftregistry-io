@@ -128,7 +128,7 @@ def swiftpm_signing_certificates(directory):
     root_key.unlink()
     leaf_key.unlink()
     return root, leaf_der, key_der
-def run_native_swiftpm(env, directory, *, signed=False):
+def run_native_swiftpm(env, directory, *, signed=False, trusted_oidc=False):
     run_id = uuid.uuid4().hex[:16]
     database = f'swiftregistry_test_swiftpm_live_{run_id}'
     bucket = f'swiftpm-live-{run_id}'
@@ -155,6 +155,16 @@ def run_native_swiftpm(env, directory, *, signed=False):
             fixture_env.update(SWIFTPM_LIVE_SIGNING_CA=str(ca), SWIFTPM_LIVE_SIGNING_LEAF=str(leaf),
                                SWIFTPM_LIVE_SIGNING_KEY=str(key))
             method = 'testRealSwiftPMPublishesSignedPrivatePackage'
+        if trusted_oidc:
+            required = ('ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_REPOSITORY',
+                        'GITHUB_REPOSITORY_ID', 'GITHUB_REPOSITORY_OWNER_ID', 'GITHUB_REF', 'GITHUB_WORKFLOW_REF',
+                        'GITHUB_EVENT_NAME', 'GITHUB_JOB')
+            if not all(os.environ.get(name) for name in required):
+                raise RuntimeError('GitHub-issued workload identity context is missing')
+            fixture_env.update({name: os.environ[name] for name in required})
+            fixture_env.update(RUN_SWIFTPM_LIVE_TESTS='0', RUN_SWIFTPM_TRUSTED_OIDC_LIVE_TESTS='1',
+                               TRUSTED_PUBLISHING_ENABLED='true')
+            method = 'testRealGitHubOIDCExchangePublishesThroughNativeSwiftPM'
         selector = f'RegistryAPITests.SwiftPMPublishLiveTests/{method}'
         binary = directory / 'swift-build/debug/swiftregistryPackageTests.xctest'
         # FoundationNetworking uses the default CA bundle in this disposable container.
@@ -361,6 +371,44 @@ def ready(process, endpoint, ca):
     raise RuntimeError('Owned Caddy readiness deadline exceeded')
 
 
+def trusted_oidc_main():
+    if (platform.system() != 'Linux' or platform.machine() not in ['x86_64', 'amd64']
+            or os.environ.get('GITHUB_ACTIONS') != 'true' or not Path('/.dockerenv').exists()
+            or os.environ.get('GITHUB_JOB') != 'trusted-oidc-fixture'
+            or os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or os.environ.get('GITHUB_REPOSITORY') != 'object-so/swiftregistry-io'
+            or os.environ.get('GITHUB_REF') != 'refs/heads/feature/602-trusted-publisher-claims'):
+        raise RuntimeError('The OIDC fixture belongs to the isolated manual GitHub job')
+    expected = {name: value for name, value in SERVICES.items() if 'REDIS' not in name}
+    if any(os.environ.get(name) != value for name, value in expected.items()):
+        raise RuntimeError('Disposable PostgreSQL and MinIO configuration is required')
+    run = os.environ.get('GITHUB_RUN_ID', '')
+    attempt = os.environ.get('GITHUB_RUN_ATTEMPT', '')
+    if not all(re.fullmatch(r'[1-9][0-9]*', number) for number in [run, attempt]):
+        raise RuntimeError('Missing fixture ownership')
+    version = command(['swift', '--version'])
+    if not re.search(r'Swift version 6\.1(?:\D|$)', version):
+        raise RuntimeError('Linux Swift 6.1 is required')
+
+    temporary = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix=f'sr-trusted-oidc-{run}-{attempt}-', dir=temporary) as name:
+        directory = Path(name)
+        directory.chmod(0o700)
+        (directory / 'owner.json').write_text(json.dumps({
+            'repository': os.environ['GITHUB_REPOSITORY'], 'run': run, 'attempt': attempt, 'job': 'trusted-oidc-fixture',
+        }))
+        build_env = {key: os.environ[key] for key in
+                     ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'GITHUB_ACTIONS', 'LD_LIBRARY_PATH') if key in os.environ}
+        build_env['GIT_TERMINAL_PROMPT'] = '0'
+        test_command(swiftpm_args('build', directory, '--build-tests'), build_env, directory / 'swift-build.log', 9600)
+        certificates(directory)
+        run_native_swiftpm({**build_env, **expected}, directory, trusted_oidc=True)
+    if directory.exists():
+        raise RuntimeError('Owned OIDC fixture directory remains')
+    print('Native SwiftPM trusted GitHub OIDC fixture: one executed test, no skip; owned database and files removed', flush=True)
+
+
 def main():
     if (platform.system() != 'Linux' or platform.machine() not in ['x86_64', 'amd64']
             or os.environ.get('GITHUB_ACTIONS') != 'true' or not Path('/.dockerenv').exists()):
@@ -482,7 +530,12 @@ if __name__ == '__main__':
     for item in [signal.SIGTERM, signal.SIGHUP]:
         signal.signal(item, cancelled)
     try:
-        main()
+        if sys.argv[1:] == ['--trusted-oidc']:
+            trusted_oidc_main()
+        elif not sys.argv[1:]:
+            main()
+        else:
+            raise RuntimeError('Unknown fixture mode')
     except Exception as error:
         print('Signed TLS fixture failed: ' + type(error).__name__ + ': ' + str(error), file=sys.stderr)
         raise SystemExit(1)

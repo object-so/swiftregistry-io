@@ -637,6 +637,8 @@ final class PackageAccessDBTests: XCTestCase {
             try await release.create(on: app.db)
             try await ManifestDocument(releaseID: release.requireID(), filename: "Package.swift",
                                        content: "// swift-tools-version: 6.0", isDefault: true).create(on: app.db)
+            try await Artifact(releaseID: release.requireID(), kind: .sourceArchive, checksum: String(repeating: "a", count: 64),
+                byteSize: 3, storageKey: "registry-request-fixture.zip").create(on: app.db)
             let repository = "https://github.com/fixture/request-kit"
             try await RepositoryMapping(packageID: f.packageA, repositoryURL: try RepositoryURL(repository)).create(on: app.db)
             let memberGrant = PackageGrant(organizationID: f.a, scopeID: f.scopeA, packageID: f.packageA,
@@ -654,7 +656,8 @@ final class PackageAccessDBTests: XCTestCase {
             try read.register(collection: PackageController()); try read.register(collection: ManifestController())
             try read.register(collection: IdentifiersController()); try read.register(collection: SearchController())
             let encoded = try XCTUnwrap(repository.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
-            let paths = ["access-a/kit", "access-a/kit/1.0.0", "access-a/kit/1.0.0/Package.swift", "identifiers?url=" + encoded]
+            let summary = "access-a/kit/1.0.0?include=supply-chain"
+            let paths = ["access-a/kit", "access-a/kit/1.0.0", summary, "access-a/kit/1.0.0/Package.swift", "identifiers?url=" + encoded]
             func verify(_ expected: HTTPResponseStatus, _ total: Int) async throws {
                 for plaintext in [normal.plaintext, service.plaintext] {
                     for basic in [false, true] {
@@ -662,9 +665,16 @@ final class PackageAccessDBTests: XCTestCase {
                         if basic { headers.basicAuthorization = .init(username: "token", password: plaintext) }
                         else { headers.bearerAuthorization = .init(token: plaintext) }
                         for path in paths {
-                            try await app.test(.GET, path, headers: headers) { response async in
+                            try await app.test(.GET, path, headers: headers) { response async throws in
                                 XCTAssertEqual(response.status, expected, path)
                                 XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store")
+                                if expected == .ok, path == summary {
+                                    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(response.body.readableBytesView)) as? [String: Any])
+                                    let evidence = try XCTUnwrap(body["supplyChain"] as? [String: Any])
+                                    XCTAssertEqual(evidence["provenanceVerified"] as? Bool, false)
+                                    XCTAssertEqual(evidence["sbomLinked"] as? Bool, false)
+                                    XCTAssertNil(evidence["policyEvaluation"])
+                                }
                             }
                         }
                         try await app.test(.GET, "search?q=kit&limit=1&offset=1", headers: headers) { response async throws in

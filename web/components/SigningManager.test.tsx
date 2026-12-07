@@ -200,6 +200,36 @@ describe("signing UI", () => {
     expect(screen.getByText(t.unavailable)).toBeInTheDocument();
     expect(screen.getByText(cert.subject)).toBeInTheDocument();
   });
+  it("links verified provenance and linked SBOM without marking an unlinked SBOM available", async () => {
+    const digest = "a".repeat(64);
+    const unlinkedDigest = "b".repeat(64);
+    const provenance = {
+      documentSHA256: digest, archiveSHA256: "c".repeat(64), builderID: "builder",
+      verifiedAt: "2026-12-07T01:00:00Z",
+    };
+    get.mockResolvedValueOnce(result({ publisherSignature: { present: false }, registryAttestation: { present: false } }));
+    get.mockResolvedValueOnce(result({ entries: [
+      { provenance, sbom: { documentSHA256: "d".repeat(64), provenanceSHA256: digest, archiveSHA256: provenance.archiveSHA256, linkedAt: provenance.verifiedAt } },
+      { provenance: { ...provenance, documentSHA256: unlinkedDigest } },
+    ] }));
+    render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);
+
+    const path = `/api/orgs/${org.id}/packages/acme/kit/releases/1.0.0/provenance`;
+    expect(await screen.findByRole("link", { name: t.downloadSBOM })).toHaveAttribute("href", `${path}/${digest}/sbom`);
+    const links = screen.getAllByRole("link", { name: t.downloadProvenance });
+    expect(links.map(link => link.getAttribute("href"))).toEqual([`${path}/${digest}`, `${path}/${unlinkedDigest}`]);
+    expect(screen.getByText(t.sbomNotLinked)).toBeInTheDocument();
+  });
+  it("shows the stored policy warning even without provenance", async () => {
+    get.mockResolvedValueOnce(result({ publisherSignature: { present: false }, registryAttestation: { present: false } }));
+    get.mockResolvedValueOnce(result({ entries: [], publishAuthorization: "trustedPublisher", policyEvaluation: { decision: "warn", evaluatedAt: "2026-12-07T01:00:00Z" } }));
+    render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);
+
+    expect(await screen.findByText(t.releasePolicyDecision.warn)).toBeInTheDocument();
+    expect(screen.getByText(t.releasePublishCredential.trustedPublisher)).toBeInTheDocument();
+    expect(screen.getByText(t.releaseEvidenceEmpty)).toBeInTheDocument();
+    expect(screen.queryByText(t.releasePolicyDecision.allow)).not.toBeInTheDocument();
+  });
   it("release 404 does not claim unsigned", async () => {
     get.mockResolvedValue(result({}, 404));
     render(<ReleaseSignature locale="ko" org={org.id} scope="acme" name="kit" version="1.0.0" labels={t} />);

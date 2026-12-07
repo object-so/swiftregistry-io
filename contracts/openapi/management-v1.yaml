@@ -188,6 +188,43 @@ paths:
                   version: { type: string }
                   quarantined: { type: boolean }
         default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/trusted-publishers/{registrationID}:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    get:
+      tags: [operator-auth]
+      operationId: lookupTrustedPublisher
+      summary: Review the exact pending trusted-publisher registration as a superadmin
+      description: Requires trusted publishing to be enabled. Use the returned registration ID and epoch for the passkey challenge and completion.
+      security: [{ operatorCookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TrustedPublisherRegistrationID"
+        - $ref: "#/components/parameters/OptionalOperatorSubject"
+      responses:
+        "200":
+          description: Pending registration and immutable review snapshot. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrustedPublisherReview" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
+  /api/operator/auth/supply-chain/candidates/{candidateID}:
+    servers: [{ url: https://admin.swiftregistry.io }]
+    get:
+      tags: [operator-auth]
+      operationId: lookupSupplyChainCandidate
+      summary: Review release evidence and scan revisions as a superadmin
+      security: [{ operatorCookieAuth: [] }]
+      parameters:
+        - { name: candidateID, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/OptionalOperatorSubject"
+      responses:
+        "200":
+          description: Current evidence, scan revisions and active approvals. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperatorSupplyChainReview" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/OperatorAuthProblem" }
   /api/operator/auth/payment:
     servers: [{ url: https://admin.swiftregistry.io }]
     post:
@@ -317,7 +354,7 @@ paths:
     post:
       tags: [operator-auth]
       operationId: operatorActionOptions
-      summary: Bind a fresh passkey challenge to the displayed superadmin and exact action
+      summary: Bind a fresh passkey challenge to the displayed operator and exact action
       security: [{ operatorCookieAuth: [], operatorCSRF: [] }]
       parameters:
         - { $ref: "#/components/parameters/OperatorOrigin" }
@@ -340,7 +377,7 @@ paths:
       tags: [operator-auth]
       operationId: completeOperatorAction
       summary: Verify fresh passkey proof and apply the operator action
-      description: Requires current superadmin authority. The capability is sent only by the configured mail provider, never in this response. Delivery acknowledgement and audit must commit before a normally issued invitation becomes usable.
+      description: Requires a current operator role authorized for the selected action. Trusted-publisher activation requires superadmin, an enabled feature and the exact pending epoch. Invitations become usable after delivery acknowledgement and audit commit.
       security: [{ operatorCookieAuth: [], operatorCSRF: [], operatorBrowserBinding: [] }]
       parameters:
         - { $ref: "#/components/parameters/OperatorOrigin" }
@@ -371,6 +408,14 @@ paths:
                     required: [operatorID]
                     properties:
                       operatorID: { type: string, format: uuid }
+                  - type: object
+                    required: [registrationID]
+                    properties:
+                      registrationID: { type: string, format: uuid }
+                  - type: object
+                    required: [exceptionID]
+                    properties:
+                      exceptionID: { type: string, format: uuid }
                   - $ref: "#/components/schemas/OperatorPaymentCancellationReceipt"
                   - type: object
                     required: [releaseID, quarantined]
@@ -1355,6 +1400,118 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/trusted-publishers:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+    get:
+      tags: [organizations]
+      operationId: listTrustedPublishers
+      summary: List the latest trusted-publisher registrations as a current organization owner
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Registrations for this organization. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 100
+                items: { $ref: "#/components/schemas/TrustedPublisherRegistration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [organizations]
+      operationId: requestTrustedPublisher
+      summary: Request trusted publishing for a package owned by the organization
+      description: A current organization owner can create a pending registration. Its audience is derived by the server. A platform superadmin approves it separately.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        description: JSON body at most 8192 bytes.
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrustedPublisherRequest" }
+      responses:
+        "201":
+          description: Pending registration. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrustedPublisherRegistration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+  /api/orgs/{id}/trusted-publishers/{registrationID}:
+    delete:
+      tags: [organizations]
+      operationId: revokeTrustedPublisher
+      summary: Revoke a trusted publisher and its issued publishing credentials
+      description: Only a current organization owner can revoke a registration. Repeated revocation succeeds.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+        - $ref: "#/components/parameters/TrustedPublisherRegistrationID"
+      responses:
+        "204": { description: Revoked. Cache-Control is private, no-store. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/publish/trusted/{registrationID}/exchange:
+    servers:
+      - { url: https://registry.swiftregistry.io }
+      - { url: "http://127.0.0.1:8080" }
+    post:
+      tags: [organizations]
+      operationId: exchangeTrustedPublisherToken
+      summary: Exchange one GitHub Actions OIDC proof for a version-scoped SwiftPM publishing credential
+      description: Available when trusted publishing is enabled. The GitHub token must bind the exact approved registration audience and policy. Each token is consumed at most once. Use the returned credential as the native SwiftPM registry login token for this package version.
+      security: [{ githubActionsOIDC: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TrustedPublisherRegistrationID"
+      requestBody:
+        required: true
+        description: JSON body at most 2048 bytes.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, name, version]
+              properties:
+                scope: { type: string }
+                name: { type: string }
+                version: { type: string }
+      responses:
+        "200":
+          description: Scoped publishing credential. Cache-Control is no-store. The token is returned once and expires within five minutes or at the GitHub proof expiry, whichever comes first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt]
+                properties:
+                  token: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "503":
+          description: The exchange cannot reach its configured key source or storage.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
 
   /api/orgs/{id}/service-accounts:
     parameters:
@@ -3274,6 +3431,260 @@ paths:
               schema: { $ref: "#/components/schemas/ReleaseSignature" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [organizations]
+      operationId: listReleaseProvenance
+      summary: List verified attestations and their linked SBOM for a release
+      description: Requires a current organization membership and package read access. An accessible release with no evidence returns an empty list. Yanked and quarantined releases are hidden. The result includes recorded evidence and the policy decision at publication when available.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Verified evidence receipts for the release source archive.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseProvenanceInventory" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+    post:
+      tags: [organizations]
+      operationId: attachReleaseProvenance
+      summary: Verify and record a build attestation for an existing release
+      description: Requires a current organization owner and a configured trust profile for that package version. The DSSE JSON envelope must be at most 1 MiB and attest to the release source archive digest.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BuildProvenanceEnvelope" }
+      responses:
+        "200": { $ref: "#/components/responses/ExistingReleaseProvenance" }
+        "201":
+          description: Verified document was recorded with its audit event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseProvenanceReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The submitted evidence conflicts with stored evidence.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+      - name: digest
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+    get:
+      tags: [organizations]
+      operationId: getReleaseProvenance
+      summary: Retrieve the original verified attestation bytes
+      description: Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Exact original JSON document as an attachment. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BuildProvenanceEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/releases/{version}/provenance/{digest}/sbom:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+      - name: digest
+        in: path
+        required: true
+        description: SHA-256 of the stored provenance document.
+        schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+    put:
+      tags: [organizations]
+      operationId: linkReleaseSBOM
+      summary: Link CycloneDX inventory to the signed provenance for the same release
+      description: Requires a current organization owner. The original document must be at most 4 MiB and match the SHA-256 of the signed sbom.cdx.json subject.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CycloneDXInventory" }
+      responses:
+        "200":
+          description: The identical inventory was already linked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSBOMReceipt" }
+        "201":
+          description: The original inventory and linkage audit were recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSBOMReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The inventory conflicts with stored evidence.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+    get:
+      tags: [organizations]
+      operationId: getReleaseSBOM
+      summary: Retrieve the original linked CycloneDX inventory
+      description: Requires a current organization membership and package read access. Yanked and quarantined releases are hidden here.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Exact original JSON document as an attachment. Cache-Control is private, no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CycloneDXInventory" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/release-candidates/{version}/evidence:
+    post:
+      tags: [organizations]
+      operationId: stageReleaseCandidateEvidence
+      summary: Verify and stage signed build evidence for an unpublished package version
+      description: Requires a current organization owner and a configured trust profile. The attestation binds the proposed archive SHA-256 and exact CycloneDX bytes. Staged evidence expires after 24 hours. Identical retries return the original receipt.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OrgID"
+        - { name: scope, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        description: At most 7 MiB of JSON, with a 1 MiB provenance limit and a 4 MiB SBOM limit before Base64 encoding.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [archiveSHA256, provenance, sbom]
+              properties:
+                archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                provenance: { type: string, contentEncoding: base64 }
+                sbom: { type: string, contentEncoding: base64 }
+      responses:
+        "200":
+          description: Identical evidence is already staged.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CandidateEvidenceReceipt" }
+        "201":
+          description: Candidate evidence and audit were recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CandidateEvidenceReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The package version already exists or the evidence conflicts with existing bytes.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+
+  /api/orgs/{id}/packages/{scope}/{name}/supply-chain-policy:
+    parameters:
+      - $ref: "#/components/parameters/OrgID"
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [organizations]
+      operationId: getPackageSupplyChainPolicy
+      summary: Read the current package supply chain policy
+      description: Requires organization membership and package read access. An unset policy returns null.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/PackageSupplyChainPolicy" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+    put:
+      tags: [organizations]
+      operationId: updatePackageSupplyChainPolicy
+      summary: Replace the package supply chain policy as an organization owner
+      description: The policy is applied immediately to subsequent release commits. Enforce mode holds publication while required reports are unavailable.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PackageSupplyChainPolicySettings" }
+      responses:
+        "200": { $ref: "#/components/responses/PackageSupplyChainPolicy" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "503":
+          description: The configured SPDX schema is unavailable.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+    delete:
+      tags: [organizations]
+      operationId: deletePackageSupplyChainPolicy
+      summary: Remove the package supply chain policy as an organization owner
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "204": { description: Policy absent. Cache-Control is private, no-store. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: CSRF validation failed.
+          content:
+            application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/UnprocessableEntity" }
 
@@ -5533,6 +5944,11 @@ components:
       schema: { type: string, enum: ["1"] }
 
   securitySchemes:
+    githubActionsOIDC:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: GitHub Actions OIDC token for the server-generated registration audience.
     operatorCookieAuth:
       type: apiKey
       in: cookie
@@ -5614,6 +6030,11 @@ components:
         type: string
         format: uuid
         pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    TrustedPublisherRegistrationID:
+      name: registrationID
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     TeamID:
       name: teamId
       in: path
@@ -5692,6 +6113,27 @@ components:
       description: 대상 없음. 비-owner/비-멤버/cross-tenant도 동일 404(존재·역할 oracle 방지).
       content:
         application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
+    PackageSupplyChainPolicy:
+      description: Stored package policy. Cache-Control is private, no-store.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [policy]
+            properties:
+              policy:
+                oneOf:
+                  - $ref: "#/components/schemas/PackageSupplyChainPolicySettings"
+                  - type: "null"
+    ExistingReleaseProvenance:
+      description: Identical verified bytes were already recorded.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ReleaseProvenanceReceipt" }
+    PayloadTooLarge:
+      description: The request body exceeds the endpoint limit.
+      content:
+        application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } }
     UnsupportedMediaType:
       description: 상태변경 요청의 `Content-Type`이 `application/json`이 아님(CSRF 완화).
       content:
@@ -5751,7 +6193,7 @@ components:
         paymentCancellationStatus: { type: string, enum: [pending, rejected, provider_confirmed] }
     OperatorActionKey:
       type: string
-      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit, quarantineRelease, restoreRelease, cancelPayment]
+      enum: [invite, cancelInvitation, grantRole, revokeRole, exportAudit, quarantineRelease, restoreRelease, cancelPayment, activateTrustedPublisher, approveSupplyChainException, revokeSupplyChainException]
     OperatorRoleTarget:
       type: object
       required: [id, email]
@@ -5841,6 +6283,190 @@ components:
         action: { type: string }
         outcome: { type: string }
         createdAt: { type: string, format: date-time }
+    BuildProvenanceEnvelope:
+      type: object
+      required: [payloadType, payload, signatures]
+      properties:
+        payloadType: { type: string, const: application/vnd.in-toto+json }
+        payload: { type: string, minLength: 1, description: Base64 or base64url encoded signed bytes. }
+        signatures:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: object
+            required: [sig]
+            properties:
+              keyid: { type: string, description: Unauthenticated DSSE hint. }
+              sig: { type: string, minLength: 1, maxLength: 100 }
+    CycloneDXInventory:
+      type: object
+      description: CycloneDX 1.7 JSON inventory. The API validates signed linkage and the bundled Draft 7 schema. Optional string formats remain annotations.
+      additionalProperties: true
+      required: [bomFormat, specVersion]
+      properties:
+        bomFormat: { type: string, const: CycloneDX }
+        specVersion: { type: string, const: "1.7" }
+        version: { type: integer, minimum: 1 }
+    PackageSupplyChainPolicySettings:
+      type: object
+      required: [mode, maxAgeSeconds, rejectAdvisories, prohibitedLicenses]
+      properties:
+        mode: { type: string, enum: [monitor, warn, enforce] }
+        maxAgeSeconds: { type: integer, minimum: 1, maximum: 2147483647 }
+        rejectAdvisories: { type: boolean }
+        allowExternalOSV:
+          type: boolean
+          default: false
+          description: Allows the worker to send versioned dependency PURLs from unpublished candidates for this publicly visible package to OSV when external scanning is enabled.
+        prohibitedLicenses:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          items: { type: string, description: Exact case-sensitive identifier from the bundled SPDX list. }
+    OperatorSupplyChainReview:
+      type: object
+      required: [candidate, findings, activeExceptions]
+      properties:
+        candidate:
+          type: object
+          required: [candidateID, organizationID, packageID, version, archiveSHA256, provenanceSHA256, sbomSHA256, expiresAt]
+          properties:
+            candidateID: { type: string, format: uuid }
+            organizationID: { type: string, format: uuid }
+            packageID: { type: string, format: uuid }
+            version: { type: string }
+            archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            provenanceSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            sbomSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            expiresAt: { type: string, format: date-time }
+        findings:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            required: [source, reportRevision, identifiers, available]
+            properties:
+              source: { type: string, enum: [osv, cyclonedx] }
+              reportRevision: { type: string, format: uuid }
+              identifiers: { type: array, items: { type: string } }
+              dataUpdatedAt: { type: string, format: date-time }
+              databaseSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+              validUntil: { type: string, format: date-time }
+              available: { type: boolean }
+        activeExceptions:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, source, identifier, expiresAt]
+            properties:
+              id: { type: string, format: uuid }
+              source: { type: string, enum: [osv, cyclonedx] }
+              identifier: { type: string }
+              expiresAt: { type: string, format: date-time }
+    CandidateEvidenceReceipt:
+      type: object
+      required: [candidateID, archiveSHA256, provenanceSHA256, sbomSHA256, expiresAt]
+      properties:
+        candidateID: { type: string, format: uuid }
+        archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        provenanceSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        sbomSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        expiresAt: { type: string, format: date-time }
+    ReleaseSBOMReceipt:
+      type: object
+      required: [documentSHA256, provenanceSHA256, archiveSHA256, linkedAt]
+      properties:
+        documentSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        provenanceSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        linkedAt: { type: string, format: date-time }
+    ReleaseProvenanceInventory:
+      type: object
+      required: [entries]
+      properties:
+        publishAuthorization:
+          type: string
+          enum: [registryToken, serviceAccount, trustedPublisher]
+          description: Credential class recorded at publication. Omitted for older releases without a record.
+        policyEvaluation:
+          description: Historical policy decision at publication. Omitted when no recorded evaluation is bound to the release archive.
+          type: object
+          required: [decision, evaluatedAt]
+          properties:
+            decision: { type: string, enum: [allow, observe, warn] }
+            evaluatedAt: { type: string, format: date-time }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [provenance]
+            properties:
+              provenance: { $ref: "#/components/schemas/ReleaseProvenanceReceipt" }
+              sbom: { $ref: "#/components/schemas/ReleaseSBOMReceipt" }
+    ReleaseProvenanceReceipt:
+      type: object
+      required: [documentSHA256, archiveSHA256, builderID, verifiedAt]
+      properties:
+        documentSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        archiveSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        builderID: { type: string }
+        verifiedAt: { type: string, format: date-time }
+    TrustedPublisherClaims:
+      type: object
+      required: [subject, repositoryID, repositoryOwnerID, workflowRef, ref, refType, event, runnerEnvironment]
+      properties:
+        subject: { type: string, minLength: 1, maxLength: 512 }
+        repositoryID: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+        repositoryOwnerID: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+        workflowRef: { type: string, minLength: 1, maxLength: 1024 }
+        ref: { type: string, pattern: '^refs/(heads|tags)/.+' }
+        refType: { type: string, enum: [branch, tag] }
+        event: { type: string, enum: [push, workflow_dispatch] }
+        environment:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 256
+        runnerEnvironment: { type: string, enum: [github-hosted, self-hosted] }
+        reusableWorkflow:
+          type: [object, "null"]
+          required: [reference, revision]
+          properties:
+            reference: { type: string, minLength: 1, maxLength: 1024 }
+            revision: { type: string, pattern: '^[0-9a-f]{40}$' }
+    TrustedPublisherRequest:
+      allOf:
+        - $ref: "#/components/schemas/TrustedPublisherClaims"
+        - type: object
+          required: [packageID]
+          properties:
+            packageID: { type: string, format: uuid }
+    TrustedPublisherRegistration:
+      type: object
+      required: [id, packageID, audience, status]
+      properties:
+        id: { type: string, format: uuid }
+        packageID: { type: string, format: uuid }
+        audience: { type: string, format: uri }
+        status: { type: string, enum: [pending, active, revoked] }
+    TrustedPublisherReview:
+      type: object
+      required: [id, organizationID, packageID, scope, packageName, epoch, policy]
+      properties:
+        id: { type: string, format: uuid }
+        organizationID: { type: string, format: uuid }
+        packageID: { type: string, format: uuid }
+        scope: { type: string }
+        packageName: { type: string }
+        epoch: { type: string, format: uuid }
+        policy:
+          allOf:
+            - $ref: "#/components/schemas/TrustedPublisherClaims"
+            - type: object
+              required: [audience]
+              properties:
+                audience: { type: string, format: uri }
     OperatorAction:
       oneOf:
         - type: object
@@ -5900,6 +6526,32 @@ components:
             attemptID: { type: string, format: uuid }
             amount: { type: string, pattern: '^[1-9][0-9]*$' }
             expectedBalance: { type: string, pattern: '^[1-9][0-9]*$' }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+        - type: object
+          additionalProperties: false
+          required: [kind, registrationID, epoch, reason]
+          properties:
+            kind: { type: string, const: activateTrustedPublisher }
+            registrationID: { type: string, format: uuid }
+            epoch: { type: string, format: uuid, description: Exact pending version returned by lookupTrustedPublisher. }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+        - type: object
+          additionalProperties: false
+          required: [kind, candidateID, reportRevision, source, identifier, expiresAtEpochSeconds, reason]
+          properties:
+            kind: { type: string, const: approveSupplyChainException }
+            candidateID: { type: string, format: uuid }
+            reportRevision: { type: string, format: uuid }
+            source: { type: string, enum: [osv, cyclonedx] }
+            identifier: { type: string, pattern: '^[A-Za-z0-9+._-]{1,256}$' }
+            expiresAtEpochSeconds: { type: string, pattern: '^[1-9][0-9]{0,18}$', description: UTC Unix seconds as a decimal string. }
+            reason: { type: string, minLength: 1, maxLength: 500 }
+        - type: object
+          additionalProperties: false
+          required: [kind, exceptionID, reason]
+          properties:
+            kind: { type: string, const: revokeSupplyChainException }
+            exceptionID: { type: string, format: uuid }
             reason: { type: string, minLength: 1, maxLength: 500 }
       discriminator:
         propertyName: kind
@@ -6226,6 +6878,8 @@ components:
       - token.expiring
       - certificate.expiring
       - usage.limit
+      - supply_chain.policy_alert
+      description: Supply chain policy email preferences are available to organization owners. Alerts omit package coordinates and source evidence identifiers.
     AnalyticsDay:
       type: object
       required:
