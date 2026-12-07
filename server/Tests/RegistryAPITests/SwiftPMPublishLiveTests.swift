@@ -189,7 +189,11 @@ final class SwiftPMPublishLiveTests: XCTestCase {
         return (status, bytes)
     }
 
-    private func publishPrivatePackage(signed: Bool) async throws {
+    func testRealSwiftPMRechecksSupplyChainPolicyAfterBaseline() async throws {
+        try await publishPrivatePackage(signed: false, verifySupplyChain: true)
+    }
+
+    private func publishPrivatePackage(signed: Bool, verifySupplyChain: Bool = false) async throws {
         guard Environment.get("RUN_SWIFTPM_LIVE_TESTS") == "1" else {
             throw XCTSkip("Real SwiftPM requires an isolated test container and dedicated database.")
         }
@@ -319,6 +323,54 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let artifact = try await Artifact.query(on: app.db).first()
             let publishedArtifact = try XCTUnwrap(artifact)
             let checksum = publishedArtifact.checksum
+
+            if verifySupplyChain {
+                let policyPackage = try package.requireID()
+                try await sql.raw("""
+                    INSERT INTO package_supply_chain_policies (package_id, mode, max_age_seconds, reject_advisories, prohibited_licenses)
+                    VALUES (\(bind: policyPackage), 'enforce', 3600, true, ARRAY[]::text[])
+                    """).run()
+                let arguments = ["publish", "fixture.MyPackage", "1.0.2", "--url", baseURL] + signingArguments
+                let enforced = try await runSwift("package-registry", arguments: arguments, directory: directory, root: root, netrc: netrc)
+                if let job = try await PublishJob.query(on: app.db).filter(\.$version == "1.0.2").first(), job.state == "queued" {
+                    try await runPublishWorker(app)
+                    let blocked = try await PublishJob.find(job.requireID(), on: app.db)
+                    let problem = try XCTUnwrap(blocked?.problemJSON)
+                    XCTAssertEqual(try JSONDecoder().decode(RegistryProblem.self, from: Data(problem.utf8)).status, 409)
+                } else {
+                    XCTAssertNotEqual(enforced.status, 0)
+                }
+                let held = try await Release.query(on: app.db).filter(\.$version == "1.0.2").count()
+                XCTAssertEqual(held, 0)
+
+                try await sql.raw("UPDATE package_supply_chain_policies SET mode = 'warn' WHERE package_id = \(bind: policyPackage)").run()
+                let warning = try await runSwift("package-registry", arguments: arguments, directory: directory, root: root, netrc: netrc)
+                XCTAssertEqual(warning.status, 0, warning.category)
+                if try await Release.query(on: app.db).filter(\.$version == "1.0.2").count() == 0 {
+                    try await runPublishWorker(app)
+                }
+                let admitted = try await Release.query(on: app.db).filter(\.$version == "1.0.2").count()
+                XCTAssertEqual(admitted, 1)
+                let audits = try await AuditEvent.query(on: app.db)
+                    .filter(\.$action == "publish.supply_chain_policy.evaluated")
+                    .filter(\.$subject == "fixture/mypackage@1.0.2").all()
+                XCTAssertEqual(Set(audits.map(\.outcome)), [.denied, .warning])
+                let headers: HTTPHeaders = ["Accept": "application/vnd.swift.registry.v1+json", "Authorization": "Bearer " + plaintext]
+                for (version, expected) in [("1.0.0", nil), ("1.0.2", "warn")] as [(String, String?)] {
+                    try await app.test(.GET, "fixture/mypackage/" + version + "?include=supply-chain", headers: headers) { response async throws in
+                        XCTAssertEqual(response.status, .ok)
+                        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(response.body.readableBytesView)) as? [String: Any])
+                        let summary = try XCTUnwrap(json["supplyChain"] as? [String: Any])
+                        let decision = (summary["policyEvaluation"] as? [String: Any])?["decision"] as? String
+                        XCTAssertEqual(decision, expected)
+                    }
+                }
+                await app.server.shutdown()
+                try await token.delete(on: app.db)
+                try await app.autoRevert()
+                try await app.asyncShutdown()
+                return
+            }
 
             let actualSize = publishedArtifact.byteSize
             let quotaScope = PackageScope(organizationID: organizationID, scope: try Scope("quota-fixture"))
