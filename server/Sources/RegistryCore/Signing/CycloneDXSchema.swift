@@ -12,6 +12,19 @@ public enum CycloneDXSchema {
 
     private static let bundled: Data? = try? bundle()
 
+    private static let licenseIDs: Set<String>? = {
+        guard let bundled, let object = try? JSONSerialization.jsonObject(with: bundled) as? [String: Any],
+              let definitions = object["definitions"] as? [String: Any],
+              let spdx = definitions["registry-spdx.schema.json"] as? [String: Any],
+              let identifiers = spdx["enum"] as? [String] else { return nil }
+        return Set(identifiers)
+    }()
+
+    public static func recognizesLicenses(_ licenses: Set<String>) throws -> Bool {
+        guard let licenseIDs else { throw Failure.unavailable }
+        return licenses.isSubset(of: licenseIDs)
+    }
+
     public static func requireAvailable() throws {
         guard bundled != nil else { throw Failure.unavailable }
     }

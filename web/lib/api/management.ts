@@ -1942,6 +1942,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{id}/packages/{scope}/{name}/supply-chain-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the current package supply chain policy
+         * @description Requires organization membership and package read access. An unset policy returns null.
+         */
+        get: operations["getPackageSupplyChainPolicy"];
+        /**
+         * Replace the package supply chain policy as an organization owner
+         * @description The policy is applied immediately to subsequent release commits. Enforce mode holds publication while required reports are unavailable.
+         */
+        put: operations["updatePackageSupplyChainPolicy"];
+        post?: never;
+        /** Remove the package supply chain policy as an organization owner */
+        delete: operations["deletePackageSupplyChainPolicy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{id}/packages/{scope}/{name}/signing-policy": {
         parameters: {
             query?: never;
@@ -4005,6 +4035,13 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        PackageSupplyChainPolicySettings: {
+            /** @enum {string} */
+            mode: "monitor" | "warn" | "enforce";
+            maxAgeSeconds: number;
+            rejectAdvisories: boolean;
+            prohibitedLicenses: string[];
+        };
         CandidateEvidenceReceipt: {
             archiveSHA256: string;
             provenanceSHA256: string;
@@ -5325,6 +5362,17 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Stored package policy. Cache-Control is private, no-store. */
+        PackageSupplyChainPolicy: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    policy: components["schemas"]["PackageSupplyChainPolicySettings"] | null;
+                };
             };
         };
         /** @description Identical verified bytes were already recorded. */
@@ -10519,6 +10567,108 @@ export interface operations {
             };
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    getPackageSupplyChainPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PackageSupplyChainPolicy"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    updatePackageSupplyChainPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageSupplyChainPolicySettings"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PackageSupplyChainPolicy"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            /** @description The configured SPDX schema is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deletePackageSupplyChainPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 조직 UUID. */
+                id: components["parameters"]["OrgID"];
+                scope: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Policy absent. Cache-Control is private */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description CSRF validation failed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             422: components["responses"]["UnprocessableEntity"];
         };
     };

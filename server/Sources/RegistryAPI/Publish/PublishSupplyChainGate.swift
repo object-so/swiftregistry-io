@@ -5,13 +5,6 @@ import SQLKit
 enum PublishSupplyChainGate {
     typealias Policy = ReleaseSupplyChainPolicy
 
-    private struct Config: Decodable {
-        let mode: Policy.Mode
-        let max_age_seconds: Int
-        let reject_advisories: Bool
-        let prohibited_licenses: [String]
-    }
-
     private struct Candidate: Decodable {
         let provenance_sha256: String
         let sbom_sha256: String
@@ -51,12 +44,9 @@ enum PublishSupplyChainGate {
     }
 
     static func evaluate(package: UUID, version: String, archive: String, on sql: any SQLDatabase) async throws -> Record? {
-        guard let config = try await sql.raw("""
-            SELECT mode, max_age_seconds, reject_advisories, prohibited_licenses
-            FROM package_supply_chain_policies WHERE package_id = \(bind: package)
-            """).first(decoding: Config.self) else { return nil }
-        let policy = try Policy(mode: config.mode, maxAge: TimeInterval(config.max_age_seconds),
-            rejectAdvisories: config.reject_advisories, prohibitedLicenses: Set(config.prohibited_licenses))
+        guard let config = try await PackageSupplyChainPolicyStore.settings(package: package, on: sql) else { return nil }
+        let policy = try Policy(mode: config.mode, maxAge: TimeInterval(config.maxAgeSeconds),
+            rejectAdvisories: config.rejectAdvisories, prohibitedLicenses: Set(config.prohibitedLicenses))
         let selected = try await sql.raw("""
             SELECT provenance_sha256, sbom_sha256, expires_at FROM candidate_release_evidence
             WHERE package_id = \(bind: package) AND version = \(bind: version) AND archive_sha256 = \(bind: archive)

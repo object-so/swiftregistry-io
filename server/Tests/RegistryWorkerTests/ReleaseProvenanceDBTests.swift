@@ -52,6 +52,54 @@ final class ReleaseProvenanceDBTests: XCTestCase {
                     request.body = ByteBuffer(bytes: document)
                 }
             }
+            let policyPath = "api/orgs/\(orgID)/packages/acme/tool/supply-chain-policy"
+            let rawPolicy = Data(#"{"mode":"enforce","maxAgeSeconds":3600,"rejectAdvisories":true,"prohibitedLicenses":["MIT","GPL-3.0-only"]}"#.utf8)
+            let invalidPolicy = Data(#"{"mode":"warn","maxAgeSeconds":3600,"rejectAdvisories":true,"prohibitedLicenses":["UNKNOWN-LICENSE"]}"#.utf8)
+            try await app.test(.GET, policyPath, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async throws in
+                XCTAssertEqual(result.status, .ok)
+                let body = try JSONSerialization.jsonObject(with: Data(result.body.readableBytesView)) as? [String: Any]
+                XCTAssertTrue(body?["policy"] is NSNull)
+            }
+            try await app.test(.PUT, policyPath, beforeRequest: { add(memberToken.plaintext, rawPolicy, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            try await app.test(.PUT, policyPath, beforeRequest: {
+                add(ownerToken.plaintext, rawPolicy, &$0)
+                $0.headers.remove(name: DashboardCSRF.header)
+            }) { result async in
+                XCTAssertEqual(result.status, .forbidden)
+            }
+            try await app.test(.PUT, policyPath, beforeRequest: { add(ownerToken.plaintext, invalidPolicy, &$0) }) { result async in
+                XCTAssertEqual(result.status, .unprocessableEntity)
+            }
+            for _ in 0..<2 {
+                try await app.test(.PUT, policyPath, beforeRequest: { add(ownerToken.plaintext, rawPolicy, &$0) }) { result async throws in
+                    XCTAssertEqual(result.status, .ok)
+                    let policy = try result.content.decode(PackageSupplyChainPolicyStore.Response.self).policy
+                    XCTAssertEqual(policy?.mode, .enforce)
+                    XCTAssertEqual(policy?.maxAgeSeconds, 3600)
+                    XCTAssertEqual(policy?.prohibitedLicenses, ["GPL-3.0-only", "MIT"])
+                }
+            }
+            try await app.test(.GET, policyPath, beforeRequest: { add(memberToken.plaintext, nil, &$0) }) { result async in
+                XCTAssertEqual(result.status, .notFound)
+            }
+            try await app.test(.GET, policyPath, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async throws in
+                XCTAssertEqual(result.headers.first(name: .cacheControl), "private, no-store")
+                XCTAssertEqual(try result.content.decode(PackageSupplyChainPolicyStore.Response.self).policy?.mode, .enforce)
+            }
+            let policyAudit = try await AuditEvent.query(on: app.db).filter(\.$action == "supply_chain.policy.updated").all()
+            XCTAssertEqual(policyAudit.count, 1)
+            XCTAssertEqual(policyAudit.first?.$actor.id, ownerID)
+            let update = try XCTUnwrap(policyAudit.first?.detail)
+            XCTAssertTrue(update.contains("GPL-3.0-only"))
+            for _ in 0..<2 {
+                try await app.test(.DELETE, policyPath, beforeRequest: { add(ownerToken.plaintext, nil, &$0) }) { result async in
+                    XCTAssertEqual(result.status, .noContent)
+                }
+            }
+            let removals = try await AuditEvent.query(on: app.db).filter(\.$action == "supply_chain.policy.deleted").count()
+            XCTAssertEqual(removals, 1)
             let staging = "api/orgs/\(orgID)/packages/acme/tool/release-candidates/1.0.0/evidence"
             let candidate = try JSONEncoder().encode(ReleaseProvenanceStore.CandidateEvidenceInput(
                 archiveSHA256: archive, provenance: bytes, sbom: inventory))

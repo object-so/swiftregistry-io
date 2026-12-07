@@ -24,6 +24,10 @@ struct SigningController: RouteCollection {
         policy.get(use: signingPolicy)
         policy.on(.PUT, body: .stream, use: updateSigningPolicy)
         policy.delete(use: deleteSigningPolicy)
+        let supplyChain = org.grouped("packages", ":scope", ":name", "supply-chain-policy")
+        supplyChain.get(use: supplyChainPolicy)
+        supplyChain.on(.PUT, body: .stream, use: updateSupplyChainPolicy)
+        supplyChain.delete(use: deleteSupplyChainPolicy)
         org.get("packages", ":scope", ":name", "releases", ":version", "signature", use: releaseSignature)
         let provenance = org.grouped("packages", ":scope", ":name", "releases", ":version", "provenance")
         provenance.on(.POST, body: .stream, use: attachProvenance)
@@ -149,6 +153,32 @@ struct SigningController: RouteCollection {
             try await Self.response(store.releaseSignature(org: org, caller: caller,
                                                           scope: req.parameters.require("scope"), name: req.parameters.require("name"),
                                                           version: req.parameters.require("version")))
+        }
+    }
+
+    private func supplyChainPolicy(_ req: Request) async throws -> Response {
+        try await perform(req) { _, org, caller in
+            let store = PackageSupplyChainPolicyStore(database: req.db, clientIP: nil)
+            return try await Self.response(store.read(org: org, caller: caller,
+                scope: req.parameters.require("scope"), name: req.parameters.require("name")))
+        }
+    }
+
+    private func updateSupplyChainPolicy(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            let store = PackageSupplyChainPolicyStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            let input = try await Self.decode(PackageSupplyChainPolicyStore.Settings.self, req, maxBytes: 128 * 1024)
+            return try await Self.response(store.replace(org: org, caller: caller,
+                scope: req.parameters.require("scope"), name: req.parameters.require("name"), input: input))
+        }
+    }
+
+    private func deleteSupplyChainPolicy(_ req: Request) async throws -> Response {
+        try await perform(req, write: true) { _, org, caller in
+            let store = PackageSupplyChainPolicyStore(database: req.db, clientIP: AuthGuard.clientIP(req))
+            _ = try await store.replace(org: org, caller: caller,
+                scope: req.parameters.require("scope"), name: req.parameters.require("name"), input: nil)
+            return Response(status: .noContent, headers: ["Cache-Control": "private, no-store"])
         }
     }
 
