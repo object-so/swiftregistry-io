@@ -1,6 +1,7 @@
 import Crypto
 import Fluent
 import Foundation
+import PostgresNIO
 import SQLKit
 import XCTVapor
 @testable import RegistryAPI
@@ -306,6 +307,42 @@ final class TossBillingDBTests: XCTestCase {
             })
         }
     }
+    func testLegacyPaymentOrderCannotMoveToAnotherOrganization() async throws {
+        try await withDB { app, org, _ in
+            let other = try Organization(name: "Other order owner", slug: "other-order-owner")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            let attempt = BillingPaymentAttempt()
+            attempt.$organization.id = org
+            attempt.orderID = "legacy-order-ownership-fixture"
+            attempt.periodStart = Date(timeIntervalSince1970: 1_700_000_000)
+            attempt.periodEnd = attempt.periodStart.addingTimeInterval(86_400)
+            attempt.completed = false
+            try await attempt.create(on: app.db)
+            XCTAssertNil(attempt.requestJSON)
+
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            do {
+                try await sql.raw("""
+                    UPDATE billing_payment_attempts
+                    SET organization_id = \(bind: otherID) WHERE id = \(bind: attempt.requireID())
+                    """).run()
+                XCTFail("Legacy order moved to another organization")
+            } catch let error as PSQLError {
+                XCTAssertEqual(error.serverInfo?[.sqlState], "23514")
+                XCTAssertEqual(error.serverInfo?[.message], "immutable billing order organization")
+            }
+
+            attempt.completed = true
+            attempt.paymentStatus = "paid"
+            try await attempt.update(on: app.db)
+            let stored = try await BillingPaymentAttempt.find(attempt.requireID(), on: app.db)
+            XCTAssertEqual(stored?.$organization.id, org)
+            XCTAssertEqual(stored?.paymentStatus, "paid")
+            XCTAssertEqual(stored?.completed, true)
+        }
+    }
+
     func testPaymentsOwnerGetsNewest24RowsWithoutKeysOrOrderIDs() async throws {
         try await withDB { app, org, _ in
             _ = try await self.customer(app, org: org)

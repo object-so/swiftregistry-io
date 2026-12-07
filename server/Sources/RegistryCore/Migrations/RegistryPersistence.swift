@@ -79,6 +79,7 @@ public enum RegistryPersistence {
             CreateDownloadDeliverySpoolCheckpoint(),
             AddDownloadDeliverySpoolReadiness(),
             AddDownloadDeliveryUsageIndexes(),
+            ProtectBillingOrderOrganization(),
         ]
     }
 }
