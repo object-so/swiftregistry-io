@@ -5,6 +5,64 @@ import XCTVapor
 @testable import RegistryAPI
 
 final class TrustedPublisherRegistrationDBTests: XCTestCase {
+    func testActivationRequiresCurrentPendingRevisionAndRollsBackWithTransaction() async throws {
+        try await ArtifactStorageClaimDBTests.withDB { app, package in
+            let organizationID = try await package.$scope.get(on: app.db).$organization.id
+            let packageID = try package.requireID()
+            let sql = try PublishJobs.sql(app.db)
+            let id = UUID()
+            let inserted = try await sql.raw("""
+                INSERT INTO trusted_publisher_registrations (id, organization_id, package_id, policy_json, disabled_at)
+                VALUES (\(bind: id), \(bind: organizationID), \(bind: packageID), '{}', now()) RETURNING epoch
+                """).first()
+            let originalEpoch = try XCTUnwrap(inserted).decode(column: "epoch", as: UUID.self)
+            let changed = try await sql.raw("""
+                UPDATE trusted_publisher_registrations SET policy_json = '{"changed":true}'
+                WHERE id = \(bind: id) RETURNING epoch
+                """).first()
+            let epoch = try XCTUnwrap(changed).decode(column: "epoch", as: UUID.self)
+            XCTAssertNotEqual(originalEpoch, epoch)
+
+            try await Self.assertActivationRejected(id: id, epoch: originalEpoch, on: app.db)
+            enum Rollback: Error { case auditFailure }
+            do {
+                try await app.db.transaction { tx in
+                    try await OperatorAuthController.activateTrustedPublisher(id, epoch: epoch, on: PublishJobs.sql(tx))
+                    throw Rollback.auditFailure
+                }
+                XCTFail("Activation transaction should have rolled back")
+            } catch Rollback.auditFailure {}
+
+            try await app.db.transaction { tx in
+                try await OperatorAuthController.activateTrustedPublisher(id, epoch: epoch, on: PublishJobs.sql(tx))
+            }
+            let active = try await sql.raw("""
+                SELECT epoch FROM trusted_publisher_registrations WHERE id = \(bind: id) AND disabled_at IS NULL
+                """).first()
+            let activeEpoch = try XCTUnwrap(active).decode(column: "epoch", as: UUID.self)
+            XCTAssertNotEqual(epoch, activeEpoch)
+            try await Self.assertActivationRejected(id: id, epoch: activeEpoch, on: app.db)
+
+            let revoked = try await sql.raw("""
+                UPDATE trusted_publisher_registrations SET disabled_at = now(), revoked_at = now()
+                WHERE id = \(bind: id) RETURNING epoch
+                """).first()
+            try await Self.assertActivationRejected(id: id,
+                epoch: XCTUnwrap(revoked).decode(column: "epoch", as: UUID.self), on: app.db)
+        }
+    }
+
+    private static func assertActivationRejected(id: UUID, epoch: UUID, on database: any Database) async throws {
+        do {
+            try await database.transaction { tx in
+                try await OperatorAuthController.activateTrustedPublisher(id, epoch: epoch, on: PublishJobs.sql(tx))
+            }
+            XCTFail("Registration should be ineligible for approval")
+        } catch let error as Abort {
+            XCTAssertEqual(error.status, .conflict)
+        }
+    }
+
     func testOnlyCurrentOwnerCanRequestOrRevokeTrustedPublisher() async throws {
         try await ArtifactStorageClaimDBTests.withDB { app, package in
             let orgID = try await package.$scope.get(on: app.db).$organization.id

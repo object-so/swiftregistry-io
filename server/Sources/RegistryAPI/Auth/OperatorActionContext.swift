@@ -10,10 +10,11 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
     case quarantineRelease
     case restoreRelease
     case cancelPayment
+    case activateTrustedPublisher
 
     var requiredRole: OperatorRole {
         switch self {
-        case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .cancelPayment: return .superadmin
+        case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .cancelPayment, .activateTrustedPublisher: return .superadmin
         case .quarantineRelease, .restoreRelease: return .security
         }
     }
@@ -25,6 +26,7 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
 }
 
 enum OperatorSensitiveAction: Codable, Equatable, Sendable {
+    case activateTrustedPublisher(registrationID: UUID, epoch: UUID, reason: String)
     case invite(email: String, role: OperatorRole)
     case cancelInvitation(UUID)
     case exportAudit(reason: String)
@@ -34,6 +36,7 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
 
     var key: OperatorActionKey {
         switch self {
+        case .activateTrustedPublisher: return .activateTrustedPublisher
         case .invite: return .invite
         case .cancelInvitation: return .cancelInvitation
         case .exportAudit: return .exportAudit
@@ -71,6 +74,13 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
             self = .cancelPayment(attemptID: id, amount: amount, expectedBalance: balance, reason: reason)
             return
         }
+        if fields["kind"] == "activateTrustedPublisher", Set(fields.keys) == ["kind", "registrationID", "epoch", "reason"],
+           let rawID = fields["registrationID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
+           let rawEpoch = fields["epoch"], rawEpoch.utf8.count == 36, let epoch = UUID(uuidString: rawEpoch),
+           let reason = fields["reason"], Self.validReason(reason) {
+            self = .activateTrustedPublisher(registrationID: id, epoch: epoch, reason: reason)
+            return
+        }
         if fields["kind"] == "exportAudit", Set(fields.keys) == ["kind", "reason"],
            let reason = fields["reason"], Self.validReason(reason) {
             self = .exportAudit(reason: reason)
@@ -100,6 +110,8 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
         case let .releaseQuarantine(id, _, reason): fields = ["kind": key.rawValue, "releaseID": id.uuidString, "reason": reason]
         case let .cancelPayment(id, amount, balance, reason):
             fields = ["kind": key.rawValue, "attemptID": id.uuidString, "amount": String(amount), "expectedBalance": String(balance), "reason": reason]
+        case let .activateTrustedPublisher(id, epoch, reason):
+            fields = ["kind": key.rawValue, "registrationID": id.uuidString, "epoch": epoch.uuidString, "reason": reason]
         case let .exportAudit(reason): fields = ["kind": "exportAudit", "reason": reason]
         case let .cancelInvitation(id): fields = ["kind": "cancelInvitation", "invitationID": id.uuidString]
         case let .changeRole(id, role, _, reason):

@@ -346,6 +346,58 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         XCTAssertEqual(target.quarantined, quarantined)
                     })
             }
+            let registrationID = UUID()
+            let registrationPath = "api/operator/auth/trusted-publishers/\(registrationID)"
+            let policy = GitHubTrustedPublishing(audience: "https://registry.example.com/\(registrationID)",
+                subject: "repo:fixture/release:ref:refs/tags/v1.2.3", repositoryID: "123", repositoryOwnerID: "456",
+                workflowRef: "fixture/release/.github/workflows/release.yml@refs/tags/v1.2.3", ref: "refs/tags/v1.2.3",
+                refType: "tag", event: "push", environment: nil, runnerEnvironment: "self-hosted", reusableWorkflow: nil)
+            let policyJSON = String(decoding: try JSONEncoder().encode(policy), as: UTF8.self)
+            let sql = try PublishJobs.sql(app.db)
+            let organizationID = try organization.requireID(), packageID = try package.requireID()
+            let pending = try await sql.raw("""
+                INSERT INTO trusted_publisher_registrations (id, organization_id, package_id, policy_json, disabled_at)
+                VALUES (\(bind: registrationID), \(bind: organizationID), \(bind: packageID), \(bind: policyJSON), now())
+                RETURNING epoch
+                """).first()
+            let epoch = try XCTUnwrap(pending).decode(column: "epoch", as: UUID.self)
+            let approval = OperatorSensitiveAction.activateTrustedPublisher(registrationID: registrationID, epoch: epoch,
+                reason: "Reviewed workflow provenance")
+            try await app.test(.GET, registrationPath, headers: headers) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
+            try await app.test(.POST, "api/operator/auth/action/options", headers: headers,
+                beforeRequest: { try $0.content.encode(approval, as: .json) }, afterResponse: { response async in
+                    XCTAssertEqual(response.status, .notFound)
+                })
+            configureTrustedPublishing(app, enabled: true, noOutbound: false)
+            try await app.test(.GET, registrationPath, headers: headers) { response async throws in
+                struct Review: Decodable { let epoch: UUID; let policy: GitHubTrustedPublishing }
+                XCTAssertEqual(response.status, .ok)
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "private, no-store")
+                let review = try response.content.decode(Review.self)
+                XCTAssertEqual(review.epoch, epoch)
+                XCTAssertEqual(review.policy.repositoryID, policy.repositoryID)
+            }
+            let (approvalChallenge, approvalBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: approval)
+            let approvalAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: approvalChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 9)
+            let approvalHeaders = self.operatorHeaders(tokens, origin: origin, binding: approvalBinding,
+                session: current, actorID: options.accountID)
+            try await app.test(.POST, "api/operator/auth/action", headers: approvalHeaders,
+                beforeRequest: { try $0.content.encode(ActionBody(action: approval, locale: "ko", credential: approvalAssertion.credential)) },
+                afterResponse: { response async throws in
+                    XCTAssertEqual(response.status, .ok)
+                    XCTAssertEqual(try response.content.decode(OperatorAuthController.ActionResult.self).registrationID, registrationID)
+                })
+            let activationAudit = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == registrationID)
+                .filter(\.$action == "operator.trusted-publisher.activated").first()
+            XCTAssertEqual(activationAudit?.actorID, options.accountID)
+            XCTAssertEqual(activationAudit?.reason, "Reviewed workflow provenance")
+            try await app.test(.GET, registrationPath, headers: headers) { response async in
+                XCTAssertEqual(response.status, .notFound)
+            }
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.GET, "api/operator/auth/me", headers: headers,
@@ -361,7 +413,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 8 : 9
+                let counter: UInt32 = scenario == "counter" ? 9 : 10
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -378,7 +430,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 8, scenario)
+                XCTAssertEqual(savedKey?.signCount, 9, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()

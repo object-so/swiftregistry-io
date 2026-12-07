@@ -17,6 +17,7 @@ extension OperatorAuthController {
         let operatorID: UUID?
         var auditExport: [OperatorAuditItem]? = nil
         var operationID: UUID? = nil
+        var registrationID: UUID?
         var releaseID: UUID? = nil
         var quarantined: Bool? = nil
         var paymentCancellationStatus: String? = nil
@@ -58,6 +59,53 @@ extension OperatorAuthController {
         return row
     }
 
+    private struct TrustedPublisherReview: Content {
+        let id: UUID
+        let organizationID: UUID
+        let packageID: UUID
+        let scope: String
+        let packageName: String
+        let epoch: UUID
+        let policy: GitHubTrustedPublishing
+    }
+
+    func lookupTrustedPublisher(_ req: Request) async throws -> Response {
+        guard let actor = req.operatorActor else { throw Abort(.unauthorized) }
+        try requireAction(.activateTrustedPublisher, actor: actor)
+        guard req.application.trustedPublishingKeys != nil else { throw Abort(.notFound) }
+        let id = try OrgController.uuidParam(req, "registrationID")
+        let sql = try PublishJobs.sql(req.db)
+        guard let row = try await sql.raw("""
+            SELECT r.organization_id, r.package_id, s.name AS scope, p.name AS package_name, r.epoch, r.policy_json
+            FROM trusted_publisher_registrations r
+            JOIN packages p ON p.id = r.package_id
+            JOIN scopes s ON s.id = p.scope_id AND s.organization_id = r.organization_id
+            WHERE r.id = \(bind: id) AND r.disabled_at IS NOT NULL AND r.revoked_at IS NULL
+            """).first() else { throw Abort(.notFound) }
+        let policy = try JSONDecoder().decode(GitHubTrustedPublishing.self,
+            from: Data(row.decode(column: "policy_json", as: String.self).utf8))
+        let review = try TrustedPublisherReview(id: id, organizationID: row.decode(column: "organization_id"),
+            packageID: row.decode(column: "package_id"), scope: row.decode(column: "scope"),
+            packageName: row.decode(column: "package_name"), epoch: row.decode(column: "epoch"), policy: policy)
+        let response = Response(status: .ok, headers: ["Cache-Control": "private, no-store"])
+        try response.content.encode(review)
+        return response
+    }
+
+    static func activateTrustedPublisher(_ id: UUID, epoch: UUID, on sql: any SQLDatabase) async throws {
+        guard try await sql.raw("""
+            SELECT r.id FROM trusted_publisher_registrations r
+            JOIN packages p ON p.id = r.package_id
+            JOIN scopes s ON s.id = p.scope_id AND s.organization_id = r.organization_id
+            WHERE r.id = \(bind: id) AND r.epoch = \(bind: epoch)
+              AND r.disabled_at IS NOT NULL AND r.revoked_at IS NULL
+            FOR UPDATE OF r FOR SHARE OF p, s
+            """).first() != nil else { throw Abort(.conflict) }
+        try await sql.raw("""
+            UPDATE trusted_publisher_registrations SET disabled_at = NULL WHERE id = \(bind: id)
+            """).run()
+    }
+
     func actionOptions(_ req: Request) async throws -> Response {
         try AuthController.requireJSON(req)
         guard let actor = req.operatorActor, let tokens = req.application.tokenHasher,
@@ -65,6 +113,7 @@ extension OperatorAuthController {
         else { throw Abort(.unauthorized) }
         let action = try req.content.decode(OperatorSensitiveAction.self)
         try requireAction(action.key, actor: actor)
+        if action.key == .activateTrustedPublisher, req.application.trustedPublishingKeys == nil { throw Abort(.notFound) }
         let binding = tokens.generate().plaintext, now = Date()
         let context = try OperatorActionContext(operatorID: actor.id, sessionHash: tokens.hash(session), origin: origin, action: action, now: now)
         let challenge = try await OperatorChallengeStore(database: req.db, tokens: tokens)
@@ -91,6 +140,7 @@ extension OperatorAuthController {
               let binding = req.cookies[OperatorCookie.challengeName(production: production)]?.string else { throw Abort(.unauthorized) }
         let body = try req.content.decode(ActionCompletion.self)
         try requireAction(body.action.key, actor: actor)
+        if body.action.key == .activateTrustedPublisher, req.application.trustedPublishingKeys == nil { throw Abort(.notFound) }
         guard ["ko", "en", "ja"].contains(body.locale) else { throw Abort(.badRequest) }
         if case .invite = body.action, req.application.invitationMailSender == nil { throw Abort(.serviceUnavailable) }
         let assertion = try req.content.decode(PasskeyController.Assertion.self)
@@ -136,6 +186,9 @@ extension OperatorAuthController {
                 let result: UUID
                 var auditExport: [OperatorAuditItem]? = nil
                 switch body.action {
+                case let .activateTrustedPublisher(id, epoch, _):
+                    try await Self.activateTrustedPublisher(id, epoch: epoch, on: sql)
+                    result = id
                 case let .releaseQuarantine(id, quarantined, _):
                     guard try await sql.raw("SELECT id FROM releases WHERE id = \(bind: id) FOR UPDATE").first() != nil
                     else { throw Abort(.notFound) }
@@ -191,6 +244,9 @@ extension OperatorAuthController {
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
                 switch body.action {
+                case let .activateTrustedPublisher(_, _, reason):
+                    event.action = "operator.trusted-publisher.activated"
+                    event.reason = reason
                 case let .releaseQuarantine(_, quarantined, reason):
                     event.action = quarantined ? "operator.release.quarantined" : "operator.release.restored"
                     event.reason = reason
@@ -221,6 +277,9 @@ extension OperatorAuthController {
         }
         if case let .releaseQuarantine(id, quarantined, _) = body.action {
             return ActionResult(invitationID: nil, operatorID: nil, releaseID: id, quarantined: quarantined)
+        }
+        if case let .activateTrustedPublisher(id, _, _) = body.action {
+            return ActionResult(invitationID: nil, operatorID: nil, registrationID: id)
         }
         if case .cancelPayment = body.action {
             var status = OperatorPaymentCancellationService.Status.pending

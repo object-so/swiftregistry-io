@@ -4,6 +4,28 @@ import RegistryCore
 import XCTest
 
 final class OperatorActionContextTests: XCTestCase {
+    func testTrustedPublisherApprovalBindsRegistrationRevisionAndReason() throws {
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        let actor = UUID(), id = UUID(), epoch = UUID()
+        let hash = String(repeating: "a", count: 64)
+        let action = OperatorSensitiveAction.activateTrustedPublisher(registrationID: id, epoch: epoch, reason: "Repository verified")
+        let payload = try JSONEncoder().encode(action)
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: payload), action)
+        let context = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action)
+        XCTAssertTrue(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: action))
+        let altered: [OperatorSensitiveAction] = [
+            .activateTrustedPublisher(registrationID: UUID(), epoch: epoch, reason: "Repository verified"),
+            .activateTrustedPublisher(registrationID: id, epoch: UUID(), reason: "Repository verified"),
+            .activateTrustedPublisher(registrationID: id, epoch: epoch, reason: "Different reason"),
+        ]
+        for candidate in altered {
+            XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: candidate))
+        }
+        var fields = try JSONDecoder().decode([String: String].self, from: payload)
+        fields.removeValue(forKey: "epoch")
+        XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: JSONEncoder().encode(fields)))
+    }
+
     func testRoleChangeProofBindsOperationTargetRoleAndReason() throws {
         let origin = try OperatorOrigin("https://admin.example.com", production: true)
         let actor = UUID(), subject = UUID(), now = Date()
@@ -35,9 +57,12 @@ final class OperatorActionContextTests: XCTestCase {
             let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: roles)
             let expected: [OperatorActionKey] = roles.contains(.security) ? [.quarantineRelease, .restoreRelease] : []
             XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, expected)
+            XCTAssertEqual(OperatorAuthController.LoginResult(account: actor, trustedPublishingEnabled: true).allowedActions, expected)
         }
         let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: [.auditor, .superadmin])
         XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease, .cancelPayment])
+        XCTAssertTrue(OperatorAuthController.LoginResult(account: actor, trustedPublishingEnabled: true)
+            .allowedActions.contains(.activateTrustedPublisher))
     }
 
     func testPaymentCancellationProofBindsAmountAndBalance() throws {

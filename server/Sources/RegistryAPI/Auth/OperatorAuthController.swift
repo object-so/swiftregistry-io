@@ -20,6 +20,7 @@ struct OperatorAuthController: RouteCollection {
         authenticated.get("me", use: me)
         authenticated.get("audit", use: listOperatorAudit)
         authenticated.post("release", use: lookupOperatorRelease)
+        authenticated.get("trusted-publishers", ":registrationID", use: lookupTrustedPublisher)
         authenticated.post("payment", use: lookupOperatorPayment)
         authenticated.post("payment", "reconcile", use: reconcileOperatorPayment)
         authenticated.post("logout", use: logout)
@@ -38,9 +39,12 @@ struct OperatorAuthController: RouteCollection {
         let allowedActions: [OperatorActionKey]
         let roleTargets: [RoleTarget]?
 
-        init(account: OperatorActor, roleTargets: [RoleTarget]? = nil) {
+        init(account: OperatorActor, roleTargets: [RoleTarget]? = nil, trustedPublishingEnabled: Bool = false) {
             self.account = account
-            allowedActions = OperatorActionKey.allCases.filter { $0.allowedRoles.contains(where: account.roles.contains) }
+            allowedActions = OperatorActionKey.allCases.filter {
+                $0.allowedRoles.contains(where: account.roles.contains) &&
+                    ($0 != .activateTrustedPublisher || trustedPublishingEnabled)
+            }
             self.roleTargets = roleTargets
         }
     }
@@ -186,13 +190,13 @@ struct OperatorAuthController: RouteCollection {
     func me(_ req: Request) async throws -> LoginResult {
         guard let actor = req.operatorActor else { throw Abort(.unauthorized) }
         guard actor.roles.contains(OperatorActionKey.grantRole.requiredRole) ||
-            actor.roles.contains(OperatorActionKey.revokeRole.requiredRole) else { return LoginResult(account: actor) }
+            actor.roles.contains(OperatorActionKey.revokeRole.requiredRole) else { return LoginResult(account: actor, trustedPublishingEnabled: req.application.trustedPublishingKeys != nil) }
         let targets = try await OperatorAccount.query(on: req.db)
             .filter(\.$state == .active).filter(\.$emailVerifiedAt != nil)
             .sort(\.$email).limit(100).all()
         return try LoginResult(account: actor, roleTargets: targets.map {
             try RoleTarget(id: $0.requireID(), email: $0.email)
-        })
+        }, trustedPublishingEnabled: req.application.trustedPublishingKeys != nil)
     }
 
     func logout(_ req: Request) async throws -> Response {
@@ -265,7 +269,7 @@ struct OperatorAuthController: RouteCollection {
             throw Abort(.unauthorized)
         }
         let response = Response(status: .ok)
-        try response.content.encode(LoginResult(account: actor))
+        try response.content.encode(LoginResult(account: actor, trustedPublishingEnabled: req.application.trustedPublishingKeys != nil))
         response.cookies[OperatorCookie.sessionName(production: production)] = OperatorCookie.value(generated.plaintext, production: production, httpOnly: true)
         response.cookies[OperatorCookie.challengeName(production: production)] = .init(string: "", maxAge: 0,
             path: "/", isSecure: production, isHTTPOnly: true, sameSite: .strict)
