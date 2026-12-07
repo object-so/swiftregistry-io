@@ -91,6 +91,81 @@ final class CandidateSupplyChainScanJobDBTests: XCTestCase {
         }
     }
 
+    func testExpiredOfflineSnapshotQueuesOneOwnerAlertAndFreshSnapshotRestoresAllow() async throws {
+        try await ArtifactStorageClaimDBTests.withDB { app, package in
+            let packageID = try package.requireID()
+            let organization = try await package.$scope.get(on: app.db).$organization.id
+            try await Self.seed(packageID, on: app.db, allowExternal: false)
+            let event = ObservationEvent.supplyChainPolicyAlert.rawValue
+            let owner = User(email: "scanner-owner@example.invalid", name: "Owner")
+            let member = User(email: "scanner-member@example.invalid", name: "Member")
+            for (user, role) in [(owner, MembershipRole.owner), (member, .member)] {
+                try await user.create(on: app.db)
+                let userID = try user.requireID()
+                try await Membership(userID: userID, organizationID: organization, role: role).create(on: app.db)
+                let preference = NotificationPreference()
+                preference.$organization.id = organization
+                preference.$user.id = userID
+                preference.event = event
+                preference.email = true
+                try await preference.create(on: app.db)
+            }
+
+            let now = Date()
+            let key = P256.Signing.PrivateKey()
+            let snapshot = FileManager.default.temporaryDirectory.appendingPathComponent("osv-snapshot-\(UUID()).json")
+            defer { try? FileManager.default.removeItem(at: snapshot) }
+            let expired = try Self.payload(updated: now.addingTimeInterval(-600), expires: now.addingTimeInterval(-60),
+                database: String(repeating: "a", count: 64), results: ["pkg:pypi/example@1.0": []])
+            try Self.signed(expired, key: key).write(to: snapshot, options: .atomic)
+            let offline = try SignedCandidateAdvisoryScanner(file: snapshot, publicKey: key.publicKey.x963Representation)
+            let live = Scanner()
+            let job = CandidateSupplyChainScanJob(scanner: live, offline: offline)
+            let sql = try PublishJobs.sql(app.db)
+            func makeReportDue() async throws {
+                try await sql.raw("""
+                    UPDATE candidate_supply_chain_reports SET queried_at = clock_timestamp() - interval '6 minutes'
+                    WHERE package_id = \(bind: packageID) AND source = 'osv'
+                    """).run()
+            }
+
+            let first = try await JobScheduler.run(job, on: app.db, at: now)
+            XCTAssertTrue(first)
+            let held = try await PublishSupplyChainGate.evaluate(package: packageID, version: "1.0.0", archive: Self.archive, on: sql)
+            XCTAssertEqual(held?.decision, .hold)
+            XCTAssertEqual(held?.gaps["osv"], .unavailable)
+            try await makeReportDue()
+            let duplicate = try await JobScheduler.run(job, on: app.db, at: now.addingTimeInterval(job.interval))
+            XCTAssertTrue(duplicate)
+
+            let alerts = try await NotificationEvent.query(on: app.db).filter(\.$event == event).all()
+            XCTAssertEqual(alerts.count, 1)
+            let alert = try XCTUnwrap(alerts.first)
+            XCTAssertEqual(alert.$organization.id, organization)
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(alert.payload.utf8)) as? [String: Any])
+            XCTAssertEqual(payload["decision"] as? String, "hold")
+            XCTAssertEqual((payload["gaps"] as? [String: String])?["osv"], "unavailable")
+            let deliveries = try await NotificationEmailDelivery.query(on: app.db).filter(\.$event.$id == alert.requireID()).all()
+            XCTAssertEqual(deliveries.map(\.$user.id), [try owner.requireID()])
+            XCTAssertEqual(deliveries.map(\.status), ["pending"])
+
+            let hash = String(repeating: "b", count: 64)
+            let fresh = try Self.payload(updated: now.addingTimeInterval(-30), expires: now.addingTimeInterval(600),
+                database: hash, results: ["pkg:pypi/example@1.0": []])
+            try Self.signed(fresh, key: key).write(to: snapshot, options: .atomic)
+            try await makeReportDue()
+            let refresh = try await JobScheduler.run(job, on: app.db, at: now.addingTimeInterval(2 * job.interval))
+            XCTAssertTrue(refresh)
+            let recovered = try await PublishSupplyChainGate.evaluate(package: packageID, version: "1.0.0", archive: Self.archive, on: sql)
+            XCTAssertEqual(recovered?.decision, .allow)
+            XCTAssertEqual(recovered?.databaseSHA256, hash)
+            let calls = await live.calls
+            XCTAssertTrue(calls.isEmpty)
+            let finalAlerts = try await NotificationEvent.query(on: app.db).filter(\.$event == event).all()
+            XCTAssertEqual(finalAlerts.map(\.id), [alert.id])
+        }
+    }
+
     func testSignedSnapshotDistinguishesUncoveredVersionsAndRejectsTamperingAndExpiry() async throws {
         let key = P256.Signing.PrivateKey()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("osv-snapshot-\(UUID()).json")
