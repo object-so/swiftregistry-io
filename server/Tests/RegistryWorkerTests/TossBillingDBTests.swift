@@ -731,7 +731,22 @@ extension TossBillingDBTests {
                 return try XCTUnwrap(row).decode(column: "snapshot", as: String.self)
             }
 
+            let ownerValue = try await Membership.query(on: app.db).filter(\.$organization.$id == org).first()
+            let owner = try XCTUnwrap(ownerValue)
+            try await Membership(userID: owner.$user.id, organizationID: otherID, role: .owner).create(on: app.db)
             let before = try await otherSnapshot()
+
+            owner.role = .member
+            try await owner.update(on: app.db)
+            try await app.test(.POST, "api/orgs/\(org)/billing/cancel", beforeRequest: Self.session,
+                afterResponse: { response async in XCTAssertEqual(response.status, .notFound) })
+            try await app.test(.GET, "api/orgs/\(otherID)/billing", beforeRequest: Self.session,
+                afterResponse: { response async in XCTAssertEqual(response.status, .ok) })
+            let afterRevocation = try await otherSnapshot()
+            XCTAssertEqual(afterRevocation, before)
+            owner.role = .owner
+            try await owner.update(on: app.db)
+
             try await app.test(.POST, "api/orgs/\(org)/billing/cancel", beforeRequest: Self.session,
                 afterResponse: { response async in XCTAssertEqual(response.status, .ok) })
             let canceled = try await BillingController.subscription(org, on: app.db)
