@@ -26,6 +26,8 @@ public protocol PackageQuery: Sendable {
     ///   `.packageNotFound`, `.versionNotFound`.
     func release(scope: String, name: String, version: String, authorization: ReadAuthorization) async throws -> ReleaseDetail
 
+    func releaseEvidence(scope: String, name: String, version: String, authorization: ReadAuthorization) async throws -> ReleaseEvidenceSummary?
+
     /// 한 릴리스의 매니페스트(기본 Package.swift + 버전별 alternates)를 반환한다.
     /// `GET /{scope}/{name}/{version}/Package.swift[?swift-version=X]` 의 데이터 소스.
     /// 라우트는 정확 매칭 실패 시 best-match로 303 fallback을, 각 alternate로 Link rel="alternate"를
@@ -53,6 +55,12 @@ public protocol PackageQuery: Sendable {
     /// 그 org의 감사 피드에 노출시키기 위한 최소 조회다. 조회 오류는 전달하고 실제 부재만 nil을 반환한다.
     /// - Warning: **인가 판정에 쓰지 마라.** 존재·소유를 우회한다.
     func packageOwner(scope: String, name: String) async throws -> PackageOwner?
+}
+
+public extension PackageQuery {
+    func releaseEvidence(scope: String, name: String, version: String, authorization: ReadAuthorization) async throws -> ReleaseEvidenceSummary? {
+        nil
+    }
 }
 
 /// 패키지 소유 organization(감사 귀속용, #183 Part1). `slug`는 비밀이 아니며 AuditEvent의 organizationLabel로 쓴다.

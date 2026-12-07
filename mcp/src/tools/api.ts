@@ -59,6 +59,8 @@ export const packageInfo =
     const scope = input.scope as string;
     const name = input.name as string;
     const version = input.version as string | undefined;
+    const includeSupplyChain = input.includeSupplyChain === true;
+    if (includeSupplyChain && version === undefined) throw new Error("Supply chain evidence requires a release version.");
     if (!SCOPE.test(scope) || !NAME.test(name) || (version !== undefined && !requestable(version))) {
       throw new Error("The package scope, name or version is not valid.");
     }
@@ -69,12 +71,13 @@ export const packageInfo =
     if (!token) throw new Error("SWIFTREGISTRY_TOKEN is not set. Create a read token in the dashboard and provide it through the environment.");
 
     const path = [scope, name, ...(version === undefined ? [] : [version])].map(encodeURIComponent).join("/");
+    const query = includeSupplyChain ? "?include=supply-chain" : "";
     // 헤더를 기다리는 동안과 본문을 읽는 동안을 한 기한으로 묶는다 — 응답을 끌기만 하는 레지스트리가 호출을 붙잡아 두지 못한다.
     const signal = AbortSignal.timeout(timeoutMs);
     let response;
     let body: unknown;
     try {
-      response = await fetcher(`${base.replace(/\/+$/, "")}/${path}`, {
+      response = await fetcher(`${base.replace(/\/+$/, "")}/${path}${query}`, {
         headers: { Accept: "application/vnd.swift.registry.v1+json", Authorization: `Bearer ${token}` },
         redirect: "error",
         signal,
@@ -111,10 +114,16 @@ export const packageInfo =
     if (!same(release.id, `${scope}.${name}`) || withoutBuild(release.version) !== withoutBuild(version)) {
       throw new Error("The registry returned a different package or release than the one requested.");
     }
+    const evidence = release.supplyChain;
+    const supplyChain = evidence ? {
+      ...pick(evidence, ["provenanceVerified", "sbomLinked"]),
+      ...(evidence.policyEvaluation ? { policyEvaluation: pick(evidence.policyEvaluation, ["decision", "evaluatedAt"]) } : {}),
+    } : null;
     return {
       scope,
       name,
       release: {
+        ...(includeSupplyChain ? { supplyChain } : {}),
         ...pick(release, ["version", "publishedAt"]),
         resources: release.resources.map((resource) => ({
           ...pick(resource, ["name", "type", "checksum"]),

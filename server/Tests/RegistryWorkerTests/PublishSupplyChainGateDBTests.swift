@@ -45,6 +45,20 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
             let inventory = try await Self.inventory(app, identity: identity)
             XCTAssertEqual(inventory.policyEvaluation?.decision, .allow)
             XCTAssertEqual(inventory.entries.count, 1)
+            let reader = try ReadAuthorization(principal: .user(userID: XCTUnwrap(identity.userID),
+                organizationID: XCTUnwrap(identity.organizationID)))
+            let evidenceSummary = try await FluentPackageQuery(database: app.db).releaseEvidence(scope: "acme", name: "tool",
+                version: "1.0.0", authorization: reader)
+            XCTAssertEqual(evidenceSummary?.provenanceVerified, true)
+            XCTAssertEqual(evidenceSummary?.sbomLinked, true)
+            XCTAssertEqual(evidenceSummary?.policyEvaluation?.decision, .allow)
+            do {
+                _ = try await FluentPackageQuery(database: app.db).releaseEvidence(scope: "acme", name: "tool",
+                    version: "1.0.0", authorization: .anonymous)
+                XCTFail("Private package evidence cannot be read anonymously")
+            } catch let error as RegistryReadError {
+                XCTAssertEqual(error, .packageNotFound)
+            }
         }
     }
 

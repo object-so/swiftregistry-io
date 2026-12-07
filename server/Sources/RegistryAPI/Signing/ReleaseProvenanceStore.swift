@@ -32,20 +32,7 @@ struct ReleaseProvenanceStore {
         }
 
         let entries: [Entry]
-        let policyEvaluation: PolicyEvaluation?
-    }
-
-    struct PolicyEvaluation: Content {
-        enum Decision: String, Codable, Sendable { case allow, observe, warn }
-
-        let decision: Decision
-        let evaluatedAt: Date
-    }
-
-    private struct RecordedEvaluation: Decodable {
-        let decision: PolicyEvaluation.Decision
-        let evaluatedAt: Date
-        let archiveSHA256: String
+        let policyEvaluation: ReleasePolicyEvaluation?
     }
 
     struct CandidateEvidenceInput: Content {
@@ -256,11 +243,8 @@ struct ReleaseProvenanceStore {
                 """).all()
             guard let release = rows.first else { throw SigningStoreError.notFound }
             let archive = try release.decode(column: "archive_sha256", as: String.self)
-            let policy = try release.decode(column: "policy_evaluation", as: String?.self).flatMap { detail -> PolicyEvaluation? in
-                guard let recorded = try? JSONDecoder().decode(RecordedEvaluation.self, from: Data(detail.utf8)),
-                      recorded.archiveSHA256 == archive else { return nil }
-                return .init(decision: recorded.decision, evaluatedAt: recorded.evaluatedAt)
-            }
+            let policy = try ReleasePolicyEvaluation.recorded(in: release.decode(column: "policy_evaluation", as: String?.self),
+                archiveSHA256: archive)
             let entries = try rows.compactMap { row -> Inventory.Entry? in
                 guard let digest = try row.decode(column: "document_sha256", as: String?.self) else { return nil }
                 let provenance = try row.decode(model: Evidence.self).receipt
