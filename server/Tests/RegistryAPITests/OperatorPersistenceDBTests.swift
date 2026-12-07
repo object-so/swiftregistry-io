@@ -717,6 +717,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
             let tokens = try TokenHasher(pepper: "operator-role-matrix-fixture")
             let origin = try OperatorOrigin("https://admin.example.com", production: false)
             app.tokenHasher = tokens
+            configureTrustedPublishing(app, enabled: true, noOutbound: false)
             try app.register(collection: OperatorAuthController(origin: origin))
 
             let actions: [OperatorSensitiveAction] = [
