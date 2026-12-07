@@ -711,6 +711,68 @@ extension TossBillingDBTests {
         }
     }
 
+    func testCancellationAndDeletionPreserveAnotherOrganizationsSubscription() async throws {
+        try await withDB { app, org, fake in
+            let end = Self.date("2027-01-31T12:00:00Z")
+            _ = try await self.renewalSubscription(app, org: org, end: end)
+            let other = try Organization(name: "Unaffected organization", slug: "unaffected-org")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            let otherSubscription = OrganizationSubscription(organizationID: otherID, tier: .pro,
+                customerKey: BillingController.newCustomerKey(), billingKey: try fake.cipher.encrypt("synthetic-other-key"),
+                currentPeriodStart: Self.date("2026-12-31T12:00:00Z"), currentPeriodEnd: end)
+            try await otherSubscription.create(on: app.db)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            func otherSnapshot() async throws -> String {
+                let row = try await sql.raw("""
+                    SELECT to_jsonb(subscription)::text AS snapshot
+                    FROM organization_subscriptions subscription WHERE organization_id = \(bind: otherID)
+                    """).first()
+                return try XCTUnwrap(row).decode(column: "snapshot", as: String.self)
+            }
+
+            let ownerValue = try await Membership.query(on: app.db).filter(\.$organization.$id == org).first()
+            let owner = try XCTUnwrap(ownerValue)
+            try await Membership(userID: owner.$user.id, organizationID: otherID, role: .owner).create(on: app.db)
+            let before = try await otherSnapshot()
+
+            owner.role = .member
+            try await owner.update(on: app.db)
+            try await app.test(.POST, "api/orgs/\(org)/billing/cancel", beforeRequest: Self.session,
+                afterResponse: { response async in XCTAssertEqual(response.status, .notFound) })
+            try await app.test(.GET, "api/orgs/\(otherID)/billing", beforeRequest: Self.session,
+                afterResponse: { response async in XCTAssertEqual(response.status, .ok) })
+            let afterRevocation = try await otherSnapshot()
+            XCTAssertEqual(afterRevocation, before)
+            owner.role = .owner
+            try await owner.update(on: app.db)
+
+            try await app.test(.POST, "api/orgs/\(org)/billing/cancel", beforeRequest: Self.session,
+                afterResponse: { response async in XCTAssertEqual(response.status, .ok) })
+            let canceled = try await BillingController.subscription(org, on: app.db)
+            XCTAssertEqual(canceled?.status, .canceled)
+            XCTAssertNil(canceled?.billingKey)
+            let afterCancellation = try await otherSnapshot()
+            XCTAssertEqual(afterCancellation, before)
+
+            try await sql.raw("DELETE FROM organizations WHERE id = \(bind: org)").run()
+            let removed = try await BillingController.subscription(org, on: app.db)
+            XCTAssertNil(removed)
+            let afterDeletion = try await otherSnapshot()
+            XCTAssertEqual(afterDeletion, before)
+
+            try await self.renew(app, fake: fake, at: end)
+            let orders = await fake.orders
+            XCTAssertEqual(orders, [BillingController.orderID(org: otherID, start: end)])
+            let deleted = await fake.deleted
+            XCTAssertEqual(deleted, ["synthetic-renewal-key"])
+            let renewed = try await BillingController.subscription(otherID, on: app.db)
+            XCTAssertEqual(renewed?.status, .active)
+            XCTAssertEqual(renewed?.billingKey, otherSubscription.billingKey)
+            XCTAssertEqual(renewed?.currentPeriodEnd, Self.date("2027-02-28T12:00:00Z"))
+        }
+    }
+
     func testOneOrganizationFailureDoesNotStopNextOrganization() async throws {
         try await withDB { app, org, fake in
             let end = Self.date("2027-01-31T12:00:00Z")
