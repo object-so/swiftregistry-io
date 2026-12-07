@@ -1,6 +1,6 @@
 # 운영 기능별 검증 근거
 
-[#606](https://github.com/object-so/swiftregistry-io/issues/606)의 검증 범위를 기록한다. 코드와 CI 기준은 v0.18.2 `2902b0751f281eaa3ecb6ab6651a068f35bf3153`이다. 운영 정책과 실제 운영에서 확인한 범위는 따로 기록한다.
+[#606](https://github.com/object-so/swiftregistry-io/issues/606)의 검증 범위를 기록한다. 초기 코드·CI 기준은 v0.18.2 `2902b0751f281eaa3ecb6ab6651a068f35bf3153`이다. 운영 정책과 실제 운영에서 확인한 범위는 따로 기록한다.
 
 | 항목 | 현재 근거 | 운영 수용에 필요한 근거 |
 | --- | --- | --- |
@@ -9,7 +9,7 @@
 | 미러·가져오기 | 미러 프로필의 생성과 실제 가져오기를 구분한다. MCP 연결 시험은 합성 관리 API에서 프로필 생성만 확인했다. [#604](https://github.com/object-so/swiftregistry-io/issues/604#issuecomment-7280488624) | 격리 upstream에서 읽기 권한, 실패와 중복, 입력·아카이브 검증, 불변 객체 및 감사 기록을 각각 확인한다. 운영 인증과 장애 알림은 별도 시험이다. |
 | 백업·복원 | [복원 절차](../operations/disaster-recovery.md)와 `scripts/restore-drill.sh`가 있다. [#124](https://github.com/object-so/swiftregistry-io/issues/124)는 열려 있다. | 백업과 격리 대상을 확인한 뒤 실제 복원한다. 원본 보존, 무결성, 역할·키, 시간이 일치하는지 검증한다. RPO와 RTO는 운영 책임자가 정한다. |
 | 검색 성능 | `SearchDBTests.testSearchPerformanceExplainAndP95`는 `RUN_DB_INTEGRATION_TESTS=1`, `RUN_SEARCH_PERF=1` 및 전용 PostgreSQL을 요구한다. v0.18.2 CI에서 이 테스트는 skip됐다. | 패키지 10,000개와 버전 100,000개의 기존 시험으로 기준값을 얻는다. 운영 성능 판정은 부하·동시성·장비·캐시 조건과 임계값을 정한 뒤 다시 수행한다. |
-| Enterprise·SCIM | Enterprise 배포 자료 및 조직 SSO가 있다. SCIM 프로비저닝·회수 실증은 확보하지 못했다. [기능 비교](registry-feature-comparison.md) | 승인된 테스트 게이트웨이의 Linux 배포, IdP와 권한 회수를 별도 확인한다. #125와 #587의 승인·증거에 연결한다. |
+| Enterprise·SCIM | [서명된 v0.19.1의 독립 Enterprise Compose 설치](https://github.com/object-so/swiftregistry-io/issues/125#issuecomment-7482474604)에서 이미지 digest, 초기 기동, 결제 비활성, 스모크 26건을 검증했다. | 승인된 Enterprise 게이트웨이의 외부 요청 통제와 실제 IdP 권한 회수·SCIM 수명 주기는 남아 있다. [호스트 전환](https://github.com/object-so/swiftregistry-io/issues/587) |
 | 격리·복원 | [#595 HTTP 시험](https://github.com/object-so/swiftregistry-io/issues/595#issuecomment-7266338462)은 목록 제외, 상세·manifest·ZIP 차단 및 복원을 확인했다. | [운영 런북](../operations/runbook.md)에 따라 중간 캐시, 새 SwiftPM 캐시, 서명 URL 만료와 기존 사본 범위를 시험한다. |
 
 측정 기록에는 커밋, 날짜, 도구와 데이터 버전, 동시성, 캐시 상태, 실행·실패·skip 수, 자원 회수 결과를 남긴다. 운영 설정과 데이터가 바뀌거나 승인된 정책이 달라지면 해당 시험을 다시 실행한다.
@@ -69,3 +69,10 @@ XCTest 1건이 통과했고 임시 소스와 컨테이너를 회수했다. 앞�
 - 2026-12-07, 수정 커밋 `c9c3788`의 Swift 6.4.2 API를 격리 PostgreSQL 17, [Linux AMD64 MinIO 미러](https://github.com/Projekt-Manager-Org/minio-mirror#images)와 실행했다. 처음 `/readyz`는 200을 반환했다.
 - `SR-OPS-606-S3-RECOVER-01`은 같은 API 프로세스에서 MinIO를 일시 중지하고 재개하는 절차를 세 번 실행했다. 중지할 때마다 `/readyz`는 2.012~2.013초에 503과 `s3=down`을 반환했고 PostgreSQL과 `/healthz`는 정상 상태를 유지했다. MinIO 재개 후 첫 `/readyz`에서 `s3=ok`와 HTTP 200이 돌아왔다. 첫 응답까지 0.010~0.012초가 걸렸다. 시험 컨테이너와 네트워크, API 프로세스를 회수했다.
 - 운영자는 `/readyz`가 503일 때 검사별 상태로 저장소 장애를 식별하고, 저장소 처리 재개 뒤 `s3=ok`와 HTTP 200을 확인한다. 저장소·프록시·준비 확인 구성이 바뀌면 정상→중단→복구를 다시 실행한다. 이 실행은 내부 S3 준비 확인을 다룬다. [별도 Linux 시험](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7471191112)에 외부 서명 경로와 ZIP 무결성의 근거가 있다. 운영 경보의 수신·접수와 장애 복구 시간은 운영 환경에서 확인한다.
+
+## 2026-12-07 이후 확인한 범위
+
+- [승급 후보 `9edaf8d`의 공용 Linux X64 서버 CI](https://github.com/object-so/swiftregistry-io/actions/runs/47758168333/job/146446700828)에서 예약 작업 관련 시험 12건이 실행됐다. DB 잠금, 커밋 후 OSV·웹훅·메일 호출, 임대 교체와 기존 작업 기록 보존, 주문 재시도, 발행 권한 회수 후 재검사, 발행 중단·재개 및 재시도 한도 회수를 검증했다. 운영 워커의 경보 수신과 실제 외부 처리는 운영 승급 뒤 확인한다.
+- [결합 후보의 전체 Linux 서버 실행](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7475986797) 뒤 [현재 결합 후보까지](https://github.com/object-so/swiftregistry-io/compare/4411d79a65bb31189458b5d6ece907bef608ca50...9ea4e19d93b2c3237b35c0139985023adb205892) 작업 스케줄러와 예약 작업의 구현 파일은 동일하다. 공급망 스캐너 시험 변경은 [격리 X64 재검증](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7478927524) 근거에 연결한다.
+- [승인 릴리스의 독립 Enterprise 설치](https://github.com/object-so/swiftregistry-io/issues/125#issuecomment-7482474604)에서 DB·Redis·MinIO 준비와 HTTPS 아티팩트 라우팅을 다시 확인했다. 고객 DNS와 공인 인증서, 운영 경보·RPO/RTO는 별도 수용 조건이다.
+- 격리 이미지 스캔은 [서버](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7481473600), [웹](https://github.com/object-so/swiftregistry-io/issues/587#issuecomment-7481641575), [잠금 파일](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7480260859)의 검사일·Trivy DB 시각·검사 범위를 기록했다. 발행 정책에 쓰는 [서명 OSV 스냅샷](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7477310654)은 별도 자료이며, [만료·경보 대기열·복구 시험](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7477684054)과 운영 메일 수신을 구분한다.
