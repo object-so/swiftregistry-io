@@ -31,20 +31,33 @@ jobs:
       group: Default
       labels: [self-hosted, Linux, X64, pr-ci]
     timeout-minutes: 10
+    env:
+      CI_CHANGES_CHECKOUT: ${{ format('.ci-changes-{0}-{1}', github.run_id, github.run_attempt) }}
     outputs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
       mcp: ${{ steps.filter.outputs.mcp }}
       caddy: ${{ steps.filter.outputs.caddy }}
     steps:
+      - name: Prepare owned changes checkout
+        id: prepare_checkout
+        shell: bash
+        run: |
+          workspace="${GITHUB_WORKSPACE:?}"
+          name="${CI_CHANGES_CHECKOUT:?}"
+          [[ "$workspace" == /* && "$workspace" != / && "$(realpath -- "$workspace")" == "$workspace" ]] || exit 64
+          [[ "$name" =~ ^\.ci-changes-[0-9]+-[0-9]+$ ]] || exit 64
+          mkdir -- "$workspace/$name"
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
+          path: ${{ env.CI_CHANGES_CHECKOUT }}
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: filter
         with:
+          working-directory: ${{ env.CI_CHANGES_CHECKOUT }}
           # ci.yml 변경 시 패키지 잡을 강제로 실행해 워크플로 변경 자체가 머지 전에 검증되게 한다.
           filters: |
             server:
@@ -91,14 +104,20 @@ jobs:
               - 'docker-compose.prod.yml'
               - 'infra/docker/web.Dockerfile'
               - '.github/workflows/ci.yml'
-      - name: Remove owned workspace
-        if: ${{ always() && steps.checkout.outcome == 'success' }}
+      - name: Remove owned changes checkout
+        if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}
         # PR 소스는 데이터로만 읽으며 저장소 스크립트나 의존성을 실행하지 않는다.
+        shell: bash
         run: |
           workspace="${GITHUB_WORKSPACE:?}"
-          [[ "$workspace" == /* && "$workspace" != / && -d "$workspace" ]] || exit 64
-          find "$workspace" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-          [[ -z "$(find "$workspace" -mindepth 1 -maxdepth 1 -print -quit)" ]]
+          name="${CI_CHANGES_CHECKOUT:?}"
+          [[ "$workspace" == /* && "$workspace" != / && "$(realpath -- "$workspace")" == "$workspace" ]] || exit 64
+          [[ "$name" =~ ^\.ci-changes-[0-9]+-[0-9]+$ ]] || exit 64
+          checkout="$workspace/$name"
+          [[ -e "$checkout" || -L "$checkout" ]] || exit 0
+          [[ -d "$checkout" && ! -L "$checkout" && -O "$checkout" ]] || exit 64
+          find "$checkout" -xdev -depth -delete
+          [[ ! -e "$checkout" && ! -L "$checkout" ]]
 
   # 마크다운/YAML 가벼운 검증. 항상 실행한다.
   lint:

@@ -293,6 +293,38 @@ class CIPolicyTests(unittest.TestCase):
             if "uses" in step:
                 self.assertTrue(step["uses"].startswith(("actions/checkout@", "dorny/paths-filter@")))
 
+    def test_changes_checkout_is_run_scoped_and_cleanup_preserves_other_work(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        job = workflow["jobs"]["changes"]
+        name = ".ci-changes-12345-2"
+        inputs = {step["id"]: step for step in job["steps"] if "id" in step}
+        cleanup = next(step for step in job["steps"] if step.get("name") == "Remove owned changes checkout")
+        self.assertEqual(job["env"]["CI_CHANGES_CHECKOUT"], "${{ format('.ci-changes-{0}-{1}', github.run_id, github.run_attempt) }}")
+        self.assertEqual(inputs["checkout"]["with"]["path"], "${{ env.CI_CHANGES_CHECKOUT }}")
+        self.assertEqual(inputs["filter"]["with"]["working-directory"], "${{ env.CI_CHANGES_CHECKOUT }}")
+        self.assertEqual(cleanup["if"], "${{ always() && steps.prepare_checkout.outcome == 'success' }}")
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory).resolve()
+            previous = workspace / ".git"
+            previous.mkdir()
+            prior = previous / "FETCH_HEAD"
+            prior.write_text("existing checkout\n")
+            env = dict(os.environ, GITHUB_WORKSPACE=str(workspace), CI_CHANGES_CHECKOUT=name)
+            def run(step, **updates):
+                return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
+                                      env={**env, **updates}, capture_output=True, timeout=10)
+            self.assertEqual(run(inputs["prepare_checkout"]).returncode, 0)
+            self.assertNotEqual(run(inputs["prepare_checkout"]).returncode, 0)
+            checkout = workspace / name
+            (checkout / "partial").write_text("interrupted checkout\n")
+            self.assertEqual(run(cleanup).returncode, 0)
+            self.assertFalse(checkout.exists())
+            self.assertEqual(prior.read_text(), "existing checkout\n")
+            self.assertNotEqual(run(cleanup, CI_CHANGES_CHECKOUT=".git").returncode, 0)
+            checkout.symlink_to(previous, target_is_directory=True)
+            self.assertNotEqual(run(cleanup).returncode, 0)
+            self.assertEqual(prior.read_text(), "existing checkout\n")
+
     def test_repository_workflows_follow_policy(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
         self.assertGreater(len(paths), 0)
