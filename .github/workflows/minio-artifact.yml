@@ -773,6 +773,69 @@ jobs:
         run: test -n "$MINIO_PYTHON" && test -x "$MINIO_PYTHON"
       - *producer-cleanup
 
+  enterprise-image-access:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'object-so/swiftregistry-io' && github.ref == 'refs/heads/feature/125-enterprise-image-access' && inputs.inspect_package && !inputs.publish }}
+    runs-on:
+      group: Default
+      labels: [self-hosted, Linux, X64, pr-ci]
+    timeout-minutes: 5
+    permissions:
+      packages: read
+    steps:
+      - name: Verify the two Enterprise image manifests
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        with:
+          retries: 0
+          script: |
+            const {createHash} = require('node:crypto');
+            const origin = 'https://ghcr.io';
+            const entries = [["minio","object-so/swiftregistry-io-minio","sha256:105460c93ed1ad6e6f474342bf62cffd14e1f39dbb0aa0289a7db251b812c1f6"],["minio-init","object-so/swiftregistry-io/mc","sha256:eb4ea9884b77704230e2423e9004d2fa738dc272876b9cc41a297d29443b8780"]];
+            const accept = [
+              'application/vnd.oci.image.index.v1+json',
+              'application/vnd.oci.image.manifest.v1+json',
+              'application/vnd.docker.distribution.manifest.list.v2+json',
+              'application/vnd.docker.distribution.manifest.v2+json',
+            ].join(', ');
+            async function bounded(response, limit) {
+              const chunks = [];
+              let length = 0;
+              for await (const data of response.body) {
+                length += data.length;
+                if (length > limit) throw new Error('Registry response exceeds its bound');
+                chunks.push(Buffer.from(data));
+              }
+              return Buffer.concat(chunks);
+            }
+            const request = (url, headers) =>
+              fetch(url, {headers, redirect: 'error', signal: AbortSignal.timeout(15000)});
+            const auth = Buffer.from(process.env.GITHUB_ACTOR + ':' + process.env.GHCR_TOKEN).toString('base64');
+            let passed = true;
+            for (const [service, repository, digest] of entries) {
+              try {
+                const query = new URLSearchParams({service: 'ghcr.io', scope: 'repository:' + repository + ':pull'});
+                const exchange = await request(origin + '/token?' + query, {Authorization: 'Basic ' + auth});
+                if (!exchange.ok) {
+                  core.info(JSON.stringify({service, token_status: exchange.status, digest_verified: false}));
+                  passed = false;
+                  continue;
+                }
+                const {token} = JSON.parse(await bounded(exchange, 32768));
+                if (typeof token !== 'string' || !token.length) throw new Error('Registry token is missing');
+                const manifest = await request(origin + '/v2/' + repository + '/manifests/' + digest,
+                  {Authorization: 'Bearer ' + token, Accept: accept});
+                const verified = manifest.ok && manifest.headers.get('docker-content-digest') === digest
+                  && 'sha256:' + createHash('sha256').update(await bounded(manifest, 1048576)).digest('hex') === digest;
+                core.info(JSON.stringify({service, token_status: exchange.status, manifest_status: manifest.status, digest_verified: verified}));
+                if (!verified) passed = false;
+              } catch {
+                passed = false;
+                core.info(JSON.stringify({service, digest_verified: false, request_failed: true}));
+              }
+            }
+            if (!passed) core.setFailed('One or more Enterprise image manifests could not be verified');
+
   inspect-package:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_package && github.repository == 'object-so/swiftregistry-io' && github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on:
