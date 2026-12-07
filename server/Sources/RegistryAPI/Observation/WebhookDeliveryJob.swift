@@ -168,8 +168,9 @@ struct NotificationEmailJob: LeasedScheduledJob {
                 }
                 guard let event = try await NotificationEvent.find(delivery.$event.id, on: db),
                       let user = try await User.find(delivery.$user.id, on: db),
-                      try await Membership.query(on: db).filter(\.$organization.$id == event.$organization.id)
-                        .filter(\.$user.$id == delivery.$user.id).first() != nil,
+                      let member = try await Membership.query(on: db).filter(\.$organization.$id == event.$organization.id)
+                        .filter(\.$user.$id == delivery.$user.id).first(),
+                      ObservationEvent(rawValue: event.event)?.allowsEmail(for: member.role) != false,
                       try await NotificationPreference.query(on: db).filter(\.$organization.$id == event.$organization.id)
                         .filter(\.$user.$id == delivery.$user.id).filter(\.$event == event.event).first()?.email == true else {
                     delivery.status = "suppressed"

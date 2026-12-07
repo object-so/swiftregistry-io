@@ -52,6 +52,13 @@ final class CandidateSupplyChainScanJobDBTests: XCTestCase {
             let result = try await PublishSupplyChainGate.evaluate(package: packageID, version: "1.0.0", archive: Self.archive, on: sql)
             XCTAssertEqual(result?.decision, .reject)
             XCTAssertEqual(result?.gaps["osv"], .stale)
+            let event = ObservationEvent.supplyChainPolicyAlert.rawValue
+            let alerts = try await NotificationEvent.query(on: app.db).filter(\.$event == event).all()
+            XCTAssertEqual(alerts.count, 1)
+            let alert = try XCTUnwrap(alerts.first)
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(alert.payload.utf8)) as? [String: Any])
+            XCTAssertEqual(payload["decision"] as? String, "reject")
+            XCTAssertFalse(alert.payload.contains("OSV-FIXTURE"))
         }
     }
 

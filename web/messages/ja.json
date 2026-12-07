@@ -684,6 +684,7 @@
       "deliveries": "配信履歴",
       "remove": "削除",
       "events": {
+        "supply_chain.policy_alert": "サプライチェーンポリシーの通知",
         "release.published": "リリース公開",
         "token.expiring": "トークンの有効期限まで7日以内",
         "certificate.expiring": "証明書の有効期限まで30日以内",

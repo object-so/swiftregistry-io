@@ -41,9 +41,11 @@ struct ObservationStore: Sendable {
     let database: any Database
     var now: @Sendable () -> Date = { Date() }
 
-    func authorize(org: UUID, caller: UUID, owner: Bool, on db: any Database) async throws {
+    @discardableResult
+    func authorize(org: UUID, caller: UUID, owner: Bool, on db: any Database) async throws -> MembershipRole {
         let membership = try await Membership.query(on: db).filter(\.$organization.$id == org).filter(\.$user.$id == caller).first()
         guard let membership, !owner || membership.role == .owner else { throw OrgStoreError.notFound }
+        return membership.role
     }
     func analytics(org: UUID, caller: UUID, days: Int) async throws -> AnalyticsResponse {
         try await authorize(org: org, caller: caller, owner: false, on: database)
@@ -115,15 +117,17 @@ struct ObservationStore: Sendable {
             scans: scans.map { .init(releaseID: $0.release_id, status: $0.status, fetchedAt: TokenController.iso8601($0.fetched_at)) })
     }
     func preferences(org: UUID, caller: UUID) async throws -> [NotificationSetting] {
-        try await authorize(org: org, caller: caller, owner: false, on: database)
+        let role = try await authorize(org: org, caller: caller, owner: false, on: database)
         let saved = try await NotificationPreference.query(on: database).filter(\.$organization.$id == org).filter(\.$user.$id == caller).all()
-        return ObservationEvent.allCases.map { event in .init(event: event.rawValue, email: saved.first { $0.event == event.rawValue }?.email ?? false) }
+        return ObservationEvent.allCases.filter { $0.allowsEmail(for: role) }.map { event in .init(event: event.rawValue, email: saved.first { $0.event == event.rawValue }?.email ?? false) }
     }
     func setPreferences(org: UUID, caller: UUID, values: [NotificationSetting]) async throws -> [NotificationSetting] {
         guard values.count <= ObservationEvent.allCases.count, Set(values.map(\.event)).count == values.count,
               values.allSatisfy({ ObservationEvent(rawValue: $0.event) != nil }) else { throw ObservationInputError.invalid }
         try await database.transaction { tx in
-            try await authorize(org: org, caller: caller, owner: false, on: tx)
+            let role = try await authorize(org: org, caller: caller, owner: false, on: tx)
+            guard values.allSatisfy({ ObservationEvent(rawValue: $0.event)?.allowsEmail(for: role) == true })
+            else { throw OrgStoreError.notFound }
             guard let sql = tx as? any SQLDatabase else { throw BillingPersistenceError.sqlRequired }
             for value in values {
                 try await sql.raw("""

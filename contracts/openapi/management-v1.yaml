@@ -6839,6 +6839,8 @@ components:
       - token.expiring
       - certificate.expiring
       - usage.limit
+      - supply_chain.policy_alert
+      description: Supply chain policy email preferences are available to organization owners. Alerts omit package coordinates and source evidence identifiers.
     AnalyticsDay:
       type: object
       required:

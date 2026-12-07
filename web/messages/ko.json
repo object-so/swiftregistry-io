@@ -684,6 +684,7 @@
       "deliveries": "발송 기록",
       "remove": "삭제",
       "events": {
+        "supply_chain.policy_alert": "공급망 정책 알림",
         "release.published": "릴리스 게시",
         "token.expiring": "토큰 만료 7일 전부터",
         "certificate.expiring": "인증서 만료 30일 전부터",

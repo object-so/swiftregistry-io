@@ -73,6 +73,15 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
             XCTAssertEqual(releases, 1)
             let audits = try await AuditEvent.query(on: app.db).filter(\.$action == "publish.supply_chain_policy.evaluated").all()
             XCTAssertEqual(Set(audits.map(\.outcome)), [.denied, .warning])
+            let event = ObservationEvent.supplyChainPolicyAlert.rawValue
+            let alerts = try await NotificationEvent.query(on: app.db).filter(\.$event == event).all()
+            let payloads = try alerts.map { alert in
+                try XCTUnwrap(JSONSerialization.jsonObject(with: Data(alert.payload.utf8)) as? [String: Any])
+            }
+            XCTAssertEqual(Set(payloads.compactMap { $0["decision"] as? String }), ["hold", "warn"])
+            for payload in payloads {
+                XCTAssertEqual(Set(payload.keys), ["event", "decision", "gaps", "findingCounts"])
+            }
         }
     }
 

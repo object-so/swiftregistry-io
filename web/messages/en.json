@@ -684,6 +684,7 @@
       "deliveries": "Delivery history",
       "remove": "Delete",
       "events": {
+        "supply_chain.policy_alert": "Supply chain policy alerts",
         "release.published": "Release published",
         "token.expiring": "Token expires within 7 days",
         "certificate.expiring": "Certificate expires within 30 days",

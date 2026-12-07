@@ -4579,8 +4579,11 @@ export interface components {
             /** @constant */
             protocol?: "saml";
         });
-        /** @enum {string} */
-        ObservationEvent: "release.published" | "token.expiring" | "certificate.expiring" | "usage.limit";
+        /**
+         * @description Supply chain policy email preferences are available to organization owners. Alerts omit package coordinates and source evidence identifiers.
+         * @enum {string}
+         */
+        ObservationEvent: "release.published" | "token.expiring" | "certificate.expiring" | "usage.limit" | "supply_chain.policy_alert";
         AnalyticsDay: {
             /** Format: date */
             date: string;

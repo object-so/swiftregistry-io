@@ -138,7 +138,7 @@ function signingCertificate(state) {
 }
 
 const observationStates = new Map();
-const observationEvents = ["release.published", "token.expiring", "certificate.expiring", "usage.limit"];
+const observationEvents = ["release.published", "token.expiring", "certificate.expiring", "usage.limit", "supply_chain.policy_alert"];
 function observationState(req) {
   const key = req.headers.cookie ?? "anonymous";
   if (!observationStates.has(key)) observationStates.set(key, { hooks: [], preferences: observationEvents.map(event => ({ event, email: false })), deliveries: [] });

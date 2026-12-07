@@ -1,3 +1,4 @@
+import Fluent
 import Foundation
 import RegistryCore
 import SQLKit
@@ -108,6 +109,25 @@ enum PublishSupplyChainGate {
             }),
             databaseSHA256: current == nil ? nil : databaseSHA256,
             exceptionCount: result.acceptedExceptions.count)
+    }
+
+    static func enqueueAlert(_ record: Record, organization: UUID, package: UUID, version: String, on db: any Database) async throws {
+        guard [.warn, .hold, .reject].contains(record.decision) else { return }
+        struct Alert: Encodable {
+            let event: ObservationEvent
+            let decision: Policy.Decision
+            let gaps: [String: Policy.EvidenceGap]
+            let findingCounts: [String: Int]
+        }
+        let event = ObservationEvent.supplyChainPolicyAlert
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let alert = Alert(event: event, decision: record.decision, gaps: record.gaps, findingCounts: record.findingCounts)
+        let payload = try encoder.encode(alert)
+        let fingerprint = SourceArchiveChecksum.sha256Hex(Array(payload))
+        let key = "\(package.uuidString)/\(version)/\(record.archiveSHA256)/\(fingerprint)"
+        try await ObservationEvents.enqueue(org: organization, event: event, key: key,
+            payload: String(decoding: payload, as: UTF8.self), on: db, at: record.evaluatedAt)
     }
 
     static func attachEvidence(_ record: Record, releaseID: UUID, package: UUID, version: String, on sql: any SQLDatabase) async throws {

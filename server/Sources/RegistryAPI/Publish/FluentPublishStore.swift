@@ -139,6 +139,8 @@ struct FluentPublishStore: PublishStore, @unchecked Sendable {
                     detail: String(decoding: JSONEncoder().encode(supplyChain), as: UTF8.self), outcome: outcome)
                 evaluation.ip = clientIP
                 try await evaluation.create(on: tx)
+                try await PublishSupplyChainGate.enqueueAlert(supplyChain, organization: org, package: packageID,
+                    version: coordinates.version.precedenceDescription, on: tx)
                 if supplyChain.decision == .hold { return .failure(.supplyChainEvidencePending) }
                 if supplyChain.decision == .reject { return .failure(.supplyChainPolicyRejected) }
             }

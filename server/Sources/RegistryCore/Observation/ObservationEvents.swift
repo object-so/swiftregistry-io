@@ -8,6 +8,11 @@ public enum ObservationEvent: String, Codable, CaseIterable, Sendable {
     case tokenExpiring = "token.expiring"
     case certificateExpiring = "certificate.expiring"
     case usageLimit = "usage.limit"
+    case supplyChainPolicyAlert = "supply_chain.policy_alert"
+
+    public func allowsEmail(for role: MembershipRole) -> Bool {
+        self != .supplyChainPolicyAlert || role == .owner
+    }
 }
 
 public enum WebhookSignature {
@@ -52,7 +57,7 @@ public enum ObservationEvents {
             try await row.create(on: db)
         }
         let members = try await Membership.query(on: db).filter(\.$organization.$id == org).all()
-        for member in members {
+        for member in members where event.allowsEmail(for: member.role) {
             let preference = try await NotificationPreference.query(on: db).filter(\.$organization.$id == org)
                 .filter(\.$user.$id == member.$user.id).filter(\.$event == event.rawValue).first()
             // Email is opt-in; missing preferences are off, matching the settings UI.

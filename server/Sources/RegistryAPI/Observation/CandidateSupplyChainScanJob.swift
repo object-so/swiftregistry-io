@@ -39,6 +39,7 @@ struct CandidateSupplyChainScanJob: LeasedScheduledJob {
     private struct Candidate: Decodable {
         let id: UUID
         let package_id: UUID
+        let organization_id: UUID
         let version: String
         let archive_sha256: String
         let provenance_sha256: String
@@ -60,8 +61,9 @@ struct CandidateSupplyChainScanJob: LeasedScheduledJob {
     func runOutsideTransaction(_ lease: ScheduledJobLease) async throws {
         let candidates: [Candidate] = try await lease.transaction { db in
             try await PublishJobs.sql(db).raw("""
-                SELECT e.id, e.package_id, e.version, e.archive_sha256, e.provenance_sha256, e.sbom_sha256, e.sbom, p.visibility, policy.allow_external_osv
+                SELECT e.id, e.package_id, s.organization_id, e.version, e.archive_sha256, e.provenance_sha256, e.sbom_sha256, e.sbom, p.visibility, policy.allow_external_osv
                 FROM candidate_release_evidence e JOIN packages p ON p.id = e.package_id
+                JOIN scopes s ON s.id = p.scope_id
                 JOIN package_supply_chain_policies policy ON policy.package_id = e.package_id
                 LEFT JOIN candidate_supply_chain_reports r
                   ON r.package_id = e.package_id AND r.version = e.version AND r.archive_sha256 = e.archive_sha256
@@ -82,15 +84,23 @@ struct CandidateSupplyChainScanJob: LeasedScheduledJob {
             try await lease.transaction { db in
                 let sql = try PublishJobs.sql(db)
                 guard try await sql.raw("""
-                    SELECT id FROM candidate_release_evidence
-                    WHERE id = \(bind: candidate.id) AND sbom_sha256 = \(bind: candidate.sbom_sha256)
-                      AND expires_at > clock_timestamp()
-                    FOR UPDATE
+                    SELECT id FROM organizations WHERE id = \(bind: candidate.organization_id) FOR KEY SHARE
+                    """).first() != nil, try await sql.raw("""
+                    SELECT e.id FROM candidate_release_evidence e
+                    JOIN packages p ON p.id = e.package_id JOIN scopes s ON s.id = p.scope_id
+                    WHERE e.id = \(bind: candidate.id) AND e.sbom_sha256 = \(bind: candidate.sbom_sha256)
+                      AND e.expires_at > clock_timestamp() AND s.organization_id = \(bind: candidate.organization_id)
+                    FOR UPDATE OF e
                     """).first() != nil, try await sql.raw("""
                     SELECT id FROM releases WHERE package_id = \(bind: candidate.package_id) AND version = \(bind: candidate.version)
                     """).first() == nil else { return }
                 try await persist(license, source: .cyclonedx, candidate: candidate, on: sql)
                 try await persist(advisory, source: .osv, candidate: candidate, on: sql)
+                if let decision = try await PublishSupplyChainGate.evaluate(package: candidate.package_id, version: candidate.version,
+                    archive: candidate.archive_sha256, on: sql) {
+                    try await PublishSupplyChainGate.enqueueAlert(decision, organization: candidate.organization_id,
+                        package: candidate.package_id, version: candidate.version, on: db)
+                }
             }
         }
     }
