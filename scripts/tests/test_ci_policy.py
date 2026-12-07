@@ -139,19 +139,20 @@ class CISuccessGateTests(unittest.TestCase):
 
 
 class CIPolicyTests(unittest.TestCase):
-    def test_swiftformat_timeout_marker_survives_large_output_with_pipefail(self):
+    def test_swiftformat_timeout_marker_is_portable_and_survives_pipefail(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         format_steps = workflow["jobs"]["server"]["steps"]
         script = next(step["run"] for step in format_steps if "timed_out=0" in step.get("run", ""))
+        syntax = subprocess.run(["sh", "-n"], input=script, text=True, capture_output=True, timeout=5)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
         condition = next(line.strip() for line in script.splitlines() if "rule timed out" in line and line.strip().startswith("if "))
-        command = 'out=$(cat)\nrc=70\n' + condition + ' exit 0; fi\nexit 1'
-        result = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", command],
-            input=b"rule timed out\n" + b"x" * (2 * 1024 * 1024),
-            capture_output=True,
-            timeout=5,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        large_diagnostic = b"rule timed out\n" + b"x" * (2 * 1024 * 1024)
+        for shell in (("sh", "-eu"), ("bash", "-euo", "pipefail")):
+            for status, diagnostic, expected in ((70, large_diagnostic, 0), (70, b"other failure", 1), (1, large_diagnostic, 1)):
+                with self.subTest(shell=shell[0], status=status, expected=expected):
+                    command = f"out=$(cat)\nrc={status}\n" + condition + " exit 0; fi\nexit 1"
+                    result = subprocess.run([*shell, "-c", command], input=diagnostic, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_publication_api_preflight_uses_x64_and_rejects_nonmain(self):
         workflow = yaml.load((ROOT / ".github/workflows/minio-artifact.yml").read_text(), Loader=yaml.BaseLoader)
