@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Dictionary } from "@/lib/i18n";
 import { ApiError } from "@/lib/api/client";
 import { accountRequest, type AccountStatus } from "@/lib/api/account";
@@ -39,8 +39,9 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
   useEffect(() => { latest.current = { onRefresh, t }; }, [onRefresh, t]);
   useEffect(() => () => { epoch.current++; operation.current?.abort(); }, []);
   const step = flow?.step, intentID = flow?.intent.id;
-  useEffect(() => { if (step === "confirm" || step === "mfa") panel.current?.focus(); }, [step, intentID]);
-  useEffect(() => {
+  // Move focus in the same commit that shows a panel or its feedback.
+  useLayoutEffect(() => { if (step === "confirm" || step === "mfa") panel.current?.focus(); }, [step, intentID]);
+  useLayoutEffect(() => {
     if (message && (!step || (step === "confirm" && failed))) feedback.current?.focus();
   }, [step, message, failed]);
   useEffect(() => {
