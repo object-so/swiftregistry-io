@@ -33,12 +33,36 @@ def utc_date(value):
     return datetime.fromisoformat(value[:-1] + "+00:00")
 
 
-def results_file(path):
+def read_json(path):
     with path.open("rb") as stream:
         raw = stream.read(MAX_PAYLOAD + 1)
     if len(raw) > MAX_PAYLOAD:
         raise ValueError("result map exceeds the payload limit")
-    results = json.loads(raw, object_pairs_hook=unique_keys)
+    return json.loads(raw, object_pairs_hook=unique_keys)
+
+
+def normalize_osv(scan, ecosystem):
+    if not isinstance(scan, dict) or not isinstance(scan.get("results"), list):
+        raise ValueError("expected OSV-Scanner JSON results")
+    output = {}
+    for source in scan["results"]:
+        if not isinstance(source, dict) or not isinstance(source.get("packages"), list):
+            raise ValueError("scan source is missing its package list")
+        for result in source["packages"]:
+            if not isinstance(result, dict) or not isinstance(result.get("package"), dict):
+                raise ValueError("scan result is missing package identity")
+            package = result["package"]
+            if package.get("ecosystem") != ecosystem or not isinstance(package.get("purl"), str):
+                raise ValueError("scan includes packages outside the supplied database ecosystem or without PURLs")
+            vulnerabilities = result.get("vulnerabilities", [])
+            if not isinstance(vulnerabilities, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get("id"), str) for item in vulnerabilities):
+                raise ValueError("scan contains an invalid advisory list")
+            output.setdefault(package["purl"], []).extend(item["id"] for item in vulnerabilities)
+    return output
+
+
+def validate_results(results):
     if not isinstance(results, dict) or not results or len(results) > 100_000:
         raise ValueError("expected a nonempty map of scanned, versioned PURLs")
     for purl, identifiers in results.items():
@@ -67,7 +91,10 @@ def database_digest(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--results", type=Path, required=True, help="Reviewed JSON map from scanned PURL to advisory IDs")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--results", type=Path, help="Reviewed JSON map from scanned PURL to advisory IDs")
+    source.add_argument("--osv-json", type=Path, help="Reviewed OSV-Scanner --offline --all-packages JSON")
+    parser.add_argument("--ecosystem", help="Exact ecosystem of the offline export when using --osv-json")
     parser.add_argument("--database", type=Path, required=True, help="Exact offline database export used for those results")
     parser.add_argument("--data-updated-at", required=True, help="Verified database generation timestamp")
     parser.add_argument("--expires-at", required=True, help="Last time this result may be used")
@@ -75,6 +102,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="Path for the atomically replaced signed envelope")
     args = parser.parse_args()
     try:
+        if bool(args.ecosystem) != bool(args.osv_json):
+            raise ValueError("--ecosystem is required with --osv-json and applies only to that input")
+        results = read_json(args.results or args.osv_json)
+        if args.osv_json:
+            results = normalize_osv(results, args.ecosystem)
         updated = utc_date(args.data_updated_at)
         expires = utc_date(args.expires_at)
         current = datetime.now(timezone.utc)
@@ -86,7 +118,7 @@ def main():
             "dataUpdatedAt": args.data_updated_at,
             "expiresAt": args.expires_at,
             "databaseSHA256": database_digest(args.database),
-            "results": results_file(args.results),
+            "results": validate_results(results),
         }, sort_keys=True, separators=(",", ":")).encode()
         if len(payload) > MAX_PAYLOAD:
             raise ValueError("encoded snapshot exceeds the payload limit")
