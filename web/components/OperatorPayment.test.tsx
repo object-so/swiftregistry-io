@@ -39,6 +39,8 @@ it.each([100, 900])("binds and reconciles a cancellation of %d won", async amoun
   lookupPayment();
   await submitCancellation(amount);
   await screen.findByText(copy.pending);
+  expect(screen.getByText(copy.operationID)).toBeInTheDocument();
+  expect(screen.getByText(operationID)).toBeInTheDocument();
   const action = { kind: "cancelPayment", attemptID, amount: String(amount), expectedBalance: "900", reason: "Approved refund" };
   const context = expect.objectContaining({ expectedOperatorID: operatorID });
   expect(request).toHaveBeenNthCalledWith(2, "en", "/api/operator/auth/action/options", "POST", action, context);
@@ -46,6 +48,7 @@ it.each([100, 900])("binds and reconciles a cancellation of %d won", async amoun
   expect(screen.queryByRole("button", { name: copy.cancel })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: copy.reconcile }));
   await screen.findByText(copy.provider_confirmed);
+  expect(screen.getByText(operationID)).toBeInTheDocument();
   expect(request).toHaveBeenNthCalledWith(4, "en", "/api/operator/auth/payment/reconcile", "POST", { operationID }, context);
 });
 
@@ -90,7 +93,9 @@ it.each([
   expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: copy.reconcile })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: copy.lookup }));
-  fireEvent.click(await screen.findByRole("button", { name: copy.reconcile }));
+  const reconcile = await screen.findByRole("button", { name: copy.reconcile });
+  expect(screen.getByText(operationID)).toBeInTheDocument();
+  fireEvent.click(reconcile);
   await screen.findByText(copy.provider_confirmed);
   expect(request.mock.calls.map(args => args[1])).toEqual([
     "/api/operator/auth/payment", "/api/operator/auth/action/options", "/api/operator/auth/action",
@@ -132,4 +137,17 @@ it("shows a valid refusal receipt without allowing another cancellation before l
   expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: copy.lookup })).toBeEnabled();
   expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("rejects non-string operation IDs returned by payment lookup", async () => {
+  const request = vi.mocked(operatorRequest).mockReset()
+    .mockResolvedValueOnce({ ...payment, pendingOperationID: [operationID] });
+
+  lookupPayment();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(copy.failed);
+  expect(screen.queryByText(operationID)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: copy.reconcile })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(1);
 });

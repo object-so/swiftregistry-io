@@ -14,6 +14,7 @@
       "rejected": "取消の送信前に決済状態または操作権限が変わりました。決済を再照会してください。",
       "provider_confirmed": "決済事業者による取消を確認しました。精算状態は決済を再照会して確認してください。",
       "reconcile": "取消結果を照合",
+      "operationID": "取消処理 ID",
       "working": "処理中…",
       "failed": "リクエストを処理できませんでした。",
       "unknown": "結果を確認できません。再度取り消す前に決済を照会してください。"
@@ -2190,6 +2191,8 @@
     "connected": "連携済み",
     "connect": "連携",
     "disconnect": "連携解除",
+    "connectionRemoved": "Swift Registryでログイン連携を解除しました。",
+    "manageProviderAccess": "{provider}でアクセス権を管理",
     "setPassword": "パスワードを設定",
     "removePassword": "パスワードを削除",
     "addPasskey": "パスキーを追加",

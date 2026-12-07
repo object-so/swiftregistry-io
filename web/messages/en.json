@@ -14,6 +14,7 @@
       "rejected": "The payment or your access changed before cancellation was sent. Look up the payment again.",
       "provider_confirmed": "The provider confirmed the cancellation. Look up the payment again to check settlement.",
       "reconcile": "Reconcile cancellation",
+      "operationID": "Cancellation operation ID",
       "working": "Working…",
       "failed": "The request could not be completed.",
       "unknown": "The result is unknown. Look up the payment before attempting another cancellation."
@@ -2190,6 +2191,8 @@
     "connected": "Connected",
     "connect": "Connect",
     "disconnect": "Disconnect",
+    "connectionRemoved": "The sign-in connection was removed from Swift Registry.",
+    "manageProviderAccess": "Manage access on {provider}",
     "setPassword": "Set password",
     "removePassword": "Remove password",
     "addPasskey": "Add passkey",

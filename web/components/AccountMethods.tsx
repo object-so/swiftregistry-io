@@ -16,6 +16,10 @@ type Props = { locale: string; status: AccountStatus; labels: Dictionary["accoun
 type Flow = { intent: AccountIntent; step: "verify" | "mfa" | "confirm"; ready?: AccountProofReady };
 type Return = { intent: AccountIntent | null; channel: "reauth" | "connection"; result: string };
 const sameID = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const providerAccess = {
+  github: { name: "GitHub", href: "https://github.com/settings/applications" },
+  google: { name: "Google", href: "https://support.google.com/accounts/answer/13533235" },
+} as const;
 const field = "mt-2 block min-h-11 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink";
 
 export function AccountMethods(props: Props) {
@@ -25,6 +29,7 @@ export function AccountMethods(props: Props) {
 function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
   const [flow, setFlow] = useState<Flow | null>(null), [busy, setBusy] = useState(false), [booted, setBooted] = useState(false);
   const [message, setMessage] = useState(""), [failed, setFailed] = useState(false);
+  const [unlinkedProvider, setUnlinkedProvider] = useState<keyof typeof providerAccess | null>(null);
   const [password, setPassword] = useState(""), [name, setName] = useState(""), [code, setCode] = useState(""), [recovery, setRecovery] = useState(false);
   const draftPassword = useRef(""), pending = useRef(false), epoch = useRef(0), operation = useRef<AbortController | null>(null);
   const navigating = useRef(false);
@@ -145,14 +150,14 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
   }
   function begin(kind: AccountIntent["kind"], target: string | undefined, button: HTMLElement) {
     if (pending.current) return;
-    epoch.current++; operation.current?.abort(); clear(); setMessage(""); setFailed(false); trigger.current = button;
+    epoch.current++; operation.current?.abort(); clear(); setMessage(""); setFailed(false); setUnlinkedProvider(null); trigger.current = button;
     try { clearAccountIntent(sessionStorage); } catch { /* Browser storage can be disabled. */ }
     setFlow({ intent: intent(kind, target), step: "verify" });
   }
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     if (pending.current) return;
     const ticket = ++epoch.current, controller = new AbortController(); operation.current = controller;
-    pending.current = true; setBusy(true); setMessage(""); setFailed(false);
+    pending.current = true; setBusy(true); setMessage(""); setFailed(false); setUnlinkedProvider(null);
     try { await action(controller.signal); }
     catch (failure) {
       if (ticket === epoch.current && !controller.signal.aborted) {
@@ -183,6 +188,7 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
     if (!flow?.ready || Date.parse(flow.ready.expiresAt) <= Date.now()) throw new Error("Expired account proof");
     if (!targetAvailable(flow.intent)) throw new ApiError(403, undefined);
     const action = flow.intent, submittedPassword = password;
+    const provider = action.kind === "unlink" ? status.connections.find(item => sameID(item.id, action.target ?? ""))?.provider : undefined;
     if (action.kind === "link") {
       const url = await startAccountConnection(locale, status.userID, action, location.origin, signal); signal.throwIfAborted();
       saveAccountIntent(sessionStorage, action, status.userID, location.origin, flow.ready.expiresAt);
@@ -193,11 +199,22 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
     else if (action.kind === "registerPasskey") await registerAccountPasskey(locale, status.userID, action, name, signal);
     else if (action.kind === "removePasskey") await removeAccountPasskey(locale, status.userID, action, signal);
     else await accountRequest(locale, action.kind === "removePassword" ? "/api/account/password" : `/api/account/connections/${encodeURIComponent(action.target ?? "")}`, "DELETE", { intentID: action.id }, { signal, expectedUserID: status.userID });
-    signal.throwIfAborted(); await onRefresh(); signal.throwIfAborted();
+    signal.throwIfAborted();
+    const refreshed = await onRefresh();
+    signal.throwIfAborted();
+    if (provider && refreshed.connections.some(item => sameID(item.id, action.target ?? ""))) {
+      throw new Error("Disconnected account is still linked");
+    }
     if (action.kind === "setPassword" && draftPassword.current !== submittedPassword) {
       setFlow({ intent: action, step: "confirm" }); setMessage(t.changedDuringRequest);
-    } else { clear(); setFlow(null); setMessage(action.kind === "setPassword" ? c.passwordSaved : c.saved); }
+    } else {
+      clear();
+      setFlow(null);
+      setUnlinkedProvider(provider ?? null);
+      setMessage(provider ? t.connectionRemoved : action.kind === "setPassword" ? c.passwordSaved : c.saved);
+    }
   }
+  const providerLink = unlinkedProvider ? providerAccess[unlinkedProvider] : null;
   const disabled = !booted || busy || !!flow;
   const proofLabels = { ...t, currentPassword: c.currentPassword, code: c.code, cancel: c.cancel };
   return <section data-account-methods className="rounded-2xl border border-line bg-surface p-6 sm:p-7">
@@ -205,7 +222,7 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
     {status.ssoEnforced && <p className="mt-3 text-sm text-ink-2">{t.ssoPolicy}</p>}
     {status.emergencyMethodsRequired && <p className="mt-3 text-sm text-ink-2">{t.ownerPolicy}</p>}
     {sources({ kind: "setPassword" }).length === 0 && <p className="mt-3 text-sm text-ink-2">{t.noVerification} <a className="text-accent-ink underline" href={`/${locale}/login`}>{c.login}</a></p>}
-    {message && <p ref={feedback} tabIndex={-1} role={failed ? "alert" : "status"} className={`mt-4 text-sm ${failed ? "text-error" : "text-ink-2"}`}>{message}</p>}
+    {message && <p ref={feedback} tabIndex={-1} role={failed ? "alert" : "status"} className={`mt-4 text-sm ${failed ? "text-error" : "text-ink-2"}`}>{message}{providerLink && <> <a className="text-accent-ink underline" href={providerLink.href} referrerPolicy="no-referrer">{t.manageProviderAccess.replace("{provider}", providerLink.name)}</a></>}</p>}
     <div className="mt-5 divide-y divide-line overflow-hidden rounded-xl border border-line bg-canvas">
       <section className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"><div className="flex min-w-0 flex-wrap items-center gap-3"><h3 className="font-medium text-ink">{c.password}</h3><span className="rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-2">{status.hasPassword ? c.enabled : c.disabled}</span></div>
         <div className="flex shrink-0 flex-wrap gap-3"><Button variant="secondary" disabled={disabled || sources({ kind: "setPassword" }).length === 0} onClick={event => begin("setPassword", undefined, event.currentTarget)}>{status.hasPassword ? c.changePassword : t.setPassword}</Button>
