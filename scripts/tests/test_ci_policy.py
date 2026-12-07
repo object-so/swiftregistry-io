@@ -14,6 +14,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 FORK_GUARD = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+RELEASE_GUARD = "github.repository == 'object-so/swiftregistry-io' && github.ref_type == 'tag'"
 POOLS = [
     ["self-hosted", "Linux", "X64", "pr-ci"],
     ["self-hosted", "Linux", "X64", "light-ci"],
@@ -43,7 +44,7 @@ def policy_errors(workflow):
         if "uses" in job:
             if (
                 job["uses"] != "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@main"
-                or job.get("if") != "github.ref_type == 'tag'"
+                or job.get("if") != RELEASE_GUARD
                 or set(workflow.get("on", {})) != {"push", "workflow_dispatch"}
                 or workflow["on"]["push"] != {"tags": ["v*.*.*"]}
                 or set(job) != {"uses", "if", "permissions"}
@@ -312,13 +313,14 @@ class CIPolicyTests(unittest.TestCase):
             "steps": [{"uses": "actions/checkout@fixture", "with": {"persist-credentials": "false"}}],
         }}}
 
-    def test_reusable_release_call_requires_main_and_tag_only(self):
+    def test_reusable_release_call_requires_main_and_repository_tag(self):
         workflow = yaml.load((ROOT / ".github/workflows/release.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(policy_errors(workflow), [])
         for field, value in [
             ("uses", "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@develop"),
             ("uses", "object-so/swiftregistry-io/.github/workflows/release-jobs.yml@refs/heads/main"),
             ("if", "always()"),
+            ("if", "github.ref_type == 'tag'"),
         ]:
             with self.subTest(field=field):
                 modified = copy.deepcopy(workflow)
@@ -326,6 +328,14 @@ class CIPolicyTests(unittest.TestCase):
                 self.assertIn("publish: unapproved reusable workflow call", policy_errors(modified))
         workflow["on"]["pull_request_target"] = {}
         self.assertIn("publish: unapproved reusable workflow call", policy_errors(workflow))
+
+    def test_reusable_release_jobs_require_repository_tag_before_runner_assignment(self):
+        workflow = yaml.load((ROOT / ".github/workflows/release-jobs.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(set(workflow["on"]), {"workflow_call"})
+        self.assertEqual(set(workflow["jobs"]), {"release", "enterprise-images"})
+        for name, job in workflow["jobs"].items():
+            with self.subTest(job=name):
+                self.assertEqual(job.get("if"), RELEASE_GUARD)
 
     def test_approved_pool_is_accepted(self):
         self.assertEqual(policy_errors(self.fixture()), [])

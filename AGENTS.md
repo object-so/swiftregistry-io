@@ -117,6 +117,7 @@ develop → main 승급 전에 사용자에게 묻고, 다음을 모두 확인�
 CI·릴리스는 `runs-on.group: Default`와 job별 Linux 라벨을 함께 지정해 `object-so`의 기존 조직 공용 러너에서 실행한다.
 Swift Registry 전용 그룹, 별도 러너 등록, 공용 러너 이동은 실행·승급 조건에 넣지 않는다.
 대상 실행의 실제 그룹과 러너는 GitHub Actions job 메타데이터로 확인한다.
+재사용 릴리스 job은 이 저장소의 태그 호출에만 배정한다.
 
 | 풀 | job | 실제 러너 |
 |---|---|---|

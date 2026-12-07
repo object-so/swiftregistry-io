@@ -15,13 +15,13 @@ class EnterpriseReleaseTests(unittest.TestCase):
     def test_tag_trigger_and_release_dependency(self):
         trigger = self.caller.get('on', self.caller.get(True))
         self.assertEqual(trigger['push']['tags'], ['v*.*.*'])
-        self.assertEqual(self.job['if'], "github.ref_type == 'tag'")
+        self.assertEqual(self.job['if'], "github.repository == 'object-so/swiftregistry-io' && github.ref_type == 'tag'")
         self.assertEqual(self.job['needs'], 'release')
         self.assertEqual(self.caller['jobs']['publish']['uses'],
                          'object-so/swiftregistry-io/.github/workflows/release-jobs.yml@main')
         self.assertIn('workflow_call', self.workflow.get('on', self.workflow.get(True)))
         release = self.workflow['jobs']['release']
-        self.assertEqual(release['if'], "github.ref_type == 'tag'")
+        self.assertEqual(release['if'], "github.repository == 'object-so/swiftregistry-io' && github.ref_type == 'tag'")
         for job in (release, self.job):
             checkout = next(step for step in job['steps'] if step.get('id') == 'checkout')
             self.assertEqual(checkout['with']['ref'], 'refs/heads/main')

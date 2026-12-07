@@ -9,7 +9,7 @@ jobs:
   release:
     # tag ref 에서만 실행한다(브랜치에서의 수동 실행 차단). 엄격 SemVer 및 main 포함 검증은 아래 스텝에서 강제한다.
     # 신뢰한 태그만 사용한다. PR 산출물·원격 캐시를 릴리스 입력으로 사용하지 않는다.
-    if: github.ref_type == 'tag'
+    if: github.repository == 'object-so/swiftregistry-io' && github.ref_type == 'tag'
     runs-on:
       group: Default
       labels: [self-hosted, Linux, ARM64]
@@ -106,7 +106,7 @@ jobs:
         run: bash scripts/ci-cleanup-workspace.sh
 
   enterprise-images:
-    if: github.ref_type == 'tag'
+    if: github.repository == 'object-so/swiftregistry-io' && github.ref_type == 'tag'
     needs: release
     runs-on:
       group: Default
