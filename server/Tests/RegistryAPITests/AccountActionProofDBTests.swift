@@ -178,6 +178,83 @@ final class AccountActionProofDBTests: XCTestCase {
         }
     }
 
+    func testConcurrentCredentialRemovalsFromDifferentSessionsPreserveSignIn() async throws {
+        try await withDB { app, tokens, user, initialSession in
+            let userID = try user.requireID()
+            let configurationRevision = tokens.generate().hash
+            let store = self.store(app, tokens, providers: [.github: configurationRevision])
+            let identity = SocialIdentity(provider: .github, subject: "credential-race-fixture", userID: userID)
+            try await identity.create(on: app.db)
+            let identityID = try identity.requireID()
+            let key = UserPasskey()
+            key.$user.id = userID
+            key.credentialID = "credential-race-passkey"
+            key.relyingPartyID = "console.example.com"
+            key.publicKey = Data([1, 2, 3])
+            key.signCount = 0
+            key.name = "Fixture"
+            key.createdAt = Date()
+            try await key.create(on: app.db)
+            let keyID = try key.requireID()
+
+            let passwordSession = tokens.generate().hash, passkeySession = tokens.generate().hash
+            for hash in [passwordSession, passkeySession] {
+                try await Session(userID: userID, tokenHash: hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            }
+            let unlink = self.binding(initialSession, tokens: tokens, action: .unlink(identityID))
+            let removePassword = self.binding(passwordSession, tokens: tokens, action: .removePassword)
+            let removePasskey = self.binding(passkeySession, tokens: tokens, action: .removePasskey(keyID))
+            let unlinkProof = try await self.proof(store, userID, unlink)
+            let passkey = AccountCredentialSource.passkey(id: keyID, relyingPartyID: key.relyingPartyID,
+                revision: AccountActionProofStore.passkeyRevision(key, tokens: tokens))
+            let social = AccountCredentialSource.social(id: identityID, provider: .github,
+                revision: AccountActionProofStore.socialRevision(identity, tokens: tokens), configurationRevision: configurationRevision)
+            let passwordProof = try await app.db.transaction { tx in
+                try await store.issueVerified(source: passkey, userID: userID, binding: removePassword, verifiedAt: Date(), on: tx)
+            }
+            let passkeyProof = try await app.db.transaction { tx in
+                try await store.issueVerified(source: social, userID: userID, binding: removePasskey, verifiedAt: Date(), on: tx)
+            }
+
+            let complete: @Sendable (AccountActionBinding, String) async throws -> Bool = { binding, proof in
+                do {
+                    let result = try await store.withProof(token: proof, userID: userID, binding: binding, newSessionHash: tokens.generate().hash) { current, tx in
+                        switch binding.action {
+                        case .unlink(let id):
+                            let target = try await SocialIdentity.find(id, on: tx)
+                            try await XCTUnwrap(target).delete(on: tx)
+                        case .removePassword:
+                            current.passwordHash = nil
+                            try await current.update(on: tx)
+                        case .removePasskey(let id):
+                            let target = try await UserPasskey.find(id, on: tx)
+                            try await XCTUnwrap(target).delete(on: tx)
+                        default:
+                            throw Abort(.internalServerError)
+                        }
+                        return true
+                    }
+                    return result.value
+                } catch AccountActionProofStore.Failure.invalidProof {
+                    return false
+                }
+            }
+            async let didUnlink = complete(unlink, unlinkProof)
+            async let didRemovePassword = complete(removePassword, passwordProof)
+            async let didRemovePasskey = complete(removePasskey, passkeyProof)
+            let outcomes = try await [didUnlink, didRemovePassword, didRemovePasskey]
+            XCTAssertEqual(outcomes.filter(\.self).count, 1)
+            let hasPassword = try await User.find(userID, on: app.db)?.passwordHash != nil
+            let hasPasskey = try await UserPasskey.find(keyID, on: app.db) != nil
+            let hasSocial = try await SocialIdentity.find(identityID, on: app.db) != nil
+            XCTAssertEqual([hasSocial, hasPassword, hasPasskey], outcomes.map { !$0 })
+            let sessions = try await Session.query(on: app.db).filter(\.$user.$id == userID).count()
+            let proofs = try await AuthenticationChallenge.query(on: app.db).filter(\.$user.$id == userID).count()
+            XCTAssertEqual(sessions, 1)
+            XCTAssertEqual(proofs, 0)
+        }
+    }
+
     private enum Injected: Error { case audit }
     private struct RejectCredentialAudit: AsyncModelMiddleware {
         func create(model: AuditEvent, on database: any Database, next: any AnyAsyncModelResponder) async throws {
