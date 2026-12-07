@@ -63,3 +63,9 @@ XCTest 1건이 통과했고 임시 소스와 컨테이너를 회수했다. 앞�
 | 레지스트리 중단 | 소스까지 해석한 작업공간은 잠금 버전으로 재빌드했다. | 새 해석은 연결 실패로 중단됐다. | 기존 잠금 파일을 보존한다. 레지스트리 가용성이 복구된 뒤 같은 버전으로 다시 해석한다. [실행 기록](https://github.com/object-so/swiftregistry-io/issues/599#issuecomment-7359039603) |
 
 재시도해도 같은 오류가 발생하면 발생 시각(UTC), 패키지 ID·버전, SwiftPM 버전과 오류 종류를 지원 담당자에게 전달한다. 서명 오류에는 승인한 발행자와 신뢰 루트의 공개 식별 정보를 함께 확인한다. 이전에 해석된 소스가 로컬에 있는지 확인한 뒤 장애 중 빌드 가능 여부를 판단한다.
+
+## 저장소 준비 상태의 장애와 복구
+
+- 2026-12-07, 수정 커밋 `c9c3788`의 Swift 6.4.2 API를 격리 PostgreSQL 17, [Linux AMD64 MinIO 미러](https://github.com/Projekt-Manager-Org/minio-mirror#images)와 실행했다. 처음 `/readyz`는 200을 반환했다.
+- `SR-OPS-606-S3-RECOVER-01`은 같은 API 프로세스에서 MinIO를 일시 중지하고 재개하는 절차를 세 번 실행했다. 중지할 때마다 `/readyz`는 2.012~2.013초에 503과 `s3=down`을 반환했고 PostgreSQL과 `/healthz`는 정상 상태를 유지했다. MinIO 재개 후 첫 `/readyz`에서 `s3=ok`와 HTTP 200이 돌아왔다. 첫 응답까지 0.010~0.012초가 걸렸다. 시험 컨테이너와 네트워크, API 프로세스를 회수했다.
+- 운영자는 `/readyz`가 503일 때 검사별 상태로 저장소 장애를 식별하고, 저장소 처리 재개 뒤 `s3=ok`와 HTTP 200을 확인한다. 저장소·프록시·준비 확인 구성이 바뀌면 정상→중단→복구를 다시 실행한다. 이 실행은 내부 S3 준비 확인을 다룬다. [별도 Linux 시험](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7471191112)에 외부 서명 경로와 ZIP 무결성의 근거가 있다. 운영 경보의 수신·접수와 장애 복구 시간은 운영 환경에서 확인한다.
