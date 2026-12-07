@@ -2,13 +2,13 @@
 
 - 방식: 구현 플래닝
 - 작성: 2026-10-09 · 슬러그 `org-transfer-and-backlog`
-- 정본: 이 디렉터리의 `spec.md`(설계와 결정) · `plan.md`(PR 목록과 체크리스트)
+- 설계와 수용 기준은 `spec.md`와 `plan.md`에 둔다. 현재 실행 절차는 [AGENTS.md](../../AGENTS.md)를 따른다.
 
 ## 현재 실행
 
-2026-10-27 KST 직접 채팅 위임으로 지침·자체 러너 CI → 보안 → Phase14 → Phase15 → 웹 → Phase12를 진행한다.
-질문·12시간 대기 대신 에이전트가 판단하고 종료 보고한다. spec D24~D26과 plan R27이 현재 계약이다.
-아래 배경과 과거 위험표는 작성 당시의 이력이며 현재 러너 배치·대기 지시로 쓰지 않는다.
+CI·릴리스는 spec D28에 따라 조직 공용 `Default`의 기존 Linux 러너에서 실행한다.
+`main` 승급에는 사전 사용자 승인이 필요하다. 2026-10-27 착수 위임은 2026-11-01에 해제됐다.
+아래 배경과 과거 위험표는 당시 기록이다.
 
 ## 배경
 
@@ -39,7 +39,7 @@
 
 - [ ] 저장소가 `object-so/swiftregistry-io`에 있다 — `gh repo view --json nameWithOwner`
 - [ ] CI·릴리스가 `object-so` 조직 공용 러너 그룹(`Default`)의 기존 Linux 자체 러너에서만 돈다. macmini·GitHub 호스팅 fallback·Actions 원격 캐시·
-      아티팩트가 없고 실제 job 배정·필수 테스트 실행·자원 회수를 확인한다(spec D24~D26)
+      아티팩트가 없고 실제 job 배정·필수 테스트 실행·자원 회수를 확인한다(spec D24·D26·D28)
 - [ ] 이 저장소에 등록된 저장소 수준 러너가 0대다 — `gh api repos/object-so/swiftregistry-io/actions/runners`
 - [ ] 런타임 의존성의 치명·높음 등급 Dependabot 경고가 0건이다(패치 버전이 아직 없는 경고는 해당 여부를
       실측해 사유와 함께 예외로 기록한다) — `dependabot/alerts?state=open`
@@ -61,7 +61,7 @@
 - 조직 요금제를 올리지 않습니다. 브랜치 보호가 없는 상태를 받아들입니다(2026-07-26 결정 유지).
 - AWS로 서비스를 옮기지 않습니다. Phase 13의 Terraform·ACM·CloudFront·EC2는 만들지 않습니다.
 - 에이전트용 별도 GitHub 신원은 이번에 만들지 않습니다.
-- 현재 goal의 세부 판단은 D25로 위임됐다. 실제 사업자 정보·자격 증명·결제 계약 체결 사실은 만들지 않는다.
+- 현재 실행과 승급 권한은 [AGENTS.md](../../AGENTS.md)를 따른다. 실제 사업자 정보·자격 증명·결제 계약 체결 사실은 만들지 않는다.
 
 ## 제약
 
