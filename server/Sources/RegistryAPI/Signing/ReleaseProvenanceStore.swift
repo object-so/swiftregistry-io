@@ -69,7 +69,12 @@ struct ReleaseProvenanceStore {
         let scopeID = package.$scope.id
         guard let verifier = configuration.profile(package: packageID, version: version) else { throw SigningStoreError.notFound }
         let linked: CycloneDXEvidence.Linked
-        do { linked = try CycloneDXEvidence.link(input.sbom, to: verifier.verify(input.provenance, archiveSHA256: input.archiveSHA256)) }
+        let builder: String
+        do {
+            let verified = try verifier.verify(input.provenance, archiveSHA256: input.archiveSHA256)
+            linked = try CycloneDXEvidence.link(input.sbom, to: verified)
+            builder = verified.builderID
+        }
         catch CycloneDXSchema.Failure.unavailable { throw Abort(.serviceUnavailable) }
         catch { throw SigningStoreError.invalidInput }
 
@@ -91,11 +96,18 @@ struct ReleaseProvenanceStore {
                 DELETE FROM candidate_release_evidence WHERE package_id = \(bind: packageID) AND expires_at <= now()
                 """).run()
             if let existing = try await sql.raw("""
-                SELECT expires_at FROM candidate_release_evidence WHERE package_id = \(bind: packageID)
+                SELECT expires_at, builder_id FROM candidate_release_evidence WHERE package_id = \(bind: packageID)
                   AND version = \(bind: version) AND archive_sha256 = \(bind: linked.archiveSHA256)
                   AND provenance_sha256 = \(bind: linked.provenanceSHA256) AND sbom_sha256 = \(bind: linked.documentSHA256)
                   AND provenance = \(bind: input.provenance) AND sbom = \(bind: input.sbom)
                 """).first() {
+                if try existing.decode(column: "builder_id", as: String?.self) == nil {
+                    try await sql.raw("""
+                        UPDATE candidate_release_evidence SET builder_id = \(bind: builder) WHERE package_id = \(bind: packageID)
+                          AND version = \(bind: version) AND archive_sha256 = \(bind: linked.archiveSHA256)
+                          AND provenance_sha256 = \(bind: linked.provenanceSHA256) AND builder_id IS NULL
+                        """).run()
+                }
                 let expires = try existing.decode(column: "expires_at", as: Date.self)
                 return (.init(archiveSHA256: linked.archiveSHA256, provenanceSHA256: linked.provenanceSHA256,
                               sbomSHA256: linked.documentSHA256, expiresAt: expires), false)
@@ -105,9 +117,9 @@ struct ReleaseProvenanceStore {
                 """).first() == nil else { throw SigningStoreError.limitExceeded }
             guard let stored = try await sql.raw("""
                 INSERT INTO candidate_release_evidence
-                    (package_id, version, archive_sha256, provenance_sha256, sbom_sha256, provenance, sbom)
+                    (package_id, version, archive_sha256, provenance_sha256, sbom_sha256, provenance, sbom, builder_id)
                 VALUES (\(bind: packageID), \(bind: version), \(bind: linked.archiveSHA256), \(bind: linked.provenanceSHA256),
-                        \(bind: linked.documentSHA256), \(bind: input.provenance), \(bind: input.sbom))
+                        \(bind: linked.documentSHA256), \(bind: input.provenance), \(bind: input.sbom), \(bind: builder))
                 ON CONFLICT DO NOTHING RETURNING expires_at
                 """).first() else { throw SigningStoreError.conflict }
             try await FluentOrgStore(database: tx, clientIP: clientIP).recordAudit(on: tx, org: org, caller: caller,

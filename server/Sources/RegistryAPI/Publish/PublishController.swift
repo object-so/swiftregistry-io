@@ -465,6 +465,10 @@ struct PublishController: RouteCollection {
             return .forbidden(detail: reason.detail, instance: instance)
         case .signingPolicyChanged:
             return .conflict(detail: "서명을 검증하는 동안 조직의 서명 정책이 바뀌었습니다. 다시 발행하세요.", instance: instance)
+        case .supplyChainEvidencePending:
+            return .conflict(detail: "발행에 필요한 공급망 증거가 준비되지 않았습니다. 최신 증거를 준비한 뒤 다시 발행하세요.", instance: instance)
+        case .supplyChainPolicyRejected:
+            return .forbidden(detail: "공급망 정책을 충족하지 않아 발행이 거부되었습니다.", instance: instance)
         case .artifactBusy:
             return .conflict(detail: "아티팩트를 현재 발행할 수 없습니다.", instance: instance)
         }
