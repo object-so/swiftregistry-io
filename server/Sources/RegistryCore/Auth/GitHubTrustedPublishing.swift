@@ -1,8 +1,8 @@
 import Foundation
 
 /// Verifies a GitHub Actions identity against one approved publishing registration.
-public struct GitHubTrustedPublishing: Sendable {
-    public struct ReusableWorkflow: Sendable {
+public struct GitHubTrustedPublishing: Codable, Sendable {
+    public struct ReusableWorkflow: Codable, Sendable {
         public let reference: String
         public let revision: String
 

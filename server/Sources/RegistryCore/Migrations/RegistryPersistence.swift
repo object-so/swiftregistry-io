@@ -81,6 +81,7 @@ public enum RegistryPersistence {
             AddDownloadDeliveryUsageIndexes(),
             ProtectBillingOrderOrganization(),
             CreateTrustedPublishingTokenUses(),
+            CreateTrustedPublishCredentials(),
         ]
     }
 }
