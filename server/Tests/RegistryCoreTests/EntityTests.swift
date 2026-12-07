@@ -464,7 +464,19 @@ struct EntityTests {
 
     @Test("마이그레이션 레지스트리는 FK 의존 순서로 제공하고 추가 컬럼은 테이블 생성 뒤에 온다")
     func migrationRegistryOrdered() {
-        let withTrustedPublishCredentials = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        let migrations = RegistryPersistence.migrations().map { "\(type(of: $0))" }
+        let supplyChainMigrations = [
+            "CreateReleaseProvenance",
+            "CreateReleaseSBOM",
+            "CreateCandidateReleaseEvidence",
+            "CreatePublishSupplyChainPolicy",
+            "IdentifySupplyChainReviewEvidence",
+            "AddCandidateOSVConsent",
+            "RecordCandidateAdvisoryDatabase",
+        ]
+        #expect(Array(migrations.suffix(supplyChainMigrations.count)) == supplyChainMigrations)
+        #expect(Set(migrations).count == migrations.count)
+        let withTrustedPublishCredentials = Array(migrations.dropLast(supplyChainMigrations.count))
         #expect(withTrustedPublishCredentials.count == 70)
         #expect(withTrustedPublishCredentials.last == "CreateTrustedPublishCredentials")
         #expect(Set(withTrustedPublishCredentials).count == withTrustedPublishCredentials.count)
