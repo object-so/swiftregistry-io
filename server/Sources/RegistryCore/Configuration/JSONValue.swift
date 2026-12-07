@@ -34,12 +34,12 @@ public extension JSONValue {
     subscript(_ key: String) -> JSONValue? { objectValue?[key] }
 
     /// UTF-8 JSON 바이트를 파싱한다(최상위 값 1개 + 후행 공백만 허용). 임의 정밀도 수치를 lexeme으로 보존한다.
-    static func parse(_ data: Data) throws -> JSONValue {
+    static func parse(_ data: Data, rejectDuplicateKeys: Bool = false) throws -> JSONValue {
         var bytes = Array(data)
         // 선행 UTF-8 BOM(EF BB BF)을 1회 스킵 — 기존 config가 BOM으로 시작해도 파싱·비파괴 머지가 가능하게
         // (RFC 8259는 BOM을 금지하나 관용적으로 무시; SwiftPM 자체 config 명령도 BOM 파일을 읽는다).
         if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes.removeFirst(3) }
-        var scanner = JSONScanner(bytes)
+        var scanner = JSONScanner(bytes, rejectDuplicateKeys: rejectDuplicateKeys)
         let value = try scanner.parseValue(depth: 0)
         scanner.skipWhitespace()
         guard scanner.isAtEnd else { throw JSONParseError.trailingData(offset: scanner.offset) }
@@ -59,9 +59,11 @@ public enum JSONParseError: Error, Equatable, CustomStringConvertible {
     case invalidEscape(offset: Int)
     case trailingData(offset: Int)
     case depthExceeded(offset: Int)
+    case duplicateKey(offset: Int)
 
     public var description: String {
         switch self {
+        case .duplicateKey(let o): return "오프셋 \(o)에 중복된 객체 키가 있습니다."
         case .unexpectedEnd: return "JSON이 예기치 않게 끝났습니다."
         case .unexpectedCharacter(let o): return "오프셋 \(o)에 예기치 않은 문자가 있습니다."
         case .invalidNumber(let o): return "오프셋 \(o)의 수치 형식이 유효하지 않습니다."
@@ -77,10 +79,14 @@ public enum JSONParseError: Error, Equatable, CustomStringConvertible {
 /// 해석, 깊이 제한으로 악성 입력 방어. RFC 8259 부분집합(최상위 값 + 후행 공백).
 private struct JSONScanner {
     private let bytes: [UInt8]
+    private let rejectDuplicateKeys: Bool
     private(set) var offset = 0
     private static let maxDepth = 512
 
-    init(_ bytes: [UInt8]) { self.bytes = bytes }
+    init(_ bytes: [UInt8], rejectDuplicateKeys: Bool) {
+        self.bytes = bytes
+        self.rejectDuplicateKeys = rejectDuplicateKeys
+    }
 
     var isAtEnd: Bool { offset >= bytes.count }
     private var current: UInt8 { bytes[offset] }
@@ -125,7 +131,9 @@ private struct JSONScanner {
         while true {
             skipWhitespace()
             guard !isAtEnd, current == UInt8(ascii: "\"") else { throw JSONParseError.unexpectedCharacter(offset: offset) }
+            let start = offset
             let key = try parseString()
+            if rejectDuplicateKeys, result[key] != nil { throw JSONParseError.duplicateKey(offset: start) }
             skipWhitespace()
             guard !isAtEnd, current == UInt8(ascii: ":") else { throw JSONParseError.unexpectedCharacter(offset: offset) }
             offset += 1

@@ -54,6 +54,8 @@ GitHub의 `runner_environment`는 자체 러너와 GitHub 호스팅 러너를 �
 
 첫 지원은 DSSE로 서명한 in-toto Statement v1과 SLSA Build Provenance v1, 그리고 CycloneDX JSON 1.7로 좁히는 안이다. 이 버전은 제품이 수용할 형식이며 이미지 릴리스에서 쓰는 SPDX SBOM 계약과 별개다. [DSSE](https://github.com/dsse-lf/dsse/blob/master/protocol.md) · [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) · [SLSA Provenance](https://slsa.dev/spec/v1.2/build-provenance) · [CycloneDX 1.7 JSON 스키마](https://cyclonedx.org/schema/bom-1.7.schema.json)
 
+검증기는 등록된 P-256 공개키와 64바이트 서명 형식을 사용한다. DSSE의 key ID는 인가 근거로 사용하지 않는다. 빌더 ID, 빌드 유형, 소스 URI·커밋 및 외부 매개변수를 등록 값과 대조하고, 실제 ZIP의 SHA-256과 일치하는 subject가 있어야 한다. JSON의 중복 키는 거부하며 URL은 식별자로만 비교한다. 이 검증기를 발행·증거 저장 경로에 연결하는 작업은 별도다.
+
 | 확인 단계 | 제안한 판정 |
 | --- | --- |
 | 서명과 형식 | 요청 크기를 먼저 제한한다. DSSE에서 실제로 서명한 payload 바이트를 검증하고, 검증한 바이트만 Statement로 해석한다. 허용한 판본의 `_type`·`predicateType`을 확인한다. |
