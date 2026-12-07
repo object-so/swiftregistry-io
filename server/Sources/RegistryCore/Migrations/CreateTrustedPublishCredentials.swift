@@ -14,7 +14,9 @@ public struct CreateTrustedPublishCredentials: AsyncMigration {
                     package_id UUID NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
                     policy_json TEXT NOT NULL,
                     epoch UUID NOT NULL DEFAULT gen_random_uuid(),
-                    disabled_at TIMESTAMPTZ
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    disabled_at TIMESTAMPTZ,
+                    revoked_at TIMESTAMPTZ
                 )
                 """).run()
             try await sql.raw("""

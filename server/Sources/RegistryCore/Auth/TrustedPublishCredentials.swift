@@ -38,7 +38,7 @@ public struct TrustedPublishCredentials: Sendable {
             FROM trusted_publisher_registrations r
             JOIN packages p ON p.id = r.package_id
             JOIN scopes s ON s.id = p.scope_id AND s.organization_id = r.organization_id
-            WHERE r.id = \(bind: id) AND r.disabled_at IS NULL AND s.name = \(bind: scope.value) AND p.name = \(bind: name.value)
+            WHERE r.id = \(bind: id) AND r.disabled_at IS NULL AND r.revoked_at IS NULL AND s.name = \(bind: scope.value) AND p.name = \(bind: name.value)
             FOR SHARE OF r, p, s
             """).first() else { throw Failure.invalidCredential }
         return try Registration(organization: row.decode(column: "organization_id", as: UUID.self),
@@ -90,7 +90,7 @@ public struct TrustedPublishCredentials: Sendable {
               AND r.organization_id = c.organization_id AND r.package_id = c.package_id
             JOIN packages p ON p.id = c.package_id AND p.name = c.name
             JOIN scopes s ON s.id = p.scope_id AND s.name = c.scope AND s.organization_id = c.organization_id
-            WHERE c.token_hash = \(bind: tokens.hash(plaintext)) AND r.disabled_at IS NULL AND c.expires_at > \(bind: now())
+            WHERE c.token_hash = \(bind: tokens.hash(plaintext)) AND r.disabled_at IS NULL AND r.revoked_at IS NULL AND c.expires_at > \(bind: now())
             """).first(), try row.decode(column: "expires_at", as: Date.self) > now() else { throw Failure.invalidCredential }
         return try Self.authorization(row)
     }
@@ -106,7 +106,7 @@ public struct TrustedPublishCredentials: Sendable {
                AND r.organization_id = c.organization_id AND r.package_id = c.package_id AND r.epoch = c.registration_epoch
             JOIN packages p ON p.id = c.package_id
             JOIN scopes s ON s.id = p.scope_id AND s.organization_id = c.organization_id
-            WHERE c.id = \(bind: credentialID) AND r.disabled_at IS NULL
+            WHERE c.id = \(bind: credentialID) AND r.disabled_at IS NULL AND r.revoked_at IS NULL
               AND c.expires_at > \(bind: now()) AND c.scope = \(bind: scope.value) AND s.name = c.scope
               AND c.name = \(bind: name.value) AND p.name = c.name
               AND c.version = \(bind: version.precedenceDescription)

@@ -68,6 +68,21 @@ public struct GitHubTrustedPublishing: Codable, Sendable {
         let job_workflow_sha: String?
     }
 
+    public func validateRegistration() throws {
+        // PR-triggered jobs are excluded even if their subject names the registered repository.
+        guard ["push", "workflow_dispatch"].contains(event), (1...512).contains(audience.utf8.count), (1...512).contains(subject.utf8.count),
+              Self.validID(repositoryID), Self.validID(repositoryOwnerID), (1...1024).contains(workflowRef.utf8.count),
+              (refType == "branch" && ref.hasPrefix("refs/heads/") && ref.utf8.count > 11) ||
+              (refType == "tag" && ref.hasPrefix("refs/tags/") && ref.utf8.count > 10),
+              ["github-hosted", "self-hosted"].contains(runnerEnvironment),
+              environment.map({ (1...256).contains($0.utf8.count) }) ?? true else { throw OIDCFailure.invalidIdentity }
+        if let reusableWorkflow {
+            guard (1...1024).contains(reusableWorkflow.reference.utf8.count), Self.validRevision(reusableWorkflow.revision) else {
+                throw OIDCFailure.invalidIdentity
+            }
+        }
+    }
+
     /// Bounded header read for key selection only; this does not authenticate the token.
     public static func signingKeyID(_ token: String) throws -> String {
         try OIDCIdentity.signingKeyID(token, algorithm: "RS256")
@@ -75,13 +90,8 @@ public struct GitHubTrustedPublishing: Codable, Sendable {
 
     /// The caller must obtain keys from keysURL and atomically consume tokenID before issuing any credential.
     public func verify(_ token: String, keys: [OIDCJWK], now: Date, oldestIssuedAt: Date) throws -> Verified {
-        // PR-triggered jobs are excluded even if their subject names the registered repository.
-        guard ["push", "workflow_dispatch"].contains(event), !audience.isEmpty, !subject.isEmpty,
-              Self.validID(repositoryID), Self.validID(repositoryOwnerID), !workflowRef.isEmpty,
-              (refType == "branch" && ref.hasPrefix("refs/heads/") && ref.utf8.count > 11) ||
-              (refType == "tag" && ref.hasPrefix("refs/tags/") && ref.utf8.count > 10),
-              ["github-hosted", "self-hosted"].contains(runnerEnvironment),
-              environment?.isEmpty != true, oldestIssuedAt <= now else { throw OIDCFailure.invalidIdentity }
+        try validateRegistration()
+        guard oldestIssuedAt <= now else { throw OIDCFailure.invalidIdentity }
 
         let payload = try OIDCIdentity.verifiedPayload(token, keys: keys, algorithms: ["RS256"])
         let c = try JSONDecoder().decode(Claims.self, from: payload)
