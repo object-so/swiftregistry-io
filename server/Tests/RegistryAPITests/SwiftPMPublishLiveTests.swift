@@ -23,6 +23,169 @@ final class SwiftPMPublishLiveTests: XCTestCase {
         try await publishPrivatePackage(signed: true)
     }
 
+    func testRealGitHubOIDCExchangePublishesThroughNativeSwiftPM() async throws {
+        guard Environment.get("RUN_SWIFTPM_TRUSTED_OIDC_LIVE_TESTS") == "1" else {
+            throw XCTSkip("GitHub OIDC requires the isolated workflow fixture.")
+        }
+        let run = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_RUN_ID"))
+        let repository = try XCTUnwrap(Environment.get("GITHUB_REPOSITORY"))
+        let ref = try XCTUnwrap(Environment.get("GITHUB_REF"))
+        let workflow = try XCTUnwrap(Environment.get("GITHUB_WORKFLOW_REF"))
+        guard repository == "object-so/swiftregistry-io", ref == "refs/heads/feature/602-trusted-publisher-claims",
+              workflow == "\(repository)/.github/workflows/minio-artifact.yml@\(ref)",
+              Environment.get("GITHUB_EVENT_NAME") == "workflow_dispatch",
+              Environment.get("GITHUB_JOB") == "trusted-oidc-fixture",
+              Environment.get("TRUSTED_PUBLISHING_ENABLED") == "true",
+              run.utf8.count == 16, run.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              URL(string: Environment.get("DATABASE_URL") ?? "")?.lastPathComponent == "swiftregistry_test_swiftpm_live_" + run,
+              Environment.get("S3_ENDPOINT") == "http://minio:9000",
+              Environment.get("S3_BUCKET_ARTIFACTS") == "swiftpm-live-" + run else { throw Abort(.badRequest) }
+        let cert = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_TLS_CERT"))
+        let privateKey = try XCTUnwrap(Environment.get("SWIFTPM_LIVE_TLS_KEY"))
+        let app = try await Application.make(.testing)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        var ownsSchema = false
+        do {
+            try await configure(app)
+            let sql = try PublishJobs.sql(app.db)
+            let table = try await sql.raw("SELECT count(*) AS count FROM information_schema.tables WHERE table_schema = 'public'").first()
+            guard try XCTUnwrap(table).decode(column: "count", as: Int.self) == 0 else { throw Abort(.conflict) }
+            ownsSchema = true
+            try await app.autoMigrate()
+            XCTAssertNotNil(app.trustedPublishingKeys)
+            XCTAssertNotNil(app.artifactStoreFactory)
+            let organization = try Organization(name: "OIDC fixture", slug: "oidc-fixture")
+            try await organization.create(on: app.db)
+            let organizationID = try organization.requireID()
+            let at = Date()
+            try await OrganizationSubscription(organizationID: organizationID, tier: .pro, customerKey: UUID().uuidString,
+                currentPeriodStart: at, currentPeriodEnd: at.addingTimeInterval(3600)).create(on: app.db)
+            let scope = PackageScope(organizationID: organizationID, scope: try Scope("fixture"))
+            try await scope.create(on: app.db)
+            let package = try RegistryCore.Package(scopeID: scope.requireID(), name: PackageName("oidctool"), visibility: .private)
+            try await package.create(on: app.db)
+            let packageID = try package.requireID()
+
+            app.http.server.configuration.tlsConfiguration = .makeServerConfiguration(
+                certificateChain: try NIOSSLCertificate.fromPEMFile(cert).map { .certificate($0) },
+                privateKey: .privateKey(try NIOSSLPrivateKey(file: privateKey, format: .pem)))
+            try await app.server.start(address: .hostname("127.0.0.1", port: 0))
+            let base = "https://127.0.0.1:\(try XCTUnwrap(app.http.server.shared.localAddress?.port))"
+            app.registryBaseURL = base
+            let id = UUID(), endpoint = base + "/api/publish/trusted/\(id.uuidString.lowercased())/exchange"
+            let policy = GitHubTrustedPublishing(audience: endpoint, subject: "repo:\(repository):ref:\(ref)",
+                repositoryID: try XCTUnwrap(Environment.get("GITHUB_REPOSITORY_ID")),
+                repositoryOwnerID: try XCTUnwrap(Environment.get("GITHUB_REPOSITORY_OWNER_ID")),
+                workflowRef: workflow, ref: ref, refType: "branch", event: "workflow_dispatch", environment: nil,
+                runnerEnvironment: "self-hosted")
+            try policy.validateRegistration()
+            let policyJSON = String(decoding: try JSONEncoder().encode(policy), as: UTF8.self)
+            try await sql.raw("""
+                INSERT INTO trusted_publisher_registrations (id, organization_id, package_id, policy_json)
+                VALUES (\(bind: id), \(bind: organizationID), \(bind: packageID), \(bind: policyJSON))
+                """).run()
+
+            let session = URLSession(configuration: .ephemeral, delegate: NoFixtureRedirects(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let wrong = try await githubFixtureToken(audience: endpoint + "/wrong", session: session)
+            let wrongResult = try await exchangeFixtureToken(wrong, endpoint: endpoint, session: session)
+            XCTAssertEqual(wrongResult.status, 401)
+            let oidc = try await githubFixtureToken(audience: endpoint, session: session)
+            let issued = try await exchangeFixtureToken(oidc, endpoint: endpoint, session: session)
+            guard issued.status == 200 else { throw Abort(.failedDependency, reason: "GitHub token exchange status \(issued.status)") }
+            struct Credential: Decodable { let token: String }
+            let credential = try JSONDecoder().decode(Credential.self, from: issued.body)
+            let replay = try await exchangeFixtureToken(oidc, endpoint: endpoint, session: session)
+            XCTAssertEqual(replay.status, 401)
+
+            let directory = root.appendingPathComponent("package"), config = root.appendingPathComponent("config")
+            let source = directory.appendingPathComponent("Sources/OIDCTool")
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
+            try """
+                // swift-tools-version:6.0
+                import PackageDescription
+                let package = Package(name: "OIDCTool", targets: [.target(name: "OIDCTool")])
+
+                """.write(to: directory.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+            try "public let fixture = 42\n".write(to: source.appendingPathComponent("Fixture.swift"), atomically: true, encoding: .utf8)
+            let auth = try JSONSerialization.data(withJSONObject: ["version": 1, "registries": ["fixture": ["url": base]]])
+            try auth.write(to: config.appendingPathComponent("registries.json"))
+            let netrc = root.appendingPathComponent("registry.netrc"), tokenFile = root.appendingPathComponent("token")
+            try Data().write(to: netrc)
+            try Data(credential.token.utf8).write(to: tokenFile)
+            for path in [netrc.path, tokenFile.path] {
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+            }
+            let login = try await runSwift("package-registry", arguments: ["login", base, "--token-file", tokenFile.path, "--no-confirm"],
+                directory: directory, root: root, netrc: netrc)
+            try FileManager.default.removeItem(at: tokenFile)
+            guard login.status == 0 else { throw Abort(.failedDependency, reason: "SwiftPM login category: \(login.category)") }
+            let wrongVersion = try await runSwift("package-registry", arguments: ["publish", "fixture.OIDCTool", "1.0.1", "--url", base],
+                directory: directory, root: root, netrc: netrc)
+            XCTAssertNotEqual(wrongVersion.status, 0)
+            let published = try await runSwift("package-registry", arguments: ["publish", "fixture.OIDCTool", "1.0.0", "--url", base],
+                directory: directory, root: root, netrc: netrc)
+            guard published.status == 0 else { throw Abort(.failedDependency, reason: "SwiftPM publish category: \(published.category)") }
+            if try await Release.query(on: app.db).count() == 0 {
+                try await runPublishWorker(app, allowTrustedPublishing: true)
+            }
+            let versions = try await Release.query(on: app.db).all().map(\.version)
+            XCTAssertEqual(versions, ["1.0.0"])
+            try await app.test(.GET, "fixture/oidctool/1.0.0", headers: [
+                "Accept": "application/vnd.swift.registry.v1+json", "Authorization": "Bearer \(credential.token)",
+            ]) { response async in XCTAssertEqual(response.status, .notFound) }
+
+            await app.server.shutdown()
+            try await app.autoRevert()
+            try await app.asyncShutdown()
+        } catch {
+            await app.server.shutdown()
+            if ownsSchema { try? await app.autoRevert() }
+            try? await app.asyncShutdown()
+            throw error
+        }
+    }
+
+    private final class NoFixtureRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private func githubFixtureToken(audience: String, session: URLSession) async throws -> String {
+        let endpoint = try XCTUnwrap(Environment.get("ACTIONS_ID_TOKEN_REQUEST_URL"))
+        let bearer = try XCTUnwrap(Environment.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN"))
+        guard var url = URLComponents(string: endpoint), url.scheme == "https",
+              let host = url.host?.lowercased(), host.hasSuffix(".actions.githubusercontent.com"),
+              url.user == nil, url.password == nil, url.fragment == nil else { throw Abort(.badRequest) }
+        url.queryItems = (url.queryItems ?? []).filter { $0.name != "audience" } + [.init(name: "audience", value: audience)]
+        var request = URLRequest(url: try XCTUnwrap(url.url))
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        let (bytes, response) = try await session.data(for: request)
+        struct TokenResponse: Decodable { let value: String }
+        guard (response as? HTTPURLResponse)?.statusCode == 200, bytes.count <= 65_536,
+              let token = try? JSONDecoder().decode(TokenResponse.self, from: bytes).value,
+              !token.isEmpty else { throw Abort(.failedDependency, reason: "GitHub OIDC request failed") }
+        return token
+    }
+
+    private func exchangeFixtureToken(_ token: String, endpoint: String, session: URLSession) async throws -> (status: Int, body: Data) {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: endpoint)))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(#"{"scope":"fixture","name":"oidctool","version":"1.0.0"}"#.utf8)
+        request.timeoutInterval = 20
+        let (bytes, response) = try await session.data(for: request)
+        let status = try XCTUnwrap((response as? HTTPURLResponse)?.statusCode)
+        return (status, bytes)
+    }
+
     private func publishPrivatePackage(signed: Bool) async throws {
         guard Environment.get("RUN_SWIFTPM_LIVE_TESTS") == "1" else {
             throw XCTSkip("Real SwiftPM requires an isolated test container and dedicated database.")
@@ -312,11 +475,11 @@ final class SwiftPMPublishLiveTests: XCTestCase {
         }
     }
 
-    private func runPublishWorker(_ app: Application) async throws {
+    private func runPublishWorker(_ app: Application, allowTrustedPublishing: Bool = false) async throws {
         let request = Request(application: app, method: .GET, url: "/", on: app.eventLoopGroup.next())
         let store = try XCTUnwrap(app.artifactStoreFactory?(request))
         let worker = AsyncPublishJob(database: app.db, store: store, limits: app.publishQueueLimits,
-                                     registryCAProvider: app.registryCAProvider)
+                                     allowTrustedPublishing: allowTrustedPublishing, registryCAProvider: app.registryCAProvider)
         try await app.db.transaction { tx in try await worker.run(tx) }
         try await worker.afterRun()
     }
@@ -483,6 +646,9 @@ final class SwiftPMPublishLiveTests: XCTestCase {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.currentDirectoryURL = directory
+            process.environment = ProcessInfo.processInfo.environment.filter {
+                !$0.key.hasPrefix("ACTIONS_ID_TOKEN_REQUEST_")
+            }
             process.arguments = ["swift", command, "--package-path", directory.path,
                                  "--netrc-file", netrc.path, "--config-path", root.appendingPathComponent("config").path,
                                  "--security-path", root.appendingPathComponent("security").path,
