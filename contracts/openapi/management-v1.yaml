@@ -6335,6 +6335,8 @@ components:
               reportRevision: { type: string, format: uuid }
               identifiers: { type: array, items: { type: string } }
               dataUpdatedAt: { type: string, format: date-time }
+              databaseSHA256: { type: string, pattern: '^[0-9a-f]{64}$' }
+              validUntil: { type: string, format: date-time }
               available: { type: boolean }
         activeExceptions:
           type: array

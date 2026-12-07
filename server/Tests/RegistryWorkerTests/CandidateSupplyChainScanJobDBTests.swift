@@ -1,3 +1,4 @@
+import Crypto
 import Fluent
 import Foundation
 import RegistryCore
@@ -52,6 +53,83 @@ final class CandidateSupplyChainScanJobDBTests: XCTestCase {
             XCTAssertEqual(result?.decision, .reject)
             XCTAssertEqual(result?.gaps["osv"], .stale)
         }
+    }
+
+    func testTrustedOfflineCoverageAllowsPrivateCandidateAndExpiresAtTheGate() async throws {
+        try await ArtifactStorageClaimDBTests.withDB { app, package in
+            let packageID = try package.requireID()
+            try await Self.seed(packageID, on: app.db, allowExternal: false)
+            let key = P256.Signing.PrivateKey()
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("osv-snapshot-\(UUID()).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let databaseHash = String(repeating: "b", count: 64)
+            let current = Date(), expiry = current.addingTimeInterval(600)
+            let payload = try Self.payload(updated: current.addingTimeInterval(-300), expires: expiry, database: databaseHash,
+                results: ["pkg:pypi/example@1.0": []])
+            let envelope = try Self.signed(payload, key: key)
+            try envelope.write(to: file, options: .atomic)
+            let offline = try SignedCandidateAdvisoryScanner(file: file, publicKey: key.publicKey.x963Representation)
+            let live = Scanner()
+            try await JobScheduler.run(CandidateSupplyChainScanJob(scanner: live, offline: offline), on: app.db)
+            let calls = await live.calls
+            XCTAssertTrue(calls.isEmpty)
+            let sql = try PublishJobs.sql(app.db)
+            let decision = try await PublishSupplyChainGate.evaluate(package: packageID, version: "1.0.0", archive: Self.archive, on: sql)
+            XCTAssertEqual(decision?.decision, .allow)
+            XCTAssertEqual(decision?.databaseSHA256, databaseHash)
+            try await sql.raw("UPDATE candidate_supply_chain_reports SET valid_until = clock_timestamp() - interval '1 second' WHERE source = 'osv'").run()
+            let expired = try await PublishSupplyChainGate.evaluate(package: packageID, version: "1.0.0", archive: Self.archive, on: sql)
+            XCTAssertEqual(expired?.decision, .hold)
+            XCTAssertEqual(expired?.gaps["osv"], .unavailable)
+        }
+    }
+
+    func testSignedSnapshotDistinguishesUncoveredVersionsAndRejectsTamperingAndExpiry() async throws {
+        let key = P256.Signing.PrivateKey()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("osv-snapshot-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let current = Date(timeIntervalSince1970: 1_800_000_000)
+        let databaseHash = String(repeating: "c", count: 64)
+        let updated = current.addingTimeInterval(-300), expiry = current.addingTimeInterval(10)
+        let payload = try Self.payload(updated: updated, expires: expiry, database: databaseHash,
+            results: ["pkg:pypi/example@1.0": ["OSV-1"], "pkg:pypi/example@2.0": []])
+        try Self.signed(payload, key: key).write(to: file, options: .atomic)
+        var scanner = try SignedCandidateAdvisoryScanner(file: file, publicKey: key.publicKey.x963Representation)
+        scanner.now = { current }
+        let incomplete = try await scanner.scan(packageURLs: ["pkg:pypi/example@1.0", "pkg:pypi/example@3.0"])
+        XCTAssertFalse(incomplete.coverageComplete)
+        XCTAssertEqual(incomplete.identifiers, ["OSV-1"])
+        XCTAssertEqual(incomplete.databaseSHA256, databaseHash)
+        let complete = try await scanner.scan(packageURLs: ["pkg:pypi/example@2.0"])
+        XCTAssertTrue(complete.coverageComplete)
+        XCTAssertTrue(complete.identifiers.isEmpty)
+        XCTAssertEqual(complete.validUntil, expiry)
+
+        for (bytes, clock) in [
+            (try Self.signed(payload, key: P256.Signing.PrivateKey()), current),
+            (try Self.signed(payload, key: key), expiry),
+        ] {
+            try bytes.write(to: file, options: .atomic)
+            scanner.now = { clock }
+            do {
+                _ = try await scanner.scan(packageURLs: ["pkg:pypi/example@1.0"])
+                XCTFail("Invalid offline snapshot must be rejected")
+            } catch SignedCandidateAdvisoryScanner.Failure.invalidSnapshot {}
+        }
+    }
+
+    private static func payload(updated: Date, expires: Date, database: String, results: [String: [String]]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "version": 1, "dataUpdatedAt": updated.formatted(.iso8601), "expiresAt": expires.formatted(.iso8601),
+            "databaseSHA256": database, "results": results,
+        ])
+    }
+
+    private static func signed(_ payload: Data, key: P256.Signing.PrivateKey) throws -> Data {
+        let signature = try key.signature(for: SignedCandidateAdvisoryScanner.signingPrefix + payload)
+        return try JSONSerialization.data(withJSONObject: [
+            "payload": payload.base64EncodedString(), "signature": signature.derRepresentation.base64EncodedString(),
+        ])
     }
 
     private actor Scanner: CandidateAdvisoryScanning {

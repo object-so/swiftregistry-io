@@ -4087,6 +4087,9 @@ export interface components {
                 identifiers: string[];
                 /** Format: date-time */
                 dataUpdatedAt?: string;
+                databaseSHA256?: string;
+                /** Format: date-time */
+                validUntil?: string;
                 available: boolean;
             }[];
             activeExceptions: {

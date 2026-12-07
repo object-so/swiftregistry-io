@@ -459,8 +459,8 @@ final class OperatorPersistenceDBTests: XCTestCase {
         let report = try await sql.raw("""
             INSERT INTO candidate_supply_chain_reports
                 (package_id, version, archive_sha256, provenance_sha256, source, queried_at, data_updated_at,
-                 source_available, coverage_complete, identifiers)
-            VALUES (\(bind: package), '2.0.0', \(bind: archive), \(bind: digest), 'osv', now(), now(), true, true, ARRAY['OSV-1'])
+                 source_available, coverage_complete, identifiers, database_sha256, valid_until)
+            VALUES (\(bind: package), '2.0.0', \(bind: archive), \(bind: digest), 'osv', now(), now(), true, true, ARRAY['OSV-1'], repeat('a',64), now() + interval '10 minutes')
             RETURNING revision
             """).first()
         let original = try XCTUnwrap(report).decode(column: "revision", as: UUID.self)
@@ -471,6 +471,8 @@ final class OperatorPersistenceDBTests: XCTestCase {
             let content = try response.content.decode(OperatorSupplyChainExceptions.Review.self)
             XCTAssertEqual(content.candidate.candidateID, candidateID)
             XCTAssertEqual(content.findings.first?.reportRevision, original)
+            XCTAssertEqual(content.findings.first?.databaseSHA256, String(repeating: "a", count: 64))
+            XCTAssertNotNil(content.findings.first?.validUntil)
             XCTAssertTrue(content.activeExceptions.isEmpty)
         }
         let expires = Int(Date().addingTimeInterval(900).timeIntervalSince1970)

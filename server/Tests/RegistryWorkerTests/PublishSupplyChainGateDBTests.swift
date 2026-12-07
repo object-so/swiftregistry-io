@@ -98,10 +98,10 @@ final class PublishSupplyChainGateDBTests: XCTestCase {
         try await sql.raw("""
             INSERT INTO candidate_supply_chain_reports
                 (package_id, version, archive_sha256, provenance_sha256, source, queried_at, data_updated_at,
-                 source_available, coverage_complete, identifiers)
+                 source_available, coverage_complete, identifiers, database_sha256, valid_until)
             VALUES
-                (\(bind: package), '1.0.0', \(bind: archive), \(bind: provenance), 'osv', now(), now(), true, true, ARRAY['OSV-POLICY-FIXTURE']),
-                (\(bind: package), '1.0.0', \(bind: archive), \(bind: provenance), 'cyclonedx', now(), now(), true, true, ARRAY['MIT'])
+                (\(bind: package), '1.0.0', \(bind: archive), \(bind: provenance), 'osv', now(), now(), true, true, ARRAY['OSV-POLICY-FIXTURE'], repeat('a',64), now() + interval '10 minutes'),
+                (\(bind: package), '1.0.0', \(bind: archive), \(bind: provenance), 'cyclonedx', now(), now(), true, true, ARRAY['MIT'], NULL, NULL)
             """).run()
     }
 

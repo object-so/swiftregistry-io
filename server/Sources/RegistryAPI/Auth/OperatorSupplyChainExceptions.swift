@@ -28,6 +28,8 @@ enum OperatorSupplyChainExceptions {
         let reportRevision: UUID
         let identifiers: [String]
         let dataUpdatedAt: Date?
+        let databaseSHA256: String?
+        let validUntil: Date?
         let available: Bool
     }
 
@@ -54,6 +56,7 @@ enum OperatorSupplyChainExceptions {
             """).first(decoding: Candidate.self) else { throw Abort(.notFound) }
         let findings = try await sql.raw("""
             SELECT r.source, r.revision AS "reportRevision", r.identifiers, r.data_updated_at AS "dataUpdatedAt",
+                   r.database_sha256 AS "databaseSHA256", r.valid_until AS "validUntil",
                    r.source_available AS available
             FROM candidate_supply_chain_reports r JOIN candidate_release_evidence e
               USING (package_id, version, archive_sha256, provenance_sha256)
@@ -88,6 +91,7 @@ enum OperatorSupplyChainExceptions {
             WHERE e.id = \(bind: input.candidateID) AND e.builder_id IS NOT NULL AND r.revision = \(bind: input.reportRevision)
               AND r.source = \(bind: input.source.rawValue) AND \(bind: input.identifier) = ANY (r.identifiers)
               AND (CASE WHEN r.source = 'osv' THEN p.reject_advisories ELSE \(bind: input.identifier) = ANY (p.prohibited_licenses) END)
+              AND (r.source <> 'osv' OR (r.database_sha256 IS NOT NULL AND r.valid_until > clock_timestamp()))
               AND r.source_available AND r.data_updated_at <= r.queried_at AND r.queried_at <= clock_timestamp()
               AND r.data_updated_at > clock_timestamp() - make_interval(secs => p.max_age_seconds)
               AND \(bind: expires) > clock_timestamp() AND \(bind: expires) <= e.expires_at

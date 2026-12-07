@@ -18,6 +18,8 @@ enum PublishSupplyChainGate {
         let source_available: Bool
         let coverage_complete: Bool
         let identifiers: [String]
+        let database_sha256: String?
+        let valid_until: Date?
     }
 
     private struct Approval: Decodable {
@@ -40,6 +42,7 @@ enum PublishSupplyChainGate {
         let findingCounts: [String: Int]
         let queriedAt: [String: Date]
         let dataUpdatedAt: [String: Date]
+        let databaseSHA256: String?
         let exceptionCount: Int
     }
 
@@ -53,23 +56,19 @@ enum PublishSupplyChainGate {
               AND builder_id IS NOT NULL AND expires_at > clock_timestamp()
             ORDER BY verified_at DESC, provenance_sha256 LIMIT 1 FOR SHARE
             """).first(decoding: Candidate.self)
-        var reports: [Policy.Source: Policy.Report] = [:]
+        var observed: [Report] = []
         var exceptions: [Policy.Exception] = []
+        var databaseSHA256: String?
         let target = Policy.Target(packageID: package, version: version, archiveSHA256: archive,
             sbomSHA256: selected?.sbom_sha256 ?? "")
         if let selected {
-            let observed = try await sql.raw("""
-                SELECT source, queried_at, data_updated_at, source_available, coverage_complete, identifiers
+            observed = try await sql.raw("""
+                SELECT source, queried_at, data_updated_at, source_available, coverage_complete, identifiers, database_sha256, valid_until
                 FROM candidate_supply_chain_reports
                 WHERE package_id = \(bind: package) AND version = \(bind: version) AND archive_sha256 = \(bind: archive)
                   AND provenance_sha256 = \(bind: selected.provenance_sha256)
                 FOR SHARE
                 """).all(decoding: Report.self)
-            for row in observed {
-                reports[row.source] = .init(target: target, source: row.source, queriedAt: row.queried_at,
-                    dataUpdatedAt: row.data_updated_at, sourceAvailable: row.source_available, coverageComplete: row.coverage_complete,
-                    identifiers: Set(row.identifiers))
-            }
             let approvals = try await sql.raw("""
                 SELECT source, identifier, reason, approved_by, approved_at, expires_at
                 FROM candidate_supply_chain_exceptions
@@ -87,6 +86,16 @@ enum PublishSupplyChainGate {
         }
         let at = try clock.decode(column: "evaluated_at", as: Date.self)
         let current = selected.flatMap { $0.expires_at > at ? $0 : nil }
+        var reports: [Policy.Source: Policy.Report] = [:]
+        for row in observed {
+            if row.source == .osv { databaseSHA256 = row.database_sha256 }
+            let signed = row.source == .osv && row.database_sha256 != nil
+            let available = row.source_available && (!signed || row.valid_until.map({ $0 > at }) == true)
+            let updated = row.source == .osv && !signed ? nil : row.data_updated_at
+            reports[row.source] = .init(target: target, source: row.source, queriedAt: row.queried_at,
+                dataUpdatedAt: updated, sourceAvailable: available, coverageComplete: row.coverage_complete,
+                identifiers: Set(row.identifiers))
+        }
         let result = Policy.evaluate(policy, target: target, reports: current == nil ? [:] : reports,
             exceptions: current == nil ? [] : exceptions, now: at)
         return Record(decision: result.decision, mode: config.mode, archiveSHA256: archive,
@@ -97,6 +106,7 @@ enum PublishSupplyChainGate {
             dataUpdatedAt: current == nil ? [:] : Dictionary(uniqueKeysWithValues: reports.compactMap { source, report in
                 report.dataUpdatedAt.map { (source.rawValue, $0) }
             }),
+            databaseSHA256: current == nil ? nil : databaseSHA256,
             exceptionCount: result.acceptedExceptions.count)
     }
 

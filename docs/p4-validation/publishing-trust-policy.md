@@ -81,6 +81,14 @@ SBOM 원문은 같은 릴리스의 증명 경로에 증명 SHA-256과 `/sbom`을
 
 OSV 응답에서 확인한 취약점 ID와 조회 시각을 기록한다. 응답은 데이터베이스 전체의 갱신 시각을 제공하지 않으므로 조회 시각을 대신 쓰지 않는다. 강제 모드에서는 확인된 위반을 거부하고, 알려진 위반이 없어도 데이터 신선도가 확인되기 전에는 보류한다. [OSV querybatch 계약](https://google.github.io/osv.dev/post-v1-querybatch/)
 
+### 오프라인 스캔 데이터
+
+운영자가 승인한 스캐너의 오프라인 내보내기는 비공개 후보에도 사용할 수 있다. 스캐너가 실제 검사한 각 버전의 PURL을 키로, 확인한 권고 ID 배열을 값으로 정규화한다. 검사 완료를 확인한 PURL에만 빈 배열을 기록한다. 미지원·누락 버전은 맵에서 제외한다. [OSV-Scanner 오프라인 모드](https://google.github.io/osv-scanner/usage/offline-mode/)
+
+`python3 scripts/seal-osv-candidate-snapshot.py --results <results.json> --database <exact-export> --data-updated-at <UTC-generation> --expires-at <UTC-expiry> --key <P256-PEM> --output <snapshot.json>`으로 데이터베이스 해시, 데이터 갱신·만료 시각과 결과를 서명한다. 내보내기의 신뢰할 수 있는 생성 시각을 사용한다. 현재 조회 시각을 생성 시각으로 쓰지 않는다. PEM 개인키는 워커에 전달하지 않는다. 승인된 키의 X9.63 비압축 공개키를 Base64로 저장한 파일만 전달한다.
+
+`SUPPLY_CHAIN_SNAPSHOT_DIR`에 서명 봉투와 공개키를 두고 워커 계정이 읽을 수 있게 설정한다. Compose는 이 디렉터리를 `/run/supply-chain`에 읽기 전용으로 마운트한다. `SUPPLY_CHAIN_OSV_SNAPSHOT_FILE` 및 `SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE`에는 컨테이너 안의 두 경로를 지정한다. 워커는 한 봉투를 원자적으로 읽고, 검증에 실패하면 해당 후보를 외부 OSV로 전송하지 않는다. 발행 커밋에서 공유한 데이터베이스 해시를 감사 기록에 남기며, 만료된 자료나 누락 버전은 강제 모드를 통과하지 않는다.
+
 ## 검증과 운영 연결
 
 | 검증 ID | 기대 결과 |
