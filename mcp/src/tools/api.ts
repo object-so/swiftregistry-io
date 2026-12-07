@@ -17,6 +17,7 @@ const requestable = (version: string) => {
   const core = SEMVER.exec(version);
   return core !== null && core.slice(1, 4).every((part) => BigInt(part!) <= INT_MAX);
 };
+const SUPPLY_CHAIN_NOTICE = "Signatures check integrity and signer identity. Malware checks are separate, and signing keys and CI permissions need protection. Scanner outages and outdated data can miss recent vulnerabilities. The policy decision reflects evidence at publication.";
 const TIMEOUT_MS = 30_000;
 // 응답 본문의 상한. 버전이 수천 개인 패키지의 목록도 이보다 훨씬 작다.
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -123,7 +124,7 @@ export const packageInfo =
       scope,
       name,
       release: {
-        ...(includeSupplyChain ? { supplyChain } : {}),
+        ...(includeSupplyChain ? { supplyChain, supplyChainNotice: SUPPLY_CHAIN_NOTICE } : {}),
         ...pick(release, ["version", "publishedAt"]),
         resources: release.resources.map((resource) => ({
           ...pick(resource, ["name", "type", "checksum"]),

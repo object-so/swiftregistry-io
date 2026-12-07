@@ -39,6 +39,9 @@ final class SigningCommandTests: XCTestCase {
         }, output: { printed = $0 })
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(printed.utf8)) as? [String: Any])
         XCTAssertTrue(report["supplyChain"] is NSNull)
+        let notice = try XCTUnwrap(report["supplyChainNotice"] as? String)
+        XCTAssertTrue(notice.contains("오래된 DB"))
+        XCTAssertTrue(notice.contains("발행 당시"))
 
         do {
             try await command.execute(environment: [:], send: { _, _ in

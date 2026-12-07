@@ -13,6 +13,8 @@ struct SigningEvidence: AsyncParsableCommand {
     @Option(help: "HTTPS 레지스트리 주소. 생략하면 REGISTRY_BASE_URL을 사용한다.") var registryURL: String?
     @Flag(help: "JSON으로 출력한다.") var json = false
 
+    private static let notice = "서명은 무결성과 서명자 확인에 쓰입니다. 악성 코드 검사는 별도이며 서명 키와 CI 권한을 보호해야 합니다. 스캐너 장애나 오래된 DB는 최신 취약점을 놓칠 수 있습니다. 정책 판정의 기준 시점은 발행 당시입니다."
+
     private struct Evidence: Codable {
         let provenanceVerified: Bool
         let sbomLinked: Bool
@@ -42,7 +44,7 @@ struct SigningEvidence: AsyncParsableCommand {
         let cmsRecorded: Bool
         let supplyChain: Evidence?
 
-        enum CodingKeys: String, CodingKey { case id, version, cmsRecorded, supplyChain }
+        enum CodingKeys: String, CodingKey { case id, version, cmsRecorded, supplyChain, supplyChainNotice }
 
         func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -50,6 +52,7 @@ struct SigningEvidence: AsyncParsableCommand {
             try fields.encode(version, forKey: .version)
             try fields.encode(cmsRecorded, forKey: .cmsRecorded)
             try fields.encode(supplyChain, forKey: .supplyChain)
+            try fields.encode(SigningEvidence.notice, forKey: .supplyChainNotice)
         }
     }
 
@@ -96,6 +99,7 @@ struct SigningEvidence: AsyncParsableCommand {
 
         output("\(report.id)@\(report.version)")
         output("CMS 서명 기록 \(cms ? "있음" : "없음")")
+        output(Self.notice)
         guard let evidence = report.supplyChain else {
             output("공급망 요약을 확인할 수 없습니다.")
             return

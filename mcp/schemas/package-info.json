@@ -142,6 +142,10 @@
                   "sbomLinked"
                 ],
                 "additionalProperties": false
+              },
+              "supplyChainNotice": {
+                "type": "string",
+                "description": "Scope and limitations of the historical supply-chain summary. Present only when requested."
               }
             },
             "required": [

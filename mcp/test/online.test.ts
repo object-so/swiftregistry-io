@@ -74,6 +74,9 @@ test("package-info requests the supply-chain summary only for an exact release",
   assert.equal(seen.url, "https://registry.example.com/mona/LinkedList/1.1.0?include=supply-chain");
   assert.equal(seen.redirect, "error");
   assert.deepEqual((actual.output as {release: {supplyChain: unknown}}).release.supplyChain, evidence);
+  const notice = (actual.output as {release: {supplyChainNotice: string}}).release.supplyChainNotice;
+  assert.match(notice, /outdated data/);
+  assert.match(notice, /at publication/);
 
   const older = await call({ "package-info": packageInfo(respond(200, metadata), environment) }, "package-info", input);
   assert.equal((older.output as {release: {supplyChain: unknown}}).release.supplyChain, null);
