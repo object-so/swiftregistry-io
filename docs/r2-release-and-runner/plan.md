@@ -1,11 +1,11 @@
 # 러너 분리와 v0.14.0 배포: plan
 
-**다음 한 단계:** r2에는 사람 결정만 남았다. #530은 `nutrition-engine`의 lilith `docker` 라벨을 옮길 수 있을 때 재개하고, 그때까지 배포마다 ACK 승인이 필요하다. r3로 넘어간다.
+**이력 문서.** v0.14.0 당시의 계획이다. 현재 작업에는 [현재 공용 러너 정책 D29](../../intent/org-transfer-and-backlog/spec.md#실행-결정과-위임-이력)를 적용한다.
 
 ## 체크리스트
 
 - [x] 다른 저장소의 lilith 라벨 사용처를 조사한다
-- [ ] 러너를 분리한다: `nutrition-engine`이 lilith의 `docker` 라벨을 필요로 해 차단(#530)
+- [#530](https://github.com/object-so/swiftregistry-io/issues/530)의 러너 분리와 라벨 이동은 실행 계획에서 제외됐다.
 - [x] B-2를 표시한다
 - [x] 승급하고 CI를 확인한다: `3f0ccce`
 - [x] 태그하고 배포한다: v0.14.0, 스모크 통과 26, 실패 0(#533 닫힘)

@@ -3,6 +3,7 @@
 정본은 [AGENTS.md](./AGENTS.md)다. 먼저 해당 런북, 활성 `intent/` 명세·계획과 GitHub 트래킹 이슈 #1을 읽는다.
 모델·goal 선등록·자율 판단·검증·머지·러너·자원 회수는 정본을 따른다. 사용자에게는 한국어로 보고한다.
 CI·릴리스는 `runs-on.group: Default`와 job별 Linux 라벨을 함께 지정해 기존 `object-so` 조직 공용 러너에서 실행한다.
+에이전트의 공용 러너 관리 범위는 [AGENTS.md의 읽기 전용 지침](./AGENTS.md#ci--조직-공용-자체-러너만-사용)을 따른다.
 Claude 전용 도구가 없으면 존재한다고 가정하지 않고 사용 가능한 동등 경로로 진행한다.
 현재 작업 순서는 `docs/s15-release-catchup/plan.md`의 F0~F8이다(2026-11-04, AGENTS.md 2절). 대체가 확인된 미병합 브랜치만 SHA 기록 후 삭제할 수 있다.
 Claude Design 원본(`design/claude-design/`)은 커밋하지 않고 sha256만 원장에 남긴다(#223).

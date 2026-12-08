@@ -1,10 +1,12 @@
+**이력 문서.** 아래 프롬프트의 위임은 종료됐다. 현재 작업에는 [현재 공용 러너 정책 D29](../../intent/org-transfer-and-backlog/spec.md#실행-결정과-위임-이력)를 적용한다.
+
 Swift Registry의 열린 이슈를 docs/s0-signup-lockdown → s1-design-parity → s2-mail → s3-legal → s4-billing → s5-dashboard → s6-sso → s7-enterprise → s8-reconciliation 순서로 해소한다. 먼저 AGENTS.md, CLAUDE.md, 이슈 #1을 읽고 각 plan.md의 "다음 한 단계"부터 시작한다. 결정의 정본은 각 intent.md "사용자 결정" 표와 이슈 본문의 "2026-11-03 결정과 담당 feature" 섹션이다. 의존성 표는 s8-reconciliation 문서에 있고, 선행이 막히면 독립 feature를 진행한다.
 
 첫 커밋(s0 feature 브랜치)에 작업 트리의 docs/s*, r4·r6 plan 갱신, AGENTS.md, CLAUDE.md 변경을 넣는다. .gitattributes, .serena/project.yml, .playwright-mcp/는 스테이지하지 않는다. 브랜치는 feature/* → develop → main, PR 없음, 워크트리 금지. 코드 리뷰 게이트만 생략하고 AGENTS.md 6절 승급 조건(사용자 확인, develop push ci-success, 필수 job success, 원격 SHA 재확인, fast-forward)은 지킨다. 태그와 배포는 그 SHA의 main push ci-success 뒤에 한다.
 
 위임: s0의 운영 DB 백업 확인 뒤 gmail.com 22계정 삭제와 SIGNUP_ENABLED=false 배포. SES 도메인 인증, DKIM DNS 레코드 추가, 발송 전용 IAM 사용자 생성, 샌드박스 해제 요청(비용 승인됨). Toss 테스트 키(~/.config/swiftregistry/secrets/toss-test-{sk,security}) 사용. 레지스트리 CA 키 생성과 운영 secret 배치. 법무 초안 작성(비공개).
 
-금지: 위 계정 외 운영 데이터, 백업, 감사 로그, 개인키 삭제. 강제 push, macmini, GitHub 호스팅 러너, 미병합 브랜치 삭제. SES 외 비용, 위 외 DNS·IAM 변경. 법무 문구 공개, 라이브 결제 활성화, Toss 라이브 키 사용. 비밀값 출력(파일로 전달). ACK_SHARED_DOCKER_DAEMON=1은 배포마다 사용자 승인을 받는다.
+금지: 위 계정 외 운영 데이터, 백업, 감사 로그, 개인키 삭제. 강제 push, macmini, GitHub 호스팅 러너, 미병합 브랜치 삭제. SES 외 비용, 위 외 DNS·IAM 변경. 법무 문구 공개, 라이브 결제 활성화, Toss 라이브 키 사용. 비밀값 출력(파일로 전달).
 
 Claude Design(Playwright, 사용자 로그인)에 프롬프트를 보낼 때는 Opus 5.5 low로 바꾸고 확인 창까지 누른다. s1 원본 보존은 2026-11-20까지 끝낸다.
 

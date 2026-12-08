@@ -2,6 +2,8 @@
 
 **다음 한 단계:** F7 승급·배포(진행 상태는 .agent/s15/ledger.md).
 
+현재 운영 배포와 조직 공용 러너에 적용하는 최신 결정은 [조직 이전 및 백로그 계획](../../intent/org-transfer-and-backlog/plan.md)과 [트래킹 #1](https://github.com/object-so/swiftregistry-io/issues/1)을 따른다.
+
 ## 순서와 의존성
 
 | 순서 | feature | 이슈 | 선행 |
