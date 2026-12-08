@@ -30,7 +30,9 @@ struct SearchController: RouteCollection {
             guard let o = Int(rawOffset), o >= 0 else { throw SearchQueryError("offset must be a nonnegative integer") }
             limit = l; offset = o
         } catch let error as SearchQueryError {
-            throw RegistryAbort(.badRequest(detail: error.description, instance: req.url.path))
+            var problem = RegistryProblem.badRequest(detail: error.description, instance: req.url.path)
+            problem.type = RegistryProblem.invalidReadRequestType
+            throw RegistryAbort(problem)
         }
         let page: PackageSearchPage
         do {

@@ -52,6 +52,8 @@ final class SearchRouteTests: XCTestCase {
                     XCTAssertEqual(res.headers.first(name: .contentType), "application/problem+json")
                     let problemData: Data = Data(res.body.readableBytesView)
                     let problem: RegistryProblem = try JSONDecoder().decode(RegistryProblem.self, from: problemData)
+                    XCTAssertEqual(res.headers.first(name: "Content-Version"), "1", query)
+                    XCTAssertEqual(problem.type, RegistryProblem.invalidReadRequestType, query)
                     XCTAssertFalse(problem.detail?.isEmpty ?? true)
                 }
             }
