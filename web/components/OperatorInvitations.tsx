@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { components } from "@/lib/api/management";
 import type { Dictionary } from "@/lib/i18n";
 import { ApiError } from "@/lib/api/client";
@@ -41,7 +41,8 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
     void execute({ kind, operatorID: target.trim(), role: targetRole, reason: reason.trim() });
   }
 
-  useEffect(() => () => { active.current?.abort(); active.current = null; onBusyChange(false); }, [locale, operatorID, onBusyChange]);
+  // Stop a pending proof in the commit that removes the controls.
+  useLayoutEffect(() => () => { active.current?.abort(); active.current = null; onBusyChange(false); }, [locale, operatorID, onBusyChange]);
 
   function cancel() {
     if (submitted.current) return;

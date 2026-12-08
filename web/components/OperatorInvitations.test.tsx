@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/client";
 import ko from "@/messages/ko.json";
@@ -103,6 +104,31 @@ describe("operator invitation actions", () => {
     const signal = mocks.request.mock.calls[0][4].signal;
     rendered.unmount(); expect(signal.aborted).toBe(true);
     await act(async () => finish(credential)); expect(mocks.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts the pending challenge in the commit that removes the invitation controls", async () => {
+    let finish!: (value: typeof options) => void;
+    mocks.request.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const onControlsRemoved = vi.fn();
+
+    function PermissionView({ allowed }: { allowed: boolean }) {
+      useLayoutEffect(() => {
+        if (!allowed) onControlsRemoved(mocks.request.mock.calls[0][4].signal.aborted);
+      }, [allowed]);
+      return allowed
+        ? <OperatorInvitations locale="ko" operatorID={operatorID} labels={labels}
+            onInvalidIdentity={mocks.invalid} onBusyChange={mocks.busy} />
+        : null;
+    }
+
+    const rendered = render(<PermissionView allowed />);
+    await invite();
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
+    rendered.rerender(<PermissionView allowed={false} />);
+    expect(onControlsRemoved).toHaveBeenCalledExactlyOnceWith(true);
+    await act(async () => finish(options));
+    expect(mocks.assertion).not.toHaveBeenCalled();
+    expect(mocks.request).toHaveBeenCalledTimes(1);
   });
 
   it("rejects non-UV options before opening an authenticator", async () => {
