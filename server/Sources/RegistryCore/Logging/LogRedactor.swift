@@ -26,6 +26,10 @@ public struct LogRedactor: Sendable, CustomStringConvertible, CustomDebugStringC
         redact(text, patterns: Self.patterns)
     }
 
+    public func containsCredentialMaterial(_ text: String) -> Bool {
+        redact(text, patterns: Self.credentialPatterns) != text
+    }
+
     private func redact(_ text: String, patterns: [NSRegularExpression]) -> String {
         var result = text
         for secret in secrets {
@@ -46,7 +50,9 @@ public struct LogRedactor: Sendable, CustomStringConvertible, CustomDebugStringC
 
     private static let logPatterns = patterns + [digestPattern]
 
-    private static let patterns: [NSRegularExpression] = [
+    private static let patterns = credentialPatterns + [try! NSRegularExpression(pattern: #"[?&][^\s\"<>]*"#)]
+
+    private static let credentialPatterns: [NSRegularExpression] = [
         #"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)"#,
         #"(?i)\bswr_[A-Za-z0-9_-]+"#,
         #"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}"#,
@@ -54,6 +60,5 @@ public struct LogRedactor: Sendable, CustomStringConvertible, CustomDebugStringC
         #"(?im)(?:authorization|set-cookie|cookie)\s*[\"']?\s*[:=].*$"#,
         #"(?i)(?:billing[_-]?key|auth[_-]?key|password(?:[_-]?hash)?|pepper|token(?:[_-]?hash)?|secret(?:[_-]?access[_-]?key)?|private[_-]?key|access[_-]?key(?:[_-]?id)?|api[_-]?key|x-amz-[a-z0-9-]+|signature(?!\s*["']?\s*[:=]\s*(?:true|false)(?:[;,}\s]|$))|credential)\s*[\"']?\s*[:=]\s*(?:\"[^\"]*\"|'[^']*'|[^\s,;&)]+)"#,
         #"(?i)\b[a-z][a-z0-9+.-]*://[^\s/@]+(?::[^\s/@]*)?@"#,
-        #"[?&][^\s\"<>]*"#,
     ].map { try! NSRegularExpression(pattern: $0) }
 }

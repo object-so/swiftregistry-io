@@ -119,6 +119,21 @@ final class OperatorActionContextTests: XCTestCase {
         }
     }
 
+    func testSensitiveActionReasonRejectsRecognizableCredentials() throws {
+        for reason in ["Incident review swr_fake_test_credential", "Incident review Bearer synthetic-example",
+                       "Incident review token=synthetic-example",
+                       "Reviewed https://example.test/?X-Amz-Signature=synthetic-example"] {
+            let fields = ["kind": "exportAudit", "reason": reason]
+            let payload = try JSONEncoder().encode(fields)
+            XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: payload))
+        }
+
+        let checksum = String(repeating: "a", count: 64)
+        let action = OperatorSensitiveAction.exportAudit(reason: "Confirmed review? Audit & recovery. See https://example.test/?view=all and checksum \(checksum).")
+        let payload = try JSONEncoder().encode(action)
+        XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: payload), action)
+    }
+
     func testActionsUseFlatKindAndNamedTargets() throws {
         let invite = OperatorSensitiveAction.invite(email: "target@external.example", role: .support)
         let invitationID = UUID(), cancel = OperatorSensitiveAction.cancelInvitation(invitationID)

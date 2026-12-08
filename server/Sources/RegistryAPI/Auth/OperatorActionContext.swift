@@ -126,7 +126,8 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
     private static func validReason(_ reason: String) -> Bool {
         !reason.isEmpty && reason.utf8.count <= 500 &&
             reason == reason.trimmingCharacters(in: .whitespacesAndNewlines) &&
-            !reason.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            !reason.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
+            !LogRedactor().containsCredentialMaterial(reason)
     }
 
     func encode(to encoder: any Encoder) throws {
