@@ -44,9 +44,9 @@ description: 패키지 서명 인증서와 SwiftPM 신뢰 루트를 점검합니
 3. **다시 진단합니다.** 설치한 뒤 `--trust-root` 없이 `signing doctor` 를 실행해, 설치된 신뢰 루트로 체인이 이어지는지 확인합니다. 2번에서 `--directory` 를 썼으면 여기에 **같은 디렉터리를 `--trust-directory <디렉터리>` 로 넘깁니다** — 빼면 기본 위치를 읽어, 설치가 됐는데도 체인이 이어지지 않는다고 나옵니다.
 4. **서명과 발행은 SwiftPM 이 합니다.** 이 CLI 에는 CSR 을 만들거나 패키지에 서명하는 명령이 없습니다. 서명은 `swift package-registry publish` 의 서명 옵션으로 하며, 정확한 옵션은 쓰는 Swift 버전의 `swift package-registry publish --help` 를 따릅니다. 레지스트리는 발행을 받을 때 서명을 검증합니다.
 
-5. **발행된 릴리스의 기록을 조회합니다.** 설치한 CLI의 `signing evidence --help`에서 명령을 확인하고, 조회할 패키지와 버전을 정합니다.
+5. **발행된 릴리스의 기록을 조회합니다.** 설치한 CLI의 `signing evidence --help`에서 명령을 확인하고, 조회할 패키지와 버전을 정합니다. 아래 예시는 공개 샘플을 조회합니다.
    ```bash
-   swiftregistry signing evidence <scope.name> <version> --registry-url https://registry.swiftregistry.io --json
+   swiftregistry signing evidence registry-public-smoke.public-registry-smoke 1.0.0 --registry-url https://registry.swiftregistry.io --json
    ```
    레지스트리 주소는 `REGISTRY_BASE_URL`로도 지정할 수 있습니다. 비공개 릴리스에는 읽기 토큰을 `SWIFTREGISTRY_TOKEN`으로 전달합니다. CMS 기록 여부, 발행 자격, provenance·SBOM 상태와 발행 당시 정책 판정을 읽습니다. 패키지 바이트의 서명은 SwiftPM에 승인된 신뢰 루트를 적용해 검증합니다.
 
