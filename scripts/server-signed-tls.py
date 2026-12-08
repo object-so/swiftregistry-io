@@ -182,6 +182,23 @@ def run_native_swiftpm(env, directory, *, signed=False, trusted_oidc=False):
         command(['dropdb', *db_options, database], env=db_environment)
 
 
+def run_full_suite(env, directory):
+    name = f"swiftregistry_worker_template_{uuid.uuid4().hex[:16]}"
+    db_options = ["--host=postgres", "--username=swiftregistry", "--no-password"]
+    db_env = {**env, "PGPASSWORD": "swiftregistry"}
+    if env.get("DATABASE_URL") != SERVICES["DATABASE_URL"]:
+        raise RuntimeError("Worker database snapshots require the owned integration database")
+    command(["createdb", *db_options, name], env=db_env)
+    try:
+        migration_env = {**env, "DATABASE_URL": f"postgres://swiftregistry:swiftregistry@postgres:5432/{name}"}
+        cli = directory / "swift-build/debug/swiftregistry"
+        command([str(cli), "migrate", "--env", "testing"], env=migration_env)
+        tests_env = {**env, "SWIFTREGISTRY_WORKER_TEST_TEMPLATE": name}
+        return test_command(swiftpm_args('test', directory), tests_env, directory / 'full-tests.log', 3600)
+    finally:
+        command(["dropdb", *db_options, name], env=db_env)
+
+
 def binary_bytes(data):
     if len(data) != CADDY_SIZE or hashlib.sha256(data).hexdigest() != CADDY_SHA256:
         raise RuntimeError('Caddy archive size or checksum mismatch')
@@ -492,8 +509,7 @@ def main():
                 ready(process, endpoint, directory / 'ca.crt')
                 print(command([node, helper, 'regression'], env=probe_env, timeout=90), end='', flush=True)
                 tests_env = test_environment(endpoint, directory / 'ca.crt')
-                full = test_command(swiftpm_args('test', directory), tests_env,
-                                    directory / 'full-tests.log', 3600)
+                full = run_full_suite(tests_env, directory)
                 validate_output(full, focused=False)
                 run_native_swiftpm(tests_env, directory)
                 print('Native SwiftPM TLS: exactly one executed test, no skip; fixture database dropped', flush=True)

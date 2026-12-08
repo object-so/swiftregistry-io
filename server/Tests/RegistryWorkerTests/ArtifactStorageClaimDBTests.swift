@@ -1,5 +1,6 @@
 import Fluent
 import FluentPostgresDriver
+import Foundation
 import RegistryTestSupport
 import SQLKit
 import XCTVapor
@@ -10,19 +11,60 @@ import XCTVapor
 final class ArtifactStorageClaimDBTests: XCTestCase {
     private static let key = "acme/tool/1.0.0/source-archive-\(String(repeating: "a", count: 64)).zip"
 
-    static func withDB(_ body: (Application, RegistryCore.Package) async throws -> Void) async throws {
-        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
-              let url = ProcessInfo.processInfo.environment["DATABASE_URL"], !url.isEmpty else {
+    static func withDB(
+        useTemplate: Bool = false,
+        _ body: (Application, RegistryCore.Package) async throws -> Void
+    ) async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["RUN_DB_INTEGRATION_TESTS"] == "1", let url = env["DATABASE_URL"], !url.isEmpty else {
             throw XCTSkip("Postgres 통합 테스트 환경 미설정 — 건너뜀.")
         }
+        guard useTemplate, let template = env["SWIFTREGISTRY_WORKER_TEST_TEMPLATE"] else {
+            try await withFixture(url: url, migrate: true, body)
+            return
+        }
+        guard url == "postgres://swiftregistry:swiftregistry@postgres:5432/swiftregistry",
+              template.range(of: #"^swiftregistry_worker_template_[0-9a-f]{16}$"#, options: .regularExpression) != nil else {
+            throw FixtureDatabaseError.invalidTemplate
+        }
+        let name = "swiftregistry_worker_" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        try postgres("createdb", ["--template=" + template, name])
+        do {
+            try await withFixture(url: "postgres://swiftregistry:swiftregistry@postgres:5432/" + name, migrate: false, body)
+        } catch {
+            try postgres("dropdb", ["--force", name])
+            throw error
+        }
+        try postgres("dropdb", ["--force", name])
+    }
+
+    private enum FixtureDatabaseError: Error { case invalidTemplate, commandFailed }
+
+    private static func postgres(_ tool: String, _ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/" + tool)
+        process.arguments = ["--host=postgres", "--username=swiftregistry", "--no-password"] + arguments
+        process.environment = ["PGPASSWORD": "swiftregistry"]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw FixtureDatabaseError.commandFailed }
+    }
+
+    private static func withFixture(
+        url: String,
+        migrate: Bool,
+        _ body: (Application, RegistryCore.Package) async throws -> Void
+    ) async throws {
         let app = try await Application.make(.testing)
         do {
             // Publisher, collector and lock observer need independent PostgreSQL connections.
             app.databases.use(.postgres(configuration: try SQLPostgresConfiguration(url: url), maxConnectionsPerEventLoop: 3), as: .psql)
             app.migrations.add(CreateBootstrap())
             app.migrations.add(RegistryPersistence.migrations())
-            try? await app.autoRevert()
-            try await app.autoMigrate()
+            if migrate {
+                try? await app.autoRevert()
+                try await app.autoMigrate()
+            }
             let org = try Organization(name: "Claim test", slug: "claim-test")
             try await org.create(on: app.db)
             try await OrganizationSubscription(organizationID: org.requireID(), tier: .pro, customerKey: UUID().uuidString,
@@ -32,8 +74,12 @@ final class ArtifactStorageClaimDBTests: XCTestCase {
             let package = RegistryCore.Package(scopeID: try scope.requireID(), name: try PackageName("tool"), visibility: .private)
             try await package.create(on: app.db)
             try await body(app, package)
-        } catch { try? await app.autoRevert(); try? await app.asyncShutdown(); throw error }
-        try await app.autoRevert()
+            if migrate { try await app.autoRevert() }
+        } catch {
+            if migrate { try? await app.autoRevert() }
+            try? await app.asyncShutdown()
+            throw error
+        }
         try await app.asyncShutdown()
     }
 

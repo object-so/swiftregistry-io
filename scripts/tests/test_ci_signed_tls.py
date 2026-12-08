@@ -108,6 +108,33 @@ class SignedTLSCITests(unittest.TestCase):
                      good.replace('0 failures', '1 failures')]:
             with self.assertRaises(RuntimeError): self.module.validate_output(text, focused=False)
 
+    def test_worker_template_is_dropped_when_full_test_command_fails(self):
+        env = dict(self.module.SERVICES)
+        directory = Path('/tmp/worker-template-fixture')
+        with (patch.object(self.module, 'command') as command,
+              patch.object(self.module, 'test_command', side_effect=RuntimeError('fixture tests failed')) as tests):
+            with self.assertRaisesRegex(RuntimeError, '^fixture tests failed$'):
+                self.module.run_full_suite(env, directory)
+
+        create, migrate, drop = command.call_args_list
+        name = create.args[0][-1]
+        self.assertRegex(name, r'^swiftregistry_worker_template_[0-9a-f]{16}$')
+        self.assertEqual(create.args[0][0], 'createdb')
+        self.assertEqual(migrate.args[0][-3:], ['migrate', '--env', 'testing'])
+        self.assertTrue(migrate.kwargs['env']['DATABASE_URL'].endswith('/' + name))
+        self.assertEqual(tests.call_args.args[1]['SWIFTREGISTRY_WORKER_TEST_TEMPLATE'], name)
+        self.assertEqual(tests.call_args.args[1]['DATABASE_URL'], env['DATABASE_URL'])
+        self.assertEqual(tests.call_args.args[3], 3600)
+        self.assertEqual(drop.args[0][0], 'dropdb')
+        self.assertEqual(drop.args[0][-1], name)
+        self.assertNotIn('SWIFTREGISTRY_WORKER_TEST_TEMPLATE', env)
+
+    def test_worker_template_rejects_an_unowned_database_before_creating_anything(self):
+        with patch.object(self.module, 'command') as command:
+            with self.assertRaisesRegex(RuntimeError, 'owned integration database'):
+                self.module.run_full_suite({'DATABASE_URL': 'postgres://elsewhere.invalid/db'}, Path('/tmp'))
+        command.assert_not_called()
+
     def test_native_swiftpm_reclaims_its_dedicated_database_after_a_skip(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

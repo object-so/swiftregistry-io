@@ -113,7 +113,7 @@ final class TossBillingDBTests: XCTestCase {
     }
     // The shared helper guards RUN_DB_INTEGRATION_TESTS before touching its disposable database.
     private func withDB(_ body: (Application, UUID, FakeToss) async throws -> Void) async throws {
-        try await ArtifactStorageClaimDBTests.withDB { app, package in
+        try await ArtifactStorageClaimDBTests.withDB(useTemplate: true) { app, package in
             let scope = try await package.$scope.get(on: app.db)
             let org = scope.$organization.id
             try await OrganizationSubscription.query(on: app.db).filter(\.$organization.$id == org).delete()
