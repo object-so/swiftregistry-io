@@ -26,6 +26,11 @@ Node 24 빌드 이미지와 바이너리는 유지한다. 런타임은 공식 di
 취약점이 있는 파일을 남겨 두고 패키지 정보를 지우는 방식은 사용하지 않는다. libssl3t64·libzstd1·zlib1g는
 최종 OS 패키지 집합에 포함하지 않는다. 새 배포판이나 Alpine으로 바꾸지 않으며 쉘·패키지 관리자를 추가하지 않는다.
 
+CVE-2026-136270 수정판이 distroless 베이스에 반영될 때까지 빌드 단계에서 Debian 보안 패키지의
+`libc6` 파일과 패키지 목록을 함께 복사한다. 최소 허용 버전은 `2.41-12+deb13u6`이다.
+amd64와 arm64의 고정 베이스가 수정 버전을 포함하면 이 빌드 단계와 복사 지시를 제거한다.
+[Debian 보안 공지](https://security-tracker.debian.org/tracker/DSA-6693-1)
+
 `COPY --parents`는 [Dockerfile 1.20](https://docs.docker.com/reference/dockerfile/)부터 정식 지원한다.
 기존 frontend digest의 실제 버전은 1.27.1이며 이를 유지한다. 경로를 평탄화하지 않아 라이브러리와 패키지 정보가
 서로 다른 위치를 가리키지 않도록 한다.

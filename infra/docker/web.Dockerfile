@@ -6,7 +6,21 @@
 # 새 24.x 보안 릴리스의 정확한 trixie-slim 태그와 imagetools inspect의 최상위 Digest를 함께 갱신한다.
 # `docker manifest inspect -v` 는 플랫폼별 descriptor 를 보여줘 한 아키텍처에 고정된 다이제스트를
 # 집게 만든다(이 저장소에서 실제로 그렇게 배포가 깨졌다).
-FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS build
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS node-base
+
+# shortcut: apply DSA-6693-1 here until the pinned distroless base carries the fixed libc6.
+FROM node-base AS libc-patch
+WORKDIR /tmp/libc-package
+RUN apt-get update \
+ && apt-get download libc6 \
+ && set -- libc6_*.deb \
+ && dpkg --compare-versions "$(dpkg-deb --field "$1" Version)" ge 2.41-12+deb13u6 \
+ && dpkg-deb --extract "$1" /libc-runtime \
+ && dpkg-deb --control "$1" /tmp/libc-control \
+ && install -Dm644 /tmp/libc-control/control /libc-runtime/var/lib/dpkg/status.d/libc6 \
+ && install -Dm644 /tmp/libc-control/md5sums /libc-runtime/var/lib/dpkg/status.d/libc6.md5sums
+
+FROM node-base AS build
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /app
@@ -49,6 +63,7 @@ RUN pnpm run build
 # Node bundles OpenSSL and zlib; keep the C++ packages Sharp needs, not cc's unused SSL stack.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:08476c244888bfb425bae1ae4dd7c17f093e972aab8426883d97f3c6f280f7c1 AS cpp-runtime
 FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:e6b0f82595aa1edde72c8054de7a9dca30f0f8f54820c37a167c0ddfc21c5c67 AS runtime
+COPY --from=libc-patch /libc-runtime/ /
 COPY --from=cpp-runtime --parents /usr/lib/*-linux-*/libgcc_s.so.* /usr/lib/*-linux-*/libgomp.so.* /usr/lib/*-linux-*/libstdc++.so.* /
 # Preserve the selected packages' licenses, auxiliary files and scanner inventory at their original paths.
 COPY --from=cpp-runtime --parents /usr/share/doc/gcc-14-base /usr/share/doc/libgcc-s1 /usr/share/doc/libgomp1 /usr/share/doc/libstdc++6 /usr/share/gcc /usr/share/gdb /usr/share/lintian/overrides/libgcc-s1 /
