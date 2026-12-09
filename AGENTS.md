@@ -49,7 +49,7 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
   가장하거나 원문에 섞인 자격 증명을 복사하지 않는다.
 - 실제 권한·자격 증명·사업자 정보·사람만 가능한 확인은 만들어내지 않는다. 가용한 해결 경로를 조사하고
   독립 작업을 끝낸 뒤 실제 차단 조건을 보고한다. 미검증을 완료로 표시하지 않는다.
-- 비용 금지·macmini 제외·모델·사용자 변경 보존·자원 회수는 자율 판단으로 완화하지 않는다.
+- 비용 금지·러너 배정 범위·모델·사용자 변경 보존·자원 회수는 자율 판단으로 완화하지 않는다.
 - 명시적인 작업 중지 지시가 있으면 재개 지시 전까지 읽기·보고만 한다.
 
 ## 2. 작업 선택과 보존
@@ -114,7 +114,7 @@ develop → main 승급 전에 사용자에게 묻고, 다음을 모두 확인�
 
 ## CI — 조직 공용 자체 러너만 사용
 
-CI·릴리스는 `runs-on.group: Default`와 job별 Linux 라벨을 함께 지정해 `object-so`의 기존 조직 공용 러너에서 실행한다.
+CI·릴리스는 `runs-on.group: Default`와 job별 라벨을 함께 지정해 `object-so`의 기존 조직 공용 러너에서 실행한다.
 Swift Registry 전용 그룹, 별도 러너 등록, 공용 러너 이동은 실행·승급 조건에 넣지 않는다.
 대상 실행의 실제 그룹과 러너는 GitHub Actions job 메타데이터로 확인한다.
 재사용 릴리스 job은 이 저장소의 태그 호출에만 배정한다.
@@ -125,9 +125,9 @@ Swift Registry 전용 그룹, 별도 러너 등록, 공용 러너 이동은 실�
 |---|---|---|
 | `[self-hosted, Linux, X64, pr-ci]` | changes·server·web·Caddy·취약점 스캔·Docker 빌드·릴리스 이미지 빌드 | sachiel·tabris |
 | `[self-hosted, Linux, X64, light-ci]` | 2 CPU·2GB 상한의 lint·mcp | sachiel·tabris |
-| `[self-hosted, Linux, ARM64]` | ci-success·릴리스 메타데이터 | shamshel |
+| `[self-hosted, ARM64]` | ci-success·릴리스 메타데이터 | shamshel·Mac mini |
 
-- Mac mini/macmini는 제외한다. GitHub 호스팅 러너·유료 fallback·Actions 원격 캐시·아티팩트는 사용하지 않는다.
+- Mac mini는 위 ARM64 메타데이터 작업에만 배정한다. GitHub 호스팅 러너·유료 fallback·Actions 원격 캐시·아티팩트는 사용하지 않는다.
 - 2026-10-27 측정에서 shamshel RAM은 1GB 미만, lilith 디스크 여유는 약 8GB였다. 두 호스트에 무거운 빌드를
   배정하지 않는다. 이 수치는 고정 가용량이 아니므로 재측정한다. 변경 필터로 불필요한 job을 줄인다.
 - job마다 명시적 timeout을 둔다. 공유 호스트·컨테이너·작업 디렉터리·도구 캐시는 완전 격리 경계가 아니다.

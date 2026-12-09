@@ -16,8 +16,8 @@ permissions:
   contents: read
   pull-requests: read
 
-# object-so 조직 Linux 자체 러너만 사용한다. macmini와 GitHub 호스팅 fallback은 없다.
-# X64 빌드: sachiel/tabris(pr-ci), 경량 검증: sachiel/tabris(light-ci), ARM64 메타데이터: shamshel.
+# object-so 조직 공용 자체 러너만 사용한다. GitHub 호스팅 fallback은 없다.
+# Linux X64는 빌드와 검증, ARM64(shamshel·Mac mini)는 최종 판정에 배정한다.
 # shamshel은 RAM 1GB 미만, lilith는 디스크 여유가 작아 무거운 빌드는 배정하지 않는다.
 # 공유 호스트/컨테이너는 보안 격리 경계가 아니다. fork PR은 모든 job 배정 전에 제외한다.
 # GitHub Actions 원격 캐시·아티팩트는 사용하지 않는다.
@@ -676,7 +676,7 @@ jobs:
   ci-success:
     runs-on:
       group: Default
-      labels: [self-hosted, Linux, ARM64]
+      labels: [self-hosted, ARM64]
     timeout-minutes: 10
     needs: [changes, lint, server, web, mcp, docker-build, vulnerability-scan, caddy]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}

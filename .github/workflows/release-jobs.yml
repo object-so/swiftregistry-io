@@ -12,7 +12,7 @@ jobs:
     if: github.repository == 'object-so/swiftregistry-io' && github.ref_type == 'tag'
     runs-on:
       group: Default
-      labels: [self-hosted, Linux, ARM64]
+      labels: [self-hosted, ARM64]
     timeout-minutes: 20
     permissions:
       contents: write
@@ -43,29 +43,31 @@ jobs:
           echo "prerelease=$pre_flag" >> "$GITHUB_OUTPUT"
           echo "유효한 SemVer 태그: $tag (prerelease=$pre_flag)"
 
-      - name: Verify current main push CI
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify checked-out main
         run: |
-          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=100" > "$RUNNER_TEMP/release-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
-          python3 - <<'PY'
-          import json, os, subprocess
-          from pathlib import Path
-          path = Path(os.environ['RUNNER_TEMP']) / ('release-ci-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'] + '.json')
-          try:
-              runs = json.loads(path.read_text())['workflow_runs']
-              run = next(r for r in runs if r['head_sha'] == os.environ['GITHUB_SHA'])
-              assert run['status'] == 'completed' and run['conclusion'] == 'success'
-              jobs = json.loads(subprocess.check_output(['gh', 'api', f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"]))
-              assert jobs['total_count'] == len(jobs['jobs'])
-              gate = [j for j in jobs['jobs'] if j['name'] == 'ci-success']
-              assert len(gate) == 1 and gate[0]['conclusion'] == 'success'
-          finally:
-              path.unlink(missing_ok=True)
-          PY
+
+      - name: Verify current main push CI
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: |
+            const { data: runs } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo, workflow_id: 'ci.yml', event: 'push', branch: 'main',
+              head_sha: context.sha, per_page: 100,
+            });
+            const run = runs.workflow_runs.find(run => run.head_sha === context.sha);
+            if (!run || run.event !== 'push' || run.head_branch !== 'main' || run.status !== 'completed' || run.conclusion !== 'success') {
+              throw new Error('Current main push CI has not succeeded');
+            }
+            const { data: jobs } = await github.rest.actions.listJobsForWorkflowRunAttempt({
+              ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
+            });
+            const gate = jobs.jobs.filter(job => job.name === 'ci-success');
+            if (jobs.total_count !== jobs.jobs.length || gate.length !== 1 || gate[0].conclusion !== 'success') {
+              throw new Error('Current main push ci-success is missing or unsuccessful');
+            }
 
       - name: Extract changelog section
         id: changelog

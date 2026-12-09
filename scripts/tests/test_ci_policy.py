@@ -18,7 +18,7 @@ RELEASE_GUARD = "github.repository == 'object-so/swiftregistry-io' && github.ref
 POOLS = [
     ["self-hosted", "Linux", "X64", "pr-ci"],
     ["self-hosted", "Linux", "X64", "light-ci"],
-    ["self-hosted", "Linux", "ARM64"],
+    ["self-hosted", "ARM64"],
 ]
 
 
@@ -64,6 +64,8 @@ def policy_errors(workflow):
             runner not in POOLS and not pinned_x64_matrix and not pinned_x64_host
         ):
             errors.append(f"{name}: runner outside approved pools")
+        if runner == POOLS[2] and (name not in {"ci-success", "release"} or {"container", "services"} & job.keys()):
+            errors.append(f"{name}: ARM64 pool requires a metadata-only job")
         if runner == POOLS[1] and (
             name not in {"lint", "mcp"}
             or job.get("container", {}).get("options") != "--cpus=2 --memory=2g"
@@ -324,6 +326,19 @@ class CIPolicyTests(unittest.TestCase):
             checkout.symlink_to(previous, target_is_directory=True)
             self.assertNotEqual(run(cleanup).returncode, 0)
             self.assertEqual(prior.read_text(), "existing checkout\n")
+
+    def test_arm64_metadata_accepts_both_oses_only_for_the_two_lightweight_jobs(self):
+        labels = ["self-hosted", "ARM64"]
+        for filename, name in (("ci.yml", "ci-success"), ("release-jobs.yml", "release")):
+            workflow = yaml.load((ROOT / ".github/workflows" / filename).read_text(), Loader=yaml.BaseLoader)
+            self.assertEqual(workflow["jobs"][name]["runs-on"], default_runner(labels))
+            for addition in ({"container": {"image": "fixture"}}, {"services": {"db": {}}}):
+                changed = copy.deepcopy(workflow)
+                changed["jobs"][name].update(addition)
+                self.assertIn(f"{name}: ARM64 pool requires a metadata-only job", policy_errors(changed))
+        workflow = self.fixture()
+        workflow["jobs"]["check"]["runs-on"] = default_runner(labels)
+        self.assertIn("check: ARM64 pool requires a metadata-only job", policy_errors(workflow))
 
     def test_repository_workflows_follow_policy(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))

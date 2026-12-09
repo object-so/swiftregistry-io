@@ -1,5 +1,6 @@
 """Enterprise publication must stay on tag-only self-hosted jobs with OIDC verification."""
 from pathlib import Path
+import subprocess
 import unittest
 import yaml
 
@@ -30,10 +31,53 @@ class EnterpriseReleaseTests(unittest.TestCase):
 
         steps = {step['name']: idx for idx, step in enumerate(release['steps']) if 'name' in step}
         self.assertLess(steps['Verify current main push CI'], steps['Create GitHub Release'])
+        self.assertLess(steps['Verify checked-out main'], steps['Verify current main push CI'])
         self.assertIn('"$(git rev-parse origin/main)" = "$GITHUB_SHA"',
-                      release['steps'][steps['Verify current main push CI']]['run'])
-        self.assertIn("j['name'] == 'ci-success'",
-                      release['steps'][steps['Verify current main push CI']]['run'])
+                      release['steps'][steps['Verify checked-out main']]['run'])
+        gate = release['steps'][steps['Verify current main push CI']]
+        self.assertRegex(gate['uses'], r'^actions/github-script@[a-f0-9]{40}$')
+        self.assertIn("job.name === 'ci-success'", gate['with']['script'])
+
+    def test_release_gate_checks_exact_main_push_and_requires_successful_aggregate(self):
+        release = self.workflow['jobs']['release']
+        script = next(step['with']['script'] for step in release['steps']
+                      if step.get('name') == 'Verify current main push CI')
+        check = '''
+const assert = require('node:assert/strict');
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const verify = new AsyncFunction('github', 'context', require('node:fs').readFileSync(0, 'utf8'));
+const context = { repo: { owner: 'object-so', repo: 'swiftregistry-io' }, sha: 'a'.repeat(40) };
+const run = { id: 19, run_attempt: 2, head_sha: context.sha, event: 'push',
+              head_branch: 'main', status: 'completed', conclusion: 'success' };
+const gate = { name: 'ci-success', conclusion: 'success' };
+function github(runs, jobs, total_count = jobs.length) {
+  return { rest: { actions: {
+    listWorkflowRuns: async query => {
+      assert.deepEqual(query, { ...context.repo, workflow_id: 'ci.yml',
+        event: 'push', branch: 'main', head_sha: context.sha, per_page: 100 });
+      return { data: { workflow_runs: runs } };
+    },
+    listJobsForWorkflowRunAttempt: async query => {
+      assert.deepEqual(query, { ...context.repo, run_id: 19, attempt_number: 2, per_page: 100 });
+      return { data: { jobs, total_count } };
+    },
+  } } };
+}
+(async () => {
+  await verify(github([run], [gate]), context);
+  for (const runs of [[], [{ ...run, event: 'pull_request' }],
+                      [{ ...run, head_branch: 'develop' }], [{ ...run, conclusion: null }]]) {
+    await assert.rejects(verify(github(runs, [gate]), context), /main push CI/);
+  }
+  for (const jobs of [[], [gate, gate], [{ ...gate, conclusion: 'failure' }]]) {
+    await assert.rejects(verify(github([run], jobs), context), /ci-success/);
+  }
+  await assert.rejects(verify(github([run], [gate], 2), context), /ci-success/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
+        result = subprocess.run(['node', '--eval', check], input=script, text=True,
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_self_hosted_permissions(self):
         self.assertEqual(self.job['runs-on'], {'group': 'Default', 'labels': ['self-hosted', 'Linux', 'X64', 'pr-ci']})
