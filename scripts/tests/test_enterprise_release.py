@@ -1,5 +1,6 @@
 """Enterprise publication must stay on tag-only self-hosted jobs with OIDC verification."""
 from pathlib import Path
+import os
 import subprocess
 import unittest
 import yaml
@@ -75,7 +76,8 @@ function github(runs, jobs, total_count = jobs.length) {
   await assert.rejects(verify(github([run], [gate], 2), context), /ci-success/);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
-        result = subprocess.run(['node', '--eval', check], input=script, text=True,
+        node = os.environ.get('CI_NODE_BINARY', 'node')
+        result = subprocess.run([node, '--eval', check], input=script, text=True,
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 
