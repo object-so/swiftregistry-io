@@ -61,6 +61,10 @@
 
 배포 호스트의 저장소에서 설치된 controller의 `deploy deploy <tag|origin/main>`을 사용합니다. 명시한 대상만
 배포하며 `--no-build`·부분 서비스 인자는 받지 않습니다. 배포 권한과 승인된 태그 범위는 기존 규칙을 그대로 따릅니다.
+
+공유 Docker 데몬에서 배포하기로 승인했다면 설치된 컨트롤러를 실행할 때
+ACK_SHARED_DOCKER_DAEMON=1을 지정합니다. 배포 시 Docker 인벤토리와 데몬 ID를 확인합니다.
+Docker 데몬에 접근할 수 있는 CI 작업은 운영 컨테이너와 시크릿에도 접근할 수 있습니다.
 `docker compose`를 직접 부르거나 `up`·`smoke`를 따로 호출하는 것으로 정규 배포를 대신하지 않습니다.
 
 `deploy`는 같은 Docker 배포 잠금을 쥔 채 다음을 수행합니다.
