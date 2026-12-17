@@ -4,6 +4,55 @@ import RegistryCore
 import XCTest
 
 final class OperatorActionContextTests: XCTestCase {
+    static var actions: [OperatorSensitiveAction] {
+        [
+            .invite(email: "target@external.example", role: .support),
+            .cancelInvitation(UUID()),
+            .changeRole(operatorID: UUID(), role: .support, grant: true, reason: "Fixture"),
+            .changeRole(operatorID: UUID(), role: .support, grant: false, reason: "Fixture"),
+            .exportAudit(reason: "Fixture"),
+            .releaseQuarantine(releaseID: UUID(), quarantined: true, reason: "Fixture"),
+            .releaseQuarantine(releaseID: UUID(), quarantined: false, reason: "Fixture"),
+            .cancelPayment(attemptID: UUID(), amount: 100, expectedBalance: 900, reason: "Fixture"),
+            .activateTrustedPublisher(registrationID: UUID(), epoch: UUID(), reason: "Fixture"),
+            .approveSupplyChainException(.init(candidateID: UUID(), reportRevision: UUID(), source: .osv,
+                identifier: "OSV-1", expiresAtEpochSeconds: Int(Date().addingTimeInterval(900).timeIntervalSince1970)), reason: "Fixture"),
+            .revokeSupplyChainException(exceptionID: UUID(), reason: "Fixture"),
+        ]
+    }
+
+    func testSensitiveActionDeadlinesAndWireBoundaries() throws {
+        let actor = UUID(), now = Date()
+        let hash = String(repeating: "a", count: 64)
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        let actions = Self.actions
+        XCTAssertEqual(Set(actions.map(\.key)), Set(OperatorActionKey.allCases))
+        for action in actions {
+            let context = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now)
+            XCTAssertTrue(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: now.addingTimeInterval(299)))
+            if action.key != .invite {
+                XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin, action: action,
+                    now: now.addingTimeInterval(300)), action.key.rawValue)
+            }
+            let payload = try JSONEncoder().encode(action)
+            XCTAssertEqual(try JSONDecoder().decode(OperatorSensitiveAction.self, from: payload), action)
+            var fields = try JSONDecoder().decode([String: String].self, from: payload)
+            fields["organizationID"] = UUID().uuidString
+            XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: JSONEncoder().encode(fields)), action.key.rawValue)
+            fields["organizationID"] = nil
+            if action.key == .invite || action.key == .cancelInvitation {
+                fields["reason"] = "Unexpected"
+            } else {
+                if action.key != .exportAudit {
+                    fields["reason"] = nil
+                    XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: JSONEncoder().encode(fields)), action.key.rawValue)
+                }
+                fields["reason"] = " Invalid"
+            }
+            XCTAssertThrowsError(try JSONDecoder().decode(OperatorSensitiveAction.self, from: JSONEncoder().encode(fields)), action.key.rawValue)
+        }
+    }
+
     func testTrustedPublisherApprovalBindsRegistrationRevisionAndReason() throws {
         let origin = try OperatorOrigin("https://admin.example.com", production: true)
         let actor = UUID(), id = UUID(), epoch = UUID()
