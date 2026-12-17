@@ -37,6 +37,7 @@ spec:
             {{- end }}
             - {name: OSV_SCAN_ENABLED, value: "false"}
             - {name: DATABASE_URL_FILE, value: /run/secrets/database_url}
+            - {name: TOKEN_HASH_PEPPER_FILE, value: /run/secrets/token_hash_pepper}
             {{- include "swift-registry.redisEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
@@ -58,6 +59,7 @@ spec:
             defaultMode: 0440
             items:
               - {key: {{ .Values.secretKeys.databaseURL | quote }}, path: database_url}
+              - {key: {{ .Values.secretKeys.tokenHashPepper | quote }}, path: token_hash_pepper}
         - name: tmp
           emptyDir: {}
 {{- end }}
