@@ -24,7 +24,7 @@ jobs:
           retries: 0
           script: |
             const {data:repo}=await github.rest.repos.get(context.repo);
-            if(repo.full_name!=='object-so/swiftregistry-io'||repo.default_branch!=='main'||!repo.private||repo.allow_forking!==false) throw new Error('Unexpected repository boundary');
+            if(repo.full_name!=='object-so/swiftregistry-io'||repo.id!==1272325479||repo.default_branch!=='main') throw new Error('Unexpected repository boundary');
             const {data:branch}=await github.rest.repos.getBranch({...context.repo,branch:'main'});
             const sha=branch.commit.sha;
             if(!/^[0-9a-f]{40}$/.test(sha)||sha!==context.sha) throw new Error('Dispatch is not current main');

@@ -352,11 +352,11 @@ class WorkflowChecks(unittest.TestCase):
   harness=r'''
 const assert=require('node:assert/strict'),mode=process.env.MODE,sha='a'.repeat(40),output=[];
 const jobs=[{name:'changes',status:'completed',conclusion:'success'},{name:'ci-success',status:'completed',conclusion:'success'},{name:'lint',status:'completed',conclusion:mode==='all-skipped'?'skipped':mode==='failed'?'failure':'success'}];
-const github={rest:{repos:{async get(){return {data:{full_name:'object-so/swiftregistry-io',default_branch:'main',private:true,allow_forking:false}}},async getBranch(){return {data:{commit:{sha:mode==='stale'?'b'.repeat(40):sha}}}}},actions:{async listWorkflowRuns(){return {data:{workflow_runs:[{id:1,run_attempt:1,head_sha:sha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]}}},listJobsForWorkflowRunAttempt(){}}},async paginate(){return jobs}};
+const github={rest:{repos:{async get(){return {data:{full_name:mode==='wrong-name'?'other/repo':'object-so/swiftregistry-io',id:mode==='wrong-id'?1:1272325479,default_branch:mode==='wrong-default'?'topic':'main',private:mode!=='valid-public',allow_forking:mode==='valid-public'}}},async getBranch(){return {data:{commit:{sha:mode==='stale'?'b'.repeat(40):sha}}}}},actions:{async listWorkflowRuns(){return {data:{workflow_runs:[{id:1,run_attempt:1,head_sha:sha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]}}},listJobsForWorkflowRunAttempt(){}}},async paginate(){return jobs}};
 (async()=>{let error;try{await new (Object.getPrototypeOf(async function(){}).constructor)('github','context','core',SCRIPT)(github,{repo:{owner:'object-so',repo:'swiftregistry-io'},sha},{setOutput(k,v){output.push([k,v])},info(){}})}catch(e){error=e}
-assert.equal(Boolean(error),mode!=='valid');assert.equal(output.length,mode==='valid'?1:0);})().catch(e=>{console.error(e);process.exitCode=1});
+const accepted=['valid-public','valid-private'].includes(mode);assert.equal(Boolean(error),!accepted);assert.equal(output.length,accepted?1:0);})().catch(e=>{console.error(e);process.exitCode=1});
 '''.replace('SCRIPT',json.dumps(script))
-  for mode in ['valid','stale','failed','all-skipped']:
+  for mode in ['valid-public','valid-private','wrong-name','wrong-id','wrong-default','stale','failed','all-skipped']:
    with self.subTest(mode=mode):
     result=subprocess.run([os.environ.get('CI_NODE_BINARY','node'),'-e',harness],env=dict(os.environ,MODE=mode),capture_output=True,timeout=10)
     self.assertEqual(result.returncode,0,result.stderr)

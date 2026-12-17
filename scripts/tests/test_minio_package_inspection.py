@@ -11,9 +11,9 @@ ROOT=Path(__file__).resolve().parents[2]
 
 class MinioPackageInspectionTests(unittest.TestCase):
  def workflow(self):return yaml.load((ROOT/'.github/workflows/minio-artifact.yml').read_text(),Loader=yaml.BaseLoader)
- def selected(self,event='workflow_dispatch',ref='refs/heads/topic',publish=False,inspect=False,fork=False,private=True,repo='object-so/swiftregistry-io'):
+ def selected(self,event='workflow_dispatch',ref='refs/heads/topic',publish=False,inspect=False,fork=False,private=True,repo='object-so/swiftregistry-io',repo_id='1272325479'):
   values={'github.event_name':event,'github.ref':ref,'inputs.publish':publish,'inputs.inspect_package':inspect,
-   'github.repository':repo,'github.event.repository.private':private,
+   'github.repository':repo,'github.repository_id':repo_id,'github.event.repository.private':private,
    'github.event.pull_request.head.repo.full_name':'foreign/repo' if fork else repo}
   selected=set()
   for name,job in self.workflow()['jobs'].items():
@@ -27,10 +27,13 @@ class MinioPackageInspectionTests(unittest.TestCase):
    if eval(compile(tree,'<guard>','eval'),{'__builtins__':{}},{}):selected.add(name)
   return selected
  def test_exclusive_event_matrix_preserves_defaults_and_wrongref_failure(self):
-  self.assertEqual(self.selected(inspect=True),{'inspect-package'})
-  self.assertEqual(self.selected(inspect=True,publish=True),{'inspect-package'})
-  self.assertEqual(self.selected(inspect=True,private=False),set())
-  self.assertEqual(self.selected(inspect=True,repo='foreign/repo'),set())
+  main='refs/heads/main'
+  self.assertEqual(self.selected(ref=main,inspect=True),{'inspect-package'})
+  self.assertEqual(self.selected(ref=main,inspect=True,publish=True),{'inspect-package'})
+  self.assertEqual(self.selected(ref=main,inspect=True,private=False),{'inspect-package'})
+  self.assertEqual(self.selected(inspect=True),set())
+  self.assertEqual(self.selected(ref=main,inspect=True,repo='foreign/repo'),set())
+  self.assertEqual(self.selected(ref=main,inspect=True,repo_id='1'),set())
   self.assertEqual(self.selected(event='pull_request',inspect=True,fork=True),set())
   self.assertEqual(self.selected(publish=True),{'publish-preflight'})
   self.assertEqual(self.selected(),{'minio-artifact','publisher-python'})
