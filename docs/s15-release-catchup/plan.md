@@ -1,3 +1,5 @@
+대체됨(2026-12-17): docs/s17-closeout/plan.md
+
 # s15 Toss 심사 준비와 v0.17.0 배포: plan
 
 **다음 한 단계:** F7 승급·배포(진행 상태는 .agent/s15/ledger.md).

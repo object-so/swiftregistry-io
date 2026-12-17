@@ -38,9 +38,10 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 
 ## 1. 착수와 자율 판단
 
-- 실행 담당 모델은 `gpt-6.1-sol`, reasoning effort는 `low`다. 위임 작업에도 동일하게 적용한다.
+- 2026-12-17 사용자 결정으로 Codex gpt-6.3-astra/medium은 구현, Claude Opus는 오케스트레이션·검증·git, Claude Fable은 문서·대조를 맡는다.
 - 실행 전에 `get_goal`을 호출한다. 같은 활성 goal은 재사용하고, 없으면 사용자 확정 목표로
   `create_goal`을 호출한다. 요청하지 않은 token budget이나 다른 goal을 임의 설정하지 않는다.
+  2026-12-17 s17 실행은 사용자 결정으로 goal 없이 진행한다.
 - 2026-10-27 채팅 위임의 현재 goal 범위에서는 필요한 구현·문구·CI·추가 감사·control-plane·머지·릴리스·
   배포 결정을 에이전트가 내리고 종료 시 보고한다. 사용자 질문·12시간 대기·추가 승인 대기를 두지 않는다(그 goal에 한정하며 2026-11-01에 해제됨).
   이 위임은 현재 goal에 한정하며 전역 지침이나 다른 프로젝트의 권한으로 확대하지 않는다.
@@ -54,8 +55,8 @@ Cloud, Enterprise Cloud, Enterprise Server를 지원한다. 현재 배포·DNS·
 
 ## 2. 작업 선택과 보존
 
-- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 `docs/s15-release-catchup/plan.md`의
-  순서(F0~F8, Toss 심사 준비와 v0.17.0 운영 배포)다(2026-11-04 결정). s0~s14는 완료.
+- 활성 계획 체크리스트의 첫 실행 가능한 항목을 선택한다. 현재 우선순위는 `docs/s17-closeout/plan.md`의
+  0~6단계다(2026-12-17 결정). s15 계획은 s17로 대체됐다. s0~s14는 완료.
   r1~r7은 완료 또는 s 문서로 이관됐다. 코드 리뷰 게이트는 생략하고 6절 승급 조건은 그대로 지킨다.
 - 체크리스트가 GitHub보다 오래됐으면 실제 머지·수용 근거로 정정한다. 막힌 선행 작업은 해결을 시도하면서
   독립적인 다음 작업을 진행한다. 기준 삭제나 이연으로 완료를 만들지 않는다.
@@ -193,7 +194,7 @@ This project has a knowledge graph at graphify-out/ with god nodes, community st
 When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
 
 Rules:
-- When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. When the answer is under a Markdown heading, `graphify section "<heading>"` prints that section's text, so the .md need not be opened. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
 - Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
