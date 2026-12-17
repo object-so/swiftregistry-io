@@ -337,7 +337,7 @@
         "lang": "bash"
       }
     ],
-    "note": "このCLI例はバージョン0.17.1で検証しています。別途インストールしたswiftregistry CLIの--helpにsetupとdoctorがあることを確認してください。公開インストーラーの存在は前提にしません。CLIがない場合はクイックスタートの標準SwiftPMコマンドを使ってください。"
+    "note": "このCLI例はバージョン0.19.4で検証しています。別途インストールしたswiftregistry CLIの--helpにsetupとdoctorがあることを確認してください。公開インストーラーの存在は前提にしません。CLIがない場合はクイックスタートの標準SwiftPMコマンドを使ってください。"
   },
   "api": {
     "title": "レジストリ HTTP API",

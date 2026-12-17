@@ -22,7 +22,7 @@ AI 에이전트(Claude 등)가 Swift Registry를 다루는 실무 시나리오�
 | 스킬 | 쓰는 CLI 명령 | 대응하는 MCP 도구 |
 |---|---|---|
 | `swiftregistry-xcode-setup` | `setup`, `login`, `doctor`, `resolve-test` | `setup-instructions`, `generate-registries`, `generate-mirrors` |
-| `swiftregistry-registry-migration` | `analyze`, `mirror add`·`import`·`doctor`, `resolve-test` | `analyze-graph`, `generate-mirrors`, `package-info` |
+| `swiftregistry-registry-migration` | `analyze`, `mirror add`·`import`·`doctor`, `resolve-test` | `analyze-graph`, `generate-mirrors` |
 | `swiftregistry-enterprise-jfrog` | `jfrog test-auth`·`generate-config`, `doctor --check-connection` | (전용 도구 없음) |
 | `swiftregistry-signing-certificates` | `signing doctor`, `trust install`, `signing evidence` | `signing-doctor`, `package-info` |
 | `swiftregistry-ci-diagnostics` | `ci generate`, `doctor`, `analyze`, `resolve-test` | `ci-snippet`, `analyze-graph`, `no-github-check` |
