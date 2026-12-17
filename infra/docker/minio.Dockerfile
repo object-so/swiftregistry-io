@@ -22,7 +22,7 @@ RUN git apply --check /tmp/minio-get-object-denial.patch \
 FROM alpine:3.24.4@sha256:0f49f331d9212aff11b932863be4eb01cdf962969aa86dab7d1ee21ac6f5f52b
 # Scheduled backups use curl for readiness. Pin fixes newer than the base image.
 RUN apk add --no-cache curl=8.23.0-r0 \
-      busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 \
+      busybox=1.37.0-r34 busybox-binsh=1.37.0-r34 ssl_client=1.37.0-r34 \
       libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 zlib=1.4-r0 \
     && addgroup -S -g 10001 minio \
     && adduser -S -D -u 10001 -G minio -h /home/minio minio \
