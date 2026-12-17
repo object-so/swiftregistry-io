@@ -30,7 +30,7 @@ AI 에이전트가 Swift Registry 를 다룰 수 있도록 도구를 노출하�
 | `no-github-check` | 오프라인 | 불필요 | 해석된 의존성이 공개 호스트를 직접 가리키는지 검사합니다 | `packageResolved`, `policy`, `mirrorMap` | `passed`, `violationCount`, `items` |
 | `signing-doctor` | 오프라인 | 불필요 | 서명 인증서와 신뢰 루트까지의 체인을 진단합니다 | `certificates`, `intermediates`, `trustRoots` | `certificates`, `notice` |
 | `ci-snippet` | 오프라인 | 불필요 | CI 설정 스니펫을 만듭니다(시크릿은 변수 참조로만) | `platform`, `registryURL`, `scope`, `authMode`, `signing`, `tenant`, `packagePath`, `xcodeProjectPath` | `snippets` |
-| `package-info` | 온라인 | 필요 | 패키지의 받을 수 있는 버전 목록이나 릴리스 하나의 메타데이터를 조회합니다 | `scope`, `name`, `version` | `scope`, `name` 과 함께 `versions` 또는 `release` |
+| `package-info` | 온라인 | 필요 | 패키지의 받을 수 있는 버전 목록이나 릴리스 하나의 메타데이터를 조회합니다 | `scope`, `name`, `version`, `includeSupplyChain`(버전 지정 시) | `scope`, `name` 과 함께 `versions` 또는 `release` |
 | `import-request` | 온라인 | 필요 | 상류 Git 저장소나 레지스트리의 미러 프로필을 생성합니다(`mirror:admin`) | `organizationID`, `name`, `kind`, `upstreamURL` | 생성한 미러 메타데이터 |
 
 필수 여부와 값의 형식은 계약 파일을 보십시오.
@@ -106,7 +106,8 @@ MCP 클라이언트의 설정에 서버를 등록합니다. 클라이언트마�
 | 변수 | 용도 |
 |---|---|
 | `REGISTRY_BASE_URL` | `package-info` 가 조회할 레지스트리의 주소. `https` 만 받습니다(루트 `.env` 의 `http://localhost:8080` 은 서버 개발용이라 쓸 수 없습니다) |
-| `SWIFTREGISTRY_TOKEN` | `package-info` 가 쓰는 읽기 토큰(커밋 금지) |
+| `APP_BASE_URL` | `import-request` 가 호출할 앱 주소(생략하면 `REGISTRY_BASE_URL` 사용) |
+| `SWIFTREGISTRY_TOKEN` | `package-info` 용 읽기 토큰 또는 `import-request` 용 `mirror:admin` 조직 토큰(커밋 금지) |
 | `SWIFTREGISTRY_CLI` | `swiftregistry` CLI 의 경로(`PATH` 에 없을 때) |
 
 루트에서는 `make build-mcp`(설치와 빌드), `make test`, `make lint` 가 이 패키지의 같은 스크립트를 실행합니다. CI 의 `mcp` job 도 같은 순서(설치 → lint → build → test)로 돕니다.

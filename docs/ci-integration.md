@@ -112,7 +112,7 @@ netrc 방식의 내용은 `machine <호스트> login token password <토큰>` �
 
 ## 플랫폼별 안내
 
-모든 플랫폼에 공통인 준비물은 **Swift 도구 체인과 `swiftregistry` CLI 가 있는 러너**입니다(netrc 방식은 `jq` 도 씁니다). 생성물은 기존 `~/.netrc` 를 대체하고 끝날 때 지우므로 일회용 러너를 쓰십시오. Xcode Cloud 만 예외로, 생성된 스크립트가 `~/.netrc` 를 지우지 않습니다. 그 파일이 뒤의 빌드 단계까지 남는지는 Xcode Cloud 가 정하며 보장되지 않습니다([Xcode Cloud](#xcode-cloud) 참고).
+모든 플랫폼에 공통인 준비물은 **Swift 도구 체인과 `swiftregistry` CLI 가 있는 러너**입니다(netrc 방식은 `jq` 도 씁니다). 생성된 스크립트는 작업 전용 임시 디렉터리에 레지스트리 자격 증명을 쓰고 작업이 끝나면 그 디렉터리만 지웁니다. Xcode Cloud 만 예외로, 사용자 설정에 인증 정보를 선언하고 임시 디렉터리의 `netrc` 를 `~/.netrc` 로 하드 링크합니다. 기존 `~/.netrc` 가 있으면 중단하고, 새로 만든 링크는 지우지 않습니다. 그 파일이 뒤의 빌드 단계까지 남는지는 Xcode Cloud 가 정하며 보장되지 않습니다([Xcode Cloud](#xcode-cloud) 참고).
 
 직접 운영하는 러너를 쓰는 플랫폼(GHES, GitLab CI, Jenkins)의 생성물은 `swift-registry` 라벨이 붙은 러너만 고릅니다. 스크립트가 POSIX sh 를 쓰므로 이 라벨은 Unix·macOS 러너에만 붙이십시오.
 

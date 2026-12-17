@@ -34,10 +34,10 @@ CI(GitHub Actions, GHES, Jenkins, GitLab CI, Bitrise, fastlane, Xcode Cloud)가 
    - `--platform`: `gitHubActions`, `ghes`, `jenkins`, `gitLabCI`, `bitrise`, `fastlane`, `xcodeCloud`.
    - `--auth token|netrc`(기본 `token`).
    - `--package-path <상대 경로>`: 패키지가 저장소 루트가 아닐 때(Xcode Cloud 는 쓰지 않습니다).
-   - **Xcode Cloud 를 뺀 플랫폼의 스니펫은 `Package.swift` 가 있는 저장소를 전제로 합니다.** 스니펫이 `swift package resolve` 로 해석하기 때문입니다. `Package.swift` 없이 Xcode 프로젝트만 있는 저장소에서는 그 단계가 실패합니다. 이 경우 스니펫에서 **인증 단계와 그 뒤처리(자격 증명을 지우는 단계)를 함께** 가져오고, 두 가지를 바꿔 손으로 합칩니다. 뒤처리는 빼지 않습니다: 인증 단계는 토큰을 러너의 `~/.netrc` 에 저장하고, 스니펫은 job 이 실패해도 그것을 지우도록 되어 있습니다(GitHub Actions 는 `if: always()` 단계, 다른 플랫폼은 `trap`). 인증만 옮기면 계속 켜져 있는 자체 호스팅 러너에 토큰이 남아 다음 job 이 물려받습니다.
+   - **Xcode Cloud 를 뺀 플랫폼의 스니펫은 `Package.swift` 가 있는 저장소를 전제로 합니다.** 스니펫이 `swift package resolve` 로 해석하기 때문입니다. `Package.swift` 없이 Xcode 프로젝트만 있는 저장소에서는 그 단계가 실패합니다. 이 경우 스니펫에서 **인증 단계와 그 뒤처리(자격 증명을 지우는 단계)를 함께** 가져오고, 아래 내용을 반영해 손으로 합칩니다. 인증 단계는 작업 전용 임시 디렉터리에 자격 증명을 쓰고, 뒤처리 단계는 job 이 실패해도 그 디렉터리만 지웁니다(GitHub Actions 는 `if: always()` 단계, 다른 플랫폼은 `trap`). 인증만 옮기면 계속 켜져 있는 자체 호스팅 러너에 토큰이 남아 다음 job 이 물려받습니다.
      - **Keychain(macOS 러너)**: 스니펫의 원래 해석 명령은 SwiftPM 이 netrc 를 쓰도록 지정하는데, `xcodebuild` 로 바꾸면 그 지정이 사라집니다. 계속 켜져 있는 macOS 러너의 Keychain 에 그 호스트의 예전 자격 증명이 남아 있으면 SwiftPM 이 netrc 보다 그것을 우선해, 새 토큰을 넣고도 401 이 납니다. 러너의 Keychain 에서 그 호스트 항목을 갱신하거나 지우거나, SwiftPM 이 netrc 를 쓰도록 구성해야 합니다(러너를 관리하는 사람이 할 일입니다).
      - **레지스트리 설정**: 스니펫의 설정 단계는 패키지 위치에 설정을 쓰는데, Xcode 는 그 위치를 읽지 않고 워크스페이스·프로젝트 산출물 안의 공유 설정을 읽습니다. 그대로 두면 `xcodebuild` 가 레지스트리 설정을 보지 못합니다. 개발자 컴퓨터에서 `swiftregistry setup xcode --path <산출물> --url … --scope …` 로 만든 산출물 안의 `registries.json` 을 **저장소에 커밋**해 두는 것이 가장 간단합니다(이 파일에는 토큰이 없습니다). 커밋하지 않으려면 CI 에서 같은 명령을 실행합니다.
-     - **해석**: `swift package resolve` 대신 `xcodebuild -resolvePackageDependencies`(`-project` 또는 `-workspace` 지정)를 씁니다.
+     - **해석**: `swift package resolve` 대신 `xcodebuild -resolvePackageDependencies`(`-project` 또는 `-workspace` 지정)를 씁니다. 이 단계에도 임시 디렉터리의 `$registry_credentials/netrc` 와 `$registry_credentials/registries.json` 위치를 넘겨야 합니다. 스니펫의 `--netrc-file "$registry_credentials/netrc"` 와 `--config-path "$registry_credentials"` 는 `swift package` 옵션입니다. 생성기는 `xcodebuild` 에 두 위치를 넘기는 방법을 제공하지 않습니다.
      - **`--verify-signatures` 는 이 방식으로 옮겨지지 않습니다.** 그 옵션은 스니펫의 `swift package resolve` 에 서명 검증과 서명 주체의 엄격한 확인을 켜는 옵션을 붙이는 것인데, `xcodebuild` 로 바꾸면 그 옵션이 빠집니다. 손으로 합친 job 은 서명 주체가 바뀌어도 성공합니다. 이 스킬은 `xcodebuild` 에서 같은 정책을 켜는 방법을 알지 못하므로, 사용자가 이 옵션을 원했다면 «Xcode 전용 저장소에서는 이 스니펫으로 서명 주체 확인을 강제하지 못한다»고 그대로 보고합니다.
    - `--xcode-project-path <상대 경로>`: Xcode Cloud 에서 프로젝트·워크스페이스의 디렉터리.
    - `--verify-signatures`: 내려받은 패키지의 서명 주체가 바뀌는 것까지 오류로 봅니다. **`xcodeCloud` 에서는 쓸 수 없습니다** — 함께 주면 명령이 스니펫을 만들지 않고 실패합니다.
@@ -89,7 +89,7 @@ MCP 서버(`mcp/`)가 연결되어 있으면 다음 도구로 같은 일을 할 
 ## Common failure modes (흔한 실패 양상)
 
 - CI 변수가 등록되지 않았거나 이름이 달라 401 이 납니다.
-- 계속 켜져 있는 러너에서 이 job 뒤의 다른 job 들이 인증에 실패합니다 → 스니펫의 뒤처리가 `~/.netrc` 를 통째로 지웠습니다(3번).
+- 계속 켜져 있는 러너에서 이 job 뒤의 다른 job 들이 인증에 실패합니다 → 이전 CLI로 생성한 스니펫의 뒤처리가 `~/.netrc` 를 통째로 지웠는지 확인합니다(3번).
 - macOS 러너에서 토큰을 새로 넣었는데도 401 이 납니다 → Keychain 의 예전 항목(1번의 Xcode 안내).
 - fork 에서 온 PR 에는 시크릿이 주어지지 않아 인증이 실패합니다(플랫폼의 정상 동작).
 - CI 캐시의 오래된 `Package.resolved`·SwiftPM 캐시가 새 설정을 가립니다.

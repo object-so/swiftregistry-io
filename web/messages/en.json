@@ -337,7 +337,7 @@
         "lang": "bash"
       }
     ],
-    "note": "These CLI examples were verified with version 0.17.1. These examples require a separately installed swiftregistry CLI that exposes setup and doctor in --help. No public installer is assumed. Without that CLI, use the standard SwiftPM commands in Quickstart."
+    "note": "These CLI examples were verified with version 0.19.4. These examples require a separately installed swiftregistry CLI that exposes setup and doctor in --help. No public installer is assumed. Without that CLI, use the standard SwiftPM commands in Quickstart."
   },
   "api": {
     "title": "Registry HTTP API",

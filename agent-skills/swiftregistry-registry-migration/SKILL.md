@@ -33,7 +33,7 @@ description: Git URL 로 선언된 Swift 의존성을 Swift Registry 로 옮깁�
    swiftregistry analyze --path <프로젝트>
    swiftregistry analyze --path <프로젝트> --json   # 기계 판독용
    ```
-   보고 내용은 두 가지입니다. 같은 패키지가 Git URL 과 레지스트리 식별자 양쪽으로 선언된 **충돌**(오류), 그리고 레지스트리 의존성의 스코프가 `registries.json` 에 **매핑되지 않은 경우**(경고)입니다.
+   보고 내용은 세 가지입니다. 같은 패키지가 Git URL 과 레지스트리 식별자 양쪽으로 선언된 **충돌**(오류), 레지스트리 의존성의 스코프가 `registries.json` 에 **매핑되지 않은 경우**(경고), Git pin 의 스코프가 레지스트리에 매핑되어 있거나 기본 레지스트리가 있어 **레지스트리로도 해석될 수 있는 경우**(경고)입니다.
 2. **방법 A: 미러 매핑.** 매니페스트를 고치지 않습니다. 아래 예처럼 레지스트리 식별자로 돌리는 것은 **버전 요구 조건으로 선언된 의존성에만** 씁니다(`branch:`·`revision:` 의존성은 3번의 (가)를 봅니다). 계획을 먼저 봅니다.
    ```bash
    swiftregistry mirror add --path <프로젝트> --original https://github.com/apple/swift-nio --mirror apple.swift-nio --dry-run
