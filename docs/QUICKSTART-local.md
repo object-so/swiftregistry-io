@@ -252,8 +252,9 @@ curl -s -H "Accept: application/vnd.swift.registry.v1+json" \
 # {"id":"demo-org.demo-package","metadata":{"author":{"name":"Demo Org"},...}}
 ```
 
-**5-4. 검색**(SE-0536 `GET /search`). Swift 6.4.2 정식 릴리스의 SwiftPM에는 아직
-`swift package-registry search`가 없어서 API를 직접 호출합니다. 자유어·`name:`·`description:`은
+**5-4. 검색**(SE-0536 `GET /search`). Swift 6.4.2에 이어 Swift 6.4.4에서도
+`swift package-registry --help`의 하위 명령이 `set`·`unset`·`login`·`logout`·`publish`뿐임을
+재확인했습니다(2026-12-17). `search`가 없어 API를 직접 호출합니다. 자유어·`name:`·`description:`은
 오타를 허용하고, `scope:`·`author:`는 대소문자를 무시한 부분 일치, `pkg:`는 purl로 찾습니다.
 `OR`는 `AND`보다 먼저 묶입니다.
 
