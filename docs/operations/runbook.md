@@ -101,6 +101,11 @@ checkpoint·잠금 상태를 확인하며, 명령 실패만 보고 별도 `up`�
 - 실제 복구·이전 객체 버전 선택·전환 전 대상 검사·복원 토큰 다운로드: [재해 복구 정본](./disaster-recovery.md)
 - 백업 구성·예약·시크릿 보관 요건: [백업 문서](./backup.md)
 
+## 워커의 웹훅과 알림 메일
+
+운영 Compose에서 두 작업을 모두 등록하려면 worker에도 API와 같은 pepper 파일(`TOKEN_HASH_PEPPER_FILE`)과 메일 설정(`MAIL_PROVIDER`, `MAIL_FROM`, `APP_ORIGIN`, SMTP 또는 SES 설정과 읽기 전용 `/run/mail`)을 전달합니다.
+`webhook-delivery`는 pepper가 있으면 등록되고, `notification-email`은 메일 전송기가 구성될 때 등록됩니다(기본값 `disabled`).
+
 ## 실제 전송량 수집 준비
 
 [#585](https://github.com/object-so/swiftregistry-io/issues/585)의 실제 전송량 수집은 기본값으로 꺼져 있습니다. 수집을 켜도 청구 전환 시각이 없으면 기존 산정이 유지됩니다.

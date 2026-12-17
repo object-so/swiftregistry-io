@@ -64,7 +64,7 @@ Secret key 이름은 `secretKeys`로 매핑하며 기본 이름은 다음과 같
 | 소비자 | 필요한 key |
 |---|---|
 | API / migrate | `database_url`, `token_hash_pepper`, `s3_access_key_id`, `s3_secret_access_key`, `redis_url` |
-| Worker | `database_url`, `redis_url`만 참조. MinIO root·pepper를 투영하지 않음 |
+| Worker | `database_url`, `token_hash_pepper`, `redis_url`만 참조. MinIO root를 투영하지 않음 |
 | 내장 PostgreSQL | `postgres_password` |
 | 내장 Redis | `redis_password` |
 | 내장 MinIO | `minio_root_user`, `minio_root_password` |

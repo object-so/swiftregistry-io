@@ -814,18 +814,34 @@ services:
       SUPPLY_CHAIN_OSV_SNAPSHOT_FILE: ${SUPPLY_CHAIN_OSV_SNAPSHOT_FILE:-}
       SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE: ${SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE:-}
       REGISTRY_TRANSFER_CAPTURE: "${REGISTRY_TRANSFER_CAPTURE:-false}"
+      # 웹훅 서명과 알림 메일에 API와 같은 설정을 쓴다. 메일은 기본 비활성이다.
+      TOKEN_HASH_PEPPER_FILE: /run/secrets/token_hash_pepper
+      MAIL_PROVIDER: ${MAIL_PROVIDER:-disabled}
+      MAIL_FROM: ${MAIL_FROM:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_TLS: ${SMTP_TLS:-starttls}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_USERNAME_FILE: ${SMTP_USERNAME_FILE:-}
+      SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+      APP_ORIGIN: https://${APP_HOST:?}
+      SES_REGION: ${SES_REGION:-ap-northeast-2}
+      SES_ACCESS_KEY_ID_FILE: /run/mail/ses_access_key_id
+      SES_SECRET_ACCESS_KEY_FILE: /run/mail/ses_secret_access_key
       DATABASE_URL_FILE: /run/secrets/database_url
       # 🔴 이 서비스가 읽는 시크릿 파일의 **경로**(개정판 지문 포함, 값은 아니다). compose 는 시크릿 파일의 경로가
       # 바뀐 것만으로는 컨테이너를 다시 만들지 않는다(실측) — 설정에 실어야 바뀐 서비스가 다시 만들어진다.
-      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_TOSS_SECRET_KEY:-}:${SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY:-}:${SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY:-}"
+      SECRETS_REV: "${SECRET_FILE_DATABASE_URL:-}:${SECRET_FILE_TOKEN_HASH_PEPPER:-}:${SECRET_FILE_TOSS_SECRET_KEY:-}:${SECRET_FILE_TOSS_WEBHOOK_SECURITY_KEY:-}:${SECRET_FILE_BILLING_KEY_ENCRYPTION_KEY:-}"
       REDIS_URL: redis://redis:6379
     secrets:
       - toss_secret_key
       - toss_webhook_security_key
       - billing_key_encryption_key
       - database_url
+      - token_hash_pepper
     group_add: ["10001"]
     volumes:
+      - "${MAIL_SECRETS_DIR:-./infra/mail/disabled}:/run/mail:ro"
       - transfer_spool:/var/lib/swiftregistry/transfers:ro
       - "${SUPPLY_CHAIN_SNAPSHOT_DIR:-./infra/mail/disabled}:/run/supply-chain:ro"
     depends_on:
