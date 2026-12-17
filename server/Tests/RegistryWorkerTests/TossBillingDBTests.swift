@@ -140,9 +140,12 @@ final class TossBillingDBTests: XCTestCase {
     }
     func testOperatorCancellationReconcilesLostFullAndPartialResponsesWithoutResubmitting() async throws {
         try await withDB { app, org, fake in
-            for amount in [100, 900] {
+            let other = try Organization(name: "Other payment owner", slug: "other-payment-owner")
+            try await other.create(on: app.db)
+            let otherID = try other.requireID()
+            for (amount, requestOrg) in [(100, org), (900, org), (200, otherID)] {
                 let now = Date(), order = "fixture-operator-" + String(amount), operationID = UUID()
-                let frozen = BillingReconciliation.Request(organizationID: org, orderID: order, amount: 900, orderName: "Fixture",
+                let frozen = BillingReconciliation.Request(organizationID: requestOrg, orderID: order, amount: 900, orderName: "Fixture",
                     customerKey: "fixture", encryptedKey: nil, environment: "test", credentialID: fake.credentialID,
                     merchantID: "synthetic-merchant", start: now, end: now.addingTimeInterval(3600), previousStart: now,
                     previousEnd: now, renewal: false, actorID: nil, confirmationID: nil, invoiceID: nil,
@@ -172,6 +175,18 @@ final class TossBillingDBTests: XCTestCase {
                 await fake.setLookupOverride(TossPayment(paymentKey: "synthetic-payment", orderId: order, mId: "synthetic-merchant",
                     currency: "KRW", type: "BILLING", method: "카드", totalAmount: 900, balanceAmount: 900, status: "DONE"))
                 let callsBefore = await fake.operatorCancellationCalls
+                if requestOrg != org {
+                    let result = try await OperatorPaymentCancellationService.resolve(operation.requireID(), database: app.db, client: fake) {
+                        XCTFail("Mismatched organization reached submission authorization")
+                        return false
+                    }
+                    XCTAssertEqual(result, .pending)
+                    let calls = await fake.operatorCancellationCalls
+                    XCTAssertEqual(calls, callsBefore)
+                    let stored = try await OperatorPaymentCancellation.find(operation.requireID(), on: app.db)
+                    XCTAssertNil(try XCTUnwrap(stored).completedAt)
+                    continue
+                }
                 do {
                     let rejectedID = try operation.requireID()
                     let rejected = try await OperatorPaymentCancellationService.resolve(rejectedID, database: app.db, client: fake) { amount == 100 }

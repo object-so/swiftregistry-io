@@ -151,6 +151,15 @@ final class SearchDBTests: XCTestCase {
     func testQuarantinedReleasesDoNotAppearInSearch() async throws {
         try await withDB { app, org, _ in
             let id = try await self.seed(app, org: org, scope: "mona", name: "tool", versions: ["1.0.0", "2.0.0"])
+            let release = try await Release.query(on: app.db).filter(\.$package.$id == id).filter(\.$version == "2.0.0").first()
+            let releaseID = try XCTUnwrap(release).requireID()
+            let manifest = "// swift-tools-version:5.7\n"
+            try await ManifestDocument(releaseID: releaseID, swiftToolsVersion: nil, filename: "Package.swift",
+                                       content: manifest, isDefault: true).create(on: app.db)
+            let checksum = String(repeating: "a", count: 64)
+            let key = "archives/\(releaseID).zip"
+            try await Artifact(releaseID: releaseID, kind: .sourceArchive, checksum: checksum, byteSize: 128,
+                               storageKey: key).create(on: app.db)
             let sql = try XCTUnwrap(app.db as? any SQLDatabase)
             try await sql.raw("""
                 INSERT INTO release_quarantines (release_id, created_at)
@@ -159,6 +168,7 @@ final class SearchDBTests: XCTestCase {
             let query = FluentPackageQuery(database: app.db)
             let listing = try await query.listReleases(scope: "mona", name: "tool", authorization: .anonymous)
             XCTAssertEqual(listing.releases.map { $0.version.precedenceDescription }, ["1.0.0"])
+            XCTAssertEqual(listing.latestVersion?.precedenceDescription, "1.0.0")
             let reads: [() async throws -> Void] = [
                 { _ = try await query.release(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous) },
                 { _ = try await query.manifests(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous) },
@@ -187,6 +197,19 @@ final class SearchDBTests: XCTestCase {
             """).run()
             let restored = try await self.search(app, "pkg:swift/mona/tool")
             XCTAssertEqual(restored.results.first?.latestVersion, "2.0.0")
+            let exact = try await self.search(app, "pkg:swift/mona/tool@2.0.0")
+            XCTAssertEqual(exact.total, 1)
+            let visible = try await query.listReleases(scope: "mona", name: "tool", authorization: .anonymous)
+            XCTAssertEqual(visible.releases.map { $0.version.precedenceDescription }, ["2.0.0"])
+            XCTAssertEqual(visible.latestVersion?.precedenceDescription, "2.0.0")
+            let detail = try await query.release(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous)
+            XCTAssertEqual(detail.version.precedenceDescription, "2.0.0")
+            XCTAssertEqual(detail.resources.first?.checksum, checksum)
+            let documents = try await query.manifests(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous)
+            XCTAssertEqual(documents.defaultManifest.text, manifest)
+            let archive = try await query.sourceArchive(scope: "mona", name: "tool", version: "2.0.0", authorization: .anonymous)
+            XCTAssertEqual(archive.storageKey, key)
+            XCTAssertEqual(archive.checksum, checksum)
         }
     }
 

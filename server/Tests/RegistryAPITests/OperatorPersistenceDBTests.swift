@@ -379,6 +379,25 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 XCTAssertEqual(review.epoch, epoch)
                 XCTAssertEqual(review.policy.repositoryID, policy.repositoryID)
             }
+            let other = try Organization(name: "Other publisher", slug: "other-publisher")
+            try await other.create(on: app.db)
+            let mismatchedID = UUID(), otherID = try other.requireID()
+            let mismatched = try await sql.raw("""
+                INSERT INTO trusted_publisher_registrations (id, organization_id, package_id, policy_json, disabled_at)
+                VALUES (\(bind: mismatchedID), \(bind: otherID), \(bind: packageID), \(bind: policyJSON), now())
+                RETURNING epoch
+                """).first()
+            let mismatchedEpoch = try XCTUnwrap(mismatched).decode(column: "epoch", as: UUID.self)
+            do {
+                try await OperatorAuthController.activateTrustedPublisher(mismatchedID, epoch: mismatchedEpoch, on: sql)
+                XCTFail("Registration activated for a package owned by another organization")
+            } catch let error as Abort {
+                XCTAssertEqual(error.status, .conflict)
+            }
+            let disabled = try await sql.raw("""
+                SELECT id FROM trusted_publisher_registrations WHERE id = \(bind: mismatchedID) AND disabled_at IS NOT NULL
+                """).first()
+            XCTAssertNotNil(disabled)
             let (approvalChallenge, approvalBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
                 session: current, actorID: options.accountID, action: approval)
             let approvalAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
@@ -400,8 +419,18 @@ final class OperatorPersistenceDBTests: XCTestCase {
             }
             try await self.runSupplyChainExceptionFixture(app, package: packageID, tokens: tokens, origin: origin,
                 actor: options.accountID, session: current, key: key, credentialID: id)
+            let (pendingChallenge, pendingBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
+                session: current, actorID: options.accountID, action: export)
+            let pendingAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
+                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 13)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
+            try await app.test(.POST, "api/operator/auth/action",
+                headers: self.operatorHeaders(tokens, origin: origin, binding: pendingBinding, session: current, actorID: options.accountID),
+                beforeRequest: { try $0.content.encode(ActionBody(action: export, locale: "ko", credential: pendingAssertion.credential)) },
+                afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+            let afterLogout = try await OperatorAuditEvent.query(on: app.db).filter(\.$action == "operator.audit.export").count()
+            XCTAssertEqual(afterLogout, exports)
             try await app.test(.GET, "api/operator/auth/me", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
             for scenario in ["origin", "uv", "counter"] {
@@ -712,6 +741,44 @@ final class OperatorPersistenceDBTests: XCTestCase {
         }
     }
 
+    func testSensitiveActionsRejectMissingBindingAndInvalidRequestBoundaries() async throws {
+        try await withDB { app in
+            let tokens = try TokenHasher(pepper: "operator-boundary-fixture")
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens
+            RegistryRouting.installProblemRenderer(app)
+            configureTrustedPublishing(app, enabled: true, noOutbound: false)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            let (account, session, _, _) = try await self.seedSession(app, now: Date(), role: .superadmin)
+            let token = tokens.generate()
+            session.tokenHash = token.hash
+            try await session.update(on: app.db)
+            let headers = self.operatorHeaders(tokens, origin: origin, session: token.plaintext, actorID: account.id)
+            var noCSRF = headers, wrongHost = headers, wrongOrigin = headers
+            noCSRF.remove(name: "X-CSRF-Token")
+            wrongHost.replaceOrAdd(name: "Host", value: "app.example.com")
+            wrongOrigin.replaceOrAdd(name: "Origin", value: "https://app.example.com")
+            let assertion = try PasskeyRealmFixture.assertion(key: P256.Signing.PrivateKey(), credentialID: Data("boundary".utf8),
+                challenge: PasskeyController.base64(Data(repeating: 1, count: 32)), origin: XCTUnwrap(URL(string: origin.origin)), counter: 1)
+            for action in OperatorActionContextTests.actions {
+                let body = ActionBody(action: action, locale: "ko", credential: assertion.credential)
+                for invalid in [noCSRF, wrongHost, wrongOrigin] {
+                    try await app.test(.POST, "api/operator/auth/action/options", headers: invalid,
+                        beforeRequest: { try $0.content.encode(action, as: .json) },
+                        afterResponse: { response async in XCTAssertEqual(response.status, .forbidden, action.key.rawValue) })
+                    try await app.test(.POST, "api/operator/auth/action", headers: invalid,
+                        beforeRequest: { try $0.content.encode(body) },
+                        afterResponse: { response async in XCTAssertEqual(response.status, .forbidden, action.key.rawValue) })
+                }
+                try await app.test(.POST, "api/operator/auth/action", headers: headers,
+                    beforeRequest: { try $0.content.encode(body) },
+                    afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized, action.key.rawValue) })
+            }
+            let issued = try await OperatorChallenge.query(on: app.db).count()
+            XCTAssertEqual(issued, 0)
+        }
+    }
+
     func testSensitiveActionOptionsRequireAnAllowedActiveOperatorRole() async throws {
         try await withDB { app in
             let tokens = try TokenHasher(pepper: "operator-role-matrix-fixture")
@@ -720,20 +787,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
             configureTrustedPublishing(app, enabled: true, noOutbound: false)
             try app.register(collection: OperatorAuthController(origin: origin))
 
-            let actions: [OperatorSensitiveAction] = [
-                .invite(email: "target@external.example", role: .support),
-                .cancelInvitation(UUID()),
-                .changeRole(operatorID: UUID(), role: .support, grant: true, reason: "Fixture"),
-                .changeRole(operatorID: UUID(), role: .support, grant: false, reason: "Fixture"),
-                .exportAudit(reason: "Fixture"),
-                .releaseQuarantine(releaseID: UUID(), quarantined: true, reason: "Fixture"),
-                .releaseQuarantine(releaseID: UUID(), quarantined: false, reason: "Fixture"),
-                .cancelPayment(attemptID: UUID(), amount: 100, expectedBalance: 900, reason: "Fixture"),
-                .activateTrustedPublisher(registrationID: UUID(), epoch: UUID(), reason: "Fixture"),
-                .approveSupplyChainException(.init(candidateID: UUID(), reportRevision: UUID(), source: .osv,
-                    identifier: "OSV-1", expiresAtEpochSeconds: Int(Date().addingTimeInterval(900).timeIntervalSince1970)), reason: "Fixture"),
-                .revokeSupplyChainException(exceptionID: UUID(), reason: "Fixture"),
-            ]
+            let actions = OperatorActionContextTests.actions
             XCTAssertEqual(Set(actions.map(\.key)), Set(OperatorActionKey.allCases))
             let releaseActions: Set<OperatorActionKey> = [.quarantineRelease, .restoreRelease]
             let scenarios: [(roles: [OperatorRole], allowed: Set<OperatorActionKey>)] = [
@@ -836,6 +890,47 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 XCTAssertEqual(response.status, .internalServerError)
                 XCTAssertFalse(response.body.string.contains("operator.fixture.audit"))
             })
+        }
+    }
+
+    func testInvitationCompletionRechecksIssuerAndEnrollmentDeadline() async throws {
+        try await withDB { app in
+            let start = Date().addingTimeInterval(-360)
+            let tokens = try TokenHasher(pepper: "operator-acceptance-fixture")
+            let origin = try OperatorOrigin("https://admin.example.com", production: false)
+            app.tokenHasher = tokens
+            RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            let (issuer, _, grant, _) = try await self.seedSession(app, now: start, role: .superadmin)
+            let store = OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
+            for revoked in [false, true] {
+                let email = revoked ? "revoked@external.example" : "expired@external.example"
+                let (invite, token) = try await self.invitation(app, tokens: tokens, email: email, now: start)
+                invite.$issuer.id = try issuer.requireID()
+                invite.deliveryConfirmedAt = start
+                try await invite.update(on: app.db)
+                let browser = tokens.generate().plaintext
+                let options = try await store.beginEnrollment(token: token,
+                    bindingHash: OperatorAuthController.bindingHash(browser, tokens: tokens), now: revoked ? Date() : start)
+                let registration = try PasskeyRealmFixture.registration(key: P256.Signing.PrivateKey(), credentialID: Data(UUID().uuidString.utf8),
+                    challenge: options.challenge, origin: XCTUnwrap(URL(string: origin.origin)))
+                XCTAssertGreaterThan(invite.expiresAt, Date())
+                XCTAssertEqual(options.expiresAt > Date(), revoked)
+                if revoked {
+                    grant.revokedAt = Date()
+                    try await grant.update(on: app.db)
+                }
+                try await app.test(.POST, "api/operator/auth/invitation/complete",
+                    headers: self.operatorHeaders(tokens, origin: origin, binding: browser),
+                    beforeRequest: { try $0.content.encode(EnrollmentBody(accountID: options.accountID, name: "Target", credential: registration.credential)) },
+                    afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
+                let stored = try await OperatorInvitation.find(invite.requireID(), on: app.db)
+                XCTAssertNil(try XCTUnwrap(stored).acceptedAt)
+                let keys = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).count()
+                let grants = try await OperatorGrant.query(on: app.db).filter(\.$account.$id == options.accountID).count()
+                XCTAssertEqual(keys, 0)
+                XCTAssertEqual(grants, 0)
+            }
         }
     }
 
