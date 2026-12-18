@@ -1,6 +1,6 @@
 # MinIO 이미지 게시
 
-`minio-artifact.yml`은 고정 producer·consumer의 TLS 테스트 1건과 실제 이미지 OS25/Go252의
+`minio-artifact.yml`은 고정 producer·consumer의 TLS 테스트 1건과 실제 이미지 OS25/Go253의
 HIGH/CRITICAL 0건을 확인합니다. 일반 PR·main push 검증에는 패키지 쓰기 권한이 없습니다.
 
 게시 기능이 main에 통합되고 그 SHA의 main push `ci-success`가 성공한 뒤에만 수동 실행합니다.
