@@ -7,6 +7,29 @@
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-12-18
+
+### Security
+
+- MinIO 이미지를 Go 1.27.5와 golang.org/x/net 0.64.0, klauspost/compress 1.20.2, go-openapi/swag 0.27.1로 빌드해 새로 공개된 HIGH 취약점 10건(Go 표준 라이브러리 CVE-2026-97044 등, CVE-2026-116591, CVE-2026-85280)을 없앴습니다(#602).
+
+### Fixed
+
+- MinIO 이미지가 Alpine 보안 수정판을 정확한 리비전 대신 최소 버전으로 요구합니다. Alpine 저장소가 최신 리비전만 남겨 고정한 리비전이 사라지면 빌드가 실패하던 문제입니다. MinIO 검증의 고정 producer도 새 이미지 정의를 가리킵니다(#602).
+- `swiftregistry jfrog test-auth` 도움말에서 토큰을 넘긴 점검이 도달할 수 없는 종료 코드 0 설명을 지웠습니다(#605).
+
+### Dependencies
+
+- 웹의 @playwright/test 1.66.0, @vitejs/plugin-react 6.3.1로 갱신했습니다.
+
+### Documentation
+
+- 에이전트 스킬 6종, MCP README, CI 연동 문서를 v0.19.4 동작과 맞췄습니다. CI 스니펫의 자격 증명은 작업 전용 임시 디렉터리에 둡니다(#605).
+
+### Tests
+
+- 운영자 민감 작업 11종의 거부 시험(기한·형식·챌린지 결합·CSRF·Host·Origin)과 초대 완료 시점의 재인가, 격리·해제 효과 시험을 추가했습니다(#595).
+
 ## [0.19.4] - 2026-12-17
 
 ### Security
