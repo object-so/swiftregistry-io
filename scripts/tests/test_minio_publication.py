@@ -124,7 +124,7 @@ assert.equal(Boolean(error),kind!=='valid');if(kind==='wrong-ref')assert.deepEqu
                       if step.get('name') == 'Build, TLS protocol regression and vulnerability inventory')
         call = "LD_LIBRARY_PATH='' \"$MINIO_PYTHON\" -I \"$PRODUCER_SOURCE/publish-minio-image.py\" \"$prefix:candidate\""
         self.assertIn(call, script)
-        self.assertLess(script.index('MinIO artifact: OS25/Go252 HIGH+CRITICAL0'), script.index(call))
+        self.assertLess(script.index('MinIO artifact: OS25/Go253 HIGH+CRITICAL0'), script.index(call))
 
     def test_publication_has_pinned_python_before_host_helper(self):
         steps = self.workflow()['jobs']['minio-publish']['steps']
