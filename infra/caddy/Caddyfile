@@ -211,13 +211,8 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 	# 그대로 프록시하면 `POST https://registry.../api/auth/login` 같은 요청이 통한다.
 	# 세션 쿠키·CSRF·CORS 정책이 app 호스트를 전제로 설계돼 있으므로 호스트 분리가 곧 방어선이다.
 	#
-	# 매처는 **관리 라우트 접두사 5개(공개 장애 읽기 포함)**로 한정한다. 앱의 등록 위치와 1:1 대응한다:
-	#   AuthController    grouped("api","auth")         → /api/auth/*
-	#   TokenController   grouped("api","tokens")       → /api/tokens, /api/tokens/*
-	#   OrgController     grouped("api","orgs")         → /api/orgs, /api/orgs/*
-	#   MirrorController·JFrogController·SigningController  → /api/orgs/* 에 포함
-	#   SnippetController on("api","integrations",…)    → /api/integrations, /api/integrations/*
-	#   PublicIncidentController                        → /api/status/incidents, /api/status/incidents/*
+	# 관리 API 접두사 11개(공개 장애 이력과 서명 폐기 목록 포함)의 루트와 하위 경로를 차단한다.
+	# /api/publish/trusted/.../exchange는 registryBaseURL로 발급하는 신뢰된 발행 경로라 통과시킨다.
 	#
 	# 🔴 **스코프 `api` 는 이 차단과 무관하게 앱에서 이미 통째로 쓸 수 없다**(실측 확인).
 	# Vapor 의 라우터는 **백트래킹하지 않는다** — 루트에서 정적 `api` 노드가 파라미터 `:scope` 를
@@ -234,7 +229,7 @@ import hosts/{$HOST_MIGRATION_PROFILE:disabled}.caddy
 	#
 	# 404 로 응답해 다른 호스트에 라우트가 존재한다는 사실도 노출하지 않는다.
 	# 관리 라우트를 추가할 때 이 목록을 함께 갱신하지 않으면 그 라우트가 레지스트리 호스트에 열린다.
-	@management path /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/* /api/status/incidents /api/status/incidents/*
+	@management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/* /api/status/incidents /api/status/incidents/* /api/account /api/account/* /api/sso /api/sso/* /api/invitations /api/invitations/* /api/billing /api/billing/* /api/operator /api/operator/* /api/signing /api/signing/*
 	respond @management 404
 
 	# publish(SE-0391 PUT)는 소스 아카이브를 통째로 올린다. 이 값이 앱의
