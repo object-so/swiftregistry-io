@@ -1,6 +1,6 @@
 # 공개·사용자·운영자 호스트와 경로 계약
 
-기준 코드: `fe84e3baeda6640ab5ba6e1e67afd7f254985021`. 담당은 [P2-A #581](https://github.com/object-so/swiftregistry-io/issues/581), 선행 결정은 [ADR-0001](../adr/0001-console-host-and-passkey-boundaries.md)이다. 이 문서는 목표 계약이다. 현재 운영 조회·현재 코드·후속 실행의 기대값을 구분한다.
+기준 코드: `fe84e3baeda6640ab5ba6e1e67afd7f254985021`. 담당은 [P2-A #581](https://github.com/object-so/swiftregistry-io/issues/581), 선행 결정은 [ADR-0001](../adr/0001-console-host-and-passkey-boundaries.md)이다. 이 문서는 목표 계약이다. 현재 운영 조회·현재 코드·후속 실행의 기대값을 구분한다. 호스트·인증 수단·조직·역할의 조합별 판정과 강제 코드 위치, 테스트는 [조합표](host-auth-org-role-matrix.md)에 있다.
 
 ## 현재 상태와 결정
 
