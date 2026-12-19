@@ -200,6 +200,13 @@ def main():
                               400, no_upstream=True, plain=plain)
                     check('registry', HOSTS['REGISTRY_HOST'], '/acme/network/1.0.0?swift-version=6.1', 200, backend='api')
                     check('registry-management', HOSTS['REGISTRY_HOST'], '/api/auth/me', 404, no_upstream=True)
+                    for prefix in ('auth', 'tokens', 'orgs', 'integrations', 'status/incidents', 'account',
+                                   'sso', 'invitations', 'billing', 'operator', 'signing'):
+                        for suffix in ('', '/fixture'):
+                            path = '/api/' + prefix + suffix
+                            check('registry-management' + path, HOSTS['REGISTRY_HOST'], path, 404, no_upstream=True)
+                    check('registry-trusted-exchange', HOSTS['REGISTRY_HOST'], '/api/publish/trusted/fixture/exchange',
+                          200, method='POST', backend='api')
                     check('registry-api-scope-edge-only', HOSTS['REGISTRY_HOST'], '/api/client/1.0.0', 200, backend='api')
                     artifact = '/fixture-artifacts/hash.zip?X-Amz-Signature=fixture-query-secret&X-Amz-Expires=60'
                     _, event = check('artifact', HOSTS['ARTIFACT_HOST'], artifact, 200, backend='minio',

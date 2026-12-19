@@ -46,7 +46,7 @@ GET과 HEAD는 안전한 탐색이다. POST·PUT·PATCH·DELETE는 상태 변경
 | admin의 운영자 표면 | P3의 별도 인증·인가 계약, 구현 전 404 | P3의 별도 인증·인가·감사 계약, 구현 전 404 | 운영자 전용 allowlist, 구현 전 거부 |
 | admin의 사용자 인증·조직 API | 404 | 404 | 404 |
 | registry의 프로토콜 경로 | 기존 계약으로 pass | 기존 publish/login 등 정확한 계약으로 pass | 기존 계약 유지 |
-| registry의 관리 UI/API | 404 | 404 | 404 |
+| registry의 관리 UI/API (차단 접두사는 `infra/caddy/Caddyfile`의 `@management` 참조) | 404 | 404 | 404 |
 | artifact의 허용된 서명 다운로드 | 기존 검증·Range 계약으로 pass | 404/405, 업로드 표면을 열지 않음 | 기존 계약 유지 |
 | 각 서비스의 미지원 경로 | 404 | 404/405 | 거부 |
 

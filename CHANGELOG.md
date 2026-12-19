@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- 레지스트리 호스트에서 계정·SSO·초대·결제·운영자·서명 API와 `/api/auth` 요청에 Caddy가 직접 404를 반환하도록 했습니다. Helm 차트의 Caddyfile에도 같은 목록을 적용했습니다(#587).
+
 ## [0.19.5] - 2026-12-18
 
 ### Security

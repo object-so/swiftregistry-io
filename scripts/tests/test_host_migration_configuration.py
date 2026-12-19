@@ -1,6 +1,7 @@
 """Keep the optional legacy recovery window aligned across API and web builds."""
 from pathlib import Path
 import json
+import re
 import unittest
 
 import yaml
@@ -10,6 +11,28 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class HostMigrationConfigurationTests(unittest.TestCase):
+    def test_registry_management_matches_server_routes(self):
+        # Direct registrations and InvitationController's routes.grouped("api").
+        prefixes = set()
+        for source in (ROOT / 'server/Sources/RegistryAPI').rglob('*.swift'):
+            swift = source.read_text()
+            paths = re.findall(r'\.(?:grouped|get|post|put|patch|delete|on)\(\s*(?:\.\w+,\s*)?"api",\s*"([^"]+)"(?:,\s*"([^"]+)")?', swift)
+            for root, child in paths:
+                if (root, child) == ('publish', 'trusted'):
+                    continue  # Exchange audience uses registryBaseURL().
+                prefixes.add(root + '/' + child if root == 'status' else root)
+            prefixes.update(re.findall(r'\bapi\.(?:get|post|put|patch|delete)\("([^"]+)"', swift))
+
+        registry = (ROOT / 'infra/caddy/Caddyfile').read_text().split('{$REGISTRY_HOST} {', 1)[1].split('\n}', 1)[0]
+        matcher = re.search(r'(?m)^\s*@management path (.+)$', registry)
+        self.assertIsNotNone(matcher)
+        self.assertCountEqual(matcher.group(1).split(),
+                              ['/api/' + prefix + suffix for prefix in prefixes for suffix in ('', '/*')])
+        self.assertIn('respond @management 404', registry)
+        # The Helm chart ships its own copy of the registry block.
+        helm = (ROOT / 'infra/helm/swift-registry/files/Caddyfile').read_text()
+        self.assertEqual(re.search(r'(?m)^\s*@management path (.+)$', helm).group(1), matcher.group(1))
+
     def test_operator_origin_is_explicit_and_shared_without_enabling_host_transition(self):
         services = yaml.safe_load((ROOT / 'docker-compose.prod.yml').read_text())['services']
         for service in ['caddy', 'api', 'web']:

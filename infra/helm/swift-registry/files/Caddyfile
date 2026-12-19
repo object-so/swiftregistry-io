@@ -114,7 +114,7 @@
       expression {$REGISTRY_TRANSFER_CAPTURE:false}
     }
     log_name @spooled_archive_transfer gateway_access transfer_spool
-    @management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/*
+    @management path /api/auth /api/auth/* /api/tokens /api/tokens/* /api/orgs /api/orgs/* /api/integrations /api/integrations/* /api/status/incidents /api/status/incidents/* /api/account /api/account/* /api/sso /api/sso/* /api/invitations /api/invitations/* /api/billing /api/billing/* /api/operator /api/operator/* /api/signing /api/signing/*
     respond @management 404
     @not_tls not header X-Forwarded-Proto https
     respond @not_tls 400
