@@ -5,7 +5,8 @@ import type { components } from "@/lib/api/management";
 import { ApiError } from "@/lib/api/client";
 import { operatorRequest, type OperatorAuditSearch } from "@/lib/api/operator";
 import { requestPasskeyAssertion } from "@/lib/auth/passkeys";
-import type { Dictionary } from "@/lib/i18n";
+import { getDictionary, type Dictionary } from "@/lib/i18n";
+import { validOperatorReason } from "./operatorReason";
 import { Button } from "./Button";
 
 type AuditItem = components["schemas"]["OperatorAuditItem"];
@@ -16,7 +17,8 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
   const [error, setError] = useState<"denied" | "failed" | null>(null);
   const [search, setSearch] = useState<OperatorAuditSearch | undefined>();
   const [revision, setRevision] = useState(0);
-  const [reason, setReason] = useState("");
+  const [reasonInput, setReason] = useState<string>();
+  const reason = reasonInput ?? "";
   const [exportStatus, setExportStatus] = useState<"notFound" | "conflict" | "pending" | "failed" | "unconfirmed" | null>(null);
   const exportRequest = useRef<AbortController | null>(null);
 
@@ -29,7 +31,7 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
 
   async function downloadAudit() {
     const normalized = reason.trim();
-    if (!canExport || exportLocked || exportRequest.current || !normalized || new TextEncoder().encode(normalized).length > 500) return;
+    if (!canExport || exportLocked || exportRequest.current || !validOperatorReason(reason)) return;
     const controller = new AbortController();
     exportRequest.current = controller;
     const context = { signal: controller.signal, expectedOperatorID: operatorID };
@@ -54,7 +56,7 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
         link.download = `operator-audit-${result.operationID}.json`;
         link.click();
       } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
-      setReason("");
+      setReason(undefined);
       setExportStatus(null);
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -113,8 +115,9 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
         <input className="rounded-lg border border-line bg-surface px-3 py-2" value={reason} maxLength={500}
           onChange={event => setReason(event.target.value)} disabled={exportLocked} required />
       </label>
+      {reasonInput !== undefined && !validOperatorReason(reason) && <p role="alert">{getDictionary(locale).operatorAuth.reasonInvalid}</p>}
       <Button type="submit" variant="secondary" className="self-start"
-        disabled={!reason.trim() || new TextEncoder().encode(reason.trim()).length > 500 || exportLocked}>{labels.download}</Button>
+        disabled={!validOperatorReason(reason) || exportLocked}>{labels.download}</Button>
       {exportStatus && <p role={exportStatus === "pending" ? "status" : "alert"}>{labels.exportStatus[exportStatus]}</p>}
     </form>}
     {error ? <div role="alert">

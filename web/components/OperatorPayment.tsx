@@ -5,12 +5,13 @@ import type { components, operations } from "@/lib/api/management";
 import { ApiError } from "@/lib/api/client";
 import { operatorRequest, type OperatorAction } from "@/lib/api/operator";
 import { requestPasskeyAssertion } from "@/lib/auth/passkeys";
-import type { Dictionary } from "@/lib/i18n";
+import { getDictionary, type Dictionary } from "@/lib/i18n";
+import { validOperatorReason } from "./operatorReason";
 import { Button } from "./Button";
 
 type Payment = operations["lookupOperatorPayment"]["responses"][200]["content"]["application/json"];
 type Receipt = components["schemas"]["OperatorPaymentCancellationReceipt"];
-type Notice = "notFound" | "conflict" | "failed" | "unknown";
+type Notice = "reasonInvalid" | "notFound" | "conflict" | "failed" | "unknown";
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const operationIDPattern = new RegExp("^" + uuidPattern + "$");
 
@@ -129,19 +130,21 @@ export function OperatorPayment({ locale, operatorID, copy, canClose, disabled, 
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       const amount = Number(fields.get("amount"));
-      const reason = String(fields.get("reason")).trim();
+      const reason = String(fields.get("reason"));
       const balance = payment.balanceWon;
-      if (!Number.isSafeInteger(amount) || amount < 1 || balance === undefined || amount > balance ||
-          !reason || new TextEncoder().encode(reason).length > 500 || /\p{Cc}/u.test(reason)) return;
+      if (!Number.isSafeInteger(amount) || amount < 1 || balance === undefined || amount > balance) return;
+      if (!validOperatorReason(reason)) return setNotice("reasonInvalid");
       const action: OperatorAction = { kind: "cancelPayment", attemptID: payment.attemptID,
-        amount: String(amount), expectedBalance: String(balance), reason };
+        amount: String(amount), expectedBalance: String(balance), reason: reason.trim() };
       submit(action);
     }}>
       <label className="grid gap-1 text-sm">{copy.amount}
         <input name="amount" className={input} type="number" min={1} max={payment.balanceWon} step={1} required disabled={lock} />
       </label>
       <label className="grid gap-1 text-sm">{copy.reason}
-        <input name="reason" className={input} required maxLength={500} disabled={lock} />
+        <input name="reason" className={input} required maxLength={500} disabled={lock}
+          onInvalid={() => setNotice("reasonInvalid")}
+          onChange={event => { if (notice === "reasonInvalid" && validOperatorReason(event.target.value)) setNotice(null); }} />
       </label>
       <Button type="submit" className="justify-self-start" disabled={lock}>{copy.cancel}</Button>
     </form>}
@@ -162,17 +165,19 @@ export function OperatorPayment({ locale, operatorID, copy, canClose, disabled, 
     }}>{copy.reconcile}</Button>}
     {canClose && pendingID && <form className="grid gap-3" key={pendingID} onSubmit={event => {
       event.preventDefault();
-      const reason = String(new FormData(event.currentTarget).get("reason")).trim();
-      if (!reason || new TextEncoder().encode(reason).length > 500 || /\p{Cc}/u.test(reason)) return;
-      submit({ kind: "closePaymentCancellation", operationID: pendingID, reason });
+      const reason = String(new FormData(event.currentTarget).get("reason"));
+      if (!validOperatorReason(reason)) return setNotice("reasonInvalid");
+      submit({ kind: "closePaymentCancellation", operationID: pendingID, reason: reason.trim() });
     }}>
       <p className="text-sm">{copy.closeHelp}</p>
       <label className="grid gap-1 text-sm">{copy.closeReason}
-        <input name="reason" className={input} required maxLength={500} disabled={lock} />
+        <input name="reason" className={input} required maxLength={500} disabled={lock}
+          onInvalid={() => setNotice("reasonInvalid")}
+          onChange={event => { if (notice === "reasonInvalid" && validOperatorReason(event.target.value)) setNotice(null); }} />
       </label>
       <Button type="submit" className="justify-self-start" disabled={lock}>{copy.close}</Button>
     </form>}
     {busy && <p role="status">{copy.working}</p>}
-    {notice && <p role="alert">{copy[notice]}</p>}
+    {notice && <p role="alert">{notice === "reasonInvalid" ? getDictionary(locale).operatorAuth.reasonInvalid : copy[notice]}</p>}
   </section>;
 }

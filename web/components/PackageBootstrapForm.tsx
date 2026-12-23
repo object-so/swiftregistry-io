@@ -24,7 +24,7 @@ export function PackageBootstrapForm({ locale, orgId, initialScope, owner, onCre
   const [lost, setLost] = useState(false), [error, setError] = useState("");
   const alive = useRef(true), busy = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useOrganizationDraft(pending || uncertain || (!created && (scope !== initialScope || Boolean(name))));
+  useOrganizationDraft(pending || uncertain || (!created && (scope !== initialScope || Boolean(name) || visibility !== "private")));
   const params = { path: { id: orgId } };
   function accept(pkg: Package) {
     if (!alive.current) return;

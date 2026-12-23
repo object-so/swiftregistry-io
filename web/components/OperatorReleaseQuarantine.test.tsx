@@ -12,6 +12,23 @@ const operatorID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const releaseID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const target = { scope: "demo", name: "example", version: "1.0.0", releaseID, quarantined: false };
 
+it("explains invalid quarantine reasons", async () => {
+  vi.mocked(operatorRequest).mockReset().mockResolvedValueOnce(target);
+  const copy = en.operatorAuth.releaseQuarantine;
+  render(<OperatorReleaseQuarantine locale="en" operatorID={operatorID} disabled={false}
+    onBusyChange={() => {}} copy={copy} />);
+  for (const field of ["scope", "name", "version"] as const) {
+    fireEvent.change(screen.getByLabelText(copy[field]), { target: { value: target[field] } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Find release" }));
+  fireEvent.change(await screen.findByLabelText(copy.reason), { target: { value: "가".repeat(167) } });
+  expect(screen.getByRole("alert")).toHaveTextContent("500");
+  expect(screen.getByRole("button", { name: "Quarantine with passkey" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(copy.reason), { target: { value: "" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("500");
+  expect(screen.getByRole("button", { name: "Quarantine with passkey" })).toBeDisabled();
+});
+
 it.each([false, true])("confirms the exact release and reloads after an uncertain result (%s)", async unknown => {
   const request = vi.mocked(operatorRequest);
   request.mockReset();

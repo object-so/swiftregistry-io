@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +27,32 @@ async function invite() {
 describe("operator invitation actions", () => {
   beforeEach(() => { vi.resetAllMocks(); mocks.assertion.mockResolvedValue(credential); });
   afterEach(() => cleanup());
+
+  it("hides only the invitation rejected at cancellation completion", async () => {
+    mocks.request.mockResolvedValueOnce(options).mockResolvedValueOnce({ invitationID })
+      .mockResolvedValueOnce(options).mockResolvedValueOnce({ invitationID: operatorID })
+      .mockResolvedValueOnce(options).mockRejectedValueOnce(new ApiError(409, undefined));
+    view();
+    await invite();
+    await invite();
+    await userEvent.click(screen.getAllByRole("button", { name: copy.revoke })[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent(copy.conflict);
+    expect(screen.getByText(invitationID).closest("li")!.querySelector("button")).toBeNull();
+    expect(screen.getByText(operatorID).closest("li")!.querySelector("button")).toBeEnabled();
+    expect(mocks.invalid).not.toHaveBeenCalled();
+  });
+
+  it("explains invalid role reasons", async () => {
+    const role = labels.roleManagement;
+    view(["grantRole"]);
+    await userEvent.type(screen.getByLabelText(role.operatorID), invitationID);
+    fireEvent.change(screen.getByLabelText(role.reason), { target: { value: "a\tb" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("500");
+    expect(screen.getByRole("button", { name: role.grant })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(role.reason), { target: { value: "" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("500");
+    expect(screen.getByRole("button", { name: role.grant })).toBeDisabled();
+  });
 
   it("submits the same role change for verification and completion", async () => {
     const role = labels.roleManagement;

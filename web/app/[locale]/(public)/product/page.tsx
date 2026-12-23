@@ -64,7 +64,7 @@ export default async function ProductPage({
 }) {
   const { locale } = await params;
   const p = getDictionary(locale).product;
-  // learn-more는 실제 문서 라우트로 — /docs 는 quickstart로 리다이렉트하는 실존 경로다(죽은 href 없음).
+  // learn-more는 검색할 수 있는 문서 색인(/docs)으로 연결한다.
   const docsHref = `/${locale}/docs`;
 
   return (

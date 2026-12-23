@@ -51,3 +51,11 @@ it("allows an already-enforced configuration repair to save without inventing a 
   expect(await screen.findByRole("status")).toHaveTextContent(t.saved);
   expect(request).toHaveBeenCalledExactlyOnceWith("en","/api/orgs/org-a/sso","PUT",expect.objectContaining({enforced:true,client_id:"repaired"}));
 });
+
+it("limits only the client ID to 256", () => {
+  const t = getDictionary("en").sso;
+  const view = render(<SSOSettings locale="en" orgID="org-a" initial={initial} labels={t} />);
+  fireEvent.click(screen.getByRole("button", { name: t.configure }));
+  expect(view.container.querySelector('[name="client_id"]')).toHaveAttribute("maxlength", "256");
+  expect(view.container.querySelector('[name="issuer"]')).toHaveAttribute("maxlength", "4096");
+});

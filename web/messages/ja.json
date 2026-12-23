@@ -1,5 +1,6 @@
 {
   "operatorAuth": {
+    "reasonInvalid": "理由をUTF-8で500バイト以内で入力してください。空白だけの入力や制御文字は使用できません。",
     "payment": {
       "closeReason": "終了理由",
       "close": "パスキーで確認して未適用の取消を終了",

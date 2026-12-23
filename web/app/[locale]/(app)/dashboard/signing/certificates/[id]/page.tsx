@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getDictionary } from "@/lib/i18n";
 import { getSessionUser } from "@/lib/auth/session";
@@ -11,8 +12,8 @@ export default async function Page({ params, searchParams }: {
   const { locale, id } = await params;
   const { org } = await searchParams;
   if (!(await getSessionUser())) redirect(`/${locale}/login`);
-  const t = getDictionary(locale).signingUI;
+  const t = getDictionary(locale);
   const selected = organizationForPage(await getMyOrgs(locale), org, locale, `dashboard/signing/certificates/${encodeURIComponent(id)}`);
-  const orgs = selected ? [selected] : [];
-  return <CertificateDetail locale={locale} t={t} orgs={orgs} id={id} orgID={selected?.id} key={`${selected?.id ?? "no-org"}/${id}`} />;
+  if (!selected) return <Link href={`/${locale}/dashboard/new`}>{t.dash.create.newTitle} →</Link>;
+  return <CertificateDetail locale={locale} t={t.signingUI} orgs={[selected]} id={id} orgID={selected.id} key={`${selected.id}/${id}`} />;
 }

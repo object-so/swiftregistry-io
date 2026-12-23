@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getDictionary } from "@/lib/i18n";
 import { ObservationDashboard } from "./ObservationDashboard";
@@ -37,4 +37,54 @@ describe("observation settings", () => {
     expect(screen.getByText(t.ownerOnly)).toBeVisible();
     expect(observationRequest).not.toHaveBeenCalled();
   });
+});
+
+const hooks = ["a", "b"].map(id => ({
+  id, url: "https://example.test/" + id.repeat(100), events: [], enabled: true, failureCount: 0,
+}));
+const row = { id: "delivery", event: "first-event", status: "failed", attempts: 1 };
+
+async function deliveryButtons() {
+  vi.mocked(observationRequest).mockResolvedValueOnce(hooks);
+  render(<ObservationDashboard screen="webhooks" locale="ko" orgs={orgs} t={t} />);
+  return screen.findAllByRole("button", { name: t.deliveries });
+}
+
+it("clears history only when its webhook is deleted", async () => {
+  const [first] = await deliveryButtons();
+  vi.mocked(observationRequest).mockResolvedValueOnce([row]);
+  fireEvent.click(first);
+  await screen.findByText(/first-event/);
+  fireEvent.click(screen.getAllByRole("button", { name: t.remove })[1]);
+  await waitFor(() => expect(screen.queryByText(hooks[1].url)).toBeNull());
+  expect(screen.getByText(/first-event/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: t.remove }));
+  await waitFor(() => expect(screen.queryByText(hooks[0].url)).toBeNull());
+  expect(screen.queryByText(/first-event/)).toBeNull();
+});
+
+it("clears previous deliveries before a failed lookup", async () => {
+  const [first, second] = await deliveryButtons();
+  vi.mocked(observationRequest).mockResolvedValueOnce([row]).mockRejectedValueOnce(new Error());
+  fireEvent.click(first);
+  await screen.findByText(/first-event/);
+  fireEvent.click(second);
+  expect(screen.queryByText(/first-event/)).toBeNull();
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/first-event/)).toBeNull();
+});
+
+it("keeps the latest delivery URL and rows after a late response", async () => {
+  const [first, second] = await deliveryButtons();
+  let finish!: (rows: typeof row[]) => void;
+  vi.mocked(observationRequest).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce([{ ...row, event: "second-event" }]);
+  fireEvent.click(first);
+  expect(second).toBeEnabled();
+  fireEvent.click(second);
+  await screen.findByText(/second-event/);
+  await act(async () => finish([row]));
+  expect(screen.getByRole("heading", { name: /bbbb/ })).toHaveTextContent(hooks[1].url);
+  expect(screen.getByText(/second-event/)).toBeVisible();
+  expect(screen.queryByText(/first-event/)).toBeNull();
 });

@@ -1,5 +1,6 @@
 {
   "operatorAuth": {
+    "reasonInvalid": "Enter a reason of up to 500 UTF-8 bytes. Do not use only spaces or include control characters.",
     "payment": {
       "closeReason": "Reason for closure",
       "close": "Verify with passkey and close unapplied cancellation",

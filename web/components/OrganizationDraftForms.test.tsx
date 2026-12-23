@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+import { PackageBootstrapForm } from "./PackageBootstrapForm";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -96,4 +98,14 @@ it("P2-D-FORMS keeps a pending visibility mutation bound to its original organiz
   await act(async () => { finish({ ...detail, visibility: "public" }); });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(view.active.size).toBe(0);
+});
+
+it("protects a visibility-only package draft", async () => {
+  const user = userEvent.setup();
+  const view = renderGuarded(<PackageBootstrapForm locale="en" orgId={org.id} initialScope="fixture" owner />);
+  for (const value of ["public", "private"] as const) {
+    await user.click(screen.getByRole("combobox", { name: packages.prepare.visibility }));
+    await user.click(screen.getByRole("option", { name: packages[value] }));
+    expect(view.active.size).toBe(value === "public" ? 1 : 0);
+  }
 });
