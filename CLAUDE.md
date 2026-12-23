@@ -5,7 +5,7 @@
 CI·릴리스는 `runs-on.group: Default`와 job별 Linux 라벨을 함께 지정해 기존 `object-so` 조직 공용 러너에서 실행한다.
 에이전트의 공용 러너 관리 범위는 [AGENTS.md의 읽기 전용 지침](./AGENTS.md#ci--조직-공용-자체-러너만-사용)을 따른다.
 Claude 전용 도구가 없으면 존재한다고 가정하지 않고 사용 가능한 동등 경로로 진행한다.
-현재 작업 순서는 `docs/s17-closeout/plan.md`의 0~6단계다(2026-12-17, AGENTS.md 2절). 대체가 확인된 미병합 브랜치만 SHA 기록 후 삭제할 수 있다.
+현재 작업 순서는 `docs/s18-closeout/plan.md`의 1~7단계다(2026-12-23, AGENTS.md 2절). 대체가 확인된 미병합 브랜치만 SHA 기록 후 삭제할 수 있다.
 Claude Design 원본(`design/claude-design/`)은 커밋하지 않고 sha256만 원장에 남긴다(#223).
 결제·해지 동작을 바꾸면 `web/content/legal/refund.ko.md` 문구도 같은 작업에서 맞춘다.
 예약 job의 외부 호출은 `run`(한 트랜잭션)이 아니라 커밋 뒤 `afterRun`에서 별도 트랜잭션으로 한다.
