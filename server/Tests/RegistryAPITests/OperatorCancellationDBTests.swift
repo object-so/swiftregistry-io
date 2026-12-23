@@ -7,7 +7,7 @@ import XCTVapor
 
 private struct LookupClient: TossClient {
     let environment = "test"
-    let credentialID = "fixture-closure"
+    var credentialID = "fixture-closure"
     let cipher = try! BillingKeyCipher(data: Data(repeating: 1, count: 32))
     let lookup: Result<TossPayment?, TossError>
     func payment(orderId: String) async throws -> TossPayment? { try lookup.get() }
@@ -91,6 +91,11 @@ extension OperatorPersistenceDBTests {
             origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 13, expected: .conflict)
         fresh.createdAt = now
         try await fresh.update(on: app.db)
+        app.tossClient = LookupClient(credentialID: "rotated", lookup: .failure(.unavailable))
+        let rotatedProof = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: close)
+        _ = try await finishSupplyChainAction(app, action: close, challenge: rotatedProof, tokens: tokens,
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 13, expected: .conflict)
+        app.tossClient = unavailable
         let challenge = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: close)
         let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: challenge.0,
             origin: XCTUnwrap(URL(string: origin.origin)), counter: 13)
@@ -119,7 +124,9 @@ extension OperatorPersistenceDBTests {
         let closed = try await Service.close(id, actor: actor, database: app.db, client: clear, now: deadline)
         XCTAssertEqual(closed, .rejected)
         let events = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == id).all()
-        XCTAssertEqual(events.count, 4)
+        XCTAssertEqual(events.count, 5)
+        let settled = try await BillingPaymentAttempt.find(attemptID, on: app.db)
+        XCTAssertEqual(settled?.reconciliationPending, false)
         XCTAssertEqual(Set(events.map(\.action)), ["operator.action.denied", "operator.payment.reconciliation-requested",
             "operator.payment.cancellation-closure-requested", "operator.payment.cancellation-closed-unapplied"])
         let requested = try XCTUnwrap(events.first { $0.action == "operator.payment.cancellation-closure-requested" })
@@ -138,6 +145,15 @@ extension OperatorPersistenceDBTests {
         let saved = try await OperatorPaymentCancellation.find(replacement, on: app.db)
         XCTAssertEqual(saved?.rejected, true)
         XCTAssertNotNil(saved?.completedAt)
+        let stale = try await BillingPaymentAttempt.find(attemptID, on: app.db)
+        XCTAssertEqual(stale?.reconciliationPending, true)
+        stale?.reconciliationPending = false
+        try await stale?.update(on: app.db)
+        let unapplied = try await pending()
+        let staleClosure = try await Service.close(unapplied, actor: actor, database: app.db, client: late, now: deadline)
+        XCTAssertEqual(staleClosure, .rejected)
+        let rescheduled = try await BillingPaymentAttempt.find(attemptID, on: app.db)
+        XCTAssertEqual(rescheduled?.reconciliationPending, true)
         let applied = try await pending()
         let confirmed = try await Service.close(applied, actor: actor, database: app.db, client: client(applied, "DONE"), now: deadline)
         XCTAssertEqual(confirmed, .providerConfirmed)

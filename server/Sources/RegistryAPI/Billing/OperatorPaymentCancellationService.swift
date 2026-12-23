@@ -40,19 +40,21 @@ enum OperatorPaymentCancellationService {
 
         var receipt = current
         if !matches(receipt, operationID: id, amount: operation.amountWon) {
+            // 결제사 잔액이 다르면 거부로 끝내도 내부 잔액이 낡은 상태이므로 재대사를 예약한다.
+            let stale = current.balanceAmount != attempt.balanceWon
             if let closure {
                 guard current.cancels?.contains(where: { $0.cancelReason == reference(id) }) != true else { return .pending }
-                return try await record(id, organizationID: frozen.organizationID, rejected: true, database: database,
+                return try await record(id, organizationID: frozen.organizationID, rejected: true, reconcile: stale, database: database,
                                         closingActor: closure.actor)
             }
             guard let authorizeSubmission, client.environment != "live" || Environment.get("OPERATOR_PAYMENT_LIVE_CANCEL_ENABLED") == "true" else {
                 return .pending
             }
             if current.balanceAmount != operation.expectedBalanceWon || !["DONE", "PARTIAL_CANCELED"].contains(current.status) {
-                return try await record(id, organizationID: frozen.organizationID, rejected: true, database: database)
+                return try await record(id, organizationID: frozen.organizationID, rejected: true, reconcile: stale, database: database)
             }
             guard try await authorizeSubmission() else {
-                return try await record(id, organizationID: frozen.organizationID, rejected: true, database: database)
+                return try await record(id, organizationID: frozen.organizationID, rejected: true, reconcile: stale, database: database)
             }
             receipt = try await client.cancelOperatorPayment(paymentKey: current.paymentKey, operationID: id,
                 amount: operation.amountWon, expectedBalance: operation.expectedBalanceWon)
@@ -61,7 +63,7 @@ enum OperatorPaymentCancellationService {
               matches(receipt, operationID: id, amount: operation.amountWon),
               receipt.balanceAmount <= operation.expectedBalanceWon - operation.amountWon else { return .pending }
 
-        return try await record(id, organizationID: frozen.organizationID, rejected: false, database: database, closingActor: closure?.actor)
+        return try await record(id, organizationID: frozen.organizationID, rejected: false, reconcile: true, database: database, closingActor: closure?.actor)
     }
 
     private static func lookup(_ order: String, client: any TossClient, closing: Bool) async throws -> TossPayment? {
@@ -69,7 +71,7 @@ enum OperatorPaymentCancellationService {
         return try await client.payment(orderId: order)
     }
 
-    private static func record(_ id: UUID, organizationID: UUID, rejected: Bool, database: any Database,
+    private static func record(_ id: UUID, organizationID: UUID, rejected: Bool, reconcile: Bool, database: any Database,
                                closingActor: UUID? = nil) async throws -> Status {
         return try await database.transaction { tx in
             try await BillingController.lock(organizationID, on: tx)
@@ -78,7 +80,7 @@ enum OperatorPaymentCancellationService {
             guard let saved = try await OperatorPaymentCancellation.find(id, on: tx),
                   let row = try await BillingPaymentAttempt.find(saved.attemptID, on: tx) else { throw Abort(.conflict) }
             if saved.completedAt != nil { return saved.rejected ? .rejected : .providerConfirmed }
-            if !rejected {
+            if reconcile {
                 row.reconciliationPending = true
                 row.lastLookupAt = nil
                 try await row.update(on: tx)

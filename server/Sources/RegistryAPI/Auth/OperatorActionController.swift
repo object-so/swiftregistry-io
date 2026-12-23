@@ -248,7 +248,8 @@ extension OperatorAuthController {
                     case let .closePaymentCancellation(id, _):
                         _ = try await sql.raw("SELECT id FROM operator_payment_cancellations WHERE id = \(bind: id) FOR UPDATE").all()
                         guard let row = try await OperatorPaymentCancellation.find(id, on: tx) else { throw Abort(.notFound) }
-                        guard row.completedAt == nil, Date().timeIntervalSince(row.createdAt) >= OperatorPaymentCancellationService.closureDelay
+                        guard row.completedAt == nil, row.credentialID == req.application.tossClient?.credentialID,
+                              Date().timeIntervalSince(row.createdAt) >= OperatorPaymentCancellationService.closureDelay
                         else { throw Abort(.conflict) }
                         result = id
                     case .exportAudit:
