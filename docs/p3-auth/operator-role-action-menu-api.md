@@ -13,7 +13,7 @@
 | 역할×동작×리소스×조직×민감도 표에 기본 deny, 역할 합성, 명시 deny, grant/revoke, 최종 superadmin 예외를 확정한다. | 미완료 | [인가 문서](operator-authorization.md)의 표, [직접 인가 88건 시험](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7505268357) | 2절의 표 A와 표 B가 현재 코드의 역할×동작을 칸 단위로 고정한다. 확정 자체는 사람의 결정이다. |
 | 권고안(auditor 읽기 전용, support 제한 조회, billing 청구 업무, security 보안·격리, operator 운영 업무, superadmin 권한 관리)의 세부 예외를 확정한다. | 미완료 | [인가 문서 19행](operator-authorization.md)이 운영·지원·청구 역할의 단독 권한이 자기 계정 조회와 로그아웃뿐이라고 명시한다. | 5절 P2에 권고안과 현재 코드의 차이를 정책 결정 항목으로 적었다. |
 | 고객 조직 소유·멤버십으로 운영 권한을 유도하지 않는다. | 완료 | [경계 근거](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7474805657) | 추가 사항이 없다. |
-| 각 API에서 session audience, MFA, action, 대상 범위, freshness를 검사하고 우회·직접 요청·ID 변조·stale grant를 거부한다. | 미완료 | [f5cbc33 main 재검증](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7505268357), [v0.19.2 후보 경계 재검증](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7453403285) | 2.4절에 거부 테스트를 찾지 못한 경로(결제 조회·대사, 신뢰 발행 조회, 공급망 후보 조회)를 적었다. |
+| 각 API에서 session audience, MFA, action, 대상 범위, freshness를 검사하고 우회·직접 요청·ID 변조·stale grant를 거부한다. | 미완료 | [f5cbc33 main 재검증](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7505268357), [v0.19.2 후보 경계 재검증](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7453403285) | 거부 테스트가 없던 경로(결제 조회·대사, 신뢰 발행 조회, 공급망 후보 조회)는 2026-12-23에 시험을 추가했다. 표 B에 시험 이름이 있다. |
 | 역할 변경·폐기·퇴사·서비스 계정 자격 회전과 감사 actor를 정의한다. | 미완료 | [권한 재검토 및 퇴사 인계 계약](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7056662881), [회수와 서비스 계정 인계의 격리 검증](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7457303127) | 추가 사항이 없다. |
 | 사람과 자동화 identity의 인가·자격 수명주기를 분리한다. | 완료 | [현재 인가 계약과 실행 근거](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7505268357) | 추가 사항이 없다. |
 | 정기 권한 재검토의 책임 역할, 검토 근거, 효력 시점과 회수 실패 경보를 정한다. | 미완료 | [런북 초안](operator-access-review-runbook.md), [런북 초안 코멘트](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7277782826) | 범위 밖이다. 다만 이슈 본문의 "런북 초안은 후보 트리에 포함되지 않았다"는 문장은 현재 트리와 다르다. 런북은 `docs/p3-auth/operator-access-review-runbook.md`로 트리에 있다. |
@@ -102,22 +102,33 @@
 | `GET /me` | 허용 | 허용 | 허용 | 허용 | 활성 grant가 하나 이상이어야 세션이 해석된다(`OperatorSessionStore.swift:38-42`). | 회수·만료 세션 거부는 `testOperatorSessionRejectsRevokedAuthorityAndExpiredCredentials`(`OperatorPersistenceDBTests.swift:1145`)가 검증한다. | 기록하지 않는다. |
 | `GET /me`의 역할 변경 대상 목록 | 허용 | 미제공 | 미제공 | 미제공 | `OperatorAuthController.swift:193-200` | T3이 지원 역할에서 목록이 없음을 확인한다. 다른 비관리 역할은 테스트를 찾지 못했다. | 기록하지 않는다. |
 | `POST /logout` | 허용 | 허용 | 허용 | 허용 | `OperatorAuthController.swift:203-215` | `testDisplayedOperatorCannotActThroughAnotherOperatorsCurrentSession`(`OperatorPersistenceDBTests.swift:589`) | 로그아웃 성공을 기록한다(`:209`). |
-| `GET /audit` | 허용 | 거부 | 허용 | 거부 | `OperatorAuditController.swift:34`. 같은 트랜잭션에서 세션을 다시 해석한다(`:31`). | `testOperatorAuditRequiresAllowedRoleAndCommittedReadAudit`(`OperatorPersistenceDBTests.swift:832`). 거부는 지원 역할만 확인한다(`:857`). security·operator·billing의 거부는 테스트를 찾지 못했다. | 같은 트랜잭션에 기록한다(`OperatorAuditController.swift:45`). 기록에 실패하면 결과를 반환하지 않는다. |
-| `POST /release` (릴리스 조회) | 허용 | 허용 | 거부 | 거부 | `quarantineRelease` 키로 E1을 호출한다(`OperatorActionController.swift:44`). | T3이 지원 역할의 403을 확인한다(`OperatorPersistenceDBTests.swift:723-726`). 다른 역할의 거부는 테스트를 찾지 못했다. | 기록하지 않는다. |
-| `GET /trusted-publishers/{registrationID}` | 조건부 허용 | 거부 | 거부 | 거부 | `activateTrustedPublisher` 키로 E1을 호출한다(`OperatorActionController.swift:75`). 신뢰 발행이 꺼져 있으면 404이다(`:76`). | 역할별 거부 테스트를 찾지 못했다. 최고운영자의 비활성 환경 404(`OperatorPersistenceDBTests.swift:367`)와 활성 환경 200(`:374-381`)은 확인된다. | 기록하지 않는다. |
-| `GET /supply-chain/candidates/{candidateID}` | 허용 | 거부 | 거부 | 거부 | `approveSupplyChainException` 키로 E1을 호출한다(`OperatorActionController.swift:112`). | 역할별 거부 테스트를 찾지 못했다. 최고운영자의 200(`OperatorPersistenceDBTests.swift:498-506`)은 확인된다. | 기록하지 않는다. |
-| `POST /payment` (결제 요약) | 허용 | 거부 | 거부 | 거부 | `OperatorPaymentController.swift:23` | 서버 테스트에서 이 경로를 호출하는 테스트를 찾지 못했다. | 대상 ID와 함께 기록한다(`OperatorPaymentController.swift:29-35`). |
-| `POST /payment/reconcile` (취소 대사) | 허용 | 거부 | 거부 | 거부 | `OperatorPaymentController.reconcileOperatorPayment` | `OperatorCancellationDBTests.swift`에서 최고운영자의 대사와 감사를 검사한다. | 작업 ID로 기록한다. |
+| `GET /audit` | 허용 | 거부 | 허용 | 거부 | `OperatorAuditController.swift:34`. 같은 트랜잭션에서 세션을 다시 해석한다(`:31`). | `testOperatorAuditRequiresAllowedRoleAndCommittedReadAudit`(`OperatorPersistenceDBTests.swift:832`). 이 테스트의 거부는 지원 역할만 확인한다(`:857`). security·operator·billing 단독 계정과 security·operator·billing·support를 함께 가진 계정의 403은 `testOperatorAuditDeniesSecurityOperatorAndBillingRoles`(`OperatorRoleDenialDBTests.swift`, 2026-12-23 추가)가 확인한다. | 같은 트랜잭션에 기록한다(`OperatorAuditController.swift:45`). 기록에 실패하면 결과를 반환하지 않는다. |
+| `POST /release` (릴리스 조회) | 허용 | 허용 | 거부 | 거부 | `quarantineRelease` 키로 E1을 호출한다(`OperatorActionController.swift:44`). | T3이 지원 역할의 403을 확인한다(`OperatorPersistenceDBTests.swift:723-726`). auditor·operator·billing의 403은 `testTargetLookupsRequireTheActionRole`(`OperatorRoleDenialDBTests.swift`, 2026-12-23 추가)이 확인한다. | 기록하지 않는다. |
+| `GET /trusted-publishers/{registrationID}` | 조건부 허용 | 거부 | 거부 | 거부 | `activateTrustedPublisher` 키로 E1을 호출한다(`OperatorActionController.swift:75`). 신뢰 발행이 꺼져 있으면 404이다(`:76`). | 다섯 역할의 403은 `testTargetLookupsRequireTheActionRole`(`OperatorRoleDenialDBTests.swift`, 2026-12-23 추가)이 확인한다. 최고운영자의 비활성 환경 404(`OperatorPersistenceDBTests.swift:367`)와 활성 환경 200(`:374-381`)은 확인된다. | 기록하지 않는다. |
+| `GET /supply-chain/candidates/{candidateID}` | 허용 | 거부 | 거부 | 거부 | `approveSupplyChainException` 키로 E1을 호출한다(`OperatorActionController.swift:112`). | 다섯 역할의 403은 `testTargetLookupsRequireTheActionRole`(`OperatorRoleDenialDBTests.swift`, 2026-12-23 추가)이 확인한다. 최고운영자의 200(`OperatorPersistenceDBTests.swift:498-506`)은 확인된다. | 기록하지 않는다. |
+| `POST /payment` (결제 요약) | 허용 | 거부 | 거부 | 거부 | `OperatorPaymentController.swift:23` | `testOperatorPaymentLookupRequiresSuperadminAndRecordsTheRead`(`OperatorPaymentRouteDBTests.swift`, 2026-12-23 추가). 다섯 역할의 403, 없는 대상의 404, 최고운영자의 200과 읽기 감사를 확인한다. | 대상 ID와 함께 기록한다(`OperatorPaymentController.swift:29-35`). |
+| `POST /payment/reconcile` (취소 대사) | 허용 | 거부 | 거부 | 거부 | `OperatorPaymentController.reconcileOperatorPayment` | `testOperatorPaymentReconcileRequiresSuperadminAndNeverResubmits`(`OperatorPaymentRouteDBTests.swift`, 2026-12-23 추가). 다섯 역할의 403과, 대사가 취소를 다시 전송하지 않음을 확인한다. `OperatorCancellationDBTests.swift`의 도우미 `verifyCancellationOutcomes`는 최고운영자의 대사와 감사를 검사한다. | 작업 ID로 기록한다. |
 
 모든 인증 경로에 공통으로 적용되는 경계는 `OperatorSessionGuard`가 담당한다. Host와 Origin 검사(`OperatorSessionGuard.swift:22-25`), 운영자 전용 CSRF(`:26`), 세션 해석(`:28-32`), 화면에 표시한 운영자 ID와 세션 운영자의 일치 검사(`:33-37`, `:46-53`) 순서이다. 이 경계의 거부는 `OperatorSessionGuardTests`의 세 테스트와 T4가 검증한다.
 
 ### 2.4 거부 검증의 빈틈
 
 - 회수된 권한(stale grant)의 거부는 세션 저장소 수준에서 검증된다. `testOperatorSessionRejectsRevokedAuthorityAndExpiredCredentials`(`OperatorPersistenceDBTests.swift:1145`)는 계정 정지, grant 회수, 패스키 삭제, RP 불일치, 절대·유휴 만료, 세션 폐기의 일곱 경우에 세션이 해석되지 않음을 확인한다. `testRiskChangesCannotReviveOldSessionsWhenAuthorityIsRestored`(`:1167`)는 역할이나 grant가 바뀌면 그 운영자의 모든 세션이 영구 폐기되고 대기 중인 재인증 챌린지가 삭제되며, 권한을 되돌려도 이전 세션이 살아나지 않음을 확인한다(`:1202-1211`).
-- `POST /action` 완료 경로의 거부 시험은 세션 폐기, 증명 재사용, 대상 부재와 상태 충돌을 포함한다. 로그아웃 뒤에 미리 발급받은 증명으로 완료를 요청하면 401이고 내보내기 감사가 늘지 않는다(`:426-433`). 역할이 부족한 운영자가 완료 경로를 직접 호출하는 경우(E3)와, 세션은 유효한데 트랜잭션 안의 grant 재확인(E4)만으로 거부되는 경우를 호출하는 테스트는 찾지 못했다. 위의 DB 규칙이 세션과 챌린지를 먼저 폐기하므로 E4의 grant 재확인은 이중 방어에 해당한다.
-- 결제 요약의 HTTP 허용·거부와 대사의 역할별 거부는 추가 검증이 필요하다.
-- 신뢰 발행 등록 조회는 최고운영자의 비활성 환경 404(`:367`), 활성 환경 200(`:374-381`), 활성화 뒤 404(`:417-419`)가 확인된다. 공급망 후보 조회는 최고운영자의 200(`:498-506`)이 확인된다. 두 조회 모두 다른 역할의 403은 테스트를 찾지 못했다.
-- 감사 조회의 거부는 지원 역할 하나로만 검증된다.
+- `POST /action` 완료 경로의 거부 시험은 세션 폐기, 증명 재사용, 대상 부재와 상태 충돌을 포함한다. 로그아웃 뒤에 미리 발급받은 증명으로 완료를 요청하면 401이고 내보내기 감사가 늘지 않는다(`:426-433`). 세션은 유효한데 트랜잭션 안의 grant 재확인(E4)만으로 거부되는 경우를 호출하는 테스트는 없다. 운영 코드에 그 지점만 지나게 할 주입 지점이 없어 2026-12-23 시험 명세에서 뺐다. 위의 DB 규칙이 세션과 챌린지를 먼저 폐기하므로 E4의 grant 재확인은 이중 방어에 해당한다.
+- 신뢰 발행 등록 조회는 최고운영자의 비활성 환경 404(`:367`), 활성 환경 200(`:374-381`), 활성화 뒤 404(`:417-419`)가 확인된다. 공급망 후보 조회는 최고운영자의 200(`:498-506`)이 확인된다.
+
+2026-12-23에 아래 빈틈을 시험으로 채웠다(커밋 `8db5c54`, develop 병합 `6790470`). 파일은 모두 `server/Tests/RegistryAPITests/` 아래다. 운영 코드를 일부러 틀리게 바꾼 37건을 이 시험들이 모두 잡았다. 실행 기록은 [s18 계획](../s18-closeout/plan.md) 3단계에 있다.
+
+| 빈틈 | 채운 시험 |
+| --- | --- |
+| 역할이 부족한 운영자가 완료 경로를 직접 호출하는 경우(E3) | `OperatorRoleDenialDBTests.swift`의 `testActionCompletionRejectsRolesThatLackTheAction` |
+| 완료 경로의 UV 미충족 거부 | `OperatorPersistenceDBTests.swift`의 도우미 `verifyCompletionRequiresUserVerification`. 기존 `testSoftwareAuthenticatorEnrollsLogsInAndLogsOutOnlyOperatorSession`이 부른다 |
+| 증명 발급 뒤 grant가 회수된 완료 요청 | `OperatorRealmSeparationDBTests.swift`의 `testActionCompletionAfterGrantRevocationIsRejectedAtTheGuard`. 세션 가드 단계의 거부를 고정한다 |
+| 결제 요약의 HTTP 허용·거부 | `OperatorPaymentRouteDBTests.swift`의 `testOperatorPaymentLookupRequiresSuperadminAndRecordsTheRead` |
+| 대사의 역할별 거부 | 같은 파일의 `testOperatorPaymentReconcileRequiresSuperadminAndNeverResubmits` |
+| 신뢰 발행 등록 조회, 공급망 후보 조회, 릴리스 조회의 역할별 403 | `OperatorRoleDenialDBTests.swift`의 `testTargetLookupsRequireTheActionRole` |
+| 감사 조회의 security·operator·billing 거부 | 같은 파일의 `testOperatorAuditDeniesSecurityOperatorAndBillingRoles` |
+| 고객 세션 쿠키와 운영자 쿠키를 함께 보낸 요청 | `OperatorRealmSeparationDBTests.swift`의 `testBothRealmCookiesResolveOnlyTheOperatorSessionOnOperatorRoutes` |
 
 ## 3. #594 콘솔 메뉴별 API 분류표
 
@@ -158,14 +169,14 @@ split 엣지는 운영자 호스트 활성 조건이 맞으면 서버에 등록�
 
 ## 4. C1~C4 수정 상태 (#595)
 
-2026-12-23 구현 기준이다. 배포와 PostgreSQL 통합 검증은 별도다.
+네 결함은 2026-12-23에 고쳤다. 커밋은 `7ab85a8`(C3), `926a91d`(C1, C2, C4), `8631b8a`(검토 반영)이고 develop 병합은 `877dd9d`다. v0.19.6에 담겼고 운영에는 아직 배포되지 않았다. 병합본 `5acc084`의 Linux(swift:6.1) 전체 실행은 XCTest 1317건 실패 0(skip 21)이었다. skip 21건의 이름은 미확인이다. Toss 시험 상점을 쓰는 실제 취소와 대사는 하지 않았다. 실행 기록은 [s18 계획](../s18-closeout/plan.md)에 있다.
 
-| 항목 | 수정 결과 |
-| --- | --- |
-| C1 | 서명 검증 뒤 업무 처리에서 발생한 대상 부재는 404, 상태 충돌은 409다. 거부 감사와 증명 소비는 유지한다. 화면은 두 경우 모두 신원을 유지하고 거부 사유를 표시한다. |
-| C2 | 최고운영자가 접수 30분 뒤 패스키로 종결을 요청한다. 커밋 뒤 유효한 결제사 조회에서 취소가 확인되면 확인 처리하고 해당 참조가 전혀 없으면 거부로 종결한다. 검증 실패나 같은 참조의 미완료 기록은 대기로 남긴다. 재전송하지 않는다. |
-| C3 | split 엣지가 신뢰 발행 등록과 공급망 후보의 단건 조회를 전달한다. |
-| C4 | 대사 요청은 작업 ID를, 민감 작업 거부는 요청 대상 ID가 있으면 그 ID를 기록한다. |
+| 항목 | 수정 결과 | 시험 |
+| --- | --- | --- |
+| C1 | 서명 검증 뒤 업무 처리에서 발생한 대상 부재는 404, 상태 충돌은 409다. 거부 감사와 증명 소비는 유지한다. 화면은 두 경우 모두 신원을 유지하고 거부 사유를 표시한다. | `OperatorCancellationDBTests.swift`의 도우미 `verifyCancellationOutcomes`가 없는 작업의 404와 중복 대기 취소의 409를 확인한다. 웹은 `web/components/OperatorPayment.test.tsx`가 다룬다(`926a91d`) |
+| C2 | 최고운영자가 접수 30분 뒤 패스키로 종결을 요청한다. 커밋 뒤 유효한 결제사 조회에서 취소가 확인되면 확인 처리하고 해당 참조가 전혀 없으면 거부로 종결한다. 검증 실패나 같은 참조의 미완료 기록은 대기로 남긴다. 재전송하지 않는다. 다른 결제사 자격으로 만든 작업의 종결은 409로 거부한다. 결제사 잔액이 내부 잔액과 달라 취소를 거부하면 결제 재대사를 예약한다(`8631b8a`). | 같은 도우미가 30분 전 종결의 409와 자격이 바뀐 뒤 종결의 409를 확인한다. `OperatorActionContextTests.swift`의 `testClosureProofBindsOperationAndReason`이 증명 결합을, `OperatorPaymentRouteDBTests.swift`의 `testUnappliedCancellationStaysPendingAndBlocksASecondOperation`이 미적용 취소의 대기 유지를 확인한다. 같은 파일의 도우미 `verifySubmissionReauthorization`은 결제사 호출을 기다리는 도중 세션이 폐기된 경우를 다룬다 |
+| C3 | split 엣지가 신뢰 발행 등록과 공급망 후보의 단건 조회를 전달한다. 식별자 한 조각만 허용한다. | `scripts/tests/test_host_migration_configuration.py`와 엣지 fixture `scripts/test-host-migration-edge.py`(`7ab85a8`) |
+| C4 | 대사 요청은 작업 ID를, 민감 작업 거부는 요청 대상 ID가 있으면 그 ID를 기록한다. | `OperatorPaymentRouteDBTests.swift`의 `testOperatorPaymentReconcileRequiresSuperadminAndNeverResubmits`가 대사 요청 감사와 대사 확인 감사의 대상 ID를 확인한다. `OperatorCancellationDBTests.swift`의 도우미 `verifyCancellationOutcomes`는 작업 ID로 찾은 감사 기록에 민감 작업 거부가 들어 있는지 확인한다 |
 
 <details>
 <summary>수정 전 조사 기록 (v0.19.5)</summary>

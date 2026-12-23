@@ -1,0 +1,110 @@
+# s18 잔여 작업과 v0.19.6·v0.19.7 배포 계획
+
+[s17](../s17-closeout/plan.md)에서 남긴 운영자 결함 4건, 시험 공백, 웹 관찰 11건을 처리하고 v0.19.6을 배포한다.
+운영 MinIO 이미지 교체는 v0.19.7로 나누어 배포한다. 외부 조치가 필요한 항목은 재개 조건과 함께 열린 상태로 둔다.
+상위 추적은 [로드맵 #1](https://github.com/object-so/swiftregistry-io/issues/1)이다.
+
+이 문서는 2026-12-23에 작성했다. 근거는 커밋, CI 실행 번호, 로컬 작업 원장이다. 작업 원장은 저장소에 올리지 않으므로 링크 없이 인용한다.
+s18 작업의 이슈 코멘트는 아직 남기지 않았다(7단계). `git fetch`를 하지 않았으므로 원격 상태는 로컬 참조 기준이다.
+
+## 2026-12-23 사용자 결정
+
+사용자가 2026-12-22~23에 채팅에서 고른 결정이다. 계획 승인과 실행 시작은 2026-12-23이다. s17과 같이 goal을 등록하지 않고 진행한다.
+
+| 주제 | 결정 |
+|---|---|
+| 도구 | Codex gpt-6.3-astra/medium은 구현, Claude Opus는 오케스트레이션·검증·git, Claude Fable은 문서·대조를 맡는다 |
+| 스킬 | 원인 조사·시험 우선 개발·완료 전 검증, 코드 검토와 보안 검토, 웹 시험과 화면 캡처, 한국어 문체 점검을 모두 쓴다 |
+| 범위 | 운영자 결함 C1~C4, 시험 공백 보강, 웹 관찰 11건, #607 추가 캡처를 모두 처리한다 |
+| 배포 | 이 계획 범위의 v0.19.6과 v0.19.7은 [AGENTS.md](../../AGENTS.md) 6절 검사를 통과하면 자율로 승급·태그·배포한다 |
+| C2 대기 취소 | 접수 30분 뒤 최고운영자가 패스키 재인증으로 거부 종결한다. 자동으로 다시 전송하지 않는다 |
+| C3 엣지 | 두 단건 조회 경로를 운영자 호스트에서 연다 |
+| MinIO | 사용자가 `read:packages` 권한을 추가한다. 백업을 확인한 뒤 앱과 분리해 v0.19.7로 교체한다 |
+| 미러 자동 수집 | 채택하지 않는다. 수동 CLI 미러가 정식 경로다 |
+| 위임 실패 | Claude Opus가 이어서 수행하고 원장에 적는다 |
+| 컴파일 signal 9 재발 | 저장소에서 메모리 사용을 줄인다. 공용 러너와 컨테이너 한도는 바꾸지 않는다 |
+
+C2와 C3은 [운영자 역할·동작 표](../p3-auth/operator-role-action-menu-api.md) 4절의 결함 번호다.
+
+## 실행 순서
+
+- [x] 1 develop CI 복구. [CI 50457145349](https://github.com/object-so/swiftregistry-io/actions/runs/50457145349)의 server 실패는 시험 실패가 아니라 컴파일 중 signal 9였다(job 155688251209 로그). 메모리 부족은 추정이다. `gh run rerun 50457145349 --failed`를 1회 실행했고 attempt 2가 성공했다. signal 9가 재발하지 않아 메모리 대응은 하지 않았다.
+- [x] 2 운영자 결함 C1~C4(#595). 엣지 허용 목록에 단건 조회 두 경로를 넣었다([7ab85a8](https://github.com/object-so/swiftregistry-io/commit/7ab85a8)). 패스키 확인 뒤의 업무 거부를 404·409로 구분하고, 미적용 취소를 접수 30분 뒤 거부로 종결하는 동작과 감사 대상 ID를 넣었다. 종결은 결제사를 조회만 하고 취소를 다시 전송하지 않는다([926a91d](https://github.com/object-so/swiftregistry-io/commit/926a91d)). 검토에서 나온 2건을 반영했다([8631b8a](https://github.com/object-so/swiftregistry-io/commit/8631b8a)). 계획에 없던 마이그레이션 `AllowPendingOperatorPaymentAudit`를 넣었다. 감사 테이블 제약이 대기 상태를 막아 기존 결제 취소와 대사가 항상 실패했기 때문이다. Linux(swift:6.1, 6GB)에서 XCTest 172건 실패 0(skip 1)을 확인했다. 보안 검토에서 새 HIGH·MEDIUM은 0건이었다(정적 읽기). develop 병합은 [877dd9d](https://github.com/object-so/swiftregistry-io/commit/877dd9d)다.
+- [x] 3 시험 공백 보강(#587 #593 #595). 명세 S-01~S-16을 시험 15개 추가와 기존 시험 1개 확장으로 구현했다([8db5c54](https://github.com/object-so/swiftregistry-io/commit/8db5c54)). 운영 코드를 일부러 틀리게 바꾼 37건을 새 시험이 모두 잡았다. Linux 전체 실행에서 XCTest 1317건 중 5건이 실패했다. 4건은 시험 하네스 환경 문제였고 1건은 간헐 실패였다. 간헐 실패는 초대 만료 시험이 마이크로초 경계에 걸리던 기존 문제이며 고쳤다([ac1480f](https://github.com/object-so/swiftregistry-io/commit/ac1480f)). 하네스를 보정한 뒤 해당 시험 97건과 4건이 통과했다. MCP 서버의 hono를 4.13.26으로 올렸다([f9cbf3c](https://github.com/object-so/swiftregistry-io/commit/f9cbf3c), MCP 시험 26건 통과). develop 병합은 [6790470](https://github.com/object-so/swiftregistry-io/commit/6790470)이다. 시험 이름은 [조합표](../p2-host-org/host-auth-org-role-matrix.md)와 [운영자 역할·동작 표](../p3-auth/operator-role-action-menu-api.md)에 있다.
+- [x] 4 웹 관찰 11건과 #607 캡처. 11건 가운데 8건(1, 2, 4, 7, 8, 9, 10, 11)을 고쳤다([870428c](https://github.com/object-so/swiftregistry-io/commit/870428c)). 3번은 이미 해결돼 있었고, 5번은 재현되지 않았고, 6번은 설계 의도였다. 11번의 issuer 상한 불일치(계약 2048, 서버 4096)는 사용자 증상이 없어 남겼다. 캡처 중 대화상자 세 개가 화면 왼쪽 위에 열리는 결함을 새로 찾아 고쳤다([e984ad7](https://github.com/object-so/swiftregistry-io/commit/e984ad7)). 웹은 lint 통과, 단위 1349건 통과, e2e 632건 통과(870428c 기준)였다. 대화상자 e2e 12건은 수정 전 실패, 수정 뒤 통과였다. 캡처는 33화면×3언어×2테마를 1280 폭, 모션 감소, 기본·hover·focus·열림 상태로 찍었다. 390 폭 웹훅 3장과 운영자 화면 12장(개발 서버와 모의 API)도 찍었다. 넘침과 잘림은 0건이었다. develop 병합은 [007f3bb](https://github.com/object-so/swiftregistry-io/commit/007f3bb)다.
+- [ ] 5 v0.19.6 승급·배포. 2~4단계를 develop에 병합하고 버전과 CHANGELOG를 올렸다([5acc084](https://github.com/object-so/swiftregistry-io/commit/5acc084), push 완료). 병합본은 Linux 전체 XCTest 1317건 실패 0(skip 21), Swift Testing 591건 통과였다. skip 21건의 이름은 미확인이다. Python·MCP 시험 통과, `gen:api` 차이 0, swiftformat 위반 0도 확인했다. [develop CI 51332292471](https://github.com/object-so/swiftregistry-io/actions/runs/51332292471)은 2026-12-23 조회 때 대기 상태였다. 남은 일은 CI 통과 확인, main 승급, main CI, 서명 태그와 release, lilith 배포, 스모크다. 로컬 참조로 main은 `23c27ff`이고 최신 태그는 v0.19.5다.
+- [ ] 6 MinIO 교체와 v0.19.7. 게시 workflow를 main에서 실행했다([실행 51310172227](https://github.com/object-so/swiftregistry-io/actions/runs/51310172227), 2026-12-23 조회 때 대기 상태). 남은 일은 게시 완료와 digest 기록, 운영 이미지와 새 이미지의 취약점 비교, pin 변경, 최신 백업과 되돌리기 절차 확인, v0.19.7 배포다. 이미지 비교는 GHCR 읽기 권한(`read:packages`)이 필요하고 사용자 조치를 기다린다.
+- [ ] 7 기록 정합과 종료. 미러 자동 수집 미채택을 #606·#118에 기록하고, #587 #593 #595 #602 #605 #607에 결과를 남긴다. 수용 근거가 모두 갖춰진 이슈만 닫는다. 마일스톤 16의 집계 차이와 `swift-nio-http2` 1.46.1 브랜치를 판정한다. main에 들어간 작업 브랜치는 SHA를 기록하고 지운다. 실행 자원(터미널, 컨테이너, 볼륨)이 0개인지 확인한다. 이 문서와 [실행 런북](../../AGENTS.md)·[Claude 지침](../../CLAUDE.md)의 계획 경로 갱신은 이 단계에 속한다.
+
+## 열린 이슈 18건
+
+s17의 2026-12-19 대조 표를 옮기고 s18에서 바뀐 여덟 행(#118 #587 #593 #594 #595 #602 #606 #607)만 고쳤다. ‘부분’은 일부 작업만 진행할 수 있다는 뜻이다.
+18건은 2026-12-19 기준이다. 2026-12-23 현재 열린 이슈 수는 조회하지 못해 미확인이다. s18에서 닫은 이슈는 없다.
+s18의 변경은 develop `5acc084`까지 들어갔고 운영에는 아직 배포되지 않았다. 그래서 ‘남은 수용 항목’ 열은 s17대로 두고 진행은 ‘에이전트 가능 범위’ 열에 적었다. ‘남은 수용 항목’에서 뺀 것은 미채택으로 확정된 미러 자동 수집(#118, #606)뿐이다.
+
+| 이슈 | 남은 수용 항목 | 에이전트 가능 범위 | 사용자 조치 | 근거 |
+|---|---|---|---|---|
+| [#1](https://github.com/object-so/swiftregistry-io/issues/1) 로드맵 | 본문 미체크 12개: P2·P3·P4 완료, 전체 수용 기준 대조, 마일스톤·보안 경고·미릴리스 정합, 자원·브랜치 회수, 외부 권한, 최종 감사, 실제 조직 미러 진단, 실제 조직·인증·결제 이관 | 부분. 수용표 갱신, Dependabot PR 처리, 브랜치 판정은 가능하다. 종료는 하위 이슈에 종속된다 | 하위 이슈별 외부 조치. s18 운영 배포는 자율 결정한다 | [7598809529](https://github.com/object-so/swiftregistry-io/issues/1#issuecomment-7598809529), [v0.19.4](https://github.com/object-so/swiftregistry-io/issues/1#issuecomment-7812063574) |
+| [#118](https://github.com/object-so/swiftregistry-io/issues/118) Phase 14 | 승인된 Enterprise 게이트웨이의 실제 CONNECT/TLS·차단 관측, 운영 백업·복구, #124. 미러 자동 수집 경로는 2026-12-23에 채택하지 않기로 확정해 남은 항목에서 뺐다 | 불가. 격리 시험은 끝났고 실제 게이트웨이가 필요하다. 미러 자동 수집은 구현하지 않는다. 수동 CLI 미러가 정식 경로다 | 승인된 Enterprise 게이트웨이와 환경 | [7524217398](https://github.com/object-so/swiftregistry-io/issues/118#issuecomment-7524217398) |
+| [#124](https://github.com/object-so/swiftregistry-io/issues/124) 보안 체크리스트 | 운영 RPO/RTO(분리 복구에서 DB·원본 MinIO·환경 키 개정판·서비스 복귀 대조), 원본 MinIO 정책·ACL, Enterprise 게이트웨이 | 부분. 배포 뒤 첫 정기 백업 성공 여부는 기존 읽기 자격이 있으면 재조회할 수 있다(12-10 시점 미확인). 나머지는 외부 조치가 필요하다 | 분리 복구 환경과 실행 승인, RPO/RTO 값, 원본 MinIO 읽기 전용 관리자 역할, 게이트웨이 | [7599899997](https://github.com/object-so/swiftregistry-io/issues/124#issuecomment-7599899997), [백업 미확인](https://github.com/object-so/swiftregistry-io/issues/124#issuecomment-7598991313) |
+| [#580](https://github.com/object-so/swiftregistry-io/issues/580) P2 | 하위 #585·#587, 공통 계약 체크박스 | 불가. 본문에 근거를 연결하는 일만 남았고 종료는 하위 이슈에 종속된다 | 호스트 전환과 과금 전환 결정 | [7506656490](https://github.com/object-so/swiftregistry-io/issues/580#issuecomment-7506656490) |
+| [#585](https://github.com/object-so/swiftregistry-io/issues/585) 조직 결제 | 운영 계량 활성화(API·워커·Caddy 모두 `REGISTRY_TRANSFER_CAPTURE=false`), 영속 스풀 검증, 과금 전환, Toss 시험 상점 대사. 본문의 조직 바인딩·귀속 불변·회귀 체크박스도 미체크다 | 불가. 격리 시험은 끝났고 운영 설정과 결제 자격이 필요하다 | 계량 활성화와 전환 시각 승인, Toss 시험 상점 키 | [7598701378](https://github.com/object-so/swiftregistry-io/issues/585#issuecomment-7598701378) |
+| [#587](https://github.com/object-so/swiftregistry-io/issues/587) 호스트 전환 | 호스트×인증×조직×역할 조합표, 고위험 조합 fixture, 장애 시나리오, 필수 gate, console·admin DNS(NXDOMAIN)와 TLS, 로그인 후 역할·교차 조직, 운영 rollback | 부분. registry 호스트의 관리 API 차단 목록 수정(`7f880b4`)은 develop에 들어가 v0.19.6에 담겼다(미배포). 2026-12-23에 조합표의 시험 공백 N3·N5·N9를 시험 6개로 채웠다(`8db5c54`). 로그인 후 조직 수·역할별 화면(N4)과 운영 전환은 남았다 | DNS·호스트 전환 승인, #627 저장소 승인, 시험 계정 | [7598785492](https://github.com/object-so/swiftregistry-io/issues/587#issuecomment-7598785492), [DNS](https://github.com/object-so/swiftregistry-io/issues/587#issuecomment-7506859420), [8db5c54](https://github.com/object-so/swiftregistry-io/commit/8db5c54) |
+| [#588](https://github.com/object-so/swiftregistry-io/issues/588) P3 | 하위 #589 #590 #593 #594 #595 | 불가. 근거 연결만 가능하다 | 하위 이슈의 조치 | [7506679441](https://github.com/object-so/swiftregistry-io/issues/588#issuecomment-7506679441) |
+| [#589](https://github.com/object-so/swiftregistry-io/issues/589) 소셜 로그인 | 실제 GitHub·Google 시험 앱, callback, client ID, 동의 화면, 실계정 로그인. 운영 공급자는 0개다 | 불가. 외부 앱 등록이 필요하다 | 두 공급자의 시험 앱 등록과 콜백 승인, 허용 사용자, 비밀 파일 참조 연결 | [7598754055](https://github.com/object-so/swiftregistry-io/issues/589#issuecomment-7598754055) |
+| [#590](https://github.com/object-so/swiftregistry-io/issues/590) 계정 연결 | 실제 제공자에서 연결·해제·동의 철회 | 불가. 격리 경합·롤백 검증은 끝났고 #589에 종속된다 | #589와 같다 | [7503896021](https://github.com/object-so/swiftregistry-io/issues/590#issuecomment-7503896021) |
+| [#593](https://github.com/object-so/swiftregistry-io/issues/593) 운영자 역할 | 역할×동작 표 확정, 세부 예외, 운영 전용 호스트·담당자 정책, 역할 변경·퇴사·자격 회전, 정기 검토, 회수 실패 경보 | 부분. 역할×동작 표는 동작 키 12개×역할 6개가 됐다(종결 동작 추가, `926a91d`). 2026-12-23에 감사·릴리스·신뢰 발행·공급망 조회의 역할별 403과 완료 경로의 역할 부족 거부를 시험으로 고정했다(`8db5c54`). 정책 확정과 운영 검증은 불가 | 검토 주기·담당자·경보 경로 결정, 운영자 호스트 승인 | [7505268357](https://github.com/object-so/swiftregistry-io/issues/593#issuecomment-7505268357), [8db5c54](https://github.com/object-so/swiftregistry-io/commit/8db5c54) |
+| [#594](https://github.com/object-so/swiftregistry-io/issues/594) 운영자 콘솔 | 10개 메뉴 예시 화면, 미구현 버튼 비활성, 전용 호스트 검증, 메뉴별 API 분류, 감사 보존·폐기 정책, 민감 작업 결과 상태. 구현된 메뉴는 5개다 | 부분. 12-19에 기록한 코드 결함 4건(C1~C4)은 2026-12-23에 고쳤다(`7ab85a8`, `926a91d`, `8631b8a`, 미배포). 거부된 민감 작업은 화면이 사유를 보여 준다. 문서 불일치 9건의 처리 상태는 이번에 다시 대조하지 않아 미확인이다. 실제 운영 콘솔은 불가 | 감사 보존 기간, 미확정 메뉴 범위, 운영자 계정과 호스트 | [7506312439](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7506312439), [12-19 결함 기록](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7861976257) |
+| [#595](https://github.com/object-so/swiftregistry-io/issues/595) 민감 작업 | 격리·해제의 ZIP 본문 전송과 캐시 무효화, 사유의 개인정보 최소화, 외부 결제 성공 뒤 DB·감사 실패의 실대사, 잠금 경합과 결제 제출 대기 중 세션 변경의 재인가, rollback 3단계, 결과 화면, 권한 검토·회수 경보, 감사 보존 | 부분. 코드로 가능한 거부·재인가 시험은 12-18에 보강했다(11종×8사유). 2026-12-23에 결함 C1~C4를 고쳤다(`7ab85a8`, `926a91d`, `8631b8a`, 미배포). 미재현 3건은 시험으로 고정했다(`8db5c54`): 계정 행 잠금 경합, 결제 제출을 기다리는 도중의 세션 변경, 격리 릴리스의 읽기 12요청. 결제 조회·대사의 HTTP 경로 시험도 넣었다. 동작별 대상 행의 잠금 경합, 실제 캐시 무효화, Toss 실대사, 정책은 남았다 | Toss 시험 상점, 감사 보존·폐기 기간, 담당자 | [7521286179](https://github.com/object-so/swiftregistry-io/issues/595#issuecomment-7521286179), [7506105230](https://github.com/object-so/swiftregistry-io/issues/595#issuecomment-7506105230), [12-18 시험](https://github.com/object-so/swiftregistry-io/issues/595#issuecomment-7824935734), [12-19 결함 기록](https://github.com/object-so/swiftregistry-io/issues/595#issuecomment-7861976528), [877dd9d](https://github.com/object-so/swiftregistry-io/commit/877dd9d) |
+| [#596](https://github.com/object-so/swiftregistry-io/issues/596) P4 | 하위 #602 #605 #606 #607. #598·#600은 12-17에 닫혔다. 본문의 #600 줄은 12-19에 체크했고, #598 줄은 공통 계약 3줄의 근거가 없어 체크하지 않았다 | 부분. 근거가 모든 절을 덮는 줄만 체크할 수 있다 | 하위 이슈의 조치 | [7506444888](https://github.com/object-so/swiftregistry-io/issues/596#issuecomment-7506444888) |
+| [#602](https://github.com/object-so/swiftregistry-io/issues/602) 공급망 | 운영 스캐너 적용, 실제 공급망 경보 수신과 운영자 응답. 본문 미체크 1개 | 부분. MinIO 검증은 버전 하한(`f883690`), Go 의존성 HIGH 10건 해소(`134d08c`), producer 고정값 갱신(`891ca95`)으로 복구했고 `23c27ff`에서 통과했다([main 50214499731](https://github.com/object-so/swiftregistry-io/actions/runs/50214499731)). 운영 MinIO 이미지는 백업을 확인한 뒤 바꾸고 v0.19.7로 따로 배포하기로 2026-12-23에 정했다. 게시 workflow를 main에서 실행했고 조회 때 대기 상태였다([51310172227](https://github.com/object-so/swiftregistry-io/actions/runs/51310172227)). 이미지 비교와 pin 변경은 GHCR 읽기 권한 뒤에 한다 | 운영 정책 활성화 승인, 알림 수신자와 메일 제공자 설정, GHCR `read:packages` 권한 | [7595906443](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7595906443), [MinIO 정정](https://github.com/object-so/swiftregistry-io/issues/1#issuecomment-7812063574) |
+| [#605](https://github.com/object-so/swiftregistry-io/issues/605) CLI·스킬 | GHCR 이미지 pull 뒤 CLI 실행(익명 401, 현재 자격 403), 실제 JFrog 연동, 공통 체크박스 3개 | 부분. 12-18에 스킬 주장 149개를 대조해 불일치를 고쳤다. GHCR와 JFrog는 외부 권한이 필요하다 | GHCR `read:packages` 권한 또는 패키지 공개, JFrog 시험 인스턴스 | [7598916525](https://github.com/object-so/swiftregistry-io/issues/605#issuecomment-7598916525), [7598896864](https://github.com/object-so/swiftregistry-io/issues/605#issuecomment-7598896864), [12-18 대조](https://github.com/object-so/swiftregistry-io/issues/605#issuecomment-7825481617) |
+| [#606](https://github.com/object-so/swiftregistry-io/issues/606) 운영 검증 | 기능별 증거 분리, quota·SLO·경보 임계값, 복원과 RPO/RTO, 성능 목표, 증거 유효 조건과 런북. 미러 자동 수집은 2026-12-23에 채택하지 않기로 확정해 남은 항목에서 뺐다 | 부분. 워커 설정 전달은 v0.19.4에 배포하고 확인했다. 미러 자동 수집 서버 기능은 만들지 않는다. 수동 CLI 미러가 정식 경로다. 이슈에 이 결정을 기록하는 일은 7단계에 남았다 | SLO·RPO/RTO 정책, 운영 조직 로그인과 미러 프로필 승인, 시험 수신처 | [7599626336](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7599626336), [워커](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7598965864), [미등록 작업](https://github.com/object-so/swiftregistry-io/issues/606#issuecomment-7506757834) |
+| [#607](https://github.com/object-so/swiftregistry-io/issues/607) 화면·최종 대조 | 운영자 4화면과 보호 화면, 값이 채워지지 않은 7개 화면, 1280 폭, 모션, 상호작용 상태, 최종 종료 대조, #126~#131 미체크 항목 대조 | 부분. 12-18에 828건을 캡처했고 유효 768건(64화면)에서 레이아웃 결함은 0건이다. 2026-12-23에 1280 폭, 모션 감소, 상호작용 상태를 33화면×3언어×2테마로 캡처했다. 넘침과 잘림은 0건이다. 운영자 화면 12장은 개발 서버와 모의 API로 찍었다. 대화상자 위치 결함 1건을 찾아 고쳤고(`e984ad7`) 웹 관찰 11건 가운데 8건을 고쳤다(`870428c`). 둘 다 미배포다 | 운영 로그인 세션과 운영자 권한 | [7540371501](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7540371501), [관계 감사](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7519018648), [12-18 캡처](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7825482223), [007f3bb](https://github.com/object-so/swiftregistry-io/commit/007f3bb) |
+| [#627](https://github.com/object-so/swiftregistry-io/issues/627) 환경 버전 보관 | 저장소 승인(역할·암호화·키·보존), 승인된 방식에서 이전 버전 조회·거부 재현과 체크포인트 대조 | 불가. 저장소 선택이 선행 조건이다. 기존 백업 버킷에는 Object Lock이 없다 | 저장소, 읽기·쓰기·삭제 역할, 키, 보존 기간 승인 | [7598824712](https://github.com/object-so/swiftregistry-io/issues/627#issuecomment-7598824712), [버킷 조건](https://github.com/object-so/swiftregistry-io/issues/627#issuecomment-7506615136) |
+
+닫힘: #598([근거](https://github.com/object-so/swiftregistry-io/issues/598#issuecomment-7799633498)), #600([근거](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7799634868)). 운영 다음 페이지를 실증하고 2026-12-17에 닫았다. #598 본문의 공통 계약 3줄은 미체크로 남아 있어 닫힘 판정의 재확인이 필요하다.
+
+## 외부 대기 재개 조건
+
+s17 표에서 두 줄이 바뀌었다. 미러 자동 수집 채택 결정은 '채택하지 않음'으로 끝나 뺐다. MinIO 줄은 결정이 끝나 권한 대기로 바꿨다.
+
+| 재개 조건 | 관련 이슈 | 재개할 작업 |
+|---|---|---|
+| Toss 시험 상점 키, 계량 활성화와 과금 전환 시각 | #585 #595 #580 | 스풀 검증·결제 대사 후 승인 시각에 전환한다 |
+| GitHub·Google 시험 앱 등록 | #589 #590 | 실계정 로그인·연결·해제·동의 철회를 시험한다 |
+| console·admin DNS 전환 승인, 운영자 계정 | #587 #593 #594 #607 | TLS·역할·교차 조직과 보호 화면을 확인한다 |
+| 환경 파일 저장소와 분리 복구 환경, RPO/RTO 값 | #627 #124 #606 #587 | 이전 환경 조회·거부와 분리 복구 시간을 검증한다 |
+| 감사 보존·폐기 기간, 권한 검토 주기와 담당자 | #593 #594 #595 | 권한 회수·경보와 감사 폐기를 검증한다 |
+| Enterprise 게이트웨이, 원본 MinIO 읽기 전용 관리자 역할 | #118 #124 | CONNECT·TLS·차단과 버킷 정책을 확인한다 |
+| GHCR 읽기 권한, JFrog 시험 인스턴스, 경보 수신처와 메일 제공자, 운영 정책 활성화 승인 | #605 #602 #606 | CLI 실행·연동·경보 수신을 각각 검증한다 |
+| GHCR `read:packages` 권한(사용자 조치), MinIO 게시 실행 51310172227 완료 | #602 | 운영 이미지와 새 이미지를 비교하고 pin을 바꾼다. 최신 백업과 되돌리기 절차를 확인한 뒤 v0.19.7을 배포한다 |
+
+## 원격 브랜치 판정
+
+2026-12-23 로컬 참조 기준이다. `git fetch`를 하지 않았으므로 지우기 전에 원격과 다시 비교한다. main은 `23c27ff`, develop은 `5acc084`이고 develop이 19커밋 앞선다.
+
+- develop에 들어갔고 main에는 아직 없는 브랜치 5개다. `fix/587-registry-management-prefixes` 7f880b4, `fix/595-operator-action-outcomes` 8631b8a, `test/587-595-authorization-gaps` 8db5c54, `fix/607-web-observations` e984ad7, `docs/s17-closeout-final` d8d9677이다. v0.19.6 승급으로 main에 들어간 뒤 7단계에서 SHA를 기록하고 지운다.
+- `feature/125-enterprise-image-access` 5139690은 develop에 들어가지 않았다. s17의 판정대로 [일회성 검증](https://github.com/object-so/swiftregistry-io/issues/125#issuecomment-7481970890)으로 남긴다.
+- Dependabot 브랜치 2개가 남았다. `swift-nio-http2-1.46.1` 66e8d9b와 `types/node-26.6.12` 3c58a01이다. 1.46.1 갱신은 7단계에서 판정한다. 두 브랜치에 연결된 열린 PR이 있는지는 조회하지 못해 미확인이다.
+- s18에서 지운 브랜치는 없다.
+
+## 로컬 도구 버전
+
+2026-12-23에 각 도구의 버전 명령으로 확인했다. CI·런타임의 `swift:6.1` digest, Node 24, pnpm 9.15.4 고정값은 바꾸지 않는다. 로컬 pnpm은 CI 고정값과 다르다. 로컬 Node 26에서는 웹 단위 시험 31건이 실패해 웹 시험은 Node 24.14.1로 실행했다.
+
+| 도구 | 버전 |
+|---|---|
+| Claude Code | 2.1.357 |
+| codex-cli | 0.179.0 |
+| gh | 2.108.0 |
+| Docker | 29.10.2 |
+| Node | 26.13.1 |
+| pnpm | 11.5.1 |
+| Swift | 6.4.4 |
+| swiftformat | 0.64.8 |
+| graphify | 0.9.132 |
+| codegraph | 1.6.7 |
+| hc(Herdr Core) | 0.1.23 |
+| herdr | 0.9.5 |
+| Python | 3.14.5 |
