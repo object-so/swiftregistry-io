@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/client";
 import { operatorRequest } from "@/lib/api/operator";
 import { requestPasskeyAssertion } from "@/lib/auth/passkeys";
 import en from "@/messages/en.json";
@@ -16,8 +17,8 @@ const operationID = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const payment = { attemptID, organizationID: operatorID, balanceWon: 900, cancellationEnabled: true };
 const credential = {} as Awaited<ReturnType<typeof requestPasskeyAssertion>>;
 
-function lookupPayment() {
-  render(<OperatorPayment locale="en" operatorID={operatorID} copy={copy} disabled={false} onBusyChange={() => {}} />);
+function lookupPayment(canClose = false) {
+  render(<OperatorPayment canClose={canClose} locale="en" operatorID={operatorID} copy={copy} disabled={false} onBusyChange={() => {}} />);
   fireEvent.change(screen.getByLabelText(copy.attempt), { target: { value: attemptID } });
   fireEvent.click(screen.getByRole("button", { name: copy.lookup }));
 }
@@ -150,4 +151,25 @@ it("rejects non-string operation IDs returned by payment lookup", async () => {
   expect(screen.queryByRole("button", { name: copy.reconcile })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it.each([404, 409])("shows definite rejection for closure HTTP %d", async status => {
+  const request = vi.mocked(operatorRequest);
+  request.mockReset().mockResolvedValueOnce({ ...payment, cancellationEnabled: false, pendingOperationID: operationID })
+    .mockResolvedValueOnce({ userVerification: "required" }).mockRejectedValueOnce(new ApiError(status, undefined));
+  vi.mocked(requestPasskeyAssertion).mockReset().mockResolvedValueOnce(credential);
+  lookupPayment(true);
+  fireEvent.change(await screen.findByLabelText(copy.closeReason), { target: { value: "Reviewed" } });
+  fireEvent.click(screen.getByRole("button", { name: copy.close }));
+  expect((await screen.findByRole("alert")).textContent).toBe(status === 404 ? copy.notFound : copy.conflict);
+  expect(request.mock.calls[1][3]).toEqual({ kind: "closePaymentCancellation", operationID, reason: "Reviewed" });
+  expect(screen.queryByText(copy.unknown)).toBeNull();
+});
+
+it("keeps reconciliation available without closure permission", async () => {
+  vi.mocked(operatorRequest).mockReset().mockResolvedValueOnce({ ...payment, cancellationEnabled: false, pendingOperationID: operationID });
+  lookupPayment();
+  expect(await screen.findByRole("button", { name: copy.reconcile })).toBeTruthy();
+  expect(screen.queryByLabelText(copy.closeReason)).toBeNull();
+  expect(screen.queryByRole("button", { name: copy.close })).toBeNull();
 });

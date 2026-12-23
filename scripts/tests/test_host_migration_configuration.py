@@ -41,8 +41,15 @@ class HostMigrationConfigurationTests(unittest.TestCase):
         self.assertIn("@operator_ready expression {env.ADMIN_ORIGIN} == 'https://{$ADMIN_HOST}'", edge)
         self.assertIn('reverse_proxy @operator_api api:8080', edge)
         self.assertIn('import security_headers no-referrer', edge)
-        for path in ['/csrf', '/passkey/options', '/passkey', '/invitation/verify', '/invitation/complete', '/me', '/logout', '/action/options', '/action']:
-            self.assertIn('/api/operator/auth' + path, edge)
+        pattern = re.search(r'@operator_api path_regexp operator_api (\S+)', edge)
+        self.assertIsNotNone(pattern)
+        for path in ['/audit', '/release', '/payment', '/payment/reconcile', '/csrf', '/passkey/options', '/passkey', '/invitation/verify', '/invitation/complete', '/me', '/logout', '/action/options', '/action']:
+            self.assertRegex('/api/operator/auth' + path, pattern.group(1))
+        for route in ['trusted-publishers', 'supply-chain/candidates']:
+            prefix = '/api/operator/auth/' + route + '/'
+            self.assertRegex(prefix + 'abc', pattern.group(1))
+            for suffix in ['', 'abc/', 'abc/extra']:
+                self.assertNotRegex(prefix + suffix, pattern.group(1))
         self.assertNotIn('/api/auth/me', edge.split('{$ADMIN_HOST} {', 1)[1])
         self.assertIn('only disabled is deployable now', (ROOT / 'scripts/deploy-prod.sh').read_text())
 

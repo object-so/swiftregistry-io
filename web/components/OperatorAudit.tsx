@@ -17,7 +17,7 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
   const [search, setSearch] = useState<OperatorAuditSearch | undefined>();
   const [revision, setRevision] = useState(0);
   const [reason, setReason] = useState("");
-  const [exportStatus, setExportStatus] = useState<"pending" | "failed" | "unconfirmed" | null>(null);
+  const [exportStatus, setExportStatus] = useState<"notFound" | "conflict" | "pending" | "failed" | "unconfirmed" | null>(null);
   const exportRequest = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
@@ -62,6 +62,8 @@ export function OperatorAudit({ locale, operatorID, labels, canExport }: { local
           setItems(null);
           setError("denied");
           setExportStatus(null);
+        } else if (submitted && error instanceof ApiError && [404, 409].includes(error.status)) {
+          setExportStatus(error.status === 404 ? "notFound" : "conflict");
         } else {
           setExportStatus(submitted ? "unconfirmed" : "failed");
         }

@@ -126,7 +126,7 @@ export function OperatorIdentity({ locale, labels }: { locale: string; labels: D
           canExport={Boolean(me.allowedActions?.includes("exportAudit"))} />}
       {me && canCancelPayment && section === "operator-payment" && !pending &&
         <OperatorPayment key={me.account.id} locale={locale} operatorID={me.account.id}
-          copy={labels.payment} disabled={actionPending} onBusyChange={setActionPending} />}
+          canClose={me.allowedActions?.includes("closePaymentCancellation")} copy={labels.payment} disabled={actionPending} onBusyChange={setActionPending} />}
       {me && canQuarantine && section === "operator-quarantine" && !pending &&
         <OperatorReleaseQuarantine key={me.account.id} locale={locale} operatorID={me.account.id}
           copy={labels.releaseQuarantine} disabled={actionPending} onBusyChange={setActionPending} />}

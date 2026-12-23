@@ -1,6 +1,6 @@
 # 운영자 역할·동작 표와 콘솔 메뉴별 API 분류 (#593, #594)
 
-기준 코드: `23c27ff`(v0.19.5 태그). 서버 인가 소스와 운영자 화면 소스의 마지막 변경 커밋은 `96af531`(2026-12-08)이다. 담당은 [#593](https://github.com/object-so/swiftregistry-io/issues/593)과 [#594](https://github.com/object-so/swiftregistry-io/issues/594)이다. 동작별 허용 역할의 정본은 [운영자 인가](operator-authorization.md)이고, 화면 계약은 [운영자 콘솔 화면 계약](operator-console.md)이다. 호스트와 인증 수단의 조합은 [호스트·인증 수단·조직·역할 조합표](../p2-host-org/host-auth-org-role-matrix.md)가 다룬다.
+최초 조사 기준 코드(아래 행 번호는 최초 조사 당시 기준): `23c27ff`(v0.19.5 태그). 서버 인가 소스와 운영자 화면 소스의 마지막 변경 커밋은 `96af531`(2026-12-08)이다. 담당은 [#593](https://github.com/object-so/swiftregistry-io/issues/593)과 [#594](https://github.com/object-so/swiftregistry-io/issues/594)이다. 동작별 허용 역할의 정본은 [운영자 인가](operator-authorization.md)이고, 화면 계약은 [운영자 콘솔 화면 계약](operator-console.md)이다. 호스트와 인증 수단의 조합은 [호스트·인증 수단·조직·역할 조합표](../p2-host-org/host-auth-org-role-matrix.md)가 다룬다.
 
 이 문서는 2026-12-19에 소스와 이슈 코멘트를 읽어 작성했고, 4절의 결함은 같은 날 반증 관점에서 다시 검증한 결과이다. 빌드, 테스트, 브라우저 실행은 하지 않았다. 검토 주기, 담당자, 감사 보존 기간과 같은 정책 확정은 범위 밖이므로 5절에 결정 대기 항목으로만 적었다.
 
@@ -35,17 +35,17 @@
 
 ### 2.1 판정 구조
 
-운영자 역할은 여섯 개이다(`server/Sources/RegistryCore/Entities/OperatorAccount.swift:10-17`). 동작 키 `OperatorActionKey`는 열한 개이다(`server/Sources/RegistryAPI/Auth/OperatorActionContext.swift:4-15`).
+운영자 역할은 여섯 개이다(`server/Sources/RegistryCore/Entities/OperatorAccount.swift:10-17`). 동작 키 `OperatorActionKey`는 열두 개이다(`server/Sources/RegistryAPI/Auth/OperatorActionContext.swift:4-15`).
 
 판정 위치는 다음과 같다. 아래 표의 칸에는 이 약어를 붙였다.
 
 | 약어 | 위치 | 내용 |
 | --- | --- | --- |
-| J-a | `server/Sources/RegistryAPI/Auth/OperatorActionContext.swift:19-20` | 아홉 개 키의 필요 역할을 `superadmin`으로 정한다. |
+| J-a | `server/Sources/RegistryAPI/Auth/OperatorActionContext.swift:19-20` | 열 개 키의 필요 역할을 `superadmin`으로 정한다. |
 | J-b | `server/Sources/RegistryAPI/Auth/OperatorActionContext.swift:21` | 격리와 복원 두 키의 필요 역할을 `security`로 정한다. |
 | J-c | `server/Sources/RegistryAPI/Auth/OperatorActionContext.swift:25-27` | 허용 역할 목록에 `superadmin`을 항상 포함한다. |
 
-집행 위치는 다음과 같다. 열한 개 키 전부가 같은 경로를 지난다.
+집행 위치는 다음과 같다. 열두 개 키 전부가 같은 경로를 지난다.
 
 | 약어 | 위치 | 내용 |
 | --- | --- | --- |
@@ -59,12 +59,12 @@
 
 | 약어 | 테스트 | 검증 범위 |
 | --- | --- | --- |
-| T1 | `testSensitiveActionOptionsRequireAnAllowedActiveOperatorRole` (`server/Tests/RegistryAPITests/OperatorPersistenceDBTests.swift:782`) | 단일 역할 6종과 역할 조합 2종이 열한 개 동작의 `POST /action/options`를 직접 호출한다. 허용이면 200과 UV 필수, 거부이면 403이며, 거부된 요청이 챌린지를 남기지 않는지 계정별 발급 수로 확인한다. `POST /action` 완료 경로는 호출하지 않는다. |
+| T1 | `testSensitiveActionOptionsRequireAnAllowedActiveOperatorRole` (`server/Tests/RegistryAPITests/OperatorPersistenceDBTests.swift:782`) | 단일 역할 6종과 역할 조합 2종이 열두 개 동작의 `POST /action/options`를 직접 호출한다. 허용이면 200과 UV 필수, 거부이면 403이며, 거부된 요청이 챌린지를 남기지 않는지 계정별 발급 수로 확인한다. `POST /action` 완료 경로는 호출하지 않는다. |
 | T2 | `testAvailableActionsDenyEmptyAndNonAdministrativeRoleCombinations` (`server/Tests/RegistryAPITests/OperatorActionContextTests.swift:123`) | 빈 역할, 비관리 단일 역할, 비관리 역할 전체 조합의 `allowedActions` 계산을 확인한다. DB와 HTTP를 사용하지 않는다. |
 | T3 | `testSupportOperatorCannotListTargetsOrRequestPrivilegedActionChallenges` (`server/Tests/RegistryAPITests/OperatorPersistenceDBTests.swift:706`) | 지원 역할의 `allowedActions`가 비어 있고 역할 변경 대상 목록이 없으며, 릴리스 조회와 초대·역할 변경 챌린지 요청이 403인지 확인한다. |
-| T4 | `testSensitiveActionsRejectMissingBindingAndInvalidRequestBoundaries` (`server/Tests/RegistryAPITests/OperatorPersistenceDBTests.swift:744`) | 최고운영자라도 CSRF 누락, 다른 Host, 다른 Origin이면 두 경로 모두 403이고, 챌린지 결합이 없는 완료 요청은 401인지 열한 개 동작 전부로 확인한다. |
+| T4 | `testSensitiveActionsRejectMissingBindingAndInvalidRequestBoundaries` (`server/Tests/RegistryAPITests/OperatorPersistenceDBTests.swift:744`) | 최고운영자라도 CSRF 누락, 다른 Host, 다른 Origin이면 두 경로 모두 403이고, 챌린지 결합이 없는 완료 요청은 401인지 열두 개 동작 전부로 확인한다. |
 
-### 2.2 표 A: 동작 키 11개 × 역할 6개
+### 2.2 표 A: 동작 키 12개 × 역할 6개
 
 각 칸은 "판정 (판정 위치, 거부 검증 테스트)" 형식이다. 모든 칸의 집행 위치는 E1~E4로 같다.
 
@@ -78,16 +78,18 @@
 | `quarantineRelease` | 허용 (J-b·J-c, T1) | 허용 (J-b, T1) | 거부 (J-b, T1) | 거부 (J-b, T1) | 거부 (J-b, T1) | 거부 (J-b, T1) | 필요 | 필요 |
 | `restoreRelease` | 허용 (J-b·J-c, T1) | 허용 (J-b, T1) | 거부 (J-b, T1) | 거부 (J-b, T1) | 거부 (J-b, T1) | 거부 (J-b, T1) | 필요 | 필요 |
 | `cancelPayment` | 허용 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 필요 | 필요 |
+| `closePaymentCancellation` | 허용 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 필요 | 필요 |
 | `activateTrustedPublisher` | 조건부 허용 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 필요 | 필요 |
 | `approveSupplyChainException` | 허용 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 필요 | 필요 |
 | `revokeSupplyChainException` | 허용 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 거부 (J-a, T1) | 필요 | 필요 |
 
 표 A를 읽을 때 필요한 사항은 다음과 같다.
 
-- **재인증**: 열한 개 동작 모두 UV 패스키 재인증이 필요하다. 챌린지 발급 응답이 `userVerification: "required"`를 지정하고(`OperatorActionController.swift:134-135`), 완료 시 `requireUserVerification: true`로 검증한다(`OperatorActionController.swift:193-195`). 챌린지는 운영자, 세션 해시, origin, 동작 내용에 결합되며 5분 뒤 만료된다(`OperatorActionContext.swift:165-184`).
-- **사유**: 아홉 개 동작은 사유가 필수이다. 사유는 비어 있지 않아야 하고 500바이트 이하이며 앞뒤 공백, 제어 문자, 자격 증명으로 보이는 문자열을 포함할 수 없다(`OperatorActionContext.swift:126-131`). `invite`와 `cancelInvitation`에는 사유 필드가 없다(`OperatorActionContext.swift:35-36`). 따라서 이 두 동작의 감사 이벤트에는 사유가 기록되지 않는다(`OperatorActionController.swift:282-283`).
+- **재인증**: 열두 개 동작 모두 UV 패스키 재인증이 필요하다. 챌린지 발급 응답이 `userVerification: "required"`를 지정하고(`OperatorActionController.swift:134-135`), 완료 시 `requireUserVerification: true`로 검증한다(`OperatorActionController.swift:193-195`). 챌린지는 운영자, 세션 해시, origin, 동작 내용에 결합되며 5분 뒤 만료된다(`OperatorActionContext.swift:165-184`).
+- **사유**: 열 개 동작은 사유가 필수이다. 사유는 비어 있지 않아야 하고 500바이트 이하이며 앞뒤 공백, 제어 문자, 자격 증명으로 보이는 문자열을 포함할 수 없다(`OperatorActionContext.swift:126-131`). `invite`와 `cancelInvitation`에는 사유 필드가 없다(`OperatorActionContext.swift:35-36`). 따라서 이 두 동작의 감사 이벤트에는 사유가 기록되지 않는다(`OperatorActionController.swift:282-283`).
 - **역할 합성**: 허용은 보유 역할의 합집합으로 계산한다. T1의 조합 시나리오에서 operator·auditor·support·billing 조합은 허용 동작이 0개이고, security·auditor·billing 조합은 격리와 복원만 허용된다(`OperatorPersistenceDBTests.swift:800-801`). 명시적 deny 규칙은 코드에 없다.
 - **`activateTrustedPublisher`의 조건**: 신뢰 발행 키가 설정되지 않은 환경에서는 최고운영자에게도 404를 반환하고(`OperatorActionController.swift:127`, `:154`), `allowedActions`에서도 제외한다(`OperatorAuthController.swift:47`).
+- **`closePaymentCancellation`의 추가 조건**: 대기 작업 접수 30분 뒤부터 작업 ID와 사유를 새 증명에 결합한다. 결제사 조회 결과별 처리는 4절 C2를 따른다.
 - **`cancelPayment`의 추가 조건**: 결제사 환경이 live이면 별도 활성화 환경 변수가 켜져 있어야 한다(`OperatorActionController.swift:221-222`). 결제사에 전송하기 직전에 세션, superadmin 역할, 증명 만료를 다시 확인한다(`OperatorActionController.swift:314-319`).
 - **`grantRole`·`revokeRole`의 추가 조건**: 완료 트랜잭션이 부트스트랩 상태 행을 먼저 잠근다(`OperatorActionController.swift:173-175`). 마지막 활성 최고운영자 보호는 DB 규칙이 담당하며 `testConcurrentAuthorityRemovalsPreserveOneSuperadmin`(`server/Tests/RegistryAPITests/OperatorBootstrapDBTests.swift:153`)이 검증한다. 이번 조사에서 DB 규칙의 정의 위치는 읽지 않았다.
 
@@ -105,15 +107,15 @@
 | `GET /trusted-publishers/{registrationID}` | 조건부 허용 | 거부 | 거부 | 거부 | `activateTrustedPublisher` 키로 E1을 호출한다(`OperatorActionController.swift:75`). 신뢰 발행이 꺼져 있으면 404이다(`:76`). | 역할별 거부 테스트를 찾지 못했다. 최고운영자의 비활성 환경 404(`OperatorPersistenceDBTests.swift:367`)와 활성 환경 200(`:374-381`)은 확인된다. | 기록하지 않는다. |
 | `GET /supply-chain/candidates/{candidateID}` | 허용 | 거부 | 거부 | 거부 | `approveSupplyChainException` 키로 E1을 호출한다(`OperatorActionController.swift:112`). | 역할별 거부 테스트를 찾지 못했다. 최고운영자의 200(`OperatorPersistenceDBTests.swift:498-506`)은 확인된다. | 기록하지 않는다. |
 | `POST /payment` (결제 요약) | 허용 | 거부 | 거부 | 거부 | `OperatorPaymentController.swift:23` | 서버 테스트에서 이 경로를 호출하는 테스트를 찾지 못했다. | 대상 ID와 함께 기록한다(`OperatorPaymentController.swift:29-35`). |
-| `POST /payment/reconcile` (취소 대사) | 허용 | 거부 | 거부 | 거부 | `OperatorPaymentController.swift:51` | 서버 테스트에서 이 경로를 호출하는 테스트를 찾지 못했다. 서비스 계층은 `testOperatorCancellationReconcilesLostFullAndPartialResponsesWithoutResubmitting`(`server/Tests/RegistryWorkerTests/TossBillingDBTests.swift:141`)이 검증한다. | 대상 ID 없이 기록한다(`OperatorPaymentController.swift:54`). |
+| `POST /payment/reconcile` (취소 대사) | 허용 | 거부 | 거부 | 거부 | `OperatorPaymentController.reconcileOperatorPayment` | `OperatorCancellationDBTests.swift`에서 최고운영자의 대사와 감사를 검사한다. | 작업 ID로 기록한다. |
 
 모든 인증 경로에 공통으로 적용되는 경계는 `OperatorSessionGuard`가 담당한다. Host와 Origin 검사(`OperatorSessionGuard.swift:22-25`), 운영자 전용 CSRF(`:26`), 세션 해석(`:28-32`), 화면에 표시한 운영자 ID와 세션 운영자의 일치 검사(`:33-37`, `:46-53`) 순서이다. 이 경계의 거부는 `OperatorSessionGuardTests`의 세 테스트와 T4가 검증한다.
 
 ### 2.4 거부 검증의 빈틈
 
 - 회수된 권한(stale grant)의 거부는 세션 저장소 수준에서 검증된다. `testOperatorSessionRejectsRevokedAuthorityAndExpiredCredentials`(`OperatorPersistenceDBTests.swift:1145`)는 계정 정지, grant 회수, 패스키 삭제, RP 불일치, 절대·유휴 만료, 세션 폐기의 일곱 경우에 세션이 해석되지 않음을 확인한다. `testRiskChangesCannotReviveOldSessionsWhenAuthorityIsRestored`(`:1167`)는 역할이나 grant가 바뀌면 그 운영자의 모든 세션이 영구 폐기되고 대기 중인 재인증 챌린지가 삭제되며, 권한을 되돌려도 이전 세션이 살아나지 않음을 확인한다(`:1202-1211`).
-- `POST /action` 완료 경로의 HTTP 거부는 세션이 폐기된 경우만 확인된다. 로그아웃 뒤에 미리 발급받은 증명으로 완료를 요청하면 401이고 내보내기 감사가 늘지 않는다(`:426-433`). 역할이 부족한 운영자가 완료 경로를 직접 호출하는 경우(E3)와, 세션은 유효한데 트랜잭션 안의 grant 재확인(E4)만으로 거부되는 경우를 호출하는 테스트는 찾지 못했다. 위의 DB 규칙이 세션과 챌린지를 먼저 폐기하므로 E4의 grant 재확인은 이중 방어에 해당한다.
-- 결제 요약과 취소 대사의 HTTP 경로는 허용과 거부 모두 서버 테스트를 찾지 못했다. `server/Tests`에서 해당 경로 문자열을 검색한 결과가 0건이었다. 경로를 문자열 결합으로 만드는 테스트가 있다면 이 검색에 잡히지 않으므로 미확인으로 남긴다.
+- `POST /action` 완료 경로의 거부 시험은 세션 폐기, 증명 재사용, 대상 부재와 상태 충돌을 포함한다. 로그아웃 뒤에 미리 발급받은 증명으로 완료를 요청하면 401이고 내보내기 감사가 늘지 않는다(`:426-433`). 역할이 부족한 운영자가 완료 경로를 직접 호출하는 경우(E3)와, 세션은 유효한데 트랜잭션 안의 grant 재확인(E4)만으로 거부되는 경우를 호출하는 테스트는 찾지 못했다. 위의 DB 규칙이 세션과 챌린지를 먼저 폐기하므로 E4의 grant 재확인은 이중 방어에 해당한다.
+- 결제 요약의 HTTP 허용·거부와 대사의 역할별 거부는 추가 검증이 필요하다.
 - 신뢰 발행 등록 조회는 최고운영자의 비활성 환경 404(`:367`), 활성 환경 200(`:374-381`), 활성화 뒤 404(`:417-419`)가 확인된다. 공급망 후보 조회는 최고운영자의 200(`:498-506`)이 확인된다. 두 조회 모두 다른 역할의 403은 테스트를 찾지 못했다.
 - 감사 조회의 거부는 지원 역할 하나로만 검증된다.
 
@@ -125,7 +127,7 @@
 
 제품의 운영자 화면은 언어별 경로 네 개뿐이다. `web/app/[locale]/(operator)/` 아래에 `operator`, `operator-login`, `operator-invitation`, `operator-recovery`가 있다. 메뉴는 별도 경로가 아니라 `/{locale}/operator` 한 화면의 해시 섹션이며, 섹션 목록은 다섯 개로 고정돼 있다(`web/components/OperatorIdentity.tsx:84-90`). 운영자 화면 전체는 Host가 운영자 origin과 일치할 때만 열린다(`web/app/[locale]/(operator)/layout.tsx:15`).
 
-엣지 프록시는 운영자 API 13개 경로만 전달하고 나머지는 404로 응답한다(`infra/caddy/hosts/split.caddy:85`, `:104`, `:108`). 서버가 등록한 운영자 경로는 15개이다(`server/Sources/RegistryAPI/Auth/OperatorAuthController.swift:14-29`).
+split 엣지는 운영자 호스트 활성 조건이 맞으면 서버에 등록된 15개 API 경로를 전달한다. 두 동적 조회 경로는 식별자 한 조각만 허용한다.
 
 ### 3.2 분류표
 
@@ -139,7 +141,7 @@
 | packages (패키지·릴리스) | 격리·복원만 구현됐다. `web/components/OperatorReleaseQuarantine.tsx`가 `#operator-quarantine` 섹션이다. 목록, 필터, 일반 상세는 없다. | `lookupOperatorRelease`(`POST /release`)는 security와 superadmin에게 허용된다. 격리와 복원은 `completeOperatorAction`의 `quarantineRelease`·`restoreRelease`이며 같은 역할과 UV 재인증, 사유가 필요하다. | 메뉴는 두 키가 모두 허용될 때만 나타난다(`OperatorIdentity.tsx:82`, `:88`, `:130`). 실행 버튼은 대상 조회와 유효한 사유가 없으면 비활성이다(`OperatorReleaseQuarantine.tsx:118`). 목록·필터 관련 요소는 렌더링되지 않는다. | 처리 중(`:109`, `:119`), 저장 완료(`:88`), 실패와 결과 미확정(`:91-96`), 대상 없음(`:62`)을 구분한다. 결과 미확정이면 대상을 지우고 재조회를 안내한다(`web/messages/ko.json:37`). 상관 ID는 표시하지 않는다. | P3 신규(#595 인가·감사), P4 선행(#599·#600 가시성) |
 | jobs (가져오기·미러·작업) | 미구현이다. 웹 경로와 섹션이 없다. | 운영자용 API가 없다. | 메뉴 항목과 버튼이 렌더링되지 않는다. | 해당 없음 | 미구현, P4 선행(#606) |
 | security (보안 사건) | 미구현이다. 사건 목록과 상세가 없다. 릴리스 격리는 packages 행에 있다. | 운영자용 사건 API가 없다. | 메뉴 항목과 버튼이 렌더링되지 않는다. | 해당 없음 | 미구현 |
-| billing (구독·결제) | 결제 시도 단건 조회, 취소, 대사만 구현됐다. `web/components/OperatorPayment.tsx`가 `#operator-payment` 섹션이다. 주문 목록은 없다. | `lookupOperatorPayment`(`POST /payment`)와 `reconcileOperatorPayment`(`POST /payment/reconcile`)는 superadmin만 허용된다. 취소는 `cancelPayment` 키이며 superadmin, UV 재인증, 사유, 금액과 예상 잔액 결합이 필요하다. | 메뉴는 `cancelPayment` 키가 있을 때만 나타난다(`OperatorIdentity.tsx:81`, `:87`, `:127`). 취소 폼은 서버가 `cancellationEnabled`를 참으로 내려줄 때만 렌더링된다(`OperatorPayment.tsx:99`). 대사 버튼은 대기 중인 작업 ID가 있을 때만 렌더링된다(`:137`). | 처리 중(`:147`), 결제사 확인 필요·전송 전 거부·결제사 확인 완료(`:132`, `web/messages/ko.json:13-15`), 실패와 결과 미확정(`:122`, `:148`)을 구분한다. 취소 작업 ID를 화면에 표시한다(`:133-136`). 결과 미확정 직후에는 작업 ID가 없어 결제를 다시 조회해야 대사 버튼이 나타난다. | P3 신규(#595 인가·감사), P2 재사용(#585 결제 효과) |
+| billing (구독·결제) | 결제 시도 단건 조회, 취소, 대사, 미적용 종결을 제공한다. 주문 목록은 없다. | 최고운영자가 `lookupOperatorPayment`와 `reconcileOperatorPayment`를 사용한다. `cancelPayment`는 시도 ID·금액·예상 잔액·사유, `closePaymentCancellation`은 작업 ID·사유에 UV 재인증을 요구한다. | 취소는 `cancellationEnabled`, 대사는 대기 작업 ID, 종결은 대기 작업 ID와 종결 권한이 필요하다. | 작업 ID와 대기·거부·확인을 표시한다. 완료 요청 404·409는 거부 사유를 표시한다. 응답이 유실되면 결제를 다시 조회한다. | P3 신규(#595 인가·감사), P2 재사용(#585 결제 효과) |
 | incidents (상태·공지) | 운영자 화면에는 구현이 없다. | 운영자용 쓰기 API가 없다. 공개 상태 조회 계약은 [화면 계약 13행](operator-console.md)이 언급하지만 이번 조사에서 해당 API를 확인하지 않았다. | 메뉴 항목과 버튼이 렌더링되지 않는다. | 해당 없음 | 미구현 (공개 조회 계약은 미확인) |
 | audit (감사 로그) | 구현됐다. `web/components/OperatorAudit.tsx`가 `#operator-audit` 섹션이다. | `listOperatorAudit`(`GET /audit`)은 superadmin과 auditor에게 허용된다. 내보내기는 `exportAudit` 키이며 superadmin, UV 재인증, 사유가 필요하다. | 메뉴는 화면이 역할 이름을 직접 보고 판단한다(`OperatorIdentity.tsx:80`, `:86`, `:124`). 내보내기 폼은 `exportAudit` 키가 있고 목록 조회가 성공했을 때만 렌더링된다(`OperatorAudit.tsx:108`). 기간별 내보내기와 폐기 관련 요소는 렌더링되지 않는다. | 내보내기는 처리 중, 실패, 결과 미확정을 구분하고(`:20`, `:116`), 결과 미확정이면 같은 화면에서 재제출을 막는다(`:28`). 조회는 로딩, 빈 결과, 검색 결과 없음, 접근 거부, 실패와 재시도를 구분한다(`:118-121`). 내보낸 파일 이름에 작업 ID가 들어간다(`:54`). | P3 신규(#595) |
 | operator policy (운영자 정책) | 구현됐다. 섹션은 `web/components/OperatorIdentity.tsx:133-137`이고 본문은 `web/components/OperatorInvitations.tsx`이다. | `operatorActionOptions`와 `completeOperatorAction`의 `invite`, `cancelInvitation`, `grantRole`, `revokeRole`을 사용한다. 대상 목록은 `operatorMe`의 `roleTargets`이다. 모두 superadmin만 허용된다. | 섹션은 `invite` 키가 있을 때만 나타난다(`OperatorIdentity.tsx:83`, `:133`). 역할 변경 영역은 `grantRole` 또는 `revokeRole` 키가 있을 때만 나타난다(`OperatorInvitations.tsx:105`). 버튼은 입력이 유효하지 않으면 비활성이다(`:102`, `:122-123`). 시안의 운영자 목록 표는 렌더링되지 않는다. | 처리 중(`:102`), 역할 변경 완료(`:125`), 초대 전송·취소 완료(`:132`), 패스키 확인 중단과 결과 미확인(`:84`, `:93`)을 구분한다. 결과 미확인 문구는 자동 재요청을 하지 않으며 초대 메일과 감사 기록을 확인하라고 안내한다(`web/messages/ko.json:60`). 401과 403은 로그인 화면으로 이동시킨다(`:83`). 초대 ID는 표시하지만(`:131`) 역할 변경에는 상관 ID가 없다. | P3 신규(#593) |
@@ -148,13 +150,26 @@
 
 | 동작 | 웹 화면 | 서버 API와 인가 조건 | 엣지 전달 | 비고 |
 | --- | --- | --- | --- | --- |
-| 신뢰 발행 등록 활성화 (`activateTrustedPublisher`) | 없다. `web/lib/api/operator.ts:9`, `:18`에 조회 경로 정의만 있고 이를 사용하는 컴포넌트가 없다. | `lookupTrustedPublisher`와 `completeOperatorAction`이며 superadmin만 허용된다. 신뢰 발행이 활성화된 환경에서만 동작한다. | 조회 경로가 허용 목록에 없다(`infra/caddy/hosts/split.caddy:85`). 동작 경로(`/action/options`, `/action`)는 전달된다. | 4절 C3 |
-| 공급망 예외 승인·회수 (`approveSupplyChainException`, `revokeSupplyChainException`) | 없다. `web/lib/api/operator.ts:10`, `:19`에 조회 경로 정의만 있다. | `lookupSupplyChainCandidate`와 `completeOperatorAction`이며 superadmin만 허용된다. | 조회 경로가 허용 목록에 없다. | 4절 C3 |
+| 신뢰 발행 등록 활성화 (`activateTrustedPublisher`) | 없다. `web/lib/api/operator.ts:9`, `:18`에 조회 경로 정의만 있고 이를 사용하는 컴포넌트가 없다. | `lookupTrustedPublisher`와 `completeOperatorAction`이며 superadmin만 허용된다. 신뢰 발행이 활성화된 환경에서만 동작한다. | 식별자 한 조각까지 전달한다. | 4절 C3 |
+| 공급망 예외 승인·회수 (`approveSupplyChainException`, `revokeSupplyChainException`) | 없다. `web/lib/api/operator.ts:10`, `:19`에 조회 경로 정의만 있다. | `lookupSupplyChainCandidate`와 `completeOperatorAction`이며 superadmin만 허용된다. | 식별자 한 조각까지 전달한다. | 4절 C3 |
 | 최초 설정·비상 복구 | `web/app/[locale]/(operator)/operator-recovery/page.tsx`가 안내 화면이다. | 화면에서 호출하는 복구 API는 이번 조사에서 확인하지 않았다. 절차는 [로컬 운영 절차](operator-bootstrap-contract.md)를 따른다고 문서가 적고 있다. | 페이지 경로는 전달된다(`split.caddy:88`). | 이슈 본문의 10개 메뉴에는 없고 화면 계약 문서의 열 번째 행이다. |
 
 권한이 없는 섹션의 해시를 직접 열면 본문을 렌더링하지 않고 접근 거부 안내만 표시한다(`web/components/OperatorIdentity.tsx:109-110`, `web/messages/ko.json:98`).
 
-## 4. 확인된 결함(미수정)
+## 4. C1~C4 수정 상태 (#595)
+
+2026-12-23 구현 기준이다. 배포와 PostgreSQL 통합 검증은 별도다.
+
+| 항목 | 수정 결과 |
+| --- | --- |
+| C1 | 서명 검증 뒤 업무 처리에서 발생한 대상 부재는 404, 상태 충돌은 409다. 거부 감사와 증명 소비는 유지한다. 화면은 두 경우 모두 신원을 유지하고 거부 사유를 표시한다. |
+| C2 | 최고운영자가 접수 30분 뒤 패스키로 종결을 요청한다. 커밋 뒤 유효한 결제사 조회에서 취소가 확인되면 확인 처리하고 해당 참조가 전혀 없으면 거부로 종결한다. 검증 실패나 같은 참조의 미완료 기록은 대기로 남긴다. 재전송하지 않는다. |
+| C3 | split 엣지가 신뢰 발행 등록과 공급망 후보의 단건 조회를 전달한다. |
+| C4 | 대사 요청은 작업 ID를, 민감 작업 거부는 요청 대상 ID가 있으면 그 ID를 기록한다. |
+
+<details>
+<summary>수정 전 조사 기록 (v0.19.5)</summary>
+
 
 아래 네 항목은 소스, 호출자, 테스트 본문을 반증 관점에서 다시 읽어 판정했다. 실행으로 재현하지는 않았다. 네 항목 모두 거부 쪽으로 실패하므로 보안 영향은 없거나 낮고, 영향은 운영과 감사 추적에 있다. 이 문서를 쓴 시점에 코드는 고치지 않았다.
 
@@ -212,21 +227,23 @@
 - 영향: 감사 조회의 대상 ID 검색(`server/Sources/RegistryAPI/Auth/OperatorAuditController.swift:54-56`)으로 특정 작업의 대사 요청 이력과 거부 이력을 찾을 수 없다.
 - 가장 작은 수정 방향: `OperatorPaymentController.swift:54`에 `subjectID: input.operationID`를 넘긴다. `OperatorActionController.swift:294`에는 요청 본문의 동작에서 얻은 대상 ID를 넘긴다. 두 변경 모두 인자 하나의 추가이다.
 
-## 5. 결정 대기
+</details>
+
+## 5. 결정 사항과 남은 정책
 
 | 번호 | 내용 | 근거 |
 | --- | --- | --- |
 | P1 | 감사 보존·폐기 정책이 미정인 상태에서 감사 조회와 내보내기가 이미 화면에 노출돼 있다. 화면 계약 문서는 정책 확정 뒤 노출한다고 적는다. 정책을 먼저 정할지, 문서를 현재 상태(자동 폐기 보류)에 맞출지 결정이 필요하다. | `docs/p3-auth/operator-console.md:35`, `web/components/OperatorIdentity.tsx:124-126`, `docs/p3-auth/operator-access-review-runbook.md:14-16` |
 | P2 | operator, billing, support 역할에는 허용 동작이 하나도 없다. #593의 권고안은 billing에 청구 업무, operator에 운영 업무, support에 제한 조회를 둔다. 결제 요약 조회도 현재는 billing에게 거부된다. 권고안을 구현할지, 현재 상태를 확정할지 결정이 필요하다. | `OperatorActionContext.swift:17-23`, `OperatorPaymentController.swift:23`, `docs/p3-auth/operator-authorization.md:19` |
 | P3 | 조회 권한이 동작 키로 표현되지 않는다. #593 본문은 UI 메뉴 권한과 API 권한을 동일 action key에 연결한다고 적고, #594의 첫 대응 코멘트는 역할 키를 메뉴 표시 권한으로 해석하지 않는다고 적는다. 그러나 감사 조회는 서버와 화면이 각각 역할 이름을 직접 검사한다. 조회용 키를 추가할지, 계약 문구를 고칠지 결정이 필요하다. | `OperatorAuditController.swift:34`, `web/components/OperatorIdentity.tsx:80`, 2.3절 표 B |
-| P4 | 신뢰 발행 활성화와 공급망 예외를 어느 메뉴에 둘지, 엣지에서 열지, 담당 역할을 누구로 할지 정해지지 않았다. 현재 security 역할은 릴리스 격리만 할 수 있고 공급망 예외는 할 수 없다. | 3.3절, 4절 C3 |
+| P4 | 두 단건 조회를 엣지에서 허용하기로 확정했다. 현재 최고운영자 권한은 유지한다. 메뉴 배치와 역할 확대는 미정이다. | 3.3절, C3 |
 | P5 | 조회의 읽기 감사 기준이 일정하지 않다. 감사 조회와 결제 요약 조회는 읽기 감사를 남기고, 릴리스 조회, 신뢰 발행 등록 조회, 공급망 후보 조회는 남기지 않는다. 어떤 조회를 감사 대상으로 삼을지 기준이 필요하다. | 2.3절 표 B의 "읽기 감사" 열 |
-| P6 | 대기 상태로 남은 취소 작업을 누가 어떤 절차로 종결하는지 정해지지 않았다. C2의 코드 수정 여부와 함께 결정해야 한다. | C2, `docs/p3-auth/operator-access-review-runbook.md:42` |
-| P7 | 초대 발급과 초대 취소에는 사유 입력이 없다. 다른 아홉 개 민감 작업과 같은 기준으로 사유를 요구할지 결정이 필요하다. | `OperatorActionContext.swift:35-36`, `OperatorActionController.swift:282-283` |
+| P6 | 접수 30분 뒤 최고운영자가 사유와 새 패스키 증명으로 미적용 취소를 거부 종결한다. 자동 재전송은 없다. | C2, [운영 런북](../operations/runbook.md) |
+| P7 | 초대 발급과 초대 취소에는 사유 입력이 없다. 다른 열 개 민감 작업과 같은 기준으로 사유를 요구할지 결정이 필요하다. | `OperatorActionContext.swift:35-36`, `OperatorActionController.swift:282-283` |
 
 검토 주기, 담당자와 대리자, 경보 수신처, 감사 보존 기간은 이 문서의 범위 밖이며 런북 초안의 "승인에 필요한 결정" 표가 이미 다루고 있다.
 
-## 6. 미확인 항목
+## 6. 최초 조사 당시 미확인 항목
 
 - 시안 원본(Claude Design 내보내기)은 열지 않았다. 시안 쪽의 메뉴 수, 키 이름, 예시 데이터 표시는 이슈 코멘트의 기록만 인용했다.
 - 마지막 최고운영자 보호와 세션 폐기를 담당하는 DB 규칙의 정의 위치는 읽지 않았다.

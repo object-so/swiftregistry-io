@@ -1,6 +1,11 @@
 {
   "operatorAuth": {
     "payment": {
+      "closeReason": "Reason for closure",
+      "close": "Verify with passkey and close unapplied cancellation",
+      "closeHelp": "After 30 minutes, you can close the request as rejected if the provider has no record of this cancellation. It will not be resent.",
+      "notFound": "Request rejected. The target was not found. Check the ID.",
+      "conflict": "Request rejected. Check the payment status again. Closure is available 30 minutes after submission.",
       "title": "Payment lookup and cancellation",
       "attempt": "Payment attempt UUID",
       "lookup": "Find payment",
@@ -11,7 +16,7 @@
       "reason": "Cancellation reason",
       "cancel": "Verify with passkey and cancel",
       "pending": "Provider confirmation is pending.",
-      "rejected": "The payment or your access changed before cancellation was sent. Look up the payment again.",
+      "rejected": "Cancellation closed as rejected. Look up the payment and balance again.",
       "provider_confirmed": "The provider confirmed the cancellation. Look up the payment again to check settlement.",
       "reconcile": "Reconcile cancellation",
       "operationID": "Cancellation operation ID",
@@ -20,6 +25,7 @@
       "unknown": "The result is unknown. Look up the payment before attempting another cancellation."
     },
     "releaseQuarantine": {
+      "conflict": "Request rejected due to the current state. Check the latest status.",
       "title": "Release quarantine",
       "effect": "New registry requests are blocked immediately. Previously issued download links can remain valid for up to 60 seconds.",
       "scope": "Scope",
@@ -37,7 +43,7 @@
       "unknown": "The result is unknown. Find the release again before trying another action.",
       "saved": "Release status updated."
     },
-    "audit": {"searchAction": "Action name", "searchSubject": "Target UUID", "search": "Search audit events", "searchEmpty": "No audit events match your search.", "title": "Audit log", "loading": "Loading audit events.", "empty": "No audit events yet.", "denied": "You cannot access the audit log.", "failed": "The audit log could not be loaded.", "retry": "Retry", "time": "Time", "action": "Action", "actor": "Actor ID", "subject": "Subject ID", "outcome": "Outcome", "exportReason": "Export reason", "download": "Verify with a passkey and download JSON", "exportStatus": {"pending": "Verifying and exporting.", "failed": "The export could not be started.", "unconfirmed": "The export result could not be confirmed. Reopen the audit log to check the export record."}, "exportScope": "Exports up to 1,000 recent audit events."},
+    "audit": {"searchAction": "Action name", "searchSubject": "Target UUID", "search": "Search audit events", "searchEmpty": "No audit events match your search.", "title": "Audit log", "loading": "Loading audit events.", "empty": "No audit events yet.", "denied": "You cannot access the audit log.", "failed": "The audit log could not be loaded.", "retry": "Retry", "time": "Time", "action": "Action", "actor": "Actor ID", "subject": "Subject ID", "outcome": "Outcome", "exportReason": "Export reason", "download": "Verify with a passkey and download JSON", "exportStatus": {"notFound": "Request rejected. The target was not found. Check the ID.", "conflict": "Request rejected due to the current state. Check the latest status.", "pending": "Verifying and exporting.", "failed": "The export could not be started.", "unconfirmed": "The export result could not be confirmed. Reopen the audit log to check the export record."}, "exportScope": "Exports up to 1,000 recent audit events."},
     "overview": "Overview",
     "policy": "Operator policy",
     "roleManagement": {
@@ -51,6 +57,8 @@
       "updated": "Operator role updated."
     },
     "invitations": {
+      "notFound": "Request rejected. The target was not found. Check the ID.",
+      "conflict": "Request rejected due to the current state. Check the latest status.",
       "title": "Invite an operator",
       "body": "Check the recipient email and role. Each invitation or cancellation requires a fresh passkey verification by the current operator.",
       "email": "Recipient email",

@@ -25,7 +25,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
   const [roleUpdated, setRoleUpdated] = useState(false);
   const [pending, setPending] = useState(false);
   const [committing, setCommitting] = useState(false);
-  const [notice, setNotice] = useState<"failed" | "canceled" | null>(null);
+  const [notice, setNotice] = useState<"notFound" | "conflict" | "failed" | "canceled" | null>(null);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const active = useRef<AbortController | null>(null);
   const submitted = useRef(false);
@@ -81,6 +81,8 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error instanceof ApiError && [401, 403].includes(error.status)) onInvalidIdentity();
+        else if (submitted.current && error instanceof ApiError && error.status === 404) setNotice("notFound");
+        else if (submitted.current && error instanceof ApiError && error.status === 409) setNotice("conflict");
         else setNotice(!submitted.current && error instanceof DOMException && error.name === "NotAllowedError" ? "canceled" : "failed");
       }
     } finally {
@@ -90,7 +92,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
 
   return <section aria-labelledby="operator-invitations-title" aria-busy={pending} className="flex flex-col gap-5 border-t border-line pt-6">
     <div className="flex flex-col gap-2"><h2 id="operator-invitations-title" className="text-lg font-bold text-ink">{copy.title}</h2><p className="text-[13px] leading-relaxed text-ink-2">{copy.body}</p></div>
-    {notice && <p role="alert" className="rounded-[10px] border border-line p-4 text-[13px] leading-relaxed text-ink-2">{notice === "canceled" ? copy.canceled : copy.failed}</p>}
+    {notice && <p role="alert" className="rounded-[10px] border border-line p-4 text-[13px] leading-relaxed text-ink-2">{copy[notice]}</p>}
     <form onSubmit={event => { event.preventDefault(); void execute({ kind: "invite", email: email.trim().toLowerCase(), role }); }}>
       <fieldset disabled={pending} className="flex min-w-0 flex-col gap-4">
         <label htmlFor="operator-invite-email" className="flex flex-col gap-2 text-[13px] font-semibold text-ink">{copy.email}

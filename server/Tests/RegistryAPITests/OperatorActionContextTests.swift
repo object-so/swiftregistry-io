@@ -13,6 +13,7 @@ final class OperatorActionContextTests: XCTestCase {
             .exportAudit(reason: "Fixture"),
             .releaseQuarantine(releaseID: UUID(), quarantined: true, reason: "Fixture"),
             .releaseQuarantine(releaseID: UUID(), quarantined: false, reason: "Fixture"),
+            .closePaymentCancellation(operationID: UUID(), reason: "Fixture"),
             .cancelPayment(attemptID: UUID(), amount: 100, expectedBalance: 900, reason: "Fixture"),
             .activateTrustedPublisher(registrationID: UUID(), epoch: UUID(), reason: "Fixture"),
             .approveSupplyChainException(.init(candidateID: UUID(), reportRevision: UUID(), source: .osv,
@@ -129,9 +130,21 @@ final class OperatorActionContextTests: XCTestCase {
             XCTAssertEqual(OperatorAuthController.LoginResult(account: actor, trustedPublishingEnabled: true).allowedActions, expected)
         }
         let actor = OperatorActor(id: UUID(), email: "operator@example.test", name: "Operator", roles: [.auditor, .superadmin])
-        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease, .cancelPayment, .approveSupplyChainException, .revokeSupplyChainException])
+        XCTAssertEqual(OperatorAuthController.LoginResult(account: actor).allowedActions, [.invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .quarantineRelease, .restoreRelease, .cancelPayment, .closePaymentCancellation, .approveSupplyChainException, .revokeSupplyChainException])
         XCTAssertTrue(OperatorAuthController.LoginResult(account: actor, trustedPublishingEnabled: true)
             .allowedActions.contains(.activateTrustedPublisher))
+    }
+
+    func testClosureProofBindsOperationAndReason() throws {
+        let id = UUID(), actor = UUID(), hash = String(repeating: "a", count: 64)
+        let origin = try OperatorOrigin("https://admin.example.com", production: true)
+        let action = OperatorSensitiveAction.closePaymentCancellation(operationID: id, reason: "Reviewed")
+        XCTAssertEqual(action.subjectID, id)
+        let context = try OperatorActionContext(operatorID: actor, sessionHash: hash, origin: origin, action: action, now: Date())
+        XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin,
+            action: .closePaymentCancellation(operationID: UUID(), reason: "Reviewed")))
+        XCTAssertFalse(context.matches(operatorID: actor, sessionHash: hash, origin: origin,
+            action: .closePaymentCancellation(operationID: id, reason: "Changed")))
     }
 
     func testPaymentCancellationProofBindsAmountAndBalance() throws {

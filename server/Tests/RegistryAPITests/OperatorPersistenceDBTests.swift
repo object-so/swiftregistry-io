@@ -16,7 +16,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
         let credential: PasskeyRealmFixture.Payload.Credential
     }
 
-    private struct ActionBody: Content {
+    struct ActionBody: Content {
         let action: OperatorSensitiveAction
         let locale: String
         let credential: PasskeyRealmFixture.Payload.Credential
@@ -58,7 +58,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
         }
     }
 
-    private func actionChallenge(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
+    func actionChallenge(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
                                  session: String, actorID: UUID, action: OperatorSensitiveAction) async throws -> (String, String) {
         var challenge: String?, binding: String?
         try await app.test(.POST, "api/operator/auth/action/options",
@@ -71,7 +71,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
         return try (XCTUnwrap(challenge), XCTUnwrap(binding))
     }
 
-    private func operatorHeaders(_ tokens: TokenHasher, origin: OperatorOrigin, binding: String? = nil, session: String = "", actorID: UUID? = nil) -> HTTPHeaders {
+    func operatorHeaders(_ tokens: TokenHasher, origin: OperatorOrigin, binding: String? = nil, session: String = "", actorID: UUID? = nil) -> HTTPHeaders {
         let csrf = OperatorCSRF.token(hasher: tokens, session: session)
         var cookie = "swr_operator_csrf=\(csrf)"
         if let binding { cookie += "; swr_operator_challenge=\(binding)" }
@@ -419,10 +419,12 @@ final class OperatorPersistenceDBTests: XCTestCase {
             }
             try await self.runSupplyChainExceptionFixture(app, package: packageID, tokens: tokens, origin: origin,
                 actor: options.accountID, session: current, key: key, credentialID: id)
+            try await self.verifyCancellationOutcomes(app, org: organizationID, tokens: tokens, origin: origin,
+                actor: options.accountID, session: current, key: key, credentialID: id)
             let (pendingChallenge, pendingBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
                 session: current, actorID: options.accountID, action: export)
             let pendingAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
-                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 13)
+                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 14)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.POST, "api/operator/auth/action",
@@ -444,7 +446,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 12 : 13
+                let counter: UInt32 = scenario == "counter" ? 13 : 14
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -461,7 +463,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 12, scenario)
+                XCTAssertEqual(savedKey?.signCount, 13, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()
@@ -515,7 +517,12 @@ final class OperatorPersistenceDBTests: XCTestCase {
         let current = try XCTUnwrap(newReport).decode(column: "revision", as: UUID.self)
         XCTAssertNotEqual(original, current)
         _ = try await finishSupplyChainAction(app, action: stale, challenge: challenge, tokens: tokens,
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 10, expected: .conflict)
+        _ = try await finishSupplyChainAction(app, action: stale, challenge: challenge, tokens: tokens,
             origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 10, expected: .unauthorized)
+        let denied = try await OperatorAuditEvent.query(on: app.db).filter(\.$subjectID == candidateID)
+            .filter(\.$action == "operator.action.denied").count()
+        XCTAssertEqual(denied, 2)
 
         let approval = OperatorSensitiveAction.approveSupplyChainException(.init(candidateID: candidateID, reportRevision: current,
             source: .osv, identifier: "OSV-1", expiresAtEpochSeconds: expires), reason: cause)
@@ -544,7 +551,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(history).decode(column: "report_revision", as: UUID.self), current)
     }
 
-    private func finishSupplyChainAction(_ app: Application, action: OperatorSensitiveAction, challenge: (String, String),
+    func finishSupplyChainAction(_ app: Application, action: OperatorSensitiveAction, challenge: (String, String),
         tokens: TokenHasher, origin: OperatorOrigin, actor: UUID, session: String, key: P256.Signing.PrivateKey,
         credentialID: Data, counter: UInt32, expected: HTTPResponseStatus) async throws -> UUID? {
         let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: challenge.0,
