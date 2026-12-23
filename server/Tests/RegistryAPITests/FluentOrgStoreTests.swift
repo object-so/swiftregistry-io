@@ -8,8 +8,8 @@ import SQLKit
 /// ``FluentOrgStore``의 **Postgres 통합** 테스트. 트랜잭션 원자성·owner 인가(권위적 DB 읽기)·마지막 owner 보호·
 /// cross-tenant 격리, 그리고 **동시 강등 경합**(FOR UPDATE 직렬화)을 실 DB로 검증한다. CI엔 DB가 없으므로 게이트
 /// 미충족 시 XCTSkip.
-final class FluentOrgStoreTests: XCTestCase {
-    private func withDB(_ body: (Application) async throws -> Void) async throws {
+class OrgStoreDBTestCase: XCTestCase {
+    func withDB(_ body: (Application) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1" else {
             throw XCTSkip("RUN_DB_INTEGRATION_TESTS != 1 — Postgres 통합 테스트 건너뜀.")
         }
@@ -32,14 +32,14 @@ final class FluentOrgStoreTests: XCTestCase {
     }
 
     @discardableResult
-    private func seedUser(_ app: Application, _ email: String) async throws -> UUID {
+    func seedUser(_ app: Application, _ email: String) async throws -> UUID {
         let user = User(email: email, name: email)
         try await user.create(on: app.db)
         return try user.requireID()
     }
 
     /// org + 주어진 owner 멤버십들을 직접 만든다(스토어 우회 — 시나리오 셋업용).
-    private func seedOrg(_ app: Application, slug: String, owners: [UUID], members: [UUID] = []) async throws -> UUID {
+    func seedOrg(_ app: Application, slug: String, owners: [UUID], members: [UUID] = []) async throws -> UUID {
         let org = try Organization(name: slug, slug: slug)
         try await org.create(on: app.db)
         let orgID = try org.requireID()
@@ -48,6 +48,17 @@ final class FluentOrgStoreTests: XCTestCase {
         return orgID
     }
 
+    /// 감사 이벤트를 org에 직접 심는다(라벨-with-FK 불변식 충족). createdAt은 @Timestamp(on: .create)로 자동 설정.
+    func seedAudit(_ app: Application, org: UUID, slug: String, action: String, subject: String) async throws {
+        try await AuditEvent(organizationID: org, organizationLabel: slug, action: action, subject: subject, outcome: .success).create(on: app.db)
+    }
+
+    func dummyHash(_ seed: String) -> String {
+        try! TokenHasher(pepper: "test-pepper").hash(seed)
+    }
+}
+
+final class FluentOrgStoreTests: OrgStoreDBTestCase {
     private func ownerCount(_ app: Application, _ org: UUID) async throws -> Int {
         try await Membership.query(on: app.db).filter(\.$organization.$id == org).filter(\.$role == .owner).count()
     }
@@ -536,11 +547,6 @@ final class FluentOrgStoreTests: XCTestCase {
 
     // MARK: - listAuditEvents (org 감사 조회 · owner 전용)
 
-    /// 감사 이벤트를 org에 직접 심는다(라벨-with-FK 불변식 충족). createdAt은 @Timestamp(on: .create)로 자동 설정.
-    private func seedAudit(_ app: Application, org: UUID, slug: String, action: String, subject: String) async throws {
-        try await AuditEvent(organizationID: org, organizationLabel: slug, action: action, subject: subject, outcome: .success).create(on: app.db)
-    }
-
     func testListAuditEventsOwnerSeesOrgEvents() async throws {
         try await withDB { app in
             let owner = try await self.seedUser(app, "owner@example.com")
@@ -671,10 +677,6 @@ final class FluentOrgStoreTests: XCTestCase {
     }
 
     // MARK: - createTokenAsOwner (#277 — 세션 인증 토큰 발급, 인가+삽입 원자성)
-
-    private func dummyHash(_ seed: String) -> String {
-        try! TokenHasher(pepper: "test-pepper").hash(seed)
-    }
 
     func testCreateTokenAsOwnerSucceedsAndPersistsRow() async throws {
         try await withDB { app in

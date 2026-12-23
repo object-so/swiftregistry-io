@@ -2,6 +2,39 @@ import XCTVapor
 @testable import RegistryAPI
 
 final class DashboardHostMigrationTests: XCTestCase {
+    func testLegacyHostRejectsOrganizationResourceReads() async throws {
+        let app = try await Application.make(.testing)
+        do {
+            let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+            let origins = try DashboardOrigins(primary: URL(string: "https://console.fixture.invalid")!,
+                legacy: URL(string: "https://app.fixture.invalid")!, legacyUntil: deadline)
+            app.middleware.use(LegacyDashboardMiddleware(origins: origins, clock: { deadline.addingTimeInterval(-1) }), at: .beginning)
+            let calls = CSRFGuardTests.Calls()
+            app.get("api", "orgs", ":id", "members") { _ async -> HTTPStatus in await calls.hit(); return .ok }
+            app.get("api", "orgs", ":id", "billing", "authorize") { _ async -> HTTPStatus in await calls.hit(); return .ok }
+            app.get("api", "auth", "me") { _ -> HTTPStatus in .ok }
+            let org = "api/orgs/\(UUID())"
+            let paths = ["\(org)/members", "\(org)/billing/authorize"]
+            let legacy: HTTPHeaders = ["Host": "app.fixture.invalid"]
+            for path in paths {
+                try await app.test(.GET, path, headers: legacy, afterResponse: { res async in
+                    XCTAssertEqual(res.status, .conflict)
+                    XCTAssertEqual(res.headers.first(name: .cacheControl), "no-store")
+                    XCTAssertTrue(res.headers[.vary].contains("Cookie"))
+                })
+            }
+            let count = await calls.count
+            XCTAssertEqual(count, 0)
+            try await app.test(.GET, "api/auth/me", headers: legacy, afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            for path in paths {
+                try await app.test(.GET, path, headers: ["Host": "console.fixture.invalid"], afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            }
+        } catch {
+            try await app.asyncShutdown(); throw error
+        }
+        try await app.asyncShutdown()
+    }
+
     func testLegacyOriginCannotUseThePrimaryHostToBypassRecoveryRestrictions() async throws {
         let app = try await Application.make(.testing)
         let deadline = Date(timeIntervalSince1970: 2_000_000_000)

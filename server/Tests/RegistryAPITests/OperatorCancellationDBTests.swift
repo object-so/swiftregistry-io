@@ -5,13 +5,21 @@ import Foundation
 import RegistryCore
 import XCTVapor
 
-private struct LookupClient: TossClient {
-    let environment = "test"
+struct LookupClient: TossClient {
+    var environment = "test"
     var credentialID = "fixture-closure"
     let cipher = try! BillingKeyCipher(data: Data(repeating: 1, count: 32))
     let lookup: Result<TossPayment?, TossError>
-    func payment(orderId: String) async throws -> TossPayment? { try lookup.get() }
+    var onLookup: (@Sendable () async throws -> Void)?
+    var onSubmit: (@Sendable (UUID) async throws -> TossPayment)?
+
+    func payment(orderId: String) async throws -> TossPayment? {
+        try await onLookup?()
+        return try lookup.get()
+    }
+
     func cancelOperatorPayment(paymentKey: String, operationID: UUID, amount: Int, expectedBalance: Int) async throws -> TossPayment {
+        if let onSubmit { return try await onSubmit(operationID) }
         XCTFail("Unexpected provider submission")
         throw TossError.unavailable
     }

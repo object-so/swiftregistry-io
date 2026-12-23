@@ -3,6 +3,17 @@ import XCTest
 @testable import RegistryAPI
 
 final class DashboardOriginsTests: XCTestCase {
+    func testLegacyReadsOfOrganizationResourcesAreNotAllowed() throws {
+        let origins = try DashboardOrigins(primary: primary, legacy: legacy, legacyUntil: deadline)
+        let org = "/api/orgs/\(UUID())"
+        for method in ["GET", "HEAD"] {
+            for path in ["/api/orgs", org, "\(org)/members", "\(org)/audit", "\(org)/tokens", "\(org)/sso",
+                         "\(org)/billing/authorize", "/api/tokens", "/api/auth/me/", "/api/auth/me/x"] {
+                XCTAssertFalse(origins.allowsLegacyRequest(method: method, path: path, now: deadline.addingTimeInterval(-1)), "\(method) \(path)")
+            }
+        }
+    }
+
     private let primary = URL(string: "https://console.fixture.invalid")!
     private let legacy = URL(string: "https://app.fixture.invalid")!
     private let deadline = Date(timeIntervalSince1970: 2_000_000_000)
