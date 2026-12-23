@@ -112,6 +112,8 @@ struct TokenController: RouteCollection {
         let summaries: [TokenSummary]
         do {
             summaries = try await store.list(organizationID: orgID)
+        } catch let error as TokenStoreError {
+            throw RegistryAbort(Self.problem(for: error, instance: path))
         } catch {
             req.logger.error("토큰 목록 조회 실패: \(String(reflecting: error))")
             throw RegistryAbort(.internalServerError(instance: path))

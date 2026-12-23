@@ -4591,7 +4591,7 @@ export interface components {
             protocol: "oidc" | "saml";
             enabled: boolean;
             enforced: boolean;
-            /** @description OIDC HTTPS issuer or SAML IdP entityID */
+            /** @description OIDC HTTPS issuer (maximum 4096 UTF-8 bytes) or SAML IdP entityID (maximum 2048 UTF-8 bytes) */
             issuer: string;
             client_id?: string;
             client_secret?: string;
@@ -4611,6 +4611,8 @@ export interface components {
         } | {
             /** @constant */
             protocol?: "saml";
+            /** @description SAML IdP entityID (maximum 2048 UTF-8 bytes) */
+            issuer?: string;
         });
         /**
          * @description Supply chain policy email preferences are available to organization owners. Alerts omit package coordinates and source evidence identifiers.

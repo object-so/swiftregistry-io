@@ -40,13 +40,7 @@ struct FluentTokenStore: TokenManaging {
         guard let org = identity.organizationID, let id = identity.tokenID,
               identity.serviceAccountID == nil, identity.serviceCredentialID == nil,
               Permission.tokenGrants(identity.scopes, .orgAdmin) else { throw TokenStoreError.notFound }
-        if let user = identity.userID {
-            guard try await sql.raw("SELECT id FROM users WHERE id = \(bind: user) FOR KEY SHARE").first() != nil else {
-                throw TokenStoreError.notFound
-            }
-            do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: user) }
-            catch OrgStoreError.notFound { throw TokenStoreError.notFound }
-        }
+        try await authorizeLinkedOwner(identity, org: org, on: tx)
         try await sql.raw("SELECT id FROM tokens WHERE id = \(bind: id) AND organization_id = \(bind: org) FOR SHARE").run()
         guard let issuer = try await Token.query(on: tx).filter(\.$id == id).filter(\.$organization.$id == org).first(),
               issuer.$user.id == identity.userID, issuer.revokedAt == nil,
@@ -57,7 +51,28 @@ struct FluentTokenStore: TokenManaging {
         }
     }
 
+    private static func authorizeLinkedOwner(_ identity: PublishIdentity, org: UUID, on tx: any Database) async throws {
+        guard let user = identity.userID else { return }
+        guard identity.organizationID == org else { throw TokenStoreError.notFound }
+        guard tx.inTransaction, let sql = tx as? any SQLDatabase else { throw TokenStoreConfigurationError.transactionalSQLRequired }
+        guard try await sql.raw("SELECT id FROM users WHERE id = \(bind: user) FOR KEY SHARE").first() != nil else {
+            throw TokenStoreError.notFound
+        }
+        do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: user) }
+        catch OrgStoreError.notFound { throw TokenStoreError.notFound }
+    }
+
     func list(organizationID: UUID) async throws -> [TokenSummary] {
+        guard let identity, identity.userID != nil else {
+            return try await list(organizationID: organizationID, on: database)
+        }
+        return try await database.transaction { tx in
+            try await Self.authorizeLinkedOwner(identity, org: organizationID, on: tx)
+            return try await list(organizationID: organizationID, on: tx)
+        }
+    }
+
+    private func list(organizationID: UUID, on database: any Database) async throws -> [TokenSummary] {
         let tokens = try await Token.query(on: database)
             .filter(\.$organization.$id == organizationID)
             .sort(\.$createdAt, .descending)
@@ -71,6 +86,7 @@ struct FluentTokenStore: TokenManaging {
         try await database.transaction { tx in
             // Same queue -> token lock order as the worker's final persistence transaction.
             try await PublishJobs.lock(tx)
+            try await Self.authorizeLinkedOwner(identity, org: organizationID, on: tx)
             guard let token = try await Self.lockedToken(id: id, organizationID: organizationID, on: tx)
             else { throw TokenStoreError.notFound }
             try await PublishJobs.cancelQueued(tokenID: id, organizationID: organizationID, on: tx)

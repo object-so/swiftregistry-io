@@ -164,7 +164,8 @@ extension OperatorAuthController {
         let client = try JSONDecoder().decode(PasskeyController.ClientData.self,
             from: PasskeyController.decode(envelope.response.clientDataJSON))
         let sessionHash = tokens.hash(session), generated = tokens.generate(), newID = UUID()
-        let completed: (id: UUID, auditExport: [OperatorAuditItem]?, proofExpiresAt: Date)
+        typealias Completion = (id: UUID, auditExport: [OperatorAuditItem]?, proofExpiresAt: Date)
+        let completed: Completion
         do {
             let payload = try await OperatorChallengeStore(database: req.db, tokens: tokens)
                 .consume(challenge: client.challenge, operatorID: actor.id, purpose: .reauthentication,
@@ -172,7 +173,7 @@ extension OperatorAuthController {
             let context = try JSONDecoder().decode(OperatorActionContext.self, from: payload)
             guard context.matches(operatorID: actor.id, sessionHash: sessionHash, origin: origin, action: body.action) else { throw Abort(.unauthorized) }
             let credentialID = PasskeyController.base64(try PasskeyController.decode(envelope.id))
-            completed = try await req.db.transaction { tx in
+            let outcome: Result<Completion, OperatorBusinessFailure> = try await req.db.transaction { tx in
                 guard let sql = tx as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
                 if case .changeRole = body.action {
                     _ = try await sql.raw("SELECT id FROM operator_bootstrap_state WHERE id = 1 FOR UPDATE").all()
@@ -198,6 +199,7 @@ extension OperatorAuthController {
                     expectedChallenge: Array(PasskeyController.decode(client.challenge)), credentialPublicKey: Array(key.publicKey),
                     credentialCurrentSignCount: count, requireUserVerification: true)
                 key.signCount = Int64(verified.newSignCount); key.lastUsedAt = Date(); try await key.update(on: tx)
+                try await sql.raw("SAVEPOINT operator_action").run()
                 let result: UUID
                 var auditExport: [OperatorAuditItem]? = nil
                 do {
@@ -269,7 +271,8 @@ extension OperatorAuthController {
                         result = try await Self.changeRole(id: id, role: role, grant: grant, on: tx)
                     }
                 } catch let failure as Abort where failure.status == .notFound || failure.status == .conflict {
-                    throw OperatorBusinessFailure(status: failure.status)
+                    try await sql.raw("ROLLBACK TO SAVEPOINT operator_action").run()
+                    return .failure(OperatorBusinessFailure(status: failure.status))
                 }
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
@@ -306,8 +309,9 @@ extension OperatorAuthController {
                 try await event.create(on: tx)
                 guard context.matches(operatorID: actor.id, sessionHash: sessionHash, origin: origin, action: body.action),
                       current.expiresAt > Date(), current.idleExpiresAt > Date() else { throw Abort(.unauthorized) }
-                return (result, auditExport, context.expiresAt)
+                return .success((result, auditExport, context.expiresAt))
             }
+            completed = try outcome.get()
         } catch {
             try await Self.audit(actorID: actor.id, subjectID: body.action.subjectID, action: "operator.action.denied", outcome: "denied", on: req.db)
             throw Abort((error as? OperatorBusinessFailure)?.status ?? .unauthorized)

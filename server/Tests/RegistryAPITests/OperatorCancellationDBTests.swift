@@ -78,7 +78,7 @@ extension OperatorPersistenceDBTests {
         let duplicate = OperatorSensitiveAction.cancelPayment(attemptID: attemptID, amount: 100, expectedBalance: 900, reason: "Review")
         let proof = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: duplicate)
         _ = try await finishSupplyChainAction(app, action: duplicate, challenge: proof, tokens: tokens,
-            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 13, expected: .conflict)
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 14, expected: .conflict)
         func client(_ operation: UUID, _ status: String?) -> LookupClient {
             var receipt = TossPayment(paymentKey: "payment", orderId: order, mId: "merchant", currency: "KRW",
                 type: "BILLING", method: "카드", totalAmount: 900, balanceAmount: status == "DONE" ? 800 : 900,
@@ -96,17 +96,17 @@ extension OperatorPersistenceDBTests {
         try await fresh.update(on: app.db)
         let earlyProof = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: close)
         _ = try await finishSupplyChainAction(app, action: close, challenge: earlyProof, tokens: tokens,
-            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 13, expected: .conflict)
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 15, expected: .conflict)
         fresh.createdAt = now
         try await fresh.update(on: app.db)
         app.tossClient = LookupClient(credentialID: "rotated", lookup: .failure(.unavailable))
         let rotatedProof = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: close)
         _ = try await finishSupplyChainAction(app, action: close, challenge: rotatedProof, tokens: tokens,
-            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 13, expected: .conflict)
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 16, expected: .conflict)
         app.tossClient = unavailable
         let challenge = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: close)
         let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: challenge.0,
-            origin: XCTUnwrap(URL(string: origin.origin)), counter: 13)
+            origin: XCTUnwrap(URL(string: origin.origin)), counter: 17)
         try await app.test(.POST, "api/operator/auth/action",
             headers: operatorHeaders(tokens, origin: origin, binding: challenge.1, session: session, actorID: actor),
             beforeRequest: { try $0.content.encode(ActionBody(action: close, locale: "ko", credential: assertion.credential)) },
@@ -142,7 +142,7 @@ extension OperatorPersistenceDBTests {
         XCTAssertEqual(requested.reason, "Reviewed")
         let retry = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: close)
         _ = try await finishSupplyChainAction(app, action: close, challenge: retry, tokens: tokens,
-            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 14, expected: .conflict)
+            origin: origin, actor: actor, session: session, key: key, credentialID: credentialID, counter: 18, expected: .conflict)
         let late = client(id, "DONE")
         let replacement = try await pending()
         let rejected = try await Service.resolve(replacement, database: app.db, client: late) {
