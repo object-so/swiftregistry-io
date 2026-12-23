@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.19.6] - 2026-12-23
+
 ### Security
 
 - 레지스트리 호스트에서 계정·SSO·초대·결제·운영자·서명 API와 `/api/auth` 요청에 Caddy가 직접 404를 반환하도록 했습니다. Helm 차트의 Caddyfile에도 같은 목록을 적용했습니다(#587).
@@ -26,6 +28,14 @@
 - 웹훅 전달 기록이 대상 URL을 표시하고, 조회 실패·웹훅 삭제 뒤에 다른 웹훅의 기록이 남지 않습니다(#607).
 - 웹훅 생성·수정, 인증서 폐기, 패키지 공개 범위 변경 대화상자가 화면 왼쪽 위가 아니라 가운데에 열립니다(#607).
 - 소속 조직이 없는 사용자가 인증서 상세 주소를 열면 조직 만들기로 안내합니다. 새 패키지의 공개 범위 변경을 미저장 입력으로 보호하고, SSO 클라이언트 ID 입력 상한을 서버와 같은 256자로 맞췄습니다(#607).
+
+### Dependencies
+
+- MCP 서버의 hono를 4.13.26으로 갱신했습니다.
+
+### Tests
+
+- 고객·운영자 세션 분리, admin 역할의 조직 관리 거부, 운영자 역할별 조회 거부, 결제 조회·대사 경로의 시험을 추가했습니다(#587, #593, #595).
 
 ## [0.19.5] - 2026-12-18
 
@@ -829,7 +839,11 @@ query를 마스킹합니다. 순수 로직은 `RegistryCore`에 두고 CLI는 th
   헬스체크). `make dev`로 전체 스택 기동.
 - **스크립트**: `scripts/dev-up.sh` · `dev-down.sh` · `seed.sh` 와 Makefile 타깃.
 
-[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.19.2...HEAD
+[Unreleased]: https://github.com/object-so/swiftregistry-io/compare/v0.19.6...HEAD
+[0.19.6]: https://github.com/object-so/swiftregistry-io/compare/v0.19.5...v0.19.6
+[0.19.5]: https://github.com/object-so/swiftregistry-io/compare/v0.19.4...v0.19.5
+[0.19.4]: https://github.com/object-so/swiftregistry-io/compare/v0.19.3...v0.19.4
+[0.19.3]: https://github.com/object-so/swiftregistry-io/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/object-so/swiftregistry-io/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/object-so/swiftregistry-io/compare/v0.19.0...v0.19.1
 [0.14.0]: https://github.com/object-so/swiftregistry-io/compare/v0.13.0...v0.14.0
