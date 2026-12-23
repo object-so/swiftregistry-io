@@ -3,6 +3,43 @@ import RegistryCore
 import XCTVapor
 
 final class OperatorSessionGuardTests: XCTestCase {
+    private struct CustomerSession: SessionManaging {
+        let hash: String
+        func create(_ record: NewSessionRecord) async throws -> StoredSession { throw SessionStoreError.actorUnavailable }
+        func createForLogin(_ record: NewSessionRecord, expectedPasswordHash: String) async throws -> AuthenticatedActor { throw SessionStoreError.actorUnavailable }
+        func resolveActor(tokenHash: String, now: Date) async throws -> AuthenticatedActor? { tokenHash == hash ? OrgRouteTests.actor() : nil }
+        func revoke(tokenHash: String) async throws {}
+    }
+
+    func testBothRealmCookiesResolveOnlyTheCustomerSessionOnCustomerRoutes() async throws {
+        let app = try await Application.make(.testing)
+        let tokens = OrgRouteTests.testHasher()
+        app.tokenHasher = tokens
+        RegistryRouting.installProblemRenderer(app)
+        app.sessionStoreFactory = { _ in CustomerSession(hash: tokens.hash("customer")) }
+        let routes = app.grouped(SessionGuard())
+        let calls = CSRFGuardTests.Calls()
+        routes.get("customer") { req async -> HTTPStatus in
+            XCTAssertEqual(req.authenticatedActor?.userID, OrgRouteTests.actorUserID)
+            XCTAssertNil(req.operatorActor)
+            return .ok
+        }
+        routes.post("customer") { _ async -> HTTPStatus in await calls.hit(); return .ok }
+        let csrf = DashboardCSRF.token(hasher: tokens, session: "customer")
+        let other = OperatorCSRF.token(hasher: tokens, session: "operator")
+        let cookie = "swr_session=customer; swr_csrf=\(csrf); swr_operator_session=operator; swr_operator_csrf=\(other)"
+        do {
+            try await app.test(.GET, "customer", headers: ["Cookie": cookie], afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+            try await app.test(.POST, "customer", headers: ["Cookie": cookie, "X-CSRF-Token": other], afterResponse: { res async in XCTAssertEqual(res.status, .forbidden) })
+            let count = await calls.count
+            XCTAssertEqual(count, 0)
+            try await app.test(.POST, "customer", headers: ["Cookie": cookie, "X-CSRF-Token": csrf], afterResponse: { res async in XCTAssertEqual(res.status, .ok) })
+        } catch {
+            try await app.asyncShutdown(); throw error
+        }
+        try await app.asyncShutdown()
+    }
+
     func testOperatorCookieCannotAuthenticateCustomerRoutes() async throws {
         let app = try await Application.make(.testing)
         RegistryRouting.installProblemRenderer(app)

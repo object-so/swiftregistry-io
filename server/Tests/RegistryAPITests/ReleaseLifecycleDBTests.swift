@@ -8,8 +8,8 @@ import XCTest
 import XCTVapor
 @testable import RegistryAPI
 
-final class ReleaseLifecycleDBTests: XCTestCase {
-    private func withDB(_ body: (Application, UUID, UUID, UUID, UUID) async throws -> Void) async throws {
+class ReleaseLifecycleDBTestCase: XCTestCase {
+    func withDB(_ body: (Application, UUID, UUID, UUID, UUID) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"], !url.isEmpty else {
             throw XCTSkip("Requires an explicitly enabled disposable PostgreSQL database")
@@ -43,6 +43,16 @@ final class ReleaseLifecycleDBTests: XCTestCase {
         try await app.autoRevert(); try await app.asyncShutdown()
     }
 
+    func installHTTP(_ app: Application, caller: UUID) throws {
+        RegistryRouting.installProblemRenderer(app)
+        app.tokenHasher = MirrorRouteTests.testHasher()
+        let actor = AuthenticatedActor(userID: caller, email: "fixture@example.invalid", name: "fixture", memberships: [])
+        app.sessionStoreFactory = { _ in MirrorRouteTests.StubSession(actor: actor) }
+        try routes(app)
+    }
+}
+
+final class ReleaseLifecycleDBTests: ReleaseLifecycleDBTestCase {
     func testListRepositoryLinksFromPersistedMappingAndLatestLiveMetadata() async throws {
         try await withDB { app, org, _, _, _ in
             let scope = PackageScope(organizationID: org, scope: try Scope("links"))
@@ -182,14 +192,6 @@ final class ReleaseLifecycleDBTests: XCTestCase {
             let count = try await AuditEvent.query(on: app.db).count()
             XCTAssertEqual(count, 1)
         }
-    }
-
-    private func installHTTP(_ app: Application, caller: UUID) throws {
-        RegistryRouting.installProblemRenderer(app)
-        app.tokenHasher = MirrorRouteTests.testHasher()
-        let actor = AuthenticatedActor(userID: caller, email: "fixture@example.invalid", name: "fixture", memberships: [])
-        app.sessionStoreFactory = { _ in MirrorRouteTests.StubSession(actor: actor) }
-        try routes(app)
     }
 
     func testHTTPHidesNonOwnerBeforeParsingLargeOrInvalidBody() async throws {

@@ -58,10 +58,10 @@ enum PasskeyRealmFixture {
             attestationObject: PasskeyController.base64(attestation))))
     }
 
-    static func assertion(key: P256.Signing.PrivateKey, credentialID: Data, challenge: String, origin: URL, counter: UInt32) throws -> Payload {
+    static func assertion(key: P256.Signing.PrivateKey, credentialID: Data, challenge: String, origin: URL, counter: UInt32, flags: UInt8 = 0x05) throws -> Payload {
         let client = try clientData(type: "webauthn.get", challenge: challenge, origin: origin)
         let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
-        let authData = Data(SHA256.hash(data: Data(origin.host!.utf8))) + Data([0x05]) + count
+        let authData = Data(SHA256.hash(data: Data(origin.host!.utf8))) + Data([flags]) + count
         let signature = try key.signature(for: authData + Data(SHA256.hash(data: client))).derRepresentation
         let id = PasskeyController.base64(credentialID)
         return Payload(credential: .init(id: id, rawId: id, response: .init(clientDataJSON: PasskeyController.base64(client),

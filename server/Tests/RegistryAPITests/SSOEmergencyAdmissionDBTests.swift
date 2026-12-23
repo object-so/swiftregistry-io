@@ -5,8 +5,8 @@ import RegistryCore
 import SQLKit
 @testable import RegistryAPI
 
-final class SSOEmergencyAdmissionDBTests: XCTestCase {
-    private struct Settings: Content {
+class SSOAdmissionDBTestCase: XCTestCase {
+    fileprivate struct Settings: Content {
         let `protocol` = "oidc"
         let enabled = true
         let enforced: Bool
@@ -15,7 +15,7 @@ final class SSOEmergencyAdmissionDBTests: XCTestCase {
         let discovery_url = "https://idp.example.test/discovery"
         let allowed_domains = ["example.test"]
     }
-    private func withDB(_ body: (Application, Organization, User, TokenHasher, String) async throws -> Void) async throws {
+    func withDB(_ body: (Application, Organization, User, TokenHasher, String) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else { throw XCTSkip("Disposable SSO admission PostgreSQL tests are not enabled.") }
         let app = try await Application.make(.testing)
@@ -45,15 +45,8 @@ final class SSOEmergencyAdmissionDBTests: XCTestCase {
             try await app.autoRevert(); try await app.asyncShutdown()
         } catch { try? await app.autoRevert(); try? await app.asyncShutdown(); throw error }
     }
-    private func prepare(_ user: User, app: Application, tokens: TokenHasher, password: Bool = true) async throws {
-        if password { user.passwordHash = try await BcryptPasswordHasher(cost: 4).hash("admission-password-fixture") }
-        else { user.passwordHash = nil }
-        try await user.update(on: app.db)
-        let factor = UserTOTP()
-        factor.$user.id = try user.requireID(); factor.encryptedSecret = try tokens.sealTOTP(TOTP.newSecret(), userID: user.requireID())
-        factor.confirmedAt = Date(); try await factor.create(on: app.db)
-    }
-    private func put(_ app: Application, org: Organization, tokens: TokenHasher, session: String,
+
+    func put(_ app: Application, org: Organization, tokens: TokenHasher, session: String,
                      expected: HTTPStatus, clientID: String = "registry") async throws {
         try await app.test(.PUT, "api/orgs/\(try org.requireID())/sso", beforeRequest: { req in
             req.headers.replaceOrAdd(name: .host, value: "console.fixture.invalid")
@@ -68,7 +61,17 @@ final class SSOEmergencyAdmissionDBTests: XCTestCase {
             }
         })
     }
+}
 
+final class SSOEmergencyAdmissionDBTests: SSOAdmissionDBTestCase {
+    private func prepare(_ user: User, app: Application, tokens: TokenHasher, password: Bool = true) async throws {
+        if password { user.passwordHash = try await BcryptPasswordHasher(cost: 4).hash("admission-password-fixture") }
+        else { user.passwordHash = nil }
+        try await user.update(on: app.db)
+        let factor = UserTOTP()
+        factor.$user.id = try user.requireID(); factor.encryptedSecret = try tokens.sealTOTP(TOTP.newSecret(), userID: user.requireID())
+        factor.confirmedAt = Date(); try await factor.create(on: app.db)
+    }
     func testNewEnforcementRequiresBothFactorsAndKeepsConfigurationOnDenial() async throws {
         for factor in ["neither", "password", "totp"] {
             try await withDB { app, org, owner, tokens, session in

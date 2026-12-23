@@ -9,16 +9,177 @@ import Vapor
 import XCTest
 import XCTVapor
 
-final class OperatorPersistenceDBTests: XCTestCase {
-    private struct EnrollmentBody: Content {
-        let accountID: UUID
-        let name: String
-        let credential: PasskeyRealmFixture.Payload.Credential
+class OperatorDBTestCase: XCTestCase {
+    func installOperatorRoutes(_ app: Application) throws -> (TokenHasher, OperatorOrigin) {
+        let tokens = try TokenHasher(pepper: "operator-route-fixture")
+        let origin = try OperatorOrigin("https://admin.example.com", production: false)
+        app.tokenHasher = tokens
+        RegistryRouting.installProblemRenderer(app)
+        try app.register(collection: OperatorAuthController(origin: origin))
+        return (tokens, origin)
+    }
+
+    func login(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin, role: OperatorRole,
+               additional: [OperatorRole] = [], binding: String? = nil) async throws
+        -> (id: UUID, headers: HTTPHeaders, session: OperatorSession, grant: OperatorGrant, plaintext: String) {
+        let (account, session, grant, _) = try await seedSession(app, now: Date(), email: "\(UUID())@external.example",
+            role: role, additionalRoles: additional)
+        let token = tokens.generate()
+        session.tokenHash = token.hash
+        try await session.update(on: app.db)
+        let headers = operatorHeaders(tokens, origin: origin, binding: binding, session: token.plaintext, actorID: account.id)
+        return try (account.requireID(), headers, session, grant, token.plaintext)
+    }
+
+    func events(_ app: Application, _ action: String) async throws -> [OperatorAuditEvent] {
+        try await OperatorAuditEvent.query(on: app.db).filter(\.$action == action).all()
+    }
+
+    func operatorHeaders(_ tokens: TokenHasher, origin: OperatorOrigin, binding: String? = nil, session: String = "", actorID: UUID? = nil) -> HTTPHeaders {
+        let csrf = OperatorCSRF.token(hasher: tokens, session: session)
+        var cookie = "swr_operator_csrf=\(csrf)"
+        if let binding { cookie += "; swr_operator_challenge=\(binding)" }
+        if !session.isEmpty { cookie += "; swr_operator_session=\(session)" }
+        var headers: HTTPHeaders = ["Host": origin.authority, "Origin": origin.origin, "X-CSRF-Token": csrf, "Cookie": cookie]
+        if let actorID { headers.add(name: "X-Operator-Account-ID", value: actorID.uuidString) }
+        return headers
+    }
+
+    func seedSession(_ app: Application, now: Date, email: String = "operator@external.example",
+                     role: OperatorRole = .support, additionalRoles: [OperatorRole] = []) async throws -> (OperatorAccount, OperatorSession, OperatorGrant, OperatorPasskey) {
+        let account = try OperatorAccount(email: email, name: "Operator")
+        account.emailVerifiedAt = now.addingTimeInterval(-1200)
+        account.state = .active
+        try await account.create(on: app.db)
+        let accountID = try account.requireID()
+        let grant = OperatorGrant()
+        grant.$account.id = accountID; grant.role = role; grant.createdAt = now
+        try await grant.create(on: app.db)
+        for additionalRole in additionalRoles {
+            let additionalGrant = OperatorGrant()
+            additionalGrant.$account.id = accountID
+            additionalGrant.role = additionalRole
+            additionalGrant.createdAt = now
+            try await additionalGrant.create(on: app.db)
+        }
+        let key = OperatorPasskey()
+        key.$account.id = accountID; key.credentialID = "synthetic-store-key-" + accountID.uuidString
+        key.relyingPartyID = "admin.example.com"; key.publicKey = Data([1]); key.signCount = 0
+        key.name = "Fixture"; key.createdAt = now
+        try await key.create(on: app.db)
+        let session = OperatorSession()
+        session.$account.id = accountID; session.tokenHash = SourceArchiveChecksum.sha256Hex(Array(accountID.uuidString.utf8))
+        session.authenticatedAt = now.addingTimeInterval(-1200)
+        session.expiresAt = now.addingTimeInterval(3600); session.idleExpiresAt = now.addingTimeInterval(60)
+        try await session.create(on: app.db)
+        return (account, session, grant, key)
+    }
+
+    func withDB(includeReleases: Bool = false, _ body: (Application) async throws -> Void) async throws {
+        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
+              let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
+            throw XCTSkip("Operator persistence requires disposable PostgreSQL.")
+        }
+        let app = try await Application.make(.testing)
+        do {
+            try app.databases.use(.postgres(url: url), as: .psql)
+            if includeReleases {
+                app.migrations.add(CreateBootstrap())
+                app.migrations.add(RegistryPersistence.migrations())
+            } else {
+                app.migrations.add(CreateUser())
+                app.migrations.add(AddPasswordHashToUser())
+                app.migrations.add(CreateSession())
+                app.migrations.add(CreateOperatorAccounts())
+                app.migrations.add(CreateOperatorBootstrap())
+                app.migrations.add(AddOperatorAuditReason())
+            }
+            try await app.autoMigrate()
+            try await body(app)
+            try await app.autoRevert()
+            try await app.asyncShutdown()
+        } catch {
+            try? await app.autoRevert()
+            try? await app.asyncShutdown()
+            throw error
+        }
     }
 
     struct ActionBody: Content {
         let action: OperatorSensitiveAction
         let locale: String
+        let credential: PasskeyRealmFixture.Payload.Credential
+    }
+
+    func actionChallenge(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
+                         session: String, actorID: UUID, action: OperatorSensitiveAction) async throws -> (String, String) {
+        var challenge: String?, binding: String?
+        try await app.test(.POST, "api/operator/auth/action/options",
+            headers: operatorHeaders(tokens, origin: origin, session: session, actorID: actorID),
+            beforeRequest: { try $0.content.encode(action, as: .json) }, afterResponse: { response async throws in
+                XCTAssertEqual(response.status, .ok)
+                challenge = try response.content.decode(PasskeyController.AuthenticationOptions.self).challenge
+                binding = self.cookie(response, name: "swr_operator_challenge")
+            })
+        return try (XCTUnwrap(challenge), XCTUnwrap(binding))
+    }
+
+    fileprivate func cookie(_ response: XCTHTTPResponse, name: String) -> String? {
+        response.headers[.setCookie].first { $0.hasPrefix(name + "=") }?
+            .split(separator: ";").first.map { String($0.dropFirst(name.count + 1)) }
+    }
+
+    func finishSupplyChainAction(_ app: Application, action: OperatorSensitiveAction, challenge: (String, String),
+        tokens: TokenHasher, origin: OperatorOrigin, actor: UUID, session: String, key: P256.Signing.PrivateKey,
+        credentialID: Data, counter: UInt32, expected: HTTPResponseStatus) async throws -> UUID? {
+        let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: challenge.0,
+            origin: XCTUnwrap(URL(string: origin.origin)), counter: counter)
+        let headers = operatorHeaders(tokens, origin: origin, binding: challenge.1, session: session, actorID: actor)
+        var exception: UUID?
+        try await app.test(.POST, "api/operator/auth/action", headers: headers,
+            beforeRequest: { try $0.content.encode(ActionBody(action: action, locale: "ko", credential: assertion.credential)) },
+            afterResponse: { response async throws in
+                XCTAssertEqual(response.status, expected)
+                if response.status == .ok {
+                    exception = try response.content.decode(OperatorAuthController.ActionResult.self).exceptionID
+                }
+            })
+        return exception
+    }
+}
+
+final class OperatorPersistenceDBTests: OperatorDBTestCase {
+    private func verifyCompletionRequiresUserVerification(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
+        actor: UUID, session: String, key: P256.Signing.PrivateKey, credentialID: Data) async throws {
+        let action = OperatorSensitiveAction.exportAudit(reason: "Review")
+        let proof = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: action)
+        let headers = operatorHeaders(tokens, origin: origin, binding: proof.1, session: session, actorID: actor)
+        let stored = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == actor).first()
+        let passkey = try XCTUnwrap(stored)
+        let counter = try XCTUnwrap(UInt32(exactly: passkey.signCount + 1))
+        let denied = try await events(app, "operator.action.denied").count
+        let exports = try await events(app, "operator.audit.export").count
+        let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: proof.0,
+            origin: XCTUnwrap(URL(string: origin.origin)), counter: counter, flags: 0x01)
+        try await app.test(.POST, "api/operator/auth/action", headers: headers,
+            beforeRequest: { try $0.content.encode(ActionBody(action: action, locale: "ko", credential: assertion.credential)) },
+            afterResponse: { res async in XCTAssertEqual(res.status, .unauthorized) })
+        let failures = try await events(app, "operator.action.denied").count
+        let successes = try await events(app, "operator.audit.export").count
+        let remaining = try await OperatorChallenge.query(on: app.db).filter(\.$tokenHash == tokens.hash(proof.0)).count()
+        let saved = try await OperatorPasskey.find(passkey.id, on: app.db)
+        XCTAssertEqual(failures, denied + 1)
+        XCTAssertEqual(successes, exports)
+        XCTAssertEqual(saved?.signCount, passkey.signCount)
+        XCTAssertEqual(remaining, 0)
+        _ = try await finishSupplyChainAction(app, action: action, challenge: proof, tokens: tokens, origin: origin,
+            actor: actor, session: session, key: key, credentialID: credentialID, counter: counter, expected: .unauthorized)
+    }
+
+
+    private struct EnrollmentBody: Content {
+        let accountID: UUID
+        let name: String
         let credential: PasskeyRealmFixture.Payload.Credential
     }
 
@@ -56,34 +217,6 @@ final class OperatorPersistenceDBTests: XCTestCase {
             }
             messages.append(text)
         }
-    }
-
-    func actionChallenge(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
-                                 session: String, actorID: UUID, action: OperatorSensitiveAction) async throws -> (String, String) {
-        var challenge: String?, binding: String?
-        try await app.test(.POST, "api/operator/auth/action/options",
-            headers: operatorHeaders(tokens, origin: origin, session: session, actorID: actorID),
-            beforeRequest: { try $0.content.encode(action, as: .json) }, afterResponse: { response async throws in
-                XCTAssertEqual(response.status, .ok)
-                challenge = try response.content.decode(PasskeyController.AuthenticationOptions.self).challenge
-                binding = self.cookie(response, name: "swr_operator_challenge")
-            })
-        return try (XCTUnwrap(challenge), XCTUnwrap(binding))
-    }
-
-    func operatorHeaders(_ tokens: TokenHasher, origin: OperatorOrigin, binding: String? = nil, session: String = "", actorID: UUID? = nil) -> HTTPHeaders {
-        let csrf = OperatorCSRF.token(hasher: tokens, session: session)
-        var cookie = "swr_operator_csrf=\(csrf)"
-        if let binding { cookie += "; swr_operator_challenge=\(binding)" }
-        if !session.isEmpty { cookie += "; swr_operator_session=\(session)" }
-        var headers: HTTPHeaders = ["Host": origin.authority, "Origin": origin.origin, "X-CSRF-Token": csrf, "Cookie": cookie]
-        if let actorID { headers.add(name: "X-Operator-Account-ID", value: actorID.uuidString) }
-        return headers
-    }
-
-    private func cookie(_ response: XCTHTTPResponse, name: String) -> String? {
-        response.headers[.setCookie].first { $0.hasPrefix(name + "=") }?
-            .split(separator: ";").first.map { String($0.dropFirst(name.count + 1)) }
     }
 
     func testSoftwareAuthenticatorEnrollsLogsInAndLogsOutOnlyOperatorSession() async throws {
@@ -305,6 +438,8 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 afterResponse: { response async in XCTAssertEqual(response.status, .unauthorized) })
             let exports = try await OperatorAuditEvent.query(on: app.db).filter(\.$action == "operator.audit.export").count()
             XCTAssertEqual(exports, 1)
+            try await self.verifyCompletionRequiresUserVerification(app, tokens: tokens, origin: origin,
+                actor: options.accountID, session: current, key: key, credentialID: id)
             let organization = try Organization(name: "Quarantine fixture", slug: "quarantine-fixture")
             try await organization.create(on: app.db)
             let scope = try PackageScope(organizationID: organization.requireID(), scope: Scope("fixture"))
@@ -421,10 +556,12 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 actor: options.accountID, session: current, key: key, credentialID: id)
             try await self.verifyCancellationOutcomes(app, org: organizationID, tokens: tokens, origin: origin,
                 actor: options.accountID, session: current, key: key, credentialID: id)
+            try await self.verifySubmissionReauthorization(app, org: organizationID, tokens: tokens, origin: origin,
+                actor: options.accountID, session: current, key: key, credentialID: id)
             let (pendingChallenge, pendingBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
                 session: current, actorID: options.accountID, action: export)
             let pendingAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
-                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 14)
+                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 16)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.POST, "api/operator/auth/action",
@@ -446,7 +583,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 13 : 14
+                let counter: UInt32 = scenario == "counter" ? 15 : 16
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -463,7 +600,7 @@ final class OperatorPersistenceDBTests: XCTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 13, scenario)
+                XCTAssertEqual(savedKey?.signCount, 15, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()
@@ -549,24 +686,6 @@ final class OperatorPersistenceDBTests: XCTestCase {
             SELECT report_revision FROM supply_chain_exception_history WHERE exception_id = \(bind: exceptionID)
             """).first()
         XCTAssertEqual(try XCTUnwrap(history).decode(column: "report_revision", as: UUID.self), current)
-    }
-
-    func finishSupplyChainAction(_ app: Application, action: OperatorSensitiveAction, challenge: (String, String),
-        tokens: TokenHasher, origin: OperatorOrigin, actor: UUID, session: String, key: P256.Signing.PrivateKey,
-        credentialID: Data, counter: UInt32, expected: HTTPResponseStatus) async throws -> UUID? {
-        let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: challenge.0,
-            origin: XCTUnwrap(URL(string: origin.origin)), counter: counter)
-        let headers = operatorHeaders(tokens, origin: origin, binding: challenge.1, session: session, actorID: actor)
-        var exception: UUID?
-        try await app.test(.POST, "api/operator/auth/action", headers: headers,
-            beforeRequest: { try $0.content.encode(ActionBody(action: action, locale: "ko", credential: assertion.credential)) },
-            afterResponse: { response async throws in
-                XCTAssertEqual(response.status, expected)
-                if response.status == .ok {
-                    exception = try response.content.decode(OperatorAuthController.ActionResult.self).exceptionID
-                }
-            })
-        return exception
     }
 
     func testOperatorActionHTTPRejectsInvalidWirePayloadWithoutIssuingChallenge() async throws {
@@ -1102,36 +1221,6 @@ final class OperatorPersistenceDBTests: XCTestCase {
         }
     }
 
-    private func seedSession(_ app: Application, now: Date, email: String = "operator@external.example",
-                             role: OperatorRole = .support, additionalRoles: [OperatorRole] = []) async throws -> (OperatorAccount, OperatorSession, OperatorGrant, OperatorPasskey) {
-        let account = try OperatorAccount(email: email, name: "Operator")
-        account.emailVerifiedAt = now.addingTimeInterval(-1200)
-        account.state = .active
-        try await account.create(on: app.db)
-        let accountID = try account.requireID()
-        let grant = OperatorGrant()
-        grant.$account.id = accountID; grant.role = role; grant.createdAt = now
-        try await grant.create(on: app.db)
-        for additionalRole in additionalRoles {
-            let additionalGrant = OperatorGrant()
-            additionalGrant.$account.id = accountID
-            additionalGrant.role = additionalRole
-            additionalGrant.createdAt = now
-            try await additionalGrant.create(on: app.db)
-        }
-        let key = OperatorPasskey()
-        key.$account.id = accountID; key.credentialID = "synthetic-store-key-" + accountID.uuidString
-        key.relyingPartyID = "admin.example.com"; key.publicKey = Data([1]); key.signCount = 0
-        key.name = "Fixture"; key.createdAt = now
-        try await key.create(on: app.db)
-        let session = OperatorSession()
-        session.$account.id = accountID; session.tokenHash = SourceArchiveChecksum.sha256Hex(Array(accountID.uuidString.utf8))
-        session.authenticatedAt = now.addingTimeInterval(-1200)
-        session.expiresAt = now.addingTimeInterval(3600); session.idleExpiresAt = now.addingTimeInterval(60)
-        try await session.create(on: app.db)
-        return (account, session, grant, key)
-    }
-
     func testOperatorSessionResolvesOnlyCurrentEligibleOperatorAndExtendsIdleDeadline() async throws {
         try await withDB { app in
             let now = Date(), (account, session, _, _) = try await self.seedSession(app, now: now)
@@ -1271,36 +1360,6 @@ final class OperatorPersistenceDBTests: XCTestCase {
             let actor = try await OperatorSessionStore(database: app.db, relyingPartyID: "admin.example.com")
                 .resolve(tokenHash: session.tokenHash, now: now)
             XCTAssertNotNil(actor)
-        }
-    }
-
-    private func withDB(includeReleases: Bool = false, _ body: (Application) async throws -> Void) async throws {
-        guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
-              let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else {
-            throw XCTSkip("Operator persistence requires disposable PostgreSQL.")
-        }
-        let app = try await Application.make(.testing)
-        do {
-            try app.databases.use(.postgres(url: url), as: .psql)
-            if includeReleases {
-                app.migrations.add(CreateBootstrap())
-                app.migrations.add(RegistryPersistence.migrations())
-            } else {
-                app.migrations.add(CreateUser())
-                app.migrations.add(AddPasswordHashToUser())
-                app.migrations.add(CreateSession())
-                app.migrations.add(CreateOperatorAccounts())
-                app.migrations.add(CreateOperatorBootstrap())
-                app.migrations.add(AddOperatorAuditReason())
-            }
-            try await app.autoMigrate()
-            try await body(app)
-            try await app.autoRevert()
-            try await app.asyncShutdown()
-        } catch {
-            try? await app.autoRevert()
-            try? await app.asyncShutdown()
-            throw error
         }
     }
 
