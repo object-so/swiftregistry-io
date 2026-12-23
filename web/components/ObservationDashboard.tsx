@@ -90,7 +90,7 @@ function WebhookDialog({ initial, onClose, onSave, pending, error, t }: { initia
   const initialEvents = initial?.events ?? observationEvents;
   useOrganizationDraft(pending || url !== (initial?.url ?? "") || events.length !== initialEvents.length || initialEvents.some(event => !events.includes(event)));
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} aria-label={initial ? t.edit : t.create} onCancel={event => { event.preventDefault(); if (!pending) onClose(); }} className="w-[calc(100%-2rem)] max-w-lg rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
+  return <dialog ref={ref} aria-label={initial ? t.edit : t.create} onCancel={event => { event.preventDefault(); if (!pending) onClose(); }} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
     <h2 className="mb-5 text-lg font-bold">{initial ? t.edit : t.create}</h2><form className="space-y-4" onSubmit={event => { event.preventDefault(); onSave({ url, events, enabled: initial?.enabled ?? true }); }}>
       <label className="block text-sm">{t.url}<input autoFocus required type="url" pattern="https://.*" className={`${field} mt-2`} value={url} onChange={event => setURL(event.target.value)} disabled={pending} /></label>
       <fieldset className="space-y-3"><legend className="mb-3 text-sm font-semibold">{t.eventLabel}</legend>{observationEvents.map(event => <label key={event} className="flex items-center gap-3 text-sm"><input type="checkbox" disabled={pending} checked={events.includes(event)} onChange={e => setEvents(rows => e.target.checked ? [...rows, event] : rows.filter(row => row !== event))} />{t.events[event]}</label>)}</fieldset>

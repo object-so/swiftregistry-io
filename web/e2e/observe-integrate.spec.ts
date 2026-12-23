@@ -23,6 +23,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await expect(page.getByRole("heading", { name: t.eventLabel, exact: true })).toBeVisible();
       await page.getByRole("button", { name: t.create, exact: true }).click();
       const dialog = page.getByRole("dialog", { name: t.create });
+      await expect.poll(() => dialog.evaluate(node => { const box = node.getBoundingClientRect(); return Math.abs(box.left + box.right - document.documentElement.clientWidth); })).toBeLessThanOrEqual(2);
       await dialog.getByLabel(t.url).fill("https://hooks.example.com/registry");
       await dialog.getByRole("button", { name: t.save, exact: true }).click();
       await expect(dialog).toHaveCount(0);
