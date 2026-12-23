@@ -288,6 +288,10 @@ def main():
                                                    ('action/options', 'POST'), ('action', 'POST')]:
                                 check('admin-api-' + suffix.replace('/', '-'), HOSTS['ADMIN_HOST'], '/api/operator/auth/' + suffix,
                                       200, method=method, body='{}' if method == 'POST' else None, backend='api')
+                            for route in ['trusted-publishers', 'supply-chain/candidates']:
+                                prefix = '/api/operator/auth/' + route + '/'
+                                check('admin-' + route, HOSTS['ADMIN_HOST'], prefix + 'abc', 200, backend='api')
+                                check('admin-extra-' + route, HOSTS['ADMIN_HOST'], prefix + 'abc/extra', 404, no_upstream=True)
                             for index, asset in enumerate(assets):
                                 check('admin-static-' + str(index), HOSTS['ADMIN_HOST'], asset, 200, backend='web')
                             for index, path in enumerate(['/ko', '/ko/dashboard', '/ko/login', '/ko/docs', '/api/healthz',
