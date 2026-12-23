@@ -1,1 +1,6 @@
-vulnerabilities: []
+vulnerabilities:
+  - id: CVE-2026-146838
+    purls:
+      - pkg:deb/debian/libc6
+    statement: distroless debian13 libc6, Debian 13 수정판 없음(no-dsa), 이미지에 yi_US 로캘 없음, 2026-12-23 사용자 결정
+    expired_at: 2027-01-23
