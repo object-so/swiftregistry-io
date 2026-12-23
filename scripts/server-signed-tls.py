@@ -79,7 +79,9 @@ def validate_output(text, focused):
 
 def swiftpm_args(action, directory, *options):
     # A canceled compiler must never leave root-owned build artifacts in the runner checkout.
-    return ['swift', action, '--package-path', 'server', '--scratch-path', str(directory / 'swift-build'), *options]
+    # Each test-target swift-frontend peaks above 2 GiB; four at once exceed the 6 GiB job container (#602).
+    return ['swift', action, '--package-path', 'server', '--scratch-path', str(directory / 'swift-build'),
+            '--jobs', '2', *options]
 
 
 def run_focused_test(env, destination, directory):

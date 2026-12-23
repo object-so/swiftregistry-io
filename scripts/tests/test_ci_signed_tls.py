@@ -213,7 +213,7 @@ class SignedTLSCITests(unittest.TestCase):
     def test_build_and_discovery_share_owned_scratch_instead_of_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             owner = Path(directory)
-            expected = ['--package-path', 'server', '--scratch-path', str(owner / 'swift-build')]
+            expected = ['--package-path', 'server', '--scratch-path', str(owner / 'swift-build'), '--jobs', '2']
             self.assertEqual(self.module.swiftpm_args('build', owner, '--build-tests'),
                              ['swift', 'build', *expected, '--build-tests'])
             self.assertEqual(self.module.swiftpm_args('test', owner), ['swift', 'test', *expected])
