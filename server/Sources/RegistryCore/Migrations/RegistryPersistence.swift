@@ -91,6 +91,7 @@ public enum RegistryPersistence {
             RecordCandidateAdvisoryDatabase(),
             AddReleasePolicyEvaluation(),
             AddReleasePublishAuthorization(),
+            AllowPendingOperatorPaymentAudit(),
         ]
     }
 }

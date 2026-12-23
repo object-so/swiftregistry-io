@@ -51,7 +51,7 @@ extension OperatorAuthController {
         guard let actor = req.operatorActor, actor.roles.contains(.superadmin) else { throw Abort(.forbidden) }
         guard let client = req.application.tossClient else { throw Abort(.serviceUnavailable) }
         let input = try req.content.decode(CancellationLookup.self)
-        try await Self.audit(actorID: actor.id, action: "operator.payment.reconciliation-requested", outcome: "pending", on: req.db)
+        try await Self.audit(actorID: actor.id, subjectID: input.operationID, action: "operator.payment.reconciliation-requested", outcome: "pending", on: req.db)
         let status = try await OperatorPaymentCancellationService.resolve(input.operationID, database: req.db, client: client)
         return ActionResult(invitationID: nil, operatorID: nil, operationID: input.operationID,
                             paymentCancellationStatus: status.rawValue)

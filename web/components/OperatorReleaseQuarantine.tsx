@@ -20,7 +20,7 @@ export function OperatorReleaseQuarantine({ locale, operatorID, copy, disabled, 
   const [target, setTarget] = useState<Target | null>(null);
   const [reason, setReason] = useState("");
   const [phase, setPhase] = useState<"lookup" | "action" | null>(null);
-  const [notice, setNotice] = useState<"notFound" | "failed" | "unknown" | "saved" | null>(null);
+  const [notice, setNotice] = useState<"notFound" | "conflict" | "failed" | "unknown" | "saved" | null>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => {
     if (!active.current) return;
@@ -93,7 +93,9 @@ export function OperatorReleaseQuarantine({ locale, operatorID, copy, disabled, 
         setTarget(null);
         setReason("");
       }
-      setNotice(submitted && !rejected ? "unknown" : "failed");
+      if (submitted && error instanceof ApiError && [404, 409].includes(error.status)) {
+        setNotice(error.status === 404 ? "notFound" : "conflict");
+      } else setNotice(submitted && !rejected ? "unknown" : "failed");
     } finally { finish(context.signal); }
   }
 

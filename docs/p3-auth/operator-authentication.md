@@ -16,8 +16,8 @@
 게이트와 별도 프록시/브라우저 검증을 거친다. 운영자 인증 API는 원본 Host를 검사하므로
 Host를 API 내부 주소로 바꾸는 프록시를 사용하지 않는다. 임의 `X-Forwarded-Host`는 신뢰하지 않는다.
 
-준비된 split 엣지는 `ADMIN_ORIGIN=https://ADMIN_HOST`가 정확히 일치할 때만 운영자 API 13개
-경로와 3언어의 운영자 화면·정적 자산을 전달한다. 서버가 등록하는 운영자 경로는 15개이며, 신뢰 발행 등록 조회와 공급망 후보 조회 두 경로는 엣지가 전달하지 않는다(결함, 미수정). 일반 사용자 API·공개 페이지·미등록 경로는
+준비된 split 엣지는 `ADMIN_ORIGIN=https://ADMIN_HOST`가 정확히 일치할 때만 운영자 API 15개
+경로와 3언어의 운영자 화면·정적 자산을 전달한다. 두 단건 조회는 식별자 한 조각만 허용한다. 일반 사용자 API·공개 페이지·미등록 경로는
 전달하지 않는다. 기본값·잘못된 origin은 계속 차단한다. 루트는 `/ko/operator`로 이동하며,
 언어를 지정한 링크는 해당 언어 경로를 사용한다. 배포 래퍼의 split 전환 금지는 해제하지 않았다.
 운영자·구 호스트의 Referrer-Policy는 공통 헤더 스니펫에 `no-referrer`를 명시해 설정하고,
@@ -42,7 +42,7 @@ Host를 API 내부 주소로 바꾸는 프록시를 사용하지 않는다. 임�
 제시했다면 일치해야 한다. 헤더를 제시하지 않은 읽기는 현재 세션 조회에 사용할 수 있다.
 익명 로그인·초대 확인/등록에는 이 헤더를 요구하지 않는다. 고객의 `X-Account-User-ID`로 대체하지 않는다.
 클라이언트는 401에서 진행 중 입력·패스키 작업을 폐기하고 신원을 다시 확인해야 하며, 다른 계정으로
-이전 작업을 자동 재시도하면 안 된다.
+이전 작업을 자동 재시도하면 안 된다. 완료 요청의 404·409는 신원을 유지하고 거부 사유를 표시한다. 새 시도에는 새 증명이 필요하다.
 
 | 메서드·하위 경로 | 동작 |
 |---|---|
@@ -55,14 +55,14 @@ Host를 API 내부 주소로 바꾸는 프록시를 사용하지 않는다. 임�
 | `POST /invitation/complete` | UV 필수 등록 검증 후 초대 역할 활성화. 세션은 새 로그인으로 발급 |
 | `GET /audit` | 최근 감사 기록 조회. 조회 감사를 같은 트랜잭션에 기록 |
 | `POST /release` | scope·name·version으로 릴리스 한 건 조회 |
-| `GET /trusted-publishers/{registrationID}` | 신뢰 발행 등록 조회. split 엣지가 전달하지 않음(결함, 미수정) |
-| `GET /supply-chain/candidates/{candidateID}` | 공급망 후보 조회. split 엣지가 전달하지 않음(결함, 미수정) |
+| `GET /trusted-publishers/{registrationID}` | 신뢰 발행 등록 조회 |
+| `GET /supply-chain/candidates/{candidateID}` | 공급망 후보 조회 |
 | `POST /payment` | 결제 시도 ID로 결제 요약 조회 |
 | `POST /payment/reconcile` | 기존 취소 작업 ID의 결과를 결제사 조회로 대사 |
-| `POST /action/options` | 열한 개 민감 동작의 대상·내용·현재 계정/세션에 결합된 재인증 challenge 발급 |
+| `POST /action/options` | 열두 개 민감 동작의 대상·내용·현재 계정/세션에 결합된 재인증 challenge 발급 |
 | `POST /action` | 새 패스키 서명을 검증한 트랜잭션에서 민감 동작 실행 |
 
-서버 등록은 위 15개 경로이다. `/action`은 초대 발급·취소, 역할 부여·회수, 감사 내보내기, 릴리스 격리·복원, 결제 취소, 신뢰 발행 등록 활성화, 공급망 예외 승인·회수의 열한 개 동작을 처리한다. 동작별 허용 역할은 [운영자 인가](operator-authorization.md)에, 역할별 칸 단위 판정과 엣지 미전달 결함의 근거는 [역할·동작 표와 메뉴별 API 분류](operator-role-action-menu-api.md)에 있다.
+서버 등록은 위 15개 경로이다. `/action`은 초대 발급·취소, 역할 부여·회수, 감사 내보내기, 릴리스 격리·복원, 결제 취소·미적용 종결, 신뢰 발행 등록 활성화, 공급망 예외 승인·회수의 열두 개 동작을 처리한다. 동작별 허용 역할은 [운영자 인가](operator-authorization.md)에, 역할별 칸 단위 판정과 엣지 전달 범위는 [역할·동작 표와 메뉴별 API 분류](operator-role-action-menu-api.md)에 있다.
 
 초대 발급·취소는 현재 최고관리자 역할을 요구한다. 상세 운영 권한 매트릭스는 #593에서 관리한다.
 작업 요청은 `{"kind":"invite","email":"target@example.net","role":"support"}` 또는

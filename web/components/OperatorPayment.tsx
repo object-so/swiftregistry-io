@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { components, operations } from "@/lib/api/management";
+import { ApiError } from "@/lib/api/client";
 import { operatorRequest, type OperatorAction } from "@/lib/api/operator";
 import { requestPasskeyAssertion } from "@/lib/auth/passkeys";
 import type { Dictionary } from "@/lib/i18n";
@@ -9,7 +10,7 @@ import { Button } from "./Button";
 
 type Payment = operations["lookupOperatorPayment"]["responses"][200]["content"]["application/json"];
 type Receipt = components["schemas"]["OperatorPaymentCancellationReceipt"];
-type Notice = "failed" | "unknown";
+type Notice = "notFound" | "conflict" | "failed" | "unknown";
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const operationIDPattern = new RegExp("^" + uuidPattern + "$");
 
@@ -22,10 +23,11 @@ function checkedReceipt(receipt: Receipt): Receipt {
 }
 
 
-export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChange }: {
+export function OperatorPayment({ locale, operatorID, copy, canClose, disabled, onBusyChange }: {
   locale: string;
   operatorID: string;
   copy: Dictionary["operatorAuth"]["payment"];
+  canClose?: boolean;
   disabled: boolean;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -43,7 +45,7 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
 
   async function run(
     operation: (context: { signal: AbortSignal; expectedOperatorID: string }) => Promise<void>,
-    failureNotice: () => Notice = () => "failed",
+    failureNotice: (error: unknown) => Notice = () => "failed",
   ) {
     if (active.current || disabled) return;
     const controller = new AbortController();
@@ -52,8 +54,8 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
     setNotice(null);
     onBusyChange(true);
     try { await operation({ signal: controller.signal, expectedOperatorID: operatorID }); }
-    catch {
-      if (!controller.signal.aborted) setNotice(failureNotice());
+    catch (error) {
+      if (!controller.signal.aborted) setNotice(failureNotice(error));
     } finally {
       if (active.current === controller) {
         active.current = null;
@@ -61,6 +63,33 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
         onBusyChange(false);
       }
     }
+  }
+
+  function submit(action: OperatorAction) {
+    let submitted = false;
+    void run(async context => {
+      const options = await operatorRequest<components["schemas"]["OperatorAuthenticationOptions"]>(
+        locale, "/api/operator/auth/action/options", "POST", action, context);
+      context.signal.throwIfAborted();
+      if (options.userVerification !== "required") throw new Error("Operator user verification is required");
+      const credential = await requestPasskeyAssertion(options, context.signal);
+      context.signal.throwIfAborted();
+      if (action.kind === "cancelPayment") setPayment(null);
+      submitted = true;
+      const result = await operatorRequest<Receipt>(locale, "/api/operator/auth/action", "POST", { action, locale, credential }, context);
+      context.signal.throwIfAborted();
+      const next = checkedReceipt(result);
+      if (action.kind === "closePaymentCancellation" && next.operationID !== action.operationID) {
+        throw new Error("Cancellation identity mismatch");
+      }
+      setPayment(null);
+      setReceipt(next);
+    }, error => {
+      if (!submitted) return "failed";
+      if (error instanceof ApiError && error.status === 404) return "notFound";
+      if (error instanceof ApiError && error.status === 409) return "conflict";
+      return "unknown";
+    });
   }
 
   const pendingID = receipt?.paymentCancellationStatus === "pending" ? receipt.operationID : payment?.pendingOperationID;
@@ -106,20 +135,7 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
           !reason || new TextEncoder().encode(reason).length > 500 || /\p{Cc}/u.test(reason)) return;
       const action: OperatorAction = { kind: "cancelPayment", attemptID: payment.attemptID,
         amount: String(amount), expectedBalance: String(balance), reason };
-      let submitted = false;
-      void run(async context => {
-        const options = await operatorRequest<components["schemas"]["OperatorAuthenticationOptions"]>(
-          locale, "/api/operator/auth/action/options", "POST", action, context);
-        context.signal.throwIfAborted();
-        if (options.userVerification !== "required") throw new Error("Operator user verification is required");
-        const credential = await requestPasskeyAssertion(options, context.signal);
-        context.signal.throwIfAborted();
-        setPayment(null);
-        submitted = true;
-        const result = await operatorRequest<Receipt>(locale, "/api/operator/auth/action", "POST", { action, locale, credential }, context);
-        context.signal.throwIfAborted();
-        setReceipt(checkedReceipt(result));
-      }, () => submitted ? "unknown" : "failed");
+      submit(action);
     }}>
       <label className="grid gap-1 text-sm">{copy.amount}
         <input name="amount" className={input} type="number" min={1} max={payment.balanceWon} step={1} required disabled={lock} />
@@ -144,6 +160,18 @@ export function OperatorPayment({ locale, operatorID, copy, disabled, onBusyChan
         setPayment(null);
       });
     }}>{copy.reconcile}</Button>}
+    {canClose && pendingID && <form className="grid gap-3" key={pendingID} onSubmit={event => {
+      event.preventDefault();
+      const reason = String(new FormData(event.currentTarget).get("reason")).trim();
+      if (!reason || new TextEncoder().encode(reason).length > 500 || /\p{Cc}/u.test(reason)) return;
+      submit({ kind: "closePaymentCancellation", operationID: pendingID, reason });
+    }}>
+      <p className="text-sm">{copy.closeHelp}</p>
+      <label className="grid gap-1 text-sm">{copy.closeReason}
+        <input name="reason" className={input} required maxLength={500} disabled={lock} />
+      </label>
+      <Button type="submit" className="justify-self-start" disabled={lock}>{copy.close}</Button>
+    </form>}
     {busy && <p role="status">{copy.working}</p>}
     {notice && <p role="alert">{copy[notice]}</p>}
   </section>;

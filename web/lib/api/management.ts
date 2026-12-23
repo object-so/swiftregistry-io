@@ -3962,7 +3962,7 @@ export interface components {
             paymentCancellationStatus: "pending" | "rejected" | "provider_confirmed";
         };
         /** @enum {string} */
-        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment" | "activateTrustedPublisher" | "approveSupplyChainException" | "revokeSupplyChainException";
+        OperatorActionKey: "invite" | "cancelInvitation" | "grantRole" | "revokeRole" | "exportAudit" | "quarantineRelease" | "restoreRelease" | "cancelPayment" | "closePaymentCancellation" | "activateTrustedPublisher" | "approveSupplyChainException" | "revokeSupplyChainException";
         OperatorRoleTarget: {
             /** Format: uuid */
             id: string;
@@ -4243,6 +4243,12 @@ export interface components {
             kind: "restoreRelease";
             /** Format: uuid */
             releaseID: string;
+            reason: string;
+        } | {
+            /** @constant */
+            kind: "closePaymentCancellation";
+            /** Format: uuid */
+            operationID: string;
             reason: string;
         } | {
             /** @constant */
@@ -6067,6 +6073,24 @@ export interface operations {
                         operationID: string;
                         auditExport: components["schemas"]["OperatorAuditItem"][];
                     };
+                };
+            };
+            /** @description Action target not found or trusted publishing disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Action conflicts with current state or closure is too early */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             default: components["responses"]["OperatorAuthProblem"];

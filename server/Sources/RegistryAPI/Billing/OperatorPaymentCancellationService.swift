@@ -10,21 +10,41 @@ enum OperatorPaymentCancellationService {
         case providerConfirmed = "provider_confirmed"
     }
 
+    // 결제사 요청 제한 시간 10초보다 충분히 길게 두어 늦은 원 요청과 겹치지 않게 한다.
+    static let closureDelay: TimeInterval = 30 * 60
+
+    static func close(_ id: UUID, actor: UUID, database: any Database, client: any TossClient,
+                      now: Date = Date()) async throws -> Status {
+        try await resolve(id, database: database, client: client, closure: (actor, now), authorizeSubmission: nil)
+    }
+
     static func resolve(_ id: UUID, database: any Database, client: any TossClient,
                         authorizeSubmission: (@Sendable () async throws -> Bool)? = nil) async throws -> Status {
+        try await resolve(id, database: database, client: client, closure: nil, authorizeSubmission: authorizeSubmission)
+    }
+
+    private static func resolve(_ id: UUID, database: any Database, client: any TossClient,
+                                closure: (actor: UUID, now: Date)?,
+                                authorizeSubmission: (@Sendable () async throws -> Bool)?) async throws -> Status {
         guard let operation = try await OperatorPaymentCancellation.find(id, on: database),
               operation.credentialID == client.credentialID,
               let attempt = try await BillingPaymentAttempt.find(operation.attemptID, on: database) else { throw Abort(.notFound) }
         if operation.completedAt != nil { return operation.rejected ? .rejected : .providerConfirmed }
+        if let closure, closure.now.timeIntervalSince(operation.createdAt) < closureDelay { return .pending }
         let frozen = try BillingReconciliation.request(attempt)
         guard attempt.completed, attempt.environment == client.environment,
               frozen.environment == client.environment, frozen.credentialID == client.credentialID,
               frozen.organizationID == attempt.$organization.id, frozen.orderID == attempt.orderID,
-              let current = try await client.payment(orderId: frozen.orderID),
+              let current = try await lookup(frozen.orderID, client: client, closing: closure != nil),
               BillingReconciliation.valid(current, for: frozen, client: client) else { return .pending }
 
         var receipt = current
         if !matches(receipt, operationID: id, amount: operation.amountWon) {
+            if let closure {
+                guard current.cancels?.contains(where: { $0.cancelReason == reference(id) }) != true else { return .pending }
+                return try await record(id, organizationID: frozen.organizationID, rejected: true, database: database,
+                                        closingActor: closure.actor)
+            }
             guard let authorizeSubmission, client.environment != "live" || Environment.get("OPERATOR_PAYMENT_LIVE_CANCEL_ENABLED") == "true" else {
                 return .pending
             }
@@ -41,10 +61,16 @@ enum OperatorPaymentCancellationService {
               matches(receipt, operationID: id, amount: operation.amountWon),
               receipt.balanceAmount <= operation.expectedBalanceWon - operation.amountWon else { return .pending }
 
-        return try await record(id, organizationID: frozen.organizationID, rejected: false, database: database)
+        return try await record(id, organizationID: frozen.organizationID, rejected: false, database: database, closingActor: closure?.actor)
     }
 
-    private static func record(_ id: UUID, organizationID: UUID, rejected: Bool, database: any Database) async throws -> Status {
+    private static func lookup(_ order: String, client: any TossClient, closing: Bool) async throws -> TossPayment? {
+        if closing { return try? await client.payment(orderId: order) }
+        return try await client.payment(orderId: order)
+    }
+
+    private static func record(_ id: UUID, organizationID: UUID, rejected: Bool, database: any Database,
+                               closingActor: UUID? = nil) async throws -> Status {
         return try await database.transaction { tx in
             try await BillingController.lock(organizationID, on: tx)
             guard let sql = tx as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
@@ -61,9 +87,10 @@ enum OperatorPaymentCancellationService {
             saved.completedAt = Date()
             try await saved.update(on: tx)
             let event = OperatorAuditEvent()
-            event.actorID = saved.actorID
+            event.actorID = closingActor ?? saved.actorID
             event.subjectID = id
             event.action = rejected ? "operator.payment.cancellation-rejected-before-submit" : "operator.payment.cancellation-confirmed"
+            if rejected, closingActor != nil { event.action = "operator.payment.cancellation-closed-unapplied" }
             event.outcome = rejected ? "denied" : "success"
             event.createdAt = Date()
             try await event.create(on: tx)
@@ -71,8 +98,10 @@ enum OperatorPaymentCancellationService {
         }
     }
 
+    private static func reference(_ id: UUID) -> String { "sr_cancel_" + id.uuidString.lowercased() }
+
     static func matches(_ receipt: TossPayment, operationID: UUID, amount: Int) -> Bool {
-        let reference = "sr_cancel_" + operationID.uuidString.lowercased()
+        let reference = Self.reference(operationID)
         return receipt.cancels?.contains {
             $0.cancelReason == reference && $0.cancelAmount == amount && $0.cancelStatus == "DONE" && !$0.transactionKey.isEmpty
         } == true

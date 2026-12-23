@@ -10,13 +10,14 @@ enum OperatorActionKey: String, Codable, CaseIterable, Sendable {
     case quarantineRelease
     case restoreRelease
     case cancelPayment
+    case closePaymentCancellation
     case activateTrustedPublisher
     case approveSupplyChainException
     case revokeSupplyChainException
 
     var requiredRole: OperatorRole {
         switch self {
-        case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .cancelPayment, .activateTrustedPublisher,
+        case .invite, .cancelInvitation, .grantRole, .revokeRole, .exportAudit, .cancelPayment, .closePaymentCancellation, .activateTrustedPublisher,
              .approveSupplyChainException, .revokeSupplyChainException: return .superadmin
         case .quarantineRelease, .restoreRelease: return .security
         }
@@ -35,6 +36,7 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
     case invite(email: String, role: OperatorRole)
     case cancelInvitation(UUID)
     case exportAudit(reason: String)
+    case closePaymentCancellation(operationID: UUID, reason: String)
     case cancelPayment(attemptID: UUID, amount: Int, expectedBalance: Int, reason: String)
     case releaseQuarantine(releaseID: UUID, quarantined: Bool, reason: String)
     case changeRole(operatorID: UUID, role: OperatorRole, grant: Bool, reason: String)
@@ -47,9 +49,21 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
         case .invite: return .invite
         case .cancelInvitation: return .cancelInvitation
         case .exportAudit: return .exportAudit
+        case .closePaymentCancellation: return .closePaymentCancellation
         case .cancelPayment: return .cancelPayment
         case let .releaseQuarantine(_, quarantined, _): return quarantined ? .quarantineRelease : .restoreRelease
         case let .changeRole(_, _, grant, _): return grant ? .grantRole : .revokeRole
+        }
+    }
+
+    var subjectID: UUID? {
+        switch self {
+        case .invite, .exportAudit: return nil
+        case let .approveSupplyChainException(input, _): return input.candidateID
+        case let .activateTrustedPublisher(id, _, _), let .revokeSupplyChainException(id, _),
+             let .cancelInvitation(id), let .closePaymentCancellation(id, _),
+             let .releaseQuarantine(id, _, _), let .cancelPayment(id, _, _, _),
+             let .changeRole(id, _, _, _): return id
         }
     }
 
@@ -71,6 +85,12 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
            let rawID = fields["releaseID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
            let reason = fields["reason"], Self.validReason(reason) {
             self = .releaseQuarantine(releaseID: id, quarantined: kind == "quarantineRelease", reason: reason)
+            return
+        }
+        if fields["kind"] == "closePaymentCancellation", Set(fields.keys) == ["kind", "operationID", "reason"],
+           let rawID = fields["operationID"], rawID.utf8.count == 36, let id = UUID(uuidString: rawID),
+           let reason = fields["reason"], Self.validReason(reason) {
+            self = .closePaymentCancellation(operationID: id, reason: reason)
             return
         }
         if fields["kind"] == "cancelPayment", Set(fields.keys) == ["kind", "attemptID", "amount", "expectedBalance", "reason"],
@@ -135,6 +155,8 @@ enum OperatorSensitiveAction: Codable, Equatable, Sendable {
         switch self {
         case let .invite(email, role): fields = ["kind": "invite", "email": email, "role": role.rawValue]
         case let .releaseQuarantine(id, _, reason): fields = ["kind": key.rawValue, "releaseID": id.uuidString, "reason": reason]
+        case let .closePaymentCancellation(id, reason):
+            fields = ["kind": key.rawValue, "operationID": id.uuidString, "reason": reason]
         case let .cancelPayment(id, amount, balance, reason):
             fields = ["kind": key.rawValue, "attemptID": id.uuidString, "amount": String(amount), "expectedBalance": String(balance), "reason": reason]
         case let .activateTrustedPublisher(id, epoch, reason):

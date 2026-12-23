@@ -5,6 +5,10 @@ import SQLKit
 import Vapor
 import WebAuthn
 
+private struct OperatorBusinessFailure: Error {
+    let status: HTTPResponseStatus
+}
+
 extension OperatorAuthController {
     struct ActionCompletion: Decodable, Sendable {
         let action: OperatorSensitiveAction
@@ -196,66 +200,75 @@ extension OperatorAuthController {
                 key.signCount = Int64(verified.newSignCount); key.lastUsedAt = Date(); try await key.update(on: tx)
                 let result: UUID
                 var auditExport: [OperatorAuditItem]? = nil
-                switch body.action {
-                case let .approveSupplyChainException(input, reason):
-                    result = try await OperatorSupplyChainExceptions.approve(input, reason: reason, actor: actor.id, on: sql)
-                case let .revokeSupplyChainException(id, _):
-                    try await OperatorSupplyChainExceptions.revoke(id, on: sql)
-                    result = id
-                case let .activateTrustedPublisher(id, epoch, _):
-                    try await Self.activateTrustedPublisher(id, epoch: epoch, on: sql)
-                    result = id
-                case let .releaseQuarantine(id, quarantined, _):
-                    guard try await sql.raw("SELECT id FROM releases WHERE id = \(bind: id) FOR UPDATE").first() != nil
-                    else { throw Abort(.notFound) }
-                    let existing = try await ReleaseQuarantine.find(id, on: tx)
-                    if quarantined, existing == nil {
-                        let row = ReleaseQuarantine()
-                        row.id = id; row.createdAt = Date()
+                do {
+                    switch body.action {
+                    case let .approveSupplyChainException(input, reason):
+                        result = try await OperatorSupplyChainExceptions.approve(input, reason: reason, actor: actor.id, on: sql)
+                    case let .revokeSupplyChainException(id, _):
+                        try await OperatorSupplyChainExceptions.revoke(id, on: sql)
+                        result = id
+                    case let .activateTrustedPublisher(id, epoch, _):
+                        try await Self.activateTrustedPublisher(id, epoch: epoch, on: sql)
+                        result = id
+                    case let .releaseQuarantine(id, quarantined, _):
+                        guard try await sql.raw("SELECT id FROM releases WHERE id = \(bind: id) FOR UPDATE").first() != nil
+                        else { throw Abort(.notFound) }
+                        let existing = try await ReleaseQuarantine.find(id, on: tx)
+                        if quarantined, existing == nil {
+                            let row = ReleaseQuarantine()
+                            row.id = id; row.createdAt = Date()
+                            try await row.create(on: tx)
+                        } else if !quarantined, let existing {
+                            try await existing.delete(on: tx)
+                        }
+                        result = id
+                    case let .cancelPayment(attemptID, amount, expectedBalance, _):
+                        guard let client = req.application.tossClient,
+                              client.environment != "live" || Environment.get("OPERATOR_PAYMENT_LIVE_CANCEL_ENABLED") == "true",
+                              try await sql.raw("SELECT id FROM billing_payment_attempts WHERE id = \(bind: attemptID) FOR UPDATE").first() != nil,
+                              let attempt = try await BillingPaymentAttempt.find(attemptID, on: tx),
+                              attempt.completed, !attempt.reconciliationPending,
+                              ["paid", "partial_canceled"].contains(attempt.paymentStatus),
+                              attempt.environment == client.environment,
+                              attempt.balanceWon == expectedBalance else { throw Abort(.conflict) }
+                        let frozen = try BillingReconciliation.request(attempt)
+                        guard frozen.credentialID == client.credentialID, frozen.environment == client.environment,
+                              frozen.orderID == attempt.orderID, frozen.organizationID == attempt.$organization.id else {
+                            throw Abort(.conflict)
+                        }
+                        // Infer only the operator_payment_cancellation_pending partial unique index.
+                        guard try await sql.raw("""
+                            INSERT INTO operator_payment_cancellations
+                                (id, attempt_id, actor_id, amount_won, expected_balance_won, credential_id, created_at)
+                            VALUES (\(bind: newID), \(bind: attemptID), \(bind: actor.id), \(bind: amount),
+                                    \(bind: expectedBalance), \(bind: client.credentialID), \(bind: Date()))
+                            ON CONFLICT (attempt_id) WHERE completed_at IS NULL DO NOTHING RETURNING id
+                            """).first() != nil else { throw Abort(.conflict) }
+                        result = newID
+                    case let .closePaymentCancellation(id, _):
+                        _ = try await sql.raw("SELECT id FROM operator_payment_cancellations WHERE id = \(bind: id) FOR UPDATE").all()
+                        guard let row = try await OperatorPaymentCancellation.find(id, on: tx) else { throw Abort(.notFound) }
+                        guard row.completedAt == nil, Date().timeIntervalSince(row.createdAt) >= OperatorPaymentCancellationService.closureDelay
+                        else { throw Abort(.conflict) }
+                        result = id
+                    case .exportAudit:
+                        result = newID
+                        auditExport = try await Self.auditItems(on: tx, limit: 1000)
+                    case let .invite(email, role):
+                        let row = OperatorInvitation()
+                        row.id = newID; row.email = email; row.role = role; row.tokenHash = generated.hash
+                        row.$issuer.id = actor.id; row.createdAt = Date(); row.expiresAt = row.createdAt.addingTimeInterval(1800)
                         try await row.create(on: tx)
-                    } else if !quarantined, let existing {
-                        try await existing.delete(on: tx)
+                        result = newID
+                    case let .cancelInvitation(id):
+                        guard let row = try await OperatorInvitation.find(id, on: tx), row.acceptedAt == nil,
+                              row.cancelledAt == nil, row.expiresAt > Date(), row.$issuer.id != nil else { throw Abort(.conflict) }
+                        row.cancelledAt = Date(); try await row.update(on: tx); result = id
+                    case let .changeRole(id, role, grant, _):
+                        result = try await Self.changeRole(id: id, role: role, grant: grant, on: tx)
                     }
-                    result = id
-                case let .cancelPayment(attemptID, amount, expectedBalance, _):
-                    guard let client = req.application.tossClient,
-                          client.environment != "live" || Environment.get("OPERATOR_PAYMENT_LIVE_CANCEL_ENABLED") == "true",
-                          try await sql.raw("SELECT id FROM billing_payment_attempts WHERE id = \(bind: attemptID) FOR UPDATE").first() != nil,
-                          let attempt = try await BillingPaymentAttempt.find(attemptID, on: tx),
-                          attempt.completed, !attempt.reconciliationPending,
-                          ["paid", "partial_canceled"].contains(attempt.paymentStatus),
-                          attempt.environment == client.environment,
-                          attempt.balanceWon == expectedBalance else { throw Abort(.conflict) }
-                    let frozen = try BillingReconciliation.request(attempt)
-                    guard frozen.credentialID == client.credentialID, frozen.environment == client.environment,
-                          frozen.orderID == attempt.orderID, frozen.organizationID == attempt.$organization.id else {
-                        throw Abort(.conflict)
-                    }
-                    let operation = OperatorPaymentCancellation()
-                    operation.id = newID
-                    operation.attemptID = attemptID
-                    operation.actorID = actor.id
-                    operation.amountWon = amount
-                    operation.expectedBalanceWon = expectedBalance
-                    operation.credentialID = client.credentialID
-                    operation.createdAt = Date()
-                    try await operation.create(on: tx)
-                    result = newID
-                case .exportAudit:
-                    result = newID
-                    auditExport = try await Self.auditItems(on: tx, limit: 1000)
-                case let .invite(email, role):
-                    let row = OperatorInvitation()
-                    row.id = newID; row.email = email; row.role = role; row.tokenHash = generated.hash
-                    row.$issuer.id = actor.id; row.createdAt = Date(); row.expiresAt = row.createdAt.addingTimeInterval(1800)
-                    try await row.create(on: tx)
-                    result = newID
-                case let .cancelInvitation(id):
-                    guard let row = try await OperatorInvitation.find(id, on: tx), row.acceptedAt == nil,
-                          row.cancelledAt == nil, row.expiresAt > Date(), row.$issuer.id != nil else { throw Abort(.unauthorized) }
-                    row.cancelledAt = Date(); try await row.update(on: tx); result = id
-                case let .changeRole(id, role, grant, _):
-                    result = try await Self.changeRole(id: id, role: role, grant: grant, on: tx)
+                } catch let failure as Abort where failure.status == .notFound || failure.status == .conflict {
+                    throw OperatorBusinessFailure(status: failure.status)
                 }
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
@@ -271,6 +284,10 @@ extension OperatorAuthController {
                     event.reason = reason
                 case let .releaseQuarantine(_, quarantined, reason):
                     event.action = quarantined ? "operator.release.quarantined" : "operator.release.restored"
+                    event.reason = reason
+                case let .closePaymentCancellation(_, reason):
+                    event.action = "operator.payment.cancellation-closure-requested"
+                    event.outcome = "pending"
                     event.reason = reason
                 case let .cancelPayment(_, _, _, reason):
                     event.action = "operator.payment.cancellation-requested"
@@ -291,8 +308,8 @@ extension OperatorAuthController {
                 return (result, auditExport, context.expiresAt)
             }
         } catch {
-            try await Self.audit(actorID: actor.id, action: "operator.action.denied", outcome: "denied", on: req.db)
-            throw Abort(.unauthorized)
+            try await Self.audit(actorID: actor.id, subjectID: body.action.subjectID, action: "operator.action.denied", outcome: "denied", on: req.db)
+            throw Abort((error as? OperatorBusinessFailure)?.status ?? .unauthorized)
         }
         if let items = completed.auditExport {
             return ActionResult(invitationID: nil, operatorID: nil, auditExport: items, operationID: completed.id)
@@ -305,6 +322,18 @@ extension OperatorAuthController {
         }
         if case let .activateTrustedPublisher(id, _, _) = body.action {
             return ActionResult(invitationID: nil, operatorID: nil, registrationID: id)
+        }
+        if case .closePaymentCancellation = body.action {
+            var status = OperatorPaymentCancellationService.Status.pending
+            if let client = req.application.tossClient {
+                do {
+                    status = try await OperatorPaymentCancellationService.close(completed.id, actor: actor.id, database: req.db, client: client)
+                } catch {
+                    req.logger.warning("Operator payment cancellation closure requires reconciliation")
+                }
+            }
+            return ActionResult(invitationID: nil, operatorID: nil, operationID: completed.id,
+                                paymentCancellationStatus: status.rawValue)
         }
         if case .cancelPayment = body.action {
             var status = OperatorPaymentCancellationService.Status.pending
