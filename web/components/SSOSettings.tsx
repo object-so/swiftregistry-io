@@ -49,7 +49,7 @@ export function SSOSettings({ locale, orgID, initial, labels: t, limited = false
     </div>
     {editing && <form onSubmit={save} onChange={() => setDirty(true)} className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5">
       <h2 className="font-semibold text-ink">{t.configure}</h2>
-      {(["issuer", "discovery_url", "client_id"] as const).map(name => <label key={name} className="block text-xs text-ink-2">{t[name]}<input className={field} name={name} defaultValue={config[name]} type={name === "client_id" ? "text" : "url"} required maxLength={4096} /></label>)}
+      {(["issuer", "discovery_url", "client_id"] as const).map(name => <label key={name} className="block text-xs text-ink-2">{t[name]}<input className={field} name={name} defaultValue={config[name]} type={name === "client_id" ? "text" : "url"} required maxLength={name === "client_id" ? 256 : 4096} /></label>)}
       <label className="block text-xs text-ink-2">{t.client_secret}<input className={field} name="client_secret" type="password" autoComplete="new-password" maxLength={8192} /><span className="mt-1 block text-ink-3">{config.has_client_secret ? t.secretStored : t.secretHelp}</span></label>
       <label className="block text-xs text-ink-2">{t.domains}<input className={field} name="allowed_domains" defaultValue={config.allowed_domains.join(", ")} required /></label>
       <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" name="enabled" defaultChecked={config.enabled} />{t.enable}</label>

@@ -30,6 +30,22 @@ async function submitCancellation(amount: number) {
 }
 
 
+it.each([false, true])("explains invalid payment reasons (closure %s)", async close => {
+  const request = vi.mocked(operatorRequest).mockReset();
+  request.mockResolvedValueOnce(close ? { ...payment, cancellationEnabled: false, pendingOperationID: operationID } : payment);
+  lookupPayment(close);
+  const field = await screen.findByLabelText(close ? copy.closeReason : copy.reason);
+  if (!close) fireEvent.change(screen.getByLabelText(copy.amount), { target: { value: "100" } });
+  for (const value of ["가".repeat(167), "   ", "a\tb", ""]) {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: close ? copy.close : copy.cancel }));
+    expect(screen.getByRole("alert")).toHaveTextContent("500");
+    expect(request).toHaveBeenCalledTimes(1);
+    fireEvent.change(field, { target: { value: "a".repeat(500) } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+});
+
 it.each([100, 900])("binds and reconciles a cancellation of %d won", async amount => {
   const request = vi.mocked(operatorRequest);
   request.mockReset().mockResolvedValueOnce(payment)

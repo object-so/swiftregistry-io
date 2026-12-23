@@ -49,6 +49,18 @@ it("clears the table and export form when the server denies the audit request", 
   expect(screen.queryByRole("button", { name: labels.download })).not.toBeInTheDocument();
 });
 
+it("explains invalid export reasons", async () => {
+  vi.mocked(operatorRequest).mockResolvedValueOnce([]);
+  render(<OperatorAudit locale="ko" operatorID="operator-fixture" labels={labels} canExport />);
+  await screen.findByText(labels.empty);
+  fireEvent.change(screen.getByLabelText(labels.exportReason), { target: { value: "a\tb" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("500");
+  expect(screen.getByRole("button", { name: labels.download })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(labels.exportReason), { target: { value: "" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("500");
+  expect(screen.getByRole("button", { name: labels.download })).toBeDisabled();
+});
+
 it("keeps export locked after the completion response is lost", async () => {
   vi.mocked(operatorRequest)
     .mockResolvedValueOnce([])

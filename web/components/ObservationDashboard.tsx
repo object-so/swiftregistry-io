@@ -90,7 +90,7 @@ function WebhookDialog({ initial, onClose, onSave, pending, error, t }: { initia
   const initialEvents = initial?.events ?? observationEvents;
   useOrganizationDraft(pending || url !== (initial?.url ?? "") || events.length !== initialEvents.length || initialEvents.some(event => !events.includes(event)));
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} aria-label={initial ? t.edit : t.create} onCancel={event => { event.preventDefault(); if (!pending) onClose(); }} className="w-[calc(100%-2rem)] max-w-lg rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
+  return <dialog ref={ref} aria-label={initial ? t.edit : t.create} onCancel={event => { event.preventDefault(); if (!pending) onClose(); }} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
     <h2 className="mb-5 text-lg font-bold">{initial ? t.edit : t.create}</h2><form className="space-y-4" onSubmit={event => { event.preventDefault(); onSave({ url, events, enabled: initial?.enabled ?? true }); }}>
       <label className="block text-sm">{t.url}<input autoFocus required type="url" pattern="https://.*" className={`${field} mt-2`} value={url} onChange={event => setURL(event.target.value)} disabled={pending} /></label>
       <fieldset className="space-y-3"><legend className="mb-3 text-sm font-semibold">{t.eventLabel}</legend>{observationEvents.map(event => <label key={event} className="flex items-center gap-3 text-sm"><input type="checkbox" disabled={pending} checked={events.includes(event)} onChange={e => setEvents(rows => e.target.checked ? [...rows, event] : rows.filter(row => row !== event))} />{t.events[event]}</label>)}</fieldset>
@@ -100,7 +100,9 @@ function WebhookDialog({ initial, onClose, onSave, pending, error, t }: { initia
 function Webhooks({ initial, path, locale, t }: { initial: Webhook[]; path: string; locale: string; t: Labels }) {
   const [hooks, setHooks] = useState(initial), [dialog, setDialog] = useState<Webhook | "new" | null>(null);
   const [secret, setSecret] = useState(""), [pending, setPending] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
-  const [deliveries, setDeliveries] = useState<WebhookDelivery[] | null>(null);
+  const [deliveries, setDeliveries] = useState<{ hookID: string; url: string; rows: WebhookDelivery[] } | null>(null);
+  const deliveryRequest = useRef(0);
+  const [loadingDeliveries, setLoadingDeliveries] = useState(false);
   useOrganizationDraft(pending || secret !== "");
   async function save(body: { url: string; events: ObservationEvent[]; enabled: boolean }) {
     setPending(true); setError(""); setStatus("");
@@ -114,25 +116,44 @@ function Webhooks({ initial, path, locale, t }: { initial: Webhook[]; path: stri
     } catch { setError(t.error); } finally { setPending(false); }
   }
   async function action(hook: Webhook, operation: "test" | "delete" | "toggle" | "deliveries") {
-    setPending(true); setError(""); setStatus("");
+    setError(""); setStatus("");
     const target = `${path}/${encodeURIComponent(hook.id)}`;
+    if (operation === "deliveries") {
+      const request = ++deliveryRequest.current;
+      setDeliveries(null);
+      setLoadingDeliveries(true);
+      setPending(true);
+      try {
+        const rows = await observationRequest<WebhookDelivery[]>(locale, `${target}/deliveries`);
+        if (request === deliveryRequest.current) setDeliveries({ hookID: hook.id, url: hook.url, rows });
+      } catch {
+        if (request === deliveryRequest.current) setError(t.error);
+      } finally {
+        if (request === deliveryRequest.current) { setLoadingDeliveries(false); setPending(false); }
+      }
+      return;
+    }
+    setPending(true);
     try {
       if (operation === "test") { await observationRequest(locale, `${target}/test`, "POST"); setStatus(t.queued); }
-      if (operation === "delete") { await observationRequest(locale, target, "DELETE"); setHooks(rows => rows.filter(row => row.id !== hook.id)); }
+      if (operation === "delete") {
+        await observationRequest(locale, target, "DELETE");
+        setHooks(rows => rows.filter(row => row.id !== hook.id));
+        setDeliveries(current => current?.hookID === hook.id ? null : current);
+      }
       if (operation === "toggle") {
         const updated = await observationRequest<Webhook>(locale, target, "PATCH", { url: hook.url, events: hook.events, enabled: !hook.enabled });
         setHooks(rows => rows.map(row => row.id === hook.id ? updated : row));
       }
-      if (operation === "deliveries") setDeliveries(await observationRequest<WebhookDelivery[]>(locale, `${target}/deliveries`));
     } catch { setError(t.error); } finally { setPending(false); }
   }
   return <div className="space-y-5">
     <div className="flex justify-end"><Button disabled={pending} onClick={() => { setError(""); setSecret(""); setDialog("new"); }}>{t.create}</Button></div>
     {secret && <Card role="status"><h2 className="font-bold">{t.secretOnce}</h2><p className="my-3 text-sm text-ink-3">{t.secretHelp}</p><code data-testid="webhook-secret" className="block break-all rounded-lg bg-elevated p-3 font-mono text-sm">{secret}</code><Button className="mt-4" variant="secondary" onClick={() => setSecret("")}>{t.dismiss}</Button></Card>}
     {error && !dialog && <p role="alert" className="text-error">{error}</p>}{status && <p role="status" className="text-sm text-success">{status}</p>}
-    <Card>{hooks.length ? <ul className="divide-y divide-line">{hooks.map(hook => <li key={hook.id} className="space-y-3 py-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="min-w-0 break-all font-mono text-sm">{hook.url}</p><span className={hook.enabled ? "text-success text-xs" : "text-ink-3 text-xs"}>{hook.enabled ? t.enabled : t.disabled} · {t.failures}: {hook.failureCount}</span></div><p className="break-all text-xs text-ink-3">{hook.events.join(" · ")}</p><div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={pending} onClick={() => { setError(""); setDialog(hook); }}>{t.edit}</Button><Button variant="secondary" disabled={pending || !hook.enabled} onClick={() => action(hook, "test")}>{t.test}</Button><Button variant="secondary" disabled={pending} onClick={() => action(hook, "toggle")}>{hook.enabled ? t.disable : t.enable}</Button><Button variant="secondary" disabled={pending} onClick={() => action(hook, "deliveries")}>{t.deliveries}</Button><Button variant="secondary" disabled={pending} onClick={() => action(hook, "delete")}>{t.remove}</Button></div></li>)}</ul> : <p>{t.empty}</p>}</Card>
+    <Card>{hooks.length ? <ul className="divide-y divide-line">{hooks.map(hook => <li key={hook.id} className="space-y-3 py-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="min-w-0 break-all font-mono text-sm">{hook.url}</p><span className={hook.enabled ? "text-success text-xs" : "text-ink-3 text-xs"}>{hook.enabled ? t.enabled : t.disabled} · {t.failures}: {hook.failureCount}</span></div><p className="break-all text-xs text-ink-3">{hook.events.join(" · ")}</p><div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={pending} onClick={() => { setError(""); setDialog(hook); }}>{t.edit}</Button><Button variant="secondary" disabled={pending || !hook.enabled} onClick={() => action(hook, "test")}>{t.test}</Button><Button variant="secondary" disabled={pending} onClick={() => action(hook, "toggle")}>{hook.enabled ? t.disable : t.enable}</Button><Button variant="secondary" disabled={pending && !loadingDeliveries} onClick={() => action(hook, "deliveries")}>{t.deliveries}</Button><Button variant="secondary" disabled={pending} onClick={() => action(hook, "delete")}>{t.remove}</Button></div></li>)}</ul> : <p>{t.empty}</p>}</Card>
     <Card><h2 className="font-bold">{t.eventLabel}</h2><ul className="mt-3 flex flex-wrap gap-2">{observationEvents.map(event => <li className="rounded-full border border-line px-3 py-1 font-mono text-xs" key={event}>{event}</li>)}</ul></Card>
-    {deliveries && <Card><h2 className="font-bold">{t.deliveries}</h2>{deliveries.length ? <ul>{deliveries.map(row => <li key={row.id} className="break-all py-3 text-sm">{row.event} · {t.deliveryStatuses[row.status as keyof Labels["deliveryStatuses"]] ?? row.status} · {row.attempts}/6 · HTTP {row.responseCode ?? "—"}</li>)}</ul> : <p className="mt-3 text-sm">{t.empty}</p>}</Card>}
+    {deliveries && <Card><h2 className="font-bold">{t.deliveries} <span className="break-all font-mono text-sm font-normal">{deliveries.url}</span></h2>{deliveries.rows.length ? <ul>{deliveries.rows.map(row => <li key={row.id} className="break-all py-3 text-sm">{row.event} · {t.deliveryStatuses[row.status as keyof Labels["deliveryStatuses"]] ?? row.status} · {row.attempts}/6 · HTTP {row.responseCode ?? "—"}</li>)}</ul> : <p className="mt-3 text-sm">{t.empty}</p>}</Card>}
     {dialog && <WebhookDialog initial={dialog === "new" ? undefined : dialog} onClose={() => setDialog(null)} onSave={save} pending={pending} error={error} t={t} />}
   </div>;
 }

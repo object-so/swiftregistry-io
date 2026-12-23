@@ -20,7 +20,7 @@ export function VisibilityDialog({ identity, t, pending, onCancel, onConfirm, er
   useOrganizationDraft(pending || name !== "");
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} aria-label={t.changeVisibility} onCancel={event => { event.preventDefault(); if (!pending) onCancel(); }} className="w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
+  return <dialog ref={dialog} aria-label={t.changeVisibility} onCancel={event => { event.preventDefault(); if (!pending) onCancel(); }} className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/60">
     <h2 className="font-bold">{t.changeVisibility}</h2><p className="my-4 break-all text-sm text-ink-2">{t.confirmHelp} <strong>{identity}</strong></p>
     {error && <p role="alert" className="mb-4 text-error">{error}</p>}
     <form onSubmit={event => { event.preventDefault(); if (name === identity && !pending) onConfirm(name); }}>

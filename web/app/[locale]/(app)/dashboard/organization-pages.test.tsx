@@ -60,3 +60,10 @@ it.each(pages.filter(({ name }) => ["security", "webhooks"].includes(name)))("P2
   catch (error) { expect(error).toMatchObject({ digest: expect.stringMatching(/NEXT_REDIRECT|NEXT_HTTP_ERROR_FALLBACK/) }); }
   expect(rendered).not.toHaveBeenCalled();
 });
+
+it("links to organization creation without mounting certificate detail", async () => {
+  vi.mocked(getMyOrgs).mockResolvedValue([]);
+  const html = renderToStaticMarkup(await CertificatePage({ params: params(), searchParams: Promise.resolve({}) }));
+  expect(rendered).not.toHaveBeenCalled();
+  expect(html).toContain('href="/en/dashboard/new"');
+});

@@ -1,5 +1,6 @@
 {
   "operatorAuth": {
+    "reasonInvalid": "사유를 UTF-8 기준 500바이트 이내로 입력하세요. 공백만 입력하거나 제어 문자를 포함할 수 없습니다.",
     "payment": {
       "closeReason": "종결 사유",
       "close": "패스키로 확인하고 미적용 취소 종결",

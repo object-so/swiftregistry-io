@@ -19,6 +19,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await page.screenshot({ path: testInfo.outputPath("pkgManage.png"), fullPage: true });
       await page.getByRole("button", { name: pkg.changeVisibility, exact: true }).click();
       const visibilityDialog = page.getByRole("dialog", { name: pkg.changeVisibility });
+      await expect.poll(() => visibilityDialog.evaluate(node => { const box = node.getBoundingClientRect(); return Math.abs(box.left + box.right - document.documentElement.clientWidth); })).toBeLessThanOrEqual(2);
       await expect(visibilityDialog).toBeVisible();
       const confirm = visibilityDialog.getByRole("button", { name: pkg.confirm, exact: true });
       await visibilityDialog.getByLabel(pkg.confirmName).fill("acme.wrong");
@@ -57,6 +58,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await expect(page.getByRole("link", { name: "acme.kit 1.0.0", exact: true })).toBeVisible();
       await page.getByRole("button", { name: t.signingUI.revokeCertificate, exact: true }).click();
       const revokeDialog = page.getByRole("dialog", { name: t.signingUI.revokeConfirm });
+      await expect.poll(() => revokeDialog.evaluate(node => { const box = node.getBoundingClientRect(); return Math.abs(box.left + box.right - document.documentElement.clientWidth); })).toBeLessThanOrEqual(2);
       await expect(revokeDialog).toBeVisible();
       await revokeDialog.getByLabel(t.signingUI.revokeReason).fill("key compromise");
       await page.screenshot({ path: testInfo.outputPath("revoke-confirm.png"), fullPage: true });

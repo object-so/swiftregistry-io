@@ -2,7 +2,8 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import type { components } from "@/lib/api/management";
-import type { Dictionary } from "@/lib/i18n";
+import { getDictionary, type Dictionary } from "@/lib/i18n";
+import { validOperatorReason } from "./operatorReason";
 import { ApiError } from "@/lib/api/client";
 import { operatorRequest, type OperatorAction, type OperatorMe } from "@/lib/api/operator";
 import { requestPasskeyAssertion } from "@/lib/auth/passkeys";
@@ -10,7 +11,7 @@ import { Button } from "./Button";
 import { Select } from "./Select";
 
 type Role = components["schemas"]["OperatorRole"];
-type Receipt = { id: string; email: string; role: Role; cancelled: boolean };
+type Receipt = { id: string; email: string; role: Role; cancelled: boolean; unavailable?: boolean };
 
 export function OperatorInvitations({ locale, operatorID, labels, allowedActions, roleTargets, onInvalidIdentity, onBusyChange }: {
   allowedActions?: OperatorMe["allowedActions"];
@@ -20,7 +21,8 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("support");
   const [target, setTarget] = useState("");
-  const [reason, setReason] = useState("");
+  const [reasonInput, setReason] = useState<string>();
+  const reason = reasonInput ?? "";
   const [targetRole, setTargetRole] = useState<Role>("support");
   const [roleUpdated, setRoleUpdated] = useState(false);
   const [pending, setPending] = useState(false);
@@ -34,7 +36,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
   const canGrant = allowedActions?.includes("grantRole");
   const canRevoke = allowedActions?.includes("revokeRole");
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const canSubmitRole = uuid.test(target.trim()) && reason.trim().length > 0 && new TextEncoder().encode(reason.trim()).length <= 500;
+  const canSubmitRole = uuid.test(target.trim()) && validOperatorReason(reason);
 
   function changeRole(kind: "grantRole" | "revokeRole") {
     if (!canSubmitRole || !allowedActions?.includes(kind)) return;
@@ -67,7 +69,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
       controller.signal.throwIfAborted();
       if (action.kind === "grantRole" || action.kind === "revokeRole") {
         if (result.operatorID?.toLowerCase() !== action.operatorID.toLowerCase()) throw new Error("Operator receipt mismatch");
-        setRoleUpdated(true); setReason("");
+        setRoleUpdated(true); setReason(undefined);
         return;
       }
       const invitationID = result.invitationID;
@@ -82,7 +84,12 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
       if (!controller.signal.aborted) {
         if (error instanceof ApiError && [401, 403].includes(error.status)) onInvalidIdentity();
         else if (submitted.current && error instanceof ApiError && error.status === 404) setNotice("notFound");
-        else if (submitted.current && error instanceof ApiError && error.status === 409) setNotice("conflict");
+        else if (submitted.current && error instanceof ApiError && error.status === 409) {
+          if (action.kind === "cancelInvitation") {
+            setReceipts(current => current.map(receipt => receipt.id === action.invitationID ? { ...receipt, unavailable: true } : receipt));
+          }
+          setNotice("conflict");
+        }
         else setNotice(!submitted.current && error instanceof DOMException && error.name === "NotAllowedError" ? "canceled" : "failed");
       }
     } finally {
@@ -120,6 +127,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
         <input value={reason} onChange={event => setReason(event.target.value)} maxLength={500}
           className="min-h-12 rounded-[10px] border border-line bg-bg px-4 text-ink" />
       </label>
+      {reasonInput !== undefined && !validOperatorReason(reason) && <p role="alert">{getDictionary(locale).operatorAuth.reasonInvalid}</p>}
       <div className="flex flex-wrap gap-2">
         {canGrant && <Button disabled={pending || !canSubmitRole} onClick={() => changeRole("grantRole")}>{roleCopy.grant}</Button>}
         {canRevoke && <Button variant="secondary" disabled={pending || !canSubmitRole} onClick={() => changeRole("revokeRole")}>{roleCopy.revoke}</Button>}
@@ -132,7 +140,7 @@ export function OperatorInvitations({ locale, operatorID, labels, allowedActions
       <ul className="flex flex-col gap-3">{receipts.map(receipt => <li key={receipt.id} className="flex min-w-0 flex-col gap-3 rounded-[10px] border border-line p-4">
         <div className="min-w-0"><p className="break-all text-sm font-semibold text-ink">{receipt.email}</p><p className="text-[13px] text-ink-2">{labels.roles[receipt.role]}</p><p className="break-all text-[11px] text-ink-3">{receipt.id}</p></div>
         <p role="status" className="text-[13px] text-ink-2">{receipt.cancelled ? copy.cancelled : copy.sent}</p>
-        {!receipt.cancelled && <Button variant="secondary" disabled={pending} className="min-h-11 self-start"
+        {!receipt.cancelled && !receipt.unavailable && <Button variant="secondary" disabled={pending} className="min-h-11 self-start"
           onClick={() => void execute({ kind: "cancelInvitation", invitationID: receipt.id })}>{copy.revoke}</Button>}
       </li>)}</ul>
     </div>}
