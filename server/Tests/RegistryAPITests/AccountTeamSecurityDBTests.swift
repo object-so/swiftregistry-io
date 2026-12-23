@@ -107,7 +107,9 @@ final class AccountTeamSecurityDBTests: XCTestCase {
             try await otherOrg.create(on: app.db)
             try await Membership(userID: other.requireID(), organizationID: otherOrg.requireID(), role: .owner).create(on: app.db)
             let tokens = try XCTUnwrap(app.tokenHasher), store = InvitationStore(database: app.db)
-            let now = Date(), first = tokens.generate(), second = tokens.generate()
+            // DB의 마이크로초 왕복에서 만료 시각이 밀리지 않도록 초 단위로 맞춘다.
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let first = tokens.generate(), second = tokens.generate()
             await self.rejects(.notFound) { _ = try await store.create(org: orgID, caller: other.requireID(), email: recipient.email, role: "member", tokenHash: first.hash) }
             await self.rejects(.unprocessableEntity) { _ = try await store.create(org: orgID, caller: ownerID, email: recipient.email, role: "owner", tokenHash: first.hash) }
             _ = try await store.create(org: orgID, caller: ownerID, email: recipient.email, role: "member", tokenHash: first.hash, now: now)
