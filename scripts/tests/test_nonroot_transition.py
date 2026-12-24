@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tarfile
@@ -22,7 +23,7 @@ ROLES = ('miniodata', 'caddydata', 'caddyconfig')
 SERVICES = ('caddy', 'web', 'api', 'worker', 'minio', 'postgres')
 
 FAKE = r'''#!PY
-import io, json, os, pathlib, sys, tarfile
+import io, json, os, pathlib, signal, sys, tarfile
 state_path = pathlib.Path(os.environ['FAKE_STATE'])
 state = json.loads(state_path.read_text())
 args = sys.argv[1:]
@@ -57,6 +58,7 @@ if args[:2] == ['volume', 'inspect']:
     role = scoped(args[-1])
     done(json.dumps([{'Name': args[-1], 'Labels': {'com.docker.compose.project': 'swiftregistry-prod', 'com.docker.compose.volume': role}}]))
 if args[:1] == ['stop']:
+    if state.get('hup_on_stop'): os.kill(os.getppid(), signal.SIGHUP)
     state['running'][args[-1].removesuffix('-cid')] = False
     if state.get('write_during_stop') and args[-1] == 'minio-cid':
         state['volumes']['miniodata']['./bucket/late.meta'] = {'type': 'file', 'uid': 10001, 'gid': 10001, 'mode': 0o644, 'data': 'l'}
@@ -164,11 +166,11 @@ class Fixture:
         state.update(changes)
         self.state_path.write_text(json.dumps(state))
 
-    def run(self, *args, lock=LOCK, secrets=None):
+    def run(self, *args, lock=LOCK, secrets=None, hup=signal.SIG_DFL):
         command = [sys.executable, '-I', str(SCRIPT), *args, '--snapshot-dir', str(self.parent), '--engine', 'fixture-engine',
                    '--secrets-dir', str(secrets or self.secrets)]
         if lock: command += ['--lock', lock]
-        return subprocess.run(command, text=True, capture_output=True,
+        return subprocess.run(command, text=True, capture_output=True, preexec_fn=lambda: signal.signal(signal.SIGHUP, hup),
                               env={'PATH': os.environ['PATH'], 'DOCKER_BIN': str(self.docker), 'FAKE_STATE': str(self.state_path),
                                    'DOCKER_HOST': 'unix:///fixture/docker.sock', 'SNAPSHOT_MIN_FREE_BYTES': '0'})
 
@@ -294,6 +296,18 @@ class TransitionTests(unittest.TestCase):
         self.assertFalse(fx.state['running']['minio'])
         self.assertEqual(fx.state['volumes'], seed())
         self.assertTrue((fx.parent / LOCK / 'miniodata.tar').exists())
+
+    def test_restore_keeps_an_inherited_hangup_ignore(self):
+        for hup, code in ((signal.SIG_IGN, 0), (signal.SIG_DFL, 143)):
+            with self.subTest(hup=hup):
+                fx = self.fixture()
+                fx.run('transition', '--execute')
+                state = fx.state
+                state['running'].update(minio=True, caddy=True)
+                fx.edit(running=state['running'], hup_on_stop=True)
+                result = fx.run('restore', '--execute', hup=hup)
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code == 0: self.assertEqual(fx.state['volumes'], seed())
 
     def test_restore_refuses_when_business_writes_arrived_after_snapshot(self):
         fx = self.fixture()

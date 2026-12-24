@@ -603,9 +603,9 @@ deploy_finish() {
 	# Ignoring TERM would be inherited and disable `timeout` in the smoke test.
 	trap : TERM
 	set +e
-	if ! log "배포 종료 처리" 2>/dev/null; then
-		( umask 077 && : >"$SECRETS_DIR/.deploy-finish.log" ) && exec >"$SECRETS_DIR/.deploy-finish.log" 2>&1
-	fi
+	# From here only tee writes to the terminal, so losing it mid-rollback cannot fail a command.
+	( umask 077 && : >"$SECRETS_DIR/.deploy-finish.log" )
+	exec > >(exec tee -a "$SECRETS_DIR/.deploy-finish.log") 2> >(exec tee -a "$SECRETS_DIR/.deploy-finish.log" >&2)
 	# The renamed checkpoint inode is the commit point, even if a signal interrupted mv's return.
 	_deploy_committed=false
 	if [ -n "$_deploy_checkpoint_id" ] && [ "$(stat -c '%d:%i' "$_deploy_record" 2>/dev/null || stat -f '%d:%i' "$_deploy_record" 2>/dev/null || true)" = "$_deploy_checkpoint_id" ]; then

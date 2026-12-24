@@ -443,7 +443,9 @@ def main():
     for value in (args.lock, args.run_id):
         need(value is None or re.fullmatch('[0-9a-f]{64}', value), 'lock and run IDs are full container IDs')
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    signal.signal(signal.SIGHUP, lambda *_: sys.exit(143))
+    # deploy-prod.sh ignores HUP during rollback; taking it back would stop a restore halfway.
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, lambda *_: sys.exit(143))
     work = Transition(args)
     if args.operation == 'plan' or not args.execute:
         report = work.plan(work.image())

@@ -15,10 +15,11 @@ import subprocess
 import sys
 import tempfile
 import termios
+import time
 import unittest
 
 
-MOCK = r'''import fcntl, json, os, pathlib, select, sys, signal
+MOCK = r'''import fcntl, json, os, pathlib, sys, signal, time
 root = pathlib.Path(__file__).resolve().parent.parent
 state_file = root / "state.json"
 # Compose output and baseline queries run concurrently in the deployment pipeline.
@@ -29,6 +30,9 @@ tool, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 if tool == "smoke-prod.sh": tool = "smoke"
 state["calls"].append([tool, args])
 def save(): state_file.write_text(json.dumps(state))
+def hang_up():
+    (root / "hangup").touch()
+    while not (root / "disconnected").exists(): time.sleep(0.01)
 def result(value="", code=0):
     save()
     fcntl.flock(state_lock, fcntl.LOCK_UN)
@@ -48,12 +52,7 @@ if tool == "mv":
         if state.get("hup_after_deployed"):
             save()
             os.kill(os.getppid(), signal.SIGHUP)
-        if state.get("hangup_after_deployed"):
-            save()
-            (root / "hangup").touch()
-            try:
-                while True: os.write(1, b"."); select.select([], [], [], 0.01)
-            except OSError: pass
+        if state.get("hangup_at") == "deployed": save(); hang_up()
     result(code=code)
 if tool == "git":
     if "grep" in args:
@@ -75,13 +74,15 @@ if tool == "git":
         if args[-1] == "b" * 40 and state.get("hup_during_rollback"):
             save()
             os.kill(os.getppid(), signal.SIGHUP)
+        if args[-1] == "b" * 40 and state.get("hangup_at") == "rollback": save(); hang_up()
     result()
 if tool == "gh":
     value = state.get("ci", "1\tcompleted\tsuccess") if any("/attempts/" in a for a in args) else state.get("run_ci", "11\t1\tcompleted\tsuccess\t" + state["target"])
     result(value, state.get("ci_exit", 0))
 if tool == "smoke":
     state["smoke_lock"] = state.get("lock", False)
-    if state.get("hangup_after_deployed"): os.write(1, b"smoke output\n")
+    if state.get("hangup_at"): os.write(1, b"smoke output\n")
+    if state.get("hangup_at") == "rollback" and state["head"] == state["target"]: result(code=1)
     state["smoke_artifact_host"] = os.environ.get("ARTIFACT_HOST")
     state.setdefault("smoke_public_hosts", []).append(os.environ.get("PUBLIC_HOST"))
     state["smoke_record"] = (root / "env/secrets/.deployment").read_text()
@@ -1065,25 +1066,31 @@ runpy.run_path(script,run_name='__main__')
                 self.assert_rolled_back(fixture, process.returncode, process.stdout + process.stderr)
 
     def test_lost_terminal_does_not_interrupt_rollback(self):
-        with self.fixture(hangup_after_deployed=True) as fixture:
-            root, secrets = fixture[0], fixture[5]
-            master, terminal = pty.openpty()
-            process = subprocess.Popen(
-                self.deploy_command(fixture), cwd=fixture[1], env=self.deploy_environment(fixture),
-                stdin=terminal, stdout=terminal, stderr=terminal, start_new_session=True,
-                preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
-            )
-            os.close(terminal)
-            self.addCleanup(lambda: process.poll() is None and os.killpg(process.pid, signal.SIGKILL))
-            output = b""
-            while not (root / "hangup").exists() and process.poll() is None:
-                if select.select([master], [], [], 0.05)[0]:
-                    output += os.read(master, 65536)
-            os.close(master)
-            returncode = process.wait(timeout=60)
-            log = secrets / ".deploy-finish.log"
-            self.assert_rolled_back(fixture, returncode, log.read_text() if log.exists() else output.decode())
-            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        for moment in ("deployed", "rollback"):
+            with self.subTest(moment=moment), self.fixture(hangup_at=moment) as fixture:
+                root, secrets = fixture[0], fixture[5]
+                master, terminal = pty.openpty()
+                process = subprocess.Popen(
+                    self.deploy_command(fixture), cwd=fixture[1], env=self.deploy_environment(fixture),
+                    stdin=terminal, stdout=terminal, stderr=terminal, start_new_session=True,
+                    preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+                )
+                os.close(terminal)
+                try:
+                    while not (root / "hangup").exists() and process.poll() is None:
+                        if select.select([master], [], [], 0.05)[0]:
+                            os.read(master, 65536)
+                    os.close(master)
+                    (root / "disconnected").touch()
+                    returncode = process.wait(timeout=60)
+                finally:
+                    if process.poll() is None: os.killpg(process.pid, signal.SIGKILL)
+                log = secrets / ".deploy-finish.log"
+                deadline = time.monotonic() + 10  # tee may still be writing after the script exits
+                while "이전 배포 복구 스모크 통과" not in log.read_text() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assert_rolled_back(fixture, returncode, log.read_text())
+                self.assertEqual(log.stat().st_mode & 0o777, 0o600)
 
     def test_rollback_stops_after_its_lock_is_replaced(self):
         for when in ["replace_on_rollback_checkout", "replace_on_rollback_up"]:
