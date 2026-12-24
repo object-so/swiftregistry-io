@@ -6,7 +6,7 @@
 
 ## 운영 상태
 
-2026-11-02에 v0.14.2 `d0fb72e`에서 활성화했습니다. 최소 나이는 168시간입니다(소유자 결정). 자격 증명은 lilith의 `~/.swiftregistry-gc/`(0700)에 있고, MinIO 사용자와 정책 이름은 `swiftregistry-gc`입니다. 스케줄은 `infra/systemd/swiftregistry-artifact-gc.{service,timer}`입니다. 끄려면 `systemctl --user disable --now swiftregistry-artifact-gc.timer`를 실행합니다. 실패 알림은 별도로 없으며, 실패로 잠금이 남으면 다음 백업이 실패해 백업 감시 메일로 드러납니다.
+2026-11-02에 v0.14.2 `d0fb72e`에서 활성화했습니다. 최소 나이는 168시간입니다(소유자 결정). 자격 증명은 lilith의 `~/.swiftregistry-gc/`(0700)에 있고, MinIO 사용자와 정책 이름은 `swiftregistry-gc`입니다. 스케줄은 `infra/systemd/swiftregistry-artifact-gc.{service,timer}`입니다. 끄려면 `systemctl --user disable --now swiftregistry-artifact-gc.timer`를 실행합니다. GC 전용 실패 알림은 없습니다. 실패로 잠금이 남으면 이후 백업이 실패해 [백업 감시](backup.md#멈췄을-때-아는-방법) 메일로 드러납니다. 잠금을 남기지 않은 실패(예: 잠금 획득 전 사전 점검 실패)는 `journalctl --user -u swiftregistry-artifact-gc`에서 확인합니다.
 
 ## 활성화 전에 남길 근거
 
@@ -38,7 +38,8 @@
 숫자는 양수의 십진 표기로 지정합니다. 명령의 실제 파싱·오류 처리는 wrapper와 worker 테스트에서 검사합니다.
 
 wrapper는 Bash 진입점과 같은 디렉터리의 `gc-artifacts-prod.py`(Python 3 표준 라이브러리)를 사용합니다.
-두 파일을 검증한 동일 커밋에서 checkout 밖의 소유·비공개 디렉터리에 함께 배치합니다. 자동 설치·스케줄은 없습니다.
+두 파일을 검증한 동일 커밋에서 checkout 밖의 소유·비공개 디렉터리에 함께 배치합니다. wrapper는 스스로 설치하거나 예약하지 않습니다.
+예약 실행은 `infra/systemd/swiftregistry-artifact-gc.{service,timer}`가 맡으며, 유닛은 `~/.local/share/swiftregistry/`의 사본을 실행합니다.
 
 전용 호스트 파일 `GC_ACCESS_KEY_ID_FILE`, `GC_SECRET_ACCESS_KEY_FILE`을 명시해야 합니다.
 각 파일은 호출 사용자 소유의 hard link 없는 regular file이며 group/other 권한이 없어야 합니다(예: 0600).
@@ -146,3 +147,4 @@ GC를 끄는 것으로 새 삭제는 막을 수 있지만 이미 실행 중인 D
 테스트의 fake Docker/파일·신호 회귀는 실제 DB/S3 삭제·권한·복구 증거가 아닙니다.
 전용 IAM/MinIO 계정 준비, 호스트 최신 백업 사본 대조, GC 포함 릴리스 배포와 writer drain/fence,
 최소 age 결정, 단발 실제 실행·intent/receipt·metric 수집·실패 복구 검증 후에 스케줄을 연결합니다.
+운영 활성화 기록은 [운영 상태](#운영-상태)에 있습니다. 위 항목의 수행 근거는 이 문서에 적혀 있지 않습니다.

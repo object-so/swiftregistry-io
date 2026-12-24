@@ -7,6 +7,7 @@
 | 하려는 일 | 어디를 보나 |
 |---|---|
 | 배포, 되돌리기 | [`pipeline-tiers.md`](./pipeline-tiers.md) |
+| 주기 점검·의존성 갱신·릴리스 순서·기한 항목 | [`maintenance.md`](./maintenance.md) |
 | 백업 구성·예약·감시 | [`backup.md`](./backup.md) |
 | 복구 실증·재해 복구·전환 전 검사 | [`disaster-recovery.md`](./disaster-recovery.md) |
 | 인증서 확인 | 이 문서의 «인증서» |
