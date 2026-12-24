@@ -1,17 +1,18 @@
-import XCTest
+import Foundation
+import Testing
 @testable import RegistryCore
 
-final class JFrogSyncStateTests: XCTestCase {
-    func testEveryTransition() throws {
+struct JFrogSyncStateTests {
+    @Test func everyTransition() throws {
         for from in JFrogSyncState.allCases {
             for to in JFrogSyncState.allCases {
                 if (from == .idle && to == .queued) || (from == .queued && to == .running) || (from == .running && to == .stubComplete) {
-                    XCTAssertEqual(try from.transitioning(to: to), to)
+                    #expect(try from.transitioning(to: to) == to)
                 } else {
-                    XCTAssertThrowsError(try from.transitioning(to: to))
+                    #expect(throws: (any Error).self) { try from.transitioning(to: to) }
                 }
             }
         }
-        XCTAssertEqual(String(data: try JSONEncoder().encode(JFrogSyncState.stubComplete), encoding: .utf8), "\"stub-complete\"")
+        #expect(try String(data: JSONEncoder().encode(JFrogSyncState.stubComplete), encoding: .utf8) == "\"stub-complete\"")
     }
 }

@@ -1,8 +1,8 @@
 import Foundation
-import XCTest
+import Testing
 @testable import RegistryCore
 
-final class JFrogSetupTests: XCTestCase {
+struct JFrogSetupTests {
     /// 읽을 때마다 내용을 바꿀 수 있는 메모리 I/O. `readBytesIfExists`(병합용 읽기) 뒤에 다른 프로세스가 파일을
     /// 고친 상황을 `afterBytesRead` 로 재현한다.
     private final class StubIO: FileSafetyIO, @unchecked Sendable {
@@ -55,34 +55,39 @@ final class JFrogSetupTests: XCTestCase {
                                    configurationDirectory: directory, now: epoch, io: io)
     }
 
-    func testMergesIntoLoadableExistingFile() throws {
+    @Test
+    func mergesIntoLoadableExistingFile() throws {
         let io = StubIO([registriesPath: #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#])
         let plans = try plan(io)
-        XCTAssertEqual(plans.map(\.action), [.update])
-        XCTAssertTrue(plans[0].newContents.contains("other.example.com"))
-        XCTAssertTrue(plans[0].newContents.contains("acme.jfrog.io"))
+        #expect(plans.map(\.action) == [.update])
+        #expect(plans[0].newContents.contains("other.example.com"))
+        #expect(plans[0].newContents.contains("acme.jfrog.io"))
     }
 
-    func testAcceptsVersionWrittenAsFloat() throws {
+    @Test
+    func acceptsVersionWrittenAsFloat() throws {
         // SwiftPM 은 1.0 도 버전 1 로 읽는다 — 표기가 다르다고 멀쩡한 설정을 거부하지 않는다.
         let io = StubIO([registriesPath: #"{"version":1.0,"registries":{"other":{"url":"https://other.example.com"}}}"#])
-        XCTAssertEqual(try plan(io).map(\.action), [.update])
+        #expect(try plan(io).map(\.action) == [.update])
     }
 
-    func testRegistryOnlyUpdateIgnoresBrokenMirrorsFile() throws {
+    @Test
+    func registryOnlyUpdateIgnoresBrokenMirrorsFile() throws {
         // registries.json 만 갱신하는 작업은, 읽지도 고치지도 않을 mirrors.json 이 깨져 있어도 막히지 않는다.
         let io = StubIO([registriesPath: #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#,
                          directory + "/mirrors.json": "{ not json"])
-        XCTAssertEqual(try plan(io).map(\.action), [.update])
+        #expect(try plan(io).map(\.action) == [.update])
         // 미러를 함께 다룰 때는 깨진 mirrors.json 을 거부한다.
-        XCTAssertThrowsError(try bothPlans(io))
+        #expect(throws: (any Error).self) { try bothPlans(io) }
     }
 
-    func testCreatesWhenMissing() throws {
-        XCTAssertEqual(try plan(StubIO()).map(\.action), [.create])
+    @Test
+    func createsWhenMissing() throws {
+        #expect(try plan(StubIO()).map(\.action) == [.create])
     }
 
-    func testRejectsExistingFileSwiftPMCannotLoad() {
+    @Test
+    func rejectsExistingFileSwiftPMCannotLoad() {
         // JSON 으로는 유효하지만 SwiftPM 이 읽지 못하는 형태 — 병합해도 여전히 읽히지 않으므로 손대지 않는다.
         for contents in [
             #"{"version":2,"registries":{}}"#,
@@ -96,31 +101,30 @@ final class JFrogSetupTests: XCTestCase {
             #"{"version":1,"registries":{},"authentication":{"h.example.com":{"type":"token","loginAPIPath":7}}}"#,
         ] {
             let io = StubIO([registriesPath: contents])
-            XCTAssertThrowsError(try plan(io), contents)
-            XCTAssertEqual(io.store[registriesPath], contents, "거부한 파일은 그대로여야 한다")
+            #expect(throws: (any Error).self, "\(contents)") { try plan(io) }
+            #expect(io.store[registriesPath] == contents, "거부한 파일은 그대로여야 한다")
         }
     }
 
-    func testDetectsEditBetweenMergeReadAndPlan() {
+    @Test
+    func detectsEditBetweenMergeReadAndPlan() {
         // 병합용으로 읽은 직후 다른 프로세스가 파일을 고친다. 계획이 그 새 내용을 기준으로 삼으면 적용 단계의
         // 비교가 통과해 그 편집을 덮어쓴다 — 계획 단계에서 잡아야 한다.
         let original = #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#
         let edited = #"{"version":1,"registries":{"other":{"url":"https://other.example.com"},"added":{"url":"https://added.example.com"}}}"#
         let io = StubIO([registriesPath: original])
         io.afterBytesRead = { $0.store[self.registriesPath] = edited }
-        XCTAssertThrowsError(try plan(io)) { error in
-            XCTAssertEqual(error as? FileSafetyError, .concurrentModification(self.registriesPath))
-        }
-        XCTAssertEqual(io.store[registriesPath], edited, "다른 프로세스의 편집은 그대로 남아야 한다")
+        #expect(throws: FileSafetyError.concurrentModification(registriesPath)) { try plan(io) }
+        #expect(io.store[registriesPath] == edited, "다른 프로세스의 편집은 그대로 남아야 한다")
 
         // 병합용 읽기 뒤에 파일이 새로 생긴 경우도 같다.
         let created = StubIO()
         created.afterBytesRead = { $0.store[self.registriesPath] = original }
-        XCTAssertThrowsError(try plan(created))
+        #expect(throws: (any Error).self) { try plan(created) }
         // 병합용 읽기 뒤에 파일이 사라진 경우.
         let removed = StubIO([registriesPath: original])
         removed.afterBytesRead = { $0.store[self.registriesPath] = nil }
-        XCTAssertThrowsError(try plan(removed))
+        #expect(throws: (any Error).self) { try plan(removed) }
     }
 
     // MARK: - 두 파일을 함께 적용
@@ -134,52 +138,55 @@ final class JFrogSetupTests: XCTestCase {
                                    configurationDirectory: directory, now: epoch, io: io)
     }
 
-    func testApplyAllRollsBackUpdateWhenSecondFails() throws {
+    @Test
+    func applyAllRollsBackUpdateWhenSecondFails() throws {
         let original = #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#
         let io = StubIO([registriesPath: original])
         let plans = try bothPlans(io)
-        XCTAssertEqual(plans.map(\.action), [.update, .create])
+        #expect(plans.map(\.action) == [.update, .create])
         io.failWritesTo = [mirrorsPath]
-        XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io)) { XCTAssertEqual($0 as? FileSafetyError, .writeFailed(self.mirrorsPath)) }
-        XCTAssertEqual(io.store[registriesPath], original, "첫 파일은 원래 내용으로 돌아와야 한다")
-        XCTAssertNil(io.store[mirrorsPath])
+        #expect(throws: FileSafetyError.writeFailed(mirrorsPath)) { try FileSafety.applyAll(plans, io: io) }
+        #expect(io.store[registriesPath] == original, "첫 파일은 원래 내용으로 돌아와야 한다")
+        #expect(io.store[mirrorsPath] == nil)
     }
 
-    func testApplyAllRemovesCreatedFileWhenSecondFails() throws {
+    @Test
+    func applyAllRemovesCreatedFileWhenSecondFails() throws {
         let io = StubIO()
         let plans = try bothPlans(io)
-        XCTAssertEqual(plans.map(\.action), [.create, .create])
+        #expect(plans.map(\.action) == [.create, .create])
         io.failWritesTo = [mirrorsPath]
-        XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io))
-        XCTAssertNil(io.store[registriesPath], "이번 실행이 만든 파일은 지워져야 한다")
+        #expect(throws: (any Error).self) { try FileSafety.applyAll(plans, io: io) }
+        #expect(io.store[registriesPath] == nil, "이번 실행이 만든 파일은 지워져야 한다")
     }
 
-    func testApplyAllReportsWhatCouldNotBeRolledBack() throws {
+    @Test
+    func applyAllReportsWhatCouldNotBeRolledBack() throws {
         let io = StubIO()
         let plans = try bothPlans(io)
         io.failWritesTo = [mirrorsPath]
         io.failRemoves = true
-        XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io)) {
-            XCTAssertEqual($0 as? FileSafetyError, .partiallyApplied([self.registriesPath]))
-        }
+        #expect(throws: FileSafetyError.partiallyApplied([registriesPath])) { try FileSafety.applyAll(plans, io: io) }
     }
 
-    func testApplyAllAppliesBothOnSuccess() throws {
+    @Test
+    func applyAllAppliesBothOnSuccess() throws {
         let io = StubIO()
         try FileSafety.applyAll(try bothPlans(io), io: io)
-        XCTAssertNotNil(io.store[registriesPath])
-        XCTAssertNotNil(io.store[mirrorsPath])
+        #expect(io.store[registriesPath] != nil)
+        #expect(io.store[mirrorsPath] != nil)
     }
 
-    func testRollbackRunsUnderTheFileLock() throws {
+    @Test
+    func rollbackRunsUnderTheFileLock() throws {
         // 되돌리기의 확인과 쓰기·삭제는 그 파일의 잠금 안에서 일어나야 한다(확인과 쓰기 사이에 다른 라이터가 끼어들지 못하게).
         for seed in [[registriesPath: #"{"version":1,"registries":{"other":{"url":"https://other.example.com"}}}"#], [:]] {
             let io = StubIO(seed)
             let plans = try bothPlans(io)
             io.failWritesTo = [mirrorsPath]
             io.locked = []
-            XCTAssertThrowsError(try FileSafety.applyAll(plans, io: io))
-            XCTAssertEqual(io.locked.last, registriesPath, "되돌리기가 잠금을 잡지 않았다")
+            #expect(throws: (any Error).self) { try FileSafety.applyAll(plans, io: io) }
+            #expect(io.locked.last == registriesPath, "되돌리기가 잠금을 잡지 않았다")
         }
         // 되돌리는 변경이 잠금 밖에서 일어나지 않는다(적용 단계의 create 는 배타적 생성이라 잠금이 없다 — 되돌리기만 본다).
         let io = StubIO()
@@ -187,11 +194,12 @@ final class JFrogSetupTests: XCTestCase {
         io.failWritesTo = [mirrorsPath]
         try FileSafety.apply(plans[0], io: io)
         io.trackUnlocked = true
-        XCTAssertThrowsError(try FileSafety.applyAll([plans[1]], io: io))
-        XCTAssertEqual(io.unlockedRollbackWrites, [])
+        #expect(throws: (any Error).self) { try FileSafety.applyAll([plans[1]], io: io) }
+        #expect(io.unlockedRollbackWrites == [])
     }
 
-    func testRollbackLeavesFileChangedByAnotherWriter() throws {
+    @Test
+    func rollbackLeavesFileChangedByAnotherWriter() throws {
         // 우리가 쓴 뒤 다른 라이터가 고친 파일은 되돌리지 않고, 되돌리지 못한 것으로 보고한다.
         let io = StubIO()
         let plans = try bothPlans(io)
@@ -200,7 +208,7 @@ final class JFrogSetupTests: XCTestCase {
         // 첫 파일이 쓰인 직후(둘째가 실패하기 전)에 다른 라이터가 첫 파일을 바꾼다.
         try FileSafety.apply(plans[0], io: io)
         io.store[registriesPath] = other
-        XCTAssertThrowsError(try FileSafety.applyAll([plans[1]], io: io))
-        XCTAssertEqual(io.store[registriesPath], other)
+        #expect(throws: (any Error).self) { try FileSafety.applyAll([plans[1]], io: io) }
+        #expect(io.store[registriesPath] == other)
     }
 }

@@ -222,10 +222,10 @@ Linux ARM64에서 README·CI·빠른 시작·웹 문서·스킬의 명령 경로
 | 스킬 (공통 접두어 swiftregistry-) | 작업·권한 | CLI 및 MCP 경로와 제약 | 관련 웹 문서 | 대표 테스트 |
 | --- | --- | --- | --- | --- |
 | xcode-setup | 작업 공간의 레지스트리 설정을 쓴다. 비공개 소비 시 읽기 자격이 필요하다. | CLI `setup`·`login`·`resolve-test`. MCP `generate-registries`는 토큰 없이 설정 내용을 반환한다. 실제 resolve는 Xcode 또는 SwiftPM에서 실행한다. | /docs/xcode | RegistrySetupTests.planXcodeTargetsXcodeConfigDirectory |
-| registry-migration | 프로젝트 미러 파일 쓰기. 비공개 패키지 조회에는 읽기 토큰이 필요하다. | CLI `mirror add`, MCP `generate-mirrors`. 정확한 ID의 버전은 `package-info`로 조회하고 검색은 HTTP GET /search를 사용한다. | /docs/migration | AnalyzeCommandTests.testJSONReportsFindingsAndFailsOnConflict |
-| enterprise-jfrog | 로컬 설정 계획은 오프라인이다. Artifactory 저장소의 인증 검사는 해당 저장소 자격을 사용한다. | CLI `jfrog generate-config`·`jfrog test-auth`. 전용 MCP 도구는 없다. | /docs/setup · /docs/troubleshooting | JFrogCommandTests.testJFrogGenerateSnapshotAndDryRun |
-| signing-certificates | 인증서와 신뢰 루트 조회. 신뢰 루트 설치는 대상 디렉터리 쓰기 권한이 필요하다. | MCP `signing-doctor`는 제공한 인증서를 진단한다. 설치는 CLI `trust install`, 서명 발행은 SwiftPM `package-registry publish`와 발행 자격을 사용한다. | /docs/ci · /docs/api | SigningCommandTests.testDoctorDecisionsAndJSON |
-| ci-diagnostics | CI 설정 예시 생성은 오프라인이다. 실제 비공개 빌드에는 CI의 읽기 자격이 필요하다. | CLI `ci generate`, MCP `ci-snippet`. 스니펫 실행은 CI 플랫폼에서 검증한다. | /docs/ci | CICommandTests.testEveryPlatformAndAuthModePrintsTheCoreOutput |
+| registry-migration | 프로젝트 미러 파일 쓰기. 비공개 패키지 조회에는 읽기 토큰이 필요하다. | CLI `mirror add`, MCP `generate-mirrors`. 정확한 ID의 버전은 `package-info`로 조회하고 검색은 HTTP GET /search를 사용한다. | /docs/migration | AnalyzeCommandTests.jsonReportsFindingsAndFailsOnConflict |
+| enterprise-jfrog | 로컬 설정 계획은 오프라인이다. Artifactory 저장소의 인증 검사는 해당 저장소 자격을 사용한다. | CLI `jfrog generate-config`·`jfrog test-auth`. 전용 MCP 도구는 없다. | /docs/setup · /docs/troubleshooting | JFrogCommandTests.jfrogGenerateSnapshotAndDryRun |
+| signing-certificates | 인증서와 신뢰 루트 조회. 신뢰 루트 설치는 대상 디렉터리 쓰기 권한이 필요하다. | MCP `signing-doctor`는 제공한 인증서를 진단한다. 설치는 CLI `trust install`, 서명 발행은 SwiftPM `package-registry publish`와 발행 자격을 사용한다. | /docs/ci · /docs/api | SigningCommandTests.doctorDecisionsAndJSON |
+| ci-diagnostics | CI 설정 예시 생성은 오프라인이다. 실제 비공개 빌드에는 CI의 읽기 자격이 필요하다. | CLI `ci generate`, MCP `ci-snippet`. 스니펫 실행은 CI 플랫폼에서 검증한다. | /docs/ci | CICommandTests.everyPlatformAndAuthModePrintsTheCoreOutput |
 | no-github-required | 로컬 의존성 검사. 관리 API에서 미러 프로필을 만들려면 조직 mirror:admin 권한이 필요하다. | CLI `mirror check`, MCP `no-github-check`·`import-request`. 실제 다운로드와 소비 빌드는 `resolve-test`와 빌드로 별도 확인한다. | /docs/migration · /docs/ci | MirrorDiagnosticsTests.publicHostDetection |
 
 ### #598 호환성 결정

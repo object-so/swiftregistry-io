@@ -1,42 +1,45 @@
 import Foundation
 @testable import RegistryCore
-import XCTest
+import Testing
 
-final class ReleaseSupplyChainPolicyTests: XCTestCase {
+struct ReleaseSupplyChainPolicyTests {
     typealias Policy = ReleaseSupplyChainPolicy
 
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let target = Policy.Target(packageID: UUID(), version: "1.0.0", archiveSHA256: String(repeating: "a", count: 64),
                                        sbomSHA256: String(repeating: "b", count: 64))
 
-    func testHistoricalPolicyCoverageIsOptionalAndBoundToTheArchive() throws {
+    @Test
+    func historicalPolicyCoverageIsOptionalAndBoundToTheArchive() throws {
         let archive = target.archiveSHA256
         let legacy = #"{"decision":"warn","evaluatedAt":100,"archiveSHA256":"\#(archive)"}"#
-        let recorded = try XCTUnwrap(ReleasePolicyEvaluation.recorded(in: legacy, archiveSHA256: archive))
-        XCTAssertEqual(recorded.decision, .warn)
-        XCTAssertNil(recorded.osvCoverage)
-        XCTAssertNil(ReleasePolicyEvaluation.recorded(in: legacy, archiveSHA256: String(repeating: "b", count: 64)))
+        let recorded = try #require(ReleasePolicyEvaluation.recorded(in: legacy, archiveSHA256: archive))
+        #expect(recorded.decision == .warn)
+        #expect(recorded.osvCoverage == nil)
+        #expect(ReleasePolicyEvaluation.recorded(in: legacy, archiveSHA256: String(repeating: "b", count: 64)) == nil)
 
         let current = #"{"decision":"warn","evaluatedAt":100,"archiveSHA256":"\#(archive)","gaps":{"osv":"stale"},"dataUpdatedAt":{"osv":40}}"#
-        let evaluated = try XCTUnwrap(ReleasePolicyEvaluation.recorded(in: current, archiveSHA256: archive))
-        XCTAssertEqual(evaluated.osvCoverage, .stale)
+        let evaluated = try #require(ReleasePolicyEvaluation.recorded(in: current, archiveSHA256: archive))
+        #expect(evaluated.osvCoverage == .stale)
     }
 
-    func testPolicyDistinguishesAdvisoriesAndLicenseViolationsAcrossModes() throws {
+    @Test
+    func policyDistinguishesAdvisoriesAndLicenseViolationsAcrossModes() throws {
         let reports = [Policy.Source.osv: report(.osv, ["OSV-1"]), .cyclonedx: report(.cyclonedx, ["MIT", "GPL-3.0-only"])]
         for (mode, decision): (Policy.Mode, Policy.Decision) in [(.monitor, .observe), (.warn, .warn), (.enforce, .reject)] {
             let result = evaluate(try policy(mode), reports)
-            XCTAssertEqual(result.decision, decision)
-            XCTAssertEqual(result.findings, [.osv: ["OSV-1"], .cyclonedx: ["GPL-3.0-only"]])
-            XCTAssertTrue(result.gaps.isEmpty)
+            #expect(result.decision == decision)
+            #expect(result.findings == [.osv: ["OSV-1"], .cyclonedx: ["GPL-3.0-only"]])
+            #expect(result.gaps.isEmpty)
         }
         let absent = evaluate(nil, reports)
-        XCTAssertEqual(absent.decision, .notConfigured)
+        #expect(absent.decision == .notConfigured)
         let clean = evaluate(try policy(), [.osv: report(.osv, []), .cyclonedx: report(.cyclonedx, ["MIT"])])
-        XCTAssertEqual(clean.decision, .allow)
+        #expect(clean.decision == .allow)
     }
 
-    func testMissingStaleIncompleteOrUnavailableEvidenceCannotPassEnforcement() throws {
+    @Test
+    func missingStaleIncompleteOrUnavailableEvidenceCannotPassEnforcement() throws {
         let enforce = try policy()
         let goodLicense = report(.cyclonedx, ["MIT"])
         let cases: [(Policy.Report?, Policy.EvidenceGap)] = [
@@ -53,17 +56,18 @@ final class ReleaseSupplyChainPolicyTests: XCTestCase {
             var reports: [Policy.Source: Policy.Report] = [.cyclonedx: goodLicense]
             reports[.osv] = scan
             let result = evaluate(enforce, reports)
-            XCTAssertEqual(result.decision, .hold)
-            XCTAssertEqual(result.gaps, [.osv: gap])
+            #expect(result.decision == .hold)
+            #expect(result.gaps == [.osv: gap])
         }
     }
 
-    func testExceptionNeedsExactEvidenceAndSourceAndMustBeActive() throws {
+    @Test
+    func exceptionNeedsExactEvidenceAndSourceAndMustBeActive() throws {
         let rule = try policy()
         let reports = [Policy.Source.osv: report(.osv, ["OSV-1"]), .cyclonedx: report(.cyclonedx, ["MIT"])]
         let approved = exception(.osv, "OSV-1", expiresAt: now.addingTimeInterval(1))
-        XCTAssertEqual(evaluate(rule, reports, [approved]).decision, .allow)
-        XCTAssertEqual(evaluate(rule, reports, [approved]).acceptedExceptions, [approved])
+        #expect(evaluate(rule, reports, [approved]).decision == .allow)
+        #expect(evaluate(rule, reports, [approved]).acceptedExceptions == [approved])
         for invalid in [
             exception(.osv, "OSV-1", expiresAt: now),
             exception(.osv, "OSV-1", expiresAt: now.addingTimeInterval(1), target: differentTarget),
@@ -73,11 +77,11 @@ final class ReleaseSupplyChainPolicyTests: XCTestCase {
             exception(.osv, "OSV-1", expiresAt: now.addingTimeInterval(1), reason: "  "),
         ] {
             let result = evaluate(rule, reports, [invalid])
-            XCTAssertEqual(result.decision, .reject)
-            XCTAssertTrue(result.acceptedExceptions.isEmpty)
+            #expect(result.decision == .reject)
+            #expect(result.acceptedExceptions.isEmpty)
         }
         let partial = [Policy.Source.osv: report(.osv, ["OSV-1"], complete: false), .cyclonedx: report(.cyclonedx, ["MIT"])]
-        XCTAssertEqual(evaluate(rule, partial, [approved]).decision, .hold)
+        #expect(evaluate(rule, partial, [approved]).decision == .hold)
     }
 
     private var differentTarget: Policy.Target {

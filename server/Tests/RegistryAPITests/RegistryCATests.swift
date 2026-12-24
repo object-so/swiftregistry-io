@@ -1,7 +1,6 @@
 import Crypto
 import Foundation
 import Testing
-import XCTest
 @_spi(CMS) import X509
 @testable import RegistryCore
 @testable import RegistryAPI
@@ -110,8 +109,9 @@ struct RegistryCATests {
     }
 }
 
-final class RegistryCASecurityTests: XCTestCase {
-    func testRenamedCurrentAndPreviousRegistryCARootsRequireActiveOrganizationKey() async throws {
+struct RegistryCASecurityTests {
+    @Test
+    func renamedCurrentAndPreviousRegistryCARootsRequireActiveOrganizationKey() async throws {
         let previous = try RegistryCATestFixture()
         let current = try RegistryCATestFixture(previous: [previous.ca.certificate])
         for issuer in [previous, current] {
@@ -125,17 +125,17 @@ final class RegistryCASecurityTests: XCTestCase {
             let renamed = try TrustRoot(name: "Custom root", certificate: issuer.ca.certificate)
             let accepted = try await PackageSignatureVerifier().verify(format: "cms-1.0.0", signatureBytes: signature, dataBytes: data,
                 trustRoots: [renamed], statusOf: { _ in .active }, validationTime: RegistryCATestFixture.now, expiryWarningInterval: 0)
-            XCTAssertTrue(accepted.isAccepted)
+            #expect(accepted.isAccepted)
             for status in [nil, .blocked, .revoked, .active] as [SigningCertificateStatus?] {
                 let statuses = status.map { [signer.publicKeyFingerprint: $0] } ?? [:]
                 let allowed = try await PublishController.registrySignerAllowed(signer, registryCA: current.ca, trustRoots: [renamed],
                     signature: signature, data: data, validationTime: RegistryCATestFixture.now, keyStatuses: statuses)
-                XCTAssertEqual(allowed, status == .active)
+                #expect(allowed == (status == .active))
                 // CA config removed: roots stored by approveCA still require an active organization key.
                 let stored = try TrustRoot(name: "Registry CA stored", certificate: issuer.ca.certificate)
                 let withoutConfig = try await PublishController.registrySignerAllowed(signer, registryCA: nil, trustRoots: [stored],
                     signature: signature, data: data, validationTime: RegistryCATestFixture.now, keyStatuses: statuses)
-                XCTAssertEqual(withoutConfig, status == .active)
+                #expect(withoutConfig == (status == .active))
             }
         }
     }

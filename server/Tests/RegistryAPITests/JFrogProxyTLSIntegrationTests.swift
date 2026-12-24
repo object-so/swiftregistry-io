@@ -1,4 +1,5 @@
-import XCTest
+import Foundation
+import Testing
 import AsyncHTTPClient
 import NIOSSL
 @testable import RegistryAPI
@@ -8,8 +9,9 @@ import Glibc
 import Darwin
 #endif
 
-final class JFrogProxyTLSIntegrationTests: XCTestCase {
-    func testConnectTunnelPinsAddressAndValidatesTLS() async throws {
+@Suite(.serialized)
+struct JFrogProxyTLSIntegrationTests {
+    @Test func connectTunnelPinsAddressAndValidatesTLS() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("registry-proxy-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let fixture = Process()
@@ -23,7 +25,7 @@ final class JFrogProxyTLSIntegrationTests: XCTestCase {
             }
             if launched { fixture.waitUntilExit() }
             try? FileManager.default.removeItem(at: root)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+            #expect(!FileManager.default.fileExists(atPath: root.path))
         }
         fixture.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         fixture.arguments = ["python3", "-c", Self.fixture, root.path]
@@ -49,9 +51,9 @@ final class JFrogProxyTLSIntegrationTests: XCTestCase {
             var request = HTTPClientRequest(url: "https://fixture.example/probe")
             request.method = .HEAD
             let response = try await client.execute(request, timeout: .seconds(3))
-            XCTAssertEqual(response.status.code, 204)
+            #expect(response.status.code == 204)
             let redirect = try await client.execute(HTTPClientRequest(url: "https://fixture.example/redirect"), timeout: .seconds(3))
-            XCTAssertEqual(redirect.status.code, 302)
+            #expect(redirect.status.code == 302)
             try await client.shutdown()
         } catch {
             try? await client.shutdown()
@@ -64,18 +66,18 @@ final class JFrogProxyTLSIntegrationTests: XCTestCase {
         let invalid = HTTPClient(configuration: configuration)
         do {
             _ = try await invalid.execute(HTTPClientRequest(url: "https://wrong.example/probe"), timeout: .seconds(3))
-            XCTFail("Proxy accepted a certificate for a different hostname")
+            Issue.record("Proxy accepted a certificate for a different hostname")
         } catch {
-            XCTAssertEqual(error as? NIOSSLExtraError, .failedToValidateHostname, String(reflecting: error))
+            #expect(error as? NIOSSLExtraError == NIOSSLExtraError.failedToValidateHostname, "\(String(reflecting: error))")
         }
         try await invalid.shutdown()
         let evidence = try String(contentsOf: root.appendingPathComponent("events"), encoding: .utf8)
-        XCTAssertTrue(evidence.contains("CONNECT 8.8.8.8:443 HTTP/1.1"))
-        XCTAssertFalse(evidence.contains("CONNECT fixture.example"))
-        XCTAssertTrue(evidence.contains("SNI fixture.example"))
-        XCTAssertTrue(evidence.contains("SNI wrong.example"))
-        XCTAssertTrue(evidence.contains("HEAD /probe HTTP/1.1"))
-        XCTAssertFalse(evidence.contains(" /followed "))
+        #expect(evidence.contains("CONNECT 8.8.8.8:443 HTTP/1.1"))
+        #expect(!evidence.contains("CONNECT fixture.example"))
+        #expect(evidence.contains("SNI fixture.example"))
+        #expect(evidence.contains("SNI wrong.example"))
+        #expect(evidence.contains("HEAD /probe HTTP/1.1"))
+        #expect(!evidence.contains(" /followed "))
     }
 
     private static let fixture = #"""

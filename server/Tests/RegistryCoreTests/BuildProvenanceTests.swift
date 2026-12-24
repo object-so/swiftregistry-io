@@ -1,9 +1,9 @@
 import Crypto
 import Foundation
 @testable import RegistryCore
-import XCTest
+import Testing
 
-final class BuildProvenanceTests: XCTestCase {
+struct BuildProvenanceTests {
     private let type = "application/vnd.in-toto+json"
     private let archive = String(repeating: "a", count: 64)
     private let builder = "https://builder.example.test/releases"
@@ -11,16 +11,16 @@ final class BuildProvenanceTests: XCTestCase {
     private let source = "git+https://github.com/example/swift@refs/tags/v1.0.0"
     private let commit = String(repeating: "b", count: 40)
 
-    func testAuthenticatesExactBytesAndSupportsStandardAndURLSafeEnvelopeEncoding() throws {
+    @Test func authenticatesExactBytesAndSupportsStandardAndURLSafeEnvelopeEncoding() throws {
         let key = P256.Signing.PrivateKey()
         let verifier = try makeVerifier(key)
         let payload = try statement()
         for urlSafe in [false, true] {
             let envelope = try sign(payload, using: key, urlSafe: urlSafe)
             let verified = try verifier.verify(envelope, archiveSHA256: archive)
-            XCTAssertEqual(verified.archiveSHA256, archive)
-            XCTAssertEqual(verified.builderID, builder)
-            XCTAssertEqual(verified.documentSHA256, SourceArchiveChecksum.sha256Hex(Array(envelope)))
+            #expect(verified.archiveSHA256 == archive)
+            #expect(verified.builderID == builder)
+            #expect(verified.documentSHA256 == SourceArchiveChecksum.sha256Hex(Array(envelope)))
         }
         let altered = try sign(payload, using: key, transmitted: payload + Data(" ".utf8))
         assertRejected(.invalidSignature, altered, verifier: verifier)
@@ -28,7 +28,7 @@ final class BuildProvenanceTests: XCTestCase {
         assertRejected(.invalidSignature, untrusted, verifier: verifier)
     }
 
-    func testRejectsSameFilenameWithDifferentArchiveOrDifferentBuildInputs() throws {
+    @Test func rejectsSameFilenameWithDifferentArchiveOrDifferentBuildInputs() throws {
         let key = P256.Signing.PrivateKey()
         let verifier = try makeVerifier(key)
         let wrongDigest = try sign(statement(archive: String(repeating: "c", count: 64)), using: key)
@@ -45,7 +45,7 @@ final class BuildProvenanceTests: XCTestCase {
         }
     }
 
-    func testRejectsOversizedEnvelopeAndUnsupportedStatements() throws {
+    @Test func rejectsOversizedEnvelopeAndUnsupportedStatements() throws {
         let key = P256.Signing.PrivateKey()
         let verifier = try makeVerifier(key)
         assertRejected(.oversized, Data(repeating: 0, count: BuildProvenance.maximumEnvelopeBytes + 1), verifier: verifier)
@@ -102,9 +102,7 @@ final class BuildProvenanceTests: XCTestCase {
     }
 
     private func assertRejected(_ failure: BuildProvenance.Failure, _ envelope: Data, verifier: BuildProvenance,
-                                file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertThrowsError(try verifier.verify(envelope, archiveSHA256: archive), file: file, line: line) {
-            XCTAssertEqual($0 as? BuildProvenance.Failure, failure, file: file, line: line)
-        }
+                                sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(throws: failure, sourceLocation: sourceLocation) { try verifier.verify(envelope, archiveSHA256: archive) }
     }
 }

@@ -718,7 +718,7 @@ SAMLConfigurationTests의 unknown Host 기대값이었다.
 
 이 테스트는 URL 선택과 요청 인가 경계를 혼동했다. 기존 DashboardOrigins.select는
 legacy가 없는 단일 Origin 구성에서 요청 Host로 주소를 만들지 않고 설정된 primary를
-반환한다. 기존 testConfiguredPrimaryDoesNotDeriveAnOriginFromRequestHeaders도
+반환한다. 기존 configuredPrimaryDoesNotDeriveAnOriginFromRequestHeaders도
 attacker.invalid와 Host 없음에서 primary를 반환하는 계약을 검증한다.
 새 회귀 테스트는 다른 Host가 registry entityID와 콘솔 ACS를 바꾸지 못함을 확인하고,
 legacy 구성을 명시한 경우 unknown Host가 거부되는지 별도로 확인하도록 수정했다.

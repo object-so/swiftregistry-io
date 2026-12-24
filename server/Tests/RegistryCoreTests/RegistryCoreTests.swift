@@ -1,21 +1,25 @@
-import XCTest
+import Foundation
+import Testing
 @testable import RegistryCore
 
-final class RegistryCoreTests: XCTestCase {
-    func testVersionIsNonEmpty() {
-        XCTAssertFalse(SwiftRegistry.version.isEmpty)
+struct RegistryCoreTests {
+    @Test
+    func versionIsNonEmpty() {
+        #expect(!SwiftRegistry.version.isEmpty)
     }
 
-    func testHealthResponseDefaults() {
+    @Test
+    func healthResponseDefaults() {
         let health = HealthResponse()
-        XCTAssertEqual(health.status, "ok")
-        XCTAssertEqual(health.version, SwiftRegistry.version)
+        #expect(health.status == "ok")
+        #expect(health.version == SwiftRegistry.version)
     }
 
-    func testReadyResponseRoundTrips() throws {
+    @Test
+    func readyResponseRoundTrips() throws {
         let ready = ReadyResponse(status: "ready", checks: ["database": "ok"])
         let data = try JSONEncoder().encode(ready)
         let decoded = try JSONDecoder().decode(ReadyResponse.self, from: data)
-        XCTAssertEqual(decoded, ready)
+        #expect(decoded == ready)
     }
 }
