@@ -179,7 +179,8 @@ P2~P4 이슈의 시험 ID, 입력, 예상 결과와 근거를 한곳에서 찾�
 | M2 | 3언어 × 2테마 × 1280 폭, 감소 모션과 상호작용 상태. 넘침, 잘림, 초점 누락 0건 | 수동 | 모의 API | [#607](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-8015558566) |
 | RO1, RO2 | 조직 수와 역할. RO1은 대시보드, RO2는 패키지 목록과 결제 접근이다. 영어 화면만 연다. 7건 통과 | 자동 | 모의 API | `web/e2e/organization-roles.spec.ts`, [d23ce86 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324) |
 | BL | 결제 상태 3언어. 다크는 1280×900, 라이트는 390×844로 묶여 전체 조합은 아니다. | 자동 | 모의 API | `web/e2e/billing.spec.ts` |
-| OP | 운영자 로그인, 초대, 복구, 역할별 메뉴, 만료, 로그아웃. 언어마다 한 폭만 열며 복구만 두 폭이다. 12건 통과 | 자동 | 모의 API | `web/e2e/operator.spec.ts`, [d23ce86 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324) |
+| OP | 운영자 로그인, 초대, 복구, 역할별 메뉴, 만료, 로그아웃. 언어마다 한 폭만 열며 복구만 두 폭이다. `d23ce86`에서 12건 통과 | 자동 | 모의 API | `web/e2e/operator.spec.ts`, [d23ce86 웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324) |
+| OS | 운영자 결제 취소 종결, 릴리스 격리, 역할 변경 화면과 404·409 안내. 3언어 × 2테마 × 390×844·1280×900의 12조합. 행별 기록은 [운영자 콘솔 화면 계약](../p3-auth/operator-console.md)에 있다. | 자동 | 모의 API | `web/e2e/operator.spec.ts`의 `mock operator screens` |
 | OA | 감사 표 3언어 × 2테마 × 2폭 | 수동 | 모의 API | [#594](https://github.com/object-so/swiftregistry-io/issues/594#issuecomment-7506312439) |
 
 M1과 M2의 화면별 대응은 커밋되지 않은 로컬 측정 파일의 요청 주소에서 옮겼다. 두 기록의 수치는 링크한 코멘트에 있다. 익명 접근의 307 확인은 `SR-HOST-587-APP-GUARD-04`이며 코멘트에 경로 24개의 목록이 없어 행별로 적지 않았다.
@@ -250,10 +251,9 @@ M1과 M2의 화면별 대응은 커밋되지 않은 로컬 측정 파일의 요�
 | R62 | `/:locale/operator-invitation` | 운영자 로그인 전 화면. 고객 조직 수와 역할은 비적용 | #591, #592, #594, #587 | OP |
 | R63 | `/:locale/operator-login` | 운영자 로그인 전 화면. 고객 조직 수와 역할은 비적용 | #591, #594, #587 | OP |
 | R64 | `/:locale/operator-recovery` | 운영자 로그인 전 화면. 고객 조직 수와 역할은 비적용 | #592, #594, #587 | OP |
-| R65 | `/:locale/operator` | 운영자 역할. 고객 조직 수와 역할은 비적용 | #593, #594, #595, #587 | OP, OA |
+| R65 | `/:locale/operator` | 운영자 역할. 고객 조직 수와 역할은 비적용 | #593, #594, #595, #587 | OP, OS, OA |
 
-운영에서 로그인한 뒤의 화면과 운영자 호스트의 화면은 모두 미확인이다. 결제 취소 종결 양식과 404·409 안내의 전체 언어·테마·폭 조합도 미확인이다.
-
+운영에서 로그인한 뒤의 화면과 운영자 호스트의 화면은 모두 미확인이다.
 ## 회귀 신호와 중단 역할
 
 [#598](https://github.com/object-so/swiftregistry-io/issues/598)과 [#605](https://github.com/object-so/swiftregistry-io/issues/605)의 계약 회귀를 알아차리는 방법이다. 인가 책임은 [#593](https://github.com/object-so/swiftregistry-io/issues/593)이, 실행과 경보는 [#606](https://github.com/object-so/swiftregistry-io/issues/606)이 맡는다. 경보 수신처와 실제 담당자는 정하지 않았으며 소유자가 결정한다([재개 조건](../s18-closeout/plan.md#외부-대기-재개-조건)).

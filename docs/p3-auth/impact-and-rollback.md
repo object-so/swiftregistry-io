@@ -21,7 +21,7 @@
 | fixture | 있음 | 서버는 격리 PostgreSQL과 합성 인증기를, 웹은 모의 API와 `admin.localhost`를 쓴다. 실제 인증기와 실제 IdP의 결과가 아니다. |
 | 운영 문서 | 있음 | [운영 런북](../operations/runbook.md), [권한 검토 런북 초안](operator-access-review-runbook.md), `ADMIN_ORIGIN`을 전달하는 `docker-compose.prod.yml`과 `infra/caddy/hosts/split.caddy`다. 운영에서 운영자 호스트는 열지 않았다. |
 
-웹 검증은 [`d23ce86` 웹 job](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324)이 성공으로 끝났다. 단위 시험 1,352건과 E2E 651건이 통과했고 운영자 화면 E2E 12건이 여기에 들어 있다. 실패와 skip은 요약에 나오지 않았다. E2E는 모의 API를 쓰므로 실제 IdP와 인증기의 결과가 아니다. 같은 커밋의 서버 job 결과는 미확인이다.
+웹 검증은 [`d23ce86` 웹 job](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324)이 성공으로 끝났다. 단위 시험 1,352건과 E2E 651건이 통과했고 운영자 화면 E2E 12건이 여기에 들어 있다. 실패와 skip은 요약에 나오지 않았다. E2E는 모의 API를 쓰므로 실제 IdP와 인증기의 결과가 아니다. 같은 커밋의 [서버 job](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675156)도 성공했다. XCTest 1,117건은 실패 0건과 skip 10건, Swift Testing 807건은 모두 통과다.
 
 ## #595 동작별 재인가 시점
 
@@ -100,9 +100,9 @@
 | 계층 | 담당 하위 이슈 | 영향 | 영향이 없는 이슈와 이유 |
 |---|---|---|---|
 | API·DTO | #598, #602, #606 | #598은 Registry HTTP의 Range와 `HEAD` 처리를 고쳤다([기록](https://github.com/object-so/swiftregistry-io/issues/598#issuecomment-7457477605)). #602는 발행자 등록, 증명과 SBOM, 정책 판정을 더했다([기록](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7473751956)). | #603, #604, #605는 기존 읽기 계약을 쓴다. |
-| DB | #602 | 새 마이그레이션 10개와 순서표를 더했다([기록](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7473751956)). | #598은 응답 처리만 바꿔 영향이 없다([기록](https://github.com/object-so/swiftregistry-io/issues/598#issuecomment-7457477605)). |
+| DB | #602, #606 | #602는 새 마이그레이션 10개와 순서표를 더했다([기록](https://github.com/object-so/swiftregistry-io/issues/602#issuecomment-7473751956)). #606은 기존 행을 보존하는 예약 작업 임대 마이그레이션을 더했다([운영 근거](../p4-validation/operations-evidence.md)). | #598은 응답 처리만 바꿔 영향이 없다([기록](https://github.com/object-so/swiftregistry-io/issues/598#issuecomment-7457477605)). |
 | OpenAPI·생성 타입 | #598, #602, #607 | #598은 읽기 계약의 검색 `Link` 헤더와 416 응답, 그 생성 타입을 바꿨다(`ff5cbe5`). #602는 관리 계약과 읽기 계약, 생성 타입 2개를 바꿨다. #607의 후보 표에서는 관리 계약만 바뀌었다([기록](https://github.com/object-so/swiftregistry-io/issues/607#issuecomment-7474359827)). | #603, #604, #605는 기존 읽기 계약을 쓴다. |
-| 웹 | #602, #607 | 서명 화면과 공급망 알림(#602), 화면 대조(#607)다. | #598은 기존 계약을 쓰는 호출부라 영향이 없다. |
+| 웹 | #600, #602, #607 | 공개 카탈로그의 실제 API 연결과 페이지 보정(#600, [기록](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7457562243)), 서명 화면과 공급망 알림(#602), 화면 대조(#607)다. | #598은 기존 계약을 쓰는 호출부라 영향이 없다. |
 | CLI | #602, #603 | `signing evidence`를 더했다(#602). 설치와 실제 명령은 [규격 원장](../p4-validation/swift-registry-standards.md#603-cli-설치와-실제-명령)에 있다. | #598은 기존 계약을 쓴다. |
 | MCP | #602, #604 | `package-info`에 선택 입력을 더했다(#602). 도구 계약은 [규격 원장](../p4-validation/swift-registry-standards.md#mcp-0142-도구-계약)에 있다. | #598은 기존 계약을 쓴다. |
 | skills | #605 | 스킬 6개의 설치, 적용, 제거를 확인한다([수용 원장](../p4-validation/acceptance-ledger.md#598-605-606-607-시험-id)). | #602는 스킬 파일 변경이 0건이다. |
@@ -110,4 +110,4 @@
 | CI | #599, #602, #606 | 네이티브 SwiftPM 시험, 스캐너와 스냅샷 검사, 통합 시험 플래그다. | 해당 없음 |
 | 운영 | #602, #606 | 스캐너 설정, 경보, 복원, 검색 기준이다([운영 근거](../p4-validation/operations-evidence.md)). | #597은 규격 조사라 운영 설정이 없다. |
 
-기준 시험과 정책 적용 시험의 식별자는 [#596 대조 기록](https://github.com/object-so/swiftregistry-io/issues/596#issuecomment-7506444888)에 있다. #600과 #601의 계층별 영향은 이 표에서 따로 확인하지 않아 미확인이다.
+기준 시험과 정책 적용 시험의 식별자는 [#596 대조 기록](https://github.com/object-so/swiftregistry-io/issues/596#issuecomment-7506444888)에 있다. #600은 공개 웹의 서버 렌더링과 시험만 바꿨고 API, DB, 생성 타입, CLI, MCP, 스킬에는 영향이 없다([기록](https://github.com/object-so/swiftregistry-io/issues/600#issuecomment-7457562243)). #601은 비교 조사라 문서 [기능 비교표](../p4-validation/registry-feature-comparison.md)만 더했고 다른 계층에는 영향이 없다([종료 기록](https://github.com/object-so/swiftregistry-io/issues/601#issuecomment-7293160147)).
