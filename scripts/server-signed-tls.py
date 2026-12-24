@@ -39,6 +39,22 @@ SERVICES = {'RUN_S3_INTEGRATION_TESTS': '1', 'S3_ENDPOINT': 'http://minio:9000',
             'RUN_REDIS_INTEGRATION_TESTS': '1', 'REDIS_TEST_URL': 'redis://redis:6379'}
 
 
+# These need fixtures the full suite does not provide. Any other skip means a service or flag went missing.
+EXPECTED_SKIPS = {
+    'AccountActionTokenDBTests.testMailpitReceivesPersistedActionLinksThatHTTPConsumesOnlyOnce',
+    'CandidateSupplyChainOfflineLiveTests.testActualOfflineOSVResultsBlockVulnerableAndPermitCleanCandidate',
+    'HostMigrationBrowserFixtureTests.testHostMigrationBrowserPhase',
+    'RecoveryBrowserFixtureTests.testLiveRecoveryConfirmationWithBrowser',
+    'SMTPMailSenderTests.testTLSMailpitIntegration',
+    'SearchDBTests.testSearchPerformanceExplainAndP95',
+    'SwiftPMPublishLiveTests.testRealGitHubOIDCExchangePublishesThroughNativeSwiftPM',
+    'SwiftPMPublishLiveTests.testRealSwiftPMPublishesPrivatePackage',
+    'SwiftPMPublishLiveTests.testRealSwiftPMPublishesSignedPrivatePackage',
+    'SwiftPMPublishLiveTests.testRealSwiftPMRechecksSupplyChainPolicyAfterBaseline',
+    'absentEntireBundleIsUnavailable()',
+}
+
+
 def test_environment(endpoint, ca):
     allowed = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CI', 'GITHUB_ACTIONS', 'LD_LIBRARY_PATH', *SERVICES.keys()]
     result = {key: os.environ[key] for key in allowed if key in os.environ}
@@ -75,6 +91,10 @@ def validate_output(text, focused):
         swift = re.findall(r'Test run with (\d+) tests(?: in \d+ suites)? passed', text)
         if max(int(count) for count, _ in totals) == 0 or not swift or max(map(int, swift)) == 0:
             raise RuntimeError('Both server test frameworks must execute tests')
+        skipped = set(re.findall(r"Test Case '([^']+)' skipped", text))
+        skipped |= set(re.findall(r'^\W*(?:Test|Suite) (?!Case )(.+?) skipped(?:[.:]|$)', text, re.M))
+        if unexpected := sorted(skipped - EXPECTED_SKIPS):
+            raise RuntimeError('Unexpected skipped tests: ' + ', '.join(unexpected))
 
 
 def swiftpm_args(action, directory, *options):

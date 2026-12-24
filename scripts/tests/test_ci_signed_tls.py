@@ -108,6 +108,17 @@ class SignedTLSCITests(unittest.TestCase):
                      good.replace('0 failures', '1 failures')]:
             with self.assertRaises(RuntimeError): self.module.validate_output(text, focused=False)
 
+    def test_full_suite_only_accepts_known_skips(self):
+        good = 'Executed 622 tests, with 0 failures\n✔ Test run with 504 tests passed after 1 seconds.\n'
+        known = ("Test Case 'SearchDBTests.testSearchPerformanceExplainAndP95' skipped (0.001 seconds)\n"
+                 '✘ Test absentEntireBundleIsUnavailable() skipped.\n')
+        self.module.validate_output(known + good, focused=False)
+        for line in ["Test Case 'SearchDBTests.testSearch' skipped (0.001 seconds)\n",
+                     '✘ Test missingDatabase() skipped.\n', '✘ Test missingDatabase() skipped: "No database"\n',
+                     '✘ Suite DatabaseTests skipped.\n']:
+            with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, 'Unexpected skipped tests'):
+                self.module.validate_output(known + line + good, focused=False)
+
     def test_worker_template_is_dropped_when_full_test_command_fails(self):
         env = dict(self.module.SERVICES)
         directory = Path('/tmp/worker-template-fixture')
