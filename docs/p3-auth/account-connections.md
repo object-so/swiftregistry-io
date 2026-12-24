@@ -200,6 +200,29 @@ revert는 challenge 행을 보존하지만 context 값은 삭제한다. 새 목�
 계정 화면 복귀 URL은 서버의 고정 allowlist로 추가하며 임의 returnTo나 외부 URL을 받지 않는다.
 새 연결·제거·실패 안내는 ko/en/ja로 같은 의미를 유지하고, 상태 변경에 초점·라이브 안내를 맞춘다.
 
+## 화면 조합 검증 기록
+
+계정 화면의 로그인 수단 상태를 언어(ko·en·ja), 테마(dark·light), 크기(390×844·1280×900)의 12조합에서 연다. 응답은 시험 안의 `page.route`와 `web/e2e/mock-api-server.mjs`가 만든다. 실제 공급자, SSO, 인증기의 근거가 아니다.
+
+| 상태 | 실행 | fixture | 확인한 화면 | 기록 경로 |
+| --- | --- | --- | --- | --- |
+| 정상 목록 | 자동 | `account` 200에 상태를 덧씌움: 비밀번호, GitHub 연결, 패스키 2개 | 추가·변경·제거·연결·해제 버튼 활성 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| 기존 수단 확인 | 자동 | 위와 같음 | 남길 수단으로 확인하라는 안내와 비밀번호 입력 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| 제거 확인 | 자동 | `reauth/password` 200 | 확인 문구. 누르기 전 제거 요청 0건 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| 마지막 수단 보호 | 자동 | `passkeys/{id}` DELETE 409 | 거부 안내, 확인 버튼 비활성, 제거 요청 1건 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| SSO 제한(구성원) | 자동 | `account` 200에 상태를 덧씌움: `ssoEnforced`, SSO 연결 1개 | 정책 안내와 SSO 확인만 제공 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| SSO 제한(소유자) | 자동 | `account` 200에 상태를 덧씌움: `emergencyMethodsRequired` | 긴급 수단 안내, 비밀번호 제거 비활성 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| 복구 불가 | 자동 | `account` 200에 상태를 덧씌움: 재인증할 수단 없음 | 안내와 로그인 링크, 변경 버튼 비활성 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| 공급자 복귀 뒤 추가 인증 | 자동 | `sessionStorage`의 공개 작업 정보, `?reauth=mfa` | 코드 입력과 버튼 세 개 | `web/e2e/account-methods.spec.ts`의 `mock sign-in method screens {언어} {테마} {크기}` |
+| 재인증 거부 | 자동 | `reauth/password` 401, 403 | 거부 안내, 변경 요청 0건 | `web/e2e/account-methods.spec.ts`의 `{언어} account proof failures {테마} {폭}` |
+| 만료되거나 맞지 않는 복귀 | 자동 | 작업 정보 없는 `?reauth=ready` | 만료 안내 | `web/e2e/account-methods.spec.ts`의 `{언어} account proof failures {테마} {폭}` |
+| 연결 충돌 | 자동 | `?connection=conflict` | 충돌 안내 | `web/e2e/account-methods.spec.ts`의 `{언어} account proof failures {테마} {폭}` |
+| 세션 회수 | 자동 | `account` 401 | 계정 화면과 입력값 폐기 | `web/e2e/account-methods.spec.ts`의 `{언어} account proof failures {테마} {폭}` |
+
+거부 상태 네 행은 `d23ce86`의 [웹 CI](https://github.com/object-so/swiftregistry-io/actions/runs/51640846650/job/159623675324)에서도 12건이 통과했다. 나머지 행은 새 시험이다. 2026-12-25에 `70b56d7` 위의 커밋 전 작업 트리에서 실행했고 마지막 전체 실행에서 모두 통과했다. 이 변경을 담은 커밋의 CI는 대기 중이며 결과는 미확인이다. 도구 버전과 판정 항목은 [수용 원장](../p4-validation/acceptance-ledger.md#화면-시험의-실행-조건)에 있다. 수동 확인은 이 기록에 없다.
+
+제거 거부 화면과 추가 인증 단계의 나란한 두 버튼은 `AccountMethods.tsx`에서 간격을 넣었다. 두 간격을 하나씩 빼고 실행하면 이 시험 12건이 모두 실패한다.
+
 ## 계정 시안 후보 v2: 2026-11-15
 
 Playwright로 Claude Design을 직접 제어했다. Opus 5.5 Low를 확인하고 모델 변경 창의

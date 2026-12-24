@@ -91,6 +91,23 @@ CI 43575967777은 별도로 판정하며, `360e331`까지 포함한 최종 CI·�
 공개 검증 기록은 [서버·웹](https://github.com/object-so/swiftregistry-io/issues/589#issuecomment-6872622211),
 [브라우저](https://github.com/object-so/swiftregistry-io/issues/589#issuecomment-6872669136)다.
 
+## 화면 조합 검증 기록
+
+로그인 화면의 상태를 언어(ko·en·ja), 테마(dark·light), 크기(390×844·1280×900)의 12조합에서 차례로 연다. 응답은 시험 안의 `page.route`와 `web/e2e/mock-api-server.mjs`가 만든다. 실제 공급자 로그인의 근거가 아니다.
+
+| 상태 | 실행 | fixture | 확인한 화면 | 기록 경로 |
+| --- | --- | --- | --- | --- |
+| 공급자 조회 실패 | 자동 | `providers` 503 | 상태 안내 | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}` |
+| 기본 로그인 | 자동 | `providers` 200(GitHub, Google) | 공급자 버튼 활성, 안내 없음 | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}` |
+| 공급자 시작 실패 | 자동 | `providers` 200(GitHub, Google), `github/start` 503 | 오류 안내, 버튼 다시 활성 | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}` |
+| 취소 복귀 | 자동 | `providers` 200(GitHub, Google), `?social=canceled` | 취소 안내 | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}` |
+| 실패 복귀(가입 닫힘 포함) | 자동 | `providers` 200(GitHub, Google), `?social=failed` | 오류 안내. 서버는 가입 닫힘에도 같은 `failed`를 돌려준다. | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}`. 원인별 복귀는 `web/e2e/social-callback-retry.spec.ts` |
+| 추가 인증 | 자동 | `providers` 200(GitHub, Google), `?social=totp` | 코드 입력과 안내 | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}` |
+| 틀린 코드 | 자동 | 위와 같고 코드 확인을 모의 API가 거부 | 오류 안내 | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}` |
+| 복구 코드 | 자동 | 위와 같음 | 복구 코드 입력 | `web/e2e/social-login.spec.ts`의 `mock login screens {언어} {테마} {크기}` |
+
+2026-12-25에 `70b56d7` 위의 커밋 전 작업 트리에서 실행했고 마지막 전체 실행에서 모두 통과했다. 이 변경을 담은 커밋의 CI는 대기 중이며 결과는 미확인이다. 도구 버전과 판정 항목은 [수용 원장](../p4-validation/acceptance-ledger.md#화면-시험의-실행-조건)에 있다. 수동 확인과 실제 공급자 확인은 이 기록에 없다. 가입을 닫은 `/signup` 화면에는 저장소 시험이 없다.
+
 ## 개정 시안과 재현
 
 Claude Design을 Playwright로 직접 제어해 Opus 5.5 Low에서 로그인 상태를 개정했다.
