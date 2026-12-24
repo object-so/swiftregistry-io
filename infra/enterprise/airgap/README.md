@@ -1,11 +1,10 @@
 # Enterprise 에어갭 번들 계획
 
 관련: [#130](https://github.com/object-so/swiftregistry-io/issues/130),
-설치 준비 [#447](https://github.com/object-so/swiftregistry-io/pull/447),
-Helm [#128](https://github.com/object-so/swiftregistry-io/issues/128).
+[Compose 설치 절차](../install/README.md), [Helm 차트](../../helm/swift-registry/README.md).
 반입·검증·설치·업데이트의 계약 초안이며 번들 생성기나 오프라인 설치기가 구현됐다는 뜻은 아니다.
 Phase 14 종료·고객별 승인·아래 미구현 경계를 해소하기 전에는 운영 번들을 발행하지 않는다.
-Docker·Helm·Terraform·외부 전송·실제 반입은 이 작업에서 실행하지 않았다.
+Compose와 Helm의 이미지 목록은 저장소 시험으로 대조하지만, 번들 생성·서명·외부 전송·실제 반입은 실행하지 않았다.
 
 ```mermaid
 flowchart LR
@@ -46,7 +45,7 @@ manifest/서명을 서로의 체크섬에 넣는 순환 구조를 만들지 않�
 | 릴리스 소스 | 태그·정확한 commit·전체 checkout 재구성 자료. 정본 Compose·Dockerfiles·scripts·Caddy 설정을 포함 |
 | 컨테이너 아카이브 | 원본 repository/index digest, 대상 platform, 플랫폼별 image/config ID, 아카이브 해시·크기 |
 | 내부 미러 매핑 | 원본 digest → 내부 repository/digest, 각 플랫폼 image ID. 내부 반입 후 실제 결과로 검증 |
-| Helm 자료 | 승인된 차트 tgz·버전·dependencies/lock·필요한 이미지 전체 목록. #128 미완료면 Helm 설치 경로는 제공하지 않음 |
+| Helm 자료 | `infra/helm/swift-registry` 차트를 묶은 tgz·차트 버전·필요한 이미지 전체 목록. 이 차트에는 하위 차트 의존성이 없음 |
 | 패키지 자료 | scope/name/version·아카이브 checksum·서명/인증서 체인·전이 의존성 목록·고객의 반입 권한 |
 | 설치 자료 | 비밀이 없는 템플릿·설치/업데이트/복구 절차·지원 도구 버전·대상 토폴로지 |
 | 공급망 자료 | 플랫폼별 SBOM·스캔 결과와 조회 시점·라이선스/NOTICE·재배포 승인·서명자 식별자 |
@@ -59,16 +58,20 @@ manifest/서명을 서로의 체크섬에 넣는 순환 구조를 만들지 않�
 목록은 [production Compose](../../../docker-compose.prod.yml)와
 [server Dockerfile](../../../infra/docker/server.Dockerfile),
 [web Dockerfile](../../../infra/docker/web.Dockerfile)의 승인 릴리스 버전에서 추출한다.
+Helm으로 설치할 때의 정본은 [차트 values](../../helm/swift-registry/values.yaml)이며, 고정 이미지 다섯 개의 참조와 digest는 Compose와 같다.
+`scripts/tests/test_helm_compose_contract.py`가 Compose 서비스, Helm 값, 아래 표를 대조하고 하나라도 다르면 실패한다.
+서버와 웹 이미지는 Compose에서는 빌드 산출물이고 Helm에서는 기본값이 비어 있으므로, 번들에 넣은 이미지의 digest를 설치할 때 지정한다.
+환경 변수의 차이는 [차트 README](../../helm/swift-registry/README.md#compose-환경-변수와의-차이)에 있다.
 현재 main의 이미지가 Phase 14 보안 게이트를 모두 통과했다고 가정하지 않는다.
 
-| 소비 서비스 | 필요한 아티팩트와 제약 |
-|---|---|
-| api / worker / migrate | 같은 `swiftregistry-server:prod` 빌드 산출물. release commit·platform·image ID와 연결 |
-| web | `swiftregistry-web:prod`. 고객의 세 호스트·locale·내부 API URL이 build-time 값이므로 외부망에서 고객용으로 빌드 |
-| postgres / secrets-init | 정본에 핀된 PostgreSQL 이미지. 일회성 secrets-init도 목록에서 빼지 않음 |
-| redis | 정본 Redis 이미지 |
-| minio / minio-init | 서로 다른 MinIO·mc 이미지. 서버만 반입하거나 floating tag로 대체하지 않음 |
-| caddy | 정본 Caddy 이미지, 내부 CA·DNS·인증서 발급 경로와 클라이언트 신뢰 준비 |
+| Compose 서비스 | Helm 값 | 필요한 아티팩트와 제약 |
+|---|---|---|
+| api / worker / migrate | `images.server` | 같은 `swiftregistry-server:prod` 빌드 산출물. release commit·platform·image ID와 연결 |
+| web | `web.image` | `swiftregistry-web:prod`. 고객의 세 호스트·locale·내부 API URL이 build-time 값이므로 외부망에서 고객용으로 빌드 |
+| postgres / secrets-init | `images.postgresql` | 정본에 핀된 PostgreSQL 이미지. 일회성 secrets-init도 목록에서 빼지 않음 |
+| redis | `images.redis` | 정본 Redis 이미지 |
+| minio / minio-init | `images.minio` / `images.mc` | 서로 다른 MinIO·mc 이미지. 서버만 반입하거나 floating tag로 대체하지 않음 |
+| caddy / caddy-volume-init | `images.gateway` | 정본 Caddy 이미지. 일회성 caddy-volume-init도 같은 이미지를 사용함. 내부 CA·DNS·인증서 발급 경로와 클라이언트 신뢰 준비 |
 
 최종 runtime 이미지를 반입한다. 내부망에서 Dockerfile을 다시 빌드해야 한다면 SwiftPM·pnpm 잠금 의존성,
 모든 build stage 기반 이미지·패키지 저장소까지 별도 반입·검증해야 하므로 기본 설치 경로로 삼지 않는다.
@@ -84,7 +87,7 @@ amd64와 arm64는 각각 실제 빌드·스캔·기동 근거가 필요하다. i
    API 1.48 이상이 필요하며, 지정 플랫폼이 저장소에 없으면 실패한다. 태그만 기록하지 말고
    실제 저장된 platform·image ID·아카이브 해시를 확인한다.
 4. 전이 패키지를 포함한 실제 오프라인 fixture를 구성한다. `Package.resolved`만 복사하는 것으로
-   소스 아카이브가 제공된다고 판단하지 않는다. 차트는 하위 의존성까지 미리 묶어 내부 `helm dependency update`가 필요 없게 한다.
+   소스 아카이브가 제공된다고 판단하지 않는다. 현재 차트에는 하위 차트가 없으므로 내부에서 `helm dependency update`를 실행하지 않는다.
 5. 모든 파일을 manifest에 열거하고 비밀 유입을 검사한다. 승인된 서명자가 manifest를 서명하고
    분리 검증자가 기존 신뢰키로 서명·필수 파일·전체 해시·플랫폼·라이선스를 재확인한다.
 6. bundle ID·릴리스·고객 대상·매체 식별자·서명자·검증 결과를 반입 원장에 남기고 승인된 경로로 전달한다.
@@ -111,7 +114,7 @@ amd64와 arm64는 각각 실제 빌드·스캔·기동 근거가 필요하다. i
 
 ## 3. 오프라인 설치와 현재 미구현 경계
 
-현재 production Compose/설치 준비 #447은 에어갭 설치기가 아니다. 다음을 먼저 구현·검증해야 한다.
+현재 production Compose와 [설치 프로파일](../install/README.md), Helm 차트는 에어갭 설치기가 아니다. 다음을 먼저 구현·검증해야 한다.
 
 | 경계 | 필요한 후속 작업 |
 |---|---|
@@ -119,14 +122,15 @@ amd64와 arm64는 각각 실제 빌드·스캔·기동 근거가 필요하다. i
 | 기본 `up`의 재빌드 | 검증된 사전 빌드 runtime 이미지로만 기동하는 설치 경로. 기존 배포·잠금·시크릿·복구 게이트를 우회하지 않을 것 |
 | 외부 ACME·DNS·인증서 | 고객의 내부 CA/ACME·DNS 및 단말 신뢰. 공개 CA 접속 실패를 TLS 검증 해제로 우회하지 않을 것 |
 | 패키지·JFrog·GHES | 내부 endpoint·자격증명·전이 의존성·서명 trust 준비 및 실제 지원 경로 검증 |
-| Helm | #128 차트·하위 의존성·동일 이미지 목록 확정. 존재하지 않는 차트를 번들 완료로 세지 않을 것 |
+| Helm | 차트와 이미지 목록은 저장소에 있다. 내부 미러의 이미지 참조로 바꾼 values와 인터넷이 차단된 클러스터에서의 설치 검증이 남아 있다 |
 
 검증된 프로파일이 나오면 격리된 시험 호스트에서 먼저 설치한다. 외부 DNS·HTTP·proxy CONNECT를
 감시·차단한 상태로 인증·publish/resolve·비공개 다운로드·재기동을 확인한다.
 정상 경로뿐 아니라 누락 이미지·패키지·잘못된 CA·서명 변조·권한 거부가 안전하게 실패하는지도 검증한다.
 인터넷이 필요한 동작이 있으면 fail-closed하고 반입 입력을 보완한다. 캐시 적중만으로 no-outbound를 주장하지 않는다.
 
-`import-request`는 [#392](https://github.com/object-so/swiftregistry-io/issues/392)의 미지원 경계다.
+MCP `import-request`는 구현되어 있으며, 조직의 `mirror:admin` 토큰으로 관리 API에 미러 프로필을 저장한다([#392](https://github.com/object-so/swiftregistry-io/issues/392)).
+프로필을 저장해도 패키지를 가져오지는 않으며, 상류 패키지의 자동 수집은 채택하지 않았다([결정 기록](../../../docs/s18-closeout/plan.md)).
 GHES/JFrog 설정이나 미러 파일만으로 import·Git fallback이 오프라인에서 동작한다고 주장하지 않는다.
 SwiftPM fixture의 모든 URL/branch/revision 의존성을 대조하고, 승인된 전이 패키지를 모두 준비한 뒤
 실제 네트워크 단절 resolve로 확인한다. 설치 완료 뒤 운영자가 승격하고 결과를 원장에 남긴다.
@@ -148,7 +152,7 @@ SwiftPM fixture의 모든 URL/branch/revision 의존성을 대조하고, 승인�
 ## 5. 백업·복구 정합
 
 [기존 백업 런북](../../../docs/operations/backup.md)과
-설치 준비 #447의 [고객 백업 입력](https://github.com/object-so/swiftregistry-io/pull/447/files)을 대조한다.
+[고객 백업·복구 준비 항목](../backup-restore/README.md)을 대조한다.
 에어갭은 클라우드 S3로의 외부 전송을 전제하지 않는다. 고객이 승인한 내부 저장소·별도 매체·암호화·보관 정책과
 반출 승인 절차가 필요하며 이 계획에서 IAM·버킷을 생성하지 않는다.
 
@@ -160,7 +164,8 @@ publish·GC·백업 동시 실행 경계도 유지한다. 깨끗한 분리 환�
 ## 검증·완료 판정
 
 - [ ] 승인된 대상·키·라이선스·내부 CA·미러·백업 입력 확보
-- [ ] 생성기/검증기와 에어갭 설치 경로 구현, Compose/Helm 이미지 목록 일치
+- [x] 저장소의 Compose와 Helm 이미지 목록 일치(`test_helm_compose_contract.py`). 실물 번들의 이미지와 설정은 미확인
+- [ ] 생성기/검증기와 에어갭 설치 경로 구현
 - [ ] 플랫폼별 전체 반입·변조/누락 거부·인터넷 단절 설치/resolve·업데이트 검증
 - [ ] 분리 복구·무결성·실측 RPO/RTO·외부 감시 검증
 - [ ] Phase 14 종료 및 최종 control-plane 머지·고객 운영 활성화 승인

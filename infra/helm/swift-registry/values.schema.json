@@ -103,6 +103,26 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "smtpUsername": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "smtpPassword": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "sesAccessKeyID": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "sesSecretAccessKey": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$"
         }
       },
       "required": [
@@ -114,7 +134,11 @@
         "minioRootUser",
         "minioRootPassword",
         "redisURL",
-        "redisPassword"
+        "redisPassword",
+        "smtpUsername",
+        "smtpPassword",
+        "sesAccessKeyID",
+        "sesSecretAccessKey"
       ]
     },
     "api": {
@@ -162,6 +186,43 @@
         "rateLimitWindowSeconds",
         "trustForwardedFor"
       ]
+    },
+    "mail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": ["disabled", "smtp", "ses"]
+        },
+        "from": {
+          "type": "string"
+        },
+        "smtp": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^[A-Za-z0-9.:-]*$"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "tls": {
+              "enum": ["starttls", "tls"]
+            }
+          },
+          "required": ["host", "port", "tls"]
+        },
+        "sesRegion": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["provider", "from", "smtp", "sesRegion"]
     },
     "worker": {
       "type": "object",
@@ -505,7 +566,14 @@
           "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}$"
         },
         "appHost": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"
+        },
+        "publicHost": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"
         },
         "apiInternalURL": {
           "type": "string"
@@ -522,6 +590,7 @@
         "enabled",
         "image",
         "appHost",
+        "publicHost",
         "apiInternalURL",
         "replicas",
         "resources"

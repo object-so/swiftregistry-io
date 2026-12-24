@@ -39,6 +39,7 @@ spec:
             - {name: DATABASE_URL_FILE, value: /run/secrets/database_url}
             - {name: TOKEN_HASH_PEPPER_FILE, value: /run/secrets/token_hash_pepper}
             {{- include "swift-registry.redisEnv" . | nindent 12 }}
+            {{- include "swift-registry.mailEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
           volumeMounts:
@@ -60,6 +61,9 @@ spec:
             items:
               - {key: {{ .Values.secretKeys.databaseURL | quote }}, path: database_url}
               - {key: {{ .Values.secretKeys.tokenHashPepper | quote }}, path: token_hash_pepper}
+              {{- with include "swift-registry.mailSecretItems" . }}
+              {{- . | nindent 14 }}
+              {{- end }}
         - name: tmp
           emptyDir: {}
 {{- end }}

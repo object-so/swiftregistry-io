@@ -39,7 +39,16 @@ spec:
             - {name: REGISTRY_TRANSFER_CAPTURE, value: "true"}
             {{- end }}
             {{- include "swift-registry.redisEnv" . | nindent 12 }}
-          readinessProbe: {httpGet: {path: /readyz, port: http}}
+            {{- include "swift-registry.mailEnv" . | nindent 12 }}
+            {{- $app := include "swift-registry.appOrigin" . }}
+            {{- $public := "" }}
+            {{- with .Values.web.publicHost }}{{ $public = printf "https://%s" . }}{{ end }}
+            - {name: DASHBOARD_ALLOWED_ORIGINS, value: {{ $app | quote }}}
+            - {name: PUBLIC_READ_ALLOWED_ORIGINS, value: {{ compact (list $app $public) | join "," | quote }}}
+            - {name: PUBLIC_HOST, value: {{ .Values.web.publicHost | quote }}}
+            # The chart keeps signup closed, matching the web deployment.
+            - {name: SIGNUP_ENABLED, value: "false"}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, timeoutSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: http}}
           startupProbe:
             httpGet: {path: /healthz, port: http}
@@ -53,6 +62,9 @@ spec:
       volumes:
         - name: credentials
           {{- include "swift-registry.serverSecretVolume" . | nindent 10 }}
+              {{- with include "swift-registry.mailSecretItems" . }}
+              {{- . | nindent 14 }}
+              {{- end }}
         - name: tmp
           emptyDir: {}
 {{- end }}

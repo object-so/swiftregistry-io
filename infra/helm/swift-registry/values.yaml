@@ -19,6 +19,11 @@ secretKeys:
   minioRootPassword: minio_root_password
   redisURL: redis_url
   redisPassword: redis_password
+  # mail.provider가 smtp 또는 ses일 때만 해당 key를 읽는다.
+  smtpUsername: smtp_username
+  smtpPassword: smtp_password
+  sesAccessKeyID: ses_access_key_id
+  sesSecretAccessKey: ses_secret_access_key
 
 api:
   replicas: 1
@@ -32,6 +37,16 @@ api:
   rateLimitAuthenticated: ""
   rateLimitWindowSeconds: ""
   trustForwardedFor: false
+
+# API와 Worker가 함께 쓰는 메일 설정이다. 자격 증명은 existingSecret에만 둔다.
+mail:
+  provider: disabled
+  from: ""
+  smtp:
+    host: ""
+    port: 587
+    tls: starttls
+  sesRegion: ap-northeast-2
 
 worker:
   replicas: 1
@@ -120,7 +135,9 @@ images:
 web:
   enabled: false
   image: ""
+  # enabled와 관계없이 API와 Worker의 APP_ORIGIN 및 허용 오리진에 쓴다.
   appHost: ""
+  publicHost: ""
   apiInternalURL: ""
   replicas: 1
   resources:

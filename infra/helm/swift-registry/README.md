@@ -24,7 +24,9 @@ registry·내장 artifact 호스트를 분리한 gateway·선택적 TLS Ingress�
 새 의존 서브차트를 다운로드하지 않는다. 이미지 pin은 루트 `docker-compose.prod.yml` 기준이며
 보안 게이트 통과나 모든 플랫폼의 UID/파일 권한 호환성을 증명하지 않는다.
 
-대시보드·마케팅 Web·SSO/SCIM·SIEM·백업 서비스·에어갭 설치기는 이 기본 스택에 포함하지 않는다.
+대시보드·마케팅 Web은 `web.enabled: true`일 때만 배포하며 기본값은 비활성이다. 이 차트의 Ingress는 Web을 연결하지 않으므로
+app 호스트의 TLS와 라우팅은 운영자가 따로 준비한다.
+SSO/SCIM·SIEM·백업 서비스·에어갭 설치기는 이 기본 스택에 포함하지 않는다.
 registry 호스트는 관리 API 접두사를 404로 거부한다. API Service를 별도 공개 Ingress에 직접 연결하지 않는다.
 관리 경로를 공개할 필요가 있으면 app 호스트·인증·CSRF 계약을 별도로 검토한다.
 
@@ -51,6 +53,9 @@ ServiceAccount/imagePullSecrets 계약을 별도로 검증한다. Chart가 레�
 | `networkPolicy.*` | CNI enforcement·DNS/controller labels·외부 서비스 CIDR. 설정을 no-outbound 증거로 세지 않음 |
 | `networkPolicy.downloadEgressCIDRs` | egress 격리와 workloads를 함께 켤 때 필수. API의 공개 다운로드 readiness 경로가 사용하는 승인된 목적지 CIDR |
 | `gateway.trustedProxyCIDRs` | 실제 TCP peer인 TLS-front 프록시의 검증된 IPv4 또는 hex IPv6 CIDR 목록. `/0`·`private_ranges`·호스트명·와일드카드 금지 |
+| `web.appHost`, `web.publicHost` | 앱과 공개 사이트의 호스트 이름. API·Worker의 `APP_ORIGIN`과 API의 `DASHBOARD_ALLOWED_ORIGINS`·`PUBLIC_READ_ALLOWED_ORIGINS`·`PUBLIC_HOST`를 만든다. `web.enabled`가 false여도 적용한다. 비워 두면 서버는 허용 오리진으로 공개 SaaS 호스트(`app.swiftregistry.io`, `swiftregistry.io`)를 사용하므로 자체 설치에서는 `web.appHost`를 지정한다 |
+| `mail.provider` | `disabled`(기본), `smtp`, `ses` 중 하나. API와 Worker에 같은 설정을 전달한다. 켜면 `mail.from`과 `web.appHost`가 필수이고, `smtp`는 `mail.smtp.host`도 필수다. egress 격리를 켰다면 메일 서버 주소를 `networkPolicy.allowedEgressCIDRs`에 넣는다 |
+| `mail.smtp.*`, `mail.sesRegion` | SMTP 호스트·포트·TLS 방식(`starttls` 또는 `tls`)과 SES 리전. 사용자명과 비밀번호는 `existingSecret`에서만 읽는다 |
 | `api.trustForwardedFor` | 기본 false. workloads 활성화 시 true를 명시하고 gateway의 단일 검증 client IP 전달과 함께 사용 |
 
 내장 모드는 `S3_DOWNLOAD_ENDPOINT=https://<artifactHost>`와 path-style 서명을 사용한다.
@@ -65,6 +70,8 @@ Secret key 이름은 `secretKeys`로 매핑하며 기본 이름은 다음과 같
 |---|---|
 | API / migrate | `database_url`, `token_hash_pepper`, `s3_access_key_id`, `s3_secret_access_key`, `redis_url` |
 | Worker | `database_url`, `token_hash_pepper`, `redis_url`만 참조. MinIO root를 투영하지 않음 |
+| API / Worker, `mail.provider: smtp` | `smtp_username`, `smtp_password` |
+| API / Worker, `mail.provider: ses` | `ses_access_key_id`, `ses_secret_access_key` |
 | 내장 PostgreSQL | `postgres_password` |
 | 내장 Redis | `redis_password` |
 | 내장 MinIO | `minio_root_user`, `minio_root_password` |
@@ -92,6 +99,38 @@ alias 및 사용자 생성의 비밀번호/secret은 argv가 아닌 두 줄 stdi
 내장 Redis도 빈 값·ASCII 제어문자·trailing newline을 거부하고 비밀번호의 quote/backslash를 설정 문법에 맞게 escape한다.
 Redis는 비밀번호가 없는 argv로0600 `/tmp/redis-auth.*` 설정 파일을 읽는다. 이 파일은 Pod 전용 `emptyDir`의
 생존기간 동안 존재할 수 있으며 컨테이너 재시작만으로 삭제됐다고 가정하지 않는다. Pod 제거 시 함께 회수되며 PVC에는 쓰지 않는다.
+
+## Compose 환경 변수와의 차이
+
+[프로덕션 Compose](../../../docker-compose.prod.yml)의 API와 Worker가 받는 환경 변수 가운데 이 차트가 전달하지 않는 항목은 아래가 전부다.
+`scripts/tests/test_helm_compose_contract.py`가 두 구성을 비교하며, 차트에도 없고 이 표에도 없는 변수가 생기면 실패한다.
+차트에 추가된 변수나 Compose에서 사라진 변수가 표에 남아 있어도 실패한다.
+`BILLING_ENABLED`, `OSV_SCAN_ENABLED`, `SIGNUP_ENABLED`는 차트가 `false`로 고정해 전달한다.
+
+| 변수 | 대상 | 제외한 이유 |
+|---|---|---|
+| `SECRETS_REV` | API, Worker | Compose가 시크릿 파일 변경을 감지하는 값이다. 차트는 새 이름의 `existingSecret`으로 Pod를 교체한다 |
+| `TOSS_SECRET_KEY_FILE` | API, Worker | 자체 설치에서는 결제를 사용하지 않는다. `BILLING_ENABLED=false`이면 결제 기능이 이 값을 쓰지 않는다 |
+| `TOSS_WEBHOOK_SECURITY_KEY_FILE` | API, Worker | 위와 같다 |
+| `BILLING_KEY_ENCRYPTION_KEY_FILE` | API, Worker | 위와 같다 |
+| `SMTP_USERNAME` | API, Worker | 사용자명을 Secret 파일로만 전달하므로 `SMTP_USERNAME_FILE`을 사용한다 |
+| `SOCIAL_GITHUB_ENABLED` | API | 소셜 로그인용 자격 증명 입력이 차트에 없다. 값이 없으면 서버는 소셜 로그인을 비활성으로 둔다 |
+| `SOCIAL_GITHUB_CLIENT_ID` | API | 위와 같다 |
+| `SOCIAL_GITHUB_CLIENT_SECRET_FILE` | API | 위와 같다 |
+| `SOCIAL_GOOGLE_ENABLED` | API | 위와 같다 |
+| `SOCIAL_GOOGLE_CLIENT_ID` | API | 위와 같다 |
+| `SOCIAL_GOOGLE_CLIENT_SECRET_FILE` | API | 위와 같다 |
+| `ADMIN_ORIGIN` | API | gateway에 운영자 콘솔 호스트가 없고 registry 호스트는 운영자 API를 404로 거부한다. 값이 없으면 운영자 인증 경로를 등록하지 않는다 |
+| `TRUSTED_PUBLISHING_ENABLED` | API, Worker | 게시자 등록은 운영자 콘솔에서 활성화해야 하는데 차트는 콘솔을 제공하지 않는다 |
+| `LEGACY_APP_ORIGIN` | API | 기존 공개 서비스의 앱 도메인을 옮길 때만 쓰는 값이다 |
+| `LEGACY_APP_ORIGIN_UNTIL` | API | 위와 같다 |
+| `SIGNING_CA_KEY_FILE` | API | 서버는 쓰기 권한이 없는 일반 파일만 받는다. Kubernetes Secret 볼륨의 파일이 이 검사를 통과하는지는 미확인이다. 값이 없으면 레지스트리 CA의 인증서 발급을 사용할 수 없다 |
+| `SIGNING_CA_CERT_FILE` | API | 위와 같다 |
+| `SIGNING_CA_PREVIOUS_CERTS_FILE` | API | 위와 같다 |
+| `RELEASE_PROVENANCE_TRUST_FILE` | API | 신뢰 파일을 마운트하는 입력이 차트에 없다. 값이 없으면 서버는 출처 증명 설정을 불러오지 않는다 |
+| `SUPPLY_CHAIN_OSV_SCAN_ENABLED` | Worker | 외부 취약점 조회를 끈 상태로 배포한다. 차트는 `OSV_SCAN_ENABLED`도 `false`로 고정한다 |
+| `SUPPLY_CHAIN_OSV_SNAPSHOT_FILE` | Worker | 서명된 취약점 스냅샷을 마운트하는 입력이 차트에 없다 |
+| `SUPPLY_CHAIN_OSV_SNAPSHOT_PUBLIC_KEY_FILE` | Worker | 위와 같다 |
 
 ## 단계별 시험 설치
 
@@ -148,7 +187,8 @@ Chart는 migration 완료를 controller 수준에서 API 시작과 원자적으�
 ## 헬스·게이트웨이·네트워크
 
 API는 실제 `/healthz` liveness와 `/readyz` DB/Redis/S3 readiness를 사용한다.
-Worker에는 HTTP probe가 없으며 Pod Ready는 업무 처리 성공이 아니다. 실제 처리·실패 관측을 확인한다.
+readiness의 경로와 응답 제한 5초는 Compose의 API healthcheck와 같다.
+Compose와 마찬가지로 Worker에는 HTTP probe가 없으며 Pod Ready는 업무 처리 성공이 아니다. 실제 처리·실패 관측을 확인한다.
 PostgreSQL은 Alpine pin의 UID/GID 70과 별도 PGDATA 하위 경로를 사용한다. 다른 image/CSI·platform으로
 바꾸면 사용자·volume ownership·Secret 파일 접근을 다시 검증한다. 임의 UID 호환성을 주장하지 않는다.
 Redis probe는 인증한 `PONG`만 성공으로 인정한다. MinIO는 내부 health endpoint를 사용한다.

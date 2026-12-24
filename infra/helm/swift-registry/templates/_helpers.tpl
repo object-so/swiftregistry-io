@@ -116,6 +116,42 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
       key: {{ .Values.secretKeys.redisURL | quote }}
 {{- end -}}
 
+{{- define "swift-registry.appOrigin" -}}
+{{- with .Values.web.appHost }}{{ printf "https://%s" . }}{{ end -}}
+{{- end -}}
+
+{{- /* Kept out of the shared ConfigMap: the migration Job must not require mail credentials. */ -}}
+{{- define "swift-registry.mailEnv" -}}
+{{- $mail := .Values.mail -}}
+- {name: APP_ORIGIN, value: {{ include "swift-registry.appOrigin" . | quote }}}
+- {name: MAIL_PROVIDER, value: {{ $mail.provider | quote }}}
+{{- if ne $mail.provider "disabled" }}
+{{- $_ := required "web.appHost is required when mail is enabled" .Values.web.appHost }}
+- {name: MAIL_FROM, value: {{ required "mail.from is required when mail is enabled" $mail.from | quote }}}
+{{- end }}
+{{- if eq $mail.provider "smtp" }}
+- {name: SMTP_HOST, value: {{ required "mail.smtp.host is required for smtp" $mail.smtp.host | quote }}}
+- {name: SMTP_PORT, value: {{ $mail.smtp.port | quote }}}
+- {name: SMTP_TLS, value: {{ $mail.smtp.tls | quote }}}
+- {name: SMTP_USERNAME_FILE, value: /run/secrets/smtp_username}
+- {name: SMTP_PASSWORD_FILE, value: /run/secrets/smtp_password}
+{{- else if eq $mail.provider "ses" }}
+- {name: SES_REGION, value: {{ $mail.sesRegion | quote }}}
+- {name: SES_ACCESS_KEY_ID_FILE, value: /run/secrets/ses_access_key_id}
+- {name: SES_SECRET_ACCESS_KEY_FILE, value: /run/secrets/ses_secret_access_key}
+{{- end }}
+{{- end -}}
+
+{{- define "swift-registry.mailSecretItems" -}}
+{{- if eq .Values.mail.provider "smtp" -}}
+- {key: {{ .Values.secretKeys.smtpUsername | quote }}, path: smtp_username}
+- {key: {{ .Values.secretKeys.smtpPassword | quote }}, path: smtp_password}
+{{- else if eq .Values.mail.provider "ses" -}}
+- {key: {{ .Values.secretKeys.sesAccessKeyID | quote }}, path: ses_access_key_id}
+- {key: {{ .Values.secretKeys.sesSecretAccessKey | quote }}, path: ses_secret_access_key}
+{{- end -}}
+{{- end -}}
+
 {{- define "swift-registry.serverSecretVolume" -}}
 secret:
   secretName: {{ include "swift-registry.secretName" . | quote }}
