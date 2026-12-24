@@ -156,18 +156,11 @@ jobs:
           script: core.exportVariable('CI_NODE_BINARY', process.execPath)
       - name: Test operational scripts
         run: |
-          python - <<'PYTEST'
-          from pathlib import Path
-          import unittest
-          directory = Path("scripts/tests")
-          if not directory.is_dir():
-              print("No operational script tests in this revision. skip.")
-              raise SystemExit(0)
-          suite = unittest.defaultTestLoader.discover(str(directory))
-          if not suite.countTestCases():
-              raise SystemExit("Operational script test directory contains no tests")
-          raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
-          PYTEST
+          # One process takes about 27 of the 30 minutes allowed here. Use both CPUs, one file per process, largest first.
+          # An empty directory fails in ls and a file without tests fails in unittest.
+          ls -S scripts/tests/test_*.py | xargs -P 2 -I{} bash -c '
+            rc=0; out="$(python -m unittest discover -v -s scripts/tests -p "$(basename "$1")" 2>&1)" || rc=$?
+            printf "%s\n" "== $1" "$out"; [ "$rc" -eq 0 ]' _ {}
       - name: Validate YAML files
         run: |
           # dotglob: .github/ · .serena/ 등 dot-디렉터리 내부 YAML도 포함(.git/ 와 Helm 템플릿 제외).
