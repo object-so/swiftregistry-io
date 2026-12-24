@@ -45,9 +45,9 @@ it("P2-D-JFROG protects a creation draft and releases it on unmount", async () =
 it("P2-D-JFROG tracks a custom-select draft and clears it when restored to its default", async () => {
   const view = guarded(manager());
   await waitFor(() => expect(screen.getByRole("button", { name: t.create })).toBeEnabled());
-  selectOption(screen.getByLabelText(t.fields.storeType), t.storeTypes.remote);
+  selectOption(screen.getByRole("combobox", { name: t.fields.storeType }), t.storeTypes.remote);
   expect(view.active.size).toBeGreaterThan(0);
-  selectOption(screen.getByLabelText(t.fields.storeType), t.storeTypes.virtual);
+  selectOption(screen.getByRole("combobox", { name: t.fields.storeType }), t.storeTypes.virtual);
   expect(view.active.size).toBe(0);
 });
 

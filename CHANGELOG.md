@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Dependencies
+
+- 릴리스 워크플로의 softprops/action-gh-release를 3.1.0으로 갱신했습니다(#638). MCP 빌드에 TypeScript 7.1.2를, 웹 시험에 jsdom 31.3.0을 사용합니다(#642, #645).
+
 ## [0.19.7] - 2026-12-24
 
 ### Security
