@@ -286,7 +286,7 @@ extension OperatorPersistenceDBTests {
             let action = OperatorSensitiveAction.cancelPayment(attemptID: attempt, amount: 100, expectedBalance: 900, reason: "Review")
             let proof = try await actionChallenge(app, tokens: tokens, origin: origin, session: session, actorID: actor, action: action)
             let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: proof.0,
-                origin: XCTUnwrap(URL(string: origin.origin)), counter: duringSubmission ? 15 : 14)
+                origin: XCTUnwrap(URL(string: origin.origin)), counter: duringSubmission ? 20 : 19)
             var operation: UUID?
             try await app.test(.POST, "api/operator/auth/action",
                 headers: operatorHeaders(tokens, origin: origin, binding: proof.1, session: session, actorID: actor),

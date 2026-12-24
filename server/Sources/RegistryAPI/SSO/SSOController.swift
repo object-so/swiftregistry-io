@@ -117,7 +117,7 @@ struct SSOController: RouteCollection {
                 catch OrgStoreError.notFound { throw RegistryAbort(.forbidden(detail: "owner만 SSO를 설정할 수 있습니다.", instance: req.url.path)) }
             } else { snapshot = nil }
             let id = try await owner(req, db: db)
-            guard saml || ((try? OIDCIdentity.httpsURL(body.issuer)) != nil && (try? OIDCIdentity.httpsURL(body.discoveryURL)) != nil && !body.clientID.isEmpty), body.clientID.count <= 256, (body.clientSecret?.utf8.count ?? 0) <= 8192,
+            guard saml || (body.issuer.utf8.count <= 2048 && (try? OIDCIdentity.httpsURL(body.issuer)) != nil && (try? OIDCIdentity.httpsURL(body.discoveryURL)) != nil && !body.clientID.isEmpty), body.clientID.count <= 256, (body.clientSecret?.utf8.count ?? 0) <= 8192,
                   !body.allowedDomains.isEmpty, body.allowedDomains.count <= 32,
                   body.allowedDomains.allSatisfy({ $0 == $0.lowercased() && !$0.contains("@") && EmailNormalization.isValid("sso@" + $0) }),
                   !body.enforced || body.enabled else { throw RegistryAbort(.unprocessableEntity(detail: "HTTPS URL, 클라이언트 ID와 허용 도메인을 확인하세요.", instance: req.url.path)) }

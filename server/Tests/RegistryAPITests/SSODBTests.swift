@@ -360,6 +360,30 @@ final class SSODBTests: XCTestCase {
             })
         }
     }
+    func testOIDCIssuerUTF8ByteLimit() async throws {
+        try await withDB { app, org, owner in
+            let tokens = try XCTUnwrap(app.tokenHasher), token = tokens.generate()
+            try await Session(userID: owner.requireID(), tokenHash: token.hash, expiresAt: Date().addingTimeInterval(3600)).create(on: app.db)
+            struct Put: Content {
+                let `protocol`: String; let enabled: Bool; let enforced: Bool; let issuer: String
+                let client_id: String; let discovery_url: String; let allowed_domains: [String]
+            }
+            let prefix = "https://idp.example.com/한"
+            let limit = prefix + String(repeating: "a", count: 2048 - prefix.utf8.count)
+            let cases: [(String, HTTPResponseStatus)] = [(limit, .ok), (limit + "a", .unprocessableEntity)]
+            for (issuer, expected) in cases {
+                try await app.test(.PUT, "api/orgs/\(try org.requireID())/sso", beforeRequest: { req async throws in
+                    try req.content.encode(Put(protocol: "oidc", enabled: true, enforced: false, issuer: issuer,
+                                               client_id: "registry", discovery_url: "https://new-idp.example.com/discovery", allowed_domains: ["example.com"]))
+                    req.headers.cookie = [SessionCookie.name: .init(string: token.plaintext)]
+                    req.addCSRF(hasher: tokens, production: false)
+                }, afterResponse: { res async throws in XCTAssertEqual(res.status, expected) })
+                let saved = try await OrganizationSSO.query(on: app.db).first()
+                XCTAssertEqual(saved?.issuer, limit)
+            }
+        }
+    }
+
     func testChangingTrustConfigurationDropsIdentityLinks() async throws {
         try await withDB { app, org, owner in
             self.stub(app)

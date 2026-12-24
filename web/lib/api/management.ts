@@ -4591,7 +4591,7 @@ export interface components {
             protocol: "oidc" | "saml";
             enabled: boolean;
             enforced: boolean;
-            /** @description OIDC HTTPS issuer or SAML IdP entityID */
+            /** @description OIDC HTTPS issuer or SAML IdP entityID (maximum 2048 UTF-8 bytes) */
             issuer: string;
             client_id?: string;
             client_secret?: string;

@@ -96,9 +96,12 @@ class OperatorDBTestCase: XCTestCase {
             }
             try await app.autoMigrate()
             try await body(app)
+            // Reverting narrows the token scope check, so leftover tokens would block it.
+            if includeReleases { try await Token.query(on: app.db).delete() }
             try await app.autoRevert()
             try await app.asyncShutdown()
         } catch {
+            if includeReleases { try? await Token.query(on: app.db).delete() }
             try? await app.autoRevert()
             try? await app.asyncShutdown()
             throw error
@@ -561,7 +564,7 @@ final class OperatorPersistenceDBTests: OperatorDBTestCase {
             let (pendingChallenge, pendingBinding) = try await self.actionChallenge(app, tokens: tokens, origin: origin,
                 session: current, actorID: options.accountID, action: export)
             let pendingAssertion = try PasskeyRealmFixture.assertion(key: key, credentialID: id,
-                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 16)
+                challenge: pendingChallenge, origin: XCTUnwrap(URL(string: origin.origin)), counter: 21)
             try await app.test(.POST, "api/operator/auth/logout", headers: headers,
                 afterResponse: { response async in XCTAssertEqual(response.status, .noContent) })
             try await app.test(.POST, "api/operator/auth/action",
@@ -583,7 +586,7 @@ final class OperatorPersistenceDBTests: OperatorDBTestCase {
                 let challenge = try XCTUnwrap(deniedOptions).challenge
                 let client = try JSONSerialization.data(withJSONObject: ["type": "webauthn.get", "challenge": challenge,
                     "origin": scenario == "origin" ? "https://console.example.com" : origin.origin, "crossOrigin": false])
-                let counter: UInt32 = scenario == "counter" ? 15 : 16
+                let counter: UInt32 = scenario == "counter" ? 20 : 21
                 let count = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
                 let authenticator = Data(SHA256.hash(data: Data(origin.relyingPartyID.utf8))) + Data([scenario == "uv" ? 0x01 : 0x05]) + count
                 let signature = try key.signature(for: authenticator + Data(SHA256.hash(data: client))).derRepresentation
@@ -600,7 +603,7 @@ final class OperatorPersistenceDBTests: OperatorDBTestCase {
                         })
                 }
                 let savedKey = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == options.accountID).first()
-                XCTAssertEqual(savedKey?.signCount, 15, scenario)
+                XCTAssertEqual(savedKey?.signCount, 20, scenario)
             }
             let remaining = try await OperatorSession.query(on: app.db).filter(\.$revokedAt == nil).count()
             let customers = try await Session.query(on: app.db).count()

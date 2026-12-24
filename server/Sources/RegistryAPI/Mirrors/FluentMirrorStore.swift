@@ -111,7 +111,18 @@ struct FluentMirrorStore: MirrorManaging {
 
     /// caller가 org의 owner인지 권위적으로 확인(아니면 notFound — 비-owner/비-멤버/cross-tenant oracle 없음).
     private func requireOwner(_ tx: any Database, org: UUID, caller: UUID) async throws {
-        if organizationTokenID != nil { try await requireToken(tx, org: org); return }
+        if let id = organizationTokenID {
+            // Read the link before locking users → membership → token, then verify it under the token lock.
+            guard let token = try await Token.find(id, on: tx), token.$organization.id == org else { throw MirrorStoreError.notFound }
+            let user = token.$user.id
+            if let user {
+                do { try await FluentTokenStore.authorizeLinkedOwner(user: user, org: org, on: tx) }
+                catch TokenStoreError.notFound { throw MirrorStoreError.notFound }
+            }
+            let locked = try await requireToken(tx, org: org)
+            guard locked.$user.id == user else { throw MirrorStoreError.notFound }
+            return
+        }
         do { _ = try await FluentOrgStore.authorizeOwnerLocked(tx, org: org, caller: caller) }
         catch OrgStoreError.notFound { throw MirrorStoreError.notFound }
     }
@@ -123,7 +134,8 @@ struct FluentMirrorStore: MirrorManaging {
         }
     }
 
-    private func requireToken(_ db: any Database, org: UUID) async throws {
+    @discardableResult
+    private func requireToken(_ db: any Database, org: UUID) async throws -> Token {
         guard let id = organizationTokenID, let sql = db as? any SQLDatabase else { throw MirrorStoreError.notFound }
         // Lock through the mutation so revocation/expiry cannot race the authoritative check.
         try await sql.raw("SELECT id FROM tokens WHERE id = \(bind: id) FOR SHARE").run()
@@ -131,6 +143,7 @@ struct FluentMirrorStore: MirrorManaging {
               token.expiresAt.map({ $0 > Date() }) ?? true, Permission.tokenGrants(token.scopes, .mirrorAdmin) else {
             throw MirrorStoreError.notFound
         }
+        return token
     }
 
     /// org 스코프 내에서 미러를 찾는다(cross-tenant 조회 방지 — 다른 org의 mirrorID는 notFound).

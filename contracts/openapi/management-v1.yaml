@@ -6886,7 +6886,7 @@ components:
         protocol: { type: string, enum: [oidc, saml] }
         enabled: { type: boolean }
         enforced: { type: boolean }
-        issuer: { type: string, minLength: 1, maxLength: 2048, description: OIDC HTTPS issuer or SAML IdP entityID }
+        issuer: { type: string, minLength: 1, maxLength: 2048, description: OIDC HTTPS issuer or SAML IdP entityID (maximum 2048 UTF-8 bytes) }
         client_id: { type: string, minLength: 1, maxLength: 256 }
         client_secret: { type: string, maxLength: 8192, writeOnly: true }
         discovery_url: { type: string, format: uri }
