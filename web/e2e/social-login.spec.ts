@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectScreen, expectVariant, messages, screenCases, useScreen } from "./screen";
 
 // Provider responses are fixtures; these checks do not prove external OAuth authentication.
 for (const locale of ["ko", "en", "ja"]) {
@@ -96,5 +97,57 @@ for (const locale of ["ko", "en", "ja"] as const) {
     await expect(page).toHaveURL(authorization.toString());
     await expect(page.getByText("Fixture authorization")).toBeVisible();
     expect(startRequests).toBe(2);
+  });
+}
+
+for (const { locale, theme, width, height } of screenCases) {
+  test(`mock login screens ${locale} ${theme} ${width}x${height}`, async ({ page }) => {
+    const { auth } = messages(locale), t = auth.social;
+    const main = page.getByRole("main");
+    const heading = page.getByRole("heading", { name: auth.loginTitle, exact: true });
+    const provider = (name: string) => main.getByRole("button", { name: t.continueWith.replace("{provider}", name), exact: true });
+    let providersAvailable = false;
+    await useScreen(page, { theme, width, height });
+    await page.route("**/api/auth/capabilities", route => route.fulfill({ json: { passwordReset: true, emailVerification: true } }));
+    await page.route("**/api/auth/social/providers", route => route.fulfill(providersAvailable
+      ? { json: { providers: ["github", "google"] } } : { status: 503, json: { status: 503 } }));
+    await page.route("**/api/auth/social/github/start", route => route.fulfill({ status: 503, json: { status: 503 } }));
+
+    await page.goto(`/${locale}/login`);
+    await expectVariant(page, locale, theme);
+    await expect(main.getByRole("status")).toHaveText(t.unavailable);
+    await expectScreen(page, heading);
+
+    providersAvailable = true;
+    await page.reload();
+    await expect(provider("Google")).toBeEnabled();
+    await expect(main.getByRole("status")).toHaveCount(0);
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    await expectScreen(page, heading);
+
+    await provider("GitHub").click();
+    await expect(main.getByRole("alert")).toHaveText(t.failed);
+    await expect(provider("GitHub")).toBeEnabled();
+    await expectScreen(page, heading);
+
+    // The server returns "failed" for a blocked sign-up too, so both share this screen.
+    for (const [state, role] of [["canceled", "status"], ["failed", "alert"]] as const) {
+      await page.goto(`/${locale}/login?social=${state}`);
+      await expect(main.getByRole(role).getByText(t[state], { exact: true })).toBeVisible();
+      await expect(provider("Google")).toBeEnabled();
+      await expectScreen(page, heading);
+    }
+
+    await page.goto(`/${locale}/login?social=totp`);
+    await expect(main.getByRole("status")).toHaveText(t.mfa);
+    await expect(main.getByRole("button", { name: t.otherMethods, exact: true })).toBeEnabled();
+    await main.getByLabel(auth.totpCode, { exact: true }).fill("000000");
+    await expectScreen(page, heading);
+    await main.getByRole("button", { name: auth.login, exact: true }).click();
+    await expect(main.getByRole("alert")).toHaveText(t.mfaError);
+    await expectScreen(page, heading);
+    await main.getByRole("checkbox", { name: auth.recoveryCode, exact: true }).check();
+    await expect(main.getByRole("textbox", { name: auth.recoveryCode, exact: true })).toBeVisible();
+    await expectScreen(page, heading);
   });
 }

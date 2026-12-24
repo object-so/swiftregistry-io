@@ -1,6 +1,7 @@
 import { proPrice } from "../lib/pricing";
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { expectScreen, expectVariant, screenCases, useScreen } from "./screen";
 
 const orgId = "00000000-0000-0000-0000-0000000000a1";
 async function billingPost(page: Page, action: string, body = {}) {
@@ -12,20 +13,22 @@ async function billingPost(page: Page, action: string, body = {}) {
   return response.json();
 }
 for (const locale of ["ko", "en", "ja"] as const) {
-  for (const theme of ["dark", "light"] as const) {
-    test(`${locale} billing ${theme}: usage, cancellation confirmation, checkout disclosures`, async ({ page }, testInfo) => {
+  for (const { theme, width, height } of screenCases.filter(item => item.locale === locale)) {
+    test(`${locale} billing ${theme} ${width}x${height}: usage, cancellation confirmation, checkout disclosures`, async ({ page }, testInfo) => {
       const t = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")).billing;
-      await page.setViewportSize(theme === "dark" ? { width: 1280, height: 900 } : { width: 390, height: 844 });
-      await page.addInitScript(value => localStorage.setItem("theme", value), theme);
-      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-${locale}-${theme}`, domain: "127.0.0.1", path: "/" }]);
+      const title = page.getByRole("heading", { name: t.title, exact: true });
+      await useScreen(page, { theme, width, height });
+      await page.context().addCookies([{ name: "swr_session", value: `e2e-account-team-billing-${locale}-${theme}-${width}`, domain: "127.0.0.1", path: "/" }]);
       await page.route("https://js.tosspayments.com/**", route => route.abort());
       await page.goto(`/${locale}/billing`);
+      await expectVariant(page, locale, theme);
       await expect(page.getByText("25%", { exact: true })).toBeVisible();
       await expect(page.getByText("101%", { exact: true })).toBeVisible();
       await expect(page.getByText(t.linkBasis)).toBeVisible();
       await expect(page.getByText(`${t.overage}: ₩100`, { exact: true })).toBeVisible();
       await expect(page.getByRole("table", { name: t.history })).toBeVisible();
       await expect(page.getByRole("cell", { name: t.paymentStatuses.paid, exact: true })).toBeVisible();
+      await expectScreen(page, title);
       await page.screenshot({ path: testInfo.outputPath("billing.png"), fullPage: true });
       let cancellations = 0;
       page.on("request", request => {
@@ -36,6 +39,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       });
       await page.getByRole("button", { name: t.cancel, exact: true }).click();
       await expect(page.getByRole("group", { name: t.cancelConfirm })).toBeVisible();
+      await expectScreen(page, title);
       expect(cancellations).toBe(0);
       await page.getByRole("button", { name: t.keepPlan }).click();
       await expect(page.getByRole("group", { name: t.cancelConfirm })).toHaveCount(0);
@@ -47,6 +51,7 @@ for (const locale of ["ko", "en", "ja"] as const) {
       const resume = page.getByRole("link", { name: t.confirmResumeAction, exact: true });
       await expect(resume).toHaveAttribute("href", `/${locale}/billing/checkout?org=${orgId}`);
       expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expectScreen(page, title);
       await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
       await page.screenshot({ path: testInfo.outputPath("canceled-billing.png"), fullPage: true });
@@ -56,6 +61,8 @@ for (const locale of ["ko", "en", "ja"] as const) {
       await expect(page.getByText(t.merchant)).toBeVisible();
       await expect(page.getByRole("link", { name: t.refundPolicy })).toHaveAttribute("href", new RegExp(`/${locale}/legal/refund$`));
       await expect(page.getByText(t.registrationNotice, { exact: true })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("status")).toHaveText(t.disabled);
+      await expectScreen(page, page.getByRole("heading", { name: t.upgradePro, exact: true }));
       await page.screenshot({ path: testInfo.outputPath("checkout.png"), fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const { customerKey } = await billingPost(page, "customer-key");
@@ -71,6 +78,32 @@ for (const locale of ["ko", "en", "ja"] as const) {
       expect(new URL(page.url()).searchParams.has("customerKey")).toBe(false);
       await page.screenshot({ path: testInfo.outputPath("resume-review.png"), fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const main = page.getByRole("main");
+      await expectScreen(page, title);
+      await page.getByRole("button", { name: t.confirmResumeAction, exact: true }).click();
+      await expect(main.getByRole("status")).toHaveText(t.resumed);
+      await expectScreen(page, title);
+
+      // The resumed fixture subscription is active, so the next registration is a paid start.
+      await page.goto(`/${locale}/billing/checkout/success?org=${orgId}&authKey=synthetic-auth-key&customerKey=${customerKey}`);
+      await expect(page.getByRole("heading", { name: t.confirmStartTitle, exact: true })).toBeVisible();
+      await expect(page.getByText(t.confirmBaseAmount.replace("{amount}", "₩9,900"), { exact: true })).toBeVisible();
+      await expectScreen(page, title);
+      expect(confirmations).toBe(1);
+      await page.getByRole("button", { name: t.confirmStartAction, exact: true }).click();
+      await expect(main.getByRole("status")).toHaveText(t.authorized);
+      await expectScreen(page, title);
+      expect(confirmations).toBe(2);
+
+      // A return without provider credentials fails without sending a confirmation.
+      await page.goto(`/${locale}/billing/checkout/success?org=${orgId}`);
+      await expect(main.getByRole("alert")).toHaveText(t.failed);
+      await expectScreen(page, title);
+      await page.goto(`/${locale}/billing/checkout/fail`);
+      await expect(main.getByRole("alert")).toHaveText(t.failed);
+      await expect(main.getByRole("link", { name: t.title, exact: true })).toHaveAttribute("href", `/${locale}/billing`);
+      await expectScreen(page, main.getByRole("alert"));
+      expect(confirmations).toBe(2);
     });
   }
 }

@@ -252,13 +252,13 @@ function Methods({ locale, status, labels: t, common: c, onRefresh }: Props) {
       {flow.step === "mfa" ? <form className="mt-4 space-y-4" onSubmit={event => { event.preventDefault(); void run(async signal => verified(await finishAccountSocialMFA(locale, status.userID, { intentID: flow.intent.id, ...(recovery ? { recoveryCode: code } : { code }) }, signal))); }}>
         <p className="text-sm text-ink-2">{t.mfaHelp}</p><label className="block text-sm text-ink-2">{recovery ? t.recoveryCode : c.code}<input required value={code} disabled={busy} autoComplete="one-time-code" inputMode={recovery ? "text" : "numeric"} pattern={recovery ? undefined : "[0-9]{6}"} maxLength={recovery ? 256 : 6} onChange={event => setCode(event.target.value)} className={field} /></label>
         {!status.emergencyMethodsRequired && <label className="flex min-h-11 items-center gap-3 text-sm text-ink-2"><input type="checkbox" checked={recovery} disabled={busy} onChange={event => { setRecovery(event.target.checked); setCode(""); }} />{t.useRecoveryCode}</label>}
-        <Button type="submit" disabled={busy}>{t.verify}</Button>
+        <Button type="submit" className="mr-3" disabled={busy}>{t.verify}</Button>
         <Button variant="secondary" disabled={busy} onClick={() => { setCode(""); setRecovery(false); setFlow({ intent: intent(flow.intent.kind, flow.intent.target ?? undefined), step: "verify" }); }}>{t.verifyAgain}</Button>
       </form> : <form className="mt-4 space-y-4" onSubmit={event => { event.preventDefault(); void run(confirm); }}>
         <p className="text-sm text-ink-2">{t.confirmAction}</p>
         {flow.intent.kind === "setPassword" && <label className="block text-sm text-ink-2">{c.newPassword}<input type="password" autoComplete="new-password" minLength={12} required value={password} onChange={event => { draftPassword.current = event.target.value; setPassword(event.target.value); }} className={field} /></label>}
         {flow.intent.kind === "registerPasskey" && <label className="block text-sm text-ink-2">{c.passkeyName}<input required maxLength={100} disabled={busy} value={name} onChange={event => setName(event.target.value)} className={field} /></label>}
-        {!flow.ready && <Button variant="secondary" disabled={busy} onClick={() => setFlow({ intent: intent(flow.intent.kind, flow.intent.target ?? undefined), step: "verify" })}>{t.verifyAgain}</Button>}
+        {!flow.ready && <Button variant="secondary" className="mr-3" disabled={busy} onClick={() => setFlow({ intent: intent(flow.intent.kind, flow.intent.target ?? undefined), step: "verify" })}>{t.verifyAgain}</Button>}
         <Button type="submit" disabled={busy || !flow.ready || !targetAvailable(flow.intent)}>{flow.intent.kind === "setPassword" ? c.changePassword : flow.intent.kind === "registerPasskey" ? t.addPasskey : flow.intent.kind === "link" ? t.confirmConnect : t.confirmRemove}</Button>
       </form>}
       <Button variant="ghost" className="mt-4" disabled={busy} onClick={close}>{c.cancel}</Button>

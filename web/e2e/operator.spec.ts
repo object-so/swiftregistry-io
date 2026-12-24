@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { components } from "../lib/api/management";
 import type { Dictionary } from "../lib/i18n";
+import { expectNoHorizontalOverflow, expectScreen } from "./screen";
 
 function operatorCopy(locale: "en" | "ja" | "ko"): Dictionary["operatorAuth"] {
   const dictionary: Dictionary = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8"));
@@ -157,40 +158,6 @@ async function seedPasskey(page: Page) {
   }).then(credential => {
     if (!credential) throw new Error("Fixture passkey registration was canceled");
   }), enrollment.options);
-}
-
-async function expectNoHorizontalOverflow(page: Page) {
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-}
-
-async function expectScreen(page: Page, heading: Locator) {
-  await expect(heading).toBeVisible();
-  await expectNoHorizontalOverflow(page);
-  expect.soft(await page.evaluate(() => {
-    const problems: string[] = [];
-    const describe = (node: Element) => `${node.tagName} "${node.getAttribute("aria-label") ?? node.textContent}"`;
-    for (const node of document.querySelectorAll("header a, header button, main a, main button, main input")) {
-      if (!node.checkVisibility()) continue;
-      const box = node.getBoundingClientRect();
-      // Select truncates its value in an inner span; inputs scroll their own text.
-      const text = node.getAttribute("role") === "combobox" ? node.querySelector(".truncate")! : node;
-      const cut = node.tagName !== "INPUT" && text.clientWidth > 0 && text.scrollWidth > text.clientWidth + 1;
-      let hidden = box.left < 0 || box.right > innerWidth;
-      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-        const edge = parent.getBoundingClientRect();
-        if (/hidden|clip/.test(getComputedStyle(parent).overflow) && (box.left < edge.left || box.right > edge.right + 1
-          || box.top < edge.top || box.bottom > edge.bottom + 1)) hidden = true;
-      }
-      if (cut || hidden) problems.push(`clipped ${describe(node)}`);
-    }
-    // React renders a missing message key as an empty element.
-    for (const node of document.querySelectorAll("main :is(h1, h2, legend, label, p, dt, dd, th, a, button)")) {
-      if (node.checkVisibility() && !node.textContent?.trim()) problems.push(`empty ${node.outerHTML.slice(0, 120)}`);
-    }
-    if (/undefined|\[object Object\]|operatorAuth\./.test(document.body.innerText)) problems.push("unresolved message");
-    return problems;
-  })).toEqual([]);
 }
 
 for (const path of ["operator-login", "operator-invitation", "operator-recovery", "operator"]) {
