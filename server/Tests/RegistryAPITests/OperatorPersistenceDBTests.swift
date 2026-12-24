@@ -75,6 +75,31 @@ class OperatorDBTestCase: XCTestCase {
         return (account, session, grant, key)
     }
 
+    /// A superadmin whose stored passkey can sign real action assertions.
+    func signingOperator(_ app: Application, tokens: TokenHasher) async throws
+        -> (id: UUID, grant: OperatorGrant, passkey: OperatorPasskey, session: OperatorSession,
+            key: P256.Signing.PrivateKey, credentialID: Data, plaintext: String) {
+        let (account, _, grant, passkey) = try await seedSession(app, now: Date(), email: "\(UUID())@external.example", role: .superadmin)
+        let actor = try account.requireID()
+        let key = P256.Signing.PrivateKey()
+        let credentialID = Data(UUID().uuidString.utf8)
+        let publicKey = key.publicKey.x963Representation
+        passkey.credentialID = PasskeyController.base64(credentialID)
+        passkey.publicKey = Data([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20])
+            + publicKey.subdata(in: 1..<33) + Data([0x22, 0x58, 0x20]) + publicKey.subdata(in: 33..<65)
+        try await passkey.update(on: app.db)
+        // Replacing the seed key invalidates its session. Sign with the installed key in a fresh session.
+        let token = tokens.generate()
+        let session = OperatorSession()
+        session.$account.id = actor
+        session.tokenHash = token.hash
+        session.authenticatedAt = Date()
+        session.expiresAt = Date().addingTimeInterval(3600)
+        session.idleExpiresAt = Date().addingTimeInterval(600)
+        try await session.create(on: app.db)
+        return (actor, grant, passkey, session, key, credentialID, token.plaintext)
+    }
+
     func withDB(includeReleases: Bool = false, _ body: (Application) async throws -> Void) async throws {
         guard ProcessInfo.processInfo.environment["RUN_DB_INTEGRATION_TESTS"] == "1",
               let url = ProcessInfo.processInfo.environment["DATABASE_URL"] else {

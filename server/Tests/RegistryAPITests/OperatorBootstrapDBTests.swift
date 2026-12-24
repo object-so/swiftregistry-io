@@ -44,6 +44,64 @@ final class OperatorBootstrapDBTests: XCTestCase {
         }
     }
 
+    func testFailedRecoveryKeepsExistingAccessAndLeavesLinkUsable() async throws {
+        try await withDisposableDatabase { app in
+            let tokens = try TokenHasher(pepper: "recovery-failure-fixture")
+            let origin = try OperatorOrigin("https://admin.example.test", production: false)
+            let store = OperatorBootstrapStore(database: app.db, tokens: tokens, origin: origin)
+            app.tokenHasher = tokens
+            RegistryRouting.installProblemRenderer(app)
+            try app.register(collection: OperatorAuthController(origin: origin))
+            let email = "recovery-failure@example.test"
+            let bootstrap = try await store.issue(requestID: UUID(), email: email, targetID: nil,
+                incidentID: "INIT", reason: "Fixture initial registration", authority: "Fixture", reissue: false)
+            let target = try await self.enroll(app, tokens: tokens, origin: origin, token: bootstrap, keyID: "old")
+            let session = OperatorSession()
+            let now = Date()
+            session.$account.id = target
+            session.tokenHash = tokens.generate().hash
+            session.authenticatedAt = now
+            session.idleExpiresAt = now.addingTimeInterval(60)
+            session.expiresAt = now.addingTimeInterval(120)
+            try await session.create(on: app.db)
+            let requestID = UUID()
+            let recovery = try await store.issue(requestID: requestID, email: email, targetID: target,
+                incidentID: "INC", reason: "Fixture lost key", authority: "Fixture", reissue: false)
+
+            func assertNothingRecovered(_ failure: String, denials: Int) async throws {
+                let keys = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == target).all()
+                XCTAssertEqual(keys.map(\.credentialID), [PasskeyController.base64(Data("old".utf8))], failure)
+                let kept = try await OperatorSession.find(session.id, on: app.db)
+                XCTAssertNotNil(kept, failure)
+                XCTAssertNil(kept?.revokedAt, failure)
+                let local = try await OperatorLocalEnrollment.find(requestID, on: app.db)
+                XCTAssertNil(try XCTUnwrap(local).completedAt, failure)
+                let invitation = try await OperatorInvitation.find(XCTUnwrap(local).$invitation.id, on: app.db)
+                XCTAssertNil(try XCTUnwrap(invitation).acceptedAt, failure)
+                let completed = try await OperatorAuditEvent.query(on: app.db)
+                    .filter(\.$action == "operator.recovery.completed").count()
+                XCTAssertEqual(completed, 0, failure)
+                let denied = try await OperatorAuditEvent.query(on: app.db)
+                    .filter(\.$action == "operator.enrollment.denied").count()
+                XCTAssertEqual(denied, denials, failure)
+            }
+
+            _ = try await self.enroll(app, tokens: tokens, origin: origin, token: recovery, keyID: "foreign",
+                                      signedOrigin: "https://other.example.test", expected: .unauthorized)
+            try await assertNothingRecovered("rejected registration", denials: 1)
+
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE operator_audit_events ADD CONSTRAINT fixture_no_recovery_audit CHECK (action <> 'operator.recovery.completed')").run()
+            _ = try await self.enroll(app, tokens: tokens, origin: origin, token: recovery, keyID: "unaudited", expected: .unauthorized)
+            try await assertNothingRecovered("audit failure", denials: 2)
+
+            try await sql.raw("ALTER TABLE operator_audit_events DROP CONSTRAINT fixture_no_recovery_audit").run()
+            _ = try await self.enroll(app, tokens: tokens, origin: origin, token: recovery, keyID: "new")
+            let keys = try await OperatorPasskey.query(on: app.db).filter(\.$account.$id == target).all()
+            XCTAssertEqual(keys.map(\.credentialID), [PasskeyController.base64(Data("new".utf8))])
+        }
+    }
+
     private struct EnrollmentBody: Content {
         let accountID: UUID
         let name: String
@@ -51,12 +109,13 @@ final class OperatorBootstrapDBTests: XCTestCase {
     }
 
     private func enroll(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
-                        token: String, keyID: String) async throws -> UUID {
+                        token: String, keyID: String, signedOrigin: String? = nil,
+                        expected: HTTPResponseStatus = .created) async throws -> UUID {
         let binding = tokens.generate().plaintext
         let enrollment = try await OperatorInvitationStore(database: app.db, tokens: tokens, origin: origin)
             .beginEnrollment(token: token, bindingHash: OperatorAuthController.bindingHash(binding, tokens: tokens))
         let registration = try PasskeyRealmFixture.registration(key: P256.Signing.PrivateKey(),
-            credentialID: Data(keyID.utf8), challenge: enrollment.challenge, origin: XCTUnwrap(URL(string: origin.origin)))
+            credentialID: Data(keyID.utf8), challenge: enrollment.challenge, origin: XCTUnwrap(URL(string: signedOrigin ?? origin.origin)))
         let csrf = OperatorCSRF.token(hasher: tokens, session: "")
         let headers: HTTPHeaders = ["Host": origin.authority, "Origin": origin.origin, "X-CSRF-Token": csrf,
             "Cookie": "swr_operator_csrf=\(csrf); swr_operator_challenge=\(binding)"]
@@ -64,7 +123,7 @@ final class OperatorBootstrapDBTests: XCTestCase {
             beforeRequest: { try $0.content.encode(EnrollmentBody(accountID: enrollment.accountID,
                 name: "Recovery Fixture", credential: registration.credential)) },
             afterResponse: { response async in
-                XCTAssertEqual(response.status, .created)
+                XCTAssertEqual(response.status, expected)
                 XCTAssertFalse(response.headers[.setCookie].contains { $0.hasPrefix("swr_operator_session=") })
             })
         return enrollment.accountID

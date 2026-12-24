@@ -76,28 +76,11 @@ final class OperatorTargetLockDBTests: OperatorDBTestCase {
 
     private func rejectAfterWait(_ app: Application, tokens: TokenHasher, origin: OperatorOrigin,
         action: OperatorSensitiveAction, revoke: Revocation, lock: SQLQueryString, waiter: String) async throws {
-        let (account, _, grant, passkey) = try await seedSession(app, now: Date(), email: "\(UUID())@external.example", role: .superadmin)
-        let actor = try account.requireID()
-        let key = P256.Signing.PrivateKey()
-        let credentialID = Data(UUID().uuidString.utf8)
-        let publicKey = key.publicKey.x963Representation
-        passkey.credentialID = PasskeyController.base64(credentialID)
-        passkey.publicKey = Data([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20])
-            + publicKey.subdata(in: 1..<33) + Data([0x22, 0x58, 0x20]) + publicKey.subdata(in: 33..<65)
-        try await passkey.update(on: app.db)
-        // Replacing the seed key invalidates its session. Sign with the installed key in a fresh session.
-        let token = tokens.generate()
-        let session = OperatorSession()
-        session.$account.id = actor
-        session.tokenHash = token.hash
-        session.authenticatedAt = Date()
-        session.expiresAt = Date().addingTimeInterval(3600)
-        session.idleExpiresAt = Date().addingTimeInterval(600)
-        try await session.create(on: app.db)
-        let proof = try await actionChallenge(app, tokens: tokens, origin: origin, session: token.plaintext, actorID: actor, action: action)
+        let (actor, grant, passkey, session, key, credentialID, plaintext) = try await signingOperator(app, tokens: tokens)
+        let proof = try await actionChallenge(app, tokens: tokens, origin: origin, session: plaintext, actorID: actor, action: action)
         let assertion = try PasskeyRealmFixture.assertion(key: key, credentialID: credentialID, challenge: proof.0,
             origin: XCTUnwrap(URL(string: origin.origin)), counter: 1)
-        let headers = operatorHeaders(tokens, origin: origin, binding: proof.1, session: token.plaintext, actorID: actor)
+        let headers = operatorHeaders(tokens, origin: origin, binding: proof.1, session: plaintext, actorID: actor)
         let body = ActionBody(action: action, locale: "ko", credential: assertion.credential)
         let request = try await app.db.transaction { tx in
             let sql = try XCTUnwrap(tx as? any SQLDatabase)
