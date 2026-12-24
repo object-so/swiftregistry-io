@@ -536,7 +536,7 @@ EOF
 	_deploy_stack_started=false
 	trap 'deploy_finish "$?"' EXIT
 	trap 'exit 130' INT
-	trap 'exit 143' TERM HUP
+	trap 'exit 143' TERM HUP PIPE
 	_runtime_capture_attempted=true
 	_runtime_sha="$(run_runtime_baseline capture)" || die "실제 이전 이미지·볼륨 baseline을 확인할 수 없다"
 	git -C "$REPO_ROOT" checkout --detach "$_deploy_commit" || die "배포 대상 체크아웃 실패"
@@ -597,7 +597,15 @@ SQL
 
 deploy_finish() {
 	_deploy_status="$1"
-	trap - EXIT INT TERM HUP
+	trap - EXIT
+	# A lost terminal can signal again and fails every later write; neither may stop the rollback.
+	trap '' INT HUP PIPE
+	# Ignoring TERM would be inherited and disable `timeout` in the smoke test.
+	trap : TERM
+	set +e
+	if ! log "배포 종료 처리" 2>/dev/null; then
+		( umask 077 && : >"$SECRETS_DIR/.deploy-finish.log" ) && exec >"$SECRETS_DIR/.deploy-finish.log" 2>&1
+	fi
 	# The renamed checkpoint inode is the commit point, even if a signal interrupted mv's return.
 	_deploy_committed=false
 	if [ -n "$_deploy_checkpoint_id" ] && [ "$(stat -c '%d:%i' "$_deploy_record" 2>/dev/null || stat -f '%d:%i' "$_deploy_record" 2>/dev/null || true)" = "$_deploy_checkpoint_id" ]; then

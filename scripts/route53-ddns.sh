@@ -64,12 +64,16 @@ fi
 # 검증을 통과하고, 그 무관한 IP 로 **세 서비스 호스트의 A 레코드를 전부 UPSERT** 해 서비스를
 # 통째로 내린다. 교차검증이 오히려 오류를 확증해 주는 구조다.
 # `--noproxy '*'` 는 no-proxy 목록을 전체로 지정해 모든 호스트에 프록시를 쓰지 않게 한다.
-fetch_ip() { curl -4 -sS --noproxy '*' --max-time 10 "$1" 2>/dev/null | tr -d '[:space:]'; }
+fetch_ip() { curl -4 -fsS --noproxy '*' --max-time 10 "$1" 2>/dev/null | tr -d '[:space:]'; }
 
-ip_a="$(fetch_ip https://api.ipify.org || true)"
-ip_b="$(fetch_ip https://ifconfig.me/ip || true)"
+# 조회가 실패하면 받은 본문도 버린다. 끊긴 응답이나 오류 페이지를 주소로 쓰지 않기 위해서다.
+ip_a="$(fetch_ip https://api.ipify.org)" || ip_a=""
+ip_b="$(fetch_ip https://ifconfig.me/ip)" || ip_b=""
 
-is_ipv4() { printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+is_ipv4() {
+	local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+	printf '%s' "$1" | grep -Eq "^($octet\.){3}$octet$"
+}
 
 if ! is_ipv4 "$ip_a"; then
 	log "ERROR: 1차 IP 조회 실패(응답: '${ip_a}') — 갱신하지 않는다"
@@ -106,6 +110,7 @@ for entry in $DDNS_ZONES; do
 
 	log "영역 $zone"
 	changes=""
+	lookup_failed=0
 	# 콤마 구분 FQDN 순회(IFS를 지역적으로 바꿔 공백 구분과 섞이지 않게 한다).
 	old_ifs="$IFS"
 	IFS=','
@@ -129,6 +134,7 @@ for entry in $DDNS_ZONES; do
 		else
 			log "  ERROR: $fqdn 레코드 조회 실패 — 갱신하지 않는다(응답: ${existing})"
 			failed=1
+			lookup_failed=1
 			IFS=','
 			continue
 		fi
@@ -153,7 +159,11 @@ for entry in $DDNS_ZONES; do
 	IFS="$old_ifs"
 
 	if [ -z "$changes" ]; then
-		log "  → 이 영역은 이미 최신"
+		if [ "$lookup_failed" -eq 0 ]; then
+			log "  → 이 영역은 이미 최신"
+		else
+			log "  → 조회에 실패한 레코드가 있어 최신인지 확인하지 못했다"
+		fi
 		continue
 	fi
 

@@ -40,7 +40,7 @@ elif args[:2] == ["route53", "change-resource-record-sets"]:
     response = "fixture change rejected" if code else "/change/fixture"
 else:
     sys.exit(f"unexpected call: {tool} {args}")
-print(response, file=sys.stderr if code else sys.stdout)
+print(response, file=sys.stderr if code and tool == "aws" else sys.stdout)
 sys.exit(code)
 '''
 
@@ -87,7 +87,7 @@ class Route53DDNSTests(unittest.TestCase):
 
     def assert_ddns_calls(self, calls, *expected):
         curl_calls = [
-            ["curl", ["-4", "-sS", "--noproxy", "*", "--max-time", "10", source]]
+            ["curl", ["-4", "-fsS", "--noproxy", "*", "--max-time", "10", source]]
             for source in (PRIMARY, SECONDARY)
         ]
         normalized_calls = []
@@ -111,9 +111,10 @@ class Route53DDNSTests(unittest.TestCase):
 
     def test_provider_failure_invalid_address_or_disagreement_blocks_aws(self):
         cases = (
-            ((7, "connection refused"), (0, CURRENT), "1차 IP 조회 실패"),
-            ((0, CURRENT), (7, "connection refused"), "2차 IP 조회 실패"),
+            ((7, ""), (0, CURRENT), "1차 IP 조회 실패"),
+            ((0, CURRENT), (7, ""), "2차 IP 조회 실패"),
             ((0, CURRENT), (0, "2001:db8::1"), "2차 IP 조회 실패"),
+            ((0, "999.0.2.10"), (0, "999.0.2.10"), "1차 IP 조회 실패"),
             ((0, CURRENT), (0, STALE), "두 제공자의 응답이 다르다"),
         )
         for primary, secondary, message in cases:
@@ -124,6 +125,18 @@ class Route53DDNSTests(unittest.TestCase):
                 self.assert_ddns_calls(calls)
                 self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
                 self.assertIn(message, process.stdout)
+
+    def test_failed_transfer_with_an_address_in_its_body_blocks_aws(self):
+        process, calls = self.run_ddns(
+            {"ZTEST1": {MAIN: (0, "")}}, providers={PRIMARY: (18, CURRENT), SECONDARY: (18, CURRENT)},
+        )
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assert_ddns_calls(calls)
+
+    def test_failed_lookup_is_not_reported_as_current(self):
+        process, _ = self.run_ddns({"ZTEST1": {MAIN: (254, "AccessDenied")}})
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assertNotIn("이미 최신", process.stdout)
 
     def test_current_address_and_ttl_skip_writes(self):
         process, calls = self.run_ddns(

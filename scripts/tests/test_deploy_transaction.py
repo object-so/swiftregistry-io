@@ -4,16 +4,21 @@ import json
 import hashlib
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import unittest
 
 
-MOCK = r'''import fcntl, json, os, pathlib, sys, signal
+MOCK = r'''import fcntl, json, os, pathlib, select, sys, signal
 root = pathlib.Path(__file__).resolve().parent.parent
 state_file = root / "state.json"
 # Compose output and baseline queries run concurrently in the deployment pipeline.
@@ -43,6 +48,12 @@ if tool == "mv":
         if state.get("hup_after_deployed"):
             save()
             os.kill(os.getppid(), signal.SIGHUP)
+        if state.get("hangup_after_deployed"):
+            save()
+            (root / "hangup").touch()
+            try:
+                while True: os.write(1, b"."); select.select([], [], [], 0.01)
+            except OSError: pass
     result(code=code)
 if tool == "git":
     if "grep" in args:
@@ -61,12 +72,16 @@ if tool == "git":
                 (root / "workspace/scripts" / name).unlink(missing_ok=True)
         if args[-1] == "b" * 40 and state.get("replace_on_rollback_checkout"):
             state["lock_id"] = "replacement-lock-id"
+        if args[-1] == "b" * 40 and state.get("hup_during_rollback"):
+            save()
+            os.kill(os.getppid(), signal.SIGHUP)
     result()
 if tool == "gh":
     value = state.get("ci", "1\tcompleted\tsuccess") if any("/attempts/" in a for a in args) else state.get("run_ci", "11\t1\tcompleted\tsuccess\t" + state["target"])
     result(value, state.get("ci_exit", 0))
 if tool == "smoke":
     state["smoke_lock"] = state.get("lock", False)
+    if state.get("hangup_after_deployed"): os.write(1, b"smoke output\n")
     state["smoke_artifact_host"] = os.environ.get("ARTIFACT_HOST")
     state.setdefault("smoke_public_hosts", []).append(os.environ.get("PUBLIC_HOST"))
     state["smoke_record"] = (root / "env/secrets/.deployment").read_text()
@@ -308,15 +323,21 @@ class DeployTransactionTests(unittest.TestCase):
             state_file.write_text(json.dumps(state))
             yield root, workspace, scripts, binary, env_file, secrets, state_file, old_record, state["target"]
 
+    def deploy_command(self, fixture, command=("deploy", "v0.13.0")):
+        return ["bash", str(fixture[2] / "deploy-prod.sh"), *command]
+
+    def deploy_environment(self, fixture, **extra_env):
+        root, workspace, _, binary, env_file, *_ = fixture
+        return {"PATH": str(binary) + ":" + os.environ["PATH"],
+                "HOME": str(root), "PROD_ENV_FILE": str(env_file),
+                "DEPLOY_REPO_ROOT": str(workspace),
+                "DOCKER_HOST": "unix:///fixture/docker.sock", **extra_env}
+
     def run_deploy(self, fixture, command=("deploy", "v0.13.0"), **extra_env):
-        root, workspace, scripts, binary, env_file, *_ = fixture
         return subprocess.run(
-            ["bash", str(scripts / "deploy-prod.sh"), *command],
-            cwd=workspace, text=True, capture_output=True,
-            env={"PATH": str(binary) + ":" + os.environ["PATH"],
-                 "HOME": str(root), "PROD_ENV_FILE": str(env_file),
-                 "DEPLOY_REPO_ROOT": str(workspace),
-                 "DOCKER_HOST": "unix:///fixture/docker.sock", **extra_env},
+            self.deploy_command(fixture, command),
+            cwd=fixture[1], text=True, capture_output=True,
+            env=self.deploy_environment(fixture, **extra_env),
         )
 
     def stage_environment_versions(self, fixture):
@@ -1021,22 +1042,48 @@ runpy.run_path(script,run_name='__main__')
                 self.assertEqual(recorded, fixture[8] if position == "after" else "b" * 40)
                 self.assertFalse(state["lock"])
 
+    def assert_rolled_back(self, fixture, returncode, output):
+        *_, secrets, state_file, old_record, target = fixture
+        self.assertEqual(returncode, 1, output)
+        state = json.loads(state_file.read_text())
+        previous = old_record.splitlines()[0]
+        self.assertEqual(state["up_commits"], [target, previous])
+        self.assertEqual(state["head"], previous)
+        self.assertEqual(state["running"], previous)
+        self.assertEqual((secrets / ".deployment").read_text(), old_record)
+        self.assertEqual((secrets / ".deployed").read_text().splitlines(), state["old_files"])
+        self.assertIn("이전 배포 복구 스모크 통과", output)
+        self.assertFalse(list(secrets.glob(".rollback-baseline-*")))
+        self.assertFalse(list(secrets.glob(".deployment.*")))
+        self.assertFalse(state["lock"])
+
     def test_sighup_before_checkpoint_commit_rolls_back_and_cleans_up(self):
-        with self.fixture(hup_after_deployed=True) as fixture:
-            *_, secrets, state_file, old_record, target = fixture
-            process = self.run_deploy(fixture)
-            self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
-            state = json.loads(state_file.read_text())
-            previous = old_record.splitlines()[0]
-            self.assertEqual(state["up_commits"], [target, previous])
-            self.assertEqual(state["head"], previous)
-            self.assertEqual(state["running"], previous)
-            self.assertEqual((secrets / ".deployment").read_text(), old_record)
-            self.assertEqual((secrets / ".deployed").read_text().splitlines(), state["old_files"])
-            self.assertIn("이전 배포 복구 스모크 통과", process.stdout)
-            self.assertFalse(list(secrets.glob(".rollback-baseline-*")))
-            self.assertFalse(list(secrets.glob(".deployment.*")))
-            self.assertFalse(state["lock"])
+        for repeated in (False, True):
+            with self.subTest(repeated=repeated), \
+                    self.fixture(hup_after_deployed=True, hup_during_rollback=repeated) as fixture:
+                process = self.run_deploy(fixture)
+                self.assert_rolled_back(fixture, process.returncode, process.stdout + process.stderr)
+
+    def test_lost_terminal_does_not_interrupt_rollback(self):
+        with self.fixture(hangup_after_deployed=True) as fixture:
+            root, secrets = fixture[0], fixture[5]
+            master, terminal = pty.openpty()
+            process = subprocess.Popen(
+                self.deploy_command(fixture), cwd=fixture[1], env=self.deploy_environment(fixture),
+                stdin=terminal, stdout=terminal, stderr=terminal, start_new_session=True,
+                preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+            )
+            os.close(terminal)
+            self.addCleanup(lambda: process.poll() is None and os.killpg(process.pid, signal.SIGKILL))
+            output = b""
+            while not (root / "hangup").exists() and process.poll() is None:
+                if select.select([master], [], [], 0.05)[0]:
+                    output += os.read(master, 65536)
+            os.close(master)
+            returncode = process.wait(timeout=60)
+            log = secrets / ".deploy-finish.log"
+            self.assert_rolled_back(fixture, returncode, log.read_text() if log.exists() else output.decode())
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
 
     def test_rollback_stops_after_its_lock_is_replaced(self):
         for when in ["replace_on_rollback_checkout", "replace_on_rollback_up"]:
