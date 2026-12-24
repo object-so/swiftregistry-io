@@ -20,6 +20,7 @@ struct CLIBoundaryTests {
         let fromEnv = try fixture.run(["login"] + options, environment: fakeEnvironment, input: Data("unused\n".utf8))
         try #require(fromEnv.code == 0, "\(fromEnv.output)")
         #expect(credentials.password(forMachine: host) == "env-fixture")
+        #expect(!fromEnv.output.contains("env-fixture"))
 
         let fromStdin = try fixture.run(["login", "--token-stdin"] + options, environment: fakeEnvironment,
                                         input: Data("  stdin-fixture\n".utf8))
@@ -281,26 +282,35 @@ private final class CLIFixture {
             && url.port == 5432 && url.path == "/swiftregistry"
         try #require(isCIService || ["127.0.0.1", "localhost"].contains(url.host),
                      "DB integration was enabled without an approved disposable PostgreSQL endpoint.")
-        try #require(postgresTool("createdb", ["--maintenance-db", raw, databaseName]) == 0)
-        url.path = "/" + databaseName
-        let database = try ["DATABASE_URL": #require(url.string)]
-        let migration = try run(["migrate", "--env", "testing"], environment: database)
-        if migration.code != 0 { dropDatabase() }
-        try #require(migration.code == 0, "\(migration.output)")
-        return database
-    }
-
-    func dropDatabase() {
-        guard let raw = ProcessInfo.processInfo.environment["DATABASE_URL"] else { return }
-        #expect(throws: Never.self) {
-            try #require(postgresTool("dropdb", ["--force", "--maintenance-db", raw, databaseName]) == 0)
+        try #require(postgresTool("createdb", server: url) == 0)
+        do {
+            url.path = "/" + databaseName
+            let database = try ["DATABASE_URL": #require(url.string)]
+            let migration = try run(["migrate", "--env", "testing"], environment: database)
+            try #require(migration.code == 0, "\(migration.output)")
+            return database
+        } catch {
+            dropDatabase()
+            throw error
         }
     }
 
-    private func postgresTool(_ name: String, _ arguments: [String]) throws -> Int32 {
+    func dropDatabase() {
+        #expect(throws: Never.self) {
+            let raw = try #require(ProcessInfo.processInfo.environment["DATABASE_URL"])
+            let server = try #require(URLComponents(string: raw))
+            try #require(postgresTool("dropdb", server: server) == 0)
+        }
+    }
+
+    private func postgresTool(_ name: String, server: URLComponents) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [name] + arguments
+        process.arguments = try [name, "--host", #require(server.host), "--port", String(server.port ?? 5432),
+                                 "--username", #require(server.user), "--no-password",
+                                 "--maintenance-db", String(server.path.dropFirst()), databaseName]
+        process.environment = ProcessInfo.processInfo.environment
+            .merging(["PGPASSWORD": server.password ?? ""]) { _, override in override }
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
@@ -326,9 +336,11 @@ private final class CLIFixture {
         defer { try? inputHandle.close() }
 
         let process = Process()
-        process.executableURL = products.appendingPathComponent("swiftregistry")
+        // CI runs the suite with umask 077, which would hide a wrong mode in the product.
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.currentDirectoryURL = root
-        process.arguments = arguments
+        process.arguments = ["-c", #"umask 022; exec "$0" "$@""#, products.appendingPathComponent("swiftregistry").path]
+            + arguments
         process.environment = [
             "HOME": root.path,
             "SWIFTREGISTRY_ENV": "testing",
