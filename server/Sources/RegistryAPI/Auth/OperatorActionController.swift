@@ -273,6 +273,10 @@ extension OperatorAuthController {
                 } catch let failure as Abort where failure.status == .notFound || failure.status == .conflict {
                     try await sql.raw("ROLLBACK TO SAVEPOINT operator_action").run()
                     return .failure(OperatorBusinessFailure(status: failure.status))
+                } catch where String(reflecting: error).contains("last active superadmin must be preserved") {
+                    // The operator_last_superadmin trigger is the only authority for this rule.
+                    try await sql.raw("ROLLBACK TO SAVEPOINT operator_action").run()
+                    return .failure(OperatorBusinessFailure(status: .conflict))
                 }
                 let event = OperatorAuditEvent()
                 event.actorID = actor.id; event.subjectID = result; event.outcome = "success"; event.createdAt = Date()
@@ -395,7 +399,7 @@ extension OperatorAuthController {
 
     private static func changeRole(id: UUID, role: OperatorRole, grant: Bool, on database: any Database) async throws -> UUID {
         guard let account = try await OperatorAccount.find(id, on: database),
-              account.state == .active, account.emailVerifiedAt != nil else { throw Abort(.unauthorized) }
+              account.state == .active, account.emailVerifiedAt != nil else { throw Abort(.notFound) }
         let existing = try await OperatorGrant.query(on: database).filter(\.$account.$id == id).filter(\.$role == role).first()
         if let existing {
             guard (existing.revokedAt != nil) == grant else { return id }

@@ -75,6 +75,8 @@ describe("operator invitation actions", () => {
 
   it.each([
     ["failed", new ApiError(503, undefined), undefined],
+    ["notFound", new ApiError(404, undefined), undefined],
+    ["conflict", new ApiError(409, undefined), undefined],
     ["canceled", undefined, new DOMException("Passkey prompt canceled", "NotAllowedError")],
   ] as const)("reports a role change as %s without claiming success or resending it", async (result, response, prompt) => {
     const role = labels.roleManagement;

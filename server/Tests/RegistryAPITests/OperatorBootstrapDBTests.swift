@@ -7,7 +7,7 @@ import SQLKit
 import XCTVapor
 @testable import RegistryAPI
 
-final class OperatorBootstrapDBTests: XCTestCase {
+final class OperatorBootstrapDBTests: OperatorDBTestCase {
     func testRecoveryReplacesKeysAndConsumesLinkWithoutCreatingSession() async throws {
         try await withDisposableDatabase { app in
             let tokens = try TokenHasher(pepper: "recovery-disposable-fixture")
@@ -206,6 +206,39 @@ final class OperatorBootstrapDBTests: XCTestCase {
             XCTAssertEqual(try audit.map { try $0.decode(column: "reason", as: String.self) },
                            ["Competing request", "Lost private output"])
             XCTAssertEqual(try audit.map { try $0.decode(column: "generation", as: String.self) }, ["1", "2"])
+        }
+    }
+
+    func testRoleChangeReportsMissingTargetAndLastSuperadmin() async throws {
+        try await withDisposableDatabase { app in
+            let (tokens, origin) = try self.installOperatorRoutes(app)
+            let actor = try await self.signingOperator(app, tokens: tokens)
+            let pending = try OperatorAccount(email: "pending@external.example", name: "Pending")
+            try await pending.create(on: app.db)
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            try await sql.raw("""
+                UPDATE operator_bootstrap_state
+                SET initialized_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP, relying_party_id = \(bind: origin.relyingPartyID)
+                WHERE id = 1
+                """).run()
+            let cases: [(OperatorSensitiveAction, HTTPResponseStatus)] = [
+                (.changeRole(operatorID: UUID(), role: .support, grant: true, reason: "Review"), .notFound),
+                (.changeRole(operatorID: try pending.requireID(), role: .support, grant: true, reason: "Review"), .notFound),
+                (.changeRole(operatorID: actor.id, role: .superadmin, grant: false, reason: "Review"), .conflict)
+            ]
+            for (index, (action, expected)) in cases.enumerated() {
+                let proof = try await self.actionChallenge(app, tokens: tokens, origin: origin, session: actor.plaintext,
+                    actorID: actor.id, action: action)
+                _ = try await self.finishSupplyChainAction(app, action: action, challenge: proof, tokens: tokens, origin: origin,
+                    actor: actor.id, session: actor.plaintext, key: actor.key, credentialID: actor.credentialID,
+                    counter: UInt32(index + 1), expected: expected)
+            }
+            let grants = try await OperatorGrant.query(on: app.db).all()
+            XCTAssertEqual(grants.map(\.role), [.superadmin])
+            XCTAssertNil(grants.first?.revokedAt)
+            let outcomes = try await OperatorAuditEvent.query(on: app.db).all()
+            XCTAssertEqual(outcomes.filter { $0.action == "operator.action.denied" }.count, 3)
+            XCTAssertFalse(outcomes.contains { $0.action.hasPrefix("operator.role.") })
         }
     }
 
