@@ -63,6 +63,61 @@ final class AuthFollowupDBTests: OperatorDBTestCase {
         }
     }
 
+    func testMirrorWritesRequireCurrentOwnerOnlyForLinkedUsers() async throws {
+        try await withDB(includeReleases: true) { app in
+            let org = try Organization(name: "Owner check", slug: "owner-check")
+            try await org.create(on: app.db)
+            let orgID = try org.requireID()
+            let user = User(email: "owner@example.com", name: "Owner")
+            try await user.create(on: app.db)
+            let userID = try user.requireID()
+            let membership = Membership(userID: userID, organizationID: orgID, role: .owner)
+            try await membership.create(on: app.db)
+            let hasher = try TokenHasher(pepper: "owner-test-pepper")
+            func store(_ user: UUID?) async throws -> FluentMirrorStore {
+                let token = try Token(organizationID: orgID, userID: user, name: "mirror-\(UUID())",
+                                      tokenHash: hasher.generate().hash, scopes: [.mirrorAdmin])
+                try await token.create(on: app.db)
+                return try FluentMirrorStore(database: app.db, organizationTokenID: token.requireID())
+            }
+            let caller = UUID()
+            let original = "https://mirror.example.com"
+            let changed = "https://changed.example.com"
+            func allowed(_ store: FluentMirrorStore) async throws {
+                let mirror = try await store.createMirror(org: orgID, caller: caller, name: "up", kind: .registry, upstreamURL: original)
+                let updated = try await store.updateMirror(org: orgID, caller: caller, mirrorID: mirror.id, upstreamURL: changed)
+                XCTAssertEqual(updated.upstreamURL, changed)
+                try await store.deleteMirror(org: orgID, caller: caller, mirrorID: mirror.id)
+                let deleted = try await MirrorProfile.find(mirror.id, on: app.db)
+                XCTAssertNil(deleted)
+            }
+            let linked = try await store(userID)
+            try await allowed(linked)
+            let retained = try await linked.createMirror(org: orgID, caller: caller, name: "retained", kind: .registry, upstreamURL: original)
+            for role: MembershipRole? in [.admin, .member, nil] {
+                if let role {
+                    membership.role = role
+                    try await membership.update(on: app.db)
+                } else {
+                    try await membership.delete(on: app.db)
+                }
+                await XCTAssertThrowsErrorAsync(try await linked.createMirror(org: orgID, caller: caller, name: "second", kind: .registry, upstreamURL: original)) {
+                    XCTAssertEqual($0 as? MirrorStoreError, .notFound)
+                }
+                await XCTAssertThrowsErrorAsync(try await linked.updateMirror(org: orgID, caller: caller, mirrorID: retained.id, upstreamURL: changed)) {
+                    XCTAssertEqual($0 as? MirrorStoreError, .notFound)
+                }
+                await XCTAssertThrowsErrorAsync(try await linked.deleteMirror(org: orgID, caller: caller, mirrorID: retained.id)) {
+                    XCTAssertEqual($0 as? MirrorStoreError, .notFound)
+                }
+                let rows = try await MirrorProfile.query(on: app.db).all()
+                XCTAssertEqual(rows.map(\.id), [retained.id])
+                XCTAssertEqual(rows.first?.upstreamURL, original)
+            }
+            try await allowed(store(nil))
+        }
+    }
+
     private struct RejectUpdatedInvitation: AsyncModelMiddleware {
         func update(model: OperatorInvitation, on db: any Database, next: any AnyAsyncModelResponder) async throws {
             try await next.update(model, on: db)

@@ -96,9 +96,12 @@ class OperatorDBTestCase: XCTestCase {
             }
             try await app.autoMigrate()
             try await body(app)
+            // Reverting narrows the token scope check, so leftover tokens would block it.
+            if includeReleases { try await Token.query(on: app.db).delete() }
             try await app.autoRevert()
             try await app.asyncShutdown()
         } catch {
+            if includeReleases { try? await Token.query(on: app.db).delete() }
             try? await app.autoRevert()
             try? await app.asyncShutdown()
             throw error

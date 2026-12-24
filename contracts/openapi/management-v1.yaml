@@ -6882,12 +6882,11 @@ components:
         - required: [sso_url, idp_certificate_pem]
           properties:
             protocol: { const: saml }
-            issuer: { type: string, maxLength: 2048, description: SAML IdP entityID (maximum 2048 UTF-8 bytes) }
       properties:
         protocol: { type: string, enum: [oidc, saml] }
         enabled: { type: boolean }
         enforced: { type: boolean }
-        issuer: { type: string, minLength: 1, maxLength: 4096, description: OIDC HTTPS issuer (maximum 4096 UTF-8 bytes) or SAML IdP entityID (maximum 2048 UTF-8 bytes) }
+        issuer: { type: string, minLength: 1, maxLength: 2048, description: OIDC HTTPS issuer or SAML IdP entityID (maximum 2048 UTF-8 bytes) }
         client_id: { type: string, minLength: 1, maxLength: 256 }
         client_secret: { type: string, maxLength: 8192, writeOnly: true }
         discovery_url: { type: string, format: uri }

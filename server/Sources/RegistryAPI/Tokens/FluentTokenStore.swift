@@ -54,6 +54,10 @@ struct FluentTokenStore: TokenManaging {
     private static func authorizeLinkedOwner(_ identity: PublishIdentity, org: UUID, on tx: any Database) async throws {
         guard let user = identity.userID else { return }
         guard identity.organizationID == org else { throw TokenStoreError.notFound }
+        try await authorizeLinkedOwner(user: user, org: org, on: tx)
+    }
+
+    static func authorizeLinkedOwner(user: UUID, org: UUID, on tx: any Database) async throws {
         guard tx.inTransaction, let sql = tx as? any SQLDatabase else { throw TokenStoreConfigurationError.transactionalSQLRequired }
         guard try await sql.raw("SELECT id FROM users WHERE id = \(bind: user) FOR KEY SHARE").first() != nil else {
             throw TokenStoreError.notFound
